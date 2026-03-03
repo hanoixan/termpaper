@@ -1,0 +1,38 @@
+[
+  {
+    "name": "empty APC body",
+    "input": "",
+    "expected_behavior": "Returns empty params and null payload",
+    "should_parse": true
+  },
+  {
+    "name": "params only no semicolon",
+    "input": "a=close",
+    "expected_behavior": "Returns params with null payload",
+    "should_parse": true
+  },
+  {
+    "name": "semicolon with empty payload",
+    "input": "a=set,h=1;",
+    "expected_behavior": "Returns params with empty string payload",
+    "should_parse": true
+  },
+  {
+    "name": "no equals in param pair",
+    "input": "malformed,a=set",
+    "expected_behavior": "Skips malformed pair, parses valid ones",
+    "should_parse": true
+  },
+  {
+    "name": "invalid base64 payload",
+    "input": "a=set,h=1;!!!not-base64!!!",
+    "expected_behavior": "Throws or returns error on decode",
+    "should_parse": false
+  },
+  {
+    "name": "multiple equals in value",
+    "input": "a=set,url=http://example.com?a=1&b=2",
+    "expected_behavior": "Value includes everything after first equals",
+    "should_parse": true
+  }
+]

@@ -1,0 +1,178 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { ApcParser } from '../../src/apc-parser';
+import { parseApc, encodeApc } from '../../src/apc-protocol';
+import { ChunkAssembler } from '../../src/chunk-assembler';
+import { SegmentManager } from '../../src/segment-manager';
+import { IframeManager } from '../../src/iframe-manager';
+
+// OSC 7770 envelope
+const OSC_START = '\x1b]7770;';
+const BEL = '\x07';
+
+function createMockTerminal() {
+  return {
+    options: { fontFamily: 'monospace', fontSize: 14 },
+    cols: 80,
+    rows: 24,
+    write: vi.fn((_data: any, cb?: () => void) => { if (cb) cb(); }),
+    focus: vi.fn(),
+    scrollToBottom: vi.fn(),
+    registerMarker: vi.fn().mockReturnValue({ line: 4, dispose: vi.fn() }),
+    buffer: {
+      active: { viewportY: 0, baseY: 0, cursorY: 23 },
+    },
+    parser: {
+      registerCsiHandler: vi.fn(() => ({ dispose: vi.fn() })),
+    },
+    onScroll: vi.fn(() => ({ dispose: vi.fn() })),
+    onRender: vi.fn(() => ({ dispose: vi.fn() })),
+    _core: {
+      _renderService: {
+        dimensions: { css: { cell: { height: 17 } } },
+      },
+    },
+  } as any;
+}
+
+describe('APC Pipeline Integration', () => {
+  let root: HTMLElement;
+  let terminal: any;
+  let segmentManager: SegmentManager;
+  let parser: ApcParser;
+  let assembler: ChunkAssembler;
+  let manager: IframeManager;
+  let writeToPty: ReturnType<typeof vi.fn>;
+  let completedActions: { params: Record<string, string>; payload: string | null }[];
+
+  beforeEach(() => {
+    root = document.createElement('div');
+    document.body.appendChild(root);
+
+    terminal = createMockTerminal();
+
+    segmentManager = new SegmentManager(root);
+    segmentManager.init(terminal);
+
+    // insertIframe needs .xterm-screen inside the active container
+    const screen = document.createElement('div');
+    screen.className = 'xterm-screen';
+    segmentManager.getActiveContainer().appendChild(screen);
+
+    writeToPty = vi.fn();
+    manager = new IframeManager(segmentManager, writeToPty);
+
+    completedActions = [];
+    const originalHandleAction = manager.handleAction.bind(manager);
+    manager.handleAction = (sessionId, params, payload) => {
+      completedActions.push({ params, payload });
+      originalHandleAction(sessionId, params, payload);
+    };
+
+    assembler = new ChunkAssembler(
+      (params, payload) =>
+        manager.handleAction('test-session', params, payload),
+      (tid, msg) => console.warn(`Chunk error [${tid}]: ${msg}`),
+    );
+
+    parser = new ApcParser();
+  });
+
+  function feedRawBytes(data: string) {
+    const raw = new TextEncoder().encode(data);
+    const { terminalData, apcSequences } = parser.parse(raw);
+
+    if (terminalData.length > 0) {
+      terminal.write(terminalData);
+    }
+
+    for (const apcRaw of apcSequences) {
+      // Extract params string and raw base64 without decoding
+      const body = apcRaw.startsWith('T') ? apcRaw.slice(1) : apcRaw;
+      const semiIdx = body.indexOf(';');
+      const paramStr = semiIdx !== -1 ? body.slice(0, semiIdx) : body;
+      const rawBase64 = semiIdx !== -1 ? body.slice(semiIdx + 1) : '';
+
+      // Parse params only (no payload decode)
+      const params: Record<string, string> = {};
+      for (const pair of paramStr.split(',')) {
+        const eqIdx = pair.indexOf('=');
+        if (eqIdx !== -1) {
+          params[pair.slice(0, eqIdx)] = pair.slice(eqIdx + 1);
+        }
+      }
+
+      if (params.tid !== undefined) {
+        assembler.addChunk(params, rawBase64);
+      } else {
+        // For non-chunked, decode payload normally
+        const { params: fullParams, payload } = parseApc(apcRaw);
+        manager.handleAction('test-session', fullParams, payload);
+      }
+    }
+  }
+
+  it('routes a single set action to iframe-manager', () => {
+    feedRawBytes(`${OSC_START}Ta=set,h=1,r=5;SGVsbG8=${BEL}`);
+
+    expect(completedActions).toHaveLength(1);
+    expect(completedActions[0].params.a).toBe('set');
+    expect(completedActions[0].payload).toBe('Hello');
+  });
+
+  it('passes terminal data through without modification', () => {
+    feedRawBytes('Hello World');
+
+    expect(terminal.write).toHaveBeenCalled();
+    const written = terminal.write.mock.calls[0][0];
+    expect(new TextDecoder().decode(written)).toBe('Hello World');
+    expect(completedActions).toHaveLength(0);
+  });
+
+  it('handles mixed OSC and terminal data', () => {
+    feedRawBytes(`before${OSC_START}Ta=set,h=1,r=5;SGVsbG8=${BEL}after`);
+
+    expect(terminal.write).toHaveBeenCalled();
+    const written = terminal.write.mock.calls[0][0];
+    expect(new TextDecoder().decode(written)).toBe('beforeafter');
+    expect(completedActions).toHaveLength(1);
+  });
+
+  it('handles OSC split across PTY chunks', () => {
+    const full = `${OSC_START}Ta=set,h=1,r=5;SGVsbG8=${BEL}`;
+    const mid = Math.floor(full.length / 2);
+
+    feedRawBytes(full.slice(0, mid));
+    expect(completedActions).toHaveLength(0);
+
+    feedRawBytes(full.slice(mid));
+    expect(completedActions).toHaveLength(1);
+    expect(completedActions[0].params.a).toBe('set');
+  });
+
+  it('routes chunked messages through assembler', () => {
+    const b64 = btoa('Chunked Hello');
+    const mid = Math.ceil(b64.length / 2);
+
+    feedRawBytes(
+      `${OSC_START}Ta=set,h=1,r=5,tid=42,ci=0,m=1;${b64.slice(0, mid)}${BEL}`,
+    );
+    expect(completedActions).toHaveLength(0);
+
+    feedRawBytes(
+      `${OSC_START}Ttid=42,ci=1,m=0;${b64.slice(mid)}${BEL}`,
+    );
+    expect(completedActions).toHaveLength(1);
+    expect(completedActions[0].payload).toBe('Chunked Hello');
+  });
+
+  it('handles rapid set/close cycling', () => {
+    for (let i = 0; i < 10; i++) {
+      const payload = btoa(`<p>Content ${i}</p>`);
+      feedRawBytes(`${OSC_START}Ta=set,h=${i},r=5;${payload}${BEL}`);
+      feedRawBytes(`${OSC_START}Ta=close${BEL}`);
+    }
+
+    // All sets and closes processed
+    expect(completedActions).toHaveLength(20);
+  });
+});

@@ -1,0 +1,290 @@
+import { Terminal, IMarker, IDisposable } from '@xterm/xterm';
+
+interface TrackedIframe {
+  element: HTMLIFrameElement;
+  wrapper: HTMLElement;
+  marker: IMarker;
+  scrollDisposable: IDisposable;
+  renderDisposable: IDisposable;
+  rows: number;
+  maximized: boolean;
+  reposition: () => void;
+  toggleButton: HTMLButtonElement;
+}
+
+const CHEVRON_UP = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>';
+const CHEVRON_DOWN = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+
+export class SegmentManager {
+  private iframes = new Map<string, TrackedIframe>();
+  private root: HTMLElement;
+  private activeContainer: HTMLElement;
+  private terminal!: Terminal;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    this.root.style.display = 'flex';
+    this.root.style.flexDirection = 'column';
+    this.root.style.overflowY = 'auto';
+    this.root.style.height = '100vh';
+
+    this.activeContainer = document.createElement('div');
+    this.activeContainer.className = 'term-segment active';
+    this.activeContainer.style.flex = '1';
+    this.root.appendChild(this.activeContainer);
+  }
+
+  init(terminal: Terminal): void {
+    this.terminal = terminal;
+
+    // Detect CSI J (Erase in Display) so iframes are cleared along with text.
+    // Without this, \033[2J erases the cell contents but markers/viewportY
+    // stay unchanged, leaving iframes floating over blank space.
+    this.terminal.parser.registerCsiHandler({ final: 'J' }, (params) => {
+      const mode = (params[0] ?? 0) as number;
+      const viewportY = this.terminal.buffer.active.viewportY;
+      if (mode === 0) {
+        // Erase from cursor to end of display
+        const cursorLine = viewportY + this.terminal.buffer.active.cursorY;
+        this.removeIframesInRange(cursorLine, viewportY + this.terminal.rows - 1);
+      } else if (mode === 1) {
+        // Erase from start of display to cursor
+        const cursorLine = viewportY + this.terminal.buffer.active.cursorY;
+        this.removeIframesInRange(viewportY, cursorLine);
+      } else if (mode === 2) {
+        // Erase entire display
+        this.removeIframesInRange(viewportY, viewportY + this.terminal.rows - 1);
+      } else if (mode === 3) {
+        // Erase scrollback
+        this.removeIframesInRange(0, viewportY - 1);
+      }
+      return false; // let xterm.js process normally
+    });
+
+    window.addEventListener('message', (event) => {
+      const { type, name } = event.data ?? {};
+      if (type === 'termpaper' && name === '_focus_release') {
+        this.terminal.focus();
+      }
+    });
+  }
+
+  getActiveContainer(): HTMLElement {
+    return this.activeContainer;
+  }
+
+  insertIframe(id: string, iframe: HTMLIFrameElement, rows: number): void {
+    // The APC is now sent *before* the blank newlines, so at this point
+    // the cursor is at the line where the iframe should start.  We flush
+    // pending xterm writes, then place the marker at the current cursor.
+    this.terminal.write('', () => {
+      const marker = this.terminal.registerMarker(0);
+      if (!marker) return;
+
+      const rowHeight = this.getRowHeight();
+      const screen = this.root.querySelector('.xterm-screen');
+      if (!screen) return;
+
+      // Create a wrapper div manually positioned over the blank lines
+      const wrapper = document.createElement('div');
+      wrapper.style.position = 'absolute';
+      wrapper.style.left = '0';
+      wrapper.style.width = '100%';
+      wrapper.style.height = `${rows * rowHeight}px`;
+      wrapper.style.zIndex = '10';
+      wrapper.style.overflow = 'hidden';
+
+      iframe.style.width = '100%';
+      iframe.style.height = '100%';
+      iframe.style.border = 'none';
+      iframe.style.display = 'block';
+      wrapper.appendChild(iframe);
+
+      // Toggle maximize/restore button
+      const toggleButton = document.createElement('button');
+      toggleButton.className = 'termpaper-maximize-toggle';
+      toggleButton.innerHTML = CHEVRON_UP;
+      Object.assign(toggleButton.style, {
+        position: 'absolute',
+        top: '2px',
+        right: '2px',
+        width: '20px',
+        height: '20px',
+        zIndex: '1',
+        background: 'rgba(30,30,46,0.7)',
+        border: '1px solid rgba(205,214,244,0.2)',
+        borderRadius: '4px',
+        cursor: 'pointer',
+        opacity: '0',
+        transition: 'opacity 0.15s',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '0',
+      });
+      toggleButton.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.toggleMaximize(id);
+      });
+      wrapper.appendChild(toggleButton);
+
+      wrapper.addEventListener('mouseenter', () => {
+        toggleButton.style.opacity = '1';
+      });
+      wrapper.addEventListener('mouseleave', () => {
+        toggleButton.style.opacity = '0';
+      });
+
+      screen.appendChild(wrapper);
+
+      const reposition = () => {
+        const entry = this.iframes.get(id);
+        if (entry?.maximized) {
+          wrapper.style.display = 'block';
+          wrapper.style.top = '0';
+          wrapper.style.left = '0';
+          wrapper.style.width = '100%';
+          wrapper.style.height = `${this.terminal.rows * rowHeight}px`;
+          wrapper.style.zIndex = '20';
+          return;
+        }
+
+        wrapper.style.zIndex = '10';
+        wrapper.style.height = `${rows * rowHeight}px`;
+
+        const viewportY = this.terminal.buffer.active.viewportY;
+        const top = (marker.line - viewportY) * rowHeight;
+        const viewportHeight = this.terminal.rows * rowHeight;
+        if (top + rows * rowHeight <= 0 || top >= viewportHeight) {
+          wrapper.style.display = 'none';
+        } else {
+          wrapper.style.display = 'block';
+          wrapper.style.top = `${top}px`;
+        }
+      };
+
+      reposition();
+
+      const scrollDisposable = this.terminal.onScroll(() => reposition());
+      const renderDisposable = this.terminal.onRender(() => reposition());
+
+      this.iframes.set(id, {
+        element: iframe,
+        wrapper,
+        marker,
+        scrollDisposable,
+        renderDisposable,
+        rows,
+        maximized: false,
+        reposition,
+        toggleButton,
+      });
+
+      this.terminal.scrollToBottom();
+    });
+  }
+
+  private toggleMaximize(id: string): void {
+    const entry = this.iframes.get(id);
+    if (!entry) return;
+    entry.maximized = !entry.maximized;
+    entry.toggleButton.innerHTML = entry.maximized ? CHEVRON_DOWN : CHEVRON_UP;
+    entry.reposition();
+  }
+
+  freezeIframe(id: string): void {
+    const entry = this.iframes.get(id);
+    if (!entry) return;
+
+    // Apply freeze styles immediately (synchronous)
+    entry.wrapper.style.filter = 'grayscale(100%)';
+    entry.wrapper.style.pointerEvents = 'none';
+    entry.wrapper.style.opacity = '0.6';
+
+    // Try to capture a snapshot before killing the iframe
+    const onResult = (event: MessageEvent) => {
+      if (
+        event.data?.type !== 'termpaper' ||
+        event.data?.name !== '_capture_result' ||
+        event.source !== entry.element.contentWindow
+      ) return;
+      window.removeEventListener('message', onResult);
+      clearTimeout(fallback);
+      this.replaceWithSnapshot(entry, event.data.data);
+    };
+
+    window.addEventListener('message', onResult);
+    entry.element.contentWindow?.postMessage({ name: '_capture' }, '*');
+
+    // Fallback: if the iframe doesn't respond, kill it without a snapshot
+    const fallback = setTimeout(() => {
+      window.removeEventListener('message', onResult);
+      this.replaceWithSnapshot(entry, null);
+    }, 100);
+  }
+
+  private replaceWithSnapshot(
+    entry: TrackedIframe,
+    dataUrl: string | null,
+  ): void {
+    if (dataUrl) {
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.style.width = '100%';
+      img.style.height = '100%';
+      img.style.display = 'block';
+      img.style.objectFit = 'fill';
+      entry.wrapper.replaceChild(img, entry.element);
+    } else {
+      // No capture available — blank out srcdoc to stop JS execution
+      entry.element.srcdoc = '';
+    }
+  }
+
+  private removeIframesInRange(startLine: number, endLine: number): void {
+    const toRemove: string[] = [];
+    for (const [id, entry] of this.iframes) {
+      const iframeEnd = entry.marker.line + entry.rows - 1;
+      // Remove if any part of the iframe overlaps the erased range
+      if (entry.marker.line <= endLine && iframeEnd >= startLine) {
+        toRemove.push(id);
+      }
+    }
+    for (const id of toRemove) {
+      this.removeIframe(id);
+    }
+  }
+
+  removeIframe(id: string): void {
+    const entry = this.iframes.get(id);
+    if (entry) {
+      entry.scrollDisposable.dispose();
+      entry.renderDisposable.dispose();
+      entry.wrapper.remove();
+      this.iframes.delete(id);
+    }
+  }
+
+  getWindowSize(): { widthPx: number; heightPx: number } {
+    const screen = this.root.querySelector('.xterm-screen');
+    const widthPx = screen ? screen.clientWidth : 0;
+    const viewport = this.root.querySelector('.xterm-viewport');
+    const heightPx = viewport ? viewport.clientHeight : 0;
+    return { widthPx, heightPx };
+  }
+
+  getRowHeight(): number {
+    const dimensions = (this.terminal as any)?._core?._renderService
+      ?.dimensions;
+    return dimensions?.css?.cell?.height ?? 17;
+  }
+
+  dispose(): void {
+    for (const [, entry] of this.iframes) {
+      entry.scrollDisposable.dispose();
+      entry.renderDisposable.dispose();
+      entry.wrapper.remove();
+    }
+    this.iframes.clear();
+  }
+}

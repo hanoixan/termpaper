@@ -1,0 +1,91 @@
+mod pty;
+mod session;
+mod shell;
+
+use portable_pty::PtySize;
+use session::SessionManager;
+use std::io::Write;
+
+#[tauri::command]
+fn create_session(
+    app_handle: tauri::AppHandle,
+    state: tauri::State<SessionManager>,
+    shell: Option<String>,
+) -> Result<String, String> {
+    let shell_path = shell.unwrap_or_else(|| shell::detect_shell());
+    let session_id = uuid::Uuid::new_v4().to_string();
+
+    let (session, reader) =
+        pty::spawn_shell(&shell_path, 24, 80).map_err(|e| e.to_string())?;
+
+    state.insert(session_id.clone(), session);
+    pty::start_read_loop(app_handle, session_id.clone(), reader);
+
+    Ok(session_id)
+}
+
+#[tauri::command]
+fn write_to_pty(
+    state: tauri::State<SessionManager>,
+    session_id: String,
+    data: Vec<u8>,
+) -> Result<(), String> {
+    state.with_session(&session_id, |session| {
+        session.writer.write_all(&data).map_err(|e| e.to_string())
+    })?
+}
+
+#[tauri::command]
+fn resize_pty(
+    state: tauri::State<SessionManager>,
+    session_id: String,
+    rows: u16,
+    cols: u16,
+) -> Result<(), String> {
+    state.with_session(&session_id, |session| {
+        session
+            .master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| e.to_string())
+    })?
+}
+
+#[tauri::command]
+fn close_session(
+    state: tauri::State<SessionManager>,
+    session_id: String,
+) -> Result<(), String> {
+    if let Some(mut session) = state.remove(&session_id) {
+        let _ = session.child.kill();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn mark_opted_in(
+    state: tauri::State<SessionManager>,
+    session_id: String,
+) -> Result<(), String> {
+    state.with_session(&session_id, |session| {
+        session.opted_in = true;
+    })
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .manage(SessionManager::new())
+        .invoke_handler(tauri::generate_handler![
+            create_session,
+            write_to_pty,
+            resize_pty,
+            close_session,
+            mark_opted_in,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

@@ -1,0 +1,65 @@
+[
+  {
+    "name": "simple set with payload",
+    "wire": "a=set,h=1;SGVsbG8=",
+    "params": { "a": "set", "h": "1" },
+    "payload": "Hello",
+    "compressed": false
+  },
+  {
+    "name": "close without payload",
+    "wire": "a=close",
+    "params": { "a": "close" },
+    "payload": null,
+    "compressed": false
+  },
+  {
+    "name": "event with JSON payload",
+    "wire": "a=event,n=click;eyJ4IjoxMH0=",
+    "params": { "a": "event", "n": "click" },
+    "payload": "{\"x\":10}",
+    "compressed": false
+  },
+  {
+    "name": "size query",
+    "wire": "a=size,h=2",
+    "params": { "a": "size", "h": "2" },
+    "payload": null,
+    "compressed": false
+  },
+  {
+    "name": "set with rows param",
+    "wire": "a=set,h=1,r=15;SGVsbG8=",
+    "params": { "a": "set", "h": "1", "r": "15" },
+    "payload": "Hello",
+    "compressed": false
+  },
+  {
+    "name": "input event from iframe",
+    "wire": "a=input,n=submit;eyJ2YWx1ZSI6ImhlbGxvIn0=",
+    "params": { "a": "input", "n": "submit" },
+    "payload": "{\"value\":\"hello\"}",
+    "compressed": false
+  },
+  {
+    "name": "response with status",
+    "wire": "a=resp,h=1,s=ok;eyJldmVudCI6ImxvYWRlZCJ9",
+    "params": { "a": "resp", "h": "1", "s": "ok" },
+    "payload": "{\"event\":\"loaded\"}",
+    "compressed": false
+  },
+  {
+    "name": "no payload (params only with semicolon)",
+    "wire": "a=set,h=1",
+    "params": { "a": "set", "h": "1" },
+    "payload": null,
+    "compressed": false
+  },
+  {
+    "name": "params with equals in value",
+    "wire": "a=set,data=x=y;SGVsbG8=",
+    "params": { "a": "set", "data": "x=y" },
+    "payload": "Hello",
+    "compressed": false
+  }
+]
