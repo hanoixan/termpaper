@@ -19,6 +19,24 @@ const CHEVRON_DOWN = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height=
 const AMPERSAND_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24"><text x="12" y="18" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold" fill="#cdd6f4">&amp;</text></svg>';
 const X_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
+const BUTTON_BASE_STYLE: Partial<CSSStyleDeclaration> = {
+  position: 'absolute',
+  top: '2px',
+  width: '20px',
+  height: '20px',
+  zIndex: '1',
+  background: 'rgba(30,30,46,0.7)',
+  border: '1px solid rgba(205,214,244,0.2)',
+  borderRadius: '4px',
+  cursor: 'pointer',
+  opacity: '0',
+  transition: 'opacity 0.15s',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '0',
+};
+
 export class SegmentManager {
   private iframes = new Map<string, TrackedIframe>();
   private root: HTMLElement;
@@ -110,24 +128,7 @@ export class SegmentManager {
       const toggleButton = document.createElement('button');
       toggleButton.className = 'termpaper-maximize-toggle';
       toggleButton.innerHTML = CHEVRON_UP;
-      Object.assign(toggleButton.style, {
-        position: 'absolute',
-        top: '2px',
-        right: '24px',
-        width: '20px',
-        height: '20px',
-        zIndex: '1',
-        background: 'rgba(30,30,46,0.7)',
-        border: '1px solid rgba(205,214,244,0.2)',
-        borderRadius: '4px',
-        cursor: 'pointer',
-        opacity: '0',
-        transition: 'opacity 0.15s',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '0',
-      });
+      Object.assign(toggleButton.style, BUTTON_BASE_STYLE, { right: '24px' });
       toggleButton.addEventListener('click', (e) => {
         e.stopPropagation();
         this.toggleMaximize(id);
@@ -140,24 +141,7 @@ export class SegmentManager {
       const bgButton = document.createElement('button');
       bgButton.className = 'termpaper-bg-toggle';
       bgButton.innerHTML = AMPERSAND_ICON;
-      Object.assign(bgButton.style, {
-        position: 'absolute',
-        top: '2px',
-        right: '2px',
-        width: '20px',
-        height: '20px',
-        zIndex: '1',
-        background: 'rgba(30,30,46,0.7)',
-        border: '1px solid rgba(205,214,244,0.2)',
-        borderRadius: '4px',
-        cursor: 'pointer',
-        opacity: '0',
-        transition: 'opacity 0.15s',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '0',
-      });
+      Object.assign(bgButton.style, BUTTON_BASE_STYLE, { right: '2px' });
       bgButton.addEventListener('click', (e) => {
         e.stopPropagation();
         const entry = this.iframes.get(id);
@@ -273,12 +257,15 @@ export class SegmentManager {
     entry.wrapper.style.opacity = '0.6';
 
     // Try to capture a snapshot before killing the iframe
+    let handled = false;
     const onResult = (event: MessageEvent) => {
+      if (handled) return;
       if (
         event.data?.type !== 'termpaper' ||
         event.data?.name !== '_capture_result' ||
         event.source !== entry.element.contentWindow
       ) return;
+      handled = true;
       window.removeEventListener('message', onResult);
       clearTimeout(fallback);
       this.replaceWithSnapshot(entry, event.data.data);
@@ -289,9 +276,9 @@ export class SegmentManager {
 
     // Fallback: if the iframe doesn't respond, kill it without a snapshot
     const fallback = setTimeout(() => {
-      try {
-        window.removeEventListener('message', onResult);
-      } catch {}
+      if (handled) return;
+      handled = true;
+      window.removeEventListener('message', onResult);
       this.replaceWithSnapshot(entry, null);
     }, 100);
   }
@@ -347,6 +334,11 @@ export class SegmentManager {
     return { widthPx, heightPx };
   }
 
+  /**
+   * Read the actual cell height from xterm.js internals.
+   * Uses `_core._renderService.dimensions` which is a private API available
+   * since xterm.js v5.x (tested with v5.3–v5.5). Falls back to 17px.
+   */
   getRowHeight(): number {
     const dimensions = (this.terminal as any)?._core?._renderService
       ?.dimensions;

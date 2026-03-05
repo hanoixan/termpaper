@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { createTerminal } from './terminal';
 import { ApcParser, ParsedSegment } from './apc-parser';
-import { decodePayload, parseApc, parseApcParams } from './apc-protocol';
+import { decodePayload, decodePayloadSync, parseApcParams } from './apc-protocol';
 import { ChunkAssembler } from './chunk-assembler';
 import { SegmentManager } from './segment-manager';
 import { IframeManager } from './iframe-manager';
@@ -60,8 +60,8 @@ async function main() {
           console.warn('Decompression failed for non-chunked message:', err);
         });
     } else {
-      const { params: fullParams, payload } = parseApc(apcRaw);
-      iframeManager.handleAction(currentSessionId, fullParams, payload);
+      const payload = rawBase64 ? decodePayloadSync(rawBase64) : null;
+      iframeManager.handleAction(currentSessionId, params, payload);
     }
     return undefined;
   }

@@ -23,6 +23,12 @@ export function parseApcParams(raw: string): Record<string, string> {
   return params;
 }
 
+/**
+ * Parse a complete APC message into params and decoded payload.
+ *
+ * **Limitation:** Throws on compressed payloads (`z=1`). Callers must detect
+ * `params.z === '1'` beforehand and use the async `decodePayload()` path instead.
+ */
 export function parseApc(apcContent: string): {
   params: Record<string, string>;
   payload: string | null;
@@ -36,21 +42,20 @@ export function parseApc(apcContent: string): {
 
   const params = parseApcParams(body.slice(0, semiIdx));
   const base64Payload = body.slice(semiIdx + 1);
-  const compressed = params.z === '1';
+
+  if (params.z === '1') {
+    throw new Error('Compressed payloads require async decodePayload()');
+  }
 
   return {
     params,
-    payload: decodePayloadSync(base64Payload, compressed),
+    payload: decodePayloadSync(base64Payload),
   };
 }
 
-function decodePayloadSync(base64: string, compressed: boolean): string {
+/** Synchronously decode an uncompressed base64 payload to a string. */
+export function decodePayloadSync(base64: string): string {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  if (compressed) {
-    // For compressed payloads, return the raw base64 — caller should use decodePayload()
-    // This sync path only handles uncompressed (the common case)
-    throw new Error('Compressed payloads require async decodePayload()');
-  }
   return new TextDecoder().decode(bytes);
 }
 
@@ -100,8 +105,7 @@ export function encodeApc(
     .map(([k, v]) => `${k}=${v}`)
     .join(',');
   if (payload) {
-    const base64 = btoa(payload);
-    return `${OSC_START}${paramStr};${base64}${OSC_END}`;
+    return `${OSC_START}${paramStr};${encodePayload(payload)}${OSC_END}`;
   }
   return `${OSC_START}${paramStr}${OSC_END}`;
 }
@@ -120,8 +124,7 @@ export function encodeInputMessage(
     .join(',');
   let line: string;
   if (payload) {
-    const base64 = btoa(payload);
-    line = `T${paramStr};${base64}\n`;
+    line = `T${paramStr};${encodePayload(payload)}\n`;
   } else {
     line = `T${paramStr}\n`;
   }

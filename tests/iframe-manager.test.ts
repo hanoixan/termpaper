@@ -2,19 +2,27 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { IframeManager } from '../src/iframe-manager';
 import { SegmentManager } from '../src/segment-manager';
 
-function createMockSegmentManager() {
+type MockSegmentManager = { [K in keyof SegmentManager]: ReturnType<typeof vi.fn> };
+
+function createMockSegmentManager(): MockSegmentManager {
   return {
+    onBackground: vi.fn(),
+    onKill: vi.fn(),
+    init: vi.fn(),
+    getActiveContainer: vi.fn(),
     insertIframe: vi.fn(),
     removeIframe: vi.fn(),
     freezeIframe: vi.fn(),
     isDetached: vi.fn().mockReturnValue(false),
-    getWindowSize: vi.fn().mockReturnValue({ widthPx: 800, heightPx: 600 }),
     focusTerminal: vi.fn(),
-  } as unknown as SegmentManager;
+    getWindowSize: vi.fn().mockReturnValue({ widthPx: 800, heightPx: 600 }),
+    getRowHeight: vi.fn().mockReturnValue(17),
+    dispose: vi.fn(),
+  };
 }
 
 describe('IframeManager', () => {
-  let segmentManager: ReturnType<typeof createMockSegmentManager>;
+  let segmentManager: MockSegmentManager;
   let writeToPty: ReturnType<typeof vi.fn>;
   let sendToInputChannel: ReturnType<typeof vi.fn>;
   let manager: IframeManager;

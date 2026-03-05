@@ -46,7 +46,7 @@ export class IframeManager {
   ): void {
     switch (params.a) {
       case 'set':
-        this.setContent(sessionId, params, payload!);
+        if (payload !== null) this.setContent(sessionId, params, payload);
         break;
       case 'close':
         this.closeIframe(sessionId);
@@ -116,7 +116,14 @@ export class IframeManager {
     if (activeId === undefined || !name) return;
     const entry = this.allIframes.get(activeId);
     if (entry) {
-      const data = payload ? JSON.parse(payload) : null;
+      let data = null;
+      if (payload) {
+        try { data = JSON.parse(payload); }
+        catch (err) {
+          console.warn('[IframeManager] malformed event payload:', err);
+          return;
+        }
+      }
       entry.element.contentWindow?.postMessage({ name, data }, '*');
     }
   }
@@ -148,7 +155,7 @@ export class IframeManager {
     if (!handle) return;
     const payload = data ? JSON.stringify(data) : undefined;
     const msg = encodeInputMessage({ a: 'resp', h: handle, s: status }, payload);
-    this.sendToInputChannel(sessionId, clientId || '', msg).catch(() => {});
+    this.sendToInputChannel(sessionId, clientId || '', msg).catch((err) => console.warn('[IframeManager] sendToInputChannel failed:', err));
   }
 
   dispose(): void {
