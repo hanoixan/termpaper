@@ -18,6 +18,18 @@ export function createTerminal(container: HTMLElement): {
 
   terminal.open(container);
 
+  terminal.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
+    if (event.type !== 'keydown') return true;
+    if (event.ctrlKey && event.key === 'c' && !event.shiftKey && !event.altKey) {
+      if (terminal.hasSelection()) {
+        navigator.clipboard.writeText(terminal.getSelection()).catch(() => {});
+        terminal.clearSelection();
+        return false;
+      }
+    }
+    return true;
+  });
+
   try {
     terminal.loadAddon(new WebglAddon());
   } catch {

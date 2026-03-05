@@ -9,6 +9,7 @@ function createMockSegmentManager() {
     freezeIframe: vi.fn(),
     isDetached: vi.fn().mockReturnValue(false),
     getWindowSize: vi.fn().mockReturnValue({ widthPx: 800, heightPx: 600 }),
+    focusTerminal: vi.fn(),
   } as unknown as SegmentManager;
 }
 
