@@ -4,20 +4,20 @@ import sys
 import threading
 import uuid
 from typing import Any, Callable
-from .protocol import encode_apc, parse_apc
+from .protocol import encode_osc, parse_osc
 from .transport import send_chunked
 from .stdin_reader import StdinReader
 
 
 class Termpaper:
-    """High-level client for the Termpaper APC protocol."""
+    """High-level client for the Termpaper OSC protocol."""
 
     def __init__(self):
         self._handle_counter = 0
         self._client_id = uuid.uuid4().hex[:8]
         self._listeners: dict[str, list[Callable]] = {}
         self._pending_responses: dict[str, tuple[threading.Event, dict | None]] = {}
-        self._stdin_reader = StdinReader(on_apc=self._handle_incoming_apc, _client_id=self._client_id)
+        self._stdin_reader = StdinReader(on_osc=self._handle_incoming_osc, _client_id=self._client_id)
         self._running = False
         atexit.register(self._on_exit)
 
@@ -34,9 +34,9 @@ class Termpaper:
     def set_content(self, html: str, rows: int = 10) -> str:
         """Set iframe HTML content. Returns handle ID."""
         h = self._next_handle()
-        # Send the APC *before* the blank lines.  The terminal frontend
+        # Send the OSC *before* the blank lines.  The terminal frontend
         # registers a marker at the current cursor position when it sees the
-        # APC, then the newlines advance the cursor past the reserved space.
+        # OSC, then the newlines advance the cursor past the reserved space.
         # This ordering guarantees the marker is always placed before the
         # newlines regardless of how the PTY batches the output.
         send_chunked({"a": "set", "h": h, "cid": self._client_id, "r": str(rows)}, html)
@@ -47,8 +47,8 @@ class Termpaper:
     def send(self, name: str, data: Any) -> None:
         """Send a named event with JSON payload to the iframe."""
         payload = json.dumps(data)
-        apc = encode_apc({"a": "event", "n": name}, payload)
-        sys.stdout.write(apc)
+        osc = encode_osc({"a": "event", "n": name}, payload)
+        sys.stdout.write(osc)
         sys.stdout.flush()
 
     def on(self, name: str, callback: Callable | None = None):
@@ -80,8 +80,8 @@ class Termpaper:
         h = self._next_handle()
         event = threading.Event()
         self._pending_responses[h] = (event, None)
-        apc = encode_apc({"a": "size", "h": h})
-        sys.stdout.write(apc)
+        osc = encode_osc({"a": "size", "h": h})
+        sys.stdout.write(osc)
         sys.stdout.flush()
         if not event.wait(timeout):
             self._pending_responses.pop(h, None)
@@ -91,8 +91,8 @@ class Termpaper:
 
     def close(self) -> None:
         """Close and remove the iframe."""
-        apc = encode_apc({"a": "close"})
-        sys.stdout.write(apc)
+        osc = encode_osc({"a": "close"})
+        sys.stdout.write(osc)
         sys.stdout.flush()
 
     def run(self) -> None:
@@ -127,10 +127,10 @@ class Termpaper:
         finally:
             self._stdin_reader.stop()
 
-    def _handle_incoming_apc(self, raw: str) -> None:
-        """Handle an APC sequence received from stdin."""
+    def _handle_incoming_osc(self, raw: str) -> None:
+        """Handle an OSC sequence received from stdin."""
         body = raw[1:] if raw.startswith("T") else raw
-        params, payload = parse_apc(body)
+        params, payload = parse_osc(body)
 
         action = params.get("a")
         if action == "input":

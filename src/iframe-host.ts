@@ -1,5 +1,5 @@
 import { IframeManager } from './iframe-manager';
-import { encodeInputMessage } from './apc-protocol';
+import { encodeInputMessage } from './osc-protocol';
 
 export class IframeHost {
   private _boundHandler: (event: MessageEvent) => void;

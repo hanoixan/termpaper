@@ -1,6 +1,6 @@
 import { TERMPAPER_RUNTIME } from './termpaper-runtime';
 import { SegmentManager } from './segment-manager';
-import { encodeInputMessage } from './apc-protocol';
+import { encodeInputMessage } from './osc-protocol';
 
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none';">`;
 
@@ -21,7 +21,7 @@ export class IframeManager {
       const entry = this.allIframes.get(id);
       if (entry) {
         // Ctrl+C kills the foreground process and returns the prompt.
-        // The dying process sends APC close, but closeIframe() will
+        // The dying process sends OSC close, but closeIframe() will
         // skip the freeze because the iframe is marked as detached.
         this.writeToPty(entry.sessionId, ctrlC);
         this.segmentManager.focusTerminal();

@@ -1,26 +1,26 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ApcParser } from '../../src/apc-parser';
-import { parseApc } from '../../src/apc-protocol';
+import { OscParser } from '../../src/osc-parser';
+import { parseOsc } from '../../src/osc-protocol';
 import { ChunkAssembler } from '../../src/chunk-assembler';
 
-describe('Malformed APC handling', () => {
+describe('Malformed OSC handling', () => {
   it('truncated OSC 7770 (no terminator) is buffered', () => {
-    const parser = new ApcParser();
+    const parser = new OscParser();
     const segments = parser.parse(new TextEncoder().encode('\x1b]7770;Tpartial'));
 
     // No sequence extracted — still buffering
-    expect(segments.filter((s) => s.kind === 'apc')).toEqual([]);
+    expect(segments.filter((s) => s.kind === 'osc')).toEqual([]);
     expect(segments.filter((s) => s.kind === 'data')).toEqual([]);
   });
 
   it('non-7770 OSC is passed through to terminal', () => {
-    const parser = new ApcParser();
+    const parser = new OscParser();
     const segments = parser.parse(
       new TextEncoder().encode('\x1b]0;window title\x07'),
     );
 
     // Parser passes it through to terminal data
-    expect(segments.filter((s) => s.kind === 'apc')).toHaveLength(0);
+    expect(segments.filter((s) => s.kind === 'osc')).toHaveLength(0);
     const data = segments.filter((s) => s.kind === 'data');
     expect(data).toHaveLength(1);
     expect(new TextDecoder().decode((data[0] as any).data)).toBe(
@@ -30,19 +30,19 @@ describe('Malformed APC handling', () => {
 
   it('invalid base64 payload throws on decode', () => {
     expect(() => {
-      parseApc('Ta=set,h=1;!!!notbase64!!!');
+      parseOsc('Ta=set,h=1;!!!notbase64!!!');
     }).toThrow();
   });
 
   it('unknown action is parsed but has no side effects', () => {
-    // parseApc should still parse it
-    const { params, payload } = parseApc('Ta=explode,h=1;cGF5bG9hZA==');
+    // parseOsc should still parse it
+    const { params, payload } = parseOsc('Ta=explode,h=1;cGF5bG9hZA==');
     expect(params.a).toBe('explode');
     expect(payload).toBe('payload');
   });
 
   it('missing handle param is still parseable', () => {
-    const { params, payload } = parseApc('Ta=set;cGF5bG9hZA==');
+    const { params, payload } = parseOsc('Ta=set;cGF5bG9hZA==');
     expect(params.a).toBe('set');
     expect(params.h).toBeUndefined();
     expect(payload).toBe('payload');

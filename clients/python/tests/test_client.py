@@ -7,7 +7,7 @@ from termpaper.client import Termpaper
 
 
 class TestSetContent:
-    def test_emits_apc(self, capsys):
+    def test_emits_osc(self, capsys):
         tp = Termpaper()
         h = tp.set_content("<p>Hello</p>")
         captured = capsys.readouterr()
@@ -15,7 +15,7 @@ class TestSetContent:
         assert "r=10" in captured.out  # default rows
         assert h == "1"
 
-    def test_outputs_blank_lines_before_apc(self, capsys):
+    def test_outputs_blank_lines_before_osc(self, capsys):
         tp = Termpaper()
         tp.set_content("<p>Hello</p>", rows=5)
         captured = capsys.readouterr()
@@ -41,7 +41,7 @@ class TestSetContent:
 
 
 class TestSend:
-    def test_emits_event_apc(self, capsys):
+    def test_emits_event_osc(self, capsys):
         tp = Termpaper()
         tp.send("update", {"value": 42})
         captured = capsys.readouterr()
@@ -50,7 +50,7 @@ class TestSend:
 
 
 class TestClose:
-    def test_emits_close_apc(self, capsys):
+    def test_emits_close_osc(self, capsys):
         tp = Termpaper()
         tp.close()
         captured = capsys.readouterr()
@@ -58,16 +58,16 @@ class TestClose:
 
 
 class TestGetWindowSize:
-    def test_emits_size_apc(self, capsys):
+    def test_emits_size_osc(self, capsys):
         tp = Termpaper()
         # We can't easily test the blocking wait, so just verify
         # the APC is emitted by running in a thread and timing out
         buf = io.StringIO()
         with mock.patch.object(sys, "stdout", buf):
             h = tp._next_handle()
-            from termpaper.protocol import encode_apc
-            apc = encode_apc({"a": "size", "h": h})
-            buf.write(apc)
+            from termpaper.protocol import encode_osc
+            osc = encode_osc({"a": "size", "h": h})
+            buf.write(osc)
         output = buf.getvalue()
         assert "a=size" in output
 
@@ -90,7 +90,7 @@ class TestGetWindowSize:
             import time
             time.sleep(0.05)
             # The handle should be "1" (first call)
-            tp._handle_incoming_apc(
+            tp._handle_incoming_osc(
                 'a=resp,h=1,s=ok;eyJ3aWR0aFB4Ijo4MDAsImhlaWdodFB4Ijo2MDB9'
             )
             t.join(timeout=2.0)

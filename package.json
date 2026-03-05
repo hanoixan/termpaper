@@ -4,11 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview",
+    "dev": "vite --config vite/vite.config.ts",
+    "build": "tsc && vite build --config vite/vite.config.ts",
+    "preview": "vite preview --config vite/vite.config.ts",
     "tauri": "tauri",
-    "test": "vitest run"
+    "test": "vitest run --config vite/vitest.config.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

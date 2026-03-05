@@ -57,6 +57,9 @@ termpaper/
 │   └── conformance.test.ts  #   Cross-language fixture validation
 ├── fixtures/                # Shared JSON test vectors
 ├── e2e/                     # E2E test scenarios
+├── vite/                    # Vite/Vitest config
+│   ├── vite.config.ts
+│   └── vitest.config.ts
 └── index.html               # App shell
 ```
 

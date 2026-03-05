@@ -1,6 +1,6 @@
 import sys
 import random
-from .protocol import encode_apc, encode_payload, encode_params, CHUNK_BUDGET, SEQ_START, SEQ_END
+from .protocol import encode_osc, encode_payload, encode_params, CHUNK_BUDGET, SEQ_START, SEQ_END
 
 
 def generate_tid() -> int:

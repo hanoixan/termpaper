@@ -9,7 +9,7 @@
  * sequences. OSC is reliably passed through by ConPTY.
  *
  * Returns an ordered array of segments so callers can flush terminal data to
- * xterm.js before processing each APC.  This ensures that registerMarker()
+ * xterm.js before processing each OSC.  This ensures that registerMarker()
  * captures the cursor *after* any preceding output (e.g. the shell's Enter
  * echo) has been written.
  */
@@ -32,9 +32,9 @@ const enum State {
 
 export type ParsedSegment =
   | { kind: 'data'; data: Uint8Array }
-  | { kind: 'apc'; content: string };
+  | { kind: 'osc'; content: string };
 
-export class ApcParser {
+export class OscParser {
   private state = State.Normal;
   private oscIdBuffer: number[] = [];
   private oscContentBuffer: number[] = [];
@@ -99,12 +99,12 @@ export class ApcParser {
 
         case State.InTermpaperOsc:
           if (byte === BEL) {
-            // BEL terminates the OSC — flush preceding data, then emit APC
+            // BEL terminates the OSC — flush preceding data, then emit OSC
             flushData();
             const content = new TextDecoder().decode(
               new Uint8Array(this.oscContentBuffer),
             );
-            segments.push({ kind: 'apc', content });
+            segments.push({ kind: 'osc', content });
             this.oscContentBuffer = [];
             this.state = State.Normal;
           } else if (byte === ESC) {
@@ -116,12 +116,12 @@ export class ApcParser {
 
         case State.TermpaperEscapeSeen:
           if (byte === BACKSLASH) {
-            // ST (ESC \) also terminates the OSC — flush preceding data, then emit APC
+            // ST (ESC \) also terminates the OSC — flush preceding data, then emit OSC
             flushData();
             const content = new TextDecoder().decode(
               new Uint8Array(this.oscContentBuffer),
             );
-            segments.push({ kind: 'apc', content });
+            segments.push({ kind: 'osc', content });
             this.oscContentBuffer = [];
             this.state = State.Normal;
           } else {

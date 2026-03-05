@@ -53,6 +53,7 @@ class Editor:
         self.menu_open = False
         self.menu_index = 0
         self.menu_item_index = 0
+        self.pending_menu_action = None
         self.menus = [
             ("File", "f", [
                 ("New", "n", "new"),
@@ -275,7 +276,7 @@ class Editor:
                 self.menu_open = False
             else:
                 self.menu_open = True
-                self.menu_index = 0
+                self.menu_index = -1
                 self.menu_item_index = 0
             return None
 
@@ -506,6 +507,32 @@ class Editor:
 
     def _handle_menu_key(self, key, ctrl):
         """Handle keys while the menu is open. Returns action result."""
+
+        # No dropdown open yet — just the menu bar
+        if self.menu_index < 0:
+            if key in ("ArrowDown", "Enter"):
+                self.menu_index = 0
+                self.menu_item_index = 0
+                return None
+            if key == "ArrowRight":
+                self.menu_index = 0
+                self.menu_item_index = 0
+                return None
+            if key == "ArrowLeft":
+                self.menu_index = len(self.menus) - 1
+                self.menu_item_index = 0
+                return None
+            if len(key) == 1 and not ctrl:
+                lk = key.lower()
+                for idx, (m_name, m_accel, m_items) in enumerate(self.menus):
+                    if m_accel == lk:
+                        self.menu_index = idx
+                        self.menu_item_index = 0
+                        return None
+            # Any other key — close menu bar
+            self.menu_open = False
+            return None
+
         menu_name, menu_accel, items = self.menus[self.menu_index]
 
         if key == "ArrowLeft":
@@ -537,8 +564,9 @@ class Editor:
             # Try current menu items first
             for idx, (item_name, item_accel, action) in enumerate(items):
                 if item_accel == lk:
-                    self.menu_open = False
-                    return self._execute_menu_action(action)
+                    self.menu_item_index = idx
+                    self.pending_menu_action = action
+                    return None
             # Try top-level menus
             for idx, (m_name, m_accel, m_items) in enumerate(self.menus):
                 if m_accel == lk:
@@ -549,6 +577,15 @@ class Editor:
         # Any other key — close menu and ignore
         self.menu_open = False
         return None
+
+    def flush_pending_action(self):
+        """Execute a deferred menu action (after the highlight was rendered)."""
+        if self.pending_menu_action is None:
+            return None
+        action = self.pending_menu_action
+        self.pending_menu_action = None
+        self.menu_open = False
+        return self._execute_menu_action(action)
 
     def _execute_menu_action(self, action):
         """Execute a menu action string. Returns 'quit', 'copy', or None."""
@@ -829,16 +866,18 @@ HTML = """
         if (data.menuOpen && data.menus) {
             menubarEl.classList.add('visible');
             var mhtml = '';
-            var activeMenu = data.menus[data.menuIndex];
-            // Render dropdown for active menu (positioned above menu bar)
-            var dropHtml = '<div class="menu-dropdown" style="left:' + (data.menuIndex * 80) + 'px">';
-            for (var m = 0; m < activeMenu.items.length; m++) {
-                var mi = activeMenu.items[m];
-                var miClass = (m === data.menuItemIndex) ? 'menu-item active' : 'menu-item';
-                dropHtml += '<div class="' + miClass + '">' + underlineAccel(mi.name, mi.accel) + '</div>';
+            // Only render dropdown when a menu is selected (menuIndex >= 0)
+            if (data.menuIndex >= 0 && data.menuIndex < data.menus.length) {
+                var activeMenu = data.menus[data.menuIndex];
+                var dropHtml = '<div class="menu-dropdown" style="left:' + (data.menuIndex * 80) + 'px">';
+                for (var m = 0; m < activeMenu.items.length; m++) {
+                    var mi = activeMenu.items[m];
+                    var miClass = (m === data.menuItemIndex) ? 'menu-item active' : 'menu-item';
+                    dropHtml += '<div class="' + miClass + '">' + underlineAccel(mi.name, mi.accel) + '</div>';
+                }
+                dropHtml += '</div>';
+                mhtml += dropHtml;
             }
-            dropHtml += '</div>';
-            mhtml += dropHtml;
             // Render top-level menu items
             for (var t = 0; t < data.menus.length; t++) {
                 var tm = data.menus[t];
@@ -1004,6 +1043,32 @@ def main():
     def on_ready(data):
         send_view()
 
+    def _handle_quit():
+        if editor.dirty:
+            try:
+                import tkinter as tk
+                from tkinter import messagebox
+                root = tk.Tk()
+                root.withdraw()
+                root.attributes("-topmost", True)
+                answer = messagebox.askyesnocancel(
+                    "Unsaved Changes",
+                    "Save changes before quitting?",
+                )
+                root.destroy()
+                if answer is None:
+                    # Cancel — don't quit
+                    send_view()
+                    return
+                if answer:
+                    if not editor.save():
+                        send_view()
+                        return
+            except ImportError:
+                pass
+        tp.close()
+        tp._running = False
+
     @tp.on("key")
     def on_key(data):
         try:
@@ -1012,32 +1077,22 @@ def main():
             send_view()
             return
         if result == "quit":
-            if editor.dirty:
-                try:
-                    import tkinter as tk
-                    from tkinter import messagebox
-                    root = tk.Tk()
-                    root.withdraw()
-                    root.attributes("-topmost", True)
-                    answer = messagebox.askyesnocancel(
-                        "Unsaved Changes",
-                        "Save changes before quitting?",
-                    )
-                    root.destroy()
-                    if answer is None:
-                        # Cancel — don't quit
-                        send_view()
-                        return
-                    if answer:
-                        if not editor.save():
-                            send_view()
-                            return
-                except ImportError:
-                    pass
-            tp.close()
-            tp._running = False
+            _handle_quit()
             return
         send_view()
+        # If a menu accelerator was pressed, the highlight is now visible.
+        # After a short delay, execute the deferred action.
+        if editor.pending_menu_action is not None:
+            import threading
+            def _deferred():
+                import time
+                time.sleep(0.12)
+                result = editor.flush_pending_action()
+                if result == "quit":
+                    _handle_quit()
+                    return
+                send_view()
+            threading.Thread(target=_deferred, daemon=True).start()
 
     @tp.on("paste")
     def on_paste(data):

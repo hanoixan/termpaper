@@ -1,8 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { createTerminal } from './terminal';
-import { ApcParser, ParsedSegment } from './apc-parser';
-import { decodePayload, decodePayloadSync, parseApcParams } from './apc-protocol';
+import { OscParser, ParsedSegment } from './osc-parser';
+import { decodePayload, decodePayloadSync, parseOscParams } from './osc-protocol';
 import { ChunkAssembler } from './chunk-assembler';
 import { SegmentManager } from './segment-manager';
 import { IframeManager } from './iframe-manager';
@@ -26,7 +26,7 @@ async function main() {
     await invoke('send_to_input_channel', { sessionId: sid, clientId, data: Array.from(data) });
   };
 
-  const parser = new ApcParser();
+  const parser = new OscParser();
   const iframeManager = new IframeManager(segmentManager, writeToPty, sendToInputChannel);
   new IframeHost(sendToInputChannel, iframeManager);
 
@@ -39,12 +39,12 @@ async function main() {
   // Register listeners BEFORE creating the session so no early PTY output is lost.
   let currentSessionId = '';
 
-  function handleApc(apcRaw: string): Promise<void> | undefined {
-    const body = apcRaw.startsWith('T') ? apcRaw.slice(1) : apcRaw;
+  function handleOsc(oscRaw: string): Promise<void> | undefined {
+    const body = oscRaw.startsWith('T') ? oscRaw.slice(1) : oscRaw;
     const semiIdx = body.indexOf(';');
     const paramStr = semiIdx !== -1 ? body.slice(0, semiIdx) : body;
     const rawBase64 = semiIdx !== -1 ? body.slice(semiIdx + 1) : '';
-    const params = parseApcParams(paramStr);
+    const params = parseOscParams(paramStr);
 
     invoke('mark_opted_in', { sessionId: currentSessionId });
 
@@ -67,16 +67,16 @@ async function main() {
   }
 
   /** Process segments in order, flushing terminal data to xterm.js before
-   *  each APC so that registerMarker() captures the correct cursor position. */
+   *  each OSC so that registerMarker() captures the correct cursor position. */
   function processSegments(segments: ParsedSegment[], startIdx: number): void {
     for (let i = startIdx; i < segments.length; i++) {
       const seg = segments[i];
       if (seg.kind === 'data') {
         terminal.write(seg.data);
       } else {
-        const asyncOp = handleApc(seg.content);
+        const asyncOp = handleOsc(seg.content);
         if (asyncOp) {
-          // Compressed APC — defer remaining segments until decompression
+          // Compressed OSC — defer remaining segments until decompression
           // completes so the marker is registered at the right position.
           const remaining = i + 1;
           asyncOp.then(() => processSegments(segments, remaining));

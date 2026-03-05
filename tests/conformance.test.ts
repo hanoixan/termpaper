@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { parseApcParams, parseApc, encodeApc } from '../src/apc-protocol';
+import { parseOscParams, parseOsc, encodeOsc } from '../src/osc-protocol';
 
 const fixturesDir = resolve(__dirname, '..', 'fixtures');
 
@@ -9,7 +9,7 @@ function loadFixture(name: string) {
   return JSON.parse(readFileSync(resolve(fixturesDir, name), 'utf-8'));
 }
 
-interface ApcVector {
+interface OscVector {
   name: string;
   wire: string;
   params: Record<string, string>;
@@ -24,13 +24,13 @@ interface ChunkedVector {
   expected_payload: string;
 }
 
-describe('Cross-language APC conformance', () => {
-  const vectors: ApcVector[] = loadFixture('apc-encode-decode.json');
+describe('Cross-language OSC conformance', () => {
+  const vectors: OscVector[] = loadFixture('osc-encode-decode.json');
 
   describe('decode matches vectors', () => {
     for (const vector of vectors) {
       it(vector.name, () => {
-        const { params, payload } = parseApc(`T${vector.wire}`);
+        const { params, payload } = parseOsc(`T${vector.wire}`);
         expect(params).toEqual(vector.params);
         if (vector.payload === null) {
           expect(payload).toBeNull();
@@ -44,11 +44,11 @@ describe('Cross-language APC conformance', () => {
   describe('encode matches vectors (uncompressed)', () => {
     for (const vector of vectors.filter((v) => !v.compressed)) {
       it(vector.name, () => {
-        const encoded = encodeApc(vector.params, vector.payload ?? undefined);
+        const encoded = encodeOsc(vector.params, vector.payload ?? undefined);
         // Verify it round-trips
         // Strip OSC envelope: \x1b]7770; prefix and \x07 suffix
         const body = encoded.slice(7, -1); // strip \x1b]7770; and \x07
-        const { params, payload } = parseApc(body);
+        const { params, payload } = parseOsc(body);
         expect(params).toEqual(vector.params);
         if (vector.payload === null) {
           expect(payload).toBeNull();

@@ -23,19 +23,19 @@ export const scenarios = [
     ],
   },
   {
-    name: 'APC set creates visible iframe',
+    name: 'OSC set creates visible iframe',
     steps: [
       'Launch the application',
-      'Run a script that emits APC set with HTML content',
+      'Run a script that emits OSC set with HTML content',
       'Verify an iframe element appears in the DOM',
       'Verify frozen terminal text appears above the iframe',
     ],
   },
   {
-    name: 'APC close removes iframe',
+    name: 'OSC close removes iframe',
     steps: [
-      'Create an iframe via APC set',
-      'Send APC close',
+      'Create an iframe via OSC set',
+      'Send OSC close',
       'Verify the iframe is removed from the DOM',
       'Verify terminal continues to work below',
     ],
@@ -45,7 +45,7 @@ export const scenarios = [
     steps: [
       'Create an iframe with a button',
       'Click the button in the iframe',
-      'Verify APC input event is received by the PTY process',
+      'Verify OSC input event is received by the PTY process',
     ],
   },
   {

@@ -18,12 +18,12 @@ class StdinReader:
 
     The TCP port is provided by the Termpaper host via the TERMPAPER_INPUT_PORT
     environment variable.  Messages arrive newline-delimited over TCP and are
-    delivered to the on_apc callback.  Regular stdin input is buffered for the
+    delivered to the on_osc callback.  Regular stdin input is buffered for the
     application.
     """
 
-    def __init__(self, on_apc: Callable[[str], None], _stdin=None, _tcp_port: int | None = None, _client_id: str | None = None):
-        self.on_apc = on_apc
+    def __init__(self, on_osc: Callable[[str], None], _stdin=None, _tcp_port: int | None = None, _client_id: str | None = None):
+        self.on_osc = on_osc
         self.input_buffer: deque[str] = deque()
         self._stdin = _stdin or sys.stdin
         self._stop = threading.Event()
@@ -84,7 +84,7 @@ class StdinReader:
                     line, buf = buf.split(b"\n", 1)
                     text = line.decode("utf-8", errors="replace")
                     if text:
-                        self.on_apc(text)
+                        self.on_osc(text)
             except OSError:
                 break
 
@@ -112,7 +112,7 @@ class StdinReader:
                 if escape_seen:
                     escape_seen = False
                     if ch == "\\":
-                        self.on_apc(osc_buf)
+                        self.on_osc(osc_buf)
                         osc_buf = ""
                         in_osc = False
                     else:
@@ -120,7 +120,7 @@ class StdinReader:
                 elif ch == ESC:
                     escape_seen = True
                 elif ch == BEL:
-                    self.on_apc(osc_buf)
+                    self.on_osc(osc_buf)
                     osc_buf = ""
                     in_osc = False
                 else:

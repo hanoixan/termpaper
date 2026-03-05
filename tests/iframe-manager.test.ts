@@ -363,7 +363,7 @@ describe('IframeManager', () => {
       expect(segmentManager.freezeIframe).not.toHaveBeenCalled();
     });
 
-    it('APC close skips freeze for detached iframes', () => {
+    it('OSC close skips freeze for detached iframes', () => {
       manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
 
       // Simulate the iframe being detached
@@ -373,7 +373,7 @@ describe('IframeManager', () => {
       expect(segmentManager.freezeIframe).not.toHaveBeenCalled();
     });
 
-    it('APC close still freezes non-detached iframes', () => {
+    it('OSC close still freezes non-detached iframes', () => {
       manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
 
       (segmentManager.isDetached as ReturnType<typeof vi.fn>).mockReturnValue(false);

@@ -1,4 +1,4 @@
-import { decodePayload } from './apc-protocol';
+import { decodePayload } from './osc-protocol';
 
 interface PendingTransfer {
   params: Record<string, string>;

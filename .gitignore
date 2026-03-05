@@ -26,3 +26,9 @@ Thumbs.db
 # Environment
 .env
 .env.*
+
+# TypeScript
+*.tsbuildinfo
+
+# Test coverage
+coverage/

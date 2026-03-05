@@ -37,7 +37,7 @@ def decode_payload(b64: str, compressed: bool = False) -> str:
     return raw.decode("utf-8")
 
 
-def encode_apc(params: dict[str, str], payload: str | None = None) -> str:
+def encode_osc(params: dict[str, str], payload: str | None = None) -> str:
     """Build a complete OSC 7770 escape sequence."""
     if payload is not None:
         b64, compressed = encode_payload(payload)
@@ -49,7 +49,7 @@ def encode_apc(params: dict[str, str], payload: str | None = None) -> str:
     return f"{SEQ_START}{param_str}{SEQ_END}"
 
 
-def parse_apc(raw: str) -> tuple[dict[str, str], str | None]:
+def parse_osc(raw: str) -> tuple[dict[str, str], str | None]:
     """Parse a sequence body (content between delimiters) into params and payload."""
     semi_idx = raw.find(";")
     if semi_idx == -1:

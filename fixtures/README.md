@@ -11,13 +11,13 @@ Each fixture file is a JSON array of test vectors. Every vector has:
 
 ## Files
 
-### `apc-encode-decode.json`
+### `osc-encode-decode.json`
 
-Test vectors for APC parameter parsing and payload encode/decode.
+Test vectors for OSC parameter parsing and payload encode/decode.
 
 Each vector:
 - `name` — Description
-- `wire` — The APC body (content between `ESC _T` and `ESC \`)
+- `wire` — The OSC body (content between `ESC ]7770;T` and `BEL`)
 - `params` — Expected parsed parameters (key-value object)
 - `payload` — Expected decoded payload string (or null)
 - `compressed` — Whether the payload is gzip-compressed

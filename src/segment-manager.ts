@@ -100,7 +100,7 @@ export class SegmentManager {
   insertIframe(id: string, iframe: HTMLIFrameElement, rows: number): void {
     // Register the marker inside a write-callback so it captures the cursor
     // AFTER xterm.js has processed any preceding terminal data (e.g. the
-    // shell's Enter echo) that was queued before the APC was handled, but
+    // shell's Enter echo) that was queued before the OSC was handled, but
     // BEFORE the trailing newlines that reserve screen space.
     this.terminal.write('', () => {
       const marker = this.terminal.registerMarker(0);

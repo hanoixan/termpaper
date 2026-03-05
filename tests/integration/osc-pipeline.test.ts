@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ApcParser } from '../../src/apc-parser';
-import { parseApc, encodeApc } from '../../src/apc-protocol';
+import { OscParser } from '../../src/osc-parser';
+import { parseOsc, encodeOsc } from '../../src/osc-protocol';
 import { ChunkAssembler } from '../../src/chunk-assembler';
 import { SegmentManager } from '../../src/segment-manager';
 import { IframeManager } from '../../src/iframe-manager';
@@ -34,11 +34,11 @@ function createMockTerminal() {
   } as any;
 }
 
-describe('APC Pipeline Integration', () => {
+describe('OSC Pipeline Integration', () => {
   let root: HTMLElement;
   let terminal: any;
   let segmentManager: SegmentManager;
-  let parser: ApcParser;
+  let parser: OscParser;
   let assembler: ChunkAssembler;
   let manager: IframeManager;
   let writeToPty: ReturnType<typeof vi.fn>;
@@ -74,7 +74,7 @@ describe('APC Pipeline Integration', () => {
       (tid, msg) => console.warn(`Chunk error [${tid}]: ${msg}`),
     );
 
-    parser = new ApcParser();
+    parser = new OscParser();
   });
 
   function feedRawBytes(data: string) {
@@ -85,9 +85,9 @@ describe('APC Pipeline Integration', () => {
       if (seg.kind === 'data') {
         terminal.write(seg.data);
       } else {
-        const apcRaw = seg.content;
+        const oscRaw = seg.content;
         // Extract params string and raw base64 without decoding
-        const body = apcRaw.startsWith('T') ? apcRaw.slice(1) : apcRaw;
+        const body = oscRaw.startsWith('T') ? oscRaw.slice(1) : oscRaw;
         const semiIdx = body.indexOf(';');
         const paramStr = semiIdx !== -1 ? body.slice(0, semiIdx) : body;
         const rawBase64 = semiIdx !== -1 ? body.slice(semiIdx + 1) : '';
@@ -105,7 +105,7 @@ describe('APC Pipeline Integration', () => {
           assembler.addChunk(params, rawBase64);
         } else {
           // For non-chunked, decode payload normally
-          const { params: fullParams, payload } = parseApc(apcRaw);
+          const { params: fullParams, payload } = parseOsc(oscRaw);
           manager.handleAction('test-session', fullParams, payload);
         }
       }
@@ -140,7 +140,7 @@ describe('APC Pipeline Integration', () => {
     expect(completedActions).toHaveLength(1);
   });
 
-  it('writes data before APC before handling APC', () => {
+  it('writes data before OSC before handling OSC', () => {
     const writeOrder: string[] = [];
     terminal.write = vi.fn((_data: any, cb?: () => void) => {
       writeOrder.push('write');
@@ -148,15 +148,15 @@ describe('APC Pipeline Integration', () => {
     });
     const origHandleAction = manager.handleAction;
     manager.handleAction = (...args: any) => {
-      writeOrder.push('apc');
+      writeOrder.push('osc');
       return (origHandleAction as any).apply(manager, args);
     };
 
     feedRawBytes(`\r\n${OSC_START}Ta=set,h=1,cid=abc12345,r=5;SGVsbG8=${BEL}\n\n\n\n\n`);
 
-    // Data("\r\n") should be written before APC is handled
+    // Data("\r\n") should be written before OSC is handled
     expect(writeOrder[0]).toBe('write');
-    expect(writeOrder[1]).toBe('apc');
+    expect(writeOrder[1]).toBe('osc');
     expect(writeOrder[2]).toBe('write');
   });
 

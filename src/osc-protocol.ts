@@ -1,5 +1,5 @@
 /**
- * Termpaper APC protocol encoder/decoder.
+ * Termpaper OSC protocol encoder/decoder.
  *
  * Wire format uses OSC 7770 for transport (ConPTY-safe):
  *   ESC ] 7770 ; T <params> ; <base64> BEL
@@ -12,7 +12,7 @@
 const OSC_START = '\x1b]7770;T';
 const OSC_END = '\x07'; // BEL
 
-export function parseApcParams(raw: string): Record<string, string> {
+export function parseOscParams(raw: string): Record<string, string> {
   const params: Record<string, string> = {};
   for (const pair of raw.split(',')) {
     const eqIdx = pair.indexOf('=');
@@ -24,23 +24,23 @@ export function parseApcParams(raw: string): Record<string, string> {
 }
 
 /**
- * Parse a complete APC message into params and decoded payload.
+ * Parse a complete OSC message into params and decoded payload.
  *
  * **Limitation:** Throws on compressed payloads (`z=1`). Callers must detect
  * `params.z === '1'` beforehand and use the async `decodePayload()` path instead.
  */
-export function parseApc(apcContent: string): {
+export function parseOsc(oscContent: string): {
   params: Record<string, string>;
   payload: string | null;
 } {
-  const body = apcContent.startsWith('T') ? apcContent.slice(1) : apcContent;
+  const body = oscContent.startsWith('T') ? oscContent.slice(1) : oscContent;
 
   const semiIdx = body.indexOf(';');
   if (semiIdx === -1) {
-    return { params: parseApcParams(body), payload: null };
+    return { params: parseOscParams(body), payload: null };
   }
 
-  const params = parseApcParams(body.slice(0, semiIdx));
+  const params = parseOscParams(body.slice(0, semiIdx));
   const base64Payload = body.slice(semiIdx + 1);
 
   if (params.z === '1') {
@@ -97,7 +97,7 @@ export function encodePayload(data: string): string {
   return btoa(data);
 }
 
-export function encodeApc(
+export function encodeOsc(
   params: Record<string, string>,
   payload?: string,
 ): string {
