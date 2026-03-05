@@ -7,6 +7,11 @@
  * Non-7770 OSC sequences are passed through to the terminal unchanged.
  * Originally this used APC (ESC _), but Windows ConPTY silently consumes APC
  * sequences. OSC is reliably passed through by ConPTY.
+ *
+ * Returns an ordered array of segments so callers can flush terminal data to
+ * xterm.js before processing each APC.  This ensures that registerMarker()
+ * captures the cursor *after* any preceding output (e.g. the shell's Enter
+ * echo) has been written.
  */
 
 const ESC = 0x1b;
@@ -25,14 +30,25 @@ const enum State {
   TermpaperEscapeSeen,
 }
 
+export type ParsedSegment =
+  | { kind: 'data'; data: Uint8Array }
+  | { kind: 'apc'; content: string };
+
 export class ApcParser {
   private state = State.Normal;
   private oscIdBuffer: number[] = [];
   private oscContentBuffer: number[] = [];
 
-  parse(data: Uint8Array): { terminalData: Uint8Array; apcSequences: string[] } {
-    const terminalBytes: number[] = [];
-    const apcSequences: string[] = [];
+  parse(data: Uint8Array): ParsedSegment[] {
+    const segments: ParsedSegment[] = [];
+    let terminalBytes: number[] = [];
+
+    const flushData = () => {
+      if (terminalBytes.length > 0) {
+        segments.push({ kind: 'data', data: new Uint8Array(terminalBytes) });
+        terminalBytes = [];
+      }
+    };
 
     for (let i = 0; i < data.length; i++) {
       const byte = data[i];
@@ -83,11 +99,12 @@ export class ApcParser {
 
         case State.InTermpaperOsc:
           if (byte === BEL) {
-            // BEL terminates the OSC
+            // BEL terminates the OSC — flush preceding data, then emit APC
+            flushData();
             const content = new TextDecoder().decode(
               new Uint8Array(this.oscContentBuffer),
             );
-            apcSequences.push(content);
+            segments.push({ kind: 'apc', content });
             this.oscContentBuffer = [];
             this.state = State.Normal;
           } else if (byte === ESC) {
@@ -99,11 +116,12 @@ export class ApcParser {
 
         case State.TermpaperEscapeSeen:
           if (byte === BACKSLASH) {
-            // ST (ESC \) also terminates the OSC
+            // ST (ESC \) also terminates the OSC — flush preceding data, then emit APC
+            flushData();
             const content = new TextDecoder().decode(
               new Uint8Array(this.oscContentBuffer),
             );
-            apcSequences.push(content);
+            segments.push({ kind: 'apc', content });
             this.oscContentBuffer = [];
             this.state = State.Normal;
           } else {
@@ -115,10 +133,10 @@ export class ApcParser {
       }
     }
 
-    return {
-      terminalData: new Uint8Array(terminalBytes),
-      apcSequences,
-    };
+    // Flush any trailing terminal data
+    flushData();
+
+    return segments;
   }
 
   reset(): void {

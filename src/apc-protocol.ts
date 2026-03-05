@@ -8,7 +8,7 @@
  * APC-based protocol. Only the escape sequence delimiters differ.
  */
 
-// OSC 7770 delimiters
+// OSC 7770 delimiters (output direction: child → terminal)
 const OSC_START = '\x1b]7770;T';
 const OSC_END = '\x07'; // BEL
 
@@ -104,4 +104,26 @@ export function encodeApc(
     return `${OSC_START}${paramStr};${base64}${OSC_END}`;
   }
   return `${OSC_START}${paramStr}${OSC_END}`;
+}
+
+/**
+ * Encode a message for the input direction (terminal → child process).
+ * Sent over TCP side-channel, newline-delimited.
+ * Wire format: T <params> ; <base64> LF
+ */
+export function encodeInputMessage(
+  params: Record<string, string>,
+  payload?: string,
+): Uint8Array {
+  const paramStr = Object.entries(params)
+    .map(([k, v]) => `${k}=${v}`)
+    .join(',');
+  let line: string;
+  if (payload) {
+    const base64 = btoa(payload);
+    line = `T${paramStr};${base64}\n`;
+  } else {
+    line = `T${paramStr}\n`;
+  }
+  return new TextEncoder().encode(line);
 }

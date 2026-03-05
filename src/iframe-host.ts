@@ -1,11 +1,11 @@
 import { IframeManager } from './iframe-manager';
-import { encodeApc } from './apc-protocol';
+import { encodeInputMessage } from './apc-protocol';
 
 export class IframeHost {
   private _boundHandler: (event: MessageEvent) => void;
 
   constructor(
-    private writeToPty: (sessionId: string, data: Uint8Array) => void,
+    private sendToInputChannel: (sessionId: string, clientId: string, data: Uint8Array) => Promise<void>,
     private iframeManager: IframeManager,
   ) {
     this._boundHandler = this.handleMessage.bind(this);
@@ -20,15 +20,15 @@ export class IframeHost {
     if (typeof name === 'string' && name.startsWith('_')) return;
 
     // Find which session owns this iframe
-    const sessionId = this.iframeManager.findSessionByWindow(
+    const result = this.iframeManager.findSessionByWindow(
       event.source as Window,
     );
-    if (!sessionId) return;
+    if (!result) return;
 
-    // Build APC input message and write to PTY stdin
+    // Build input message and send over TCP side-channel
     const payload = JSON.stringify(data);
-    const apc = encodeApc({ a: 'input', n: name }, payload);
-    this.writeToPty(sessionId, new TextEncoder().encode(apc));
+    const msg = encodeInputMessage({ a: 'input', n: name }, payload);
+    this.sendToInputChannel(result.sessionId, result.clientId, msg).catch(() => {});
   }
 
   dispose(): void {

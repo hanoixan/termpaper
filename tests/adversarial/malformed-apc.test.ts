@@ -6,22 +6,24 @@ import { ChunkAssembler } from '../../src/chunk-assembler';
 describe('Malformed APC handling', () => {
   it('truncated OSC 7770 (no terminator) is buffered', () => {
     const parser = new ApcParser();
-    const result = parser.parse(new TextEncoder().encode('\x1b]7770;Tpartial'));
+    const segments = parser.parse(new TextEncoder().encode('\x1b]7770;Tpartial'));
 
     // No sequence extracted — still buffering
-    expect(result.apcSequences).toEqual([]);
-    expect(result.terminalData.length).toBe(0);
+    expect(segments.filter((s) => s.kind === 'apc')).toEqual([]);
+    expect(segments.filter((s) => s.kind === 'data')).toEqual([]);
   });
 
   it('non-7770 OSC is passed through to terminal', () => {
     const parser = new ApcParser();
-    const result = parser.parse(
+    const segments = parser.parse(
       new TextEncoder().encode('\x1b]0;window title\x07'),
     );
 
     // Parser passes it through to terminal data
-    expect(result.apcSequences).toHaveLength(0);
-    expect(new TextDecoder().decode(result.terminalData)).toBe(
+    expect(segments.filter((s) => s.kind === 'apc')).toHaveLength(0);
+    const data = segments.filter((s) => s.kind === 'data');
+    expect(data).toHaveLength(1);
+    expect(new TextDecoder().decode((data[0] as any).data)).toBe(
       '\x1b]0;window title\x07',
     );
   });

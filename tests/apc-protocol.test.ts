@@ -4,6 +4,7 @@ import {
   parseApc,
   encodeApc,
   encodePayload,
+  encodeInputMessage,
 } from '../src/apc-protocol';
 
 describe('parseApcParams', () => {
@@ -85,6 +86,35 @@ describe('encodeApc', () => {
     expect(params.a).toBe('event');
     expect(params.n).toBe('click');
     expect(decoded).toBe('{"x":10}');
+  });
+});
+
+describe('encodeInputMessage', () => {
+  it('returns Uint8Array with newline-delimited T-prefixed message', () => {
+    const result = encodeInputMessage({ a: 'input', n: 'click' }, '{"x":10}');
+    expect(result).toHaveProperty('byteLength');
+    const text = new TextDecoder().decode(result);
+    expect(text).toMatch(/^T/);
+    expect(text).toContain('a=input');
+    expect(text).toContain('n=click');
+    expect(text).toMatch(/\n$/);
+    // Should NOT contain OSC or SOH delimiters
+    expect(text).not.toContain('\x1b');
+    expect(text).not.toContain('\x07');
+    expect(text).not.toContain('\x01');
+  });
+
+  it('encodes without payload', () => {
+    const result = encodeInputMessage({ a: 'close' });
+    const text = new TextDecoder().decode(result);
+    expect(text).toBe('Ta=close\n');
+  });
+
+  it('base64-encodes payload', () => {
+    const result = encodeInputMessage({ a: 'input', n: 'key' }, 'test');
+    const text = new TextDecoder().decode(result);
+    // "test" → base64 "dGVzdA=="
+    expect(text).toBe('Ta=input,n=key;dGVzdA==\n');
   });
 });
 

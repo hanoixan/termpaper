@@ -1,10 +1,26 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { ApcParser } from '../src/apc-parser';
+import { ApcParser, ParsedSegment } from '../src/apc-parser';
 
 // OSC 7770 envelope helpers
 const OSC_START = '\x1b]7770;';
 const BEL = '\x07';
 const ST = '\x1b\\';
+
+/** Collect all terminal data from segments into a single string. */
+function collectData(segments: ParsedSegment[]): string {
+  const bytes: number[] = [];
+  for (const seg of segments) {
+    if (seg.kind === 'data') {
+      for (const b of seg.data) bytes.push(b);
+    }
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+/** Collect all APC contents from segments. */
+function collectApcs(segments: ParsedSegment[]): string[] {
+  return segments.filter((s) => s.kind === 'apc').map((s) => (s as any).content);
+}
 
 describe('ApcParser (OSC 7770)', () => {
   let parser: ApcParser;
@@ -15,42 +31,42 @@ describe('ApcParser (OSC 7770)', () => {
 
   it('passes through non-OSC data unchanged', () => {
     const input = new TextEncoder().encode('Hello, World!');
-    const { terminalData, apcSequences } = parser.parse(input);
+    const segments = parser.parse(input);
 
-    expect(new TextDecoder().decode(terminalData)).toBe('Hello, World!');
-    expect(apcSequences).toEqual([]);
+    expect(collectData(segments)).toBe('Hello, World!');
+    expect(collectApcs(segments)).toEqual([]);
   });
 
   it('extracts a single OSC 7770 sequence (BEL terminated)', () => {
     const input = new TextEncoder().encode(
       `${OSC_START}Ta=set,h=1;cGF5bG9hZA==${BEL}`,
     );
-    const { terminalData, apcSequences } = parser.parse(input);
+    const segments = parser.parse(input);
 
-    expect(terminalData.length).toBe(0);
-    expect(apcSequences).toEqual(['Ta=set,h=1;cGF5bG9hZA==']);
+    expect(collectData(segments)).toBe('');
+    expect(collectApcs(segments)).toEqual(['Ta=set,h=1;cGF5bG9hZA==']);
   });
 
   it('extracts a single OSC 7770 sequence (ST terminated)', () => {
     const input = new TextEncoder().encode(
       `${OSC_START}Ta=set,h=1;cGF5bG9hZA==${ST}`,
     );
-    const { terminalData, apcSequences } = parser.parse(input);
+    const segments = parser.parse(input);
 
-    expect(terminalData.length).toBe(0);
-    expect(apcSequences).toEqual(['Ta=set,h=1;cGF5bG9hZA==']);
+    expect(collectData(segments)).toBe('');
+    expect(collectApcs(segments)).toEqual(['Ta=set,h=1;cGF5bG9hZA==']);
   });
 
   it('extracts multiple OSC 7770 sequences from one chunk', () => {
     const input = new TextEncoder().encode(
       `${OSC_START}Ta=set,h=1;YQ==${BEL}${OSC_START}Ta=close${BEL}`,
     );
-    const { terminalData, apcSequences } = parser.parse(input);
+    const segments = parser.parse(input);
 
-    expect(terminalData.length).toBe(0);
-    expect(apcSequences).toHaveLength(2);
-    expect(apcSequences[0]).toBe('Ta=set,h=1;YQ==');
-    expect(apcSequences[1]).toBe('Ta=close');
+    expect(collectData(segments)).toBe('');
+    expect(collectApcs(segments)).toHaveLength(2);
+    expect(collectApcs(segments)[0]).toBe('Ta=set,h=1;YQ==');
+    expect(collectApcs(segments)[1]).toBe('Ta=close');
   });
 
   it('handles OSC split across chunk boundaries', () => {
@@ -60,10 +76,10 @@ describe('ApcParser (OSC 7770)', () => {
     const chunk2 = new TextEncoder().encode(full.slice(splitPoint));
 
     const result1 = parser.parse(chunk1);
-    expect(result1.apcSequences).toEqual([]);
+    expect(collectApcs(result1)).toEqual([]);
 
     const result2 = parser.parse(chunk2);
-    expect(result2.apcSequences).toEqual(['Ta=set,h=1;cGF5bG9hZA==']);
+    expect(collectApcs(result2)).toEqual(['Ta=set,h=1;cGF5bG9hZA==']);
   });
 
   it('handles OSC split at ESC boundary for ST terminator', () => {
@@ -72,38 +88,76 @@ describe('ApcParser (OSC 7770)', () => {
     const chunk2 = new TextEncoder().encode('\\rest');
 
     const result1 = parser.parse(chunk1);
-    expect(result1.apcSequences).toEqual([]);
+    expect(collectApcs(result1)).toEqual([]);
 
     const result2 = parser.parse(chunk2);
-    expect(result2.apcSequences).toEqual(['Thello']);
-    expect(new TextDecoder().decode(result2.terminalData)).toBe('rest');
+    expect(collectApcs(result2)).toEqual(['Thello']);
+    expect(collectData(result2)).toBe('rest');
   });
 
   it('passes through ESC followed by non-] byte', () => {
     const input = new TextEncoder().encode('\x1b[32mgreen\x1b[0m');
-    const { terminalData, apcSequences } = parser.parse(input);
+    const segments = parser.parse(input);
 
-    expect(new TextDecoder().decode(terminalData)).toBe('\x1b[32mgreen\x1b[0m');
-    expect(apcSequences).toEqual([]);
+    expect(collectData(segments)).toBe('\x1b[32mgreen\x1b[0m');
+    expect(collectApcs(segments)).toEqual([]);
   });
 
   it('passes through non-7770 OSC sequences to terminal', () => {
     // OSC 0 (set title) should pass through
     const input = new TextEncoder().encode('\x1b]0;My Title\x07');
-    const { terminalData, apcSequences } = parser.parse(input);
+    const segments = parser.parse(input);
 
-    expect(new TextDecoder().decode(terminalData)).toBe('\x1b]0;My Title\x07');
-    expect(apcSequences).toEqual([]);
+    expect(collectData(segments)).toBe('\x1b]0;My Title\x07');
+    expect(collectApcs(segments)).toEqual([]);
   });
 
-  it('handles interleaved terminal data and OSC 7770', () => {
+  it('returns data before APC as a separate segment', () => {
     const input = new TextEncoder().encode(
       `before${OSC_START}Ta=set,h=1;YQ==${BEL}after`,
     );
-    const { terminalData, apcSequences } = parser.parse(input);
+    const segments = parser.parse(input);
 
-    expect(new TextDecoder().decode(terminalData)).toBe('beforeafter');
-    expect(apcSequences).toEqual(['Ta=set,h=1;YQ==']);
+    // Should be: data("before"), apc(...), data("after")
+    expect(segments).toHaveLength(3);
+    expect(segments[0].kind).toBe('data');
+    expect(new TextDecoder().decode((segments[0] as any).data)).toBe('before');
+    expect(segments[1].kind).toBe('apc');
+    expect((segments[1] as any).content).toBe('Ta=set,h=1;YQ==');
+    expect(segments[2].kind).toBe('data');
+    expect(new TextDecoder().decode((segments[2] as any).data)).toBe('after');
+  });
+
+  it('preserves segment ordering for Enter echo + APC + newlines', () => {
+    // Simulates: shell Enter echo, then file contents with APC and trailing newlines
+    const input = new TextEncoder().encode(
+      `\r\n${OSC_START}Ta=set,r=5;YQ==${BEL}\n\n\n\n\n`,
+    );
+    const segments = parser.parse(input);
+
+    // Should be: data("\r\n"), apc(...), data("\n\n\n\n\n")
+    expect(segments).toHaveLength(3);
+    expect(segments[0].kind).toBe('data');
+    expect(new TextDecoder().decode((segments[0] as any).data)).toBe('\r\n');
+    expect(segments[1].kind).toBe('apc');
+    expect(segments[2].kind).toBe('data');
+    expect(new TextDecoder().decode((segments[2] as any).data)).toBe('\n\n\n\n\n');
+  });
+
+  it('passes through SOH byte as regular terminal data', () => {
+    const input = new TextEncoder().encode('before\x01after');
+    const segments = parser.parse(input);
+
+    expect(collectData(segments)).toBe('before\x01after');
+    expect(collectApcs(segments)).toEqual([]);
+  });
+
+  it('passes through caret (^) as regular terminal data', () => {
+    const input = new TextEncoder().encode('a^Bb');
+    const segments = parser.parse(input);
+
+    expect(collectData(segments)).toBe('a^Bb');
+    expect(collectApcs(segments)).toEqual([]);
   });
 
   it('resets state correctly', () => {
@@ -114,10 +168,8 @@ describe('ApcParser (OSC 7770)', () => {
     parser.reset();
 
     // Normal data should pass through
-    const { terminalData, apcSequences } = parser.parse(
-      new TextEncoder().encode('hello'),
-    );
-    expect(new TextDecoder().decode(terminalData)).toBe('hello');
-    expect(apcSequences).toEqual([]);
+    const segments = parser.parse(new TextEncoder().encode('hello'));
+    expect(collectData(segments)).toBe('hello');
+    expect(collectApcs(segments)).toEqual([]);
   });
 });

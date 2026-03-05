@@ -1,18 +1,43 @@
 import { TERMPAPER_RUNTIME } from './termpaper-runtime';
 import { SegmentManager } from './segment-manager';
-import { encodeApc } from './apc-protocol';
+import { encodeInputMessage } from './apc-protocol';
 
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none';">`;
 
 export class IframeManager {
   private nextIframeId = 0;
-  private allIframes = new Map<string, { element: HTMLIFrameElement; sessionId: string }>();
+  private allIframes = new Map<string, { element: HTMLIFrameElement; sessionId: string; clientId: string }>();
   private activeBySession = new Map<string, string>(); // sessionId → iframeId
 
   constructor(
     private segmentManager: SegmentManager,
     private writeToPty: (sessionId: string, data: Uint8Array) => void,
-  ) {}
+    private sendToInputChannel: (sessionId: string, clientId: string, data: Uint8Array) => Promise<void> = async () => {},
+  ) {
+    const encoder = new TextEncoder();
+    const ctrlC = encoder.encode('\x03');
+
+    segmentManager.onBackground = (id) => {
+      const entry = this.allIframes.get(id);
+      if (entry) {
+        // Ctrl+C kills the foreground process and returns the prompt.
+        // The dying process sends APC close, but closeIframe() will
+        // skip the freeze because the iframe is marked as detached.
+        this.writeToPty(entry.sessionId, ctrlC);
+        this.segmentManager.focusTerminal();
+      }
+    };
+
+    segmentManager.onKill = (id) => {
+      const entry = this.allIframes.get(id);
+      if (entry) {
+        // Process is still running (not yet detached) — Ctrl+C to kill it.
+        this.writeToPty(entry.sessionId, ctrlC);
+        this.activeBySession.delete(entry.sessionId);
+        this.segmentManager.focusTerminal();
+      }
+    };
+  }
 
   handleAction(
     sessionId: string,
@@ -54,14 +79,16 @@ export class IframeManager {
     iframe.srcdoc = srcdoc;
 
     const rows = parseInt(params.r, 10) || 10;
+    const clientId = params.cid || '';
     this.segmentManager.insertIframe(iframeId, iframe, rows);
-    this.allIframes.set(iframeId, { element: iframe, sessionId });
+    this.allIframes.set(iframeId, { element: iframe, sessionId, clientId });
     this.activeBySession.set(sessionId, iframeId);
 
     iframe.addEventListener(
       'load',
       () => {
-        this.sendResponse(sessionId, params.h, 'ok', { event: 'loaded' });
+        this.sendResponse(sessionId, params.h, 'ok', { event: 'loaded' }, clientId);
+        iframe.contentWindow?.focus();
       },
       { once: true },
     );
@@ -70,8 +97,13 @@ export class IframeManager {
   private closeIframe(sessionId: string): void {
     const activeId = this.activeBySession.get(sessionId);
     if (activeId !== undefined) {
-      this.segmentManager.freezeIframe(activeId);
+      // If the iframe was detached (user clicked &), the iframe should
+      // stay alive — don't freeze it.  Just remove the active mapping.
+      if (!this.segmentManager.isDetached(activeId)) {
+        this.segmentManager.freezeIframe(activeId);
+      }
       this.activeBySession.delete(sessionId);
+      this.segmentManager.focusTerminal();
     }
   }
 
@@ -89,11 +121,11 @@ export class IframeManager {
     }
   }
 
-  findSessionByWindow(source: Window): string | undefined {
+  findSessionByWindow(source: Window): { sessionId: string; clientId: string } | undefined {
     for (const [sessionId, iframeId] of this.activeBySession) {
       const entry = this.allIframes.get(iframeId);
       if (entry && entry.element.contentWindow === source) {
-        return sessionId;
+        return { sessionId, clientId: entry.clientId };
       }
     }
     return undefined;
@@ -101,7 +133,9 @@ export class IframeManager {
 
   private sendSizeResponse(sessionId: string, handle: string | undefined): void {
     const size = this.segmentManager.getWindowSize();
-    this.sendResponse(sessionId, handle, 'ok', size);
+    const activeId = this.activeBySession.get(sessionId);
+    const clientId = activeId ? this.allIframes.get(activeId)?.clientId : undefined;
+    this.sendResponse(sessionId, handle, 'ok', size, clientId);
   }
 
   private sendResponse(
@@ -109,11 +143,12 @@ export class IframeManager {
     handle: string | undefined,
     status: string,
     data?: object,
+    clientId?: string,
   ): void {
     if (!handle) return;
     const payload = data ? JSON.stringify(data) : undefined;
-    const apc = encodeApc({ a: 'resp', h: handle, s: status }, payload);
-    this.writeToPty(sessionId, new TextEncoder().encode(apc));
+    const msg = encodeInputMessage({ a: 'resp', h: handle, s: status }, payload);
+    this.sendToInputChannel(sessionId, clientId || '', msg).catch(() => {});
   }
 
   dispose(): void {

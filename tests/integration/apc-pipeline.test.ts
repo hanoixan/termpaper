@@ -79,40 +79,41 @@ describe('APC Pipeline Integration', () => {
 
   function feedRawBytes(data: string) {
     const raw = new TextEncoder().encode(data);
-    const { terminalData, apcSequences } = parser.parse(raw);
+    const segments = parser.parse(raw);
 
-    if (terminalData.length > 0) {
-      terminal.write(terminalData);
-    }
-
-    for (const apcRaw of apcSequences) {
-      // Extract params string and raw base64 without decoding
-      const body = apcRaw.startsWith('T') ? apcRaw.slice(1) : apcRaw;
-      const semiIdx = body.indexOf(';');
-      const paramStr = semiIdx !== -1 ? body.slice(0, semiIdx) : body;
-      const rawBase64 = semiIdx !== -1 ? body.slice(semiIdx + 1) : '';
-
-      // Parse params only (no payload decode)
-      const params: Record<string, string> = {};
-      for (const pair of paramStr.split(',')) {
-        const eqIdx = pair.indexOf('=');
-        if (eqIdx !== -1) {
-          params[pair.slice(0, eqIdx)] = pair.slice(eqIdx + 1);
-        }
-      }
-
-      if (params.tid !== undefined) {
-        assembler.addChunk(params, rawBase64);
+    for (const seg of segments) {
+      if (seg.kind === 'data') {
+        terminal.write(seg.data);
       } else {
-        // For non-chunked, decode payload normally
-        const { params: fullParams, payload } = parseApc(apcRaw);
-        manager.handleAction('test-session', fullParams, payload);
+        const apcRaw = seg.content;
+        // Extract params string and raw base64 without decoding
+        const body = apcRaw.startsWith('T') ? apcRaw.slice(1) : apcRaw;
+        const semiIdx = body.indexOf(';');
+        const paramStr = semiIdx !== -1 ? body.slice(0, semiIdx) : body;
+        const rawBase64 = semiIdx !== -1 ? body.slice(semiIdx + 1) : '';
+
+        // Parse params only (no payload decode)
+        const params: Record<string, string> = {};
+        for (const pair of paramStr.split(',')) {
+          const eqIdx = pair.indexOf('=');
+          if (eqIdx !== -1) {
+            params[pair.slice(0, eqIdx)] = pair.slice(eqIdx + 1);
+          }
+        }
+
+        if (params.tid !== undefined) {
+          assembler.addChunk(params, rawBase64);
+        } else {
+          // For non-chunked, decode payload normally
+          const { params: fullParams, payload } = parseApc(apcRaw);
+          manager.handleAction('test-session', fullParams, payload);
+        }
       }
     }
   }
 
   it('routes a single set action to iframe-manager', () => {
-    feedRawBytes(`${OSC_START}Ta=set,h=1,r=5;SGVsbG8=${BEL}`);
+    feedRawBytes(`${OSC_START}Ta=set,h=1,cid=abc12345,r=5;SGVsbG8=${BEL}`);
 
     expect(completedActions).toHaveLength(1);
     expect(completedActions[0].params.a).toBe('set');
@@ -129,16 +130,38 @@ describe('APC Pipeline Integration', () => {
   });
 
   it('handles mixed OSC and terminal data', () => {
-    feedRawBytes(`before${OSC_START}Ta=set,h=1,r=5;SGVsbG8=${BEL}after`);
+    feedRawBytes(`before${OSC_START}Ta=set,h=1,cid=abc12345,r=5;SGVsbG8=${BEL}after`);
 
-    expect(terminal.write).toHaveBeenCalled();
-    const written = terminal.write.mock.calls[0][0];
-    expect(new TextDecoder().decode(written)).toBe('beforeafter');
+    // terminal.write is called for "before", the empty write from insertIframe, and "after"
+    const textWrites = terminal.write.mock.calls
+      .filter((c: any) => c[0] instanceof Uint8Array || (typeof c[0] === 'string' && c[0].length > 0))
+      .map((c: any) => typeof c[0] === 'string' ? c[0] : new TextDecoder().decode(c[0]));
+    expect(textWrites).toEqual(['before', 'after']);
     expect(completedActions).toHaveLength(1);
   });
 
+  it('writes data before APC before handling APC', () => {
+    const writeOrder: string[] = [];
+    terminal.write = vi.fn((_data: any, cb?: () => void) => {
+      writeOrder.push('write');
+      if (cb) cb();
+    });
+    const origHandleAction = manager.handleAction;
+    manager.handleAction = (...args: any) => {
+      writeOrder.push('apc');
+      return (origHandleAction as any).apply(manager, args);
+    };
+
+    feedRawBytes(`\r\n${OSC_START}Ta=set,h=1,cid=abc12345,r=5;SGVsbG8=${BEL}\n\n\n\n\n`);
+
+    // Data("\r\n") should be written before APC is handled
+    expect(writeOrder[0]).toBe('write');
+    expect(writeOrder[1]).toBe('apc');
+    expect(writeOrder[2]).toBe('write');
+  });
+
   it('handles OSC split across PTY chunks', () => {
-    const full = `${OSC_START}Ta=set,h=1,r=5;SGVsbG8=${BEL}`;
+    const full = `${OSC_START}Ta=set,h=1,cid=abc12345,r=5;SGVsbG8=${BEL}`;
     const mid = Math.floor(full.length / 2);
 
     feedRawBytes(full.slice(0, mid));
@@ -154,7 +177,7 @@ describe('APC Pipeline Integration', () => {
     const mid = Math.ceil(b64.length / 2);
 
     feedRawBytes(
-      `${OSC_START}Ta=set,h=1,r=5,tid=42,ci=0,m=1;${b64.slice(0, mid)}${BEL}`,
+      `${OSC_START}Ta=set,h=1,cid=abc12345,r=5,tid=42,ci=0,m=1;${b64.slice(0, mid)}${BEL}`,
     );
     expect(completedActions).toHaveLength(0);
 
@@ -168,7 +191,7 @@ describe('APC Pipeline Integration', () => {
   it('handles rapid set/close cycling', () => {
     for (let i = 0; i < 10; i++) {
       const payload = btoa(`<p>Content ${i}</p>`);
-      feedRawBytes(`${OSC_START}Ta=set,h=${i},r=5;${payload}${BEL}`);
+      feedRawBytes(`${OSC_START}Ta=set,h=${i},cid=abc12345,r=5;${payload}${BEL}`);
       feedRawBytes(`${OSC_START}Ta=close${BEL}`);
     }
 

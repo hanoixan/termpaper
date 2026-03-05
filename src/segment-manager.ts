@@ -8,18 +8,24 @@ interface TrackedIframe {
   renderDisposable: IDisposable;
   rows: number;
   maximized: boolean;
+  detached: boolean;
   reposition: () => void;
   toggleButton: HTMLButtonElement;
+  bgButton: HTMLButtonElement;
 }
 
 const CHEVRON_UP = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>';
 const CHEVRON_DOWN = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+const AMPERSAND_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24"><text x="12" y="18" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold" fill="#cdd6f4">&amp;</text></svg>';
+const X_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
 export class SegmentManager {
   private iframes = new Map<string, TrackedIframe>();
   private root: HTMLElement;
   private activeContainer: HTMLElement;
   private terminal!: Terminal;
+  onBackground?: (id: string) => void;
+  onKill?: (id: string) => void;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -74,13 +80,13 @@ export class SegmentManager {
   }
 
   insertIframe(id: string, iframe: HTMLIFrameElement, rows: number): void {
-    // The APC is now sent *before* the blank newlines, so at this point
-    // the cursor is at the line where the iframe should start.  We flush
-    // pending xterm writes, then place the marker at the current cursor.
+    // Register the marker inside a write-callback so it captures the cursor
+    // AFTER xterm.js has processed any preceding terminal data (e.g. the
+    // shell's Enter echo) that was queued before the APC was handled, but
+    // BEFORE the trailing newlines that reserve screen space.
     this.terminal.write('', () => {
       const marker = this.terminal.registerMarker(0);
       if (!marker) return;
-
       const rowHeight = this.getRowHeight();
       const screen = this.root.querySelector('.xterm-screen');
       if (!screen) return;
@@ -107,7 +113,7 @@ export class SegmentManager {
       Object.assign(toggleButton.style, {
         position: 'absolute',
         top: '2px',
-        right: '2px',
+        right: '24px',
         width: '20px',
         height: '20px',
         zIndex: '1',
@@ -125,14 +131,52 @@ export class SegmentManager {
       toggleButton.addEventListener('click', (e) => {
         e.stopPropagation();
         this.toggleMaximize(id);
+        const entry = this.iframes.get(id);
+        entry?.element.contentWindow?.focus();
       });
       wrapper.appendChild(toggleButton);
 
+      // Detach/kill process button
+      const bgButton = document.createElement('button');
+      bgButton.className = 'termpaper-bg-toggle';
+      bgButton.innerHTML = AMPERSAND_ICON;
+      Object.assign(bgButton.style, {
+        position: 'absolute',
+        top: '2px',
+        right: '2px',
+        width: '20px',
+        height: '20px',
+        zIndex: '1',
+        background: 'rgba(30,30,46,0.7)',
+        border: '1px solid rgba(205,214,244,0.2)',
+        borderRadius: '4px',
+        cursor: 'pointer',
+        opacity: '0',
+        transition: 'opacity 0.15s',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '0',
+      });
+      bgButton.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const entry = this.iframes.get(id);
+        if (!entry) return;
+        if (!entry.detached) {
+          this.detachProcess(id);
+        } else {
+          this.killProcess(id);
+        }
+      });
+      wrapper.appendChild(bgButton);
+
       wrapper.addEventListener('mouseenter', () => {
         toggleButton.style.opacity = '1';
+        bgButton.style.opacity = '1';
       });
       wrapper.addEventListener('mouseleave', () => {
         toggleButton.style.opacity = '0';
+        bgButton.style.opacity = '0';
       });
 
       screen.appendChild(wrapper);
@@ -176,8 +220,10 @@ export class SegmentManager {
         renderDisposable,
         rows,
         maximized: false,
+        detached: false,
         reposition,
         toggleButton,
+        bgButton,
       });
 
       this.terminal.scrollToBottom();
@@ -190,6 +236,31 @@ export class SegmentManager {
     entry.maximized = !entry.maximized;
     entry.toggleButton.innerHTML = entry.maximized ? CHEVRON_DOWN : CHEVRON_UP;
     entry.reposition();
+  }
+
+  private detachProcess(id: string): void {
+    const entry = this.iframes.get(id);
+    if (!entry) return;
+    entry.detached = true;
+    entry.bgButton.innerHTML = X_ICON;
+    this.onBackground?.(id);
+  }
+
+  private killProcess(id: string): void {
+    const entry = this.iframes.get(id);
+    if (!entry) return;
+    if (!entry.detached) {
+      this.onKill?.(id);
+    }
+    this.freezeIframe(id);
+  }
+
+  isDetached(id: string): boolean {
+    return this.iframes.get(id)?.detached ?? false;
+  }
+
+  focusTerminal(): void {
+    this.terminal.focus();
   }
 
   freezeIframe(id: string): void {
@@ -218,7 +289,9 @@ export class SegmentManager {
 
     // Fallback: if the iframe doesn't respond, kill it without a snapshot
     const fallback = setTimeout(() => {
-      window.removeEventListener('message', onResult);
+      try {
+        window.removeEventListener('message', onResult);
+      } catch {}
       this.replaceWithSnapshot(entry, null);
     }, 100);
   }
@@ -230,10 +303,11 @@ export class SegmentManager {
     if (dataUrl) {
       const img = document.createElement('img');
       img.src = dataUrl;
-      img.style.width = '100%';
-      img.style.height = '100%';
       img.style.display = 'block';
-      img.style.objectFit = 'fill';
+      img.style.maxWidth = '100%';
+      img.style.maxHeight = '100%';
+      img.style.margin = '0 auto';
+      entry.wrapper.style.background = '#000';
       entry.wrapper.replaceChild(img, entry.element);
     } else {
       // No capture available — blank out srcdoc to stop JS execution

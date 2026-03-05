@@ -31,7 +31,8 @@ fn write_to_pty(
     data: Vec<u8>,
 ) -> Result<(), String> {
     state.with_session(&session_id, |session| {
-        session.writer.write_all(&data).map_err(|e| e.to_string())
+        session.writer.write_all(&data).map_err(|e| e.to_string())?;
+        session.writer.flush().map_err(|e| e.to_string())
     })?
 }
 
@@ -52,6 +53,18 @@ fn resize_pty(
                 pixel_height: 0,
             })
             .map_err(|e| e.to_string())
+    })?
+}
+
+#[tauri::command]
+fn send_to_input_channel(
+    state: tauri::State<SessionManager>,
+    session_id: String,
+    client_id: String,
+    data: Vec<u8>,
+) -> Result<(), String> {
+    state.with_session(&session_id, |session| {
+        session.send_to_input_channel(&client_id, &data)
     })?
 }
 
@@ -82,6 +95,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             create_session,
             write_to_pty,
+            send_to_input_channel,
             resize_pty,
             close_session,
             mark_opted_in,

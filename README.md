@@ -1,23 +1,63 @@
 # Termpaper
 
-A terminal emulator with inline iframe support, built with Tauri (Rust backend), xterm.js (TypeScript frontend), and a Python client library. Programs running in the terminal can display rich HTML content inline via a custom APC (Application Program Command) protocol.
+A terminal emulator that lets CLI programs render rich HTML inline. Built with [Tauri](https://tauri.app/) (Rust), [xterm.js](https://xtermjs.org/) (TypeScript), and a zero-dependency Python client library.
+
+Programs write a custom OSC escape sequence to stdout; Termpaper intercepts it and displays the HTML payload in a sandboxed iframe positioned over reserved terminal lines. The iframe and the program communicate bidirectionally through the same escape-sequence channel.
+
+## Features
+
+- **Inline iframes** over terminal text, positioned with xterm.js markers and scrollable with the buffer
+- **Bidirectional messaging** between iframe and PTY process (`termpaper.send` / `termpaper.on`)
+- **Maximize/restore** toggle on each iframe (expand to fill the viewport, then shrink back)
+- **Background/kill** controls to suspend a foreground process or terminate a background job
+- **Freeze-to-snapshot** captures a static image of the iframe when the process exits, then removes the live iframe to stop JS execution
+- **Chunked transport** for large payloads (automatic splitting at 4 KB, optional gzip compression above 4 KB)
+- **ConPTY-safe protocol** using OSC 7770 instead of APC, which Windows ConPTY silently drops
+- **Sandbox security** via CSP and `sandbox="allow-scripts"` on every iframe
+- **Cross-language conformance tests** with shared JSON fixtures validated by both TypeScript and Python
 
 ## Prerequisites
 
 - **Node.js** >= 18
 - **Rust** toolchain (install via [rustup](https://rustup.rs/))
-- **Python** >= 3.10 (for the client library)
+- **Python** >= 3.10 (for the client library and examples)
 
 ## Project Structure
 
 ```
-├── src/                  # TypeScript frontend
-├── src-tauri/            # Rust backend (Tauri)
-├── clients/python/       # Python client library
-├── tests/                # TypeScript tests (unit, integration, adversarial)
-├── fixtures/             # Shared cross-language test vectors
-├── e2e/                  # E2E test scenarios
-└── examples/             # Example applications
+termpaper/
+├── src/                     # TypeScript frontend
+│   ├── main.ts              #   App entry point, PTY event loop
+│   ├── terminal.ts          #   xterm.js setup (Cascadia Code, WebGL addon)
+│   ├── apc-parser.ts        #   Byte-level OSC 7770 state machine
+│   ├── apc-protocol.ts      #   Encode/decode params + base64 payloads
+│   ├── chunk-assembler.ts   #   Reassemble multi-chunk messages
+│   ├── iframe-manager.ts    #   Create/close/freeze iframes, route actions
+│   ├── iframe-host.ts       #   postMessage bridge (iframe ↔ PTY)
+│   ├── segment-manager.ts   #   Position wrappers, maximize, bg/kill buttons
+│   └── termpaper-runtime.ts #   JS runtime injected into every iframe srcdoc
+├── src-tauri/               # Rust backend
+│   ├── src/lib.rs           #   Tauri commands (create_session, write_to_pty, …)
+│   ├── src/pty.rs           #   PTY spawn + read loop
+│   ├── src/session.rs       #   Session state manager
+│   └── src/shell.rs         #   Default shell detection
+├── clients/python/          # Python client library (zero dependencies)
+│   └── src/termpaper/
+│       ├── client.py        #   High-level API (Termpaper class)
+│       ├── protocol.py      #   OSC 7770 encoding/decoding
+│       ├── transport.py     #   Chunked message sender
+│       └── stdin_reader.py  #   Background thread for APC responses
+├── examples/                # Example applications
+│   ├── calc.py              #   Scientific calculator
+│   ├── cube.py              #   WebGL spinning cube
+│   └── imgview.py           #   Inline image viewer
+├── tests/                   # TypeScript tests
+│   ├── adversarial/         #   Sandbox escape + malformed input tests
+│   ├── integration/         #   Full APC pipeline tests
+│   └── conformance.test.ts  #   Cross-language fixture validation
+├── fixtures/                # Shared JSON test vectors
+├── e2e/                     # E2E test scenarios
+└── index.html               # App shell
 ```
 
 ## Getting Started
@@ -26,9 +66,8 @@ A terminal emulator with inline iframe support, built with Tauri (Rust backend),
 
 ```bash
 npm install
+cd clients/python && pip install -e .
 ```
-
-This installs the TypeScript/Vite toolchain, xterm.js, and the Tauri CLI.
 
 ### Run in Development Mode
 
@@ -36,7 +75,7 @@ This installs the TypeScript/Vite toolchain, xterm.js, and the Tauri CLI.
 npx tauri dev
 ```
 
-This starts the Vite dev server on `http://localhost:5173` and launches the Tauri desktop window. The terminal will open with your default shell.
+This starts the Vite dev server on `http://localhost:5173` and launches the Tauri desktop window with your default shell.
 
 ### Build for Production
 
@@ -44,26 +83,146 @@ This starts the Vite dev server on `http://localhost:5173` and launches the Taur
 npx tauri build
 ```
 
-The built binary will be in `src-tauri/target/release/`.
+The binary is written to `src-tauri/target/release/`.
+
+## Examples
+
+Install the Python client first, then run examples inside the Termpaper terminal:
+
+```bash
+cd clients/python && pip install -e .
+```
+
+### Scientific Calculator
+
+```bash
+python examples/calc.py -l 12
+```
+
+A fully interactive calculator with keyboard support, trig functions, and a recursive-descent parser (no `eval`).
+
+### Spinning Cube
+
+```bash
+python examples/cube.py -l 15
+```
+
+A WebGL-rendered 3D cube with Catppuccin Mocha face colors, spinning in real time. Press Ctrl+C to freeze it as a static grayscale snapshot.
+
+### Image Viewer
+
+```bash
+pip install Pillow
+python examples/imgview.py photo.png
+```
+
+Displays an image inline via a `data:` URI. Supports PNG, JPG, GIF, WebP, and SVG.
+
+## Protocol
+
+Termpaper uses **OSC 7770** as the transport, which survives Windows ConPTY (unlike APC `0x9F`, which ConPTY silently strips).
+
+### Wire Format
+
+```
+ESC ] 7770 ; T <params> ; <base64-payload> BEL
+```
+
+| Component | Bytes | Description |
+|-----------|-------|-------------|
+| `ESC ]` | `1B 5D` | OSC introducer |
+| `7770` | ASCII | Private-use OSC ID |
+| `;` | `3B` | Delimiter |
+| `T` | `54` | Termpaper prefix |
+| params | ASCII | Comma-separated `key=value` pairs |
+| `;` | `3B` | Delimiter (only if payload follows) |
+| payload | ASCII | Base64-encoded HTML (optionally gzip'd) |
+| `BEL` | `07` | String terminator (or `ESC \`) |
+
+### Parameters
+
+| Key | Values | Description |
+|-----|--------|-------------|
+| `a` | `set`, `close`, `size`, `event`, `input`, `resp` | Action type |
+| `r` | integer | Rows to reserve for the iframe |
+| `h` | string | Request handle for response correlation |
+| `z` | `1` | Payload is gzip-compressed |
+| `tid` | string | Transfer ID for chunked messages |
+| `ci` | integer | Chunk index (0-based) |
+| `m` | `0`, `1` | More chunks follow (`1`) or final chunk (`0`) |
+| `n` | string | Event name |
+
+### Iframe Lifecycle
+
+1. **Client** sends `a=set,r=10` with HTML payload, then writes `r` newlines to reserve space
+2. **Frontend** registers an xterm.js marker, creates a sandboxed iframe with the HTML, positions it over the blank lines
+3. **Client** sends events via `a=event,n=<name>` with JSON payload
+4. **Iframe** responds via `termpaper.send(name, data)` which becomes `a=input,n=<name>` back to the PTY
+5. **Client** sends `a=close` to freeze the iframe (captured as a static image)
+
+## Python Client API
+
+```python
+from termpaper import Termpaper
+
+tp = Termpaper()
+
+# Display HTML inline (height in terminal rows)
+tp.set_content("<h1>Hello</h1>", rows=5)
+
+# Send data to the iframe
+tp.send("update", {"value": 42})
+
+# Listen for events from the iframe
+@tp.on("click")
+def handle_click(data):
+    print("Clicked:", data)
+
+# Query terminal dimensions
+size = tp.get_window_size()  # {"widthPx": 800, "heightPx": 600}
+
+# Block until Ctrl+C, then clean up
+try:
+    tp.run()
+finally:
+    tp.close()
+```
+
+### Iframe-Side Runtime
+
+Every iframe gets a `termpaper` global:
+
+```javascript
+// Send data back to the PTY process
+termpaper.send("result", { answer: 42 });
+
+// Receive data from the PTY process
+termpaper.on("update", function(data) {
+    document.body.textContent = data.value;
+});
+
+// Release focus back to terminal on Escape (enabled by default)
+termpaper.trapEscape(true);
+```
 
 ## Running Tests
 
-### TypeScript Tests
+### TypeScript
 
 ```bash
 npm test
 ```
 
-This runs all tests via Vitest with a jsdom environment. The test suite includes:
+Runs all tests via Vitest with jsdom:
 
 | Directory | Description |
 |-----------|-------------|
 | `tests/*.test.ts` | Unit tests for parser, protocol, assembler, managers |
-| `tests/conformance.test.ts` | Protocol conformance against shared fixtures |
-| `tests/integration/` | Full pipeline integration tests |
-| `tests/adversarial/` | Security and malformed-input tests |
+| `tests/conformance.test.ts` | Protocol conformance against shared JSON fixtures |
+| `tests/integration/` | Full APC pipeline integration tests |
+| `tests/adversarial/` | Sandbox escaping and malformed-input tests |
 
-### Python Tests
+### Python
 
 ```bash
 cd clients/python
@@ -71,7 +230,7 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
-The Python test suite covers the client library: protocol encoding/decoding, chunked transport, stdin reader, client API, and cross-language conformance against the same shared fixtures.
+Covers protocol encoding/decoding, chunked transport, stdin reader, client API, and cross-language conformance against the same shared fixtures.
 
 ### Rust
 
@@ -80,36 +239,18 @@ cd src-tauri
 cargo check
 ```
 
-## Python Client Library
+### E2E
 
-The Python client library lets programs display rich HTML content inside the Termpaper terminal. Install it from the local source:
+E2E tests in `e2e/terminal.spec.ts` require a built Tauri binary and `tauri-driver` on PATH:
 
 ```bash
-cd clients/python
-pip install -e .
+npx tauri build
+# then run with a WebDriver-compatible runner
 ```
 
-### Usage
+## Security Model
 
-```python
-from termpaper import Termpaper
-
-tp = Termpaper()
-
-# Display HTML content inline (height in terminal rows)
-tp.set_content("<h1>Hello</h1><p>World</p>", rows=5)
-
-# Listen for events from the iframe
-@tp.on("click")
-def handle_click(data):
-    print("Clicked:", data)
-
-# Start the event loop (blocks until the iframe is closed)
-tp.run()
-```
-
-See `examples/imgview.py` for a more complete example.
-
-## E2E Tests
-
-E2E tests in `e2e/terminal.spec.ts` require a built Tauri binary and `tauri-driver` on PATH. Build the app first with `npx tauri build`, then run them with a WebDriver-compatible test runner.
+- Iframes use `sandbox="allow-scripts"` (no forms, popups, navigation, or same-origin access)
+- CSP restricts iframes to inline scripts/styles and `data:` images/fonts; all network access is blocked
+- The APC protocol is opt-in: iframes are only created after the session's first APC sequence (`mark_opted_in`)
+- The freeze-to-snapshot mechanism ensures terminated processes cannot continue running JS in the background

@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { createTerminal } from './terminal';
-import { ApcParser } from './apc-parser';
+import { ApcParser, ParsedSegment } from './apc-parser';
 import { decodePayload, parseApc, parseApcParams } from './apc-protocol';
 import { ChunkAssembler } from './chunk-assembler';
 import { SegmentManager } from './segment-manager';
@@ -18,12 +18,17 @@ async function main() {
   segmentManager.init(terminal);
 
   const writeToPty = (sid: string, data: Uint8Array) => {
-    invoke('write_to_pty', { sessionId: sid, data: Array.from(data) });
+    invoke('write_to_pty', { sessionId: sid, data: Array.from(data) })
+      .catch((err) => console.error('[MAIN] writeToPty FAILED:', err));
+  };
+
+  const sendToInputChannel = async (sid: string, clientId: string, data: Uint8Array) => {
+    await invoke('send_to_input_channel', { sessionId: sid, clientId, data: Array.from(data) });
   };
 
   const parser = new ApcParser();
-  const iframeManager = new IframeManager(segmentManager, writeToPty);
-  new IframeHost(writeToPty, iframeManager);
+  const iframeManager = new IframeManager(segmentManager, writeToPty, sendToInputChannel);
+  new IframeHost(sendToInputChannel, iframeManager);
 
   const assembler = new ChunkAssembler(
     (params, payload) =>
@@ -34,45 +39,57 @@ async function main() {
   // Register listeners BEFORE creating the session so no early PTY output is lost.
   let currentSessionId = '';
 
+  function handleApc(apcRaw: string): Promise<void> | undefined {
+    const body = apcRaw.startsWith('T') ? apcRaw.slice(1) : apcRaw;
+    const semiIdx = body.indexOf(';');
+    const paramStr = semiIdx !== -1 ? body.slice(0, semiIdx) : body;
+    const rawBase64 = semiIdx !== -1 ? body.slice(semiIdx + 1) : '';
+    const params = parseApcParams(paramStr);
+
+    invoke('mark_opted_in', { sessionId: currentSessionId });
+
+    if (params.tid !== undefined) {
+      assembler.addChunk(params, rawBase64);
+    } else if (params.z === '1' && rawBase64) {
+      // Compressed non-chunked message — must decompress asynchronously.
+      return decodePayload(rawBase64, true)
+        .then((payload) => {
+          iframeManager.handleAction(currentSessionId, params, payload);
+        })
+        .catch((err) => {
+          console.warn('Decompression failed for non-chunked message:', err);
+        });
+    } else {
+      const { params: fullParams, payload } = parseApc(apcRaw);
+      iframeManager.handleAction(currentSessionId, fullParams, payload);
+    }
+    return undefined;
+  }
+
+  /** Process segments in order, flushing terminal data to xterm.js before
+   *  each APC so that registerMarker() captures the correct cursor position. */
+  function processSegments(segments: ParsedSegment[], startIdx: number): void {
+    for (let i = startIdx; i < segments.length; i++) {
+      const seg = segments[i];
+      if (seg.kind === 'data') {
+        terminal.write(seg.data);
+      } else {
+        const asyncOp = handleApc(seg.content);
+        if (asyncOp) {
+          // Compressed APC — defer remaining segments until decompression
+          // completes so the marker is registered at the right position.
+          const remaining = i + 1;
+          asyncOp.then(() => processSegments(segments, remaining));
+          return;
+        }
+      }
+    }
+  }
+
   await listen<{ session_id: string; data: number[] }>('pty-output', (event) => {
     const raw = new Uint8Array(event.payload.data);
-    const { terminalData, apcSequences } = parser.parse(raw);
-
-    // Process APC sequences BEFORE writing terminal data.  The client
-    // sends the APC (with the iframe content) before the blank newlines
-    // that reserve screen space.  By handling the APC first we register
-    // the iframe marker at the current cursor position — which is always
-    // *before* the newlines — regardless of how the PTY batches output
-    // across events.
-    for (const apcRaw of apcSequences) {
-      const body = apcRaw.startsWith('T') ? apcRaw.slice(1) : apcRaw;
-      const semiIdx = body.indexOf(';');
-      const paramStr = semiIdx !== -1 ? body.slice(0, semiIdx) : body;
-      const rawBase64 = semiIdx !== -1 ? body.slice(semiIdx + 1) : '';
-      const params = parseApcParams(paramStr);
-
-      if (params.tid !== undefined) {
-        assembler.addChunk(params, rawBase64);
-      } else if (params.z === '1' && rawBase64) {
-        // Compressed non-chunked message — must decompress asynchronously.
-        decodePayload(rawBase64, true)
-          .then((payload) => {
-            iframeManager.handleAction(currentSessionId, params, payload);
-          })
-          .catch((err) => {
-            console.warn('Decompression failed for non-chunked message:', err);
-          });
-      } else {
-        const { params: fullParams, payload } = parseApc(apcRaw);
-        iframeManager.handleAction(currentSessionId, fullParams, payload);
-      }
-
-      invoke('mark_opted_in', { sessionId: currentSessionId });
-    }
-
-    if (terminalData.length > 0) {
-      terminal.write(terminalData);
-    }
+    const segments = parser.parse(raw);
+    processSegments(segments, 0);
   });
 
   await listen<{ session_id: string }>('pty-exit', () => {

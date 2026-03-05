@@ -3,16 +3,16 @@ import { IframeHost } from '../src/iframe-host';
 import { IframeManager } from '../src/iframe-manager';
 
 describe('IframeHost', () => {
-  let writeToPty: ReturnType<typeof vi.fn>;
+  let sendToInputChannel: ReturnType<typeof vi.fn>;
   let mockIframeManager: any;
   let host: IframeHost;
 
   beforeEach(() => {
-    writeToPty = vi.fn();
+    sendToInputChannel = vi.fn().mockResolvedValue(undefined);
     mockIframeManager = {
       findSessionByWindow: vi.fn(),
     };
-    host = new IframeHost(writeToPty, mockIframeManager as IframeManager);
+    host = new IframeHost(sendToInputChannel, mockIframeManager as IframeManager);
   });
 
   afterEach(() => {
@@ -23,11 +23,11 @@ describe('IframeHost', () => {
     window.postMessage({ type: 'other', name: 'click', data: {} }, '*');
 
     await new Promise((r) => setTimeout(r, 10));
-    expect(writeToPty).not.toHaveBeenCalled();
+    expect(sendToInputChannel).not.toHaveBeenCalled();
   });
 
   it('ignores _-prefixed internal messages', async () => {
-    mockIframeManager.findSessionByWindow.mockReturnValue('session-1');
+    mockIframeManager.findSessionByWindow.mockReturnValue({ sessionId: 'session-1', clientId: 'abc123' });
 
     window.postMessage(
       { type: 'termpaper', name: '_focus_release' },
@@ -35,7 +35,7 @@ describe('IframeHost', () => {
     );
 
     await new Promise((r) => setTimeout(r, 10));
-    expect(writeToPty).not.toHaveBeenCalled();
+    expect(sendToInputChannel).not.toHaveBeenCalled();
   });
 
   it('ignores messages from unknown source windows', async () => {
@@ -47,35 +47,37 @@ describe('IframeHost', () => {
     );
 
     await new Promise((r) => setTimeout(r, 10));
-    expect(writeToPty).not.toHaveBeenCalled();
+    expect(sendToInputChannel).not.toHaveBeenCalled();
   });
 
-  it('generates APC input for valid termpaper messages', async () => {
-    mockIframeManager.findSessionByWindow.mockReturnValue('session-1');
+  it('sends input message via TCP input channel for valid termpaper messages', async () => {
+    mockIframeManager.findSessionByWindow.mockReturnValue({ sessionId: 'session-1', clientId: 'abc123' });
 
-    // We need to simulate an iframe source. Since postMessage from the same window
-    // has event.source === window, and findSessionByWindow returns 'session-1',
-    // this will trigger the APC generation.
     window.postMessage(
       { type: 'termpaper', name: 'click', data: { x: 10 } },
       '*',
     );
 
     await new Promise((r) => setTimeout(r, 10));
-    expect(writeToPty).toHaveBeenCalledTimes(1);
-    expect(writeToPty.mock.calls[0][0]).toBe('session-1');
+    expect(sendToInputChannel).toHaveBeenCalledTimes(1);
+    expect(sendToInputChannel.mock.calls[0][0]).toBe('session-1');
+    expect(sendToInputChannel.mock.calls[0][1]).toBe('abc123');
 
-    // Verify the written data is a valid APC (Uint8Array or similar typed array)
-    const written = writeToPty.mock.calls[0][1];
+    // Verify the written data uses TCP format (T-prefixed, newline-delimited)
+    const written = sendToInputChannel.mock.calls[0][2];
+    expect(written).toHaveProperty('byteLength');
     const text = new TextDecoder().decode(written);
-    expect(text).toContain('\x1b]7770;T');
+    expect(text).toMatch(/^T/);            // starts with T
     expect(text).toContain('a=input');
     expect(text).toContain('n=click');
-    expect(text).toContain('\x07');
+    expect(text).toMatch(/\n$/);            // ends with newline
+    // Should NOT contain SOH or OSC delimiters
+    expect(text).not.toContain('\x01');
+    expect(text).not.toContain('\x1b');
   });
 
   it('dispose removes the event listener (no more messages processed)', async () => {
-    mockIframeManager.findSessionByWindow.mockReturnValue('session-1');
+    mockIframeManager.findSessionByWindow.mockReturnValue({ sessionId: 'session-1', clientId: 'abc123' });
 
     host.dispose();
 
@@ -85,14 +87,11 @@ describe('IframeHost', () => {
     );
 
     await new Promise((r) => setTimeout(r, 10));
-    expect(writeToPty).not.toHaveBeenCalled();
+    expect(sendToInputChannel).not.toHaveBeenCalled();
   });
 
   it('uses the same bound handler for add and remove (bind fix)', () => {
-    // The _boundHandler should be a single reference stored in the constructor.
-    // This test verifies that dispose correctly removes the listener
-    // (which only works if the same function reference is used).
-    const host2 = new IframeHost(vi.fn(), mockIframeManager);
+    const host2 = new IframeHost(vi.fn().mockResolvedValue(undefined), mockIframeManager);
 
     // Access internal to verify the bound handler exists
     expect((host2 as any)._boundHandler).toBeDefined();

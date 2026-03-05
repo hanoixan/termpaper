@@ -7,6 +7,7 @@ function createMockSegmentManager() {
     insertIframe: vi.fn(),
     removeIframe: vi.fn(),
     freezeIframe: vi.fn(),
+    isDetached: vi.fn().mockReturnValue(false),
     getWindowSize: vi.fn().mockReturnValue({ widthPx: 800, heightPx: 600 }),
   } as unknown as SegmentManager;
 }
@@ -14,14 +15,17 @@ function createMockSegmentManager() {
 describe('IframeManager', () => {
   let segmentManager: ReturnType<typeof createMockSegmentManager>;
   let writeToPty: ReturnType<typeof vi.fn>;
+  let sendToInputChannel: ReturnType<typeof vi.fn>;
   let manager: IframeManager;
 
   beforeEach(() => {
     segmentManager = createMockSegmentManager();
     writeToPty = vi.fn();
+    sendToInputChannel = vi.fn().mockResolvedValue(undefined);
     manager = new IframeManager(
       segmentManager as unknown as SegmentManager,
       writeToPty,
+      sendToInputChannel,
     );
   });
 
@@ -143,21 +147,27 @@ describe('IframeManager', () => {
   });
 
   describe('size action', () => {
-    it('calls getWindowSize and sends response', () => {
+    it('calls getWindowSize and sends response via TCP input channel', () => {
+      // Need an active iframe so the size response can find the clientId
+      manager.handleAction('session-1', { a: 'set', h: '1', cid: 'abc123' }, '<p>Hi</p>');
+      sendToInputChannel.mockClear();
+
       manager.handleAction('session-1', { a: 'size', h: '5' }, null);
 
       expect(segmentManager.getWindowSize).toHaveBeenCalled();
-      expect(writeToPty).toHaveBeenCalled();
-      expect(writeToPty.mock.calls[0][0]).toBe('session-1');
+      expect(sendToInputChannel).toHaveBeenCalled();
+      expect(sendToInputChannel.mock.calls[0][0]).toBe('session-1');
+      expect(sendToInputChannel.mock.calls[0][1]).toBe('abc123');
 
-      const written = new TextDecoder().decode(writeToPty.mock.calls[0][1]);
+      const written = new TextDecoder().decode(sendToInputChannel.mock.calls[0][2]);
       expect(written).toContain('a=resp');
       expect(written).toContain('h=5');
       expect(written).toContain('s=ok');
 
-      // Payload is base64-encoded in wire format; decode it
+      // TCP format: T<params>;<base64>\n
+      expect(written).toMatch(/^T/);
       const semiIdx = written.indexOf(';', written.indexOf('T'));
-      const b64 = written.slice(semiIdx + 1, written.indexOf('\x07'));
+      const b64 = written.slice(semiIdx + 1, written.indexOf('\n'));
       const payload = JSON.parse(atob(b64));
       expect(payload).toEqual({ widthPx: 800, heightPx: 600 });
     });
@@ -167,7 +177,7 @@ describe('IframeManager', () => {
 
       // getWindowSize is still called but no response sent without handle
       expect(segmentManager.getWindowSize).toHaveBeenCalled();
-      expect(writeToPty).not.toHaveBeenCalled();
+      expect(sendToInputChannel).not.toHaveBeenCalled();
     });
   });
 
@@ -206,7 +216,7 @@ describe('IframeManager', () => {
       screen.className = 'xterm-screen';
       realSegmentManager.getActiveContainer().appendChild(screen);
 
-      const realManager = new IframeManager(realSegmentManager, writeToPty);
+      const realManager = new IframeManager(realSegmentManager, writeToPty, sendToInputChannel);
       realManager.handleAction(
         'session-1',
         { a: 'set', h: '1', r: '5' },
@@ -254,7 +264,7 @@ describe('IframeManager', () => {
       screen.className = 'xterm-screen';
       realSegmentManager.getActiveContainer().appendChild(screen);
 
-      const realManager = new IframeManager(realSegmentManager, writeToPty);
+      const realManager = new IframeManager(realSegmentManager, writeToPty, sendToInputChannel);
 
       // Set and close (freezes the iframe)
       realManager.handleAction('session-1', { a: 'set', h: '1', r: '5' }, '<p>Hi</p>');
@@ -308,12 +318,59 @@ describe('IframeManager', () => {
       screen.className = 'xterm-screen';
       realSegmentManager.getActiveContainer().appendChild(screen);
 
-      const realManager = new IframeManager(realSegmentManager, writeToPty);
+      const realManager = new IframeManager(realSegmentManager, writeToPty, sendToInputChannel);
       realManager.handleAction('session-1', { a: 'set', h: '1', r: '5' }, '<p>Hi</p>');
       realManager.handleAction('session-1', { a: 'close' }, null);
 
       // After close, findSessionByWindow should not match the frozen iframe
       expect(realManager.findSessionByWindow(window)).toBeUndefined();
+    });
+  });
+
+  describe('detach/kill callbacks', () => {
+    it('onBackground writes Ctrl+C to PTY', () => {
+      manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
+
+      segmentManager.onBackground?.('0');
+
+      expect(writeToPty).toHaveBeenCalled();
+      const [sid, data] = writeToPty.mock.calls[0];
+      expect(sid).toBe('session-1');
+      expect(new TextDecoder().decode(data)).toBe('\x03');
+    });
+
+    it('onKill writes Ctrl+C to PTY and removes active mapping', () => {
+      manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
+
+      segmentManager.onKill?.('0');
+
+      expect(writeToPty).toHaveBeenCalled();
+      const [sid, data] = writeToPty.mock.calls[0];
+      expect(sid).toBe('session-1');
+      expect(new TextDecoder().decode(data)).toBe('\x03');
+
+      // A subsequent close action should not call freezeIframe
+      manager.handleAction('session-1', { a: 'close' }, null);
+      expect(segmentManager.freezeIframe).not.toHaveBeenCalled();
+    });
+
+    it('APC close skips freeze for detached iframes', () => {
+      manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
+
+      // Simulate the iframe being detached
+      (segmentManager.isDetached as ReturnType<typeof vi.fn>).mockReturnValue(true);
+
+      manager.handleAction('session-1', { a: 'close' }, null);
+      expect(segmentManager.freezeIframe).not.toHaveBeenCalled();
+    });
+
+    it('APC close still freezes non-detached iframes', () => {
+      manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
+
+      (segmentManager.isDetached as ReturnType<typeof vi.fn>).mockReturnValue(false);
+
+      manager.handleAction('session-1', { a: 'close' }, null);
+      expect(segmentManager.freezeIframe).toHaveBeenCalledWith('0');
     });
   });
 

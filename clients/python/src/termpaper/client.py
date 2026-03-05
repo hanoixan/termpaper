@@ -2,6 +2,7 @@ import atexit
 import json
 import sys
 import threading
+import uuid
 from typing import Any, Callable
 from .protocol import encode_apc, parse_apc
 from .transport import send_chunked
@@ -13,9 +14,10 @@ class Termpaper:
 
     def __init__(self):
         self._handle_counter = 0
+        self._client_id = uuid.uuid4().hex[:8]
         self._listeners: dict[str, list[Callable]] = {}
         self._pending_responses: dict[str, tuple[threading.Event, dict | None]] = {}
-        self._stdin_reader = StdinReader(on_apc=self._handle_incoming_apc)
+        self._stdin_reader = StdinReader(on_apc=self._handle_incoming_apc, _client_id=self._client_id)
         self._running = False
         atexit.register(self._on_exit)
 
@@ -37,7 +39,7 @@ class Termpaper:
         # APC, then the newlines advance the cursor past the reserved space.
         # This ordering guarantees the marker is always placed before the
         # newlines regardless of how the PTY batches the output.
-        send_chunked({"a": "set", "h": h, "r": str(rows)}, html)
+        send_chunked({"a": "set", "h": h, "cid": self._client_id, "r": str(rows)}, html)
         sys.stdout.write('\n' * rows)
         sys.stdout.flush()
         return h
