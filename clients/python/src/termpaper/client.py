@@ -127,6 +127,12 @@ class Termpaper:
         finally:
             self._stdin_reader.stop()
 
+    @staticmethod
+    def decode_drop(data: dict) -> tuple[str, bytes]:
+        """Decode a drop event payload into (filename, file_bytes)."""
+        import base64
+        return data['name'], base64.b64decode(data['data'])
+
     def _handle_incoming_osc(self, raw: str) -> None:
         """Handle an OSC sequence received from stdin."""
         body = raw[1:] if raw.startswith("T") else raw

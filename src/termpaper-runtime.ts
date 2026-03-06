@@ -27,7 +27,40 @@ window.termpaper = (() => {
     }
   });
 
-  return {
+  // Drag-and-drop file support
+  var MAX_DROP_SIZE = 10 * 1024 * 1024; // 10 MB
+
+  document.addEventListener('dragover', function(e) {
+    e.preventDefault();
+  });
+
+  document.addEventListener('drop', function(e) {
+    e.preventDefault();
+    var files = e.dataTransfer && e.dataTransfer.files;
+    if (!files || files.length === 0) return;
+
+    for (var i = 0; i < files.length; i++) {
+      (function(file) {
+        if (file.size > MAX_DROP_SIZE) return;
+        var reader = new FileReader();
+        reader.onload = function() {
+          var result = reader.result;
+          var base64 = '';
+          var commaIdx = result.indexOf(',');
+          if (commaIdx !== -1) base64 = result.slice(commaIdx + 1);
+          api.send('drop', {
+            name: file.name,
+            size: file.size,
+            type: file.type || 'application/octet-stream',
+            data: base64
+          });
+        };
+        reader.readAsDataURL(file);
+      })(files[i]);
+    }
+  });
+
+  var api = {
     send(name, data) {
       window.parent.postMessage({ type: 'termpaper', name, data }, '*');
     },
@@ -44,5 +77,6 @@ window.termpaper = (() => {
       escapeTrapped = enabled;
     }
   };
+  return api;
 })();
 `;
