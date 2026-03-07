@@ -41,6 +41,7 @@ class StdinReader:
             self._use_1338 = os.environ.get("TERMPAPER_USE_TCP") is None
 
         self._old_console_mode: int | None = None
+        self._old_termios: list | None = None
 
         self._stdin_thread = threading.Thread(
             target=self._stdin_read_loop_1338 if self._use_1338 else self._stdin_read_loop,
@@ -163,13 +164,25 @@ class StdinReader:
                     self.input_buffer.append(ch)
 
     def _setup_console_raw_mode(self) -> None:
-        """Disable ENABLE_LINE_INPUT and ENABLE_ECHO_INPUT on the console.
+        """Put stdin into character-at-a-time mode.
 
-        This lets sys.stdin.buffer.read(1) return immediately per-character
-        (needed for SOH frames) while keeping ENABLE_PROCESSED_INPUT so that
-        Ctrl+C generates SIGINT through ConPTY's normal path.
+        On Windows: disable ENABLE_LINE_INPUT and ENABLE_ECHO_INPUT while
+        keeping ENABLE_PROCESSED_INPUT so Ctrl+C generates SIGINT.
+
+        On Unix: set cbreak mode via termios — disables canonical buffering
+        and echo while preserving signal generation (ISIG).  Without this,
+        stdin.read(1) blocks until a newline in canonical mode, which never
+        arrives for SOH-framed messages.
         """
         if sys.platform != "win32":
+            try:
+                import termios
+                import tty
+                fd = sys.stdin.fileno()
+                self._old_termios = termios.tcgetattr(fd)
+                tty.setcbreak(fd)
+            except (ImportError, termios.error, OSError):
+                pass
             return
         kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
         STD_INPUT_HANDLE = ctypes.c_ulong(-10 & 0xFFFFFFFF)
@@ -183,9 +196,22 @@ class StdinReader:
         new_mode = mode.value & ~ENABLE_LINE_INPUT & ~ENABLE_ECHO_INPUT
         kernel32.SetConsoleMode(handle, ctypes.c_ulong(new_mode))
 
+    def reapply_raw_mode(self) -> None:
+        """Re-apply cbreak/raw mode after it has been reset (e.g. by shell during suspend)."""
+        self._setup_console_raw_mode()
+
     def _restore_console_mode(self) -> None:
-        """Restore the original console mode saved by _setup_console_raw_mode."""
-        if sys.platform != "win32" or self._old_console_mode is None:
+        """Restore the original console/terminal mode."""
+        if sys.platform != "win32":
+            if self._old_termios is not None:
+                try:
+                    import termios
+                    termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self._old_termios)
+                except (ImportError, termios.error, OSError):
+                    pass
+                self._old_termios = None
+            return
+        if self._old_console_mode is None:
             return
         kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
         STD_INPUT_HANDLE = ctypes.c_ulong(-10 & 0xFFFFFFFF)
@@ -209,7 +235,8 @@ class StdinReader:
                 ch = self._stdin.read(1)
                 return ch if ch else ""
         except (IOError, OSError):
-            return ""
+            time.sleep(0.05)  # Back off on error (e.g. EIO when backgrounded)
+            return None        # None = retry, not EOF
 
     def _stdin_read_loop_1338(self) -> None:
         """Read stdin in 1338 mode: scan for SOH-framed messages.

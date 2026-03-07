@@ -84,6 +84,14 @@ fn close_session(
 }
 
 #[tauri::command]
+fn list_shells() -> Vec<serde_json::Value> {
+    shell::list_available_shells()
+        .into_iter()
+        .map(|(name, path)| serde_json::json!({ "name": name, "path": path }))
+        .collect()
+}
+
+#[tauri::command]
 fn mark_opted_in(
     state: tauri::State<SessionManager>,
     session_id: String,
@@ -102,6 +110,7 @@ pub fn run() {
             send_to_input_channel,
             resize_pty,
             close_session,
+            list_shells,
             mark_opted_in,
         ])
         .run(tauri::generate_context!())

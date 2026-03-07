@@ -50,7 +50,6 @@ export class SegmentManager {
     this.root.style.display = 'flex';
     this.root.style.flexDirection = 'column';
     this.root.style.overflowY = 'auto';
-    this.root.style.height = '100vh';
 
     this.activeContainer = document.createElement('div');
     this.activeContainer.className = 'term-segment active';
