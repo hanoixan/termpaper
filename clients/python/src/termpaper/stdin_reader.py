@@ -1,3 +1,4 @@
+import ctypes
 import os
 import socket
 import sys
@@ -39,6 +40,8 @@ class StdinReader:
         else:
             self._use_1338 = os.environ.get("TERMPAPER_USE_TCP") is None
 
+        self._old_console_mode: int | None = None
+
         self._stdin_thread = threading.Thread(
             target=self._stdin_read_loop_1338 if self._use_1338 else self._stdin_read_loop,
             daemon=True,
@@ -72,6 +75,7 @@ class StdinReader:
 
     def stop(self) -> None:
         self._stop.set()
+        self._restore_console_mode()
         if self._tcp_socket is not None:
             try:
                 self._tcp_socket.shutdown(socket.SHUT_RDWR)
@@ -158,32 +162,54 @@ class StdinReader:
                 else:
                     self.input_buffer.append(ch)
 
-    def _read_char_1338(self) -> str | None:
-        """Read a single character from stdin, bypassing line buffering.
+    def _setup_console_raw_mode(self) -> None:
+        """Disable ENABLE_LINE_INPUT and ENABLE_ECHO_INPUT on the console.
 
-        On Windows with ConPTY, the console runs with ENABLE_LINE_INPUT by
-        default, which makes sys.stdin.read(1) block until CR/LF.  SOH-framed
-        messages contain no newline, so they'd never be delivered.  We use
-        msvcrt.getch() to bypass line buffering and read each byte immediately.
+        This lets sys.stdin.buffer.read(1) return immediately per-character
+        (needed for SOH frames) while keeping ENABLE_PROCESSED_INPUT so that
+        Ctrl+C generates SIGINT through ConPTY's normal path.
         """
-        if sys.platform == "win32":
-            import msvcrt
-            try:
-                raw = msvcrt.getch()
-                if raw == b"\x00" or raw == b"\xe0":
-                    # Extended key prefix — consume the second byte and
-                    # treat the pair as a single input character.
-                    msvcrt.getch()
-                    return None  # Discard special keys
+        if sys.platform != "win32":
+            return
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        STD_INPUT_HANDLE = ctypes.c_ulong(-10 & 0xFFFFFFFF)
+        handle = kernel32.GetStdHandle(STD_INPUT_HANDLE)
+        mode = ctypes.c_ulong()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return
+        self._old_console_mode = mode.value
+        ENABLE_LINE_INPUT = 0x0002
+        ENABLE_ECHO_INPUT = 0x0004
+        new_mode = mode.value & ~ENABLE_LINE_INPUT & ~ENABLE_ECHO_INPUT
+        kernel32.SetConsoleMode(handle, ctypes.c_ulong(new_mode))
+
+    def _restore_console_mode(self) -> None:
+        """Restore the original console mode saved by _setup_console_raw_mode."""
+        if sys.platform != "win32" or self._old_console_mode is None:
+            return
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        STD_INPUT_HANDLE = ctypes.c_ulong(-10 & 0xFFFFFFFF)
+        handle = kernel32.GetStdHandle(STD_INPUT_HANDLE)
+        kernel32.SetConsoleMode(handle, ctypes.c_ulong(self._old_console_mode))
+        self._old_console_mode = None
+
+    def _read_char_1338(self) -> str | None:
+        """Read a single character from stdin.
+
+        Console mode has been configured by _setup_console_raw_mode() so that
+        reads return per-character and Ctrl+C flows through ConPTY normally.
+        """
+        try:
+            if sys.platform == "win32":
+                raw = sys.stdin.buffer.read(1)
+                if not raw:
+                    return ""
                 return raw.decode("latin-1")
-            except Exception:
-                return ""
-        else:
-            try:
+            else:
                 ch = self._stdin.read(1)
                 return ch if ch else ""
-            except (IOError, OSError):
-                return ""
+        except (IOError, OSError):
+            return ""
 
     def _stdin_read_loop_1338(self) -> None:
         """Read stdin in 1338 mode: scan for SOH-framed messages.
@@ -192,6 +218,13 @@ class StdinReader:
 
         Non-SOH bytes are regular keyboard input.
         """
+        self._setup_console_raw_mode()
+        try:
+            self._stdin_read_loop_1338_inner()
+        finally:
+            self._restore_console_mode()
+
+    def _stdin_read_loop_1338_inner(self) -> None:
         in_soh_frame = False
         soh_buf = ""
         reading_soh_header = False

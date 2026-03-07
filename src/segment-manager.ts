@@ -102,116 +102,128 @@ export class SegmentManager {
     // AFTER xterm.js has processed any preceding terminal data (e.g. the
     // shell's Enter echo) that was queued before the OSC was handled, but
     // BEFORE the trailing newlines that reserve screen space.
+    //
+    // If the cursor is mid-line (e.g. `type foo.tans` output arrived before
+    // the shell's trailing CR LF was processed), push to the next line first
+    // so the iframe doesn't overlay the command that triggered it.
     this.terminal.write('', () => {
-      const marker = this.terminal.registerMarker(0);
-      if (!marker) return;
-      const rowHeight = this.getRowHeight();
-      const screen = this.root.querySelector('.xterm-screen');
-      if (!screen) return;
-
-      // Create a wrapper div manually positioned over the blank lines
-      const wrapper = document.createElement('div');
-      wrapper.style.position = 'absolute';
-      wrapper.style.left = '0';
-      wrapper.style.width = '100%';
-      wrapper.style.height = `${rows * rowHeight}px`;
-      wrapper.style.zIndex = '10';
-      wrapper.style.overflow = 'hidden';
-
-      iframe.style.width = '100%';
-      iframe.style.height = '100%';
-      iframe.style.border = 'none';
-      iframe.style.display = 'block';
-      wrapper.appendChild(iframe);
-
-      // Toggle maximize/restore button
-      const toggleButton = document.createElement('button');
-      toggleButton.className = 'termpaper-maximize-toggle';
-      toggleButton.innerHTML = CHEVRON_UP;
-      Object.assign(toggleButton.style, BUTTON_BASE_STYLE, { right: '24px' });
-      toggleButton.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.toggleMaximize(id);
-        const entry = this.iframes.get(id);
-        entry?.element.contentWindow?.focus();
-      });
-      wrapper.appendChild(toggleButton);
-
-      // Detach/kill process button
-      const bgButton = document.createElement('button');
-      bgButton.className = 'termpaper-bg-toggle';
-      bgButton.innerHTML = AMPERSAND_ICON;
-      Object.assign(bgButton.style, BUTTON_BASE_STYLE, { right: '2px' });
-      bgButton.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const entry = this.iframes.get(id);
-        if (!entry) return;
-        if (!entry.detached) {
-          this.detachProcess(id);
-        } else {
-          this.killProcess(id);
-        }
-      });
-      wrapper.appendChild(bgButton);
-
-      wrapper.addEventListener('mouseenter', () => {
-        toggleButton.style.opacity = '1';
-        bgButton.style.opacity = '1';
-      });
-      wrapper.addEventListener('mouseleave', () => {
-        toggleButton.style.opacity = '0';
-        bgButton.style.opacity = '0';
-      });
-
-      screen.appendChild(wrapper);
-
-      const reposition = () => {
-        const entry = this.iframes.get(id);
-        if (entry?.maximized) {
-          wrapper.style.display = 'block';
-          wrapper.style.top = '0';
-          wrapper.style.left = '0';
-          wrapper.style.width = '100%';
-          wrapper.style.height = `${this.terminal.rows * rowHeight}px`;
-          wrapper.style.zIndex = '20';
-          return;
-        }
-
-        wrapper.style.zIndex = '10';
-        wrapper.style.height = `${rows * rowHeight}px`;
-
-        const viewportY = this.terminal.buffer.active.viewportY;
-        const top = (marker.line - viewportY) * rowHeight;
-        const viewportHeight = this.terminal.rows * rowHeight;
-        if (top + rows * rowHeight <= 0 || top >= viewportHeight) {
-          wrapper.style.display = 'none';
-        } else {
-          wrapper.style.display = 'block';
-          wrapper.style.top = `${top}px`;
-        }
-      };
-
-      reposition();
-
-      const scrollDisposable = this.terminal.onScroll(() => reposition());
-      const renderDisposable = this.terminal.onRender(() => reposition());
-
-      this.iframes.set(id, {
-        element: iframe,
-        wrapper,
-        marker,
-        scrollDisposable,
-        renderDisposable,
-        rows,
-        maximized: false,
-        detached: false,
-        reposition,
-        toggleButton,
-        bgButton,
-      });
-
-      this.terminal.scrollToBottom();
+      if (this.terminal.buffer.active.cursorX > 0) {
+        this.terminal.write('\r\n', () => this._placeIframe(id, iframe, rows));
+      } else {
+        this._placeIframe(id, iframe, rows);
+      }
     });
+  }
+
+  private _placeIframe(id: string, iframe: HTMLIFrameElement, rows: number): void {
+    const marker = this.terminal.registerMarker(0);
+    if (!marker) return;
+    const rowHeight = this.getRowHeight();
+    const screen = this.root.querySelector('.xterm-screen');
+    if (!screen) return;
+
+    // Create a wrapper div manually positioned over the blank lines
+    const wrapper = document.createElement('div');
+    wrapper.style.position = 'absolute';
+    wrapper.style.left = '0';
+    wrapper.style.width = '100%';
+    wrapper.style.height = `${rows * rowHeight}px`;
+    wrapper.style.zIndex = '10';
+    wrapper.style.overflow = 'hidden';
+
+    iframe.style.width = '100%';
+    iframe.style.height = '100%';
+    iframe.style.border = 'none';
+    iframe.style.display = 'block';
+    wrapper.appendChild(iframe);
+
+    // Toggle maximize/restore button
+    const toggleButton = document.createElement('button');
+    toggleButton.className = 'termpaper-maximize-toggle';
+    toggleButton.innerHTML = CHEVRON_UP;
+    Object.assign(toggleButton.style, BUTTON_BASE_STYLE, { right: '24px' });
+    toggleButton.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleMaximize(id);
+      const entry = this.iframes.get(id);
+      entry?.element.contentWindow?.focus();
+    });
+    wrapper.appendChild(toggleButton);
+
+    // Detach/kill process button
+    const bgButton = document.createElement('button');
+    bgButton.className = 'termpaper-bg-toggle';
+    bgButton.innerHTML = AMPERSAND_ICON;
+    Object.assign(bgButton.style, BUTTON_BASE_STYLE, { right: '2px' });
+    bgButton.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const entry = this.iframes.get(id);
+      if (!entry) return;
+      if (!entry.detached) {
+        this.detachProcess(id);
+      } else {
+        this.killProcess(id);
+      }
+    });
+    wrapper.appendChild(bgButton);
+
+    wrapper.addEventListener('mouseenter', () => {
+      toggleButton.style.opacity = '1';
+      bgButton.style.opacity = '1';
+    });
+    wrapper.addEventListener('mouseleave', () => {
+      toggleButton.style.opacity = '0';
+      bgButton.style.opacity = '0';
+    });
+
+    screen.appendChild(wrapper);
+
+    const reposition = () => {
+      const entry = this.iframes.get(id);
+      if (entry?.maximized) {
+        wrapper.style.display = 'block';
+        wrapper.style.top = '0';
+        wrapper.style.left = '0';
+        wrapper.style.width = '100%';
+        wrapper.style.height = `${this.terminal.rows * rowHeight}px`;
+        wrapper.style.zIndex = '20';
+        return;
+      }
+
+      wrapper.style.zIndex = '10';
+      wrapper.style.height = `${rows * rowHeight}px`;
+
+      const viewportY = this.terminal.buffer.active.viewportY;
+      const top = (marker.line - viewportY) * rowHeight;
+      const viewportHeight = this.terminal.rows * rowHeight;
+      if (top + rows * rowHeight <= 0 || top >= viewportHeight) {
+        wrapper.style.display = 'none';
+      } else {
+        wrapper.style.display = 'block';
+        wrapper.style.top = `${top}px`;
+      }
+    };
+
+    reposition();
+
+    const scrollDisposable = this.terminal.onScroll(() => reposition());
+    const renderDisposable = this.terminal.onRender(() => reposition());
+
+    this.iframes.set(id, {
+      element: iframe,
+      wrapper,
+      marker,
+      scrollDisposable,
+      renderDisposable,
+      rows,
+      maximized: false,
+      detached: false,
+      reposition,
+      toggleButton,
+      bgButton,
+    });
+
+    this.terminal.scrollToBottom();
   }
 
   private toggleMaximize(id: string): void {
