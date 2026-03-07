@@ -1,17 +1,19 @@
 /**
- * Pre-parser that intercepts Termpaper OSC 7770 sequences from the PTY byte
+ * Pre-parser that intercepts Termpaper OSC sequences from the PTY byte
  * stream before they reach xterm.js.
  *
- * Wire format: ESC ] 7770 ; <body> BEL   (or ESC ] 7770 ; <body> ESC \)
+ * Supports two modes:
+ * - OSC 7770: ESC ] 7770 ; <body> BEL   (legacy, TCP mode)
+ * - OSC 1338: ESC ] 1338 ; <body> BEL   (new, no TCP)
  *
- * Non-7770 OSC sequences are passed through to the terminal unchanged.
- * Originally this used APC (ESC _), but Windows ConPTY silently consumes APC
- * sequences. OSC is reliably passed through by ConPTY.
+ * In 1338 mode, the parser also strips echoed SOH-framed input messages
+ * from the output stream.  ConPTY echoes all bytes written to PTY stdin,
+ * including our SOH-framed protocol messages.  These appear in the output
+ * as either raw SOH bytes or caret notation (^A).
  *
+ * Non-matching OSC sequences are passed through to the terminal unchanged.
  * Returns an ordered array of segments so callers can flush terminal data to
- * xterm.js before processing each OSC.  This ensures that registerMarker()
- * captures the cursor *after* any preceding output (e.g. the shell's Enter
- * echo) has been written.
+ * xterm.js before processing each OSC.
  */
 
 const ESC = 0x1b;
@@ -19,8 +21,15 @@ const BEL = 0x07;
 const BACKSLASH = 0x5c; // '\'
 const RIGHT_BRACKET = 0x5d; // ']'
 const SEMICOLON = 0x3b; // ';'
+const SOH = 0x01;
+const CARET = 0x5e; // '^'
+const UPPER_A = 0x41; // 'A'
+const UPPER_G = 0x47; // 'G'
 
-const OSC_ID = [0x37, 0x37, 0x37, 0x30]; // "7770" as bytes
+const OSC_ID_7770 = [0x37, 0x37, 0x37, 0x30]; // "7770"
+const OSC_ID_1338 = [0x31, 0x33, 0x33, 0x38]; // "1338"
+const SOH_HEADER = [0x31, 0x33, 0x33, 0x38, 0x3b]; // "1338;"
+const CARET_A_HEADER = [0x31, 0x33, 0x33, 0x38, 0x3b]; // "1338;" (after ^A)
 
 const enum State {
   Normal,
@@ -28,6 +37,16 @@ const enum State {
   ReadingOscId,
   InTermpaperOsc,
   TermpaperEscapeSeen,
+  // SOH echo stripping states (1338 mode only)
+  SohSeen,
+  InSohHeader,
+  InSohFrame,
+  // Caret notation echo stripping (^A = SOH in ConPTY echo)
+  CaretSeen,
+  CaretASeen,
+  InCaretHeader,
+  InCaretFrame,
+  CaretFrameCaretSeen,
 }
 
 export type ParsedSegment =
@@ -38,6 +57,23 @@ export class OscParser {
   private state = State.Normal;
   private oscIdBuffer: number[] = [];
   private oscContentBuffer: number[] = [];
+  private oscIdTarget: number[];
+  private stripSohEchoes: boolean;
+  // Buffer for matching SOH/caret headers
+  private sohHeaderIdx = 0;
+  private caretHeaderIdx = 0;
+  // Pending bytes that might be part of a SOH/caret frame
+  private pendingBytes: number[] = [];
+
+  constructor(oscId: string = '7770') {
+    if (oscId === '1338') {
+      this.oscIdTarget = OSC_ID_1338;
+      this.stripSohEchoes = true;
+    } else {
+      this.oscIdTarget = OSC_ID_7770;
+      this.stripSohEchoes = false;
+    }
+  }
 
   parse(data: Uint8Array): ParsedSegment[] {
     const segments: ParsedSegment[] = [];
@@ -57,6 +93,13 @@ export class OscParser {
         case State.Normal:
           if (byte === ESC) {
             this.state = State.EscapeSeen;
+          } else if (this.stripSohEchoes && byte === SOH) {
+            this.state = State.SohSeen;
+            this.sohHeaderIdx = 0;
+            this.pendingBytes = [SOH];
+          } else if (this.stripSohEchoes && byte === CARET) {
+            this.state = State.CaretSeen;
+            this.pendingBytes = [CARET];
           } else {
             terminalBytes.push(byte);
           }
@@ -77,10 +120,10 @@ export class OscParser {
             // Digit 0-9
             this.oscIdBuffer.push(byte);
           } else if (byte === SEMICOLON) {
-            // Check if the accumulated ID is "7770"
+            // Check if the accumulated ID matches our target
             if (
-              this.oscIdBuffer.length === OSC_ID.length &&
-              this.oscIdBuffer.every((b, idx) => b === OSC_ID[idx])
+              this.oscIdBuffer.length === this.oscIdTarget.length &&
+              this.oscIdBuffer.every((b, idx) => b === this.oscIdTarget[idx])
             ) {
               this.state = State.InTermpaperOsc;
               this.oscContentBuffer = [];
@@ -130,11 +173,96 @@ export class OscParser {
             this.state = State.InTermpaperOsc;
           }
           break;
+
+        // -- SOH echo stripping states --
+
+        case State.SohSeen:
+          // We saw SOH, now check for "1338;"
+          if (byte === SOH_HEADER[this.sohHeaderIdx]) {
+            this.sohHeaderIdx++;
+            this.pendingBytes.push(byte);
+            if (this.sohHeaderIdx === SOH_HEADER.length) {
+              // Matched "SOH 1338;" — consume until BEL
+              this.state = State.InSohFrame;
+              this.pendingBytes = [];
+            }
+          } else {
+            // Mismatch — flush pending bytes as data
+            terminalBytes.push(...this.pendingBytes, byte);
+            this.pendingBytes = [];
+            this.state = State.Normal;
+          }
+          break;
+
+        case State.InSohFrame:
+          // Consuming echoed SOH frame until BEL — discard everything
+          if (byte === BEL) {
+            this.state = State.Normal;
+          }
+          // All other bytes are silently consumed
+          break;
+
+        // -- Caret notation echo stripping states --
+
+        case State.CaretSeen:
+          if (byte === UPPER_A) {
+            // ^A = SOH in caret notation
+            this.state = State.CaretASeen;
+            this.caretHeaderIdx = 0;
+            this.pendingBytes.push(byte);
+          } else {
+            // Not ^A — flush ^ and this byte
+            terminalBytes.push(...this.pendingBytes, byte);
+            this.pendingBytes = [];
+            this.state = State.Normal;
+          }
+          break;
+
+        case State.CaretASeen:
+          // Check for "1338;"
+          if (byte === CARET_A_HEADER[this.caretHeaderIdx]) {
+            this.caretHeaderIdx++;
+            this.pendingBytes.push(byte);
+            if (this.caretHeaderIdx === CARET_A_HEADER.length) {
+              // Matched "^A1338;" — consume until ^G
+              this.state = State.InCaretFrame;
+              this.pendingBytes = [];
+            }
+          } else {
+            // Mismatch — flush pending bytes as data
+            terminalBytes.push(...this.pendingBytes, byte);
+            this.pendingBytes = [];
+            this.state = State.Normal;
+          }
+          break;
+
+        case State.InCaretFrame:
+          // Consuming caret-notated frame until ^G (0x5E 0x47)
+          if (byte === CARET) {
+            this.state = State.CaretFrameCaretSeen;
+          }
+          // All other bytes silently consumed
+          break;
+
+        case State.CaretFrameCaretSeen:
+          if (byte === UPPER_G) {
+            // ^G = BEL in caret notation — end of frame
+            this.state = State.Normal;
+          } else if (byte === CARET) {
+            // Another caret, stay in this state
+          } else {
+            // Not ^G, continue consuming
+            this.state = State.InCaretFrame;
+          }
+          break;
       }
     }
 
     // Flush any trailing terminal data
     flushData();
+
+    // If we have pending bytes from an incomplete SOH/caret sequence,
+    // they'll be resolved when more data arrives. Don't flush them yet.
 
     return segments;
   }
@@ -143,5 +271,8 @@ export class OscParser {
     this.state = State.Normal;
     this.oscIdBuffer = [];
     this.oscContentBuffer = [];
+    this.pendingBytes = [];
+    this.sohHeaderIdx = 0;
+    this.caretHeaderIdx = 0;
   }
 }

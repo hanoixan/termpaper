@@ -1,19 +1,25 @@
 import { TERMPAPER_RUNTIME } from './termpaper-runtime';
 import { SegmentManager } from './segment-manager';
-import { encodeInputMessage } from './osc-protocol';
+import { encodeInputMessage, encode1338Input } from './osc-protocol';
 
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none';">`;
 
 export class IframeManager {
   private nextIframeId = 0;
-  private allIframes = new Map<string, { element: HTMLIFrameElement; sessionId: string; clientId: string }>();
+  private allIframes = new Map<string, { element: HTMLIFrameElement; sessionId: string; clientId: string; channelId?: number }>();
   private activeBySession = new Map<string, string>(); // sessionId → iframeId
+
+  // 1338 channel state
+  private channels = new Map<number, { sessionId: string; iframeId?: string }>(); // channelId → info
+  private useTcp: boolean;
 
   constructor(
     private segmentManager: SegmentManager,
     private writeToPty: (sessionId: string, data: Uint8Array) => void,
     private sendToInputChannel: (sessionId: string, clientId: string, data: Uint8Array) => Promise<void> = async () => {},
+    useTcp = true,
   ) {
+    this.useTcp = useTcp;
     const encoder = new TextEncoder();
     const ctrlC = encoder.encode('\x03');
 
@@ -39,6 +45,10 @@ export class IframeManager {
     };
   }
 
+  // -------------------------------------------------------------------------
+  // Legacy 7770 action handler
+  // -------------------------------------------------------------------------
+
   handleAction(
     sessionId: string,
     params: Record<string, string>,
@@ -59,6 +69,147 @@ export class IframeManager {
         break;
     }
   }
+
+  // -------------------------------------------------------------------------
+  // 1338 command handlers
+  // -------------------------------------------------------------------------
+
+  handleStartChannel(sessionId: string, kvs: Record<string, string | true>): void {
+    const channelId = parseInt(kvs.i as string, 10);
+    if (isNaN(channelId)) return;
+
+    this.channels.set(channelId, { sessionId });
+
+    // Respond with r;i=<id>;y
+    const msg = encode1338Input('r', { i: String(channelId), y: true });
+    this.writeToPty(sessionId, msg);
+  }
+
+  handleContent1338(
+    sessionId: string,
+    kvs: Record<string, string | true>,
+    payload: string,
+  ): void {
+    const rows = parseInt(kvs.h as string, 10) || 10;
+    const channelId = typeof kvs.i === 'string' ? parseInt(kvs.i, 10) : undefined;
+
+    const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${TERMPAPER_RUNTIME}</script></head><body>${payload}</body></html>`;
+
+    const activeId = this.activeBySession.get(sessionId);
+    if (activeId !== undefined) {
+      this.segmentManager.freezeIframe(activeId);
+    }
+
+    const iframeId = String(this.nextIframeId++);
+
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.srcdoc = srcdoc;
+
+    this.segmentManager.insertIframe(iframeId, iframe, rows);
+    this.allIframes.set(iframeId, { element: iframe, sessionId, clientId: '', channelId });
+    this.activeBySession.set(sessionId, iframeId);
+
+    // Bind channel to iframe
+    if (channelId !== undefined && this.channels.has(channelId)) {
+      this.channels.get(channelId)!.iframeId = iframeId;
+    }
+
+    iframe.addEventListener(
+      'load',
+      () => {
+        if (channelId !== undefined) {
+          // Send loaded event via channel
+          const eventPayload = JSON.stringify({ name: 'loaded', data: {} });
+          const msg = encode1338Input('x', { i: String(channelId) }, eventPayload);
+          this.writeToPty(sessionId, msg);
+        }
+        iframe.contentWindow?.focus();
+      },
+      { once: true },
+    );
+  }
+
+  handleTransmit(
+    sessionId: string,
+    kvs: Record<string, string | true>,
+    payload: string | null,
+  ): void {
+    if (!payload) return;
+    const channelId = typeof kvs.i === 'string' ? parseInt(kvs.i, 10) : undefined;
+    if (channelId === undefined) return;
+
+    // Find the iframe bound to this channel
+    const channel = this.channels.get(channelId);
+    if (!channel || !channel.iframeId) return;
+
+    const entry = this.allIframes.get(channel.iframeId);
+    if (!entry) return;
+
+    let parsed: { name: string; data: unknown };
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      console.warn('[IframeManager] malformed transmit payload');
+      return;
+    }
+
+    entry.element.contentWindow?.postMessage(
+      { name: parsed.name, data: parsed.data },
+      '*',
+    );
+  }
+
+  handleEndChannel(
+    sessionId: string,
+    kvs: Record<string, string | true>,
+  ): void {
+    const channelId = typeof kvs.i === 'string' ? parseInt(kvs.i, 10) : undefined;
+    if (channelId === undefined) return;
+
+    this.channels.delete(channelId);
+    this.closeIframe(sessionId);
+  }
+
+  handleMetadataQuery(
+    sessionId: string,
+    kvs: Record<string, string | true>,
+  ): void {
+    const handle = kvs.h as string;
+    if (!handle) return;
+
+    const size = this.segmentManager.getWindowSize();
+    const responseKvs: Record<string, string | true> = { h: handle };
+
+    // Check which metadata was requested (valueless flags)
+    if (kvs.wh === true) {
+      responseKvs.wh = String(size.heightPx || 0);
+    }
+    if (kvs.ww === true) {
+      responseKvs.ww = String(size.widthPx || 0);
+    }
+
+    const msg = encode1338Input('mr', responseKvs);
+    this.writeToPty(sessionId, msg);
+  }
+
+  // -------------------------------------------------------------------------
+  // 1338 mode: find session and channel by window
+  // -------------------------------------------------------------------------
+
+  findSessionByWindow(source: Window): { sessionId: string; clientId: string; channelId?: number } | undefined {
+    for (const [sessionId, iframeId] of this.activeBySession) {
+      const entry = this.allIframes.get(iframeId);
+      if (entry && entry.element.contentWindow === source) {
+        return { sessionId, clientId: entry.clientId, channelId: entry.channelId };
+      }
+    }
+    return undefined;
+  }
+
+  // -------------------------------------------------------------------------
+  // Legacy 7770 helpers (unchanged)
+  // -------------------------------------------------------------------------
 
   private setContent(
     sessionId: string,
@@ -128,16 +279,6 @@ export class IframeManager {
     }
   }
 
-  findSessionByWindow(source: Window): { sessionId: string; clientId: string } | undefined {
-    for (const [sessionId, iframeId] of this.activeBySession) {
-      const entry = this.allIframes.get(iframeId);
-      if (entry && entry.element.contentWindow === source) {
-        return { sessionId, clientId: entry.clientId };
-      }
-    }
-    return undefined;
-  }
-
   private sendSizeResponse(sessionId: string, handle: string | undefined): void {
     const size = this.segmentManager.getWindowSize();
     const activeId = this.activeBySession.get(sessionId);
@@ -164,5 +305,6 @@ export class IframeManager {
     }
     this.allIframes.clear();
     this.activeBySession.clear();
+    this.channels.clear();
   }
 }

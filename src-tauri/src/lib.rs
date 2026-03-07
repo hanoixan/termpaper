@@ -1,3 +1,4 @@
+mod echo_strip;
 mod pty;
 mod session;
 mod shell;
@@ -11,17 +12,20 @@ fn create_session(
     app_handle: tauri::AppHandle,
     state: tauri::State<SessionManager>,
     shell: Option<String>,
-) -> Result<String, String> {
+) -> Result<serde_json::Value, String> {
     let shell_path = shell.unwrap_or_else(|| shell::detect_shell());
     let session_id = uuid::Uuid::new_v4().to_string();
 
-    let (session, reader) =
+    let (session, reader, use_tcp) =
         pty::spawn_shell(&shell_path, 24, 80).map_err(|e| e.to_string())?;
 
     state.insert(session_id.clone(), session);
-    pty::start_read_loop(app_handle, session_id.clone(), reader);
+    pty::start_read_loop(app_handle, session_id.clone(), reader, use_tcp);
 
-    Ok(session_id)
+    Ok(serde_json::json!({
+        "session_id": session_id,
+        "use_tcp": use_tcp,
+    }))
 }
 
 #[tauri::command]

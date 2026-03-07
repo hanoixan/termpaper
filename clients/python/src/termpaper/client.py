@@ -4,8 +4,8 @@ import sys
 import threading
 import uuid
 from typing import Any, Callable
-from .protocol import encode_osc, parse_osc
-from .transport import send_chunked
+from .protocol import encode_osc, parse_osc, is_1338_mode, encode_1338, parse_1338
+from .transport import send_chunked, send_chunked_1338
 from .stdin_reader import StdinReader
 
 
@@ -17,7 +17,20 @@ class Termpaper:
         self._client_id = uuid.uuid4().hex[:8]
         self._listeners: dict[str, list[Callable]] = {}
         self._pending_responses: dict[str, tuple[threading.Event, dict | None]] = {}
-        self._stdin_reader = StdinReader(on_osc=self._handle_incoming_osc, _client_id=self._client_id)
+
+        # 1338 mode state
+        self._use_1338 = is_1338_mode()
+        self._channel_id_counter = 0
+        self._active_channel: int | None = None
+        self._pending_channels: dict[int, threading.Event] = {}
+        self._pending_metadata: dict[str, tuple[threading.Event, dict | None]] = {}
+
+        self._stdin_reader = StdinReader(
+            on_osc=self._handle_incoming_osc,
+            _client_id=self._client_id,
+            _use_1338=self._use_1338,
+        )
+        self._reader_started = False
         self._running = False
         atexit.register(self._on_exit)
 
@@ -27,27 +40,80 @@ class Termpaper:
         except Exception:
             pass
 
+    def _ensure_reader_started(self) -> None:
+        """Start the stdin reader if it hasn't been started yet.
+
+        In 1338 mode, the reader must be running before any request/response
+        exchange (e.g. channel handshake, metadata query) so it can receive
+        the response on stdin.
+        """
+        if not self._reader_started:
+            self._stdin_reader.start()
+            self._reader_started = True
+
     def _next_handle(self) -> str:
         self._handle_counter = (self._handle_counter + 1) % (2**32)
         return str(self._handle_counter)
 
+    def _next_channel_id(self) -> int:
+        cid = self._channel_id_counter
+        self._channel_id_counter = (self._channel_id_counter + 1) % 256
+        return cid
+
     def set_content(self, html: str, rows: int = 10) -> str:
         """Set iframe HTML content. Returns handle ID."""
+        if self._use_1338:
+            return self._set_content_1338(html, rows)
+
         h = self._next_handle()
-        # Send the OSC *before* the blank lines.  The terminal frontend
-        # registers a marker at the current cursor position when it sees the
-        # OSC, then the newlines advance the cursor past the reserved space.
-        # This ordering guarantees the marker is always placed before the
-        # newlines regardless of how the PTY batches the output.
         send_chunked({"a": "set", "h": h, "cid": self._client_id, "r": str(rows)}, html)
         sys.stdout.write('\n' * rows)
         sys.stdout.flush()
         return h
 
+    def _set_content_1338(self, html: str, rows: int) -> str:
+        """Set content using 1338 protocol with channel handshake."""
+        self._ensure_reader_started()
+        channel_id = self._next_channel_id()
+
+        # Start channel
+        event = threading.Event()
+        self._pending_channels[channel_id] = event
+        osc = encode_1338("s", {"i": str(channel_id)})
+        sys.stdout.write(osc)
+        sys.stdout.flush()
+
+        # Wait for ready response
+        if not event.wait(2.0):
+            self._pending_channels.pop(channel_id, None)
+            raise TimeoutError("Timed out waiting for channel ready response")
+        self._pending_channels.pop(channel_id, None)
+
+        self._active_channel = channel_id
+
+        # Send content bound to channel
+        send_chunked_1338("c", {"h": str(rows), "i": str(channel_id)}, html)
+        sys.stdout.write('\n' * rows)
+        sys.stdout.flush()
+        return str(channel_id)
+
     def send(self, name: str, data: Any) -> None:
         """Send a named event with JSON payload to the iframe."""
+        if self._use_1338:
+            self._send_1338(name, data)
+            return
+
         payload = json.dumps(data)
         osc = encode_osc({"a": "event", "n": name}, payload)
+        sys.stdout.write(osc)
+        sys.stdout.flush()
+
+    def _send_1338(self, name: str, data: Any) -> None:
+        """Send event via 1338 channel."""
+        if self._active_channel is None:
+            return
+        payload = json.dumps({"name": name, "data": data})
+        osc = encode_1338("x", {"i": str(self._active_channel)}, payload)
         sys.stdout.write(osc)
         sys.stdout.flush()
 
@@ -77,6 +143,9 @@ class Termpaper:
 
     def get_window_size(self, timeout: float = 5.0) -> dict:
         """Query the terminal window size. Returns {"widthPx": N, "heightPx": N}."""
+        if self._use_1338:
+            return self._get_window_size_1338(timeout)
+
         h = self._next_handle()
         event = threading.Event()
         self._pending_responses[h] = (event, None)
@@ -89,21 +158,49 @@ class Termpaper:
         _, result = self._pending_responses.pop(h)
         return result
 
+    def _get_window_size_1338(self, timeout: float) -> dict:
+        """Query window size via mq/mr."""
+        self._ensure_reader_started()
+        h = self._next_handle()
+        event = threading.Event()
+        self._pending_metadata[h] = (event, None)
+        # wh and ww are valueless flags requesting height and width
+        osc = encode_1338("mq", {"h": h, "wh": True, "ww": True})
+        sys.stdout.write(osc)
+        sys.stdout.flush()
+        if not event.wait(timeout):
+            self._pending_metadata.pop(h, None)
+            raise TimeoutError("Timed out waiting for metadata response")
+        _, result = self._pending_metadata.pop(h)
+        return result
+
     def close(self) -> None:
         """Close and remove the iframe."""
+        if self._use_1338:
+            self._close_1338()
+            return
+
         osc = encode_osc({"a": "close"})
         sys.stdout.write(osc)
         sys.stdout.flush()
 
+    def _close_1338(self) -> None:
+        """Close via 1338 channel."""
+        if self._active_channel is not None:
+            osc = encode_1338("e", {"i": str(self._active_channel)})
+            sys.stdout.write(osc)
+            sys.stdout.flush()
+            self._active_channel = None
+
     def run(self) -> None:
-        """Start the blocking event loop (reads stdin for APC responses/events)."""
+        """Start the blocking event loop (reads stdin for responses/events)."""
         import signal
         import time
 
         self._running = True
         prev_handler = signal.getsignal(signal.SIGINT)
         signal.signal(signal.SIGINT, lambda *_: setattr(self, '_running', False))
-        self._stdin_reader.start()
+        self._ensure_reader_started()
         try:
             while self._running:
                 time.sleep(0.05)
@@ -118,7 +215,7 @@ class Termpaper:
         import asyncio
 
         self._running = True
-        self._stdin_reader.start()
+        self._ensure_reader_started()
         try:
             while self._running:
                 await asyncio.sleep(0.05)
@@ -134,7 +231,14 @@ class Termpaper:
         return data['name'], base64.b64decode(data['data'])
 
     def _handle_incoming_osc(self, raw: str) -> None:
-        """Handle an OSC sequence received from stdin."""
+        """Handle an incoming message (from TCP or SOH stdin)."""
+        if self._use_1338:
+            self._handle_incoming_1338(raw)
+        else:
+            self._handle_incoming_7770(raw)
+
+    def _handle_incoming_7770(self, raw: str) -> None:
+        """Handle a 7770 message received from TCP/stdin."""
         body = raw[1:] if raw.startswith("T") else raw
         params, payload = parse_osc(body)
 
@@ -153,3 +257,47 @@ class Termpaper:
                 event.set()
         elif action == "ack":
             pass
+
+    def _handle_incoming_1338(self, raw: str) -> None:
+        """Handle a 1338 message body received from SOH-framed stdin."""
+        cmd, kvs, payload = parse_1338(raw)
+
+        if cmd == "r":
+            # Ready response for channel start
+            channel_id = int(kvs.get("i", -1))
+            accepted = kvs.get("y") is True
+            if accepted and channel_id in self._pending_channels:
+                self._pending_channels[channel_id].set()
+
+        elif cmd == "x":
+            # Transmit on channel — event from iframe
+            if payload:
+                try:
+                    parsed = json.loads(payload)
+                except json.JSONDecodeError:
+                    return
+                name = parsed.get("name", "")
+                data = parsed.get("data")
+                for cb in self._listeners.get(name, []):
+                    cb(data)
+
+        elif cmd == "mr":
+            # Metadata response
+            handle = kvs.get("h")
+            if isinstance(handle, str) and handle in self._pending_metadata:
+                result = {}
+                if "wh" in kvs and isinstance(kvs["wh"], str):
+                    result["heightPx"] = int(kvs["wh"])
+                if "ww" in kvs and isinstance(kvs["ww"], str):
+                    result["widthPx"] = int(kvs["ww"])
+                event, _ = self._pending_metadata[handle]
+                self._pending_metadata[handle] = (event, result)
+                event.set()
+
+        elif cmd == "e":
+            # End channel from terminal side
+            channel_id_str = kvs.get("i")
+            if isinstance(channel_id_str, str):
+                channel_id = int(channel_id_str)
+                if self._active_channel == channel_id:
+                    self._active_channel = None

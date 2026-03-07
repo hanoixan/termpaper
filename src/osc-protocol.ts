@@ -1,16 +1,24 @@
 /**
  * Termpaper OSC protocol encoder/decoder.
  *
- * Wire format uses OSC 7770 for transport (ConPTY-safe):
+ * Two wire formats are supported:
+ *
+ * Legacy (7770 + TCP):
  *   ESC ] 7770 ; T <params> ; <base64> BEL
  *
- * The "T" prefix and params/payload format are unchanged from the original
- * APC-based protocol. Only the escape sequence delimiters differ.
+ * New (1338, no TCP):
+ *   Output: ESC ] 1338 ; <cmd> <;k=v>* [:<base64>] BEL
+ *   Input:  SOH 1338 ; <cmd> <;k=v>* [:<base64>] BEL
  */
 
 // OSC 7770 delimiters (output direction: child → terminal)
 const OSC_START = '\x1b]7770;T';
 const OSC_END = '\x07'; // BEL
+
+// OSC 1338 delimiters
+export const OSC_1338_START = '\x1b]1338;';
+export const SOH_1338_START = '\x011338;';
+const BEL = '\x07';
 
 export function parseOscParams(raw: string): Record<string, string> {
   const params: Record<string, string> = {};
@@ -129,4 +137,118 @@ export function encodeInputMessage(
     line = `T${paramStr}\n`;
   }
   return new TextEncoder().encode(line);
+}
+
+// ---------------------------------------------------------------------------
+// OSC 1338 protocol functions
+// ---------------------------------------------------------------------------
+
+/**
+ * Parse a 1338 message body (the content between the header and ST).
+ *
+ * Format: <cmd>[;k=v | ;flag]* [:base64payload]
+ *
+ * Returns the command letter(s), key-value pairs (valueless flags map to `true`),
+ * and the decoded payload (or null).
+ */
+export function parse1338Body(body: string): {
+  cmd: string;
+  kvs: Record<string, string | true>;
+  payload: string | null;
+} {
+  // Split payload first (colon separator)
+  const colonIdx = body.indexOf(':');
+  const headerPart = colonIdx !== -1 ? body.slice(0, colonIdx) : body;
+  const rawPayload = colonIdx !== -1 ? body.slice(colonIdx + 1) : null;
+
+  // First token is the command, rest are ;key=value or ;flag
+  const parts = headerPart.split(';');
+  const cmd = parts[0];
+  const kvs: Record<string, string | true> = {};
+
+  for (let j = 1; j < parts.length; j++) {
+    const part = parts[j];
+    if (!part) continue;
+    const eqIdx = part.indexOf('=');
+    if (eqIdx !== -1) {
+      kvs[part.slice(0, eqIdx)] = part.slice(eqIdx + 1);
+    } else {
+      kvs[part] = true; // valueless flag
+    }
+  }
+
+  let payload: string | null = null;
+  if (rawPayload !== null) {
+    payload = decodePayloadSync(rawPayload);
+  }
+
+  return { cmd, kvs, payload };
+}
+
+/**
+ * Parse a 1338 body but return the raw base64 payload without decoding.
+ * Useful for multipart assembly where we need to concatenate base64 chunks.
+ */
+export function parse1338BodyRaw(body: string): {
+  cmd: string;
+  kvs: Record<string, string | true>;
+  rawPayload: string | null;
+} {
+  const colonIdx = body.indexOf(':');
+  const headerPart = colonIdx !== -1 ? body.slice(0, colonIdx) : body;
+  const rawPayload = colonIdx !== -1 ? body.slice(colonIdx + 1) : null;
+
+  const parts = headerPart.split(';');
+  const cmd = parts[0];
+  const kvs: Record<string, string | true> = {};
+
+  for (let j = 1; j < parts.length; j++) {
+    const part = parts[j];
+    if (!part) continue;
+    const eqIdx = part.indexOf('=');
+    if (eqIdx !== -1) {
+      kvs[part.slice(0, eqIdx)] = part.slice(eqIdx + 1);
+    } else {
+      kvs[part] = true;
+    }
+  }
+
+  return { cmd, kvs, rawPayload };
+}
+
+/**
+ * Encode a 1338 message for the output direction (OSC-framed, stdout).
+ */
+export function encode1338Output(
+  cmd: string,
+  kvs: Record<string, string | true>,
+  payload?: string,
+): string {
+  let msg = `${OSC_1338_START}${cmd}`;
+  for (const [k, v] of Object.entries(kvs)) {
+    msg += v === true ? `;${k}` : `;${k}=${v}`;
+  }
+  if (payload !== undefined) {
+    msg += `:${encodePayload(payload)}`;
+  }
+  return msg + BEL;
+}
+
+/**
+ * Encode a 1338 message for the input direction (SOH-framed, PTY stdin).
+ */
+export function encode1338Input(
+  cmd: string,
+  kvs: Record<string, string | true>,
+  payload?: string,
+): Uint8Array {
+  let msg = `${SOH_1338_START}${cmd}`;
+  for (const [k, v] of Object.entries(kvs)) {
+    msg += v === true ? `;${k}` : `;${k}=${v}`;
+  }
+  if (payload !== undefined) {
+    msg += `:${encodePayload(payload)}`;
+  }
+  msg += BEL;
+  return new TextEncoder().encode(msg);
 }
