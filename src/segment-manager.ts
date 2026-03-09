@@ -49,7 +49,7 @@ export class SegmentManager {
     this.root = root;
     this.root.style.display = 'flex';
     this.root.style.flexDirection = 'column';
-    this.root.style.overflowY = 'auto';
+    this.root.style.overflowY = 'hidden';
 
     this.activeContainer = document.createElement('div');
     this.activeContainer.className = 'term-segment active';
@@ -97,25 +97,25 @@ export class SegmentManager {
   }
 
   insertIframe(id: string, iframe: HTMLIFrameElement, rows: number): void {
-    // Register the marker inside a write-callback so it captures the cursor
-    // AFTER xterm.js has processed any preceding terminal data (e.g. the
-    // shell's Enter echo) that was queued before the OSC was handled, but
-    // BEFORE the trailing newlines that reserve screen space.
-    //
-    // If the cursor is mid-line (e.g. `type foo.tans` output arrived before
-    // the shell's trailing CR LF was processed), push to the next line first
-    // so the iframe doesn't overlay the command that triggered it.
+    // Cache the cursor line at OSC-processing time.  All preceding data
+    // in the current (and earlier) chunks has already been parsed by
+    // xterm.js, so this reflects the correct insertion point.
+    const buf = this.terminal.buffer.active;
+    let targetLine = buf.viewportY + buf.cursorY;
+    if (buf.cursorX > 0) {
+      targetLine += 1; // don't overlay the partial line
+    }
+
+    // Defer placement until queued writes (including the client's
+    // newlines that reserve screen space) have been flushed.
     this.terminal.write('', () => {
-      if (this.terminal.buffer.active.cursorX > 0) {
-        this.terminal.write('\r\n', () => this._placeIframe(id, iframe, rows));
-      } else {
-        this._placeIframe(id, iframe, rows);
-      }
+      this._placeIframe(id, iframe, rows, targetLine);
     });
   }
 
-  private _placeIframe(id: string, iframe: HTMLIFrameElement, rows: number): void {
-    const marker = this.terminal.registerMarker(0);
+  private _placeIframe(id: string, iframe: HTMLIFrameElement, rows: number, targetLine: number): void {
+    const currentLine = this.terminal.buffer.active.viewportY + this.terminal.buffer.active.cursorY;
+    const marker = this.terminal.registerMarker(targetLine - currentLine);
     if (!marker) return;
     const rowHeight = this.getRowHeight();
     const screen = this.root.querySelector('.xterm-screen');
@@ -323,17 +323,32 @@ export class SegmentManager {
       }
     }
     for (const id of toRemove) {
-      this.removeIframe(id);
+      this.removeIframe(id, false);
     }
   }
 
-  removeIframe(id: string): void {
+  removeIframe(id: string, eraseTerminalLines = true): void {
     const entry = this.iframes.get(id);
     if (entry) {
+      // Remove from the map first so the CSI J handler (triggered by ED
+      // below) doesn't try to remove this iframe a second time.
+      this.iframes.delete(id);
+
+      if (eraseTerminalLines) {
+        // Erase the reserved blank lines: move cursor to the marker line,
+        // then clear from cursor to end of display.  This collapses the
+        // visual gap and positions the cursor for the next shell prompt.
+        const viewportY = this.terminal.buffer.active.viewportY;
+        const markerRow = entry.marker.line - viewportY; // 0-based viewport row
+        if (markerRow >= 0 && markerRow < this.terminal.rows) {
+          const cup = markerRow + 1; // CUP is 1-indexed
+          this.terminal.write(`\x1b[${cup};1H\x1b[J`);
+        }
+      }
+
       entry.scrollDisposable.dispose();
       entry.renderDisposable.dispose();
       entry.wrapper.remove();
-      this.iframes.delete(id);
     }
   }
 

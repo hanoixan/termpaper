@@ -132,7 +132,7 @@ describe('OSC Pipeline Integration', () => {
   it('handles mixed OSC and terminal data', () => {
     feedRawBytes(`before${OSC_START}Ta=set,h=1,cid=abc12345,r=5;SGVsbG8=${BEL}after`);
 
-    // terminal.write is called for "before", the empty write from insertIframe, and "after"
+    // terminal.write is called for "before" and "after" (newlines come from client via PTY, not from _placeIframe)
     const textWrites = terminal.write.mock.calls
       .filter((c: any) => c[0] instanceof Uint8Array || (typeof c[0] === 'string' && c[0].length > 0))
       .map((c: any) => typeof c[0] === 'string' ? c[0] : new TextDecoder().decode(c[0]));

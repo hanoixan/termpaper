@@ -113,9 +113,8 @@ describe('IframeManager', () => {
         '<p>Second</p>',
       );
 
-      // Old iframe frozen, not removed
+      // Old iframe frozen, then new one inserted
       expect(segmentManager.freezeIframe).toHaveBeenCalledWith('0');
-      expect(segmentManager.removeIframe).not.toHaveBeenCalled();
       expect(segmentManager.insertIframe).toHaveBeenCalledTimes(2);
     });
 
@@ -132,17 +131,16 @@ describe('IframeManager', () => {
   });
 
   describe('close action', () => {
-    it('freezes iframe via segment manager', () => {
+    it('removes iframe via segment manager', () => {
       manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
       manager.handleAction('session-1', { a: 'close' }, null);
 
-      expect(segmentManager.freezeIframe).toHaveBeenCalledWith('0');
-      expect(segmentManager.removeIframe).not.toHaveBeenCalled();
+      expect(segmentManager.removeIframe).toHaveBeenCalledWith('0', false);
     });
 
     it('does nothing for unknown session', () => {
       manager.handleAction('unknown', { a: 'close' }, null);
-      expect(segmentManager.freezeIframe).not.toHaveBeenCalled();
+      expect(segmentManager.removeIframe).not.toHaveBeenCalled();
     });
 
     it('close on no active iframe does nothing', () => {
@@ -151,7 +149,8 @@ describe('IframeManager', () => {
       // Second close — no active iframe
       manager.handleAction('session-1', { a: 'close' }, null);
 
-      expect(segmentManager.freezeIframe).toHaveBeenCalledTimes(1);
+      expect(segmentManager.removeIframe).toHaveBeenCalledWith('0', false);
+      expect(segmentManager.removeIframe).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -358,40 +357,41 @@ describe('IframeManager', () => {
       expect(sid).toBe('session-1');
       expect(new TextDecoder().decode(data)).toBe('\x03');
 
-      // A subsequent close action should not call freezeIframe
+      // A subsequent close action should not call removeIframe
       manager.handleAction('session-1', { a: 'close' }, null);
-      expect(segmentManager.freezeIframe).not.toHaveBeenCalled();
+      expect(segmentManager.removeIframe).not.toHaveBeenCalled();
     });
 
-    it('OSC close skips freeze for detached iframes', () => {
+    it('OSC close skips remove for detached iframes', () => {
       manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
 
       // Simulate the iframe being detached
       (segmentManager.isDetached as ReturnType<typeof vi.fn>).mockReturnValue(true);
 
       manager.handleAction('session-1', { a: 'close' }, null);
-      expect(segmentManager.freezeIframe).not.toHaveBeenCalled();
+      expect(segmentManager.removeIframe).not.toHaveBeenCalled();
     });
 
-    it('OSC close still freezes non-detached iframes', () => {
+    it('OSC close removes non-detached iframes', () => {
       manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
 
       (segmentManager.isDetached as ReturnType<typeof vi.fn>).mockReturnValue(false);
 
       manager.handleAction('session-1', { a: 'close' }, null);
-      expect(segmentManager.freezeIframe).toHaveBeenCalledWith('0');
+      expect(segmentManager.removeIframe).toHaveBeenCalledWith('0', false);
     });
   });
 
   describe('dispose', () => {
-    it('removes all iframes including frozen ones', () => {
+    it('removes all iframes including replaced ones', () => {
       manager.handleAction('s1', { a: 'set', h: '1' }, '<p>1</p>');
       manager.handleAction('s1', { a: 'set', h: '2' }, '<p>2</p>'); // freezes '0'
       manager.handleAction('s2', { a: 'set', h: '3' }, '<p>3</p>');
 
       manager.dispose();
 
-      // All three iframes removed (ids '0', '1', '2')
+      // '0' frozen during second set; all three removed during dispose
+      expect(segmentManager.freezeIframe).toHaveBeenCalledWith('0');
       expect(segmentManager.removeIframe).toHaveBeenCalledWith('0');
       expect(segmentManager.removeIframe).toHaveBeenCalledWith('1');
       expect(segmentManager.removeIframe).toHaveBeenCalledWith('2');

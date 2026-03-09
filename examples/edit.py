@@ -2512,14 +2512,6 @@ def main():
         except Exception:
             pass
 
-    @tp.on("resize")
-    def on_resize(data):
-        rows = data.get("rows", 0)
-        if rows > 0:
-            editor.visible_rows = rows
-            editor._ensure_cursor_visible()
-            send_view()
-
     @tp.on("ready")
     def on_ready(data):
         send_view()
@@ -2570,18 +2562,33 @@ def main():
         import signal
         signal.signal(signal.SIGTTIN, signal.SIG_IGN)
 
-        def _on_cont(signum, frame):
+        def _on_tstp(signum, frame):
+            # Teardown
+            tp.close()
+            sys.stdout.flush()
+            # Actually stop
+            signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGTSTP)
+            # ---- process stopped, resumes here on fg/bg ----
+            signal.signal(signal.SIGTSTP, _on_tstp)
+            # If backgrounded, keep stopping until actually foregrounded
+            try:
+                while os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp():
+                    signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+                    os.kill(os.getpid(), signal.SIGTSTP)
+                    signal.signal(signal.SIGTSTP, _on_tstp)
+            except OSError:
+                pass
+            # Rebuild with original size
             tp._stdin_reader.reapply_raw_mode()
-            if tp._active_channel is None:
-                # Iframe was closed (deliberate suspend or bg) — rebuild
-                tp.set_content(HTML, rows=editor.visible_rows)
-                send_view()
-        signal.signal(signal.SIGCONT, _on_cont)
+            tp.set_content(HTML, rows=args.lines)
+            send_view()
+
+        signal.signal(signal.SIGTSTP, _on_tstp)
 
     def _handle_suspend():
         if sys.platform != "win32":
             import signal
-            tp.close()
             os.kill(os.getpid(), signal.SIGTSTP)
 
     @tp.on("dialog_action")

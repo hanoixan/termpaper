@@ -18,6 +18,8 @@ class Termpaper:
         self._listeners: dict[str, list[Callable]] = {}
         self._pending_responses: dict[str, tuple[threading.Event, dict | None]] = {}
 
+        self._rows = 0
+
         # 1338 mode state
         self._use_1338 = is_1338_mode()
         self._channel_id_counter = 0
@@ -69,6 +71,7 @@ class Termpaper:
         send_chunked({"a": "set", "h": h, "cid": self._client_id, "r": str(rows)}, html)
         sys.stdout.write('\n' * rows)
         sys.stdout.flush()
+        self._rows = rows
         return h
 
     def _set_content_1338(self, html: str, rows: int) -> str:
@@ -95,6 +98,7 @@ class Termpaper:
         send_chunked_1338("c", {"h": str(rows), "i": str(channel_id)}, html)
         sys.stdout.write('\n' * rows)
         sys.stdout.flush()
+        self._rows = rows
         return str(channel_id)
 
     def send(self, name: str, data: Any) -> None:
@@ -181,16 +185,20 @@ class Termpaper:
             return
 
         osc = encode_osc({"a": "close"})
-        sys.stdout.write(osc)
+        erase = f'\x1b[{self._rows}A\x1b[J' if self._rows > 0 else ''
+        sys.stdout.write(osc + erase)
         sys.stdout.flush()
+        self._rows = 0
 
     def _close_1338(self) -> None:
         """Close via 1338 channel."""
         if self._active_channel is not None:
             osc = encode_1338("e", {"i": str(self._active_channel)})
-            sys.stdout.write(osc)
+            erase = f'\x1b[{self._rows}A\x1b[J' if self._rows > 0 else ''
+            sys.stdout.write(osc + erase)
             sys.stdout.flush()
             self._active_channel = None
+            self._rows = 0
 
     def run(self) -> None:
         """Start the blocking event loop (reads stdin for responses/events)."""

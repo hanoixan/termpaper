@@ -249,9 +249,9 @@ export class IframeManager {
     const activeId = this.activeBySession.get(sessionId);
     if (activeId !== undefined) {
       // If the iframe was detached (user clicked &), the iframe should
-      // stay alive — don't freeze it.  Just remove the active mapping.
+      // stay alive — don't remove it.  Just remove the active mapping.
       if (!this.segmentManager.isDetached(activeId)) {
-        this.segmentManager.freezeIframe(activeId);
+        this.segmentManager.removeIframe(activeId, false);
       }
       this.activeBySession.delete(sessionId);
       this.segmentManager.focusTerminal();
