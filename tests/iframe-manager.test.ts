@@ -6,14 +6,12 @@ type MockSegmentManager = { [K in keyof SegmentManager]: ReturnType<typeof vi.fn
 
 function createMockSegmentManager(): MockSegmentManager {
   return {
-    onBackground: vi.fn(),
     onKill: vi.fn(),
     init: vi.fn(),
     getActiveContainer: vi.fn(),
     insertIframe: vi.fn(),
     removeIframe: vi.fn(),
     freezeIframe: vi.fn(),
-    isDetached: vi.fn().mockReturnValue(false),
     focusTerminal: vi.fn(),
     getWindowSize: vi.fn().mockReturnValue({ widthPx: 800, heightPx: 600 }),
     getRowHeight: vi.fn().mockReturnValue(17),
@@ -335,19 +333,8 @@ describe('IframeManager', () => {
     });
   });
 
-  describe('detach/kill callbacks', () => {
-    it('onBackground writes Ctrl+C to PTY', () => {
-      manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
-
-      segmentManager.onBackground?.('0');
-
-      expect(writeToPty).toHaveBeenCalled();
-      const [sid, data] = writeToPty.mock.calls[0];
-      expect(sid).toBe('session-1');
-      expect(new TextDecoder().decode(data)).toBe('\x03');
-    });
-
-    it('onKill writes Ctrl+C to PTY and removes active mapping', () => {
+  describe('kill callback', () => {
+    it('onKill sends Ctrl+C and cleans up mappings', () => {
       manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
 
       segmentManager.onKill?.('0');
@@ -357,25 +344,13 @@ describe('IframeManager', () => {
       expect(sid).toBe('session-1');
       expect(new TextDecoder().decode(data)).toBe('\x03');
 
-      // A subsequent close action should not call removeIframe
+      // A subsequent close action should not call removeIframe (no active mapping)
       manager.handleAction('session-1', { a: 'close' }, null);
       expect(segmentManager.removeIframe).not.toHaveBeenCalled();
     });
 
-    it('OSC close skips remove for detached iframes', () => {
+    it('OSC close always removes iframe', () => {
       manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
-
-      // Simulate the iframe being detached
-      (segmentManager.isDetached as ReturnType<typeof vi.fn>).mockReturnValue(true);
-
-      manager.handleAction('session-1', { a: 'close' }, null);
-      expect(segmentManager.removeIframe).not.toHaveBeenCalled();
-    });
-
-    it('OSC close removes non-detached iframes', () => {
-      manager.handleAction('session-1', { a: 'set', h: '1' }, '<p>Hi</p>');
-
-      (segmentManager.isDetached as ReturnType<typeof vi.fn>).mockReturnValue(false);
 
       manager.handleAction('session-1', { a: 'close' }, null);
       expect(segmentManager.removeIframe).toHaveBeenCalledWith('0', false);

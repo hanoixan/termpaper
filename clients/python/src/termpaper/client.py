@@ -3,7 +3,7 @@ import json
 import sys
 import threading
 import uuid
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 from .protocol import encode_osc, parse_osc, is_1338_mode, encode_1338, parse_1338
 from .transport import send_chunked, send_chunked_1338
 from .stdin_reader import StdinReader
@@ -19,6 +19,9 @@ class Termpaper:
         self._pending_responses: dict[str, tuple[threading.Event, dict | None]] = {}
 
         self._rows = 0
+        self._last_html: str | None = None
+        self._last_rows: int = 0
+        self._last_lifetime: str = 'inf'
 
         # 1338 mode state
         self._use_1338 = is_1338_mode()
@@ -62,19 +65,29 @@ class Termpaper:
         self._channel_id_counter = (self._channel_id_counter + 1) % 256
         return cid
 
-    def set_content(self, html: str, rows: int = 10) -> str:
-        """Set iframe HTML content. Returns handle ID."""
+    def set_content(self, html: str, rows: int = 10, lifetime: str = 'inf') -> str:
+        """Set iframe HTML content. Returns handle ID.
+
+        Args:
+            html: The HTML content to display.
+            rows: Number of terminal rows to reserve.
+            lifetime: Content lifetime - 'inf' (persists until dismissed) or
+                      'con' (removed when channel ends). Default: 'inf'.
+        """
         if self._use_1338:
-            return self._set_content_1338(html, rows)
+            return self._set_content_1338(html, rows, lifetime)
 
         h = self._next_handle()
         send_chunked({"a": "set", "h": h, "cid": self._client_id, "r": str(rows)}, html)
         sys.stdout.write('\n' * rows)
         sys.stdout.flush()
         self._rows = rows
+        self._last_html = html
+        self._last_rows = rows
+        self._last_lifetime = lifetime
         return h
 
-    def _set_content_1338(self, html: str, rows: int) -> str:
+    def _set_content_1338(self, html: str, rows: int, lifetime: str = 'inf') -> str:
         """Set content using 1338 protocol with channel handshake."""
         self._ensure_reader_started()
         channel_id = self._next_channel_id()
@@ -95,10 +108,14 @@ class Termpaper:
         self._active_channel = channel_id
 
         # Send content bound to channel
-        send_chunked_1338("c", {"h": str(rows), "i": str(channel_id)}, html)
+        kvs = {"h": str(rows), "i": str(channel_id), "lt": lifetime}
+        send_chunked_1338("c", kvs, html)
         sys.stdout.write('\n' * rows)
         sys.stdout.flush()
         self._rows = rows
+        self._last_html = html
+        self._last_rows = rows
+        self._last_lifetime = lifetime
         return str(channel_id)
 
     def send(self, name: str, data: Any) -> None:
@@ -194,11 +211,51 @@ class Termpaper:
         """Close via 1338 channel."""
         if self._active_channel is not None:
             osc = encode_1338("e", {"i": str(self._active_channel)})
-            erase = f'\x1b[{self._rows}A\x1b[J' if self._rows > 0 else ''
-            sys.stdout.write(osc + erase)
+            sys.stdout.write(osc)
             sys.stdout.flush()
             self._active_channel = None
             self._rows = 0
+
+    def _rebuild(self) -> None:
+        """Rebuild the iframe with the last content and fire ready listeners."""
+        if self._last_html is not None:
+            self.set_content(self._last_html, self._last_rows, lifetime=self._last_lifetime)
+            for cb in self._listeners.get("ready", []):
+                try:
+                    cb(None)
+                except Exception:
+                    pass
+
+    def _setup_tstp_handler(self) -> Optional[Callable]:
+        """Install SIGTSTP handler for suspend/resume. Returns cleanup fn or None."""
+        if sys.platform == "win32":
+            return None
+        import os
+        import signal
+
+        def _on_tstp(*_):
+            self.close()
+            sys.stdout.flush()
+            signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGTSTP)
+            # ---- process stopped, resumes here ----
+            signal.signal(signal.SIGTSTP, _on_tstp)
+            # If backgrounded (bg), keep stopping until truly foregrounded
+            try:
+                while os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp():
+                    signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+                    os.kill(os.getpid(), signal.SIGTSTP)
+                    signal.signal(signal.SIGTSTP, _on_tstp)
+            except OSError:
+                pass
+            # Restore raw mode (shell reset it during suspend)
+            if self._use_1338:
+                self._stdin_reader.reapply_raw_mode()
+            self._rebuild()
+
+        prev = signal.getsignal(signal.SIGTSTP)
+        signal.signal(signal.SIGTSTP, _on_tstp)
+        return lambda: signal.signal(signal.SIGTSTP, prev)
 
     def run(self) -> None:
         """Start the blocking event loop (reads stdin for responses/events)."""
@@ -208,6 +265,8 @@ class Termpaper:
         self._running = True
         prev_handler = signal.getsignal(signal.SIGINT)
         signal.signal(signal.SIGINT, lambda *_: setattr(self, '_running', False))
+
+        cleanup_tstp = self._setup_tstp_handler()
         self._ensure_reader_started()
         try:
             while self._running:
@@ -216,6 +275,8 @@ class Termpaper:
             pass
         finally:
             signal.signal(signal.SIGINT, prev_handler)
+            if cleanup_tstp:
+                cleanup_tstp()
             self._stdin_reader.stop()
 
     async def run_async(self) -> None:
@@ -223,6 +284,8 @@ class Termpaper:
         import asyncio
 
         self._running = True
+
+        cleanup_tstp = self._setup_tstp_handler()
         self._ensure_reader_started()
         try:
             while self._running:
@@ -230,6 +293,8 @@ class Termpaper:
         except asyncio.CancelledError:
             pass
         finally:
+            if cleanup_tstp:
+                cleanup_tstp()
             self._stdin_reader.stop()
 
     @staticmethod
@@ -268,44 +333,44 @@ class Termpaper:
 
     def _handle_incoming_1338(self, raw: str) -> None:
         """Handle a 1338 message body received from SOH-framed stdin."""
-        cmd, kvs, payload = parse_1338(raw)
+        try:
+            cmd, kvs, payload = parse_1338(raw)
 
-        if cmd == "r":
-            # Ready response for channel start
-            channel_id = int(kvs.get("i", -1))
-            accepted = kvs.get("y") is True
-            if accepted and channel_id in self._pending_channels:
-                self._pending_channels[channel_id].set()
+            if cmd == "r":
+                # Ready response for channel start
+                channel_id = int(kvs.get("i", -1))
+                accepted = kvs.get("y") is True
+                if accepted and channel_id in self._pending_channels:
+                    self._pending_channels[channel_id].set()
 
-        elif cmd == "x":
-            # Transmit on channel — event from iframe
-            if payload:
-                try:
+            elif cmd == "x":
+                # Transmit on channel — event from iframe
+                if payload:
                     parsed = json.loads(payload)
-                except json.JSONDecodeError:
-                    return
-                name = parsed.get("name", "")
-                data = parsed.get("data")
-                for cb in self._listeners.get(name, []):
-                    cb(data)
+                    name = parsed.get("name", "")
+                    data = parsed.get("data")
+                    for cb in self._listeners.get(name, []):
+                        cb(data)
 
-        elif cmd == "mr":
-            # Metadata response
-            handle = kvs.get("h")
-            if isinstance(handle, str) and handle in self._pending_metadata:
-                result = {}
-                if "wh" in kvs and isinstance(kvs["wh"], str):
-                    result["heightPx"] = int(kvs["wh"])
-                if "ww" in kvs and isinstance(kvs["ww"], str):
-                    result["widthPx"] = int(kvs["ww"])
-                event, _ = self._pending_metadata[handle]
-                self._pending_metadata[handle] = (event, result)
-                event.set()
+            elif cmd == "mr":
+                # Metadata response
+                handle = kvs.get("h")
+                if isinstance(handle, str) and handle in self._pending_metadata:
+                    result = {}
+                    if "wh" in kvs and isinstance(kvs["wh"], str):
+                        result["heightPx"] = int(kvs["wh"])
+                    if "ww" in kvs and isinstance(kvs["ww"], str):
+                        result["widthPx"] = int(kvs["ww"])
+                    event, _ = self._pending_metadata[handle]
+                    self._pending_metadata[handle] = (event, result)
+                    event.set()
 
-        elif cmd == "e":
-            # End channel from terminal side
-            channel_id_str = kvs.get("i")
-            if isinstance(channel_id_str, str):
-                channel_id = int(channel_id_str)
-                if self._active_channel == channel_id:
-                    self._active_channel = None
+            elif cmd == "e":
+                # End channel from terminal side
+                channel_id_str = kvs.get("i")
+                if isinstance(channel_id_str, str):
+                    channel_id = int(channel_id_str)
+                    if self._active_channel == channel_id:
+                        self._active_channel = None
+        except (ValueError, KeyError, json.JSONDecodeError):
+            return  # drop malformed messages

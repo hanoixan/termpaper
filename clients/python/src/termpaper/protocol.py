@@ -1,8 +1,6 @@
 import base64
 import gzip
-import json
 import os
-from typing import Any
 
 ESC = "\x1b"
 BEL = "\x07"
@@ -85,7 +83,7 @@ def encode_1338(cmd: str, kvs: dict[str, str | bool], payload: str | None = None
     for k, v in kvs.items():
         if v is True:
             msg += f";{k}"
-        else:
+        elif v is not False:
             msg += f";{k}={v}"
     if payload is not None:
         b64, compressed = encode_payload(payload)
@@ -102,7 +100,7 @@ def encode_1338_raw(cmd: str, kvs: dict[str, str | bool], b64_payload: str) -> s
     for k, v in kvs.items():
         if v is True:
             msg += f";{k}"
-        else:
+        elif v is not False:
             msg += f";{k}={v}"
     msg += f":{b64_payload}"
     return msg + BEL
@@ -133,7 +131,7 @@ def parse_1338(body: str) -> tuple[str, dict[str, str | bool], str | None]:
 
     payload = None
     if raw_payload is not None:
-        compressed = kvs.get("z") is True
+        compressed = kvs.pop("z", None) is True
         payload = decode_payload(raw_payload, compressed)
 
     return cmd, kvs, payload

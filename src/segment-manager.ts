@@ -8,15 +8,13 @@ interface TrackedIframe {
   renderDisposable: IDisposable;
   rows: number;
   maximized: boolean;
-  detached: boolean;
   reposition: () => void;
   toggleButton: HTMLButtonElement;
-  bgButton: HTMLButtonElement;
+  killButton: HTMLButtonElement;
 }
 
 const CHEVRON_UP = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>';
 const CHEVRON_DOWN = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
-const AMPERSAND_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24"><text x="12" y="18" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="bold" fill="#cdd6f4">&amp;</text></svg>';
 const X_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
 const BUTTON_BASE_STYLE: Partial<CSSStyleDeclaration> = {
@@ -42,7 +40,6 @@ export class SegmentManager {
   private root: HTMLElement;
   private activeContainer: HTMLElement;
   private terminal!: Terminal;
-  onBackground?: (id: string) => void;
   onKill?: (id: string) => void;
 
   constructor(root: HTMLElement) {
@@ -54,6 +51,7 @@ export class SegmentManager {
     this.activeContainer = document.createElement('div');
     this.activeContainer.className = 'term-segment active';
     this.activeContainer.style.flex = '1';
+    this.activeContainer.style.minHeight = '0';
     this.root.appendChild(this.activeContainer);
   }
 
@@ -149,30 +147,25 @@ export class SegmentManager {
     });
     wrapper.appendChild(toggleButton);
 
-    // Detach/kill process button
-    const bgButton = document.createElement('button');
-    bgButton.className = 'termpaper-bg-toggle';
-    bgButton.innerHTML = AMPERSAND_ICON;
-    Object.assign(bgButton.style, BUTTON_BASE_STYLE, { right: '2px' });
-    bgButton.addEventListener('click', (e) => {
+    // Kill process button (X)
+    const killButton = document.createElement('button');
+    killButton.className = 'termpaper-kill-toggle';
+    killButton.innerHTML = X_ICON;
+    Object.assign(killButton.style, BUTTON_BASE_STYLE, { right: '2px' });
+    killButton.addEventListener('click', (e) => {
       e.stopPropagation();
-      const entry = this.iframes.get(id);
-      if (!entry) return;
-      if (!entry.detached) {
-        this.detachProcess(id);
-      } else {
-        this.killProcess(id);
-      }
+      this.onKill?.(id);
+      this.removeIframe(id, false);
     });
-    wrapper.appendChild(bgButton);
+    wrapper.appendChild(killButton);
 
     wrapper.addEventListener('mouseenter', () => {
       toggleButton.style.opacity = '1';
-      bgButton.style.opacity = '1';
+      killButton.style.opacity = '1';
     });
     wrapper.addEventListener('mouseleave', () => {
       toggleButton.style.opacity = '0';
-      bgButton.style.opacity = '0';
+      killButton.style.opacity = '0';
     });
 
     screen.appendChild(wrapper);
@@ -216,10 +209,9 @@ export class SegmentManager {
       renderDisposable,
       rows,
       maximized: false,
-      detached: false,
       reposition,
       toggleButton,
-      bgButton,
+      killButton,
     });
 
     this.terminal.scrollToBottom();
@@ -231,27 +223,6 @@ export class SegmentManager {
     entry.maximized = !entry.maximized;
     entry.toggleButton.innerHTML = entry.maximized ? CHEVRON_DOWN : CHEVRON_UP;
     entry.reposition();
-  }
-
-  private detachProcess(id: string): void {
-    const entry = this.iframes.get(id);
-    if (!entry) return;
-    entry.detached = true;
-    entry.bgButton.innerHTML = X_ICON;
-    this.onBackground?.(id);
-  }
-
-  private killProcess(id: string): void {
-    const entry = this.iframes.get(id);
-    if (!entry) return;
-    if (!entry.detached) {
-      this.onKill?.(id);
-    }
-    this.freezeIframe(id);
-  }
-
-  isDetached(id: string): boolean {
-    return this.iframes.get(id)?.detached ?? false;
   }
 
   focusTerminal(): void {

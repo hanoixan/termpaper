@@ -7,9 +7,8 @@ import time
 from collections import deque
 from typing import Callable
 
-ESC = "\x1b"
-BEL = "\x07"
-SOH = "\x01"
+from .protocol import ESC, BEL, SOH
+
 OSC_PREFIX = "7770;"  # After ESC ], expect this prefix for termpaper sequences
 SOH_1338_PREFIX = "1338;"  # After SOH, expect this prefix for 1338 sequences
 
@@ -26,7 +25,7 @@ class StdinReader:
 
     def __init__(self, on_osc: Callable[[str], None], _stdin=None, _tcp_port: int | None = None, _client_id: str | None = None, _use_1338: bool | None = None):
         self.on_osc = on_osc
-        self.input_buffer: deque[str] = deque()
+        self.input_buffer: deque[str] = deque(maxlen=4096)
         self._stdin = _stdin or sys.stdin
         self._stop = threading.Event()
         self._tcp_thread: threading.Thread | None = None

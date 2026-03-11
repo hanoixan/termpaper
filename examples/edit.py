@@ -2503,7 +2503,7 @@ def main():
     tp = Termpaper()
     editor = Editor(filename=args.filename, visible_rows=args.lines)
 
-    tp.set_content(HTML, rows=args.lines)
+    tp.set_content(HTML, rows=args.lines, lifetime='con')
 
     def send_view():
         try:
@@ -2557,34 +2557,6 @@ def main():
         else:
             tp.close()
             tp._running = False
-
-    if sys.platform != "win32":
-        import signal
-        signal.signal(signal.SIGTTIN, signal.SIG_IGN)
-
-        def _on_tstp(signum, frame):
-            # Teardown
-            tp.close()
-            sys.stdout.flush()
-            # Actually stop
-            signal.signal(signal.SIGTSTP, signal.SIG_DFL)
-            os.kill(os.getpid(), signal.SIGTSTP)
-            # ---- process stopped, resumes here on fg/bg ----
-            signal.signal(signal.SIGTSTP, _on_tstp)
-            # If backgrounded, keep stopping until actually foregrounded
-            try:
-                while os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp():
-                    signal.signal(signal.SIGTSTP, signal.SIG_DFL)
-                    os.kill(os.getpid(), signal.SIGTSTP)
-                    signal.signal(signal.SIGTSTP, _on_tstp)
-            except OSError:
-                pass
-            # Rebuild with original size
-            tp._stdin_reader.reapply_raw_mode()
-            tp.set_content(HTML, rows=args.lines)
-            send_view()
-
-        signal.signal(signal.SIGTSTP, _on_tstp)
 
     def _handle_suspend():
         if sys.platform != "win32":

@@ -410,27 +410,27 @@ describe('SegmentManager', () => {
     });
   });
 
-  describe('detach/kill toggle', () => {
-    it('bg button exists to the right of the chevron', () => {
+  describe('kill button (X)', () => {
+    it('kill button exists to the right of the chevron', () => {
       const iframe = document.createElement('iframe');
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
       const wrapper = screen.querySelector('div')!;
-      const bgBtn = wrapper.querySelector('button.termpaper-bg-toggle') as HTMLButtonElement;
+      const killBtn = wrapper.querySelector('button.termpaper-kill-toggle') as HTMLButtonElement;
       const chevronBtn = wrapper.querySelector('button.termpaper-maximize-toggle') as HTMLButtonElement;
-      expect(bgBtn).toBeTruthy();
-      expect(bgBtn.style.right).toBe('2px');
+      expect(killBtn).toBeTruthy();
+      expect(killBtn.style.right).toBe('2px');
       expect(chevronBtn.style.right).toBe('24px');
     });
 
-    it('bg button is hidden by default and shown on hover', () => {
+    it('kill button is hidden by default and shown on hover', () => {
       const iframe = document.createElement('iframe');
       manager.insertIframe('test-1', iframe, 5);
 
       const screen = root.querySelector('.xterm-screen')!;
       const wrapper = screen.querySelector('div')!;
-      const btn = wrapper.querySelector('button.termpaper-bg-toggle') as HTMLButtonElement;
+      const btn = wrapper.querySelector('button.termpaper-kill-toggle') as HTMLButtonElement;
       expect(btn.style.opacity).toBe('0');
 
       wrapper.dispatchEvent(new Event('mouseenter'));
@@ -440,85 +440,33 @@ describe('SegmentManager', () => {
       expect(btn.style.opacity).toBe('0');
     });
 
-    it('clicking & calls onBackground and changes icon to X', () => {
+    it('kill button always shows X icon', () => {
       const iframe = document.createElement('iframe');
       manager.insertIframe('test-1', iframe, 5);
 
-      const bgSpy = vi.fn();
-      manager.onBackground = bgSpy;
-
       const screen = root.querySelector('.xterm-screen')!;
       const wrapper = screen.querySelector('div')!;
-      const btn = wrapper.querySelector('button.termpaper-bg-toggle') as HTMLButtonElement;
+      const btn = wrapper.querySelector('button.termpaper-kill-toggle') as HTMLButtonElement;
 
-      expect(btn.innerHTML).toContain('&amp;'); // ampersand icon
-
-      btn.click();
-
-      expect(bgSpy).toHaveBeenCalledWith('test-1');
-      // Icon should now be X (two lines)
       expect(btn.innerHTML).toContain('x1="18"');
       expect(btn.innerHTML).toContain('x2="6"');
     });
 
-    it('clicking X after detaching does not call onKill (process already dead)', () => {
-      const iframe = document.createElement('iframe');
-      manager.insertIframe('test-1', iframe, 5);
-
-      const bgSpy = vi.fn();
-      const killSpy = vi.fn();
-      manager.onBackground = bgSpy;
-      manager.onKill = killSpy;
-
-      const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
-      const btn = wrapper.querySelector('button.termpaper-bg-toggle') as HTMLButtonElement;
-
-      // Detach (sends Ctrl+C, process dies, prompt returns)
-      btn.click();
-      expect(bgSpy).toHaveBeenCalledWith('test-1');
-
-      // Kill (process already dead — just freeze the iframe)
-      btn.click();
-      expect(killSpy).not.toHaveBeenCalled();
-
-      // Wrapper should be frozen
-      expect(wrapper.style.filter).toBe('grayscale(100%)');
-      expect(wrapper.style.pointerEvents).toBe('none');
-      expect(wrapper.style.opacity).toBe('0.6');
-    });
-
-    it('clicking X without detaching first calls onKill', () => {
+    it('clicking X calls onKill and removes iframe from DOM', () => {
       const iframe = document.createElement('iframe');
       manager.insertIframe('test-1', iframe, 5);
 
       const killSpy = vi.fn();
       manager.onKill = killSpy;
 
-      // Access bgButton via internals — simulate direct kill
-      // We need to set detached=false and click X, but the button starts as &
-      // So we need to directly call killProcess. Instead, test via the
-      // onKill callback being called when freezeIframe is triggered
-      // from IframeManager (non-detached path).
-      // For the segment-manager level, onKill is only called when !detached,
-      // so let's verify that by NOT clicking & first and instead calling
-      // killProcess indirectly. Since killProcess is private, we test via
-      // the iframe-manager integration tests instead.
-      // Here we just verify isDetached returns false initially:
-      expect(manager.isDetached('test-1')).toBe(false);
-    });
-
-    it('isDetached returns true after detach', () => {
-      const iframe = document.createElement('iframe');
-      manager.insertIframe('test-1', iframe, 5);
-      manager.onBackground = vi.fn();
-
       const screen = root.querySelector('.xterm-screen')!;
       const wrapper = screen.querySelector('div')!;
-      const btn = wrapper.querySelector('button.termpaper-bg-toggle') as HTMLButtonElement;
+      const btn = wrapper.querySelector('button.termpaper-kill-toggle') as HTMLButtonElement;
 
       btn.click();
-      expect(manager.isDetached('test-1')).toBe(true);
+
+      expect(killSpy).toHaveBeenCalledWith('test-1');
+      expect(screen.contains(wrapper)).toBe(false);
     });
   });
 

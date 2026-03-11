@@ -6,11 +6,11 @@ const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'no
 
 export class IframeManager {
   private nextIframeId = 0;
-  private allIframes = new Map<string, { element: HTMLIFrameElement; sessionId: string; clientId: string; channelId?: number }>();
+  private allIframes = new Map<string, { element: HTMLIFrameElement; sessionId: string; clientId: string; channelId?: number; lifetime: 'con' | 'inf'; rows: number }>();
   private activeBySession = new Map<string, string>(); // sessionId → iframeId
 
   // 1338 channel state
-  private channels = new Map<number, { sessionId: string; iframeId?: string }>(); // channelId → info
+  private channels = new Map<number, { sessionId: string; iframeId?: string; lifetime: 'con' | 'inf' }>(); // channelId → info
   private useTcp: boolean;
 
   constructor(
@@ -23,22 +23,11 @@ export class IframeManager {
     const encoder = new TextEncoder();
     const ctrlC = encoder.encode('\x03');
 
-    segmentManager.onBackground = (id) => {
-      const entry = this.allIframes.get(id);
-      if (entry) {
-        // Ctrl+C kills the foreground process and returns the prompt.
-        // The dying process sends OSC close, but closeIframe() will
-        // skip the freeze because the iframe is marked as detached.
-        this.writeToPty(entry.sessionId, ctrlC);
-        this.segmentManager.focusTerminal();
-      }
-    };
-
     segmentManager.onKill = (id) => {
       const entry = this.allIframes.get(id);
       if (entry) {
-        // Process is still running (not yet detached) — Ctrl+C to kill it.
         this.writeToPty(entry.sessionId, ctrlC);
+        this.allIframes.delete(id);
         this.activeBySession.delete(entry.sessionId);
         this.segmentManager.focusTerminal();
       }
@@ -78,7 +67,7 @@ export class IframeManager {
     const channelId = parseInt(kvs.i as string, 10);
     if (isNaN(channelId)) return;
 
-    this.channels.set(channelId, { sessionId });
+    this.channels.set(channelId, { sessionId, lifetime: 'inf' });
 
     // Respond with r;i=<id>;y
     const msg = encode1338Input('r', { i: String(channelId), y: true });
@@ -92,8 +81,17 @@ export class IframeManager {
   ): void {
     const rows = parseInt(kvs.h as string, 10) || 10;
     const channelId = typeof kvs.i === 'string' ? parseInt(kvs.i, 10) : undefined;
+    const lifetime: 'con' | 'inf' = (kvs.lt === 'con') ? 'con' : 'inf';
 
     const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${TERMPAPER_RUNTIME}</script></head><body>${payload}</body></html>`;
+
+    // Remove any old iframe for this session (handles rebuild-after-inf-suspend)
+    for (const [oldId, old] of this.allIframes) {
+      if (old.sessionId === sessionId) {
+        this.segmentManager.removeIframe(oldId, false);
+        this.allIframes.delete(oldId);
+      }
+    }
 
     const activeId = this.activeBySession.get(sessionId);
     if (activeId !== undefined) {
@@ -107,12 +105,14 @@ export class IframeManager {
     iframe.srcdoc = srcdoc;
 
     this.segmentManager.insertIframe(iframeId, iframe, rows);
-    this.allIframes.set(iframeId, { element: iframe, sessionId, clientId: '', channelId });
+    this.allIframes.set(iframeId, { element: iframe, sessionId, clientId: '', channelId, lifetime, rows });
     this.activeBySession.set(sessionId, iframeId);
 
     // Bind channel to iframe
     if (channelId !== undefined && this.channels.has(channelId)) {
-      this.channels.get(channelId)!.iframeId = iframeId;
+      const ch = this.channels.get(channelId)!;
+      ch.iframeId = iframeId;
+      ch.lifetime = lifetime;
     }
 
     iframe.addEventListener(
@@ -167,8 +167,26 @@ export class IframeManager {
     const channelId = typeof kvs.i === 'string' ? parseInt(kvs.i, 10) : undefined;
     if (channelId === undefined) return;
 
+    const channel = this.channels.get(channelId);
+    if (!channel) return;
+
+    const iframeId = channel.iframeId;
+    const lifetime = channel.lifetime;
+
     this.channels.delete(channelId);
-    this.closeIframe(sessionId);
+
+    if (lifetime === 'con') {
+      // Connection lifetime: remove iframe (newlines stay)
+      if (iframeId) {
+        this.segmentManager.removeIframe(iframeId, false);
+        this.allIframes.delete(iframeId);
+      }
+      this.activeBySession.delete(sessionId);
+      this.segmentManager.focusTerminal();
+    } else {
+      // Infinite lifetime: iframe stays live visually
+      this.activeBySession.delete(sessionId);
+    }
   }
 
   handleMetadataQuery(
@@ -232,7 +250,7 @@ export class IframeManager {
     const rows = parseInt(params.r, 10) || 10;
     const clientId = params.cid || '';
     this.segmentManager.insertIframe(iframeId, iframe, rows);
-    this.allIframes.set(iframeId, { element: iframe, sessionId, clientId });
+    this.allIframes.set(iframeId, { element: iframe, sessionId, clientId, lifetime: 'inf', rows });
     this.activeBySession.set(sessionId, iframeId);
 
     iframe.addEventListener(
@@ -248,11 +266,7 @@ export class IframeManager {
   private closeIframe(sessionId: string): void {
     const activeId = this.activeBySession.get(sessionId);
     if (activeId !== undefined) {
-      // If the iframe was detached (user clicked &), the iframe should
-      // stay alive — don't remove it.  Just remove the active mapping.
-      if (!this.segmentManager.isDetached(activeId)) {
-        this.segmentManager.removeIframe(activeId, false);
-      }
+      this.segmentManager.removeIframe(activeId, false);
       this.activeBySession.delete(sessionId);
       this.segmentManager.focusTerminal();
     }
@@ -297,6 +311,40 @@ export class IframeManager {
     const payload = data ? JSON.stringify(data) : undefined;
     const msg = encodeInputMessage({ a: 'resp', h: handle, s: status }, payload);
     this.sendToInputChannel(sessionId, clientId || '', msg).catch((err) => console.warn('[IframeManager] sendToInputChannel failed:', err));
+  }
+
+  exportState(): Array<{ srcdoc: string; rows: number; channelId?: number; lifetime: 'con' | 'inf'; clientId: string }> {
+    const state = [];
+    for (const [, entry] of this.allIframes) {
+      if (entry.element.srcdoc) {
+        state.push({
+          srcdoc: entry.element.srcdoc,
+          rows: entry.rows,
+          channelId: entry.channelId,
+          lifetime: entry.lifetime,
+          clientId: entry.clientId,
+        });
+      }
+    }
+    return state;
+  }
+
+  restoreState(sessionId: string, states: Array<{ srcdoc: string; rows: number; channelId?: number; lifetime: 'con' | 'inf'; clientId: string }>): void {
+    for (const s of states) {
+      const iframeId = String(this.nextIframeId++);
+
+      const iframe = document.createElement('iframe');
+      iframe.setAttribute('sandbox', 'allow-scripts');
+      iframe.srcdoc = s.srcdoc;
+
+      this.segmentManager.insertIframe(iframeId, iframe, s.rows);
+      this.allIframes.set(iframeId, { element: iframe, sessionId, clientId: s.clientId, channelId: s.channelId, lifetime: s.lifetime, rows: s.rows });
+      this.activeBySession.set(sessionId, iframeId);
+
+      if (s.channelId !== undefined) {
+        this.channels.set(s.channelId, { sessionId, iframeId, lifetime: s.lifetime });
+      }
+    }
   }
 
   dispose(): void {

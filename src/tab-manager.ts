@@ -1,5 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
+import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { emit, listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { createTerminal } from './terminal';
 import { OscParser, ParsedSegment } from './osc-parser';
 import { decodePayload, decodePayloadSync, parseOscParams, parse1338BodyRaw } from './osc-protocol';
@@ -7,6 +10,7 @@ import { ChunkAssembler, MultipartAssembler1338 } from './chunk-assembler';
 import { SegmentManager } from './segment-manager';
 import { IframeManager } from './iframe-manager';
 import { IframeHost } from './iframe-host';
+import { TabDragController } from './tab-drag';
 
 interface TabSession {
   id: string;
@@ -29,25 +33,39 @@ export class TabManager {
   private activeTabId: string | null = null;
   private root: HTMLElement;
   private tabBar: HTMLElement;
+  private dragController: TabDragController;
+  private externalPlaceholder: HTMLElement | null = null;
+  private externalDropIndex: number | null = null;
 
   constructor(root: HTMLElement, tabBar: HTMLElement) {
     this.root = root;
     this.tabBar = tabBar;
+
+    const sourceLabel = getCurrentWindow().label;
+
+    this.dragController = new TabDragController(tabBar, {
+      onReorder: (from, to) => this.reorderTab(from, to),
+      onTearOff: (sessionId, screenX, screenY) => this.tearOffTab(sessionId, screenX, screenY),
+      canTearOff: () => true,
+      onDragMove: (sessionId, screenX, screenY) => {
+        const tab = this.tabs.get(sessionId);
+        if (!tab) return;
+        emit('tab-drag-hover', {
+          sessionId,
+          shellName: tab.shellName,
+          useTcp: tab.useTcp,
+          screenX,
+          screenY,
+          sourceLabel,
+        });
+      },
+      onDragEnd: () => {
+        emit('tab-drag-end', { sourceLabel });
+      },
+    });
   }
 
   async createTab(shellPath: string | null, shellName: string): Promise<void> {
-    // Create container div (hidden initially)
-    const container = document.createElement('div');
-    container.style.display = 'none';
-    container.style.width = '100%';
-    container.style.height = '100%';
-    this.root.appendChild(container);
-
-    const segmentManager = new SegmentManager(container);
-    const xtermContainer = segmentManager.getActiveContainer();
-    const { terminal } = createTerminal(xtermContainer);
-    segmentManager.init(terminal);
-
     // Create session
     const sessionResult = await invoke<{ session_id: string; use_tcp: boolean } | string>(
       'create_session',
@@ -63,6 +81,26 @@ export class TabManager {
       sessionId = sessionResult.session_id;
       useTcp = sessionResult.use_tcp;
     }
+
+    this._setupTab(sessionId, shellName, useTcp);
+  }
+
+  adoptSession(sessionId: string, shellName: string, useTcp: boolean, insertBeforeIndex?: number): void {
+    this._setupTab(sessionId, shellName, useTcp, insertBeforeIndex);
+  }
+
+  private _setupTab(sessionId: string, shellName: string, useTcp: boolean, insertBeforeIndex?: number): void {
+    // Create container div (hidden initially)
+    const container = document.createElement('div');
+    container.style.display = 'none';
+    container.style.width = '100%';
+    container.style.height = '100%';
+    this.root.appendChild(container);
+
+    const segmentManager = new SegmentManager(container);
+    const xtermContainer = segmentManager.getActiveContainer();
+    const { terminal } = createTerminal(xtermContainer);
+    segmentManager.init(terminal);
 
     const writeToPty = (sid: string, data: Uint8Array) => {
       invoke('write_to_pty', { sessionId: sid, data: Array.from(data) })
@@ -227,7 +265,18 @@ export class TabManager {
       this.switchTab(sessionId);
     });
 
-    this.tabBar.appendChild(tabEl);
+    if (insertBeforeIndex !== undefined) {
+      const existingTabs = this.tabBar.querySelectorAll('.titlebar-tab');
+      const refNode = existingTabs[insertBeforeIndex];
+      if (refNode) {
+        this.tabBar.insertBefore(tabEl, refNode);
+      } else {
+        this.tabBar.appendChild(tabEl);
+      }
+    } else {
+      this.tabBar.appendChild(tabEl);
+    }
+    this.dragController.attachTab(tabEl);
 
     const tab: TabSession = {
       id: sessionId,
@@ -254,6 +303,178 @@ export class TabManager {
       rows: terminal.rows,
       cols: terminal.cols,
     });
+
+    // Restore iframe state if available (from a cross-window tab transfer)
+    try {
+      const savedState = localStorage.getItem(`iframe-state-${sessionId}`);
+      if (savedState) {
+        localStorage.removeItem(`iframe-state-${sessionId}`);
+        const states = JSON.parse(savedState);
+        iframeManager.restoreState(sessionId, states);
+      }
+    } catch (e) {
+      console.warn('[TAB] Failed to restore iframe state:', e);
+    }
+  }
+
+  reorderTab(fromIndex: number, toIndex: number): void {
+    const tabs = Array.from(this.tabBar.querySelectorAll('.titlebar-tab'));
+    const tabEl = tabs[fromIndex];
+    if (!tabEl) return;
+
+    const targetEl = tabs[toIndex];
+    if (targetEl) {
+      this.tabBar.insertBefore(tabEl, targetEl);
+    } else {
+      this.tabBar.appendChild(tabEl);
+    }
+  }
+
+  showExternalDropPlaceholder(localX: number): void {
+    if (!this.externalPlaceholder) {
+      this.externalPlaceholder = document.createElement('div');
+      this.externalPlaceholder.className = 'tab-drag-placeholder';
+    }
+
+    const tabs = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
+    let insertBefore: HTMLElement | null = null;
+    let insertIndex = tabs.length;
+
+    for (let i = 0; i < tabs.length; i++) {
+      const rect = tabs[i].getBoundingClientRect();
+      const midX = rect.left + rect.width / 2;
+      if (localX < midX) {
+        insertBefore = tabs[i];
+        insertIndex = i;
+        break;
+      }
+    }
+
+    if (insertBefore) {
+      this.tabBar.insertBefore(this.externalPlaceholder, insertBefore);
+    } else {
+      const lastTab = tabs[tabs.length - 1];
+      if (lastTab) {
+        lastTab.after(this.externalPlaceholder);
+      } else {
+        this.tabBar.appendChild(this.externalPlaceholder);
+      }
+    }
+
+    this.externalDropIndex = insertIndex;
+  }
+
+  hideExternalDropPlaceholder(): void {
+    if (this.externalPlaceholder) {
+      this.externalPlaceholder.remove();
+      this.externalPlaceholder = null;
+    }
+    this.externalDropIndex = null;
+  }
+
+  getExternalDropIndex(): number | null {
+    return this.externalDropIndex;
+  }
+
+  detachTab(sessionId: string): TabSession | undefined {
+    const tab = this.tabs.get(sessionId);
+    if (!tab) return undefined;
+
+    // Export iframe state before disposing so target window can restore it
+    const iframeState = tab.iframeManager.exportState();
+    if (iframeState.length > 0) {
+      try {
+        localStorage.setItem(`iframe-state-${sessionId}`, JSON.stringify(iframeState));
+      } catch (e) {
+        console.warn('[TAB] Failed to save iframe state:', e);
+      }
+    }
+
+    // Dispose frontend objects but do NOT close the PTY session
+    tab.iframeHost.dispose();
+    tab.iframeManager.dispose();
+    tab.assembler.dispose();
+    tab.assembler1338.dispose();
+    tab.segmentManager.dispose();
+    tab.terminal.dispose();
+
+    // Remove DOM
+    tab.container.remove();
+    tab.tabElement.remove();
+
+    this.tabs.delete(sessionId);
+
+    // Switch to another tab or close window
+    if (this.activeTabId === sessionId) {
+      const remaining = Array.from(this.tabs.keys());
+      if (remaining.length > 0) {
+        this.switchTab(remaining[remaining.length - 1]);
+      }
+    }
+
+    return tab;
+  }
+
+  async tearOffTab(sessionId: string, screenX: number, screenY: number): Promise<void> {
+    const tab = this.tabs.get(sessionId);
+    if (!tab) return;
+
+    const shellName = tab.shellName;
+    const useTcp = tab.useTcp;
+    const wasLastTab = this.tabs.size === 1;
+
+    this.detachTab(sessionId);
+
+    // Emit global tab-drop event so other windows can claim this tab
+    const sourceLabel = getCurrentWindow().label;
+    await emit('tab-drop', { sessionId, shellName, useTcp, screenX, screenY, sourceLabel });
+
+    // Wait for another window to accept, with a timeout fallback
+    const accepted = await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const timeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          unlisten();
+          resolve(false);
+        }
+      }, 300);
+
+      let unlisten = () => {};
+      listen<{ sessionId: string }>('tab-drop-accepted', (event) => {
+        if (event.payload.sessionId === sessionId && !settled) {
+          settled = true;
+          clearTimeout(timeout);
+          unlisten();
+          resolve(true);
+        }
+      }).then((fn) => {
+        unlisten = fn;
+        // If already settled by timeout, clean up immediately
+        if (settled) fn();
+      });
+    });
+
+    if (!accepted) {
+      // No window claimed it — create a new window (existing fallback)
+      const label = `termpaper-${Date.now()}`;
+      const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shell=${encodeURIComponent(shellName)}&useTcp=${useTcp}`;
+
+      new WebviewWindow(label, {
+        url: `index.html${adoptParams}`,
+        title: 'Termpaper',
+        width: 800,
+        height: 600,
+        x: screenX - 400,
+        y: screenY - 18,
+        decorations: false,
+      });
+    }
+
+    // Close source window if this was the last tab
+    if (wasLastTab) {
+      getCurrentWindow().close();
+    }
   }
 
   switchTab(sessionId: string): void {
@@ -266,8 +487,8 @@ export class TabManager {
       t.tabElement.classList.remove('active');
     }
 
-    // Show target
-    tab.container.style.display = 'block';
+    // Show target (must be 'flex' — SegmentManager uses flex column layout)
+    tab.container.style.display = 'flex';
     tab.tabElement.classList.add('active');
     this.activeTabId = sessionId;
 

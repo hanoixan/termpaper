@@ -6,6 +6,7 @@ mod shell;
 use portable_pty::PtySize;
 use session::SessionManager;
 use std::io::Write;
+use tauri::Manager;
 
 #[tauri::command]
 fn create_session(
@@ -102,7 +103,7 @@ fn mark_opted_in(
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(SessionManager::new())
         .invoke_handler(tauri::generate_handler![
             create_session,
@@ -113,6 +114,36 @@ pub fn run() {
             list_shells,
             mark_opted_in,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    // Intercept Ctrl+C: kill child processes, then hard-exit to avoid
+    // WebView2's window class unregistration race on Windows.
+    let handle = app.handle().clone();
+    ctrlc::set_handler(move || {
+        let manager = handle.state::<SessionManager>();
+        manager.kill_all();
+
+        // Hard-terminate: skip atexit handlers where WebView2's
+        // UnregisterClassW races and prints spurious errors.
+        #[cfg(windows)]
+        unsafe {
+            extern "system" {
+                fn TerminateProcess(handle: isize, exit_code: u32) -> i32;
+                fn GetCurrentProcess() -> isize;
+            }
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+
+        #[cfg(not(windows))]
+        std::process::exit(0);
+    }).ok();
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            // Normal exit (window close, etc.): clean up child processes
+            let manager = app_handle.state::<SessionManager>();
+            manager.kill_all();
+        }
+    });
 }

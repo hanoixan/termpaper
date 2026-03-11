@@ -77,8 +77,98 @@ async function main() {
     });
   }
 
-  // Create initial tab
-  await tabManager.createTab(null, 'Terminal');
+  // Cross-window drag hover — show placeholder in target window's tab bar
+  let dragCache: { scaleFactor: number; posX: number; posY: number } | null = null;
+
+  await listen<{
+    sessionId: string;
+    shellName: string;
+    useTcp: boolean;
+    screenX: number;
+    screenY: number;
+    sourceLabel: string;
+  }>('tab-drag-hover', async (event) => {
+    const { screenX, screenY, sourceLabel } = event.payload;
+
+    // Don't show placeholder in source window
+    if (sourceLabel === win.label) return;
+
+    // Cache window geometry on first event of a drag
+    if (!dragCache) {
+      const scaleFactor = await win.scaleFactor();
+      const pos = (await win.outerPosition()).toLogical(scaleFactor);
+      dragCache = { scaleFactor, posX: pos.x, posY: pos.y };
+    }
+
+    const localX = screenX - dragCache.posX;
+    const localY = screenY - dragCache.posY;
+
+    const tabBarRect = tabBar.getBoundingClientRect();
+    const inTabBar =
+      localY >= tabBarRect.top - 20 &&
+      localY <= tabBarRect.bottom + 20 &&
+      localX >= tabBarRect.left &&
+      localX <= tabBarRect.right;
+
+    if (inTabBar) {
+      tabManager.showExternalDropPlaceholder(localX);
+    } else {
+      tabManager.hideExternalDropPlaceholder();
+    }
+  });
+
+  await listen<{ sourceLabel: string }>('tab-drag-end', (event) => {
+    if (event.payload.sourceLabel === win.label) return;
+    dragCache = null;
+    tabManager.hideExternalDropPlaceholder();
+  });
+
+  // Listen for tab-drop events from other windows (cross-window tab merging)
+  await listen<{
+    sessionId: string;
+    shellName: string;
+    useTcp: boolean;
+    screenX: number;
+    screenY: number;
+    sourceLabel: string;
+  }>('tab-drop', async (event) => {
+    const { sessionId, shellName, useTcp, screenX, screenY, sourceLabel } = event.payload;
+
+    // Don't adopt our own drop
+    if (sourceLabel === win.label) return;
+
+    // Hit-test: convert physical pixels to logical to match screenX/screenY
+    const scaleFactor = await win.scaleFactor();
+    const pos = (await win.outerPosition()).toLogical(scaleFactor);
+    const size = (await win.outerSize()).toLogical(scaleFactor);
+
+    if (
+      screenX >= pos.x &&
+      screenX <= pos.x + size.width &&
+      screenY >= pos.y &&
+      screenY <= pos.y + size.height
+    ) {
+      const dropIndex = tabManager.getExternalDropIndex() ?? undefined;
+      tabManager.hideExternalDropPlaceholder();
+      dragCache = null;
+      tabManager.adoptSession(sessionId, shellName, useTcp, dropIndex);
+      const { emit } = await import('@tauri-apps/api/event');
+      await emit('tab-drop-accepted', { sessionId });
+    }
+  });
+
+  // Check for adopt parameter (torn-off tab from another window)
+  const params = new URLSearchParams(window.location.search);
+  const adoptSessionId = params.get('adopt');
+
+  if (adoptSessionId) {
+    const shellName = params.get('shell') || 'Terminal';
+    const useTcp = params.get('useTcp') === 'true';
+    tabManager.adoptSession(adoptSessionId, shellName, useTcp);
+  } else {
+    // Create initial tab
+    await tabManager.createTab(null, 'Terminal');
+  }
 }
 
 main();

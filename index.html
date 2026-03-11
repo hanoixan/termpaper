@@ -151,6 +151,12 @@
       .titlebar-btn svg { width: 16px; height: 16px; }
 
       #termpaper-root { height: calc(100vh - 36px); }
+
+      /* Tab drag feedback */
+      .tab-drag-ghost { position: fixed; opacity: 0.7; pointer-events: none; z-index: 10000; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+      .tab-drag-ghost.tearing { transform: scale(1.05); box-shadow: 0 4px 16px rgba(0,0,0,0.5); }
+      .tab-drag-placeholder { width: 2px; background: #89b4fa; height: 100%; flex-shrink: 0; }
+      .titlebar-tab.dragging { visibility: hidden; }
     </style>
   </head>
   <body>

@@ -31,4 +31,11 @@ impl SessionManager {
             None => Err(format!("Session not found: {}", id)),
         }
     }
+
+    pub fn kill_all(&self) {
+        let mut sessions = self.sessions.lock().unwrap();
+        for (_id, mut session) in sessions.drain() {
+            let _ = session.child.kill();
+        }
+    }
 }

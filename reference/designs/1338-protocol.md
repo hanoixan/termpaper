@@ -78,7 +78,7 @@ All messages in both directions share the same body format:
 Where:
 
 - **Header**: Direction-specific introducer (Section 3.2).
-- **Command**: A single lowercase ASCII letter identifying the action.
+- **Command**: One or two lowercase ASCII characters identifying the action.
 - **KVPairs**: Zero or more key-value pairs, each preceded by `;`. See Section 3.3.
 - **Payload**: An optional base64-encoded data block, preceded by `:`. See Section 3.4.
 - **ST**: String Terminator. See Section 3.5.
@@ -116,6 +116,8 @@ Payload = [ ":" base64 ]
 ```
 
 If present, the payload is preceded by a colon (0x3A). The content is encoded using Base64 (RFC 4648). Since the Base64 alphabet (A–Z, a–z, 0–9, +, /, =) does not include BEL (0x07) or ESC (0x1B), the string terminator is unambiguous and no length prefix is required.
+
+Any command with a payload MAY include the valueless key `z` to indicate that the payload is gzip-compressed (RFC 1952) before Base64 encoding. When `z` is present, the receiver MUST gunzip after Base64-decoding. Senders SHOULD compress payloads larger than 4 KB.
 
 ### 3.5 String Terminator
 
@@ -239,6 +241,7 @@ HOUT c;h=<rows>[;i=<id>][;t=<type>][;s=<size>][;z]:<base64> ST
 | `t` | OPTIONAL | String, max 32 chars | Content type. Default: `html`. Currently only `html` is defined. |
 | `s` | OPTIONAL | Integer, 0–2^64-1 | Total unencoded, uncompressed payload size in bytes. Used for progress indication. |
 | `z` | OPTIONAL | Valueless | Payload is gzip-compressed (RFC 1952) before Base64 encoding. |
+| `lt` | OPTIONAL | `con` or `inf` | Content lifetime. `con`: content is removed when the channel connection ends (via `e` command). `inf`: content persists until manually dismissed. Default: `inf`. |
 
 The terminal MUST:
 1. Decode the Base64 payload (decompressing first if `z` is present).
@@ -248,6 +251,40 @@ The terminal MUST:
 If `i` is present, it MUST reference a channel previously established via `s`/`r`. The terminal uses this channel to relay events between the rendered content and the application. If `i` is absent, the content is standalone with no communication channel.
 
 The `c` command supports multipart delivery via the `p` key (Section 3.7). The `h`, `i`, `t`, `s`, and `z` parameters MUST appear on the first part. Subsequent parts carry only `p` and the payload. Each part MUST NOT exceed 65,536 bytes, as there is no channel negotiation for content delivery.
+
+### 4.6 `mq` — Metadata Query (Output Only)
+
+Requests metadata from the terminal.
+
+```
+HOUT mq;h=<handle>[;wh][;ww] ST
+```
+
+**Parameters:**
+
+| Key  | Required | Value     | Description |
+|------|----------|-----------|-------------|
+| `h`  | REQUIRED | String    | Caller-chosen handle, echoed in the response for correlation |
+| `wh` | OPTIONAL | Valueless | Request window height in CSS pixels |
+| `ww` | OPTIONAL | Valueless | Request window width in CSS pixels |
+
+The terminal MUST respond with an `mr` command (Section 4.7). If no response arrives within a RECOMMENDED timeout of 2 seconds, the application SHOULD assume the terminal does not support metadata queries.
+
+### 4.7 `mr` — Metadata Response (Input Only)
+
+Terminal response to a metadata query.
+
+```
+HIN mr;h=<handle>[;wh=<pixels>][;ww=<pixels>] ST
+```
+
+**Parameters:**
+
+| Key  | Required    | Value   | Description |
+|------|-------------|---------|-------------|
+| `h`  | REQUIRED    | String  | Handle from the `mq` request |
+| `wh` | CONDITIONAL | Integer | Window height in CSS pixels. Present if `wh` was requested. |
+| `ww` | CONDITIONAL | Integer | Window width in CSS pixels. Present if `ww` was requested. |
 
 ## 5. Normal Data Coexistence
 
@@ -264,22 +301,26 @@ Protocol messages and normal terminal data coexist on the same file descriptors.
   |                                           |
   |  [Normal PTY operation]                   |
   |                                           |
-  |  1. Start a channel                       |
+  |  1. Query terminal dimensions             |
+  |── HOUT mq;h=1;wh;ww ST ────────────────>|
+  |<─ HIN  mr;h=1;wh=600;ww=800 ST ────────|
+  |                                           |
+  |  2. Start a channel                       |
   |── HOUT s;i=0 ST ────────────────────────>|
   |<─ HIN  r;i=0;y;b=131072 ST ────────────|
   |                                           |
-  |  2. Send content, bound to the channel    |
+  |  3. Send content, bound to the channel    |
   |── HOUT c;h=10;i=0;p:<chunk1> ST ───────>|
   |── HOUT c:<chunk2> ST ──────────────────>|  Render iframe
   |                                           |
-  |  3. Content communicates via the channel  |
+  |  4. Content communicates via the channel  |
   |  (user types on keyboard)                 |
   |  raw keystrokes ────────────────────────>|  Normal stdin
   |                                           |
   |<─ HIN  x;i=0:<event-json> ST ──────────|  Iframe → app
   |── HOUT x;i=0:<update-json> ST ─────────>|  App → iframe
   |                                           |
-  |  4. End channel                           |
+  |  5. End channel                           |
   |── HOUT e;i=0 ST ──────────────────────>|
   |                                           |
   |  [Normal PTY operation]                   |
