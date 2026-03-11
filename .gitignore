@@ -34,6 +34,7 @@ Thumbs.db
 *.o
 *.obj
 *.exe
+**/out/**
 
 # Test coverage
 coverage/
