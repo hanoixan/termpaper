@@ -15,6 +15,9 @@ function createMockSegmentManager(): MockSegmentManager {
     focusTerminal: vi.fn(),
     getWindowSize: vi.fn().mockReturnValue({ widthPx: 800, heightPx: 600 }),
     getRowHeight: vi.fn().mockReturnValue(17),
+    getVisibleIframesSorted: vi.fn().mockReturnValue([]),
+    focusIframe: vi.fn().mockReturnValue(false),
+    findIframeIdByWindow: vi.fn().mockReturnValue(null),
     dispose: vi.fn(),
   };
 }

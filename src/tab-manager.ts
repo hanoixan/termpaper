@@ -23,10 +23,19 @@ export class TabManager {
   private dragController: TabDragController;
   private externalPlaceholder: HTMLElement | null = null;
   private externalDropIndex: number | null = null;
+  private _tabBarFocused = false;
+  private _tabFocusHandler: ((e: KeyboardEvent) => void) | null = null;
+  private _plusButtonFocused = false;
+  private _dropdownOpen = false;
+  private _dropdownSelectedIndex = -1;
+  private newTabBtn: HTMLElement | null = null;
+  private newTabDropdown: HTMLElement | null = null;
 
   constructor(root: HTMLElement, tabBar: HTMLElement) {
     this.root = root;
     this.tabBar = tabBar;
+    this.newTabBtn = document.getElementById('titlebar-new-tab');
+    this.newTabDropdown = document.getElementById('titlebar-new-dropdown');
 
     const sourceLabel = getCurrentWindow().label;
 
@@ -87,11 +96,22 @@ export class TabManager {
     const viewTree = new SplitViewTree(container, {
       onLeafCreated: (leaf) => {
         this.sessionMap.set(leaf.sessionId, leaf);
+        // Exit tab focus mode when any terminal receives focus
+        const textarea = leaf.terminal.textarea;
+        if (textarea) {
+          textarea.addEventListener('focus', () => {
+            if (this._tabBarFocused) this.exitTabFocusMode();
+          });
+        }
       },
       onLeafRemoved: (leaf) => {
         this.sessionMap.delete(leaf.sessionId);
       },
     });
+
+    viewTree.onEdgeNavigation = (direction) => {
+      if (direction === 'up') this.enterTabFocusMode();
+    };
 
     // Create initial leaf
     viewTree.createLeaf(sessionId, useTcp, container, shellPath);
@@ -355,6 +375,193 @@ export class TabManager {
     }
   }
 
+  enterTabFocusMode(): void {
+    if (this._tabBarFocused) return;
+    this._tabBarFocused = true;
+
+    // Blur the active terminal so keystrokes don't go to the shell
+    this.blurActiveTerminal();
+
+    // Add visual indicator to active tab
+    if (this.activeTabId) {
+      const tab = this.tabs.get(this.activeTabId);
+      if (tab) tab.tabElement.classList.add('tab-focused');
+    }
+
+    this._tabFocusHandler = (e: KeyboardEvent) => {
+      if (e.type !== 'keydown') return;
+
+      // Dropdown navigation mode (no Alt needed)
+      if (this._dropdownOpen) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          e.stopPropagation();
+          this.navigateDropdown(e.key === 'ArrowDown' ? 1 : -1);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          this.selectDropdownItem();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          this.closeDropdown();
+        }
+        return;
+      }
+
+      // Enter on + button (no Alt needed)
+      if (e.key === 'Enter' && this._plusButtonFocused) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.openDropdown();
+        return;
+      }
+
+      // Tab/plus-button navigation (requires Alt)
+      if (!e.altKey) return;
+
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (this._plusButtonFocused) {
+          if (e.key === 'ArrowLeft') {
+            // Move from + button back to last tab
+            this._plusButtonFocused = false;
+            this.newTabBtn?.classList.remove('tab-focused');
+            const tabEls = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
+            const lastTab = tabEls[tabEls.length - 1];
+            if (lastTab) {
+              const sid = lastTab.dataset.sessionId;
+              if (sid) {
+                this.switchTab(sid);
+                const tab = this.tabs.get(sid);
+                if (tab) tab.tabElement.classList.add('tab-focused');
+              }
+            }
+          }
+          // ArrowRight when on + button → no-op
+        } else if (e.key === 'ArrowRight') {
+          // Check if on last tab → move to + button
+          const tabEls = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
+          const currentIdx = tabEls.findIndex((el) => el.dataset.sessionId === this.activeTabId);
+          if (currentIdx === tabEls.length - 1) {
+            // Focus + button
+            this.tabBar.querySelectorAll('.tab-focused').forEach((el) => el.classList.remove('tab-focused'));
+            this._plusButtonFocused = true;
+            this.newTabBtn?.classList.add('tab-focused');
+          } else {
+            this.switchToAdjacentTab(1);
+          }
+        } else {
+          this.switchToAdjacentTab(-1);
+        }
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.exitTabFocusMode();
+      }
+    };
+    document.addEventListener('keydown', this._tabFocusHandler, true);
+  }
+
+  exitTabFocusMode(): void {
+    if (!this._tabBarFocused) return;
+    this._tabBarFocused = false;
+
+    // Remove visual indicator
+    this.tabBar.querySelectorAll('.tab-focused').forEach((el) => el.classList.remove('tab-focused'));
+    this.newTabBtn?.classList.remove('tab-focused');
+
+    // Clean up plus button / dropdown state
+    this._plusButtonFocused = false;
+    this.closeDropdown();
+
+    if (this._tabFocusHandler) {
+      document.removeEventListener('keydown', this._tabFocusHandler, true);
+      this._tabFocusHandler = null;
+    }
+
+    // Refocus active terminal
+    if (this.activeTabId) {
+      const tab = this.tabs.get(this.activeTabId);
+      if (tab) {
+        const leaf = tab.viewTree.focusedLeaf;
+        if (leaf) requestAnimationFrame(() => leaf.terminal.focus());
+      }
+    }
+  }
+
+  private switchToAdjacentTab(delta: number): void {
+    const tabEls = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
+    const currentIdx = tabEls.findIndex((el) => el.dataset.sessionId === this.activeTabId);
+    const newIdx = currentIdx + delta;
+    if (newIdx < 0 || newIdx >= tabEls.length) return;
+
+    const newSessionId = tabEls[newIdx].dataset.sessionId;
+    if (!newSessionId) return;
+
+    // Remove focus class from old tab, switch, add to new
+    this.tabBar.querySelectorAll('.tab-focused').forEach((el) => el.classList.remove('tab-focused'));
+    this.switchTab(newSessionId);
+    const newTab = this.tabs.get(newSessionId);
+    if (newTab) newTab.tabElement.classList.add('tab-focused');
+  }
+
+  private blurActiveTerminal(): void {
+    if (this.activeTabId) {
+      const tab = this.tabs.get(this.activeTabId);
+      if (tab) {
+        const leaf = tab.viewTree.focusedLeaf;
+        if (leaf) leaf.terminal.textarea?.blur();
+      }
+    }
+  }
+
+  private openDropdown(): void {
+    if (!this.newTabDropdown) return;
+    this.newTabDropdown.classList.add('open');
+    this._dropdownOpen = true;
+    this._dropdownSelectedIndex = 0;
+    this.updateDropdownHighlight();
+  }
+
+  private closeDropdown(): void {
+    if (!this.newTabDropdown) return;
+    this.newTabDropdown.classList.remove('open');
+    this._dropdownOpen = false;
+    this._dropdownSelectedIndex = -1;
+    this.newTabDropdown.querySelectorAll('.dropdown-item-focused').forEach((el) => el.classList.remove('dropdown-item-focused'));
+  }
+
+  private navigateDropdown(delta: number): void {
+    if (!this.newTabDropdown) return;
+    const items = this.newTabDropdown.querySelectorAll('.dropdown-item');
+    if (items.length === 0) return;
+    this._dropdownSelectedIndex += delta;
+    if (this._dropdownSelectedIndex < 0) this._dropdownSelectedIndex = items.length - 1;
+    if (this._dropdownSelectedIndex >= items.length) this._dropdownSelectedIndex = 0;
+    this.updateDropdownHighlight();
+  }
+
+  private updateDropdownHighlight(): void {
+    if (!this.newTabDropdown) return;
+    const items = this.newTabDropdown.querySelectorAll('.dropdown-item');
+    items.forEach((el, i) => {
+      el.classList.toggle('dropdown-item-focused', i === this._dropdownSelectedIndex);
+    });
+  }
+
+  private selectDropdownItem(): void {
+    if (!this.newTabDropdown) return;
+    const items = this.newTabDropdown.querySelectorAll('.dropdown-item');
+    const selected = items[this._dropdownSelectedIndex] as HTMLElement | undefined;
+    if (selected) {
+      selected.click();
+    }
+    this.closeDropdown();
+    this.exitTabFocusMode();
+  }
+
   switchTab(sessionId: string): void {
     const tab = this.tabs.get(sessionId);
     if (!tab) return;
@@ -368,9 +575,11 @@ export class TabManager {
     tab.tabElement.classList.add('active');
     this.activeTabId = sessionId;
 
-    const focusTarget = tab.viewTree.focusedLeaf;
-    if (focusTarget) {
-      requestAnimationFrame(() => focusTarget.terminal.focus());
+    if (!this._tabBarFocused) {
+      const focusTarget = tab.viewTree.focusedLeaf;
+      if (focusTarget) {
+        requestAnimationFrame(() => focusTarget.terminal.focus());
+      }
     }
   }
 

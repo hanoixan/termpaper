@@ -342,6 +342,37 @@ export class SegmentManager {
     return dimensions?.css?.cell?.height ?? 17;
   }
 
+  getVisibleIframesSorted(): Array<{ id: string; element: HTMLIFrameElement; line: number }> {
+    const result: Array<{ id: string; element: HTMLIFrameElement; line: number }> = [];
+    const viewportY = this.terminal.buffer.active.viewportY;
+    const rowHeight = this.getRowHeight();
+    const viewportHeight = this.terminal.rows * rowHeight;
+    for (const [id, entry] of this.iframes) {
+      const top = (entry.marker.line - viewportY) * rowHeight;
+      if (top + entry.rows * rowHeight > 0 && top < viewportHeight) {
+        result.push({ id, element: entry.element, line: entry.marker.line });
+      }
+    }
+    result.sort((a, b) => a.line - b.line);
+    return result;
+  }
+
+  focusIframe(id: string): boolean {
+    const entry = this.iframes.get(id);
+    if (entry) {
+      entry.element.contentWindow?.focus();
+      return true;
+    }
+    return false;
+  }
+
+  findIframeIdByWindow(source: Window): string | null {
+    for (const [id, entry] of this.iframes) {
+      if (entry.element.contentWindow === source) return id;
+    }
+    return null;
+  }
+
   dispose(): void {
     for (const [, entry] of this.iframes) {
       entry.scrollDisposable.dispose();

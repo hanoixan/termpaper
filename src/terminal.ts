@@ -3,7 +3,10 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 
-export function createTerminal(container: HTMLElement): {
+export function createTerminal(
+  container: HTMLElement,
+  onAccelerator?: (event: KeyboardEvent) => boolean,
+): {
   terminal: Terminal;
 } {
   const terminal = new Terminal({
@@ -19,6 +22,8 @@ export function createTerminal(container: HTMLElement): {
   terminal.open(container);
 
   terminal.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
+    // Let accelerator see both keydown and keyup for chord tracking
+    if (onAccelerator && onAccelerator(event)) return false;
     if (event.type !== 'keydown') return true;
     if (event.ctrlKey && event.key === 'c' && !event.shiftKey && !event.altKey) {
       if (terminal.hasSelection()) {

@@ -38,6 +38,18 @@ async function main() {
     win.close();
   });
 
+  // Alt+F11: toggle maximized
+  document.addEventListener('keydown', async (e) => {
+    if (e.key === 'F11' && e.altKey) {
+      e.preventDefault();
+      if (await win.isMaximized()) {
+        win.unmaximize();
+      } else {
+        win.maximize();
+      }
+    }
+  });
+
   // New-tab dropdown
   const newTabBtn = document.getElementById('titlebar-new-tab');
   const dropdown = document.getElementById('titlebar-new-dropdown');

@@ -25,6 +25,18 @@ window.termpaper = (() => {
     if (escapeTrapped && event.key === 'Escape') {
       window.parent.postMessage({ type: 'termpaper', name: '_focus_release' }, '*');
     }
+    if (event.altKey && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)) {
+      event.preventDefault();
+      window.parent.postMessage({
+        type: 'termpaper',
+        name: '_nav_key',
+        data: { key: event.key, shiftKey: event.shiftKey }
+      }, '*');
+    }
+    if (event.altKey && event.key === 'F11') {
+      event.preventDefault();
+      window.parent.postMessage({ type: 'termpaper', name: '_nav_key', data: { key: event.key } }, '*');
+    }
   });
 
   // Drag-and-drop file support

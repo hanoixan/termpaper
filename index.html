@@ -50,6 +50,7 @@
       }
       .titlebar-tab:hover { background: #1e1e2e; color: #bac2de; }
       .titlebar-tab.active { background: #1e1e2e; color: #cdd6f4; }
+      .titlebar-tab.tab-focused { outline: 1px solid #89b4fa; outline-offset: -1px; }
 
       .titlebar-tab .tab-close {
         display: flex;
@@ -94,6 +95,7 @@
         transition: background 0.1s, color 0.1s;
       }
       #titlebar-new-tab:hover { background: #313244; color: #cdd6f4; }
+      #titlebar-new-tab.tab-focused { outline: 1px solid #89b4fa; outline-offset: -1px; }
 
       #titlebar-new-dropdown {
         display: none;
@@ -123,6 +125,7 @@
         transition: background 0.1s;
       }
       .dropdown-item:hover { background: #313244; }
+      .dropdown-item.dropdown-item-focused { background: #313244; }
 
       #titlebar-spacer {
         flex: 1;

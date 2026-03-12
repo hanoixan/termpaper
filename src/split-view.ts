@@ -74,11 +74,17 @@ document.addEventListener('keydown', (e) => {
 // SplitViewTree
 // ---------------------------------------------------------------------------
 
+export type NavigationDirection = 'up' | 'down' | 'left' | 'right';
+
 export class SplitViewTree {
   private rootContainer: HTMLElement;
   private callbacks: SplitViewCallbacks;
   private _root: ViewNode | null = null;
   private _focusedLeaf: ViewLeaf | null = null;
+  private _heldArrows = new Set<string>();
+  private _focusedIframeId: string | null = null;
+
+  onEdgeNavigation: ((direction: NavigationDirection) => void) | null = null;
 
   get root(): ViewNode | null {
     return this._root;
@@ -91,6 +97,13 @@ export class SplitViewTree {
   constructor(rootContainer: HTMLElement, callbacks: SplitViewCallbacks) {
     this.rootContainer = rootContainer;
     this.callbacks = callbacks;
+
+    window.addEventListener('message', (event) => {
+      const { type, name, data } = event.data ?? {};
+      if (type === 'termpaper' && name === '_nav_key') {
+        this.handleIframeNavKey(event.source as Window, data.key, data.shiftKey);
+      }
+    });
   }
 
   createLeaf(sessionId: string, useTcp: boolean, parentContainer: HTMLElement, shellPath: string | null = null): ViewLeaf {
@@ -100,7 +113,13 @@ export class SplitViewTree {
 
     const segmentManager = new SegmentManager(container);
     const xtermContainer = segmentManager.getActiveContainer();
-    const { terminal } = createTerminal(xtermContainer);
+    // We need a forward reference to leaf for the accelerator callback.
+    // leafRef is assigned after the leaf object is constructed below.
+    let leafRef: ViewLeaf | null = null;
+    const { terminal } = createTerminal(xtermContainer, (e) => {
+      if (leafRef) return this.handleKeyAccelerator(e, leafRef);
+      return false;
+    });
     segmentManager.init(terminal);
 
     const writeToPty = (sid: string, data: Uint8Array) => {
@@ -258,6 +277,8 @@ export class SplitViewTree {
       parent: null,
     };
 
+    leafRef = leaf;
+
     // Track focus — xterm.js textarea receives focus events
     const textarea = terminal.textarea;
     if (textarea) {
@@ -334,6 +355,7 @@ export class SplitViewTree {
       this.applyLayout(parent);
       this.wireDividers(parent);
 
+      requestAnimationFrame(() => newLeaf.terminal.focus());
       return newLeaf;
     }
 
@@ -379,6 +401,7 @@ export class SplitViewTree {
     this.applyLayout(splitNode);
     this.wireDividers(splitNode);
 
+    requestAnimationFrame(() => newLeaf.terminal.focus());
     return newLeaf;
   }
 
@@ -451,6 +474,259 @@ export class SplitViewTree {
       this._root = null;
     }
     this._focusedLeaf = null;
+  }
+
+  // -------------------------------------------------------------------------
+  // Keyboard accelerators
+  // -------------------------------------------------------------------------
+
+  handleKeyAccelerator(event: KeyboardEvent, leaf: ViewLeaf): boolean {
+    if (!event.altKey) return false;
+
+    // Alt+F11: suppress xterm processing, let it bubble to document for fullscreen toggle
+    if (event.key === 'F11') return true;
+
+    // Handle keyup: remove arrow from held set
+    if (event.type === 'keyup') {
+      const dir = this.arrowToDirection(event.key);
+      if (dir) this._heldArrows.delete(event.key);
+      return false;
+    }
+
+    // Shift+Alt+Delete → remove pane
+    if (event.shiftKey && event.key === 'Delete') {
+      if (this._root !== leaf || leaf.parent !== null) {
+        this.removeLeaf(leaf);
+      }
+      return true;
+    }
+
+    const dir = this.arrowToDirection(event.key);
+    if (!dir) return false;
+
+    if (event.shiftKey) {
+      // Track held arrow for chord detection
+      this._heldArrows.add(event.key);
+
+      // Check for chord splits
+      if (this._heldArrows.has('ArrowLeft') && this._heldArrows.has('ArrowRight')) {
+        this._heldArrows.clear();
+        this.split(leaf, 'horizontal');
+        return true;
+      }
+      if (this._heldArrows.has('ArrowUp') && this._heldArrows.has('ArrowDown')) {
+        this._heldArrows.clear();
+        this.split(leaf, 'vertical');
+        return true;
+      }
+
+      // Alt+Shift+Arrow → resize
+      this.resizeInDirection(leaf, dir);
+    } else {
+      // Alt+Arrow → navigate
+      if (dir === 'up') {
+        // Alt+Up from terminal: try to focus bottom-most visible iframe first
+        const visibleIframes = leaf.segmentManager.getVisibleIframesSorted();
+        if (visibleIframes.length > 0) {
+          const target = visibleIframes[visibleIframes.length - 1];
+          this._focusedIframeId = target.id;
+          leaf.segmentManager.focusIframe(target.id);
+          return true;
+        }
+      }
+      // Cross-pane navigation
+      const neighbor = this.findNeighbor(leaf, dir);
+      if (neighbor) {
+        this._focusedIframeId = null;
+        this._focusedLeaf = neighbor;
+        if (dir === 'down') {
+          // Entering from above: land on top-most iframe if any
+          const iframes = neighbor.segmentManager.getVisibleIframesSorted();
+          if (iframes.length > 0) {
+            this._focusedIframeId = iframes[0].id;
+            neighbor.segmentManager.focusIframe(iframes[0].id);
+            return true;
+          }
+        }
+        neighbor.terminal.focus();
+      } else if (this.onEdgeNavigation) {
+        this.onEdgeNavigation(dir);
+      }
+    }
+    return true;
+  }
+
+  private handleIframeNavKey(source: Window, key: string, shiftKey?: boolean): void {
+    // Alt+F11 from iframe: dispatch synthetic keydown on document for fullscreen toggle
+    if (key === 'F11') {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', altKey: true, bubbles: true }));
+      return;
+    }
+
+    // Find which leaf owns this iframe
+    let ownerLeaf: ViewLeaf | null = null;
+    let iframeId: string | null = null;
+    const leaves = this.getAllLeaves();
+    for (const leaf of leaves) {
+      iframeId = leaf.segmentManager.findIframeIdByWindow(source);
+      if (iframeId) { ownerLeaf = leaf; break; }
+    }
+    if (!ownerLeaf || !iframeId) return;
+
+    const dir = this.arrowToDirection(key);
+    if (!dir) return;
+
+    if (shiftKey) {
+      // Alt+Shift+Arrow from iframe → resize pane
+      this.resizeInDirection(ownerLeaf, dir);
+      return;
+    }
+
+    const visibleIframes = ownerLeaf.segmentManager.getVisibleIframesSorted();
+    const currentIdx = visibleIframes.findIndex(f => f.id === iframeId);
+
+    if (dir === 'up') {
+      if (currentIdx > 0) {
+        // Focus iframe above
+        const target = visibleIframes[currentIdx - 1];
+        this._focusedIframeId = target.id;
+        ownerLeaf.segmentManager.focusIframe(target.id);
+      } else {
+        // At top-most iframe — navigate to pane above
+        this._focusedIframeId = null;
+        const neighbor = this.findNeighbor(ownerLeaf, 'up');
+        if (neighbor) {
+          this._focusedLeaf = neighbor;
+          neighbor.terminal.focus();
+        } else if (this.onEdgeNavigation) {
+          this.onEdgeNavigation('up');
+        }
+      }
+    } else if (dir === 'down') {
+      if (currentIdx < visibleIframes.length - 1) {
+        // Focus iframe below
+        const target = visibleIframes[currentIdx + 1];
+        this._focusedIframeId = target.id;
+        ownerLeaf.segmentManager.focusIframe(target.id);
+      } else {
+        // At bottom-most iframe — focus terminal
+        this._focusedIframeId = null;
+        this._focusedLeaf = ownerLeaf;
+        ownerLeaf.terminal.focus();
+      }
+    } else {
+      // Alt+Left/Right from iframe → cross-pane navigation
+      this._focusedIframeId = null;
+      const neighbor = this.findNeighbor(ownerLeaf, dir);
+      if (neighbor) {
+        this._focusedLeaf = neighbor;
+        neighbor.terminal.focus();
+      } else if (this.onEdgeNavigation) {
+        this.onEdgeNavigation(dir);
+      }
+    }
+  }
+
+  private getAllLeaves(): ViewLeaf[] {
+    const result: ViewLeaf[] = [];
+    if (this._root) this.collectLeaves(this._root, result);
+    return result;
+  }
+
+  private collectLeaves(node: ViewNode, result: ViewLeaf[]): void {
+    if (node.kind === 'leaf') {
+      result.push(node);
+    } else {
+      for (const child of node.children) this.collectLeaves(child, result);
+    }
+  }
+
+  findNeighbor(leaf: ViewLeaf, direction: NavigationDirection): ViewLeaf | null {
+    const axis = (direction === 'left' || direction === 'right') ? 'vertical' : 'horizontal';
+    const delta = (direction === 'right' || direction === 'down') ? 1 : -1;
+
+    let child: ViewNode = leaf;
+    let parent = leaf.parent;
+
+    while (parent) {
+      if (parent.direction === axis) {
+        const idx = parent.children.indexOf(child);
+        const neighborIdx = idx + delta;
+        if (neighborIdx >= 0 && neighborIdx < parent.children.length) {
+          // Descend into the sibling, picking the edge closest to origin
+          const pickLast = delta > 0 ? false : true;
+          return this.findEdgeLeaf(parent.children[neighborIdx], axis, pickLast);
+        }
+      }
+      child = parent;
+      parent = parent.parent;
+    }
+
+    return null;
+  }
+
+  resizeInDirection(leaf: ViewLeaf, direction: NavigationDirection): boolean {
+    const axis = (direction === 'left' || direction === 'right') ? 'vertical' : 'horizontal';
+    const delta = (direction === 'right' || direction === 'down') ? 1 : -1;
+    const step = 0.05;
+
+    let child: ViewNode = leaf;
+    let parent = leaf.parent;
+
+    while (parent) {
+      if (parent.direction === axis) {
+        const idx = parent.children.indexOf(child);
+        // Growing in +delta direction: move divider at idx (between idx and idx+1)
+        // Growing in -delta direction: move divider at idx-1 (between idx-1 and idx)
+        let dividerIdx: number;
+        let growIdx: number;
+        let shrinkIdx: number;
+
+        if (delta > 0) {
+          dividerIdx = idx;
+          if (dividerIdx >= parent.dividers.length) { child = parent; parent = parent.parent; continue; }
+          growIdx = idx;
+          shrinkIdx = idx + 1;
+        } else {
+          dividerIdx = idx - 1;
+          if (dividerIdx < 0) { child = parent; parent = parent.parent; continue; }
+          growIdx = idx;
+          shrinkIdx = idx - 1;
+        }
+
+        const transfer = Math.min(step, parent.sizes[shrinkIdx] - 0.05);
+        if (transfer <= 0) return false;
+
+        parent.sizes[growIdx] += transfer;
+        parent.sizes[shrinkIdx] -= transfer;
+        this.applyLayout(parent);
+        return true;
+      }
+      child = parent;
+      parent = parent.parent;
+    }
+
+    return false;
+  }
+
+  private findEdgeLeaf(node: ViewNode, axis: 'vertical' | 'horizontal', pickLast: boolean): ViewLeaf {
+    if (node.kind === 'leaf') return node;
+    if (node.direction === axis) {
+      const idx = pickLast ? node.children.length - 1 : 0;
+      return this.findEdgeLeaf(node.children[idx], axis, pickLast);
+    }
+    // Orthogonal axis — pick first child
+    return this.findEdgeLeaf(node.children[0], axis, pickLast);
+  }
+
+  private arrowToDirection(key: string): NavigationDirection | null {
+    switch (key) {
+      case 'ArrowUp': return 'up';
+      case 'ArrowDown': return 'down';
+      case 'ArrowLeft': return 'left';
+      case 'ArrowRight': return 'right';
+      default: return null;
+    }
   }
 
   // -------------------------------------------------------------------------
