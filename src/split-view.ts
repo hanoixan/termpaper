@@ -32,11 +32,10 @@ export interface ViewLeaf {
 export interface SplitNode {
   kind: 'split';
   direction: 'horizontal' | 'vertical';
-  first: ViewNode;
-  second: ViewNode;
-  ratio: number;
+  children: ViewNode[];
+  sizes: number[];
+  dividers: HTMLElement[];
   container: HTMLElement;
-  divider: HTMLElement;
   parent: SplitNode | null;
 }
 
@@ -308,11 +307,40 @@ export class SplitViewTree {
       newUseTcp = sessionResult.use_tcp;
     }
 
-    // Create split container
+    const parent = leaf.parent;
+
+    // Same direction as parent → insert as sibling
+    if (parent && parent.direction === direction) {
+      const idx = parent.children.indexOf(leaf);
+      const oldSize = parent.sizes[idx];
+      const halfSize = oldSize / 2;
+
+      // Create divider
+      const divider = document.createElement('div');
+      divider.className = `split-divider ${direction === 'horizontal' ? 'horizontal' : 'vertical'}`;
+
+      // Create new leaf — insert into DOM after the existing leaf
+      const newLeaf = this.createLeaf(newSessionId, newUseTcp, parent.container, leaf.shellPath);
+      // Position in DOM: leaf.container, then divider, then newLeaf.container
+      leaf.container.after(divider, newLeaf.container);
+
+      newLeaf.parent = parent;
+
+      // Insert into arrays after idx
+      parent.children.splice(idx + 1, 0, newLeaf);
+      parent.sizes.splice(idx, 1, halfSize, halfSize);
+      parent.dividers.splice(idx, 0, divider);
+
+      this.applyLayout(parent);
+      this.wireDividers(parent);
+
+      return newLeaf;
+    }
+
+    // Different direction (or leaf is root) → wrap in new SplitNode
     const splitContainer = document.createElement('div');
     splitContainer.className = `split-container ${direction}`;
 
-    // Create divider
     const divider = document.createElement('div');
     divider.className = `split-divider ${direction === 'horizontal' ? 'horizontal' : 'vertical'}`;
 
@@ -331,12 +359,11 @@ export class SplitViewTree {
     const splitNode: SplitNode = {
       kind: 'split',
       direction,
-      first: leaf,
-      second: newLeaf,
-      ratio: 0.5,
+      children: [leaf, newLeaf],
+      sizes: [0.5, 0.5],
+      dividers: [divider],
       container: splitContainer,
-      divider,
-      parent: leaf.parent,
+      parent: parent,
     };
 
     leaf.parent = splitNode;
@@ -345,15 +372,12 @@ export class SplitViewTree {
     // Replace in tree
     if (this._root === leaf) {
       this._root = splitNode;
-    } else {
-      this.replaceChild(splitNode.parent!, leaf, splitNode);
+    } else if (parent) {
+      this.replaceChild(parent, leaf, splitNode);
     }
 
-    // Apply initial layout
-    this.applyRatio(splitNode);
-
-    // Wire divider drag
-    this.wireDivider(splitNode);
+    this.applyLayout(splitNode);
+    this.wireDividers(splitNode);
 
     return newLeaf;
   }
@@ -368,25 +392,53 @@ export class SplitViewTree {
       return;
     }
 
-    // Find surviving sibling
-    const sibling = parent.first === leaf ? parent.second : parent.first;
-    sibling.parent = parent.parent;
+    const idx = parent.children.indexOf(leaf);
+    const N = parent.children.length;
 
-    // Replace split container with sibling's container in DOM
-    const siblingContainer = sibling.kind === 'leaf' ? sibling.container : sibling.container;
-    // Reset flex style that was set by applyRatio so the sibling fills its new parent
-    siblingContainer.style.flex = '';
-    parent.container.replaceWith(siblingContainer);
-
-    // Replace in tree
-    if (this._root === parent) {
-      this._root = sibling;
-    } else if (parent.parent) {
-      this.replaceChild(parent.parent, parent, sibling);
+    // Remove divider and redistribute size
+    if (idx < N - 1) {
+      // Not last child: remove divider to the right
+      parent.dividers[idx].remove();
+      parent.dividers.splice(idx, 1);
+      parent.sizes[idx + 1] += parent.sizes[idx];
+    } else {
+      // Last child: remove divider to the left
+      parent.dividers[idx - 1].remove();
+      parent.dividers.splice(idx - 1, 1);
+      parent.sizes[idx - 1] += parent.sizes[idx];
     }
 
-    // Focus surviving leaf
-    const firstLeaf = this.findFirstLeaf(sibling);
+    parent.children.splice(idx, 1);
+    parent.sizes.splice(idx, 1);
+
+    // Determine focus target before potential collapse
+    let focusNode: ViewNode;
+
+    // Collapse if only 1 child remains
+    if (parent.children.length === 1) {
+      const survivor = parent.children[0];
+      survivor.parent = parent.parent;
+
+      const survivorContainer = survivor.container;
+      survivorContainer.style.flex = '';
+      parent.container.replaceWith(survivorContainer);
+
+      if (this._root === parent) {
+        this._root = survivor;
+      } else if (parent.parent) {
+        this.replaceChild(parent.parent, parent, survivor);
+        this.applyLayout(parent.parent);
+      }
+
+      focusNode = survivor;
+    } else {
+      // Re-layout remaining children
+      this.applyLayout(parent);
+      this.wireDividers(parent);
+      focusNode = parent.children[Math.min(idx, parent.children.length - 1)];
+    }
+
+    const firstLeaf = this.findFirstLeaf(focusNode);
     if (firstLeaf) {
       this._focusedLeaf = firstLeaf;
       requestAnimationFrame(() => firstLeaf.terminal.focus());
@@ -473,75 +525,92 @@ export class SplitViewTree {
     });
   }
 
-  private wireDivider(node: SplitNode): void {
-    let startPos = 0;
-    let startRatio = 0;
-    let containerSize = 0;
-    let rafPending = false;
+  private wireDividers(node: SplitNode): void {
+    // Clone dividers to remove old event listeners
+    for (let d = 0; d < node.dividers.length; d++) {
+      const oldDiv = node.dividers[d];
+      const newDiv = oldDiv.cloneNode(true) as HTMLElement;
+      oldDiv.replaceWith(newDiv);
+      node.dividers[d] = newDiv;
+    }
 
-    const onMouseMove = (e: MouseEvent) => {
-      if (rafPending) return;
-      rafPending = true;
-      requestAnimationFrame(() => {
-        rafPending = false;
-        const delta = node.direction === 'vertical'
-          ? e.clientX - startPos
-          : e.clientY - startPos;
-        const newRatio = Math.max(0, Math.min(1, startRatio + delta / containerSize));
-        node.ratio = newRatio;
-        this.applyRatio(node);
+    for (let d = 0; d < node.dividers.length; d++) {
+      const dividerIdx = d;
+
+      node.dividers[d].addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        const startPos = node.direction === 'vertical' ? e.clientX : e.clientY;
+        const startSizeLeft = node.sizes[dividerIdx];
+        const startSizeRight = node.sizes[dividerIdx + 1];
+        const rect = node.container.getBoundingClientRect();
+        const containerSize = node.direction === 'vertical' ? rect.width : rect.height;
+        let rafPending = false;
+
+        document.body.style.cursor = node.direction === 'vertical' ? 'col-resize' : 'row-resize';
+        document.body.style.userSelect = 'none';
+
+        const onMouseMove = (ev: MouseEvent) => {
+          if (rafPending) return;
+          rafPending = true;
+          requestAnimationFrame(() => {
+            rafPending = false;
+            const delta = node.direction === 'vertical'
+              ? ev.clientX - startPos
+              : ev.clientY - startPos;
+            const deltaFrac = delta / containerSize;
+            const totalSize = startSizeLeft + startSizeRight;
+            const newLeft = Math.max(0, Math.min(totalSize, startSizeLeft + deltaFrac));
+            node.sizes[dividerIdx] = newLeft;
+            node.sizes[dividerIdx + 1] = totalSize - newLeft;
+            this.applyLayout(node);
+          });
+        };
+
+        const onMouseUp = () => {
+          document.removeEventListener('mousemove', onMouseMove);
+          document.removeEventListener('mouseup', onMouseUp);
+          document.body.style.cursor = '';
+          document.body.style.userSelect = '';
+
+          // Collapse if either side is too small
+          if (node.sizes[dividerIdx] < 0.05) {
+            const leafToRemove = this.findFirstLeaf(node.children[dividerIdx]);
+            if (leafToRemove) this.removeLeaf(leafToRemove);
+          } else if (node.sizes[dividerIdx + 1] < 0.05) {
+            const leafToRemove = this.findFirstLeaf(node.children[dividerIdx + 1]);
+            if (leafToRemove) this.removeLeaf(leafToRemove);
+          }
+        };
+
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
       });
-    };
-
-    const onMouseUp = (e: MouseEvent) => {
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-
-      // Collapse if ratio is extreme
-      if (node.ratio < 0.05) {
-        const leafToRemove = this.findFirstLeaf(node.first);
-        if (leafToRemove) this.removeLeaf(leafToRemove);
-      } else if (node.ratio > 0.95) {
-        const leafToRemove = this.findFirstLeaf(node.second);
-        if (leafToRemove) this.removeLeaf(leafToRemove);
-      }
-    };
-
-    node.divider.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      startPos = node.direction === 'vertical' ? e.clientX : e.clientY;
-      startRatio = node.ratio;
-      const rect = node.container.getBoundingClientRect();
-      containerSize = node.direction === 'vertical' ? rect.width : rect.height;
-      document.body.style.cursor = node.direction === 'vertical' ? 'col-resize' : 'row-resize';
-      document.body.style.userSelect = 'none';
-      document.addEventListener('mousemove', onMouseMove);
-      document.addEventListener('mouseup', onMouseUp);
-    });
+    }
   }
 
-  private applyRatio(node: SplitNode): void {
-    const firstEl = node.first.kind === 'leaf' ? node.first.container : node.first.container;
-    const secondEl = node.second.kind === 'leaf' ? node.second.container : node.second.container;
-    const pct = node.ratio * 100;
-    // Subtract 4px for divider
-    firstEl.style.flex = `0 0 calc(${pct}% - 2px)`;
-    secondEl.style.flex = `0 0 calc(${100 - pct}% - 2px)`;
+  private applyLayout(node: SplitNode): void {
+    const N = node.children.length;
+    const dividerPx = 4;
+    const totalDividerPx = (N - 1) * dividerPx;
+    const perChildDividerPx = totalDividerPx / N;
+
+    for (let i = 0; i < N; i++) {
+      const child = node.children[i];
+      const pct = node.sizes[i] * 100;
+      child.container.style.flex = `0 0 calc(${pct}% - ${perChildDividerPx}px)`;
+    }
   }
 
   private replaceChild(parent: SplitNode, oldChild: ViewNode, newChild: ViewNode): void {
-    if (parent.first === oldChild) {
-      parent.first = newChild;
-    } else {
-      parent.second = newChild;
+    const idx = parent.children.indexOf(oldChild);
+    if (idx !== -1) {
+      parent.children[idx] = newChild;
     }
   }
 
   private findFirstLeaf(node: ViewNode): ViewLeaf | null {
     if (node.kind === 'leaf') return node;
-    return this.findFirstLeaf(node.first);
+    return this.findFirstLeaf(node.children[0]);
   }
 
   private disposeLeaf(leaf: ViewLeaf): void {
@@ -560,8 +629,9 @@ export class SplitViewTree {
     if (node.kind === 'leaf') {
       this.disposeLeaf(node);
     } else {
-      this.disposeNode(node.first);
-      this.disposeNode(node.second);
+      for (const child of node.children) {
+        this.disposeNode(child);
+      }
     }
   }
 }

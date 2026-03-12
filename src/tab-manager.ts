@@ -291,7 +291,11 @@ export class TabManager {
   private collectLeaves(node: import('./split-view').ViewNode | null): ViewLeaf[] {
     if (!node) return [];
     if (node.kind === 'leaf') return [node];
-    return [...this.collectLeaves(node.first), ...this.collectLeaves(node.second)];
+    const leaves: ViewLeaf[] = [];
+    for (const child of node.children) {
+      leaves.push(...this.collectLeaves(child));
+    }
+    return leaves;
   }
 
   async tearOffTab(sessionId: string, screenX: number, screenY: number): Promise<void> {
