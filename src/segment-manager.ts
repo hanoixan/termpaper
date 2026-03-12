@@ -41,6 +41,7 @@ export class SegmentManager {
   private activeContainer: HTMLElement;
   private terminal!: Terminal;
   onKill?: (id: string) => void;
+  onIframeFocused?: (id: string) => void;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -64,19 +65,14 @@ export class SegmentManager {
     this.terminal.parser.registerCsiHandler({ final: 'J' }, (params) => {
       const mode = (params[0] ?? 0) as number;
       const viewportY = this.terminal.buffer.active.viewportY;
+      const cursorLine = viewportY + this.terminal.buffer.active.cursorY;
       if (mode === 0) {
-        // Erase from cursor to end of display
-        const cursorLine = viewportY + this.terminal.buffer.active.cursorY;
         this.removeIframesInRange(cursorLine, viewportY + this.terminal.rows - 1);
       } else if (mode === 1) {
-        // Erase from start of display to cursor
-        const cursorLine = viewportY + this.terminal.buffer.active.cursorY;
         this.removeIframesInRange(viewportY, cursorLine);
       } else if (mode === 2) {
-        // Erase entire display
         this.removeIframesInRange(viewportY, viewportY + this.terminal.rows - 1);
       } else if (mode === 3) {
-        // Erase scrollback
         this.removeIframesInRange(0, viewportY - 1);
       }
       return false; // let xterm.js process normally
@@ -132,6 +128,7 @@ export class SegmentManager {
     iframe.style.height = '100%';
     iframe.style.border = 'none';
     iframe.style.display = 'block';
+    iframe.addEventListener('focus', () => this.onIframeFocused?.(id));
     wrapper.appendChild(iframe);
 
     // Toggle maximize/restore button
@@ -287,9 +284,8 @@ export class SegmentManager {
   private removeIframesInRange(startLine: number, endLine: number): void {
     const toRemove: string[] = [];
     for (const [id, entry] of this.iframes) {
-      const iframeEnd = entry.marker.line + entry.rows - 1;
-      // Remove if any part of the iframe overlaps the erased range
-      if (entry.marker.line <= endLine && iframeEnd >= startLine) {
+      // Remove if the iframe starts within the erased range
+      if (entry.marker.line >= startLine && entry.marker.line <= endLine) {
         toRemove.push(id);
       }
     }
@@ -364,6 +360,12 @@ export class SegmentManager {
       return true;
     }
     return false;
+  }
+
+  setFocusedIframe(id: string | null): void {
+    for (const [entryId, entry] of this.iframes) {
+      entry.wrapper.classList.toggle('termpaper-iframe-focused', entryId === id);
+    }
   }
 
   findIframeIdByWindow(source: Window): string | null {

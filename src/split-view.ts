@@ -27,6 +27,9 @@ export interface ViewLeaf {
   processOutput: (data: Uint8Array) => void;
   container: HTMLElement;
   parent: SplitNode | null;
+  tabTitle: string | null;
+  windowTitle: string | null;
+  titleDisposables: { dispose(): void }[];
 }
 
 export interface SplitNode {
@@ -44,6 +47,7 @@ export type ViewNode = ViewLeaf | SplitNode;
 export interface SplitViewCallbacks {
   onLeafCreated: (leaf: ViewLeaf) => void;
   onLeafRemoved: (leaf: ViewLeaf) => void;
+  onLeafTitleChanged: (leaf: ViewLeaf) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -80,18 +84,46 @@ export class SplitViewTree {
   private rootContainer: HTMLElement;
   private callbacks: SplitViewCallbacks;
   private _root: ViewNode | null = null;
-  private _focusedLeaf: ViewLeaf | null = null;
+  private __focusedLeaf: ViewLeaf | null = null;
   private _heldArrows = new Set<string>();
-  private _focusedIframeId: string | null = null;
+  private __focusedIframeId: string | null = null;
+
+  private get _focusedLeaf(): ViewLeaf | null { return this.__focusedLeaf; }
+  private set _focusedLeaf(leaf: ViewLeaf | null) {
+    if (this.__focusedLeaf !== leaf) {
+      this.__focusedLeaf?.container.classList.remove('split-view-leaf-focused');
+    }
+    this.__focusedLeaf = leaf;
+    this.updateFocusHighlight();
+  }
+
+  private get _focusedIframeId(): string | null { return this.__focusedIframeId; }
+  private set _focusedIframeId(id: string | null) {
+    this.__focusedIframeId = id;
+    this.__focusedLeaf?.segmentManager.setFocusedIframe(id);
+    this.updateFocusHighlight();
+  }
+
+  private updateFocusHighlight(): void {
+    const leaf = this.__focusedLeaf;
+    if (leaf) {
+      leaf.container.classList.toggle('split-view-leaf-focused', this.__focusedIframeId === null);
+    }
+  }
 
   onEdgeNavigation: ((direction: NavigationDirection) => void) | null = null;
+
+  clearFocusHighlight(): void {
+    this.__focusedLeaf?.container.classList.remove('split-view-leaf-focused');
+    this.__focusedLeaf?.segmentManager.setFocusedIframe(null);
+  }
 
   get root(): ViewNode | null {
     return this._root;
   }
 
   get focusedLeaf(): ViewLeaf | null {
-    return this._focusedLeaf;
+    return this.__focusedLeaf;
   }
 
   constructor(rootContainer: HTMLElement, callbacks: SplitViewCallbacks) {
@@ -275,17 +307,55 @@ export class SplitViewTree {
       processOutput,
       container,
       parent: null,
+      tabTitle: null,
+      windowTitle: null,
+      titleDisposables: [],
     };
 
     leafRef = leaf;
+
+    // OSC 0: set both tab title and window title
+    leaf.titleDisposables.push(
+      terminal.parser.registerOscHandler(0, (data) => {
+        leaf.tabTitle = data || null;
+        leaf.windowTitle = data || null;
+        this.callbacks.onLeafTitleChanged(leaf);
+        return false;
+      }),
+    );
+
+    // OSC 1: set tab/icon title only
+    leaf.titleDisposables.push(
+      terminal.parser.registerOscHandler(1, (data) => {
+        leaf.tabTitle = data || null;
+        this.callbacks.onLeafTitleChanged(leaf);
+        return false;
+      }),
+    );
+
+    // OSC 2: set window title only
+    leaf.titleDisposables.push(
+      terminal.parser.registerOscHandler(2, (data) => {
+        leaf.windowTitle = data || null;
+        this.callbacks.onLeafTitleChanged(leaf);
+        return false;
+      }),
+    );
 
     // Track focus — xterm.js textarea receives focus events
     const textarea = terminal.textarea;
     if (textarea) {
       textarea.addEventListener('focus', () => {
+        this._focusedIframeId = null;
         this._focusedLeaf = leaf;
       });
     }
+
+    // Track iframe focus
+    segmentManager.onIframeFocused = (iframeId) => {
+      this._focusedLeaf = leaf;
+      this._focusedIframeId = iframeId;
+    };
 
     // Context menu
     container.addEventListener('contextmenu', (e) => {
@@ -884,12 +954,13 @@ export class SplitViewTree {
     }
   }
 
-  private findFirstLeaf(node: ViewNode): ViewLeaf | null {
+  findFirstLeaf(node: ViewNode): ViewLeaf | null {
     if (node.kind === 'leaf') return node;
     return this.findFirstLeaf(node.children[0]);
   }
 
   private disposeLeaf(leaf: ViewLeaf): void {
+    for (const d of leaf.titleDisposables) d.dispose();
     invoke('close_session', { sessionId: leaf.sessionId }).catch(() => {});
     leaf.iframeHost.dispose();
     leaf.iframeManager.dispose();

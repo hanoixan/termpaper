@@ -85,19 +85,6 @@ export class IframeManager {
 
     const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${TERMPAPER_RUNTIME}</script></head><body>${payload}</body></html>`;
 
-    // Remove any old iframe for this session (handles rebuild-after-inf-suspend)
-    for (const [oldId, old] of this.allIframes) {
-      if (old.sessionId === sessionId) {
-        this.segmentManager.removeIframe(oldId, false);
-        this.allIframes.delete(oldId);
-      }
-    }
-
-    const activeId = this.activeBySession.get(sessionId);
-    if (activeId !== undefined) {
-      this.segmentManager.freezeIframe(activeId);
-    }
-
     const iframeId = String(this.nextIframeId++);
 
     const iframe = document.createElement('iframe');
@@ -119,12 +106,12 @@ export class IframeManager {
       'load',
       () => {
         if (channelId !== undefined) {
-          // Send loaded event via channel
           const eventPayload = JSON.stringify({ name: 'loaded', data: {} });
           const msg = encode1338Input('x', { i: String(channelId) }, eventPayload);
           this.writeToPty(sessionId, msg);
+          iframe.contentWindow?.focus();
+          this.segmentManager.onIframeFocused?.(iframeId);
         }
-        iframe.contentWindow?.focus();
       },
       { once: true },
     );
@@ -236,11 +223,6 @@ export class IframeManager {
   ): void {
     const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${TERMPAPER_RUNTIME}</script></head><body>${html}</body></html>`;
 
-    const activeId = this.activeBySession.get(sessionId);
-    if (activeId !== undefined) {
-      this.segmentManager.freezeIframe(activeId);
-    }
-
     const iframeId = String(this.nextIframeId++);
 
     const iframe = document.createElement('iframe');
@@ -258,6 +240,7 @@ export class IframeManager {
       () => {
         this.sendResponse(sessionId, params.h, 'ok', { event: 'loaded' }, clientId);
         iframe.contentWindow?.focus();
+        this.segmentManager.onIframeFocused?.(iframeId);
       },
       { once: true },
     );

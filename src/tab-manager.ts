@@ -11,6 +11,7 @@ interface TabSession {
   useTcp: boolean;
   container: HTMLElement;
   tabElement: HTMLElement;
+  tabLabel: HTMLSpanElement;
   viewTree: SplitViewTree;
 }
 
@@ -106,6 +107,10 @@ export class TabManager {
       },
       onLeafRemoved: (leaf) => {
         this.sessionMap.delete(leaf.sessionId);
+        this.updateTabTitle(sessionId);
+      },
+      onLeafTitleChanged: () => {
+        this.updateTabTitle(sessionId);
       },
     });
 
@@ -160,6 +165,7 @@ export class TabManager {
       useTcp,
       container,
       tabElement: tabEl,
+      tabLabel,
       viewTree,
     };
 
@@ -379,6 +385,12 @@ export class TabManager {
     if (this._tabBarFocused) return;
     this._tabBarFocused = true;
 
+    // Clear pane/iframe focus highlight
+    if (this.activeTabId) {
+      const tab = this.tabs.get(this.activeTabId);
+      if (tab) tab.viewTree.clearFocusHighlight();
+    }
+
     // Blur the active terminal so keystrokes don't go to the shell
     this.blurActiveTerminal();
 
@@ -560,6 +572,35 @@ export class TabManager {
     }
     this.closeDropdown();
     this.exitTabFocusMode();
+  }
+
+  private truncateTabTitle(title: string): string {
+    const MAX = 20;
+    title = title.trim();
+    if (title.length <= MAX) return title;
+
+    const nonAlnum = title.search(/[^a-zA-Z0-9]/);
+    const spaceIdx = title.indexOf(' ');
+    const breakpoints = [nonAlnum, spaceIdx].filter(i => i > 0);
+    const breakAt = breakpoints.length > 0 ? Math.min(...breakpoints) : title.length;
+    const prefix = title.slice(0, Math.min(breakAt, 5));
+    const remainder = title.slice(breakAt);
+    const tailLen = MAX - prefix.length - 1; // 1 for ellipsis
+    const tail = remainder.length > 0
+      ? remainder.slice(-tailLen)
+      : title.slice(-tailLen);
+    return prefix + '\u2026' + tail;
+  }
+
+  private updateTabTitle(tabId: string): void {
+    const tab = this.tabs.get(tabId);
+    if (!tab?.viewTree.root) return;
+
+    const leaf = tab.viewTree.findFirstLeaf(tab.viewTree.root);
+    if (!leaf) return;
+
+    const raw = leaf.tabTitle ?? leaf.windowTitle ?? tab.shellName;
+    tab.tabLabel.textContent = this.truncateTabTitle(raw);
   }
 
   switchTab(sessionId: string): void {

@@ -50,7 +50,7 @@
       }
       .titlebar-tab:hover { background: #1e1e2e; color: #bac2de; }
       .titlebar-tab.active { background: #1e1e2e; color: #cdd6f4; }
-      .titlebar-tab.tab-focused { outline: 1px solid #89b4fa; outline-offset: -1px; }
+      .titlebar-tab.tab-focused { outline: 2px dotted rgba(255, 255, 255, 0.15); outline-offset: -2px; }
 
       .titlebar-tab .tab-close {
         display: flex;
@@ -95,7 +95,7 @@
         transition: background 0.1s, color 0.1s;
       }
       #titlebar-new-tab:hover { background: #313244; color: #cdd6f4; }
-      #titlebar-new-tab.tab-focused { outline: 1px solid #89b4fa; outline-offset: -1px; }
+      #titlebar-new-tab.tab-focused { outline: 2px dotted rgba(255, 255, 255, 0.15); outline-offset: -2px; }
 
       #titlebar-new-dropdown {
         display: none;
@@ -190,6 +190,28 @@
         overflow: hidden;
         display: flex;
         flex-direction: column;
+      }
+
+      /* Focused iframe highlight */
+      .termpaper-iframe-focused {
+        outline: 2px dotted rgba(255, 255, 255, 0.15);
+        outline-offset: -2px;
+      }
+
+      /* Focused pane highlight */
+      .split-view-leaf {
+        position: relative;
+      }
+      .split-view-leaf-focused::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        border: 2px dotted rgba(255, 255, 255, 0.15);
+        pointer-events: none;
+        z-index: 50;
       }
 
       /* Split context menu */
