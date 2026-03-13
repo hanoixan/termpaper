@@ -60,8 +60,18 @@ export function setOnSettingsChanged(cb: (settings: Settings) => void): void {
 
 function applyAll(): void {
   applyWindowOpacity();
+  applyBackgroundColor();
   applyBackgroundImage();
   if (onSettingsChanged) onSettingsChanged(current);
+}
+
+function applyBackgroundColor(): void {
+  const bg = current.backgroundColor;
+  const root = document.getElementById('termpaper-root');
+  if (root) root.style.backgroundColor = bg;
+  for (const leaf of document.querySelectorAll<HTMLElement>('.split-view-leaf')) {
+    leaf.style.backgroundColor = bg;
+  }
 }
 
 function applyWindowOpacity(): void {

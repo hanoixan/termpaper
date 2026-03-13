@@ -147,6 +147,7 @@ export class SplitViewTree {
   createLeaf(sessionId: string, useTcp: boolean, parentContainer: HTMLElement, shellPath: string | null = null): ViewLeaf {
     const container = document.createElement('div');
     container.className = 'split-view-leaf';
+    container.style.backgroundColor = getSettings().backgroundColor;
     parentContainer.appendChild(container);
 
     const segmentManager = new SegmentManager(container);
