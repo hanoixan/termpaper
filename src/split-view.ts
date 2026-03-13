@@ -53,6 +53,8 @@ export interface SplitViewCallbacks {
   onLeafCreated: (leaf: ViewLeaf) => void;
   onLeafRemoved: (leaf: ViewLeaf) => void;
   onLeafTitleChanged: (leaf: ViewLeaf) => void;
+  onLeafActivity: (leaf: ViewLeaf, data: Uint8Array) => void;
+  onLeafBell: (leaf: ViewLeaf) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -145,6 +147,7 @@ export class SplitViewTree {
   }
 
   createLeaf(sessionId: string, useTcp: boolean, parentContainer: HTMLElement, shellPath: string | null = null): ViewLeaf {
+    const self = this;
     const container = document.createElement('div');
     container.className = 'split-view-leaf';
     container.style.backgroundColor = getSettings().backgroundColor;
@@ -285,8 +288,10 @@ export class SplitViewTree {
       for (let i = startIdx; i < segments.length; i++) {
         const seg = segments[i];
         if (seg.kind === 'data') {
+          self.callbacks.onLeafActivity(leafRef!, seg.data);
           terminal.write(seg.data);
         } else {
+          self.callbacks.onLeafActivity(leafRef!, new TextEncoder().encode(seg.content));
           const asyncOp = useTcp ? handleOsc7770(seg.content) : handle1338(seg.content);
           if (asyncOp) {
             const remaining = i + 1;
@@ -364,6 +369,9 @@ export class SplitViewTree {
         return false;
       }),
     );
+
+    // Bell handler
+    terminal.onBell(() => this.callbacks.onLeafBell(leaf));
 
     // Track focus — xterm.js textarea receives focus events
     const textarea = terminal.textarea;

@@ -85,6 +85,11 @@ export class SettingsPanel {
     // 12. Brightness
     this.addSlider(body, 'overrideBrightness', 'Brightness override', 0, 100, 1, (v) => `${v}%`);
 
+    this.addSeparator(body);
+
+    // 13. Show tab activity
+    this.addCheckbox(body, 'showTabActivity', 'Show tab activity', false);
+
     this.el.appendChild(body);
   }
 
@@ -301,9 +306,12 @@ export class SettingsPanel {
   }
 
   loadValues(settings: Settings): void {
-    // Checkbox
+    // Checkboxes
     if (this.controls.retainWindowPositions) {
       this.controls.retainWindowPositions.checked = settings.retainWindowPositions;
+    }
+    if (this.controls.showTabActivity) {
+      this.controls.showTabActivity.checked = settings.showTabActivity;
     }
 
     // Sliders

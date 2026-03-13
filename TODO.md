@@ -13,6 +13,9 @@ P1
 
 * # Add best customization settings from MS Terminal, with editor, persisted in well-commented .json (including opacity, bg color, default text color, override palette, override brightness)
 
+* # Escape by itself should be passed through to the terminal. What's using it (unmodified)?
+    * Red herring, same behavior as Windows Terminal
+
 * If another Termpaper process starts, tell existing Termpaper process to create the window, and kill second process. There will only be one process for now. Multithread if necessary.
 
 * Add option to persist last window state whenever started. Will likely involve guid per console, and saving window, tab, pane, guid, restart info

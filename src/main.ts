@@ -46,6 +46,7 @@ async function main() {
       // Set theme AFTER renderer switch so the correct renderer picks it up
       terminal.options.theme = theme;
     });
+    tabManager.applyTabActivityVisibility(settings.showTabActivity);
     settingsPanel.loadValues(settings);
   });
 
