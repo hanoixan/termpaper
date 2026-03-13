@@ -7,6 +7,74 @@ use portable_pty::PtySize;
 use session::SessionManager;
 use std::io::Write;
 use tauri::Manager;
+use std::fs;
+use std::path::PathBuf;
+use base64::Engine;
+
+fn settings_path(app_handle: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app_handle
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?;
+    Ok(dir.join("settings.json"))
+}
+
+#[tauri::command]
+fn read_settings(app_handle: tauri::AppHandle) -> Result<String, String> {
+    let path = settings_path(&app_handle)?;
+    match fs::read_to_string(&path) {
+        Ok(contents) => Ok(contents),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{}".to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn write_settings(app_handle: tauri::AppHandle, data: String) -> Result<(), String> {
+    let path = settings_path(&app_handle)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(&path, data).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn pick_image_file(app_handle: tauri::AppHandle) -> Result<Option<String>, String> {
+    let default_dir = app_handle
+        .path()
+        .app_data_dir()
+        .ok();
+
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
+
+    if let Some(dir) = default_dir {
+        dialog = dialog.set_directory(dir);
+    }
+
+    let result = dialog.pick_file().await;
+    Ok(result.map(|f| f.path().to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn read_image_base64(path: String) -> Result<String, String> {
+    let data = fs::read(&path).map_err(|e| e.to_string())?;
+    let ext = std::path::Path::new(&path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        _ => "application/octet-stream",
+    };
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
+    Ok(format!("data:{};base64,{}", mime, b64))
+}
 
 #[tauri::command]
 fn create_session(
@@ -113,6 +181,10 @@ pub fn run() {
             close_session,
             list_shells,
             mark_opted_in,
+            read_settings,
+            write_settings,
+            pick_image_file,
+            read_image_base64,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

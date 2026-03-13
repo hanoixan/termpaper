@@ -2,13 +2,69 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { TabManager } from './tab-manager';
+import { loadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial, initBackgroundElement } from './settings';
+import { loadWebgl } from './terminal';
+import { SettingsPanel } from './settings-panel';
+import type { Settings } from './settings';
 
 async function main() {
   const root = document.getElementById('termpaper-root');
   const tabBar = document.getElementById('titlebar-tabs');
   if (!root || !tabBar) return;
 
+  // Load settings before creating tabs
+  await loadSettings();
+
+  // Wire background image element
+  const bgEl = document.getElementById('termpaper-bg');
+  if (bgEl) initBackgroundElement(bgEl);
+
   const tabManager = new TabManager(root, tabBar);
+
+  // Settings panel
+  const settingsPanel = new SettingsPanel((key, value) => {
+    updateSetting(key as keyof Settings, value);
+  });
+  document.body.appendChild(settingsPanel.element);
+  settingsPanel.loadValues(getSettings());
+
+  // When settings change, update all terminal themes and toggle WebGL
+  let prevHadImage = !!getSettings().backgroundImagePath;
+  setOnSettingsChanged((settings) => {
+    const theme = computeTerminalTheme();
+    const hasImage = !!settings.backgroundImagePath;
+    const imageToggled = hasImage !== prevHadImage;
+    prevHadImage = hasImage;
+
+    tabManager.forEachTerminal((terminal, leaf) => {
+      if (imageToggled) {
+        if (hasImage && leaf.webglAddon) {
+          // Dispose WebGL so DOM renderer handles transparency
+          try { leaf.webglAddon.dispose(); } catch { /* already disposed */ }
+          leaf.webglAddon = null;
+        } else if (!hasImage && !leaf.webglAddon) {
+          // Re-enable WebGL for opaque backgrounds
+          leaf.webglAddon = loadWebgl(terminal);
+        }
+      }
+      // Set theme AFTER renderer switch so the correct renderer picks it up
+      terminal.options.theme = theme;
+    });
+    settingsPanel.loadValues(settings);
+  });
+
+  // Apply initial settings (opacity, theme)
+  applyInitial();
+
+  // Wire sprocket button
+  document.getElementById('titlebar-settings')?.addEventListener('click', () => {
+    settingsPanel.toggle();
+  });
+
+  // Escape key closes settings panel
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') settingsPanel.close();
+  });
 
   // Global PTY event listeners — route to correct tab by session_id
   await listen<{ session_id: string; data: number[] }>('pty-output', (event) => {

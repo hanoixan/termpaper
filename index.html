@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css" />
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
-      html, body { height: 100%; background: #1e1e2e; overflow: hidden; }
+      html, body { height: 100%; background: transparent; overflow: hidden; }
 
       /* Custom title bar */
       #titlebar {
@@ -97,6 +97,23 @@
       #titlebar-new-tab:hover { background: #313244; color: #cdd6f4; }
       #titlebar-new-tab.tab-focused { outline: 2px dotted rgba(255, 255, 255, 0.15); outline-offset: -2px; }
 
+      #titlebar-settings {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        margin: 0 4px;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        color: #6c7086;
+        cursor: pointer;
+        transition: background 0.1s, color 0.1s;
+      }
+      #titlebar-settings:hover { background: #313244; color: #cdd6f4; }
+      #titlebar-settings svg { width: 16px; height: 16px; }
+
       #titlebar-new-dropdown {
         display: none;
         position: absolute;
@@ -153,7 +170,15 @@
       .titlebar-btn.close:hover { background: #e64553; color: #cdd6f4; }
       .titlebar-btn svg { width: 16px; height: 16px; }
 
-      #termpaper-root { height: calc(100vh - 36px); }
+      #termpaper-root { height: calc(100vh - 36px); position: relative; }
+      #termpaper-bg {
+        position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+        z-index: 0; pointer-events: none;
+        background-size: cover; background-position: center; background-repeat: no-repeat;
+      }
+      #termpaper-root > *:not(#termpaper-bg) { position: relative; z-index: 1; }
+      body.bg-image-active .xterm .xterm-viewport { background-color: transparent !important; }
+      body.bg-image-active .xterm-screen canvas { background-color: transparent !important; }
 
       /* Tab drag feedback */
       .tab-drag-ghost { position: fixed; opacity: 0.7; pointer-events: none; z-index: 10000; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
@@ -252,6 +277,12 @@
         <button id="titlebar-new-tab">+</button>
         <div id="titlebar-new-dropdown"></div>
       </div>
+      <button id="titlebar-settings">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2">
+          <circle cx="8" cy="8" r="2"/>
+          <path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41"/>
+        </svg>
+      </button>
       <div id="titlebar-spacer" data-tauri-drag-region></div>
       <div id="titlebar-controls">
         <button class="titlebar-btn" id="btn-minimize">
@@ -265,7 +296,9 @@
         </button>
       </div>
     </div>
-    <div id="termpaper-root"></div>
+    <div id="termpaper-root">
+      <div id="termpaper-bg"></div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

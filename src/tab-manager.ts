@@ -118,6 +118,10 @@ export class TabManager {
       if (direction === 'up') this.enterTabFocusMode();
     };
 
+    viewTree.onCloseLastPane = () => {
+      this.closeTab(sessionId);
+    };
+
     // Create initial leaf
     viewTree.createLeaf(sessionId, useTcp, container, shellPath);
 
@@ -659,6 +663,13 @@ export class TabManager {
     const leaf = this.sessionMap.get(sessionId);
     if (leaf) {
       leaf.terminal.write('\r\n[Process exited]\r\n');
+    }
+  }
+
+  forEachTerminal(fn: (terminal: import('@xterm/xterm').Terminal, leaf: ViewLeaf) => void): void {
+    for (const [, tab] of this.tabs) {
+      const leaves = tab.viewTree.getAllLeaves();
+      for (const leaf of leaves) fn(leaf.terminal, leaf);
     }
   }
 }

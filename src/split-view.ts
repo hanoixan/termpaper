@@ -1,12 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
-import { createTerminal } from './terminal';
+import { createTerminal, loadWebgl } from './terminal';
+import type { WebglAddon } from '@xterm/addon-webgl';
 import { OscParser, ParsedSegment } from './osc-parser';
 import { decodePayload, decodePayloadSync, parseOscParams, parse1338BodyRaw } from './osc-protocol';
 import { ChunkAssembler, MultipartAssembler1338 } from './chunk-assembler';
 import { SegmentManager } from './segment-manager';
 import { IframeManager } from './iframe-manager';
 import { IframeHost } from './iframe-host';
+import { SelectionCursor } from './selection-cursor';
+import { computeTerminalTheme } from './settings';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -29,7 +32,9 @@ export interface ViewLeaf {
   parent: SplitNode | null;
   tabTitle: string | null;
   windowTitle: string | null;
+  selectionCursor: SelectionCursor;
   titleDisposables: { dispose(): void }[];
+  webglAddon: WebglAddon | null;
 }
 
 export interface SplitNode {
@@ -112,6 +117,7 @@ export class SplitViewTree {
   }
 
   onEdgeNavigation: ((direction: NavigationDirection) => void) | null = null;
+  onCloseLastPane: (() => void) | null = null;
 
   clearFocusHighlight(): void {
     this.__focusedLeaf?.container.classList.remove('split-view-leaf-focused');
@@ -148,10 +154,15 @@ export class SplitViewTree {
     // We need a forward reference to leaf for the accelerator callback.
     // leafRef is assigned after the leaf object is constructed below.
     let leafRef: ViewLeaf | null = null;
-    const { terminal } = createTerminal(xtermContainer, (e) => {
-      if (leafRef) return this.handleKeyAccelerator(e, leafRef);
-      return false;
-    });
+    const { terminal, webglAddon } = createTerminal(
+      xtermContainer,
+      (e) => {
+        if (leafRef) return this.handleKeyAccelerator(e, leafRef);
+        return false;
+      },
+      () => leafRef ? leafRef.selectionCursor.getRectText() : null,
+      computeTerminalTheme(),
+    );
     segmentManager.init(terminal);
 
     const writeToPty = (sid: string, data: Uint8Array) => {
@@ -292,6 +303,8 @@ export class SplitViewTree {
       invoke('resize_pty', { sessionId, rows, cols });
     });
 
+    const selectionCursor = new SelectionCursor(terminal, container);
+
     const leaf: ViewLeaf = {
       kind: 'leaf',
       sessionId,
@@ -309,7 +322,9 @@ export class SplitViewTree {
       parent: null,
       tabTitle: null,
       windowTitle: null,
+      selectionCursor,
       titleDisposables: [],
+      webglAddon,
     };
 
     leafRef = leaf;
@@ -362,6 +377,42 @@ export class SplitViewTree {
       e.preventDefault();
       e.stopPropagation();
       this.showContextMenu(e.clientX, e.clientY, leaf);
+    });
+
+    // Ctrl+drag rectangle selection
+    let rectDragging = false;
+
+    container.addEventListener('mousedown', (e) => {
+      if (!e.ctrlKey || e.altKey || e.shiftKey) return;
+      const dims = (terminal as any)?._core?._renderService?.dimensions?.css?.cell;
+      if (!dims) return;
+      const screen = container.querySelector('.xterm-screen');
+      if (!screen) return;
+      const rect = screen.getBoundingClientRect();
+      const col = Math.floor((e.clientX - rect.left) / dims.width);
+      const row = Math.floor((e.clientY - rect.top) / dims.height) + terminal.buffer.active.viewportY;
+      selectionCursor.startMouseRect(col, row);
+      rectDragging = true;
+      e.preventDefault();
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (!rectDragging) return;
+      const dims = (terminal as any)?._core?._renderService?.dimensions?.css?.cell;
+      if (!dims) return;
+      const screen = container.querySelector('.xterm-screen');
+      if (!screen) return;
+      const rect = screen.getBoundingClientRect();
+      const buf = terminal.buffer.active;
+      const col = Math.max(0, Math.min(Math.floor((e.clientX - rect.left) / dims.width), terminal.cols - 1));
+      const row = Math.max(0, Math.min(Math.floor((e.clientY - rect.top) / dims.height) + buf.viewportY, buf.baseY + terminal.rows - 1));
+      selectionCursor.updateMouseRect(col, row);
+    });
+
+    document.addEventListener('mouseup', () => {
+      if (!rectDragging) return;
+      rectDragging = false;
+      selectionCursor.finishMouseRect();
     });
 
     if (this._root === null) {
@@ -551,6 +602,24 @@ export class SplitViewTree {
   // -------------------------------------------------------------------------
 
   handleKeyAccelerator(event: KeyboardEvent, leaf: ViewLeaf): boolean {
+    // Alt+`: enter selection cursor mode
+    if (event.type === 'keydown' && event.altKey && event.key === '`'
+        && !event.ctrlKey && !event.shiftKey) {
+      if (!leaf.selectionCursor.active) {
+        leaf.selectionCursor.enter();
+        return true;
+      }
+    }
+
+    // Route non-Alt keys to selection cursor when active
+    if (leaf.selectionCursor.active && !event.altKey) {
+      if (event.type === 'keydown') {
+        return leaf.selectionCursor.handleKey(event);
+      }
+      // Suppress keyup for nav keys to prevent PTY echo
+      return true;
+    }
+
     if (!event.altKey) return false;
 
     // Alt+F11: suppress xterm processing, let it bubble to document for fullscreen toggle
@@ -563,10 +632,12 @@ export class SplitViewTree {
       return false;
     }
 
-    // Shift+Alt+Delete → remove pane
+    // Shift+Alt+Delete → remove pane (or close tab if last pane)
     if (event.shiftKey && event.key === 'Delete') {
       if (this._root !== leaf || leaf.parent !== null) {
         this.removeLeaf(leaf);
+      } else if (this.onCloseLastPane) {
+        this.onCloseLastPane();
       }
       return true;
     }
@@ -697,7 +768,7 @@ export class SplitViewTree {
     }
   }
 
-  private getAllLeaves(): ViewLeaf[] {
+  public getAllLeaves(): ViewLeaf[] {
     const result: ViewLeaf[] = [];
     if (this._root) this.collectLeaves(this._root, result);
     return result;
@@ -827,6 +898,11 @@ export class SplitViewTree {
 
     // Clipboard actions
     addItem('Copy', () => {
+      const rectText = leaf.selectionCursor.getRectText();
+      if (rectText !== null) {
+        navigator.clipboard.writeText(rectText).catch(() => {});
+        return;
+      }
       const sel = leaf.terminal.getSelection();
       if (sel) {
         navigator.clipboard.writeText(sel).catch(() => {});
@@ -966,6 +1042,7 @@ export class SplitViewTree {
     leaf.iframeManager.dispose();
     leaf.assembler.dispose();
     leaf.assembler1338.dispose();
+    leaf.selectionCursor.dispose();
     leaf.segmentManager.dispose();
     leaf.terminal.dispose();
     leaf.container.remove();
