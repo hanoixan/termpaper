@@ -90,6 +90,14 @@ export class SettingsPanel {
     // 13. Show tab activity
     this.addCheckbox(body, 'showTabActivity', 'Show tab activity', false);
 
+    this.addSeparator(body);
+
+    // 14. Spawn behavior
+    this.addSelect(body, 'spawnBehavior', 'Spawn behavior', [
+      { value: 'newWindow', label: 'New Window' },
+      { value: 'newTab', label: 'New Tab' },
+    ]);
+
     this.el.appendChild(body);
   }
 
@@ -283,6 +291,29 @@ export class SettingsPanel {
     parent.appendChild(row);
   }
 
+  private addSelect(parent: HTMLElement, key: string, label: string, options: {value: string, label: string}[]): void {
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; align-items: center; gap: 8px; padding: 6px 0;';
+    const lbl = document.createElement('span');
+    lbl.textContent = label;
+    lbl.style.cssText = 'color: #a6adc8; flex: 1;';
+    const select = document.createElement('select');
+    select.style.cssText = 'background: #313244; border: 1px solid #45475a; color: #cdd6f4; border-radius: 4px; padding: 2px 6px; font-size: 12px; cursor: pointer;';
+    for (const opt of options) {
+      const o = document.createElement('option');
+      o.value = opt.value;
+      o.textContent = opt.label;
+      select.appendChild(o);
+    }
+    this.controls[key] = select as any;
+    select.addEventListener('change', () => {
+      this.onChanged(key as keyof Settings, select.value);
+    });
+    row.appendChild(lbl);
+    row.appendChild(select);
+    parent.appendChild(row);
+  }
+
   private displayFilename(path: string): void {
     if (!this.bgImageFilenameEl) return;
     if (!path) {
@@ -328,6 +359,11 @@ export class SettingsPanel {
     // Background image
     this.displayFilename(settings.backgroundImagePath);
     this.updateBgOpacityEnabled(!!settings.backgroundImagePath);
+
+    // Select controls
+    if (this.controls.spawnBehavior) {
+      (this.controls.spawnBehavior as unknown as HTMLSelectElement).value = settings.spawnBehavior;
+    }
   }
 
   private setSlider(key: string, value: number, format: (v: number) => string): void {
