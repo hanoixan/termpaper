@@ -8,12 +8,11 @@ export function createTerminal(
   onAccelerator?: (event: KeyboardEvent) => boolean,
   getRectText?: () => string | null,
   theme?: import('@xterm/xterm').ITheme,
+  skipWebgl?: boolean,
 ): {
   terminal: Terminal;
   webglAddon: WebglAddon | null;
 } {
-  const needsTransparency = theme?.background?.length === 9; // '#RRGGBBAA'
-
   const terminal = new Terminal({
     fontFamily: '"Cascadia Code", "Fira Code", monospace',
     fontSize: 14,
@@ -50,7 +49,7 @@ export function createTerminal(
   });
 
   let webglAddon: WebglAddon | null = null;
-  if (!needsTransparency) {
+  if (!skipWebgl) {
     try {
       webglAddon = new WebglAddon();
       terminal.loadAddon(webglAddon);

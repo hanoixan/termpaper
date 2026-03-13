@@ -9,7 +9,7 @@ import { SegmentManager } from './segment-manager';
 import { IframeManager } from './iframe-manager';
 import { IframeHost } from './iframe-host';
 import { SelectionCursor } from './selection-cursor';
-import { computeTerminalTheme } from './settings';
+import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -154,6 +154,7 @@ export class SplitViewTree {
     // We need a forward reference to leaf for the accelerator callback.
     // leafRef is assigned after the leaf object is constructed below.
     let leafRef: ViewLeaf | null = null;
+    const hasBackgroundImage = !!getSettings().backgroundImagePath;
     const { terminal, webglAddon } = createTerminal(
       xtermContainer,
       (e) => {
@@ -162,8 +163,14 @@ export class SplitViewTree {
       },
       () => leafRef ? leafRef.selectionCursor.getRectText() : null,
       computeTerminalTheme(),
+      hasBackgroundImage,
     );
     segmentManager.init(terminal);
+
+    // Apply background image to the new terminal's viewport
+    if (hasBackgroundImage) {
+      requestAnimationFrame(() => applyViewportBackgrounds());
+    }
 
     const writeToPty = (sid: string, data: Uint8Array) => {
       invoke('write_to_pty', { sessionId: sid, data: Array.from(data) })

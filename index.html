@@ -171,15 +171,6 @@
       .titlebar-btn svg { width: 16px; height: 16px; }
 
       #termpaper-root { height: calc(100vh - 36px); position: relative; }
-      #termpaper-bg {
-        position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-        z-index: 0; pointer-events: none;
-        background-size: cover; background-position: center; background-repeat: no-repeat;
-      }
-      #termpaper-root > *:not(#termpaper-bg) { position: relative; z-index: 1; }
-      body.bg-image-active .xterm .xterm-viewport { background-color: transparent !important; }
-      body.bg-image-active .xterm-screen canvas { background-color: transparent !important; }
-
       /* Tab drag feedback */
       .tab-drag-ghost { position: fixed; opacity: 0.7; pointer-events: none; z-index: 10000; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
       .tab-drag-ghost.tearing { transform: scale(1.05); box-shadow: 0 4px 16px rgba(0,0,0,0.5); }
@@ -296,9 +287,7 @@
         </button>
       </div>
     </div>
-    <div id="termpaper-root">
-      <div id="termpaper-bg"></div>
-    </div>
+    <div id="termpaper-root"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

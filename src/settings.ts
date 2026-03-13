@@ -65,10 +65,7 @@ function applyAll(): void {
 }
 
 function applyWindowOpacity(): void {
-  invoke('plugin:window|set_opacity', {
-    label: null,
-    value: current.windowOpacity / 100,
-  }).catch(() => {
+  invoke('set_window_opacity', { opacity: current.windowOpacity / 100 }).catch(() => {
     // Opacity not supported on this platform/config
   });
 }
@@ -106,9 +103,8 @@ export function computeTerminalTheme(): ITheme {
   const bright = current.overrideBrightness;
 
   const fg = applyColorOverrides(current.defaultTextColor, temp, sat, bright);
-  const bg = current.backgroundImagePath ? '#00000000' : current.backgroundColor;
   const theme: ITheme = {
-    background: bg,
+    background: current.backgroundColor,
     foreground: fg,
     cursor: fg,
   };
@@ -124,49 +120,57 @@ export function computeTerminalTheme(): ITheme {
 // Background image
 // ---------------------------------------------------------------------------
 
-let bgElement: HTMLElement | null = null;
+let cachedImageDataUrl = '';
 let loadedImagePath = '';
 
-export function initBackgroundElement(el: HTMLElement): void {
-  bgElement = el;
-}
-
 function applyBackgroundImage(): void {
-  if (!bgElement) return;
-
-  // Body must stay transparent for Tauri's transparent window to work.
-  // Apply background color only to the root container.
-  document.body.style.backgroundColor = 'transparent';
-  const root = document.getElementById('termpaper-root');
-  if (root) root.style.backgroundColor = current.backgroundColor;
-
-  document.body.classList.toggle('bg-image-active', !!current.backgroundImagePath);
-
   if (current.backgroundImagePath) {
-    // Only reload image data when the path actually changes
     if (loadedImagePath !== current.backgroundImagePath) {
       loadedImagePath = current.backgroundImagePath;
       invoke<string>('read_image_base64', { path: current.backgroundImagePath })
         .then((dataUrl) => {
-          if (!bgElement) return;
-          bgElement.style.backgroundImage = `url(${dataUrl})`;
-          bgElement.style.opacity = String(current.backgroundImageOpacity / 100);
+          cachedImageDataUrl = dataUrl;
+          applyViewportBackgrounds();
         })
         .catch(() => {
           loadedImagePath = '';
-          if (bgElement) {
-            bgElement.style.backgroundImage = '';
-            bgElement.style.opacity = '1';
-          }
+          cachedImageDataUrl = '';
+          applyViewportBackgrounds();
         });
     } else {
-      // Path unchanged — just update opacity
-      bgElement.style.opacity = String(current.backgroundImageOpacity / 100);
+      applyViewportBackgrounds();
     }
   } else {
     loadedImagePath = '';
-    bgElement.style.backgroundImage = '';
-    bgElement.style.opacity = '1';
+    cachedImageDataUrl = '';
+    applyViewportBackgrounds();
+  }
+}
+
+/**
+ * Sets the background image directly on every .xterm-viewport element.
+ * The viewport sits behind .xterm-screen in the DOM, so the image shows
+ * behind terminal text without requiring any transparency hacks.
+ */
+export function applyViewportBackgrounds(): void {
+  const viewports = document.querySelectorAll<HTMLElement>('.xterm-viewport');
+  for (const vp of viewports) {
+    if (cachedImageDataUrl) {
+      // Layer: semi-transparent backgroundColor on top of image controls effective opacity
+      const [r, g, b] = hexToRgb(current.backgroundColor);
+      const overlayAlpha = 1 - current.backgroundImageOpacity / 100;
+      vp.style.backgroundImage = `linear-gradient(rgba(${r},${g},${b},${overlayAlpha}), rgba(${r},${g},${b},${overlayAlpha})), url(${cachedImageDataUrl})`;
+      vp.style.backgroundSize = 'cover';
+      vp.style.backgroundPosition = 'center';
+      vp.style.backgroundRepeat = 'no-repeat';
+      vp.style.backgroundAttachment = 'fixed';
+    } else {
+      vp.style.backgroundImage = '';
+      vp.style.backgroundSize = '';
+      vp.style.backgroundPosition = '';
+      vp.style.backgroundRepeat = '';
+      vp.style.backgroundAttachment = '';
+    }
   }
 }
 

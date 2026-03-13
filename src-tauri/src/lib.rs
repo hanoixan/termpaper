@@ -77,6 +77,30 @@ fn read_image_base64(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+            fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+            fn SetLayeredWindowAttributes(hwnd: isize, cr_key: u32, alpha: u8, flags: u32) -> i32;
+        }
+        const GWL_EXSTYLE: i32 = -20;
+        const WS_EX_LAYERED: isize = 0x80000;
+        const LWA_ALPHA: u32 = 0x02;
+
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        unsafe {
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED);
+            let alpha = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
+            SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn create_session(
     app_handle: tauri::AppHandle,
     state: tauri::State<SessionManager>,
@@ -174,6 +198,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(SessionManager::new())
         .invoke_handler(tauri::generate_handler![
+            set_window_opacity,
             create_session,
             write_to_pty,
             send_to_input_channel,

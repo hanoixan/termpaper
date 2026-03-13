@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { TabManager } from './tab-manager';
-import { loadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial, initBackgroundElement } from './settings';
+import { loadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial } from './settings';
 import { loadWebgl } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import type { Settings } from './settings';
@@ -14,10 +14,6 @@ async function main() {
 
   // Load settings before creating tabs
   await loadSettings();
-
-  // Wire background image element
-  const bgEl = document.getElementById('termpaper-bg');
-  if (bgEl) initBackgroundElement(bgEl);
 
   const tabManager = new TabManager(root, tabBar);
 
