@@ -445,6 +445,10 @@ export class SplitViewTree {
       cols: terminal.cols,
     });
 
+    // The leaf is registered, so pty-output for this session can be routed now.
+    // Starting earlier would drop ConPTY's startup cursor query and hang the shell.
+    invoke('start_session_output', { sessionId });
+
     return leaf;
   }
 

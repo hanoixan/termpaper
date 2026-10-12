@@ -7,4 +7,4 @@ cd "$(dirname "$0")/.."
 npm run tauri build
 
 echo ""
-echo "Build complete. Output in src-tauri/target/release/bundle/"
+echo "Build complete. Binary: src-tauri/target/release/termpaper"
