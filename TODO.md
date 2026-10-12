@@ -26,9 +26,15 @@ P1
 
 * # Create release build script for Linux, and MacOS
 
-* Add option to persist last window and pane state whenever started. Will likely involve guid per console, and saving window, tab, pane, guid, restart info. Uses default preset name. Allow to save as preset, and load presets. Last preset is always loaded.
+* When splitters are added, show dropdown that lets you select what type of terminal. The current terminal type is the default selection so you can just press enter.
 
 * Add font and font size configuration in settings, showing the selected font live. ctrl-mousewheel should increase (up) and decrease (down) font size in the pane, for all panes.
+
+* Add option to persist last window and pane state whenever started. Will likely involve guid per console, and saving window, tab, pane, guid, restart info. Window configurations can be saved as presets. Config file is deterministically serialized so it can be merged. Can be changed via text or in the app, will auto reload with save. Each pane can be configured with a different shell type and initial command to be executed. Panes have per-pane config UI, and small UIs at the top containing tab/window title, activity bugs, and can be configured for height (font auto scales), and to only show up on hover. Can set height to 0, which removes visible splitter entirely.
+
+* To right of + should be [+], which creates a new window with the new tab.
+
+* User can save tabs as tab templates, which will show up with the list of shells when creating a new tab or a new window.
 
 * Add setting that dynamically resizes the focused pane to be some minimum width and height of the window. When a pane is focused, all other panes resize so the focused pane can achieve the desired min width and height.
 
@@ -37,6 +43,11 @@ P1
 * When scrolling up either with the mouse wheel or in selection mode, show a temporary mini split with the command line at the bottom (not in selection mode). alt-arrow will navigate to it.
 
 * Mousing over a tab should show the full text of the shell type, current path, and tab/window title, in a tooltip below the tab.
+
+* Do feature audit of Warp, Alacritty, WezTerm, and take the best features of all, putting a novel spin on them. Ex:
+    * Create command bookmarking functionality (Warp) that lets stores history as well as common command lines, and workflows. Generate DB of helpful tasks and workflows.
+    * Move to yaml config (Alacritty), dynamic updates from config changes, theme saving
+    * SSH sessions (Tmux, Wezterm), automatically managing them within the terminal.
 
 * Bug: When dragging and dropping a tab as a new window, the window's origin should be relative to the origin of the tab when it was clicked to drag.
 
