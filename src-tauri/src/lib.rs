@@ -1,15 +1,20 @@
+mod cli;
 mod echo_strip;
 mod pty;
 mod session;
 mod shell;
 
+use clap::Parser;
+use cli::Args;
 use portable_pty::PtySize;
 use session::SessionManager;
 use std::io::Write;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use std::fs;
 use std::path::PathBuf;
 use base64::Engine;
+
+struct LaunchArgs(Args);
 
 fn settings_path(app_handle: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app_handle
@@ -102,23 +107,40 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
 
 #[tauri::command]
 fn create_session(
-    app_handle: tauri::AppHandle,
     state: tauri::State<SessionManager>,
     shell: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let shell_path = shell.unwrap_or_else(|| shell::detect_shell());
     let session_id = uuid::Uuid::new_v4().to_string();
 
-    let (session, reader, use_tcp) =
+    let (mut session, reader, use_tcp) =
         pty::spawn_shell(&shell_path, 24, 80).map_err(|e| e.to_string())?;
 
+    // Output starts flowing once the frontend calls start_session_output.
+    session.pending_reader = Some(reader);
     state.insert(session_id.clone(), session);
-    pty::start_read_loop(app_handle, session_id.clone(), reader, use_tcp);
 
     Ok(serde_json::json!({
         "session_id": session_id,
         "use_tcp": use_tcp,
     }))
+}
+
+/// Starts emitting a session's output. Called by the frontend once it can route
+/// pty-output for the session; a no-op if output is already flowing.
+#[tauri::command]
+fn start_session_output(
+    app_handle: tauri::AppHandle,
+    state: tauri::State<SessionManager>,
+    session_id: String,
+) -> Result<(), String> {
+    let pending = state.with_session(&session_id, |session| {
+        session.pending_reader.take().map(|reader| (reader, session.use_tcp))
+    })?;
+    if let Some((reader, use_tcp)) = pending {
+        pty::start_read_loop(app_handle, session_id, reader, use_tcp);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -219,9 +241,73 @@ fn apply_rounded_corners(window: &tauri::WebviewWindow) {
     }
 }
 
+#[tauri::command]
+fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
+    serde_json::json!({ "shell": state.0.shell })
+}
+
+fn read_spawn_behavior(app: &tauri::AppHandle) -> String {
+    if let Ok(path) = settings_path(app) {
+        if let Ok(contents) = std::fs::read_to_string(&path) {
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&contents) {
+                if let Some(val) = json.get("spawnBehavior").and_then(|v| v.as_str()) {
+                    return val.to_string();
+                }
+            }
+        }
+    }
+    "newWindow".to_string()
+}
+
+fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) {
+    let parsed = Args::try_parse_from(&args).unwrap_or_default();
+    let spawn_behavior = read_spawn_behavior(app);
+
+    match spawn_behavior.as_str() {
+        "newTab" => {
+            let _ = app.emit("new-tab-requested", serde_json::json!({
+                "shell": parsed.shell,
+            }));
+            if let Some((_, win)) = app.webview_windows().into_iter().last() {
+                let _ = win.set_focus();
+            }
+        }
+        _ => {
+            // "newWindow" (default)
+            let label = format!("termpaper-{}", std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis());
+            let mut url = "index.html".to_string();
+            if let Some(ref shell) = parsed.shell {
+                url = format!("index.html?shell={}", shell);
+            }
+            if let Ok(win) = tauri::WebviewWindowBuilder::new(
+                app, &label, tauri::WebviewUrl::App(url.into()),
+            )
+            .title("Termpaper")
+            .inner_size(900.0, 600.0)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .build() {
+                #[cfg(windows)]
+                apply_rounded_corners(&win);
+                let _ = win.set_focus();
+            }
+        }
+    }
+}
+
 pub fn run() {
+    let launch_args = Args::try_parse().unwrap_or_default();
+
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            handle_new_instance(app, args, cwd);
+        }))
         .manage(SessionManager::new())
+        .manage(LaunchArgs(launch_args))
         .setup(|app| {
             #[cfg(windows)]
             {
@@ -235,6 +321,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_window_opacity,
             create_session,
+            start_session_output,
             write_to_pty,
             send_to_input_channel,
             resize_pty,
@@ -245,6 +332,7 @@ pub fn run() {
             write_settings,
             pick_image_file,
             read_image_base64,
+            get_launch_args,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

@@ -11,6 +11,8 @@ export interface Settings {
   overrideTemperature: number;
   overrideSaturation: number;
   overrideBrightness: number;
+  showTabActivity: boolean;
+  spawnBehavior: string;
 }
 
 const DEFAULTS: Settings = {
@@ -23,6 +25,8 @@ const DEFAULTS: Settings = {
   overrideTemperature: 0,
   overrideSaturation: 0,
   overrideBrightness: 0,
+  showTabActivity: true,
+  spawnBehavior: 'newWindow',
 };
 
 let current: Settings = { ...DEFAULTS };

@@ -13,6 +13,9 @@ pub struct PtySession {
     pub child: Box<dyn Child + Send + Sync>,
     pub opted_in: bool,
     pub use_tcp: bool,
+    /// PTY output reader, held until the frontend has registered the session
+    /// and calls `start_session_output`; anything emitted earlier would be dropped.
+    pub pending_reader: Option<Box<dyn Read + Send>>,
     input_streams: Arc<Mutex<HashMap<String, BufWriter<TcpStream>>>>,
     pending_input: Arc<Mutex<HashMap<String, Vec<Vec<u8>>>>>,
 }
@@ -101,6 +104,18 @@ pub fn spawn_shell(
     }
     // In 1338 mode: no TCP listener, no TERMPAPER_INPUT_PORT env var
 
+    // Children inherit our "ignore Ctrl+C" flag. If whatever launched us set it,
+    // ConPTY's Ctrl+C would never interrupt programs run from the shell, so clear it.
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn SetConsoleCtrlHandler(handler: usize, add: i32) -> i32;
+        }
+        unsafe {
+            SetConsoleCtrlHandler(0, 0);
+        }
+    }
+
     let child = pair.slave.spawn_command(cmd)?;
     drop(pair.slave);
 
@@ -114,6 +129,7 @@ pub fn spawn_shell(
             child,
             opted_in: false,
             use_tcp,
+            pending_reader: None,
             input_streams,
             pending_input,
         },

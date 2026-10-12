@@ -4,6 +4,7 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { SplitViewTree, ViewLeaf } from './split-view';
 import { TabDragController } from './tab-drag';
+import { getSettings } from './settings';
 
 interface TabSession {
   id: string;
@@ -12,12 +13,19 @@ interface TabSession {
   container: HTMLElement;
   tabElement: HTMLElement;
   tabLabel: HTMLSpanElement;
+  tabShellLabel: HTMLSpanElement;
   viewTree: SplitViewTree;
+  activityXor: number;
+  activityEl: HTMLSpanElement;
+  lastActivityTime: number;
+  bellEl: HTMLSpanElement;
+  bellPending: boolean;
 }
 
 export class TabManager {
   private tabs = new Map<string, TabSession>();
   private sessionMap = new Map<string, ViewLeaf>();
+  private leafToTabId = new Map<string, string>();
   private activeTabId: string | null = null;
   private root: HTMLElement;
   private tabBar: HTMLElement;
@@ -31,6 +39,7 @@ export class TabManager {
   private _dropdownSelectedIndex = -1;
   private newTabBtn: HTMLElement | null = null;
   private newTabDropdown: HTMLElement | null = null;
+  private _activityAnimating = false;
 
   constructor(root: HTMLElement, tabBar: HTMLElement) {
     this.root = root;
@@ -97,6 +106,7 @@ export class TabManager {
     const viewTree = new SplitViewTree(container, {
       onLeafCreated: (leaf) => {
         this.sessionMap.set(leaf.sessionId, leaf);
+        this.leafToTabId.set(leaf.sessionId, sessionId);
         // Exit tab focus mode when any terminal receives focus
         const textarea = leaf.terminal.textarea;
         if (textarea) {
@@ -107,10 +117,37 @@ export class TabManager {
       },
       onLeafRemoved: (leaf) => {
         this.sessionMap.delete(leaf.sessionId);
+        this.leafToTabId.delete(leaf.sessionId);
         this.updateTabTitle(sessionId);
       },
       onLeafTitleChanged: () => {
         this.updateTabTitle(sessionId);
+      },
+      onLeafActivity: (_leaf, data) => {
+        const tab = this.tabs.get(sessionId);
+        if (!tab) return;
+        for (let i = 0; i < data.length; i++) {
+          tab.activityXor ^= data[i];
+        }
+        tab.activityEl.textContent = String.fromCharCode(0x2800 + tab.activityXor);
+        tab.lastActivityTime = performance.now();
+        tab.activityEl.style.color = 'rgb(255,255,127)';
+        this.startActivityColorLoop();
+      },
+      onLeafBell: (_leaf) => {
+        const tab = this.tabs.get(sessionId);
+        if (!tab) return;
+        tab.bellEl.textContent = '\u{1F514}';
+        tab.bellEl.classList.remove('tab-bell-fade');
+        if (tab.id === this.activeTabId) {
+          // Active tab: start fade immediately
+          void tab.bellEl.offsetWidth; // force reflow
+          tab.bellEl.classList.add('tab-bell-fade');
+          tab.bellPending = false;
+        } else {
+          // Background tab: keep visible until switched to
+          tab.bellPending = true;
+        }
       },
     });
 
@@ -130,12 +167,43 @@ export class TabManager {
     tabEl.className = 'titlebar-tab';
     tabEl.dataset.sessionId = sessionId;
 
+    const tabTextWrap = document.createElement('div');
+    tabTextWrap.style.cssText = 'flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: center; line-height: 1.2;';
+
+    const tabShellLabel = document.createElement('span');
+    tabShellLabel.textContent = shellName;
+    tabShellLabel.style.cssText = 'flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9em; opacity: 0.5;';
+
+    const activityEl = document.createElement('span');
+    activityEl.className = 'tab-activity';
+    activityEl.textContent = ' ';
+
+    const bellEl = document.createElement('span');
+    bellEl.className = 'tab-bell';
+    bellEl.textContent = ' ';
+    bellEl.addEventListener('animationend', () => {
+      bellEl.classList.remove('tab-bell-fade');
+      bellEl.textContent = ' ';
+    });
+
+    const statusContainer = document.createElement('span');
+    statusContainer.className = 'tab-status';
+    statusContainer.appendChild(bellEl);
+    statusContainer.appendChild(activityEl);
+    if (!getSettings().showTabActivity) statusContainer.style.display = 'none';
+
+    const shellRow = document.createElement('div');
+    shellRow.style.cssText = 'display: flex; overflow: hidden;';
+    shellRow.appendChild(tabShellLabel);
+    shellRow.appendChild(statusContainer);
+
     const tabLabel = document.createElement('span');
     tabLabel.textContent = shellName;
-    tabLabel.style.flex = '1';
-    tabLabel.style.overflow = 'hidden';
-    tabLabel.style.textOverflow = 'ellipsis';
-    tabEl.appendChild(tabLabel);
+    tabLabel.style.cssText = 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
+
+    tabTextWrap.appendChild(shellRow);
+    tabTextWrap.appendChild(tabLabel);
+    tabEl.appendChild(tabTextWrap);
 
     const closeBtn = document.createElement('button');
     closeBtn.className = 'tab-close';
@@ -167,10 +235,16 @@ export class TabManager {
       id: sessionId,
       shellName,
       useTcp,
+      tabShellLabel,
       container,
       tabElement: tabEl,
       tabLabel,
       viewTree,
+      activityXor: 0,
+      activityEl,
+      lastActivityTime: 0,
+      bellEl,
+      bellPending: false,
     };
 
     this.tabs.set(sessionId, tab);
@@ -281,6 +355,7 @@ export class TabManager {
       primaryLeaf.terminal.dispose();
       primaryLeaf.container.remove();
       this.sessionMap.delete(sessionId);
+      this.leafToTabId.delete(sessionId);
     }
 
     // Remove DOM
@@ -605,6 +680,7 @@ export class TabManager {
 
     const raw = leaf.tabTitle ?? leaf.windowTitle ?? tab.shellName;
     tab.tabLabel.textContent = this.truncateTabTitle(raw);
+    tab.tabShellLabel.textContent = tab.shellName;
   }
 
   switchTab(sessionId: string): void {
@@ -619,6 +695,14 @@ export class TabManager {
     tab.container.style.display = 'flex';
     tab.tabElement.classList.add('active');
     this.activeTabId = sessionId;
+
+    // If switching to a tab with a pending bell, start the fade
+    if (tab.bellPending) {
+      tab.bellPending = false;
+      tab.bellEl.classList.remove('tab-bell-fade');
+      void tab.bellEl.offsetWidth; // force reflow
+      tab.bellEl.classList.add('tab-bell-fade');
+    }
 
     if (!this._tabBarFocused) {
       const focusTarget = tab.viewTree.focusedLeaf;
@@ -664,6 +748,39 @@ export class TabManager {
     if (leaf) {
       leaf.terminal.write('\r\n[Process exited]\r\n');
     }
+  }
+
+  applyTabActivityVisibility(show: boolean): void {
+    const display = show ? '' : 'none';
+    for (const [, tab] of this.tabs) {
+      const status = tab.tabElement.querySelector('.tab-status') as HTMLElement | null;
+      if (status) status.style.display = display;
+    }
+  }
+
+  private startActivityColorLoop(): void {
+    if (this._activityAnimating) return;
+    this._activityAnimating = true;
+    const tick = () => {
+      const now = performance.now();
+      let anyActive = false;
+      for (const [, tab] of this.tabs) {
+        if (tab.lastActivityTime === 0) continue;
+        const elapsed = now - tab.lastActivityTime;
+        const t = Math.min(elapsed / 30000, 1);
+        const r = Math.round(255 - 128 * t);
+        const g = Math.round(255 - 128 * t);
+        const b = Math.round(127 + 23 * t);
+        tab.activityEl.style.color = `rgb(${r},${g},${b})`;
+        if (t < 1) anyActive = true;
+      }
+      if (anyActive) {
+        requestAnimationFrame(tick);
+      } else {
+        this._activityAnimating = false;
+      }
+    };
+    requestAnimationFrame(tick);
   }
 
   forEachTerminal(fn: (terminal: import('@xterm/xterm').Terminal, leaf: ViewLeaf) => void): void {

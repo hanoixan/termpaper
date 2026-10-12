@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --config vite/vite.config.ts",
-    "build": "tsc && vite build --config vite/vite.config.ts",
+    "build": "tsc -p tsconfig.build.json && vite build --config vite/vite.config.ts",
     "preview": "vite preview --config vite/vite.config.ts",
     "tauri": "tauri",
     "test": "vitest run --config vite/vitest.config.ts"

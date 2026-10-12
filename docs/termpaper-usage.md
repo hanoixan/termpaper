@@ -1,0 +1,291 @@
+# Termpaper Usage Guide
+
+Termpaper is a GPU-accelerated terminal emulator built with Tauri and xterm.js. It supports tabbed sessions, split panes, embedded iframes, background images, and window transparency.
+
+---
+
+## Window Controls
+
+The custom titlebar provides standard window controls on the right side:
+
+| Button | Action |
+|--------|--------|
+| **--** | Minimize window |
+| **[ ]** | Toggle maximize / restore |
+| **X** | Close window |
+
+The empty space between the tabs and window controls is a drag region for moving the window.
+
+---
+
+## Tabs
+
+### Creating Tabs
+
+Click the **+** button next to the tab bar to open a dropdown of available shells. Click a shell name to open a new tab running that shell.
+
+### Switching Tabs
+
+Click any tab in the tab bar to switch to it.
+
+### Closing Tabs
+
+Click the **X** button on a tab to close it. The close button appears on hover or when the tab is active. Closing the last tab closes the window.
+
+### Reordering Tabs
+
+Drag a tab within the tab bar to reorder it. A blue placeholder line shows where the tab will be inserted.
+
+### Tearing Off Tabs
+
+Drag a tab away from the tab bar to tear it off into a new window. If you drop it onto another Termpaper window's tab bar, it merges into that window instead.
+
+### Tab Titles
+
+Tab titles are set automatically from the shell via OSC escape sequences (OSC 0, 1, 2). Long titles are truncated to 20 characters with an ellipsis.
+
+---
+
+## Split Panes
+
+Panes can be split horizontally (stacked top/bottom) or vertically (side-by-side left/right).
+
+### Creating Splits
+
+- **Context menu**: Right-click a pane and choose **New H Split** or **New V Split**.
+- **Keyboard chord**: See [Split Pane Chords](#split-pane-chords) below.
+
+### Resizing Panes
+
+- **Mouse**: Drag the divider between panes.
+- **Keyboard**: See [Split Pane Resize](#split-pane-resize) below.
+
+If a pane is dragged below 5% of the container size, it collapses automatically.
+
+### Removing Panes
+
+- **Context menu**: Right-click a pane and choose **Remove View**.
+- **Keyboard**: See [Split Pane Management](#split-pane-management) below.
+
+Removing the last pane in a tab closes the tab.
+
+### Focus Indicator
+
+The focused pane shows a dotted border outline. Clicking or navigating to a pane focuses it.
+
+---
+
+## Context Menu
+
+Right-click anywhere in a terminal pane to open the context menu:
+
+| Item | Action |
+|------|--------|
+| **Copy** | Copy the current selection (rectangle or linear) to clipboard |
+| **Paste** | Paste from clipboard into the terminal |
+| **Select All** | Select all terminal content |
+| *(separator)* | |
+| **New H Split** | Split pane horizontally (top/bottom) |
+| **New V Split** | Split pane vertically (left/right) |
+| **Remove View** | Close this pane (hidden if it is the only pane) |
+
+The menu closes when you click an item, click elsewhere, press Escape, or right-click again.
+
+---
+
+## Rectangle Selection
+
+Hold **Ctrl** and drag with the mouse to select a rectangular region of text (column selection). This selects a block of characters independent of line wrapping.
+
+When a rectangle selection is active, **Ctrl+C** copies the rectangle content rather than sending an interrupt signal.
+
+---
+
+## Embedded Iframes
+
+Programs can embed interactive content (via the iTerm2/Kitty inline protocol) as iframes within the terminal pane. Iframes appear inline between terminal output.
+
+### Iframe Controls
+
+Hover over an iframe to reveal controls in the top-right corner:
+
+| Button | Action |
+|--------|--------|
+| **Chevron** | Toggle maximize/collapse (expand iframe to fill the entire pane, or restore) |
+| **X** | Kill the iframe's process |
+
+---
+
+## Settings Panel
+
+Click the **sprocket icon** in the titlebar to open the settings panel. It slides in from the right side.
+
+### Available Settings
+
+| Setting | Type | Range | Default |
+|---------|------|-------|---------|
+| Retain window positions | Checkbox | On / Off | Off *(coming soon)* |
+| Window opacity | Slider | 10% -- 100% | 100% |
+| Background color | Color picker | Any color | #1e1e2e |
+| Background image | File picker | Image file (png, jpg, gif, webp, bmp) | None |
+| Background image opacity | Slider | 0% -- 100% | 100% |
+| Default text color | Color picker | Any color | #ffffff |
+| Temperature | Slider | -1.0 -- +1.0 | 0 |
+| Saturation override | Slider | 0% -- 100% | 0% |
+| Brightness override | Slider | 0% -- 100% | 0% |
+
+- **Window opacity** controls the overall window transparency (see through to the desktop).
+- **Background image** is displayed behind the terminal text. The **Background image opacity** slider controls how visible the image is; it is disabled when no image is set.
+- **Temperature** shifts the hue of all ANSI colors and the default text color.
+- **Saturation** and **Brightness** overrides boost the saturation and brightness of all terminal colors toward their maximum.
+
+Settings are saved automatically and persist across sessions.
+
+---
+
+## Keyboard Shortcuts
+
+### Global
+
+These shortcuts work regardless of which element is focused.
+
+| Shortcut | Action |
+|----------|--------|
+| `Alt+F11` | Toggle maximize / restore |
+| `Escape` | Close settings panel |
+
+---
+
+### Terminal Focused
+
+Standard terminal input is active. The following shortcuts are intercepted before reaching the shell.
+
+#### Clipboard
+
+| Shortcut | Action |
+|----------|--------|
+| `Ctrl+C` | Copy selection to clipboard (if text is selected); otherwise sends interrupt to shell |
+
+#### Enter Selection Cursor Mode
+
+| Shortcut | Action |
+|----------|--------|
+| `` Alt+` `` | Enter selection cursor mode (see [Selection Cursor Mode](#selection-cursor-mode)) |
+
+#### Split Pane Navigation
+
+Navigate focus between panes using **Alt + Arrow Keys**.
+
+| Shortcut | Action |
+|----------|--------|
+| `Alt+Left` | Focus pane to the left |
+| `Alt+Right` | Focus pane to the right |
+| `Alt+Up` | Focus pane above, or focus the bottom-most iframe in the current pane |
+| `Alt+Down` | Focus pane below |
+
+If there is no neighbor pane in the given direction, `Alt+Up` enters [Tab Focus Mode](#tab-focus-mode).
+
+#### Split Pane Resize
+
+Resize the focused pane using **Alt + Shift + Arrow Keys**. Each press adjusts the divider by 5%.
+
+| Shortcut | Action |
+|----------|--------|
+| `Alt+Shift+Left` | Grow pane to the left |
+| `Alt+Shift+Right` | Grow pane to the right |
+| `Alt+Shift+Up` | Grow pane upward |
+| `Alt+Shift+Down` | Grow pane downward |
+
+#### Split Pane Chords
+
+Hold two opposing arrow keys simultaneously with **Alt + Shift** to create a split.
+
+| Chord | Action |
+|-------|--------|
+| `Alt+Shift+Left` + `Alt+Shift+Right` | Split vertically (side-by-side) |
+| `Alt+Shift+Up` + `Alt+Shift+Down` | Split horizontally (top/bottom) |
+
+#### Split Pane Management
+
+| Shortcut | Action |
+|----------|--------|
+| `Alt+Shift+Delete` | Remove the focused pane (closes the tab if it is the last pane) |
+
+---
+
+### Selection Cursor Mode
+
+Enter this mode with `` Alt+` `` while a terminal is focused. A yellow cursor box appears that can be moved independently of the shell cursor. All keys in this mode work **without** the Alt modifier.
+
+#### Navigation
+
+| Shortcut | Action |
+|----------|--------|
+| `Arrow Keys` | Move cursor by one cell |
+| `PageUp` / `PageDown` | Move cursor by one page |
+| `Home` | Jump to start of line |
+| `End` | Jump to end of line |
+| `Ctrl+Home` | Jump to start of scrollback |
+| `Ctrl+End` | Jump to end of scrollback |
+
+#### Selection
+
+| Shortcut | Action |
+|----------|--------|
+| `Shift+Arrow Keys` | Linear text selection from cursor |
+| `Ctrl+Shift+Arrow Keys` | Rectangle (column) selection from cursor |
+
+#### Actions
+
+| Shortcut | Action |
+|----------|--------|
+| `Ctrl+C` | Copy selected text to clipboard |
+| `Escape` | Exit selection cursor mode |
+
+---
+
+### Tab Focus Mode
+
+This mode is entered when `Alt+Up` is pressed from the top-most pane (edge navigation). The tab bar receives keyboard focus, indicated by a dotted outline on the active tab.
+
+#### Tab Navigation
+
+| Shortcut | Action |
+|----------|--------|
+| `Alt+Left` | Switch to previous tab |
+| `Alt+Right` | Switch to next tab (or focus the **+** button from the last tab) |
+| `Alt+Down` | Exit tab focus mode, return focus to terminal |
+
+#### New Tab Button Focused
+
+When the **+** button has focus (dotted outline on the button):
+
+| Shortcut | Action |
+|----------|--------|
+| `Alt+Left` | Return focus to last tab |
+| `Enter` | Open the shell dropdown |
+
+#### Dropdown Open
+
+When the new-tab dropdown is open, arrow keys work **without** Alt:
+
+| Shortcut | Action |
+|----------|--------|
+| `Up` / `Down` | Navigate dropdown items |
+| `Enter` | Create tab with selected shell |
+| `Escape` | Close dropdown |
+
+---
+
+### Iframe Focused
+
+When an iframe has focus, navigation keys are forwarded to the parent window.
+
+| Shortcut | Action |
+|----------|--------|
+| `Alt+Up` | Focus iframe above, or navigate to pane above |
+| `Alt+Down` | Focus iframe below, or focus the terminal |
+| `Alt+Left` | Navigate to pane on the left |
+| `Alt+Right` | Navigate to pane on the right |
+| `Alt+Shift+Arrow Keys` | Resize the containing pane |
+| `Alt+F11` | Toggle maximize / restore (forwarded to window) |

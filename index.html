@@ -151,6 +151,7 @@
 
       #titlebar-spacer {
         flex: 1;
+        min-width: 100px;
         height: 100%;
       }
 
@@ -263,6 +264,30 @@
         height: 1px;
         background: #313244;
         margin: 4px 0;
+      }
+
+      /* Tab status indicators */
+      .tab-status {
+        flex-shrink: 0;
+        font-size: 0.9em;
+        line-height: 1;
+        white-space: nowrap;
+      }
+      .tab-activity, .tab-bell {
+        display: inline-block;
+        width: 1em;
+        text-align: center;
+      }
+      .tab-bell {
+        filter: grayscale(1);
+      }
+
+      @keyframes bell-fade {
+        0% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      .tab-bell-fade {
+        animation: bell-fade 2s ease-out forwards;
       }
     </style>
   </head>

@@ -38,3 +38,7 @@ Thumbs.db
 
 # Test coverage
 coverage/
+
+# do-next prompt queue
+/NEXT.md
+/DONE.md

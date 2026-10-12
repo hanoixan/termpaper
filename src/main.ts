@@ -46,6 +46,7 @@ async function main() {
       // Set theme AFTER renderer switch so the correct renderer picks it up
       terminal.options.theme = theme;
     });
+    tabManager.applyTabActivityVisibility(settings.showTabActivity);
     settingsPanel.loadValues(settings);
   });
 
@@ -221,17 +222,26 @@ async function main() {
     }
   });
 
+  // Listen for new-tab-requested events (single-instance "New Tab" spawn behavior)
+  await listen<{ shell: string | null }>('new-tab-requested', (event) => {
+    tabManager.createTab(event.payload.shell, event.payload.shell ?? 'Terminal');
+  });
+
   // Check for adopt parameter (torn-off tab from another window)
   const params = new URLSearchParams(window.location.search);
   const adoptSessionId = params.get('adopt');
+  const shellParam = params.get('shell');
 
   if (adoptSessionId) {
-    const shellName = params.get('shell') || 'Terminal';
+    const shellName = params.get('shellName') || 'Terminal';
     const useTcp = params.get('useTcp') === 'true';
     tabManager.adoptSession(adoptSessionId, shellName, useTcp);
+  } else if (shellParam) {
+    await tabManager.createTab(shellParam, shellParam);
   } else {
-    // Create initial tab
-    await tabManager.createTab(null, 'Terminal');
+    // Create initial tab using CLI launch args
+    const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
+    await tabManager.createTab(launchArgs.shell, launchArgs.shell ?? 'Terminal');
   }
 }
 
