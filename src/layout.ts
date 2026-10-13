@@ -1,0 +1,195 @@
+/**
+ * The saved shape of windows, tabs and panes: what `session/<window>.json`
+ * and `presets/<name>.json` hold. Pure data and functions, so the files can
+ * be checked and round-tripped without a window.
+ */
+
+export interface PaneLayout {
+  type: 'pane';
+  /** Stable across restarts; the shell sees it as TERMPAPER_PANE_ID. */
+  id: string;
+  /** Shell program, or null for the default shell. */
+  shell: string | null;
+  /** Folder the pane is configured to start in, or null for the default. */
+  startCwd: string | null;
+  /** Folder the shell last reported; a restore starts here when known. */
+  cwd: string | null;
+  /** Command typed into the shell once it starts, or null. */
+  command: string | null;
+}
+
+export interface SplitLayout {
+  type: 'split';
+  direction: 'horizontal' | 'vertical';
+  /** Fractions of the container, one per child, summing to 1. */
+  sizes: number[];
+  children: LayoutNode[];
+}
+
+export type LayoutNode = PaneLayout | SplitLayout;
+
+export interface TabLayout {
+  shellName: string;
+  focusedPane: string | null;
+  root: LayoutNode;
+}
+
+/** Logical pixels, as the window API reports them after scaling. */
+export interface WindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  maximized: boolean;
+}
+
+export interface WindowLayout {
+  version: 1;
+  /** Stable window id; the session file is named after it. */
+  id: string;
+  bounds: WindowBounds | null;
+  activeTab: number;
+  tabs: TabLayout[];
+}
+
+/**
+ * JSON with object keys sorted at every level, two-space indent and a final
+ * newline, so the same state always produces the same bytes and files diff
+ * and merge cleanly.
+ */
+export function stableStringify(value: unknown): string {
+  const sort = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(sort);
+    if (v && typeof v === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(v as object).sort()) {
+        const child = (v as Record<string, unknown>)[key];
+        if (child !== undefined) out[key] = sort(child);
+      }
+      return out;
+    }
+    return v;
+  };
+  return JSON.stringify(sort(value), null, 2) + '\n';
+}
+
+/** `sizes` made valid for `n` children: positive, rounded, summing to 1; equal if unusable. */
+export function normalizeSizes(sizes: unknown, n: number): number[] {
+  const nums = Array.isArray(sizes) && sizes.length === n
+    && sizes.every((s) => typeof s === 'number' && Number.isFinite(s) && s > 0)
+    ? (sizes as number[]) : Array(n).fill(1);
+  const total = nums.reduce((a, b) => a + b, 0);
+  return nums.map((s) => Math.round((s / total) * 10000) / 10000);
+}
+
+const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
+
+/** A layout node read from a file, or null if it can't be used; bad children are dropped. */
+export function parseLayoutNode(raw: unknown): LayoutNode | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (r.type === 'pane') {
+    const id = str(r.id);
+    if (!id) return null;
+    return { type: 'pane', id, shell: str(r.shell), startCwd: str(r.startCwd), cwd: str(r.cwd), command: str(r.command) };
+  }
+  if (r.type === 'split' && (r.direction === 'horizontal' || r.direction === 'vertical') && Array.isArray(r.children)) {
+    const kept: { node: LayoutNode; size: unknown }[] = [];
+    r.children.forEach((c, i) => {
+      const node = parseLayoutNode(c);
+      if (node) kept.push({ node, size: Array.isArray(r.sizes) ? r.sizes[i] : undefined });
+    });
+    if (kept.length === 0) return null;
+    if (kept.length === 1) return kept[0].node;
+    const sizes = kept.map((k) => k.size);
+    return { type: 'split', direction: r.direction, sizes: normalizeSizes(sizes, kept.length), children: kept.map((k) => k.node) };
+  }
+  return null;
+}
+
+function parseBounds(raw: unknown): WindowBounds | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const [x, y, width, height] = [num(r.x), num(r.y), num(r.width), num(r.height)];
+  if (x === null || y === null || width === null || height === null || width < 100 || height < 80) return null;
+  return { x, y, width, height, maximized: r.maximized === true };
+}
+
+/** A window layout read from a file, or null if it holds no usable tab. */
+export function parseWindowLayout(raw: unknown): WindowLayout | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const tabs: TabLayout[] = [];
+  for (const t of Array.isArray(r.tabs) ? r.tabs : []) {
+    if (!t || typeof t !== 'object') continue;
+    const tr = t as Record<string, unknown>;
+    const root = parseLayoutNode(tr.root);
+    if (!root) continue;
+    const ids = paneLayouts(root).map((p) => p.id);
+    const focused = str(tr.focusedPane);
+    tabs.push({
+      shellName: str(tr.shellName) ?? 'Terminal',
+      focusedPane: focused && ids.includes(focused) ? focused : null,
+      root,
+    });
+  }
+  if (tabs.length === 0) return null;
+  const active = typeof r.activeTab === 'number' && Number.isInteger(r.activeTab) ? r.activeTab : 0;
+  return {
+    version: 1,
+    id: str(r.id) ?? '',
+    bounds: parseBounds(r.bounds),
+    activeTab: Math.max(0, Math.min(active, tabs.length - 1)),
+    tabs,
+  };
+}
+
+/** Every pane in the layout, in order. */
+export function paneLayouts(node: LayoutNode): PaneLayout[] {
+  return node.type === 'pane' ? [node] : node.children.flatMap(paneLayouts);
+}
+
+/** Where a pane's shell should start: the folder it was last in, else its configured one. */
+export function spawnCwd(pane: PaneLayout): string | null {
+  return pane.cwd ?? pane.startCwd;
+}
+
+/** A copy of the layout with fresh pane ids from `newId`; `focusedPane` follows. */
+export function withFreshIds(tabs: TabLayout[], newId: () => string): TabLayout[] {
+  return tabs.map((tab) => {
+    const ids = new Map<string, string>();
+    const copy = (node: LayoutNode): LayoutNode => {
+      if (node.type === 'split') return { ...node, sizes: [...node.sizes], children: node.children.map(copy) };
+      const id = newId();
+      ids.set(node.id, id);
+      return { ...node, id };
+    };
+    const root = copy(tab.root);
+    return { ...tab, root, focusedPane: tab.focusedPane ? ids.get(tab.focusedPane) ?? null : null };
+  });
+}
+
+/**
+ * The layout as a preset keeps it: each pane starts where it is now unless it
+ * has its own starting folder, and the transient last-folder is dropped.
+ */
+export function asPreset(tabs: TabLayout[]): TabLayout[] {
+  const strip = (node: LayoutNode): LayoutNode =>
+    node.type === 'split'
+      ? { ...node, children: node.children.map(strip) }
+      : { ...node, startCwd: node.startCwd ?? node.cwd, cwd: null };
+  return tabs.map((tab) => ({ ...tab, root: strip(tab.root) }));
+}
+
+/** Names a preset may have; the name is also its file name. */
+export function isValidPresetName(name: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$/.test(name) && !name.endsWith(' ');
+}
+
+/** Pane header height in px is at least 1. Text shows only where it fits, in a font scaled to the height. */
+export function paneHeaderMetrics(height: number): { height: number; fontSize: number; showText: boolean } {
+  const h = Math.max(1, Math.min(48, Math.round(Number.isFinite(height) ? height : 1)));
+  const fontSize = Math.round(h * 0.68);
+  return { height: h, fontSize, showText: fontSize >= 7 };
+}

@@ -1,0 +1,129 @@
+import { describe, it, expect } from 'vitest';
+import {
+  asPreset, isValidPresetName, normalizeSizes, paneHeaderMetrics, paneLayouts,
+  parseWindowLayout, spawnCwd, stableStringify, withFreshIds,
+} from '../src/layout';
+import type { PaneLayout, TabLayout } from '../src/layout';
+
+const pane = (id: string, extra: Partial<PaneLayout> = {}): PaneLayout =>
+  ({ type: 'pane', id, shell: null, startCwd: null, cwd: null, command: null, ...extra });
+
+describe('stableStringify', () => {
+  it('sorts keys at every level and ends with a newline', () => {
+    expect(stableStringify({ b: 1, a: { d: [{ z: 1, y: 2 }], c: null } }))
+      .toBe('{\n  "a": {\n    "c": null,\n    "d": [\n      {\n        "y": 2,\n        "z": 1\n      }\n    ]\n  },\n  "b": 1\n}\n');
+  });
+
+  it('gives the same bytes whatever order keys were set in', () => {
+    expect(stableStringify({ x: 1, y: 2 })).toBe(stableStringify({ y: 2, x: 1 }));
+  });
+
+  it('leaves out undefined fields', () => {
+    expect(stableStringify({ a: undefined, b: 1 })).toBe('{\n  "b": 1\n}\n');
+  });
+});
+
+describe('normalizeSizes', () => {
+  it('scales to a sum of 1 and rounds', () => {
+    expect(normalizeSizes([1, 1, 2], 3)).toEqual([0.25, 0.25, 0.5]);
+    expect(normalizeSizes([1, 2], 2)).toEqual([0.3333, 0.6667]);
+  });
+
+  it('falls back to equal sizes when the list is unusable', () => {
+    expect(normalizeSizes([0.5], 2)).toEqual([0.5, 0.5]);
+    expect(normalizeSizes([0.5, -1], 2)).toEqual([0.5, 0.5]);
+    expect(normalizeSizes('x', 2)).toEqual([0.5, 0.5]);
+  });
+});
+
+describe('parseWindowLayout', () => {
+  const file = {
+    version: 1,
+    id: 'w1',
+    bounds: { x: 10, y: 20, width: 800, height: 600, maximized: true },
+    activeTab: 1,
+    tabs: [
+      { shellName: 'Bash', focusedPane: 'p2', root: {
+        type: 'split', direction: 'vertical', sizes: [0.3, 0.7],
+        children: [{ type: 'pane', id: 'p1', shell: 'bash.exe', cwd: '/home' }, { type: 'pane', id: 'p2', command: 'htop' }],
+      } },
+      { shellName: 'cmd', focusedPane: 'nope', root: { type: 'pane', id: 'p3' } },
+    ],
+  };
+
+  it('round-trips a valid file', () => {
+    const parsed = parseWindowLayout(JSON.parse(stableStringify(file)))!;
+    expect(parsed.id).toBe('w1');
+    expect(parsed.bounds).toEqual(file.bounds);
+    expect(parsed.activeTab).toBe(1);
+    expect(paneLayouts(parsed.tabs[0].root).map((p) => p.id)).toEqual(['p1', 'p2']);
+    expect(paneLayouts(parsed.tabs[0].root)[1].command).toBe('htop');
+    expect(parsed.tabs[0].focusedPane).toBe('p2');
+    expect(parsed.tabs[1].focusedPane).toBeNull();
+    expect(parseWindowLayout(JSON.parse(stableStringify(parsed)))).toEqual(parsed);
+  });
+
+  it('drops bad nodes and collapses a split left with one child', () => {
+    const parsed = parseWindowLayout({ tabs: [{ root: {
+      type: 'split', direction: 'horizontal', sizes: [0.5, 0.5], children: [{ type: 'pane' }, { type: 'pane', id: 'ok' }],
+    } }] })!;
+    expect(parsed.tabs[0].root).toEqual(pane('ok'));
+    expect(parsed.tabs[0].shellName).toBe('Terminal');
+  });
+
+  it('rejects files with no usable tab, and ignores unusable bounds', () => {
+    expect(parseWindowLayout(null)).toBeNull();
+    expect(parseWindowLayout({ tabs: [{ root: { type: 'split', direction: 'x', children: [] } }] })).toBeNull();
+    const parsed = parseWindowLayout({ bounds: { x: 0, y: 0, width: 10, height: 10 }, activeTab: 9, tabs: [{ root: pane('a') }] })!;
+    expect(parsed.bounds).toBeNull();
+    expect(parsed.activeTab).toBe(0);
+  });
+});
+
+describe('presets', () => {
+  const tabs: TabLayout[] = [{ shellName: 'Bash', focusedPane: 'a', root: {
+    type: 'split', direction: 'vertical', sizes: [0.5, 0.5],
+    children: [pane('a', { cwd: '/now' }), pane('b', { cwd: '/now', startCwd: '/fixed', command: 'make' })],
+  } }];
+
+  it('keeps a starting folder for each pane and drops the last folder', () => {
+    const [a, b] = paneLayouts(asPreset(tabs)[0].root);
+    expect(a).toMatchObject({ startCwd: '/now', cwd: null });
+    expect(b).toMatchObject({ startCwd: '/fixed', cwd: null, command: 'make' });
+  });
+
+  it('gives fresh ids when opened, keeping focus on the same pane', () => {
+    let n = 0;
+    const fresh = withFreshIds(tabs, () => `new${++n}`);
+    expect(paneLayouts(fresh[0].root).map((p) => p.id)).toEqual(['new1', 'new2']);
+    expect(fresh[0].focusedPane).toBe('new1');
+    expect(paneLayouts(tabs[0].root)[0].id).toBe('a');
+  });
+
+  it('accepts plain names only', () => {
+    expect(isValidPresetName('Dev layout_2')).toBe(true);
+    for (const bad of ['', ' lead', 'trail ', '../x', 'a/b', 'a.b', 'x'.repeat(65)]) {
+      expect(isValidPresetName(bad)).toBe(false);
+    }
+  });
+});
+
+describe('spawnCwd', () => {
+  it('prefers the last folder, then the configured one', () => {
+    expect(spawnCwd(pane('a', { cwd: '/last', startCwd: '/cfg' }))).toBe('/last');
+    expect(spawnCwd(pane('a', { startCwd: '/cfg' }))).toBe('/cfg');
+    expect(spawnCwd(pane('a'))).toBeNull();
+  });
+});
+
+describe('paneHeaderMetrics', () => {
+  it('never goes below 1px and hides text where it cannot fit', () => {
+    expect(paneHeaderMetrics(0)).toEqual({ height: 1, fontSize: 1, showText: false });
+    expect(paneHeaderMetrics(1).showText).toBe(false);
+    expect(paneHeaderMetrics(18)).toEqual({ height: 18, fontSize: 12, showText: true });
+  });
+
+  it('scales the font with the height', () => {
+    expect(paneHeaderMetrics(30).fontSize).toBeGreaterThan(paneHeaderMetrics(18).fontSize);
+  });
+});

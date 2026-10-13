@@ -52,8 +52,7 @@ export class SettingsPanel {
     const body = document.createElement('div');
     body.style.cssText = 'padding: 8px 12px;';
 
-    // 1. Retain window positions (disabled stub)
-    this.addCheckbox(body, 'retainWindowPositions', 'Retain window positions', true);
+    this.addCheckbox(body, 'restoreSession', 'Restore windows and panes on start', false);
 
     this.addSeparator(body);
 
@@ -101,6 +100,8 @@ export class SettingsPanel {
     this.addCheckbox(body, 'showTabActivity', 'Show tab activity', false);
 
     this.addCheckbox(body, 'equalizePanes', 'Equal pane sizes on split/close', false);
+    this.addSlider(body, 'paneHeaderHeight', 'Pane bar height', 1, 48, 1, (v) => `${v}px`);
+    this.addCheckbox(body, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
 
     this.addSeparator(body);
 
@@ -397,8 +398,8 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    if (this.controls.retainWindowPositions) {
-      this.controls.retainWindowPositions.checked = settings.retainWindowPositions;
+    for (const key of ['restoreSession', 'paneHeaderHoverOnly'] as const) {
+      if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {
       this.controls.showTabActivity.checked = settings.showTabActivity;
@@ -415,6 +416,7 @@ export class SettingsPanel {
     this.setSlider('backgroundImageOpacity', settings.backgroundImageOpacity, (v) => `${v}%`);
     this.setSlider('terminalPadding', settings.terminalPadding, (v) => `${v}px`);
     this.setSlider('fontSize', settings.fontSize, (v) => `${v}px`);
+    this.setSlider('paneHeaderHeight', settings.paneHeaderHeight, (v) => `${v}px`);
 
     // Font
     if (this.fontSelect) {
