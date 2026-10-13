@@ -3,7 +3,7 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { SplitViewTree, ViewLeaf } from './split-view';
-import { TabDragController } from './tab-drag';
+import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-drag';
 import { getSettings } from './settings';
 
 interface TabSession {
@@ -51,7 +51,7 @@ export class TabManager {
 
     this.dragController = new TabDragController(tabBar, {
       onReorder: (from, to) => this.reorderTab(from, to),
-      onTearOff: (sessionId, screenX, screenY) => this.tearOffTab(sessionId, screenX, screenY),
+      onTearOff: (sessionId, screenX, screenY, anchor) => this.tearOffTab(sessionId, screenX, screenY, anchor),
       canTearOff: () => true,
       onDragMove: (sessionId, screenX, screenY) => {
         const tab = this.tabs.get(sessionId);
@@ -121,6 +121,9 @@ export class TabManager {
         this.updateTabTitle(sessionId);
       },
       onLeafTitleChanged: () => {
+        this.updateTabTitle(sessionId);
+      },
+      onFocusedLeafChanged: () => {
         this.updateTabTitle(sessionId);
       },
       onLeafActivity: (_leaf, data) => {
@@ -403,7 +406,7 @@ export class TabManager {
     return leaves;
   }
 
-  async tearOffTab(sessionId: string, screenX: number, screenY: number): Promise<void> {
+  async tearOffTab(sessionId: string, screenX: number, screenY: number, anchor: TearOffAnchor): Promise<void> {
     const tab = this.tabs.get(sessionId);
     if (!tab) return;
 
@@ -443,14 +446,15 @@ export class TabManager {
     if (!accepted) {
       const label = `termpaper-${Date.now()}`;
       const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shell=${encodeURIComponent(shellName)}&useTcp=${useTcp}`;
+      const origin = tearOffWindowOrigin(screenX, screenY, anchor);
 
       new WebviewWindow(label, {
         url: `index.html${adoptParams}`,
         title: 'Termpaper',
         width: 800,
         height: 600,
-        x: screenX - 400,
-        y: screenY - 18,
+        x: origin.x,
+        y: origin.y,
         decorations: false,
       });
     }
@@ -675,7 +679,8 @@ export class TabManager {
     const tab = this.tabs.get(tabId);
     if (!tab?.viewTree.root) return;
 
-    const leaf = tab.viewTree.findFirstLeaf(tab.viewTree.root);
+    // The tab shows the focused pane's title, so any pane can title its tab.
+    const leaf = tab.viewTree.focusedLeaf ?? tab.viewTree.findFirstLeaf(tab.viewTree.root);
     if (!leaf) return;
 
     const raw = leaf.tabTitle ?? leaf.windowTitle ?? tab.shellName;

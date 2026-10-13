@@ -53,6 +53,7 @@ export interface SplitViewCallbacks {
   onLeafCreated: (leaf: ViewLeaf) => void;
   onLeafRemoved: (leaf: ViewLeaf) => void;
   onLeafTitleChanged: (leaf: ViewLeaf) => void;
+  onFocusedLeafChanged: (leaf: ViewLeaf | null) => void;
   onLeafActivity: (leaf: ViewLeaf, data: Uint8Array) => void;
   onLeafBell: (leaf: ViewLeaf) => void;
 }
@@ -97,11 +98,13 @@ export class SplitViewTree {
 
   private get _focusedLeaf(): ViewLeaf | null { return this.__focusedLeaf; }
   private set _focusedLeaf(leaf: ViewLeaf | null) {
-    if (this.__focusedLeaf !== leaf) {
+    const changed = this.__focusedLeaf !== leaf;
+    if (changed) {
       this.__focusedLeaf?.container.classList.remove('split-view-leaf-focused');
     }
     this.__focusedLeaf = leaf;
     this.updateFocusHighlight();
+    if (changed) this.callbacks.onFocusedLeafChanged(leaf);
   }
 
   private get _focusedIframeId(): string | null { return this.__focusedIframeId; }

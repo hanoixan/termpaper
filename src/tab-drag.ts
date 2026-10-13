@@ -1,6 +1,25 @@
+/**
+ * Where the cursor sits inside a torn-off tab's new window, in logical pixels
+ * from the window's top-left. The new window's only tab occupies the first tab
+ * slot, so this is that slot's position plus the point where the tab was grabbed.
+ */
+export interface TearOffAnchor {
+  x: number;
+  y: number;
+}
+
+/** Top-left of the new window that puts the grabbed tab under the cursor. */
+export function tearOffWindowOrigin(
+  screenX: number,
+  screenY: number,
+  anchor: TearOffAnchor,
+): { x: number; y: number } {
+  return { x: screenX - anchor.x, y: screenY - anchor.y };
+}
+
 export interface TabDragCallbacks {
   onReorder(fromIndex: number, toIndex: number): void;
-  onTearOff(sessionId: string, screenX: number, screenY: number): void;
+  onTearOff(sessionId: string, screenX: number, screenY: number, anchor: TearOffAnchor): void;
   canTearOff(): boolean;
   onDragMove?(sessionId: string, screenX: number, screenY: number): void;
   onDragEnd?(): void;
@@ -17,6 +36,7 @@ export class TabDragController {
   private ghost: HTMLElement | null = null;
   private placeholder: HTMLElement | null = null;
   private originalIndex = -1;
+  private anchor: TearOffAnchor = { x: 0, y: 0 };
 
   private onMouseMove: ((e: MouseEvent) => void) | null = null;
   private onMouseUp: ((e: MouseEvent) => void) | null = null;
@@ -38,6 +58,16 @@ export class TabDragController {
       this.dragTab = tabEl;
       this.originalIndex = this.getTabIndex(tabEl);
 
+      // Measure now, before dragging restyles the tab: the grab point within
+      // the tab, shifted to the first tab slot where a torn-off tab will land.
+      const tabRect = tabEl.getBoundingClientRect();
+      const firstTab = this.tabBar.querySelector('.titlebar-tab') as HTMLElement | null;
+      const slotLeft = firstTab ? firstTab.getBoundingClientRect().left : tabRect.left;
+      this.anchor = {
+        x: slotLeft + (e.clientX - tabRect.left),
+        y: e.clientY,
+      };
+
       this.onMouseMove = (ev: MouseEvent) => this.handleMouseMove(ev);
       this.onMouseUp = (ev: MouseEvent) => this.handleMouseUp(ev);
       document.addEventListener('mousemove', this.onMouseMove);
@@ -50,9 +80,19 @@ export class TabDragController {
     return tabs.indexOf(tabEl);
   }
 
-  private getTabBarBounds(): { top: number; bottom: number } {
+  /**
+   * Whether a drag at this point is still over this window's tab bar strip.
+   * Height alone is not enough: a sideways drag at tab-bar height into a
+   * neighbouring window must leave the strip, or it is treated as a reorder.
+   */
+  private isInTabBar(clientX: number, clientY: number): boolean {
     const rect = this.tabBar.getBoundingClientRect();
-    return { top: rect.top - 20, bottom: rect.bottom + 20 };
+    return (
+      clientY >= rect.top - 20 &&
+      clientY <= rect.bottom + 20 &&
+      clientX >= 0 &&
+      clientX <= window.innerWidth
+    );
   }
 
   private handleMouseMove(e: MouseEvent): void {
@@ -70,8 +110,7 @@ export class TabDragController {
     this.ghost!.style.left = `${e.clientX - this.ghost!.offsetWidth / 2}px`;
     this.ghost!.style.top = `${e.clientY - this.ghost!.offsetHeight / 2}px`;
 
-    const bounds = this.getTabBarBounds();
-    const inTabBar = e.clientY >= bounds.top && e.clientY <= bounds.bottom;
+    const inTabBar = this.isInTabBar(e.clientX, e.clientY);
 
     if (inTabBar) {
       // Reorder mode
@@ -106,14 +145,13 @@ export class TabDragController {
       return;
     }
 
-    const bounds = this.getTabBarBounds();
-    const inTabBar = e.clientY >= bounds.top && e.clientY <= bounds.bottom;
+    const inTabBar = this.isInTabBar(e.clientX, e.clientY);
     const sessionId = this.dragTab!.dataset.sessionId!;
 
     if (!inTabBar && this.callbacks.canTearOff()) {
       // Tear off — don't fire onDragEnd; target window needs placeholder until tab-drop
       this.cleanup();
-      this.callbacks.onTearOff(sessionId, e.screenX, e.screenY);
+      this.callbacks.onTearOff(sessionId, e.screenX, e.screenY, this.anchor);
     } else if (inTabBar && this.placeholder) {
       // Reorder
       const toIndex = this.getInsertionIndex(e.clientX);

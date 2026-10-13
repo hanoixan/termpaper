@@ -42,3 +42,4 @@ coverage/
 # do-next prompt queue
 /NEXT.md
 /DONE.md
+/.do-next-run.md
