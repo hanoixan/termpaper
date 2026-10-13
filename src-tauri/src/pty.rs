@@ -17,6 +17,9 @@ pub struct PtySession {
     /// PTY output reader, held until the frontend has registered the session
     /// and calls `start_session_output`; anything emitted earlier would be dropped.
     pub pending_reader: Option<Box<dyn Read + Send>>,
+    /// Opaque frontend description of the pane (id, shell, start folder,
+    /// command), kept so a window that adopts this session can recover it.
+    pub meta: Option<String>,
     input_streams: Arc<Mutex<HashMap<String, BufWriter<TcpStream>>>>,
     pending_input: Arc<Mutex<HashMap<String, Vec<Vec<u8>>>>>,
 }
@@ -87,6 +90,8 @@ pub fn spawn_shell(
     shell: &str,
     rows: u16,
     cols: u16,
+    cwd: Option<&str>,
+    extra_env: &[(String, String)],
 ) -> Result<(PtySession, Box<dyn Read + Send>, bool), Box<dyn std::error::Error>> {
     let use_tcp = std::env::var("TERMPAPER_USE_TCP").is_ok();
 
@@ -104,8 +109,12 @@ pub fn spawn_shell(
     let mut cmd = CommandBuilder::new(shell);
     let (args, env) = cwd_report_setup(shell, std::env::var("PROMPT").ok().as_deref());
     cmd.args(&args);
-    for (key, value) in env {
+    for (key, value) in env.iter().chain(extra_env) {
         cmd.env(key, value);
+    }
+    // A folder that no longer exists falls back to the default rather than failing the spawn.
+    if let Some(dir) = cwd.filter(|d| std::path::Path::new(d).is_dir()) {
+        cmd.cwd(dir);
     }
 
     if use_tcp {
@@ -177,6 +186,7 @@ pub fn spawn_shell(
             opted_in: false,
             use_tcp,
             pending_reader: None,
+            meta: None,
             input_streams,
             pending_input,
         },
@@ -342,7 +352,7 @@ mod cwd_report_tests {
     use std::time::{Duration, Instant};
 
     fn reports_cwd_after_cd(shell: &str, cd: &str) {
-        let (mut session, mut reader, _) = spawn_shell(shell, 24, 80).expect("spawn");
+        let (mut session, mut reader, _) = spawn_shell(shell, 24, 80, None, &[]).expect("spawn");
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
         let out_reader = out.clone();
         std::thread::spawn(move || {

@@ -1,4 +1,5 @@
 mod cli;
+mod config;
 mod echo_strip;
 mod pty;
 mod session;
@@ -17,11 +18,7 @@ use base64::Engine;
 struct LaunchArgs(Args);
 
 fn settings_path(app_handle: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let dir = app_handle
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?;
-    Ok(dir.join("settings.json"))
+    Ok(config::data_dir(app_handle)?.join("settings.json"))
 }
 
 #[tauri::command]
@@ -36,11 +33,7 @@ fn read_settings(app_handle: tauri::AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 fn write_settings(app_handle: tauri::AppHandle, data: String) -> Result<(), String> {
-    let path = settings_path(&app_handle)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::write(&path, data).map_err(|e| e.to_string())
+    config::write_atomic(&settings_path(&app_handle)?, &data).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -105,25 +98,54 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
     Ok(())
 }
 
+/// Spawn a shell. `cwd` is the folder to start in (ignored if it no longer
+/// exists), `pane_id` is passed to the shell as `TERMPAPER_PANE_ID`, and
+/// `meta` is kept with the session for `get_session_meta`.
 #[tauri::command]
 fn create_session(
     state: tauri::State<SessionManager>,
     shell: Option<String>,
+    cwd: Option<String>,
+    pane_id: Option<String>,
+    meta: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let shell_path = shell.unwrap_or_else(|| shell::detect_shell());
     let session_id = uuid::Uuid::new_v4().to_string();
+    let env: Vec<(String, String)> = pane_id
+        .map(|id| vec![("TERMPAPER_PANE_ID".to_string(), id)])
+        .unwrap_or_default();
 
     let (mut session, reader, use_tcp) =
-        pty::spawn_shell(&shell_path, 24, 80).map_err(|e| e.to_string())?;
+        pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())?;
 
     // Output starts flowing once the frontend calls start_session_output.
     session.pending_reader = Some(reader);
+    session.meta = meta;
     state.insert(session_id.clone(), session);
 
     Ok(serde_json::json!({
         "session_id": session_id,
         "use_tcp": use_tcp,
     }))
+}
+
+/// The `meta` a session was created with, for a window adopting it.
+#[tauri::command]
+fn get_session_meta(
+    state: tauri::State<SessionManager>,
+    session_id: String,
+) -> Result<Option<String>, String> {
+    state.with_session(&session_id, |session| session.meta.clone())
+}
+
+/// Replace a session's `meta` after its pane's configuration changed.
+#[tauri::command]
+fn set_session_meta(
+    state: tauri::State<SessionManager>,
+    session_id: String,
+    meta: String,
+) -> Result<(), String> {
+    state.with_session(&session_id, |session| session.meta = Some(meta))
 }
 
 /// Starts emitting a session's output. Called by the frontend once it can route
@@ -338,6 +360,7 @@ pub fn run() {
                     apply_rounded_corners(&window);
                 }
             }
+            config::start_watcher(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -356,6 +379,12 @@ pub fn run() {
             pick_image_file,
             read_image_base64,
             get_launch_args,
+            get_session_meta,
+            set_session_meta,
+            config::read_config,
+            config::write_config,
+            config::delete_config,
+            config::list_config,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
