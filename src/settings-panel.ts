@@ -100,6 +100,8 @@ export class SettingsPanel {
     // 13. Show tab activity
     this.addCheckbox(body, 'showTabActivity', 'Show tab activity', false);
 
+    this.addCheckbox(body, 'equalizePanes', 'Equal pane sizes on split/close', false);
+
     this.addSeparator(body);
 
     // 14. Spawn behavior
@@ -400,6 +402,9 @@ export class SettingsPanel {
     }
     if (this.controls.showTabActivity) {
       this.controls.showTabActivity.checked = settings.showTabActivity;
+    }
+    if (this.controls.equalizePanes) {
+      this.controls.equalizePanes.checked = settings.equalizePanes;
     }
 
     // Sliders

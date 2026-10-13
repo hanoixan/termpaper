@@ -54,6 +54,11 @@ export interface SplitNode {
 
 export type ViewNode = ViewLeaf | SplitNode;
 
+/** Fractions that divide a split container equally among `n` children. */
+export function equalSizes(n: number): number[] {
+  return Array.from({ length: n }, () => 1 / n);
+}
+
 export interface SplitViewCallbacks {
   onLeafCreated: (leaf: ViewLeaf) => void;
   onLeafRemoved: (leaf: ViewLeaf) => void;
@@ -538,6 +543,7 @@ export class SplitViewTree {
       // Insert into arrays after idx
       parent.children.splice(idx + 1, 0, newLeaf);
       parent.sizes.splice(idx, 1, halfSize, halfSize);
+      if (getSettings().equalizePanes) parent.sizes = equalSizes(parent.children.length);
       parent.dividers.splice(idx, 0, divider);
 
       this.applyLayout(parent);
@@ -621,6 +627,7 @@ export class SplitViewTree {
 
     parent.children.splice(idx, 1);
     parent.sizes.splice(idx, 1);
+    if (getSettings().equalizePanes) parent.sizes = equalSizes(parent.children.length);
 
     // Determine focus target before potential collapse
     let focusNode: ViewNode;

@@ -16,6 +16,7 @@ export interface Settings {
   terminalPadding: number;
   fontFamily: string;
   fontSize: number;
+  equalizePanes: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -33,6 +34,7 @@ const DEFAULTS: Settings = {
   terminalPadding: 8,
   fontFamily: 'Cascadia Code',
   fontSize: 14,
+  equalizePanes: false,
 };
 
 let current: Settings = { ...DEFAULTS };
