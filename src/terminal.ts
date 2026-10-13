@@ -9,9 +9,11 @@ export function createTerminal(
   getRectText?: () => string | null,
   theme?: import('@xterm/xterm').ITheme,
   skipWebgl?: boolean,
+  padding = 0,
 ): {
   terminal: Terminal;
   webglAddon: WebglAddon | null;
+  fit: () => void;
 } {
   const terminal = new Terminal({
     fontFamily: '"Cascadia Code", "Fira Code", monospace',
@@ -25,6 +27,7 @@ export function createTerminal(
   terminal.loadAddon(new WebLinksAddon());
 
   terminal.open(container);
+  applyTerminalPadding(terminal, padding);
 
   terminal.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
     // Let accelerator see both keydown and keyup for chord tracking
@@ -63,7 +66,16 @@ export function createTerminal(
   const resizeObserver = new ResizeObserver(() => fitAddon.fit());
   resizeObserver.observe(container);
 
-  return { terminal, webglAddon };
+  return { terminal, webglAddon, fit: () => fitAddon.fit() };
+}
+
+/**
+ * Space between the pane edge and the text. Set on the `.xterm` element because
+ * FitAddon subtracts that element's padding when sizing rows and columns;
+ * callers re-fit afterwards.
+ */
+export function applyTerminalPadding(terminal: Terminal, px: number): void {
+  if (terminal.element) terminal.element.style.padding = `${px}px`;
 }
 
 export function loadWebgl(terminal: Terminal): WebglAddon | null {

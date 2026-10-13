@@ -271,6 +271,22 @@ describe('SegmentManager', () => {
     expect(size).toEqual({ widthPx: 800, heightPx: 600 });
   });
 
+  it('getWindowSize excludes the terminal padding from the height', () => {
+    const screen = root.querySelector('.xterm-screen')!;
+    Object.defineProperty(screen, 'clientWidth', { value: 800, configurable: true });
+
+    const xterm = document.createElement('div');
+    xterm.className = 'xterm';
+    xterm.style.padding = '8px';
+    const viewport = document.createElement('div');
+    viewport.className = 'xterm-viewport';
+    Object.defineProperty(viewport, 'clientHeight', { value: 616 });
+    xterm.appendChild(viewport);
+    root.appendChild(xterm);
+
+    expect(manager.getWindowSize()).toEqual({ widthPx: 800, heightPx: 600 });
+  });
+
   it('getWindowSize returns zeros when elements not found', () => {
     // Remove the .xterm-screen we added in beforeEach so the lookup at root level returns nothing
     const freshRoot = document.createElement('div');

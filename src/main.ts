@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { TabManager } from './tab-manager';
 import { loadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial } from './settings';
-import { loadWebgl } from './terminal';
+import { loadWebgl, applyTerminalPadding } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import type { Settings } from './settings';
 
@@ -45,6 +45,8 @@ async function main() {
       }
       // Set theme AFTER renderer switch so the correct renderer picks it up
       terminal.options.theme = theme;
+      applyTerminalPadding(terminal, settings.terminalPadding);
+      leaf.fit();
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);
     settingsPanel.loadValues(settings);

@@ -13,6 +13,7 @@ export interface Settings {
   overrideBrightness: number;
   showTabActivity: boolean;
   spawnBehavior: string;
+  terminalPadding: number;
 }
 
 const DEFAULTS: Settings = {
@@ -27,6 +28,7 @@ const DEFAULTS: Settings = {
   overrideBrightness: 0,
   showTabActivity: true,
   spawnBehavior: 'newWindow',
+  terminalPadding: 8,
 };
 
 let current: Settings = { ...DEFAULTS };

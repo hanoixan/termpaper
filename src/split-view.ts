@@ -35,6 +35,8 @@ export interface ViewLeaf {
   selectionCursor: SelectionCursor;
   titleDisposables: { dispose(): void }[];
   webglAddon: WebglAddon | null;
+  /** Re-fit rows and columns after padding or font changes. */
+  fit: () => void;
 }
 
 export interface SplitNode {
@@ -162,7 +164,7 @@ export class SplitViewTree {
     // leafRef is assigned after the leaf object is constructed below.
     let leafRef: ViewLeaf | null = null;
     const hasBackgroundImage = !!getSettings().backgroundImagePath;
-    const { terminal, webglAddon } = createTerminal(
+    const { terminal, webglAddon, fit } = createTerminal(
       xtermContainer,
       (e) => {
         if (leafRef) return this.handleKeyAccelerator(e, leafRef);
@@ -171,6 +173,7 @@ export class SplitViewTree {
       () => leafRef ? leafRef.selectionCursor.getRectText() : null,
       computeTerminalTheme(),
       hasBackgroundImage,
+      getSettings().terminalPadding,
     );
     segmentManager.init(terminal);
 
@@ -341,6 +344,7 @@ export class SplitViewTree {
       selectionCursor,
       titleDisposables: [],
       webglAddon,
+      fit,
     };
 
     leafRef = leaf;

@@ -70,6 +70,10 @@ export class SettingsPanel {
 
     this.addSeparator(body);
 
+    this.addSlider(body, 'terminalPadding', 'Terminal padding', 0, 32, 1, (v) => `${v}px`);
+
+    this.addSeparator(body);
+
     // 9. Default text color
     this.addColorPicker(body, 'defaultTextColor', 'Default text color');
 
@@ -351,6 +355,7 @@ export class SettingsPanel {
     this.setSlider('overrideSaturation', settings.overrideSaturation, (v) => `${v}%`);
     this.setSlider('overrideBrightness', settings.overrideBrightness, (v) => `${v}%`);
     this.setSlider('backgroundImageOpacity', settings.backgroundImageOpacity, (v) => `${v}%`);
+    this.setSlider('terminalPadding', settings.terminalPadding, (v) => `${v}px`);
 
     // Color pickers
     this.setColor('backgroundColor', settings.backgroundColor);
