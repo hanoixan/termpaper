@@ -14,6 +14,7 @@ Programs write a custom OSC escape sequence to stdout; Termpaper intercepts it a
 - **Chunked transport** for large payloads (automatic splitting at 4 KB, optional gzip compression above 4 KB)
 - **ConPTY-safe protocol** using OSC 7770 instead of APC, which Windows ConPTY silently drops
 - **Sandbox security** via CSP and `sandbox="allow-scripts"` on every iframe
+- **Session restore and presets**: windows, tabs, splits, folders and pane history come back on restart; layouts can be saved by name and opened from the [+] menu (see [docs/termpaper-usage.md](docs/termpaper-usage.md#sessions-presets-and-config-files))
 - **Cross-language conformance tests** with shared JSON fixtures validated by both TypeScript and Python
 
 ## Prerequisites
