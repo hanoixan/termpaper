@@ -170,6 +170,27 @@
         box-shadow: 0 4px 16px rgba(0,0,0,0.5);
         outline: none;
       }
+      .tab-tooltip {
+        position: fixed;
+        z-index: 200;
+        max-width: min(480px, calc(100vw - 8px));
+        padding: 6px 10px;
+        background: #11111b;
+        border: 1px solid #45475a;
+        border-radius: 6px;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+        color: #cdd6f4;
+        font-family: 'Segoe UI', sans-serif;
+        font-size: 12px;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+        pointer-events: none;
+      }
+      .tab-tooltip-label {
+        display: inline-block;
+        min-width: 80px;
+        color: #6c7086;
+      }
       .shell-picker-title {
         padding: 4px 14px 6px;
         color: #6c7086;

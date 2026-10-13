@@ -5,6 +5,25 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { SplitViewTree, ViewLeaf } from './split-view';
 import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-drag';
 import { getSettings } from './settings';
+import { listShells } from './shell-picker';
+
+/**
+ * Rows for a tab's hover tooltip, describing the focused pane: shell type,
+ * working directory if the shell reports one, and the full titles. A window
+ * title equal to the tab title is shown once.
+ */
+export function tabTooltipRows(info: {
+  shell: string;
+  cwd: string | null;
+  tabTitle: string | null;
+  windowTitle: string | null;
+}): [string, string][] {
+  const rows: [string, string][] = [['Shell', info.shell]];
+  if (info.cwd) rows.push(['Path', info.cwd]);
+  if (info.tabTitle) rows.push(['Tab title', info.tabTitle]);
+  if (info.windowTitle && info.windowTitle !== info.tabTitle) rows.push(['Window title', info.windowTitle]);
+  return rows;
+}
 
 export type NewButtonMode = 'tab' | 'window';
 
@@ -56,6 +75,9 @@ export class TabManager {
   private newWindowBtn: HTMLElement | null = null;
   private newTabDropdown: HTMLElement | null = null;
   private _activityAnimating = false;
+  private tooltipEl: HTMLElement | null = null;
+  private tooltipTimer: ReturnType<typeof setTimeout> | null = null;
+  private tooltipTabId: string | null = null;
 
   constructor(root: HTMLElement, tabBar: HTMLElement) {
     this.root = root;
@@ -237,6 +259,12 @@ export class TabManager {
     tabEl.addEventListener('click', () => {
       this.switchTab(sessionId);
     });
+
+    tabEl.addEventListener('mouseenter', (e) => {
+      if (e.buttons === 0) this.scheduleTabTooltip(sessionId, tabEl);
+    });
+    tabEl.addEventListener('mouseleave', () => this.hideTabTooltip());
+    tabEl.addEventListener('mousedown', () => this.hideTabTooltip());
 
     if (insertBeforeIndex !== undefined) {
       const existingTabs = this.tabBar.querySelectorAll('.titlebar-tab');
@@ -716,6 +744,61 @@ export class TabManager {
       ? remainder.slice(-tailLen)
       : title.slice(-tailLen);
     return prefix + '\u2026' + tail;
+  }
+
+  private scheduleTabTooltip(tabId: string, tabEl: HTMLElement): void {
+    this.hideTabTooltip();
+    this.tooltipTabId = tabId;
+    this.tooltipTimer = setTimeout(async () => {
+      const rows = await this.tooltipRowsFor(tabId);
+      if (this.tooltipTabId !== tabId || !rows || !tabEl.isConnected) return;
+      this.showTabTooltip(rows, tabEl);
+    }, 400);
+  }
+
+  private async tooltipRowsFor(tabId: string): Promise<[string, string][] | null> {
+    const tab = this.tabs.get(tabId);
+    if (!tab?.viewTree.root) return null;
+    const leaf = tab.viewTree.focusedLeaf ?? tab.viewTree.findFirstLeaf(tab.viewTree.root);
+    if (!leaf) return null;
+    let shell = tab.shellName;
+    if (leaf.shellPath) {
+      const path = leaf.shellPath.toLowerCase();
+      shell = (await listShells()).find((s) => s.path.toLowerCase() === path)?.name ?? leaf.shellPath;
+    }
+    return tabTooltipRows({ shell, cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
+  }
+
+  private showTabTooltip(rows: [string, string][], tabEl: HTMLElement): void {
+    if (!this.tooltipEl) {
+      this.tooltipEl = document.createElement('div');
+      this.tooltipEl.className = 'tab-tooltip';
+      document.body.appendChild(this.tooltipEl);
+    }
+    const tip = this.tooltipEl;
+    tip.replaceChildren(...rows.map(([label, value]) => {
+      const row = document.createElement('div');
+      const name = document.createElement('span');
+      name.className = 'tab-tooltip-label';
+      name.textContent = label;
+      row.append(name, value);
+      return row;
+    }));
+    // Measure before placing: below the tab, kept inside the window.
+    tip.style.visibility = 'hidden';
+    tip.hidden = false;
+    const tabRect = tabEl.getBoundingClientRect();
+    const left = Math.max(4, Math.min(tabRect.left, window.innerWidth - tip.offsetWidth - 4));
+    tip.style.left = `${left}px`;
+    tip.style.top = `${tabRect.bottom + 4}px`;
+    tip.style.visibility = '';
+  }
+
+  private hideTabTooltip(): void {
+    if (this.tooltipTimer) clearTimeout(this.tooltipTimer);
+    this.tooltipTimer = null;
+    this.tooltipTabId = null;
+    if (this.tooltipEl) this.tooltipEl.hidden = true;
   }
 
   private updateTabTitle(tabId: string): void {

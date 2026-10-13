@@ -11,6 +11,7 @@ import { IframeHost } from './iframe-host';
 import { SelectionCursor } from './selection-cursor';
 import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
+import { parseOsc7, parseOsc9Cwd } from './cwd';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -40,6 +41,8 @@ export interface ViewLeaf {
   fit: () => void;
   /** Ctrl+wheel zoom for this pane, in points relative to the Settings font size. */
   fontOffset: number;
+  /** Working directory last reported by the shell (OSC 7 or OSC 9;9), if any. */
+  cwd: string | null;
 }
 
 export interface SplitNode {
@@ -356,6 +359,7 @@ export class SplitViewTree {
       webglAddon,
       fit,
       fontOffset: 0,
+      cwd: null,
     };
 
     leafRef = leaf;
@@ -385,6 +389,20 @@ export class SplitViewTree {
         leaf.windowTitle = data || null;
         this.callbacks.onLeafTitleChanged(leaf);
         return false;
+      }),
+    );
+
+    // Working directory reports: OSC 7 (file://host/path) and OSC 9;9 (path)
+    leaf.titleDisposables.push(
+      terminal.parser.registerOscHandler(7, (data) => {
+        const cwd = parseOsc7(data);
+        if (cwd) leaf.cwd = cwd;
+        return cwd !== null;
+      }),
+      terminal.parser.registerOscHandler(9, (data) => {
+        const cwd = parseOsc9Cwd(data);
+        if (cwd) leaf.cwd = cwd;
+        return cwd !== null;
       }),
     );
 

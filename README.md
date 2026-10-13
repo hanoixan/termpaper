@@ -121,6 +121,35 @@ python examples/imgview.py photo.png
 
 Displays an image inline via a `data:` URI. Supports PNG, JPG, GIF, WebP, and SVG.
 
+## Current Directory in Tab Tooltips
+
+Hovering over a tab shows the focused pane's shell, its title in full, and its current directory. Termpaper only knows the directory if the shell reports it, with OSC 7 (`file://host/path`) or OSC 9;9 (`path`), which Termpaper reads as each prompt is printed. Many bash and zsh setups already send OSC 7; otherwise add one of these to your shell's startup file.
+
+PowerShell (`$PROFILE`):
+
+```powershell
+$__termpaperPrompt = $function:prompt
+function prompt {
+  $loc = $executionContext.SessionState.Path.CurrentLocation
+  $osc = if ($loc.Provider.Name -eq 'FileSystem') { "$([char]27)]9;9;`"$($loc.ProviderPath)`"$([char]7)" } else { '' }
+  $osc + (& $__termpaperPrompt)
+}
+```
+
+bash (`~/.bashrc`):
+
+```bash
+PROMPT_COMMAND='printf "\e]7;file://%s%s\a" "$HOSTNAME" "$PWD"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+```
+
+zsh (`~/.zshrc`):
+
+```zsh
+autoload -Uz add-zsh-hook
+_termpaper_osc7() { print -n "\e]7;file://${HOST}${PWD}\a" }
+add-zsh-hook precmd _termpaper_osc7
+```
+
 ## Protocol
 
 Termpaper uses **OSC 7770** as the transport, which survives Windows ConPTY (unlike APC `0x9F`, which ConPTY silently strips).
