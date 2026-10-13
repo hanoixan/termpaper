@@ -10,6 +10,7 @@ import { IframeManager } from './iframe-manager';
 import { IframeHost } from './iframe-host';
 import { SelectionCursor } from './selection-cursor';
 import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
+import { listShells, pickShell } from './shell-picker';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -96,6 +97,7 @@ export class SplitViewTree {
   private _root: ViewNode | null = null;
   private __focusedLeaf: ViewLeaf | null = null;
   private _heldArrows = new Set<string>();
+  private _pickingShell = false;
   private __focusedIframeId: string | null = null;
 
   private get _focusedLeaf(): ViewLeaf | null { return this.__focusedLeaf; }
@@ -459,11 +461,32 @@ export class SplitViewTree {
     return leaf;
   }
 
-  async split(leaf: ViewLeaf, direction: 'horizontal' | 'vertical'): Promise<ViewLeaf> {
+  /**
+   * Ask which shell the new pane should run, defaulting to this pane's, then
+   * split. Escape or a click elsewhere cancels without splitting.
+   */
+  async requestSplit(leaf: ViewLeaf, direction: 'horizontal' | 'vertical'): Promise<ViewLeaf | null> {
+    if (this._pickingShell) return null;
+    this._pickingShell = true;
+    try {
+      const shells = await listShells();
+      if (shells.length === 0) return await this.split(leaf, direction);
+      const choice = await pickShell(leaf.container, shells, leaf.shellPath, 'New pane: terminal type');
+      if (!choice) {
+        leaf.terminal.focus();
+        return null;
+      }
+      return await this.split(leaf, direction, choice.path);
+    } finally {
+      this._pickingShell = false;
+    }
+  }
+
+  async split(leaf: ViewLeaf, direction: 'horizontal' | 'vertical', shellPath: string | null = leaf.shellPath): Promise<ViewLeaf> {
     // Create a new PTY session
     const sessionResult = await invoke<{ session_id: string; use_tcp: boolean } | string>(
       'create_session',
-      { shell: leaf.shellPath },
+      { shell: shellPath },
     );
 
     let newSessionId: string;
@@ -489,7 +512,7 @@ export class SplitViewTree {
       divider.className = `split-divider ${direction === 'horizontal' ? 'horizontal' : 'vertical'}`;
 
       // Create new leaf — insert into DOM after the existing leaf
-      const newLeaf = this.createLeaf(newSessionId, newUseTcp, parent.container, leaf.shellPath);
+      const newLeaf = this.createLeaf(newSessionId, newUseTcp, parent.container, shellPath);
       // Position in DOM: leaf.container, then divider, then newLeaf.container
       leaf.container.after(divider, newLeaf.container);
 
@@ -523,7 +546,7 @@ export class SplitViewTree {
     splitContainer.appendChild(divider);
 
     // Create new leaf as second child
-    const newLeaf = this.createLeaf(newSessionId, newUseTcp, splitContainer, leaf.shellPath);
+    const newLeaf = this.createLeaf(newSessionId, newUseTcp, splitContainer, shellPath);
 
     // Build split node
     const splitNode: SplitNode = {
@@ -679,12 +702,12 @@ export class SplitViewTree {
       // Check for chord splits
       if (this._heldArrows.has('ArrowLeft') && this._heldArrows.has('ArrowRight')) {
         this._heldArrows.clear();
-        this.split(leaf, 'horizontal');
+        this.requestSplit(leaf, 'horizontal');
         return true;
       }
       if (this._heldArrows.has('ArrowUp') && this._heldArrows.has('ArrowDown')) {
         this._heldArrows.clear();
-        this.split(leaf, 'vertical');
+        this.requestSplit(leaf, 'vertical');
         return true;
       }
 
@@ -950,8 +973,8 @@ export class SplitViewTree {
     addDivider();
 
     // Split actions
-    addItem('New H Split', () => this.split(leaf, 'horizontal'));
-    addItem('New V Split', () => this.split(leaf, 'vertical'));
+    addItem('New H Split', () => this.requestSplit(leaf, 'horizontal'));
+    addItem('New V Split', () => this.requestSplit(leaf, 'vertical'));
 
     // Remove view (only if not the sole leaf)
     if (this._root !== leaf || leaf.parent !== null) {
