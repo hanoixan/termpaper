@@ -22,3 +22,4 @@ rfd = "0.15"
 base64 = "0.22"
 tauri-plugin-single-instance = "2"
 clap = { version = "4", features = ["derive"] }
+fontdb = "0.24.0"

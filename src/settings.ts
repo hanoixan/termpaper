@@ -14,6 +14,8 @@ export interface Settings {
   showTabActivity: boolean;
   spawnBehavior: string;
   terminalPadding: number;
+  fontFamily: string;
+  fontSize: number;
 }
 
 const DEFAULTS: Settings = {
@@ -29,6 +31,8 @@ const DEFAULTS: Settings = {
   showTabActivity: true,
   spawnBehavior: 'newWindow',
   terminalPadding: 8,
+  fontFamily: 'Cascadia Code',
+  fontSize: 14,
 };
 
 let current: Settings = { ...DEFAULTS };

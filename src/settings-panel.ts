@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Settings } from './settings';
+import { fontStack } from './terminal';
 
 export class SettingsPanel {
   private el: HTMLElement;
@@ -8,6 +9,8 @@ export class SettingsPanel {
   private labels: Record<string, HTMLElement> = {};
   private bgImageFilenameEl: HTMLElement | null = null;
   private bgOpacityRow: HTMLElement | null = null;
+  private fontSelect: HTMLSelectElement | null = null;
+  private fontPreview: HTMLElement | null = null;
   private isOpen = false;
 
   constructor(onChanged: (key: keyof Settings, value: any) => void) {
@@ -70,6 +73,9 @@ export class SettingsPanel {
 
     this.addSeparator(body);
 
+    this.addFontSelect(body);
+    this.addSlider(body, 'fontSize', 'Font size', 8, 32, 1, (v) => `${v}px`);
+    this.addFontPreview(body);
     this.addSlider(body, 'terminalPadding', 'Terminal padding', 0, 32, 1, (v) => `${v}px`);
 
     this.addSeparator(body);
@@ -107,6 +113,53 @@ export class SettingsPanel {
 
   get element(): HTMLElement {
     return this.el;
+  }
+
+  /** Installed monospace fonts, each listed in its own face; applied as soon as it is selected. */
+  private addFontSelect(parent: HTMLElement): void {
+    const row = document.createElement('div');
+    row.style.cssText = 'display: flex; align-items: center; gap: 8px; padding: 6px 0;';
+    const lbl = document.createElement('span');
+    lbl.textContent = 'Font';
+    lbl.style.cssText = 'color: #a6adc8; flex: 1;';
+    const select = document.createElement('select');
+    select.style.cssText = 'background: #313244; border: 1px solid #45475a; color: #cdd6f4; border-radius: 4px; padding: 2px 6px; font-size: 12px; cursor: pointer; max-width: 150px;';
+    const apply = () => this.onChanged('fontFamily', select.value);
+    select.addEventListener('input', apply);
+    select.addEventListener('change', apply);
+    this.fontSelect = select;
+    row.appendChild(lbl);
+    row.appendChild(select);
+    parent.appendChild(row);
+
+    invoke<string[]>('list_monospace_fonts').then((fonts) => {
+      // Rebuild in sorted order; keep the saved font even if it isn't installed.
+      const current = select.value;
+      select.replaceChildren();
+      for (const family of fonts) this.ensureFontOption(family);
+      if (current) {
+        this.ensureFontOption(current);
+        select.value = current;
+      }
+    }).catch((err) => console.warn('Failed to list fonts:', err));
+  }
+
+  private ensureFontOption(family: string): void {
+    if (!this.fontSelect) return;
+    if (Array.from(this.fontSelect.options).some((o) => o.value === family)) return;
+    const option = document.createElement('option');
+    option.value = family;
+    option.textContent = family;
+    option.style.fontFamily = `"${family}", monospace`;
+    this.fontSelect.appendChild(option);
+  }
+
+  private addFontPreview(parent: HTMLElement): void {
+    const preview = document.createElement('div');
+    preview.textContent = 'The quick brown fox 0O 1lI {}[] => !=';
+    preview.style.cssText = 'padding: 6px 8px; margin: 2px 0 6px; background: #11111b; border-radius: 4px; color: #cdd6f4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
+    this.fontPreview = preview;
+    parent.appendChild(preview);
   }
 
   private addSeparator(parent: HTMLElement): void {
@@ -356,6 +409,17 @@ export class SettingsPanel {
     this.setSlider('overrideBrightness', settings.overrideBrightness, (v) => `${v}%`);
     this.setSlider('backgroundImageOpacity', settings.backgroundImageOpacity, (v) => `${v}%`);
     this.setSlider('terminalPadding', settings.terminalPadding, (v) => `${v}px`);
+    this.setSlider('fontSize', settings.fontSize, (v) => `${v}px`);
+
+    // Font
+    if (this.fontSelect) {
+      this.ensureFontOption(settings.fontFamily);
+      this.fontSelect.value = settings.fontFamily;
+    }
+    if (this.fontPreview) {
+      this.fontPreview.style.fontFamily = fontStack(settings.fontFamily);
+      this.fontPreview.style.fontSize = `${settings.fontSize}px`;
+    }
 
     // Color pickers
     this.setColor('backgroundColor', settings.backgroundColor);

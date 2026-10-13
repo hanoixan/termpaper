@@ -198,6 +198,28 @@ fn close_session(
     Ok(())
 }
 
+/// Family names of the installed fixed-pitch fonts, sorted and de-duplicated.
+/// Async so the font scan runs off the main thread.
+#[tauri::command]
+async fn list_monospace_fonts() -> Vec<String> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let mut names: Vec<String> = db
+        .faces()
+        .filter(|face| face.monospaced)
+        .filter_map(|face| {
+            face.families
+                .iter()
+                .find(|(_, lang)| *lang == fontdb::Language::English_UnitedStates)
+                .or_else(|| face.families.first())
+                .map(|(name, _)| name.clone())
+        })
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
+    names
+}
+
 #[tauri::command]
 fn list_shells() -> Vec<serde_json::Value> {
     shell::list_available_shells()
@@ -327,6 +349,7 @@ pub fn run() {
             resize_pty,
             close_session,
             list_shells,
+            list_monospace_fonts,
             mark_opted_in,
             read_settings,
             write_settings,

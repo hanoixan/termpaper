@@ -168,6 +168,8 @@ export class SegmentManager {
     screen.appendChild(wrapper);
 
     const reposition = () => {
+      // Read per call: the row height changes with the pane's font size.
+      const rowHeight = this.getRowHeight();
       const entry = this.iframes.get(id);
       if (entry?.maximized) {
         wrapper.style.display = 'block';

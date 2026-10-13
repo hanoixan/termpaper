@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
-import { createTerminal, loadWebgl } from './terminal';
+import { createTerminal, loadWebgl, paneFontSize } from './terminal';
 import type { WebglAddon } from '@xterm/addon-webgl';
 import { OscParser, ParsedSegment } from './osc-parser';
 import { decodePayload, decodePayloadSync, parseOscParams, parse1338BodyRaw } from './osc-protocol';
@@ -38,6 +38,8 @@ export interface ViewLeaf {
   webglAddon: WebglAddon | null;
   /** Re-fit rows and columns after padding or font changes. */
   fit: () => void;
+  /** Ctrl+wheel zoom for this pane, in points relative to the Settings font size. */
+  fontOffset: number;
 }
 
 export interface SplitNode {
@@ -176,6 +178,7 @@ export class SplitViewTree {
       computeTerminalTheme(),
       hasBackgroundImage,
       getSettings().terminalPadding,
+      { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, 0).size },
     );
     segmentManager.init(terminal);
 
@@ -347,6 +350,7 @@ export class SplitViewTree {
       titleDisposables: [],
       webglAddon,
       fit,
+      fontOffset: 0,
     };
 
     leafRef = leaf;
@@ -398,6 +402,19 @@ export class SplitViewTree {
     };
 
     // Context menu
+    // Ctrl+wheel zooms this pane's font: up is bigger, down is smaller.
+    container.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey || e.deltaY === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const { size, offset } = paneFontSize(getSettings().fontSize, leaf.fontOffset + (e.deltaY < 0 ? 1 : -1));
+      leaf.fontOffset = offset;
+      if (terminal.options.fontSize !== size) {
+        terminal.options.fontSize = size;
+        leaf.fit();
+      }
+    }, { passive: false, capture: true });
+
     container.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
