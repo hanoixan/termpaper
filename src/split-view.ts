@@ -392,18 +392,19 @@ export class SplitViewTree {
       }),
     );
 
-    // Working directory reports: OSC 7 (file://host/path) and OSC 9;9 (path)
+    // Working directory reports: OSC 7 (file://host/path) and OSC 9;9 (path).
+    // The tab shows the folder when the shell set no title, so a change retitles it.
+    const setCwd = (cwd: string | null): boolean => {
+      if (cwd === null) return false;
+      if (cwd !== leaf.cwd) {
+        leaf.cwd = cwd;
+        this.callbacks.onLeafTitleChanged(leaf);
+      }
+      return true;
+    };
     leaf.titleDisposables.push(
-      terminal.parser.registerOscHandler(7, (data) => {
-        const cwd = parseOsc7(data);
-        if (cwd) leaf.cwd = cwd;
-        return cwd !== null;
-      }),
-      terminal.parser.registerOscHandler(9, (data) => {
-        const cwd = parseOsc9Cwd(data);
-        if (cwd) leaf.cwd = cwd;
-        return cwd !== null;
-      }),
+      terminal.parser.registerOscHandler(7, (data) => setCwd(parseOsc7(data))),
+      terminal.parser.registerOscHandler(9, (data) => setCwd(parseOsc9Cwd(data))),
     );
 
     // Bell handler

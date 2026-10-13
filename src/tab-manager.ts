@@ -6,24 +6,7 @@ import { SplitViewTree, ViewLeaf } from './split-view';
 import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-drag';
 import { getSettings } from './settings';
 import { listShells } from './shell-picker';
-
-/**
- * Rows for a tab's hover tooltip, describing the focused pane: shell type,
- * working directory if the shell reports one, and the full titles. A window
- * title equal to the tab title is shown once.
- */
-export function tabTooltipRows(info: {
-  shell: string;
-  cwd: string | null;
-  tabTitle: string | null;
-  windowTitle: string | null;
-}): [string, string][] {
-  const rows: [string, string][] = [['Shell', info.shell]];
-  if (info.cwd) rows.push(['Path', info.cwd]);
-  if (info.tabTitle) rows.push(['Tab title', info.tabTitle]);
-  if (info.windowTitle && info.windowTitle !== info.tabTitle) rows.push(['Window title', info.windowTitle]);
-  return rows;
-}
+import { tabLabel, tabTooltipRows } from './titles';
 
 export type NewButtonMode = 'tab' | 'window';
 
@@ -809,7 +792,7 @@ export class TabManager {
     const leaf = tab.viewTree.focusedLeaf ?? tab.viewTree.findFirstLeaf(tab.viewTree.root);
     if (!leaf) return;
 
-    const raw = leaf.tabTitle ?? leaf.windowTitle ?? tab.shellName;
+    const raw = tabLabel({ shell: tab.shellName, cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
     tab.tabLabel.textContent = this.truncateTabTitle(raw);
     tab.tabShellLabel.textContent = tab.shellName;
   }
