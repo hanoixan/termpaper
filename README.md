@@ -123,18 +123,11 @@ Displays an image inline via a `data:` URI. Supports PNG, JPG, GIF, WebP, and SV
 
 ## Current Directory in Tab Tooltips
 
-Hovering over a tab shows the focused pane's shell, its title in full, and its current directory. Termpaper only knows the directory if the shell reports it, with OSC 7 (`file://host/path`) or OSC 9;9 (`path`), which Termpaper reads as each prompt is printed. Many bash and zsh setups already send OSC 7; otherwise add one of these to your shell's startup file.
+Hovering over a tab shows the focused pane's shell, its title in full, and its current directory. Termpaper only knows the directory if the shell reports it, with OSC 7 (`file://host/path`) or OSC 9;9 (`path`), which Termpaper reads as each prompt is printed.
 
-PowerShell (`$PROFILE`):
+Command Prompt and PowerShell (`cmd.exe`, `powershell.exe`, `pwsh.exe`) need no setup. Termpaper starts them with a prompt that sends OSC 9;9: for cmd it prefixes `PROMPT` (keeping any `PROMPT` you have set), and for PowerShell it runs `-NoExit -EncodedCommand` with a wrapper around whatever prompt your profile defines.
 
-```powershell
-$__termpaperPrompt = $function:prompt
-function prompt {
-  $loc = $executionContext.SessionState.Path.CurrentLocation
-  $osc = if ($loc.Provider.Name -eq 'FileSystem') { "$([char]27)]9;9;`"$($loc.ProviderPath)`"$([char]7)" } else { '' }
-  $osc + (& $__termpaperPrompt)
-}
-```
+Many bash and zsh setups already send OSC 7; otherwise add one of these to your shell's startup file.
 
 bash (`~/.bashrc`):
 
