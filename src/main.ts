@@ -295,7 +295,13 @@ async function main() {
         await tabManager.createTab(launchArgs.shell, launchArgs.shell);
         opened = true;
       } else if (getSettings().restoreSession) {
-        opened = await session.restoreAll();
+        const result = await session.restoreAll();
+        if (result === 'cancelled') {
+          // Cancel at start quits, leaving the saved windows as they were.
+          await win.destroy();
+          return;
+        }
+        opened = result === 'restored';
       } else {
         await WindowSession.discardAll();
       }

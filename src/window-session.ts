@@ -15,7 +15,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, availableMonitors, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { asPreset, isValidPresetName, lastActive, parseWindowLayout, stableStringify, withFreshIds } from './layout';
-import { chooseWindowsToRestore } from './restore-dialog';
+import { chooseStart, chooseWindowsToRestore } from './restore-dialog';
 import type { SavedWindow } from './restore-dialog';
 import type { WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
@@ -155,11 +155,12 @@ export class WindowSession {
   }
 
   /**
-   * At app start: ask which saved windows to reopen, and discard the others.
-   * The most recently active one chosen is rebuilt in this window; the rest
-   * open as new windows. False if none was saved or none was chosen.
+   * At app start: ask whether to start fresh, restore, or quit. Restoring
+   * asks which saved windows to reopen and discards the others; the most
+   * recently active one chosen is rebuilt in this window, the rest open as
+   * new windows. 'fresh' when this window should open a new tab instead.
    */
-  async restoreAll(): Promise<boolean> {
+  async restoreAll(): Promise<'restored' | 'fresh' | 'cancelled'> {
     const names = await invoke<string[]>('list_config', { dir: 'session' }).catch((): string[] => []);
     const saved: SavedWindow[] = [];
     for (const name of names) {
@@ -177,9 +178,15 @@ export class WindowSession {
       }
       saved.push({ layout, activeAt: lastActive(raw) });
     }
-    if (saved.length === 0) return false;
+    if (saved.length === 0) return 'fresh';
     saved.sort((a, b) => b.activeAt - a.activeAt);
 
+    const choice = await chooseStart(saved.length);
+    if (choice === 'cancel') return 'cancelled';
+    if (choice === 'new' || choice === 'new-clear') {
+      if (choice === 'new-clear') await WindowSession.discardAll();
+      return 'fresh';
+    }
     const keep = await chooseWindowsToRestore(saved);
     for (const { layout } of saved) {
       if (keep.has(layout.id)) continue;
@@ -187,7 +194,7 @@ export class WindowSession {
       await deleteConfig(scrollbackPath(layout.id));
     }
     const chosen = saved.filter(({ layout }) => keep.has(layout.id));
-    if (chosen.length === 0) return false;
+    if (chosen.length === 0) return 'fresh';
 
     const [first, ...rest] = chosen;
     this.id = first.layout.id;
@@ -202,7 +209,7 @@ export class WindowSession {
         ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}),
       });
     });
-    return true;
+    return 'restored';
   }
 
   /** At start with restoring turned off: drop what earlier sessions saved. */

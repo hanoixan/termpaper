@@ -461,6 +461,24 @@
         cursor: pointer;
       }
       .restore-dialog-ok:hover, .restore-dialog-ok:focus-visible { background: #45475a; }
+      .restore-dialog-choices { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; }
+      .restore-dialog-choice { display: flex; align-items: center; gap: 12px; }
+      .restore-dialog-button {
+        min-width: 190px;
+        text-align: left;
+        background: #313244;
+        border: 1px solid #45475a;
+        border-radius: 4px;
+        color: #cdd6f4;
+        padding: 5px 12px;
+        font-family: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        align-self: flex-start;
+      }
+      .restore-dialog-button:hover, .restore-dialog-button:focus-visible { background: #45475a; }
+      .restore-dialog-clear { display: flex; align-items: center; gap: 5px; color: #a6adc8; cursor: pointer; }
+      .restore-dialog-clear input { margin: 0; accent-color: #89b4fa; }
 
       /* Preset name box and dropdown entries */
       .preset-name-box {

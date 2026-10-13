@@ -1,7 +1,9 @@
 /**
- * The dialog shown at app start when windows were saved: one row per saved
- * window, with its tabs as they were labelled and how long ago it was in use,
- * all checked. OK resolves with the ids still checked.
+ * The dialogs shown at app start when windows were saved. The first asks
+ * whether to open a new window (optionally clearing the saved ones), restore
+ * them, or quit. Restoring shows the second: one row per saved window, with
+ * its tabs as they were labelled and how long ago it was in use, all
+ * checked; OK resolves with the ids still checked.
  */
 
 import { paneLayouts, timeAgo } from './layout';
@@ -13,15 +15,81 @@ export interface SavedWindow {
   activeAt: number;
 }
 
+export type StartChoice = 'new' | 'new-clear' | 'restore' | 'cancel';
+
+/** An empty dialog in an overlay that keeps keys from reaching the terminal. */
+function dialogShell(label: string): { overlay: HTMLDivElement; dialog: HTMLDivElement } {
+  const overlay = document.createElement('div');
+  overlay.className = 'restore-dialog-overlay';
+  const dialog = document.createElement('div');
+  dialog.className = 'restore-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-label', label);
+  overlay.appendChild(dialog);
+  overlay.addEventListener('keydown', (e) => e.stopPropagation());
+  overlay.addEventListener('keyup', (e) => e.stopPropagation());
+  return { overlay, dialog };
+}
+
+/** What to do with the saved windows: start fresh, restore some, or quit. */
+export function chooseStart(count: number): Promise<StartChoice> {
+  return new Promise((resolve) => {
+    const { overlay, dialog } = dialogShell('Start Termpaper');
+
+    const title = document.createElement('div');
+    title.className = 'restore-dialog-title';
+    title.textContent = count === 1 ? '1 window was open last time.' : `${count} windows were open last time.`;
+    dialog.appendChild(title);
+
+    const choices = document.createElement('div');
+    choices.className = 'restore-dialog-choices';
+    dialog.appendChild(choices);
+
+    const button = (text: string) => {
+      const b = document.createElement('button');
+      b.className = 'restore-dialog-button';
+      b.textContent = text;
+      return b;
+    };
+    const finish = (choice: StartChoice) => {
+      overlay.remove();
+      resolve(choice);
+    };
+
+    // The box starts unchecked every time, so saved windows are never cleared by habit.
+    const fresh = button('New Window');
+    const clear = document.createElement('label');
+    clear.className = 'restore-dialog-clear';
+    const clearBox = document.createElement('input');
+    clearBox.type = 'checkbox';
+    clearBox.checked = false;
+    clear.append(clearBox, document.createTextNode('Clear previous?'));
+    const freshRow = document.createElement('div');
+    freshRow.className = 'restore-dialog-choice';
+    freshRow.append(fresh, clear);
+    fresh.addEventListener('click', () => finish(clearBox.checked ? 'new-clear' : 'new'));
+
+    const restore = button('Restore Previous Windows');
+    restore.addEventListener('click', () => finish('restore'));
+    const cancel = button('Cancel');
+    cancel.addEventListener('click', () => finish('cancel'));
+    choices.append(freshRow, restore, cancel);
+
+    overlay.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish('cancel');
+      }
+    });
+
+    document.body.appendChild(overlay);
+    restore.focus();
+  });
+}
+
 export function chooseWindowsToRestore(saved: SavedWindow[]): Promise<Set<string>> {
   return new Promise((resolve) => {
-    const overlay = document.createElement('div');
-    overlay.className = 'restore-dialog-overlay';
-    const dialog = document.createElement('div');
-    dialog.className = 'restore-dialog';
-    dialog.setAttribute('role', 'dialog');
-    dialog.setAttribute('aria-label', 'Restore windows');
-    overlay.appendChild(dialog);
+    const { overlay, dialog } = dialogShell('Restore windows');
 
     const title = document.createElement('div');
     title.className = 'restore-dialog-title';
@@ -83,13 +151,11 @@ export function chooseWindowsToRestore(saved: SavedWindow[]): Promise<Set<string
     };
     ok.addEventListener('click', finish);
     overlay.addEventListener('keydown', (e) => {
-      e.stopPropagation();
       if (e.key === 'Enter') {
         e.preventDefault();
         finish();
       }
     });
-    overlay.addEventListener('keyup', (e) => e.stopPropagation());
 
     document.body.appendChild(overlay);
     ok.focus();
