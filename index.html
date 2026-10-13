@@ -315,6 +315,131 @@
         margin: 4px 0;
       }
 
+      /* Pane bar: title and activity at the top of each pane */
+      .pane-header {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 6px;
+        overflow: hidden;
+        background: #181825;
+        border-bottom: 1px solid #313244;
+        box-sizing: border-box;
+        color: #a6adc8;
+        font-family: 'Segoe UI', sans-serif;
+        line-height: 1;
+        white-space: nowrap;
+        user-select: none;
+        cursor: default;
+      }
+      .split-view-leaf-focused > .pane-header { color: #cdd6f4; background: #1e1e2e; }
+      .pane-header-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .pane-header-activity { flex-shrink: 0; color: rgb(127,127,150); }
+      .pane-header-activity-fade { animation: pane-activity-fade 30s linear forwards; }
+      @keyframes pane-activity-fade {
+        from { color: rgb(255,255,127); }
+        to { color: rgb(127,127,150); }
+      }
+      /* Too short for text: just a line */
+      .pane-header-bare { padding: 0; border-bottom: none; background: #313244; }
+      .pane-header-bare > * { display: none; }
+      /* Hover-only: overlays the top of the pane, so the terminal doesn't resize */
+      .pane-header-hover {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 40;
+        opacity: 0;
+        transition: opacity 0.15s;
+      }
+      .split-view-leaf:hover > .pane-header-hover { opacity: 1; }
+
+      /* Pane settings */
+      .pane-config {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: min(340px, calc(100% - 16px));
+        max-height: calc(100% - 16px);
+        overflow-y: auto;
+        box-sizing: border-box;
+        padding: 8px 14px 12px;
+        background: #1e1e2e;
+        border: 1px solid #45475a;
+        border-radius: 6px;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+        z-index: 60;
+        color: #cdd6f4;
+        font-family: 'Segoe UI', sans-serif;
+        font-size: 12px;
+      }
+      .pane-config-title { color: #6c7086; font-size: 11px; padding-bottom: 6px; }
+      .pane-config-row { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; color: #a6adc8; }
+      .pane-config-row input, .pane-config-row select {
+        background: #313244;
+        border: 1px solid #45475a;
+        border-radius: 4px;
+        color: #cdd6f4;
+        padding: 3px 6px;
+        font-size: 12px;
+        font-family: inherit;
+      }
+      .pane-config-note { color: #6c7086; font-size: 11px; padding: 6px 0 8px; }
+      .pane-config-done {
+        float: right;
+        background: #313244;
+        border: 1px solid #45475a;
+        border-radius: 4px;
+        color: #cdd6f4;
+        padding: 3px 14px;
+        cursor: pointer;
+      }
+      .pane-config-done:hover { background: #45475a; }
+
+      /* Preset name box and dropdown entries */
+      .preset-name-box {
+        position: fixed;
+        z-index: 200;
+        width: 220px;
+        padding: 8px;
+        background: #1e1e2e;
+        border: 1px solid #45475a;
+        border-radius: 6px;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+        font-family: 'Segoe UI', sans-serif;
+        font-size: 12px;
+      }
+      .preset-name-box input {
+        width: 100%;
+        box-sizing: border-box;
+        background: #313244;
+        border: 1px solid #45475a;
+        border-radius: 4px;
+        color: #cdd6f4;
+        padding: 4px 6px;
+        font-size: 12px;
+        outline: none;
+      }
+      .preset-name-hint { color: #6c7086; font-size: 11px; padding-top: 4px; }
+      .preset-name-error input { border-color: #f38ba8; }
+      .preset-name-error .preset-name-hint { color: #f38ba8; }
+      .dropdown-section {
+        padding: 6px 14px 2px;
+        border-top: 1px solid #313244;
+        margin-top: 4px;
+        color: #6c7086;
+        font-family: 'Segoe UI', sans-serif;
+        font-size: 11px;
+      }
+      #titlebar-new-dropdown:not([data-mode="window"]) .preset-only { display: none; }
+      .preset-item { display: flex; align-items: center; gap: 8px; }
+      .preset-item > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .preset-delete { color: #6c7086; padding: 0 2px; border-radius: 3px; }
+      .preset-delete:hover { color: #f38ba8; background: #45475a; }
+
       /* Tab status indicators */
       .tab-status {
         flex-shrink: 0;
