@@ -4,14 +4,19 @@
  * `session/<id>.scrollback.json`, rewritten as things change. Presets are
  * layouts saved by name in `presets/<name>.json`, opened as new windows.
  *
- * Closing a window while others stay open discards its files; closing the
- * last one keeps them, so the next start reopens it.
+ * Closing a window keeps its files, stamped with the time it closed (a
+ * window closed by closing its last tab is discarded). The next start asks
+ * which saved windows to reopen and discards the rest. Deciding at start
+ * rather than at close means windows closed together all come back: each
+ * closing window would otherwise see the others still open.
  */
 
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, availableMonitors, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
-import { WebviewWindow, getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
-import { asPreset, isValidPresetName, parseWindowLayout, stableStringify, withFreshIds } from './layout';
+import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { asPreset, isValidPresetName, lastActive, parseWindowLayout, stableStringify, withFreshIds } from './layout';
+import { chooseWindowsToRestore } from './restore-dialog';
+import type { SavedWindow } from './restore-dialog';
 import type { WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
 
@@ -77,7 +82,7 @@ export class WindowSession {
 
   constructor(private tabs: TabManager, public id: string = crypto.randomUUID()) {}
 
-  /** Start saving periodically, and save or discard on close. */
+  /** Start saving periodically, and save on close (or discard, with no tab left). */
   start(): void {
     this.lastScrollbackSave = Date.now();
     this.timer = setInterval(() => { void this.save(false); }, LAYOUT_INTERVAL_MS);
@@ -85,9 +90,7 @@ export class WindowSession {
       this.closing = true;
       if (this.timer) clearInterval(this.timer);
       try {
-        const label = getCurrentWindow().label;
-        const others = (await getAllWebviewWindows()).filter((w) => w.label !== label);
-        if (others.length > 0 || this.tabs.tabCount === 0) await this.discard();
+        if (this.tabs.tabCount === 0) await this.discard();
         else await this.write(true);
       } catch (e) {
         console.warn('[SESSION] Save on close failed:', e);
@@ -112,8 +115,12 @@ export class WindowSession {
     if (tabs.length === 0) return;
     const layout: WindowLayout = { version: 1, id: this.id, bounds: await currentBounds(), activeTab, tabs };
     const text = stableStringify(layout);
-    if (text !== this.lastLayout) {
-      // savedAt picks which window a restore puts in the main window.
+    if (final) {
+      // closedAt tells the restore dialog when the window was last in use.
+      const now = Date.now();
+      await writeConfig(layoutPath(this.id), stableStringify({ ...layout, savedAt: now, closedAt: now }));
+      this.lastLayout = text;
+    } else if (text !== this.lastLayout) {
       await writeConfig(layoutPath(this.id), stableStringify({ ...layout, savedAt: Date.now() }));
       this.lastLayout = text;
     }
@@ -148,14 +155,19 @@ export class WindowSession {
   }
 
   /**
-   * At app start: reopen every saved window. The most recently saved one is
-   * rebuilt in this window; the rest open as new windows. False if none was saved.
+   * At app start: ask which saved windows to reopen, and discard the others.
+   * The most recently active one chosen is rebuilt in this window; the rest
+   * open as new windows. False if none was saved or none was chosen.
    */
   async restoreAll(): Promise<boolean> {
-    const names = (await invoke<string[]>('list_config', { dir: 'session' }).catch(() => []))
-      .filter((n) => !n.endsWith('.scrollback'));
-    const saved: { layout: WindowLayout; savedAt: number }[] = [];
+    const names = await invoke<string[]>('list_config', { dir: 'session' }).catch((): string[] => []);
+    const saved: SavedWindow[] = [];
     for (const name of names) {
+      if (name.endsWith('.scrollback')) {
+        // History whose layout is gone.
+        if (!names.includes(name.slice(0, -'.scrollback'.length))) await deleteConfig(`session/${name}.json`);
+        continue;
+      }
       const raw = await readJson(layoutPath(name));
       const layout = parseWindowLayout(raw);
       if (!layout || layout.id !== name) {
@@ -163,13 +175,21 @@ export class WindowSession {
         await deleteConfig(scrollbackPath(name));
         continue;
       }
-      const savedAt = (raw as { savedAt?: unknown }).savedAt;
-      saved.push({ layout, savedAt: typeof savedAt === 'number' ? savedAt : 0 });
+      saved.push({ layout, activeAt: lastActive(raw) });
     }
     if (saved.length === 0) return false;
-    saved.sort((a, b) => b.savedAt - a.savedAt);
+    saved.sort((a, b) => b.activeAt - a.activeAt);
 
-    const [first, ...rest] = saved;
+    const keep = await chooseWindowsToRestore(saved);
+    for (const { layout } of saved) {
+      if (keep.has(layout.id)) continue;
+      await deleteConfig(layoutPath(layout.id));
+      await deleteConfig(scrollbackPath(layout.id));
+    }
+    const chosen = saved.filter(({ layout }) => keep.has(layout.id));
+    if (chosen.length === 0) return false;
+
+    const [first, ...rest] = chosen;
     this.id = first.layout.id;
     await applyBounds(first.layout.bounds);
     await this.restoreTabs(first.layout);

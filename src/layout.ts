@@ -30,6 +30,8 @@ export type LayoutNode = PaneLayout | SplitLayout;
 
 export interface TabLayout {
   shellName: string;
+  /** The tab's label when saved, shown when choosing windows to restore. */
+  title?: string;
   focusedPane: string | null;
   root: LayoutNode;
 }
@@ -128,8 +130,10 @@ export function parseWindowLayout(raw: unknown): WindowLayout | null {
     if (!root) continue;
     const ids = paneLayouts(root).map((p) => p.id);
     const focused = str(tr.focusedPane);
+    const title = str(tr.title);
     tabs.push({
       shellName: str(tr.shellName) ?? 'Terminal',
+      ...(title ? { title } : {}),
       focusedPane: focused && ids.includes(focused) ? focused : null,
       root,
     });
@@ -179,7 +183,31 @@ export function asPreset(tabs: TabLayout[]): TabLayout[] {
     node.type === 'split'
       ? { ...node, children: node.children.map(strip) }
       : { ...node, startCwd: node.startCwd ?? node.cwd, cwd: null };
-  return tabs.map((tab) => ({ ...tab, root: strip(tab.root) }));
+  return tabs.map(({ title: _title, ...tab }) => ({ ...tab, root: strip(tab.root) }));
+}
+
+/**
+ * When a saved window was last in use: when it closed, or, if it never
+ * closed cleanly (a crash), when it was last saved. 0 if neither is known.
+ */
+export function lastActive(raw: unknown): number {
+  if (!raw || typeof raw !== 'object') return 0;
+  const r = raw as Record<string, unknown>;
+  const time = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  return Math.max(time(r.savedAt), time(r.closedAt));
+}
+
+/** "just now", "5 minutes ago", "2 days ago": how long before `now` a time was. */
+export function timeAgo(then: number, now: number): string {
+  if (then <= 0) return 'some time ago';
+  const s = Math.max(0, Math.floor((now - then) / 1000));
+  if (s < 60) return 'just now';
+  const units: [number, string][] = [[60 * 60 * 24 * 365, 'year'], [60 * 60 * 24 * 30, 'month'], [60 * 60 * 24 * 7, 'week'], [60 * 60 * 24, 'day'], [60 * 60, 'hour'], [60, 'minute']];
+  for (const [size, name] of units) {
+    const n = Math.floor(s / size);
+    if (n >= 1) return `${n} ${name}${n === 1 ? '' : 's'} ago`;
+  }
+  return 'just now';
 }
 
 /** Names a preset may have; the name is also its file name. */

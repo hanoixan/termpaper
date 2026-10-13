@@ -162,7 +162,7 @@ Settings are saved automatically and persist across sessions.
 
 With **Restore windows and panes on start** on, Termpaper reopens the windows you had open last time: their positions and sizes, tabs, splits and split sizes, and each pane's shell. Each pane's shell starts again in the folder it last reported (or its configured starting folder), runs its initial command if it has one, and shows its saved history (up to 5,000 lines, with colours) above a dim **── restored ──** line. Running programs can't survive a restart, so only their output comes back; embedded iframes are not restored.
 
-Closing a window while others are open forgets it; closing the last window keeps it, so the next start reopens it. Launching with `--shell` opens a fresh window instead.
+Closing a window keeps it (closing its last tab discards it). At the next start, a dialog lists every saved window, with its tabs as they were labelled and how long ago it was in use, all checked; uncheck the ones you no longer want and press **OK** (or Enter). The checked windows reopen and the unchecked ones are discarded. Windows left open by a crash are listed too. Launching with `--shell` opens a fresh window instead.
 
 ### Presets
 

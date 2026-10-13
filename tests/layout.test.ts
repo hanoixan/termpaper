@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  asPreset, isValidPresetName, normalizeSizes, paneHeaderMetrics, paneLayouts,
-  parseWindowLayout, spawnCwd, stableStringify, withFreshIds,
+  asPreset, isValidPresetName, lastActive, normalizeSizes, paneHeaderMetrics, paneLayouts,
+  parseWindowLayout, spawnCwd, stableStringify, timeAgo, withFreshIds,
 } from '../src/layout';
 import type { PaneLayout, TabLayout } from '../src/layout';
 
@@ -125,5 +125,35 @@ describe('paneHeaderMetrics', () => {
 
   it('scales the font with the height', () => {
     expect(paneHeaderMetrics(30).fontSize).toBeGreaterThan(paneHeaderMetrics(18).fontSize);
+  });
+});
+
+describe('saved windows in the restore dialog', () => {
+  const file = (tab: Record<string, unknown>) => ({ id: 'w', tabs: [{ shellName: 'cmd', root: pane('p'), ...tab }] });
+
+  it('keeps a tab title, and has none when it was not saved', () => {
+    expect(parseWindowLayout(file({ title: 'build ~/app' }))!.tabs[0].title).toBe('build ~/app');
+    expect('title' in parseWindowLayout(file({}))!.tabs[0]).toBe(false);
+  });
+
+  it('leaves titles out of presets', () => {
+    const tabs = parseWindowLayout(file({ title: 'build' }))!.tabs;
+    expect('title' in asPreset(tabs)[0]).toBe(false);
+  });
+
+  it('dates a window by its close, or its last save when it never closed', () => {
+    expect(lastActive({ savedAt: 100, closedAt: 200 })).toBe(200);
+    expect(lastActive({ savedAt: 100 })).toBe(100);
+    expect(lastActive({ savedAt: 'x' })).toBe(0);
+    expect(lastActive(null)).toBe(0);
+  });
+
+  it('says how long ago', () => {
+    const now = 1_000_000_000_000;
+    expect(timeAgo(now - 5_000, now)).toBe('just now');
+    expect(timeAgo(now - 60_000, now)).toBe('1 minute ago');
+    expect(timeAgo(now - 5 * 3_600_000, now)).toBe('5 hours ago');
+    expect(timeAgo(now - 3 * 86_400_000, now)).toBe('3 days ago');
+    expect(timeAgo(0, now)).toBe('some time ago');
   });
 });

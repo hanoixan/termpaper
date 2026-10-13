@@ -136,7 +136,7 @@ export class TabManager {
       const root = tab?.viewTree.captureLayout();
       if (!tab || !root) continue;
       if (tab.id === this.activeTabId) activeTab = tabs.length;
-      tabs.push({ shellName: tab.shellName, focusedPane: tab.viewTree.focusedLeaf?.paneId ?? null, root });
+      tabs.push({ shellName: tab.shellName, title: tab.tabLabel.textContent || tab.shellName, focusedPane: tab.viewTree.focusedLeaf?.paneId ?? null, root });
     }
     return { tabs, activeTab };
   }
