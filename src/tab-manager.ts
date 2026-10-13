@@ -6,6 +6,20 @@ import { SplitViewTree, ViewLeaf } from './split-view';
 import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-drag';
 import { getSettings } from './settings';
 
+export type NewButtonMode = 'tab' | 'window';
+
+/**
+ * Point the shared shell dropdown at the + (new tab) or [+] (new window)
+ * button: it opens under that button, and its items act on `data-mode`.
+ */
+export function setNewDropdownMode(mode: NewButtonMode): void {
+  const dropdown = document.getElementById('titlebar-new-dropdown');
+  const button = document.getElementById(mode === 'tab' ? 'titlebar-new-tab' : 'titlebar-new-window');
+  if (!dropdown || !button) return;
+  dropdown.dataset.mode = mode;
+  dropdown.style.left = `${button.offsetLeft}px`;
+}
+
 interface TabSession {
   id: string;
   shellName: string;
@@ -34,10 +48,12 @@ export class TabManager {
   private externalDropIndex: number | null = null;
   private _tabBarFocused = false;
   private _tabFocusHandler: ((e: KeyboardEvent) => void) | null = null;
-  private _plusButtonFocused = false;
+  /** Which new-tab/new-window button has keyboard focus in tab focus mode. */
+  private _newButtonFocused: NewButtonMode | null = null;
   private _dropdownOpen = false;
   private _dropdownSelectedIndex = -1;
   private newTabBtn: HTMLElement | null = null;
+  private newWindowBtn: HTMLElement | null = null;
   private newTabDropdown: HTMLElement | null = null;
   private _activityAnimating = false;
 
@@ -45,6 +61,7 @@ export class TabManager {
     this.root = root;
     this.tabBar = tabBar;
     this.newTabBtn = document.getElementById('titlebar-new-tab');
+    this.newWindowBtn = document.getElementById('titlebar-new-window');
     this.newTabDropdown = document.getElementById('titlebar-new-dropdown');
 
     const sourceLabel = getCurrentWindow().label;
@@ -445,7 +462,7 @@ export class TabManager {
 
     if (!accepted) {
       const label = `termpaper-${Date.now()}`;
-      const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shell=${encodeURIComponent(shellName)}&useTcp=${useTcp}`;
+      const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shellName=${encodeURIComponent(shellName)}&useTcp=${useTcp}`;
       const origin = tearOffWindowOrigin(screenX, screenY, anchor);
 
       new WebviewWindow(label, {
@@ -462,6 +479,24 @@ export class TabManager {
     if (wasLastTab) {
       getCurrentWindow().close();
     }
+  }
+
+  /** Open a new window, offset from this one, whose first tab runs `shellPath`. */
+  async createWindow(shellPath: string, shellName: string): Promise<void> {
+    const win = getCurrentWindow();
+    const scale = await win.scaleFactor();
+    const pos = await win.outerPosition();
+    const size = await win.outerSize();
+    const params = new URLSearchParams({ shell: shellPath, shellName });
+    new WebviewWindow(`termpaper-${Date.now()}`, {
+      url: `index.html?${params}`,
+      title: 'Termpaper',
+      width: size.width / scale,
+      height: size.height / scale,
+      x: pos.x / scale + 32,
+      y: pos.y / scale + 32,
+      decorations: false,
+    });
   }
 
   enterTabFocusMode(): void {
@@ -504,11 +539,11 @@ export class TabManager {
         return;
       }
 
-      // Enter on + button (no Alt needed)
-      if (e.key === 'Enter' && this._plusButtonFocused) {
+      // Enter on + or [+] button (no Alt needed)
+      if (e.key === 'Enter' && this._newButtonFocused) {
         e.preventDefault();
         e.stopPropagation();
-        this.openDropdown();
+        this.openDropdown(this._newButtonFocused);
         return;
       }
 
@@ -518,11 +553,15 @@ export class TabManager {
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
         e.stopPropagation();
-        if (this._plusButtonFocused) {
-          if (e.key === 'ArrowLeft') {
+        if (this._newButtonFocused === 'window') {
+          // ArrowLeft from [+] → +; ArrowRight is a no-op
+          if (e.key === 'ArrowLeft') this.focusNewButton('tab');
+        } else if (this._newButtonFocused === 'tab') {
+          if (e.key === 'ArrowRight') {
+            this.focusNewButton('window');
+          } else {
             // Move from + button back to last tab
-            this._plusButtonFocused = false;
-            this.newTabBtn?.classList.remove('tab-focused');
+            this.focusNewButton(null);
             const tabEls = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
             const lastTab = tabEls[tabEls.length - 1];
             if (lastTab) {
@@ -534,7 +573,6 @@ export class TabManager {
               }
             }
           }
-          // ArrowRight when on + button → no-op
         } else if (e.key === 'ArrowRight') {
           // Check if on last tab → move to + button
           const tabEls = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
@@ -542,8 +580,7 @@ export class TabManager {
           if (currentIdx === tabEls.length - 1) {
             // Focus + button
             this.tabBar.querySelectorAll('.tab-focused').forEach((el) => el.classList.remove('tab-focused'));
-            this._plusButtonFocused = true;
-            this.newTabBtn?.classList.add('tab-focused');
+            this.focusNewButton('tab');
           } else {
             this.switchToAdjacentTab(1);
           }
@@ -565,10 +602,9 @@ export class TabManager {
 
     // Remove visual indicator
     this.tabBar.querySelectorAll('.tab-focused').forEach((el) => el.classList.remove('tab-focused'));
-    this.newTabBtn?.classList.remove('tab-focused');
 
-    // Clean up plus button / dropdown state
-    this._plusButtonFocused = false;
+    // Clean up new-tab/new-window button and dropdown state
+    this.focusNewButton(null);
     this.closeDropdown();
 
     if (this._tabFocusHandler) {
@@ -612,8 +648,15 @@ export class TabManager {
     }
   }
 
-  private openDropdown(): void {
+  private focusNewButton(which: NewButtonMode | null): void {
+    this._newButtonFocused = which;
+    this.newTabBtn?.classList.toggle('tab-focused', which === 'tab');
+    this.newWindowBtn?.classList.toggle('tab-focused', which === 'window');
+  }
+
+  private openDropdown(mode: NewButtonMode): void {
     if (!this.newTabDropdown) return;
+    setNewDropdownMode(mode);
     this.newTabDropdown.classList.add('open');
     this._dropdownOpen = true;
     this._dropdownSelectedIndex = 0;

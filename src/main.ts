@@ -1,7 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { TabManager } from './tab-manager';
+import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
+import { listShells } from './shell-picker';
 import { loadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial } from './settings';
 import { loadWebgl, applyTerminalPadding, fontStack, paneFontSize } from './terminal';
 import { SettingsPanel } from './settings-panel';
@@ -109,34 +110,35 @@ async function main() {
     }
   });
 
-  // New-tab dropdown
+  // Shell dropdown shared by + (new tab) and [+] (new window)
   const newTabBtn = document.getElementById('titlebar-new-tab');
+  const newWindowBtn = document.getElementById('titlebar-new-window');
   const dropdown = document.getElementById('titlebar-new-dropdown');
 
-  if (newTabBtn && dropdown) {
-    // Populate dropdown with available shells
-    let shells: { name: string; path: string }[] = [];
-    try {
-      shells = await invoke<{ name: string; path: string }[]>('list_shells');
-    } catch (err) {
-      console.warn('Failed to list shells:', err);
-    }
-
-    for (const shell of shells) {
+  if (newTabBtn && newWindowBtn && dropdown) {
+    for (const shell of await listShells()) {
       const item = document.createElement('button');
       item.className = 'dropdown-item';
       item.textContent = shell.name;
       item.addEventListener('click', () => {
         dropdown.classList.remove('open');
-        tabManager.createTab(shell.path, shell.name);
+        if (dropdown.dataset.mode === 'window') {
+          tabManager.createWindow(shell.path, shell.name);
+        } else {
+          tabManager.createTab(shell.path, shell.name);
+        }
       });
       dropdown.appendChild(item);
     }
 
-    newTabBtn.addEventListener('click', (e) => {
+    const toggleFor = (mode: NewButtonMode) => (e: MouseEvent) => {
       e.stopPropagation();
-      dropdown.classList.toggle('open');
-    });
+      const sameMode = dropdown.dataset.mode === mode;
+      setNewDropdownMode(mode);
+      dropdown.classList.toggle('open', !(sameMode && dropdown.classList.contains('open')));
+    };
+    newTabBtn.addEventListener('click', toggleFor('tab'));
+    newWindowBtn.addEventListener('click', toggleFor('window'));
 
     // Close dropdown when clicking elsewhere
     document.addEventListener('click', () => {
@@ -243,7 +245,7 @@ async function main() {
     const useTcp = params.get('useTcp') === 'true';
     tabManager.adoptSession(adoptSessionId, shellName, useTcp);
   } else if (shellParam) {
-    await tabManager.createTab(shellParam, shellParam);
+    await tabManager.createTab(shellParam, params.get('shellName') || shellParam);
   } else {
     // Create initial tab using CLI launch args
     const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');

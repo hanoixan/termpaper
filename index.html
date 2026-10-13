@@ -84,7 +84,7 @@
         align-items: center;
         height: 100%;
       }
-      #titlebar-new-tab {
+      #titlebar-new-tab, #titlebar-new-window {
         display: flex;
         align-items: center;
         justify-content: center;
@@ -99,8 +99,16 @@
         cursor: pointer;
         transition: background 0.1s, color 0.1s;
       }
-      #titlebar-new-tab:hover { background: #313244; color: #cdd6f4; }
-      #titlebar-new-tab.tab-focused { outline: 2px dotted rgba(255, 255, 255, 0.15); outline-offset: -2px; }
+      #titlebar-new-window {
+        width: auto;
+        min-width: 28px;
+        margin-left: 0;
+        padding: 0 4px;
+        font-size: 13px;
+        letter-spacing: -1px;
+      }
+      #titlebar-new-tab:hover, #titlebar-new-window:hover { background: #313244; color: #cdd6f4; }
+      #titlebar-new-tab.tab-focused, #titlebar-new-window.tab-focused { outline: 2px dotted rgba(255, 255, 255, 0.15); outline-offset: -2px; }
 
       #titlebar-settings {
         display: flex;
@@ -315,7 +323,8 @@
     <div id="titlebar">
       <div id="titlebar-tabs"></div>
       <div id="titlebar-new-tab-wrapper">
-        <button id="titlebar-new-tab">+</button>
+        <button id="titlebar-new-tab" title="New tab">+</button>
+        <button id="titlebar-new-window" title="New window">[+]</button>
         <div id="titlebar-new-dropdown"></div>
       </div>
       <button id="titlebar-settings">
