@@ -77,6 +77,10 @@ The focused pane shows a dotted border outline. Clicking or navigating to a pane
 
 Each pane has a bar along its top showing its title (the title its shell set, else its current folder, else the shell name) and an activity glyph that flashes when output arrives and fades over 30 seconds. Its height is set in Settings (**Pane bar height**, 1-48px); the text scales with the height and is hidden when it can't fit, leaving a plain 1px line at the smallest. **Show pane bar only on hover** overlays it on the top of the pane while the mouse is over it, so the terminal keeps its full height.
 
+### Mini Split
+
+While a pane is scrolled back, by the mouse wheel or by moving the cursor up in [selection cursor mode](#selection-cursor-mode), a strip under a blue line at the bottom of the pane shows the bottom of the terminal, live, with the command line in view. Press **Alt+Down** to move into it and type commands there; the scrolled view stays where it is. **Alt+Up** goes back to the scrolled view, and **Escape** closes the strip and scrolls the pane to the bottom. The strip also closes whenever the pane is back at the bottom: wheeling down, leaving selection mode, or typing in the scrolled view. Wheeling over the strip scrolls the pane behind it. Its height is set in Settings (**Mini split rows**, 2-20, or Off).
+
 ### Pane Settings
 
 Right-click a pane and choose **Pane Settings…** to set its shell, the folder it starts in, and a command typed into the shell once it starts. These apply the next time the pane starts (when the session is restored, or when it opens from a preset); the running shell is not restarted. The panel also has the pane bar height, which applies to every pane.
@@ -149,6 +153,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 | Show pane bar only on hover | Checkbox | On / Off | Off |
 | Focused pane min width | Slider | Off, 5% -- 95% | Off |
 | Focused pane min height | Slider | Off, 5% -- 95% | Off |
+| Mini split rows | Slider | Off, 2 -- 20 | 6 |
 
 - **Window opacity** controls the overall window transparency (see through to the desktop).
 - **Background image** is displayed behind the terminal text. The **Background image opacity** slider controls how visible the image is; it is disabled when no image is set.
@@ -238,7 +243,7 @@ Navigate focus between panes using **Alt + Arrow Keys**.
 | `Alt+Left` | Focus pane to the left |
 | `Alt+Right` | Focus pane to the right |
 | `Alt+Up` | Focus pane above, or focus the bottom-most iframe in the current pane |
-| `Alt+Down` | Focus pane below |
+| `Alt+Down` | Focus pane below, or the [mini split](#mini-split) while the pane is scrolled back |
 
 If there is no neighbor pane in the given direction, `Alt+Up` enters [Tab Focus Mode](#tab-focus-mode).
 

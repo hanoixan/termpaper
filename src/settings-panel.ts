@@ -104,6 +104,7 @@ export class SettingsPanel {
     this.addCheckbox(body, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
     this.addSlider(body, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, (v) => (v === 0 ? 'Off' : `${v}%`));
     this.addSlider(body, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, (v) => (v === 0 ? 'Off' : `${v}%`));
+    this.addSlider(body, 'miniSplitRows', 'Mini split rows', 0, 20, 1, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
 
     this.addSeparator(body);
 
@@ -421,6 +422,7 @@ export class SettingsPanel {
     this.setSlider('paneHeaderHeight', settings.paneHeaderHeight, (v) => `${v}px`);
     this.setSlider('focusMinWidth', settings.focusMinWidth, (v) => (v === 0 ? 'Off' : `${v}%`));
     this.setSlider('focusMinHeight', settings.focusMinHeight, (v) => (v === 0 ? 'Off' : `${v}%`));
+    this.setSlider('miniSplitRows', settings.miniSplitRows, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
 
     // Font
     if (this.fontSelect) {

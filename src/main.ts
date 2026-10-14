@@ -58,6 +58,7 @@ async function main() {
       const { size } = paneFontSize(settings.fontSize, leaf.fontOffset);
       if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
       applyPaneHeaderSettings(leaf.header, settings);
+      leaf.miniSplit.update();
       leaf.fit();
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);

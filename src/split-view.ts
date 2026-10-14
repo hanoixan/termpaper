@@ -22,6 +22,7 @@ import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneActivity } from './pane-header';
 import type { PaneHeader } from './pane-header';
 import { openPaneConfig } from './pane-config';
+import { MiniSplit } from './mini-split';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -64,6 +65,8 @@ export interface ViewLeaf {
   /** True when output arrived since the scrollback was last saved. */
   outputSinceSnapshot: boolean;
   header: PaneHeader;
+  /** Live strip over the bottom of the pane while it is scrolled back. */
+  miniSplit: MiniSplit;
 }
 
 /** How a new leaf starts: its id and configuration, and what to restore into it. */
@@ -439,6 +442,7 @@ export class SplitViewTree {
           notePaneActivity(header, seg.data);
           self.callbacks.onLeafActivity(leafRef!, seg.data);
           terminal.write(seg.data);
+          leafRef?.miniSplit.write(seg.data);
         } else {
           self.callbacks.onLeafActivity(leafRef!, new TextEncoder().encode(seg.content));
           const asyncOp = useTcp ? handleOsc7770(seg.content) : handle1338(seg.content);
@@ -479,6 +483,14 @@ export class SplitViewTree {
     });
 
     const selectionCursor = new SelectionCursor(terminal, container);
+    const miniSplit = new MiniSplit(terminal, container, serializer, {
+      input: (data) => writeToPty(sessionId, new TextEncoder().encode(data)),
+      onKey: (e) => (leafRef ? this.handleMiniSplitKey(e, leafRef) : false),
+      onFocus: () => {
+        this._focusedIframeId = null;
+        if (leafRef) this._focusedLeaf = leafRef;
+      },
+    });
 
     const leaf: ViewLeaf = {
       kind: 'leaf',
@@ -509,6 +521,7 @@ export class SplitViewTree {
       serializer,
       outputSinceSnapshot: false,
       header,
+      miniSplit,
     };
 
     leafRef = leaf;
@@ -889,6 +902,27 @@ export class SplitViewTree {
   // Keyboard accelerators
   // -------------------------------------------------------------------------
 
+  /**
+   * A key typed in a pane's mini split. Alt+Up goes back to the pane, Escape
+   * closes the strip and scrolls the pane to the bottom; other Alt keys work
+   * as they do in the pane. Returns true when the key must not reach the shell.
+   */
+  private handleMiniSplitKey(event: KeyboardEvent, leaf: ViewLeaf): boolean {
+    const plainAlt = event.altKey && !event.ctrlKey && !event.shiftKey;
+    if (event.type === 'keydown' && plainAlt && event.key === 'ArrowUp') {
+      leaf.terminal.focus();
+      return true;
+    }
+    if (event.type === 'keydown' && event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+      leaf.miniSplit.close();
+      leaf.terminal.scrollToBottom();
+      leaf.terminal.focus();
+      return true;
+    }
+    if (!event.altKey || event.key === '`') return false;
+    return this.handleKeyAccelerator(event, leaf);
+  }
+
   handleKeyAccelerator(event: KeyboardEvent, leaf: ViewLeaf): boolean {
     // Alt+`: enter selection cursor mode
     if (event.type === 'keydown' && event.altKey && event.key === '`'
@@ -952,6 +986,11 @@ export class SplitViewTree {
       // Alt+Shift+Arrow → resize
       this.resizeInDirection(leaf, dir);
     } else {
+      // Alt+Down from a scrolled-back pane goes to its mini split.
+      if (dir === 'down' && leaf.miniSplit.isOpen) {
+        leaf.miniSplit.focus();
+        return true;
+      }
       // Alt+Arrow → navigate
       if (dir === 'up') {
         // Alt+Up from terminal: try to focus bottom-most visible iframe first
@@ -1346,6 +1385,7 @@ export class SplitViewTree {
     leaf.assembler.dispose();
     leaf.assembler1338.dispose();
     leaf.selectionCursor.dispose();
+    leaf.miniSplit.dispose();
     leaf.segmentManager.dispose();
     leaf.terminal.dispose();
     leaf.container.remove();

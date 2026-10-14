@@ -273,6 +273,18 @@
       .split-view-leaf {
         position: relative;
       }
+      /* Live strip over the bottom of a scrolled-back pane (mini-split.ts). */
+      .mini-split {
+        position: absolute;
+        z-index: 20;
+        overflow: hidden;
+        box-shadow: 0 -2px 0 #89b4fa;
+      }
+      .mini-split-inner {
+        position: absolute;
+        left: 0;
+        right: 0;
+      }
       .split-view-leaf-focused::after {
         content: '';
         position: absolute;

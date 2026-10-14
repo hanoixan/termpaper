@@ -27,6 +27,8 @@ export interface Settings {
   focusMinWidth: number;
   /** Smallest height the focused pane is shown at, in percent of the tab; 0 is off. */
   focusMinHeight: number;
+  /** Rows in the live strip shown while a pane is scrolled back; 0 is off. */
+  miniSplitRows: number;
 }
 
 const DEFAULTS: Settings = {
@@ -49,6 +51,7 @@ const DEFAULTS: Settings = {
   paneHeaderHoverOnly: false,
   focusMinWidth: 0,
   focusMinHeight: 0,
+  miniSplitRows: 6,
 };
 
 let current: Settings = { ...DEFAULTS };
