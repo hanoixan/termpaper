@@ -8,8 +8,11 @@ import { loadWebgl, applyTerminalPadding, fontStack, paneFontSize } from './term
 import { SettingsPanel } from './settings-panel';
 import type { Settings } from './settings';
 import { applyPaneHeaderSettings } from './pane-header';
-import { WindowSession, deletePreset, listPresets, openPresetWindow, presetExists, restorePreset, savePreset } from './window-session';
-import { promptPresetName, renderPresetItems } from './preset-ui';
+import {
+  WindowSession, deletePreset, deleteTemplate, listPresets, listTemplates, openPresetWindow, openTemplateTab,
+  openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, templateExists,
+} from './window-session';
+import { promptPresetName, renderSavedItems } from './preset-ui';
 
 async function main() {
   const root = document.getElementById('termpaper-root');
@@ -122,11 +125,28 @@ async function main() {
   // Presets: listed in the dropdown for a new window, saved from a pane's menu.
   const refreshPresets = async () => {
     if (!dropdown) return;
-    renderPresetItems(dropdown, await listPresets(), (name) => {
+    renderSavedItems(dropdown, 'preset', await listPresets(), (name) => {
       openPresetWindow(name).catch((e) => console.warn('[PRESET] Open failed:', e));
     }, (name) => {
       deletePreset(name).then(refreshPresets);
     });
+  };
+  // Templates: one tab each, listed for both buttons; + adds the tab here, [+] opens it in a new window.
+  const refreshTemplates = async () => {
+    if (!dropdown) return;
+    renderSavedItems(dropdown, 'template', await listTemplates(), (name) => {
+      const opened = dropdown.dataset.mode === 'window' ? openTemplateWindow(name) : openTemplateTab(name, tabManager);
+      Promise.resolve(opened).catch((e) => console.warn('[TEMPLATE] Open failed:', e));
+    }, (name) => {
+      deleteTemplate(name).then(refreshTemplates);
+    });
+  };
+  tabManager.onSaveTemplateRequested = async (x, y, layout) => {
+    const name = await promptPresetName(x, y, templateExists, 'Template name');
+    if (name) {
+      await saveTemplate(name, layout).catch((e) => console.warn('[TEMPLATE] Save failed:', e));
+      await refreshTemplates();
+    }
   };
   tabManager.onSavePresetRequested = async (x, y) => {
     const name = await promptPresetName(x, y, presetExists);
@@ -136,10 +156,11 @@ async function main() {
     }
   };
 
-  // settings.json or presets/ changed on disk: by hand, or from another window.
+  // settings.json, presets/ or templates/ changed on disk: by hand, or from another window.
   await listen<{ kind: string }>('config-changed', (event) => {
     if (event.payload.kind === 'settings') reloadSettings();
     else if (event.payload.kind === 'presets') refreshPresets();
+    else if (event.payload.kind === 'templates') refreshTemplates();
   });
 
   if (newTabBtn && newWindowBtn && dropdown) {
@@ -177,6 +198,7 @@ async function main() {
     });
 
     await refreshPresets();
+    await refreshTemplates();
   }
 
   // Cross-window drag hover — show placeholder in target window's tab bar
@@ -266,12 +288,13 @@ async function main() {
 
   // What this window opens with: a torn-off tab (adopt), a shell from [+] or
   // a second instance (shell), a saved window at app start (restore), a
-  // preset (preset), or, for the first window, the last session or a new tab.
+  // preset (preset), a tab template (template), or, for the first window, the last session or a new tab.
   const params = new URLSearchParams(window.location.search);
   const adoptSessionId = params.get('adopt');
   const shellParam = params.get('shell');
   const restoreId = params.get('restore');
   const presetName = params.get('preset');
+  const templateName = params.get('template');
   const session = new WindowSession(tabManager, restoreId ?? undefined);
 
   let opened = false;
@@ -288,6 +311,8 @@ async function main() {
       opened = await session.restoreOwn();
     } else if (presetName) {
       opened = await restorePreset(presetName, tabManager);
+    } else if (templateName) {
+      opened = await openTemplateTab(templateName, tabManager);
     } else if (win.label === 'main') {
       // Only the app's first window restores; a --shell launch asks for a fresh one.
       const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');

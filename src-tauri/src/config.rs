@@ -109,13 +109,17 @@ fn signature(path: &Path) -> Option<(Option<SystemTime>, Vec<(String, Option<Sys
     Some((mtime, entries))
 }
 
-/// Poll `settings.json` and `presets/` once a second and emit `config-changed`
-/// with `{"kind": "settings" | "presets"}` when either changes, whether edited
+/// Poll `settings.json`, `presets/` and `templates/` once a second and emit
+/// `config-changed` with `{"kind": "settings" | "presets" | "templates"}` when one changes, whether edited
 /// by hand or written by any window. Windows ignore changes they already have.
 pub fn start_watcher(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let Ok(dir) = data_dir(&app) else { return };
-        let watched = [("settings", dir.join("settings.json")), ("presets", dir.join("presets"))];
+        let watched = [
+            ("settings", dir.join("settings.json")),
+            ("presets", dir.join("presets")),
+            ("templates", dir.join("templates")),
+        ];
         let mut last: Vec<_> = watched.iter().map(|(_, p)| signature(p)).collect();
         loop {
             std::thread::sleep(Duration::from_secs(1));

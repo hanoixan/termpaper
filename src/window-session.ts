@@ -2,7 +2,9 @@
  * Saving and restoring windows. Each window has a stable id and keeps its
  * layout in `session/<id>.json` and its panes' history in
  * `session/<id>.scrollback.json`, rewritten as things change. Presets are
- * layouts saved by name in `presets/<name>.json`, opened as new windows.
+ * window layouts saved by name in `presets/<name>.json`, opened as new
+ * windows; templates are single tabs saved in `templates/<name>.json`,
+ * opened as a new tab or a new window.
  *
  * Closing a window keeps its files, stamped with the time it closed (a
  * window closed by closing its last tab is discarded). The next start asks
@@ -14,15 +16,16 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, availableMonitors, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { asPreset, isValidPresetName, lastActive, parseWindowLayout, stableStringify, withFreshIds } from './layout';
+import { asPreset, isValidPresetName, lastActive, parseTemplate, parseWindowLayout, stableStringify, withFreshIds } from './layout';
 import { chooseStart, chooseWindowsToRestore } from './restore-dialog';
 import type { SavedWindow } from './restore-dialog';
-import type { WindowBounds, WindowLayout } from './layout';
+import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
 
 const layoutPath = (id: string) => `session/${id}.json`;
 const scrollbackPath = (id: string) => `session/${id}.scrollback.json`;
 const presetPath = (name: string) => `presets/${name}.json`;
+const templatePath = (name: string) => `templates/${name}.json`;
 
 /** How often the layout is checked for changes, and how often changed history is saved. */
 const LAYOUT_INTERVAL_MS = 2000;
@@ -268,4 +271,51 @@ export async function restorePreset(name: string, tabs: TabManager): Promise<boo
   if (!layout) return false;
   await tabs.restoreTabs(withFreshIds(layout.tabs, () => crypto.randomUUID()), layout.activeTab, {}, true);
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Tab templates
+// ---------------------------------------------------------------------------
+
+export function listTemplates(): Promise<string[]> {
+  return invoke<string[]>('list_config', { dir: 'templates' }).catch((): string[] => []);
+}
+
+export async function templateExists(name: string): Promise<boolean> {
+  return (await listTemplates()).includes(name);
+}
+
+/** Save one tab's panes as a template; like a preset, each pane starts where it is now. */
+export async function saveTemplate(name: string, tab: TabLayout): Promise<void> {
+  if (!isValidPresetName(name)) throw new Error(`Invalid template name: ${name}`);
+  await writeConfig(templatePath(name), stableStringify({ version: 1, name, tab: asPreset([tab])[0] }));
+}
+
+export function deleteTemplate(name: string): Promise<void> {
+  return deleteConfig(templatePath(name));
+}
+
+/** Add a tab built from a template to this window, with fresh pane ids. False if it can't be read. */
+export async function openTemplateTab(name: string, tabs: TabManager): Promise<boolean> {
+  const tab = parseTemplate(await readJson(templatePath(name)));
+  if (!tab) return false;
+  await tabs.restoreTabs(withFreshIds([tab], () => crypto.randomUUID()), 0, {}, true);
+  return true;
+}
+
+/** Open a new window, offset from this one and the same size, holding a tab built from a template. */
+export async function openTemplateWindow(name: string): Promise<void> {
+  const win = getCurrentWindow();
+  const scale = await win.scaleFactor();
+  const pos = (await win.outerPosition()).toLogical(scale);
+  const size = (await win.outerSize()).toLogical(scale);
+  new WebviewWindow(`termpaper-${Date.now()}`, {
+    url: `index.html?${new URLSearchParams({ template: name })}`,
+    title: 'Termpaper',
+    width: size.width,
+    height: size.height,
+    x: pos.x + 32,
+    y: pos.y + 32,
+    decorations: false,
+  });
 }

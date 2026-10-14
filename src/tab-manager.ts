@@ -67,6 +67,8 @@ export class TabManager {
   private tooltipTabId: string | null = null;
   /** "Save Window as Preset…" was chosen in a pane menu at (x, y). */
   onSavePresetRequested: ((x: number, y: number) => void) | null = null;
+  /** "Save Tab as Template…" was chosen in a pane menu at (x, y), for the tab `layout`. */
+  onSaveTemplateRequested: ((x: number, y: number, layout: TabLayout) => void) | null = null;
 
   constructor(root: HTMLElement, tabBar: HTMLElement) {
     this.root = root;
@@ -256,6 +258,12 @@ export class TabManager {
     };
 
     viewTree.onSavePreset = (x, y) => this.onSavePresetRequested?.(x, y);
+    viewTree.onSaveTemplate = (x, y) => {
+      const root = viewTree.captureLayout();
+      if (!root) return;
+      const shellName = this.tabs.get(sessionId)?.shellName ?? 'Terminal';
+      this.onSaveTemplateRequested?.(x, y, { shellName, focusedPane: viewTree.focusedLeaf?.paneId ?? null, root });
+    };
 
     init(viewTree, container);
 

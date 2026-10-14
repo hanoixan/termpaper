@@ -1,6 +1,7 @@
 /**
- * Preset controls: the inline name box for "Save Window as Preset…", and the
- * preset entries listed under the shells in the [+] new-window dropdown.
+ * Preset and template controls: the inline name box for "Save Window as
+ * Preset…" and "Save Tab as Template…", and their entries listed under the
+ * shells in the + / [+] dropdown.
  */
 
 import { isValidPresetName } from './layout';
@@ -10,7 +11,9 @@ import { isValidPresetName } from './layout';
  * null if dismissed. `exists` is checked on Enter: an existing name needs a
  * second Enter to replace it.
  */
-export function promptPresetName(x: number, y: number, exists: (name: string) => Promise<boolean>): Promise<string | null> {
+export function promptPresetName(
+  x: number, y: number, exists: (name: string) => Promise<boolean>, placeholder = 'Preset name',
+): Promise<string | null> {
   return new Promise((resolve) => {
     const box = document.createElement('div');
     box.className = 'preset-name-box';
@@ -18,7 +21,7 @@ export function promptPresetName(x: number, y: number, exists: (name: string) =>
     input.type = 'text';
     input.spellcheck = false;
     input.maxLength = 64;
-    input.placeholder = 'Preset name';
+    input.placeholder = placeholder;
     const hint = document.createElement('div');
     hint.className = 'preset-name-hint';
     hint.textContent = 'Enter to save, Esc to cancel';
@@ -67,33 +70,40 @@ export function promptPresetName(x: number, y: number, exists: (name: string) =>
   });
 }
 
+/** The dropdown sections: templates are shown for both buttons, presets only for [+]. */
+export type SavedKind = 'template' | 'preset';
+
 /**
- * Replace the dropdown's preset entries (shown only when it opens for a new
- * window) with one per name, each with a × that deletes it.
+ * Replace the dropdown's entries of one kind with one per name, under a
+ * heading, each with a × that deletes it. Templates sit above presets.
  */
-export function renderPresetItems(
+export function renderSavedItems(
   dropdown: HTMLElement,
+  kind: SavedKind,
   names: string[],
   onOpen: (name: string) => void,
   onDelete: (name: string) => void,
 ): void {
-  dropdown.querySelectorAll('.preset-only').forEach((el) => el.remove());
+  const cls = kind === 'preset' ? 'saved-preset preset-only' : 'saved-template';
+  dropdown.querySelectorAll(`.saved-${kind}`).forEach((el) => el.remove());
   if (names.length === 0) return;
+  const before = kind === 'template' ? dropdown.querySelector('.saved-preset') : null;
+  const add = (el: HTMLElement) => dropdown.insertBefore(el, before);
 
   const heading = document.createElement('div');
-  heading.className = 'dropdown-section preset-only';
-  heading.textContent = 'Presets';
-  dropdown.appendChild(heading);
+  heading.className = `dropdown-section ${cls}`;
+  heading.textContent = kind === 'preset' ? 'Presets' : 'Templates';
+  add(heading);
 
   for (const name of names) {
     const item = document.createElement('button');
-    item.className = 'dropdown-item preset-item preset-only';
+    item.className = `dropdown-item preset-item ${cls}`;
     const label = document.createElement('span');
     label.textContent = name;
     const del = document.createElement('span');
     del.className = 'preset-delete';
     del.textContent = '×';
-    del.title = `Delete preset "${name}"`;
+    del.title = `Delete ${kind} "${name}"`;
     del.addEventListener('click', (e) => {
       e.stopPropagation();
       onDelete(name);
@@ -103,6 +113,6 @@ export function renderPresetItems(
       dropdown.classList.remove('open');
       onOpen(name);
     });
-    dropdown.appendChild(item);
+    add(item);
   }
 }

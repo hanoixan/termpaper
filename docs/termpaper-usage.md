@@ -98,6 +98,7 @@ Right-click anywhere in a terminal pane to open the context menu:
 | **Remove View** | Close this pane (hidden if it is the only pane) |
 | *(separator)* | |
 | **Pane Settings…** | Shell, starting folder and initial command for this pane (see [Pane Settings](#pane-settings)) |
+| **Save Tab as Template…** | Save this pane's tab under a name (see [Tab Templates](#tab-templates)) |
 | **Save Window as Preset…** | Save this window's tabs and panes under a name (see [Presets](#presets)) |
 
 The menu closes when you click an item, click elsewhere, press Escape, or right-click again.
@@ -156,7 +157,7 @@ Settings are saved automatically and persist across sessions.
 
 ---
 
-## Sessions, Presets and Config Files
+## Sessions, Presets, Templates and Config Files
 
 ### Restoring the Last Session
 
@@ -172,6 +173,10 @@ Closing a window keeps it (closing its last tab discards it). At the next start,
 
 **Save Window as Preset…** in a pane's right-click menu asks for a name (letters, digits, spaces, `-` and `_`) and saves the window's tabs, splits, shells, starting folders, initial commands and size. Saving under an existing name asks you to press Enter again to replace it. Presets are listed under the shells in the **[+]** (new window) dropdown; choosing one opens a new window built from it, and the **×** beside it deletes it.
 
+### Tab Templates
+
+**Save Tab as Template…** in a pane's right-click menu saves the tab that pane is in (its splits, split sizes, shells, starting folders, initial commands and which pane has focus) under a name, with the same naming rules as presets. Templates are listed under the shells in both dropdowns: from **+** a template adds a new tab to this window, and from **[+]** it opens a new window holding that tab. The **×** beside a template deletes it.
+
 ### Pane Ids
 
 Every pane has a stable id, kept across restarts and when its tab moves to another window. Its shell sees it as the environment variable `TERMPAPER_PANE_ID`, so a program can tell it is running in the same pane as before.
@@ -184,10 +189,11 @@ Everything is kept in the app data folder (`%APPDATA%\com.termpaper.app` on Wind
 |------|-------|
 | `settings.json` | The Settings panel's values |
 | `presets/<name>.json` | One saved preset |
+| `templates/<name>.json` | One saved tab template |
 | `session/<window id>.json` | A window's layout from the last session |
 | `session/<window id>.scrollback.json` | That window's pane history |
 
-The files are written with sorted keys and fixed indentation, so the same state always gives the same text and they diff and merge cleanly. `settings.json` and presets can be edited by hand: open windows pick up a saved change within a second. A `settings.json` that doesn't parse is ignored until it does.
+The files are written with sorted keys and fixed indentation, so the same state always gives the same text and they diff and merge cleanly. `settings.json`, presets and templates can be edited by hand: open windows pick up a saved change within a second. A `settings.json` that doesn't parse is ignored until it does.
 
 ---
 

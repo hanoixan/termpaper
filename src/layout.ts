@@ -210,7 +210,16 @@ export function timeAgo(then: number, now: number): string {
   return 'just now';
 }
 
-/** Names a preset may have; the name is also its file name. */
+/**
+ * A tab template read from a file (`{version, name, tab}`), as a tab layout
+ * with the same pane ids as the file, or null if it holds no usable tab.
+ */
+export function parseTemplate(raw: unknown): TabLayout | null {
+  if (!raw || typeof raw !== 'object') return null;
+  return parseWindowLayout({ tabs: [(raw as Record<string, unknown>).tab] })?.tabs[0] ?? null;
+}
+
+/** Names a preset or template may have; the name is also its file name. */
 export function isValidPresetName(name: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$/.test(name) && !name.endsWith(' ');
 }

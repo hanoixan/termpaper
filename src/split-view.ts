@@ -212,6 +212,8 @@ export class SplitViewTree {
   onCloseLastPane: (() => void) | null = null;
   /** "Save Window as Preset…" was chosen in the pane menu at (x, y). */
   onSavePreset: ((x: number, y: number) => void) | null = null;
+  /** "Save Tab as Template…" was chosen in the pane menu at (x, y). */
+  onSaveTemplate: ((x: number, y: number) => void) | null = null;
 
   clearFocusHighlight(): void {
     this.__focusedLeaf?.container.classList.remove('split-view-leaf-focused');
@@ -1173,6 +1175,10 @@ export class SplitViewTree {
     addDivider();
 
     addItem('Pane Settings\u2026', () => openPaneConfig(leaf));
+    if (this.onSaveTemplate) {
+      const save = this.onSaveTemplate;
+      addItem('Save Tab as Template\u2026', () => save(x, y));
+    }
     if (this.onSavePreset) {
       const save = this.onSavePreset;
       addItem('Save Window as Preset\u2026', () => save(x, y));

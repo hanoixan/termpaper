@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   asPreset, isValidPresetName, lastActive, normalizeSizes, paneHeaderMetrics, paneLayouts,
-  parseWindowLayout, spawnCwd, stableStringify, timeAgo, withFreshIds,
+  parseTemplate, parseWindowLayout, spawnCwd, stableStringify, timeAgo, withFreshIds,
 } from '../src/layout';
 import type { PaneLayout, TabLayout } from '../src/layout';
 
@@ -155,5 +155,21 @@ describe('saved windows in the restore dialog', () => {
     expect(timeAgo(now - 5 * 3_600_000, now)).toBe('5 hours ago');
     expect(timeAgo(now - 3 * 86_400_000, now)).toBe('3 days ago');
     expect(timeAgo(0, now)).toBe('some time ago');
+  });
+});
+
+describe('tab templates', () => {
+  it('reads the tab a template file holds', () => {
+    const tab = parseTemplate({ version: 1, name: 'dev', tab: { shellName: 'pwsh', focusedPane: 'b', root: {
+      type: 'split', direction: 'vertical', sizes: [0.3, 0.7], children: [pane('a', { startCwd: '/src' }), pane('b', { command: 'make' })] } } });
+    expect(tab!.shellName).toBe('pwsh');
+    expect(tab!.focusedPane).toBe('b');
+    expect(paneLayouts(tab!.root).map((p) => [p.id, p.startCwd, p.command])).toEqual([['a', '/src', null], ['b', null, 'make']]);
+  });
+
+  it('is null for a file with no usable tab', () => {
+    expect(parseTemplate(null)).toBeNull();
+    expect(parseTemplate({ version: 1, name: 'x' })).toBeNull();
+    expect(parseTemplate({ tab: { root: { type: 'nonsense' } } })).toBeNull();
   });
 });
