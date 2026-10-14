@@ -23,6 +23,10 @@ export interface Settings {
   paneHeaderHeight: number;
   /** Show the pane bar only while the mouse is over the pane. */
   paneHeaderHoverOnly: boolean;
+  /** Smallest width the focused pane is shown at, in percent of the tab; 0 is off. */
+  focusMinWidth: number;
+  /** Smallest height the focused pane is shown at, in percent of the tab; 0 is off. */
+  focusMinHeight: number;
 }
 
 const DEFAULTS: Settings = {
@@ -43,6 +47,8 @@ const DEFAULTS: Settings = {
   equalizePanes: false,
   paneHeaderHeight: 18,
   paneHeaderHoverOnly: false,
+  focusMinWidth: 0,
+  focusMinHeight: 0,
 };
 
 let current: Settings = { ...DEFAULTS };

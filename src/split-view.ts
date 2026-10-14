@@ -14,6 +14,8 @@ import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './s
 import { listShells, pickShell } from './shell-picker';
 import { parseOsc7, parseOsc9Cwd } from './cwd';
 import { normalizeSizes } from './layout';
+import { focusSizes } from './focus-size';
+import type { PathStep } from './focus-size';
 import { restoredScrollback } from './scrollback';
 import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
@@ -122,7 +124,10 @@ export interface SplitNode {
   kind: 'split';
   direction: 'horizontal' | 'vertical';
   children: ViewNode[];
+  /** The user's sizes: what is saved, and what dividers and keyboard resizing change. */
   sizes: number[];
+  /** Sizes shown instead while the focused pane is enlarged (see focus-size.ts). */
+  shown?: number[];
   dividers: HTMLElement[];
   container: HTMLElement;
   parent: SplitNode | null;
@@ -191,7 +196,49 @@ export class SplitViewTree {
     }
     this.__focusedLeaf = leaf;
     this.updateFocusHighlight();
+    this.applyFocusSizes();
     if (changed) this.callbacks.onFocusedLeafChanged(leaf);
+  }
+
+  /**
+   * Show the focused pane at least the share of the tab set by the
+   * focusMinWidth and focusMinHeight settings, by showing the splits above it
+   * at other sizes. The user's sizes are left as they are.
+   */
+  applyFocusSizes(): void {
+    const { focusMinWidth, focusMinHeight } = getSettings();
+    const path: SplitNode[] = [];
+    const steps: PathStep[] = [];
+    if (focusMinWidth > 0 || focusMinHeight > 0) {
+      let child: ViewNode | null = this.__focusedLeaf;
+      while (child?.parent) {
+        const parent: SplitNode = child.parent;
+        const index = parent.children.indexOf(child);
+        if (index < 0 || parent.sizes.length !== parent.children.length) break;
+        path.unshift(parent);
+        steps.unshift({ direction: parent.direction, sizes: parent.sizes, index });
+        child = parent;
+      }
+    }
+    const shown = focusSizes(steps, focusMinWidth / 100, focusMinHeight / 100);
+    const visit = (node: ViewNode | null): void => {
+      if (!node || node.kind !== 'split') return;
+      const i = path.indexOf(node);
+      const next = i >= 0 && shown[i].some((s, k) => Math.abs(s - node.sizes[k]) > 1e-9) ? shown[i] : undefined;
+      if (String(next) !== String(node.shown)) {
+        node.shown = next;
+        this.applyLayout(node);
+      }
+      node.children.forEach(visit);
+    };
+    visit(this._root);
+  }
+
+  /** Make what a split shows its user's sizes, before they are resized by hand. */
+  private keepShownSizes(node: SplitNode): void {
+    if (!node.shown) return;
+    node.sizes = node.shown;
+    node.shown = undefined;
   }
 
   private get _focusedIframeId(): string | null { return this.__focusedIframeId; }
@@ -1076,6 +1123,7 @@ export class SplitViewTree {
           shrinkIdx = idx - 1;
         }
 
+        this.keepShownSizes(parent);
         const transfer = Math.min(step, parent.sizes[shrinkIdx] - 0.05);
         if (transfer <= 0) return false;
 
@@ -1214,6 +1262,7 @@ export class SplitViewTree {
 
       node.dividers[d].addEventListener('mousedown', (e) => {
         e.preventDefault();
+        this.keepShownSizes(node);
         const startPos = node.direction === 'vertical' ? e.clientX : e.clientY;
         const startSizeLeft = node.sizes[dividerIdx];
         const startSizeRight = node.sizes[dividerIdx + 1];
@@ -1269,9 +1318,10 @@ export class SplitViewTree {
     const totalDividerPx = (N - 1) * dividerPx;
     const perChildDividerPx = totalDividerPx / N;
 
+    const sizes = node.shown?.length === N ? node.shown : node.sizes;
     for (let i = 0; i < N; i++) {
       const child = node.children[i];
-      const pct = node.sizes[i] * 100;
+      const pct = sizes[i] * 100;
       child.container.style.flex = `0 0 calc(${pct}% - ${perChildDividerPx}px)`;
     }
   }

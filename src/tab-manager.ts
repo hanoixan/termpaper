@@ -991,4 +991,9 @@ export class TabManager {
       for (const leaf of leaves) fn(leaf.terminal, leaf);
     }
   }
+
+  /** Re-apply the focused pane's minimum size in every tab, after the settings changed. */
+  applyFocusSizes(): void {
+    for (const tab of this.tabs.values()) tab.viewTree.applyFocusSizes();
+  }
 }

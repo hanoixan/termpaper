@@ -147,11 +147,14 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 | Brightness override | Slider | 0% -- 100% | 0% |
 | Pane bar height | Slider | 1px -- 48px | 18px |
 | Show pane bar only on hover | Checkbox | On / Off | Off |
+| Focused pane min width | Slider | Off, 5% -- 95% | Off |
+| Focused pane min height | Slider | Off, 5% -- 95% | Off |
 
 - **Window opacity** controls the overall window transparency (see through to the desktop).
 - **Background image** is displayed behind the terminal text. The **Background image opacity** slider controls how visible the image is; it is disabled when no image is set.
 - **Temperature** shifts the hue of all ANSI colors and the default text color.
 - **Saturation** and **Brightness** overrides boost the saturation and brightness of all terminal colors toward their maximum.
+- **Focused pane min width** and **min height** show the focused pane at least that share of the tab's width and height, shrinking the other panes to make room, while it has focus. Your own split sizes are kept: they come back when focus moves, and they are what is saved. Dragging a divider (or resizing from the keyboard) while a pane is enlarged makes the sizes you see your own.
 
 Settings are saved automatically and persist across sessions.
 

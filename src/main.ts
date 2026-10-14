@@ -61,6 +61,7 @@ async function main() {
       leaf.fit();
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);
+    tabManager.applyFocusSizes();
     settingsPanel.loadValues(settings);
   });
 
