@@ -1,3 +1,6 @@
+# temp files
+tmp/
+
 # Dependencies
 node_modules/
 
