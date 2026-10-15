@@ -168,6 +168,8 @@ export class SegmentManager {
     screen.appendChild(wrapper);
 
     const reposition = () => {
+      // Read per call: the row height changes with the pane's font size.
+      const rowHeight = this.getRowHeight();
       const entry = this.iframes.get(id);
       if (entry?.maximized) {
         wrapper.style.display = 'block';
@@ -323,7 +325,10 @@ export class SegmentManager {
     const screen = this.root.querySelector('.xterm-screen');
     const widthPx = screen ? screen.clientWidth : 0;
     const viewport = this.root.querySelector('.xterm-viewport');
-    const heightPx = viewport ? viewport.clientHeight : 0;
+    // The viewport spans the .xterm element's padding box; report only the text area.
+    const xterm = this.root.querySelector<HTMLElement>('.xterm');
+    const padding = xterm ? (parseFloat(xterm.style.paddingTop) || 0) + (parseFloat(xterm.style.paddingBottom) || 0) : 0;
+    const heightPx = viewport ? Math.max(0, viewport.clientHeight - padding) : 0;
     return { widthPx, heightPx };
   }
 

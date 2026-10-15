@@ -2,9 +2,29 @@ import { invoke } from '@tauri-apps/api/core';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { SplitViewTree, ViewLeaf } from './split-view';
-import { TabDragController } from './tab-drag';
+import { SplitViewTree, ViewLeaf, spawnSession } from './split-view';
+import { SCROLLBACK_LINES } from './scrollback';
+import type { LeafOptions, SpawnedSession } from './split-view';
+import { paneLayouts, spawnCwd } from './layout';
+import type { TabLayout } from './layout';
+import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-drag';
 import { getSettings } from './settings';
+import { listShells } from './shell-picker';
+import { tabLabel, tabTooltipRows } from './titles';
+
+export type NewButtonMode = 'tab' | 'window';
+
+/**
+ * Point the shared shell dropdown at the + (new tab) or [+] (new window)
+ * button: it opens under that button, and its items act on `data-mode`.
+ */
+export function setNewDropdownMode(mode: NewButtonMode): void {
+  const dropdown = document.getElementById('titlebar-new-dropdown');
+  const button = document.getElementById(mode === 'tab' ? 'titlebar-new-tab' : 'titlebar-new-window');
+  if (!dropdown || !button) return;
+  dropdown.dataset.mode = mode;
+  dropdown.style.left = `${button.offsetLeft}px`;
+}
 
 interface TabSession {
   id: string;
@@ -34,24 +54,34 @@ export class TabManager {
   private externalDropIndex: number | null = null;
   private _tabBarFocused = false;
   private _tabFocusHandler: ((e: KeyboardEvent) => void) | null = null;
-  private _plusButtonFocused = false;
+  /** Which new-tab/new-window button has keyboard focus in tab focus mode. */
+  private _newButtonFocused: NewButtonMode | null = null;
   private _dropdownOpen = false;
   private _dropdownSelectedIndex = -1;
   private newTabBtn: HTMLElement | null = null;
+  private newWindowBtn: HTMLElement | null = null;
   private newTabDropdown: HTMLElement | null = null;
   private _activityAnimating = false;
+  private tooltipEl: HTMLElement | null = null;
+  private tooltipTimer: ReturnType<typeof setTimeout> | null = null;
+  private tooltipTabId: string | null = null;
+  /** "Save Window as Preset…" was chosen in a pane menu at (x, y). */
+  onSavePresetRequested: ((x: number, y: number) => void) | null = null;
+  /** "Save Tab as Template…" was chosen in a pane menu at (x, y), for the tab `layout`. */
+  onSaveTemplateRequested: ((x: number, y: number, layout: TabLayout) => void) | null = null;
 
   constructor(root: HTMLElement, tabBar: HTMLElement) {
     this.root = root;
     this.tabBar = tabBar;
     this.newTabBtn = document.getElementById('titlebar-new-tab');
+    this.newWindowBtn = document.getElementById('titlebar-new-window');
     this.newTabDropdown = document.getElementById('titlebar-new-dropdown');
 
     const sourceLabel = getCurrentWindow().label;
 
     this.dragController = new TabDragController(tabBar, {
       onReorder: (from, to) => this.reorderTab(from, to),
-      onTearOff: (sessionId, screenX, screenY) => this.tearOffTab(sessionId, screenX, screenY),
+      onTearOff: (sessionId, screenX, screenY, anchor) => this.tearOffTab(sessionId, screenX, screenY, anchor),
       canTearOff: () => true,
       onDragMove: (sessionId, screenX, screenY) => {
         const tab = this.tabs.get(sessionId);
@@ -72,29 +102,94 @@ export class TabManager {
   }
 
   async createTab(shellPath: string | null, shellName: string): Promise<void> {
-    const sessionResult = await invoke<{ session_id: string; use_tcp: boolean } | string>(
-      'create_session',
-      { shell: shellPath },
-    );
+    const paneId = crypto.randomUUID();
+    const { sessionId, useTcp } = await spawnSession(shellPath, { paneId });
+    this._setupTab(sessionId, shellName, useTcp, (tree, container) => {
+      tree.createLeaf(sessionId, useTcp, container, shellPath, { paneId });
+    });
+  }
 
-    let sessionId: string;
-    let useTcp: boolean;
-    if (typeof sessionResult === 'string') {
-      sessionId = sessionResult;
-      useTcp = true;
-    } else {
-      sessionId = sessionResult.session_id;
-      useTcp = sessionResult.use_tcp;
+  /** Take over a running session from another window, keeping its pane id and configuration. */
+  async adoptSession(sessionId: string, shellName: string, useTcp: boolean, insertBeforeIndex?: number): Promise<void> {
+    let shellPath: string | null = null;
+    const opts: LeafOptions = {};
+    try {
+      const meta = JSON.parse((await invoke<string | null>('get_session_meta', { sessionId })) ?? 'null');
+      if (meta && typeof meta === 'object') {
+        shellPath = typeof meta.shell === 'string' ? meta.shell : null;
+        if (typeof meta.paneId === 'string') opts.paneId = meta.paneId;
+        opts.startCwd = typeof meta.startCwd === 'string' ? meta.startCwd : null;
+        opts.command = typeof meta.command === 'string' ? meta.command : null;
+      }
+    } catch (e) {
+      console.warn('[TAB] No pane details for adopted session:', e);
     }
-
-    this._setupTab(sessionId, shellName, useTcp, shellPath);
+    this._setupTab(sessionId, shellName, useTcp, (tree, container) => {
+      tree.createLeaf(sessionId, useTcp, container, shellPath, opts);
+    }, insertBeforeIndex);
   }
 
-  adoptSession(sessionId: string, shellName: string, useTcp: boolean, insertBeforeIndex?: number): void {
-    this._setupTab(sessionId, shellName, useTcp, null, insertBeforeIndex);
+  /** The tabs, in tab-bar order, as saved in session and preset files. */
+  captureTabs(): { tabs: TabLayout[]; activeTab: number } {
+    const tabs: TabLayout[] = [];
+    let activeTab = 0;
+    for (const el of this.tabBar.querySelectorAll<HTMLElement>('.titlebar-tab')) {
+      const tab = this.tabs.get(el.dataset.sessionId ?? '');
+      const root = tab?.viewTree.captureLayout();
+      if (!tab || !root) continue;
+      if (tab.id === this.activeTabId) activeTab = tabs.length;
+      tabs.push({ shellName: tab.shellName, title: tab.tabLabel.textContent || tab.shellName, focusedPane: tab.viewTree.focusedLeaf?.paneId ?? null, root });
+    }
+    return { tabs, activeTab };
   }
 
-  private _setupTab(sessionId: string, shellName: string, useTcp: boolean, shellPath: string | null = null, insertBeforeIndex?: number): void {
+  /**
+   * Open saved tabs: spawn every pane's shell in its folder, rebuild the
+   * splits, and write each pane's saved history above its new prompt.
+   * `runCommands` types each pane's initial command once its shell is up.
+   */
+  async restoreTabs(tabs: TabLayout[], activeTab: number, scrollback: Record<string, string>, runCommands: boolean): Promise<void> {
+    const ids: string[] = [];
+    for (const tab of tabs) {
+      const panes = paneLayouts(tab.root);
+      const spawned = await Promise.all(panes.map((pane) =>
+        spawnSession(pane.shell, { paneId: pane.id, cwd: spawnCwd(pane), startCwd: pane.startCwd, command: pane.command })));
+      const sessions = new Map<string, SpawnedSession>(panes.map((pane, i) => [pane.id, spawned[i]]));
+      // A tab is keyed by its first pane's session, as for a new tab.
+      const { sessionId, useTcp } = spawned[0];
+      this._setupTab(sessionId, tab.shellName, useTcp, (tree) => {
+        tree.buildLayout(tab.root, sessions, scrollback, runCommands);
+        if (tab.focusedPane) tree.focusPane(tab.focusedPane);
+      });
+      ids.push(sessionId);
+    }
+    if (ids[activeTab]) this.switchTab(ids[activeTab]);
+  }
+
+  /**
+   * Each pane's buffer, serialized with colours, by pane id. With
+   * `changedOnly`, null unless some pane had output since the last collection.
+   */
+  collectScrollback(changedOnly: boolean): Record<string, string> | null {
+    const leaves = Array.from(this.tabs.values()).flatMap((tab) => tab.viewTree.getAllLeaves());
+    if (changedOnly && !leaves.some((leaf) => leaf.outputSinceSnapshot)) return null;
+    const scrollback: Record<string, string> = {};
+    for (const leaf of leaves) {
+      try {
+        scrollback[leaf.paneId] = leaf.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
+        leaf.outputSinceSnapshot = false;
+      } catch (e) {
+        console.warn('[TAB] Could not serialize pane:', e);
+      }
+    }
+    return scrollback;
+  }
+
+  get tabCount(): number {
+    return this.tabs.size;
+  }
+
+  private _setupTab(sessionId: string, shellName: string, useTcp: boolean, init: (tree: SplitViewTree, container: HTMLElement) => void, insertBeforeIndex?: number): void {
     // Create container div (hidden initially)
     const container = document.createElement('div');
     container.style.display = 'none';
@@ -121,6 +216,9 @@ export class TabManager {
         this.updateTabTitle(sessionId);
       },
       onLeafTitleChanged: () => {
+        this.updateTabTitle(sessionId);
+      },
+      onFocusedLeafChanged: () => {
         this.updateTabTitle(sessionId);
       },
       onLeafActivity: (_leaf, data) => {
@@ -159,8 +257,15 @@ export class TabManager {
       this.closeTab(sessionId);
     };
 
-    // Create initial leaf
-    viewTree.createLeaf(sessionId, useTcp, container, shellPath);
+    viewTree.onSavePreset = (x, y) => this.onSavePresetRequested?.(x, y);
+    viewTree.onSaveTemplate = (x, y) => {
+      const root = viewTree.captureLayout();
+      if (!root) return;
+      const shellName = this.tabs.get(sessionId)?.shellName ?? 'Terminal';
+      this.onSaveTemplateRequested?.(x, y, { shellName, focusedPane: viewTree.focusedLeaf?.paneId ?? null, root });
+    };
+
+    init(viewTree, container);
 
     // Build tab DOM element
     const tabEl = document.createElement('div');
@@ -217,6 +322,12 @@ export class TabManager {
     tabEl.addEventListener('click', () => {
       this.switchTab(sessionId);
     });
+
+    tabEl.addEventListener('mouseenter', (e) => {
+      if (e.buttons === 0) this.scheduleTabTooltip(sessionId, tabEl);
+    });
+    tabEl.addEventListener('mouseleave', () => this.hideTabTooltip());
+    tabEl.addEventListener('mousedown', () => this.hideTabTooltip());
 
     if (insertBeforeIndex !== undefined) {
       const existingTabs = this.tabBar.querySelectorAll('.titlebar-tab');
@@ -403,7 +514,7 @@ export class TabManager {
     return leaves;
   }
 
-  async tearOffTab(sessionId: string, screenX: number, screenY: number): Promise<void> {
+  async tearOffTab(sessionId: string, screenX: number, screenY: number, anchor: TearOffAnchor): Promise<void> {
     const tab = this.tabs.get(sessionId);
     if (!tab) return;
 
@@ -442,15 +553,16 @@ export class TabManager {
 
     if (!accepted) {
       const label = `termpaper-${Date.now()}`;
-      const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shell=${encodeURIComponent(shellName)}&useTcp=${useTcp}`;
+      const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shellName=${encodeURIComponent(shellName)}&useTcp=${useTcp}`;
+      const origin = tearOffWindowOrigin(screenX, screenY, anchor);
 
       new WebviewWindow(label, {
         url: `index.html${adoptParams}`,
         title: 'Termpaper',
         width: 800,
         height: 600,
-        x: screenX - 400,
-        y: screenY - 18,
+        x: origin.x,
+        y: origin.y,
         decorations: false,
       });
     }
@@ -458,6 +570,24 @@ export class TabManager {
     if (wasLastTab) {
       getCurrentWindow().close();
     }
+  }
+
+  /** Open a new window, offset from this one, whose first tab runs `shellPath`. */
+  async createWindow(shellPath: string, shellName: string): Promise<void> {
+    const win = getCurrentWindow();
+    const scale = await win.scaleFactor();
+    const pos = await win.outerPosition();
+    const size = await win.outerSize();
+    const params = new URLSearchParams({ shell: shellPath, shellName });
+    new WebviewWindow(`termpaper-${Date.now()}`, {
+      url: `index.html?${params}`,
+      title: 'Termpaper',
+      width: size.width / scale,
+      height: size.height / scale,
+      x: pos.x / scale + 32,
+      y: pos.y / scale + 32,
+      decorations: false,
+    });
   }
 
   enterTabFocusMode(): void {
@@ -500,11 +630,11 @@ export class TabManager {
         return;
       }
 
-      // Enter on + button (no Alt needed)
-      if (e.key === 'Enter' && this._plusButtonFocused) {
+      // Enter on + or [+] button (no Alt needed)
+      if (e.key === 'Enter' && this._newButtonFocused) {
         e.preventDefault();
         e.stopPropagation();
-        this.openDropdown();
+        this.openDropdown(this._newButtonFocused);
         return;
       }
 
@@ -514,11 +644,15 @@ export class TabManager {
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
         e.stopPropagation();
-        if (this._plusButtonFocused) {
-          if (e.key === 'ArrowLeft') {
+        if (this._newButtonFocused === 'window') {
+          // ArrowLeft from [+] → +; ArrowRight is a no-op
+          if (e.key === 'ArrowLeft') this.focusNewButton('tab');
+        } else if (this._newButtonFocused === 'tab') {
+          if (e.key === 'ArrowRight') {
+            this.focusNewButton('window');
+          } else {
             // Move from + button back to last tab
-            this._plusButtonFocused = false;
-            this.newTabBtn?.classList.remove('tab-focused');
+            this.focusNewButton(null);
             const tabEls = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
             const lastTab = tabEls[tabEls.length - 1];
             if (lastTab) {
@@ -530,7 +664,6 @@ export class TabManager {
               }
             }
           }
-          // ArrowRight when on + button → no-op
         } else if (e.key === 'ArrowRight') {
           // Check if on last tab → move to + button
           const tabEls = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
@@ -538,8 +671,7 @@ export class TabManager {
           if (currentIdx === tabEls.length - 1) {
             // Focus + button
             this.tabBar.querySelectorAll('.tab-focused').forEach((el) => el.classList.remove('tab-focused'));
-            this._plusButtonFocused = true;
-            this.newTabBtn?.classList.add('tab-focused');
+            this.focusNewButton('tab');
           } else {
             this.switchToAdjacentTab(1);
           }
@@ -561,10 +693,9 @@ export class TabManager {
 
     // Remove visual indicator
     this.tabBar.querySelectorAll('.tab-focused').forEach((el) => el.classList.remove('tab-focused'));
-    this.newTabBtn?.classList.remove('tab-focused');
 
-    // Clean up plus button / dropdown state
-    this._plusButtonFocused = false;
+    // Clean up new-tab/new-window button and dropdown state
+    this.focusNewButton(null);
     this.closeDropdown();
 
     if (this._tabFocusHandler) {
@@ -608,8 +739,15 @@ export class TabManager {
     }
   }
 
-  private openDropdown(): void {
+  private focusNewButton(which: NewButtonMode | null): void {
+    this._newButtonFocused = which;
+    this.newTabBtn?.classList.toggle('tab-focused', which === 'tab');
+    this.newWindowBtn?.classList.toggle('tab-focused', which === 'window');
+  }
+
+  private openDropdown(mode: NewButtonMode): void {
     if (!this.newTabDropdown) return;
+    setNewDropdownMode(mode);
     this.newTabDropdown.classList.add('open');
     this._dropdownOpen = true;
     this._dropdownSelectedIndex = 0;
@@ -624,9 +762,16 @@ export class TabManager {
     this.newTabDropdown.querySelectorAll('.dropdown-item-focused').forEach((el) => el.classList.remove('dropdown-item-focused'));
   }
 
+  /** Dropdown items shown for the current mode (presets show only for a new window). */
+  private visibleDropdownItems(): HTMLElement[] {
+    if (!this.newTabDropdown) return [];
+    return Array.from(this.newTabDropdown.querySelectorAll<HTMLElement>('.dropdown-item'))
+      .filter((el) => el.getClientRects().length > 0);
+  }
+
   private navigateDropdown(delta: number): void {
     if (!this.newTabDropdown) return;
-    const items = this.newTabDropdown.querySelectorAll('.dropdown-item');
+    const items = this.visibleDropdownItems();
     if (items.length === 0) return;
     this._dropdownSelectedIndex += delta;
     if (this._dropdownSelectedIndex < 0) this._dropdownSelectedIndex = items.length - 1;
@@ -636,7 +781,8 @@ export class TabManager {
 
   private updateDropdownHighlight(): void {
     if (!this.newTabDropdown) return;
-    const items = this.newTabDropdown.querySelectorAll('.dropdown-item');
+    const items = this.visibleDropdownItems();
+    this.newTabDropdown.querySelectorAll('.dropdown-item-focused').forEach((el) => el.classList.remove('dropdown-item-focused'));
     items.forEach((el, i) => {
       el.classList.toggle('dropdown-item-focused', i === this._dropdownSelectedIndex);
     });
@@ -644,8 +790,8 @@ export class TabManager {
 
   private selectDropdownItem(): void {
     if (!this.newTabDropdown) return;
-    const items = this.newTabDropdown.querySelectorAll('.dropdown-item');
-    const selected = items[this._dropdownSelectedIndex] as HTMLElement | undefined;
+    const items = this.visibleDropdownItems();
+    const selected = items[this._dropdownSelectedIndex];
     if (selected) {
       selected.click();
     }
@@ -671,14 +817,70 @@ export class TabManager {
     return prefix + '\u2026' + tail;
   }
 
+  private scheduleTabTooltip(tabId: string, tabEl: HTMLElement): void {
+    this.hideTabTooltip();
+    this.tooltipTabId = tabId;
+    this.tooltipTimer = setTimeout(async () => {
+      const rows = await this.tooltipRowsFor(tabId);
+      if (this.tooltipTabId !== tabId || !rows || !tabEl.isConnected) return;
+      this.showTabTooltip(rows, tabEl);
+    }, 400);
+  }
+
+  private async tooltipRowsFor(tabId: string): Promise<[string, string][] | null> {
+    const tab = this.tabs.get(tabId);
+    if (!tab?.viewTree.root) return null;
+    const leaf = tab.viewTree.focusedLeaf ?? tab.viewTree.findFirstLeaf(tab.viewTree.root);
+    if (!leaf) return null;
+    let shell = tab.shellName;
+    if (leaf.shellPath) {
+      const path = leaf.shellPath.toLowerCase();
+      shell = (await listShells()).find((s) => s.path.toLowerCase() === path)?.name ?? leaf.shellPath;
+    }
+    return tabTooltipRows({ shell, cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
+  }
+
+  private showTabTooltip(rows: [string, string][], tabEl: HTMLElement): void {
+    if (!this.tooltipEl) {
+      this.tooltipEl = document.createElement('div');
+      this.tooltipEl.className = 'tab-tooltip';
+      document.body.appendChild(this.tooltipEl);
+    }
+    const tip = this.tooltipEl;
+    tip.replaceChildren(...rows.map(([label, value]) => {
+      const row = document.createElement('div');
+      const name = document.createElement('span');
+      name.className = 'tab-tooltip-label';
+      name.textContent = label;
+      row.append(name, value);
+      return row;
+    }));
+    // Measure before placing: below the tab, kept inside the window.
+    tip.style.visibility = 'hidden';
+    tip.hidden = false;
+    const tabRect = tabEl.getBoundingClientRect();
+    const left = Math.max(4, Math.min(tabRect.left, window.innerWidth - tip.offsetWidth - 4));
+    tip.style.left = `${left}px`;
+    tip.style.top = `${tabRect.bottom + 4}px`;
+    tip.style.visibility = '';
+  }
+
+  private hideTabTooltip(): void {
+    if (this.tooltipTimer) clearTimeout(this.tooltipTimer);
+    this.tooltipTimer = null;
+    this.tooltipTabId = null;
+    if (this.tooltipEl) this.tooltipEl.hidden = true;
+  }
+
   private updateTabTitle(tabId: string): void {
     const tab = this.tabs.get(tabId);
     if (!tab?.viewTree.root) return;
 
-    const leaf = tab.viewTree.findFirstLeaf(tab.viewTree.root);
+    // The tab shows the focused pane's title, so any pane can title its tab.
+    const leaf = tab.viewTree.focusedLeaf ?? tab.viewTree.findFirstLeaf(tab.viewTree.root);
     if (!leaf) return;
 
-    const raw = leaf.tabTitle ?? leaf.windowTitle ?? tab.shellName;
+    const raw = tabLabel({ shell: tab.shellName, cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
     tab.tabLabel.textContent = this.truncateTabTitle(raw);
     tab.tabShellLabel.textContent = tab.shellName;
   }
@@ -788,5 +990,10 @@ export class TabManager {
       const leaves = tab.viewTree.getAllLeaves();
       for (const leaf of leaves) fn(leaf.terminal, leaf);
     }
+  }
+
+  /** Re-apply the focused pane's minimum size in every tab, after the settings changed. */
+  applyFocusSizes(): void {
+    for (const tab of this.tabs.values()) tab.viewTree.applyFocusSizes();
   }
 }

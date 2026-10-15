@@ -1,8 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { ITheme } from '@xterm/xterm';
+import { stableStringify } from './layout';
 
 export interface Settings {
-  retainWindowPositions: boolean;
+  /** Reopen the last windows, tabs and panes (with their scrollback) on start. */
+  restoreSession: boolean;
   windowOpacity: number;
   backgroundColor: string;
   backgroundImagePath: string;
@@ -13,10 +15,24 @@ export interface Settings {
   overrideBrightness: number;
   showTabActivity: boolean;
   spawnBehavior: string;
+  terminalPadding: number;
+  fontFamily: string;
+  fontSize: number;
+  equalizePanes: boolean;
+  /** Height in px of the bar at the top of each pane; 1 is a bare line. */
+  paneHeaderHeight: number;
+  /** Show the pane bar only while the mouse is over the pane. */
+  paneHeaderHoverOnly: boolean;
+  /** Smallest width the focused pane is shown at, in percent of the tab; 0 is off. */
+  focusMinWidth: number;
+  /** Smallest height the focused pane is shown at, in percent of the tab; 0 is off. */
+  focusMinHeight: number;
+  /** Rows in the live strip shown while a pane is scrolled back; 0 is off. */
+  miniSplitRows: number;
 }
 
 const DEFAULTS: Settings = {
-  retainWindowPositions: false,
+  restoreSession: true,
   windowOpacity: 100,
   backgroundColor: '#1e1e2e',
   backgroundImagePath: '',
@@ -27,23 +43,58 @@ const DEFAULTS: Settings = {
   overrideBrightness: 0,
   showTabActivity: true,
   spawnBehavior: 'newWindow',
+  terminalPadding: 8,
+  fontFamily: 'Cascadia Code',
+  fontSize: 14,
+  equalizePanes: false,
+  paneHeaderHeight: 18,
+  paneHeaderHoverOnly: false,
+  focusMinWidth: 0,
+  focusMinHeight: 0,
+  miniSplitRows: 6,
 };
 
 let current: Settings = { ...DEFAULTS };
 
+/** Settings from a file's text: known keys over the defaults. Throws if it isn't a JSON object. */
+export function parseSettings(raw: string): Settings {
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('settings.json is not an object');
+  const merged: Settings = { ...DEFAULTS };
+  for (const key of Object.keys(DEFAULTS) as (keyof Settings)[]) {
+    if (key in parsed && typeof parsed[key] === typeof DEFAULTS[key]) (merged as any)[key] = parsed[key];
+  }
+  return merged;
+}
+
 export async function loadSettings(): Promise<Settings> {
   try {
-    const raw = await invoke<string>('read_settings');
-    const parsed = JSON.parse(raw);
-    current = { ...DEFAULTS, ...parsed };
+    current = parseSettings(await invoke<string>('read_settings'));
   } catch {
     current = { ...DEFAULTS };
   }
   return current;
 }
 
+/**
+ * Re-read settings.json after it changed on disk (edited by hand, or saved by
+ * another window) and apply it if it differs. A file that doesn't parse is
+ * ignored, so a half-typed edit never resets anything.
+ */
+export async function reloadSettings(): Promise<void> {
+  let next: Settings;
+  try {
+    next = parseSettings(await invoke<string>('read_settings'));
+  } catch {
+    return;
+  }
+  if (stableStringify(next) === stableStringify(current)) return;
+  current = next;
+  applyAll();
+}
+
 export async function saveSettings(): Promise<void> {
-  await invoke('write_settings', { data: JSON.stringify(current) });
+  await invoke('write_settings', { data: stableStringify(current) });
 }
 
 export function getSettings(): Settings {

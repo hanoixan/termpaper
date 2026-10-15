@@ -1,4 +1,5 @@
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize, Child};
+use base64::Engine;
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write, BufWriter};
 use std::net::{TcpListener, TcpStream};
@@ -16,6 +17,9 @@ pub struct PtySession {
     /// PTY output reader, held until the frontend has registered the session
     /// and calls `start_session_output`; anything emitted earlier would be dropped.
     pub pending_reader: Option<Box<dyn Read + Send>>,
+    /// Opaque frontend description of the pane (id, shell, start folder,
+    /// command), kept so a window that adopts this session can recover it.
+    pub meta: Option<String>,
     input_streams: Arc<Mutex<HashMap<String, BufWriter<TcpStream>>>>,
     pending_input: Arc<Mutex<HashMap<String, Vec<Vec<u8>>>>>,
 }
@@ -41,10 +45,53 @@ impl PtySession {
     }
 }
 
+/// PowerShell prompt wrapper that prefixes each prompt with OSC 9;9 and the
+/// current filesystem path. It runs after the profile, so it wraps whatever
+/// prompt the profile set, and does nothing if the profile already did this.
+const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
+  $global:__termpaperPrompt = $function:prompt
+  function global:prompt {
+    $loc = $executionContext.SessionState.Path.CurrentLocation
+    $osc = if ($loc.Provider.Name -eq 'FileSystem') { "$([char]27)]9;9;`"$($loc.ProviderPath)`"$([char]27)\" } else { '' }
+    $osc + (& $global:__termpaperPrompt)
+  }
+}"#;
+
+/// Arguments and environment variables that make cmd and PowerShell report
+/// their working directory (OSC 9;9) at every prompt, which neither does by
+/// default. `prompt_env` is the inherited `PROMPT` variable. Other shells get
+/// nothing; they are expected to send OSC 7 themselves.
+pub fn cwd_report_setup(shell: &str, prompt_env: Option<&str>) -> (Vec<String>, Vec<(String, String)>) {
+    let stem = std::path::Path::new(shell)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match stem.as_str() {
+        "cmd" => {
+            let base = prompt_env.unwrap_or("$P$G");
+            if base.contains("]9;9;") {
+                return (Vec::new(), Vec::new());
+            }
+            (Vec::new(), vec![("PROMPT".to_string(), format!("$E]9;9;$P$E\\{base}"))])
+        }
+        "powershell" | "pwsh" => {
+            let utf16: Vec<u8> = POWERSHELL_CWD_REPORT
+                .encode_utf16()
+                .flat_map(|unit| unit.to_le_bytes())
+                .collect();
+            let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
+            (vec!["-NoExit".to_string(), "-EncodedCommand".to_string(), encoded], Vec::new())
+        }
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
 pub fn spawn_shell(
     shell: &str,
     rows: u16,
     cols: u16,
+    cwd: Option<&str>,
+    extra_env: &[(String, String)],
 ) -> Result<(PtySession, Box<dyn Read + Send>, bool), Box<dyn std::error::Error>> {
     let use_tcp = std::env::var("TERMPAPER_USE_TCP").is_ok();
 
@@ -60,6 +107,15 @@ pub fn spawn_shell(
     let pending_input: Arc<Mutex<HashMap<String, Vec<Vec<u8>>>>> = Arc::new(Mutex::new(HashMap::new()));
 
     let mut cmd = CommandBuilder::new(shell);
+    let (args, env) = cwd_report_setup(shell, std::env::var("PROMPT").ok().as_deref());
+    cmd.args(&args);
+    for (key, value) in env.iter().chain(extra_env) {
+        cmd.env(key, value);
+    }
+    // A folder that no longer exists falls back to the default rather than failing the spawn.
+    if let Some(dir) = cwd.filter(|d| std::path::Path::new(d).is_dir()) {
+        cmd.cwd(dir);
+    }
 
     if use_tcp {
         // Legacy TCP mode: bind listener, set env var
@@ -130,6 +186,7 @@ pub fn spawn_shell(
             opted_in: false,
             use_tcp,
             pending_reader: None,
+            meta: None,
             input_streams,
             pending_input,
         },
@@ -224,6 +281,39 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
+    fn cmd_prompt_gets_cwd_report_prefix() {
+        let (args, env) = cwd_report_setup("C:\\Windows\\System32\\CMD.EXE", None);
+        assert!(args.is_empty());
+        assert_eq!(env, vec![("PROMPT".to_string(), "$E]9;9;$P$E\\$P$G".to_string())]);
+    }
+
+    #[test]
+    fn cmd_keeps_an_inherited_prompt() {
+        let (_, env) = cwd_report_setup("cmd.exe", Some("[$T] $P$G"));
+        assert_eq!(env[0].1, "$E]9;9;$P$E\\[$T] $P$G");
+        let (_, env) = cwd_report_setup("cmd.exe", Some(&env[0].1.clone()));
+        assert!(env.is_empty(), "already reporting, so left alone");
+    }
+
+    #[test]
+    fn powershell_gets_an_encoded_prompt_wrapper() {
+        for shell in ["powershell.exe", "C:\\Program Files\\PowerShell\\7\\pwsh.exe"] {
+            let (args, env) = cwd_report_setup(shell, None);
+            assert!(env.is_empty());
+            assert_eq!(&args[..2], &["-NoExit", "-EncodedCommand"]);
+            let bytes = base64::engine::general_purpose::STANDARD.decode(&args[2]).unwrap();
+            let units: Vec<u16> = bytes.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            assert_eq!(String::from_utf16(&units).unwrap(), POWERSHELL_CWD_REPORT);
+        }
+    }
+
+    #[test]
+    fn other_shells_are_left_alone() {
+        assert_eq!(cwd_report_setup("bash.exe", None), (Vec::new(), Vec::new()));
+        assert_eq!(cwd_report_setup("/bin/zsh", Some("$P$G")), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
     fn read_loop_works_without_tokio_runtime() {
         // This test verifies that the read loop runs on a plain std::thread.
         // The original bug used tokio::task::spawn_blocking, which panics
@@ -250,5 +340,67 @@ mod tests {
 
         assert_eq!(&*received.lock().unwrap(), data);
         assert!(*exited.lock().unwrap());
+    }
+}
+
+/// End-to-end: each Windows shell started through `spawn_shell` reports its
+/// working directory with OSC 9;9 after a `cd`, with no profile changes.
+#[cfg(all(test, windows))]
+mod cwd_report_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    fn reports_cwd_after_cd(shell: &str, cd: &str) {
+        let (mut session, mut reader, _) = spawn_shell(shell, 24, 80, None, &[]).expect("spawn");
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let out_reader = out.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 { break; }
+                out_reader.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        });
+
+        let want = "\x1b]9;9;";
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut answered_dsr = false;
+        let mut sent_cd = false;
+        let mut found = false;
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            let text = String::from_utf8_lossy(&out.lock().unwrap()).to_string();
+            if !answered_dsr && text.contains("\x1b[6n") {
+                session.writer.write_all(b"\x1b[1;1R").unwrap();
+                session.writer.flush().unwrap();
+                answered_dsr = true;
+            }
+            if !sent_cd && Instant::now() + Duration::from_secs(14) < deadline {
+                continue;
+            }
+            if !sent_cd {
+                session.writer.write_all(cd.as_bytes()).unwrap();
+                session.writer.flush().unwrap();
+                sent_cd = true;
+            }
+            if text.split(want).skip(1).any(|rest| rest.trim_start_matches('"').to_lowercase().starts_with("c:\\windows")) {
+                found = true;
+                break;
+            }
+        }
+        let _ = session.child.kill();
+        let text = String::from_utf8_lossy(&out.lock().unwrap()).to_string();
+        assert!(found, "{shell}: no OSC 9;9 for C:\\Windows in output: {text:?}");
+    }
+
+    #[test]
+    fn cmd_reports_cwd() {
+        reports_cwd_after_cd("cmd.exe", "cd /d C:\\Windows\r");
+    }
+
+    #[test]
+    fn powershell_reports_cwd() {
+        reports_cwd_after_cd("powershell.exe", "Set-Location C:\\Windows\r");
     }
 }

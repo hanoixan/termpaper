@@ -73,6 +73,18 @@ Removing the last pane in a tab closes the tab.
 
 The focused pane shows a dotted border outline. Clicking or navigating to a pane focuses it.
 
+### Pane Bar
+
+Each pane has a bar along its top showing its title (the title its shell set, else its current folder, else the shell name) and an activity glyph that flashes when output arrives and fades over 30 seconds. Its height is set in Settings (**Pane bar height**, 1-48px); the text scales with the height and is hidden when it can't fit, leaving a plain 1px line at the smallest. **Show pane bar only on hover** overlays it on the top of the pane while the mouse is over it, so the terminal keeps its full height.
+
+### Mini Split
+
+While a pane is scrolled back, by the mouse wheel or by moving the cursor up in [selection cursor mode](#selection-cursor-mode), a strip under a blue line at the bottom of the pane shows the bottom of the terminal, live, with the command line in view. Press **Alt+Down** to move into it and type commands there; the scrolled view stays where it is. **Alt+Up** goes back to the scrolled view, and **Escape** closes the strip and scrolls the pane to the bottom. The strip also closes whenever the pane is back at the bottom: wheeling down, leaving selection mode, or typing in the scrolled view. Wheeling over the strip scrolls the pane behind it. Its height is set in Settings (**Mini split rows**, 2-20, or Off).
+
+### Pane Settings
+
+Right-click a pane and choose **Pane Settings…** to set its shell, the folder it starts in, and a command typed into the shell once it starts. These apply the next time the pane starts (when the session is restored, or when it opens from a preset); the running shell is not restarted. The panel also has the pane bar height, which applies to every pane.
+
 ---
 
 ## Context Menu
@@ -88,6 +100,10 @@ Right-click anywhere in a terminal pane to open the context menu:
 | **New H Split** | Split pane horizontally (top/bottom) |
 | **New V Split** | Split pane vertically (left/right) |
 | **Remove View** | Close this pane (hidden if it is the only pane) |
+| *(separator)* | |
+| **Pane Settings…** | Shell, starting folder and initial command for this pane (see [Pane Settings](#pane-settings)) |
+| **Save Tab as Template…** | Save this pane's tab under a name (see [Tab Templates](#tab-templates)) |
+| **Save Window as Preset…** | Save this window's tabs and panes under a name (see [Presets](#presets)) |
 
 The menu closes when you click an item, click elsewhere, press Escape, or right-click again.
 
@@ -124,7 +140,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 
 | Setting | Type | Range | Default |
 |---------|------|-------|---------|
-| Retain window positions | Checkbox | On / Off | Off *(coming soon)* |
+| Restore windows and panes on start | Checkbox | On / Off | On |
 | Window opacity | Slider | 10% -- 100% | 100% |
 | Background color | Color picker | Any color | #1e1e2e |
 | Background image | File picker | Image file (png, jpg, gif, webp, bmp) | None |
@@ -133,13 +149,59 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 | Temperature | Slider | -1.0 -- +1.0 | 0 |
 | Saturation override | Slider | 0% -- 100% | 0% |
 | Brightness override | Slider | 0% -- 100% | 0% |
+| Pane bar height | Slider | 1px -- 48px | 18px |
+| Show pane bar only on hover | Checkbox | On / Off | Off |
+| Focused pane min width | Slider | Off, 5% -- 95% | Off |
+| Focused pane min height | Slider | Off, 5% -- 95% | Off |
+| Mini split rows | Slider | Off, 2 -- 20 | 6 |
 
 - **Window opacity** controls the overall window transparency (see through to the desktop).
 - **Background image** is displayed behind the terminal text. The **Background image opacity** slider controls how visible the image is; it is disabled when no image is set.
 - **Temperature** shifts the hue of all ANSI colors and the default text color.
 - **Saturation** and **Brightness** overrides boost the saturation and brightness of all terminal colors toward their maximum.
+- **Focused pane min width** and **min height** show the focused pane at least that share of the tab's width and height, shrinking the other panes to make room, while it has focus. Your own split sizes are kept: they come back when focus moves, and they are what is saved. Dragging a divider (or resizing from the keyboard) while a pane is enlarged makes the sizes you see your own.
 
 Settings are saved automatically and persist across sessions.
+
+---
+
+## Sessions, Presets, Templates and Config Files
+
+### Restoring the Last Session
+
+With **Restore windows and panes on start** on, Termpaper reopens the windows you had open last time: their positions and sizes, tabs, splits and split sizes, and each pane's shell. Each pane's shell starts again in the folder it last reported (or its configured starting folder), runs its initial command if it has one, and shows its saved history (up to 5,000 lines, with colours) above a dim **── restored ──** line. Running programs can't survive a restart, so only their output comes back; embedded iframes are not restored.
+
+Closing a window keeps it (closing its last tab discards it). At the next start, a dialog offers three choices:
+
+- **New Window** opens a fresh window. Saved windows are kept for next time, unless **Clear previous?** beside it is checked (it starts unchecked every time), in which case they are discarded.
+- **Restore Previous Windows** lists every saved window, with its tabs as they were labelled and how long ago it was in use, all checked. Uncheck the ones you no longer want and press **OK** (or Enter); the checked windows reopen and the unchecked ones are discarded.
+- **Cancel** (or Escape) quits Termpaper and leaves the saved windows as they were. Windows left open by a crash are listed too. Launching with `--shell` opens a fresh window instead.
+
+### Presets
+
+**Save Window as Preset…** in a pane's right-click menu asks for a name (letters, digits, spaces, `-` and `_`) and saves the window's tabs, splits, shells, starting folders, initial commands and size. Saving under an existing name asks you to press Enter again to replace it. Presets are listed under the shells in the **[+]** (new window) dropdown; choosing one opens a new window built from it, and the **×** beside it deletes it.
+
+### Tab Templates
+
+**Save Tab as Template…** in a pane's right-click menu saves the tab that pane is in (its splits, split sizes, shells, starting folders, initial commands and which pane has focus) under a name, with the same naming rules as presets. Templates are listed under the shells in both dropdowns: from **+** a template adds a new tab to this window, and from **[+]** it opens a new window holding that tab. The **×** beside a template deletes it.
+
+### Pane Ids
+
+Every pane has a stable id, kept across restarts and when its tab moves to another window. Its shell sees it as the environment variable `TERMPAPER_PANE_ID`, so a program can tell it is running in the same pane as before.
+
+### Config Files
+
+Everything is kept in the app data folder (`%APPDATA%\com.termpaper.app` on Windows):
+
+| File | Holds |
+|------|-------|
+| `settings.json` | The Settings panel's values |
+| `presets/<name>.json` | One saved preset |
+| `templates/<name>.json` | One saved tab template |
+| `session/<window id>.json` | A window's layout from the last session |
+| `session/<window id>.scrollback.json` | That window's pane history |
+
+The files are written with sorted keys and fixed indentation, so the same state always gives the same text and they diff and merge cleanly. `settings.json`, presets and templates can be edited by hand: open windows pick up a saved change within a second. A `settings.json` that doesn't parse is ignored until it does.
 
 ---
 
@@ -181,7 +243,7 @@ Navigate focus between panes using **Alt + Arrow Keys**.
 | `Alt+Left` | Focus pane to the left |
 | `Alt+Right` | Focus pane to the right |
 | `Alt+Up` | Focus pane above, or focus the bottom-most iframe in the current pane |
-| `Alt+Down` | Focus pane below |
+| `Alt+Down` | Focus pane below, or the [mini split](#mini-split) while the pane is scrolled back |
 
 If there is no neighbor pane in the given direction, `Alt+Up` enters [Tab Focus Mode](#tab-focus-mode).
 

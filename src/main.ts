@@ -1,11 +1,18 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { TabManager } from './tab-manager';
-import { loadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial } from './settings';
-import { loadWebgl } from './terminal';
+import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
+import { listShells } from './shell-picker';
+import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial } from './settings';
+import { loadWebgl, applyTerminalPadding, fontStack, paneFontSize } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import type { Settings } from './settings';
+import { applyPaneHeaderSettings } from './pane-header';
+import {
+  WindowSession, deletePreset, deleteTemplate, listPresets, listTemplates, openPresetWindow, openTemplateTab,
+  openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, templateExists,
+} from './window-session';
+import { promptPresetName, renderSavedItems } from './preset-ui';
 
 async function main() {
   const root = document.getElementById('termpaper-root');
@@ -45,8 +52,17 @@ async function main() {
       }
       // Set theme AFTER renderer switch so the correct renderer picks it up
       terminal.options.theme = theme;
+      applyTerminalPadding(terminal, settings.terminalPadding);
+      const family = fontStack(settings.fontFamily);
+      if (terminal.options.fontFamily !== family) terminal.options.fontFamily = family;
+      const { size } = paneFontSize(settings.fontSize, leaf.fontOffset);
+      if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
+      applyPaneHeaderSettings(leaf.header, settings);
+      leaf.miniSplit.update();
+      leaf.fit();
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);
+    tabManager.applyFocusSizes();
     settingsPanel.loadValues(settings);
   });
 
@@ -103,34 +119,76 @@ async function main() {
     }
   });
 
-  // New-tab dropdown
+  // Shell dropdown shared by + (new tab) and [+] (new window)
   const newTabBtn = document.getElementById('titlebar-new-tab');
+  const newWindowBtn = document.getElementById('titlebar-new-window');
   const dropdown = document.getElementById('titlebar-new-dropdown');
 
-  if (newTabBtn && dropdown) {
-    // Populate dropdown with available shells
-    let shells: { name: string; path: string }[] = [];
-    try {
-      shells = await invoke<{ name: string; path: string }[]>('list_shells');
-    } catch (err) {
-      console.warn('Failed to list shells:', err);
+  // Presets: listed in the dropdown for a new window, saved from a pane's menu.
+  const refreshPresets = async () => {
+    if (!dropdown) return;
+    renderSavedItems(dropdown, 'preset', await listPresets(), (name) => {
+      openPresetWindow(name).catch((e) => console.warn('[PRESET] Open failed:', e));
+    }, (name) => {
+      deletePreset(name).then(refreshPresets);
+    });
+  };
+  // Templates: one tab each, listed for both buttons; + adds the tab here, [+] opens it in a new window.
+  const refreshTemplates = async () => {
+    if (!dropdown) return;
+    renderSavedItems(dropdown, 'template', await listTemplates(), (name) => {
+      const opened = dropdown.dataset.mode === 'window' ? openTemplateWindow(name) : openTemplateTab(name, tabManager);
+      Promise.resolve(opened).catch((e) => console.warn('[TEMPLATE] Open failed:', e));
+    }, (name) => {
+      deleteTemplate(name).then(refreshTemplates);
+    });
+  };
+  tabManager.onSaveTemplateRequested = async (x, y, layout) => {
+    const name = await promptPresetName(x, y, templateExists, 'Template name');
+    if (name) {
+      await saveTemplate(name, layout).catch((e) => console.warn('[TEMPLATE] Save failed:', e));
+      await refreshTemplates();
     }
+  };
+  tabManager.onSavePresetRequested = async (x, y) => {
+    const name = await promptPresetName(x, y, presetExists);
+    if (name) {
+      await savePreset(name, tabManager).catch((e) => console.warn('[PRESET] Save failed:', e));
+      await refreshPresets();
+    }
+  };
 
-    for (const shell of shells) {
+  // settings.json, presets/ or templates/ changed on disk: by hand, or from another window.
+  await listen<{ kind: string }>('config-changed', (event) => {
+    if (event.payload.kind === 'settings') reloadSettings();
+    else if (event.payload.kind === 'presets') refreshPresets();
+    else if (event.payload.kind === 'templates') refreshTemplates();
+  });
+
+  if (newTabBtn && newWindowBtn && dropdown) {
+    for (const shell of await listShells()) {
       const item = document.createElement('button');
       item.className = 'dropdown-item';
       item.textContent = shell.name;
       item.addEventListener('click', () => {
         dropdown.classList.remove('open');
-        tabManager.createTab(shell.path, shell.name);
+        if (dropdown.dataset.mode === 'window') {
+          tabManager.createWindow(shell.path, shell.name);
+        } else {
+          tabManager.createTab(shell.path, shell.name);
+        }
       });
       dropdown.appendChild(item);
     }
 
-    newTabBtn.addEventListener('click', (e) => {
+    const toggleFor = (mode: NewButtonMode) => (e: MouseEvent) => {
       e.stopPropagation();
-      dropdown.classList.toggle('open');
-    });
+      const sameMode = dropdown.dataset.mode === mode;
+      setNewDropdownMode(mode);
+      dropdown.classList.toggle('open', !(sameMode && dropdown.classList.contains('open')));
+    };
+    newTabBtn.addEventListener('click', toggleFor('tab'));
+    newWindowBtn.addEventListener('click', toggleFor('window'));
 
     // Close dropdown when clicking elsewhere
     document.addEventListener('click', () => {
@@ -140,6 +198,9 @@ async function main() {
     dropdown.addEventListener('click', (e) => {
       e.stopPropagation();
     });
+
+    await refreshPresets();
+    await refreshTemplates();
   }
 
   // Cross-window drag hover — show placeholder in target window's tab bar
@@ -227,22 +288,59 @@ async function main() {
     tabManager.createTab(event.payload.shell, event.payload.shell ?? 'Terminal');
   });
 
-  // Check for adopt parameter (torn-off tab from another window)
+  // What this window opens with: a torn-off tab (adopt), a shell from [+] or
+  // a second instance (shell), a saved window at app start (restore), a
+  // preset (preset), a tab template (template), or, for the first window, the last session or a new tab.
   const params = new URLSearchParams(window.location.search);
   const adoptSessionId = params.get('adopt');
   const shellParam = params.get('shell');
+  const restoreId = params.get('restore');
+  const presetName = params.get('preset');
+  const templateName = params.get('template');
+  const session = new WindowSession(tabManager, restoreId ?? undefined);
 
-  if (adoptSessionId) {
-    const shellName = params.get('shellName') || 'Terminal';
-    const useTcp = params.get('useTcp') === 'true';
-    tabManager.adoptSession(adoptSessionId, shellName, useTcp);
-  } else if (shellParam) {
-    await tabManager.createTab(shellParam, shellParam);
-  } else {
-    // Create initial tab using CLI launch args
+  let opened = false;
+  try {
+    if (adoptSessionId) {
+      const shellName = params.get('shellName') || 'Terminal';
+      const useTcp = params.get('useTcp') === 'true';
+      await tabManager.adoptSession(adoptSessionId, shellName, useTcp);
+      opened = true;
+    } else if (shellParam) {
+      await tabManager.createTab(shellParam, params.get('shellName') || shellParam);
+      opened = true;
+    } else if (restoreId) {
+      opened = await session.restoreOwn();
+    } else if (presetName) {
+      opened = await restorePreset(presetName, tabManager);
+    } else if (templateName) {
+      opened = await openTemplateTab(templateName, tabManager);
+    } else if (win.label === 'main') {
+      // Only the app's first window restores; a --shell launch asks for a fresh one.
+      const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
+      if (launchArgs.shell) {
+        await tabManager.createTab(launchArgs.shell, launchArgs.shell);
+        opened = true;
+      } else if (getSettings().restoreSession) {
+        const result = await session.restoreAll();
+        if (result === 'cancelled') {
+          // Cancel at start quits, leaving the saved windows as they were.
+          await win.destroy();
+          return;
+        }
+        opened = result === 'restored';
+      } else {
+        await WindowSession.discardAll();
+      }
+    }
+  } catch (e) {
+    console.warn('[STARTUP] Could not open the saved layout:', e);
+  }
+  if (!opened && tabManager.tabCount === 0) {
     const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
     await tabManager.createTab(launchArgs.shell, launchArgs.shell ?? 'Terminal');
   }
+  session.start();
 }
 
 main();
