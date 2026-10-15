@@ -2,7 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { SplitViewTree, ViewLeaf } from './split-view';
+import { SplitViewTree, ViewLeaf, spawnSession } from './split-view';
+import { SCROLLBACK_LINES } from './scrollback';
+import type { LeafOptions, SpawnedSession } from './split-view';
+import { paneLayouts, spawnCwd } from './layout';
+import type { TabLayout } from './layout';
 import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-drag';
 import { getSettings } from './settings';
 import { listShells } from './shell-picker';
@@ -61,6 +65,10 @@ export class TabManager {
   private tooltipEl: HTMLElement | null = null;
   private tooltipTimer: ReturnType<typeof setTimeout> | null = null;
   private tooltipTabId: string | null = null;
+  /** "Save Window as Preset…" was chosen in a pane menu at (x, y). */
+  onSavePresetRequested: ((x: number, y: number) => void) | null = null;
+  /** "Save Tab as Template…" was chosen in a pane menu at (x, y), for the tab `layout`. */
+  onSaveTemplateRequested: ((x: number, y: number, layout: TabLayout) => void) | null = null;
 
   constructor(root: HTMLElement, tabBar: HTMLElement) {
     this.root = root;
@@ -94,29 +102,94 @@ export class TabManager {
   }
 
   async createTab(shellPath: string | null, shellName: string): Promise<void> {
-    const sessionResult = await invoke<{ session_id: string; use_tcp: boolean } | string>(
-      'create_session',
-      { shell: shellPath },
-    );
+    const paneId = crypto.randomUUID();
+    const { sessionId, useTcp } = await spawnSession(shellPath, { paneId });
+    this._setupTab(sessionId, shellName, useTcp, (tree, container) => {
+      tree.createLeaf(sessionId, useTcp, container, shellPath, { paneId });
+    });
+  }
 
-    let sessionId: string;
-    let useTcp: boolean;
-    if (typeof sessionResult === 'string') {
-      sessionId = sessionResult;
-      useTcp = true;
-    } else {
-      sessionId = sessionResult.session_id;
-      useTcp = sessionResult.use_tcp;
+  /** Take over a running session from another window, keeping its pane id and configuration. */
+  async adoptSession(sessionId: string, shellName: string, useTcp: boolean, insertBeforeIndex?: number): Promise<void> {
+    let shellPath: string | null = null;
+    const opts: LeafOptions = {};
+    try {
+      const meta = JSON.parse((await invoke<string | null>('get_session_meta', { sessionId })) ?? 'null');
+      if (meta && typeof meta === 'object') {
+        shellPath = typeof meta.shell === 'string' ? meta.shell : null;
+        if (typeof meta.paneId === 'string') opts.paneId = meta.paneId;
+        opts.startCwd = typeof meta.startCwd === 'string' ? meta.startCwd : null;
+        opts.command = typeof meta.command === 'string' ? meta.command : null;
+      }
+    } catch (e) {
+      console.warn('[TAB] No pane details for adopted session:', e);
     }
-
-    this._setupTab(sessionId, shellName, useTcp, shellPath);
+    this._setupTab(sessionId, shellName, useTcp, (tree, container) => {
+      tree.createLeaf(sessionId, useTcp, container, shellPath, opts);
+    }, insertBeforeIndex);
   }
 
-  adoptSession(sessionId: string, shellName: string, useTcp: boolean, insertBeforeIndex?: number): void {
-    this._setupTab(sessionId, shellName, useTcp, null, insertBeforeIndex);
+  /** The tabs, in tab-bar order, as saved in session and preset files. */
+  captureTabs(): { tabs: TabLayout[]; activeTab: number } {
+    const tabs: TabLayout[] = [];
+    let activeTab = 0;
+    for (const el of this.tabBar.querySelectorAll<HTMLElement>('.titlebar-tab')) {
+      const tab = this.tabs.get(el.dataset.sessionId ?? '');
+      const root = tab?.viewTree.captureLayout();
+      if (!tab || !root) continue;
+      if (tab.id === this.activeTabId) activeTab = tabs.length;
+      tabs.push({ shellName: tab.shellName, title: tab.tabLabel.textContent || tab.shellName, focusedPane: tab.viewTree.focusedLeaf?.paneId ?? null, root });
+    }
+    return { tabs, activeTab };
   }
 
-  private _setupTab(sessionId: string, shellName: string, useTcp: boolean, shellPath: string | null = null, insertBeforeIndex?: number): void {
+  /**
+   * Open saved tabs: spawn every pane's shell in its folder, rebuild the
+   * splits, and write each pane's saved history above its new prompt.
+   * `runCommands` types each pane's initial command once its shell is up.
+   */
+  async restoreTabs(tabs: TabLayout[], activeTab: number, scrollback: Record<string, string>, runCommands: boolean): Promise<void> {
+    const ids: string[] = [];
+    for (const tab of tabs) {
+      const panes = paneLayouts(tab.root);
+      const spawned = await Promise.all(panes.map((pane) =>
+        spawnSession(pane.shell, { paneId: pane.id, cwd: spawnCwd(pane), startCwd: pane.startCwd, command: pane.command })));
+      const sessions = new Map<string, SpawnedSession>(panes.map((pane, i) => [pane.id, spawned[i]]));
+      // A tab is keyed by its first pane's session, as for a new tab.
+      const { sessionId, useTcp } = spawned[0];
+      this._setupTab(sessionId, tab.shellName, useTcp, (tree) => {
+        tree.buildLayout(tab.root, sessions, scrollback, runCommands);
+        if (tab.focusedPane) tree.focusPane(tab.focusedPane);
+      });
+      ids.push(sessionId);
+    }
+    if (ids[activeTab]) this.switchTab(ids[activeTab]);
+  }
+
+  /**
+   * Each pane's buffer, serialized with colours, by pane id. With
+   * `changedOnly`, null unless some pane had output since the last collection.
+   */
+  collectScrollback(changedOnly: boolean): Record<string, string> | null {
+    const leaves = Array.from(this.tabs.values()).flatMap((tab) => tab.viewTree.getAllLeaves());
+    if (changedOnly && !leaves.some((leaf) => leaf.outputSinceSnapshot)) return null;
+    const scrollback: Record<string, string> = {};
+    for (const leaf of leaves) {
+      try {
+        scrollback[leaf.paneId] = leaf.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
+        leaf.outputSinceSnapshot = false;
+      } catch (e) {
+        console.warn('[TAB] Could not serialize pane:', e);
+      }
+    }
+    return scrollback;
+  }
+
+  get tabCount(): number {
+    return this.tabs.size;
+  }
+
+  private _setupTab(sessionId: string, shellName: string, useTcp: boolean, init: (tree: SplitViewTree, container: HTMLElement) => void, insertBeforeIndex?: number): void {
     // Create container div (hidden initially)
     const container = document.createElement('div');
     container.style.display = 'none';
@@ -184,8 +257,15 @@ export class TabManager {
       this.closeTab(sessionId);
     };
 
-    // Create initial leaf
-    viewTree.createLeaf(sessionId, useTcp, container, shellPath);
+    viewTree.onSavePreset = (x, y) => this.onSavePresetRequested?.(x, y);
+    viewTree.onSaveTemplate = (x, y) => {
+      const root = viewTree.captureLayout();
+      if (!root) return;
+      const shellName = this.tabs.get(sessionId)?.shellName ?? 'Terminal';
+      this.onSaveTemplateRequested?.(x, y, { shellName, focusedPane: viewTree.focusedLeaf?.paneId ?? null, root });
+    };
+
+    init(viewTree, container);
 
     // Build tab DOM element
     const tabEl = document.createElement('div');
@@ -682,9 +762,16 @@ export class TabManager {
     this.newTabDropdown.querySelectorAll('.dropdown-item-focused').forEach((el) => el.classList.remove('dropdown-item-focused'));
   }
 
+  /** Dropdown items shown for the current mode (presets show only for a new window). */
+  private visibleDropdownItems(): HTMLElement[] {
+    if (!this.newTabDropdown) return [];
+    return Array.from(this.newTabDropdown.querySelectorAll<HTMLElement>('.dropdown-item'))
+      .filter((el) => el.getClientRects().length > 0);
+  }
+
   private navigateDropdown(delta: number): void {
     if (!this.newTabDropdown) return;
-    const items = this.newTabDropdown.querySelectorAll('.dropdown-item');
+    const items = this.visibleDropdownItems();
     if (items.length === 0) return;
     this._dropdownSelectedIndex += delta;
     if (this._dropdownSelectedIndex < 0) this._dropdownSelectedIndex = items.length - 1;
@@ -694,7 +781,8 @@ export class TabManager {
 
   private updateDropdownHighlight(): void {
     if (!this.newTabDropdown) return;
-    const items = this.newTabDropdown.querySelectorAll('.dropdown-item');
+    const items = this.visibleDropdownItems();
+    this.newTabDropdown.querySelectorAll('.dropdown-item-focused').forEach((el) => el.classList.remove('dropdown-item-focused'));
     items.forEach((el, i) => {
       el.classList.toggle('dropdown-item-focused', i === this._dropdownSelectedIndex);
     });
@@ -702,8 +790,8 @@ export class TabManager {
 
   private selectDropdownItem(): void {
     if (!this.newTabDropdown) return;
-    const items = this.newTabDropdown.querySelectorAll('.dropdown-item');
-    const selected = items[this._dropdownSelectedIndex] as HTMLElement | undefined;
+    const items = this.visibleDropdownItems();
+    const selected = items[this._dropdownSelectedIndex];
     if (selected) {
       selected.click();
     }
@@ -902,5 +990,10 @@ export class TabManager {
       const leaves = tab.viewTree.getAllLeaves();
       for (const leaf of leaves) fn(leaf.terminal, leaf);
     }
+  }
+
+  /** Re-apply the focused pane's minimum size in every tab, after the settings changed. */
+  applyFocusSizes(): void {
+    for (const tab of this.tabs.values()) tab.viewTree.applyFocusSizes();
   }
 }

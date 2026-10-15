@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
 import { createTerminal, loadWebgl, paneFontSize } from './terminal';
 import type { WebglAddon } from '@xterm/addon-webgl';
+import { SerializeAddon } from '@xterm/addon-serialize';
 import { OscParser, ParsedSegment } from './osc-parser';
 import { decodePayload, decodePayloadSync, parseOscParams, parse1338BodyRaw } from './osc-protocol';
 import { ChunkAssembler, MultipartAssembler1338 } from './chunk-assembler';
@@ -12,6 +13,16 @@ import { SelectionCursor } from './selection-cursor';
 import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { parseOsc7, parseOsc9Cwd } from './cwd';
+import { normalizeSizes } from './layout';
+import { focusSizes } from './focus-size';
+import type { PathStep } from './focus-size';
+import { restoredScrollback } from './scrollback';
+import type { LayoutNode } from './layout';
+import { tabLabel } from './titles';
+import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneActivity } from './pane-header';
+import type { PaneHeader } from './pane-header';
+import { openPaneConfig } from './pane-config';
+import { MiniSplit } from './mini-split';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -19,6 +30,8 @@ import { parseOsc7, parseOsc9Cwd } from './cwd';
 
 export interface ViewLeaf {
   kind: 'leaf';
+  /** Stable pane id, kept across restarts and given to the shell as TERMPAPER_PANE_ID. */
+  paneId: string;
   sessionId: string;
   shellPath: string | null;
   useTcp: boolean;
@@ -43,13 +56,81 @@ export interface ViewLeaf {
   fontOffset: number;
   /** Working directory last reported by the shell (OSC 7 or OSC 9;9), if any. */
   cwd: string | null;
+  /** Folder the pane is configured to start in, or null for the default. */
+  startCwd: string | null;
+  /** Command typed into the shell when the pane starts, or null. */
+  initialCommand: string | null;
+  /** Serializes the buffer, with colours, for the session file. */
+  serializer: SerializeAddon;
+  /** True when output arrived since the scrollback was last saved. */
+  outputSinceSnapshot: boolean;
+  header: PaneHeader;
+  /** Live strip over the bottom of the pane while it is scrolled back. */
+  miniSplit: MiniSplit;
+}
+
+/** How a new leaf starts: its id and configuration, and what to restore into it. */
+export interface LeafOptions {
+  paneId?: string;
+  startCwd?: string | null;
+  command?: string | null;
+  /** Type `command` into the shell once it has started. */
+  runCommand?: boolean;
+  /** Folder last reported, shown until the shell reports one. */
+  cwd?: string | null;
+  /** Serialized buffer from the last session, written above the new prompt. */
+  scrollback?: string | null;
+}
+
+export interface SpawnedSession {
+  sessionId: string;
+  useTcp: boolean;
+}
+
+export interface PaneSpawn {
+  paneId: string;
+  /** Folder to start in. */
+  cwd?: string | null;
+  startCwd?: string | null;
+  command?: string | null;
+}
+
+/** What a session keeps about its pane, so a window adopting it can recover it. */
+export function paneMeta(shell: string | null, pane: PaneSpawn): string {
+  return JSON.stringify({ paneId: pane.paneId, shell, startCwd: pane.startCwd ?? null, command: pane.command ?? null });
+}
+
+/** Start a shell for a pane. */
+export async function spawnSession(shell: string | null, pane: PaneSpawn): Promise<SpawnedSession> {
+  const result = await invoke<{ session_id: string; use_tcp: boolean } | string>('create_session', {
+    shell,
+    cwd: pane.cwd ?? null,
+    paneId: pane.paneId,
+    meta: paneMeta(shell, pane),
+  });
+  return typeof result === 'string'
+    ? { sessionId: result, useTcp: true }
+    : { sessionId: result.session_id, useTcp: result.use_tcp };
+}
+
+/** Display name of a shell program: `C:\x\pwsh.exe` gives `pwsh`. */
+export function shellDisplayName(shellPath: string | null): string {
+  if (!shellPath) return 'Terminal';
+  return shellPath.replace(/\\/g, '/').split('/').pop()!.replace(/\.exe$/i, '') || shellPath;
+}
+
+export function paneTitle(leaf: ViewLeaf): string {
+  return tabLabel({ shell: shellDisplayName(leaf.shellPath), cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
 }
 
 export interface SplitNode {
   kind: 'split';
   direction: 'horizontal' | 'vertical';
   children: ViewNode[];
+  /** The user's sizes: what is saved, and what dividers and keyboard resizing change. */
   sizes: number[];
+  /** Sizes shown instead while the focused pane is enlarged (see focus-size.ts). */
+  shown?: number[];
   dividers: HTMLElement[];
   container: HTMLElement;
   parent: SplitNode | null;
@@ -118,7 +199,49 @@ export class SplitViewTree {
     }
     this.__focusedLeaf = leaf;
     this.updateFocusHighlight();
+    this.applyFocusSizes();
     if (changed) this.callbacks.onFocusedLeafChanged(leaf);
+  }
+
+  /**
+   * Show the focused pane at least the share of the tab set by the
+   * focusMinWidth and focusMinHeight settings, by showing the splits above it
+   * at other sizes. The user's sizes are left as they are.
+   */
+  applyFocusSizes(): void {
+    const { focusMinWidth, focusMinHeight } = getSettings();
+    const path: SplitNode[] = [];
+    const steps: PathStep[] = [];
+    if (focusMinWidth > 0 || focusMinHeight > 0) {
+      let child: ViewNode | null = this.__focusedLeaf;
+      while (child?.parent) {
+        const parent: SplitNode = child.parent;
+        const index = parent.children.indexOf(child);
+        if (index < 0 || parent.sizes.length !== parent.children.length) break;
+        path.unshift(parent);
+        steps.unshift({ direction: parent.direction, sizes: parent.sizes, index });
+        child = parent;
+      }
+    }
+    const shown = focusSizes(steps, focusMinWidth / 100, focusMinHeight / 100);
+    const visit = (node: ViewNode | null): void => {
+      if (!node || node.kind !== 'split') return;
+      const i = path.indexOf(node);
+      const next = i >= 0 && shown[i].some((s, k) => Math.abs(s - node.sizes[k]) > 1e-9) ? shown[i] : undefined;
+      if (String(next) !== String(node.shown)) {
+        node.shown = next;
+        this.applyLayout(node);
+      }
+      node.children.forEach(visit);
+    };
+    visit(this._root);
+  }
+
+  /** Make what a split shows its user's sizes, before they are resized by hand. */
+  private keepShownSizes(node: SplitNode): void {
+    if (!node.shown) return;
+    node.sizes = node.shown;
+    node.shown = undefined;
   }
 
   private get _focusedIframeId(): string | null { return this.__focusedIframeId; }
@@ -137,6 +260,10 @@ export class SplitViewTree {
 
   onEdgeNavigation: ((direction: NavigationDirection) => void) | null = null;
   onCloseLastPane: (() => void) | null = null;
+  /** "Save Window as Preset…" was chosen in the pane menu at (x, y). */
+  onSavePreset: ((x: number, y: number) => void) | null = null;
+  /** "Save Tab as Template…" was chosen in the pane menu at (x, y). */
+  onSaveTemplate: ((x: number, y: number) => void) | null = null;
 
   clearFocusHighlight(): void {
     this.__focusedLeaf?.container.classList.remove('split-view-leaf-focused');
@@ -163,7 +290,7 @@ export class SplitViewTree {
     });
   }
 
-  createLeaf(sessionId: string, useTcp: boolean, parentContainer: HTMLElement, shellPath: string | null = null): ViewLeaf {
+  createLeaf(sessionId: string, useTcp: boolean, parentContainer: HTMLElement, shellPath: string | null = null, opts: LeafOptions = {}): ViewLeaf {
     const self = this;
     const container = document.createElement('div');
     container.className = 'split-view-leaf';
@@ -171,6 +298,9 @@ export class SplitViewTree {
     parentContainer.appendChild(container);
 
     const segmentManager = new SegmentManager(container);
+    const header = createPaneHeader();
+    applyPaneHeaderSettings(header, getSettings());
+    container.prepend(header.el);
     const xtermContainer = segmentManager.getActiveContainer();
     // We need a forward reference to leaf for the accelerator callback.
     // leafRef is assigned after the leaf object is constructed below.
@@ -189,6 +319,8 @@ export class SplitViewTree {
       { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, 0).size },
     );
     segmentManager.init(terminal);
+    const serializer = new SerializeAddon();
+    terminal.loadAddon(serializer);
 
     // Apply background image to the new terminal's viewport
     if (hasBackgroundImage) {
@@ -307,8 +439,10 @@ export class SplitViewTree {
       for (let i = startIdx; i < segments.length; i++) {
         const seg = segments[i];
         if (seg.kind === 'data') {
+          notePaneActivity(header, seg.data);
           self.callbacks.onLeafActivity(leafRef!, seg.data);
           terminal.write(seg.data);
+          leafRef?.miniSplit.write(seg.data);
         } else {
           self.callbacks.onLeafActivity(leafRef!, new TextEncoder().encode(seg.content));
           const asyncOp = useTcp ? handleOsc7770(seg.content) : handle1338(seg.content);
@@ -321,9 +455,22 @@ export class SplitViewTree {
       }
     }
 
+    // The pane's initial command is typed once the shell's startup output has
+    // gone quiet, so it lands at the prompt rather than racing the shell.
+    let pendingCommand = opts.runCommand ? opts.command ?? null : null;
+    let commandTimer: ReturnType<typeof setTimeout> | null = null;
+
     const processOutput = (data: Uint8Array) => {
+      if (leafRef) leafRef.outputSinceSnapshot = true;
       const segments = parser.parse(data);
       processSegments(segments, 0);
+      if (pendingCommand !== null) {
+        if (commandTimer) clearTimeout(commandTimer);
+        commandTimer = setTimeout(() => {
+          if (pendingCommand !== null) writeToPty(sessionId, new TextEncoder().encode(pendingCommand + '\r'));
+          pendingCommand = null;
+        }, 300);
+      }
     };
 
     // Wire terminal input/resize
@@ -336,9 +483,18 @@ export class SplitViewTree {
     });
 
     const selectionCursor = new SelectionCursor(terminal, container);
+    const miniSplit = new MiniSplit(terminal, container, serializer, {
+      input: (data) => writeToPty(sessionId, new TextEncoder().encode(data)),
+      onKey: (e) => (leafRef ? this.handleMiniSplitKey(e, leafRef) : false),
+      onFocus: () => {
+        this._focusedIframeId = null;
+        if (leafRef) this._focusedLeaf = leafRef;
+      },
+    });
 
     const leaf: ViewLeaf = {
       kind: 'leaf',
+      paneId: opts.paneId ?? crypto.randomUUID(),
       sessionId,
       shellPath,
       useTcp,
@@ -359,17 +515,31 @@ export class SplitViewTree {
       webglAddon,
       fit,
       fontOffset: 0,
-      cwd: null,
+      cwd: opts.cwd ?? null,
+      startCwd: opts.startCwd ?? null,
+      initialCommand: opts.command ?? null,
+      serializer,
+      outputSinceSnapshot: false,
+      header,
+      miniSplit,
     };
 
     leafRef = leaf;
+    setPaneHeaderTitle(header, paneTitle(leaf));
+    const titleChanged = () => {
+      setPaneHeaderTitle(header, paneTitle(leaf));
+      this.callbacks.onLeafTitleChanged(leaf);
+    };
+    header.el.addEventListener('mousedown', (e) => {
+      if (e.button === 0) requestAnimationFrame(() => terminal.focus());
+    });
 
     // OSC 0: set both tab title and window title
     leaf.titleDisposables.push(
       terminal.parser.registerOscHandler(0, (data) => {
         leaf.tabTitle = data || null;
         leaf.windowTitle = data || null;
-        this.callbacks.onLeafTitleChanged(leaf);
+        titleChanged();
         return false;
       }),
     );
@@ -378,7 +548,7 @@ export class SplitViewTree {
     leaf.titleDisposables.push(
       terminal.parser.registerOscHandler(1, (data) => {
         leaf.tabTitle = data || null;
-        this.callbacks.onLeafTitleChanged(leaf);
+        titleChanged();
         return false;
       }),
     );
@@ -387,7 +557,7 @@ export class SplitViewTree {
     leaf.titleDisposables.push(
       terminal.parser.registerOscHandler(2, (data) => {
         leaf.windowTitle = data || null;
-        this.callbacks.onLeafTitleChanged(leaf);
+        titleChanged();
         return false;
       }),
     );
@@ -398,7 +568,7 @@ export class SplitViewTree {
       if (cwd === null) return false;
       if (cwd !== leaf.cwd) {
         leaf.cwd = cwd;
-        this.callbacks.onLeafTitleChanged(leaf);
+        titleChanged();
       }
       return true;
     };
@@ -495,6 +665,8 @@ export class SplitViewTree {
       cols: terminal.cols,
     });
 
+    if (opts.scrollback) terminal.write(restoredScrollback(opts.scrollback));
+
     // The leaf is registered, so pty-output for this session can be routed now.
     // Starting earlier would drop ConPTY's startup cursor query and hang the shell.
     invoke('start_session_output', { sessionId });
@@ -524,21 +696,8 @@ export class SplitViewTree {
   }
 
   async split(leaf: ViewLeaf, direction: 'horizontal' | 'vertical', shellPath: string | null = leaf.shellPath): Promise<ViewLeaf> {
-    // Create a new PTY session
-    const sessionResult = await invoke<{ session_id: string; use_tcp: boolean } | string>(
-      'create_session',
-      { shell: shellPath },
-    );
-
-    let newSessionId: string;
-    let newUseTcp: boolean;
-    if (typeof sessionResult === 'string') {
-      newSessionId = sessionResult;
-      newUseTcp = true;
-    } else {
-      newSessionId = sessionResult.session_id;
-      newUseTcp = sessionResult.use_tcp;
-    }
+    const paneId = crypto.randomUUID();
+    const { sessionId: newSessionId, useTcp: newUseTcp } = await spawnSession(shellPath, { paneId });
 
     const parent = leaf.parent;
 
@@ -553,7 +712,7 @@ export class SplitViewTree {
       divider.className = `split-divider ${direction === 'horizontal' ? 'horizontal' : 'vertical'}`;
 
       // Create new leaf — insert into DOM after the existing leaf
-      const newLeaf = this.createLeaf(newSessionId, newUseTcp, parent.container, shellPath);
+      const newLeaf = this.createLeaf(newSessionId, newUseTcp, parent.container, shellPath, { paneId });
       // Position in DOM: leaf.container, then divider, then newLeaf.container
       leaf.container.after(divider, newLeaf.container);
 
@@ -588,7 +747,7 @@ export class SplitViewTree {
     splitContainer.appendChild(divider);
 
     // Create new leaf as second child
-    const newLeaf = this.createLeaf(newSessionId, newUseTcp, splitContainer, shellPath);
+    const newLeaf = this.createLeaf(newSessionId, newUseTcp, splitContainer, shellPath, { paneId });
 
     // Build split node
     const splitNode: SplitNode = {
@@ -616,6 +775,55 @@ export class SplitViewTree {
 
     requestAnimationFrame(() => newLeaf.terminal.focus());
     return newLeaf;
+  }
+
+  /** The tree as saved in session and preset files. */
+  captureLayout(): LayoutNode | null {
+    const capture = (node: ViewNode): LayoutNode => node.kind === 'leaf'
+      ? { type: 'pane', id: node.paneId, shell: node.shellPath, startCwd: node.startCwd, cwd: node.cwd, command: node.initialCommand }
+      : { type: 'split', direction: node.direction, sizes: normalizeSizes(node.sizes, node.children.length), children: node.children.map(capture) };
+    return this._root ? capture(this._root) : null;
+  }
+
+  /**
+   * Build an empty tree from a saved layout. Every pane's session must already
+   * be spawned, in `sessions` by pane id; `scrollback` holds saved history by pane id.
+   */
+  buildLayout(layout: LayoutNode, sessions: Map<string, SpawnedSession>, scrollback: Record<string, string>, runCommands: boolean): void {
+    const build = (node: LayoutNode, parentEl: HTMLElement, parent: SplitNode | null): ViewNode => {
+      if (node.type === 'pane') {
+        const session = sessions.get(node.id)!;
+        const leaf = this.createLeaf(session.sessionId, session.useTcp, parentEl, node.shell, {
+          paneId: node.id, startCwd: node.startCwd, command: node.command, runCommand: runCommands,
+          cwd: node.cwd, scrollback: scrollback[node.id] ?? null,
+        });
+        leaf.parent = parent;
+        return leaf;
+      }
+      const container = document.createElement('div');
+      container.className = `split-container ${node.direction}`;
+      parentEl.appendChild(container);
+      const split: SplitNode = { kind: 'split', direction: node.direction, children: [], sizes: [...node.sizes], dividers: [], container, parent };
+      node.children.forEach((child, i) => {
+        if (i > 0) {
+          const divider = document.createElement('div');
+          divider.className = `split-divider ${node.direction}`;
+          container.appendChild(divider);
+          split.dividers.push(divider);
+        }
+        split.children.push(build(child, container, split));
+      });
+      this.applyLayout(split);
+      this.wireDividers(split);
+      return split;
+    };
+    this._root = build(layout, this.rootContainer, null);
+  }
+
+  /** Make the pane with this id the focused one, if it is in this tree. */
+  focusPane(paneId: string): void {
+    const leaf = this.getAllLeaves().find((l) => l.paneId === paneId);
+    if (leaf) this._focusedLeaf = leaf;
   }
 
   removeLeaf(leaf: ViewLeaf): void {
@@ -694,6 +902,27 @@ export class SplitViewTree {
   // Keyboard accelerators
   // -------------------------------------------------------------------------
 
+  /**
+   * A key typed in a pane's mini split. Alt+Up goes back to the pane, Escape
+   * closes the strip and scrolls the pane to the bottom; other Alt keys work
+   * as they do in the pane. Returns true when the key must not reach the shell.
+   */
+  private handleMiniSplitKey(event: KeyboardEvent, leaf: ViewLeaf): boolean {
+    const plainAlt = event.altKey && !event.ctrlKey && !event.shiftKey;
+    if (event.type === 'keydown' && plainAlt && event.key === 'ArrowUp') {
+      leaf.terminal.focus();
+      return true;
+    }
+    if (event.type === 'keydown' && event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+      leaf.miniSplit.close();
+      leaf.terminal.scrollToBottom();
+      leaf.terminal.focus();
+      return true;
+    }
+    if (!event.altKey || event.key === '`') return false;
+    return this.handleKeyAccelerator(event, leaf);
+  }
+
   handleKeyAccelerator(event: KeyboardEvent, leaf: ViewLeaf): boolean {
     // Alt+`: enter selection cursor mode
     if (event.type === 'keydown' && event.altKey && event.key === '`'
@@ -757,6 +986,11 @@ export class SplitViewTree {
       // Alt+Shift+Arrow → resize
       this.resizeInDirection(leaf, dir);
     } else {
+      // Alt+Down from a scrolled-back pane goes to its mini split.
+      if (dir === 'down' && leaf.miniSplit.isOpen) {
+        leaf.miniSplit.focus();
+        return true;
+      }
       // Alt+Arrow → navigate
       if (dir === 'up') {
         // Alt+Up from terminal: try to focus bottom-most visible iframe first
@@ -928,6 +1162,7 @@ export class SplitViewTree {
           shrinkIdx = idx - 1;
         }
 
+        this.keepShownSizes(parent);
         const transfer = Math.min(step, parent.sizes[shrinkIdx] - 0.05);
         if (transfer <= 0) return false;
 
@@ -1024,6 +1259,18 @@ export class SplitViewTree {
       addItem('Remove View', () => this.removeLeaf(leaf));
     }
 
+    addDivider();
+
+    addItem('Pane Settings\u2026', () => openPaneConfig(leaf));
+    if (this.onSaveTemplate) {
+      const save = this.onSaveTemplate;
+      addItem('Save Tab as Template\u2026', () => save(x, y));
+    }
+    if (this.onSavePreset) {
+      const save = this.onSavePreset;
+      addItem('Save Window as Preset\u2026', () => save(x, y));
+    }
+
     menu.style.left = `${x}px`;
     menu.style.top = `${y}px`;
     menu.style.display = 'block';
@@ -1054,6 +1301,7 @@ export class SplitViewTree {
 
       node.dividers[d].addEventListener('mousedown', (e) => {
         e.preventDefault();
+        this.keepShownSizes(node);
         const startPos = node.direction === 'vertical' ? e.clientX : e.clientY;
         const startSizeLeft = node.sizes[dividerIdx];
         const startSizeRight = node.sizes[dividerIdx + 1];
@@ -1109,9 +1357,10 @@ export class SplitViewTree {
     const totalDividerPx = (N - 1) * dividerPx;
     const perChildDividerPx = totalDividerPx / N;
 
+    const sizes = node.shown?.length === N ? node.shown : node.sizes;
     for (let i = 0; i < N; i++) {
       const child = node.children[i];
-      const pct = node.sizes[i] * 100;
+      const pct = sizes[i] * 100;
       child.container.style.flex = `0 0 calc(${pct}% - ${perChildDividerPx}px)`;
     }
   }
@@ -1136,6 +1385,7 @@ export class SplitViewTree {
     leaf.assembler.dispose();
     leaf.assembler1338.dispose();
     leaf.selectionCursor.dispose();
+    leaf.miniSplit.dispose();
     leaf.segmentManager.dispose();
     leaf.terminal.dispose();
     leaf.container.remove();
