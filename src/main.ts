@@ -60,6 +60,8 @@ async function main() {
       applyPaneHeaderSettings(leaf.header, settings);
       leaf.miniSplit.update();
       leaf.fit();
+      leaf.protocol.resized();
+      if (settings.alwaysAllowContent) leaf.protocol.setConsent('y');
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);
     tabManager.applyFocusSizes();
@@ -82,6 +84,10 @@ async function main() {
   // Global PTY event listeners — route to correct tab by session_id
   await listen<{ session_id: string; data: number[] }>('pty-output', (event) => {
     tabManager.routeOutput(event.payload.session_id, event.payload.data);
+  });
+
+  await listen<{ session_id: string; pgid: number }>('foreground-changed', (event) => {
+    tabManager.routeForeground(event.payload.session_id, event.payload.pgid);
   });
 
   await listen<{ session_id: string }>('pty-exit', (event) => {
@@ -209,7 +215,6 @@ async function main() {
   await listen<{
     sessionId: string;
     shellName: string;
-    useTcp: boolean;
     screenX: number;
     screenY: number;
     sourceLabel: string;
@@ -253,12 +258,11 @@ async function main() {
   await listen<{
     sessionId: string;
     shellName: string;
-    useTcp: boolean;
     screenX: number;
     screenY: number;
     sourceLabel: string;
   }>('tab-drop', async (event) => {
-    const { sessionId, shellName, useTcp, screenX, screenY, sourceLabel } = event.payload;
+    const { sessionId, shellName, screenX, screenY, sourceLabel } = event.payload;
 
     // Don't adopt our own drop
     if (sourceLabel === win.label) return;
@@ -277,7 +281,7 @@ async function main() {
       const dropIndex = tabManager.getExternalDropIndex() ?? undefined;
       tabManager.hideExternalDropPlaceholder();
       dragCache = null;
-      tabManager.adoptSession(sessionId, shellName, useTcp, dropIndex);
+      tabManager.adoptSession(sessionId, shellName, dropIndex);
       const { emit } = await import('@tauri-apps/api/event');
       await emit('tab-drop-accepted', { sessionId });
     }
@@ -303,8 +307,7 @@ async function main() {
   try {
     if (adoptSessionId) {
       const shellName = params.get('shellName') || 'Terminal';
-      const useTcp = params.get('useTcp') === 'true';
-      await tabManager.adoptSession(adoptSessionId, shellName, useTcp);
+      await tabManager.adoptSession(adoptSessionId, shellName);
       opened = true;
     } else if (shellParam) {
       await tabManager.createTab(shellParam, params.get('shellName') || shellParam);

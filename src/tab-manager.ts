@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { SplitViewTree, ViewLeaf, spawnSession } from './split-view';
+import { SplitViewTree, ViewLeaf, disposeLeafParts, spawnSession } from './split-view';
 import { SCROLLBACK_LINES } from './scrollback';
 import type { LeafOptions, SpawnedSession } from './split-view';
 import { paneLayouts, spawnCwd } from './layout';
@@ -29,7 +29,6 @@ export function setNewDropdownMode(mode: NewButtonMode): void {
 interface TabSession {
   id: string;
   shellName: string;
-  useTcp: boolean;
   container: HTMLElement;
   tabElement: HTMLElement;
   tabLabel: HTMLSpanElement;
@@ -89,7 +88,6 @@ export class TabManager {
         emit('tab-drag-hover', {
           sessionId,
           shellName: tab.shellName,
-          useTcp: tab.useTcp,
           screenX,
           screenY,
           sourceLabel,
@@ -103,14 +101,14 @@ export class TabManager {
 
   async createTab(shellPath: string | null, shellName: string): Promise<void> {
     const paneId = crypto.randomUUID();
-    const { sessionId, useTcp } = await spawnSession(shellPath, { paneId });
-    this._setupTab(sessionId, shellName, useTcp, (tree, container) => {
-      tree.createLeaf(sessionId, useTcp, container, shellPath, { paneId });
+    const { sessionId } = await spawnSession(shellPath, { paneId });
+    this._setupTab(sessionId, shellName, (tree, container) => {
+      tree.createLeaf(sessionId, container, shellPath, { paneId });
     });
   }
 
   /** Take over a running session from another window, keeping its pane id and configuration. */
-  async adoptSession(sessionId: string, shellName: string, useTcp: boolean, insertBeforeIndex?: number): Promise<void> {
+  async adoptSession(sessionId: string, shellName: string, insertBeforeIndex?: number): Promise<void> {
     let shellPath: string | null = null;
     const opts: LeafOptions = {};
     try {
@@ -124,8 +122,8 @@ export class TabManager {
     } catch (e) {
       console.warn('[TAB] No pane details for adopted session:', e);
     }
-    this._setupTab(sessionId, shellName, useTcp, (tree, container) => {
-      tree.createLeaf(sessionId, useTcp, container, shellPath, opts);
+    this._setupTab(sessionId, shellName, (tree, container) => {
+      tree.createLeaf(sessionId, container, shellPath, opts);
     }, insertBeforeIndex);
   }
 
@@ -156,8 +154,8 @@ export class TabManager {
         spawnSession(pane.shell, { paneId: pane.id, cwd: spawnCwd(pane), startCwd: pane.startCwd, command: pane.command })));
       const sessions = new Map<string, SpawnedSession>(panes.map((pane, i) => [pane.id, spawned[i]]));
       // A tab is keyed by its first pane's session, as for a new tab.
-      const { sessionId, useTcp } = spawned[0];
-      this._setupTab(sessionId, tab.shellName, useTcp, (tree) => {
+      const { sessionId } = spawned[0];
+      this._setupTab(sessionId, tab.shellName, (tree) => {
         tree.buildLayout(tab.root, sessions, scrollback, runCommands);
         if (tab.focusedPane) tree.focusPane(tab.focusedPane);
       });
@@ -189,7 +187,7 @@ export class TabManager {
     return this.tabs.size;
   }
 
-  private _setupTab(sessionId: string, shellName: string, useTcp: boolean, init: (tree: SplitViewTree, container: HTMLElement) => void, insertBeforeIndex?: number): void {
+  private _setupTab(sessionId: string, shellName: string, init: (tree: SplitViewTree, container: HTMLElement) => void, insertBeforeIndex?: number): void {
     // Create container div (hidden initially)
     const container = document.createElement('div');
     container.style.display = 'none';
@@ -345,7 +343,6 @@ export class TabManager {
     const tab: TabSession = {
       id: sessionId,
       shellName,
-      useTcp,
       tabShellLabel,
       container,
       tabElement: tabEl,
@@ -369,7 +366,7 @@ export class TabManager {
         const states = JSON.parse(savedState);
         const leaf = this.sessionMap.get(sessionId);
         if (leaf) {
-          leaf.iframeManager.restoreState(sessionId, states);
+          leaf.lineFeed.restoreState(states);
         }
       }
     } catch (e) {
@@ -443,7 +440,7 @@ export class TabManager {
     // For detach, export iframe state from the primary leaf
     const primaryLeaf = this.sessionMap.get(sessionId);
     if (primaryLeaf) {
-      const iframeState = primaryLeaf.iframeManager.exportState();
+      const iframeState = primaryLeaf.lineFeed.exportState();
       if (iframeState.length > 0) {
         try {
           localStorage.setItem(`iframe-state-${sessionId}`, JSON.stringify(iframeState));
@@ -458,13 +455,7 @@ export class TabManager {
 
     // Now dispose the primary leaf's frontend resources (but NOT the PTY)
     if (primaryLeaf) {
-      primaryLeaf.iframeHost.dispose();
-      primaryLeaf.iframeManager.dispose();
-      primaryLeaf.assembler.dispose();
-      primaryLeaf.assembler1338.dispose();
-      primaryLeaf.segmentManager.dispose();
-      primaryLeaf.terminal.dispose();
-      primaryLeaf.container.remove();
+      disposeLeafParts(primaryLeaf);
       this.sessionMap.delete(sessionId);
       this.leafToTabId.delete(sessionId);
     }
@@ -492,13 +483,7 @@ export class TabManager {
     for (const leaf of leaves) {
       if (leaf.sessionId !== primarySessionId) {
         invoke('close_session', { sessionId: leaf.sessionId }).catch(() => {});
-        leaf.iframeHost.dispose();
-        leaf.iframeManager.dispose();
-        leaf.assembler.dispose();
-        leaf.assembler1338.dispose();
-        leaf.segmentManager.dispose();
-        leaf.terminal.dispose();
-        leaf.container.remove();
+        disposeLeafParts(leaf);
         this.sessionMap.delete(leaf.sessionId);
       }
     }
@@ -519,13 +504,12 @@ export class TabManager {
     if (!tab) return;
 
     const shellName = tab.shellName;
-    const useTcp = tab.useTcp;
     const wasLastTab = this.tabs.size === 1;
 
     this.detachTab(sessionId);
 
     const sourceLabel = getCurrentWindow().label;
-    await emit('tab-drop', { sessionId, shellName, useTcp, screenX, screenY, sourceLabel });
+    await emit('tab-drop', { sessionId, shellName, screenX, screenY, sourceLabel });
 
     const accepted = await new Promise<boolean>((resolve) => {
       let settled = false;
@@ -553,7 +537,7 @@ export class TabManager {
 
     if (!accepted) {
       const label = `termpaper-${Date.now()}`;
-      const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shellName=${encodeURIComponent(shellName)}&useTcp=${useTcp}`;
+      const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shellName=${encodeURIComponent(shellName)}`;
       const origin = tearOffWindowOrigin(screenX, screenY, anchor);
 
       new WebviewWindow(label, {
@@ -945,9 +929,14 @@ export class TabManager {
     }
   }
 
+  routeForeground(sessionId: string, pgid: number): void {
+    this.sessionMap.get(sessionId)?.protocol.foregroundChanged(pgid);
+  }
+
   routeExit(sessionId: string): void {
     const leaf = this.sessionMap.get(sessionId);
     if (leaf) {
+      leaf.protocol.processExited();
       leaf.terminal.write('\r\n[Process exited]\r\n');
     }
   }

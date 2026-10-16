@@ -3,14 +3,13 @@ import { Terminal } from '@xterm/xterm';
 import { createTerminal, loadWebgl, paneFontSize } from './terminal';
 import type { WebglAddon } from '@xterm/addon-webgl';
 import { SerializeAddon } from '@xterm/addon-serialize';
-import { OscParser, ParsedSegment } from './protocol/stream';
-import { decodePayload, decodePayloadSync, parseOscParams, parse1338BodyRaw } from './osc-protocol';
-import { ChunkAssembler, MultipartAssembler1338 } from './chunk-assembler';
 import { SegmentManager } from './segment-manager';
-import { IframeManager } from './iframe-manager';
-import { IframeHost } from './iframe-host';
+import { PaneProtocol, realClock } from './protocol/pane-protocol';
+import { LineFeedHandler } from './protocol/handlers/line-feed';
+import { PaneMetrics, ptyPixelSize } from './protocol/metadata';
 import { SelectionCursor } from './selection-cursor';
 import { cellMetrics } from './cell-metrics';
+import { showConsentBar } from './consent-prompt';
 import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { parseOsc7, parseOsc9Cwd } from './cwd';
@@ -35,14 +34,14 @@ export interface ViewLeaf {
   paneId: string;
   sessionId: string;
   shellPath: string | null;
-  useTcp: boolean;
   terminal: Terminal;
   segmentManager: SegmentManager;
-  iframeManager: IframeManager;
-  iframeHost: IframeHost;
-  parser: OscParser;
-  assembler: ChunkAssembler;
-  assembler1338: MultipartAssembler1338;
+  /** The Termpaper protocol for this pane (RFC). */
+  protocol: PaneProtocol;
+  /** Line feed mode content in this pane. */
+  lineFeed: LineFeedHandler;
+  /** Stops watching for device pixel ratio changes. */
+  disposeDprWatch: () => void;
   processOutput: (data: Uint8Array) => void;
   container: HTMLElement;
   parent: SplitNode | null;
@@ -85,7 +84,6 @@ export interface LeafOptions {
 
 export interface SpawnedSession {
   sessionId: string;
-  useTcp: boolean;
 }
 
 export interface PaneSpawn {
@@ -103,15 +101,13 @@ export function paneMeta(shell: string | null, pane: PaneSpawn): string {
 
 /** Start a shell for a pane. */
 export async function spawnSession(shell: string | null, pane: PaneSpawn): Promise<SpawnedSession> {
-  const result = await invoke<{ session_id: string; use_tcp: boolean } | string>('create_session', {
+  const result = await invoke<{ session_id: string }>('create_session', {
     shell,
     cwd: pane.cwd ?? null,
     paneId: pane.paneId,
     meta: paneMeta(shell, pane),
   });
-  return typeof result === 'string'
-    ? { sessionId: result, useTcp: true }
-    : { sessionId: result.session_id, useTcp: result.use_tcp };
+  return { sessionId: result.session_id };
 }
 
 /** Display name of a shell program: `C:\x\pwsh.exe` gives `pwsh`. */
@@ -291,7 +287,7 @@ export class SplitViewTree {
     });
   }
 
-  createLeaf(sessionId: string, useTcp: boolean, parentContainer: HTMLElement, shellPath: string | null = null, opts: LeafOptions = {}): ViewLeaf {
+  createLeaf(sessionId: string, parentContainer: HTMLElement, shellPath: string | null = null, opts: LeafOptions = {}): ViewLeaf {
     const self = this;
     const container = document.createElement('div');
     container.className = 'split-view-leaf';
@@ -333,128 +329,62 @@ export class SplitViewTree {
         .catch((err) => console.error('[SPLIT] writeToPty FAILED:', err));
     };
 
-    const sendToInputChannel = async (sid: string, clientId: string, data: Uint8Array) => {
-      await invoke('send_to_input_channel', { sessionId: sid, clientId, data: Array.from(data) });
-    };
+        const metrics = (): PaneMetrics => {
+          const cell = cellMetrics(terminal) ?? { width: 0, height: segmentManager.getRowHeight() };
+          const size = segmentManager.getWindowSize();
+          return {
+            rows: terminal.rows,
+            cols: terminal.cols,
+            cellWidth: cell.width,
+            cellHeight: cell.height,
+            dpr: window.devicePixelRatio || 1,
+            widthPx: size.widthPx,
+            heightPx: size.heightPx,
+          };
+        };
 
-    const parser = new OscParser();
-    const iframeManager = new IframeManager(segmentManager, writeToPty, sendToInputChannel, useTcp);
-    const iframeHost = new IframeHost(sendToInputChannel, iframeManager, writeToPty, useTcp);
+        const protocol = new PaneProtocol(
+          {
+            writeTerminal: (data) => {
+              notePaneActivity(header, data);
+              self.callbacks.onLeafActivity(leafRef!, data);
+              terminal.write(data);
+              leafRef?.miniSplit.write(data);
+            },
+            writePty: (data) => writeToPty(sessionId, data),
+            metrics,
+            requestFrame: (fn) => requestAnimationFrame(fn),
+            promptConsent: () => showConsentBar(container, (consent) => protocol.setConsent(consent)),
+          },
+          realClock,
+          getSettings().alwaysAllowContent ? 'y' : 'p',
+        );
+        const lineFeed = new LineFeedHandler(segmentManager, protocol);
+        protocol.addHandler(lineFeed);
 
-    const assembler = new ChunkAssembler(
-      (params, payload) => iframeManager.handleAction(sessionId, params, payload),
-      (tid, msg) => console.warn(`Chunk error [${tid}]: ${msg}`),
-    );
-
-    const assembler1338 = new MultipartAssembler1338(
-      (cmd, kvs, payload) => handle1338Command(cmd, kvs, payload),
-      (key, msg) => console.warn(`1338 multipart error [${key}]: ${msg}`),
-    );
-
-    function handle1338(body: string): Promise<void> | undefined {
-      const { cmd, kvs, rawPayload } = parse1338BodyRaw(body);
-      invoke('mark_opted_in', { sessionId });
-
-      if (kvs.p === true || rawPayload !== null) {
-        const isMultipart = assembler1338.addPart(cmd, kvs, rawPayload || '');
-        if (isMultipart) return undefined;
-      }
-
-      if (rawPayload !== null) {
-        const compressed = kvs.z === true;
-        if (compressed) {
-          return decodePayload(rawPayload, true)
-            .then((payload) => {
-              const cleanKvs = { ...kvs };
-              delete cleanKvs.z;
-              handle1338Command(cmd, cleanKvs, payload);
-            })
-            .catch((err) => {
-              console.warn('1338 decompression failed:', err);
-            });
-        }
-        const bytes = Uint8Array.from(atob(rawPayload), (c) => c.charCodeAt(0));
-        const decoded = new TextDecoder().decode(bytes);
-        handle1338Command(cmd, kvs, decoded);
-      } else {
-        handle1338Command(cmd, kvs, null);
-      }
-      return undefined;
-    }
-
-    function handle1338Command(
-      cmd: string,
-      kvs: Record<string, string | true>,
-      payload: string | null,
-    ): void {
-      switch (cmd) {
-        case 's':
-          iframeManager.handleStartChannel(sessionId, kvs);
-          break;
-        case 'c':
-          if (payload !== null) {
-            iframeManager.handleContent1338(sessionId, kvs, payload);
-          }
-          break;
-        case 'x':
-          iframeManager.handleTransmit(sessionId, kvs, payload);
-          break;
-        case 'e':
-          iframeManager.handleEndChannel(sessionId, kvs);
-          break;
-        case 'mq':
-          iframeManager.handleMetadataQuery(sessionId, kvs);
-          break;
-        default:
-          console.warn(`[SPLIT] Unknown 1338 command: ${cmd}`);
-      }
-    }
-
-    function handleOsc7770(oscRaw: string): Promise<void> | undefined {
-      const body = oscRaw.startsWith('T') ? oscRaw.slice(1) : oscRaw;
-      const semiIdx = body.indexOf(';');
-      const paramStr = semiIdx !== -1 ? body.slice(0, semiIdx) : body;
-      const rawBase64 = semiIdx !== -1 ? body.slice(semiIdx + 1) : '';
-      const params = parseOscParams(paramStr);
-
-      invoke('mark_opted_in', { sessionId });
-
-      if (params.tid !== undefined) {
-        assembler.addChunk(params, rawBase64);
-      } else if (params.z === '1' && rawBase64) {
-        return decodePayload(rawBase64, true)
-          .then((payload) => {
-            iframeManager.handleAction(sessionId, params, payload);
-          })
-          .catch((err) => {
-            console.warn('Decompression failed for non-chunked message:', err);
+        const resizePty = () => {
+          const { pixelWidth, pixelHeight } = ptyPixelSize(metrics());
+          invoke('resize_pty', {
+            sessionId,
+            rows: terminal.rows,
+            cols: terminal.cols,
+            pixelWidth: Math.min(pixelWidth, 65535),
+            pixelHeight: Math.min(pixelHeight, 65535),
           });
-      } else {
-        const payload = rawBase64 ? decodePayloadSync(rawBase64) : null;
-        iframeManager.handleAction(sessionId, params, payload);
-      }
-      return undefined;
-    }
+        };
 
-    function processSegments(segments: ParsedSegment[], startIdx: number): void {
-      for (let i = startIdx; i < segments.length; i++) {
-        const seg = segments[i];
-        if (seg.kind === 'data') {
-          notePaneActivity(header, seg.data);
-          self.callbacks.onLeafActivity(leafRef!, seg.data);
-          terminal.write(seg.data);
-          leafRef?.miniSplit.write(seg.data);
-        } else {
-          self.callbacks.onLeafActivity(leafRef!, new TextEncoder().encode(seg.content));
-          const asyncOp = useTcp ? handleOsc7770(seg.content) : handle1338(seg.content);
-          if (asyncOp) {
-            const remaining = i + 1;
-            asyncOp.then(() => processSegments(segments, remaining));
-            return;
-          }
-        }
-      }
-    }
+        // Device pixel ratio changes (moving to another monitor, OS zoom).
+        const dprQuery = () => matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+        let dprList = dprQuery();
+        const onDprChange = () => {
+          dprList.removeEventListener('change', onDprChange);
+          dprList = dprQuery();
+          dprList.addEventListener('change', onDprChange);
+          resizePty();
+          protocol.resized();
+        };
+        dprList.addEventListener('change', onDprChange);
+
 
     // The pane's initial command is typed once the shell's startup output has
     // gone quiet, so it lands at the prompt rather than racing the shell.
@@ -463,8 +393,7 @@ export class SplitViewTree {
 
     const processOutput = (data: Uint8Array) => {
       if (leafRef) leafRef.outputSinceSnapshot = true;
-      const segments = parser.parse(data);
-      processSegments(segments, 0);
+      protocol.feed(data);
       if (pendingCommand !== null) {
         if (commandTimer) clearTimeout(commandTimer);
         commandTimer = setTimeout(() => {
@@ -479,8 +408,9 @@ export class SplitViewTree {
       writeToPty(sessionId, new TextEncoder().encode(data));
     });
 
-    terminal.onResize(({ cols, rows }) => {
-      invoke('resize_pty', { sessionId, rows, cols });
+    terminal.onResize(() => {
+      resizePty();
+      protocol.resized();
     });
 
     const selectionCursor = new SelectionCursor(terminal, container);
@@ -498,14 +428,11 @@ export class SplitViewTree {
       paneId: opts.paneId ?? crypto.randomUUID(),
       sessionId,
       shellPath,
-      useTcp,
       terminal,
       segmentManager,
-      iframeManager,
-      iframeHost,
-      parser,
-      assembler,
-      assembler1338,
+      protocol,
+      lineFeed,
+      disposeDprWatch: () => dprList.removeEventListener('change', onDprChange),
       processOutput,
       container,
       parent: null,
@@ -607,6 +534,7 @@ export class SplitViewTree {
       if (terminal.options.fontSize !== size) {
         terminal.options.fontSize = size;
         leaf.fit();
+        protocol.resized();
       }
     }, { passive: false, capture: true });
 
@@ -660,11 +588,7 @@ export class SplitViewTree {
     this.callbacks.onLeafCreated(leaf);
 
     // Send initial resize
-    invoke('resize_pty', {
-      sessionId,
-      rows: terminal.rows,
-      cols: terminal.cols,
-    });
+    resizePty();
 
     if (opts.scrollback) terminal.write(restoredScrollback(opts.scrollback));
 
@@ -698,7 +622,7 @@ export class SplitViewTree {
 
   async split(leaf: ViewLeaf, direction: 'horizontal' | 'vertical', shellPath: string | null = leaf.shellPath): Promise<ViewLeaf> {
     const paneId = crypto.randomUUID();
-    const { sessionId: newSessionId, useTcp: newUseTcp } = await spawnSession(shellPath, { paneId });
+    const { sessionId: newSessionId } = await spawnSession(shellPath, { paneId });
 
     const parent = leaf.parent;
 
@@ -713,7 +637,7 @@ export class SplitViewTree {
       divider.className = `split-divider ${direction === 'horizontal' ? 'horizontal' : 'vertical'}`;
 
       // Create new leaf — insert into DOM after the existing leaf
-      const newLeaf = this.createLeaf(newSessionId, newUseTcp, parent.container, shellPath, { paneId });
+      const newLeaf = this.createLeaf(newSessionId, parent.container, shellPath, { paneId });
       // Position in DOM: leaf.container, then divider, then newLeaf.container
       leaf.container.after(divider, newLeaf.container);
 
@@ -748,7 +672,7 @@ export class SplitViewTree {
     splitContainer.appendChild(divider);
 
     // Create new leaf as second child
-    const newLeaf = this.createLeaf(newSessionId, newUseTcp, splitContainer, shellPath, { paneId });
+    const newLeaf = this.createLeaf(newSessionId, splitContainer, shellPath, { paneId });
 
     // Build split node
     const splitNode: SplitNode = {
@@ -794,7 +718,7 @@ export class SplitViewTree {
     const build = (node: LayoutNode, parentEl: HTMLElement, parent: SplitNode | null): ViewNode => {
       if (node.type === 'pane') {
         const session = sessions.get(node.id)!;
-        const leaf = this.createLeaf(session.sessionId, session.useTcp, parentEl, node.shell, {
+        const leaf = this.createLeaf(session.sessionId, parentEl, node.shell, {
           paneId: node.id, startCwd: node.startCwd, command: node.command, runCommand: runCommands,
           cwd: node.cwd, scrollback: scrollback[node.id] ?? null,
         });
@@ -1379,17 +1303,8 @@ export class SplitViewTree {
   }
 
   private disposeLeaf(leaf: ViewLeaf): void {
-    for (const d of leaf.titleDisposables) d.dispose();
     invoke('close_session', { sessionId: leaf.sessionId }).catch(() => {});
-    leaf.iframeHost.dispose();
-    leaf.iframeManager.dispose();
-    leaf.assembler.dispose();
-    leaf.assembler1338.dispose();
-    leaf.selectionCursor.dispose();
-    leaf.miniSplit.dispose();
-    leaf.segmentManager.dispose();
-    leaf.terminal.dispose();
-    leaf.container.remove();
+    disposeLeafParts(leaf);
     this.callbacks.onLeafRemoved(leaf);
   }
 
@@ -1402,4 +1317,20 @@ export class SplitViewTree {
       }
     }
   }
+}
+
+/**
+ * Release everything a leaf holds in this window, without closing its session.
+ * The protocol goes before the segment manager: its line feed handler removes
+ * its frames through it.
+ */
+export function disposeLeafParts(leaf: ViewLeaf): void {
+  for (const d of leaf.titleDisposables) d.dispose();
+  leaf.protocol.dispose();
+  leaf.disposeDprWatch();
+  leaf.selectionCursor.dispose();
+  leaf.miniSplit.dispose();
+  leaf.segmentManager.dispose();
+  leaf.terminal.dispose();
+  leaf.container.remove();
 }
