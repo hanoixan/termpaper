@@ -24,6 +24,9 @@ const CARET = 0x5e; // '^'
 const UPPER_A = 0x41; // 'A'
 const UPPER_G = 0x47; // 'G'
 
+/** Longest body: 65,536 bytes per message (RFC 3.5) less "ESC ] 1338 ;" and the terminator. */
+const MAX_BODY = 65536 - 8;
+
 const OSC_ID_1338 = [0x31, 0x33, 0x33, 0x38]; // "1338"
 const SOH_HEADER = [0x31, 0x33, 0x33, 0x38, 0x3b]; // "1338;"
 const CARET_A_HEADER = [0x31, 0x33, 0x33, 0x38, 0x3b]; // "1338;" (after ^A)
@@ -142,6 +145,12 @@ export class OscParser {
             this.state = State.Normal;
           } else if (byte === ESC) {
             this.state = State.TermpaperEscapeSeen;
+          } else if (this.oscContentBuffer.length >= MAX_BODY) {
+            // Too long to be a message (or never terminated): drop it, so the
+            // pane does not swallow everything after it, and show what follows.
+            this.oscContentBuffer = [];
+            this.state = State.Normal;
+            terminalBytes.push(byte);
           } else {
             this.oscContentBuffer.push(byte);
           }

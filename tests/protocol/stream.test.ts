@@ -37,4 +37,12 @@ describe('OscParser (1338 only)', () => {
   it('strips ConPTY echoes of input frames, raw and caret form', () => {
     expect(collect(new OscParser(), ['a\x011338;hr;k=1\x07b^A1338;sr;k=x^Gc'])).toBe('abc');
   });
+
+  it('drops a message that runs past the 64 KiB limit, and shows what follows', () => {
+    const p = new OscParser();
+    const text = collect(p, ['\x1b]1338;c;k=AAAAAA;i=0:' + 'A'.repeat(70000), '$ prompt']);
+    expect(text.endsWith('$ prompt')).toBe(true);
+    expect(text).not.toContain('[');
+    expect(collect(p, ['\x1b]1338;hb;k=1\x07'])).toBe('[hb;k=1]');
+  });
 });

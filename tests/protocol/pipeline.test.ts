@@ -50,7 +50,8 @@ describe('pane pipeline', () => {
       p.protocol.feed(enc(bad));
     }
     p.protocol.feed(enc('ok'));
-    expect(p.text.join('')).toBe('ok');
+    // The 70,000-byte sc is over the 64 KiB message limit: dropped, its tail shown as text.
+    expect(p.text.join('').endsWith('ok')).toBe(true);
     expect(p.root.querySelector('iframe')).toBeNull();
   });
 });
