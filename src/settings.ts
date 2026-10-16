@@ -29,6 +29,8 @@ export interface Settings {
   focusMinHeight: number;
   /** Rows in the live strip shown while a pane is scrolled back; 0 is off. */
   miniSplitRows: number;
+  /** Show content from programs without asking (RFC 6.7). */
+  alwaysAllowContent: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -52,6 +54,7 @@ const DEFAULTS: Settings = {
   focusMinWidth: 0,
   focusMinHeight: 0,
   miniSplitRows: 6,
+  alwaysAllowContent: true,
 };
 
 let current: Settings = { ...DEFAULTS };
