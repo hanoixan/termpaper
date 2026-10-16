@@ -3,13 +3,14 @@ import { Terminal } from '@xterm/xterm';
 import { createTerminal, loadWebgl, paneFontSize } from './terminal';
 import type { WebglAddon } from '@xterm/addon-webgl';
 import { SerializeAddon } from '@xterm/addon-serialize';
-import { OscParser, ParsedSegment } from './osc-parser';
+import { OscParser, ParsedSegment } from './protocol/stream';
 import { decodePayload, decodePayloadSync, parseOscParams, parse1338BodyRaw } from './osc-protocol';
 import { ChunkAssembler, MultipartAssembler1338 } from './chunk-assembler';
 import { SegmentManager } from './segment-manager';
 import { IframeManager } from './iframe-manager';
 import { IframeHost } from './iframe-host';
 import { SelectionCursor } from './selection-cursor';
+import { cellMetrics } from './cell-metrics';
 import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { parseOsc7, parseOsc9Cwd } from './cwd';
@@ -336,7 +337,7 @@ export class SplitViewTree {
       await invoke('send_to_input_channel', { sessionId: sid, clientId, data: Array.from(data) });
     };
 
-    const parser = new OscParser(useTcp ? '7770' : '1338');
+    const parser = new OscParser();
     const iframeManager = new IframeManager(segmentManager, writeToPty, sendToInputChannel, useTcp);
     const iframeHost = new IframeHost(sendToInputChannel, iframeManager, writeToPty, useTcp);
 
@@ -620,7 +621,7 @@ export class SplitViewTree {
 
     container.addEventListener('mousedown', (e) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;
-      const dims = (terminal as any)?._core?._renderService?.dimensions?.css?.cell;
+      const dims = cellMetrics(terminal);
       if (!dims) return;
       const screen = container.querySelector('.xterm-screen');
       if (!screen) return;
@@ -634,7 +635,7 @@ export class SplitViewTree {
 
     document.addEventListener('mousemove', (e) => {
       if (!rectDragging) return;
-      const dims = (terminal as any)?._core?._renderService?.dimensions?.css?.cell;
+      const dims = cellMetrics(terminal);
       if (!dims) return;
       const screen = container.querySelector('.xterm-screen');
       if (!screen) return;

@@ -2,11 +2,9 @@
  * Pre-parser that intercepts Termpaper OSC sequences from the PTY byte
  * stream before they reach xterm.js.
  *
- * Supports two modes:
- * - OSC 7770: ESC ] 7770 ; <body> BEL   (legacy, TCP mode)
- * - OSC 1338: ESC ] 1338 ; <body> BEL   (new, no TCP)
+ * It recognises ESC ] 1338 ; <body> BEL (or ESC \) and nothing else.
  *
- * In 1338 mode, the parser also strips echoed SOH-framed input messages
+ * The parser also strips echoed SOH-framed input messages
  * from the output stream.  ConPTY echoes all bytes written to PTY stdin,
  * including our SOH-framed protocol messages.  These appear in the output
  * as either raw SOH bytes or caret notation (^A).
@@ -26,7 +24,6 @@ const CARET = 0x5e; // '^'
 const UPPER_A = 0x41; // 'A'
 const UPPER_G = 0x47; // 'G'
 
-const OSC_ID_7770 = [0x37, 0x37, 0x37, 0x30]; // "7770"
 const OSC_ID_1338 = [0x31, 0x33, 0x33, 0x38]; // "1338"
 const SOH_HEADER = [0x31, 0x33, 0x33, 0x38, 0x3b]; // "1338;"
 const CARET_A_HEADER = [0x31, 0x33, 0x33, 0x38, 0x3b]; // "1338;" (after ^A)
@@ -39,12 +36,10 @@ const enum State {
   TermpaperEscapeSeen,
   // SOH echo stripping states (1338 mode only)
   SohSeen,
-  InSohHeader,
   InSohFrame,
   // Caret notation echo stripping (^A = SOH in ConPTY echo)
   CaretSeen,
   CaretASeen,
-  InCaretHeader,
   InCaretFrame,
   CaretFrameCaretSeen,
 }
@@ -65,14 +60,9 @@ export class OscParser {
   // Pending bytes that might be part of a SOH/caret frame
   private pendingBytes: number[] = [];
 
-  constructor(oscId: string = '7770') {
-    if (oscId === '1338') {
-      this.oscIdTarget = OSC_ID_1338;
-      this.stripSohEchoes = true;
-    } else {
-      this.oscIdTarget = OSC_ID_7770;
-      this.stripSohEchoes = false;
-    }
+  constructor() {
+    this.oscIdTarget = OSC_ID_1338;
+    this.stripSohEchoes = true;
   }
 
   parse(data: Uint8Array): ParsedSegment[] {

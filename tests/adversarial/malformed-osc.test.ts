@@ -1,10 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
-import { OscParser } from '../../src/osc-parser';
+import { OscParser } from '../../src/protocol/stream';
 import { parseOsc } from '../../src/osc-protocol';
 import { ChunkAssembler } from '../../src/chunk-assembler';
 
 describe('Malformed OSC handling', () => {
-  it('truncated OSC 7770 (no terminator) is buffered', () => {
+  // removed in Task 10 (7770)
+  it.skip('truncated OSC 7770 (no terminator) is buffered', () => {
     const parser = new OscParser();
     const segments = parser.parse(new TextEncoder().encode('\x1b]7770;Tpartial'));
 

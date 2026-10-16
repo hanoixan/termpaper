@@ -1,4 +1,5 @@
 import { Terminal, IMarker, IDisposable } from '@xterm/xterm';
+import { cellMetrics } from './cell-metrics';
 
 interface TrackedIframe {
   element: HTMLIFrameElement;
@@ -332,15 +333,9 @@ export class SegmentManager {
     return { widthPx, heightPx };
   }
 
-  /**
-   * Read the actual cell height from xterm.js internals.
-   * Uses `_core._renderService.dimensions` which is a private API available
-   * since xterm.js v5.x (tested with v5.3–v5.5). Falls back to 17px.
-   */
+  /** The cell height in CSS pixels, or 17 before the terminal has rendered. */
   getRowHeight(): number {
-    const dimensions = (this.terminal as any)?._core?._renderService
-      ?.dimensions;
-    return dimensions?.css?.cell?.height ?? 17;
+    return (this.terminal && cellMetrics(this.terminal)?.height) || 17;
   }
 
   getVisibleIframesSorted(): Array<{ id: string; element: HTMLIFrameElement; line: number }> {

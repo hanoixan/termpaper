@@ -1,4 +1,5 @@
 import { Terminal } from '@xterm/xterm';
+import { cellMetrics } from './cell-metrics';
 
 export class SelectionCursor {
   private _active = false;
@@ -255,7 +256,7 @@ export class SelectionCursor {
 
     if (!this._overlayEl) return;
 
-    const dims = (this.terminal as any)?._core?._renderService?.dimensions?.css?.cell;
+    const dims = cellMetrics(this.terminal);
     if (!dims) {
       this._overlayEl.style.display = 'none';
       return;
@@ -347,7 +348,7 @@ export class SelectionCursor {
     const screen = this._screenEl || this.container.querySelector('.xterm-screen');
     if (!screen) return;
 
-    const dims = (this.terminal as any)?._core?._renderService?.dimensions?.css?.cell;
+    const dims = cellMetrics(this.terminal);
     if (!dims) return;
 
     const buf = this.terminal.buffer.active;

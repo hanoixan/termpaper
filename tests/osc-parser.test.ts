@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { OscParser, ParsedSegment } from '../src/osc-parser';
+import { OscParser, ParsedSegment } from '../src/protocol/stream';
 
 // OSC 7770 envelope helpers
 const OSC_START = '\x1b]7770;';
@@ -22,7 +22,8 @@ function collectOscs(segments: ParsedSegment[]): string[] {
   return segments.filter((s) => s.kind === 'osc').map((s) => (s as any).content);
 }
 
-describe('OscParser (OSC 7770)', () => {
+// removed in Task 10 (7770)
+describe.skip('OscParser (OSC 7770)', () => {
   let parser: OscParser;
 
   beforeEach(() => {
