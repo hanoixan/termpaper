@@ -1,0 +1,284 @@
+import { fnvHex } from './fnv';
+import { metadataValues, PaneMetrics, requestedFlags, Subscriptions } from './metadata';
+import { MultipartAssembler } from './multipart';
+import { Consent, EndReason, Scope, ScopeRegistry } from './scopes';
+import { OscParser, ParsedSegment } from './stream';
+import { decodeBase64, encodeInput, gunzip, KeyValue, Message, parseBody, text } from './wire';
+
+export interface Clock {
+  now(): number;
+  setTimer(fn: () => void, ms: number): unknown;
+  clearTimer(timer: unknown): void;
+}
+
+export const realClock: Clock = {
+  now: () => Date.now(),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+};
+
+export interface PaneIO {
+  writeTerminal(data: Uint8Array): void;
+  writePty(data: Uint8Array): void;
+  metrics(): PaneMetrics;
+  requestFrame(fn: () => void): void;
+  promptConsent(): void;
+}
+
+export type Route = 'reply' | Scope;
+
+export interface DecodedMessage extends Message {
+  /** The payload, Base64-decoded and gunzipped when `z` was set. */
+  data: Uint8Array | null;
+}
+
+export interface Handler {
+  readonly commands: readonly string[];
+  handle(msg: DecodedMessage, scope: Scope): void;
+  scopeEnded(scope: Scope, reason: EndReason): void;
+  dispose(): void;
+}
+
+export interface HandlerContext {
+  send(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, payload: string | null, route: Route): boolean;
+  isLive(scope: Scope): boolean;
+}
+
+/** Commands that display something: ignored unless the pane's consent is y (RFC 6.7). */
+const DISPLAY = new Set(['c', 'cv', 'td', 'd', 'dr', 'cx', 'tx', 'bl', 'x', 'e']);
+
+/** The k that a scope's messages carry: its short id, or (output-only) its key. */
+export function scopeK(scope: Scope): string {
+  return scope.short ?? scope.key;
+}
+
+/** The protocol for one pane: text to xterm, messages to scopes and handlers, replies to stdin. */
+export class PaneProtocol implements HandlerContext {
+  readonly scopes: ScopeRegistry;
+  private parser = new OscParser();
+  private multipart = new MultipartAssembler();
+  private subs = new Subscriptions();
+  private handlers = new Map<string, Handler>();
+  private chain: Promise<void> | null = null;
+  private timer: unknown = null;
+  private frameRequested = false;
+  private prompted = false;
+  private disposed = false;
+
+  constructor(private io: PaneIO, private clock: Clock = realClock, consent: Consent = 'y') {
+    this.scopes = new ScopeRegistry(consent, (scope, reason) => this.scopeEnded(scope, reason));
+  }
+
+  addHandler(handler: Handler): void {
+    for (const command of handler.commands) this.handlers.set(command, handler);
+  }
+
+  feed(bytes: Uint8Array): void {
+    for (const segment of this.parser.parse(bytes)) this.enqueue(() => this.segment(segment));
+  }
+
+  resized(): void {
+    if (this.frameRequested || this.disposed) return;
+    this.frameRequested = true;
+    this.io.requestFrame(() => {
+      this.frameRequested = false;
+      const m = this.io.metrics();
+      for (const change of this.subs.changed(m, this.scopes.consent)) {
+        const scope = this.scopes.find(change.k);
+        if (scope) this.send('mr', [['h', change.h], ['k', change.k], ...change.values], null, scope);
+      }
+    });
+  }
+
+  setConsent(consent: Consent): void {
+    this.scopes.consent = consent;
+    this.resized();
+  }
+
+  foregroundChanged(pgid: number): void {
+    this.scopes.setForeground(pgid);
+    this.schedule();
+  }
+
+  processExited(): void {
+    this.scopes.endAll('exited');
+    this.schedule();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.scopes.endAll('exited');
+    this.disposed = true;
+    if (this.timer !== null) this.clock.clearTimer(this.timer);
+    this.multipart.clear();
+    for (const handler of new Set(this.handlers.values())) handler.dispose();
+  }
+
+  send(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, payload: string | null, route: Route): boolean {
+    if (this.disposed) return false;
+    if (route !== 'reply' && !this.scopes.isLive(route)) return false;
+    this.io.writePty(encodeInput(cmd, keys, payload));
+    return true;
+  }
+
+  isLive(scope: Scope): boolean {
+    return this.scopes.isLive(scope);
+  }
+
+  // ---- ordering -----------------------------------------------------------
+
+  /** Run steps in order; once one is asynchronous, queue the rest behind it. */
+  private enqueue(step: () => Promise<void> | void): void {
+    const run = () => {
+      try {
+        return step();
+      } catch (err) {
+        console.warn('[1338]', err);
+      }
+    };
+    if (this.chain) {
+      const chain: Promise<void> = this.chain.then(run).then(() => {
+        if (this.chain === chain) this.chain = null;
+      });
+      this.chain = chain;
+      return;
+    }
+    const pending = run();
+    if (pending) {
+      const chain: Promise<void> = pending.catch((err) => console.warn('[1338]', err)).then(() => {
+        if (this.chain === chain) this.chain = null;
+      });
+      this.chain = chain;
+    }
+  }
+
+  private segment(segment: ParsedSegment): Promise<void> | void {
+    if (this.disposed) return;
+    if (segment.kind === 'data') {
+      this.io.writeTerminal(segment.data);
+      return;
+    }
+    return this.message(segment.content);
+  }
+
+  // ---- messages -----------------------------------------------------------
+
+  private message(body: string): Promise<void> | void {
+    const now = this.clock.now();
+    this.multipart.expire(now);
+    this.scopes.expire(now);
+    const msg = parseBody(body);
+    if (!msg) return;
+    if (msg.cmd === 'mq') return this.metadataQuery(msg);
+    if (msg.cmd === 'sc') return this.scopeCommand(msg, now);
+    const k = text(msg.keys.get('k'));
+    if (k === undefined) return;
+    if (msg.cmd === 'hb') return this.heartbeat(k, now);
+    this.scopes.hash(k, body);
+    const scope = this.scopes.find(k);
+    if (!scope) return;
+    if (msg.cmd === 'ms') return this.subscribe(msg, scope);
+    if (DISPLAY.has(msg.cmd) && this.scopes.consent !== 'y') return;
+    const handler = this.handlers.get(dispatchKey(msg));
+    if (!handler) return;
+    const result = this.multipart.add(msg, now);
+    this.schedule();
+    if (result.kind !== 'complete') return;
+    const complete = result.message;
+    if (complete.payload === null) {
+      handler.handle({ ...complete, data: null }, scope);
+      return;
+    }
+    const bytes = decodeBase64(complete.payload);
+    if (complete.keys.get('z') !== true) {
+      handler.handle({ ...complete, data: bytes }, scope);
+      return;
+    }
+    return gunzip(bytes).then((data) => {
+      if (!this.disposed && this.scopes.find(k) === scope) handler.handle({ ...complete, data }, scope);
+    });
+  }
+
+  private scopeCommand(msg: Message, now: number): void {
+    const k = text(msg.keys.get('k'));
+    if (k === undefined) return;
+    if (msg.keys.get('x') === true) {
+      const scope = this.scopes.find(k);
+      if (scope) this.scopes.end(scope, 'ended');
+      this.schedule();
+      return;
+    }
+    if (this.scopes.consent === 'p' && !this.prompted) {
+      this.prompted = true;
+      this.io.promptConsent();
+    }
+    const handshake = msg.keys.get('h') === true;
+    const result = this.scopes.open(k, handshake, msg.body, now);
+    this.schedule();
+    if (!handshake || result.kind === 'malformed') return;
+    const cs: [string, string] = ['cs', this.scopes.consent];
+    if (result.kind === 'refused') this.send('sr', [['k', k], cs], null, 'reply');
+    else this.send('sr', [['k', k], ['s', result.scope.short!], cs], null, 'reply');
+  }
+
+  private heartbeat(k: string, now: number): void {
+    const scope = this.scopes.heartbeat(k, now);
+    this.schedule();
+    if (!scope) {
+      this.send('hr', [['k', k]], null, 'reply');
+      return;
+    }
+    this.send('hr', [['k', k], ['y', true], ['f', fnvHex(scope.hash)], ['cs', this.scopes.consent]], null, 'reply');
+  }
+
+  private metadataQuery(msg: Message): void {
+    const h = text(msg.keys.get('h'));
+    if (h === undefined) return;
+    const values = metadataValues(requestedFlags(msg.keys), this.io.metrics(), this.scopes.consent);
+    this.send('mr', [['h', h], ...values], null, 'reply');
+  }
+
+  private subscribe(msg: Message, scope: Scope): void {
+    const h = text(msg.keys.get('h'));
+    if (h === undefined || !scope.handshake) return;
+    const values = this.subs.set(scope.short!, h, requestedFlags(msg.keys), this.io.metrics(), this.scopes.consent);
+    if (values) this.send('mr', [['h', h], ['k', scope.short!], ...values], null, scope);
+  }
+
+  // ---- scope ends and timers ----------------------------------------------
+
+  private scopeEnded(scope: Scope, reason: EndReason): void {
+    const k = scopeK(scope);
+    this.multipart.dropScope(k);
+    this.subs.dropScope(k);
+    for (const handler of new Set(this.handlers.values())) handler.scopeEnded(scope, reason);
+  }
+
+  /** One timer per pane, set to the nearest deadline. */
+  private schedule(): void {
+    if (this.disposed) return;
+    if (this.timer !== null) this.clock.clearTimer(this.timer);
+    this.timer = null;
+    const deadlines = [this.scopes.nextDeadline(), this.multipart.nextDeadline()].filter(
+      (d): d is number => d !== undefined && Number.isFinite(d),
+    );
+    if (deadlines.length === 0) return;
+    const at = Math.min(...deadlines);
+    this.timer = this.clock.setTimer(() => {
+      this.timer = null;
+      const now = this.clock.now();
+      this.multipart.expire(now);
+      this.scopes.expire(now);
+      this.schedule();
+    }, Math.max(0, at - this.clock.now()));
+  }
+}
+
+/** x and e are dispatched by their item key: exactly one of i or v. */
+function dispatchKey(msg: Message): string {
+  if (msg.cmd !== 'x' && msg.cmd !== 'e') return msg.cmd;
+  const i = msg.keys.has('i');
+  const v = msg.keys.has('v');
+  if (i === v) return '';
+  return `${msg.cmd}:${i ? 'i' : 'v'}`;
+}

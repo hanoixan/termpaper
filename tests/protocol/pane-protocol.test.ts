@@ -1,0 +1,202 @@
+import { describe, expect, it, vi } from 'vitest';
+import { Clock, DecodedMessage, Handler, PaneIO, PaneProtocol, scopeK } from '../../src/protocol/pane-protocol';
+import { Consent, Scope } from '../../src/protocol/scopes';
+import { loadVectors } from './vectors';
+
+const enc = (s: string) => new TextEncoder().encode(s);
+const dec = (b: Uint8Array) => new TextDecoder().decode(b);
+const out = (body: string) => enc(`\x1b]1338;${body}\x07`);
+
+class FakeClock implements Clock {
+  t = 0;
+  private timers: { at: number; fn: () => void; id: number }[] = [];
+  private next = 1;
+  now() { return this.t; }
+  setTimer(fn: () => void, ms: number) { const id = this.next++; this.timers.push({ at: this.t + ms, fn, id }); return id; }
+  clearTimer(id: unknown) { this.timers = this.timers.filter((x) => x.id !== id); }
+  advance(to: number) {
+    this.t = to;
+    for (const due of this.timers.filter((x) => x.at <= to)) { this.clearTimer(due.id); due.fn(); }
+  }
+}
+
+function pane(consent: Consent = 'y') {
+  const clock = new FakeClock();
+  const written: string[] = [];
+  const text: string[] = [];
+  const frames: (() => void)[] = [];
+  const io: PaneIO = {
+    writeTerminal: (d) => text.push(dec(d)),
+    writePty: (d) => written.push(dec(d)),
+    metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 640, heightPx: 384 }),
+    requestFrame: (fn) => frames.push(fn),
+    promptConsent: vi.fn(),
+  };
+  const p = new PaneProtocol(io, clock, consent);
+  const replies = () => written.splice(0).map((w) => w.replace(/^\x011338;/, '').replace(/\x07$/, ''));
+  return { p, io, clock, written, text, frames, replies };
+}
+
+function recorder(commands: string[]) {
+  const seen: { cmd: string; keys: Record<string, unknown>; data: string | null; k: string }[] = [];
+  const ended: string[] = [];
+  const h: Handler = {
+    commands,
+    handle: (m: DecodedMessage, s: Scope) =>
+      seen.push({ cmd: m.cmd, keys: Object.fromEntries(m.keys), data: m.data && dec(m.data), k: scopeK(s) }),
+    scopeEnded: (s: Scope, r) => ended.push(`${scopeK(s)}:${r}`),
+    dispose: vi.fn(),
+  };
+  return { h, seen, ended };
+}
+
+interface Script {
+  name: string;
+  consent: Consent;
+  steps: ({ at: number; send: string; replies: string[] } | { at: number; consent: Consent })[];
+}
+
+describe('PaneProtocol: scopes.json', () => {
+  it.each(loadVectors<Script[]>('scopes'))('$name', (script) => {
+    const t = pane(script.consent);
+    for (const step of script.steps) {
+      t.clock.advance(step.at);
+      if ('consent' in step) { t.p.setConsent(step.consent); continue; }
+      t.p.feed(out(step.send));
+      expect(t.replies()).toEqual(step.replies);
+    }
+  });
+});
+
+describe('PaneProtocol', () => {
+  it('writes text and dispatches messages in stream order, even byte by byte', () => {
+    const t = pane();
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    const wire = 'A\x1b]1338;sc;k=BBBBBB\x07B\x1b]1338;c;k=BBBBBB;i=0;h=2:PGI+aGk8L2I+\x07C';
+    for (const ch of wire) t.p.feed(enc(ch));
+    expect(t.text.join('')).toBe('ABC');
+    expect(r.seen).toEqual([{ cmd: 'c', keys: { k: 'BBBBBB', i: '0', h: '2' }, data: '<b>hi</b>', k: 'BBBBBB' }]);
+  });
+
+  it('ignores display messages before the handshake, for unknown k, and after a lapse', () => {
+    const t = pane();
+    const r = recorder(['c', 'x:i']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('c;k=1;i=0;h=2:PGI+'));
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.feed(out('c;k=9;i=0;h=2:PGI+'));
+    t.clock.advance(6001);
+    t.p.feed(out('c;k=1;i=0;h=2:PGI+'));
+    expect(r.seen).toEqual([]);
+    expect(t.written).toEqual([]);
+  });
+
+  it('only lets a handler write to a live handshake scope', () => {
+    const t = pane();
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.feed(out('sc;k=BBBBBB'));
+    t.replies();
+    const scopes = [t.p.scopes.find('1')!, t.p.scopes.find('BBBBBB')!];
+    expect(t.p.send('x', [['k', '1'], ['i', '0']], 'AA==', scopes[0])).toBe(true);
+    expect(t.p.send('x', [['k', 'BBBBBB'], ['i', '0']], 'AA==', scopes[1])).toBe(false);
+    t.clock.advance(6001);
+    expect(t.p.send('x', [['k', '1'], ['i', '0']], 'AA==', scopes[0])).toBe(false);
+    expect(t.replies()).toEqual(['x;k=1;i=0:AA==']);
+  });
+
+  it('routes x and e by i or v, and ignores both or neither', () => {
+    const t = pane();
+    const lf = recorder(['x:i', 'e:i']);
+    const cv = recorder(['x:v']);
+    t.p.addHandler(lf.h);
+    t.p.addHandler(cv.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    for (const b of ['x;k=1;i=0:e30=', 'x;k=1;v=0:e30=', 'x;k=1;i=0;v=0:e30=', 'x;k=1:e30=', 'e;k=1;i=0']) t.p.feed(out(b));
+    expect(lf.seen.map((s) => s.cmd)).toEqual(['x', 'e']);
+    expect(cv.seen.map((s) => s.cmd)).toEqual(['x']);
+  });
+
+  it('assembles interleaved multipart content of two scopes', () => {
+    const t = pane();
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.feed(out('sc;k=BBBBBB'));
+    t.p.feed(out('c;k=AAAAAA;i=0;h=2;p:PGI+'));
+    t.p.feed(out('c;k=BBBBBB;i=0;h=3;p:PGk+'));
+    t.p.feed(out('c;k=BBBBBB;i=0:aGk8L2k+'));
+    t.p.feed(out('c;k=AAAAAA;i=0:aGk8L2I+'));
+    expect(r.seen.map((s) => [s.k, s.data])).toEqual([['BBBBBB', '<i>hi</i>'], ['AAAAAA', '<b>hi</b>']]);
+  });
+
+  it('decodes a compressed message once, and writes later text only after it', async () => {
+    const t = pane();
+    const order: string[] = [];
+    t.p.addHandler({
+      commands: ['c'],
+      handle: (m) => order.push(`c:${dec(m.data!)}`),
+      scopeEnded: () => {},
+      dispose: () => {},
+    });
+    (t.io as any).writeTerminal = (d: Uint8Array) => order.push(`text:${dec(d)}`);
+    const gz = new Uint8Array(await new Response(
+      new Response(enc('<b>z</b>')).body!.pipeThrough(new CompressionStream('gzip')),
+    ).arrayBuffer());
+    const b64 = btoa(String.fromCharCode(...gz));
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${b64}\x07after`));
+    await vi.waitFor(() => expect(order).toEqual(['c:<b>z</b>', 'text:after']));
+  });
+
+  it('ignores display messages while consent is pending, and prompts once', () => {
+    const t = pane('p');
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.feed(out('sc;k=BBBBBB'));
+    t.p.feed(out('c;k=AAAAAA;i=0;h=2:PGI+'));
+    expect(r.seen).toEqual([]);
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+    t.p.setConsent('y');
+    t.p.feed(out('c;k=AAAAAA;i=0;h=2:PGI+'));
+    expect(r.seen).toHaveLength(1);
+  });
+
+  it('tells handlers when scopes end, for every reason', () => {
+    const t = pane();
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.feed(out('sc;k=BBBBBB'));
+    t.p.feed(out('sc;k=BBBBBB'));
+    t.p.feed(out('sc;k=1;x'));
+    t.p.foregroundChanged(5);
+    t.p.feed(out('sc;k=CCCCCC;h'));
+    t.p.foregroundChanged(6);
+    t.p.processExited();
+    expect(r.ended).toEqual(['BBBBBB:reopened', '1:ended', '2:lapsed', 'BBBBBB:exited']);
+  });
+
+  it('sends subscription updates once per frame, only for live scopes', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.feed(out('ms;k=1;h=s;r'));
+    expect(t.replies()).toEqual(['sr;k=AAAAAA;s=1;cs=y', 'mr;h=s;k=1;r=24']);
+    (t.io as any).metrics = () => ({ rows: 30, cols: 80, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 640, heightPx: 480 });
+    t.p.resized();
+    t.p.resized();
+    expect(t.frames).toHaveLength(1);
+    t.frames[0]();
+    expect(t.replies()).toEqual(['mr;h=s;k=1;r=30']);
+  });
+
+  it('answers mq with the requested values', () => {
+    const t = pane();
+    t.p.feed(out('mq;h=q;r;c;cw;ch;dpr;wh;ww'));
+    expect(t.replies()).toEqual(['mr;h=q;wh=384;ww=640;r=24;c=80;cw=8;ch=16;dpr=1']);
+  });
+});
