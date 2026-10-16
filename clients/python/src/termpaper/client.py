@@ -1,376 +1,349 @@
+"""The Termpaper client: scopes, heartbeat, replay and rebuild (RFC 6-8)."""
+from __future__ import annotations
+
 import atexit
+import base64
 import json
+import signal
 import sys
 import threading
-import uuid
-from typing import Any, Callable, Optional
-from .protocol import encode_osc, parse_osc, is_1338_mode, encode_1338, parse_1338
-from .transport import send_chunked, send_chunked_1338
+from typing import Any, Callable
+
+from .fnv import BASIS, fnv_hex, fnv_update
+from .key import make_key
 from .stdin_reader import StdinReader
+from .wire import BEL, OUT_START, Keys, message_bodies, parse
+
+HEARTBEAT_S = 2.5
+REPLY_TIMEOUT_S = 2.0
+_NUMERIC = {"wh": int, "ww": int, "r": int, "c": int, "cw": float, "ch": float, "dpr": float}
+
+
+def _values(keys: dict) -> dict:
+    out: dict = {}
+    for key, value in keys.items():
+        if key in _NUMERIC and isinstance(value, str):
+            out[key] = _NUMERIC[key](value)
+        elif key == "cs" and isinstance(value, str):
+            out[key] = value
+    return out
 
 
 class Termpaper:
-    """High-level client for the Termpaper OSC protocol."""
+    """A program's connection to the terminal.
 
-    def __init__(self):
-        self._handle_counter = 0
-        self._client_id = uuid.uuid4().hex[:8]
-        self._listeners: dict[str, list[Callable]] = {}
-        self._pending_responses: dict[str, tuple[threading.Event, dict | None]] = {}
+    interactive=True opens a handshake scope: content can talk back, and the
+    client keeps a heartbeat. If anything goes out of step (a lapse while
+    suspended, a lost message, consent granted later), the client replays
+    what it sent and calls the on_rebuild callbacks so the program redraws.
+    interactive=False opens an output-only scope: nothing is read back.
+    """
 
-        self._rows = 0
-        self._last_html: str | None = None
-        self._last_rows: int = 0
-        self._last_lifetime: str = 'inf'
+    def __init__(self, interactive: bool = True, *, out=None, stdin=None, heartbeat: float | None = HEARTBEAT_S):
+        self.interactive = interactive
+        self.available = False
+        self._out = out if out is not None else sys.stdout
+        self._stdin = stdin
+        self._lock = threading.RLock()
+        self._rebuild_lock = threading.Lock()
+        self._key = make_key()
+        self._k: str | None = None
+        self._hash = BASIS
+        self._sent: list[str] = []
+        self._confirmed: str | None = None
+        self._consent = "y"
+        self._cache: dict[str, tuple[str, Keys, bytes | None]] = {}
+        self._listeners: dict[tuple[int | None, str], list[Callable[[Any], None]]] = {}
+        self._rebuilders: list[Callable[[], None]] = []
+        self._subscriptions: dict[str, Callable[[dict], None]] = {}
+        self._pending: dict[str, tuple[threading.Event, list]] = {}
+        self._handles = 0
+        self._rebuild_wanted = threading.Event()
+        self._stopped = threading.Event()
+        self._closed = False
+        self._reader: StdinReader | None = None
+        atexit.register(self.close)
+        self._open()
+        if interactive and heartbeat:
+            threading.Thread(target=self._heartbeat_loop, args=(heartbeat,), daemon=True).start()
+            self._install_sigcont()
 
-        # 1338 mode state
-        self._use_1338 = is_1338_mode()
-        self._channel_id_counter = 0
-        self._active_channel: int | None = None
-        self._pending_channels: dict[int, threading.Event] = {}
-        self._pending_metadata: dict[str, tuple[threading.Event, dict | None]] = {}
+    # ---- public API ---------------------------------------------------------
 
-        self._stdin_reader = StdinReader(
-            on_osc=self._handle_incoming_osc,
-            _client_id=self._client_id,
-            _use_1338=self._use_1338,
-        )
-        self._reader_started = False
-        self._running = False
-        atexit.register(self._on_exit)
+    def content(self, i: int, html: str, rows: int = 10, lifetime: str = "inf") -> None:
+        """Show `html` in `rows` rows at the cursor (line feed mode). Send it at column 1."""
+        keys: Keys = [("i", str(i)), ("h", str(rows))]
+        if lifetime == "con":
+            keys.append(("lt", "con"))
+        self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}")
+        self._line_feeds(rows)
 
-    def _on_exit(self):
-        try:
-            self.close()
-        except Exception:
-            pass
+    def send(self, i: int, name: str, data: Any = None) -> None:
+        """Send an event to item i's page."""
+        if self.interactive:
+            self._message("x", [("i", str(i))], json.dumps({"name": name, "data": data}).encode("utf-8"))
 
-    def _ensure_reader_started(self) -> None:
-        """Start the stdin reader if it hasn't been started yet.
+    def on(self, name: str, callback: Callable[[Any], None] | None = None, *, item: int | None = None):
+        """Listen for events named `name` from item `item`'s page (any item if None).
+        The event "closed" fires when the terminal ends an item (e)."""
+        def register(fn: Callable[[Any], None]) -> Callable[[Any], None]:
+            self._listeners.setdefault((item, name), []).append(fn)
+            return fn
+        return register(callback) if callback is not None else register
 
-        In 1338 mode, the reader must be running before any request/response
-        exchange (e.g. channel handshake, metadata query) so it can receive
-        the response on stdin.
-        """
-        if not self._reader_started:
-            self._stdin_reader.start()
-            self._reader_started = True
+    def on_rebuild(self, fn: Callable[[], None]) -> Callable[[], None]:
+        """Register a draw function: called now, and after every rebuild."""
+        self._rebuilders.append(fn)
+        self._call(fn)
+        return fn
 
-    def _next_handle(self) -> str:
-        self._handle_counter = (self._handle_counter + 1) % (2**32)
-        return str(self._handle_counter)
+    def metadata(self, *flags: str, timeout: float = REPLY_TIMEOUT_S) -> dict | None:
+        """Ask the terminal for sizes and consent (mq). None if it does not answer."""
+        self._ensure_reader()
+        h = self._handle()
+        event, slot = self._expect(f"mr:{h}")
+        with self._lock:
+            self._emit(message_bodies("mq", [("h", h), *[(f, True) for f in flags]]), hashed=False)
+        keys = self._await(f"mr:{h}", event, slot, timeout)
+        return None if keys is None else _values(keys)
 
-    def _next_channel_id(self) -> int:
-        cid = self._channel_id_counter
-        self._channel_id_counter = (self._channel_id_counter + 1) % 256
-        return cid
-
-    def set_content(self, html: str, rows: int = 10, lifetime: str = 'inf') -> str:
-        """Set iframe HTML content. Returns handle ID.
-
-        Args:
-            html: The HTML content to display.
-            rows: Number of terminal rows to reserve.
-            lifetime: Content lifetime - 'inf' (persists until dismissed) or
-                      'con' (removed when channel ends). Default: 'inf'.
-        """
-        if self._use_1338:
-            return self._set_content_1338(html, rows, lifetime)
-
-        h = self._next_handle()
-        send_chunked({"a": "set", "h": h, "cid": self._client_id, "r": str(rows)}, html)
-        sys.stdout.write('\n' * rows)
-        sys.stdout.flush()
-        self._rows = rows
-        self._last_html = html
-        self._last_rows = rows
-        self._last_lifetime = lifetime
+    def subscribe(self, callback: Callable[[dict], None], *flags: str) -> str | None:
+        """Call `callback` with the values now and whenever they change (ms)."""
+        if not self.interactive or self._k is None:
+            return None
+        h = self._handle()
+        self._subscriptions[h] = callback
+        self._message("ms", [("h", h), *[(f, True) for f in flags]], cache=f"ms:{h}")
         return h
 
-    def _set_content_1338(self, html: str, rows: int, lifetime: str = 'inf') -> str:
-        """Set content using 1338 protocol with channel handshake."""
-        self._ensure_reader_started()
-        channel_id = self._next_channel_id()
-
-        # Start channel
-        event = threading.Event()
-        self._pending_channels[channel_id] = event
-        osc = encode_1338("s", {"i": str(channel_id)})
-        sys.stdout.write(osc)
-        sys.stdout.flush()
-
-        # Wait for ready response
-        if not event.wait(2.0):
-            self._pending_channels.pop(channel_id, None)
-            raise TimeoutError("Timed out waiting for channel ready response")
-        self._pending_channels.pop(channel_id, None)
-
-        self._active_channel = channel_id
-
-        # Send content bound to channel
-        kvs = {"h": str(rows), "i": str(channel_id), "lt": lifetime}
-        send_chunked_1338("c", kvs, html)
-        sys.stdout.write('\n' * rows)
-        sys.stdout.flush()
-        self._rows = rows
-        self._last_html = html
-        self._last_rows = rows
-        self._last_lifetime = lifetime
-        return str(channel_id)
-
-    def send(self, name: str, data: Any) -> None:
-        """Send a named event with JSON payload to the iframe."""
-        if self._use_1338:
-            self._send_1338(name, data)
-            return
-
-        payload = json.dumps(data)
-        osc = encode_osc({"a": "event", "n": name}, payload)
-        sys.stdout.write(osc)
-        sys.stdout.flush()
-
-    def _send_1338(self, name: str, data: Any) -> None:
-        """Send event via 1338 channel."""
-        if self._active_channel is None:
-            return
-        payload = json.dumps({"name": name, "data": data})
-        osc = encode_1338("x", {"i": str(self._active_channel)}, payload)
-        sys.stdout.write(osc)
-        sys.stdout.flush()
-
-    def on(self, name: str, callback: Callable | None = None):
-        """
-        Register handler for named events from the iframe.
-        Can be used as a decorator: @tp.on('click')
-        """
-
-        def decorator(fn: Callable) -> Callable:
-            if name not in self._listeners:
-                self._listeners[name] = []
-            self._listeners[name].append(fn)
-            return fn
-
-        if callback is not None:
-            decorator(callback)
-            return callback
-        return decorator
-
-    def off(self, name: str, callback: Callable) -> None:
-        """Remove an event handler."""
-        if name in self._listeners:
-            self._listeners[name] = [
-                cb for cb in self._listeners[name] if cb is not callback
-            ]
-
-    def get_window_size(self, timeout: float = 5.0) -> dict:
-        """Query the terminal window size. Returns {"widthPx": N, "heightPx": N}."""
-        if self._use_1338:
-            return self._get_window_size_1338(timeout)
-
-        h = self._next_handle()
-        event = threading.Event()
-        self._pending_responses[h] = (event, None)
-        osc = encode_osc({"a": "size", "h": h})
-        sys.stdout.write(osc)
-        sys.stdout.flush()
-        if not event.wait(timeout):
-            self._pending_responses.pop(h, None)
-            raise TimeoutError("Timed out waiting for size response")
-        _, result = self._pending_responses.pop(h)
-        return result
-
-    def _get_window_size_1338(self, timeout: float) -> dict:
-        """Query window size via mq/mr."""
-        self._ensure_reader_started()
-        h = self._next_handle()
-        event = threading.Event()
-        self._pending_metadata[h] = (event, None)
-        # wh and ww are valueless flags requesting height and width
-        osc = encode_1338("mq", {"h": h, "wh": True, "ww": True})
-        sys.stdout.write(osc)
-        sys.stdout.flush()
-        if not event.wait(timeout):
-            self._pending_metadata.pop(h, None)
-            raise TimeoutError("Timed out waiting for metadata response")
-        _, result = self._pending_metadata.pop(h)
-        return result
-
-    def close(self) -> None:
-        """Close and remove the iframe."""
-        if self._use_1338:
-            self._close_1338()
-            return
-
-        osc = encode_osc({"a": "close"})
-        erase = f'\x1b[{self._rows}A\x1b[J' if self._rows > 0 else ''
-        sys.stdout.write(osc + erase)
-        sys.stdout.flush()
-        self._rows = 0
-
-    def _close_1338(self) -> None:
-        """Close via 1338 channel."""
-        if self._active_channel is not None:
-            osc = encode_1338("e", {"i": str(self._active_channel)})
-            sys.stdout.write(osc)
-            sys.stdout.flush()
-            self._active_channel = None
-            self._rows = 0
-
-    def _rebuild(self) -> None:
-        """Rebuild the iframe with the last content and fire ready listeners."""
-        if self._last_html is not None:
-            self.set_content(self._last_html, self._last_rows, lifetime=self._last_lifetime)
-            for cb in self._listeners.get("ready", []):
-                try:
-                    cb(None)
-                except Exception:
-                    pass
-
-    def _setup_tstp_handler(self) -> Optional[Callable]:
-        """Install SIGTSTP handler for suspend/resume. Returns cleanup fn or None."""
-        if sys.platform == "win32":
-            return None
-        import os
-        import signal
-
-        def _on_tstp(*_):
-            self.close()
-            sys.stdout.flush()
-            signal.signal(signal.SIGTSTP, signal.SIG_DFL)
-            os.kill(os.getpid(), signal.SIGTSTP)
-            # ---- process stopped, resumes here ----
-            signal.signal(signal.SIGTSTP, _on_tstp)
-            # If backgrounded (bg), keep stopping until truly foregrounded
-            try:
-                while os.tcgetpgrp(sys.stdin.fileno()) != os.getpgrp():
-                    signal.signal(signal.SIGTSTP, signal.SIG_DFL)
-                    os.kill(os.getpid(), signal.SIGTSTP)
-                    signal.signal(signal.SIGTSTP, _on_tstp)
-            except OSError:
-                pass
-            # Restore raw mode (shell reset it during suspend)
-            if self._use_1338:
-                self._stdin_reader.reapply_raw_mode()
-            self._rebuild()
-
-        prev = signal.getsignal(signal.SIGTSTP)
-        signal.signal(signal.SIGTSTP, _on_tstp)
-        return lambda: signal.signal(signal.SIGTSTP, prev)
+    def unsubscribe(self, handle: str) -> None:
+        self._subscriptions.pop(handle, None)
+        self._cache.pop(f"ms:{handle}", None)
+        self._message("ms", [("h", handle)])
 
     def run(self) -> None:
-        """Start the blocking event loop (reads stdin for responses/events)."""
-        import signal
-        import time
-
-        self._running = True
-        prev_handler = signal.getsignal(signal.SIGINT)
-        signal.signal(signal.SIGINT, lambda *_: setattr(self, '_running', False))
-
-        cleanup_tstp = self._setup_tstp_handler()
-        self._ensure_reader_started()
+        """Block until stop() or Ctrl+C."""
+        main = threading.current_thread() is threading.main_thread()
+        previous = signal.signal(signal.SIGINT, lambda *_: self.stop()) if main else None
         try:
-            while self._running:
-                time.sleep(0.05)
-        except KeyboardInterrupt:
-            pass
+            while not self._stopped.wait(0.05):
+                pass
         finally:
-            signal.signal(signal.SIGINT, prev_handler)
-            if cleanup_tstp:
-                cleanup_tstp()
-            self._stdin_reader.stop()
+            if main:
+                signal.signal(signal.SIGINT, previous)
 
-    async def run_async(self) -> None:
-        """Async version of run() for asyncio integration."""
-        import asyncio
+    def stop(self) -> None:
+        self._stopped.set()
 
-        self._running = True
-
-        cleanup_tstp = self._setup_tstp_handler()
-        self._ensure_reader_started()
-        try:
-            while self._running:
-                await asyncio.sleep(0.05)
-        except asyncio.CancelledError:
-            pass
-        finally:
-            if cleanup_tstp:
-                cleanup_tstp()
-            self._stdin_reader.stop()
+    def close(self) -> None:
+        """End the scope (sc;k;x) and restore the terminal."""
+        if self._closed:
+            return
+        self._closed = True
+        self._stopped.set()
+        self._rebuild_wanted.set()  # wake the heartbeat thread so it exits
+        if self._k is not None:
+            try:
+                with self._lock:
+                    self._emit([f"sc;k={self._k};x"], hashed=False)
+            except (ValueError, OSError):
+                pass
+        if self._reader is not None:
+            self._reader.stop()
 
     @staticmethod
     def decode_drop(data: dict) -> tuple[str, bytes]:
-        """Decode a drop event payload into (filename, file_bytes)."""
-        import base64
-        return data['name'], base64.b64decode(data['data'])
+        return data["name"], base64.b64decode(data["data"])
 
-    def _handle_incoming_osc(self, raw: str) -> None:
-        """Handle an incoming message (from TCP or SOH stdin)."""
-        if self._use_1338:
-            self._handle_incoming_1338(raw)
-        else:
-            self._handle_incoming_7770(raw)
+    # ---- scope --------------------------------------------------------------
 
-    def _handle_incoming_7770(self, raw: str) -> None:
-        """Handle a 7770 message received from TCP/stdin."""
-        body = raw[1:] if raw.startswith("T") else raw
-        params, payload = parse_osc(body)
+    def _open(self) -> None:
+        if not self.interactive:
+            with self._lock:
+                self._emit(message_bodies("sc", [("k", self._key)]), hashed=False)
+            self._k = self._key
+            self.available = True
+            return
+        self._ensure_reader()
+        bodies = message_bodies("sc", [("k", self._key), ("h", True)])
+        event, slot = self._expect("sr")
+        with self._lock:
+            self._hash = fnv_update(BASIS, bodies[0])
+            self._sent = [fnv_hex(self._hash)]
+            self._confirmed = None
+            self._emit(bodies, hashed=False)
+        keys = self._await("sr", event, slot, REPLY_TIMEOUT_S)
+        if not keys or keys.get("k") != self._key or not isinstance(keys.get("s"), str):
+            self._k, self.available = None, False
+            return
+        self._k = keys["s"]
+        if isinstance(keys.get("cs"), str):
+            self._consent = keys["cs"]
+        self.available = True
 
-        action = params.get("a")
-        if action == "input":
-            name = params.get("n", "")
-            data = json.loads(payload) if payload else None
-            for cb in self._listeners.get(name, []):
-                cb(data)
-        elif action == "resp":
-            handle = params.get("h")
-            if handle and handle in self._pending_responses:
-                event, _ = self._pending_responses[handle]
-                data = json.loads(payload) if payload else None
-                self._pending_responses[handle] = (event, data)
-                event.set()
-        elif action == "ack":
-            pass
+    def _rebuild(self) -> None:
+        with self._rebuild_lock:
+            if self._closed:
+                return
+            if self._k is not None:
+                with self._lock:
+                    self._emit([f"sc;k={self._k};x"], hashed=False)
+            self._k = None
+            self._key = make_key()
+            self._open()
+            if self._k is None:
+                return
+            for cmd, keys, data in list(self._cache.values()):
+                self._message(cmd, keys, data)
+                if cmd == "c":
+                    self._line_feeds(int(dict(keys)["h"]))
+            for fn in list(self._rebuilders):
+                self._call(fn)
 
-    def _handle_incoming_1338(self, raw: str) -> None:
-        """Handle a 1338 message body received from SOH-framed stdin."""
+    def _service(self) -> None:
+        if self._rebuild_wanted.is_set() and not self._closed:
+            self._rebuild_wanted.clear()
+            self._rebuild()
+
+    def _heartbeat_loop(self, interval: float) -> None:
+        while not self._closed:
+            if self._rebuild_wanted.wait(interval):
+                self._service()
+            else:
+                self._beat()
+
+    def _beat(self) -> None:
+        if self.interactive and self._k is not None and not self._closed:
+            with self._lock:
+                self._emit([f"hb;k={self._k}"], hashed=False)
+
+    def _install_sigcont(self) -> None:
+        if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
+            return
+
+        def on_cont(*_):
+            if self._reader is not None:
+                self._reader.reapply_raw_mode()
+            self._beat()  # a scope that lapsed while stopped is reported at once
+
+        signal.signal(signal.SIGCONT, on_cont)
+
+    # ---- writing ------------------------------------------------------------
+
+    def _emit(self, bodies: list[str], hashed: bool) -> None:
+        """Write message bodies; call with self._lock held."""
+        for b in bodies:
+            self._out.write(OUT_START + b + BEL)
+            if hashed:
+                self._hash = fnv_update(self._hash, b)
+                self._sent.append(fnv_hex(self._hash))
+        self._out.flush()
+
+    def _message(self, cmd: str, keys: Keys, data: bytes | None = None, cache: str | None = None) -> None:
+        if cache is not None:
+            self._cache[cache] = (cmd, keys, data)
+        if self._k is None:
+            return
+        bodies = message_bodies(cmd, [("k", self._k), *keys], data)
+        with self._lock:
+            self._emit(bodies, hashed=self.interactive)
+
+    def _line_feeds(self, rows: int) -> None:
+        with self._lock:
+            self._out.write("\n" * rows)
+            self._out.flush()
+
+    # ---- reading ------------------------------------------------------------
+
+    def _ensure_reader(self) -> None:
+        if self._reader is None:
+            self._reader = StdinReader(self._frame, stdin=self._stdin)
+            self._reader.start()
+
+    def _handle(self) -> str:
+        self._handles += 1
+        return f"q{self._handles}"
+
+    def _expect(self, name: str) -> tuple[threading.Event, list]:
+        slot: list = []
+        event = threading.Event()
+        self._pending[name] = (event, slot)
+        return event, slot
+
+    def _await(self, name: str, event: threading.Event, slot: list, timeout: float) -> dict | None:
+        event.wait(timeout)
+        self._pending.pop(name, None)
+        return slot[0] if slot else None
+
+    def _resolve(self, name: str, keys: dict) -> None:
+        pending = self._pending.get(name)
+        if pending:
+            pending[1].append(keys)
+            pending[0].set()
+
+    def _frame(self, body: str) -> None:
+        parsed = parse(body)
+        if parsed is None:
+            return
+        cmd, keys, payload = parsed
+        if cmd == "sr":
+            self._resolve("sr", keys)
+            return
+        if cmd == "mr":
+            h = keys.get("h")
+            if f"mr:{h}" in self._pending:
+                self._resolve(f"mr:{h}", keys)
+            elif keys.get("k") == self._k and h in self._subscriptions:
+                self._call(self._subscriptions[h], _values(keys))
+            return
+        if self._k is None or keys.get("k") != self._k:
+            return
+        if cmd == "hr":
+            self._heartbeat_reply(keys)
+            return
+        item = keys.get("i")
+        if not isinstance(item, str) or not item.isdigit():
+            return
+        index = int(item)
+        if cmd == "x":
+            try:
+                message = json.loads(base64.b64decode(payload or ""))
+            except (ValueError, TypeError):
+                return
+            if isinstance(message, dict) and isinstance(message.get("name"), str):
+                self._dispatch(index, message["name"], message.get("data"))
+        elif cmd == "e":
+            self._cache.pop(f"c:{index}", None)
+            self._dispatch(index, "closed", None)
+
+    def _heartbeat_reply(self, keys: dict) -> None:
+        if keys.get("y") is not True:
+            self._rebuild_wanted.set()
+            return
+        f = keys.get("f")
+        with self._lock:
+            if f == self._confirmed:
+                in_step = True
+            elif f in self._sent:
+                del self._sent[: self._sent.index(f) + 1]
+                self._confirmed = f
+                in_step = True
+            else:
+                in_step = False
+        cs = keys.get("cs")
+        became_allowed = cs == "y" and self._consent != "y"
+        if isinstance(cs, str):
+            self._consent = cs
+        if not in_step or became_allowed:
+            self._rebuild_wanted.set()
+
+    def _dispatch(self, index: int, name: str, data: Any) -> None:
+        for fn in self._listeners.get((index, name), []) + self._listeners.get((None, name), []):
+            self._call(fn, data)
+
+    @staticmethod
+    def _call(fn: Callable, *args) -> None:
         try:
-            cmd, kvs, payload = parse_1338(raw)
-
-            if cmd == "r":
-                # Ready response for channel start
-                channel_id = int(kvs.get("i", -1))
-                accepted = kvs.get("y") is True
-                if accepted and channel_id in self._pending_channels:
-                    self._pending_channels[channel_id].set()
-
-            elif cmd == "x":
-                # Transmit on channel — event from iframe
-                if payload:
-                    parsed = json.loads(payload)
-                    name = parsed.get("name", "")
-                    data = parsed.get("data")
-                    for cb in self._listeners.get(name, []):
-                        cb(data)
-
-            elif cmd == "mr":
-                # Metadata response
-                handle = kvs.get("h")
-                if isinstance(handle, str) and handle in self._pending_metadata:
-                    result = {}
-                    if "wh" in kvs and isinstance(kvs["wh"], str):
-                        result["heightPx"] = int(kvs["wh"])
-                    if "ww" in kvs and isinstance(kvs["ww"], str):
-                        result["widthPx"] = int(kvs["ww"])
-                    event, _ = self._pending_metadata[handle]
-                    self._pending_metadata[handle] = (event, result)
-                    event.set()
-
-            elif cmd == "e":
-                # End channel from terminal side
-                channel_id_str = kvs.get("i")
-                if isinstance(channel_id_str, str):
-                    channel_id = int(channel_id_str)
-                    if self._active_channel == channel_id:
-                        self._active_channel = None
-        except (ValueError, KeyError, json.JSONDecodeError):
-            return  # drop malformed messages
+            fn(*args)
+        except Exception as err:
+            print(f"termpaper: callback failed: {err!r}", file=sys.stderr)

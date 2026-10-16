@@ -1,158 +1,118 @@
-import sys
+import base64
 import io
 import json
-import threading
-from unittest import mock
-from termpaper.client import Termpaper
+import secrets
+
+from fake_terminal import FakeTerminal
+from termpaper import Termpaper
+from termpaper.wire import PART_BUDGET
 
 
-class TestSetContent:
-    def test_emits_osc(self, capsys):
-        tp = Termpaper()
-        h = tp.set_content("<p>Hello</p>")
-        captured = capsys.readouterr()
-        assert "a=set" in captured.out
-        assert "r=10" in captured.out  # default rows
-        assert h == "1"
-
-    def test_outputs_blank_lines_before_osc(self, capsys):
-        tp = Termpaper()
-        tp.set_content("<p>Hello</p>", rows=5)
-        captured = capsys.readouterr()
-        # Blank lines go through stdout (PTY) so the shell tracks cursor position
-        assert captured.out.startswith('\n' * 5)
-
-    def test_custom_rows(self, capsys):
-        tp = Termpaper()
-        h = tp.set_content("<p>Hello</p>", rows=20)
-        captured = capsys.readouterr()
-        assert captured.out.startswith('\n' * 20)
-        assert "r=20" in captured.out
-        assert h == "1"
-
-    def test_increments_handle(self):
-        tp = Termpaper()
-        buf = io.StringIO()
-        with mock.patch.object(sys, "stdout", buf):
-            h1 = tp.set_content("<p>1</p>")
-            h2 = tp.set_content("<p>2</p>")
-        assert h1 == "1"
-        assert h2 == "2"
+def connect(consent="y"):
+    term = FakeTerminal(consent)
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(out=term, stdin=io.StringIO(""), heartbeat=None)
+    return term, tp
 
 
-class TestSend:
-    def test_emits_event_osc(self, capsys):
-        tp = Termpaper()
-        tp.send("update", {"value": 42})
-        captured = capsys.readouterr()
-        assert "a=event" in captured.out
-        assert "n=update" in captured.out
+def test_output_only_writes_scope_content_and_rows():
+    out = io.StringIO()
+    tp = Termpaper(interactive=False, out=out)
+    tp.content(0, "<b>hi</b>", rows=2)
+    key = tp._key
+    assert out.getvalue() == (
+        f"\x1b]1338;sc;k={key}\x07"
+        f"\x1b]1338;c;k={key};i=0;h=2:PGI+aGk8L2I+\x07\n\n"
+    )
+    assert tp._reader is None
 
 
-class TestClose:
-    def test_emits_close_osc(self, capsys):
-        tp = Termpaper()
-        tp.close()
-        captured = capsys.readouterr()
-        assert "a=close" in captured.out
+def test_handshake_and_matching_hash_cause_no_rebuild():
+    term, tp = connect()
+    assert tp.available and tp._k == "1"
+    tp.content(0, "<b>hi</b>", rows=2)
+    tp._beat()
+    tp._beat()  # idle: the same hash again is fine
+    assert not tp._rebuild_wanted.is_set()
+    assert tp._sent == []
 
 
-class TestGetWindowSize:
-    def test_emits_size_osc(self, capsys):
-        tp = Termpaper()
-        # We can't easily test the blocking wait, so just verify
-        # the APC is emitted by running in a thread and timing out
-        buf = io.StringIO()
-        with mock.patch.object(sys, "stdout", buf):
-            h = tp._next_handle()
-            from termpaper.protocol import encode_osc
-            osc = encode_osc({"a": "size", "h": h})
-            buf.write(osc)
-        output = buf.getvalue()
-        assert "a=size" in output
-
-    def test_resolves_on_response(self):
-        tp = Termpaper()
-        result = [None]
-
-        def call_get_size():
-            try:
-                result[0] = tp.get_window_size(timeout=2.0)
-            except TimeoutError:
-                pass
-
-        buf = io.StringIO()
-        with mock.patch.object(sys, "stdout", buf):
-            t = threading.Thread(target=call_get_size)
-            t.start()
-
-            # Simulate response arriving
-            import time
-            time.sleep(0.05)
-            # The handle should be "1" (first call)
-            tp._handle_incoming_osc(
-                'a=resp,h=1,s=ok;eyJ3aWR0aFB4Ijo4MDAsImhlaWdodFB4Ijo2MDB9'
-            )
-            t.join(timeout=2.0)
-
-        assert result[0] == {"widthPx": 800, "heightPx": 600}
-
-    def test_timeout_raises(self):
-        tp = Termpaper()
-        buf = io.StringIO()
-        import pytest
-        with mock.patch.object(sys, "stdout", buf):
-            with pytest.raises(TimeoutError):
-                tp.get_window_size(timeout=0.1)
+def test_lapse_rebuilds_with_a_new_key_and_replays():
+    term, tp = connect()
+    drawn = []
+    tp.on_rebuild(lambda: drawn.append(tp._k))
+    tp.content(0, "<b>hi</b>", rows=2, lifetime="con")
+    old_key = tp._key
+    term.lapsed = True
+    tp._beat()
+    tp._service()
+    assert tp._key != old_key
+    assert term.bodies[-3:] == ["sc;k=1;x", f"sc;k={tp._key};h", "c;k=2;i=0;h=2;lt=con:PGI+aGk8L2I+"]
+    assert drawn == ["1", "2"]
 
 
-class TestAtExit:
-    def test_atexit_handler_registered(self):
-        import atexit
-        with mock.patch.object(atexit, "register") as mock_register:
-            tp = Termpaper()
-            mock_register.assert_called_once_with(tp._on_exit)
-
-    def test_on_exit_calls_close(self, capsys):
-        tp = Termpaper()
-        tp._on_exit()
-        captured = capsys.readouterr()
-        assert "a=close" in captured.out
-
-    def test_on_exit_suppresses_exceptions(self):
-        tp = Termpaper()
-        with mock.patch.object(tp, "close", side_effect=Exception("fail")):
-            tp._on_exit()  # Should not raise
+def test_lost_message_is_detected_by_the_hash():
+    term, tp = connect()
+    tp.content(0, "<b>hi</b>", rows=2)
+    term.hash = 0  # the terminal never saw what the client sent
+    tp._beat()
+    assert tp._rebuild_wanted.is_set()
 
 
-class TestOn:
-    def test_register_callback(self):
-        tp = Termpaper()
-        calls = []
-        tp.on("click", lambda data: calls.append(data))
-        assert "click" in tp._listeners
-        assert len(tp._listeners["click"]) == 1
-
-    def test_decorator_form(self):
-        tp = Termpaper()
-
-        @tp.on("hover")
-        def handler(data):
-            pass
-
-        assert "hover" in tp._listeners
-        assert len(tp._listeners["hover"]) == 1
+def test_consent_turning_on_rebuilds():
+    term, tp = connect("p")
+    assert tp.available
+    term.consent = "y"
+    tp._beat()
+    assert tp._rebuild_wanted.is_set()
 
 
-class TestOff:
-    def test_remove_callback(self):
-        tp = Termpaper()
-        handler = lambda data: None
-        tp.on("click", handler)
-        tp.off("click", handler)
-        assert len(tp._listeners["click"]) == 0
+def test_refused_scope_is_unavailable_and_sends_nothing():
+    term, tp = connect("n")
+    assert not tp.available
+    tp.content(0, "x", rows=1)
+    assert term.bodies == [f"sc;k={tp._key};h"]
 
-    def test_remove_nonexistent(self):
-        tp = Termpaper()
-        # Should not raise
-        tp.off("nonexistent", lambda: None)
+
+def test_events_are_dispatched_by_item_and_name():
+    term, tp = connect()
+    got = []
+    tp.on("click", lambda d: got.append(("any", d)))
+    tp.on("click", lambda d: got.append(("zero", d)), item=0)
+    tp.on("closed", lambda d: got.append(("closed", d)), item=0)
+    payload = base64.b64encode(json.dumps({"name": "click", "data": 5}).encode()).decode()
+    tp._frame(f"x;k=1;i=0:{payload}")
+    tp._frame(f"x;k=1;i=1:{payload}")
+    tp._frame(f"x;k=9;i=0:{payload}")
+    tp._frame("e;k=1;i=0")
+    assert got == [("zero", 5), ("any", 5), ("any", 5), ("closed", None)]
+
+
+def test_metadata_and_subscriptions():
+    term, tp = connect()
+    assert tp.metadata("r", "cw", "dpr") == {"r": 24, "c": 80, "cw": 8.4, "ch": 17.0, "dpr": 1.25}
+    seen = []
+    handle = tp.subscribe(seen.append, "r")
+    assert seen == [{"r": 24}]
+    tp.unsubscribe(handle)
+    assert f"ms:{handle}" not in tp._cache
+
+
+def test_replacing_content_keeps_one_cache_entry():
+    term, tp = connect()
+    tp.content(0, "a", rows=1)
+    tp.content(0, "b", rows=1)
+    assert list(tp._cache) == ["c:0"]
+
+
+def test_large_content_is_split_with_routing_keys_on_later_parts():
+    term, tp = connect()
+    html = secrets.token_hex(PART_BUDGET)  # does not compress below one part
+    tp.content(3, html, rows=1)
+    parts = [b for b in term.bodies if b.startswith("c;")]
+    assert len(parts) >= 2
+    assert parts[0].startswith("c;k=1;i=3;h=1;z;p:")
+    for later in parts[1:-1]:
+        assert later.startswith("c;k=1;i=3;p:")
+    assert parts[-1].startswith("c;k=1;i=3:")
