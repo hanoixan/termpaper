@@ -129,27 +129,21 @@ export class PaneProtocol implements HandlerContext {
 
   /** Run steps in order; once one is asynchronous, queue the rest behind it. */
   private enqueue(step: () => Promise<void> | void): void {
-    const run = () => {
+    // A step never rejects: a failed message is logged and the stream goes on.
+    const warn = (err: unknown) => console.warn('[1338]', err);
+    const run = (): Promise<void> | void => {
       try {
-        return step();
+        return step()?.catch(warn);
       } catch (err) {
-        console.warn('[1338]', err);
+        warn(err);
       }
     };
-    if (this.chain) {
-      const chain: Promise<void> = this.chain.then(run).then(() => {
-        if (this.chain === chain) this.chain = null;
-      });
-      this.chain = chain;
-      return;
-    }
-    const pending = run();
-    if (pending) {
-      const chain: Promise<void> = pending.catch((err) => console.warn('[1338]', err)).then(() => {
-        if (this.chain === chain) this.chain = null;
-      });
-      this.chain = chain;
-    }
+    const pending = this.chain ? this.chain.then(run) : run();
+    if (!pending) return;
+    const chain: Promise<void> = pending.then(() => {
+      if (this.chain === chain) this.chain = null;
+    });
+    this.chain = chain;
   }
 
   private segment(segment: ParsedSegment): Promise<void> | void {

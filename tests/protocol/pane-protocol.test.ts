@@ -200,3 +200,19 @@ describe('PaneProtocol', () => {
     expect(t.replies()).toEqual(['mr;h=q;wh=384;ww=640;r=24;c=80;cw=8;ch=16;dpr=1']);
   });
 });
+
+describe('PaneProtocol: a failing compressed message', () => {
+  it('does not stop later text from being written', async () => {
+    const t = pane();
+    t.p.addHandler({ commands: ['c'], handle: () => {}, scopeEnded: () => {}, dispose: () => {} });
+    const gz = new Uint8Array(await new Response(
+      new Response(enc('<b>z</b>')).body!.pipeThrough(new CompressionStream('gzip')),
+    ).arrayBuffer());
+    const good = btoa(String.fromCharCode(...gz));
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${good}\x07\x1b]1338;c;k=AAAAAA;i=1;h=1;z:bm90IGd6aXA=\x07after1`));
+    await vi.waitFor(() => expect(t.text.join('')).toBe('after1'));
+    t.p.feed(enc('after2'));
+    await vi.waitFor(() => expect(t.text.join('')).toBe('after1after2'));
+  });
+});
