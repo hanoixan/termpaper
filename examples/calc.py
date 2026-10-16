@@ -344,7 +344,7 @@ def main():
     </script>
     """
 
-    tp.set_content(html, rows=args.lines)
+    tp.content(0, html, rows=args.lines)
 
     @tp.on("result")
     def on_result(data):
@@ -352,8 +352,7 @@ def main():
 
     @tp.on("close")
     def on_close(data):
-        tp.close()
-        tp._running = False
+        tp.stop()
 
     tp.run()
 

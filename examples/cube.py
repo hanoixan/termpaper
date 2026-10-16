@@ -197,7 +197,7 @@ def main():
     </script>
     """
 
-    tp.set_content(html, rows=args.lines)
+    tp.content(0, html, rows=args.lines)
     try:
         tp.run()
     finally:

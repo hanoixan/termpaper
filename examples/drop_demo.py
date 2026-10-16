@@ -16,13 +16,13 @@ Drop a file here...
 </script>
 """
 
-tp.set_content(html, rows=8)
+tp.content(0, html, rows=8)
 
 @tp.on("drop")
 def on_drop(data):
     name, raw = tp.decode_drop(data)
     msg = f"Received: {name}\nSize: {len(raw)} bytes\nMIME: {data['type']}"
-    tp.send("info", {"msg": msg})
+    tp.send(0, "info", {"msg": msg})
     print(msg)
 
 tp.run()

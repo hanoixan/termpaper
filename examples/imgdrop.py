@@ -88,14 +88,14 @@ html = """
 </script>
 """
 
-tp.set_content(html, rows=20)
+tp.content(0, html, rows=20)
 
 
 @tp.on("drop")
 def on_drop(data):
     mime = data["type"]
     if mime.startswith("image/") or mime.startswith("video/"):
-        tp.send("show", data)
+        tp.send(0, "show", data)
 
 
 tp.run()

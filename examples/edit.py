@@ -2503,12 +2503,12 @@ def main():
     tp = Termpaper()
     editor = Editor(filename=args.filename, visible_rows=args.lines)
 
-    tp.set_content(HTML, rows=args.lines, lifetime='con')
+    tp.content(0, HTML, rows=args.lines, lifetime="con")
 
     def send_view():
         try:
             view = editor.get_view()
-            tp.send("view", view)
+            tp.send(0, "view", view)
         except Exception:
             pass
 
@@ -2526,19 +2526,16 @@ def main():
                             if path:
                                 editor.filename = os.path.abspath(path)
                                 editor.save()
-                                tp.close()
-                                tp._running = False
+                                tp.stop()
                             else:
                                 send_view()
                         editor._open_file_dialog("save", on_save_as_result)
                         send_view()
                     else:
                         editor.save()
-                        tp.close()
-                        tp._running = False
+                        tp.stop()
                 elif value == "dontsave":
-                    tp.close()
-                    tp._running = False
+                    tp.stop()
                 else:
                     # Cancel or None
                     send_view()
@@ -2555,8 +2552,7 @@ def main():
             )
             send_view()
         else:
-            tp.close()
-            tp._running = False
+            tp.stop()
 
     def _handle_suspend():
         if sys.platform != "win32":
@@ -2579,8 +2575,7 @@ def main():
             _handle_quit()
             return
         if result == "force_quit":
-            tp.close()
-            tp._running = False
+            tp.stop()
             return
         if result == "suspend":
             _handle_suspend()
@@ -2615,8 +2610,7 @@ def main():
 
     @tp.on("close")
     def on_close(data):
-        tp.close()
-        tp._running = False
+        tp.stop()
 
     tp.run()
 

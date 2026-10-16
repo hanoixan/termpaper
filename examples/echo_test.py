@@ -27,19 +27,18 @@ html = """
 </script>
 """
 
-tp.set_content(html, rows=5)
+tp.content(0, html, rows=5)
 
 @tp.on("ready")
 def on_ready(data):
-    tp.send("echo", {"msg": "hello from python"})
+    tp.send(0, "echo", {"msg": "hello from python"})
 
 @tp.on("key")
 def on_key(data):
-    tp.send("echo", data)
+    tp.send(0, "echo", data)
 
 @tp.on("close")
 def on_close(data):
-    tp.close()
-    tp._running = False
+    tp.stop()
 
 tp.run()

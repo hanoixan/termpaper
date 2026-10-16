@@ -42,7 +42,7 @@ def main():
     image_path = sys.argv[1]
     data_uri = load_image_as_data_uri(image_path)
 
-    tp = Termpaper()
+    tp = Termpaper(interactive=False)
 
     html = f"""
     <style>
@@ -62,36 +62,11 @@ def main():
             object-fit: contain;
             border-radius: 4px;
         }}
-        .controls {{
-            position: absolute;
-            bottom: 8px;
-            display: flex;
-            gap: 8px;
-        }}
-        button {{
-            padding: 4px 12px;
-            background: #45475a;
-            color: #cdd6f4;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-        }}
-        button:hover {{ background: #585b70; }}
     </style>
     <img src="{data_uri}" alt="Image" />
-    <div class="controls">
-        <button onclick="termpaper.send('close')">Close</button>
-    </div>
     """
 
-    tp.set_content(html, rows=20)
-
-    @tp.on("close")
-    def on_close(data):
-        tp.close()
-        tp._running = False
-
-    tp.run()
+    tp.content(0, html, rows=20)
 
 
 if __name__ == "__main__":
