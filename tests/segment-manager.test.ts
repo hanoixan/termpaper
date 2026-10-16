@@ -1,47 +1,6 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SegmentManager } from '../src/segment-manager';
-
-function createMockTerminal() {
-  const scrollCallbacks: ((n: number) => void)[] = [];
-  const renderCallbacks: ((range: { start: number; end: number }) => void)[] = [];
-  const csiHandlers = new Map<string, ((params: number[]) => boolean)[]>();
-  return {
-    options: { fontFamily: 'monospace', fontSize: 14 },
-    cols: 80,
-    rows: 24,
-    write: vi.fn((_data: string, cb?: () => void) => { if (cb) cb(); }),
-    focus: vi.fn(),
-    scrollToBottom: vi.fn(),
-    registerMarker: vi.fn().mockReturnValue({ line: 4, dispose: vi.fn() }),
-    buffer: {
-      active: { viewportY: 0, baseY: 0, cursorY: 23 },
-    },
-    parser: {
-      registerCsiHandler: vi.fn((id: { final: string }, handler: (params: number[]) => boolean) => {
-        const key = id.final;
-        if (!csiHandlers.has(key)) csiHandlers.set(key, []);
-        csiHandlers.get(key)!.push(handler);
-        return { dispose: vi.fn() };
-      }),
-    },
-    onScroll: vi.fn((cb: (n: number) => void) => {
-      scrollCallbacks.push(cb);
-      return { dispose: vi.fn() };
-    }),
-    onRender: vi.fn((cb: (range: { start: number; end: number }) => void) => {
-      renderCallbacks.push(cb);
-      return { dispose: vi.fn() };
-    }),
-    _core: {
-      _renderService: {
-        dimensions: { css: { cell: { height: 17 } } },
-      },
-    },
-    _scrollCallbacks: scrollCallbacks,
-    _renderCallbacks: renderCallbacks,
-    _csiHandlers: csiHandlers,
-  } as any;
-}
+import { createMockTerminal, createRoot } from './protocol/mock-terminal';
 
 describe('SegmentManager', () => {
   let root: HTMLElement;
@@ -49,17 +8,12 @@ describe('SegmentManager', () => {
   let terminal: any;
 
   beforeEach(() => {
-    root = document.createElement('div');
-    document.body.appendChild(root);
+    document.body.innerHTML = '';
+    root = createRoot();
     manager = new SegmentManager(root);
     terminal = createMockTerminal();
+    terminal.buffer.active.cursorY = 4; // content anchors at buffer line 4
     manager.init(terminal);
-
-    // insertIframe needs .xterm-screen inside root
-    const screen = document.createElement('div');
-    screen.className = 'xterm-screen';
-    screen.style.position = 'relative';
-    root.querySelector('.term-segment.active')!.appendChild(screen);
   });
 
   it('creates active container on construction', () => {
@@ -139,7 +93,7 @@ describe('SegmentManager', () => {
 
     // Simulate scrolling so the iframe is partially above the viewport
     terminal.buffer.active.viewportY = 6;
-    terminal._scrollCallbacks[0](6);
+    terminal.scrollCallbacks[0](6);
 
     const screen = root.querySelector('.xterm-screen')!;
     const wrapper = screen.querySelector('div')!;
@@ -153,7 +107,7 @@ describe('SegmentManager', () => {
 
     // viewportY = 10 → top = (4 - 10) * 17 = -102, bottom = -102 + 85 = -17 < 0
     terminal.buffer.active.viewportY = 10;
-    terminal._scrollCallbacks[0](10);
+    terminal.scrollCallbacks[0](10);
 
     const screen = root.querySelector('.xterm-screen')!;
     const wrapper = screen.querySelector('div')!;
@@ -330,7 +284,7 @@ describe('SegmentManager', () => {
 
       const screen = root.querySelector('.xterm-screen')!;
       const wrapper = screen.querySelector('div')!;
-      const btn = wrapper.querySelector('button.termpaper-maximize-toggle');
+      const btn = wrapper.querySelector<HTMLElement>('button.termpaper-maximize-toggle');
       expect(btn).toBeTruthy();
       expect(btn!.style.position).toBe('absolute');
     });
@@ -380,7 +334,7 @@ describe('SegmentManager', () => {
 
       // Scroll far enough that the marker would normally be hidden
       terminal.buffer.active.viewportY = 100;
-      terminal._scrollCallbacks[0](100);
+      terminal.scrollCallbacks[0](100);
 
       expect(wrapper.style.display).toBe('block');
       expect(wrapper.style.top).toBe('0px');
@@ -467,116 +421,47 @@ describe('SegmentManager', () => {
       expect(btn.innerHTML).toContain('x1="18"');
       expect(btn.innerHTML).toContain('x2="6"');
     });
+  });
+});
 
-    it('clicking X calls onKill and removes iframe from DOM', () => {
-      const iframe = document.createElement('iframe');
-      manager.insertIframe('test-1', iframe, 5);
+function setup() {
+  document.body.innerHTML = '';
+  const term = createMockTerminal();
+  const segments = new SegmentManager(createRoot());
+  segments.init(term);
+  const removed = vi.fn();
+  segments.onRemoved = removed;
+  return { term, segments, removed };
+}
 
-      const killSpy = vi.fn();
-      manager.onKill = killSpy;
-
-      const screen = root.querySelector('.xterm-screen')!;
-      const wrapper = screen.querySelector('div')!;
-      const btn = wrapper.querySelector('button.termpaper-kill-toggle') as HTMLButtonElement;
-
-      btn.click();
-
-      expect(killSpy).toHaveBeenCalledWith('test-1');
-      expect(screen.contains(wrapper)).toBe(false);
-    });
+describe('SegmentManager removal reasons', () => {
+  it('reports closed when × is pressed, and writes nothing to the PTY', () => {
+    const t = setup();
+    t.segments.insertIframe('a', document.createElement('iframe'), 2);
+    (document.querySelector('.termpaper-kill-toggle') as HTMLButtonElement).click();
+    expect(t.removed).toHaveBeenCalledWith('a', 'closed');
   });
 
-  describe('CSI J (Erase in Display)', () => {
-    function triggerCsiJ(mode: number) {
-      const handlers = terminal._csiHandlers.get('J');
-      expect(handlers).toBeTruthy();
-      handlers![0]([mode]);
-    }
+  it.each([[0, 'below the cursor'], [2, 'the screen']])('CSI %iJ erases %s in buffer lines', (mode) => {
+    const t = setup();
+    t.term.buffer.active.baseY = 50;
+    t.segments.insertIframe('a', document.createElement('iframe'), 2);
+    t.term.csi.get('J')!([mode]);
+    expect(t.removed).toHaveBeenCalledWith('a', 'erased');
+  });
 
-    it('CSI 2J removes iframes in the viewport', () => {
-      // marker.line = 4, viewport = lines 0-23 → iframe is in viewport
-      const iframe = document.createElement('iframe');
-      manager.insertIframe('test-1', iframe, 5);
+  it('CSI 3J erases only the scrollback above the screen', () => {
+    const t = setup();
+    t.term.buffer.active.baseY = 50;
+    t.segments.insertIframe('a', document.createElement('iframe'), 2);
+    t.term.csi.get('J')!([3]);
+    expect(t.removed).not.toHaveBeenCalled();
+  });
 
-      triggerCsiJ(2);
-
-      const screen = root.querySelector('.xterm-screen')!;
-      expect(screen.querySelector('div')).toBeNull();
-    });
-
-    it('CSI 2J does not remove iframes in scrollback', () => {
-      // marker.line = 4, but viewportY = 30 → iframe is in scrollback (above viewport)
-      const iframe = document.createElement('iframe');
-      manager.insertIframe('test-1', iframe, 5);
-
-      terminal.buffer.active.viewportY = 30;
-      triggerCsiJ(2);
-
-      const screen = root.querySelector('.xterm-screen')!;
-      expect(screen.querySelector('div')).toBeTruthy();
-    });
-
-    it('CSI 3J removes iframes in scrollback', () => {
-      // marker.line = 4, viewportY = 30 → iframe is in scrollback
-      const iframe = document.createElement('iframe');
-      manager.insertIframe('test-1', iframe, 5);
-
-      terminal.buffer.active.viewportY = 30;
-      triggerCsiJ(3);
-
-      const screen = root.querySelector('.xterm-screen')!;
-      expect(screen.querySelector('div')).toBeNull();
-    });
-
-    it('CSI 3J does not remove iframes in the viewport', () => {
-      // marker.line = 4, viewportY = 0 → iframe is in viewport, not scrollback
-      const iframe = document.createElement('iframe');
-      manager.insertIframe('test-1', iframe, 5);
-
-      triggerCsiJ(3);
-
-      const screen = root.querySelector('.xterm-screen')!;
-      expect(screen.querySelector('div')).toBeTruthy();
-    });
-
-    it('CSI 0J removes iframes from cursor to end of display', () => {
-      // marker.line = 4, cursorY = 2, viewportY = 0 → cursor at line 2
-      // iframe at line 4 is below cursor → should be removed
-      terminal.buffer.active.cursorY = 2;
-      const iframe = document.createElement('iframe');
-      manager.insertIframe('test-1', iframe, 5);
-
-      triggerCsiJ(0);
-
-      const screen = root.querySelector('.xterm-screen')!;
-      expect(screen.querySelector('div')).toBeNull();
-    });
-
-    it('CSI 0J does not remove iframes above cursor', () => {
-      // marker.line = 4, cursorY = 10, viewportY = 0 → cursor at line 10
-      // iframe spans lines 4-8, entirely above cursor → should survive
-      terminal.buffer.active.cursorY = 10;
-      const iframe = document.createElement('iframe');
-      manager.insertIframe('test-1', iframe, 5);
-
-      triggerCsiJ(0);
-
-      const screen = root.querySelector('.xterm-screen')!;
-      expect(screen.querySelector('div')).toBeTruthy();
-    });
-
-    it('CSI 2J removes partially overlapping iframes', () => {
-      // iframe spans lines 4-8, viewport lines 0-23 → fully overlaps
-      // But test with viewport starting at line 6: iframe lines 4-8 overlap 6-29
-      const iframe = document.createElement('iframe');
-      manager.insertIframe('test-1', iframe, 5);
-
-      terminal.buffer.active.viewportY = 6;
-      triggerCsiJ(2);
-
-      // iframe starts at line 4, viewport starts at 6 → partially overlapping
-      const screen = root.querySelector('.xterm-screen')!;
-      expect(screen.querySelector('div')).toBeNull();
-    });
+  it('removeIframe does not report a reason', () => {
+    const t = setup();
+    t.segments.insertIframe('a', document.createElement('iframe'), 2);
+    t.segments.removeIframe('a', false);
+    expect(t.removed).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,138 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { LineFeedHandler } from '../../src/protocol/handlers/line-feed';
+import { DecodedMessage, HandlerContext } from '../../src/protocol/pane-protocol';
+import { Scope } from '../../src/protocol/scopes';
+import { FNV_BASIS } from '../../src/protocol/fnv';
+import { parseBody } from '../../src/protocol/wire';
+import { SegmentManager } from '../../src/segment-manager';
+import { createMockTerminal, createRoot } from './mock-terminal';
+
+const live: Scope = { key: 'AAAAAA', short: '1', handshake: true, hash: FNV_BASIS, deadline: 1e9, foreground: null };
+const outputOnly: Scope = { key: 'BBBBBB', short: null, handshake: false, hash: FNV_BASIS, deadline: Infinity, foreground: null };
+
+function message(body: string, data?: string): DecodedMessage {
+  return { ...parseBody(body)!, data: data === undefined ? null : new TextEncoder().encode(data) };
+}
+
+function setup() {
+  const term = createMockTerminal();
+  const root = createRoot();
+  const segments = new SegmentManager(root);
+  segments.init(term);
+  const sent: { cmd: string; keys: [string, unknown][]; payload: string | null }[] = [];
+  const ctx: HandlerContext = {
+    send: vi.fn((cmd: string, keys: ReadonlyArray<readonly [string, unknown]>, payload: string | null, route: unknown) => {
+      if (route !== 'reply' && route !== live) return false;
+      sent.push({ cmd, keys: keys as [string, unknown][], payload });
+      return true;
+    }),
+    isLive: (s) => s === live,
+  };
+  const handler = new LineFeedHandler(segments, ctx);
+  const frames = () => [...root.querySelectorAll('iframe')] as HTMLIFrameElement[];
+  return { term, root, segments, handler, sent, frames };
+}
+
+describe('LineFeedHandler', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  it('shows content in a sandboxed frame with the content policy', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=3', '<b>hi</b>'), live);
+    const [frame] = t.frames();
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.srcdoc).toContain("default-src 'none'");
+    expect(frame.srcdoc).toContain('<body><b>hi</b></body>');
+  });
+
+  it('ignores content without a valid h or i', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=0', 'x'), live);
+    t.handler.handle(message('c;k=1;h=2', 'x'), live);
+    t.handler.handle(message('c;k=1;i=70000;h=2', 'x'), live);
+    expect(t.frames()).toHaveLength(0);
+  });
+
+  it('replaces content with the same i, keeping its rows', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=3', 'one'), live);
+    t.handler.handle(message('c;k=1;i=0;h=3', 'two'), live);
+    expect(t.frames().map((f) => f.srcdoc.includes('two'))).toEqual([true]);
+    expect(t.term.write).not.toHaveBeenCalledWith(expect.stringContaining('\x1b[J'));
+  });
+
+  it('anchors to the cursor buffer line while the view is scrolled back', () => {
+    const t = setup();
+    t.term.buffer.active.baseY = 100;
+    t.term.buffer.active.viewportY = 40;
+    t.term.buffer.active.cursorY = 20;
+    t.term.pendingScroll = 3;
+    t.handler.handle(message('c;k=1;i=0;h=3', 'x'), live);
+    expect(t.term.registerMarker).toHaveBeenCalledWith(-3);
+  });
+
+  it('relays page messages to the program as x, only for a live scope', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
+    t.handler.handle(message('c;k=BBBBBB;i=1;h=2', 'b'), outputOnly);
+    const [a, b] = t.frames();
+    for (const frame of [a, b]) {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: 'click', data: 1 }, source: frame.contentWindow }));
+    }
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_nav_key' }, source: a.contentWindow }));
+    expect(t.sent).toEqual([{ cmd: 'x', keys: [['k', '1'], ['i', '0']], payload: btoa('{"name":"click","data":1}') }]);
+  });
+
+  it('posts program x to the page', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
+    const post = vi.spyOn(t.frames()[0].contentWindow!, 'postMessage');
+    t.handler.handle(message('x;k=1;i=0', '{"name":"update","data":[1]}'), live);
+    t.handler.handle(message('x;k=1;i=0', 'not json'), live);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith({ name: 'update', data: [1] }, '*');
+  });
+
+  it('sends e when the user closes the content, instead of Ctrl+C', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
+    (t.root.querySelector('.termpaper-kill-toggle') as HTMLButtonElement).click();
+    expect(t.frames()).toHaveLength(0);
+    expect(t.sent).toEqual([{ cmd: 'e', keys: [['k', '1'], ['i', '0']], payload: null }]);
+  });
+
+  it('sends e when the content is erased, trimmed from the scrollback, or its buffer is left', () => {
+    const t = setup();
+    t.term.switchBuffer('alternate');
+    t.handler.handle(message('c;k=1;i=2;h=2', 'alt'), live);
+    t.term.switchBuffer('normal');
+    t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);   // buffer line 0
+    t.term.buffer.active.cursorY = 5;
+    t.handler.handle(message('c;k=1;i=1;h=2', 'b'), live);   // buffer line 5
+    t.term.buffer.active.cursorY = 0;
+    t.term.csi.get('J')!([1]);                                // erases lines 0..0: content 0
+    t.term.markers[2].dispose();                              // line 5 leaves the scrollback: content 1
+    expect(t.sent.map((s) => s.keys[1][1])).toEqual(['2', '0', '1']);
+    expect(t.frames()).toHaveLength(0);
+  });
+
+  it('on program e and scope end, removes con content and keeps inf content without a channel', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=2;lt=con', 'con'), live);
+    t.handler.handle(message('c;k=1;i=1;h=2', 'inf'), live);
+    t.handler.scopeEnded(live, 'lapsed');
+    expect(t.frames().map((f) => f.srcdoc.includes('inf'))).toEqual([true]);
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: 'click' }, source: t.frames()[0].contentWindow }));
+    expect(t.sent).toEqual([]);
+  });
+
+  it('exports content and restores it without a scope', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=4', 'saved'), live);
+    const state = t.handler.exportState();
+    expect(state).toEqual([{ srcdoc: expect.stringContaining('saved'), rows: 4 }]);
+    const u = setup();
+    u.handler.restoreState(state);
+    expect(u.frames()).toHaveLength(1);
+  });
+});

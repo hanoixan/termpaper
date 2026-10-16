@@ -1,4 +1,4 @@
-import { TERMPAPER_RUNTIME } from './termpaper-runtime';
+import { TERMPAPER_RUNTIME } from './protocol/page-runtime';
 import { SegmentManager } from './segment-manager';
 import { encodeInputMessage, encode1338Input } from './osc-protocol';
 
@@ -23,7 +23,8 @@ export class IframeManager {
     const encoder = new TextEncoder();
     const ctrlC = encoder.encode('\x03');
 
-    segmentManager.onKill = (id) => {
+    // removed in Task 10
+    (segmentManager as any).onKill = (id: string) => {
       const entry = this.allIframes.get(id);
       if (entry) {
         this.writeToPty(entry.sessionId, ctrlC);
