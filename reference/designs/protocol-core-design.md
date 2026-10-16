@@ -266,7 +266,7 @@ tp.run()                               # blocking event loop
   - **`cs` turned to `y`:** rebuild.
 - **Replay cache.** It holds the latest definition for each id, in the order first sent. A later definition replaces an earlier one in place, so the cache never grows without bound.
 - **Rebuild.**
-  1. Generate a new key (new random bits; RFC 6.1), send `sc;k=<new key>;h`, and wait for the new `sr`. A new key is used every time, so a rebuild caused by a key collision cannot wipe the other program's scope again. The old scope, if still open, simply lapses.
+  1. Generate a new key (new random bits; RFC 6.1), send `sc;k=<new key>;h`, and wait for the new `sr`. A new key is used every time, so a rebuild caused by a key collision cannot wipe the other program's scope again. Before reopening, the client ends its old scope with `sc;k=<old short id>;x`, so no duplicate content is left behind. Short ids are never shared, so this cannot touch another program; for a lapsed scope it is ignored.
   2. Replay the cache with the new short id.
   3. Call `on_rebuild`.
 
