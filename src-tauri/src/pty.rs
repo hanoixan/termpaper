@@ -144,17 +144,9 @@ pub fn start_read_loop(app_handle: tauri::AppHandle, session_id: String, reader:
     read_loop(
         reader,
         move |data| {
-            let clean = stripper.process(data);
-            if !clean.is_empty() {
-                let _ = ah.emit(
-                    "pty-output",
-                    serde_json::json!({
-                        "session_id": sid,
-                        "data": clean,
-                    }),
-                );
-            }
             // A new foreground process group lapses the pane's handshake scopes (RFC 6.6).
+            // Checked before this read's output is emitted: a program's first output is
+            // usually its sc, and the scope must open under the program's group, not the shell's.
             #[cfg(unix)]
             {
                 use tauri::Manager;
@@ -170,6 +162,16 @@ pub fn start_read_loop(app_handle: tauri::AppHandle, session_id: String, reader:
                         serde_json::json!({ "session_id": sid, "pgid": pgid.unwrap() }),
                     );
                 }
+            }
+            let clean = stripper.process(data);
+            if !clean.is_empty() {
+                let _ = ah.emit(
+                    "pty-output",
+                    serde_json::json!({
+                        "session_id": sid,
+                        "data": clean,
+                    }),
+                );
             }
         },
         move || {
