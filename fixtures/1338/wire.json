@@ -1,0 +1,41 @@
+{
+  "parse": [
+    { "name": "command only", "body": "hb;k=1", "cmd": "hb", "keys": { "k": "1" }, "payload": null },
+    { "name": "flag", "body": "sc;k=4fT0bQ;h", "cmd": "sc", "keys": { "k": "4fT0bQ", "h": true }, "payload": null },
+    { "name": "payload", "body": "c;k=1;i=0;h=2:PGI+aGk8L2I+", "cmd": "c", "keys": { "k": "1", "i": "0", "h": "2" }, "payload": "PGI+aGk8L2I+" },
+    { "name": "repeated key takes the last value", "body": "mq;h=1;h=2", "cmd": "mq", "keys": { "h": "2" }, "payload": null },
+    { "name": "empty payload", "body": "x;k=1;i=0:", "cmd": "x", "keys": { "k": "1", "i": "0" }, "payload": "" },
+    { "name": "input-direction reply", "body": "hr;k=1;y;f=9e4a65703dbef1fc;cs=y", "cmd": "hr", "keys": { "k": "1", "y": true, "f": "9e4a65703dbef1fc", "cs": "y" }, "payload": null }
+  ],
+  "malformed": [
+    { "name": "empty", "body": "" },
+    { "name": "uppercase command", "body": "C;k=1" },
+    { "name": "three-letter command", "body": "abc;k=1" },
+    { "name": "missing command", "body": ";k=1" },
+    { "name": "empty key", "body": "c;=1" },
+    { "name": "equals in value", "body": "c;k=a=b" },
+    { "name": "empty value", "body": "c;k=" },
+    { "name": "payload not Base64", "body": "c;k=1:not base64!" },
+    { "name": "second colon", "body": "c;k=1:AA==:AA==" },
+    { "name": "control character in value", "body": "c;k=\u0007" }
+  ],
+  "numbers": [
+    { "value": "0", "ok": true },
+    { "value": "65535", "ok": true },
+    { "value": "007", "ok": false },
+    { "value": "-1", "ok": false },
+    { "value": "+1", "ok": false },
+    { "value": "1.5", "ok": false },
+    { "value": "0x10", "ok": false },
+    { "value": "", "ok": false }
+  ],
+  "encodeInput": [
+    { "cmd": "sr", "keys": [["k", "4fT0bQ"], ["s", "1"], ["cs", "y"]], "payload": null, "wire": "\u00011338;sr;k=4fT0bQ;s=1;cs=y\u0007" },
+    { "cmd": "hr", "keys": [["k", "1"], ["y", true], ["f", "9e4a65703dbef1fc"], ["cs", "y"]], "payload": null, "wire": "\u00011338;hr;k=1;y;f=9e4a65703dbef1fc;cs=y\u0007" },
+    { "cmd": "x", "keys": [["k", "1"], ["i", "0"]], "payload": "eyJuYW1lIjoidiIsImRhdGEiOjF9", "wire": "\u00011338;x;k=1;i=0:eyJuYW1lIjoidiIsImRhdGEiOjF9\u0007" }
+  ],
+  "encodeOutput": [
+    { "cmd": "sc", "keys": [["k", "4fT0bQ"], ["h", true]], "payload": null, "wire": "\u001b]1338;sc;k=4fT0bQ;h\u0007" },
+    { "cmd": "c", "keys": [["k", "1"], ["i", "0"], ["h", "2"]], "payload": "PGI+aGk8L2I+", "wire": "\u001b]1338;c;k=1;i=0;h=2:PGI+aGk8L2I+\u0007" }
+  ]
+}

@@ -1,0 +1,59 @@
+[
+  {
+    "name": "handshake, heartbeat, hash and lapse",
+    "consent": "y",
+    "steps": [
+      { "at": 0, "send": "sc;k=4fT0bQ;h", "replies": ["sr;k=4fT0bQ;s=1;cs=y"] },
+      { "at": 10, "send": "c;k=1;i=0;h=2:PGI+aGk8L2I+", "replies": [] },
+      { "at": 20, "send": "hb;k=1", "replies": ["hr;k=1;y;f=f6b155093c63e51e;cs=y"] },
+      { "at": 30, "send": "x;k=1;i=0:eyJuYW1lIjoidiIsImRhdGEiOjF9", "replies": [] },
+      { "at": 40, "send": "hb;k=1", "replies": ["hr;k=1;y;f=c325564e00734152;cs=y"] },
+      { "at": 6041, "send": "hb;k=1", "replies": ["hr;k=1"] },
+      { "at": 6050, "send": "sc;k=4fT0bQ;h", "replies": ["sr;k=4fT0bQ;s=2;cs=y"] }
+    ]
+  },
+  {
+    "name": "consent denied refuses",
+    "consent": "n",
+    "steps": [
+      { "at": 0, "send": "sc;k=AAAAAA;h", "replies": ["sr;k=AAAAAA;cs=n"] },
+      { "at": 1, "send": "hb;k=1", "replies": ["hr;k=1"] }
+    ]
+  },
+  {
+    "name": "consent pending, then granted",
+    "consent": "p",
+    "steps": [
+      { "at": 0, "send": "sc;k=AAAAAA;h", "replies": ["sr;k=AAAAAA;s=1;cs=p"] },
+      { "at": 1, "consent": "y" },
+      { "at": 2, "send": "hb;k=1", "replies": ["hr;k=1;y;f=15458933708a82c5;cs=y"] }
+    ]
+  },
+  {
+    "name": "output-only scopes get no replies and no heartbeat",
+    "consent": "y",
+    "steps": [
+      { "at": 0, "send": "sc;k=BBBBBB", "replies": [] },
+      { "at": 1, "send": "hb;k=BBBBBB", "replies": ["hr;k=BBBBBB"] }
+    ]
+  },
+  {
+    "name": "malformed key is ignored",
+    "consent": "y",
+    "steps": [{ "at": 0, "send": "sc;k=abc;h", "replies": [] }]
+  },
+  {
+    "name": "ending a scope",
+    "consent": "y",
+    "steps": [
+      { "at": 0, "send": "sc;k=4fT0bQ;h", "replies": ["sr;k=4fT0bQ;s=1;cs=y"] },
+      { "at": 1, "send": "sc;k=1;x", "replies": [] },
+      { "at": 2, "send": "hb;k=1", "replies": ["hr;k=1"] }
+    ]
+  },
+  {
+    "name": "metadata needs no scope",
+    "consent": "y",
+    "steps": [{ "at": 0, "send": "mq;h=7;cs", "replies": ["mr;h=7;cs=y"] }]
+  }
+]

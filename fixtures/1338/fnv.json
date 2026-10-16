@@ -1,0 +1,19 @@
+{
+  "basis": "cbf29ce484222325",
+  "single": [
+    { "text": "", "hash": "cbf29ce484222325" },
+    { "text": "a", "hash": "af63dc4c8601ec8c" }
+  ],
+  "chains": [
+    {
+      "name": "a handshake session",
+      "messages": [
+        "sc;k=4fT0bQ;h",
+        "c;k=3;i=0;h=10:PGI+aGk8L2I+",
+        "x;k=3;i=0:eyJuYW1lIjoidXBkYXRlIiwiZGF0YSI6MX0=",
+        "e;k=3;i=0"
+      ],
+      "hashes": ["9e4a65703dbef1fc", "888488e699f345dd", "3ea17b33193b46fd", "c8c23aa88f3235af"]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+[
+  {
+    "name": "two parts",
+    "steps": [
+      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
+      { "at": 5, "body": "c;k=1;i=0:aGk8L2I+" }
+    ],
+    "complete": [{ "cmd": "c", "keys": { "k": "1", "i": "0", "h": "2" }, "payload": "PGI+aGk8L2I+" }]
+  },
+  {
+    "name": "interleaved by k",
+    "steps": [
+      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
+      { "at": 1, "body": "c;k=2;i=0;h=3;p:PGk+" },
+      { "at": 2, "body": "c;k=2;i=0:aGk8L2k+" },
+      { "at": 3, "body": "c;k=1;i=0:aGk8L2I+" }
+    ],
+    "complete": [
+      { "cmd": "c", "keys": { "k": "2", "i": "0", "h": "3" }, "payload": "PGk+aGk8L2k+" },
+      { "cmd": "c", "keys": { "k": "1", "i": "0", "h": "2" }, "payload": "PGI+aGk8L2I+" }
+    ]
+  },
+  {
+    "name": "keys on later parts are ignored",
+    "steps": [
+      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
+      { "at": 1, "body": "c;k=1;i=0;h=9:aGk8L2I+" }
+    ],
+    "complete": [{ "cmd": "c", "keys": { "k": "1", "i": "0", "h": "2" }, "payload": "PGI+aGk8L2I+" }]
+  },
+  {
+    "name": "timeout discards the incomplete message",
+    "steps": [
+      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
+      { "at": 10001, "body": "c;k=1;i=0;h=2:aGk8L2I+" }
+    ],
+    "complete": [{ "cmd": "c", "keys": { "k": "1", "i": "0", "h": "2" }, "payload": "aGk8L2I+" }]
+  },
+  {
+    "name": "commands without routing keys pass through",
+    "steps": [{ "at": 0, "body": "hb;k=1" }],
+    "complete": [{ "cmd": "hb", "keys": { "k": "1" }, "payload": null }]
+  }
+]

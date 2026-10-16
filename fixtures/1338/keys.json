@@ -1,0 +1,17 @@
+{
+  "keys": [
+    { "pid": 4812, "bits": 15, "random": 109517, "key": "0ggtAr" },
+    { "pid": 1, "bits": 22, "random": 0, "key": "0000GW" },
+    { "pid": 32767, "bits": 15, "random": 131071, "key": "4gfFC3" },
+    { "pid": 99999, "bits": 17, "random": 32767, "key": "3Zl7Mt" },
+    { "pid": 12345, "bits": 22, "random": 1023, "key": "00r2q7" },
+    { "pid": 40000, "bits": 15, "random": 5, "key": "129LOf" },
+    { "pid": 0, "bits": 15, "random": 0, "key": "000000" }
+  ],
+  "base62": [
+    { "n": 4294967295, "width": 6, "text": "4gfFC3" },
+    { "n": 1, "width": 0, "text": "1" },
+    { "n": 62, "width": 0, "text": "10" },
+    { "n": 916132831, "width": 0, "text": "zzzzz" }
+  ]
+}
