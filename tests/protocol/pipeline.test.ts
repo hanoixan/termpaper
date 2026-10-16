@@ -54,3 +54,58 @@ describe('pane pipeline', () => {
     expect(p.root.querySelector('iframe')).toBeNull();
   });
 });
+
+/** A pane whose terminal queues writes as xterm does; `flush()` runs them. */
+function queuedPane() {
+  document.body.innerHTML = '';
+  const term = createMockTerminal();
+  term.queueWrites = true;
+  const root = createRoot();
+  const segments = new SegmentManager(root);
+  segments.init(term);
+  const protocol = new PaneProtocol({
+    writeTerminal: (d) => term.write(d),
+    writePty: () => {},
+    metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 17, dpr: 1, widthPx: 640, heightPx: 408 }),
+    requestFrame: (fn) => fn(),
+    promptConsent: vi.fn(),
+  });
+  protocol.addHandler(new LineFeedHandler(segments, protocol));
+  return { protocol, root, term };
+}
+
+const c = (body: string) => `\x1b]1338;${body}\x07`;
+
+describe('pane pipeline: placement against queued writes', () => {
+  it('anchors after the text that came before the message in the same read', () => {
+    const p = queuedPane();
+    p.protocol.feed(enc(`Title\r\n${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=3:PGI+')}\n\n\n`));
+    p.term.flush();
+    expect(p.term.markers.map((m: { line: number }) => m.line)).toEqual([1]);
+  });
+
+  it('keeps the anchor when the line feeds trim a full scrollback', () => {
+    const p = queuedPane();
+    p.term.rows = 5;
+    p.term.scrollback = 10;
+    p.term.buffer.active.baseY = 10;
+    p.term.buffer.active.cursorY = 4;
+    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=3:PGI+')}\n\n\n`));
+    p.term.flush();
+    expect(p.term.markers.map((m: { line: number }) => m.line)).toEqual([11]);
+  });
+
+  it('does not place content removed before its turn in the stream', () => {
+    const p = queuedPane();
+    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=2;lt=con:PGI+')}\n\n${c('sc;k=AAAAAA;x')}`));
+    p.term.flush();
+    expect(p.root.querySelectorAll('iframe')).toHaveLength(0);
+  });
+
+  it('places only the last of two contents with the same id', () => {
+    const p = queuedPane();
+    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=2:PGI+')}\n\n${c('c;k=AAAAAA;i=0;h=2:PGk+')}\n\n`));
+    p.term.flush();
+    expect(p.root.querySelectorAll('iframe')).toHaveLength(1);
+  });
+});

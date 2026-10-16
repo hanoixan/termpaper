@@ -42,6 +42,8 @@ const BUTTON_BASE_STYLE: Partial<CSSStyleDeclaration> = {
 /** Overlays line feed content frames on the rows their programs reserved. */
 export class SegmentManager {
   private iframes = new Map<string, TrackedIframe>();
+  /** Inserted, waiting for their place in the stream. */
+  private pending = new Set<string>();
   private root: HTMLElement;
   private activeContainer: HTMLElement;
   private terminal!: Terminal;
@@ -95,19 +97,19 @@ export class SegmentManager {
   }
 
   insertIframe(id: string, iframe: HTMLIFrameElement, rows: number): void {
-    // The anchor is the cursor's buffer line when the message is processed
-    // (RFC 8: the program sends c at column 1).
-    const buf = this.terminal.buffer.active;
-    const targetLine = buf.baseY + buf.cursorY;
-    const buffer = buf.type as BufferType;
-
-    // Place it once the program's line feeds, queued behind the message, are written.
-    this.terminal.write('', () => this.placeIframe(id, iframe, rows, targetLine, buffer));
+    // xterm parses writes later, in order. This callback runs at the message's
+    // place in the stream: after the text before it, before the program's line
+    // feeds. The cursor's line then is the anchor (RFC 8: c is sent at column 1),
+    // and the marker follows it as lines scroll and are trimmed.
+    this.pending.add(id);
+    this.terminal.write('', () => {
+      if (this.pending.delete(id)) this.placeIframe(id, iframe, rows);
+    });
   }
 
-  private placeIframe(id: string, iframe: HTMLIFrameElement, rows: number, targetLine: number, buffer: BufferType): void {
-    const active = this.terminal.buffer.active;
-    const marker = this.terminal.registerMarker(targetLine - (active.baseY + active.cursorY));
+  private placeIframe(id: string, iframe: HTMLIFrameElement, rows: number): void {
+    const buffer = this.terminal.buffer.active.type as BufferType;
+    const marker = this.terminal.registerMarker(0);
     if (!marker) return;
     const screen = this.root.querySelector('.xterm-screen');
     if (!screen) {
@@ -296,6 +298,7 @@ export class SegmentManager {
   }
 
   removeIframe(id: string, eraseTerminalLines = true): void {
+    if (this.pending.delete(id)) return;
     const entry = this.iframes.get(id);
     if (!entry) return;
     // Delete first, so the CSI J below and the marker's onDispose do not remove it again.
@@ -361,6 +364,7 @@ export class SegmentManager {
   }
 
   dispose(): void {
+    this.pending.clear();
     for (const id of [...this.iframes.keys()]) this.removeIframe(id, false);
     for (const d of this.disposables) d.dispose();
     this.disposables = [];

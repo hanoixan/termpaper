@@ -2,12 +2,32 @@ import { vi } from 'vitest';
 
 type BufferType = 'normal' | 'alternate';
 
-/** Enough of xterm's Terminal for SegmentManager. `pendingScroll` lines are added to baseY on the next write. */
+/**
+ * Enough of xterm's Terminal for SegmentManager. By default writes run at once
+ * and `pendingScroll` lines are added to baseY on the next write. With
+ * `queueWrites`, writes are queued as xterm queues them and run by `flush()`:
+ * each line feed moves the cursor down, then scrolls, and once `scrollback`
+ * lines are kept, trims the top line (markers move up; those above 0 go).
+ */
 export function createMockTerminal() {
   const csi = new Map<string, (params: number[]) => boolean>();
   const bufferListeners: ((b: { type: BufferType }) => void)[] = [];
   const scrollCallbacks: ((y: number) => void)[] = [];
   const markers: { line: number; disposeHandlers: (() => void)[]; dispose: () => void }[] = [];
+  const queue: { d: string | Uint8Array; cb?: () => void }[] = [];
+  const lineFeed = () => {
+    if (active.cursorY < term.rows - 1) active.cursorY++;
+    else if (active.baseY < term.scrollback) active.baseY++;
+    else {
+      for (const m of [...markers]) {
+        m.line--;
+        if (m.line < 0) {
+          markers.splice(markers.indexOf(m), 1);
+          m.dispose();
+        }
+      }
+    }
+  };
   const active = { type: 'normal' as BufferType, viewportY: 0, baseY: 0, cursorY: 0, cursorX: 0 };
   const term: any = {
     rows: 24,
@@ -16,11 +36,25 @@ export function createMockTerminal() {
     pendingScroll: 0,
     buffer: { active, onBufferChange: (cb: any) => (bufferListeners.push(cb), { dispose: vi.fn() }) },
     parser: { registerCsiHandler: (id: { final: string }, cb: any) => (csi.set(id.final, cb), { dispose: vi.fn() }) },
-    write: vi.fn((_d: string, cb?: () => void) => {
+    queueWrites: false,
+    scrollback: 1000,
+    write: vi.fn((d: string | Uint8Array, cb?: () => void) => {
+      if (term.queueWrites) {
+        queue.push({ d, cb });
+        return;
+      }
       active.baseY += term.pendingScroll;
       term.pendingScroll = 0;
       cb?.();
     }),
+    flush() {
+      while (queue.length) {
+        const { d, cb } = queue.shift()!;
+        const text = typeof d === 'string' ? d : new TextDecoder().decode(d);
+        for (const ch of text) if (ch === '\n') lineFeed();
+        cb?.();
+      }
+    },
     registerMarker: vi.fn((offset: number) => {
       const marker = {
         line: active.baseY + active.cursorY + offset,

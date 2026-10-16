@@ -66,9 +66,10 @@ describe('LineFeedHandler', () => {
     t.term.buffer.active.baseY = 100;
     t.term.buffer.active.viewportY = 40;
     t.term.buffer.active.cursorY = 20;
-    t.term.pendingScroll = 3;
     t.handler.handle(message('c;k=1;i=0;h=3', 'x'), live);
-    expect(t.term.registerMarker).toHaveBeenCalledWith(-3);
+    expect(t.term.markers.map((m: { line: number }) => m.line)).toEqual([120]);
+    const wrapper = t.frames()[0].parentElement!;
+    expect(wrapper.style.display).toBe('none'); // line 120 is below a view at 40..63
   });
 
   it('relays page messages to the program as x, only for a live scope', () => {
