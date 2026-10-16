@@ -115,7 +115,7 @@ fn create_session(
         .map(|id| vec![("TERMPAPER_PANE_ID".to_string(), id)])
         .unwrap_or_default();
 
-    let (mut session, reader, use_tcp) =
+    let (mut session, reader) =
         pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())?;
 
     // Output starts flowing once the frontend calls start_session_output.
@@ -125,7 +125,6 @@ fn create_session(
 
     Ok(serde_json::json!({
         "session_id": session_id,
-        "use_tcp": use_tcp,
     }))
 }
 
@@ -157,10 +156,10 @@ fn start_session_output(
     session_id: String,
 ) -> Result<(), String> {
     let pending = state.with_session(&session_id, |session| {
-        session.pending_reader.take().map(|reader| (reader, session.use_tcp))
+        session.pending_reader.take()
     })?;
-    if let Some((reader, use_tcp)) = pending {
-        pty::start_read_loop(app_handle, session_id, reader, use_tcp);
+    if let Some(reader) = pending {
+        pty::start_read_loop(app_handle, session_id, reader);
     }
     Ok(())
 }
@@ -183,29 +182,14 @@ fn resize_pty(
     session_id: String,
     rows: u16,
     cols: u16,
+    pixel_width: u16,
+    pixel_height: u16,
 ) -> Result<(), String> {
     state.with_session(&session_id, |session| {
         session
             .master
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
+            .resize(PtySize { rows, cols, pixel_width, pixel_height })
             .map_err(|e| e.to_string())
-    })?
-}
-
-#[tauri::command]
-fn send_to_input_channel(
-    state: tauri::State<SessionManager>,
-    session_id: String,
-    client_id: String,
-    data: Vec<u8>,
-) -> Result<(), String> {
-    state.with_session(&session_id, |session| {
-        session.send_to_input_channel(&client_id, &data)
     })?
 }
 
@@ -248,16 +232,6 @@ fn list_shells() -> Vec<serde_json::Value> {
         .into_iter()
         .map(|(name, path)| serde_json::json!({ "name": name, "path": path }))
         .collect()
-}
-
-#[tauri::command]
-fn mark_opted_in(
-    state: tauri::State<SessionManager>,
-    session_id: String,
-) -> Result<(), String> {
-    state.with_session(&session_id, |session| {
-        session.opted_in = true;
-    })
 }
 
 #[cfg(windows)]
@@ -368,12 +342,10 @@ pub fn run() {
             create_session,
             start_session_output,
             write_to_pty,
-            send_to_input_channel,
             resize_pty,
             close_session,
             list_shells,
             list_monospace_fonts,
-            mark_opted_in,
             read_settings,
             write_settings,
             pick_image_file,
