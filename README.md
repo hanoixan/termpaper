@@ -1,21 +1,22 @@
 # Termpaper
 
-A terminal emulator that lets CLI programs render rich HTML inline. Built with [Tauri](https://tauri.app/) (Rust), [xterm.js](https://xtermjs.org/) (TypeScript), and a zero-dependency Python client library.
+A terminal emulator that lets CLI programs render rich HTML inline. Built with [Tauri](https://tauri.app/) (Rust) and [xterm.js](https://xtermjs.org/) (TypeScript), with a zero-dependency Python client and a single-header C client.
 
-Programs write a custom OSC escape sequence to stdout; Termpaper intercepts it and displays the HTML payload in a sandboxed iframe positioned over reserved terminal lines. The iframe and the program communicate bidirectionally through the same escape-sequence channel.
+Programs write OSC 1338 messages to stdout; Termpaper intercepts them and displays the HTML payload in a sandboxed frame over rows the program reserved. The page and the program talk both ways: page messages come back to the program on stdin.
 
 ## Features
 
-- **Inline iframes** over terminal text, positioned with xterm.js markers and scrollable with the buffer
+- **Inline content** over terminal text, positioned with xterm.js markers and scrollable with the buffer
 - **Bidirectional messaging** between iframe and PTY process (`termpaper.send` / `termpaper.on`)
 - **Maximize/restore** toggle on each iframe (expand to fill the viewport, then shrink back)
-- **Background/kill** controls to suspend a foreground process or terminate a background job
+- **Close control** on each piece of content; the program is told, not killed
 - **Freeze-to-snapshot** captures a static image of the iframe when the process exits, then removes the live iframe to stop JS execution
-- **Chunked transport** for large payloads (automatic splitting at 4 KB, optional gzip compression above 4 KB)
-- **ConPTY-safe protocol** using OSC 7770 instead of APC, which Windows ConPTY silently drops
+- **Multipart and compressed payloads** for large content (parts of up to 64 KiB, optional gzip)
+- **Rich content from programs**: HTML pages inline in the terminal, over the PTY alone (works through SSH and ConPTY). See [the protocol](reference/designs/termpaper-rfc.md).
 - **Sandbox security** via CSP and `sandbox="allow-scripts"` on every iframe
 - **Session restore, presets and templates**: windows, tabs, splits, folders and pane history come back on restart; windows can be saved as presets and tabs as templates, opened from the + and [+] menus (see [docs/termpaper-usage.md](docs/termpaper-usage.md#sessions-presets-templates-and-config-files))
-- **Cross-language conformance tests** with shared JSON fixtures validated by both TypeScript and Python
+- **Consent**: content shows without asking by default; turn off *Always allow content from programs* to be asked once per pane
+- **Cross-language conformance tests**: TypeScript, Python and C all check the shared vectors in `fixtures/1338/`
 
 ## Prerequisites
 
@@ -30,37 +31,37 @@ termpaper/
 ├── src/                     # TypeScript frontend
 │   ├── main.ts              #   App entry point, PTY event loop
 │   ├── terminal.ts          #   xterm.js setup (Cascadia Code, WebGL addon)
-│   ├── apc-parser.ts        #   Byte-level OSC 7770 state machine
-│   ├── apc-protocol.ts      #   Encode/decode params + base64 payloads
-│   ├── chunk-assembler.ts   #   Reassemble multi-chunk messages
-│   ├── iframe-manager.ts    #   Create/close/freeze iframes, route actions
-│   ├── iframe-host.ts       #   postMessage bridge (iframe ↔ PTY)
-│   ├── segment-manager.ts   #   Position wrappers, maximize, bg/kill buttons
-│   └── termpaper-runtime.ts #   JS runtime injected into every iframe srcdoc
+│   ├── protocol/            #   The Termpaper protocol (no DOM, except handlers/)
+│   │   ├── stream.ts        #     Splits PTY bytes into text and 1338 messages
+│   │   ├── wire.ts          #     Message grammar, numbers, Base64, gzip
+│   │   ├── multipart.ts     #     Part assembly by routing keys, limits
+│   │   ├── scopes.ts        #     Scopes, short ids, chained hash, lapse
+│   │   ├── metadata.ts      #     mq values, ms subscriptions, PTY pixel size
+│   │   ├── pane-protocol.ts #     Per-pane dispatcher and stdin gate
+│   │   ├── page-runtime.ts  #     `termpaper` script injected into every page
+│   │   └── handlers/line-feed.ts # Line feed content and its channels
+│   ├── segment-manager.ts   #   Positions content frames, maximize and close
+│   ├── consent-prompt.ts    #   The per-pane consent bar
+│   └── cell-metrics.ts      #   Cell size from xterm.js
 ├── src-tauri/               # Rust backend
 │   ├── src/lib.rs           #   Tauri commands (create_session, write_to_pty, …)
-│   ├── src/pty.rs           #   PTY spawn + read loop
+│   ├── src/pty.rs           #   PTY spawn, read loop, foreground watch (Unix)
+│   ├── src/echo_strip.rs    #   Removes ConPTY's echo of input messages
 │   ├── src/session.rs       #   Session state manager
 │   └── src/shell.rs         #   Default shell detection
 ├── clients/python/          # Python client library (zero dependencies)
 │   └── src/termpaper/
-│       ├── client.py        #   High-level API (Termpaper class)
-│       ├── protocol.py      #   OSC 7770 encoding/decoding
-│       ├── transport.py     #   Chunked message sender
-│       └── stdin_reader.py  #   Background thread for APC responses
-├── examples/                # Example applications
-│   ├── calc.py              #   Scientific calculator
-│   ├── cube.py              #   WebGL spinning cube
-│   └── imgview.py           #   Inline image viewer
-├── tests/                   # TypeScript tests
-│   ├── adversarial/         #   Sandbox escape + malformed input tests
-│   ├── integration/         #   Full APC pipeline tests
-│   └── conformance.test.ts  #   Cross-language fixture validation
-├── fixtures/                # Shared JSON test vectors
+│       ├── client.py        #   The Termpaper class: scopes, heartbeat, rebuild
+│       ├── wire.py          #   Message bodies and encoding
+│       ├── key.py, fnv.py   #   Scope keys and the chained hash
+│       └── stdin_reader.py  #   Reads replies and page messages from stdin
+├── clients/c/termpaper.h    # Single-header C client
+├── examples/                # Example programs
+├── tests/                   # TypeScript tests (tests/protocol/ for the protocol)
+├── fixtures/1338/           # Shared conformance vectors
+├── reference/designs/       # The protocol RFC and design documents
 ├── e2e/                     # E2E test scenarios
 ├── vite/                    # Vite/Vitest config
-│   ├── vite.config.ts
-│   └── vitest.config.ts
 └── index.html               # App shell
 ```
 
@@ -91,36 +92,27 @@ The binary is written to `src-tauri/target/release/`.
 
 ## Examples
 
-Install the Python client first, then run examples inside the Termpaper terminal:
+Install the Python client first, then run examples inside a Termpaper pane:
 
 ```bash
 cd clients/python && pip install -e .
 ```
 
-### Scientific Calculator
+| Example | What it shows |
+|---|---|
+| `python examples/calc.py -l 12` | A scientific calculator with keyboard support and a recursive-descent parser (no `eval`) |
+| `python examples/cube.py -l 15` | A WebGL cube spinning in real time; Ctrl+C freezes it as a snapshot |
+| `python examples/drop_demo.py` | Drop a file on the page; the program reports its name, size and type |
+| `python examples/echo_test.py` | Keys typed into the page echo back from the program |
+| `python examples/edit.py <file>` | A text editor whose state lives in the program; survives Ctrl+Z and `fg` |
+| `python examples/imgdrop.py` | Drop an image or video on the page to show it |
+| `python examples/imgview.py photo.png` | Output only: shows an image and exits, leaving it in the scrollback |
+| `python examples/pacman.py` | A Pac-Man game; the program prints the score at game over |
+| `python examples/sysmon.py` | CPU and memory sparklines; the history follows the pane width (`ms`) |
+| `python examples/resume.py` | The scope, the heartbeat's hash check, and a rebuild after Ctrl+Z / `fg` |
+| `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed |
 
-```bash
-python examples/calc.py -l 12
-```
-
-A fully interactive calculator with keyboard support, trig functions, and a recursive-descent parser (no `eval`).
-
-### Spinning Cube
-
-```bash
-python examples/cube.py -l 15
-```
-
-A WebGL-rendered 3D cube with Catppuccin Mocha face colors, spinning in real time. Press Ctrl+C to freeze it as a static grayscale snapshot.
-
-### Image Viewer
-
-```bash
-pip install Pillow
-python examples/imgview.py photo.png
-```
-
-Displays an image inline via a `data:` URI. Supports PNG, JPG, GIF, WebP, and SVG.
+The C client has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
 
 ## Current Directory in Tab Tooltips
 
@@ -146,45 +138,13 @@ add-zsh-hook precmd _termpaper_osc7
 
 ## Protocol
 
-Termpaper uses **OSC 7770** as the transport, which survives Windows ConPTY (unlike APC `0x9F`, which ConPTY silently strips).
+Programs talk to Termpaper with OSC 1338 messages on stdout; replies come back on stdin, framed by SOH … BEL so they survive ConPTY. The full specification is [reference/designs/termpaper-rfc.md](reference/designs/termpaper-rfc.md).
 
-### Wire Format
+In short:
 
-```
-ESC ] 7770 ; T <params> ; <base64-payload> BEL
-```
-
-| Component | Bytes | Description |
-|-----------|-------|-------------|
-| `ESC ]` | `1B 5D` | OSC introducer |
-| `7770` | ASCII | Private-use OSC ID |
-| `;` | `3B` | Delimiter |
-| `T` | `54` | Termpaper prefix |
-| params | ASCII | Comma-separated `key=value` pairs |
-| `;` | `3B` | Delimiter (only if payload follows) |
-| payload | ASCII | Base64-encoded HTML (optionally gzip'd) |
-| `BEL` | `07` | String terminator (or `ESC \`) |
-
-### Parameters
-
-| Key | Values | Description |
-|-----|--------|-------------|
-| `a` | `set`, `close`, `size`, `event`, `input`, `resp` | Action type |
-| `r` | integer | Rows to reserve for the iframe |
-| `h` | string | Request handle for response correlation |
-| `z` | `1` | Payload is gzip-compressed |
-| `tid` | string | Transfer ID for chunked messages |
-| `ci` | integer | Chunk index (0-based) |
-| `m` | `0`, `1` | More chunks follow (`1`) or final chunk (`0`) |
-| `n` | string | Event name |
-
-### Iframe Lifecycle
-
-1. **Client** sends `a=set,r=10` with HTML payload, then writes `r` newlines to reserve space
-2. **Frontend** registers an xterm.js marker, creates a sandboxed iframe with the HTML, positions it over the blank lines
-3. **Client** sends events via `a=event,n=<name>` with JSON payload
-4. **Iframe** responds via `termpaper.send(name, data)` which becomes `a=input,n=<name>` back to the PTY
-5. **Client** sends `a=close` to freeze the iframe (captured as a static image)
+- A program opens a **scope**: `sc;k=<key>` for output only, or `sc;k=<key>;h` for a handshake, which returns a short id and keeps a heartbeat.
+- **Line feed content** (`c`) shows an HTML page in a band of rows; with a handshake, the page and the program exchange `x` messages.
+- If anything gets out of step (the program was suspended, a message was lost, consent was granted later), the heartbeat reply says so, and the program **rebuilds** its display from its own state.
 
 ## Python Client API
 
@@ -192,78 +152,61 @@ ESC ] 7770 ; T <params> ; <base64-payload> BEL
 from termpaper import Termpaper
 
 tp = Termpaper()
+tp.content(0, "<button onclick=\"termpaper.send('hi')\">Hi</button>", rows=3)
 
-# Display HTML inline (height in terminal rows)
-tp.set_content("<h1>Hello</h1>", rows=5)
+@tp.on("hi")
+def hi(data):
+    print("the page said hi")
 
-# Send data to the iframe
-tp.send("update", {"value": 42})
-
-# Listen for events from the iframe
-@tp.on("click")
-def handle_click(data):
-    print("Clicked:", data)
-
-# Query terminal dimensions
-size = tp.get_window_size()  # {"widthPx": 800, "heightPx": 600}
-
-# Block until Ctrl+C, then clean up
-try:
-    tp.run()
-finally:
-    tp.close()
+tp.run()
 ```
 
-### Iframe-Side Runtime
+| Member | Does |
+|---|---|
+| `Termpaper(interactive=True)` | Opens a scope. `interactive=False` opens an output-only scope: no handshake, no replies, no heartbeat |
+| `available` | True once the terminal has answered the handshake (always true for output-only) |
+| `content(i, html, rows=10, lifetime="inf")` | Shows content item `i` at the cursor and prints `rows` line feeds. `lifetime="con"` removes it when its channel ends |
+| `send(i, name, data=None)` | Sends an event to item `i`'s page |
+| `on(name, callback=None, *, item=None)` | Listens for events from pages (usable as a decorator). `closed` fires when the terminal ends an item |
+| `on_rebuild(fn)` | Registers a text-drawing function, called now and after every rebuild. Content is replayed by the client; don't call `content()` from it |
+| `metadata(*flags)` | Asks for sizes and consent (`wh`, `ww`, `r`, `c`, `cw`, `ch`, `dpr`, `cs`); None if the terminal doesn't answer |
+| `subscribe(callback, *flags)` / `unsubscribe(handle)` | The same values now and whenever they change |
+| `run()` / `stop()` | Block until `stop()` or Ctrl+C |
+| `close()` | Ends the scope and restores the terminal (also run at exit) |
+| `status()` | The scope key, short id, and hash-check progress, for diagnostics |
+| `Termpaper.decode_drop(data)` | The name and bytes of a dropped file |
 
-Every iframe gets a `termpaper` global:
+### Page Runtime
+
+Every page gets a `termpaper` global:
 
 ```javascript
-// Send data back to the PTY process
+// Send an event to the program
 termpaper.send("result", { answer: 42 });
 
-// Receive data from the PTY process
+// Receive events from the program
 termpaper.on("update", function(data) {
     document.body.textContent = data.value;
 });
+termpaper.off("update", handler);
 
-// Release focus back to terminal on Escape (enabled by default)
+// Release focus back to the terminal on Escape (on by default)
 termpaper.trapEscape(true);
 ```
 
+Termpaper itself sends the program two events: `loaded` when the page has loaded, and `drop` with `{name, size, type, data}` when a file is dropped on it. See RFC appendix B.3.
+
 ## Running Tests
 
-### TypeScript
+| Suite | Command |
+|---|---|
+| TypeScript (Vitest, jsdom) | `npm test` |
+| Type check | `npx tsc --noEmit -p .` |
+| Python client | `cd clients/python && python -m pytest` |
+| C client | `clients/c/tests/build.bat` (Windows) or `clients/c/tests/build.sh` |
+| Rust | `cargo test --manifest-path src-tauri/Cargo.toml` |
 
-```bash
-npm test
-```
-
-Runs all tests via Vitest with jsdom:
-
-| Directory | Description |
-|-----------|-------------|
-| `tests/*.test.ts` | Unit tests for parser, protocol, assembler, managers |
-| `tests/conformance.test.ts` | Protocol conformance against shared JSON fixtures |
-| `tests/integration/` | Full APC pipeline integration tests |
-| `tests/adversarial/` | Sandbox escaping and malformed-input tests |
-
-### Python
-
-```bash
-cd clients/python
-pip install -e ".[dev]"
-python -m pytest
-```
-
-Covers protocol encoding/decoding, chunked transport, stdin reader, client API, and cross-language conformance against the same shared fixtures.
-
-### Rust
-
-```bash
-cd src-tauri
-cargo check
-```
+The TypeScript, Python and C suites all load the shared vectors in `fixtures/1338/` (see `fixtures/README.md`), so the three implementations must agree on hashes, keys, the wire format, multipart assembly and scope exchanges.
 
 ### E2E
 
@@ -276,7 +219,8 @@ npx tauri build
 
 ## Security Model
 
-- Iframes use `sandbox="allow-scripts"` (no forms, popups, navigation, or same-origin access)
-- CSP restricts iframes to inline scripts/styles and `data:` images/fonts; all network access is blocked
-- The APC protocol is opt-in: iframes are only created after the session's first APC sequence (`mark_opted_in`)
+- Content frames use `sandbox="allow-scripts"` (no forms, popups, navigation, or same-origin access)
+- CSP restricts frames to inline scripts/styles and `data:` images/fonts; all network access is blocked
+- Content is shown only inside a scope, and only with consent (on by default; see *Always allow content from programs*)
+- The terminal writes to a program's stdin only to reply, or to a live handshake scope, so stray output can't make it type into the shell
 - The freeze-to-snapshot mechanism ensures terminated processes cannot continue running JS in the background

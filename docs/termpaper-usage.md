@@ -1,6 +1,6 @@
 # Termpaper Usage Guide
 
-Termpaper is a GPU-accelerated terminal emulator built with Tauri and xterm.js. It supports tabbed sessions, split panes, embedded iframes, background images, and window transparency.
+Termpaper is a GPU-accelerated terminal emulator built with Tauri and xterm.js. It supports tabbed sessions, split panes, inline content from programs, background images, and window transparency.
 
 ---
 
@@ -117,18 +117,18 @@ When a rectangle selection is active, **Ctrl+C** copies the rectangle content ra
 
 ---
 
-## Embedded Iframes
+## Content from programs
 
-Programs can embed interactive content (via the iTerm2/Kitty inline protocol) as iframes within the terminal pane. Iframes appear inline between terminal output.
+Programs can show HTML content inline using the Termpaper protocol (OSC 1338; see `reference/designs/termpaper-rfc.md`). Content appears inline between terminal output, over rows the program reserved.
 
-### Iframe Controls
+### Content Controls
 
-Hover over an iframe to reveal controls in the top-right corner:
+Hover over content to reveal controls in the top-right corner:
 
 | Button | Action |
 |--------|--------|
-| **Chevron** | Toggle maximize/collapse (expand iframe to fill the entire pane, or restore) |
-| **X** | Kill the iframe's process |
+| **Chevron** | Toggle maximize/collapse (expand the content to fill the entire pane, or restore) |
+| **X** | Close the content (the program is told; it is not killed) |
 
 ---
 
@@ -141,6 +141,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 | Setting | Type | Range | Default |
 |---------|------|-------|---------|
 | Restore windows and panes on start | Checkbox | On / Off | On |
+| Always allow content from programs | Checkbox | On / Off | On |
 | Window opacity | Slider | 10% -- 100% | 100% |
 | Background color | Color picker | Any color | #1e1e2e |
 | Background image | File picker | Image file (png, jpg, gif, webp, bmp) | None |
@@ -155,6 +156,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 | Focused pane min height | Slider | Off, 5% -- 95% | Off |
 | Mini split rows | Slider | Off, 2 -- 20 | 6 |
 
+- **Always allow content from programs**: when off, the first program to show content in a pane asks first, with **Allow** or **Deny**.
 - **Window opacity** controls the overall window transparency (see through to the desktop).
 - **Background image** is displayed behind the terminal text. The **Background image opacity** slider controls how visible the image is; it is disabled when no image is set.
 - **Temperature** shifts the hue of all ANSI colors and the default text color.
@@ -169,7 +171,7 @@ Settings are saved automatically and persist across sessions.
 
 ### Restoring the Last Session
 
-With **Restore windows and panes on start** on, Termpaper reopens the windows you had open last time: their positions and sizes, tabs, splits and split sizes, and each pane's shell. Each pane's shell starts again in the folder it last reported (or its configured starting folder), runs its initial command if it has one, and shows its saved history (up to 5,000 lines, with colours) above a dim **── restored ──** line. Running programs can't survive a restart, so only their output comes back; embedded iframes are not restored.
+With **Restore windows and panes on start** on, Termpaper reopens the windows you had open last time: their positions and sizes, tabs, splits and split sizes, and each pane's shell. Each pane's shell starts again in the folder it last reported (or its configured starting folder), runs its initial command if it has one, and shows its saved history (up to 5,000 lines, with colours) above a dim **── restored ──** line. Running programs can't survive a restart, so only their output comes back; content from programs is not restored.
 
 Closing a window keeps it (closing its last tab discards it). At the next start, a dialog offers three choices:
 

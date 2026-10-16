@@ -907,57 +907,42 @@ rebuild: E]1338;sc;k=4fT0bQ;h\a      term: SOH 1338;sr;k=4fT0bQ;s=5;cs=y\a
 
 ## Appendix B: The current Termpaper implementation (informative)
 
-This appendix records how Termpaper, as of commit `7097d63` (branch `main`), differs from this document. It also records the transport handling, page interface and client behaviour the implementation has. It is a list of work to do, not part of the protocol.
+This appendix records how Termpaper, as of the end of sub-project A (the protocol core and line feed mode, branch `rfc-consolidation`), differs from this document. It also records the transport handling, page interface and client behaviour the implementation has. It is a list of work to do, not part of the protocol.
 
 ### B.1 Differences from this document
 
 | # | Section | This document | Current code |
 |---|---|---|---|
-| 1 | 3.6 | Parts repeat `k` and routing keys | Parts are keyed by command and `i` (`src/chunk-assembler.ts:54-55`), but the Python client sends later parts with no keys (`clients/python/src/termpaper/transport.py:84-89`). Multipart `c` bound to a channel is split, and its tail shown as separate content |
-| 2 | 3.7, 6 | Scopes, `k` on every message, `sc`/`sr`, short ids | Not implemented |
-| 3 | 6.5–6.6 | Heartbeat, chained hash, lapse, process-group check | Not implemented |
-| 4 | 6.7 | Consent, with an always-consent setting defaulting to on | No consent. `mark_opted_in` is recorded but never read (`src/split-view.ts:355`) |
-| 5 | 7 | Implicit channels per item; no `s`/`r` | Channels are opened with `s`, always accepted with `r;i=…;y`, no `b`, and `i` not range-checked (`src/iframe-manager.ts:66-75`) |
-| 6 | 7.3 | The terminal sends `e` when it ends an item | Never sent. The dismiss button sends Ctrl+C (0x03) to the PTY instead (`src/iframe-manager.ts:26-34`) |
-| 7 | 5.1–5.2 | `mq` keys `r`, `c`, `cw`, `ch`, `dpr`, `cs` | Only `wh` and `ww` (`src/iframe-manager.ts:179-199`) |
-| 8 | 5.4 | `ms` subscriptions | Not implemented |
-| 9 | 5.5 | PTY pixel size set | Always 0 (`src-tauri/src/lib.rs:190-195`) |
-| 10 | 8 | `c` without a valid `h` is ignored | Defaults to 10 rows (`src/iframe-manager.ts:82`) |
-| 11 | 8 | `c` always scoped, with an id; no `t` or `s` | `c` is accepted without a scope and has no program-visible id; `t` and `s` are accepted and ignored (`src/iframe-manager.ts:77-118`) |
-| 12 | 8 | Anchor by the cursor's buffer line | Uses `viewportY + cursorY` (`src/segment-manager.ts:68, 111`), which is the cursor's line only when the view is at the bottom |
-| 13 | 8 | Content removed when its line leaves the scrollback | The marker is disposed and the frame hidden but never removed, so its page keeps running (`src/segment-manager.ts`, `reposition`) |
-| 14 | 8 | Main-buffer content hidden on the alternate screen | Not checked (`src/segment-manager.ts`) |
 | 15 | 9 | Canvas address mode, blobs | Not implemented. The plan is `tmp/canvas-addressing-spec.md`, phase 3 |
-| 16 | 10 | Session restore | Text and colours only; content is carried when a tab moves to another window (`src/iframe-manager.ts:299-331`) but not across a restart |
-| 17 | 11 | `blob:` media for canvas pages | The content policy has no `media-src` (`src/iframe-manager.ts:5`) |
-| 18 | 5.3 | 2-second probe timeout recommended | The Python client waits 5 seconds for `mr` (`clients/python/src/termpaper/client.py:165`) |
+| 17 | 11 | `blob:` media for canvas pages | The content policy has no `media-src` (`src/protocol/handlers/line-feed.ts`, `CSP`) |
 | 19 | 9.11 | Interactive canvas textures (`in`) | Not implemented (part of canvas address mode) |
+| 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, the `foreground-changed` event) but not yet run: Termpaper builds only for Windows |
 
 ### B.2 Transport handling
 
 **ConPTY echo.** Input-direction messages written to the PTY's stdin are echoed by ConPTY onto stdout, either raw (`SOH 1338;…BEL`) or in caret notation (`^A1338;…^G`). Termpaper removes both forms twice:
 - in Rust (`src-tauri/src/echo_strip.rs`, used from `src-tauri/src/pty.rs`);
-- again in the output parser (`src/osc-parser.ts`).
+- again in the output parser (`src/protocol/stream.ts`).
 
-**Output parsing.** The parser is a byte state machine that recognises `ESC ] 1338 ;` and ends a message at BEL or ESC `\` (`src/osc-parser.ts:144-171`). Other OSC sequences pass through to xterm.js, and 1338 sequences are removed before xterm.js sees the stream.
+**Output parsing.** The parser is a byte state machine that recognises `ESC ] 1338 ;` and ends a message at BEL or ESC `\` (`src/protocol/stream.ts`). Other OSC sequences pass through to xterm.js, and 1338 sequences are removed before xterm.js sees the stream.
 
 ### B.3 Page interface
 
 Content runs in an `<iframe sandbox="allow-scripts">` whose `srcdoc` is:
 - the content policy `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'`;
 - the runtime script;
-- the payload as the body (`src/iframe-manager.ts:5, 86`).
+- the payload as the body (`src/protocol/handlers/line-feed.ts`).
 
-The runtime (`src/termpaper-runtime.ts`) defines `window.termpaper`:
+The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
 
 | Member | Behaviour |
 |---|---|
-| `send(name, data)` | Posts `{name, data}` to the terminal, which relays it as `x` (`src/iframe-host.ts:30-34`) |
+| `send(name, data)` | Posts `{name, data}` to the terminal, which relays it as `x` while the item's scope is live (`src/protocol/handlers/line-feed.ts`) |
 | `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name |
 | `trapEscape(enabled)` | When on (the default), Escape returns keyboard focus to the terminal |
 
 Events the terminal itself sends to the program:
-- `loaded`, when the frame has loaded (`src/iframe-manager.ts:105-117`);
+- `loaded`, when the frame has loaded (`src/protocol/handlers/line-feed.ts`);
 - `drop`, with `{name, size, type, data}` (Base64, up to 10 MB per file), when a file is dropped on the content.
 
 Internal messages, all with names beginning with `_`, are never relayed:
@@ -969,17 +954,12 @@ Canvas pages are planned to add `termpaper.canvas`, `termpaper.invalidate()`, `t
 
 ### B.4 Client libraries
 
-Two client libraries implement the program side: Python (`clients/python/src/termpaper/`) and a single-header C library (`clients/c/termpaper.h`). Both currently:
-- **Open a channel** with `s` and wait for `r`.
-- **Split and compress** payloads: parts of 48,000 Base64 characters, and gzip above 4,096 bytes (`clients/python/src/termpaper/protocol.py:19-20`, `clients/c/termpaper.h:122-123`).
+Two client libraries implement the program side: Python (`clients/python/src/termpaper/`) and a single-header C library (`clients/c/termpaper.h`). Both:
+- **Open a scope** with a key from the PID and random bits (6.1), with or without a handshake, and put `k` on every message.
+- **Keep the heartbeat**: `hb` every 2.5 seconds, checking each `hr` hash against the list of hashes sent, and dropping the list up to the match.
+- **Rebuild** on a lapse, a hash mismatch, or consent becoming `y`: they open a new scope, replay every content item, and call the program's `on_rebuild` functions, which redraw text only.
+- **Split and compress** payloads: parts of 48,000 Base64 characters, each repeating `k` and the routing keys, and gzip above 4,096 bytes (in C, only when built with `TERMPAPER_USE_ZLIB`).
 - **Reserve rows** by printing the `h` line feeds after `c` themselves.
-- **Read input** in raw mode, scanning for `SOH 1338;…BEL` frames (`clients/python/src/termpaper/stdin_reader.py`).
-- **Handle suspend** (Unix only) with a `SIGTSTP` handler that closes the content, suspends, restores raw mode on resume, and sends the last content again (`reference/designs/client-template.md` section 6.4; `clients/python/src/termpaper/client.py:219-258`).
+- **Read input** in raw mode, scanning for `SOH 1338;…BEL` frames. Python reads on a thread; C is driven by `termpaper_poll`.
 
-Under this document, the clients need:
-- the scope key (6.1) and the handshake;
-- `k` on every message;
-- the heartbeat with its hash list;
-- rebuilding from current state on a lapse, on a hash mismatch, or on consent becoming `y`.
-
-`fixtures/` holds shared test vectors, currently for the legacy 7770 encoding only.
+`fixtures/1338/` holds the shared test vectors, which the TypeScript, Python and C tests all load.
