@@ -155,6 +155,12 @@ class Termpaper:
     def decode_drop(data: dict) -> tuple[str, bytes]:
         return data["name"], base64.b64decode(data["data"])
 
+    def status(self) -> dict:
+        """The scope and hash-check state, for diagnostics."""
+        with self._lock:
+            return {"key": self._key, "short": self._k, "confirmed": self._confirmed, "unconfirmed": len(self._sent)}
+
+
     # ---- scope --------------------------------------------------------------
 
     def _open(self) -> None:

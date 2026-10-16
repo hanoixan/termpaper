@@ -116,3 +116,12 @@ def test_large_content_is_split_with_routing_keys_on_later_parts():
     for later in parts[1:-1]:
         assert later.startswith("c;k=1;i=3;p:")
     assert parts[-1].startswith("c;k=1;i=3:")
+
+
+def test_status_reports_scope_and_hash_progress():
+    term, tp = connect()
+    tp.content(0, "a", rows=1)
+    assert tp.status() == {"key": tp._key, "short": "1", "confirmed": None, "unconfirmed": 2}
+    tp._beat()
+    assert tp.status()["unconfirmed"] == 0
+    assert tp.status()["confirmed"] == tp._confirmed
