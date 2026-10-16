@@ -46,3 +46,7 @@ coverage/
 /NEXT.md
 /DONE.md
 /.do-next-run.md
+
+# C client test build
+clients/c/tests/vectors.inc
+clients/c/tests/out/

@@ -1,49 +1,28 @@
-/*
- * hello.c — Minimal Termpaper C SDK example.
- *
- * Build:
- *   gcc -o hello hello.c -lpthread   (Unix)
- *   cl hello.c                       (Windows)
- *
- * Note: This will timeout on the channel handshake unless running inside
- * a Termpaper-aware terminal. It demonstrates that the SDK compiles and
- * the API surface works.
- */
-
+/* A button whose clicks are printed by the program. */
 #define TERMPAPER_IMPLEMENTATION
 #include "../termpaper.h"
-
 #include <stdio.h>
 
-static void on_click(const char *name, const char *json, void *ctx) {
-    (void)ctx;
-    printf("Received event '%s': %s\n", name, json);
+static void on_click(unsigned item, const char *name, const char *data, void *ctx) {
+    (void)item; (void)name; (void)ctx;
+    printf("clicked: %s\r\n", data);
+    fflush(stdout);
 }
 
+static const char *HTML =
+    "<button onclick=\"termpaper.send('click', {at: Date.now()})\" "
+    "style=\"font: 20px system-ui; margin: 8px\">Click me</button>";
+
 int main(void) {
-    termpaper_t *tp = termpaper_create();
-    if (!tp) {
-        fprintf(stderr, "Failed to create termpaper instance\n");
-        return 1;
+    termpaper_t *tp = termpaper_open(1);
+    if (!termpaper_available(tp)) {
+        printf("Not running in Termpaper, so there is nothing to show.\n");
+        termpaper_close(tp);
+        return 0;
     }
-
-    const char *html =
-        "<html><body style='background:#1e1e2e;color:#cdd6f4;display:flex;"
-        "align-items:center;justify-content:center;height:100%'>"
-        "<h1>Hello from C!</h1></body></html>";
-
-    int rc = termpaper_set_content(tp, html, 10, "inf");
-    if (rc != 0) {
-        fprintf(stderr, "set_content failed (no termpaper terminal?)\n");
-        termpaper_destroy(tp);
-        return 1;
-    }
-
-    termpaper_on(tp, "click", on_click, NULL);
-
-    /* Block until Ctrl+C */
-    termpaper_run(tp);
-
-    termpaper_destroy(tp);
+    termpaper_on(tp, 0, "click", on_click, NULL);
+    termpaper_content(tp, 0, HTML, 4, "con");
+    termpaper_run(tp);   /* Ctrl+C to quit */
+    termpaper_close(tp);
     return 0;
 }
