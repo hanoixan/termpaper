@@ -125,3 +125,20 @@ def test_status_reports_scope_and_hash_progress():
     tp._beat()
     assert tp.status()["unconfirmed"] == 0
     assert tp.status()["confirmed"] == tp._confirmed
+
+
+def test_sigcont_handler_only_flags_the_heartbeat_thread():
+    term, tp = connect()
+    sent = len(term.bodies)
+    tp._on_cont()
+    assert len(term.bodies) == sent  # nothing written from inside the signal handler
+    assert tp._resumed.is_set()
+    tp._service()  # the heartbeat thread's turn
+    assert term.bodies[-1] == "hb;k=1"
+    assert not tp._resumed.is_set()
+
+
+def test_a_refused_handshake_gives_the_terminal_back():
+    term, tp = connect(consent="n")
+    assert not tp.available
+    assert tp._reader is None  # raw mode restored, no thread reading the keyboard

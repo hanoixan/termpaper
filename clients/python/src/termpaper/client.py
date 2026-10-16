@@ -59,6 +59,8 @@ class Termpaper:
         self._pending: dict[str, tuple[threading.Event, list]] = {}
         self._handles = 0
         self._rebuild_wanted = threading.Event()
+        self._resumed = threading.Event()  # set by SIGCONT, handled by the heartbeat thread
+        self._wake = threading.Event()
         self._stopped = threading.Event()
         self._closed = False
         self._reader: StdinReader | None = None
@@ -141,7 +143,7 @@ class Termpaper:
             return
         self._closed = True
         self._stopped.set()
-        self._rebuild_wanted.set()  # wake the heartbeat thread so it exits
+        self._wake.set()  # wake the heartbeat thread so it exits
         if self._k is not None:
             try:
                 with self._lock:
@@ -181,6 +183,10 @@ class Termpaper:
         keys = self._await("sr", event, slot, REPLY_TIMEOUT_S)
         if not keys or keys.get("k") != self._key or not isinstance(keys.get("s"), str):
             self._k, self.available = None, False
+            # No Termpaper, or refused: give the terminal back to the program's fallback.
+            if self._reader is not None:
+                self._reader.stop()
+                self._reader = None
             return
         self._k = keys["s"]
         if isinstance(keys.get("cs"), str):
@@ -207,13 +213,22 @@ class Termpaper:
                 self._call(fn)
 
     def _service(self) -> None:
-        if self._rebuild_wanted.is_set() and not self._closed:
+        if self._closed:
+            return
+        if self._resumed.is_set():
+            self._resumed.clear()
+            if self._reader is not None:
+                self._reader.reapply_raw_mode()
+            self._beat()  # a scope that lapsed while stopped is reported at once
+        if self._rebuild_wanted.is_set():
             self._rebuild_wanted.clear()
             self._rebuild()
 
     def _heartbeat_loop(self, interval: float) -> None:
         while not self._closed:
-            if self._rebuild_wanted.wait(interval):
+            woke = self._wake.wait(interval)
+            self._wake.clear()
+            if woke:
                 self._service()
             else:
                 self._beat()
@@ -227,12 +242,13 @@ class Termpaper:
         if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
             return
 
-        def on_cont(*_):
-            if self._reader is not None:
-                self._reader.reapply_raw_mode()
-            self._beat()  # a scope that lapsed while stopped is reported at once
+        signal.signal(signal.SIGCONT, lambda *_: self._on_cont())
 
-        signal.signal(signal.SIGCONT, on_cont)
+    def _on_cont(self) -> None:
+        # Signal handlers run between bytecodes of the main thread, possibly in
+        # the middle of its own stdout write: only flag the work.
+        self._resumed.set()
+        self._wake.set()
 
     # ---- writing ------------------------------------------------------------
 
@@ -325,6 +341,7 @@ class Termpaper:
     def _heartbeat_reply(self, keys: dict) -> None:
         if keys.get("y") is not True:
             self._rebuild_wanted.set()
+            self._wake.set()
             return
         f = keys.get("f")
         with self._lock:
@@ -342,6 +359,7 @@ class Termpaper:
             self._consent = cs
         if not in_step or became_allowed:
             self._rebuild_wanted.set()
+            self._wake.set()
 
     def _dispatch(self, index: int, name: str, data: Any) -> None:
         for fn in self._listeners.get((index, name), []) + self._listeners.get((None, name), []):
