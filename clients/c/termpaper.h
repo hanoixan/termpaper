@@ -845,6 +845,7 @@ static void tp__rebuild(termpaper_t *tp) {
     }
     tp__new_key(tp->key);
     tp__open_scope(tp);
+    if (!tp->k[0]) tp__restore(tp);  /* no scope: give the terminal back to the fallback */
     if (tp->k[0]) {
         for (size_t i = 0; i < tp->n_cache; i++) {
             tp__entry *e = &tp->cache[i];
@@ -879,6 +880,8 @@ termpaper_t *termpaper_open(int interactive) {
     tp__new_key(tp->key);
     if (interactive) tp__enter_raw(tp);
     tp__open_scope(tp);
+    /* No Termpaper, or refused: give the terminal back to the program's fallback. */
+    if (interactive && !tp->k[0]) tp__restore(tp);
 #if !TP_WINDOWS
     if (interactive) signal(SIGCONT, tp__on_signal);
 #endif
@@ -973,7 +976,7 @@ int termpaper_poll(termpaper_t *tp) {
 #if !TP_WINDOWS
     if (tp__continued) {
         tp__continued = 0;
-        if (tp->interactive) { tp__enter_raw(tp); if (tp->k[0]) tp__beat(tp); }
+        if (tp->interactive && tp->k[0]) { tp__enter_raw(tp); tp__beat(tp); }
     }
 #endif
     if (tp->interactive && tp->k[0] && tp__now_ms() - tp->last_beat >= TP_HEARTBEAT_MS) tp__beat(tp);
