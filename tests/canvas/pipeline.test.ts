@@ -7,7 +7,7 @@ import { fakeFactory, fromPage } from './fakes';
 
 const osc = (body: string) => `\x1b]1338;${body}\x07`;
 
-function pane() {
+function pane(placeholder = false) {
   document.body.innerHTML = '';
   const term = createMockTerminal();
   term.queueWrites = true;
@@ -20,7 +20,7 @@ function pane() {
     requestFrame: (fn) => fn(),
     promptConsent: vi.fn(),
   });
-  const { factory, pages } = fakeFactory();
+  const { factory, pages } = fakeFactory(placeholder);
   const mode = attachCanvasMode(term, protocol, container, factory);
   return { term, protocol, mode, pages, container };
 }
@@ -44,6 +44,18 @@ describe('canvas pipeline', () => {
     expect(p.mode.provider.texture(handle)).toMatchObject({ rows: 1, cols: 1, canvas: { frame: 1 } });
     p.term.flush();
     expect(p.term.setDrawPen.mock.calls.map(([pen]: [{ handle: number } | null]) => pen?.handle ?? null)).toEqual([handle, null]);
+  });
+
+  it('keeps cells on their own text until the page has drawn, even if its source is a loaded placeholder', () => {
+    const p = pane(true);
+    p.protocol.feed(new TextEncoder().encode(
+      osc('sc;k=AAAAAA') + osc(`cv;k=AAAAAA;v=1;w=8;h=8:${encodeBase64Utf8('<p>')}`) + osc('td;k=AAAAAA;t=1;v=1'),
+    ));
+    const handle = p.mode.handler.registry.lookup(p.mode.handler.scopeId(p.protocol.scopes.find('AAAAAA')!), 1)!.handle;
+    expect(p.pages[0].source).not.toBeNull();
+    expect(p.mode.provider.texture(handle)).toBeUndefined();
+    fromPage(p.pages[0], '_frame');
+    expect(p.mode.provider.texture(handle)).toBeDefined();
   });
 
   it('ends a draw run at the shell\'s next prompt mark, even if the program never did', () => {

@@ -35,7 +35,7 @@ export interface ITextureProvider {
 
 /**
  * Hands the renderer the definitions cells are bound to. A texture whose
- * canvas has no frame yet, or was discarded, is undefined: its cells show
+ * canvas has not drawn a frame yet (a loaded page's placeholder is not one), or was discarded, is undefined: its cells show
  * their own text and colours (RFC 9.8; review focus 1).
  */
 export class TextureProvider implements ITextureProvider, CanvasNotify {
@@ -46,7 +46,7 @@ export class TextureProvider implements ITextureProvider, CanvasNotify {
 
   texture(handle: number): TextureInfo | undefined {
     const def = this.registry.get(handle);
-    return def && def.canvas.source ? def : undefined;
+    return def && def.canvas.frame > 0 && def.canvas.source ? def : undefined;
   }
 
   onFrame(listener: () => void): { dispose(): void } {

@@ -13,7 +13,8 @@ export class FakePage implements PageHandle {
   readonly posted: unknown[] = [];
   destroyed = false;
 
-  constructor(readonly html: string, readonly width: number, readonly height: number) {
+  constructor(readonly html: string, readonly width: number, readonly height: number, placeholder = false) {
+    if (placeholder) this.source = { placeholder: 'loaded' } as unknown as TexImageSource;
     const frame = document.createElement('iframe');
     document.body.appendChild(frame);
     this.window = frame.contentWindow!;
@@ -34,10 +35,11 @@ export class FakePage implements PageHandle {
   }
 }
 
-export function fakeFactory(): { factory: PageFactory; pages: FakePage[] } {
+/** `placeholder`: pages have a source from the start, as an iframe page does once loaded (page.ts). */
+export function fakeFactory(placeholder = false): { factory: PageFactory; pages: FakePage[] } {
   const pages: FakePage[] = [];
   const factory: PageFactory = (html, width, height) => {
-    const page = new FakePage(html, width, height);
+    const page = new FakePage(html, width, height, placeholder);
     pages.push(page);
     return page;
   };
