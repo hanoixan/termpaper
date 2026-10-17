@@ -168,37 +168,48 @@ export class TextureRenderer extends Disposable {
     gl.activeTexture(gl.TEXTURE0);
     const saved0 = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
 
-    gl.useProgram(this._program);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.uniform2f(this._u.get('u_canvas')!, canvas.width, canvas.height);
-    gl.uniform1i(this._u.get('u_image')!, 0);
-    gl.uniform1i(this._u.get('u_fg')!, 1);
-    gl.uniform2f(this._u.get('u_cell')!, cell.width, cell.height);
-    gl.uniform1f(this._u.get('u_height')!, canvas.height);
-    for (const mesh of this._meshes) {
-      const info = provider.texture(mesh.handle);
-      if (!info || !info.canvas.source || info.w <= 0 || info.h <= 0) continue;
-      used.add(info.canvas.id);
-      gl.bindTexture(gl.TEXTURE_2D, this._upload(info));
-      const place = placement(info.cols * cell.width, info.rows * cell.height, info.w, info.h, info.scale, info.justify);
-      gl.uniform2f(this._u.get('u_cells')!, info.cols, info.rows);
-      gl.uniform4f(this._u.get('u_src')!, info.x, info.y, info.w, info.h);
-      gl.uniform4f(this._u.get('u_place')!, place.sx, place.sy, place.ox, place.oy);
-      gl.uniform2i(this._u.get('u_tile')!, info.edges[0] === 't' ? 1 : 0, info.edges[1] === 't' ? 1 : 0);
-      gl.uniform1i(this._u.get('u_tint')!, info.tint ? 1 : 0);
-      gl.bindVertexArray(mesh.vao);
-      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    // Termpaper canvas mode (RFC 9): restore the units even if a draw throws.
+    try {
+      gl.useProgram(this._program);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.uniform2f(this._u.get('u_canvas')!, canvas.width, canvas.height);
+      gl.uniform1i(this._u.get('u_image')!, 0);
+      gl.uniform1i(this._u.get('u_fg')!, 1);
+      gl.uniform2f(this._u.get('u_cell')!, cell.width, cell.height);
+      gl.uniform1f(this._u.get('u_height')!, canvas.height);
+      for (const mesh of this._meshes) {
+        const info = provider.texture(mesh.handle);
+        if (!info || !info.canvas.source || info.w <= 0 || info.h <= 0) continue;
+        const texture = this._upload(info);
+        if (!texture) continue;
+        used.add(info.canvas.id);
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        const place = placement(info.cols * cell.width, info.rows * cell.height, info.w, info.h, info.scale, info.justify);
+        gl.uniform2f(this._u.get('u_cells')!, info.cols, info.rows);
+        gl.uniform4f(this._u.get('u_src')!, info.x, info.y, info.w, info.h);
+        gl.uniform4f(this._u.get('u_place')!, place.sx, place.sy, place.ox, place.oy);
+        gl.uniform2i(this._u.get('u_tile')!, info.edges[0] === 't' ? 1 : 0, info.edges[1] === 't' ? 1 : 0);
+        gl.uniform1i(this._u.get('u_tint')!, info.tint ? 1 : 0);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+      }
+    } finally {
+      gl.bindVertexArray(null);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, saved0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, saved1);
+      gl.activeTexture(active);
     }
-    gl.bindVertexArray(null);
-    gl.bindTexture(gl.TEXTURE_2D, saved0);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, saved1);
-    gl.activeTexture(active);
   }
 
-  /** The canvas's texture, re-uploaded only when it has a new frame. Unit 0 is active. */
-  private _upload(info: ITextureInfo): WebGLTexture {
+  /**
+   * The canvas's texture, re-uploaded only when it has a new frame. Unit 0 is active.
+   * Undefined when the upload failed (a closed ImageBitmap, say): the texture is
+   * dropped, so the next frame uploads afresh instead of drawing a stale or empty one.
+   */
+  private _upload(info: ITextureInfo): WebGLTexture | undefined {
     const gl = this._gl;
     let entry = this._textures.get(info.canvas.id);
     if (!entry) {
@@ -210,7 +221,13 @@ export class TextureRenderer extends Disposable {
     if (entry.frame !== info.canvas.frame || entry.source !== info.canvas.source) {
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, info.canvas.source!);
+      try {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, info.canvas.source!);
+      } catch {
+        gl.deleteTexture(entry.texture);
+        this._textures.delete(info.canvas.id);
+        return undefined;
+      }
       entry.frame = info.canvas.frame;
       entry.source = info.canvas.source;
     }
