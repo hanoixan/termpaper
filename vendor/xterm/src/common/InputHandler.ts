@@ -22,6 +22,7 @@ import { OscHandler } from 'common/parser/OscParser';
 import { DcsHandler } from 'common/parser/DcsParser';
 import { IBuffer } from 'common/buffer/Types';
 import { parseColor } from 'common/input/XParseColor';
+import { DrawPen } from 'common/canvas/DrawPen';
 
 /**
  * Map collect to glevel. Used in `selectCharset`.
@@ -127,6 +128,9 @@ export class InputHandler extends Disposable implements IInputHandler {
   protected _iconNameStack: string[] = [];
 
   private _curAttrData: IAttributeData = DEFAULT_ATTR_DATA.clone();
+  // Termpaper canvas mode (RFC 9.4): the draw pen.
+  private readonly _drawPen = new DrawPen();
+  public get drawPen(): DrawPen { return this._drawPen; }
   public getAttrData(): IAttributeData { return this._curAttrData; }
   private _eraseAttrDataInternal: IAttributeData = DEFAULT_ATTR_DATA.clone();
 
@@ -623,6 +627,8 @@ export class InputHandler extends Disposable implements IInputHandler {
       }
 
       // write current char to buffer and advance cursor
+      const cellX = this._activeBuffer.x;  // Termpaper canvas mode (RFC 9.4)
+      const cellWidth = chWidth;
       bufferRow.setCellFromCodepoint(this._activeBuffer.x++, code, chWidth, curAttr);
 
       // fullwidth char - also set next cell to placeholder stub and advance cursor
@@ -633,6 +639,11 @@ export class InputHandler extends Disposable implements IInputHandler {
           // other than a regular empty cell a cell following a wide char has no width
           bufferRow.setCellFromCodepoint(this._activeBuffer.x++, 0, 0, curAttr);
         }
+      }
+
+      // Termpaper canvas mode (RFC 9.4): bind the cells just printed.
+      if (cellWidth > 0 && this._drawPen.pen) {
+        this._drawPen.stamp(this._activeBuffer, bufferRow, this._activeBuffer.ybase + this._activeBuffer.y, cellX, cellWidth, code, curAttr, cols);
       }
     }
 

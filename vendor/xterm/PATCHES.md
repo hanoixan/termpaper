@@ -8,3 +8,4 @@ Upstream: `@xterm/xterm` 5.5.0 (`src/`, `css/`, `typings/xterm.d.ts`) and `@xter
 
 | # | Patch | Files | Purpose |
 |---|---|---|---|
+| 1 | Cell bindings and the draw pen | `common/buffer/AttributeData.ts`, `common/buffer/BufferLine.ts`, `common/Types.d.ts`, `common/canvas/*`, `common/InputHandler.ts` (`print`), `common/CoreTerminal.ts` | RFC 9.4, 9.7.1, 9.7.3: cells hold a texture handle and offsets in `ExtendedAttrs`; `print()` stamps them through the pen |

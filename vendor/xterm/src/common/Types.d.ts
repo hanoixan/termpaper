@@ -121,6 +121,10 @@ export interface IExtendedAttrs {
   underlineColor: number;
   underlineVariantOffset: number;
   urlId: number;
+  /** Termpaper canvas mode (RFC 9): the bound texture handle, 0 when unbound, and the cell's offset in it. */
+  texHandle: number;
+  texRow: number;
+  texCol: number;
   clone(): IExtendedAttrs;
   isEmpty(): boolean;
 }
@@ -236,6 +240,8 @@ export interface IBufferLine {
   loadCell(index: number, cell: ICellData): ICellData;
   setCell(index: number, cell: ICellData): void;
   setCellFromCodepoint(index: number, codePoint: number, width: number, attrs: IAttributeData): void;
+  /** Termpaper canvas mode (RFC 9): give one cell its own extended attributes, holding its binding. */
+  setCellExtended(index: number, ext: IExtendedAttrs): void;
   addCodepointToCell(index: number, codePoint: number, width: number): void;
   insertCells(pos: number, n: number, ch: ICellData): void;
   deleteCells(pos: number, n: number, fill: ICellData): void;

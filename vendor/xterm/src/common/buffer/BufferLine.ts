@@ -221,6 +221,12 @@ export class BufferLine implements IBufferLine {
     this._data[index * CELL_SIZE + Cell.BG] = attrs.bg;
   }
 
+  /** Termpaper canvas mode (RFC 9): give one cell its own extended attributes, holding its binding. */
+  public setCellExtended(index: number, ext: IExtendedAttrs): void {
+    this._extendedAttrs[index] = ext;
+    this._data[index * CELL_SIZE + Cell.BG] |= BgFlags.HAS_EXTENDED;
+  }
+
   /**
    * Add a codepoint to a cell from input handler.
    * During input stage combining chars with a width of 0 follow and stack

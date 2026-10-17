@@ -39,6 +39,9 @@ import { IBufferSet } from 'common/buffer/Types';
 import { InputHandler } from 'common/InputHandler';
 import { WriteBuffer } from 'common/input/WriteBuffer';
 import { OscLinkService } from 'common/services/OscLinkService';
+import { IDrawPen } from 'common/canvas/Types';
+import { CellData } from 'common/buffer/CellData';
+import { BgFlags } from 'common/buffer/Constants';
 
 // Only trigger this warning a single time per session
 let hasWriteSyncWarnHappened = false;
@@ -84,6 +87,24 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
       });
     }
     return this._onScrollApi.event;
+  }
+
+  // Termpaper canvas mode (RFC 9).
+  public get drawPen(): IDrawPen | null {
+    return this._inputHandler.drawPen.pen;
+  }
+
+  public setDrawPen(pen: IDrawPen | null): void {
+    this._inputHandler.drawPen.set(pen);
+  }
+
+  /** [handle, row offset, column offset] of the cell at absolute buffer line `line`, if it is bound. */
+  public getCellBinding(line: number, col: number): [number, number, number] | undefined {
+    const bufferLine = this._bufferService.buffer.lines.get(line);
+    if (!bufferLine || col < 0 || col >= bufferLine.length) return undefined;
+    const cell = bufferLine.loadCell(col, new CellData());
+    if (!(cell.bg & BgFlags.HAS_EXTENDED) || !cell.extended.texHandle) return undefined;
+    return [cell.extended.texHandle, cell.extended.texRow, cell.extended.texCol];
   }
 
   public get cols(): number { return this._bufferService.cols; }

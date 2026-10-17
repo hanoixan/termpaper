@@ -189,6 +189,11 @@ export class ExtendedAttrs implements IExtendedAttrs {
     this._ext |= (value << 29) & ExtFlags.VARIANT_OFFSET;
   }
 
+  // Termpaper canvas mode (RFC 9): the bound texture handle (0 = unbound) and the cell's offset in it.
+  public texHandle: number = 0;
+  public texRow: number = 0;
+  public texCol: number = 0;
+
   constructor(
     ext: number = 0,
     urlId: number = 0
@@ -198,7 +203,12 @@ export class ExtendedAttrs implements IExtendedAttrs {
   }
 
   public clone(): IExtendedAttrs {
-    return new ExtendedAttrs(this._ext, this._urlId);
+    const copy = new ExtendedAttrs(this._ext, this._urlId);
+    // Termpaper canvas mode (RFC 9)
+    copy.texHandle = this.texHandle;
+    copy.texRow = this.texRow;
+    copy.texCol = this.texCol;
+    return copy;
   }
 
   /**
@@ -206,6 +216,6 @@ export class ExtendedAttrs implements IExtendedAttrs {
    * that needs to be persistant in the buffer.
    */
   public isEmpty(): boolean {
-    return this.underlineStyle === UnderlineStyle.NONE && this._urlId === 0;
+    return this.underlineStyle === UnderlineStyle.NONE && this._urlId === 0 && this.texHandle === 0;
   }
 }
