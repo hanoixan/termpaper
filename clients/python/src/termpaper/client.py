@@ -7,12 +7,26 @@ import json
 import signal
 import sys
 import threading
+from contextlib import contextmanager
 from typing import Any, Callable
 
 from .fnv import BASIS, fnv_hex, fnv_update
 from .key import make_key
 from .stdin_reader import StdinReader
 from .wire import BEL, OUT_START, Keys, message_bodies, parse
+
+# td keys in the order the clients send them (fixtures/1338/canvas.json).
+TD_ORDER = ("t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed")
+
+
+def _texture_keys(values: dict) -> Keys:
+    return [(k, True if values[k] is True else str(values[k])) for k in TD_ORDER if values.get(k) is not None]
+
+
+def _merge(old: Keys, new: Keys) -> Keys:
+    merged = dict(old)
+    merged.update(new)
+    return [(k, merged[k]) for k in TD_ORDER if k in merged]
 
 HEARTBEAT_S = 2.5
 REPLY_TIMEOUT_S = 2.0
@@ -53,7 +67,7 @@ class Termpaper:
         self._confirmed: str | None = None
         self._consent = "y"
         self._cache: dict[str, tuple[str, Keys, bytes | None]] = {}
-        self._listeners: dict[tuple[int | None, str], list[Callable[[Any], None]]] = {}
+        self._listeners: dict[tuple[str, int | None, str], list[Callable[[Any], None]]] = {}
         self._rebuilders: list[Callable[[], None]] = []
         self._subscriptions: dict[str, Callable[[dict], None]] = {}
         self._pending: dict[str, tuple[threading.Event, list]] = {}
@@ -80,16 +94,19 @@ class Termpaper:
         self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}")
         self._line_feeds(rows)
 
-    def send(self, i: int, name: str, data: Any = None) -> None:
-        """Send an event to item i's page."""
+    def send(self, i: int, name: str, data: Any = None, *, canvas: bool = False) -> None:
+        """Send an event to item i's page: content, or canvas i with canvas=True."""
         if self.interactive:
-            self._message("x", [("i", str(i))], json.dumps({"name": name, "data": data}).encode("utf-8"))
+            key = "v" if canvas else "i"
+            self._message("x", [(key, str(i))], json.dumps({"name": name, "data": data}).encode("utf-8"))
 
-    def on(self, name: str, callback: Callable[[Any], None] | None = None, *, item: int | None = None):
-        """Listen for events named `name` from item `item`'s page (any item if None).
+    def on(self, name: str, callback: Callable[[Any], None] | None = None, *, item: int | None = None, canvas: bool = False):
+        """Listen for events named `name` from item `item`'s page (any item if None); canvas pages with canvas=True.
         The event "closed" fires when the terminal ends an item (e)."""
+        kind = "v" if canvas else "i"
+
         def register(fn: Callable[[Any], None]) -> Callable[[Any], None]:
-            self._listeners.setdefault((item, name), []).append(fn)
+            self._listeners.setdefault((kind, item, name), []).append(fn)
             return fn
         return register(callback) if callback is not None else register
 
@@ -98,6 +115,78 @@ class Termpaper:
         self._rebuilders.append(fn)
         self._call(fn)
         return fn
+
+    # ---- canvas address mode (RFC 9) --------------------------------------------
+
+    def canvas(self, v: int, html: str, w: int | None = None, h: int | None = None) -> None:
+        """Define canvas v: an HTML page drawing into a w × h canvas (both needed for a new id),
+        or give an existing canvas a new page. Replayed on a rebuild."""
+        keys: Keys = [("v", str(v))]
+        if w is not None:
+            keys.append(("w", str(w)))
+        if h is not None:
+            keys.append(("h", str(h)))
+        self._message("cv", keys, html.encode("utf-8"), cache=f"cv:{v}")
+
+    def texture(self, t: int, v: int | None = None, *, x=None, y=None, w=None, h=None, rows=None, cols=None,
+                grid=None, mask=None, no_fg=None, tint=None, interactive=None, scale=None, justify=None,
+                edges=None) -> None:
+        """Define or update texture t (td). Keys left out keep their values; the merged definition is replayed."""
+        update = _texture_keys({
+            "t": t, "v": v, "x": x, "y": y, "w": w, "h": h, "r": rows, "c": cols,
+            "g": None if grid is None else f"{grid[0]}x{grid[1]}", "m": mask,
+            "nf": no_fg or None, "tn": tint or None, "in": interactive or None,
+            "a": scale, "j": justify, "ed": edges,
+        })
+        cached = self._cache.get(f"td:{t}")
+        self._cache.pop(f"tx:{t}", None)
+        self._cache[f"td:{t}"] = ("td", _merge(cached[1] if cached else [], update), None)
+        self._message("td", update)
+
+    def release_canvas(self, v: int, n: int = 1) -> None:
+        for i in range(v, v + n):
+            self._cache.pop(f"cv:{i}", None)
+        self._message("cx", [("v", str(v))] + ([("n", str(n))] if n != 1 else []))
+
+    def release_texture(self, t: int, n: int = 1) -> None:
+        """Release texture ids. Ids inside a grid defined at another id are remembered, and replayed after it."""
+        for i in range(t, t + n):
+            if self._cache.pop(f"td:{i}", None) is None:
+                self._cache[f"tx:{i}"] = ("tx", [("t", str(i))], None)
+        self._message("tx", [("t", str(t))] + ([("n", str(n))] if n != 1 else []))
+
+    def pen(self, t: int, offset: tuple[int, int] | None = None) -> None:
+        """Start a draw run (d): characters printed now bind to texture t."""
+        keys: Keys = [("t", str(t))]
+        if offset is not None:
+            keys.append(("o", f"{offset[0]},{offset[1]}"))
+        self._message("d", keys)
+
+    def glyphs(self, t: int, first: int, count: int | None = None) -> None:
+        """Start a glyph run: code point first + k draws texture t + k."""
+        keys: Keys = [("t", str(t)), ("u", str(first))]
+        if count is not None:
+            keys.append(("n", str(count)))
+        self._message("d", keys)
+
+    def pen_end(self) -> None:
+        self._message("d", [])
+
+    @contextmanager
+    def drawing(self, t: int, offset: tuple[int, int] | None = None):
+        """`with tp.drawing(t):` binds what is printed inside to texture t."""
+        self.pen(t, offset)
+        try:
+            yield self
+        finally:
+            self.pen_end()
+
+    def draw_rect(self, t: int, offset: tuple[int, int] | None = None) -> None:
+        """dr: the texture's rows × columns of spaces at the cursor, bound to it; the cursor ends below."""
+        keys: Keys = [("t", str(t))]
+        if offset is not None:
+            keys.append(("o", f"{offset[0]},{offset[1]}"))
+        self._message("dr", keys)
 
     def metadata(self, *flags: str, timeout: float = REPLY_TIMEOUT_S) -> dict | None:
         """Ask the terminal for sizes and consent (mq). None if it does not answer."""
@@ -323,7 +412,8 @@ class Termpaper:
         if cmd == "hr":
             self._heartbeat_reply(keys)
             return
-        item = keys.get("i")
+        kind = "i" if "i" in keys else "v"
+        item = keys.get(kind)
         if not isinstance(item, str) or not item.isdigit():
             return
         index = int(item)
@@ -333,10 +423,10 @@ class Termpaper:
             except (ValueError, TypeError):
                 return
             if isinstance(message, dict) and isinstance(message.get("name"), str):
-                self._dispatch(index, message["name"], message.get("data"))
+                self._dispatch(kind, index, message["name"], message.get("data"))
         elif cmd == "e":
-            self._cache.pop(f"c:{index}", None)
-            self._dispatch(index, "closed", None)
+            self._cache.pop(f"c:{index}" if kind == "i" else f"cv:{index}", None)
+            self._dispatch(kind, index, "closed", None)
 
     def _heartbeat_reply(self, keys: dict) -> None:
         if keys.get("y") is not True:
@@ -361,8 +451,8 @@ class Termpaper:
             self._rebuild_wanted.set()
             self._wake.set()
 
-    def _dispatch(self, index: int, name: str, data: Any) -> None:
-        for fn in self._listeners.get((index, name), []) + self._listeners.get((None, name), []):
+    def _dispatch(self, kind: str, index: int, name: str, data: Any) -> None:
+        for fn in self._listeners.get((kind, index, name), []) + self._listeners.get((kind, None, name), []):
             self._call(fn, data)
 
     @staticmethod
