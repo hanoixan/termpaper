@@ -87,11 +87,12 @@ describe('binding printed cells (RFC 9.4, 9.7.3)', () => {
   it('binds both cells of a wide character, and leaves combining marks on their base', async () => {
     const t = makeCore();
     t.setDrawPen(pen(7));
-    await write(t, '中é');
+    await write(t, '中éf');
     expect(t.getCellBinding(0, 0)).toEqual([7, 0, 0]);
     expect(t.getCellBinding(0, 1)).toEqual([7, 0, 1]);
     expect(t.getCellBinding(0, 2)).toEqual([7, 0, 2]);
-    expect(t.getCellBinding(0, 3)).toBeUndefined();
+    expect(t.getCellBinding(0, 3)).toEqual([7, 0, 3]);
+    expect(t.getCellBinding(0, 4)).toBeUndefined();
   });
 });
 
