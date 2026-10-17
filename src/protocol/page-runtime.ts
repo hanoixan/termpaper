@@ -108,10 +108,18 @@ export const CANVAS_RUNTIME = `
   let canvas = null;
   let fallback = false;
   let scheduled = false;
+  let drawn = false;
   const raf = window.requestAnimationFrame.bind(window);
+  // A report runs after the page's own callbacks in its animation frame, so it
+  // covers a frame drawn in that same animation frame too: while the page keeps
+  // drawing, the report stays scheduled and every animation frame reports one.
   function report() {
-    scheduled = false;
-    if (!canvas) return;
+    if (!drawn || !canvas) {
+      scheduled = false;
+      return;
+    }
+    drawn = false;
+    raf(report);
     if (!fallback) {
       window.parent.postMessage({ type: 'termpaper', name: '_frame' }, '*');
       return;
@@ -121,6 +129,7 @@ export const CANVAS_RUNTIME = `
     }, () => {});
   }
   function frame() {
+    drawn = true;
     if (scheduled) return;
     scheduled = true;
     raf(report);

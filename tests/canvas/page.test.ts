@@ -47,4 +47,30 @@ describe('CANVAS_RUNTIME', () => {
     expect(post).toHaveBeenCalledWith({ type: 'termpaper', name: '_frame' }, '*');
     vi.unstubAllGlobals();
   });
+
+  it('reports a frame on every animation frame while the page draws on every one, and stops when it stops', async () => {
+    class OffscreenCanvasStub { width = 4; height = 4; }
+    vi.stubGlobal('OffscreenCanvas', OffscreenCanvasStub);
+    let queue: ((t: number) => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: (t: number) => void) => { queue.push(cb); return queue.length; });
+    const tick = () => { const run = queue; queue = []; for (const cb of run) cb(0); };
+    const post = vi.spyOn(window, 'postMessage');
+    new Function(TERMPAPER_RUNTIME + CANVAS_RUNTIME)();
+    const api = (window as any).termpaper;
+    window.dispatchEvent(new MessageEvent('message', { data: { name: '_canvas', data: new OffscreenCanvasStub() } }));
+    await api.canvas;
+    let drawing = true;
+    const draw = () => { if (drawing) window.requestAnimationFrame(draw); };
+    window.requestAnimationFrame(draw);
+    tick();
+    const reports = () => post.mock.calls.filter(([m]) => (m as any)?.name === '_frame').length;
+    const before = reports();
+    for (let i = 0; i < 10; i++) tick();
+    expect(reports() - before).toBe(10);
+    drawing = false;
+    for (let i = 0; i < 3; i++) tick();
+    expect(reports() - before).toBe(11);
+    expect(queue).toHaveLength(0);
+    vi.unstubAllGlobals();
+  });
 });
