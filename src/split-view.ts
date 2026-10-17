@@ -6,6 +6,7 @@ import { SerializeAddon } from '@xterm/addon-serialize';
 import { SegmentManager } from './segment-manager';
 import { PaneProtocol, realClock } from './protocol/pane-protocol';
 import { LineFeedHandler } from './protocol/handlers/line-feed';
+import { attachCanvasMode, CanvasMode } from './canvas/attach';
 import { PaneMetrics, ptyPixelSize } from './protocol/metadata';
 import { SelectionCursor } from './selection-cursor';
 import { cellMetrics } from './cell-metrics';
@@ -40,6 +41,8 @@ export interface ViewLeaf {
   protocol: PaneProtocol;
   /** Line feed mode content in this pane. */
   lineFeed: LineFeedHandler;
+  /** Canvas address mode in this pane (RFC 9). */
+  canvas: CanvasMode;
   /** Stops watching for device pixel ratio changes. */
   disposeDprWatch: () => void;
   processOutput: (data: Uint8Array) => void;
@@ -361,6 +364,7 @@ export class SplitViewTree {
         );
         const lineFeed = new LineFeedHandler(segmentManager, protocol);
         protocol.addHandler(lineFeed);
+        const canvas = attachCanvasMode(terminal, protocol, container);
 
         const resizePty = () => {
           const { pixelWidth, pixelHeight } = ptyPixelSize(metrics());
@@ -432,6 +436,7 @@ export class SplitViewTree {
       segmentManager,
       protocol,
       lineFeed,
+      canvas,
       disposeDprWatch: () => dprList.removeEventListener('change', onDprChange),
       processOutput,
       container,
@@ -501,8 +506,8 @@ export class SplitViewTree {
       return true;
     };
     leaf.titleDisposables.push(
-      terminal.parser.registerOscHandler(7, (data) => setCwd(parseOsc7(data))),
-      terminal.parser.registerOscHandler(9, (data) => setCwd(parseOsc9Cwd(data))),
+      terminal.parser.registerOscHandler(7, (data) => (setCwd(parseOsc7(data)), false)),
+      terminal.parser.registerOscHandler(9, (data) => (setCwd(parseOsc9Cwd(data)), false)),
     );
 
     // Bell handler

@@ -11,6 +11,7 @@ type BufferType = 'normal' | 'alternate';
  */
 export function createMockTerminal() {
   const csi = new Map<string, (params: number[]) => boolean>();
+  const oscHandlers = new Map<number, ((data: string) => boolean)[]>();
   const bufferListeners: ((b: { type: BufferType }) => void)[] = [];
   const scrollCallbacks: ((y: number) => void)[] = [];
   const markers: { line: number; disposeHandlers: (() => void)[]; dispose: () => void }[] = [];
@@ -35,7 +36,13 @@ export function createMockTerminal() {
     options: {},
     pendingScroll: 0,
     buffer: { active, onBufferChange: (cb: any) => (bufferListeners.push(cb), { dispose: vi.fn() }) },
-    parser: { registerCsiHandler: (id: { final: string }, cb: any) => (csi.set(id.final, cb), { dispose: vi.fn() }) },
+    parser: {
+      registerCsiHandler: (id: { final: string }, cb: any) => (csi.set(id.final, cb), { dispose: vi.fn() }),
+      registerOscHandler: (ident: number, cb: (data: string) => boolean) => {
+        oscHandlers.set(ident, [...(oscHandlers.get(ident) ?? []), cb]);
+        return { dispose: vi.fn() };
+      },
+    },
     queueWrites: false,
     scrollback: 1000,
     write: vi.fn((d: string | Uint8Array, cb?: () => void) => {
@@ -67,6 +74,13 @@ export function createMockTerminal() {
     }),
     onScroll: vi.fn((cb: (y: number) => void) => (scrollCallbacks.push(cb), { dispose: vi.fn() })),
     onRender: vi.fn(() => ({ dispose: vi.fn() })),
+    pen: null as unknown,
+    setDrawPen: vi.fn((pen: unknown) => { term.pen = pen; }),
+    drawRect: vi.fn(),
+    boundHandles: vi.fn(() => new Set<number>()),
+    osc: (ident: number, data: string) => {
+      for (const callback of [...(oscHandlers.get(ident) ?? [])].reverse()) if (callback(data)) return;
+    },
     focus: vi.fn(),
     scrollToBottom: vi.fn(),
     _core: { _renderService: { dimensions: { css: { cell: { width: 8, height: 17 } } } } },
