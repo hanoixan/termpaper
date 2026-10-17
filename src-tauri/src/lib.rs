@@ -265,6 +265,7 @@ fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
 }
 
 /// Ends a --self-test run: writes the report and exits, with status 0 when it passed.
+/// Outside a --self-test run it does nothing, so no page can close the app through it.
 #[tauri::command]
 fn finish_self_test(
     _app: tauri::AppHandle,
@@ -272,15 +273,26 @@ fn finish_self_test(
     report: String,
     passed: bool,
 ) -> Result<(), String> {
-    if let Some(path) = &state.0.report {
+    if let Some(status) = self_test_exit(&state.0, &report, passed) {
+        // app.exit() drops the status (run() returns nothing), so exit the process directly.
+        std::process::exit(status);
+    }
+    Ok(())
+}
+
+/// For a --self-test run, write the report and return the status to exit with:
+/// 0 passed, 1 failed, 2 the report could not be written. None when the app was
+/// not started with --self-test.
+fn self_test_exit(args: &Args, report: &str, passed: bool) -> Option<i32> {
+    args.self_test.as_ref()?;
+    if let Some(path) = &args.report {
         if let Err(e) = std::fs::write(path, report) {
-            // Never return here: the window would stay open and the run would hang.
+            // Still exit: the window would stay open and the run would hang.
             eprintln!("self-test: cannot write report to {path}: {e}");
-            std::process::exit(2);
+            return Some(2);
         }
     }
-    // app.exit() drops the status (run() returns nothing), so exit the process directly.
-    std::process::exit(if passed { 0 } else { 1 });
+    Some(if passed { 0 } else { 1 })
 }
 
 fn read_spawn_behavior(app: &tauri::AppHandle) -> String {
@@ -414,4 +426,37 @@ pub fn run() {
             manager.kill_all();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report_path(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("termpaper-{name}-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[test]
+    fn finish_self_test_does_nothing_outside_self_test_mode() {
+        let path = report_path("not-self-test");
+        let args = Args { report: Some(path.to_string_lossy().into_owned()), ..Args::default() };
+        assert_eq!(self_test_exit(&args, "{}", true), None);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn finish_self_test_writes_the_report_and_exits_with_the_result_in_self_test_mode() {
+        let path = report_path("self-test");
+        let args = Args {
+            self_test: Some("canvas".into()),
+            report: Some(path.to_string_lossy().into_owned()),
+            ..Args::default()
+        };
+        assert_eq!(self_test_exit(&args, "{\"passed\":false}", false), Some(1));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"passed\":false}");
+        assert_eq!(self_test_exit(&args, "{}", true), Some(0));
+        let _ = std::fs::remove_file(&path);
+    }
 }
