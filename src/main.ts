@@ -55,6 +55,7 @@ async function main() {
         } else if (!hasImage && !leaf.webglAddon) {
           // Re-enable WebGL for opaque backgrounds
           leaf.webglAddon = loadWebgl(terminal);
+          leaf.webglAddon?.setTextureProvider(leaf.canvas.provider);
         }
       }
       // Set theme AFTER renderer switch so the correct renderer picks it up

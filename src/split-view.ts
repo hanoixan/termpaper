@@ -365,6 +365,7 @@ export class SplitViewTree {
         const lineFeed = new LineFeedHandler(segmentManager, protocol);
         protocol.addHandler(lineFeed);
         const canvas = attachCanvasMode(terminal, protocol, container);
+        webglAddon?.setTextureProvider(canvas.provider);
 
         const resizePty = () => {
           const { pixelWidth, pixelHeight } = ptyPixelSize(metrics());

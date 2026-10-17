@@ -2,6 +2,7 @@
  * The vendored xterm's canvas-mode API (vendor/xterm/PATCHES.md), added to the
  * npm typings that Termpaper's type check uses.
  */
+import type { ITextureProvider } from './provider';
 import type { DrawPen } from './types';
 
 declare module '@xterm/xterm' {
@@ -14,5 +15,12 @@ declare module '@xterm/xterm' {
     getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
     /** Every texture handle bound in any cell of either buffer, scrollback included (spec 2.5). */
     boundHandles(): Set<number>;
+  }
+}
+
+declare module '@xterm/addon-webgl' {
+  interface WebglAddon {
+    /** Termpaper canvas mode: the textures bound cells draw (vendor/xterm/PATCHES.md). */
+    setTextureProvider(provider: ITextureProvider | undefined): void;
   }
 }
