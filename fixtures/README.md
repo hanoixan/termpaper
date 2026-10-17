@@ -9,6 +9,7 @@
 | `keys.json` | Scope keys from (PID, PID bits, random bits), and Base62 encodings |
 | `multipart.json` | Timed sequences of message parts and the messages they assemble into |
 | `scopes.json` | Terminal-side scripts: messages sent to a pane and the exact replies expected |
+| `canvas.json` | Canvas address mode: `td` messages and the definitions they make (defaults, every key, grids, clipping), malformed `td`, glyph-run selection, and the exact bodies the Python and C helpers send (`c_keys` is the C helper's `keys` argument) |
 
 All hashes and keys were produced by a reference implementation. When adding a vector, compute its expected value independently, then run all three suites:
 

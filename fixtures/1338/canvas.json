@@ -1,0 +1,80 @@
+{
+  "td": [
+    {
+      "name": "defaults",
+      "canvas": [640, 360],
+      "body": "td;k=1;t=1;v=1",
+      "textures": { "1": { "x": 0, "y": 0, "w": 640, "h": 360, "rows": 1, "cols": 1, "mask": "*", "noFg": false, "tint": false, "interactive": false, "scale": "fit", "justify": "cc", "edges": "cc" } }
+    },
+    {
+      "name": "every key",
+      "canvas": [640, 360],
+      "body": "td;k=1;t=2;v=1;x=10;y=20;w=300;h=200;r=10;c=40;m=4;nf;in;a=fill;j=lb;ed=tc",
+      "textures": { "2": { "x": 10, "y": 20, "w": 300, "h": 200, "rows": 10, "cols": 40, "mask": "4", "noFg": true, "tint": false, "interactive": true, "scale": "fill", "justify": "lb", "edges": "tc" } }
+    },
+    {
+      "name": "one edge letter for both axes, true-colour mask, tint",
+      "canvas": [64, 64],
+      "body": "td;k=1;t=3;v=1;m=#A0b1C2;tn;ed=t",
+      "textures": { "3": { "mask": "#a0b1c2", "tint": true, "noFg": false, "edges": "tt" } }
+    },
+    {
+      "name": "clipped to the canvas",
+      "canvas": [100, 50],
+      "body": "td;k=1;t=4;v=1;x=80;y=40;w=50;h=50",
+      "textures": { "4": { "x": 80, "y": 40, "w": 20, "h": 10 } }
+    },
+    {
+      "name": "grid",
+      "canvas": [256, 512],
+      "body": "td;k=1;t=100;v=1;g=16x16;a=stretch;tn",
+      "count": 256,
+      "textures": {
+        "100": { "x": 0, "y": 0, "w": 16, "h": 32, "scale": "stretch", "tint": true },
+        "101": { "x": 16, "y": 0, "w": 16, "h": 32 },
+        "116": { "x": 0, "y": 32, "w": 16, "h": 32 },
+        "355": { "x": 240, "y": 480, "w": 16, "h": 32, "tint": true }
+      }
+    },
+    {
+      "name": "uneven grid pieces share their edges",
+      "canvas": [10, 10],
+      "body": "td;k=1;t=1;v=1;g=3x1",
+      "count": 3,
+      "textures": { "1": { "x": 0, "w": 3, "h": 10 }, "2": { "x": 3, "w": 4 }, "3": { "x": 7, "w": 3 } }
+    }
+  ],
+  "malformed": [
+    "td;k=1;v=1",
+    "td;k=1;t=70000;v=1",
+    "td;k=1;t=1;v=1;m=300",
+    "td;k=1;t=1;v=1;m=#12345",
+    "td;k=1;t=1;v=1;g=0x4",
+    "td;k=1;t=1;v=1;g=64x65",
+    "td;k=1;t=1;v=1;a=zoom",
+    "td;k=1;t=1;v=1;j=xc",
+    "td;k=1;t=1;v=1;ed=tcx",
+    "td;k=1;t=1;v=1;r=0",
+    "td;k=1;t=1;v=1;w=0",
+    "td;k=1;t=1;v=1;nf=1"
+  ],
+  "glyphs": [
+    {
+      "grid": "td;k=1;t=100;v=1;g=16x16",
+      "pen": { "t": 133, "u": 65, "n": 3 },
+      "cases": [[65, 133], [66, 134], [67, 135], [68, null], [64, null]]
+    }
+  ],
+  "clients": [
+    { "call": "canvas", "args": { "v": 1, "html": "<p>", "w": 64, "h": 32 }, "c_keys": "", "bodies": ["cv;k=1;v=1;w=64;h=32:PHA+"] },
+    { "call": "texture", "args": { "t": 1, "v": 1, "rows": 10, "cols": 40, "mask": 4 }, "c_keys": "r=10;c=40;m=4", "bodies": ["td;k=1;t=1;v=1;r=10;c=40;m=4"] },
+    { "call": "texture", "args": { "t": 100, "v": 2, "grid": [16, 16], "scale": "stretch", "tint": true }, "c_keys": "g=16x16;tn;a=stretch", "bodies": ["td;k=1;t=100;v=2;g=16x16;tn;a=stretch"] },
+    { "call": "pen", "args": { "t": 1 }, "c_keys": "", "bodies": ["d;k=1;t=1"] },
+    { "call": "pen", "args": { "t": 1, "offset": [2, -3] }, "c_keys": "o=2,-3", "bodies": ["d;k=1;t=1;o=2,-3"] },
+    { "call": "glyphs", "args": { "t": 100, "first": 32, "count": 95 }, "c_keys": "u=32;n=95", "bodies": ["d;k=1;t=100;u=32;n=95"] },
+    { "call": "pen_end", "args": {}, "c_keys": "", "bodies": ["d;k=1"] },
+    { "call": "draw_rect", "args": { "t": 7 }, "c_keys": "", "bodies": ["dr;k=1;t=7"] },
+    { "call": "release_canvas", "args": { "v": 3, "n": 2 }, "c_keys": "", "bodies": ["cx;k=1;v=3;n=2"] },
+    { "call": "release_texture", "args": { "t": 4 }, "c_keys": "", "bodies": ["tx;k=1;t=4"] }
+  ]
+}
