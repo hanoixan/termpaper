@@ -1022,7 +1022,7 @@ void termpaper_canvas(termpaper_t *tp, int v, const char *html, int w, int h) {
 }
 
 void termpaper_texture(termpaper_t *tp, int t, int v, const char *keys) {
-    char update[192] = "", merged[256], id[32], tx[32];
+    char update[192] = "", merged[256], live[256], id[32], tx[32];
     tp__entry *cached;
     if (!tp || t < 0 || t > 65535) return;
     tp__append(update, sizeof update, ";t=%d", t);
@@ -1034,7 +1034,8 @@ void termpaper_texture(termpaper_t *tp, int t, int v, const char *keys) {
     tp__merge_keys(cached ? cached->keys : "", update, merged, sizeof merged);
     tp__cache_drop(tp, tx);
     tp__cache_put(tp, id, "td", merged, "", NULL, 0);
-    tp__message(tp, "td", update, "", NULL, 0, NULL, 0);
+    tp__merge_keys("", update, live, sizeof live);  /* live keys in td order too */
+    tp__message(tp, "td", live, "", NULL, 0, NULL, 0);
 }
 
 void termpaper_release_canvas(termpaper_t *tp, int v, int n) {
