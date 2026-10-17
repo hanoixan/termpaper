@@ -62,14 +62,12 @@ export function message(body: string, payload?: string): DecodedMessage {
 export function fakeTerminal() {
   const queue: (() => void)[] = [];
   const calls: string[] = [];
-  const bindings = new Map<string, readonly [number, number, number]>();
   const osc = new Map<number, ((data: string) => boolean)[]>();
   const terminal = {
-    cols: 4,
-    buffer: { active: { length: 2 } },
     pen: null as DrawPen | null,
     calls,
-    bindings,
+    bound: new Set<number>(),
+    boundHandles() { return terminal.bound; },
     write(data: string, callback?: () => void) {
       if (data) calls.push(`text:${data}`);
       if (callback) queue.push(callback);
@@ -80,9 +78,6 @@ export function fakeTerminal() {
     },
     drawRect(rows: number, cols: number) {
       calls.push(`rect:${rows}x${cols}`);
-    },
-    getCellBinding(line: number, col: number) {
-      return bindings.get(`${line},${col}`);
     },
     parser: {
       registerOscHandler(ident: number, callback: (data: string) => boolean) {

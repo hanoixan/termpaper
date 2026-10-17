@@ -150,4 +150,37 @@ describe('CanvasHandler', () => {
     t.handler.collect();
     expect(record.state).toBe('discarded');
   });
+
+  it('collects: keeps an orphan a cell still uses, sweeps one no cell uses', () => {
+    const t = setup();
+    t.handler.handle(message('td;k=1;t=2;v=1;r=1;c=1'), liveScope);
+    const scope = t.handler.scopeId(liveScope);
+    const keep = t.handler.registry.lookup(scope, 1)!.handle;
+    const drop = t.handler.registry.lookup(scope, 2)!.handle;
+    t.handler.handle(message('tx;k=1;t=1'), liveScope);
+    t.handler.handle(message('tx;k=1;t=2'), liveScope);
+    t.terminal.bound.add(keep);
+    t.handler.collect();
+    expect(t.handler.registry.get(keep)).toBeDefined();
+    expect(t.handler.registry.get(drop)).toBeUndefined();
+  });
+
+  it('ignores a malformed d as a whole: the run goes on', () => {
+    const t = setup();
+    t.handler.handle(message('d;k=1;t=1'), liveScope);
+    t.terminal.flush();
+    for (const body of ['d;k=1;t=99999', 'd;k=1;t=x', 'd;k=1;t=1;o=zz', 'd;k=1;t=1;u=x', 'd;k=1;t=1;u=65;n=0']) {
+      t.handler.handle(message(body), liveScope);
+    }
+    t.terminal.flush();
+    expect(t.terminal.pen).not.toBeNull();
+  });
+
+  it('ends the run on a well-formed t that is not defined', () => {
+    const t = setup();
+    t.handler.handle(message('d;k=1;t=1'), liveScope);
+    t.handler.handle(message('d;k=1;t=500'), liveScope);
+    t.terminal.flush();
+    expect(t.terminal.pen).toBeNull();
+  });
 });

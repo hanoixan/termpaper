@@ -11,9 +11,7 @@ export interface CanvasTerminal {
   write(data: string, callback?: () => void): void;
   setDrawPen(pen: DrawPen | null): void;
   drawRect(rows: number, cols: number): void;
-  getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
-  readonly cols: number;
-  readonly buffer: { readonly active: { readonly length: number } };
+  boundHandles(): Set<number>;
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
 }
 
@@ -118,14 +116,8 @@ export class CanvasHandler implements Handler {
 
   /** The frozen-image budget: drop what no cell shows (spec 2.5, 4.4). */
   collect(): void {
-    const inUse = new Set<number>();
-    const lines = this.terminal.buffer.active.length;
-    for (let line = 0; line < lines; line++) {
-      for (let col = 0; col < this.terminal.cols; col++) {
-        const binding = this.terminal.getCellBinding(line, col);
-        if (binding) inUse.add(binding[0]);
-      }
-    }
+    // Both buffers, scrollback included, so the alternate screen cannot hide a cell's texture.
+    const inUse = this.terminal.boundHandles();
     this.registry.sweep(inUse);
     this.host.enforceBudget(this.registry.canvasesInUse());
   }
@@ -186,15 +178,19 @@ export class CanvasHandler implements Handler {
       });
       return;
     }
+    // RFC 4: a malformed message is ignored as a whole, so the run goes on.
     const t = decimal(msg.keys.get('t'), 0, 65535);
+    if (t === undefined) return;
     let pen: DrawPen | undefined;
-    if (t !== undefined && msg.keys.has('u')) {
+    if (msg.keys.has('u')) {
       const u = decimal(msg.keys.get('u'), 0, 0x10ffff);
       const n = msg.keys.has('n') ? decimal(msg.keys.get('n'), 1, 65535) : undefined;
-      if (u !== undefined && (n !== undefined || !msg.keys.has('n'))) pen = this.registry.glyphPen(id, t, u, n);
-    } else if (t !== undefined) {
+      if (u === undefined || (msg.keys.has('n') && n === undefined)) return;
+      pen = this.registry.glyphPen(id, t, u, n);
+    } else {
       const offset = msg.keys.has('o') ? parseOffset(msg.keys.get('o')) : [0, 0];
-      if (offset) pen = this.registry.pen(id, t, offset as [number, number]);
+      if (!offset) return;
+      pen = this.registry.pen(id, t, offset as [number, number]);
     }
     // An undefined t sets no pen and ends any run in progress (RFC 9.4).
     this.atStream(() => this.setPen(pen ?? null, scope));
