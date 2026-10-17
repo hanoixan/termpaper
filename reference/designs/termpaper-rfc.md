@@ -631,7 +631,7 @@ E]1338;dr;k=<scope>;t=<id>[;o=<row>,<col>] ST
 
 This has three consequences:
 - **Attributes.** The spaces take the current SGR attributes, so the mask is tested against the current background.
-- **Undefined texture.** With an undefined `t`, nothing is bound, but the spaces are still written and the cursor still moves.
+- **Undefined texture.** A `dr` whose `t` is not defined in the scope MUST be ignored: nothing is written and the cursor does not move, as in a terminal without this protocol. An undefined texture has no size to draw.
 - **Other terminals.** A terminal without the protocol ignores `dr` entirely. Programs that need a visible fallback print the equivalent text themselves.
 
 ### 9.6 `cx` and `tx`: releasing ids
