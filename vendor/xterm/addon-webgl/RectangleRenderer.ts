@@ -80,6 +80,8 @@ export class RectangleRenderer extends Disposable {
   private _attributesBuffer: WebGLBuffer;
   private _projectionLocation: WebGLUniformLocation;
   private _bgFloat!: Float32Array;
+  // Termpaper canvas mode (RFC 9)
+  private _transparentDefault = false;
   private _cursorFloat!: Float32Array;
 
   private _vertices: Vertices = new Vertices();
@@ -175,8 +177,17 @@ export class RectangleRenderer extends Disposable {
     this._dimensions = dimensions;
   }
 
+  /** Termpaper canvas mode (RFC 9): draw the default background transparent, so a background image shows. */
+  public setTransparentDefault(on: boolean): void {
+    this._transparentDefault = on;
+    this._updateCachedColors(this._themeService.colors);
+    this._updateViewportRectangle();
+  }
+
   private _updateCachedColors(colors: ReadonlyColorSet): void {
     this._bgFloat = this._colorToFloat32Array(colors.background);
+    // Termpaper canvas mode (RFC 9)
+    if (this._transparentDefault) this._bgFloat = new Float32Array([0, 0, 0, 0]);
     this._cursorFloat = this._colorToFloat32Array(colors.cursor);
   }
 

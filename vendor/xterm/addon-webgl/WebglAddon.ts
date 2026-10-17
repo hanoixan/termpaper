@@ -86,6 +86,7 @@ export class WebglAddon extends Disposable implements ITerminalAddon , IWebglApi
     ));
     // Termpaper canvas mode (RFC 9)
     this._renderer.setTextureProvider(this._textureProvider);
+    this._renderer.setTransparentBackground(this._transparentBackground);
     this.register(forwardEvent(this._renderer.onContextLoss, this._onContextLoss));
     this.register(forwardEvent(this._renderer.onChangeTextureAtlas, this._onChangeTextureAtlas));
     this.register(forwardEvent(this._renderer.onAddTextureAtlasCanvas, this._onAddTextureAtlasCanvas));
@@ -97,6 +98,14 @@ export class WebglAddon extends Disposable implements ITerminalAddon , IWebglApi
       renderService.setRenderer((this._terminal as any)._core._createRenderer());
       renderService.handleResize(terminal.cols, terminal.rows);
     }));
+  }
+
+  // Termpaper canvas mode (RFC 9): draw the default background transparent (a background image shows through).
+  private _transparentBackground = false;
+
+  public setTransparentBackground(on: boolean): void {
+    this._transparentBackground = on;
+    this._renderer?.setTransparentBackground(on);
   }
 
   // Termpaper canvas mode (RFC 9)

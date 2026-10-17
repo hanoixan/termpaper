@@ -35,6 +35,12 @@ declare module '@xterm/addon-webgl' {
     public setTextureProvider(provider: any): void;
 
     /**
+     * Termpaper canvas mode (RFC 9): draw the default background transparent, so a
+     * background image shows through. Explicit backgrounds still draw.
+     */
+    public setTransparentBackground(on: boolean): void;
+
+    /**
      * Activates the addon.
      * @param terminal The terminal the addon is being loaded in.
      */

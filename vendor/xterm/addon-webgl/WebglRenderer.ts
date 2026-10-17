@@ -261,6 +261,8 @@ export class WebglRenderer extends Disposable implements IRenderer {
    */
   private _initializeWebGLState(): [RectangleRenderer, GlyphRenderer] {
     this._rectangleRenderer.value = new RectangleRenderer(this._terminal, this._gl, this.dimensions, this._themeService);
+    // Termpaper canvas mode (RFC 9)
+    this._rectangleRenderer.value.setTransparentDefault(this._transparentBackground);
     this._glyphRenderer.value = new GlyphRenderer(this._terminal, this._gl, this.dimensions, this._optionsService);
     // Termpaper canvas mode (RFC 9.7)
     this._textureRenderer.value = new TextureRenderer(this._gl, this.dimensions);
@@ -331,6 +333,15 @@ export class WebglRenderer extends Disposable implements IRenderer {
 
     this._cursorBlinkStateManager.value?.restartBlinkAnimation();
     this._updateCursorBlink();
+  }
+
+  // Termpaper canvas mode (RFC 9): draw the default background transparent.
+  private _transparentBackground = false;
+
+  public setTransparentBackground(on: boolean): void {
+    this._transparentBackground = on;
+    this._rectangleRenderer.value?.setTransparentDefault(on);
+    this._requestRedrawViewport();
   }
 
   // Termpaper canvas mode (RFC 9.7)
