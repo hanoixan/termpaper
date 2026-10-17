@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
-import { createTerminal, loadWebgl, paneFontSize } from './terminal';
+import { createTerminal, paneFontSize } from './terminal';
 import type { WebglAddon } from '@xterm/addon-webgl';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { SegmentManager } from './segment-manager';

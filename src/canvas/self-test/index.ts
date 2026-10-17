@@ -4,6 +4,7 @@ import { probeFrameTransport } from './probe';
 import { webglSmoke } from './smoke';
 import { seams } from './seams';
 import { liveAndFrozen } from './live';
+import { transparentBackground } from './background';
 import { tint, glyphBleed, noForeground, animatedGlyphs } from './tint';
 
 export interface SceneResult {
@@ -16,7 +17,7 @@ export type Scene = () => Promise<SceneResult>;
 
 /** Suites by the name given to --self-test. Later tasks append scenes. */
 export const SUITES: Record<string, Scene[]> = {
-  canvas: [probeFrameTransport, webglSmoke, seams, liveAndFrozen, tint, glyphBleed, noForeground, animatedGlyphs],
+  canvas: [probeFrameTransport, webglSmoke, seams, liveAndFrozen, tint, glyphBleed, noForeground, animatedGlyphs, transparentBackground],
 };
 
 export async function runScenes(scenes: Scene[]): Promise<{ passed: boolean; results: SceneResult[] }> {

@@ -22,5 +22,7 @@ declare module '@xterm/addon-webgl' {
   interface WebglAddon {
     /** Termpaper canvas mode: the textures bound cells draw (vendor/xterm/PATCHES.md). */
     setTextureProvider(provider: ITextureProvider | undefined): void;
+    /** Termpaper canvas mode: draw the default background transparent (a background image shows through). */
+    setTransparentBackground(on: boolean): void;
   }
 }

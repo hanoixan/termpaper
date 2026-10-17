@@ -4,7 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial } from './settings';
-import { loadWebgl, applyTerminalPadding, fontStack, paneFontSize } from './terminal';
+import { applyTerminalPadding, fontStack, paneFontSize } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import type { Settings } from './settings';
 import { applyPaneHeaderSettings } from './pane-header';
@@ -38,7 +38,7 @@ async function main() {
   document.body.appendChild(settingsPanel.element);
   settingsPanel.loadValues(getSettings());
 
-  // When settings change, update all terminal themes and toggle WebGL
+  // When settings change, update all terminal themes and toggle the transparent background
   let prevHadImage = !!getSettings().backgroundImagePath;
   setOnSettingsChanged((settings) => {
     const theme = computeTerminalTheme();
@@ -47,18 +47,7 @@ async function main() {
     prevHadImage = hasImage;
 
     tabManager.forEachTerminal((terminal, leaf) => {
-      if (imageToggled) {
-        if (hasImage && leaf.webglAddon) {
-          // Dispose WebGL so DOM renderer handles transparency
-          try { leaf.webglAddon.dispose(); } catch { /* already disposed */ }
-          leaf.webglAddon = null;
-        } else if (!hasImage && !leaf.webglAddon) {
-          // Re-enable WebGL for opaque backgrounds
-          leaf.webglAddon = loadWebgl(terminal);
-          leaf.webglAddon?.setTextureProvider(leaf.canvas.provider);
-        }
-      }
-      // Set theme AFTER renderer switch so the correct renderer picks it up
+      if (imageToggled) leaf.webglAddon?.setTransparentBackground(hasImage);
       terminal.options.theme = theme;
       applyTerminalPadding(terminal, settings.terminalPadding);
       const family = fontStack(settings.fontFamily);

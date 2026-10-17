@@ -29,7 +29,7 @@ export function createTerminal(
   onAccelerator?: (event: KeyboardEvent) => boolean,
   getRectText?: () => string | null,
   theme?: import('@xterm/xterm').ITheme,
-  skipWebgl?: boolean,
+  transparentBackground = false,
   padding = 0,
   font: { family: string; size: number } = { family: DEFAULT_FONT_FAMILY, size: DEFAULT_FONT_SIZE },
 ): {
@@ -74,13 +74,12 @@ export function createTerminal(
   });
 
   let webglAddon: WebglAddon | null = null;
-  if (!skipWebgl) {
-    try {
-      webglAddon = new WebglAddon();
-      terminal.loadAddon(webglAddon);
-    } catch {
-      webglAddon = null;
-    }
+  try {
+    webglAddon = new WebglAddon();
+    terminal.loadAddon(webglAddon);
+    webglAddon.setTransparentBackground(transparentBackground);
+  } catch {
+    webglAddon = null;
   }
 
   fitAddon.fit();
@@ -98,14 +97,4 @@ export function createTerminal(
  */
 export function applyTerminalPadding(terminal: Terminal, px: number): void {
   if (terminal.element) terminal.element.style.padding = `${px}px`;
-}
-
-export function loadWebgl(terminal: Terminal): WebglAddon | null {
-  try {
-    const addon = new WebglAddon();
-    terminal.loadAddon(addon);
-    return addon;
-  } catch {
-    return null;
-  }
 }
