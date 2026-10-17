@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { runScenes, Scene } from '../../src/canvas/self-test/index';
 
 describe('runScenes', () => {
@@ -13,5 +13,23 @@ describe('runScenes', () => {
 
   it('fails an empty suite', async () => {
     expect((await runScenes([])).passed).toBe(false);
+  });
+});
+
+describe('runSelfTest', () => {
+  it('still ends the run, failing, when finish_self_test rejects', async () => {
+    vi.resetModules();
+    const calls: any[] = [];
+    vi.doMock('@tauri-apps/api/core', () => ({
+      invoke: async (cmd: string, args: any) => {
+        calls.push([cmd, args]);
+        if (calls.length === 1) throw new Error('ipc down');
+      },
+    }));
+    vi.doMock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ destroy: async () => {} }) }));
+    const { runSelfTest } = await import('../../src/canvas/self-test/index');
+    await runSelfTest('nosuch');
+    expect(calls).toHaveLength(2);
+    expect(calls[1][1].passed).toBe(false);
   });
 });

@@ -273,7 +273,11 @@ fn finish_self_test(
     passed: bool,
 ) -> Result<(), String> {
     if let Some(path) = &state.0.report {
-        std::fs::write(path, report).map_err(|e| e.to_string())?;
+        if let Err(e) = std::fs::write(path, report) {
+            // Never return here: the window would stay open and the run would hang.
+            eprintln!("self-test: cannot write report to {path}: {e}");
+            std::process::exit(2);
+        }
     }
     // app.exit() drops the status (run() returns nothing), so exit the process directly.
     std::process::exit(if passed { 0 } else { 1 });

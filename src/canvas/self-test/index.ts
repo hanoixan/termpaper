@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { probeFrameTransport } from './probe';
 import { webglSmoke } from './smoke';
 
@@ -29,8 +30,21 @@ export async function runScenes(scenes: Scene[]): Promise<{ passed: boolean; res
 
 /** Run a suite in this window, write the report and exit (src-tauri finish_self_test). */
 export async function runSelfTest(suite: string): Promise<void> {
-  const { passed, results } = await runScenes(SUITES[suite] ?? []);
-  const report = JSON.stringify({ suite, passed, results }, null, 2);
+  let passed = false;
+  let report: string;
+  try {
+    const run = await runScenes(SUITES[suite] ?? []);
+    passed = run.passed;
+    report = JSON.stringify({ suite, passed, results: run.results }, null, 2);
+  } catch (err) {
+    report = JSON.stringify({ suite, passed: false, error: String(err), results: [] }, null, 2);
+  }
   console.log(report);
-  await invoke('finish_self_test', { report, passed });
+  try {
+    await invoke('finish_self_test', { report, passed });
+  } catch (err) {
+    // The Rust side normally exits the process; if the call itself failed, still end the run, failing.
+    console.error(`finish_self_test failed: ${err}`);
+    await invoke('finish_self_test', { report: '', passed: false }).catch(() => getCurrentWindow().destroy());
+  }
 }
