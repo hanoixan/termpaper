@@ -26,7 +26,7 @@ import { COMBINED_CHAR_BIT_MASK, RENDER_MODEL_BG_OFFSET, RENDER_MODEL_EXT_OFFSET
 import { IWebGL2RenderingContext } from './Types';
 import { LinkRenderLayer } from './renderLayer/LinkRenderLayer';
 import { IRenderLayer } from './renderLayer/Types';
-import { ITextureProvider } from './canvas/Types';
+import { ITextureInfo, ITextureProvider } from './canvas/Types';
 import { TextureRenderer } from './canvas/TextureRenderer';
 
 export class WebglRenderer extends Disposable implements IRenderer {
@@ -413,6 +413,25 @@ export class WebglRenderer extends Disposable implements IRenderer {
     }
   }
 
+  /** Termpaper canvas mode: the texture a cell is bound to, once its canvas has a frame. */
+  private _boundTexture(cell: ICellData): ITextureInfo | undefined {
+    if (!(cell.bg & BgFlags.HAS_EXTENDED) || !cell.extended.texHandle) return undefined;
+    return this._textureProvider?.texture(cell.extended.texHandle);
+  }
+
+  /** Termpaper canvas mode (RFC 9.7.4): the colour xterm would draw this cell's own glyph in. */
+  private _setTintColor(x: number, y: number, code: number, colors: { fg: number; bg: number; ext: number }): void {
+    const rgba = this._charAtlas?.getForegroundRgba(colors.bg, colors.fg, colors.ext, code);
+    const bytes = rgba === undefined ? [0, 0, 0, 0] : [(rgba >>> 24) & 255, (rgba >>> 16) & 255, (rgba >>> 8) & 255, rgba & 255];
+    const i = (y * this._terminal.cols + x) * 4;
+    for (let k = 0; k < 4; k++) {
+      if (this._fgColors[i + k] !== bytes[k]) {
+        this._fgColors[i + k] = bytes[k];
+        this._fgChanged = true;
+      }
+    }
+  }
+
   /** Termpaper canvas mode (RFC 9.7.4): textures go over the backgrounds and under the glyphs. */
   private _renderTextures(): void {
     const textures = this._textureRenderer.value;
@@ -551,8 +570,15 @@ export class WebglRenderer extends Disposable implements IRenderer {
           }
         }
 
-        // Termpaper canvas mode (RFC 9.7): record the cell's binding.
+        // Termpaper canvas mode (RFC 9.7): record the cell's binding; under nf and tn the glyph is
+        // hidden (a space keeps underline and the other decorations), and tn records its colour.
         this._captureBinding(cell, x, y);
+        const texture = this._boundTexture(cell);
+        if (texture && (texture.noFg || texture.tint)) {
+          if (texture.tint) this._setTintColor(x, y, code, this._cellColorResolver.result);
+          code = 32;
+          chars = ' ';
+        }
 
         if (code !== NULL_CELL_CODE) {
           this._model.lineLengths[y] = x + 1;

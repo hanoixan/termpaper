@@ -306,6 +306,30 @@ export class TextureAtlas implements ITextureAtlas {
     return result;
   }
 
+  /**
+   * Termpaper canvas mode (RFC 9.7.4): the colour this atlas draws glyph `code`
+   * in for these attributes, as 0xRRGGBBAA, after bold-as-bright, dim, inverse
+   * and the minimum contrast ratio; undefined when invisible.
+   */
+  public getForegroundRgba(bg: number, fg: number, ext: number, code: number): number | undefined {
+    this._workAttributeData.fg = fg;
+    this._workAttributeData.bg = bg;
+    this._workAttributeData.extended.ext = ext;
+    if (this._workAttributeData.isInvisible()) return undefined;
+    const bold = !!this._workAttributeData.isBold();
+    const inverse = !!this._workAttributeData.isInverse();
+    const dim = !!this._workAttributeData.isDim();
+    let fgColor = this._workAttributeData.getFgColor();
+    let fgColorMode = this._workAttributeData.getFgColorMode();
+    let bgColor = this._workAttributeData.getBgColor();
+    let bgColorMode = this._workAttributeData.getBgColorMode();
+    if (inverse) {
+      [fgColor, bgColor] = [bgColor, fgColor];
+      [fgColorMode, bgColorMode] = [bgColorMode, fgColorMode];
+    }
+    return this._getForegroundColor(bg, bgColorMode, bgColor, fg, fgColorMode, fgColor, inverse, dim, bold, treatGlyphAsBackgroundColor(code)).rgba;
+  }
+
   private _getForegroundColor(bg: number, bgColorMode: number, bgColor: number, fg: number, fgColorMode: number, fgColor: number, inverse: boolean, dim: boolean, bold: boolean, excludeFromContrastRatioDemands: boolean): IColor {
     const minimumContrastColor = this._getMinimumContrastColor(bg, bgColorMode, bgColor, fg, fgColorMode, fgColor, inverse, bold, dim, excludeFromContrastRatioDemands);
     if (minimumContrastColor) {

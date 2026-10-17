@@ -109,6 +109,8 @@ export interface ITextureAtlas extends IDisposable {
   clearTexture(): void;
   getRasterizedGlyph(code: number, bg: number, fg: number, ext: number, restrictToCellHeight: boolean): IRasterizedGlyph;
   getRasterizedGlyphCombinedChar(chars: string, bg: number, fg: number, ext: number, restrictToCellHeight: boolean): IRasterizedGlyph;
+  /** Termpaper canvas mode (RFC 9.7.4): glyph colour as 0xRRGGBBAA, or undefined when invisible. */
+  getForegroundRgba(bg: number, fg: number, ext: number, code: number): number | undefined;
 }
 
 /**
