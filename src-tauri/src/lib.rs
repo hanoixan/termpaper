@@ -261,7 +261,22 @@ fn apply_rounded_corners(window: &tauri::WebviewWindow) {
 
 #[tauri::command]
 fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
-    serde_json::json!({ "shell": state.0.shell })
+    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report })
+}
+
+/// Ends a --self-test run: writes the report and exits, with status 0 when it passed.
+#[tauri::command]
+fn finish_self_test(
+    _app: tauri::AppHandle,
+    state: tauri::State<LaunchArgs>,
+    report: String,
+    passed: bool,
+) -> Result<(), String> {
+    if let Some(path) = &state.0.report {
+        std::fs::write(path, report).map_err(|e| e.to_string())?;
+    }
+    // app.exit() drops the status (run() returns nothing), so exit the process directly.
+    std::process::exit(if passed { 0 } else { 1 });
 }
 
 fn read_spawn_behavior(app: &tauri::AppHandle) -> String {
@@ -320,10 +335,14 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
 pub fn run() {
     let launch_args = Args::try_parse().unwrap_or_default();
 
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+    let mut builder = tauri::Builder::default();
+    if launch_args.self_test.is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             handle_new_instance(app, args, cwd);
-        }))
+        }));
+    }
+
+    let app = builder
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
         .setup(|app| {
@@ -351,6 +370,7 @@ pub fn run() {
             pick_image_file,
             read_image_base64,
             get_launch_args,
+            finish_self_test,
             get_session_meta,
             set_session_meta,
             config::read_config,

@@ -19,6 +19,13 @@ async function main() {
   const tabBar = document.getElementById('titlebar-tabs');
   if (!root || !tabBar) return;
 
+  const launch = await invoke<{ selfTest: string | null }>('get_launch_args');
+  if (launch.selfTest) {
+    const { runSelfTest } = await import('./canvas/self-test/index');
+    await runSelfTest(launch.selfTest);
+    return;
+  }
+
   // Load settings before creating tabs
   await loadSettings();
 
