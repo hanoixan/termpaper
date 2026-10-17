@@ -1,9 +1,11 @@
 import { defineConfig } from "vite";
+import { xtermAlias } from "./xterm-alias";
 
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig(async () => ({
   clearScreen: false,
+  resolve: { alias: xtermAlias },
   server: {
     port: 5173,
     strictPort: true,

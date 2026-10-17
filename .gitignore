@@ -50,3 +50,6 @@ coverage/
 # C client test build
 clients/c/tests/vectors.inc
 clients/c/tests/out/
+
+# Vendored xterm build (npm run build:xterm)
+vendor/xterm/out/

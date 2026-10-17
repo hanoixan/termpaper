@@ -1,0 +1,10 @@
+# Vendored xterm.js
+
+Upstream: `@xterm/xterm` 5.5.0 (`src/`, `css/`, `typings/xterm.d.ts`) and `@xterm/addon-webgl` 0.18.0 (`addon-webgl/`, `typings/addon-webgl.d.ts`), copied from their npm packages. Both are MIT licensed; see the `LICENSE` files.
+
+**Release blocker.** Termpaper must replace this vendored copy with a fork of xterm.js before release. Each patch below is one commit touching one concern, so it can be replayed onto the fork.
+
+`npm run build:xterm` compiles this tree with `tsc` into `out/` (ignored by git). Vite and vitest alias `@xterm/xterm`, `@xterm/addon-webgl`, `common/`, `browser/` and `xterm-webgl/` to `out/` (`vite/xterm-alias.ts`).
+
+| # | Patch | Files | Purpose |
+|---|---|---|---|
