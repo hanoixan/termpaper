@@ -1,15 +1,44 @@
-import { describe, it, expect } from 'vitest';
-import { applyViewportBackgrounds } from '../src/settings';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-describe('applyViewportBackgrounds', () => {
-  it('without a loaded image leaves the viewport its own opaque colour, never the desktop', () => {
-    const viewport = document.createElement('div');
+const invoke = vi.fn();
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
+
+import { updateSetting } from '../src/settings';
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const OPAQUE = 'rgb(30, 30, 46)';
+
+describe('background image under the WebGL renderer', () => {
+  let viewport: HTMLElement;
+  beforeEach(() => {
+    invoke.mockReset();
+    document.body.innerHTML = '';
+    viewport = document.createElement('div');
     viewport.className = 'xterm-viewport';
-    viewport.style.backgroundColor = 'rgb(30, 30, 46)';
+    viewport.style.backgroundColor = OPAQUE; // xterm's Viewport sets the theme colour
     document.body.appendChild(viewport);
-    applyViewportBackgrounds();
-    expect(viewport.style.backgroundColor).toBe('rgb(30, 30, 46)');
+  });
+
+  it('paints a loaded image over the opaque viewport colour', async () => {
+    invoke.mockImplementation((cmd: string) => (cmd === 'read_image_base64' ? Promise.resolve('data:image/png;base64,AAAA') : Promise.resolve()));
+    updateSetting('backgroundImagePath', 'C:/good.png');
+    await flush();
+    expect(viewport.style.backgroundImage).toContain('data:image/png;base64,AAAA');
+    expect(viewport.style.backgroundColor).toBe(OPAQUE);
+  });
+
+  it('a failed load drops any earlier image and keeps the opaque colour, never the desktop', async () => {
+    invoke.mockImplementation((cmd: string, args: any) => {
+      if (cmd !== 'read_image_base64') return Promise.resolve();
+      return args.path === 'C:/good2.png' ? Promise.resolve('data:image/png;base64,BBBB') : Promise.reject(new Error('missing'));
+    });
+    updateSetting('backgroundImagePath', 'C:/good2.png');
+    await flush();
+    expect(viewport.style.backgroundImage).toContain('BBBB');
+    updateSetting('backgroundImagePath', 'C:/missing.png');
+    await flush();
+    expect(invoke).toHaveBeenCalledWith('read_image_base64', { path: 'C:/missing.png' });
     expect(viewport.style.backgroundImage).toBe('');
-    viewport.remove();
+    expect(viewport.style.backgroundColor).toBe(OPAQUE);
   });
 });
