@@ -21,6 +21,7 @@ export interface ITerminal extends InternalPassthroughApis, ICoreTerminal {
   setDrawPen(pen: IDrawPen | null): void;
   drawRect(rows: number, cols: number): void;
   getCellBinding(line: number, col: number): [number, number, number] | undefined;
+  boundHandles(): Set<number>;
   screenElement: HTMLElement | undefined;
   browser: IBrowser;
   buffer: IBuffer;

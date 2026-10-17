@@ -15,6 +15,7 @@ declare module 'common/CoreTerminal' {
     setDrawPen(pen: object | null): void;
     drawRect(rows: number, cols: number): void;
     getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
+    boundHandles(): Set<number>;
     dispose(): void;
   }
 }

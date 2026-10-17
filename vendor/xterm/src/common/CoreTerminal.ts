@@ -112,6 +112,24 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
     return [cell.extended.texHandle, cell.extended.texRow, cell.extended.texCol];
   }
 
+  /** Termpaper canvas mode (RFC 9): every texture handle bound in any cell of the normal and alternate buffers, scrollback included (spec 2.5). */
+  public boundHandles(): Set<number> {
+    const handles = new Set<number>();
+    const cell = new CellData();
+    for (const buffer of [this._bufferService.buffers.normal, this._bufferService.buffers.alt]) {
+      for (let y = 0; y < buffer.lines.length; y++) {
+        const line = buffer.lines.get(y);
+        if (!line) continue;
+        for (let x = 0; x < line.length; x++) {
+          if (!(line.getBg(x) & BgFlags.HAS_EXTENDED)) continue;
+          line.loadCell(x, cell);
+          if (cell.extended.texHandle) handles.add(cell.extended.texHandle);
+        }
+      }
+    }
+    return handles;
+  }
+
   public get cols(): number { return this._bufferService.cols; }
   public get rows(): number { return this._bufferService.rows; }
   public get buffers(): IBufferSet { return this._bufferService.buffers; }

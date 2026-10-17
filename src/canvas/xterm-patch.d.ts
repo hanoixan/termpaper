@@ -12,5 +12,7 @@ declare module '@xterm/xterm' {
     drawRect(rows: number, cols: number): void;
     /** [handle, row offset, column offset] of the cell at absolute buffer line `line`, if bound. */
     getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
+    /** Every texture handle bound in any cell of either buffer, scrollback included (spec 2.5). */
+    boundHandles(): Set<number>;
   }
 }

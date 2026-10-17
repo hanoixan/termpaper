@@ -104,6 +104,10 @@ export class Terminal extends Disposable implements ITerminalApi {
   public getCellBinding(line: number, col: number): [number, number, number] | undefined {
     return this._core.getCellBinding(line, col);
   }
+  // Termpaper canvas mode (RFC 9)
+  public boundHandles(): Set<number> {
+    return this._core.boundHandles();
+  }
   public get buffer(): IBufferNamespaceApi {
     if (!this._buffer) {
       this._buffer = this.register(new BufferNamespaceApi(this._core));
