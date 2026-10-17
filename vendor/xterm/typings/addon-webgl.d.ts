@@ -30,6 +30,11 @@ declare module '@xterm/addon-webgl' {
     constructor(preserveDrawingBuffer?: boolean);
 
     /**
+     * Termpaper canvas mode (RFC 9): the textures bound cells draw.
+     */
+    public setTextureProvider(provider: any): void;
+
+    /**
      * Activates the addon.
      * @param terminal The terminal the addon is being loaded in.
      */

@@ -13,11 +13,14 @@ import { getSafariVersion, isSafari } from 'common/Platform';
 import { ICoreService, IDecorationService, ILogService, IOptionsService } from 'common/services/Services';
 import { IWebGL2RenderingContext } from './Types';
 import { WebglRenderer } from './WebglRenderer';
+import { ITextureProvider } from './canvas/Types';
 import { setTraceLogger } from 'common/services/LogService';
 
 export class WebglAddon extends Disposable implements ITerminalAddon , IWebglApi {
   private _terminal?: Terminal;
   private _renderer?: WebglRenderer;
+  // Termpaper canvas mode (RFC 9)
+  private _textureProvider: ITextureProvider | undefined;
 
   private readonly _onChangeTextureAtlas = this.register(new EventEmitter<HTMLCanvasElement>());
   public readonly onChangeTextureAtlas = this._onChangeTextureAtlas.event;
@@ -81,6 +84,8 @@ export class WebglAddon extends Disposable implements ITerminalAddon , IWebglApi
       themeService,
       this._preserveDrawingBuffer
     ));
+    // Termpaper canvas mode (RFC 9)
+    this._renderer.setTextureProvider(this._textureProvider);
     this.register(forwardEvent(this._renderer.onContextLoss, this._onContextLoss));
     this.register(forwardEvent(this._renderer.onChangeTextureAtlas, this._onChangeTextureAtlas));
     this.register(forwardEvent(this._renderer.onAddTextureAtlasCanvas, this._onAddTextureAtlasCanvas));
@@ -92,6 +97,12 @@ export class WebglAddon extends Disposable implements ITerminalAddon , IWebglApi
       renderService.setRenderer((this._terminal as any)._core._createRenderer());
       renderService.handleResize(terminal.cols, terminal.rows);
     }));
+  }
+
+  // Termpaper canvas mode (RFC 9)
+  public setTextureProvider(provider: ITextureProvider | undefined): void {
+    this._textureProvider = provider;
+    this._renderer?.setTextureProvider(provider);
   }
 
   public get textureAtlas(): HTMLCanvasElement | undefined {

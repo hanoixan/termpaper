@@ -14,10 +14,10 @@ import { IRenderDimensions, IRenderer, IRequestRedrawEvent, ITextureAtlas } from
 import { ICharSizeService, ICharacterJoinerService, ICoreBrowserService, IThemeService } from 'browser/services/Services';
 import { EventEmitter, forwardEvent } from 'common/EventEmitter';
 import { Disposable, MutableDisposable, getDisposeArrayDisposable, toDisposable } from 'common/Lifecycle';
-import { CharData, IBufferLine, ICellData } from 'common/Types';
+import { CharData, IBufferLine, ICellData, IDisposable } from 'common/Types';
 import { AttributeData } from 'common/buffer/AttributeData';
 import { CellData } from 'common/buffer/CellData';
-import { Attributes, Content, NULL_CELL_CHAR, NULL_CELL_CODE } from 'common/buffer/Constants';
+import { Attributes, BgFlags, Content, NULL_CELL_CHAR, NULL_CELL_CODE } from 'common/buffer/Constants';
 import { ICoreService, IDecorationService, IOptionsService } from 'common/services/Services';
 import { Terminal } from '@xterm/xterm';
 import { GlyphRenderer } from './GlyphRenderer';
@@ -26,6 +26,8 @@ import { COMBINED_CHAR_BIT_MASK, RENDER_MODEL_BG_OFFSET, RENDER_MODEL_EXT_OFFSET
 import { IWebGL2RenderingContext } from './Types';
 import { LinkRenderLayer } from './renderLayer/LinkRenderLayer';
 import { IRenderLayer } from './renderLayer/Types';
+import { ITextureProvider } from './canvas/Types';
+import { TextureRenderer } from './canvas/TextureRenderer';
 
 export class WebglRenderer extends Disposable implements IRenderer {
   private _renderLayers: IRenderLayer[];
@@ -44,6 +46,17 @@ export class WebglRenderer extends Disposable implements IRenderer {
   private _gl: IWebGL2RenderingContext;
   private _rectangleRenderer: MutableDisposable<RectangleRenderer> = this.register(new MutableDisposable());
   private _glyphRenderer: MutableDisposable<GlyphRenderer> = this.register(new MutableDisposable());
+
+  // Termpaper canvas mode (RFC 9.7)
+  private _textureRenderer: MutableDisposable<TextureRenderer> = this.register(new MutableDisposable());
+  private _textureProvider: ITextureProvider | undefined;
+  private _textureEvents: MutableDisposable<IDisposable> = this.register(new MutableDisposable());
+  /** Per viewport cell: texture handle, row offset, column offset. */
+  private _bindings = new Int32Array(0);
+  private _bindingsChanged = true;
+  /** Per viewport cell: the tint colour (RGBA) for tn textures. */
+  private _fgColors = new Uint8Array(0);
+  private _fgChanged = true;
 
   public readonly dimensions: IRenderDimensions;
 
@@ -190,6 +203,8 @@ export class WebglRenderer extends Disposable implements IRenderer {
     this._rectangleRenderer.value?.handleResize();
     this._glyphRenderer.value?.setDimensions(this.dimensions);
     this._glyphRenderer.value?.handleResize();
+    // Termpaper canvas mode (RFC 9.7)
+    this._textureRenderer.value?.setDimensions(this.dimensions);
 
     this._refreshCharAtlas();
 
@@ -247,6 +262,10 @@ export class WebglRenderer extends Disposable implements IRenderer {
   private _initializeWebGLState(): [RectangleRenderer, GlyphRenderer] {
     this._rectangleRenderer.value = new RectangleRenderer(this._terminal, this._gl, this.dimensions, this._themeService);
     this._glyphRenderer.value = new GlyphRenderer(this._terminal, this._gl, this.dimensions, this._optionsService);
+    // Termpaper canvas mode (RFC 9.7)
+    this._textureRenderer.value = new TextureRenderer(this._gl, this.dimensions);
+    this._bindingsChanged = true;
+    this._fgChanged = true;
 
     // Update dimensions and acquire char atlas
     this.handleCharSizeChanged();
@@ -314,6 +333,22 @@ export class WebglRenderer extends Disposable implements IRenderer {
     this._updateCursorBlink();
   }
 
+  // Termpaper canvas mode (RFC 9.7)
+  public setTextureProvider(provider: ITextureProvider | undefined): void {
+    this._textureProvider = provider;
+    const frames = provider?.onFrame(() => this._requestRedrawViewport());
+    const changes = provider?.onChange(() => {
+      this._clearModel(true);
+      this._requestRedrawViewport();
+    });
+    this._textureEvents.value = toDisposable(() => {
+      frames?.dispose();
+      changes?.dispose();
+    });
+    this._clearModel(true);
+    this._requestRedrawViewport();
+  }
+
   public registerCharacterJoiner(handler: (text: string) => [number, number][]): number {
     return -1;
   }
@@ -355,10 +390,42 @@ export class WebglRenderer extends Disposable implements IRenderer {
 
     // Render
     this._rectangleRenderer.value.renderBackgrounds();
+    // Termpaper canvas mode (RFC 9.7.4)
+    this._renderTextures();
     this._glyphRenderer.value.render(this._model);
     if (!this._cursorBlinkStateManager.value || this._cursorBlinkStateManager.value.isCursorVisible) {
       this._rectangleRenderer.value.renderCursor();
     }
+  }
+
+  /** Termpaper canvas mode: note a viewport cell's binding (handle, row, column). */
+  private _captureBinding(cell: ICellData, x: number, y: number): void {
+    const i = (y * this._terminal.cols + x) * 3;
+    const bound = (cell.bg & BgFlags.HAS_EXTENDED) !== 0 && cell.extended.texHandle !== 0;
+    const handle = bound ? cell.extended.texHandle : 0;
+    const row = bound ? cell.extended.texRow : 0;
+    const col = bound ? cell.extended.texCol : 0;
+    if (this._bindings[i] !== handle || this._bindings[i + 1] !== row || this._bindings[i + 2] !== col) {
+      this._bindings[i] = handle;
+      this._bindings[i + 1] = row;
+      this._bindings[i + 2] = col;
+      this._bindingsChanged = true;
+    }
+  }
+
+  /** Termpaper canvas mode (RFC 9.7.4): textures go over the backgrounds and under the glyphs. */
+  private _renderTextures(): void {
+    const textures = this._textureRenderer.value;
+    if (!textures) return;
+    if (this._bindingsChanged) {
+      textures.updateRegions(this._bindings, this._terminal.cols, this._terminal.rows);
+      this._bindingsChanged = false;
+    }
+    if (this._fgChanged) {
+      textures.updateForeground(this._fgColors, this._terminal.cols, this._terminal.rows);
+      this._fgChanged = false;
+    }
+    textures.render(this._textureProvider);
   }
 
   private _updateCursorBlink(): void {
@@ -395,6 +462,13 @@ export class WebglRenderer extends Disposable implements IRenderer {
     let j: number;
     start = clamp(start, terminal.rows - 1, 0);
     end = clamp(end, terminal.rows - 1, 0);
+    // Termpaper canvas mode: one binding (3 ints) and one tint colour (4 bytes) per viewport cell.
+    if (this._bindings.length !== terminal.cols * terminal.rows * 3) {
+      this._bindings = new Int32Array(terminal.cols * terminal.rows * 3);
+      this._fgColors = new Uint8Array(terminal.cols * terminal.rows * 4);
+      this._bindingsChanged = true;
+      this._fgChanged = true;
+    }
 
     const cursorY = this._terminal.buffer.active.baseY + this._terminal.buffer.active.cursorY;
     const viewportRelativeCursorY = cursorY - terminal.buffer.ydisp;
@@ -476,6 +550,9 @@ export class WebglRenderer extends Disposable implements IRenderer {
               Attributes.CM_RGB | (this._themeService.colors.cursor.rgba >> 8 & Attributes.RGB_MASK);
           }
         }
+
+        // Termpaper canvas mode (RFC 9.7): record the cell's binding.
+        this._captureBinding(cell, x, y);
 
         if (code !== NULL_CELL_CODE) {
           this._model.lineLengths[y] = x + 1;
