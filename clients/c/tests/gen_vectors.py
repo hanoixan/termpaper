@@ -64,5 +64,15 @@ for v in wire["encodeOutput"]:
     lines.append(f"    {{ {c(v['cmd'])}, {c(text)}, {c(v['payload'])}, {c(v['wire'])} }},")
 lines.append("};")
 
+canvas = load("canvas")
+lines.append("static const struct { const char *call; int t, v, n; const char *html; int w, h; const char *keys; const char *bodies; } CLIENTS[] = {")
+for case in canvas["clients"]:
+    a = case["args"]
+    lines.append(
+        f"    {{ {c(case['call'])}, {a.get('t', -1)}, {a.get('v', -1)}, {a.get('n', 1)}, {c(a.get('html'))}, "
+        f"{a.get('w', 0)}, {a.get('h', 0)}, {c(case['c_keys'])}, {c(chr(10).join(case['bodies']))} }},"
+    )
+lines.append("};")
+
 (HERE / "vectors.inc").write_text("\n".join(lines) + "\n", encoding="ascii")
 print("wrote", HERE / "vectors.inc")

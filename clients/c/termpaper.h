@@ -12,6 +12,10 @@
  * it replays the content it sent, then calls your on_rebuild callback,
  * which redraws text. Do not call termpaper_content() from that callback.
  *
+ * Canvas mode (RFC 9): termpaper_canvas() and termpaper_texture() define canvases
+ * and textures, termpaper_pen() and termpaper_draw_rect() draw runs, and
+ * termpaper_send_canvas() and termpaper_on_canvas() are the canvas channels.
+ *
  * Optional: #define TERMPAPER_USE_ZLIB before the implementation to gzip
  * payloads larger than 4 KB (link with -lz).
  */
@@ -20,6 +24,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,7 +68,19 @@ void termpaper_stop(termpaper_t *tp);
 /** End the scope, restore the terminal and free `tp`. */
 void termpaper_close(termpaper_t *tp);
 
+/* Canvas mode (RFC 9). */
+void termpaper_canvas(termpaper_t *tp, int v, const char *html, int w, int h);   /* w, h <= 0: leave out */
+void termpaper_texture(termpaper_t *tp, int t, int v, const char *keys);         /* v < 0: leave out; keys like "r=10;c=40;m=4" */
+void termpaper_release_canvas(termpaper_t *tp, int v, int n);
+void termpaper_release_texture(termpaper_t *tp, int t, int n);
+void termpaper_pen(termpaper_t *tp, int t, const char *keys);                    /* keys: "o=1,2" or "u=32;n=95"; may be NULL */
+void termpaper_pen_end(termpaper_t *tp);
+void termpaper_draw_rect(termpaper_t *tp, int t, const char *keys);
+void termpaper_send_canvas(termpaper_t *tp, unsigned v, const char *name, const char *data_json);
+void termpaper_on_canvas(termpaper_t *tp, unsigned v, const char *name, termpaper_event_cb cb, void *ctx);
+
 /* Lower level, used by the tests. */
+void termpaper_set_output(termpaper_t *tp, FILE *out);                            /* where messages go */
 uint64_t termpaper_fnv(uint64_t h, const char *text, size_t len);
 void termpaper_base62(unsigned long long n, int width, char *out);       /* out: >= 12 bytes */
 void termpaper_make_key(unsigned long pid, int bits, uint32_t random, char out[7]);
@@ -382,11 +399,12 @@ static int tp__json_member(const char *json, const char *name, const char **star
 
 /* ---- the client ---------------------------------------------------------- */
 
-typedef struct { unsigned item; char name[64]; termpaper_event_cb cb; void *ctx; } tp__listener;
+typedef struct { unsigned item; char kind; char name[64]; termpaper_event_cb cb; void *ctx; } tp__listener;
 typedef struct { char id[32]; char cmd[3]; char *keys; char *routing; char *b64; int rows; } tp__entry;
 typedef struct { char h[16]; termpaper_metadata_cb cb; void *ctx; } tp__sub;
 
 struct termpaper {
+    FILE *out;
     int interactive, available, closed, running, rebuilding, want_rebuild, raw;
     char key[7];
     char k[8];
@@ -486,18 +504,18 @@ static void tp__push_sent(termpaper_t *tp) {
 }
 
 static void tp__write_body(termpaper_t *tp, const char *body, int hashed) {
-    fputs("\x1b]1338;", stdout);
-    fputs(body, stdout);
-    fputc('\a', stdout);
+    fputs("\x1b]1338;", tp->out);
+    fputs(body, tp->out);
+    fputc('\a', tp->out);
     if (hashed) {
         tp->hash = termpaper_fnv(tp->hash, body, strlen(body));
         tp__push_sent(tp);
     }
 }
 
-static void tp__line_feeds(int rows) {
-    for (int i = 0; i < rows; i++) fputc('\n', stdout);
-    fflush(stdout);
+static void tp__line_feeds(termpaper_t *tp, int rows) {
+    for (int i = 0; i < rows; i++) fputc('\n', tp->out);
+    fflush(tp->out);
 }
 
 /* One message, in parts of TP_PART_BUDGET; later parts carry only k and the routing keys. */
@@ -523,7 +541,7 @@ static void tp__send_parts(termpaper_t *tp, const char *cmd, const char *keys, c
             first = 0;
         } while (off < total);
     }
-    fflush(stdout);
+    fflush(tp->out);
     free(body);
 }
 
@@ -629,10 +647,10 @@ static void tp__fill_metadata(termpaper_metadata_t *m, const termpaper_kv_t *kv,
     if ((v = tp__kv(kv, n, "cs"))) m->consent = v[0];
 }
 
-static void tp__dispatch(termpaper_t *tp, unsigned item, const char *name, const char *data) {
+static void tp__dispatch(termpaper_t *tp, char kind, unsigned item, const char *name, const char *data) {
     for (int i = 0; i < tp->n_listeners; i++) {
         tp__listener *l = &tp->listeners[i];
-        if ((l->item == TERMPAPER_ANY || l->item == item) && strcmp(l->name, name) == 0) l->cb(item, name, data, l->ctx);
+        if (l->kind == kind && (l->item == TERMPAPER_ANY || l->item == item) && strcmp(l->name, name) == 0) l->cb(item, name, data, l->ctx);
     }
 }
 
@@ -694,31 +712,35 @@ static void tp__handle(termpaper_t *tp, char *body) {
     free(orig);
     if (!k || !tp->k[0] || strcmp(k, tp->k) != 0) return;
     if (strcmp(cmd, "hr") == 0) { tp__heartbeat_reply(tp, kv, n); return; }
-    item = tp__kv(kv, n, "i");
-    if (!item || !tp__is_decimal(item)) return;
-    index = (unsigned)strtoul(item, NULL, 10);
-    if (strcmp(cmd, "x") == 0 && payload) {
-        char *json = (char *)malloc(strlen(payload) / 4 * 3 + 4);
-        const char *ns, *ds;
-        size_t nl, dl;
-        if (!json) return;
-        json[tp__b64_decode(payload, (unsigned char *)json)] = '\0';
-        if (tp__json_member(json, "name", &ns, &nl) && nl >= 2 && ns[0] == '"') {
-            char name[64];
-            char *data = NULL;
-            size_t m = nl - 2 < sizeof name - 1 ? nl - 2 : sizeof name - 1;
-            memcpy(name, ns + 1, m);
-            name[m] = '\0';
-            if (tp__json_member(json, "data", &ds, &dl) && (data = (char *)malloc(dl + 1))) { memcpy(data, ds, dl); data[dl] = '\0'; }
-            tp__dispatch(tp, index, name, data ? data : "null");
-            free(data);
+    {
+        char kind = 'i';
+        item = tp__kv(kv, n, "i");
+        if (!item) { item = tp__kv(kv, n, "v"); kind = 'v'; }
+        if (!item || !tp__is_decimal(item)) return;
+        index = (unsigned)strtoul(item, NULL, 10);
+        if (strcmp(cmd, "x") == 0 && payload) {
+            char *json = (char *)malloc(strlen(payload) / 4 * 3 + 4);
+            const char *ns, *ds;
+            size_t nl, dl;
+            if (!json) return;
+            json[tp__b64_decode(payload, (unsigned char *)json)] = '\0';
+            if (tp__json_member(json, "name", &ns, &nl) && nl >= 2 && ns[0] == '"') {
+                char name[64];
+                char *data = NULL;
+                size_t m = nl - 2 < sizeof name - 1 ? nl - 2 : sizeof name - 1;
+                memcpy(name, ns + 1, m);
+                name[m] = '\0';
+                if (tp__json_member(json, "data", &ds, &dl) && (data = (char *)malloc(dl + 1))) { memcpy(data, ds, dl); data[dl] = '\0'; }
+                tp__dispatch(tp, kind, index, name, data ? data : "null");
+                free(data);
+            }
+            free(json);
+        } else if (strcmp(cmd, "e") == 0) {
+            char id[32];
+            snprintf(id, sizeof id, kind == 'i' ? "c:%u" : "cv:%u", index);
+            tp__cache_drop(tp, id);
+            tp__dispatch(tp, kind, index, "closed", "null");
         }
-        free(json);
-    } else if (strcmp(cmd, "e") == 0) {
-        char id[32];
-        snprintf(id, sizeof id, "c:%u", index);
-        tp__cache_drop(tp, id);
-        tp__dispatch(tp, index, "closed", "null");
     }
 }
 
@@ -802,7 +824,7 @@ static void tp__open_scope(termpaper_t *tp) {
     if (!tp->interactive) {
         snprintf(body, sizeof body, "sc;k=%s", tp->key);
         tp__write_body(tp, body, 0);
-        fflush(stdout);
+        fflush(tp->out);
         snprintf(tp->k, sizeof tp->k, "%s", tp->key);
         tp->available = 1;
         return;
@@ -813,7 +835,7 @@ static void tp__open_scope(termpaper_t *tp) {
     tp__push_sent(tp);
     tp->confirmed[0] = '\0';
     tp__write_body(tp, body, 0);
-    fflush(stdout);
+    fflush(tp->out);
     if (!tp__wait(tp, "sr", TP_REPLY_MS)) return;
     n = termpaper_parse(tp->reply, &cmd, kv, TP_MAX_KVS, &payload);
     if (n < 0) return;
@@ -831,7 +853,7 @@ static void tp__beat(termpaper_t *tp) {
     char body[24];
     snprintf(body, sizeof body, "hb;k=%s", tp->k);
     tp__write_body(tp, body, 0);
-    fflush(stdout);
+    fflush(tp->out);
     tp->last_beat = tp__now_ms();
 }
 
@@ -841,7 +863,7 @@ static void tp__rebuild(termpaper_t *tp) {
         char body[24];
         snprintf(body, sizeof body, "sc;k=%s;x", tp->k);
         tp__write_body(tp, body, 0);
-        fflush(stdout);
+        fflush(tp->out);
     }
     tp__new_key(tp->key);
     tp__open_scope(tp);
@@ -850,7 +872,7 @@ static void tp__rebuild(termpaper_t *tp) {
         for (size_t i = 0; i < tp->n_cache; i++) {
             tp__entry *e = &tp->cache[i];
             tp__send_parts(tp, e->cmd, e->keys, e->routing, e->b64);
-            if (strcmp(e->cmd, "c") == 0) tp__line_feeds(e->rows);
+            if (strcmp(e->cmd, "c") == 0) tp__line_feeds(tp, e->rows);
         }
         if (tp->rebuild_cb) tp->rebuild_cb(tp, tp->rebuild_ctx);
     }
@@ -872,6 +894,7 @@ static void tp__flags(const char *flags, char *out, size_t cap) {
 termpaper_t *termpaper_open(int interactive) {
     termpaper_t *tp = (termpaper_t *)calloc(1, sizeof *tp);
     if (!tp) return NULL;
+    tp->out = stdout;
     tp->interactive = interactive;
     tp->consent = 'y';
 #if TP_WINDOWS
@@ -904,7 +927,7 @@ int termpaper_content(termpaper_t *tp, unsigned i, const char *html, int rows, c
     snprintf(routing, sizeof routing, ";i=%u", i);
     snprintf(id, sizeof id, "c:%u", i);
     tp__message(tp, "c", keys, routing, (const unsigned char *)html, strlen(html), id, rows);
-    tp__line_feeds(rows);
+    tp__line_feeds(tp, rows);
     return tp->available ? 0 : -1;
 }
 
@@ -926,7 +949,162 @@ void termpaper_on(termpaper_t *tp, unsigned i, const char *name, termpaper_event
     tp__listener *l;
     if (!tp || !name || !cb || tp->n_listeners == TP_MAX_LISTENERS) return;
     l = &tp->listeners[tp->n_listeners++];
+    l->kind = 'i';
     l->item = i;
+    snprintf(l->name, sizeof l->name, "%s", name);
+    l->cb = cb;
+    l->ctx = ctx;
+}
+
+void termpaper_set_output(termpaper_t *tp, FILE *out) { if (tp && out) tp->out = out; }
+
+/* td keys in the order the clients send them (fixtures/1338/canvas.json). */
+static const char *const TP__TD_ORDER[] = { "t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed" };
+#define TP__TD_KEYS 16
+
+static tp__entry *tp__cache_find(termpaper_t *tp, const char *id) {
+    for (size_t i = 0; i < tp->n_cache; i++) if (strcmp(tp->cache[i].id, id) == 0) return &tp->cache[i];
+    return NULL;
+}
+
+/* ";k=v;flag..." from `old` then `update`, merged by key into `out`, in TP__TD_ORDER. */
+static void tp__merge_keys(const char *old, const char *update, char *out, size_t cap) {
+    char values[TP__TD_KEYS][32];
+    int present[TP__TD_KEYS] = { 0 };
+    const char *sources[2] = { old, update };
+    size_t o = 0;
+    for (int s = 0; s < 2; s++) {
+        const char *p = sources[s];
+        while (p && *p) {
+            const char *end, *eq;
+            size_t len, klen;
+            if (*p == ';') { p++; continue; }
+            end = strchr(p, ';');
+            len = end ? (size_t)(end - p) : strlen(p);
+            eq = (const char *)memchr(p, '=', len);
+            klen = eq ? (size_t)(eq - p) : len;
+            for (int i = 0; i < TP__TD_KEYS; i++) {
+                if (strlen(TP__TD_ORDER[i]) == klen && strncmp(p, TP__TD_ORDER[i], klen) == 0) {
+                    present[i] = 1;
+                    if (eq) snprintf(values[i], sizeof values[i], "%.*s", (int)(len - klen - 1), eq + 1);
+                    else values[i][0] = '\0';
+                }
+            }
+            p += len;
+        }
+    }
+    out[0] = '\0';
+    for (int i = 0; i < TP__TD_KEYS; i++) {
+        if (!present[i]) continue;
+        o += snprintf(out + o, o < cap ? cap - o : 0, values[i][0] ? ";%s=%s" : ";%s", TP__TD_ORDER[i], values[i]);
+    }
+}
+
+static void tp__append(char *buf, size_t cap, const char *fmt, int value) {
+    size_t len = strlen(buf);
+    snprintf(buf + len, cap - len, fmt, value);
+}
+
+static void tp__append_keys(char *buf, size_t cap, const char *keys) {
+    size_t len = strlen(buf);
+    if (keys && *keys) snprintf(buf + len, cap - len, ";%s", keys);
+}
+
+void termpaper_canvas(termpaper_t *tp, int v, const char *html, int w, int h) {
+    char keys[64] = "", routing[24] = "", id[32];
+    if (!tp || !html || v < 0 || v > 65535) return;
+    tp__append(keys, sizeof keys, ";v=%d", v);
+    if (w > 0) tp__append(keys, sizeof keys, ";w=%d", w);
+    if (h > 0) tp__append(keys, sizeof keys, ";h=%d", h);
+    tp__append(routing, sizeof routing, ";v=%d", v);
+    snprintf(id, sizeof id, "cv:%d", v);
+    tp__message(tp, "cv", keys, routing, (const unsigned char *)html, strlen(html), id, 0);
+}
+
+void termpaper_texture(termpaper_t *tp, int t, int v, const char *keys) {
+    char update[192] = "", merged[256], id[32], tx[32];
+    tp__entry *cached;
+    if (!tp || t < 0 || t > 65535) return;
+    tp__append(update, sizeof update, ";t=%d", t);
+    if (v >= 0) tp__append(update, sizeof update, ";v=%d", v);
+    tp__append_keys(update, sizeof update, keys);
+    snprintf(id, sizeof id, "td:%d", t);
+    snprintf(tx, sizeof tx, "tx:%d", t);
+    cached = tp__cache_find(tp, id);
+    tp__merge_keys(cached ? cached->keys : "", update, merged, sizeof merged);
+    tp__cache_drop(tp, tx);
+    tp__cache_put(tp, id, "td", merged, "", NULL, 0);
+    tp__message(tp, "td", update, "", NULL, 0, NULL, 0);
+}
+
+void termpaper_release_canvas(termpaper_t *tp, int v, int n) {
+    char keys[48] = "", id[32];
+    if (!tp || v < 0 || n < 1) return;
+    for (int i = v; i < v + n; i++) { snprintf(id, sizeof id, "cv:%d", i); tp__cache_drop(tp, id); }
+    tp__append(keys, sizeof keys, ";v=%d", v);
+    if (n != 1) tp__append(keys, sizeof keys, ";n=%d", n);
+    tp__message(tp, "cx", keys, "", NULL, 0, NULL, 0);
+}
+
+void termpaper_release_texture(termpaper_t *tp, int t, int n) {
+    char keys[48] = "", id[32], tx[32], one[24];
+    if (!tp || t < 0 || n < 1) return;
+    for (int i = t; i < t + n; i++) {
+        snprintf(id, sizeof id, "td:%d", i);
+        if (tp__cache_find(tp, id)) {
+            tp__cache_drop(tp, id);
+        } else {
+            /* An id inside a grid defined at another id: replayed after the grid. */
+            snprintf(tx, sizeof tx, "tx:%d", i);
+            snprintf(one, sizeof one, ";t=%d", i);
+            tp__cache_put(tp, tx, "tx", one, "", NULL, 0);
+        }
+    }
+    tp__append(keys, sizeof keys, ";t=%d", t);
+    if (n != 1) tp__append(keys, sizeof keys, ";n=%d", n);
+    tp__message(tp, "tx", keys, "", NULL, 0, NULL, 0);
+}
+
+void termpaper_pen(termpaper_t *tp, int t, const char *keys) {
+    char buf[128] = "";
+    if (!tp || t < 0) return;
+    tp__append(buf, sizeof buf, ";t=%d", t);
+    tp__append_keys(buf, sizeof buf, keys);
+    tp__message(tp, "d", buf, "", NULL, 0, NULL, 0);
+}
+
+void termpaper_pen_end(termpaper_t *tp) {
+    if (tp) tp__message(tp, "d", "", "", NULL, 0, NULL, 0);
+}
+
+void termpaper_draw_rect(termpaper_t *tp, int t, const char *keys) {
+    char buf[128] = "";
+    if (!tp || t < 0) return;
+    tp__append(buf, sizeof buf, ";t=%d", t);
+    tp__append_keys(buf, sizeof buf, keys);
+    tp__message(tp, "dr", buf, "", NULL, 0, NULL, 0);
+}
+
+void termpaper_send_canvas(termpaper_t *tp, unsigned v, const char *name, const char *data_json) {
+    char keys[24];
+    char *json;
+    size_t cap;
+    if (!tp || !tp->interactive || !name) return;
+    cap = strlen(name) + (data_json ? strlen(data_json) : 4) + 32;
+    json = (char *)malloc(cap);
+    if (!json) return;
+    snprintf(json, cap, "{\"name\":\"%s\",\"data\":%s}", name, data_json ? data_json : "null");
+    snprintf(keys, sizeof keys, ";v=%u", v);
+    tp__message(tp, "x", keys, keys, (const unsigned char *)json, strlen(json), NULL, 0);
+    free(json);
+}
+
+void termpaper_on_canvas(termpaper_t *tp, unsigned v, const char *name, termpaper_event_cb cb, void *ctx) {
+    tp__listener *l;
+    if (!tp || !name || !cb || tp->n_listeners == TP_MAX_LISTENERS) return;
+    l = &tp->listeners[tp->n_listeners++];
+    l->kind = 'v';
+    l->item = v;
     snprintf(l->name, sizeof l->name, "%s", name);
     l->cb = cb;
     l->ctx = ctx;
@@ -944,7 +1122,7 @@ int termpaper_metadata(termpaper_t *tp, const char *flags, termpaper_metadata_t 
     tp__flags(flags, f, sizeof f);
     snprintf(body, sizeof body, "mq;h=%s%s", h, f);
     tp__write_body(tp, body, 0);
-    fflush(stdout);
+    fflush(tp->out);
     snprintf(want, sizeof want, "mr:%s", h);
     got = tp__wait(tp, want, timeout_sec * 1000.0);
     if (!was_raw) tp__restore(tp);
@@ -1016,7 +1194,7 @@ void termpaper_close(termpaper_t *tp) {
         char body[24];
         snprintf(body, sizeof body, "sc;k=%s;x", tp->k);
         tp__write_body(tp, body, 0);
-        fflush(stdout);
+        fflush(tp->out);
     }
     tp->closed = 1;
     tp__restore(tp);

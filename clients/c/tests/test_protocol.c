@@ -11,6 +11,38 @@ static int failures = 0;
 
 static void hex64(unsigned long long h, char out[17]) { snprintf(out, 17, "%016llx", h); }
 
+static void run_client(termpaper_t *tp, int i) {
+    const char *call = CLIENTS[i].call;
+    if (!strcmp(call, "canvas")) termpaper_canvas(tp, CLIENTS[i].v, CLIENTS[i].html, CLIENTS[i].w, CLIENTS[i].h);
+    else if (!strcmp(call, "texture")) termpaper_texture(tp, CLIENTS[i].t, CLIENTS[i].v, CLIENTS[i].keys);
+    else if (!strcmp(call, "pen") || !strcmp(call, "glyphs")) termpaper_pen(tp, CLIENTS[i].t, CLIENTS[i].keys);
+    else if (!strcmp(call, "pen_end")) termpaper_pen_end(tp);
+    else if (!strcmp(call, "draw_rect")) termpaper_draw_rect(tp, CLIENTS[i].t, CLIENTS[i].keys);
+    else if (!strcmp(call, "release_canvas")) termpaper_release_canvas(tp, CLIENTS[i].v, CLIENTS[i].n);
+    else if (!strcmp(call, "release_texture")) termpaper_release_texture(tp, CLIENTS[i].t, CLIENTS[i].n);
+}
+
+/* The bodies of the 1338 messages in `text`, one per line. */
+static void bodies(const char *text, char *out, size_t cap) {
+    size_t o = 0;
+    out[0] = '\0';
+    while ((text = strstr(text, "\x1b]1338;")) != NULL) {
+        const char *end = strchr(text, '\a');
+        size_t len;
+        if (!end) break;
+        text += 7;
+        len = (size_t)(end - text);
+        o += snprintf(out + o, o < cap ? cap - o : 0, "%s%.*s", o ? "\n" : "", (int)len, text);
+        text = end + 1;
+    }
+}
+
+static int canvas_event_count = 0;
+static void on_canvas_event(unsigned item, const char *name, const char *data, void *ctx) {
+    (void)ctx;
+    if (item == 2 && !strcmp(name, "click") && !strcmp(data, "5")) canvas_event_count++;
+}
+
 int main(void) {
     char text[512], out[512];
 
@@ -70,6 +102,49 @@ int main(void) {
         CHECK(n > 0 && strcmp(out, ENCODE[i].wire) == 0, "encode %s", ENCODE[i].cmd);
     }
 
-    printf("%s\n", failures ? "FAILED" : "all passed");
+        {
+        termpaper_t *tp = termpaper_open(0);
+        char want[1024], got[1024], raw[4096];
+        for (int i = 0; i < (int)COUNT(CLIENTS); i++) {
+            FILE *f = fopen("out/capture.txt", "w+b");  /* tmpfile() writes to the drive root on Windows */
+            size_t n;
+            const char *p = CLIENTS[i].bodies;
+            size_t o = 0;
+            if (!f) { CHECK(0, "cannot open out/capture.txt"); break; }
+            termpaper_set_output(tp, f);
+            run_client(tp, i);
+            fflush(f);
+            rewind(f);
+            n = fread(raw, 1, sizeof raw - 1, f);
+            raw[n] = '\0';
+            fclose(f);
+            bodies(raw, got, sizeof got);
+            /* the vectors use k=1; an output-only scope's k is its key */
+            while (*p) {
+                const char *k = strstr(p, ";k=1");
+                if (k && (k[4] == ';' || k[4] == ':' || k[4] == '\n' || k[4] == '\0')) {
+                    o += snprintf(want + o, sizeof want - o, "%.*s;k=%s", (int)(k - p), p, tp->k);
+                    p = k + 4;
+                } else {
+                    o += snprintf(want + o, sizeof want - o, "%s", p);
+                    break;
+                }
+            }
+            CHECK(strcmp(got, want) == 0, "%s: got \"%s\", want \"%s\"", CLIENTS[i].call, got, want);
+        }
+        termpaper_set_output(tp, stdout);
+
+        termpaper_on_canvas(tp, 2, "click", on_canvas_event, NULL);
+        termpaper_on(tp, 2, "click", on_canvas_event, NULL);
+        {
+            char body[128];
+            snprintf(body, sizeof body, "x;k=%s;v=2:eyJuYW1lIjoiY2xpY2siLCJkYXRhIjo1fQ==", tp->k);
+            tp__handle(tp, body);
+        }
+        CHECK(canvas_event_count == 1, "canvas events delivered %d times", canvas_event_count);
+        termpaper_close(tp);
+    }
+
+printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;
 }
