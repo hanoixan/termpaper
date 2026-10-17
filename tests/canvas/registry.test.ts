@@ -56,6 +56,22 @@ describe('TextureRegistry', () => {
     expect(reg.lookup(SCOPE, 1)).toMatchObject({ handle, x: 5, rows: 3, w: 95 });
   });
 
+  it('cuts a grid of one from its updated source rectangle', () => {
+    const reg = new TextureRegistry<CanvasRef>();
+    define(reg, canvas, 'td;k=1;t=1;v=1');
+    define(reg, canvas, 'td;k=1;t=1;x=50;w=50');
+    define(reg, canvas, 'td;k=1;t=1;g=2x1');
+    expect(reg.lookup(SCOPE, 1)).toMatchObject({ x: 50, w: 25 });
+    expect(reg.lookup(SCOPE, 2)).toMatchObject({ x: 75, w: 25 });
+  });
+
+  it('keeps no-foreground set when an update omits nf (RFC 9.3.1)', () => {
+    const reg = new TextureRegistry<CanvasRef>();
+    define(reg, canvas, 'td;k=1;t=1;v=1;nf');
+    define(reg, canvas, 'td;k=1;t=1;x=5');
+    expect(reg.lookup(SCOPE, 1)!.noFg).toBe(true);
+  });
+
   it('ignores a new id without a canvas', () => {
     const reg = new TextureRegistry<CanvasRef>();
     expect(reg.define(SCOPE, 1, {})).toBe(false);

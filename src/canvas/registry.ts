@@ -182,7 +182,10 @@ export class TextureRegistry<C extends CanvasRef> {
     const joining = ids.filter((id) => !this.lookup(scope, id) || (!old && id === t));
     if (this.size - leaving.length + joining.length > this.max) return false;
 
-    const base: [number, number, number, number] = old ? old.rect : [0, 0, canvas.width, canvas.height];
+    // A grid of one has no cut rectangle of its own: its texture's current one is the kept source.
+    const base: [number, number, number, number] = old
+      ? old.ids.length === 1 && existing ? [existing.x, existing.y, existing.w, existing.h] : old.rect
+      : [0, 0, canvas.width, canvas.height];
     const rect = clipTo([keys.x ?? base[0], keys.y ?? base[1], keys.w ?? base[2], keys.h ?? base[3]], canvas);
     if (old) {
       for (const id of old.ids) if ((id < t || id >= t + n) && this.lookup(scope, id)?.grid === old) this.ids.delete(key(scope, id));
