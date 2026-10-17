@@ -11,7 +11,9 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "preserve",
-    "lib": ["ES2020", "DOM", "DOM.Iterable"]
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "baseUrl": ".",
+    "paths": { "xterm-webgl/canvas/*": ["vendor/xterm/addon-webgl/canvas/*"] }
   },
   "include": ["src/**/*.ts", "tests/**/*.ts"]
 }
