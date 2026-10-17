@@ -40,6 +40,7 @@ termpaper/
 │   │   ├── pane-protocol.ts #     Per-pane dispatcher and stdin gate
 │   │   ├── page-runtime.ts  #     `termpaper` script injected into every page
 │   │   └── handlers/line-feed.ts # Line feed content and its channels
+│   ├── canvas/              #   Canvas mode: registry, canvas host and pages, provider, self-test
 │   ├── segment-manager.ts   #   Positions content frames, maximize and close
 │   ├── consent-prompt.ts    #   The per-pane consent bar
 │   └── cell-metrics.ts      #   Cell size from xterm.js
@@ -56,6 +57,7 @@ termpaper/
 │       ├── key.py, fnv.py   #   Scope keys and the chained hash
 │       └── stdin_reader.py  #   Reads replies and page messages from stdin
 ├── clients/c/termpaper.h    # Single-header C client
+├── vendor/xterm/            # xterm.js 5.5 and its WebGL addon, vendored and patched for canvas mode; see PATCHES.md
 ├── examples/                # Example programs
 ├── tests/                   # TypeScript tests (tests/protocol/ for the protocol)
 ├── fixtures/1338/           # Shared conformance vectors
@@ -144,6 +146,7 @@ In short:
 
 - A program opens a **scope**: `sc;k=<key>` for output only, or `sc;k=<key>;h` for a handshake, which returns a short id and keeps a heartbeat.
 - **Line feed content** (`c`) shows an HTML page in a band of rows; with a handshake, the page and the program exchange `x` messages.
+- **Canvas address mode** (`cv`, `td`, `d`, `dr`): a program defines canvases (hidden HTML pages drawing into a pixel canvas) and textures cut from them, then prints ordinary text with a draw pen set; each printed cell shows its piece of the texture, live, and keeps it as the text scrolls or reflows.
 - If anything gets out of step (the program was suspended, a message was lost, consent was granted later), the heartbeat reply says so, and the program **rebuilds** its display from its own state.
 
 ## Python Client API
@@ -171,6 +174,12 @@ tp.run()
 | `on_rebuild(fn)` | Registers a text-drawing function, called now and after every rebuild. Content is replayed by the client; don't call `content()` from it |
 | `metadata(*flags)` | Asks for sizes and consent (`wh`, `ww`, `r`, `c`, `cw`, `ch`, `dpr`, `cs`); None if the terminal doesn't answer |
 | `subscribe(callback, *flags)` / `unsubscribe(handle)` | The same values now and whenever they change |
+| `canvas(v, html, w=None, h=None)` | Defines canvas `v`: a hidden page drawing into a `w` by `h` pixel canvas |
+| `texture(t, v=None, *, x, y, w, h, rows, cols, ...)` | Defines or updates texture `t`, cut from canvas `v`; keys left out keep their values |
+| `release_canvas(v)` / `release_texture(t)` | Frees a canvas or texture id |
+| `pen(t, offset=None)` / `glyphs(t, first, count=None)` / `pen_end()` / `drawing(t, offset=None)` | Starts a draw run so printed characters show pieces of texture `t` (`glyphs`: code point `first + k` draws texture `t + k`); `pen_end` ends it, and `with tp.drawing(t):` does both |
+| `draw_rect(t, offset=None)` | Prints the texture's rows by columns of spaces at the cursor, bound to texture `t` |
+| `send(..., canvas=True)` / `on(..., canvas=True)` | Talks to a canvas page instead of a content item |
 | `run()` / `stop()` | Block until `stop()` or Ctrl+C |
 | `close()` | Ends the scope and restores the terminal (also run at exit) |
 | `status()` | The scope key, short id, and hash-check progress, for diagnostics |
@@ -194,6 +203,8 @@ termpaper.off("update", handler);
 termpaper.trapEscape(true);
 ```
 
+Canvas pages also get `termpaper.canvas`, a Promise of the page's `OffscreenCanvas`, and `termpaper.invalidate()` for frames drawn outside `requestAnimationFrame`.
+
 Termpaper itself sends the program two events: `loaded` when the page has loaded, and `drop` with `{name, size, type, data}` when a file is dropped on it. See RFC appendix B.3.
 
 ## Running Tests
@@ -205,6 +216,10 @@ Termpaper itself sends the program two events: `loaded` when the page has loaded
 | Python client | `cd clients/python && python -m pytest` |
 | C client | `clients/c/tests/build.bat` (Windows) or `clients/c/tests/build.sh` |
 | Rust | `cargo test --manifest-path src-tauri/Cargo.toml` |
+| Vendored xterm (build and type check) | `npm run build:xterm` |
+| GPU self-test (after `npx tauri build --no-bundle`) | `src-tauri/target/release/termpaper.exe --self-test canvas --report report.json` |
+
+The self-test exits 0 when every scene passed, 1 when a scene failed or the suite is unknown, and 2 when the report file can't be written.
 
 The TypeScript, Python and C suites all load the shared vectors in `fixtures/1338/` (see `fixtures/README.md`), so the three implementations must agree on hashes, keys, the wire format, multipart assembly and scope exchanges.
 

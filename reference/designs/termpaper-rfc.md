@@ -915,10 +915,10 @@ This appendix records how Termpaper, as of the end of sub-project A (the protoco
 
 | # | Section | This document | Current code |
 |---|---|---|---|
-| 15 | 9 | Canvas address mode, blobs | Not implemented. The plan is `tmp/canvas-addressing-spec.md`, phase 3 |
-| 17 | 11 | `blob:` media for canvas pages | The content policy has no `media-src` (`src/protocol/handlers/line-feed.ts`, `CSP`) |
-| 19 | 9.11 | Interactive canvas textures (`in`) | Not implemented (part of canvas address mode) |
+| 15 | 9.9 | Blobs (`bl`) | Not implemented yet (sub-project B2) |
+| 19 | 9.11 | Interactive canvas textures (`in`) | `in` is parsed and stored; input is not delivered yet (sub-project B2) |
 | 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, the `foreground-changed` event) but not yet run: Termpaper builds only for Windows |
+| 23 | 5.3 | A terminal that replies to `mq` supports the whole protocol | True only once B2 lands; until then `bl` and canvas input are missing |
 
 ### B.2 Transport handling
 
@@ -927,6 +927,8 @@ This appendix records how Termpaper, as of the end of sub-project A (the protoco
 - again in the output parser (`src/protocol/stream.ts`).
 
 **Output parsing.** The parser is a byte state machine that recognises `ESC ] 1338 ;` and ends a message at BEL or ESC `\` (`src/protocol/stream.ts`). Other OSC sequences pass through to xterm.js, and 1338 sequences are removed before xterm.js sees the stream.
+
+**Draw pen.** The draw pen is set at its place in the stream through xterm write callbacks (`src/protocol/handlers/canvas.ts`).
 
 ### B.3 Page interface
 
@@ -952,7 +954,12 @@ Internal messages, all with names beginning with `_`, are never relayed:
 - `_nav_key` (Alt+arrows, Alt+F11);
 - `_capture`.
 
-Canvas pages are planned to add `termpaper.canvas`, `termpaper.invalidate()`, `termpaper.drawHTML(html, x, y, w, h)`, and access to blobs by name (`tmp/canvas-addressing-spec.md`).
+Canvas pages (`src/canvas/`) differ as follows:
+- Their content policy is `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'`, with `sandbox="allow-scripts"`.
+- `termpaper.canvas` is a Promise of an `OffscreenCanvas`, transferred to the page, or of the page's own canvas with `ImageBitmap` frames as the fallback.
+- `termpaper.invalidate()` asks for a frame drawn outside `requestAnimationFrame`.
+- The internal messages `_canvas` and `_frame` carry the canvas and its frames.
+- `drawHTML` and blob access are planned for B2.
 
 ### B.4 Client libraries
 

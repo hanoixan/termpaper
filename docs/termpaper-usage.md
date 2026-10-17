@@ -121,6 +121,8 @@ When a rectangle selection is active, **Ctrl+C** copies the rectangle content ra
 
 Programs can show HTML content inline using the Termpaper protocol (OSC 1338; see `reference/designs/termpaper-rfc.md`). Content appears inline between terminal output, over rows the program reserved.
 
+Programs can also draw pictures into the text itself (canvas address mode): characters they print show pieces of an image, a video or a custom font, and keep them as the text scrolls. A background image no longer switches Termpaper away from its GPU renderer.
+
 ### Content Controls
 
 Hover over content to reveal controls in the top-right corner:
