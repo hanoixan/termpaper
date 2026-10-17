@@ -1,0 +1,273 @@
+import { CanvasHost, CanvasRecord, FreezeReason, LIVE_CANVASES, FROZEN_BYTES, PageFactory } from '../../canvas/host';
+import { parseOffset, parseTexture } from '../../canvas/keys';
+import { TextureKeys, TextureRegistry } from '../../canvas/registry';
+import type { DrawPen } from '../../canvas/types';
+import { DecodedMessage, Handler, HandlerContext, scopeK } from '../pane-protocol';
+import { EndReason, Scope } from '../scopes';
+import { decimal, encodeBase64Utf8 } from '../wire';
+
+/** What the handler needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
+export interface CanvasTerminal {
+  write(data: string, callback?: () => void): void;
+  setDrawPen(pen: DrawPen | null): void;
+  drawRect(rows: number, cols: number): void;
+  getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
+  readonly cols: number;
+  readonly buffer: { readonly active: { readonly length: number } };
+  readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
+}
+
+/** Tells the renderer to redraw (TextureProvider). */
+export interface CanvasNotify {
+  frame(): void;
+  changed(): void;
+}
+
+interface Owner {
+  scope: Scope;
+  v: number;
+}
+
+/** Freezes the terminal decides on, which it reports to the program with e (RFC 7.3). */
+const TERMINAL_FREEZES = new Set<FreezeReason>(['limit', 'closed']);
+
+/** Canvas address mode (RFC 9): canvases, textures, draw runs. */
+export class CanvasHandler implements Handler {
+  readonly commands = ['cv', 'td', 'd', 'dr', 'cx', 'tx', 'x:v', 'e:v'] as const;
+  readonly registry = new TextureRegistry<CanvasRecord>();
+  readonly host: CanvasHost;
+  private readonly scopeIds = new WeakMap<Scope, number>();
+  private nextScope = 1;
+  private readonly canvases = new Map<number, Map<number, CanvasRecord>>();
+  private readonly owners = new Map<CanvasRecord, Owner>();
+  private penScope: Scope | null = null;
+  private readonly promptMarks: { dispose(): void }[];
+
+  constructor(
+    private readonly terminal: CanvasTerminal,
+    private readonly ctx: HandlerContext,
+    factory: PageFactory,
+    private readonly layer: HTMLElement,
+    private readonly notify: CanvasNotify = { frame() {}, changed() {} },
+    limits = { live: LIVE_CANVASES, frozenBytes: FROZEN_BYTES },
+  ) {
+    this.host = new CanvasHost(factory, layer, {
+      message: (record, name, data) => this.pageMessage(record, name, data),
+      frozen: (record, reason) => this.frozen(record, reason),
+      frame: () => this.notify.frame(),
+      resized: (record) => this.registry.clip(record),
+      changed: () => this.notify.changed(),
+      overBudget: () => this.collect(),
+    }, limits);
+    this.registry.onChange(() => this.notify.changed());
+    // RFC 9.4: a shell prompt mark ends any run, so a program that died in the middle of one
+    // never binds the prompt. Returning false lets the pane's own handlers see the mark too.
+    const mark = (test: (data: string) => boolean) => (data: string) => {
+      if (test(data)) this.promptMark();
+      return false;
+    };
+    this.promptMarks = [
+      terminal.parser.registerOscHandler(133, mark((data) => data.startsWith('A'))),
+      terminal.parser.registerOscHandler(7, mark(() => true)),
+      terminal.parser.registerOscHandler(9, mark((data) => data.startsWith('9;'))),
+    ];
+  }
+
+  /** Scopes are told apart by object: a reopened key is a new scope. */
+  scopeId(scope: Scope): number {
+    let id = this.scopeIds.get(scope);
+    if (id === undefined) {
+      id = this.nextScope++;
+      this.scopeIds.set(scope, id);
+    }
+    return id;
+  }
+
+  canvas(scope: Scope, v: number): CanvasRecord | undefined {
+    return this.canvases.get(this.scopeId(scope))?.get(v);
+  }
+
+  handle(msg: DecodedMessage, scope: Scope): void {
+    const id = this.scopeId(scope);
+    switch (msg.cmd) {
+      case 'cv': return this.define(msg, scope, id);
+      case 'td': return this.texture(msg, id);
+      case 'd': return this.draw(msg, scope, id);
+      case 'dr': return this.rect(msg, id);
+      case 'cx': return this.releaseCanvases(msg, id);
+      case 'tx': return this.releaseTextures(msg, id);
+      case 'x': return this.transmit(msg, scope);
+      case 'e': return this.channelEnded(msg, scope);
+    }
+  }
+
+  scopeEnded(scope: Scope, _reason: EndReason): void {
+    const id = this.scopeId(scope);
+    for (const record of this.canvases.get(id)?.values() ?? []) this.host.freeze(record, 'scope');
+    this.canvases.delete(id);
+    this.registry.releaseScope(id);
+    this.atStream(() => {
+      if (this.penScope === scope) this.setPen(null, null);
+    });
+  }
+
+  /** A shell prompt mark (RFC 9.4). Called by xterm while parsing, at the mark's place in the stream. */
+  promptMark(): void {
+    this.setPen(null, null);
+  }
+
+  /** The frozen-image budget: drop what no cell shows (spec 2.5, 4.4). */
+  collect(): void {
+    const inUse = new Set<number>();
+    const lines = this.terminal.buffer.active.length;
+    for (let line = 0; line < lines; line++) {
+      for (let col = 0; col < this.terminal.cols; col++) {
+        const binding = this.terminal.getCellBinding(line, col);
+        if (binding) inUse.add(binding[0]);
+      }
+    }
+    this.registry.sweep(inUse);
+    this.host.enforceBudget(this.registry.canvasesInUse());
+  }
+
+  dispose(): void {
+    for (const mark of this.promptMarks) mark.dispose();
+    this.host.dispose();
+    this.layer.remove();
+  }
+
+  /** Run `fn` at this message's place in the stream (D3). */
+  private atStream(fn: () => void): void {
+    this.terminal.write('', fn);
+  }
+
+  private setPen(pen: DrawPen | null, scope: Scope | null): void {
+    this.terminal.setDrawPen(pen);
+    this.penScope = pen ? scope : null;
+  }
+
+  private define(msg: DecodedMessage, scope: Scope, id: number): void {
+    const v = decimal(msg.keys.get('v'), 0, 65535);
+    const w = msg.keys.has('w') ? decimal(msg.keys.get('w'), 1, 4096) : undefined;
+    const h = msg.keys.has('h') ? decimal(msg.keys.get('h'), 1, 4096) : undefined;
+    if (v === undefined || msg.data === null) return;
+    if ((msg.keys.has('w') && w === undefined) || (msg.keys.has('h') && h === undefined)) return;
+    const html = new TextDecoder().decode(msg.data);
+    const existing = this.canvases.get(id)?.get(v);
+    if (existing?.state === 'live') {
+      this.host.replace(existing, html, w, h);
+      return;
+    }
+    const width = w ?? existing?.width;
+    const height = h ?? existing?.height;
+    if (width === undefined || height === undefined) return;
+    const record = this.host.create(html, width, height);
+    if (!this.canvases.has(id)) this.canvases.set(id, new Map());
+    this.canvases.get(id)!.set(v, record);
+    this.owners.set(record, { scope, v });
+  }
+
+  private texture(msg: DecodedMessage, id: number): void {
+    const parsed = parseTexture(msg.keys);
+    if (!parsed) return;
+    const keys: TextureKeys<CanvasRecord> = { ...parsed.keys };
+    if (parsed.v !== undefined) {
+      const canvas = this.canvases.get(id)?.get(parsed.v);
+      if (!canvas) return;
+      keys.canvas = canvas;
+    }
+    this.registry.define(id, parsed.t, keys);
+  }
+
+  private draw(msg: DecodedMessage, scope: Scope, id: number): void {
+    if (!msg.keys.has('t')) {
+      this.atStream(() => {
+        if (this.penScope === scope) this.setPen(null, null);
+      });
+      return;
+    }
+    const t = decimal(msg.keys.get('t'), 0, 65535);
+    let pen: DrawPen | undefined;
+    if (t !== undefined && msg.keys.has('u')) {
+      const u = decimal(msg.keys.get('u'), 0, 0x10ffff);
+      const n = msg.keys.has('n') ? decimal(msg.keys.get('n'), 1, 65535) : undefined;
+      if (u !== undefined && (n !== undefined || !msg.keys.has('n'))) pen = this.registry.glyphPen(id, t, u, n);
+    } else if (t !== undefined) {
+      const offset = msg.keys.has('o') ? parseOffset(msg.keys.get('o')) : [0, 0];
+      if (offset) pen = this.registry.pen(id, t, offset as [number, number]);
+    }
+    // An undefined t sets no pen and ends any run in progress (RFC 9.4).
+    this.atStream(() => this.setPen(pen ?? null, scope));
+  }
+
+  private rect(msg: DecodedMessage, id: number): void {
+    const t = decimal(msg.keys.get('t'), 0, 65535);
+    const offset = msg.keys.has('o') ? parseOffset(msg.keys.get('o')) : [0, 0];
+    const def = t === undefined ? undefined : this.registry.lookup(id, t);
+    // RFC 9.5: a dr whose t is undefined is ignored; there is no size to draw.
+    if (!def || !offset) return;
+    const pen = this.registry.pen(id, def.id, offset as [number, number])!;
+    const { rows, cols } = def;
+    this.atStream(() => {
+      this.terminal.setDrawPen(pen);
+      this.terminal.drawRect(rows, cols);
+      this.setPen(null, null);
+    });
+  }
+
+  private range(msg: DecodedMessage, key: string): [number, number] | undefined {
+    const first = decimal(msg.keys.get(key), 0, 65535);
+    const n = msg.keys.has('n') ? decimal(msg.keys.get('n'), 1, 65536) : 1;
+    return first === undefined || n === undefined ? undefined : [first, n];
+  }
+
+  private releaseCanvases(msg: DecodedMessage, id: number): void {
+    const range = this.range(msg, 'v');
+    const map = this.canvases.get(id);
+    if (!range || !map) return;
+    for (let v = range[0]; v < range[0] + range[1]; v++) {
+      const record = map.get(v);
+      if (!record) continue;
+      map.delete(v);
+      this.host.freeze(record, 'released');
+    }
+  }
+
+  private releaseTextures(msg: DecodedMessage, id: number): void {
+    const range = this.range(msg, 't');
+    if (range) this.registry.release(id, range[0], range[1]);
+  }
+
+  private transmit(msg: DecodedMessage, scope: Scope): void {
+    const v = decimal(msg.keys.get('v'), 0, 65535);
+    const record = v === undefined ? undefined : this.canvas(scope, v);
+    if (!record || !msg.data) return;
+    let parsed: { name?: unknown; data?: unknown };
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(msg.data));
+    } catch {
+      return;
+    }
+    if (!parsed || typeof parsed.name !== 'string') return;
+    this.host.post(record, { name: parsed.name, data: parsed.data });
+  }
+
+  private channelEnded(msg: DecodedMessage, scope: Scope): void {
+    const v = decimal(msg.keys.get('v'), 0, 65535);
+    const record = v === undefined ? undefined : this.canvas(scope, v);
+    if (record && scope.handshake) this.host.freeze(record, 'channel');
+  }
+
+  private pageMessage(record: CanvasRecord, name: string, data: unknown): void {
+    const owner = this.owners.get(record);
+    if (!owner) return;
+    const payload = encodeBase64Utf8(JSON.stringify({ name, data }));
+    this.ctx.send('x', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], payload, owner.scope);
+  }
+
+  private frozen(record: CanvasRecord, reason: FreezeReason): void {
+    const owner = this.owners.get(record);
+    if (!owner || !TERMINAL_FREEZES.has(reason) || !owner.scope.handshake) return;
+    this.ctx.send('e', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], null, owner.scope);
+  }
+}
