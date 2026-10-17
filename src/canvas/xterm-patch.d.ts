@@ -1,0 +1,16 @@
+/**
+ * The vendored xterm's canvas-mode API (vendor/xterm/PATCHES.md), added to the
+ * npm typings that Termpaper's type check uses.
+ */
+import type { DrawPen } from './types';
+
+declare module '@xterm/xterm' {
+  interface Terminal {
+    readonly drawPen: DrawPen | null;
+    setDrawPen(pen: DrawPen | null): void;
+    /** RFC 9.5: rows of spaces with the current pen; the cursor ends below, at the starting column. */
+    drawRect(rows: number, cols: number): void;
+    /** [handle, row offset, column offset] of the cell at absolute buffer line `line`, if bound. */
+    getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
+  }
+}

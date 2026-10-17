@@ -8,7 +8,7 @@ import { IInputHandler, IAttributeData, IDisposable, IWindowOptions, IColorEvent
 import { C0, C1 } from 'common/data/EscapeSequences';
 import { CHARSETS, DEFAULT_CHARSET } from 'common/data/Charsets';
 import { EscapeSequenceParser } from 'common/parser/EscapeSequenceParser';
-import { Disposable } from 'common/Lifecycle';
+import { Disposable, MutableDisposable } from 'common/Lifecycle';
 import { StringToUtf32, stringFromCodePoint, Utf8ToUtf32 } from 'common/input/TextDecoder';
 import { BufferLine, DEFAULT_ATTR_DATA } from 'common/buffer/BufferLine';
 import { EventEmitter } from 'common/EventEmitter';
@@ -130,6 +130,7 @@ export class InputHandler extends Disposable implements IInputHandler {
   private _curAttrData: IAttributeData = DEFAULT_ATTR_DATA.clone();
   // Termpaper canvas mode (RFC 9.4): the draw pen.
   private readonly _drawPen = new DrawPen();
+  private readonly _penTrim = this.register(new MutableDisposable());
   public get drawPen(): DrawPen { return this._drawPen; }
   public getAttrData(): IAttributeData { return this._curAttrData; }
   private _eraseAttrDataInternal: IAttributeData = DEFAULT_ATTR_DATA.clone();
@@ -189,7 +190,13 @@ export class InputHandler extends Disposable implements IInputHandler {
 
     // Track properties used in performance critical code manually to avoid using slow getters
     this._activeBuffer = this._bufferService.buffer;
-    this.register(this._bufferService.buffers.onBufferActivate(e => this._activeBuffer = e.activeBuffer));
+    this.register(this._bufferService.buffers.onBufferActivate(e => {
+      this._activeBuffer = e.activeBuffer;
+      // Termpaper canvas mode (RFC 9.4): a buffer switch or reset ends a draw run.
+      this._drawPen.reset();
+      this._watchTrim(e.activeBuffer);
+    }));
+    this._watchTrim(this._activeBuffer);
 
     /**
      * custom fallback handlers
@@ -2700,6 +2707,31 @@ export class InputHandler extends Disposable implements IInputHandler {
    *
    * FIXME: there are several more attributes missing (see VT520 manual)
    */
+  /** Termpaper canvas mode (RFC 9.4): lines trimmed from the top move the pen's anchor with them. */
+  private _watchTrim(buffer: IBuffer): void {
+    this._penTrim.value = buffer.lines.onTrim(amount => this._drawPen.trimmed(buffer, amount));
+  }
+
+  /**
+   * Termpaper canvas mode, `dr` (RFC 9.5): `rows` rows of `cols` spaces with the
+   * current pen. After each row the cursor does CR, LF (scrolling as needed) and
+   * returns to the starting column, as if those had been sent.
+   */
+  public drawRect(rows: number, cols: number): void {
+    const start = this._activeBuffer.x;
+    const spaces = new Uint32Array(cols).fill(0x20);
+    const nextRow = (): void => {
+      this.carriageReturn();
+      this.lineFeed();
+      this._activeBuffer.x = Math.min(start, this._bufferService.cols - 1);
+    };
+    for (let row = 0; row < rows; row++) {
+      if (row > 0) nextRow();
+      this.print(spaces, 0, cols);
+    }
+    nextRow();
+  }
+
   public softReset(params: IParams): boolean {
     this._coreService.isCursorHidden = false;
     this._onRequestSyncScrollBar.fire();
@@ -2718,6 +2750,7 @@ export class InputHandler extends Disposable implements IInputHandler {
 
     // reset DECOM
     this._coreService.decPrivateModes.origin = false;
+    this._drawPen.reset();  // Termpaper canvas mode (RFC 9.4): DECSTR ends a draw run
     return true;
   }
 
@@ -2878,6 +2911,7 @@ export class InputHandler extends Disposable implements IInputHandler {
     this._activeBuffer.savedCurAttrData.fg = this._curAttrData.fg;
     this._activeBuffer.savedCurAttrData.bg = this._curAttrData.bg;
     this._activeBuffer.savedCharset = this._charsetService.charset;
+    this._drawPen.save(this._activeBuffer);  // Termpaper canvas mode (RFC 9.4)
     return true;
   }
 
@@ -2899,6 +2933,7 @@ export class InputHandler extends Disposable implements IInputHandler {
     if (this._activeBuffer.savedCharset) {
       this._charsetService.charset = this._activeBuffer.savedCharset;
     }
+    this._drawPen.restore(this._activeBuffer);  // Termpaper canvas mode (RFC 9.4)
     this._restrictCursor();
     return true;
   }
@@ -3296,6 +3331,7 @@ export class InputHandler extends Disposable implements IInputHandler {
    */
   public fullReset(): boolean {
     this._parser.reset();
+    this._drawPen.reset();  // Termpaper canvas mode (RFC 9.4): RIS ends a draw run
     this._onRequestReset.fire();
     return true;
   }

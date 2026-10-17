@@ -779,6 +779,11 @@ declare module '@xterm/xterm' {
    * The class that represents an xterm.js terminal.
    */
   export class Terminal implements IDisposable {
+    // Termpaper canvas mode (RFC 9)
+    readonly drawPen: any;
+    setDrawPen(pen: any): void;
+    drawRect(rows: number, cols: number): void;
+    getCellBinding(line: number, col: number): [number, number, number] | undefined;
     /**
      * The element containing the terminal.
      */

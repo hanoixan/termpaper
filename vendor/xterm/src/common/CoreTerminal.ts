@@ -98,6 +98,11 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
     this._inputHandler.drawPen.set(pen);
   }
 
+  /** Termpaper canvas mode (RFC 9.5): `dr`, written with the current pen. */
+  public drawRect(rows: number, cols: number): void {
+    this._inputHandler.drawRect(rows, cols);
+  }
+
   /** [handle, row offset, column offset] of the cell at absolute buffer line `line`, if it is bound. */
   public getCellBinding(line: number, col: number): [number, number, number] | undefined {
     const bufferLine = this._bufferService.buffer.lines.get(line);

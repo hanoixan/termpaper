@@ -8,6 +8,7 @@ import { Terminal as TerminalCore } from 'browser/Terminal';
 import { IBufferRange, ITerminal } from 'browser/Types';
 import { IEvent } from 'common/EventEmitter';
 import { Disposable } from 'common/Lifecycle';
+import { IDrawPen } from 'common/canvas/Types';
 import { ITerminalOptions } from 'common/Types';
 import { AddonManager } from 'common/public/AddonManager';
 import { BufferNamespaceApi } from 'common/public/BufferNamespaceApi';
@@ -93,6 +94,16 @@ export class Terminal extends Disposable implements ITerminalApi {
   public get textarea(): HTMLTextAreaElement | undefined { return this._core.textarea; }
   public get rows(): number { return this._core.rows; }
   public get cols(): number { return this._core.cols; }
+  // Termpaper canvas mode (RFC 9)
+  public get drawPen(): IDrawPen | null { return this._core.drawPen; }
+  public setDrawPen(pen: IDrawPen | null): void { this._core.setDrawPen(pen); }
+  public drawRect(rows: number, cols: number): void {
+    this._core.drawRect(rows, cols);
+    this._core.refresh(0, this._core.rows - 1);
+  }
+  public getCellBinding(line: number, col: number): [number, number, number] | undefined {
+    return this._core.getCellBinding(line, col);
+  }
   public get buffer(): IBufferNamespaceApi {
     if (!this._buffer) {
       this._buffer = this.register(new BufferNamespaceApi(this._core));
