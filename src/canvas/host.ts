@@ -1,0 +1,185 @@
+import type { CanvasRef } from './registry';
+
+export type CanvasState = 'live' | 'frozen' | 'discarded';
+/** Why a canvas froze (RFC 9.8). `limit` and `closed` are the terminal's own decisions. */
+export type FreezeReason = 'released' | 'scope' | 'channel' | 'limit' | 'closed';
+
+/** A canvas page as the host sees it: a hidden iframe (page.ts), or a test double. */
+export interface PageHandle {
+  readonly window: Window | null;
+  /** What the compositor samples: the transfer placeholder, or the latest frame bitmap. */
+  readonly source: TexImageSource | null;
+  post(message: unknown): void;
+  /** A `_frame` from the page; `data` is an ImageBitmap on the fallback path. */
+  frame(data: unknown): void;
+  /** A still copy of the current frame, for freezing. */
+  snapshot(): Promise<TexImageSource | null>;
+  destroy(): void;
+}
+
+export type PageFactory = (html: string, width: number, height: number, layer: HTMLElement) => PageHandle;
+
+export interface HostEvents {
+  message(record: CanvasRecord, name: string, data: unknown): void;
+  frozen(record: CanvasRecord, reason: FreezeReason): void;
+  /** A live canvas drew a new frame. */
+  frame(record: CanvasRecord): void;
+  /** A replacement page changed the canvas size. */
+  resized(record: CanvasRecord): void;
+  /** A canvas changed state or source. */
+  changed(): void;
+  overBudget(): void;
+}
+
+/** RFC 9.8: at least 8 live canvases per pane. */
+export const LIVE_CANVASES = 8;
+/** Frozen images per pane, counted as w × h × 4 (spec 4.4). */
+export const FROZEN_BYTES = 256 * 1024 * 1024;
+
+export class CanvasRecord implements CanvasRef {
+  frame = 0;
+  state: CanvasState = 'live';
+  /** The live page; kept while freezing until its still is ready. */
+  page: PageHandle | null;
+  /** A replacement page, until its first frame (RFC 9.2). */
+  next: { page: PageHandle; width: number; height: number } | null = null;
+  still: TexImageSource | null = null;
+
+  constructor(readonly id: number, public width: number, public height: number, page: PageHandle) {
+    this.page = page;
+  }
+
+  get source(): TexImageSource | null {
+    if (this.state === 'discarded') return null;
+    return this.still ?? this.page?.source ?? null;
+  }
+
+  get bytes(): number {
+    return this.width * this.height * 4;
+  }
+}
+
+/** One pane's canvases (spec 4): pages, frames, freezing and limits. */
+export class CanvasHost {
+  private readonly records = new Set<CanvasRecord>();
+  private nextId = 1;
+  private readonly onMessage = (event: MessageEvent) => this.message(event);
+
+  constructor(
+    private readonly factory: PageFactory,
+    private readonly layer: HTMLElement,
+    private readonly events: HostEvents,
+    private readonly limits = { live: LIVE_CANVASES, frozenBytes: FROZEN_BYTES },
+  ) {
+    window.addEventListener('message', this.onMessage);
+  }
+
+  create(html: string, width: number, height: number): CanvasRecord {
+    const record = new CanvasRecord(this.nextId++, width, height, this.factory(html, width, height, this.layer));
+    this.records.add(record);
+    const live = [...this.records].filter((r) => r.state === 'live');
+    if (live.length > this.limits.live) this.freeze(live[0], 'limit');
+    this.events.changed();
+    return record;
+  }
+
+  /** cv on an existing id: the new page takes over at its first frame (RFC 9.2). */
+  replace(record: CanvasRecord, html: string, width?: number, height?: number): void {
+    if (record.state !== 'live') return;
+    record.next?.page.destroy();
+    const w = width ?? record.width;
+    const h = height ?? record.height;
+    record.next = { page: this.factory(html, w, h, this.layer), width: w, height: h };
+  }
+
+  post(record: CanvasRecord, message: unknown): void {
+    if (record.state === 'live') record.page?.post(message);
+  }
+
+  freeze(record: CanvasRecord, reason: FreezeReason): void {
+    if (record.state !== 'live') return;
+    record.state = 'frozen';
+    record.next?.page.destroy();
+    record.next = null;
+    const page = record.page;
+    this.events.frozen(record, reason);
+    this.events.changed();
+    void (page ? page.snapshot() : Promise.resolve(null)).then((still) => {
+      if (record.state !== 'frozen') return;
+      record.still = still;
+      page?.destroy();
+      record.page = null;
+      this.events.changed();
+      if (this.frozenBytes() > this.limits.frozenBytes) this.events.overBudget();
+    });
+  }
+
+  discard(record: CanvasRecord): void {
+    if (record.state === 'discarded') return;
+    record.state = 'discarded';
+    if (typeof ImageBitmap !== 'undefined' && record.still instanceof ImageBitmap) record.still.close();
+    record.still = null;
+    record.page?.destroy();
+    record.page = null;
+    record.next?.page.destroy();
+    record.next = null;
+    this.records.delete(record);
+    this.events.changed();
+  }
+
+  frozenBytes(): number {
+    let total = 0;
+    for (const r of this.records) if (r.state === 'frozen') total += r.bytes;
+    return total;
+  }
+
+  /** Past the budget: discard frozen canvases no texture uses, then the oldest frozen ones (spec 4.4). */
+  enforceBudget(inUse: ReadonlySet<CanvasRecord>): void {
+    for (const r of [...this.records]) if (r.state === 'frozen' && !inUse.has(r)) this.discard(r);
+    for (const r of [...this.records]) {
+      if (this.frozenBytes() <= this.limits.frozenBytes) break;
+      if (r.state === 'frozen') this.discard(r);
+    }
+  }
+
+  dispose(): void {
+    window.removeEventListener('message', this.onMessage);
+    for (const r of [...this.records]) this.discard(r);
+  }
+
+  private message(event: MessageEvent): void {
+    const data = event.data as { type?: unknown; name?: unknown; data?: unknown } | null;
+    if (!data || data.type !== 'termpaper' || typeof data.name !== 'string') return;
+    for (const record of this.records) {
+      if (record.state !== 'live') continue;
+      if (record.next && event.source === record.next.page.window) {
+        if (data.name === '_frame') this.swap(record, data.data);
+        return;
+      }
+      if (!record.page || event.source !== record.page.window) continue;
+      if (data.name === '_frame') {
+        record.page.frame(data.data);
+        record.frame++;
+        this.events.frame(record);
+      } else if (!data.name.startsWith('_')) {
+        this.events.message(record, data.name, data.data);
+      }
+      return;
+    }
+  }
+
+  private swap(record: CanvasRecord, data: unknown): void {
+    const next = record.next!;
+    record.next = null;
+    record.page?.destroy();
+    record.page = next.page;
+    next.page.frame(data);
+    const resized = record.width !== next.width || record.height !== next.height;
+    record.width = next.width;
+    record.height = next.height;
+    record.frame++;
+    if (resized) this.events.resized(record);
+    this.events.frame(record);
+    this.events.changed();
+  }
+}
