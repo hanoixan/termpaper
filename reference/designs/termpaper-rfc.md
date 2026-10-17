@@ -562,6 +562,7 @@ E]1338;td;k=<scope>;t=<id>;v=<canvas>[;x=<px>;y=<px>;w=<px>;h=<px>][;r=<rows>;c=
 - **An existing id.** A `td` for an existing id updates it in place: keys present change, keys absent keep their values. Every cell drawn from it shows the change at the next frame. The rule has two refinements:
   - a changed `m` applies only to cells printed afterwards;
   - a changed `ed`, `r` or `c` applies to cells already drawn.
+- **Flags.** A flag present in an update sets it. An update cannot clear a flag, since an absent key keeps its value: to clear one, release the texture (`tx`) and define it again.
 - **The canvas.** A texture holds the canvas it names when it is defined or given a new `v`, not the canvas id. A later `cv` on that id swaps the page under it.
 
 #### 9.3.2 Grids
@@ -600,6 +601,7 @@ E]1338;d;k=<scope> ST                                     end the run
 - DECSTR (`CSI ! p`);
 - a switch between the main and alternate screen buffers;
 - the end or lapse of its scope.
+- a shell prompt mark: OSC 133;A, OSC 7, or OSC 9;9. A program that dies in the middle of a run then never binds the shell's prompt.
 
 **Saving the cursor.** DECSC/DECRC (`ESC 7`, `ESC 8`) and SCOSC/SCORC (`CSI s`, `CSI u`) save and restore the pen with the other cursor attributes.
 
