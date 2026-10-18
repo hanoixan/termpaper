@@ -209,3 +209,25 @@ def test_nine_canvases_lets_each_canvas_draw_before_making_the_next(monkeypatch)
         pauses = [float(p) for p in __import__("re").findall(r"<sleep ([0-9.]+)>", raw[drawn:made_next])]
         assert sum(pauses) >= 0.5, f"canvas {i + 1} made {sum(pauses)} s after canvas {i} was drawn"
     assert "freezes showing its last frame" in raw
+
+
+def test_start_explains_when_the_terminal_stops_answering_after_allow(monkeypatch, capsys):
+    import termpaper.client
+
+    monkeypatch.setattr(termpaper.client, "REPLY_TIMEOUT_S", 0.1)
+    made, term = fake_termpaper(monkeypatch, "p")
+    handle = term._handle
+    opened = []
+
+    def handle_first_scope_only(body):
+        if body.startswith("sc;") and body.endswith(";h"):
+            opened.append(body)
+            if len(opened) > 1:
+                return  # the rebuild's handshake gets no reply
+        handle(body)
+    term._handle = handle_first_scope_only
+    decide_later(made, term, "y")
+    with pytest.raises(SystemExit) as exited:
+        _common.start()
+    assert exited.value.code == 1
+    assert "stopped answering" in capsys.readouterr().out

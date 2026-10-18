@@ -419,3 +419,23 @@ def test_wait_for_consent_holds_y_until_a_lapsed_scope_is_reopened_and_redrawn()
     tp._service()
     assert done.wait(3)
     assert seen == [("y", "2", ["1", "2"])]
+
+
+def test_wait_for_consent_does_not_report_y_when_the_scope_cannot_be_reopened(monkeypatch):
+    import threading
+
+    import termpaper.client
+
+    monkeypatch.setattr(termpaper.client, "REPLY_TIMEOUT_S", 0.1)
+    term, tp = connect("p")
+    result = []
+    waiter = threading.Thread(target=lambda: result.append(tp.wait_for_consent(3)), daemon=True)
+    waiter.start()
+    handle = term._handle
+    term._handle = lambda body: None if body.startswith("sc;") else handle(body)  # stops answering
+    term.consent = "y"
+    tp._beat()
+    tp._service()
+    waiter.join(3)
+    assert result == ["p"]  # content still cannot show
+    assert not tp.available

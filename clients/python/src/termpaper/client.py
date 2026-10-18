@@ -135,8 +135,10 @@ class Termpaper:
         """Block while consent is 'p'. Returns 'y' once the scope has been reopened
         under the new consent (what was sent is replayed and on_rebuild callbacks
         have run, so drawing now reaches the terminal), or 'n' if the user denied it.
-        After `timeout` seconds it returns the current value. Needs the heartbeat,
-        which is what hears the change."""
+        After `timeout` seconds it returns the current value. If the terminal stops
+        answering while the scope is reopened, `available` turns False and it
+        returns 'p': content still cannot show. Needs the heartbeat, which is what
+        hears the change."""
         decided = lambda: self._consent == "n" or (self._consent == "y" and not self._reopening)  # noqa: E731
         deadline = None if timeout is None else time.monotonic() + timeout
         with self._consent_changed:
@@ -146,6 +148,8 @@ class Termpaper:
                 if left <= 0:
                     break
                 self._consent_changed.wait(left)
+            if self._consent == "y" and not self._reopening and not self.available:
+                return "p"  # allowed, but the scope could not be reopened
             return self._consent
 
     # ---- canvas address mode (RFC 9) --------------------------------------------

@@ -23,10 +23,14 @@ def start() -> Termpaper:
     if tp.consent == "p":
         # Asked once per pane: nothing shows until the user chooses on the bar.
         print("Waiting for you to allow content (click Allow on the bar)…", flush=True)
-        if tp.wait_for_consent() == "n":
+        decided = tp.wait_for_consent()
+        if decided == "n":
             print("Content was denied; nothing to show.")
             tp.close()
             sys.exit(0)
+        if not tp.available:
+            print("Termpaper stopped answering after content was allowed; nothing to show.")
+            sys.exit(1)
     return tp
 
 

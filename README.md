@@ -174,7 +174,7 @@ tp.run()
 | `Termpaper(interactive=True)` | Opens a scope. `interactive=False` opens an output-only scope: no handshake, no replies, no heartbeat |
 | `available` | True once the terminal has answered the handshake (always true for output-only) |
 | `consent` | The pane's consent as last reported: `'y'` (allowed), `'p'` (the user hasn't chosen; content is held back) or `'n'` (denied). Read-only |
-| `wait_for_consent(timeout=None)` | Blocks while consent is `'p'`. Returns `'y'` once the scope has been reopened under it (replayed, `on_rebuild` functions run), `'n'` if denied, or the current value after `timeout` seconds |
+| `wait_for_consent(timeout=None)` | Blocks while consent is `'p'`. Returns `'y'` once the scope has been reopened under it (replayed, `on_rebuild` functions run), `'n'` if denied, or the current value after `timeout` seconds. If the scope could not be reopened (the terminal stopped answering), `available` turns False and it returns `'p'` |
 | `content(i, html, rows=10, lifetime="inf")` | Shows content item `i` at the cursor and prints `rows` line feeds. `lifetime="con"` removes it when its channel ends |
 | `send(i, name, data=None)` | Sends an event to item `i`'s page |
 | `on(name, callback=None, *, item=None)` | Listens for events from pages (usable as a decorator). `closed` fires when the terminal ends an item |
