@@ -3,7 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { probeFrameTransport } from './probe';
 import { webglSmoke } from './smoke';
 import { seams } from './seams';
-import { liveAndFrozen } from './live';
+import { liveAndFrozen, splitKeepsCanvasLive } from './live';
 import { navigationBlocked } from './isolation';
 import { transparentBackground } from './background';
 import { tint, glyphBleed, noForeground, animatedGlyphs } from './tint';
@@ -20,7 +20,7 @@ export type Scene = () => Promise<SceneResult>;
 export const SUITES: Record<string, Scene[]> = {
   canvas: [
     probeFrameTransport, webglSmoke, seams, liveAndFrozen, tint, glyphBleed, noForeground, animatedGlyphs, transparentBackground,
-    navigationBlocked,
+    navigationBlocked, splitKeepsCanvasLive,
   ],
 };
 

@@ -35,3 +35,36 @@ export async function liveAndFrozen(): Promise<SceneResult> {
     pane.dispose();
   }
 }
+
+/**
+ * Splitting a pane moves its container in the DOM (split-view.ts). Canvas pages
+ * live outside it, so a live canvas keeps drawing afterwards instead of being
+ * reloaded without its canvas.
+ */
+export async function splitKeepsCanvasLive(): Promise<SceneResult> {
+  const pane = await makeTestPane();
+  const host = pane.terminal.element!.parentElement!;
+  const split = document.createElement('div');
+  let frames = 0;
+  const counting = pane.canvas.provider.onFrame(() => frames++);
+  try {
+    await pane.send(`cv;k=${KEY};v=1;w=32;h=32`, ANIMATED);
+    await pane.send(`td;k=${KEY};t=1;v=1;r=2;c=4`);
+    await pane.send(`dr;k=${KEY};t=1`);
+    await pane.settle();
+    const before = frames;
+    // As split-view does: the leaf's container moves into a new split container.
+    host.parentElement!.replaceChild(split, host);
+    split.appendChild(host);
+    await pane.settle(200);
+    const reparented = frames;
+    await pane.settle(500);
+    const after = frames - reparented;
+    const passed = before > 0 && after >= 10;
+    return { name: 'splitKeepsCanvasLive', passed, detail: `${before} frames before the move, ${after} in 500 ms after it` };
+  } finally {
+    counting.dispose();
+    pane.dispose();
+    split.remove();
+  }
+}

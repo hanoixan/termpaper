@@ -33,7 +33,7 @@ export async function makeTestPane(cols = 60, rows = 12): Promise<TestPane> {
     requestFrame: (fn) => requestAnimationFrame(fn),
     promptConsent: () => {},
   });
-  const canvas = attachCanvasMode(terminal, protocol, host);
+  const canvas = attachCanvasMode(terminal, protocol);
   webgl.setTextureProvider(canvas.provider);
   const feed = async (text: string) => {
     protocol.feed(new TextEncoder().encode(text));

@@ -21,7 +21,7 @@ function pane(placeholder = false) {
     promptConsent: vi.fn(),
   });
   const { factory, pages } = fakeFactory(placeholder);
-  const mode = attachCanvasMode(term, protocol, container, factory);
+  const mode = attachCanvasMode(term, protocol, factory);
   return { term, protocol, mode, pages, container };
 }
 
@@ -37,7 +37,7 @@ describe('canvas pipeline', () => {
       osc('d;k=AAAAAA;t=1') + 'hi' + osc('d;k=AAAAAA'),
     ));
     const handle = p.mode.handler.registry.lookup(p.mode.handler.scopeId(p.protocol.scopes.find('AAAAAA')!), 1)!.handle;
-    expect(p.container.querySelector('.canvas-pages')).not.toBeNull();
+    expect(document.querySelector('.canvas-pages')).not.toBeNull();
     expect(p.mode.provider.texture(handle)).toBeUndefined();   // no frame yet: cells keep their text
     fromPage(p.pages[0], '_frame');
     expect(frames).toHaveBeenCalled();
@@ -72,6 +72,23 @@ describe('canvas pipeline', () => {
   it('removes the page layer when the pane is disposed', () => {
     const p = pane();
     p.protocol.dispose();
-    expect(p.container.querySelector('.canvas-pages')).toBeNull();
+    expect(document.querySelector('.canvas-pages')).toBeNull();
+  });
+
+  it('keeps the page layer out of the pane container, so splitting the pane never moves (and reloads) its pages', () => {
+    const p = pane();
+    const layer = document.querySelector<HTMLElement>('.canvas-pages')!;
+    expect(p.container.contains(layer)).toBe(false);
+    expect(layer.parentElement).toBe(document.body);
+    // As split-view does: the leaf's container moves into a new split container.
+    const split = document.createElement('div');
+    document.body.replaceChild(split, p.container);
+    split.appendChild(p.container);
+    expect(layer.isConnected).toBe(true);
+    expect(layer.parentElement).toBe(document.body);
+    // Fixed and invisible, but on screen, so the webview keeps animating the pages.
+    expect(layer.style.position).toBe('fixed');
+    expect(layer.style.opacity).toBe('0');
+    expect(layer.style.pointerEvents).toBe('none');
   });
 });
