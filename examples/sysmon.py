@@ -16,7 +16,7 @@ HTML = """
   body { margin: 0; background: #1e1e2e; color: #cdd6f4; font: 12px system-ui, sans-serif; }
   .row { display: flex; align-items: center; gap: 8px; padding: 2px 8px; }
   .label { width: 7em; }
-  canvas { flex: 1; height: 36px; }
+  canvas { flex: 1; min-width: 0; height: 36px; }
 </style>
 <div class="row"><span class="label" id="cpu">CPU</span><canvas id="cpuc"></canvas></div>
 <div class="row"><span class="label" id="mem">Memory</span><canvas id="memc"></canvas></div>
