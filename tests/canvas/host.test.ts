@@ -188,5 +188,38 @@ describe('CanvasHost', () => {
       expect(record.still).toBeNull();
       expect(page.snapshot).not.toHaveBeenCalled();
     });
+
+    const alive = (pages: { destroyed: boolean }[]) => pages.filter((p) => !p.destroyed).length;
+
+    it('never waits for a canvas the terminal freezes itself: cv in a loop keeps at most LIVE pages', () => {
+      const { host, pages } = setup();
+      for (let i = 0; i < 20; i++) {
+        host.create(`c${i}`, 4, 4);
+        expect(alive(pages)).toBeLessThanOrEqual(8);
+      }
+    });
+
+    it('destroys a never-drawn canvas the user closed at once', () => {
+      const { host, pages } = setup();
+      const record = host.create('a', 4, 4);
+      host.freeze(record, 'closed');
+      expect(pages[0].destroyed).toBe(true);
+      expect(record.still).toBeNull();
+    });
+
+    it('keeps waiting pages within the live limit, ending the oldest wait first', () => {
+      // A program that opens a scope, defines a canvas and ends the scope, in a loop.
+      const { host, pages } = setup();
+      const records = [];
+      for (let i = 0; i < 20; i++) {
+        const record = host.create(`c${i}`, 4, 4);
+        records.push(record);
+        host.freeze(record, 'scope');
+        expect(alive(pages)).toBeLessThanOrEqual(8);
+      }
+      expect(records[0].state).toBe('frozen');
+      expect(records[0].still).toBeNull();
+      expect(pages[19].destroyed).toBe(false); // the newest is still waiting
+    });
   });
 });

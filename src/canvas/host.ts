@@ -41,6 +41,14 @@ export const FROZEN_BYTES = 256 * 1024 * 1024;
  * drawn; RFC 9.8 freezes a canvas showing its last frame, so wait for it.
  */
 export const FIRST_FRAME_MS = 2000;
+/**
+ * Freezes that wait for a first frame: the program is done with the canvas
+ * (its scope ended, it released it, or its channel ended), so the frame it
+ * drew last is the one to keep. The terminal's own freezes (limit, closed) do
+ * not wait: the program may still be running and making canvases, and a
+ * waiting page would outlive the live limit.
+ */
+const WAITS_FOR_FIRST_FRAME = new Set<FreezeReason>(['scope', 'released', 'channel']);
 
 export class CanvasRecord implements CanvasRef {
   frame = 0;
@@ -85,8 +93,14 @@ export class CanvasHost {
   create(html: string, width: number, height: number): CanvasRecord {
     const record = new CanvasRecord(this.nextId++, width, height, this.factory(html, width, height, this.layer));
     this.records.add(record);
+    // Pages still waiting for a first frame count against the live limit;
+    // the oldest wait gives up first.
     const live = [...this.records].filter((r) => r.state === 'live');
-    if (live.length > this.limits.live) this.freeze(live[0], 'limit');
+    if (live.length + this.awaitingFirst.size > this.limits.live) {
+      const waiting = this.awaitingFirst.keys().next();
+      if (!waiting.done) this.giveUp(waiting.value);
+      else this.freeze(live[0], 'limit');
+    }
     this.events.changed();
     return record;
   }
@@ -112,6 +126,10 @@ export class CanvasHost {
     const page = record.page;
     this.events.frozen(record, reason);
     this.events.changed();
+    if (page && record.frame === 0 && !WAITS_FOR_FIRST_FRAME.has(reason)) {
+      this.giveUp(record);
+      return;
+    }
     const ready = page && record.frame === 0 ? this.firstFrame(record) : Promise.resolve();
     void ready.then(() => {
       if (record.state !== 'frozen' || !page || record.frame === 0) return null;
@@ -197,6 +215,15 @@ export class CanvasHost {
       }
       return;
     }
+  }
+
+  /** A frozen canvas with no frame to keep: no still, its page destroyed now. */
+  private giveUp(record: CanvasRecord): void {
+    this.awaitingFirst.get(record)?.();
+    record.page?.destroy();
+    record.page = null;
+    record.still = null;
+    this.events.changed();
   }
 
   /** Resolves at the record's first frame, after FIRST_FRAME_MS, or when it is discarded. */
