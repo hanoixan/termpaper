@@ -105,6 +105,20 @@ mod sys {
         fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
         fn GetModuleHandleW(name: *const u16) -> isize;
         fn GetModuleFileNameW(module: isize, name: *mut u16, size: u32) -> u32;
+        fn SetDllDirectoryW(path: *const u16) -> i32;
+    }
+
+    /// Takes the current directory out of the DLL search order. portable-pty
+    /// loads `conpty.dll` by bare name: if the bundled one is missing, the
+    /// search must not reach whatever directory Termpaper was started in.
+    /// Call before any pty is created.
+    pub fn harden_dll_search() -> Result<(), String> {
+        let empty: [u16; 1] = [0];
+        // An empty string (not null, which restores the default) removes it.
+        if unsafe { SetDllDirectoryW(empty.as_ptr()) } == 0 {
+            return Err(format!("SetDllDirectoryW failed: {}", std::io::Error::last_os_error()));
+        }
+        Ok(())
     }
 
     fn wide_to_string(buf: &[u16]) -> String {
@@ -170,7 +184,13 @@ mod sys {
 }
 
 #[cfg(windows)]
-pub use sys::{child_hosts, loaded_conpty_dll};
+pub use sys::{child_hosts, harden_dll_search, loaded_conpty_dll};
+
+/// Takes the current directory out of the DLL search order (a no-op off Windows).
+#[cfg(not(windows))]
+pub fn harden_dll_search() -> Result<(), String> {
+    Ok(())
+}
 
 #[cfg(not(windows))]
 pub fn child_hosts() -> Vec<HostProcess> {

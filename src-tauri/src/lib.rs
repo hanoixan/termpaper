@@ -7,6 +7,8 @@ mod pty;
 mod session;
 mod shell;
 
+pub use conpty_host::harden_dll_search;
+
 use clap::Parser;
 use cli::Args;
 use portable_pty::PtySize;
@@ -360,6 +362,8 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
 }
 
 pub fn run() {
+    // Before anything loads conpty.dll (portable-pty, by bare name).
+    let dll_search = harden_dll_search();
     let launch_args = Args::try_parse().unwrap_or_default();
 
     let mut builder = tauri::Builder::default();
@@ -372,13 +376,17 @@ pub fn run() {
     let app = builder
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
-        .setup(|app| {
+        .setup(move |app| {
             match app.path().app_log_dir().map_err(|e| e.to_string()).and_then(|dir| applog::init(&dir).map_err(|e| e.to_string())) {
                 Ok(path) => applog::log(&format!("Termpaper {} started; log {}", app.package_info().version, path.display())),
                 Err(e) => eprintln!("cannot open the log: {e}"),
             }
             if let Some(exe_dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.to_path_buf())) {
                 applog::log(&conpty_host::startup_report(&exe_dir));
+            }
+            match &dll_search {
+                Ok(()) => applog::log("DLL search: current directory excluded"),
+                Err(e) => applog::log(&format!("DLL search: current directory not excluded: {e}")),
             }
             #[cfg(windows)]
             {
