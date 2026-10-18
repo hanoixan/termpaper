@@ -14,6 +14,7 @@ import { IDisposable, Terminal as ITerminalApi } from '@xterm/xterm';
 type InternalPassthroughApis = Omit<ITerminalApi, 'buffer' | 'parser' | 'unicode' | 'modes' | 'writeln' | 'loadAddon'>;
 
 import { IDrawPen } from 'common/canvas/Types';
+import { ICellHit } from 'browser/canvas/CellAt';
 
 export interface ITerminal extends InternalPassthroughApis, ICoreTerminal {
   // Termpaper canvas mode (RFC 9)
@@ -22,6 +23,7 @@ export interface ITerminal extends InternalPassthroughApis, ICoreTerminal {
   drawRect(rows: number, cols: number): void;
   getCellBinding(line: number, col: number): [number, number, number] | undefined;
   boundHandles(): Set<number>;
+  cellAt(clientX: number, clientY: number): ICellHit | undefined;  // Termpaper canvas mode (RFC 9.11)
   screenElement: HTMLElement | undefined;
   browser: IBrowser;
   buffer: IBuffer;

@@ -28,3 +28,16 @@ export interface DrawPen {
 }
 
 export type Scale = 'fit' | 'fill' | 'stretch';
+
+/** The cell under a viewport point (vendor/xterm/src/browser/canvas/CellAt.ts). CSS pixels. */
+export interface CellHit {
+  /** Absolute buffer line. */
+  line: number;
+  col: number;
+  /** The point inside the cell. */
+  x: number;
+  y: number;
+  /** The cell size. */
+  width: number;
+  height: number;
+}

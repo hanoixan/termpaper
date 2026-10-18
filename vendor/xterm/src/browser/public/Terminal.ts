@@ -9,6 +9,7 @@ import { IBufferRange, ITerminal } from 'browser/Types';
 import { IEvent } from 'common/EventEmitter';
 import { Disposable } from 'common/Lifecycle';
 import { IDrawPen } from 'common/canvas/Types';
+import { ICellHit } from 'browser/canvas/CellAt';
 import { ITerminalOptions } from 'common/Types';
 import { AddonManager } from 'common/public/AddonManager';
 import { BufferNamespaceApi } from 'common/public/BufferNamespaceApi';
@@ -107,6 +108,10 @@ export class Terminal extends Disposable implements ITerminalApi {
   // Termpaper canvas mode (RFC 9)
   public boundHandles(): Set<number> {
     return this._core.boundHandles();
+  }
+  // Termpaper canvas mode (RFC 9.11)
+  public cellAt(clientX: number, clientY: number): ICellHit | undefined {
+    return this._core.cellAt(clientX, clientY);
   }
   public get buffer(): IBufferNamespaceApi {
     if (!this._buffer) {

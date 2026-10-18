@@ -785,6 +785,7 @@ declare module '@xterm/xterm' {
     drawRect(rows: number, cols: number): void;
     getCellBinding(line: number, col: number): [number, number, number] | undefined;
     boundHandles(): Set<number>;
+    cellAt(clientX: number, clientY: number): { line: number; col: number; x: number; y: number; width: number; height: number } | undefined;
     /**
      * The element containing the terminal.
      */

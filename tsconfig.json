@@ -13,7 +13,10 @@
     "jsx": "preserve",
     "lib": ["ES2020", "DOM", "DOM.Iterable"],
     "baseUrl": ".",
-    "paths": { "xterm-webgl/canvas/Geometry": ["vendor/xterm/addon-webgl/canvas/Geometry"] }
+    "paths": {
+      "xterm-webgl/canvas/Geometry": ["vendor/xterm/addon-webgl/canvas/Geometry"],
+      "browser/canvas/CellAt": ["vendor/xterm/src/browser/canvas/CellAt"]
+    }
   },
   "include": ["src/**/*.ts", "tests/**/*.ts"]
 }

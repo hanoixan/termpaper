@@ -3,7 +3,7 @@
  * npm typings that Termpaper's type check uses.
  */
 import type { ITextureProvider } from './provider';
-import type { DrawPen } from './types';
+import type { CellHit, DrawPen } from './types';
 
 declare module '@xterm/xterm' {
   interface Terminal {
@@ -15,6 +15,8 @@ declare module '@xterm/xterm' {
     getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
     /** Every texture handle bound in any cell of either buffer, scrollback included (spec 2.5). */
     boundHandles(): Set<number>;
+    /** RFC 9.11: the buffer cell under a viewport point, or undefined (vendor/xterm/PATCHES.md, patch 14). */
+    cellAt(clientX: number, clientY: number): CellHit | undefined;
   }
 }
 

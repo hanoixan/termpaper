@@ -58,6 +58,7 @@ import { IDecoration, IDecorationOptions, IDisposable, ILinkProvider, IMarker } 
 import { WindowsOptionsReportType } from '../common/InputHandler';
 import { AccessibilityManager } from './AccessibilityManager';
 import { LinkProviderService } from 'browser/services/LinkProviderService';
+import { cellAtPoint, ICellHit } from 'browser/canvas/CellAt';  // Termpaper canvas mode (RFC 9.11)
 
 export class Terminal extends CoreTerminal implements ITerminal {
   public textarea: HTMLTextAreaElement | undefined;
@@ -242,6 +243,20 @@ export class Terminal extends CoreTerminal implements ITerminal {
    */
   public get buffer(): IBuffer {
     return this.buffers.active;
+  }
+
+  /** Termpaper canvas mode (RFC 9.11): the buffer cell under a viewport point, or undefined. */
+  public cellAt(clientX: number, clientY: number): ICellHit | undefined {
+    if (!this.screenElement || !this._renderService || !this._charSizeService?.hasValidSize) return undefined;
+    return cellAtPoint(
+      this.screenElement.getBoundingClientRect(),
+      this._renderService.dimensions.css.cell,
+      this.cols,
+      this.rows,
+      this.buffer.ydisp,
+      clientX,
+      clientY,
+    );
   }
 
   /**
