@@ -28,6 +28,29 @@ describe('binding printed cells (RFC 9.4, 9.7.3)', () => {
     expect(t.getCellBinding(2, 0)).toEqual([7, 1, 0]);
   });
 
+  it('counts logical columns across thousands of wraps, in time linear in the text', async () => {
+    const t = makeCore(10, 5, 20000);
+    t.setDrawPen(pen(7));
+    const started = performance.now();
+    await write(t, 'x'.repeat(200000));
+    const elapsed = performance.now() - started;
+    expect(t.getCellBinding(0, 0)).toEqual([7, 0, 0]);
+    expect(t.getCellBinding(5000, 3)).toEqual([7, 0, 50003]);
+    expect(t.getCellBinding(19999, 9)).toEqual([7, 0, 199999]);
+    // Rescanning the wrapped lines for every character takes several seconds here.
+    expect(elapsed).toBeLessThan(2000);
+  });
+
+  it('counts logical columns across wraps while the top lines are trimmed', async () => {
+    const t = makeCore(10, 5, 10);
+    t.setDrawPen(pen(7));
+    await write(t, 'x'.repeat(200) + '\r\nab');
+    const b = t.buffers.active;
+    expect(t.getCellBinding(b.ybase + b.y - 1, 9)).toEqual([7, 0, 199]);
+    expect(t.getCellBinding(b.ybase + b.y - 1, 0)).toEqual([7, 0, 190]);
+    expect(t.getCellBinding(b.ybase + b.y, 1)).toEqual([7, 1, 1]);
+  });
+
   it('sets the column from cursor moves, in logical columns', async () => {
     const t = makeCore();
     t.setDrawPen(pen(7));
