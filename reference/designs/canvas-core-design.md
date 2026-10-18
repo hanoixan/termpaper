@@ -327,9 +327,9 @@ void termpaper_on_canvas(termpaper_t *tp, int v, const char *name, termpaper_eve
 - **Seams:** a continuous gradient and a 1-pixel checkerboard across a 3×3 and a 40×10 region; inside the rectangle, tiled past it and clamped past it, each axis separately; at dpr 1, 1.25, 1.5 and 2 (by zoom), and at a fractional cell width. No column or row of cell-edge pixels may differ from its interpolated neighbours.
 - **Glyph grids:** no bleeding from neighbouring glyphs.
 - **Tint:** tinted glyphs under SGR 30–37, 90–97, 256-colour and true colour, with bold, dim, inverse and invisible, and the minimum contrast ratio on and off, compared with xterm's own glyph colour in the same cell.
-- **Transfer and throttling probe:** a hidden page's `requestAnimationFrame` rate (expected ≥ 50 per second) through the transferred canvas, and through the fallback.
+- **Frame and throttling probe:** a hidden canvas page's `requestAnimationFrame` rate (expected ≥ 50 per second) through bitmap frames, the only path canvas pages use (4.2), and the pixel it drew.
 
-The probe runs first in the build order. If transfer fails on WebView2, the fallback becomes the main path, and the decision is recorded.
+The probe runs first in the build order. It first measured a transferred canvas too; transfer later failed on WebView2 (4.2) and was dropped.
 
 ### 6.3 Live checklist (release build, by hand)
 
@@ -346,7 +346,7 @@ The probe runs first in the build order. If transfer fails on WebView2, the fall
 
 Each step leaves the app working and the suites green:
 1. **Vendor** xterm and the WebGL addon unchanged; aliases; `check:vendor`. Every suite still passes.
-2. **Self-test harness**, with the transfer and throttling probe first.
+2. **Self-test harness**, with the frame and throttling probe first.
 3. **Registry, canvas handler and `canvas.json`**, with no drawing.
 4. **Binding patch and pen.**
 5. **Geometry module.**
