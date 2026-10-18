@@ -600,6 +600,10 @@ export class SplitViewTree {
 
     // The leaf is registered, so pty-output for this session can be routed now.
     // Starting earlier would drop ConPTY's startup cursor query and hang the shell.
+    // Don't start it later either: the bundled ConPTY opens with ESC[6n and DA1
+    // (ESC[c) and holds the shell's output until xterm answers through onData
+    // (wired above), giving up after about a second. Answered here, the reply
+    // goes back within ~35 ms of the first output.
     invoke('start_session_output', { sessionId });
 
     return leaf;
