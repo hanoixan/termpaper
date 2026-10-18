@@ -41,10 +41,31 @@ fn a_dll_in_the_current_directory_is_not_found_by_bare_name() {
     termpaper_lib::harden_dll_search().unwrap();
     let found = loads("tp_probe_after.dll");
 
+    // Children (OpenConsole.exe and the shells it starts) must keep the
+    // default search: the hardening is for Termpaper's own process.
+    std::fs::copy(&source, dir.join("tp_probe_child.dll")).unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "child_probe", "--nocapture", "--test-threads=1"])
+        .env("TP_DLL_CHILD", "1")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let child_out = String::from_utf8_lossy(&child.stdout).to_string();
+
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
-    for name in ["tp_probe_before.dll", "tp_probe_after.dll"] {
+    for name in ["tp_probe_before.dll", "tp_probe_after.dll", "tp_probe_child.dll"] {
         let _ = std::fs::remove_file(dir.join(name));
     }
     let _ = std::fs::remove_dir(&dir);
     assert!(!found, "a DLL in the current directory was loaded by bare name after hardening");
+    assert!(child_out.contains("CHILD_LOADED=1"), "a child process inherited the hardening: {child_out}");
+}
+
+/// Run by the test above as a child process, in the probe's directory.
+#[test]
+fn child_probe() {
+    if std::env::var_os("TP_DLL_CHILD").is_none() {
+        return;
+    }
+    println!("CHILD_LOADED={}", if loads("tp_probe_child.dll") { 1 } else { 0 });
 }
