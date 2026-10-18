@@ -274,3 +274,64 @@ def test_a_resume_never_reapplies_raw_mode_after_close_restored_the_tty():
     tp._resumed.set()
     tp._service()
     _assert_no_reapply_after_stop(reader)
+
+
+def _wait_in_thread(tp, timeout=2.0):
+    import threading
+
+    result = []
+    thread = threading.Thread(target=lambda: result.append(tp.wait_for_consent(timeout)), daemon=True)
+    thread.start()
+    return thread, result
+
+
+def test_consent_is_public_and_read_only():
+    term, tp = connect("p")
+    assert tp.consent == "p"
+    import pytest
+
+    with pytest.raises(AttributeError):
+        tp.consent = "y"
+
+
+def test_a_refused_handshake_reports_consent_n():
+    term, tp = connect("n")
+    assert tp.consent == "n"
+
+
+def test_wait_for_consent_returns_y_once_the_reopened_scope_is_up():
+    term, tp = connect("p")
+    tp.canvas(1, "<p>page</p>", 8, 8)
+    thread, result = _wait_in_thread(tp)
+    term.consent = "y"
+    tp._beat()
+    # consent is y, but the scope has not been reopened yet: still waiting
+    thread.join(0.2)
+    assert thread.is_alive() and result == []
+    tp._service()  # the heartbeat thread's turn: rebuild under the new consent
+    thread.join(2)
+    assert result == ["y"]
+    assert tp._k == "2"
+    tp.canvas(2, "<p>next</p>", 8, 8)
+    assert term.bodies[-1].startswith("cv;k=2;v=2;")
+
+
+def test_wait_for_consent_returns_n_on_denial_and_nothing_is_drawn():
+    term, tp = connect("p")
+    thread, result = _wait_in_thread(tp)
+    sent = len(term.bodies)
+    term.consent = "n"
+    tp._beat()
+    thread.join(2)
+    assert result == ["n"]
+    assert not any(b.startswith(("cv;", "td;", "dr;", "d;")) for b in term.bodies[sent:])
+
+
+def test_wait_for_consent_times_out_with_the_current_value():
+    term, tp = connect("p")
+    assert tp.wait_for_consent(0.05) == "p"
+
+
+def test_wait_for_consent_returns_at_once_when_already_decided():
+    term, tp = connect("y")
+    assert tp.wait_for_consent(0) == "y"

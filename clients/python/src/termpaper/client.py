@@ -66,6 +66,8 @@ class Termpaper:
         self._sent: list[str] = []
         self._confirmed: str | None = None
         self._consent = "y"
+        self._consent_changed = threading.Condition()
+        self._reopening = False  # consent became y: True until the scope is reopened and replayed
         self._cache: dict[str, tuple[str, Keys, bytes | None]] = {}
         self._listeners: dict[tuple[str, int | None, str], list[Callable[[Any], None]]] = {}
         self._rebuilders: list[Callable[[], None]] = []
@@ -115,6 +117,23 @@ class Termpaper:
         self._rebuilders.append(fn)
         self._call(fn)
         return fn
+
+    @property
+    def consent(self) -> str:
+        """The pane's consent as the terminal last reported it: 'y' (allowed),
+        'p' (the user has not chosen yet; content is held back) or 'n' (denied)."""
+        return self._consent
+
+    def wait_for_consent(self, timeout: float | None = None) -> str:
+        """Block while consent is 'p'. Returns 'y' once the scope has been reopened
+        under the new consent (what was sent is replayed and on_rebuild callbacks
+        have run, so drawing now reaches the terminal), or 'n' if the user denied it.
+        After `timeout` seconds it returns the current value. Needs the heartbeat,
+        which is what hears the change."""
+        with self._consent_changed:
+            self._consent_changed.wait_for(
+                lambda: self._consent == "n" or (self._consent == "y" and not self._reopening), timeout)
+            return self._consent
 
     # ---- canvas address mode (RFC 9) --------------------------------------------
 
@@ -273,6 +292,8 @@ class Termpaper:
             self._confirmed = None
             self._emit(bodies, hashed=False)
         keys = self._await("sr", event, slot, REPLY_TIMEOUT_S)
+        if keys and isinstance(keys.get("cs"), str):
+            self._set_consent(keys["cs"])  # a refused scope reports it too (cs=n)
         if not keys or keys.get("k") != self._key or not isinstance(keys.get("s"), str):
             self._k, self.available = None, False
             # No Termpaper, or refused: give the terminal back to the program's fallback.
@@ -281,11 +302,17 @@ class Termpaper:
                 self._reader = None
             return
         self._k = keys["s"]
-        if isinstance(keys.get("cs"), str):
-            self._consent = keys["cs"]
         self.available = True
 
     def _rebuild(self) -> None:
+        try:
+            self._rebuild_locked()
+        finally:
+            # Wake wait_for_consent, unless another rebuild was asked for meanwhile
+            # (consent may have turned y after this one reopened the scope).
+            self._set_consent(self._consent, reopening=self._reopening and self._rebuild_wanted.is_set())
+
+    def _rebuild_locked(self) -> None:
         with self._rebuild_lock:
             if self._closed:
                 return
@@ -465,10 +492,19 @@ class Termpaper:
         cs = keys.get("cs")
         became_allowed = cs == "y" and self._consent != "y"
         if isinstance(cs, str):
-            self._consent = cs
+            # Allowed: waiters hold on until the rebuild has reopened the scope.
+            # Set before the rebuild is asked for, so it cannot finish first.
+            self._set_consent(cs, reopening=True if became_allowed else None)
         if not in_step or became_allowed:
             self._rebuild_wanted.set()
             self._wake.set()
+
+    def _set_consent(self, cs: str, reopening: bool | None = None) -> None:
+        with self._consent_changed:
+            self._consent = cs
+            if reopening is not None:
+                self._reopening = reopening
+            self._consent_changed.notify_all()
 
     def _dispatch(self, kind: str, index: int, name: str, data: Any) -> None:
         for fn in self._listeners.get((kind, index, name), []) + self._listeners.get((kind, None, name), []):
