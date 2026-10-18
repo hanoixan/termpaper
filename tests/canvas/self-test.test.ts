@@ -34,6 +34,11 @@ describe('SUITES', () => {
     }
     expect(SUITES.canvas.map((s) => s.name)).toContain('probeFrameTransport');
   });
+
+  it('includes the canvas check scripts, played from their captured streams (tests/fixtures/canvas-scripts)', () => {
+    const names = SUITES.canvas.map((s) => s.name);
+    for (const name of ['imageMaskLive', 'imageMaskDry', 'animateLive', 'selectCopyLive']) expect(names).toContain(name);
+  });
 });
 
 describe('runSelfTest', () => {

@@ -9,6 +9,7 @@ import { selectionOverTexture } from './overlay';
 import { textureAlpha, texelClamp } from './textures';
 import { transparentBackground } from './background';
 import { tint, glyphBleed, noForeground, animatedGlyphs } from './tint';
+import { animateLive, imageMaskDry, imageMaskLive, selectCopyLive } from './scripts';
 
 export interface SceneResult {
   name: string;
@@ -42,6 +43,10 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'texelClamp', run: texelClamp },
     { name: 'textureAlpha', run: textureAlpha },
     { name: 'selectionOverTexture', run: selectionOverTexture },
+    { name: 'imageMaskLive', run: imageMaskLive },
+    { name: 'imageMaskDry', run: imageMaskDry },
+    { name: 'animateLive', run: animateLive },
+    { name: 'selectCopyLive', run: selectCopyLive },
   ],
 };
 
