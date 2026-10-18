@@ -318,6 +318,10 @@ class Termpaper:
         self.available = True
 
     def _rebuild(self) -> None:
+        # Hold waiters until the scope is reopened and redrawn: the rebuild's own
+        # sr can be what reports y (consent given while the scope had lapsed).
+        with self._consent_changed:
+            self._reopening = True
         try:
             self._rebuild_locked()
         finally:

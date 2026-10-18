@@ -386,3 +386,36 @@ except KeyboardInterrupt:
             p.wait()
         p.stdout.close()
         p.stderr.close()
+
+
+def test_wait_for_consent_holds_y_until_a_lapsed_scope_is_reopened_and_redrawn():
+    # Consent turns y while the scope has lapsed: the hr carries no cs, and the
+    # rebuild's sr is what reports y. The waiter must not wake on that sr, before
+    # the new short id is set and the program has redrawn.
+    import threading
+    import time
+
+    term, tp = connect("p")
+    redrawn = []
+    tp.on_rebuild(lambda: redrawn.append(tp._k))
+    seen = []
+    done = threading.Event()
+
+    def waiter():
+        result = tp.wait_for_consent(3)
+        seen.append((result, tp._k, list(redrawn)))
+        done.set()
+    threading.Thread(target=waiter, daemon=True).start()
+    set_consent = tp._set_consent
+
+    def slow_set_consent(cs, reopening=None):
+        set_consent(cs, reopening)
+        if cs == "y" and tp._k is None:
+            done.wait(0.3)  # the sr's y: give an early wake-up time to show
+    tp._set_consent = slow_set_consent
+    term.lapsed = True
+    term.consent = "y"
+    tp._beat()
+    tp._service()
+    assert done.wait(3)
+    assert seen == [("y", "2", ["1", "2"])]
