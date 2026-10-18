@@ -51,6 +51,25 @@ describe('binding printed cells (RFC 9.4, 9.7.3)', () => {
     expect(t.getCellBinding(b.ybase + b.y, 1)).toEqual([7, 1, 1]);
   });
 
+  it('counts each LF, IND and NEL at the bottom margin of a scroll region as a line move', async () => {
+    const t = makeCore(20, 6);
+    await write(t, '\x1b[2;5r\x1b[5;1H');
+    t.setDrawPen(pen(7));
+    await write(t, 'a\r\nb\x1bEc\r\x1bDd');
+    expect([1, 2, 3, 4].map((y) => text(t, y))).toEqual(['a', 'b', 'c', 'd']);
+    expect([1, 2, 3, 4].map((y) => t.getCellBinding(y, 0))).toEqual([[7, 0, 0], [7, 1, 0], [7, 2, 0], [7, 3, 0]]);
+  });
+
+  it('counts RI at the top margin of a scroll region as a line move up', async () => {
+    const t = makeCore(20, 6);
+    await write(t, '\x1b[2;5r\x1b[2;1H');
+    t.setDrawPen(pen(7));
+    await write(t, 'a\r\x1bMb');
+    expect([1, 2].map((y) => text(t, y))).toEqual(['b', 'a']);
+    expect(t.getCellBinding(2, 0)).toEqual([7, 0, 0]);
+    expect(t.getCellBinding(1, 0)).toEqual([7, -1, 0]);
+  });
+
   it('sets the column from cursor moves, in logical columns', async () => {
     const t = makeCore();
     t.setDrawPen(pen(7));
