@@ -920,6 +920,7 @@ This appendix records how Termpaper, as of the end of sub-project A (the protoco
 | 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, the `foreground-changed` event) but not yet run: Termpaper builds only for Windows |
 | 23 | 5.3 | A terminal that replies to `mq` supports the whole protocol | True only once B2 lands; until then `bl` and canvas input are missing |
 | 24 | 9.4 | A run ends at a shell prompt mark | Termpaper adds OSC 9;9 to the prompts of cmd and PowerShell only (`src-tauri/src/pty.rs`). Other shells (Git Bash, MSYS2, WSL bash) must send OSC 133;A or OSC 7 in their prompt themselves, or a drawing program interrupted mid-run leaves its run open over the prompt (`docs/termpaper-usage.md`) |
+| 25 | 9.5 | `dr` draws any texture size | A `dr` whose texture is wider than the screen, or taller than both the screen and 1000 rows, is ignored, since it is drawn at once on the UI thread (`DRAW_RECT_ROWS` in `src/protocol/handlers/canvas.ts`). Programs drawing larger pictures use `d` runs |
 
 ### B.2 Transport handling
 

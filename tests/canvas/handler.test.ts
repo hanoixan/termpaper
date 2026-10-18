@@ -87,6 +87,24 @@ describe('CanvasHandler', () => {
     expect(t.terminal.calls).toEqual([`pen:${t.def().handle}`, 'rect:2x3', 'pen:none']);
   });
 
+  it('ignores a dr wider than the screen or taller than both the screen and 1000 rows', () => {
+    const t = setup();
+    t.handler.handle(message('td;k=1;t=2;v=1;r=1001;c=3'), liveScope);
+    t.handler.handle(message('td;k=1;t=3;v=1;r=1;c=81'), liveScope);
+    t.handler.handle(message('td;k=1;t=4;v=1;r=1000;c=80'), liveScope);
+    t.handler.handle(message('dr;k=1;t=2'), liveScope);
+    t.handler.handle(message('dr;k=1;t=3'), liveScope);
+    t.handler.handle(message('dr;k=1;t=4'), liveScope);
+    t.terminal.flush();
+    const handle = t.handler.registry.lookup(t.handler.scopeId(liveScope), 4)!.handle;
+    expect(t.terminal.calls).toEqual([`pen:${handle}`, 'rect:1000x80', 'pen:none']);
+    t.terminal.rows = 1200;
+    t.terminal.calls.length = 0;
+    t.handler.handle(message('dr;k=1;t=2'), liveScope);
+    t.terminal.flush();
+    expect(t.terminal.calls).toContain('rect:1001x3');
+  });
+
   it('relays page messages as x on v, and program x to the page', () => {
     const t = setup();
     fromPage(t.pages[0], 'click', { at: 3 });

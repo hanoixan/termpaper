@@ -66,6 +66,8 @@ export function fakeTerminal() {
   const calls: string[] = [];
   const osc = new Map<number, ((data: string) => boolean)[]>();
   const terminal = {
+    rows: 24,
+    cols: 80,
     pen: null as DrawPen | null,
     calls,
     bound: new Set<number>(),

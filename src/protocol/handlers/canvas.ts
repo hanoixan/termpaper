@@ -8,6 +8,8 @@ import { decimal, encodeBase64Utf8 } from '../wire';
 
 /** What the handler needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
 export interface CanvasTerminal {
+  readonly rows: number;
+  readonly cols: number;
   write(data: string, callback?: () => void): void;
   setDrawPen(pen: DrawPen | null): void;
   drawRect(rows: number, cols: number): void;
@@ -25,6 +27,14 @@ interface Owner {
   scope: Scope;
   v: number;
 }
+
+/**
+ * The tallest `dr` drawn, when the screen is shorter (RFC appendix B.1). A `dr`
+ * prints rows × cols cells at once on the UI thread, so its size is bounded:
+ * no wider than the screen, and no taller than the screen or this, whichever
+ * is more, so a picture taller than the screen can still scroll through it.
+ */
+export const DRAW_RECT_ROWS = 1000;
 
 /** Freezes the terminal decides on, which it reports to the program with e (RFC 7.3). */
 const TERMINAL_FREEZES = new Set<FreezeReason>(['limit', 'closed']);
@@ -202,8 +212,10 @@ export class CanvasHandler implements Handler {
     const def = t === undefined ? undefined : this.registry.lookup(id, t);
     // RFC 9.5: a dr whose t is undefined is ignored; there is no size to draw.
     if (!def || !offset) return;
-    const pen = this.registry.pen(id, def.id, offset as [number, number])!;
     const { rows, cols } = def;
+    // Too big to draw at once: ignored as a whole, like a malformed message (RFC appendix B.1).
+    if (rows > Math.max(this.terminal.rows, DRAW_RECT_ROWS) || cols > this.terminal.cols) return;
+    const pen = this.registry.pen(id, def.id, offset as [number, number])!;
     this.atStream(() => {
       this.terminal.setDrawPen(pen);
       this.terminal.drawRect(rows, cols);
