@@ -939,6 +939,8 @@ Content runs in an `<iframe sandbox="allow-scripts">` whose `srcdoc` is:
 - the runtime script;
 - the payload as the body (`src/protocol/handlers/line-feed.ts`).
 
+The frame's `csp` attribute carries the same policy, so the webview enforces it on every document the frame loads: a page cannot navigate itself to a document without the policy. The runtime takes messages only from the terminal (the parent window), never from another page.
+
 The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
 
 | Member | Behaviour |

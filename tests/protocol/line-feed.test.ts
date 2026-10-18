@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { LineFeedHandler } from '../../src/protocol/handlers/line-feed';
+import { LINE_FEED_POLICY, LineFeedHandler } from '../../src/protocol/handlers/line-feed';
 import { DecodedMessage, HandlerContext } from '../../src/protocol/pane-protocol';
 import { Scope } from '../../src/protocol/scopes';
 import { FNV_BASIS } from '../../src/protocol/fnv';
@@ -41,7 +41,9 @@ describe('LineFeedHandler', () => {
     t.handler.handle(message('c;k=1;i=0;h=3', '<b>hi</b>'), live);
     const [frame] = t.frames();
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
-    expect(frame.srcdoc).toContain("default-src 'none'");
+    expect(frame.srcdoc).toContain(`content="${LINE_FEED_POLICY}"`);
+    // Enforced on every document the frame loads, so navigating away cannot shed it (RFC 11).
+    expect(frame.getAttribute('csp')).toBe(LINE_FEED_POLICY);
     expect(frame.srcdoc).toContain('<body><b>hi</b></body>');
   });
 

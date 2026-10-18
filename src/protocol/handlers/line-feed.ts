@@ -4,7 +4,9 @@ import { DecodedMessage, Handler, HandlerContext, scopeK } from '../pane-protoco
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
 
-const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none';">`;
+/** The content policy of line feed content (RFC 11, appendix B.3). */
+export const LINE_FEED_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'";
+const CSP = `<meta http-equiv="Content-Security-Policy" content="${LINE_FEED_POLICY}">`;
 
 export interface SavedContent {
   srcdoc: string;
@@ -76,6 +78,9 @@ export class LineFeedHandler implements Handler {
     const id = String(this.nextId++);
     const element = document.createElement('iframe');
     element.setAttribute('sandbox', 'allow-scripts');
+    // Enforced on every document the frame ever loads: the page cannot navigate
+    // itself to one without the policy and reach the network (RFC 11).
+    element.setAttribute('csp', LINE_FEED_POLICY);
     element.srcdoc = srcdoc;
     const item: ContentItem = { id, scope, index, lifetime, element, rows };
     this.items.set(id, item);

@@ -21,6 +21,9 @@ const isBitmap = (data: unknown): data is ImageBitmap => typeof ImageBitmap !== 
 export function createIframePage(html: string, width: number, height: number, layer: HTMLElement, transfer = true): PageHandle {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('sandbox', 'allow-scripts');
+  // Enforced on every document the frame ever loads: the page cannot navigate
+  // itself to one without the policy and reach the network (RFC 11).
+  iframe.setAttribute('csp', CANVAS_POLICY);
   Object.assign(iframe.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', border: '0' });
   iframe.srcdoc = canvasDocument(html);
   layer.appendChild(iframe);

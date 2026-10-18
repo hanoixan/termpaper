@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<!-- GPU self-test (src/canvas/self-test/isolation.ts): a document on the app's own
+     http origin that a canvas page tries to navigate to. If it ever loads in a
+     canvas page's frame, it says so. -->
+<html><body><script>
+parent.postMessage({ type: 'termpaper', name: 'escaped', data: { via: 'http' } }, '*');
+</script></body></html>

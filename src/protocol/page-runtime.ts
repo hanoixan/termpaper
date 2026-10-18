@@ -4,6 +4,8 @@ window.termpaper = (() => {
   let escapeTrapped = true;
 
   window.addEventListener('message', (event) => {
+    // Only the terminal speaks to the page; another page could post here too.
+    if (event.source !== window.parent) return;
     const { name, data } = event.data || {};
     if (name === '_capture') {
       requestAnimationFrame(function() {
@@ -140,7 +142,7 @@ export const CANVAS_RUNTIME = `
   });
   window.addEventListener('message', (event) => {
     const message = event.data || {};
-    if (message.name !== '_canvas' || canvas) return;
+    if (event.source !== window.parent || message.name !== '_canvas' || canvas) return;
     if (typeof OffscreenCanvas !== 'undefined' && message.data instanceof OffscreenCanvas) {
       canvas = message.data;
     } else {
