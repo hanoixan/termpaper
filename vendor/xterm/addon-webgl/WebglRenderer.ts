@@ -57,6 +57,9 @@ export class WebglRenderer extends Disposable implements IRenderer {
   /** Per viewport cell: the tint colour (RGBA) for tn textures. */
   private _fgColors = new Uint8Array(0);
   private _fgChanged = true;
+  /** Per viewport cell: the overlay colour (RGBA, 0 for none) drawn over a bound cell's texture. */
+  private _overlay = new Uint32Array(0);
+  private _overlayChanged = true;
 
   public readonly dimensions: IRenderDimensions;
 
@@ -405,6 +408,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
     this._rectangleRenderer.value.renderBackgrounds();
     // Termpaper canvas mode (RFC 9.7.4)
     this._renderTextures();
+    this._rectangleRenderer.value.renderOverlay();
     this._glyphRenderer.value.render(this._model);
     if (!this._cursorBlinkStateManager.value || this._cursorBlinkStateManager.value.isCursorVisible) {
       this._rectangleRenderer.value.renderCursor();
@@ -442,6 +446,38 @@ export class WebglRenderer extends Disposable implements IRenderer {
         this._fgColors[i + k] = bytes[k];
         this._fgChanged = true;
       }
+    }
+  }
+
+  /**
+   * Termpaper canvas mode (RFC 9.7.4 step 4): what draws over a bound cell's texture,
+   * as RGBA (0 for nothing). xterm folds these into the cell's background, which
+   * the texture covers: the block cursor (opaque), then highlight decorations and
+   * the selection in the order the colour resolver applies them, the selection in
+   * its translucent colour so the texture shows through as text does.
+   */
+  private _overlayColor(x: number, row: number, blockCursor: boolean): number {
+    const colors = this._themeService.colors;
+    if (blockCursor) return ((colors.cursor.rgba & 0xFFFFFF00) | 0xFF) >>> 0;
+    let rgba = 0;
+    this._decorationService.forEachDecorationAtCell(x, row, 'bottom', d => {
+      if (d.backgroundColorRGB) rgba = d.backgroundColorRGB.rgba;
+    });
+    if (this._model.selection.isCellSelected(this._terminal, x, row)) {
+      rgba = (this._coreBrowserService.isFocused ? colors.selectionBackgroundTransparent : colors.selectionInactiveBackgroundTransparent).rgba;
+    }
+    this._decorationService.forEachDecorationAtCell(x, row, 'top', d => {
+      if (d.backgroundColorRGB) rgba = d.backgroundColorRGB.rgba;
+    });
+    return rgba >>> 0;
+  }
+
+  /** Termpaper canvas mode (RFC 9.7.4 step 4): note a viewport cell's overlay colour. */
+  private _setOverlay(x: number, y: number, rgba: number): void {
+    const i = y * this._terminal.cols + x;
+    if (this._overlay[i] !== rgba) {
+      this._overlay[i] = rgba;
+      this._overlayChanged = true;
     }
   }
 
@@ -492,14 +528,17 @@ export class WebglRenderer extends Disposable implements IRenderer {
     let i: number;
     let x: number;
     let j: number;
+    let blockCursor = false;  // Termpaper canvas mode (RFC 9.7.4): this cell is under the block cursor
     start = clamp(start, terminal.rows - 1, 0);
     end = clamp(end, terminal.rows - 1, 0);
     // Termpaper canvas mode: one binding (3 ints) and one tint colour (4 bytes) per viewport cell.
     if (this._bindings.length !== terminal.cols * terminal.rows * 3) {
       this._bindings = new Int32Array(terminal.cols * terminal.rows * 3);
       this._fgColors = new Uint8Array(terminal.cols * terminal.rows * 4);
+      this._overlay = new Uint32Array(terminal.cols * terminal.rows);
       this._bindingsChanged = true;
       this._fgChanged = true;
+      this._overlayChanged = true;
     }
 
     const cursorY = this._terminal.buffer.active.baseY + this._terminal.buffer.active.cursorY;
@@ -558,6 +597,7 @@ export class WebglRenderer extends Disposable implements IRenderer {
         this._cellColorResolver.resolve(cell, x, row, this.dimensions.device.cell.width);
 
         // Override colors for cursor cell
+        blockCursor = false;  // Termpaper canvas mode (RFC 9.7.4)
         if (isCursorVisible && row === cursorY) {
           if (x === cursorX) {
             this._model.cursor = {
@@ -580,17 +620,23 @@ export class WebglRenderer extends Disposable implements IRenderer {
               Attributes.CM_RGB | (this._themeService.colors.cursorAccent.rgba >> 8 & Attributes.RGB_MASK);
             this._cellColorResolver.result.bg =
               Attributes.CM_RGB | (this._themeService.colors.cursor.rgba >> 8 & Attributes.RGB_MASK);
+            blockCursor = true;  // Termpaper canvas mode (RFC 9.7.4)
           }
         }
 
         // Termpaper canvas mode (RFC 9.7): record the cell's binding; under nf and tn the glyph is
         // hidden (a space keeps underline and the other decorations), and tn records its colour.
+        // The selection, block cursor and highlights draw over the texture (9.7.4 step 4); under
+        // the block cursor the glyph stays, so the cursor shows what it is on.
         this._captureBinding(cell, x, y);
         const texture = this._boundTexture(cell);
+        this._setOverlay(x, y, texture ? this._overlayColor(x, row, blockCursor) : 0);
         if (texture && (texture.noFg || texture.tint)) {
           if (texture.tint) this._setTintColor(x, y, code, this._cellColorResolver.result);
-          code = 32;
-          chars = ' ';
+          if (!blockCursor) {
+            code = 32;
+            chars = ' ';
+          }
         }
 
         if (code !== NULL_CELL_CODE) {
@@ -639,6 +685,11 @@ export class WebglRenderer extends Disposable implements IRenderer {
     }
     if (modelUpdated) {
       this._rectangleRenderer.value!.updateBackgrounds(this._model);
+    }
+    // Termpaper canvas mode (RFC 9.7.4): a model update can follow a resize, which moves the rectangles.
+    if (modelUpdated || this._overlayChanged) {
+      this._rectangleRenderer.value!.updateOverlay(this._overlay);
+      this._overlayChanged = false;
     }
     this._rectangleRenderer.value!.updateCursor(this._model);
   }

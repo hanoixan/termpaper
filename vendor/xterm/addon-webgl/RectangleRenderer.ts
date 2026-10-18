@@ -86,6 +86,8 @@ export class RectangleRenderer extends Disposable {
 
   private _vertices: Vertices = new Vertices();
   private _verticesCursor: Vertices = new Vertices();
+  // Termpaper canvas mode (RFC 9.7.4): selection, cursor and highlights over textures.
+  private _verticesOverlay: Vertices = new Vertices();
 
   constructor(
     private _terminal: Terminal,
@@ -152,6 +154,50 @@ export class RectangleRenderer extends Disposable {
 
   public renderCursor(): void {
     this._renderVertices(this._verticesCursor);
+  }
+
+  /**
+   * Termpaper canvas mode (RFC 9.7.4 step 4): the overlay rectangles, after the
+   * texture pass. Alpha adds its own, so a translucent overlay over an opaque
+   * texture leaves the pixel opaque. The glyph renderer's blend function is put back.
+   */
+  public renderOverlay(): void {
+    if (!this._verticesOverlay.count) return;
+    const gl = this._gl;
+    const blending = gl.isEnabled(gl.BLEND);
+    const blend = [gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map(p => gl.getParameter(p) as number);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this._renderVertices(this._verticesOverlay);
+    gl.blendFuncSeparate(blend[0], blend[1], blend[2], blend[3]);
+    if (!blending) gl.disable(gl.BLEND);
+  }
+
+  /** Termpaper canvas mode (RFC 9.7.4 step 4): one RGBA colour per viewport cell, 0 for none. */
+  public updateOverlay(colors: Uint32Array): void {
+    const terminal = this._terminal;
+    const vertices = this._verticesOverlay;
+    const cell = this._dimensions.device.cell;
+    let count = 0;
+    for (let y = 0; y < terminal.rows; y++) {
+      let start = 0;
+      let current = 0;
+      for (let x = 0; x <= terminal.cols; x++) {
+        const rgba = x < terminal.cols ? colors[y * terminal.cols + x] ?? 0 : 0;
+        if (rgba === current) continue;
+        if (current !== 0) {
+          const offset = count++ * INDICES_PER_RECTANGLE;
+          if (vertices.attributes.length < offset + INDICES_PER_RECTANGLE) {
+            vertices.attributes = expandFloat32Array(vertices.attributes, terminal.rows * terminal.cols * INDICES_PER_RECTANGLE);
+          }
+          this._addRectangle(vertices.attributes, offset, start * cell.width, y * cell.height, (x - start) * cell.width, cell.height,
+            ((current >>> 24) & 0xFF) / 255, ((current >>> 16) & 0xFF) / 255, ((current >>> 8) & 0xFF) / 255, (current & 0xFF) / 255);
+        }
+        start = x;
+        current = rgba;
+      }
+    }
+    vertices.count = count;
   }
 
   private _renderVertices(vertices: Vertices): void {
