@@ -142,3 +142,67 @@ def test_a_refused_handshake_gives_the_terminal_back():
     term, tp = connect(consent="n")
     assert not tp.available
     assert tp._reader is None  # raw mode restored, no thread reading the keyboard
+
+
+def test_a_sigcont_that_lands_in_a_timed_out_wait_is_still_serviced():
+    # Observed interleaving: the heartbeat wait times out, SIGCONT's handler runs
+    # before the thread clears the wake event, and the shell has left the tty
+    # cooked. In cooked mode the terminal's hr sits in the line buffer, so the
+    # client hears nothing back until it restores raw mode.
+    import threading
+    import time
+
+    term, tp = connect()
+    tp.content(0, "<b>hi</b>", rows=2)
+    old_key = tp._key
+
+    class Reader:
+        raw = True
+        reapplied = 0
+
+        def raw_mode_lost(self):
+            return not self.raw
+
+        def reapply_raw_mode(self):
+            self.raw = True
+            self.reapplied += 1
+
+        def stop(self):
+            pass
+
+    reader = Reader()
+    tp._reader = reader
+    cooked_hb = []
+    handle = term._handle
+
+    def handle_unless_cooked(body):
+        if body.startswith("hb;") and not reader.raw:
+            cooked_hb.append(body)
+            return  # the reply would be stuck in the line buffer
+        handle(body)
+    term._handle = handle_unless_cooked
+
+    class LateCont(threading.Event):
+        first = True
+
+        def wait(self, timeout=None):
+            if self.first:
+                self.first = False
+                term.lapsed = True  # the scope lapsed while the job was stopped
+                reader.raw = False  # and the shell put the tty back in cooked mode
+                tp._on_cont()  # SIGCONT arrives after the wait timed out
+                return False
+            return super().wait(timeout)
+
+    tp._wake = LateCont()
+    sent = len(term.bodies)
+    threading.Thread(target=tp._heartbeat_loop, args=(0.02,), daemon=True).start()
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline and tp._key == old_key:
+        time.sleep(0.01)
+    tp.close()
+    assert cooked_hb == []  # raw mode came back before any hb
+    assert reader.reapplied >= 1
+    assert not tp._resumed.is_set()
+    assert tp._key != old_key
+    assert f"sc;k={tp._key};h" in term.bodies[sent:]

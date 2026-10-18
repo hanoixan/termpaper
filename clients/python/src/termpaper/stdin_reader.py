@@ -63,6 +63,20 @@ class StdinReader:
         except (termios.error, OSError, ValueError):
             pass
 
+    def raw_mode_lost(self) -> bool:
+        """True if stdin is a terminal back in line mode or echoing (POSIX only)."""
+        if self._stdin is not None or sys.platform == "win32" or self._old_termios is None:
+            return False
+        try:
+            import termios
+        except ImportError:
+            return False
+        try:
+            lflag = termios.tcgetattr(sys.stdin.fileno())[3]
+        except (termios.error, OSError, ValueError):
+            return False
+        return bool(lflag & (termios.ICANON | termios.ECHO))
+
     def _restore(self) -> None:
         if self._stdin is not None:
             return

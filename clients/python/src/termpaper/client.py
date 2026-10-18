@@ -301,29 +301,39 @@ class Termpaper:
             for fn in list(self._rebuilders):
                 self._call(fn)
 
-    def _service(self) -> None:
+    def _service(self) -> bool:
+        """Handle a resume or a wanted rebuild; True if it sent a heartbeat."""
         if self._closed:
-            return
+            return False
+        beat = False
         if self._resumed.is_set():
             self._resumed.clear()
             if self._reader is not None:
                 self._reader.reapply_raw_mode()
             self._beat()  # a scope that lapsed while stopped is reported at once
+            beat = True
         if self._rebuild_wanted.is_set():
             self._rebuild_wanted.clear()
             self._rebuild()
+        return beat
 
     def _heartbeat_loop(self, interval: float) -> None:
         while not self._closed:
             woke = self._wake.wait(interval)
             self._wake.clear()
-            if woke:
-                self._service()
-            else:
+            # Service every turn: SIGCONT can set the wake event after the wait
+            # timed out and before clear(), and then only _resumed remembers it.
+            beat = self._service()
+            if not woke and not beat:
                 self._beat()
 
     def _beat(self) -> None:
         if self.interactive and self._k is not None and not self._closed:
+            # A shell puts the tty back in cooked mode while the job is stopped,
+            # and SIGCONT's handler can run late: in cooked mode the reply would
+            # sit in the line buffer, echoed.
+            if self._reader is not None and self._reader.raw_mode_lost():
+                self._reader.reapply_raw_mode()
             with self._lock:
                 self._emit([f"hb;k={self._k}"], hashed=False)
 
