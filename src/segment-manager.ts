@@ -69,7 +69,10 @@ export class SegmentManager {
     this.terminal = terminal;
 
     // CSI J (Erase in Display) clears content along with text. The erased
-    // range is in buffer lines: the screen starts at baseY.
+    // range is in buffer lines: the screen starts at baseY. Mode 3 clears the
+    // screen too: ConPTY's only screen clear (cmd's cls) is ESC[3J ESC[H and
+    // then EL on every row, and EL alone must not remove content, since
+    // ConPTY repaints with EL on resize.
     this.disposables.push(this.terminal.parser.registerCsiHandler({ final: 'J' }, (params) => {
       const mode = (params[0] ?? 0) as number;
       const top = this.terminal.buffer.active.baseY;
@@ -78,7 +81,7 @@ export class SegmentManager {
       if (mode === 0) this.removeIframesInRange(cursorLine, bottom);
       else if (mode === 1) this.removeIframesInRange(top, cursorLine);
       else if (mode === 2) this.removeIframesInRange(top, bottom);
-      else if (mode === 3) this.removeIframesInRange(0, top - 1);
+      else if (mode === 3) this.removeIframesInRange(0, bottom);
       return false; // let xterm.js process it as usual
     }));
 

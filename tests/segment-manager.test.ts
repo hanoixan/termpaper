@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SegmentManager } from '../src/segment-manager';
 import { createMockTerminal, createRoot } from './protocol/mock-terminal';
+import { Terminal as HeadlessTerminal } from '@xterm/headless';
+import cls from './fixtures/conpty-cmd-cls.json';
 
 describe('SegmentManager', () => {
   let root: HTMLElement;
@@ -450,12 +452,12 @@ describe('SegmentManager removal reasons', () => {
     expect(t.removed).toHaveBeenCalledWith('a', 'erased');
   });
 
-  it('CSI 3J erases only the scrollback above the screen', () => {
+  it('CSI 3J erases the screen as well as the scrollback (ConPTY clears the screen with it)', () => {
     const t = setup();
     t.term.buffer.active.baseY = 50;
     t.segments.insertIframe('a', document.createElement('iframe'), 2);
     t.term.csi.get('J')!([3]);
-    expect(t.removed).not.toHaveBeenCalled();
+    expect(t.removed).toHaveBeenCalledWith('a', 'erased');
   });
 
   it('removeIframe does not report a reason', () => {
@@ -463,5 +465,36 @@ describe('SegmentManager removal reasons', () => {
     t.segments.insertIframe('a', document.createElement('iframe'), 2);
     t.segments.removeIframe('a', false);
     expect(t.removed).not.toHaveBeenCalled();
+  });
+});
+
+describe('SegmentManager replaying real ConPTY output', () => {
+  const write = (term: HeadlessTerminal, data: string) => new Promise<void>((resolve) => term.write(data, resolve));
+
+  async function replay() {
+    document.body.innerHTML = '';
+    const term = new HeadlessTerminal({ cols: cls.cols, rows: cls.rows, allowProposedApi: true });
+    (term as any).onRender = () => ({ dispose() {} }); // headless has no renderer
+    const segments = new SegmentManager(createRoot());
+    segments.init(term as any);
+    const removed = vi.fn();
+    segments.onRemoved = removed;
+    await write(term, cls.before + '\r\n'); // a program's content starts at column 1
+    segments.insertIframe('a', document.createElement('iframe'), 2);
+    await write(term, '');
+    return { term, removed };
+  }
+
+  it("cmd's cls (ESC[3J ESC[H, then EL on every row) removes content on the screen", async () => {
+    const { term, removed } = await replay();
+    expect(removed).not.toHaveBeenCalled();
+    await write(term, cls.cls);
+    expect(removed).toHaveBeenCalledWith('a', 'erased');
+  });
+
+  it('a repaint with EL alone (as ConPTY does on resize) keeps the content', async () => {
+    const { term, removed } = await replay();
+    await write(term, cls.cls.replace('\x1b[3J', ''));
+    expect(removed).not.toHaveBeenCalled();
   });
 });

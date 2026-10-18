@@ -1,0 +1,7 @@
+{
+  "source": "Real ConPTY (Windows 11 22631) running cmd.exe /d, 80x10: output at start and after \"echo hi\" Enter (before), then after \"cls\" Enter (cls). Recorded with a ConPTY capture script.",
+  "rows": 10,
+  "cols": 80,
+  "before": "\u001b[?25l\u001b[2J\u001b[m\u001b[HMicrosoft Windows [Version 10.0.22631.3296]\r\n(c) Microsoft Corporation. All rights reserved.\u001b[4;1HD:\\Projects\\GitHub\\Termpaper>\u001b]0;C:\\WINDOWS\\SYSTEM32\\cmd.exe\u0007\u001b[?25h\u001b[?25lecho hi\r\nhi\u001b[7;1HD:\\Projects\\GitHub\\Termpaper>\u001b[?25h",
+  "cls": "\u001b[?25l\u001b[3J\u001b[H\u001b[K\r\nD:\\Projects\\GitHub\\Termpaper>\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\r\n\u001b[K\u001b[2;30H\u001b[?25h"
+}
