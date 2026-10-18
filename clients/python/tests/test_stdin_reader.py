@@ -58,3 +58,19 @@ r.stop()
         p.stderr.close()
     assert b"Fatal Python error" not in err
     assert p.returncode == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows branch reads sys.stdin.buffer.raw")
+def test_a_stdin_without_a_raw_stream_is_still_read(monkeypatch):
+    # e.g. a stdin replaced by a TextIOWrapper over BytesIO, whose buffer has no .raw
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"ab\x011338;sr;k=a\x07")))
+    monkeypatch.setattr(StdinReader, "reapply_raw_mode", lambda self: None)
+    monkeypatch.setattr(StdinReader, "_restore", lambda self: None)
+    errors = []
+    monkeypatch.setattr("threading.excepthook", lambda args: errors.append(args.exc_type))
+    frames = []
+    reader = StdinReader(frames.append)
+    reader.start()
+    reader._thread.join(2)
+    assert errors == []
+    assert frames == ["sr;k=a"]

@@ -101,7 +101,11 @@ class StdinReader:
             if sys.platform == "win32":
                 # The raw stream: a buffered read holds the BufferedReader lock while blocked,
                 # and interpreter shutdown aborts when it cannot take that lock.
-                data = sys.stdin.buffer.raw.read(1)
+                buffer = getattr(sys.stdin, "buffer", None)
+                stream = getattr(buffer, "raw", buffer)  # a replaced stdin may have no raw stream
+                if stream is None:
+                    return sys.stdin.read(1)
+                data = stream.read(1)
                 return data.decode("latin-1") if data else ""
             return sys.stdin.read(1)
         except (IOError, OSError):
