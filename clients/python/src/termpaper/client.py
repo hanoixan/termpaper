@@ -7,6 +7,7 @@ import json
 import signal
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from typing import Any, Callable
 
@@ -30,6 +31,7 @@ def _merge(old: Keys, new: Keys) -> Keys:
 
 HEARTBEAT_S = 2.5
 REPLY_TIMEOUT_S = 2.0
+WAIT_SLICE_S = 0.05  # blocking waits wake this often, so Ctrl+C is handled on Windows
 _NUMERIC = {"wh": int, "ww": int, "r": int, "c": int, "cw": float, "ch": float, "dpr": float}
 
 
@@ -135,9 +137,15 @@ class Termpaper:
         have run, so drawing now reaches the terminal), or 'n' if the user denied it.
         After `timeout` seconds it returns the current value. Needs the heartbeat,
         which is what hears the change."""
+        decided = lambda: self._consent == "n" or (self._consent == "y" and not self._reopening)  # noqa: E731
+        deadline = None if timeout is None else time.monotonic() + timeout
         with self._consent_changed:
-            self._consent_changed.wait_for(
-                lambda: self._consent == "n" or (self._consent == "y" and not self._reopening), timeout)
+            # Short waits, as run() does: on Windows an untimed wait ignores Ctrl+C.
+            while not decided():
+                left = WAIT_SLICE_S if deadline is None else min(WAIT_SLICE_S, deadline - time.monotonic())
+                if left <= 0:
+                    break
+                self._consent_changed.wait(left)
             return self._consent
 
     # ---- canvas address mode (RFC 9) --------------------------------------------

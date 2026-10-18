@@ -335,3 +335,54 @@ def test_wait_for_consent_times_out_with_the_current_value():
 def test_wait_for_consent_returns_at_once_when_already_decided():
     term, tp = connect("y")
     assert tp.wait_for_consent(0) == "y"
+
+
+def test_wait_for_consent_without_a_timeout_still_ends_on_ctrl_break():
+    # On Windows an untimed Condition.wait is not interrupted by a console
+    # control event: a script waiting at the consent bar ignored Ctrl+C.
+    import os
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    import pytest
+
+    if sys.platform != "win32":
+        pytest.skip("Windows console control events")
+    here = Path(__file__).resolve().parent
+    child = """
+import io, signal, sys
+# What Ctrl+C does to a script: Python raises KeyboardInterrupt in the main
+# thread (Ctrl+Break stands in for it: Ctrl+C cannot target one process group).
+signal.signal(signal.SIGBREAK, signal.default_int_handler)
+from fake_terminal import FakeTerminal
+from termpaper import Termpaper
+term = FakeTerminal("p")
+tp = Termpaper.__new__(Termpaper)
+term.client = tp
+tp.__init__(out=term, stdin=io.StringIO(""), heartbeat=None)
+print("waiting", flush=True)
+try:
+    tp.wait_for_consent()
+except KeyboardInterrupt:
+    sys.exit(130)
+"""
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(here.parent / "src"), str(here)]))
+    p = subprocess.Popen([sys.executable, "-c", child], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         env=env, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+    try:
+        assert p.stdout.readline().strip() == b"waiting"
+        time.sleep(0.2)
+        p.send_signal(subprocess.signal.CTRL_BREAK_EVENT)
+        try:
+            p.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pytest.fail("still blocked in wait_for_consent 3 s after Ctrl+Break")
+        assert p.returncode == 130  # interrupted, as Ctrl+C would
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        p.stdout.close()
+        p.stderr.close()
