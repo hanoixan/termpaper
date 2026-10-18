@@ -119,7 +119,8 @@ export class LineFeedHandler implements Handler {
       return;
     }
     const message = parsed as { name?: unknown; data?: unknown };
-    if (!message || typeof message.name !== 'string') return;
+    // Names beginning with _ are the terminal's own and are never relayed (RFC 7.2).
+    if (!message || typeof message.name !== 'string' || message.name.startsWith('_')) return;
     item.element.contentWindow?.postMessage({ name: message.name, data: message.data }, '*');
   }
 

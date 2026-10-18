@@ -1,3 +1,4 @@
+import { BLOB_ID, BlobCache } from '../canvas/blob-cache';
 import { fnvHex } from './fnv';
 import { metadataValues, PaneMetrics, requestedFlags, Subscriptions } from './metadata';
 import { MultipartAssembler } from './multipart';
@@ -43,6 +44,8 @@ export interface Handler {
 export interface HandlerContext {
   send(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, payload: string | null, route: Route): boolean;
   isLive(scope: Scope): boolean;
+  /** The pane's blob cache (spec 1.5). */
+  readonly blobs: BlobCache;
 }
 
 /**
@@ -60,6 +63,8 @@ export function scopeK(scope: Scope): string {
 /** The protocol for one pane: text to xterm, messages to scopes and handlers, replies to stdin. */
 export class PaneProtocol implements HandlerContext {
   readonly scopes: ScopeRegistry;
+  /** Blobs programs sent to this pane's canvases, by token and hash; lost when the pane closes (spec 1.5). */
+  readonly blobs = new BlobCache();
   private parser = new OscParser();
   private multipart = new MultipartAssembler();
   private subs = new Subscriptions();
@@ -158,6 +163,7 @@ export class PaneProtocol implements HandlerContext {
     this.dismissPrompt();
     if (this.timer !== null) this.clock.clearTimer(this.timer);
     this.multipart.clear();
+    this.blobs.clear();
     for (const handler of new Set(this.handlers.values())) handler.dispose();
   }
 
@@ -251,12 +257,22 @@ export class PaneProtocol implements HandlerContext {
     }
     if (this.scopes.consent === 'p') this.prompt();
     const handshake = msg.keys.get('h') === true;
-    const result = this.scopes.open(k, handshake, msg.body, now);
+    // bc names the program's blob cache: handshake scopes only, and a malformed one is left out (spec 1.1).
+    const bc = text(msg.keys.get('bc'));
+    const token = handshake && bc !== undefined && BLOB_ID.test(bc) ? bc : undefined;
+    const result = this.scopes.open(k, handshake, msg.body, now, token);
     this.schedule();
     if (!handshake || result.kind === 'malformed') return;
     const cs: [string, string] = ['cs', this.scopes.consent];
-    if (result.kind === 'refused') this.send('sr', [['k', k], cs], null, 'reply');
-    else this.send('sr', [['k', k], ['s', result.scope.short!], cs], null, 'reply');
+    if (result.kind === 'refused') {
+      this.send('sr', [['k', k], cs], null, 'reply');
+      return;
+    }
+    const keys: [string, KeyValue][] = [['k', k], ['s', result.scope.short!], cs];
+    // What the terminal still holds under the token, so a rebuild sends references (spec 1.2).
+    const held = token ? this.blobs.held(token) : [];
+    if (held.length) keys.push(['bh', held.join(',')]);
+    this.send('sr', keys, null, 'reply');
   }
 
   private heartbeat(k: string, now: number): void {

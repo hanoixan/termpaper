@@ -58,6 +58,8 @@ export class CanvasRecord implements CanvasRef {
   /** A replacement page, until its first frame (RFC 9.2). */
   next: { page: PageHandle; width: number; height: number } | null = null;
   still: TexImageSource | null = null;
+  /** The canvas's current blobs by name (RFC 9.9), given again to a replacement page. */
+  readonly blobs = new Map<string, { blob: Blob; type: string }>();
 
   constructor(readonly id: number, public width: number, public height: number, page: PageHandle) {
     this.page = page;
@@ -112,15 +114,27 @@ export class CanvasHost {
     const w = width ?? record.width;
     const h = height ?? record.height;
     record.next = { page: this.factory(html, w, h, this.layer), width: w, height: h };
+    // The new page draws its first frame from the canvas's blobs: give them to it now (review focus 5).
+    for (const [name, { blob, type }] of record.blobs) record.next.page.post({ name: '_blob', data: { name, blob, type } });
   }
 
   post(record: CanvasRecord, message: unknown): void {
     if (record.state === 'live') record.page?.post(message);
   }
 
+  /** bl (RFC 9.9): the page receives the blob as a Blob under `name`, replacing any earlier one. */
+  deliverBlob(record: CanvasRecord, name: string, blob: Blob, type: string): void {
+    if (record.state !== 'live') return;
+    record.blobs.set(name, { blob, type });
+    const message = { name: '_blob', data: { name, blob, type } };
+    record.page?.post(message);
+    record.next?.page.post(message);
+  }
+
   freeze(record: CanvasRecord, reason: FreezeReason): void {
     if (record.state !== 'live') return;
     record.state = 'frozen';
+    record.blobs.clear();
     record.next?.page.destroy();
     record.next = null;
     const page = record.page;

@@ -5,6 +5,7 @@ import type { Scope } from '../../src/protocol/scopes';
 import { parseBody } from '../../src/protocol/wire';
 import type { DrawPen } from '../../src/canvas/types';
 import type { PageFactory, PageHandle } from '../../src/canvas/host';
+import { BlobCache } from '../../src/canvas/blob-cache';
 
 /** A canvas page without a browser: its window is a real (empty) iframe window, for message routing. */
 export class FakePage implements PageHandle {
@@ -102,6 +103,7 @@ export function fakeTerminal() {
 
 export function fakeContext(live: Scope[] = [liveScope]) {
   const sent: { cmd: string; keys: [string, unknown][]; payload: string | null }[] = [];
+  const blobs = new BlobCache();
   const ctx: HandlerContext = {
     send: (cmd, keys, payload, route) => {
       if (route !== 'reply' && !live.includes(route)) return false;
@@ -109,6 +111,7 @@ export function fakeContext(live: Scope[] = [liveScope]) {
       return true;
     },
     isLive: (scope) => live.includes(scope),
+    blobs,
   };
-  return { ctx, sent };
+  return { ctx, sent, blobs };
 }

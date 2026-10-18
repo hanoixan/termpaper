@@ -6,6 +6,7 @@ import { FNV_BASIS } from '../../src/protocol/fnv';
 import { parseBody } from '../../src/protocol/wire';
 import { SegmentManager } from '../../src/segment-manager';
 import { createMockTerminal, createRoot } from './mock-terminal';
+import { BlobCache } from '../../src/canvas/blob-cache';
 
 const live: Scope = { key: 'AAAAAA', short: '1', handshake: true, hash: FNV_BASIS, deadline: 1e9, foreground: null };
 const outputOnly: Scope = { key: 'BBBBBB', short: null, handshake: false, hash: FNV_BASIS, deadline: Infinity, foreground: null };
@@ -27,6 +28,7 @@ function setup() {
       return true;
     }),
     isLive: (s) => s === live,
+    blobs: new BlobCache(),
   };
   const handler = new LineFeedHandler(segments, ctx);
   const frames = () => [...root.querySelectorAll('iframe')] as HTMLIFrameElement[];
@@ -35,6 +37,16 @@ function setup() {
 
 describe('LineFeedHandler', () => {
   beforeEach(() => { document.body.innerHTML = ''; });
+
+  it('never relays reserved names from a program to its content (RFC 7.2)', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    const [frame] = t.frames();
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+    t.handler.handle(message('x;k=1;i=0', JSON.stringify({ name: '_audio_arm', data: { fill: true } })), live);
+    t.handler.handle(message('x;k=1;i=0', JSON.stringify({ name: 'hi', data: 2 })), live);
+    expect(post.mock.calls.map((c) => c[0])).toEqual([{ name: 'hi', data: 2 }]);
+  });
 
   it('shows content in a sandboxed frame with the content policy', () => {
     const t = setup();

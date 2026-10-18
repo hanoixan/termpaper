@@ -1,10 +1,11 @@
+import { BLOB_ID, blobHash } from '../../canvas/blob-cache';
 import { CanvasHost, CanvasRecord, FreezeReason, LIVE_CANVASES, FROZEN_BYTES, PageFactory } from '../../canvas/host';
 import { parseOffset, parseTexture } from '../../canvas/keys';
 import { TextureKeys, TextureRegistry } from '../../canvas/registry';
 import type { DrawPen } from '../../canvas/types';
 import { DecodedMessage, Handler, HandlerContext, scopeK } from '../pane-protocol';
 import { EndReason, Scope } from '../scopes';
-import { decimal, encodeBase64Utf8 } from '../wire';
+import { decimal, encodeBase64Utf8, text } from '../wire';
 
 /** What the handler needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
 export interface CanvasTerminal {
@@ -41,7 +42,7 @@ const TERMINAL_FREEZES = new Set<FreezeReason>(['limit', 'closed']);
 
 /** Canvas address mode (RFC 9): canvases, textures, draw runs. */
 export class CanvasHandler implements Handler {
-  readonly commands = ['cv', 'td', 'd', 'dr', 'cx', 'tx', 'x:v', 'e:v'] as const;
+  readonly commands = ['cv', 'td', 'd', 'dr', 'cx', 'tx', 'bl', 'x:v', 'e:v'] as const;
   readonly registry = new TextureRegistry<CanvasRecord>();
   readonly host: CanvasHost;
   private readonly scopeIds = new WeakMap<Scope, number>();
@@ -50,6 +51,8 @@ export class CanvasHandler implements Handler {
   private readonly owners = new Map<CanvasRecord, Owner>();
   private penScope: Scope | null = null;
   private readonly promptMarks: { dispose(): void }[];
+  /** Blobs are verified one after another, so they reach pages in the order they were sent (review focus 4). */
+  private blobQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly terminal: CanvasTerminal,
@@ -104,6 +107,7 @@ export class CanvasHandler implements Handler {
       case 'dr': return this.rect(msg, id);
       case 'cx': return this.releaseCanvases(msg, id);
       case 'tx': return this.releaseTextures(msg, id);
+      case 'bl': return this.blob(msg, scope);
       case 'x': return this.transmit(msg, scope);
       case 'e': return this.channelEnded(msg, scope);
     }
@@ -246,6 +250,58 @@ export class CanvasHandler implements Handler {
     if (range) this.registry.release(id, range[0], range[1]);
   }
 
+  /** Resolves when every blob received so far has been verified and delivered. */
+  blobsIdle(): Promise<void> {
+    return this.blobQueue;
+  }
+
+  /** bl (spec 1.3): with data, verified against h; by reference, from the scope's cache. */
+  private blob(msg: DecodedMessage, scope: Scope): void {
+    if (!scope.handshake) return;
+    const v = decimal(msg.keys.get('v'), 0, 65535);
+    const name = text(msg.keys.get('n'));
+    const hash = text(msg.keys.get('h'));
+    const type = msg.keys.has('t') ? text(msg.keys.get('t')) : undefined;
+    if (v === undefined || !name || name.length > 64 || !hash || !BLOB_ID.test(hash)) return;
+    if (msg.keys.has('t') && !type) return;
+    const record = this.canvas(scope, v);
+    if (!record || record.state !== 'live') return;
+    const data = msg.data;
+    this.blobQueue = this.blobQueue
+      .then(() => this.receiveBlob(scope, record, name, hash, type, data))
+      .catch((err) => console.warn('[1338] bl', err));
+  }
+
+  private async receiveBlob(scope: Scope, record: CanvasRecord, name: string, hash: string, type: string | undefined, data: Uint8Array | null): Promise<void> {
+    const token = scope.cacheToken;
+    const cache = this.ctx.blobs;
+    if (data === null) {
+      const held = token ? cache.get(token, hash) : undefined;
+      if (!held) return this.refuseBlob(scope, name, hash);
+      const blob = type && type !== held.type ? held.blob.slice(0, held.blob.size, type) : held.blob;
+      this.deliverBlob(record, name, blob, type ?? held.type, token, hash);
+      return;
+    }
+    if ((await blobHash(data)) !== hash) return this.refuseBlob(scope, name, hash);
+    const blobType = type ?? 'application/octet-stream';
+    const blob = new Blob([data as BlobPart], { type: blobType });
+    // A blob larger than the cache can make room for is delivered but not stored (spec 1.5).
+    const stored = token !== undefined && cache.put(token, hash, blob, blobType);
+    this.deliverBlob(record, name, blob, blobType, stored ? token : undefined, hash);
+  }
+
+  private deliverBlob(record: CanvasRecord, name: string, blob: Blob, type: string, token: string | undefined, hash: string): void {
+    if (record.state !== 'live') return;
+    if (token) this.ctx.blobs.pin(record, name, token, hash);
+    else this.ctx.blobs.unpin(record, name);
+    this.host.deliverBlob(record, name, blob, type);
+  }
+
+  /** be (spec 1.4): a reference to a hash not held, or data that does not match its h. Live scopes only. */
+  private refuseBlob(scope: Scope, name: string, hash: string): void {
+    this.ctx.send('be', [['k', scopeK(scope)], ['n', name], ['h', hash]], null, scope);
+  }
+
   private transmit(msg: DecodedMessage, scope: Scope): void {
     const v = decimal(msg.keys.get('v'), 0, 65535);
     const record = v === undefined ? undefined : this.canvas(scope, v);
@@ -256,7 +312,8 @@ export class CanvasHandler implements Handler {
     } catch {
       return;
     }
-    if (!parsed || typeof parsed.name !== 'string') return;
+    // Names beginning with _ are the terminal's own and are never relayed (RFC 7.2).
+    if (!parsed || typeof parsed.name !== 'string' || parsed.name.startsWith('_')) return;
     this.host.post(record, { name: parsed.name, data: parsed.data });
   }
 
@@ -274,6 +331,7 @@ export class CanvasHandler implements Handler {
   }
 
   private frozen(record: CanvasRecord, reason: FreezeReason): void {
+    this.ctx.blobs.release(record); // the canvas's blobs may be evicted now (spec 1.5)
     const owner = this.owners.get(record);
     if (!owner || !TERMINAL_FREEZES.has(reason) || !owner.scope.handshake) return;
     this.ctx.send('e', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], null, owner.scope);

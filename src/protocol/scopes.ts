@@ -19,6 +19,8 @@ export interface Scope {
   deadline: number;
   /** Unix: the PTY's foreground process group when the scope opened. */
   readonly foreground: number | null;
+  /** The program's blob cache token (bc, spec 1.1). Handshake scopes only. */
+  readonly cacheToken?: string;
 }
 
 export type OpenResult = { kind: 'opened'; scope: Scope } | { kind: 'refused' } | { kind: 'malformed' };
@@ -35,7 +37,7 @@ export class ScopeRegistry {
     this.consent = consent;
   }
 
-  open(key: string, handshake: boolean, body: string, now: number): OpenResult {
+  open(key: string, handshake: boolean, body: string, now: number, cacheToken?: string): OpenResult {
     if (!KEY.test(key)) return { kind: 'malformed' };
     const old = this.byKey.get(key);
     if (old) this.end(old, 'reopened');
@@ -52,6 +54,7 @@ export class ScopeRegistry {
       hash: fnvUpdate(FNV_BASIS, body),
       deadline: now + LAPSE_MS,
       foreground: this.foreground,
+      cacheToken,
     };
     this.byKey.set(key, scope);
     this.byShort.set(scope.short!, scope);
