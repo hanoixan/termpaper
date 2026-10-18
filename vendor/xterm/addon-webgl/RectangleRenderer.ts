@@ -319,6 +319,9 @@ export class RectangleRenderer extends Disposable {
   }
 
   private _updateRectangle(vertices: Vertices, offset: number, fg: number, bg: number, startX: number, endX: number, y: number): void {
+    // Termpaper canvas mode (RFC 9): a default background drawn as a rectangle (a cell
+    // with extended attributes, such as a bound one) is transparent too, like the viewport's.
+    let transparent = false;
     if (fg & FgFlags.INVERSE) {
       switch (fg & Attributes.CM_MASK) {
         case Attributes.CM_P16:
@@ -344,6 +347,7 @@ export class RectangleRenderer extends Disposable {
         case Attributes.CM_DEFAULT:
         default:
           $rgba = this._themeService.colors.background.rgba;
+          transparent = this._transparentDefault;  // Termpaper canvas mode (RFC 9)
       }
     }
 
@@ -355,7 +359,7 @@ export class RectangleRenderer extends Disposable {
     $r = (($rgba >> 24) & 0xFF) / 255;
     $g = (($rgba >> 16) & 0xFF) / 255;
     $b = (($rgba >> 8 ) & 0xFF) / 255;
-    $a = 1;
+    $a = transparent ? 0 : 1;  // Termpaper canvas mode (RFC 9)
 
     this._addRectangle(vertices.attributes, offset, $x1, $y1, (endX - startX) * this._dimensions.device.cell.width, this._dimensions.device.cell.height, $r, $g, $b, $a);
   }

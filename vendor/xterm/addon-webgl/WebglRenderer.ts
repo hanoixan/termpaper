@@ -341,6 +341,8 @@ export class WebglRenderer extends Disposable implements IRenderer {
   public setTransparentBackground(on: boolean): void {
     this._transparentBackground = on;
     this._rectangleRenderer.value?.setTransparentDefault(on);
+    // Cells' own background rectangles change too.
+    this._clearModel(true);
     this._requestRedrawViewport();
   }
 
