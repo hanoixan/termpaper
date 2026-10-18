@@ -350,7 +350,7 @@ def main():
     def on_result(data):
         print(f"  {data['expression']} = {data['answer']}")
 
-    @tp.on("close")
+    @tp.on("closed")
     def on_close(data):
         tp.stop()
 

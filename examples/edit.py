@@ -2608,7 +2608,7 @@ def main():
             pass
         send_view()
 
-    @tp.on("close")
+    @tp.on("closed")
     def on_close(data):
         tp.stop()
 

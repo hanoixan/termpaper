@@ -37,7 +37,7 @@ def on_ready(data):
 def on_key(data):
     tp.send(0, "echo", data)
 
-@tp.on("close")
+@tp.on("closed")
 def on_close(data):
     tp.stop()
 

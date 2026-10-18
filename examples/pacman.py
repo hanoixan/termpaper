@@ -697,7 +697,7 @@ def main():
     def on_gameover(data):
         print(f"  Game Over! Score: {data['score']} | Level: {data['level']}")
 
-    @tp.on("close")
+    @tp.on("closed")
     def on_close(data):
         tp.stop()
 
