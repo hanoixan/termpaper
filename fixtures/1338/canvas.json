@@ -76,5 +76,27 @@
     { "call": "draw_rect", "args": { "t": 7 }, "c_keys": "", "bodies": ["dr;k=1;t=7"] },
     { "call": "release_canvas", "args": { "v": 3, "n": 2 }, "c_keys": "", "bodies": ["cx;k=1;v=3;n=2"] },
     { "call": "release_texture", "args": { "t": 4 }, "c_keys": "", "bodies": ["tx;k=1;t=4"] }
-  ]
+  ],
+  "blobs": {
+    "sha256": [
+      { "text": "abc", "hex": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" },
+      { "text": "", "hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+      { "text": "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "hex": "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" },
+      { "repeat": "a", "count": 1000000, "hex": "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0" }
+    ],
+    "hashes": [
+      { "text": "", "h": "47DEQpj8HBSa-_TImW-5JA" },
+      { "text": "abc", "h": "ungWv48Bz-pBQUDeXa4iIw" },
+      { "text": "hello, blob", "h": "2Gfm0BrQJvci0npwfIm4DA" }
+    ],
+    "token": "AAAAAAAAAAAAAAAAAAAAAA",
+    "sc": "sc;k=AbCdEf;h;bc=AAAAAAAAAAAAAAAAAAAAAA",
+    "sr": { "body": "sr;k=AbCdEf;s=1;cs=y;bh=ungWv48Bz-pBQUDeXa4iIw,2Gfm0BrQJvci0npwfIm4DA", "held": ["ungWv48Bz-pBQUDeXa4iIw", "2Gfm0BrQJvci0npwfIm4DA"] },
+    "send": [
+      { "name": "with data", "args": { "v": 1, "name": "img", "text": "abc", "mime": "image/png" }, "held": [], "bodies": ["bl;k=1;v=1;n=img;h=ungWv48Bz-pBQUDeXa4iIw;t=image/png:YWJj"] },
+      { "name": "by reference", "args": { "v": 1, "name": "img", "text": "abc", "mime": "image/png" }, "held": ["ungWv48Bz-pBQUDeXa4iIw"], "bodies": ["bl;k=1;v=1;n=img;h=ungWv48Bz-pBQUDeXa4iIw;t=image/png"] },
+      { "name": "no type", "args": { "v": 2, "name": "data", "text": "hello, blob" }, "held": [], "bodies": ["bl;k=1;v=2;n=data;h=2Gfm0BrQJvci0npwfIm4DA:aGVsbG8sIGJsb2I="] }
+    ],
+    "be": { "body": "be;k=1;n=img;h=ungWv48Bz-pBQUDeXa4iIw", "name": "img", "h": "ungWv48Bz-pBQUDeXa4iIw" }
+  }
 }
