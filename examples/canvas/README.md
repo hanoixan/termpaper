@@ -22,4 +22,4 @@ Run each script inside Termpaper, with no arguments: `python examples\canvas\<na
   PROMPT_COMMAND='printf "\033]133;A\007"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
   ```
 
-  These scripts end their runs themselves, so none of them leaves one open. After Ctrl+C in `animate.py` the prompt must be plain in every shell.
+  `die_mid_run.py` tests this: it leaves a draw run open and prints forever; press Ctrl+C and look at the next prompt. It must be plain text in cmd and PowerShell; in Git Bash it may stay textured until a prompt mark is configured. The other scripts end their runs themselves.
