@@ -14,6 +14,7 @@ export function createMockTerminal() {
   const oscHandlers = new Map<number, ((data: string) => boolean)[]>();
   const bufferListeners: ((b: { type: BufferType }) => void)[] = [];
   const scrollCallbacks: ((y: number) => void)[] = [];
+  const lineFeedCallbacks = new Set<() => void>();
   const markers: { line: number; disposeHandlers: (() => void)[]; dispose: () => void }[] = [];
   const queue: { d: string | Uint8Array; cb?: () => void }[] = [];
   const lineFeed = () => {
@@ -28,6 +29,7 @@ export function createMockTerminal() {
         }
       }
     }
+    for (const cb of [...lineFeedCallbacks]) cb();
   };
   const active = { type: 'normal' as BufferType, viewportY: 0, baseY: 0, cursorY: 0, cursorX: 0 };
   const term: any = {
@@ -74,6 +76,7 @@ export function createMockTerminal() {
     }),
     onScroll: vi.fn((cb: (y: number) => void) => (scrollCallbacks.push(cb), { dispose: vi.fn() })),
     onRender: vi.fn(() => ({ dispose: vi.fn() })),
+    onLineFeed: vi.fn((cb: () => void) => (lineFeedCallbacks.add(cb), { dispose: () => lineFeedCallbacks.delete(cb) })),
     pen: null as unknown,
     setDrawPen: vi.fn((pen: unknown) => { term.pen = pen; }),
     drawRect: vi.fn(),

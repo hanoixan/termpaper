@@ -106,13 +106,27 @@ export class SegmentManager {
     // and the marker follows it as lines scroll and are trimmed.
     this.pending.add(id);
     this.terminal.write('', () => {
-      if (this.pending.delete(id)) this.placeIframe(id, iframe, rows);
+      if (!this.pending.has(id)) return;
+      // ConPTY can pass the OSC through before the CR LF that ends the command
+      // line, so the cursor may still be on that line: the content then starts
+      // on the next line. On the last row that line does not exist yet, so
+      // wait for the line feed that makes it.
+      const active = this.terminal.buffer.active;
+      if (active.cursorX === 0 || active.cursorY < this.terminal.rows - 1) {
+        this.pending.delete(id);
+        this.placeIframe(id, iframe, rows, active.cursorX === 0 ? 0 : 1);
+        return;
+      }
+      const lineFeed = this.terminal.onLineFeed(() => {
+        lineFeed.dispose();
+        if (this.pending.delete(id)) this.placeIframe(id, iframe, rows, 0);
+      });
     });
   }
 
-  private placeIframe(id: string, iframe: HTMLIFrameElement, rows: number): void {
+  private placeIframe(id: string, iframe: HTMLIFrameElement, rows: number, lineOffset: number): void {
     const buffer = this.terminal.buffer.active.type as BufferType;
-    const marker = this.terminal.registerMarker(0);
+    const marker = this.terminal.registerMarker(lineOffset);
     if (!marker) return;
     const screen = this.root.querySelector('.xterm-screen');
     if (!screen) {

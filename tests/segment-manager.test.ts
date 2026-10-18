@@ -498,3 +498,54 @@ describe('SegmentManager replaying real ConPTY output', () => {
     expect(removed).not.toHaveBeenCalled();
   });
 });
+
+describe('SegmentManager anchoring when the cursor is not in column 1', () => {
+  // ConPTY can pass the OSC through before the CR LF that ends the command
+  // line, so c arrives with the cursor still on the command line (RFC 8: c is
+  // sent in column 1). The content then belongs on the next line.
+  function at(cursorX: number, cursorY: number) {
+    const t = setup();
+    t.term.buffer.active.cursorX = cursorX;
+    t.term.buffer.active.cursorY = cursorY;
+    t.segments.insertIframe('a', document.createElement('iframe'), 2);
+    return t;
+  }
+  const wrapper = () => document.querySelector('.xterm-screen > div') as HTMLElement | null;
+
+  it('anchors on the next line when the cursor is past column 1', () => {
+    const t = at(30, 3);
+    expect(t.term.markers.map((m: any) => m.line)).toEqual([4]);
+    expect(wrapper()!.style.top).toBe(`${4 * 17}px`);
+  });
+
+  it('anchors on the cursor line when the cursor is in column 1', () => {
+    const t = at(0, 3);
+    expect(t.term.markers.map((m: any) => m.line)).toEqual([3]);
+    expect(wrapper()!.style.top).toBe(`${3 * 17}px`);
+  });
+
+  it('on the last row, waits for the next line feed and anchors on the cursor line then', () => {
+    const t = at(30, 23);
+    expect(t.term.markers).toEqual([]);
+    expect(wrapper()).toBeNull();
+    t.term.queueWrites = true;
+    t.term.write('\r\n');
+    t.term.flush();
+    expect(t.term.buffer.active.baseY).toBe(1);
+    expect(t.term.markers.map((m: any) => m.line)).toEqual([24]);
+    expect(wrapper()).not.toBeNull();
+    t.term.write('\n');
+    t.term.flush();
+    expect(t.term.markers).toHaveLength(1); // anchored once
+  });
+
+  it('content removed while waiting for the line feed is never shown', () => {
+    const t = at(30, 23);
+    t.segments.removeIframe('a');
+    t.term.queueWrites = true;
+    t.term.write('\n');
+    t.term.flush();
+    expect(t.term.markers).toEqual([]);
+    expect(wrapper()).toBeNull();
+  });
+});
