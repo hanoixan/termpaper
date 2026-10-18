@@ -16,13 +16,32 @@ export interface SceneResult {
   detail: string;
 }
 
-export type Scene = () => Promise<SceneResult>;
+/**
+ * A scene and the name it is reported by. The name is a fixed string: release
+ * builds are minified, so a function's own `.name` is not readable there.
+ */
+export interface Scene {
+  name: string;
+  run: () => Promise<SceneResult>;
+}
 
 /** Suites by the name given to --self-test. Later tasks append scenes. */
 export const SUITES: Record<string, Scene[]> = {
   canvas: [
-    probeFrameTransport, webglSmoke, seams, liveAndFrozen, tint, glyphBleed, noForeground, animatedGlyphs, transparentBackground,
-    navigationBlocked, splitKeepsCanvasLive, texelClamp, textureAlpha, selectionOverTexture,
+    { name: 'probeFrameTransport', run: probeFrameTransport },
+    { name: 'webglSmoke', run: webglSmoke },
+    { name: 'seams', run: seams },
+    { name: 'liveAndFrozen', run: liveAndFrozen },
+    { name: 'tint', run: tint },
+    { name: 'glyphBleed', run: glyphBleed },
+    { name: 'noForeground', run: noForeground },
+    { name: 'animatedGlyphs', run: animatedGlyphs },
+    { name: 'transparentBackground', run: transparentBackground },
+    { name: 'navigationBlocked', run: navigationBlocked },
+    { name: 'splitKeepsCanvasLive', run: splitKeepsCanvasLive },
+    { name: 'texelClamp', run: texelClamp },
+    { name: 'textureAlpha', run: textureAlpha },
+    { name: 'selectionOverTexture', run: selectionOverTexture },
   ],
 };
 
@@ -30,7 +49,7 @@ export async function runScenes(scenes: Scene[]): Promise<{ passed: boolean; res
   const results: SceneResult[] = [];
   for (const scene of scenes) {
     try {
-      results.push(await scene());
+      results.push(await scene.run());
     } catch (err) {
       results.push({ name: scene.name, passed: false, detail: String(err) });
     }

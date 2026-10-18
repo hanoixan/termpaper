@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { runScenes, Scene } from '../../src/canvas/self-test/index';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { runScenes, Scene, SUITES } from '../../src/canvas/self-test/index';
 
 describe('runScenes', () => {
-  it('passes only when every scene passes, and records a throwing scene as failed', async () => {
-    const ok: Scene = async () => ({ name: 'ok', passed: true, detail: '' });
-    const bad: Scene = async () => { throw new Error('boom'); };
+  it('passes only when every scene passes, and records a throwing scene as failed, by its registered name', async () => {
+    const ok: Scene = { name: 'ok', run: async () => ({ name: 'ok', passed: true, detail: '' }) };
+    // Minified, a function's own name is something like `a`: the report must not use it.
+    const bad: Scene = { name: 'bad', run: async function a() { throw new Error('boom'); } };
     expect((await runScenes([ok])).passed).toBe(true);
     const r = await runScenes([ok, bad]);
     expect(r.passed).toBe(false);
@@ -13,6 +16,23 @@ describe('runScenes', () => {
 
   it('fails an empty suite', async () => {
     expect((await runScenes([])).passed).toBe(false);
+  });
+});
+
+describe('SUITES', () => {
+  it('names every scene with a fixed string, unique within its suite, that minification cannot change', () => {
+    const source = readFileSync(resolve(__dirname, '../../src/canvas/self-test/index.ts'), 'utf8');
+    for (const scenes of Object.values(SUITES)) {
+      const names = scenes.map((s) => s.name);
+      expect(new Set(names).size).toBe(names.length);
+      for (const name of names) {
+        expect(typeof name).toBe('string');
+        expect(name.length).toBeGreaterThan(0);
+        // A literal in the source, not a function's .name.
+        expect(source).toContain(`'${name}'`);
+      }
+    }
+    expect(SUITES.canvas.map((s) => s.name)).toContain('probeFrameTransport');
   });
 });
 
