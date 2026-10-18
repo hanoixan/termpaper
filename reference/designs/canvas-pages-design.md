@@ -218,7 +218,7 @@ It posts `_audio` `{state: 'blocked' | 'playing' | 'stopped'}` to the terminal. 
   - A canvas page: the bounding box of the cells bound to its canvas.
   - As the area scrolls partly out of view, the icon moves to the midpoint of the part still visible. When no part is in the viewport, the icon is not shown; it reappears when part of the area scrolls back in. It is recomputed on scroll, resize, zoom and reflow.
 - Each page has its own icon. It is fully opaque for 5 seconds, then fades to 50% opacity, and returns to full opacity on each new blocked attempt.
-- It hides when it is clicked, when the window reports audio playing (`IsDocumentPlayingAudio`), or when the window is muted. A muted window shows no icons.
+- It hides when it is clicked, when that page reports that it is unlocked or playing, or when the window is muted. A muted window shows no icons. (The window's own `IsDocumentPlayingAudio` signal is per window, so it cannot tell which page is playing; hiding every icon on it would leave other pages impossible to unlock while one plays.)
 
 **Unlocking: the click lands in the page.** A click on Termpaper cannot unlock a page, so the user's click on the icon must land inside the page's frame:
 - Each page's runtime keeps a hidden **unlock DIV**: transparent, inert until the terminal arms it.
