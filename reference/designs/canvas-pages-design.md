@@ -43,7 +43,7 @@ After B2, a terminal that answers `mq` supports the whole protocol (RFC 5.3), an
 4. **Pages.** `termpaper.blob(name)` gives the page the blob; `drawHTML` draws a static snapshot; a page plays video from a blob; frame errors reach the program.
 5. **Sound.** No page makes sound until the user clicks its 🔊 icon; the icon appears, fades and hides as section 4.4 says; "Window Audio Starts Muted" and "Mute Window Audio" work per window.
 6. **Clients.** Python and C send blobs from a path or bytes, replay by reference, and answer `be`.
-7. **Conformance.** RFC appendix B.1 lists no canvas differences; `mq` is truthful.
+7. **Conformance.** RFC appendix B.1 lists none of the differences B2 was meant to remove (blobs, input, the page interface); `mq` is truthful. Rows that B1 recorded on purpose remain: prompt marks in shells Termpaper does not configure (9.4) and the `dr` size limit (9.5).
 8. **Tests.** `npx tsc --noEmit -p .`, the vendored type check, `npm test`, `cargo test`, `pytest` and the C tests pass; the GPU self-test passes on this machine, including the new scenes.
 
 ### Out of scope
