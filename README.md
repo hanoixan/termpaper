@@ -48,6 +48,9 @@ termpaper/
 │   ├── src/lib.rs           #   Tauri commands (create_session, write_to_pty, …)
 │   ├── src/pty.rs           #   PTY spawn, read loop, foreground watch (Unix)
 │   ├── src/echo_strip.rs    #   Removes ConPTY's echo of input messages
+│   ├── src/conpty_host.rs   #   Logs which console host each pane runs under
+│   ├── src/applog.rs        #   termpaper.log
+│   ├── conpty/              #   Vendored Microsoft ConPTY (x64), shipped beside the exe
 │   ├── src/session.rs       #   Session state manager
 │   └── src/shell.rs         #   Default shell detection
 ├── clients/python/          # Python client library (zero dependencies)
@@ -91,6 +94,8 @@ npx tauri build
 ```
 
 The binary is written to `src-tauri/target/release/`.
+
+On Windows, Termpaper ships Microsoft's ConPTY (`conpty.dll` and `OpenConsole.exe` from the `Microsoft.Windows.Console.ConPTY` NuGet package, MIT, vendored in `src-tauri/conpty/`) beside `termpaper.exe`, because the ConPTY built into Windows repaints the screen on every resize, overwriting reflowed lines, and can deliver a program's OSC messages ahead of the text printed before them. Every build copies the two files next to the exe; if they are missing, panes fall back to the built-in ConPTY, and `termpaper.log` (in `%LOCALAPPDATA%\com.termpaper.app\logs`) says which one each pane uses.
 
 ## Examples
 
