@@ -1,0 +1,37 @@
+"""Shared helpers for the canvas mode visual checks (not a check itself)."""
+import os
+import sys
+
+from termpaper import Termpaper
+
+DRY_RUN = os.environ.get("TP_DRY_RUN")  # path: write the output to a file instead (offline testing)
+
+
+def start() -> Termpaper:
+    """Open a handshake scope, or explain and exit if the terminal does not answer."""
+    if DRY_RUN:
+        sys.stdout = out = open(DRY_RUN, "w", encoding="utf-8", newline="")
+        return Termpaper(interactive=False, out=out)
+    tp = Termpaper()
+    if not tp.available:
+        print("No Termpaper handshake reply: run this inside Termpaper (and allow the program if asked).")
+        sys.exit(1)
+    return tp
+
+
+def page(js: str) -> str:
+    """A canvas page: `c` is the OffscreenCanvas, `g` its 2D context."""
+    return ("<script>termpaper.canvas.then((c) => { const g = c.getContext('2d');\n"
+            + js + "\n});</script>")
+
+
+def wait(tp: Termpaper) -> None:
+    """Keep the scope (and its live canvases) alive until Ctrl+C."""
+    if not DRY_RUN:
+        tp.run()
+
+
+def write(text: str) -> None:
+    """Print text exactly, with CR LF line ends so a draw run keeps its column."""
+    sys.stdout.write(text.replace("\n", "\r\n"))
+    sys.stdout.flush()
