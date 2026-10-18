@@ -1,6 +1,6 @@
 # Canvas address mode visual checks (sub-project B1)
 
-Run each script inside Termpaper, with no arguments: `python examples\canvas\<name>.py`. Each prints a line starting `EXPECT:` saying what you should see. Outside Termpaper (no handshake reply) a script says so and exits. If Termpaper asks whether to allow the program, allow it.
+Run each script inside Termpaper, with no arguments: `python examples\canvas\<name>.py`. Each prints a line starting `EXPECT:` saying what you should see. Outside Termpaper (no handshake reply) a script says so and exits. If Termpaper asks whether to allow content, a script waits until you click Allow on the bar (Deny makes it exit).
 
 | Script | RFC | Look for |
 |---|---|---|

@@ -8,14 +8,25 @@ DRY_RUN = os.environ.get("TP_DRY_RUN")  # path: write the output to a file inste
 
 
 def start() -> Termpaper:
-    """Open a handshake scope, or explain and exit if the terminal does not answer."""
+    """Open a handshake scope and wait while the pane asks for consent; explain and exit
+    if the terminal does not answer or content is denied."""
     if DRY_RUN:
         sys.stdout = out = open(DRY_RUN, "w", encoding="utf-8", newline="")
         return Termpaper(interactive=False, out=out)
     tp = Termpaper()
+    if not tp.available and tp.consent == "n":
+        print("Content was denied; nothing to show.")
+        sys.exit(0)
     if not tp.available:
         print("No Termpaper handshake reply: run this inside Termpaper (and allow the program if asked).")
         sys.exit(1)
+    if tp.consent == "p":
+        # Asked once per pane: nothing shows until the user chooses on the bar.
+        print("Waiting for you to allow content (click Allow on the bar)…", flush=True)
+        if tp.wait_for_consent() == "n":
+            print("Content was denied; nothing to show.")
+            tp.close()
+            sys.exit(0)
     return tp
 
 
