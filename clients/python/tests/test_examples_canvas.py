@@ -1,5 +1,6 @@
 """The canvas visual checks (examples/canvas) against FakeTerminal."""
 import io
+import runpy
 import sys
 import threading
 import time
@@ -85,3 +86,102 @@ def test_start_says_denied_when_the_pane_already_refused(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Content was denied; nothing to show." in out
     assert "No Termpaper handshake reply" not in out
+
+
+# ---- redrawing after a rebuild ------------------------------------------------
+# A rebuild replays canvases and textures, but not draw runs (d, dr): the scripts
+# have to bind their cells again, in the same place.
+
+OSC, BEL = "\x1b]1338;", "\x07"
+
+
+class Recorder(FakeTerminal):
+    """A FakeTerminal that is also the script's stdout, keeping everything in order."""
+
+    def __init__(self, consent="y"):
+        super().__init__(consent)
+        self.raw = ""
+
+    def write(self, s):
+        self.raw += s
+        super().write(s)
+
+
+def run_script(monkeypatch, name, on_wait=None):
+    term = Recorder()
+    made = []
+
+    class FakeTermpaper(termpaper.Termpaper):
+        def __init__(self, *args, **kwargs):
+            term.client = self
+            made.append(self)
+            super().__init__(out=term, stdin=io.StringIO(""), heartbeat=None)
+
+        def run(self):
+            if on_wait:
+                on_wait(self, term)
+
+    monkeypatch.setattr(_common, "Termpaper", FakeTermpaper)
+    monkeypatch.setattr(_common, "DRY_RUN", None)
+    monkeypatch.setattr(sys, "stdout", term)
+    runpy.run_path(str(CANVAS / name), run_name="__main__")
+    return term, made[0]
+
+
+def lapse(tp, term):
+    """The scope lapses (say the program was suspended); the heartbeat notices and rebuilds."""
+    term.lapsed = True
+    tp._beat()
+    tp._service()
+
+
+def after_reopen(term):
+    """Everything sent after the rebuild reopened the scope (the second sc;…;h)."""
+    opens = [i for i in range(len(term.raw)) if term.raw.startswith(OSC + "sc;", i)
+             and term.raw.find(";h" + BEL, i) == term.raw.find(BEL, i) - 2]
+    assert len(opens) >= 2, "no rebuild happened"
+    return term.raw[opens[1]:]
+
+
+def test_animate_binds_its_rectangle_again_in_place_after_a_rebuild(monkeypatch):
+    term, tp = run_script(monkeypatch, "animate.py", on_wait=lapse)
+    rest = after_reopen(term)
+    # back up over the 8-row rectangle and the line under it, redraw, come back down
+    redraw = "\r\x1b[9A" + OSC + "dr;k=2;t=1" + BEL + "\x1b[1B"
+    assert redraw in rest
+
+
+def test_nine_canvases_binds_every_bar_again_in_place_after_a_rebuild(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    term, tp = run_script(monkeypatch, "nine_canvases.py", on_wait=lapse)
+    rest = after_reopen(term)
+    bars = "".join(OSC + f"dr;k=2;t={i}" + BEL for i in range(1, 10))
+    assert "\r\x1b[19A" + bars + "\x1b[1B" in rest
+
+
+def test_die_mid_run_reopens_its_draw_run_after_a_rebuild(monkeypatch):
+    import os
+
+    term_box = []
+    calls = []
+
+    def sleep(seconds):
+        calls.append(seconds)
+        if len(calls) == 1:
+            lapse(term_box[0].client, term_box[0])
+        else:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(os, "_exit", lambda code: (_ for _ in ()).throw(SystemExit(code)))
+    original = Recorder.__init__
+
+    def remember(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        term_box.append(self)
+    monkeypatch.setattr(Recorder, "__init__", remember)
+    with pytest.raises(SystemExit):
+        run_script(monkeypatch, "die_mid_run.py")
+    rest = after_reopen(term_box[0])
+    assert OSC + "d;k=2;t=1" + BEL in rest  # the run is open again in the new scope
+    assert rest.index(OSC + "d;k=2;t=1" + BEL) < rest.index("line 2")

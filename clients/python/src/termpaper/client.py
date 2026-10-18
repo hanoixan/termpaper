@@ -113,7 +113,12 @@ class Termpaper:
         return register(callback) if callback is not None else register
 
     def on_rebuild(self, fn: Callable[[], None]) -> Callable[[], None]:
-        """Register a draw function: called now, and after every rebuild."""
+        """Register a draw function: called now, and after every rebuild.
+
+        A rebuild replays content, canvases and textures, but not draw runs
+        (pen, glyphs, draw_rect): the cells drawn in the old scope keep its
+        frozen frame. Bind them again from here, in the same place, so they
+        show the new scope's live canvases."""
         self._rebuilders.append(fn)
         self._call(fn)
         return fn

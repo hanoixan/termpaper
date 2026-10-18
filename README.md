@@ -178,7 +178,7 @@ tp.run()
 | `content(i, html, rows=10, lifetime="inf")` | Shows content item `i` at the cursor and prints `rows` line feeds. `lifetime="con"` removes it when its channel ends |
 | `send(i, name, data=None)` | Sends an event to item `i`'s page |
 | `on(name, callback=None, *, item=None)` | Listens for events from pages (usable as a decorator). `closed` fires when the terminal ends an item |
-| `on_rebuild(fn)` | Registers a text-drawing function, called now and after every rebuild. Content is replayed by the client; don't call `content()` from it |
+| `on_rebuild(fn)` | Registers a drawing function, called now and after every rebuild. Content, canvases and textures are replayed by the client; don't call `content()` from it. Draw runs (`pen`, `glyphs`, `draw_rect`) are not replayed: a program binds its cells again from here, in the same place |
 | `metadata(*flags)` | Asks for sizes and consent (`wh`, `ww`, `r`, `c`, `cw`, `ch`, `dpr`, `cs`); None if the terminal doesn't answer |
 | `subscribe(callback, *flags)` / `unsubscribe(handle)` | The same values now and whenever they change |
 | `canvas(v, html, w=None, h=None)` | Defines canvas `v`: a hidden page drawing into a `w` by `h` pixel canvas |

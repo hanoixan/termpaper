@@ -36,6 +36,31 @@ def page(js: str) -> str:
             + js + "\n});</script>")
 
 
+def draw_in_place(tp: Termpaper, draw, rows: int, lines_under: int) -> None:
+    """Run `draw` now, and again over the same rows after every rebuild.
+
+    A rebuild replays canvases and textures but not draw runs, so the new
+    scope's cells have to be bound again. `draw` binds `rows` lines from the
+    cursor at column 1 and leaves the cursor below them; the script then prints
+    exactly `lines_under` lines (short enough not to wrap) and waits. A redraw
+    moves up over all of them, draws, and moves back down. The pane must be
+    tall enough to show the drawing and those lines."""
+    drawn = False
+
+    def run() -> None:
+        nonlocal drawn
+        if not drawn:
+            drawn = True
+            draw()
+            return
+        write(f"\r\x1b[{rows + lines_under}A")
+        draw()
+        if lines_under:
+            write(f"\x1b[{lines_under}B")
+
+    tp.on_rebuild(run)
+
+
 def wait(tp: Termpaper) -> None:
     """Keep the scope (and its live canvases) alive until Ctrl+C."""
     if not DRY_RUN:

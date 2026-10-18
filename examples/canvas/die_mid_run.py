@@ -22,7 +22,7 @@ print("EXPECT: lines below show the animating texture. After Ctrl+C the next she
 print("(a prompt mark ends the run); in Git Bash it may stay textured unless prompt marks are configured (docs/termpaper-usage.md).")
 tp.canvas(1, PAGE, 320, 80)
 tp.texture(1, 1, rows=4, cols=40, edges="t")
-tp.pen(1)  # never ended
+tp.on_rebuild(lambda: tp.pen(1))  # never ended; a rebuild opens it again in the new scope
 n = 0
 try:
     while not (DRY_RUN and n >= 3):
