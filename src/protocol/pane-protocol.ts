@@ -22,7 +22,8 @@ export interface PaneIO {
   writePty(data: Uint8Array): void;
   metrics(): PaneMetrics;
   requestFrame(fn: () => void): void;
-  promptConsent(): void;
+  /** Shows the consent bar; returns what removes it. */
+  promptConsent(): (() => void) | void;
 }
 
 export type Route = 'reply' | Scope;
@@ -67,6 +68,8 @@ export class PaneProtocol implements HandlerContext {
   private timer: unknown = null;
   private frameRequested = false;
   private prompted = false;
+  /** Removes the consent bar while one is shown. */
+  private removePrompt: (() => void) | null = null;
   /** The pane is y because the user pressed Allow, not only because of the setting. */
   private allowedByUser = false;
   private disposed = false;
@@ -119,6 +122,8 @@ export class PaneProtocol implements HandlerContext {
     if (consent === 'p') {
       this.prompted = false;
       if (this.scopes.hasOpen()) this.prompt();
+    } else {
+      this.dismissPrompt();
     }
     this.resized();
   }
@@ -126,7 +131,14 @@ export class PaneProtocol implements HandlerContext {
   private prompt(): void {
     if (this.prompted) return;
     this.prompted = true;
-    this.io.promptConsent();
+    this.dismissPrompt(); // never two bars
+    this.removePrompt = this.io.promptConsent() ?? null;
+  }
+
+  private dismissPrompt(): void {
+    const remove = this.removePrompt;
+    this.removePrompt = null;
+    remove?.();
   }
 
   foregroundChanged(pgid: number): void {
@@ -143,6 +155,7 @@ export class PaneProtocol implements HandlerContext {
     if (this.disposed) return;
     this.scopes.endAll('exited');
     this.disposed = true;
+    this.dismissPrompt();
     if (this.timer !== null) this.clock.clearTimer(this.timer);
     this.multipart.clear();
     for (const handler of new Set(this.handlers.values())) handler.dispose();
