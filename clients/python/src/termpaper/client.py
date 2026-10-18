@@ -331,7 +331,8 @@ class Termpaper:
         finally:
             # Wake wait_for_consent, unless another rebuild was asked for meanwhile
             # (consent may have turned y after this one reopened the scope).
-            self._set_consent(self._consent, reopening=self._reopening and self._rebuild_wanted.is_set())
+            with self._consent_changed:  # a Condition's lock is reentrant
+                self._set_consent(self._consent, reopening=self._reopening and self._rebuild_wanted.is_set())
 
     def _rebuild_locked(self) -> None:
         with self._rebuild_lock:

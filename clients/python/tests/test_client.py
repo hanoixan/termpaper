@@ -439,3 +439,19 @@ def test_wait_for_consent_does_not_report_y_when_the_scope_cannot_be_reopened(mo
     waiter.join(3)
     assert result == ["p"]  # content still cannot show
     assert not tp.available
+
+
+def test_a_rebuild_decides_whether_waiters_may_wake_under_the_consent_lock():
+    import threading
+
+    term, tp = connect("p")
+    owned = []
+
+    class Watched(threading.Event):
+        def is_set(self):
+            owned.append(tp._consent_changed._is_owned())
+            return super().is_set()
+
+    tp._rebuild_wanted = Watched()
+    tp._rebuild()
+    assert owned and all(owned)
