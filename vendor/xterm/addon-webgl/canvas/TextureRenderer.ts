@@ -55,8 +55,11 @@ int inside(int k, int size, int tile) {
   return clamp(r, 0, size - 1);
 }
 
+// A page can resize its canvas, or send a frame of another size, below the
+// source rectangle: never read outside the texture.
 vec4 texel(int x, int y) {
-  return texelFetch(u_image, ivec2(int(u_src.x) + x, int(u_src.y) + y), 0);
+  ivec2 last = textureSize(u_image, 0) - 1;
+  return texelFetch(u_image, clamp(ivec2(int(u_src.x) + x, int(u_src.y) + y), ivec2(0), last), 0);
 }
 
 void main() {
