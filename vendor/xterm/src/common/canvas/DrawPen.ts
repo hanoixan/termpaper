@@ -16,6 +16,16 @@ interface IAnchor {
   cacheRows: number;
 }
 
+/** The soft wraps before the last line `_logicalCol` was asked about, so the next line counts one more. */
+interface IWrapCache {
+  buffer: IBuffer;
+  line: IBufferLine;
+  /** Absolute line, lowered as lines are trimmed. */
+  y: number;
+  cols: number;
+  wraps: number;
+}
+
 interface ISnapshot {
   pen: IDrawPen | null;
   anchor: IAnchor | null;
@@ -25,6 +35,7 @@ export class DrawPen {
   private _pen: IDrawPen | null = null;
   private _anchor: IAnchor | null = null;
   private readonly _saved = new Map<IBuffer, ISnapshot>();
+  private _wraps: IWrapCache | null = null;
 
   public get pen(): IDrawPen | null {
     return this._pen;
@@ -62,6 +73,7 @@ export class DrawPen {
         anchor.cacheLine -= amount;
       }
     }
+    if (this._wraps?.buffer === buffer) this._wraps.y -= amount;
   }
 
   /** Bind the `width` cells just printed at column `x` of absolute line `y`, as the pen says. */
@@ -79,7 +91,7 @@ export class DrawPen {
       handle = glyph.handles[i];
       mask = glyph.masks[i];
     } else {
-      const logical = logicalCol(buffer, y, x, cols);
+      const logical = this._logicalCol(buffer, y, x, cols);
       if (!this._anchor) this._anchor = { line: y, col: logical, cacheLine: y, cacheRows: 0 };
       row = this._rowsTo(buffer, y) + pen.offset[0];
       col = logical - this._anchor.col + pen.offset[1];
@@ -94,6 +106,31 @@ export class DrawPen {
       ext.texCol = col + i;
       line.setCellExtended(x + i, ext);
     }
+  }
+
+  /**
+   * Column `x` of line `y`, plus the width of the soft-wrapped lines before it in
+   * its logical line. The wrap count is cached, so a long logical line costs one
+   * step per line instead of a scan back per character, and it keeps counting
+   * wrapped lines that were trimmed from the top of the buffer.
+   */
+  private _logicalCol(buffer: IBuffer, y: number, x: number, cols: number): number {
+    const line = buffer.lines.get(y);
+    if (!line) return x;
+    const cache = this._wraps;
+    const valid = cache !== null && cache.buffer === buffer && cache.cols === cols;
+    let wraps: number;
+    if (!line.isWrapped) {
+      wraps = 0;
+    } else if (valid && cache.y === y && cache.line === line) {
+      wraps = cache.wraps;
+    } else if (valid && cache.y === y - 1 && cache.line === buffer.lines.get(y - 1)) {
+      wraps = cache.wraps + 1;
+    } else {
+      wraps = softWraps(buffer, y);
+    }
+    this._wraps = { buffer, line, y, cols, wraps };
+    return x + cols * wraps;
   }
 
   private _rowsTo(buffer: IBuffer, y: number): number {
@@ -121,11 +158,11 @@ export function hardLines(buffer: IBuffer, from: number, to: number): number {
   return to >= from ? n : -n;
 }
 
-/** Column `x` of line `y`, plus the width of the soft-wrapped lines before it in its logical line. */
-export function logicalCol(buffer: IBuffer, y: number, x: number, cols: number): number {
+/** The soft-wrapped lines before line `y` in its logical line, as far as the buffer still holds them. */
+export function softWraps(buffer: IBuffer, y: number): number {
   let wraps = 0;
   for (let l = y; l > 0 && buffer.lines.get(l)?.isWrapped; l--) wraps++;
-  return x + cols * wraps;
+  return wraps;
 }
 
 /** The mask test on the cell's stored background attribute (RFC 9.7.1). */
