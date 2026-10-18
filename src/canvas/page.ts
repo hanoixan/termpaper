@@ -14,11 +14,13 @@ const isBitmap = (data: unknown): data is ImageBitmap => typeof ImageBitmap !== 
 
 /**
  * A canvas page (spec 4.1, 4.2): a sandboxed iframe in `layer`, full size and
- * invisible but on screen, so the webview does not throttle it. With `transfer`,
- * it hands the page an OffscreenCanvas whose frames appear in a placeholder
- * canvas here; otherwise the page makes its own and posts ImageBitmap frames.
+ * invisible but on screen, so the webview does not throttle it. The page draws
+ * into its own OffscreenCanvas and posts each frame as an ImageBitmap; the
+ * latest one is what the compositor samples. The terminal never transfers a
+ * canvas to the page: WebView2 runs sandboxed iframes out of process
+ * (IsolateSandboxedIframes) and kills a page's renderer when handed one.
  */
-export function createIframePage(html: string, width: number, height: number, layer: HTMLElement, transfer = true): PageHandle {
+export function createIframePage(html: string, width: number, height: number, layer: HTMLElement): PageHandle {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('sandbox', 'allow-scripts');
   // Enforced on every document the frame ever loads: the page cannot navigate
@@ -28,27 +30,13 @@ export function createIframePage(html: string, width: number, height: number, la
   iframe.srcdoc = canvasDocument(html);
   layer.appendChild(iframe);
 
-  const placeholder = document.createElement('canvas');
-  placeholder.width = width;
-  placeholder.height = height;
-  let source: TexImageSource | null = null;
+  // The latest frame, sampled by the compositor; `bitmap` is it while this page
+  // still owns it, and null once a snapshot has taken it.
+  let source: ImageBitmap | null = null;
   let bitmap: ImageBitmap | null = null;
 
   iframe.addEventListener('load', () => {
-    let offscreen: OffscreenCanvas | null = null;
-    if (transfer) {
-      try {
-        offscreen = placeholder.transferControlToOffscreen();
-      } catch {
-        offscreen = null;
-      }
-    }
-    if (offscreen) {
-      source = placeholder;
-      iframe.contentWindow?.postMessage({ name: '_canvas', data: offscreen }, '*', [offscreen]);
-    } else {
-      iframe.contentWindow?.postMessage({ name: '_canvas', data: { width, height } }, '*');
-    }
+    iframe.contentWindow?.postMessage({ name: '_canvas', data: { width, height } }, '*');
   }, { once: true });
 
   return {
@@ -66,16 +54,9 @@ export function createIframePage(html: string, width: number, height: number, la
       source = data;
     },
     snapshot: async () => {
-      if (bitmap) {
-        const still = bitmap;
-        bitmap = null;
-        return still;
-      }
-      try {
-        return source ? await createImageBitmap(source as ImageBitmapSource) : null;
-      } catch {
-        return null;
-      }
+      const still = bitmap;
+      bitmap = null;
+      return still;
     },
     destroy: () => {
       iframe.remove();

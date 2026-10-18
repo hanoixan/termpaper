@@ -31,7 +31,7 @@ Sub-project B was split in two. Both halves merge into `rfc-consolidation`, whic
 | D1 | **Vendor** xterm.js 5.5 and `@xterm/addon-webgl` 0.18 as TypeScript sources, and patch them there | patch-package; a side table beside xterm; a GitHub fork now |
 | D2 | **WebGL only.** Background images move onto the WebGL renderer; the switch to the DOM renderer is removed | A second compositor for the DOM renderer; disabling canvas mode with a background image |
 | D3 | `d` and `dr` take effect through **`terminal.write('', cb)` callbacks**, at their exact place in the stream | A private CSI sequence; splitting writes |
-| D4 | Frames reach the compositor through a **transferred `OffscreenCanvas`**, with **`ImageBitmap` frames** as the fallback | `ImageBitmap` frames everywhere |
+| D4 | Frames reach the compositor as **`ImageBitmap` frames** from the page's own `OffscreenCanvas` (revised: the transferred `OffscreenCanvas` was dropped, see 4.2) | A transferred `OffscreenCanvas`, with bitmaps as the fallback |
 | D5 | Hidden pages stay **in the viewport, behind the screen**, so the webview does not throttle them | Native webview flags; both |
 | D6 | B is split into **B1 and B2** | One B; three parts |
 
@@ -238,8 +238,8 @@ When a background image is set, the patched renderer draws the default backgroun
 
 ### 4.2 Frames
 
-- **Transfer (D4).** The host creates a `<canvas>` of `w × h` that is never attached to the document, calls `transferControlToOffscreen()`, and posts the `OffscreenCanvas` to the page, transferring it. The runtime exposes it as `termpaper.canvas`. Frames the page commits appear in the host's canvas with no copy through script; the host canvas is the compositor's frame source.
-- **Fallback.** If `transferControlToOffscreen` is missing or fails, the runtime creates its own `OffscreenCanvas`, and posts `transferToImageBitmap()` after each frame, as a transfer. The latest bitmap is the frame source.
+- **Bitmap frames (D4).** The host posts the size `w × h` to the page; the runtime creates its own `OffscreenCanvas` of that size, exposes it as `termpaper.canvas`, and after each frame posts an `ImageBitmap` of it, as a transfer. The latest bitmap is the compositor's frame source.
+- **No transfer (D4 note).** The transferred `OffscreenCanvas` was dropped: WebView2 now runs sandboxed iframes out of process (`IsolateSandboxedIframes`), and posting a transferred `OffscreenCanvas` into one makes the browser kill the page's renderer. Disabling that feature would weaken the isolation of untrusted pages, so bitmap frames are the only path.
 - **Frame signals.** The runtime wraps `requestAnimationFrame` and posts `_frame` after each callback, and on `termpaper.invalidate()` (for pages that draw outside rAF). Each `_frame` bumps the canvas's frame counter.
 - **Replacing a page.** A `cv` on an existing id creates a new page and canvas; cells keep sampling the old frame until the new page's first `_frame`, then the old page is destroyed (9.2). `w`/`h` keep their old values when left out, and source rectangles outside a smaller new size are clipped.
 
@@ -365,7 +365,7 @@ Each step leaves the app working and the suites green:
 | Risk | Effect | Response |
 |---|---|---|
 | WebView2 throttles the hidden pages anyway | Frozen-looking animations | The probe runs first; if needed, move pages on-screen at 1×1 px opacity 0, or add WebView2 flags as a second guard |
-| `transferControlToOffscreen` fails for a cross-origin sandboxed frame | No zero-copy path | The `ImageBitmap` fallback, measured by the probe |
+| `transferControlToOffscreen` fails for a cross-origin sandboxed frame | No zero-copy path | Happened (out-of-process sandboxed iframes, 4.2): `ImageBitmap` frames are the only path, measured by the probe |
 | xterm's reflow or attribute handling drops `ExtendedAttrs` somewhere | Bindings lost in some edit | The binding patch tests cover every listed operation against the real core |
 | Per-cell foreground colours differ from xterm's glyph colours | Tinted glyphs mismatch neighbours | Colours come from xterm's own `CellColorResolver`; the tint self-test compares pixels |
 | The vendored code drifts from upstream fixes | Missed bug fixes | `PATCHES.md` and one-concern commits; the fork before release |

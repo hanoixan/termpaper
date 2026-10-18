@@ -7,10 +7,10 @@ export type FreezeReason = 'released' | 'scope' | 'channel' | 'limit' | 'closed'
 /** A canvas page as the host sees it: a hidden iframe (page.ts), or a test double. */
 export interface PageHandle {
   readonly window: Window | null;
-  /** What the compositor samples: the transfer placeholder, or the latest frame bitmap. */
+  /** What the compositor samples: the latest frame bitmap, null until the first. */
   readonly source: TexImageSource | null;
   post(message: unknown): void;
-  /** A `_frame` from the page; `data` is an ImageBitmap on the fallback path. */
+  /** A `_frame` from the page; `data` is the frame's ImageBitmap. */
   frame(data: unknown): void;
   /** A still copy of the current frame, for freezing. */
   snapshot(): Promise<TexImageSource | null>;

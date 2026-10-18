@@ -97,10 +97,10 @@ window.termpaper = (() => {
 
 /**
  * Canvas pages only (RFC 9.10, appendix B.3). termpaper.canvas is a Promise of
- * the page's OffscreenCanvas: transferred by the terminal, or the page's own
- * on the fallback path. Each frame is reported one animation frame after it
- * was drawn, once it has been committed; termpaper.invalidate() reports a
- * frame drawn outside requestAnimationFrame.
+ * the page's own OffscreenCanvas, made at the size the terminal sends. Each
+ * frame is posted as an ImageBitmap one animation frame after it was drawn,
+ * once it has been committed; termpaper.invalidate() reports a frame drawn
+ * outside requestAnimationFrame.
  */
 export const CANVAS_RUNTIME = `
 (() => {
@@ -108,7 +108,6 @@ export const CANVAS_RUNTIME = `
   let resolveCanvas;
   api.canvas = new Promise((resolve) => { resolveCanvas = resolve; });
   let canvas = null;
-  let fallback = false;
   let scheduled = false;
   let drawn = false;
   const raf = window.requestAnimationFrame.bind(window);
@@ -122,10 +121,6 @@ export const CANVAS_RUNTIME = `
     }
     drawn = false;
     raf(report);
-    if (!fallback) {
-      window.parent.postMessage({ type: 'termpaper', name: '_frame' }, '*');
-      return;
-    }
     createImageBitmap(canvas).then((bitmap) => {
       window.parent.postMessage({ type: 'termpaper', name: '_frame', data: bitmap }, '*', [bitmap]);
     }, () => {});
@@ -143,12 +138,7 @@ export const CANVAS_RUNTIME = `
   window.addEventListener('message', (event) => {
     const message = event.data || {};
     if (event.source !== window.parent || message.name !== '_canvas' || canvas) return;
-    if (typeof OffscreenCanvas !== 'undefined' && message.data instanceof OffscreenCanvas) {
-      canvas = message.data;
-    } else {
-      canvas = new OffscreenCanvas(message.data.width, message.data.height);
-      fallback = true;
-    }
+    canvas = new OffscreenCanvas(message.data.width, message.data.height);
     resolveCanvas(canvas);
   });
 })();

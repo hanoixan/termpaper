@@ -960,7 +960,7 @@ Internal messages, all with names beginning with `_`, are never relayed:
 
 Canvas pages (`src/canvas/`) differ as follows:
 - Their content policy is `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'`, with `sandbox="allow-scripts"`.
-- `termpaper.canvas` is a Promise of an `OffscreenCanvas`, transferred to the page, or of the page's own canvas with `ImageBitmap` frames as the fallback.
+- `termpaper.canvas` is a Promise of the page's own `OffscreenCanvas`, of the canvas's size; the runtime sends the terminal each frame as an `ImageBitmap`.
 - `termpaper.invalidate()` asks for a frame drawn outside `requestAnimationFrame`.
 - The internal messages `_canvas` and `_frame` carry the canvas and its frames.
 - `drawHTML` and blob access are planned for B2.

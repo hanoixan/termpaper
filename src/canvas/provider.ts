@@ -35,7 +35,7 @@ export interface ITextureProvider {
 
 /**
  * Hands the renderer the definitions cells are bound to. A texture whose
- * canvas has not drawn a frame yet (a loaded page's placeholder is not one), or was discarded, is undefined: its cells show
+ * canvas has not drawn a frame yet (a source alone is not one), or was discarded, is undefined: its cells show
  * their own text and colours (RFC 9.8; review focus 1).
  */
 export class TextureProvider implements ITextureProvider, CanvasNotify {

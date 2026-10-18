@@ -22,62 +22,109 @@ describe('canvas pages', () => {
       atInsert = (node as unknown as Element).getAttribute('csp');
       return append(node);
     });
-    createIframePage('<p>', 8, 8, layer, false);
+    createIframePage('<p>', 8, 8, layer);
     expect(atInsert).toBe(CANVAS_POLICY);
     expect(layer.querySelector('iframe')!.getAttribute('csp')).toBe(CANVAS_POLICY);
   });
 
-  it('is a sandboxed iframe that, without transfer, asks the page to make its own canvas', () => {
+  it('is a sandboxed iframe that asks the page to make its own canvas, and never transfers one', () => {
+    // Out-of-process sandboxed iframes (WebView2 IsolateSandboxedIframes) kill the
+    // page's renderer when handed a transferred OffscreenCanvas.
+    const transfer = vi.fn();
+    (HTMLCanvasElement.prototype as any).transferControlToOffscreen = transfer;
+    try {
+      const layer = document.createElement('div');
+      document.body.appendChild(layer);
+      const page = createIframePage('<p>', 64, 32, layer);
+      const frame = layer.querySelector('iframe')!;
+      expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+      const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+      frame.dispatchEvent(new Event('load'));
+      expect(transfer).not.toHaveBeenCalled();
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledWith({ name: '_canvas', data: { width: 64, height: 32 } }, '*');
+      expect(page.source).toBeNull();
+      page.destroy();
+      expect(layer.querySelector('iframe')).toBeNull();
+    } finally {
+      delete (HTMLCanvasElement.prototype as any).transferControlToOffscreen;
+    }
+  });
+
+  it('samples the latest frame bitmap the page posts, closing the one before', () => {
+    class BitmapStub { close = vi.fn(); }
+    vi.stubGlobal('ImageBitmap', BitmapStub);
     const layer = document.createElement('div');
     document.body.appendChild(layer);
-    const page = createIframePage('<p>', 64, 32, layer, false);
-    const frame = layer.querySelector('iframe')!;
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
-    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
-    frame.dispatchEvent(new Event('load'));
-    expect(post).toHaveBeenCalledWith({ name: '_canvas', data: { width: 64, height: 32 } }, '*');
-    expect(page.source).toBeNull();
+    const page = createIframePage('<p>', 8, 8, layer);
+    const first = new BitmapStub();
+    const second = new BitmapStub();
+    page.frame(first);
+    expect(page.source).toBe(first);
+    page.frame(second);
+    expect(first.close).toHaveBeenCalled();
+    expect(page.source).toBe(second);
+    page.frame(undefined);
+    expect(page.source).toBe(second);
     page.destroy();
-    expect(layer.querySelector('iframe')).toBeNull();
+    vi.unstubAllGlobals();
   });
 });
 
+/** The runtime in this window, as a canvas page: OffscreenCanvas and createImageBitmap are stubs. */
+function canvasRuntime() {
+  class OffscreenCanvasStub { constructor(public width: number, public height: number) {} }
+  vi.stubGlobal('OffscreenCanvas', OffscreenCanvasStub);
+  const bitmaps: { from: unknown }[] = [];
+  vi.stubGlobal('createImageBitmap', (from: unknown) => {
+    const bitmap = { from };
+    bitmaps.push(bitmap);
+    return Promise.resolve(bitmap);
+  });
+  new Function(TERMPAPER_RUNTIME + CANVAS_RUNTIME)();
+  return { api: (window as any).termpaper, OffscreenCanvasStub, bitmaps };
+}
+
 describe('CANVAS_RUNTIME', () => {
-  it('hands the transferred canvas to termpaper.canvas, and reports frames one animation frame later', async () => {
-    class OffscreenCanvasStub { width = 4; height = 4; }
-    vi.stubGlobal('OffscreenCanvas', OffscreenCanvasStub);
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('makes the page its own OffscreenCanvas of the size the terminal sends, as termpaper.canvas', async () => {
+    const { api, OffscreenCanvasStub } = canvasRuntime();
+    window.dispatchEvent(new MessageEvent('message', { data: { name: '_canvas', data: { width: 64, height: 32 } }, source: window }));
+    const canvas = await api.canvas;
+    expect(canvas).toBeInstanceOf(OffscreenCanvasStub);
+    expect([canvas.width, canvas.height]).toEqual([64, 32]);
+  });
+
+  it('posts each frame as a transferred ImageBitmap, one animation frame after it was drawn', async () => {
     const frames: (() => void)[] = [];
     vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { frames.push(cb); return frames.length; });
     const post = vi.spyOn(window, 'postMessage');
-    new Function(TERMPAPER_RUNTIME + CANVAS_RUNTIME)();
-    const api = (window as any).termpaper;
-    const canvas = new OffscreenCanvasStub();
-    window.dispatchEvent(new MessageEvent('message', { data: { name: '_canvas', data: canvas }, source: window }));
-    expect(await api.canvas).toBe(canvas);
+    const { api, bitmaps } = canvasRuntime();
+    window.dispatchEvent(new MessageEvent('message', { data: { name: '_canvas', data: { width: 4, height: 4 } }, source: window }));
+    const canvas = await api.canvas;
     window.requestAnimationFrame(() => {});
     frames.shift()!();
-    expect(post).not.toHaveBeenCalledWith({ type: 'termpaper', name: '_frame' }, '*');
+    await Promise.resolve();
+    expect(bitmaps).toHaveLength(0);
     frames.shift()!();
-    expect(post).toHaveBeenCalledWith({ type: 'termpaper', name: '_frame' }, '*');
-    vi.unstubAllGlobals();
+    await Promise.resolve();
+    expect(bitmaps).toEqual([{ from: canvas }]);
+    expect(post).toHaveBeenCalledWith({ type: 'termpaper', name: '_frame', data: bitmaps[0] }, '*', [bitmaps[0]]);
   });
 
   it('reports a frame on every animation frame while the page draws on every one, and stops when it stops', async () => {
-    class OffscreenCanvasStub { width = 4; height = 4; }
-    vi.stubGlobal('OffscreenCanvas', OffscreenCanvasStub);
     let queue: ((t: number) => void)[] = [];
     vi.stubGlobal('requestAnimationFrame', (cb: (t: number) => void) => { queue.push(cb); return queue.length; });
     const tick = () => { const run = queue; queue = []; for (const cb of run) cb(0); };
-    const post = vi.spyOn(window, 'postMessage');
-    new Function(TERMPAPER_RUNTIME + CANVAS_RUNTIME)();
-    const api = (window as any).termpaper;
-    window.dispatchEvent(new MessageEvent('message', { data: { name: '_canvas', data: new OffscreenCanvasStub() }, source: window }));
-    await api.canvas;
+    const { api, bitmaps } = canvasRuntime();
+    window.dispatchEvent(new MessageEvent('message', { data: { name: '_canvas', data: { width: 4, height: 4 } }, source: window }));
+    const canvas = await api.canvas;
     let drawing = true;
     const draw = () => { if (drawing) window.requestAnimationFrame(draw); };
     window.requestAnimationFrame(draw);
     tick();
-    const reports = () => post.mock.calls.filter(([m]) => (m as any)?.name === '_frame').length;
+    const reports = () => bitmaps.filter((b) => b.from === canvas).length;
     const before = reports();
     for (let i = 0; i < 10; i++) tick();
     expect(reports() - before).toBe(10);
@@ -85,7 +132,6 @@ describe('CANVAS_RUNTIME', () => {
     for (let i = 0; i < 3; i++) tick();
     expect(reports() - before).toBe(11);
     expect(queue).toHaveLength(0);
-    vi.unstubAllGlobals();
   });
 });
 
@@ -103,19 +149,18 @@ describe('page runtimes', () => {
   }
 
   it('take _canvas only from the parent window, never from a sibling page', async () => {
-    class OffscreenCanvasStub { width = 4; height = 4; }
+    class OffscreenCanvasStub { constructor(public width: number, public height: number) {} }
     vi.stubGlobal('OffscreenCanvas', OffscreenCanvasStub);
     new Function(TERMPAPER_RUNTIME + CANVAS_RUNTIME)();
     const api = (window as any).termpaper;
     let got: unknown = null;
     api.canvas.then((c: unknown) => { got = c; });
-    const spoof = new OffscreenCanvasStub();
-    window.dispatchEvent(new MessageEvent('message', { data: { name: '_canvas', data: spoof }, source: sibling() }));
+    window.dispatchEvent(new MessageEvent('message', { data: { name: '_canvas', data: { width: 1, height: 1 } }, source: sibling() }));
     await Promise.resolve();
     expect(got).toBeNull();
-    const real = new OffscreenCanvasStub();
-    window.dispatchEvent(new MessageEvent('message', { data: { name: '_canvas', data: real }, source: window.parent }));
-    expect(await api.canvas).toBe(real);
+    window.dispatchEvent(new MessageEvent('message', { data: { name: '_canvas', data: { width: 8, height: 6 } }, source: window.parent }));
+    const canvas = await api.canvas;
+    expect([canvas.width, canvas.height]).toEqual([8, 6]);
   });
 
   it('deliver host messages and _capture only from the parent window', () => {

@@ -35,7 +35,7 @@ export class FakePage implements PageHandle {
   }
 }
 
-/** `placeholder`: pages have a source from the start, as an iframe page does once loaded (page.ts). */
+/** `placeholder`: pages have a source before their first frame, which the provider must not take for one. */
 export function fakeFactory(placeholder = false): { factory: PageFactory; pages: FakePage[] } {
   const pages: FakePage[] = [];
   const factory: PageFactory = (html, width, height) => {
