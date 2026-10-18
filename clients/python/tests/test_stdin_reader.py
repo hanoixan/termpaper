@@ -1,5 +1,11 @@
 import io
+import os
+import subprocess
+import sys
 import time
+from pathlib import Path
+
+import pytest
 
 from termpaper.stdin_reader import StdinReader
 
@@ -25,3 +31,30 @@ def test_non_matching_soh_is_ignored():
 
 def test_soh_inside_a_broken_header_restarts_it():
     assert read_all("\x0113\x011338;hb\x07") == ["hb"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows stdin reader shutdown")
+def test_exit_with_blocked_reader_does_not_abort_interpreter():
+    # stdin stays open and is never written: the reader thread stays blocked in a read.
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    child = """
+import time
+from termpaper.stdin_reader import StdinReader
+r = StdinReader(lambda b: None)
+r.start()
+time.sleep(0.3)
+r.stop()
+"""
+    env = dict(os.environ, PYTHONPATH=src)
+    p = subprocess.Popen([sys.executable, "-c", child], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    try:
+        # Not communicate(): it closes stdin, which would end the blocked read.
+        p.wait(timeout=30)
+        err = p.stderr.read()
+    finally:
+        p.stdin.close()
+        p.stdout.close()
+        p.stderr.close()
+    assert b"Fatal Python error" not in err
+    assert p.returncode == 0

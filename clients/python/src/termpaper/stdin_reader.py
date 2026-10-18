@@ -99,7 +99,9 @@ class StdinReader:
             return self._stdin.read(1)
         try:
             if sys.platform == "win32":
-                data = sys.stdin.buffer.read(1)
+                # The raw stream: a buffered read holds the BufferedReader lock while blocked,
+                # and interpreter shutdown aborts when it cannot take that lock.
+                data = sys.stdin.buffer.raw.read(1)
                 return data.decode("latin-1") if data else ""
             return sys.stdin.read(1)
         except (IOError, OSError):
