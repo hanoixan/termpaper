@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CanvasHost, HostEvents } from '../../src/canvas/host';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CanvasHost, FIRST_FRAME_MS, HostEvents } from '../../src/canvas/host';
 import { fakeFactory, fromPage, tick } from './fakes';
 
 function setup(limits = { live: 8, frozenBytes: 1 << 28 }) {
@@ -73,8 +73,9 @@ describe('CanvasHost', () => {
   });
 
   it('past the frozen budget, discards what no texture uses, then the oldest', async () => {
-    const { host, events } = setup({ live: 8, frozenBytes: 1000 });
+    const { host, events, pages } = setup({ live: 8, frozenBytes: 1000 });
     const records = [host.create('a', 10, 10), host.create('b', 10, 10), host.create('c', 10, 10)];
+    for (const page of pages) fromPage(page, '_frame');
     for (const r of records) host.freeze(r, 'released');
     await tick();
     expect(host.frozenBytes()).toBe(1200);
@@ -85,5 +86,60 @@ describe('CanvasHost', () => {
     expect(records.map((r) => r.state)).toEqual(['discarded', 'discarded', 'frozen']);
     expect(records[2].source).toEqual({ still: 'c' });
     expect(records[0].source).toBeNull();
+  });
+
+  describe('freezing before the first frame (a program that draws once and exits)', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    /** A page whose still is whatever it last drew. */
+    function waiting() {
+      const t = setup();
+      const record = t.host.create('a', 4, 4);
+      const page = t.pages[0];
+      page.snapshot = vi.fn(() => Promise.resolve(page.source));
+      t.host.freeze(record, 'scope');
+      return { ...t, record, page };
+    }
+
+    it('waits for the first frame, takes the still from it and destroys the page', async () => {
+      const { record, page, events } = waiting();
+      expect(record.state).toBe('frozen');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(page.snapshot).not.toHaveBeenCalled();
+      expect(page.destroyed).toBe(false);
+      fromPage(page, 'click', { x: 1 });
+      fromPage(page, '_frame');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events.message).not.toHaveBeenCalled();
+      expect(record.still).toEqual({ placeholder: 'a' });
+      expect(page.destroyed).toBe(true);
+      expect(record.source).toEqual({ placeholder: 'a' });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it(`gives up after ${FIRST_FRAME_MS} ms: frozen with no still`, async () => {
+      const { record, page } = waiting();
+      await vi.advanceTimersByTimeAsync(FIRST_FRAME_MS - 1);
+      expect(page.destroyed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(record.state).toBe('frozen');
+      expect(record.still).toBeNull();
+      expect(record.source).toBeNull();
+      expect(page.destroyed).toBe(true);
+      expect(page.snapshot).not.toHaveBeenCalled();
+    });
+
+    it('cleans up when disposed during the wait', async () => {
+      const { host, record, page } = waiting();
+      host.dispose();
+      expect(page.destroyed).toBe(true);
+      expect(record.state).toBe('discarded');
+      expect(vi.getTimerCount()).toBe(0);
+      fromPage(page, '_frame');
+      await vi.advanceTimersByTimeAsync(FIRST_FRAME_MS);
+      expect(record.still).toBeNull();
+      expect(page.snapshot).not.toHaveBeenCalled();
+    });
   });
 });

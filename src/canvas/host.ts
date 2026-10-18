@@ -35,6 +35,12 @@ export interface HostEvents {
 export const LIVE_CANVASES = 8;
 /** Frozen images per pane, counted as w × h × 4 (spec 4.4). */
 export const FROZEN_BYTES = 256 * 1024 * 1024;
+/**
+ * How long a canvas frozen before its first frame waits for one. A program
+ * that draws once and exits ends its scope before the page has loaded and
+ * drawn; RFC 9.8 freezes a canvas showing its last frame, so wait for it.
+ */
+export const FIRST_FRAME_MS = 2000;
 
 export class CanvasRecord implements CanvasRef {
   frame = 0;
@@ -63,6 +69,8 @@ export class CanvasRecord implements CanvasRef {
 export class CanvasHost {
   private readonly records = new Set<CanvasRecord>();
   private nextId = 1;
+  /** Canvases frozen before their first frame, until it arrives: ends the wait. */
+  private readonly awaitingFirst = new Map<CanvasRecord, () => void>();
   private readonly onMessage = (event: MessageEvent) => this.message(event);
 
   constructor(
@@ -104,7 +112,11 @@ export class CanvasHost {
     const page = record.page;
     this.events.frozen(record, reason);
     this.events.changed();
-    void (page ? page.snapshot() : Promise.resolve(null)).then((still) => {
+    const ready = page && record.frame === 0 ? this.firstFrame(record) : Promise.resolve();
+    void ready.then(() => {
+      if (record.state !== 'frozen' || !page || record.frame === 0) return null;
+      return page.snapshot();
+    }).then((still) => {
       if (record.state !== 'frozen') return;
       record.still = still;
       page?.destroy();
@@ -117,6 +129,7 @@ export class CanvasHost {
   discard(record: CanvasRecord): void {
     if (record.state === 'discarded') return;
     record.state = 'discarded';
+    this.awaitingFirst.get(record)?.();
     if (typeof ImageBitmap !== 'undefined' && record.still instanceof ImageBitmap) record.still.close();
     record.still = null;
     record.page?.destroy();
@@ -151,7 +164,20 @@ export class CanvasHost {
     const data = event.data as { type?: unknown; name?: unknown; data?: unknown } | null;
     if (!data || data.type !== 'termpaper' || typeof data.name !== 'string') return;
     for (const record of this.records) {
-      if (record.state !== 'live') continue;
+      if (record.state !== 'live') {
+        // A canvas frozen before its first frame takes that frame and nothing
+        // else: its scope has ended.
+        const end = this.awaitingFirst.get(record);
+        if (end && record.page && event.source === record.page.window) {
+          if (data.name === '_frame') {
+            record.page.frame(data.data);
+            record.frame++;
+            end();
+          }
+          return;
+        }
+        continue;
+      }
       if (record.next && event.source === record.next.page.window) {
         if (data.name === '_frame') this.swap(record, data.data);
         return;
@@ -166,6 +192,19 @@ export class CanvasHost {
       }
       return;
     }
+  }
+
+  /** Resolves at the record's first frame, after FIRST_FRAME_MS, or when it is discarded. */
+  private firstFrame(record: CanvasRecord): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => end(), FIRST_FRAME_MS);
+      const end = () => {
+        clearTimeout(timer);
+        this.awaitingFirst.delete(record);
+        resolve();
+      };
+      this.awaitingFirst.set(record, end);
+    });
   }
 
   private swap(record: CanvasRecord, data: unknown): void {
