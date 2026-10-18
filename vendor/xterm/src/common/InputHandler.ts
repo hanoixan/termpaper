@@ -574,6 +574,7 @@ export class InputHandler extends Disposable implements IInputHandler {
           if (this._activeBuffer.y === this._activeBuffer.scrollBottom + 1) {
             this._activeBuffer.y--;
             this._bufferService.scroll(this._eraseAttrData(), true);
+            this._penRegionScrolled(-1);  // Termpaper canvas mode (RFC 9.7.3)
           } else {
             if (this._activeBuffer.y >= this._bufferService.rows) {
               this._activeBuffer.y = this._bufferService.rows - 1;
@@ -733,6 +734,7 @@ export class InputHandler extends Disposable implements IInputHandler {
     if (this._activeBuffer.y === this._activeBuffer.scrollBottom + 1) {
       this._activeBuffer.y--;
       this._bufferService.scroll(this._eraseAttrData());
+      this._penRegionScrolled(-1);  // Termpaper canvas mode (RFC 9.7.3)
     } else if (this._activeBuffer.y >= this._bufferService.rows) {
       this._activeBuffer.y = this._bufferService.rows - 1;
     } else {
@@ -2713,6 +2715,17 @@ export class InputHandler extends Disposable implements IInputHandler {
   }
 
   /**
+   * Termpaper canvas mode (RFC 9.7.3): the scroll region scrolled up (−1) or down (+1)
+   * in place. A scroll up with no top margin instead pushes a line into the
+   * scrollback, so the cursor's absolute line moves and nothing need be done.
+   */
+  private _penRegionScrolled(amount: -1 | 1): void {
+    const buffer = this._activeBuffer;
+    if (amount < 0 && buffer.scrollTop === 0) return;
+    this._drawPen.regionScrolled(buffer, buffer.ybase + buffer.scrollTop, buffer.ybase + buffer.scrollBottom, amount);
+  }
+
+  /**
    * Termpaper canvas mode, `dr` (RFC 9.5): `rows` rows of `cols` spaces with the
    * current pen. After each row the cursor does CR, LF (scrolling as needed) and
    * returns to the starting column, as if those had been sent.
@@ -3276,6 +3289,7 @@ export class InputHandler extends Disposable implements IInputHandler {
     if (this._activeBuffer.y === this._activeBuffer.scrollBottom + 1) {
       this._activeBuffer.y--;
       this._bufferService.scroll(this._eraseAttrData());
+      this._penRegionScrolled(-1);  // Termpaper canvas mode (RFC 9.7.3)
     } else if (this._activeBuffer.y >= this._bufferService.rows) {
       this._activeBuffer.y = this._bufferService.rows - 1;
     }
@@ -3317,6 +3331,7 @@ export class InputHandler extends Disposable implements IInputHandler {
       this._activeBuffer.lines.shiftElements(this._activeBuffer.ybase + this._activeBuffer.y, scrollRegionHeight, 1);
       this._activeBuffer.lines.set(this._activeBuffer.ybase + this._activeBuffer.y, this._activeBuffer.getBlankLine(this._eraseAttrData()));
       this._dirtyRowTracker.markRangeDirty(this._activeBuffer.scrollTop, this._activeBuffer.scrollBottom);
+      this._penRegionScrolled(1);  // Termpaper canvas mode (RFC 9.7.3)
     } else {
       this._activeBuffer.y--;
       this._restrictCursor(); // quickfix to not run out of bounds

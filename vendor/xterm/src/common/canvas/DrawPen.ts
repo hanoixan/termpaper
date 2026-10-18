@@ -76,6 +76,23 @@ export class DrawPen {
     if (this._wraps?.buffer === buffer) this._wraps.y -= amount;
   }
 
+  /**
+   * Termpaper canvas mode (RFC 9.7.3): absolute lines `top` to `bottom` of `buffer`,
+   * the active buffer, moved by `amount` inside a scroll region (up −1, down +1)
+   * without the cursor's absolute line changing. The pen's lines move with them,
+   * so the next line printed counts as a line move.
+   */
+  public regionScrolled(buffer: IBuffer, top: number, bottom: number, amount: number): void {
+    const shift = (line: number): number => (line >= top && line <= bottom ? line + amount : line);
+    for (const anchor of [this._anchor, this._saved.get(buffer)?.anchor]) {
+      if (anchor) {
+        anchor.line = shift(anchor.line);
+        anchor.cacheLine = shift(anchor.cacheLine);
+      }
+    }
+    if (this._wraps?.buffer === buffer) this._wraps.y = shift(this._wraps.y);
+  }
+
   /** Bind the `width` cells just printed at column `x` of absolute line `y`, as the pen says. */
   public stamp(buffer: IBuffer, line: IBufferLine, y: number, x: number, width: number, code: number, attr: IAttributeData, cols: number): void {
     const pen = this._pen;
