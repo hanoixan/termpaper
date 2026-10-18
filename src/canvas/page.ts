@@ -15,10 +15,15 @@ const isBitmap = (data: unknown): data is ImageBitmap => typeof ImageBitmap !== 
 /**
  * A canvas page (spec 4.1, 4.2): a sandboxed iframe in `layer`, full size and
  * invisible but on screen, so the webview does not throttle it. The page draws
- * into its own OffscreenCanvas and posts each frame as an ImageBitmap; the
- * latest one is what the compositor samples. The terminal never transfers a
- * canvas to the page: WebView2 runs sandboxed iframes out of process
- * (IsolateSandboxedIframes) and kills a page's renderer when handed one.
+ * into its own OffscreenCanvas and posts each frame as an ImageBitmap. The
+ * terminal never transfers a canvas to the page: WebView2 runs sandboxed
+ * iframes out of process (IsolateSandboxedIframes) and kills a page's renderer
+ * when handed one.
+ *
+ * Each frame is copied into `surface`, which the compositor samples: WebGL
+ * ignores UNPACK_PREMULTIPLY_ALPHA_WEBGL for an ImageBitmap, and Chromium's
+ * are premultiplied, so uploaded as is their half-transparent pixels would be
+ * premultiplied twice. A canvas is uploaded with straight alpha.
  */
 export function createIframePage(html: string, width: number, height: number, layer: HTMLElement): PageHandle {
   const iframe = document.createElement('iframe');
@@ -30,10 +35,11 @@ export function createIframePage(html: string, width: number, height: number, la
   iframe.srcdoc = canvasDocument(html);
   layer.appendChild(iframe);
 
-  // The latest frame, sampled by the compositor; `bitmap` is it while this page
-  // still owns it, and null once a snapshot has taken it.
-  let source: ImageBitmap | null = null;
-  let bitmap: ImageBitmap | null = null;
+  // Never attached to the document; null until the page's first frame.
+  const surface = document.createElement('canvas');
+  surface.width = width;
+  surface.height = height;
+  let drawn = false;
 
   iframe.addEventListener('load', () => {
     iframe.contentWindow?.postMessage({ name: '_canvas', data: { width, height } }, '*');
@@ -44,24 +50,36 @@ export function createIframePage(html: string, width: number, height: number, la
       return iframe.contentWindow;
     },
     get source() {
-      return source;
+      return drawn ? surface : null;
     },
     post: (message) => iframe.contentWindow?.postMessage(message, '*'),
     frame: (data) => {
       if (!isBitmap(data)) return;
-      bitmap?.close();
-      bitmap = data;
-      source = data;
+      // A page that resizes its canvas resizes what is sampled.
+      if (surface.width !== data.width || surface.height !== data.height) {
+        surface.width = data.width;
+        surface.height = data.height;
+      }
+      const g = surface.getContext('2d');
+      if (g) {
+        g.clearRect(0, 0, surface.width, surface.height);
+        g.drawImage(data, 0, 0);
+        drawn = true;
+      }
+      data.close();
     },
     snapshot: async () => {
-      const still = bitmap;
-      bitmap = null;
+      if (!drawn) return null;
+      const still = document.createElement('canvas');
+      still.width = surface.width;
+      still.height = surface.height;
+      const g = still.getContext('2d');
+      if (!g) return null;
+      g.drawImage(surface, 0, 0);
       return still;
     },
     destroy: () => {
       iframe.remove();
-      bitmap?.close();
-      bitmap = null;
     },
   };
 }

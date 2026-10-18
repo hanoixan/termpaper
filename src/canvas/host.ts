@@ -7,7 +7,7 @@ export type FreezeReason = 'released' | 'scope' | 'channel' | 'limit' | 'closed'
 /** A canvas page as the host sees it: a hidden iframe (page.ts), or a test double. */
 export interface PageHandle {
   readonly window: Window | null;
-  /** What the compositor samples: the latest frame bitmap, null until the first. */
+  /** What the compositor samples: a canvas holding the latest frame, null until the first. */
   readonly source: TexImageSource | null;
   post(message: unknown): void;
   /** A `_frame` from the page; `data` is the frame's ImageBitmap. */

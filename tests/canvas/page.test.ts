@@ -51,23 +51,68 @@ describe('canvas pages', () => {
     }
   });
 
-  it('samples the latest frame bitmap the page posts, closing the one before', () => {
-    class BitmapStub { close = vi.fn(); }
+  /** 2D contexts that record what was drawn (jsdom has no canvas). */
+  function recordingContexts() {
+    const drawn = new Map<HTMLCanvasElement, unknown[][]>();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+      const canvas = this;
+      const calls = drawn.get(canvas) ?? [];
+      drawn.set(canvas, calls);
+      return {
+        clearRect: (...a: unknown[]) => calls.push(['clearRect', ...a]),
+        drawImage: (...a: unknown[]) => calls.push(['drawImage', ...a]),
+      } as unknown as RenderingContext;
+    } as any);
+    return drawn;
+  }
+
+  it('copies each frame bitmap into a canvas the compositor samples, closing the bitmap, so alpha is uploaded unpremultiplied', () => {
+    // WebGL ignores UNPACK_PREMULTIPLY_ALPHA_WEBGL for an ImageBitmap, and
+    // Chromium's are premultiplied: uploaded as is, half-transparent pixels darken.
+    class BitmapStub { close = vi.fn(); constructor(public width: number, public height: number) {} }
     vi.stubGlobal('ImageBitmap', BitmapStub);
+    const drawn = recordingContexts();
     const layer = document.createElement('div');
     document.body.appendChild(layer);
     const page = createIframePage('<p>', 8, 8, layer);
-    const first = new BitmapStub();
-    const second = new BitmapStub();
+    expect(page.source).toBeNull();
+    const first = new BitmapStub(8, 8);
     page.frame(first);
-    expect(page.source).toBe(first);
-    page.frame(second);
+    const surface = page.source as HTMLCanvasElement;
+    expect(surface).toBeInstanceOf(HTMLCanvasElement);
+    expect([surface.width, surface.height]).toEqual([8, 8]);
+    expect(drawn.get(surface)).toEqual([['clearRect', 0, 0, 8, 8], ['drawImage', first, 0, 0]]);
     expect(first.close).toHaveBeenCalled();
-    expect(page.source).toBe(second);
+    // A page that resizes its canvas resizes what is sampled (texel clamping past it).
+    const second = new BitmapStub(4, 2);
+    page.frame(second);
+    expect(page.source).toBe(surface);
+    expect([surface.width, surface.height]).toEqual([4, 2]);
     page.frame(undefined);
-    expect(page.source).toBe(second);
+    expect(page.source).toBe(surface);
     page.destroy();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('freezes to a canvas copy of the last frame, which later frames do not change', async () => {
+    class BitmapStub { close = vi.fn(); constructor(public width: number, public height: number) {} }
+    vi.stubGlobal('ImageBitmap', BitmapStub);
+    const drawn = recordingContexts();
+    const layer = document.createElement('div');
+    document.body.appendChild(layer);
+    const page = createIframePage('<p>', 8, 8, layer);
+    expect(await page.snapshot()).toBeNull();
+    page.frame(new BitmapStub(8, 6));
+    const surface = page.source as HTMLCanvasElement;
+    const still = (await page.snapshot()) as HTMLCanvasElement;
+    expect(still).toBeInstanceOf(HTMLCanvasElement);
+    expect(still).not.toBe(surface);
+    expect([still.width, still.height]).toEqual([8, 6]);
+    expect(drawn.get(still)).toEqual([['drawImage', surface, 0, 0]]);
+    page.destroy();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 });
 

@@ -8,7 +8,8 @@ const centre = (pane: TestPane, col: number, row: number) =>
 
 /**
  * Over the transparent default background (a background image), a
- * half-transparent texture pixel leaves alpha ≈ its own, not its square.
+ * half-transparent texture pixel leaves alpha ≈ its own, not its square, and
+ * its colour premultiplied once: rgba(255,0,0,0.5) is ≈ 128,0,0,128.
  */
 export async function textureAlpha(): Promise<SceneResult> {
   const pane = await makeTestPane(20, 4);
@@ -38,8 +39,8 @@ export async function textureAlpha(): Promise<SceneResult> {
     pane.terminal.refresh(0, pane.terminal.rows - 1);
     await nextFrames(2);
     const pixel = read();
-    const passed = Math.abs(pixel[3] - 128) <= 8;
-    const detail = `pixel ${pixel} (alpha 128 wanted, 64 is alpha squared); before the clear ${settled}, cleared ${cleared}`;
+    const passed = Math.abs(pixel[3] - 128) <= 8 && Math.abs(pixel[0] - 128) <= 8;
+    const detail = `pixel ${pixel} (128,0,0,128 wanted; 64 is alpha squared, or red premultiplied twice); before the clear ${settled}, cleared ${cleared}`;
     return { name: 'textureAlpha', passed, detail };
   } finally {
     pane.dispose();
