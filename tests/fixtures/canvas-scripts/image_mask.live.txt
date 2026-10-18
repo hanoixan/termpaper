@@ -1,0 +1,13 @@
+]1338;sc;k=00M4hW;hEXPECT: a coloured image (circles, shapes, TERMPAPER) visible only inside the blue ellipse; the dots and the label stay plain text.
+]1338;cv;k=1;v=1;w=640;h=360:PHNjcmlwdD50ZXJtcGFwZXIuY2FudmFzLnRoZW4oKGMpID0+IHsgY29uc3QgZyA9IGMuZ2V0Q29udGV4dCgnMmQnKTsKCiAgY29uc3QgZ3JhZCA9IGcuY3JlYXRlTGluZWFyR3JhZGllbnQoMCwgMCwgNjQwLCAzNjApOwogIGdyYWQuYWRkQ29sb3JTdG9wKDAsICcjMWIzYThhJyk7IGdyYWQuYWRkQ29sb3JTdG9wKDAuNSwgJyNjMDM5OGEnKTsgZ3JhZC5hZGRDb2xvclN0b3AoMSwgJyNmNGE2M2EnKTsKICBnLmZpbGxTdHlsZSA9IGdyYWQ7IGcuZmlsbFJlY3QoMCwgMCwgNjQwLCAzNjApOwogIGcuc3Ryb2tlU3R5bGUgPSAncmdiYSgyNTUsMjU1LDI1NSwwLjM1KSc7IGcubGluZVdpZHRoID0gMTsKICBmb3IgKGxldCB4ID0gMDsgeCA8PSA2NDA7IHggKz0gNDApIHsgZy5iZWdpblBhdGgoKTsgZy5tb3ZlVG8oeCwgMCk7IGcubGluZVRvKHgsIDM2MCk7IGcuc3Ryb2tlKCk7IH0KICBmb3IgKGxldCB5ID0gMDsgeSA8PSAzNjA7IHkgKz0gNDApIHsgZy5iZWdpblBhdGgoKTsgZy5tb3ZlVG8oMCwgeSk7IGcubGluZVRvKDY0MCwgeSk7IGcuc3Ryb2tlKCk7IH0KICBmb3IgKGxldCByID0gMTUwOyByID4gMDsgciAtPSAzMCkgewogICAgZy5maWxsU3R5bGUgPSAociAvIDMwKSAlIDIgPyAnI2ZmZmZmZicgOiAnI2Q0MjAyYSc7CiAgICBnLmJlZ2luUGF0aCgpOyBnLmFyYygzMjAsIDE4MCwgciwgMCwgNyk7IGcuZmlsbCgpOwogIH0KICBnLmZpbGxTdHlsZSA9ICcjMmVjYzcxJzsgZy5maWxsUmVjdCgzMCwgMzAsIDEyMCwgODApOwogIGcuZmlsbFN0eWxlID0gJyNmMWM0MGYnOyBnLmJlZ2luUGF0aCgpOyBnLm1vdmVUbyg1NjAsIDQwKTsgZy5saW5lVG8oNjIwLCAxNTApOyBnLmxpbmVUbyg1MDAsIDE1MCk7IGcuZmlsbCgpOwogIGcuZmlsbFN0eWxlID0gJyMwMDAnOyBnLmZvbnQgPSAnYm9sZCA1NnB4IHNhbnMtc2VyaWYnOyBnLnRleHRBbGlnbiA9ICdjZW50ZXInOwogIGcuZmlsbFRleHQoJ1RFUk1QQVBFUicsIDMyMCwgMjAwKTsgZy5mb250ID0gJzI0cHggc2Fucy1zZXJpZic7IGcuZmlsbFRleHQoJzY0MCB4IDM2MCBjYW52YXMnLCAzMjAsIDM0MCk7CiAgdGVybXBhcGVyLmludmFsaWRhdGUoKTsKCn0pOzwvc2NyaXB0Pg==]1338;td;k=1;t=1;v=1;r=10;c=40;m=4]1338;d;k=1;t=1........................................[0m
+........[44m                        [49m........[0m
+....[44m                                [49m....[0m
+..[44m                                    [49m..[0m
+.[44m             [49m[ not blue ][44m             [49m.[0m
+.[44m                                      [49m.[0m
+..[44m                                    [49m..[0m
+....[44m                                [49m....[0m
+........[44m                        [49m........[0m
+........................................[0m
+]1338;d;k=1(end of check)
+]1338;sc;k=1;x

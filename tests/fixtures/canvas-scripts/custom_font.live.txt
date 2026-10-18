@@ -1,0 +1,5 @@
+]1338;sc;k=00hnCm;hEXPECT: the 'Custom' line is in a hollow outline font; 'world' is red, the rest in the normal text colour.
+Plain:  Hello, world
+]1338;cv;k=1;v=5;w=288;h=576:PHNjcmlwdD50ZXJtcGFwZXIuY2FudmFzLnRoZW4oKGMpID0+IHsgY29uc3QgZyA9IGMuZ2V0Q29udGV4dCgnMmQnKTsKCiAgZy5saW5lV2lkdGggPSAyLjU7IGcubGluZUpvaW4gPSAncm91bmQnOyBnLnN0cm9rZVN0eWxlID0gJyNmZmYnOwogIGcuZm9udCA9ICdib2xkIDMwcHggc2Fucy1zZXJpZic7IGcudGV4dEFsaWduID0gJ2NlbnRlcic7IGcudGV4dEJhc2VsaW5lID0gJ21pZGRsZSc7CiAgZm9yIChsZXQgayA9IDMzOyBrIDwgMTI3OyBrKyspIHsKICAgIGNvbnN0IHggPSAoayAlIDE2KSAqIDE4ICsgOSwgeSA9IE1hdGguZmxvb3IoayAvIDE2KSAqIDM2ICsgMTg7CiAgICBnLnNhdmUoKTsgZy50cmFuc2xhdGUoeCwgeSk7IGcuc2NhbGUoMC42MiwgMS4xNSk7IGcuc3Ryb2tlVGV4dChTdHJpbmcuZnJvbUNoYXJDb2RlKGspLCAwLCAwKTsgZy5yZXN0b3JlKCk7CiAgfQogIHRlcm1wYXBlci5pbnZhbGlkYXRlKCk7Cgp9KTs8L3NjcmlwdD4=]1338;td;k=1;t=100;v=5;g=16x16;tn;a=stretchCustom: ]1338;d;k=1;t=100;u=0;n=256Hello, [31mworld[39m
+]1338;d;k=1(end of check)
+]1338;sc;k=1;x

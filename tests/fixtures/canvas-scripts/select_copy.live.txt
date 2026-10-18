@@ -1,0 +1,10 @@
+]1338;sc;k=00duFA;hEXPECT: three bands of image with no visible letters. Select across them with the mouse: the highlight must show over the image.
+Copy and paste into an editor: it must equal the expected text printed below the image.
+]1338;cv;k=1;v=1;w=880;h=120:PHNjcmlwdD50ZXJtcGFwZXIuY2FudmFzLnRoZW4oKGMpID0+IHsgY29uc3QgZyA9IGMuZ2V0Q29udGV4dCgnMmQnKTsKCiAgY29uc3QgZ3JhZCA9IGcuY3JlYXRlTGluZWFyR3JhZGllbnQoMCwgMCwgODgwLCAwKTsKICBncmFkLmFkZENvbG9yU3RvcCgwLCAnI2Y2ZDM2NScpOyBncmFkLmFkZENvbG9yU3RvcCgxLCAnI2ZkYTA4NScpOwogIGcuZmlsbFN0eWxlID0gZ3JhZDsgZy5maWxsUmVjdCgwLCAwLCA4ODAsIDEyMCk7CiAgZy5maWxsU3R5bGUgPSAncmdiYSgyMCwyMCw4MCwwLjUpJzsKICBmb3IgKGxldCB4ID0gMDsgeCA8IDg4MDsgeCArPSA0MCkgZy5maWxsUmVjdCh4LCAwLCAyMCwgMTIwKTsKICBnLmZpbGxTdHlsZSA9ICcjMDAwJzsgZy5mb250ID0gJ2JvbGQgNjBweCBzYW5zLXNlcmlmJzsgZy5maWxsVGV4dCgnSU1BR0UsIE5PVCBURVhUJywgMTIwLCA4MCk7CiAgdGVybXBhcGVyLmludmFsaWRhdGUoKTsKCn0pOzwvc2NyaXB0Pg==]1338;td;k=1;t=1;v=1;r=3;c=45;nf;a=stretch]1338;d;k=1;t=1The quick brown fox jumps over the lazy dog.
+Pack my box with five dozen liquor jugs 0123.
+Sphinx of black quartz, judge my vow: 987654.
+]1338;d;k=1EXPECTED COPY:
+The quick brown fox jumps over the lazy dog.
+Pack my box with five dozen liquor jugs 0123.
+Sphinx of black quartz, judge my vow: 987654.
+]1338;sc;k=1;x

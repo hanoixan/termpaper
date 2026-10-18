@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.dll binary
 *.exe binary
+tests/fixtures/canvas-scripts/** -text
