@@ -1,9 +1,50 @@
 import type { SceneResult } from './index';
 import { KEY, makeTestPane, TestPane } from './pane';
+import { nextFrames, rendererCanvas } from './pixels';
 import { isBackground } from './seams';
 
 const centre = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
+
+/**
+ * Over the transparent default background (a background image), a
+ * half-transparent texture pixel leaves alpha ≈ its own, not its square.
+ */
+export async function textureAlpha(): Promise<SceneResult> {
+  const pane = await makeTestPane(20, 4);
+  try {
+    pane.webgl.setTransparentBackground(true);
+    await pane.send(`cv;k=${KEY};v=1;w=16;h=16`, `<script>termpaper.canvas.then((c) => {
+      const g = c.getContext('2d'); g.fillStyle = 'rgba(255,0,0,0.5)'; g.fillRect(0, 0, c.width, c.height); termpaper.invalidate();
+    });</script>`);
+    await pane.send(`td;k=${KEY};t=1;v=1;r=1;c=2;a=stretch`);
+    await pane.send(`dr;k=${KEY};t=1`);
+    await pane.settle();
+    // The test renderer keeps its drawing buffer, so start one frame from clear,
+    // and read the drawing buffer itself (a 2D copy would unpremultiply it).
+    const canvas = rendererCanvas(pane.terminal);
+    const gl = canvas.getContext('webgl2')!;
+    const x = Math.floor(0.5 * pane.cell.width);
+    const y = Math.floor(0.5 * pane.cell.height);
+    const read = () => {
+      const out = new Uint8Array(4);
+      gl.readPixels(x, canvas.height - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
+      return [...out];
+    };
+    const settled = read();
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const cleared = read();
+    pane.terminal.refresh(0, pane.terminal.rows - 1);
+    await nextFrames(2);
+    const pixel = read();
+    const passed = Math.abs(pixel[3] - 128) <= 8;
+    const detail = `pixel ${pixel} (alpha 128 wanted, 64 is alpha squared); before the clear ${settled}, cleared ${cleared}`;
+    return { name: 'textureAlpha', passed, detail };
+  } finally {
+    pane.dispose();
+  }
+}
 
 /**
  * A page that shrinks its canvas below the texture's source rectangle: texel

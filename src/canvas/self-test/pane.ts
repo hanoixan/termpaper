@@ -1,4 +1,5 @@
 import type { Terminal } from '@xterm/xterm';
+import type { WebglAddon } from '@xterm/addon-webgl';
 import { PaneProtocol } from '../../protocol/pane-protocol';
 import { encodeBase64Utf8 } from '../../protocol/wire';
 import { attachCanvasMode, CanvasMode } from '../attach';
@@ -10,6 +11,7 @@ export const KEY = 'SLFTST';
 
 export interface TestPane {
   terminal: Terminal;
+  webgl: WebglAddon;
   canvas: CanvasMode;
   /** One cell, in device pixels. */
   readonly cell: { width: number; height: number };
@@ -42,6 +44,7 @@ export async function makeTestPane(cols = 60, rows = 12): Promise<TestPane> {
   };
   const pane: TestPane = {
     terminal,
+    webgl,
     canvas,
     get cell() {
       return (terminal as any)._core._renderService.dimensions.device.cell as { width: number; height: number };
