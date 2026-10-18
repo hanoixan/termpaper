@@ -10,7 +10,9 @@ problem.
 portable-pty loads `conpty.dll` with `LoadLibraryW("conpty.dll")` and uses it
 in preference to the kernel32 functions, so the DLL must sit beside the exe.
 `conpty.dll` starts `OpenConsole.exe` from its own folder; if that file is
-missing it falls back to the inbox conhost without an error.
+missing it falls back to the inbox conhost without an error. The app logs
+which host each pane gets (`src-tauri/src/conpty_host.rs`) to `termpaper.log`
+in `%LOCALAPPDATA%\com.termpaper.app\logs`.
 
 `tauri.windows.conf.json` lists both files in `bundle.resources`, mapped to
 the root of the resource folder. On Windows that folder is the exe's folder:

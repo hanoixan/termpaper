@@ -1,4 +1,6 @@
+mod applog;
 mod cli;
+mod conpty_host;
 mod config;
 mod echo_strip;
 mod pty;
@@ -115,8 +117,17 @@ fn create_session(
         .map(|id| vec![("TERMPAPER_PANE_ID".to_string(), id)])
         .unwrap_or_default();
 
+    let hosts_before = conpty_host::child_hosts();
     let (mut session, reader) =
         pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())?;
+    // A missing OpenConsole.exe or conpty.dll falls back to the inbox conhost
+    // without an error; say which host this pane got.
+    let host = conpty_host::new_host(&hosts_before, conpty_host::child_hosts());
+    applog::log(&conpty_host::pane_report(
+        &session_id,
+        host.as_ref(),
+        conpty_host::loaded_conpty_dll().as_deref(),
+    ));
 
     // Output starts flowing once the frontend calls start_session_output.
     session.pending_reader = Some(reader);
@@ -362,6 +373,13 @@ pub fn run() {
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
         .setup(|app| {
+            match app.path().app_log_dir().map_err(|e| e.to_string()).and_then(|dir| applog::init(&dir).map_err(|e| e.to_string())) {
+                Ok(path) => applog::log(&format!("Termpaper {} started; log {}", app.package_info().version, path.display())),
+                Err(e) => eprintln!("cannot open the log: {e}"),
+            }
+            if let Some(exe_dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.to_path_buf())) {
+                applog::log(&conpty_host::startup_report(&exe_dir));
+            }
             #[cfg(windows)]
             {
                 use tauri::Manager;
