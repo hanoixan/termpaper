@@ -5,6 +5,7 @@ import { webglSmoke } from './smoke';
 import { seams } from './seams';
 import { liveAndFrozen, splitKeepsCanvasLive } from './live';
 import { navigationBlocked } from './isolation';
+import { selectionOverTexture } from './overlay';
 import { textureAlpha, texelClamp } from './textures';
 import { transparentBackground } from './background';
 import { tint, glyphBleed, noForeground, animatedGlyphs } from './tint';
@@ -21,7 +22,7 @@ export type Scene = () => Promise<SceneResult>;
 export const SUITES: Record<string, Scene[]> = {
   canvas: [
     probeFrameTransport, webglSmoke, seams, liveAndFrozen, tint, glyphBleed, noForeground, animatedGlyphs, transparentBackground,
-    navigationBlocked, splitKeepsCanvasLive, texelClamp, textureAlpha,
+    navigationBlocked, splitKeepsCanvasLive, texelClamp, textureAlpha, selectionOverTexture,
   ],
 };
 
