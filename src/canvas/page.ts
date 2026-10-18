@@ -80,6 +80,8 @@ export function createIframePage(html: string, width: number, height: number, la
     },
     destroy: () => {
       iframe.remove();
+      // Frees the backing store now, not at garbage collection.
+      surface.width = surface.height = 0;
     },
   };
 }

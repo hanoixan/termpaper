@@ -114,6 +114,21 @@ describe('canvas pages', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
+
+  it('frees the sampled canvas when destroyed', () => {
+    class BitmapStub { close = vi.fn(); constructor(public width: number, public height: number) {} }
+    vi.stubGlobal('ImageBitmap', BitmapStub);
+    recordingContexts();
+    const layer = document.createElement('div');
+    document.body.appendChild(layer);
+    const page = createIframePage('<p>', 8, 8, layer);
+    page.frame(new BitmapStub(8, 6));
+    const surface = page.source as HTMLCanvasElement;
+    page.destroy();
+    expect([surface.width, surface.height]).toEqual([0, 0]);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 });
 
 /** The runtime in this window, as a canvas page: OffscreenCanvas and createImageBitmap are stubs. */

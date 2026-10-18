@@ -130,7 +130,10 @@ export class CanvasHost {
     if (record.state === 'discarded') return;
     record.state = 'discarded';
     this.awaitingFirst.get(record)?.();
-    if (typeof ImageBitmap !== 'undefined' && record.still instanceof ImageBitmap) record.still.close();
+    const still = record.still;
+    if (typeof ImageBitmap !== 'undefined' && still instanceof ImageBitmap) still.close();
+    // A zero-sized canvas frees its backing store now, not at garbage collection.
+    else if (typeof HTMLCanvasElement !== 'undefined' && still instanceof HTMLCanvasElement) still.width = still.height = 0;
     record.still = null;
     record.page?.destroy();
     record.page = null;

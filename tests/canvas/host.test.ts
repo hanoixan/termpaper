@@ -88,6 +88,21 @@ describe('CanvasHost', () => {
     expect(records[0].source).toBeNull();
   });
 
+  it('frees a still canvas when the canvas is discarded', async () => {
+    const { host, pages } = setup();
+    const record = host.create('a', 4, 4);
+    const still = document.createElement('canvas');
+    still.width = 4;
+    still.height = 4;
+    pages[0].snapshot = vi.fn(() => Promise.resolve(still));
+    fromPage(pages[0], '_frame');
+    host.freeze(record, 'released');
+    await tick();
+    expect(record.still).toBe(still);
+    host.discard(record);
+    expect([still.width, still.height]).toEqual([0, 0]);
+  });
+
   describe('freezing before the first frame (a program that draws once and exits)', () => {
     beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
     afterEach(() => { vi.useRealTimers(); });
