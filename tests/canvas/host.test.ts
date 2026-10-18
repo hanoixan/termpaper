@@ -103,6 +103,38 @@ describe('CanvasHost', () => {
     expect([still.width, still.height]).toEqual([0, 0]);
   });
 
+  describe('frames the host does not use', () => {
+    class BitmapStub { close = vi.fn(); }
+    beforeEach(() => { vi.stubGlobal('ImageBitmap', BitmapStub); });
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    it('closes a frame that arrives while the still is being taken', async () => {
+      const { host, pages } = setup();
+      const record = host.create('a', 4, 4);
+      fromPage(pages[0], '_frame');
+      host.freeze(record, 'released');
+      const late = new BitmapStub();
+      fromPage(pages[0], '_frame', late);
+      expect(late.close).toHaveBeenCalled();
+      await tick();
+      expect(record.frame).toBe(1);
+    });
+
+    it('closes frames after the first one a canvas frozen before its first frame waited for', async () => {
+      const { host, pages } = setup();
+      const record = host.create('a', 4, 4);
+      host.freeze(record, 'scope');
+      const first = new BitmapStub();
+      const second = new BitmapStub();
+      fromPage(pages[0], '_frame', first);
+      fromPage(pages[0], '_frame', second);
+      expect(first.close).not.toHaveBeenCalled(); // the page took it
+      expect(second.close).toHaveBeenCalled();
+      await tick();
+      expect(record.still).toEqual({ still: 'a' });
+    });
+  });
+
   describe('freezing before the first frame (a program that draws once and exits)', () => {
     beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
     afterEach(() => { vi.useRealTimers(); });

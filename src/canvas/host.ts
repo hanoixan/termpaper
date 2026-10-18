@@ -168,18 +168,20 @@ export class CanvasHost {
     if (!data || data.type !== 'termpaper' || typeof data.name !== 'string') return;
     for (const record of this.records) {
       if (record.state !== 'live') {
+        if (!record.page || event.source !== record.page.window) continue;
         // A canvas frozen before its first frame takes that frame and nothing
-        // else: its scope has ended.
+        // else: its scope has ended. Any other frame is closed, not left to
+        // garbage collection.
+        if (data.name !== '_frame') return;
         const end = this.awaitingFirst.get(record);
-        if (end && record.page && event.source === record.page.window) {
-          if (data.name === '_frame') {
-            record.page.frame(data.data);
-            record.frame++;
-            end();
-          }
-          return;
+        if (end) {
+          record.page.frame(data.data);
+          record.frame++;
+          end();
+        } else {
+          closeFrame(data.data);
         }
-        continue;
+        return;
       }
       if (record.next && event.source === record.next.page.window) {
         if (data.name === '_frame') this.swap(record, data.data);
@@ -224,4 +226,8 @@ export class CanvasHost {
     this.events.frame(record);
     this.events.changed();
   }
+}
+
+function closeFrame(data: unknown): void {
+  if (typeof ImageBitmap !== 'undefined' && data instanceof ImageBitmap) data.close();
 }
