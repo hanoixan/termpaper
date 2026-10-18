@@ -170,12 +170,14 @@ export class TextureRenderer extends Disposable {
     gl.bindTexture(gl.TEXTURE_2D, this._fgTexture);
     gl.activeTexture(gl.TEXTURE0);
     const saved0 = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
+    // The glyph renderer sets its blend function once, at creation: put it back afterwards.
+    const blending = gl.isEnabled(gl.BLEND);
+    const blend = [gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map((p) => gl.getParameter(p) as number);
 
     // Termpaper canvas mode (RFC 9): restore the units even if a draw throws.
     try {
       gl.useProgram(this._program);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.uniform2f(this._u.get('u_canvas')!, canvas.width, canvas.height);
       gl.uniform1i(this._u.get('u_image')!, 0);
       gl.uniform1i(this._u.get('u_fg')!, 1);
@@ -194,10 +196,20 @@ export class TextureRenderer extends Disposable {
         gl.uniform4f(this._u.get('u_place')!, place.sx, place.sy, place.ox, place.oy);
         gl.uniform2i(this._u.get('u_tile')!, info.edges[0] === 't' ? 1 : 0, info.edges[1] === 't' ? 1 : 0);
         gl.uniform1i(this._u.get('u_tint')!, info.tint ? 1 : 0);
+        if (info.tint) {
+          // Tinted textures are foreground: blended exactly as the glyph renderer blends glyphs (RFC 9.7.4).
+          gl.blendFuncSeparate(blend[0], blend[1], blend[2], blend[3]);
+        } else {
+          // Alpha adds the texture's own, so over a transparent background (a background
+          // image) a pixel keeps alpha a rather than a².
+          gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        }
         gl.bindVertexArray(mesh.vao);
         gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
       }
     } finally {
+      gl.blendFuncSeparate(blend[0], blend[1], blend[2], blend[3]);
+      if (!blending) gl.disable(gl.BLEND);
       gl.bindVertexArray(null);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, saved0);
