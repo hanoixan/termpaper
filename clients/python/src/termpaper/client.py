@@ -239,8 +239,11 @@ class Termpaper:
                     self._emit([f"sc;k={self._k};x"], hashed=False)
             except (ValueError, OSError):
                 pass
-        if self._reader is not None:
-            self._reader.stop()
+        # Under the lock: a heartbeat reapplying raw mode must not land after
+        # stop() has restored the terminal.
+        with self._lock:
+            if self._reader is not None:
+                self._reader.stop()
 
     @staticmethod
     def decode_drop(data: dict) -> tuple[str, bytes]:
@@ -308,8 +311,9 @@ class Termpaper:
         beat = False
         if self._resumed.is_set():
             self._resumed.clear()
-            if self._reader is not None:
-                self._reader.reapply_raw_mode()
+            with self._lock:  # close() stops the reader under it
+                if not self._closed and self._reader is not None:
+                    self._reader.reapply_raw_mode()
             self._beat()  # a scope that lapsed while stopped is reported at once
             beat = True
         if self._rebuild_wanted.is_set():
@@ -328,14 +332,19 @@ class Termpaper:
                 self._beat()
 
     def _beat(self) -> None:
-        if self.interactive and self._k is not None and not self._closed:
+        if not self.interactive:
+            return
+        # Under the lock, which close() holds to stop the reader, so raw mode
+        # is never reapplied after the terminal has been restored.
+        with self._lock:
+            if self._k is None or self._closed:
+                return
             # A shell puts the tty back in cooked mode while the job is stopped,
             # and SIGCONT's handler can run late: in cooked mode the reply would
             # sit in the line buffer, echoed.
             if self._reader is not None and self._reader.raw_mode_lost():
                 self._reader.reapply_raw_mode()
-            with self._lock:
-                self._emit([f"hb;k={self._k}"], hashed=False)
+            self._emit([f"hb;k={self._k}"], hashed=False)
 
     def _install_sigcont(self) -> None:
         if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():

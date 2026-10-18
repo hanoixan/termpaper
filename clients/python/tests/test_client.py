@@ -206,3 +206,71 @@ def test_a_sigcont_that_lands_in_a_timed_out_wait_is_still_serviced():
     assert not tp._resumed.is_set()
     assert tp._key != old_key
     assert f"sc;k={tp._key};h" in term.bodies[sent:]
+
+
+class _OrderReader:
+    """A reader stub that records the order of raw-mode calls and stop()."""
+
+    def __init__(self, on_lost=None):
+        self.calls = []
+        self.stopped = None
+        self.on_lost = on_lost
+
+    def raw_mode_lost(self):
+        self.calls.append("lost")
+        if self.on_lost:
+            self.on_lost()
+        return True
+
+    def reapply_raw_mode(self):
+        self.calls.append("reapply")
+
+    def stop(self):
+        self.calls.append("stop")
+        if self.stopped is not None:
+            self.stopped.set()
+
+
+def _close_on_another_thread(tp, reader):
+    """Run close() on another thread; give it until stop() or a short timeout."""
+    import threading
+
+    reader.stopped = threading.Event()
+    threading.Thread(target=tp.close, daemon=True).start()
+    reader.stopped.wait(0.5)
+
+
+def _assert_no_reapply_after_stop(reader):
+    assert "stop" in reader.calls
+    assert "reapply" not in reader.calls[reader.calls.index("stop"):]
+
+
+def test_a_heartbeat_never_reapplies_raw_mode_after_close_restored_the_tty():
+    import time
+
+    term, tp = connect()
+    reader = _OrderReader(on_lost=lambda: _close_on_another_thread(tp, reader))
+    tp._reader = reader
+    tp._beat()
+    deadline = time.monotonic() + 2
+    while "stop" not in reader.calls and time.monotonic() < deadline:
+        time.sleep(0.01)
+    _assert_no_reapply_after_stop(reader)
+
+
+def test_a_resume_never_reapplies_raw_mode_after_close_restored_the_tty():
+    import threading
+
+    term, tp = connect()
+    reader = _OrderReader()
+    tp._reader = reader
+
+    class CloseOnClear(threading.Event):
+        def clear(self):
+            super().clear()
+            _close_on_another_thread(tp, reader)  # close() lands just after the resume is taken
+
+    tp._resumed = CloseOnClear()
+    tp._resumed.set()
+    tp._service()
+    _assert_no_reapply_after_stop(reader)
