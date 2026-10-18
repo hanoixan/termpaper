@@ -5,6 +5,7 @@ Run it in WSL inside Termpaper, press Ctrl+Z, wait, then type fg: the scope
 lapsed while the program was stopped, so it rebuilds with a new short id,
 and the counter carries on from the program's own value.
 """
+import threading
 import time
 
 from termpaper import Termpaper
@@ -45,9 +46,13 @@ def main() -> None:
 
     tp.content(0, HTML, rows=3, lifetime="con")
     tp.on("loaded", push, item=0)
+    closed = threading.Event()
+    tp.on("closed", lambda _: closed.set(), item=0)  # the user closed the pane's item
     try:
-        while True:
+        while not closed.is_set():
             time.sleep(1.0)
+            if closed.is_set():
+                break
             count += 1
             push()
     except KeyboardInterrupt:

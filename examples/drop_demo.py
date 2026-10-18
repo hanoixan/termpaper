@@ -25,4 +25,9 @@ def on_drop(data):
     tp.send(0, "info", {"msg": msg})
     print(msg)
 
+@tp.on("closed", item=0)
+def on_close(data):
+    tp.stop()
+
+
 tp.run()

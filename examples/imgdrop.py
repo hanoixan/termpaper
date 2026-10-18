@@ -98,4 +98,9 @@ def on_drop(data):
         tp.send(0, "show", data)
 
 
+@tp.on("closed", item=0)
+def on_close(data):
+    tp.stop()
+
+
 tp.run()

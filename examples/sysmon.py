@@ -7,6 +7,7 @@ rebuild the page is redrawn from the program's history.
 """
 import ctypes
 import sys
+import threading
 import time
 
 from termpaper import Termpaper
@@ -114,10 +115,15 @@ def main() -> None:
     tp.on("loaded", lambda _: tp.send(0, "history", history), item=0)  # also after every rebuild
     tp.subscribe(on_size, "c")
 
+    closed = threading.Event()
+    tp.on("closed", lambda _: closed.set(), item=0)  # the user closed the pane's item
+
     sample_cpu = cpu_sampler()
     try:
-        while True:
+        while not closed.is_set():
             time.sleep(1.0)
+            if closed.is_set():
+                break
             sample = [round(sample_cpu(), 1), round(memory_percent(), 1)]
             history.append(sample)
             del history[:-keep[0]]
