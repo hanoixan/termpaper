@@ -185,3 +185,27 @@ def test_die_mid_run_reopens_its_draw_run_after_a_rebuild(monkeypatch):
     rest = after_reopen(term_box[0])
     assert OSC + "d;k=2;t=1" + BEL in rest  # the run is open again in the new scope
     assert rest.index(OSC + "d;k=2;t=1" + BEL) < rest.index("line 2")
+
+
+def test_nine_canvases_lets_each_canvas_draw_before_making_the_next(monkeypatch):
+    # Made in a tight loop, canvas 1 hit the live limit before its first frame
+    # and showed nothing; paced, it freezes on a frame it has drawn.
+    terms = []
+    original = Recorder.__init__
+
+    def remember(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        terms.append(self)
+    monkeypatch.setattr(Recorder, "__init__", remember)
+
+    def sleep(seconds):
+        terms[0].raw += f"<sleep {seconds}>"
+    monkeypatch.setattr(time, "sleep", sleep)
+    term, tp = run_script(monkeypatch, "nine_canvases.py")
+    raw = term.raw
+    for i in range(1, 9):
+        drawn = raw.index(OSC + f"dr;k=1;t={i}" + BEL)
+        made_next = raw.index(OSC + f"cv;k=1;v={i + 1};")
+        pauses = [float(p) for p in __import__("re").findall(r"<sleep ([0-9.]+)>", raw[drawn:made_next])]
+        assert sum(pauses) >= 0.5, f"canvas {i + 1} made {sum(pauses)} s after canvas {i} was drawn"
+    assert "freezes showing its last frame" in raw
