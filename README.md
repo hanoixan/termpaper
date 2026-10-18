@@ -125,11 +125,11 @@ The C client has `clients/c/examples/hello.c` (build with `clients/c/examples/bu
 
 Hovering over a tab shows the focused pane's shell, its title in full, and its current directory. Termpaper only knows the directory if the shell reports it, with OSC 7 (`file://host/path`) or OSC 9;9 (`path`), which Termpaper reads as each prompt is printed.
 
-Command Prompt and PowerShell (`cmd.exe`, `powershell.exe`, `pwsh.exe`) need no setup. Termpaper starts them with a prompt that sends OSC 9;9: for cmd it prefixes `PROMPT` (keeping any `PROMPT` you have set), and for PowerShell it runs `-NoExit -EncodedCommand` with a wrapper around whatever prompt your profile defines.
+Command Prompt, PowerShell and bash (`cmd.exe`, `powershell.exe`, `pwsh.exe`, `bash.exe`, for both Git Bash and WSL bash) need no setup. Termpaper starts them with a prompt that sends OSC 9;9: for cmd it prefixes `PROMPT` (keeping any `PROMPT` you have set), for PowerShell it runs `-NoExit -EncodedCommand` with a wrapper around whatever prompt your profile defines, and for bash it sets `PROMPT_COMMAND` (ahead of any you have; `WSLENV` carries it into WSL) to print the directory as a Windows path.
 
-Many bash and zsh setups already send OSC 7; otherwise add one of these to your shell's startup file.
+Many zsh setups already send OSC 7; otherwise, and for other shells, add something like this to your shell's startup file.
 
-bash (`~/.bashrc`):
+bash outside Termpaper's launch (`~/.bashrc`):
 
 ```bash
 PROMPT_COMMAND='printf "\e]7;file://%s%s\a" "$HOSTNAME" "$PWD"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
