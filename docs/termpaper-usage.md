@@ -123,7 +123,7 @@ Programs can show HTML content inline using the Termpaper protocol (OSC 1338; se
 
 Programs can also draw pictures into the text itself (canvas address mode): characters they print show pieces of an image, a video or a custom font, and keep them as the text scrolls. A background image no longer switches Termpaper away from its GPU renderer.
 
-**Prompt marks.** A drawing program interrupted mid-run (Ctrl+C, say) can leave its draw run open, so the next prompt would be drawn as part of its picture. Termpaper ends any run at the shell's next prompt mark: OSC 133;A, OSC 7 or OSC 9;9. It adds OSC 9;9 to the prompt of cmd and PowerShell itself. Other shells (Git Bash, MSYS2, WSL bash and so on) need to send a prompt mark themselves, for example in bash:
+**Prompt marks.** A drawing program interrupted mid-run (Ctrl+C, say) can leave its draw run open, so the next prompt would be drawn as part of its picture. Termpaper ends any run at the shell's next prompt mark: OSC 133;A, OSC 7 or OSC 9;9. It adds OSC 9;9 to the prompt of cmd, PowerShell and bash (Git Bash and WSL bash) itself; for bash it sets `PROMPT_COMMAND`, ahead of any you have, and passes it into WSL through `WSLENV`. Other shells (zsh, fish, MSYS2 shells other than bash and so on) need to send a prompt mark themselves, for example in bash outside Termpaper:
 
 ```bash
 PROMPT_COMMAND='printf "\033]133;A\007"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"

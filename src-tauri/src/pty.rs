@@ -29,11 +29,31 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
   }
 }"#;
 
-/// Arguments and environment variables that make cmd and PowerShell report
-/// their working directory (OSC 9;9) at every prompt, which neither does by
-/// default. `prompt_env` is the inherited `PROMPT` variable. Other shells get
-/// nothing; they are expected to send OSC 7 themselves.
+/// bash `PROMPT_COMMAND` that reports the working directory as a Windows path
+/// (OSC 9;9): `cygpath -w` under Git Bash, `wslpath -w` under WSL.
+const BASH_CWD_REPORT: &str = r#"printf "\e]9;9;%s\e\\" "$( { PATH=$PATH:/usr/bin; command -v cygpath >/dev/null && cygpath -w "$PWD"; } || wslpath -w "$PWD")""#;
+
+/// Arguments and environment variables that make cmd, PowerShell and bash
+/// report their working directory (OSC 9;9) at every prompt, which none does
+/// by default. `prompt_env` is the inherited `PROMPT` variable. bash gets
+/// `PROMPT_COMMAND` (ahead of any inherited one) and `WSLENV` so it also
+/// reaches WSL bash. Other shells (zsh, fish) get nothing; they are expected
+/// to send OSC 7 or prompt marks themselves.
 pub fn cwd_report_setup(shell: &str, prompt_env: Option<&str>) -> (Vec<String>, Vec<(String, String)>) {
+    cwd_report_setup_with(
+        shell,
+        prompt_env,
+        std::env::var("PROMPT_COMMAND").ok().as_deref(),
+        std::env::var("WSLENV").ok().as_deref(),
+    )
+}
+
+pub fn cwd_report_setup_with(
+    shell: &str,
+    prompt_env: Option<&str>,
+    prompt_command: Option<&str>,
+    wslenv: Option<&str>,
+) -> (Vec<String>, Vec<(String, String)>) {
     let stem = std::path::Path::new(shell)
         .file_stem()
         .map(|s| s.to_string_lossy().to_lowercase())
@@ -53,6 +73,26 @@ pub fn cwd_report_setup(shell: &str, prompt_env: Option<&str>) -> (Vec<String>, 
                 .collect();
             let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
             (vec!["-NoExit".to_string(), "-EncodedCommand".to_string(), encoded], Vec::new())
+        }
+        "bash" => {
+            let inherited = prompt_command.unwrap_or("");
+            if inherited.contains("]9;9;") {
+                return (Vec::new(), Vec::new());
+            }
+            let command = if inherited.is_empty() {
+                BASH_CWD_REPORT.to_string()
+            } else {
+                format!("{BASH_CWD_REPORT};{inherited}")
+            };
+            let wslenv = match wslenv.filter(|w| !w.is_empty()) {
+                None => "PROMPT_COMMAND".to_string(),
+                Some(w) if w.split(':').any(|e| e.split('/').next() == Some("PROMPT_COMMAND")) => w.to_string(),
+                Some(w) => format!("{w}:PROMPT_COMMAND"),
+            };
+            (
+                Vec::new(),
+                vec![("PROMPT_COMMAND".to_string(), command), ("WSLENV".to_string(), wslenv)],
+            )
         }
         _ => (Vec::new(), Vec::new()),
     }
@@ -219,8 +259,41 @@ mod tests {
 
     #[test]
     fn other_shells_are_left_alone() {
-        assert_eq!(cwd_report_setup("bash.exe", None), (Vec::new(), Vec::new()));
         assert_eq!(cwd_report_setup("/bin/zsh", Some("$P$G")), (Vec::new(), Vec::new()));
+    }
+
+    fn env_of(env: &[(String, String)], key: &str) -> Option<String> {
+        env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn bash_reports_cwd() {
+        let (args, env) = cwd_report_setup_with("bash.exe", None, None, None);
+        assert!(args.is_empty());
+        let pc = env_of(&env, "PROMPT_COMMAND").expect("PROMPT_COMMAND");
+        assert!(pc.contains("]9;9;"), "{pc}");
+        assert!(pc.contains("cygpath -w"), "{pc}");
+        assert!(pc.contains("wslpath -w"), "{pc}");
+        assert!(!pc.ends_with(';'), "{pc}");
+        assert_eq!(env_of(&env, "WSLENV").as_deref(), Some("PROMPT_COMMAND"));
+        // Also picked by full path and for the Git Bash launcher name.
+        let (_, env) = cwd_report_setup_with(r"C:\Program Files\Git\usr\bin\bash.exe", None, None, None);
+        assert!(env_of(&env, "PROMPT_COMMAND").is_some());
+    }
+
+    #[test]
+    fn bash_keeps_inherited_prompt_command_and_wslenv() {
+        let (_, env) = cwd_report_setup_with("bash.exe", None, Some("history -a"), Some("FOO/p:BAR"));
+        let pc = env_of(&env, "PROMPT_COMMAND").unwrap();
+        assert!(pc.starts_with("printf "), "{pc}");
+        assert!(pc.ends_with(";history -a"), "{pc}");
+        assert_eq!(env_of(&env, "WSLENV").as_deref(), Some("FOO/p:BAR:PROMPT_COMMAND"));
+        // Already listed (with or without a flag): not duplicated.
+        let (_, env) = cwd_report_setup_with("bash.exe", None, None, Some("A:PROMPT_COMMAND"));
+        assert_eq!(env_of(&env, "WSLENV").as_deref(), Some("A:PROMPT_COMMAND"));
+        // Already reporting: left alone.
+        let (_, env) = cwd_report_setup_with("bash.exe", None, Some(&pc), Some("PROMPT_COMMAND"));
+        assert!(env.is_empty());
     }
 
     #[test]
@@ -254,7 +327,8 @@ mod tests {
 }
 
 /// End-to-end: each Windows shell started through `spawn_shell` reports its
-/// working directory with OSC 9;9 after a `cd`, with no profile changes.
+/// working directory with OSC 9;9 after a `cd`, with no profile changes
+/// (cmd, PowerShell, Git Bash, WSL bash; the last two skip if not installed).
 #[cfg(all(test, windows))]
 mod cwd_report_tests {
     use super::*;
@@ -312,5 +386,41 @@ mod cwd_report_tests {
     #[test]
     fn powershell_reports_cwd() {
         reports_cwd_after_cd("powershell.exe", "Set-Location C:\\Windows\r");
+    }
+
+    /// Skips (returns early) when the shell is not installed on this machine.
+    fn first_existing(paths: &[&str]) -> Option<String> {
+        paths.iter().find(|p| std::path::Path::new(p).is_file()).map(|p| p.to_string())
+    }
+
+    #[test]
+    fn git_bash_reports_cwd() {
+        let Some(shell) = first_existing(&[
+            "C:/Program Files/Git/usr/bin/bash.exe",
+            "C:/Program Files/Git/bin/bash.exe",
+        ]) else {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        };
+        reports_cwd_after_cd(&shell, "cd /c/Windows\r");
+    }
+
+    #[test]
+    fn wsl_bash_reports_cwd() {
+        let Some(shell) = first_existing(&["C:/Windows/System32/bash.exe"]) else {
+            eprintln!("skipped: WSL is not installed");
+            return;
+        };
+        // No distro installed means the launcher exits at once; skip then.
+        let has_distro = std::process::Command::new("wsl.exe")
+            .args(["-e", "true"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !has_distro {
+            eprintln!("skipped: no WSL distribution");
+            return;
+        }
+        reports_cwd_after_cd(&shell, "cd /mnt/c/Windows\r");
     }
 }
