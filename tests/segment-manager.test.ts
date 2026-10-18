@@ -452,7 +452,7 @@ describe('SegmentManager removal reasons', () => {
     expect(t.removed).toHaveBeenCalledWith('a', 'erased');
   });
 
-  it('CSI 3J erases the screen as well as the scrollback (ConPTY clears the screen with it)', () => {
+  it('CSI 3J erases the screen as well as the scrollback (the inbox ConPTY clears the screen with it)', () => {
     const t = setup();
     t.term.buffer.active.baseY = 50;
     t.segments.insertIframe('a', document.createElement('iframe'), 2);
@@ -468,7 +468,7 @@ describe('SegmentManager removal reasons', () => {
   });
 });
 
-describe('SegmentManager replaying real ConPTY output', () => {
+describe('SegmentManager replaying real ConPTY output (inbox conhost, the fallback)', () => {
   const write = (term: HeadlessTerminal, data: string) => new Promise<void>((resolve) => term.write(data, resolve));
 
   async function replay() {
@@ -492,17 +492,24 @@ describe('SegmentManager replaying real ConPTY output', () => {
     expect(removed).toHaveBeenCalledWith('a', 'erased');
   });
 
-  it('a repaint with EL alone (as ConPTY does on resize) keeps the content', async () => {
+  it('a repaint with EL alone (as conhost does on resize) keeps the content', async () => {
     const { term, removed } = await replay();
     await write(term, cls.cls.replace('\x1b[3J', ''));
     expect(removed).not.toHaveBeenCalled();
   });
+
+  it("the bundled ConPTY's cls (ESC[H ESC[2J ESC[3J) removes content on the screen", async () => {
+    const { term, removed } = await replay();
+    await write(term, '\x1b[H\x1b[2J\x1b[3J');
+    expect(removed).toHaveBeenCalledWith('a', 'erased');
+  });
 });
 
 describe('SegmentManager anchoring when the cursor is not in column 1', () => {
-  // ConPTY can pass the OSC through before the CR LF that ends the command
-  // line, so c arrives with the cursor still on the command line (RFC 8: c is
-  // sent in column 1). The content then belongs on the next line.
+  // The inbox ConPTY (conhost, the fallback) can pass the OSC through before
+  // the CR LF that ends the command line, so c arrives with the cursor still
+  // on the command line (RFC 8: c is sent in column 1). The content then
+  // belongs on the next line.
   function at(cursorX: number, cursorY: number) {
     const t = setup();
     t.term.buffer.active.cursorX = cursorX;

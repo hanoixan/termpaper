@@ -14,8 +14,9 @@ function lines(term: Terminal): string[] {
 }
 
 describe('restoredScrollback', () => {
-  // ConPTY's first output in a pane, as captured from cmd.exe: a repaint of
-  // every row from the cursor down, then home, then the banner.
+  // The inbox ConPTY's first output in a pane, as captured from cmd.exe: a
+  // repaint of every row from the cursor down, then home, then the banner.
+  // (The bundled ConPTY does not repaint; this is the fallback's case.)
   const conptyStart = (rows: number) => '\x1b[?25l\x1b[m' + '\x1b[K\r\n'.repeat(rows - 1) + '\x1b[K\x1b[H\x1b[?25hMicrosoft Windows\r\n';
 
   async function restoreInto(rows: number, resizeTo: number | null) {

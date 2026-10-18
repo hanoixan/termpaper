@@ -70,9 +70,11 @@ export class SegmentManager {
 
     // CSI J (Erase in Display) clears content along with text. The erased
     // range is in buffer lines: the screen starts at baseY. Mode 3 clears the
-    // screen too: ConPTY's only screen clear (cmd's cls) is ESC[3J ESC[H and
-    // then EL on every row, and EL alone must not remove content, since
-    // ConPTY repaints with EL on resize.
+    // screen too, for the inbox ConPTY (conhost), which panes fall back to if
+    // the bundled one is missing: its only screen clear (cmd's cls) is ESC[3J
+    // ESC[H and then EL on every row, and EL alone must not remove content,
+    // since conhost repaints with EL on resize. The bundled ConPTY sends cls
+    // as ESC[H ESC[2J ESC[3J and does not repaint on resize.
     this.disposables.push(this.terminal.parser.registerCsiHandler({ final: 'J' }, (params) => {
       const mode = (params[0] ?? 0) as number;
       const top = this.terminal.buffer.active.baseY;
@@ -107,10 +109,12 @@ export class SegmentManager {
     this.pending.add(id);
     this.terminal.write('', () => {
       if (!this.pending.has(id)) return;
-      // ConPTY can pass the OSC through before the CR LF that ends the command
-      // line, so the cursor may still be on that line: the content then starts
-      // on the next line. On the last row that line does not exist yet, so
-      // wait for the line feed that makes it.
+      // The inbox ConPTY (conhost, the fallback when the bundled one is
+      // missing) can pass the OSC through before the CR LF that ends the
+      // command line, so the cursor may still be on that line: the content
+      // then starts on the next line. On the last row that line does not
+      // exist yet, so wait for the line feed that makes it. The bundled
+      // ConPTY keeps them in order, so c arrives in column 1.
       const active = this.terminal.buffer.active;
       if (active.cursorX === 0 || active.cursorY < this.terminal.rows - 1) {
         this.pending.delete(id);
