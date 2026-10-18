@@ -12,6 +12,11 @@ in preference to the kernel32 functions, so the DLL must sit beside the exe.
 `conpty.dll` starts `OpenConsole.exe` from its own folder; if that file is
 missing it falls back to the inbox conhost without an error.
 
+`tauri.windows.conf.json` lists both files in `bundle.resources`, mapped to
+the root of the resource folder. On Windows that folder is the exe's folder:
+tauri-build copies them next to the exe in `target/<profile>/` on every
+build, and the installers put them in the install folder.
+
 | | |
 |---|---|
 | Package | `Microsoft.Windows.Console.ConPTY` |

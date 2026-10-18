@@ -27,3 +27,18 @@ describe('vendored ConPTY', () => {
     expect(readme).toContain('1.25.260930003');
   });
 });
+
+describe('ConPTY bundling', () => {
+  // tauri-build copies bundle.resources next to the exe in target/<profile>, and
+  // the Windows installers put them in the install folder: the exe's folder,
+  // where LoadLibraryW("conpty.dll") looks first.
+  const confPath = join(__dirname, '..', 'src-tauri', 'tauri.windows.conf.json');
+
+  it('maps both files to the folder root on Windows', () => {
+    const conf = JSON.parse(readFileSync(confPath, 'utf8'));
+    expect(conf.bundle.resources).toEqual({
+      'conpty/x64/conpty.dll': 'conpty.dll',
+      'conpty/x64/OpenConsole.exe': 'OpenConsole.exe',
+    });
+  });
+});
