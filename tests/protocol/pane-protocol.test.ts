@@ -216,3 +216,51 @@ describe('PaneProtocol: a failing compressed message', () => {
     await vi.waitFor(() => expect(t.text.join('')).toBe('after1after2'));
   });
 });
+
+describe('PaneProtocol: turning "Always allow content" off', () => {
+  // A pane created while the setting is on starts at y because of the setting.
+  it('sends a pane whose y came only from the setting back to p, and the next sc prompts once', () => {
+    const t = pane('y');
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.setAlwaysAllow(false);
+    expect(t.p.scopes.consent).toBe('p');
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
+    t.p.feed(out('sc;k=BBBBBB'));
+    t.p.feed(out('sc;k=CCCCCC'));
+    t.p.feed(out('c;k=BBBBBB;i=0;h=2:PGI+'));
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+    expect(r.seen).toEqual([]);
+  });
+
+  it('keeps y where the user pressed Allow', () => {
+    const t = pane('p');
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.setConsent('y'); // Allow
+    t.p.setAlwaysAllow(false);
+    expect(t.p.scopes.consent).toBe('y');
+  });
+
+  it('prompts again after the setting is turned on and off again', () => {
+    const t = pane('y');
+    t.p.setAlwaysAllow(false);
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.setAlwaysAllow(true);
+    expect(t.p.scopes.consent).toBe('y');
+    t.p.setAlwaysAllow(false);
+    t.p.feed(out('sc;k=BBBBBB'));
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a pending or denied pane alone while the setting stays off', () => {
+    const t = pane('p');
+    t.p.setAlwaysAllow(false);
+    expect(t.p.scopes.consent).toBe('p');
+    t.p.setConsent('n'); // Deny
+    t.p.setAlwaysAllow(false);
+    expect(t.p.scopes.consent).toBe('n');
+  });
+});

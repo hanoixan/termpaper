@@ -167,7 +167,7 @@ A scoped message is written only if its scope is a live handshake scope. That is
   - The choice sets the pane's state, `y` or `n`, for as long as the pane exists.
   - Live handshake scopes see it in their next `hr`, and clients rebuild when it becomes `y`.
   - The bar closes when either button is pressed.
-- **Turning the setting on later** makes every pane `y`. Turning it off leaves existing panes at their current state, and new panes start at `p`.
+- **Turning the setting on later** makes every pane `y`. Turning it off sends panes whose `y` came only from the setting back to `p`: the next `sc` there shows the bar again, and live scopes see `cs=p` in their next `hr`. Panes where the user pressed Allow stay `y`, panes at `p` or `n` keep their state, content already shown stays until it ends, and new panes start at `p`.
 
 ---
 

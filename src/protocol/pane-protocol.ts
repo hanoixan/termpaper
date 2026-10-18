@@ -63,6 +63,8 @@ export class PaneProtocol implements HandlerContext {
   private timer: unknown = null;
   private frameRequested = false;
   private prompted = false;
+  /** The pane is y because the user pressed Allow, not only because of the setting. */
+  private allowedByUser = false;
   private disposed = false;
 
   constructor(private io: PaneIO, private clock: Clock = realClock, consent: Consent = 'y') {
@@ -90,8 +92,26 @@ export class PaneProtocol implements HandlerContext {
     });
   }
 
+  /** The user's choice in the consent bar (or a test's). */
   setConsent(consent: Consent): void {
+    this.allowedByUser = consent === 'y';
+    this.applyConsent(consent);
+  }
+
+  /**
+   * The "Always allow content" setting, on every settings change. On makes the
+   * pane y. Off sends a y that came only from the setting back to p, so the
+   * next sc shows the consent bar; a y from Allow stays. Content already shown
+   * stays until it ends.
+   */
+  setAlwaysAllow(on: boolean): void {
+    if (on && this.scopes.consent !== 'y') this.applyConsent('y');
+    else if (!on && this.scopes.consent === 'y' && !this.allowedByUser) this.applyConsent('p');
+  }
+
+  private applyConsent(consent: Consent): void {
     this.scopes.consent = consent;
+    if (consent === 'p') this.prompted = false;
     this.resized();
   }
 
