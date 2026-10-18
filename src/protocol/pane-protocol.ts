@@ -44,8 +44,12 @@ export interface HandlerContext {
   isLive(scope: Scope): boolean;
 }
 
-/** Commands that display something: ignored unless the pane's consent is y (RFC 6.7). */
-const DISPLAY = new Set(['c', 'cv', 'td', 'd', 'dr', 'cx', 'tx', 'bl', 'x', 'e']);
+/**
+ * Commands that display something: ignored unless the pane's consent is y (RFC 6.7).
+ * Releasing and ending (cx, tx, e) are not here: content already shown stays
+ * until it ends, so a program must still be able to end it.
+ */
+const DISPLAY = new Set(['c', 'cv', 'td', 'd', 'dr', 'bl', 'x']);
 
 /** The k that a scope's messages carry: its short id, or (output-only) its key. */
 export function scopeK(scope: Scope): string {
@@ -100,9 +104,10 @@ export class PaneProtocol implements HandlerContext {
 
   /**
    * The "Always allow content" setting, on every settings change. On makes the
-   * pane y. Off sends a y that came only from the setting back to p, so the
-   * next sc shows the consent bar; a y from Allow stays. Content already shown
-   * stays until it ends.
+   * pane y. Off sends a y that came only from the setting back to p and shows
+   * the consent bar at once if a program has a scope open (a running program
+   * sends no new sc), else at the next sc; a y from Allow stays. Content
+   * already shown stays until it ends.
    */
   setAlwaysAllow(on: boolean): void {
     if (on && this.scopes.consent !== 'y') this.applyConsent('y');
@@ -111,8 +116,17 @@ export class PaneProtocol implements HandlerContext {
 
   private applyConsent(consent: Consent): void {
     this.scopes.consent = consent;
-    if (consent === 'p') this.prompted = false;
+    if (consent === 'p') {
+      this.prompted = false;
+      if (this.scopes.hasOpen()) this.prompt();
+    }
     this.resized();
+  }
+
+  private prompt(): void {
+    if (this.prompted) return;
+    this.prompted = true;
+    this.io.promptConsent();
   }
 
   foregroundChanged(pgid: number): void {
@@ -222,10 +236,7 @@ export class PaneProtocol implements HandlerContext {
       this.schedule();
       return;
     }
-    if (this.scopes.consent === 'p' && !this.prompted) {
-      this.prompted = true;
-      this.io.promptConsent();
-    }
+    if (this.scopes.consent === 'p') this.prompt();
     const handshake = msg.keys.get('h') === true;
     const result = this.scopes.open(k, handshake, msg.body, now);
     this.schedule();

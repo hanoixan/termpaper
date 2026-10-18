@@ -65,6 +65,11 @@ export class ScopeRegistry {
     return outputOnly && !outputOnly.handshake ? outputOnly : undefined;
   }
 
+  /** Whether any scope, handshake or output-only, is open. */
+  hasOpen(): boolean {
+    return this.byKey.size > 0;
+  }
+
   isLive(scope: Scope): boolean {
     return scope.handshake && scope.short !== null && this.byShort.get(scope.short) === scope;
   }

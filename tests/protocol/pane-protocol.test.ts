@@ -264,3 +264,37 @@ describe('PaneProtocol: turning "Always allow content" off', () => {
     expect(t.p.scopes.consent).toBe('n');
   });
 });
+
+describe('PaneProtocol: turning the setting off under a running program', () => {
+  // A live client keeps heartbeating and sends no new sc, so the bar must appear at once.
+  it('prompts once, straight away, when a scope is open', () => {
+    const t = pane('y');
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.setAlwaysAllow(false);
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+    t.p.feed(out('hb;k=1'));
+    t.p.feed(out('sc;k=BBBBBB'));
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not prompt when no scope is open', () => {
+    const t = pane('y');
+    t.p.setAlwaysAllow(false);
+    expect(t.io.promptConsent).not.toHaveBeenCalled();
+  });
+
+  it('still lets the program end and release what it shows, but not transmit or show more', () => {
+    const t = pane('y');
+    const r = recorder(['cx', 'tx', 'e:i', 'x:i', 'c', 'cv']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.setAlwaysAllow(false);
+    t.p.feed(out('cx;k=1;i=1'));
+    t.p.feed(out('tx;k=1;i=1'));
+    t.p.feed(out('e;k=1;i=1'));
+    t.p.feed(out('x;k=1;i=1:aGk='));
+    t.p.feed(out('c;k=1;i=2;h=2:PGI+'));
+    t.p.feed(out('cv;k=1;i=3;w=4;h=4'));
+    expect(r.seen.map((m) => m.cmd)).toEqual(['cx', 'tx', 'e']);
+  });
+});
