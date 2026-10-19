@@ -17,10 +17,29 @@ SIGTSTP = getattr(signal, "SIGTSTP", 20)
 def posix_signals(monkeypatch):
     """Run the POSIX branch on any platform: record signal.signal and os.kill."""
     calls = []
+    installed = {SIGTSTP: PROGRAMS_HANDLER}
+
+    def set_handler(sig, handler):
+        calls.append(("signal", sig, handler))
+        previous, installed[sig] = installed.get(sig), handler
+        return previous
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(client_module, "_SIGTSTP", SIGTSTP)
-    monkeypatch.setattr(client_module.signal, "signal", lambda sig, handler: calls.append(("signal", sig, handler)))
+    monkeypatch.setattr(client_module.signal, "signal", set_handler)
     return calls
+
+
+def PROGRAMS_HANDLER(signum, frame):
+    """The program's own SIGTSTP handler, set before terminal_modes."""
+
+
+def test_close_gives_the_program_its_own_sigtstp_handler_back(monkeypatch):
+    term, tp = connect()
+    calls = posix_signals(monkeypatch)
+    tp.terminal_modes(ON, OFF)
+    tp.terminal_modes(ON, OFF)  # again: the handler to give back is still the program's
+    tp.close()
+    assert tstp_handler(calls) is PROGRAMS_HANDLER
 
 
 def test_suspend_turns_the_modes_off_and_resume_turns_them_on_again(monkeypatch):

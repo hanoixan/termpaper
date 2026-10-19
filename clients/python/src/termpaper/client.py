@@ -109,6 +109,8 @@ class Termpaper:
         # the handler's try fails inside its own thread's write too; _framed nests by owner instead.
         self._frame_lock = threading.Lock()
         self._frame_owner: int | None = None
+        self._tstp_installed = False
+        self._tstp_previous: Any = None  # the program's SIGTSTP handler, given back at close()
         self._stop_deferred: list[bool] = []  # popped (atomically) by whoever stops the job
         self._reader: StdinReader | None = None
         self._blobs: dict[tuple[int, str], BlobSource] = {}
@@ -311,7 +313,8 @@ class Termpaper:
         and `on` again when it resumes (written by the heartbeat thread, so it needs one).
         `off` never lands inside a Termpaper message: a Ctrl+Z that arrives while one is being
         written (by any thread) waits for it, and the job stops right after that message.
-        Call it from the main thread; it replaces any earlier on/off pair."""
+        Call it from the main thread; it replaces any earlier on/off pair. close() gives SIGTSTP
+        back to the handler the program had before."""
         with self._send_lock, self._lock:
             if self._closed:
                 return
@@ -319,8 +322,10 @@ class Termpaper:
             with self._framed():
                 self._out.write(on)
                 self._out.flush()
-        if sys.platform != "win32" and _SIGTSTP is not None and threading.current_thread() is threading.main_thread():
-            signal.signal(_SIGTSTP, self._on_tstp)
+        if (sys.platform != "win32" and _SIGTSTP is not None and not self._tstp_installed
+                and threading.current_thread() is threading.main_thread()):
+            self._tstp_previous = signal.signal(_SIGTSTP, self._on_tstp)
+            self._tstp_installed = True
 
     def run(self) -> None:
         """Block until stop() or Ctrl+C."""
@@ -354,6 +359,14 @@ class Termpaper:
                     self._out.write(self._modes[1])
                     self._out.flush()
             except (ValueError, OSError):
+                pass
+        if self._tstp_installed and threading.current_thread() is threading.main_thread():
+            self._tstp_installed = False
+            # None: the handler was not set from Python; the default is the nearest.
+            previous = self._tstp_previous if self._tstp_previous is not None else signal.SIG_DFL
+            try:
+                signal.signal(_SIGTSTP, previous)
+            except (ValueError, OSError, TypeError):
                 pass
         # Under the lock: a heartbeat reapplying raw mode must not land after
         # stop() has restored the terminal.
