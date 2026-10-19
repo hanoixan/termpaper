@@ -393,3 +393,14 @@ def test_video_script_default_clip_suits_the_platform(monkeypatch, platform, def
     with pytest.raises(SystemExit):
         run_script(monkeypatch, "video.py")
     assert f"Video file not found: {Path(default)}" in terms[0].raw
+
+
+def test_sound_checklist_starts_by_unmuting_the_window(monkeypatch):
+    """New windows start muted, and a muted window shows no icons: the first check
+    can only pass once Mute Window Audio is unchecked."""
+    monkeypatch.setattr(sys, "argv", ["sound.py"])
+    term, _ = run_script(monkeypatch, "sound.py")
+    checks = term.raw[term.raw.index("EXPECT:"):]
+    first = checks.split("\n  - ")[1]
+    assert "Mute Window Audio" in first and "uncheck" in first.lower(), first
+    assert first.lower().index("uncheck") < first.index("🔊")  # unmute before looking for the icons
