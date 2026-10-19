@@ -273,7 +273,8 @@ export const TERMPAPER_RUNTIME = BASE_RUNTIME + AUDIO_RUNTIME;
  * frame is posted as an ImageBitmap one animation frame after it was drawn,
  * once it has been committed; termpaper.invalidate() reports a frame drawn
  * outside requestAnimationFrame. A frame that cannot be sent (a tainted
- * canvas) is reported once per distinct error as _frame_error (spec 4.3).
+ * canvas) is reported once per distinct error as _frame_error (spec 4.3), for
+ * at most 16 distinct errors.
  */
 export const CANVAS_FRAMES = `
 (() => {
@@ -290,7 +291,7 @@ export const CANVAS_FRAMES = `
     const name = (err && err.name) || 'Error';
     const message = String((err && err.message) || err);
     const key = name + ': ' + message;
-    if (reported.has(key)) return;
+    if (reported.has(key) || reported.size >= 16) return; // at most 16 distinct errors
     reported.add(key);
     window.parent.postMessage({ type: 'termpaper', name: '_frame_error', data: { name, message } }, '*');
   }

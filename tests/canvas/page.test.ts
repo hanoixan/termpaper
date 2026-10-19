@@ -1,10 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canvasDocument, CANVAS_POLICY, createIframePage } from '../../src/canvas/page';
+import type { PageHandle } from '../../src/canvas/host';
 import { FRAME_ALLOW } from '../../src/audio/policy';
 import { CANVAS_RUNTIME, TERMPAPER_RUNTIME } from '../../src/protocol/page-runtime';
 
 describe('canvas pages', () => {
-  afterEach(() => { document.body.innerHTML = ''; });
+  // Every page a test makes is destroyed after it, as the host would.
+  const made: PageHandle[] = [];
+  const newPage = (...args: Parameters<typeof createIframePage>) => {
+    const page = createIframePage(...args);
+    made.push(page);
+    return page;
+  };
+  afterEach(() => {
+    for (const page of made.splice(0)) page.destroy();
+    document.body.innerHTML = '';
+  });
 
   it('is silent until the user unlocks it: allow="autoplay \'none\'", set before the frame is inserted', () => {
     const layer = document.createElement('div');
@@ -15,7 +26,7 @@ describe('canvas pages', () => {
       atInsert = (node as unknown as Element).getAttribute('allow');
       return append(node);
     });
-    createIframePage('<p>', 8, 8, layer);
+    newPage('<p>', 8, 8, layer);
     expect(atInsert).toBe(FRAME_ALLOW);
   });
 
@@ -36,7 +47,7 @@ describe('canvas pages', () => {
       atInsert = (node as unknown as Element).getAttribute('csp');
       return append(node);
     });
-    createIframePage('<p>', 8, 8, layer);
+    newPage('<p>', 8, 8, layer);
     expect(atInsert).toBe(CANVAS_POLICY);
     expect(layer.querySelector('iframe')!.getAttribute('csp')).toBe(CANVAS_POLICY);
   });
@@ -49,7 +60,7 @@ describe('canvas pages', () => {
     try {
       const layer = document.createElement('div');
       document.body.appendChild(layer);
-      const page = createIframePage('<p>', 64, 32, layer);
+      const page = newPage('<p>', 64, 32, layer);
       const frame = layer.querySelector('iframe')!;
       expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
       const post = vi.spyOn(frame.contentWindow!, 'postMessage');
@@ -68,7 +79,7 @@ describe('canvas pages', () => {
   it('queues messages posted before the page has loaded, and sends them after _canvas, in order', () => {
     const layer = document.createElement('div');
     document.body.appendChild(layer);
-    const page = createIframePage('<p>', 8, 8, layer);
+    const page = newPage('<p>', 8, 8, layer);
     const frame = layer.querySelector('iframe')!;
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     page.post({ name: 'a' });
@@ -103,7 +114,7 @@ describe('canvas pages', () => {
     const drawn = recordingContexts();
     const layer = document.createElement('div');
     document.body.appendChild(layer);
-    const page = createIframePage('<p>', 8, 8, layer);
+    const page = newPage('<p>', 8, 8, layer);
     expect(page.source).toBeNull();
     const first = new BitmapStub(8, 8);
     page.frame(first);
@@ -130,7 +141,7 @@ describe('canvas pages', () => {
     const drawn = recordingContexts();
     const layer = document.createElement('div');
     document.body.appendChild(layer);
-    const page = createIframePage('<p>', 8, 8, layer);
+    const page = newPage('<p>', 8, 8, layer);
     expect(await page.snapshot()).toBeNull();
     page.frame(new BitmapStub(8, 6));
     const surface = page.source as HTMLCanvasElement;
@@ -150,7 +161,7 @@ describe('canvas pages', () => {
     recordingContexts();
     const layer = document.createElement('div');
     document.body.appendChild(layer);
-    const page = createIframePage('<p>', 8, 8, layer);
+    const page = newPage('<p>', 8, 8, layer);
     page.frame(new BitmapStub(8, 6));
     const surface = page.source as HTMLCanvasElement;
     page.destroy();
@@ -162,7 +173,7 @@ describe('canvas pages', () => {
   it('arming puts the invisible frame under the icon without moving it in the DOM; disarming restores it', () => {
     const layer = document.createElement('div');
     document.body.appendChild(layer);
-    const page = createIframePage('<p>', 8, 8, layer);
+    const page = newPage('<p>', 8, 8, layer);
     const frame = layer.querySelector('iframe')!;
     frame.dispatchEvent(new Event('load'));
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
@@ -184,7 +195,7 @@ describe('canvas pages', () => {
   it('an armed page that is destroyed leaves the layer under the terminal again', () => {
     const layer = document.createElement('div');
     document.body.appendChild(layer);
-    const page = createIframePage('<p>', 8, 8, layer);
+    const page = newPage('<p>', 8, 8, layer);
     page.arm({ left: 0, top: 0, right: 24, bottom: 24 });
     page.destroy();
     expect(layer.style.zIndex).toBe('');

@@ -27,6 +27,12 @@ describe('messages from canvas pages (spec 3.3, 4.3)', () => {
     ]);
   });
 
+  it('relays at most 16 distinct frame errors per canvas', () => {
+    const t = setup();
+    for (let i = 0; i < 20; i++) fromPage(t.pages[0], '_frame_error', { name: 'Error', message: `boom ${i}` });
+    expect(t.relayed()).toHaveLength(16);
+  });
+
   it('relays a frame error from a replacement page that has not drawn yet', () => {
     const t = setup();
     t.handler.handle(message('cv;k=1;v=1;w=8;h=8', '<q>'), liveScope);

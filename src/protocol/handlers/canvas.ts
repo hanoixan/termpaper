@@ -45,6 +45,8 @@ export const DRAW_RECT_ROWS = 1000;
 
 /** Freezes the terminal decides on, which it reports to the program with e (RFC 7.3). */
 const TERMINAL_FREEZES = new Set<FreezeReason>(['limit', 'closed']);
+/** Distinct frame errors relayed per canvas at most. */
+const MAX_FRAME_ERRORS = 16;
 /** A blob name: 1 to 64 printable ASCII characters (spec 1.3). */
 const BLOB_NAME = /^[\x20-\x7e]{1,64}$/;
 
@@ -362,7 +364,8 @@ export class CanvasHandler implements Handler {
     this.ctx.send('x', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], payload, owner.scope);
   }
 
-  /** frame-error (spec 4.3): once per distinct error per canvas, so a broken page cannot flood the program. */
+  /** frame-error (spec 4.3): once per distinct error per canvas, for at most MAX_FRAME_ERRORS distinct errors,
+   *  so a broken page cannot flood the program or grow this set. */
   private frameError(record: CanvasRecord, error: unknown): void {
     const e = error as { name?: unknown; message?: unknown } | null;
     const name = typeof e?.name === 'string' ? e.name.slice(0, 100) : 'Error';
@@ -370,7 +373,7 @@ export class CanvasHandler implements Handler {
     let seen = this.frameErrors.get(record);
     if (!seen) this.frameErrors.set(record, (seen = new Set()));
     const key = `${name}: ${detail}`;
-    if (seen.has(key)) return;
+    if (seen.has(key) || seen.size >= MAX_FRAME_ERRORS) return;
     seen.add(key);
     this.pageMessage(record, 'frame-error', { name, message: detail });
   }

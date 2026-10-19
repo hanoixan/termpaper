@@ -55,6 +55,77 @@ describe('frame errors (spec 4.3)', () => {
     }
   });
 
+  it('reports at most 16 distinct errors, so a page cannot flood the terminal', async () => {
+    const r = runtimeFrame();
+    try {
+      let n = 0;
+      r.failPosts((d) => (d?.name === '_frame' ? new DOMException(`tainted ${n++}`, 'DataCloneError') : null));
+      r.send('_canvas', { width: 4, height: 4 });
+      await r.api.canvas;
+      for (let i = 0; i < 20; i++) {
+        r.api.invalidate();
+        r.tick();
+        await flush();
+      }
+      expect(n).toBe(20);
+      expect(r.named('_frame_error')).toHaveLength(16);
+    } finally {
+      r.dispose();
+    }
+  });
+
+  it('sends the next frame after one that failed', async () => {
+    const r = runtimeFrame();
+    try {
+      let failing = true;
+      r.failPosts((d) => (failing && d?.name === '_frame' ? new DOMException('tainted', 'DataCloneError') : null));
+      r.send('_canvas', { width: 4, height: 4 });
+      await r.api.canvas;
+      r.api.invalidate();
+      r.tick();
+      await flush();
+      failing = false;
+      r.api.invalidate();
+      r.tick();
+      r.tick(); // the report scheduled while drawing ends on an animation frame with nothing drawn
+      await flush();
+      expect([r.named('_frame_error').length, r.named('_frame').length]).toEqual([1, 1]);
+    } finally {
+      r.dispose();
+    }
+  });
+
+  it('runs _afterFrame callbacks once the next frame is posted, or has failed', async () => {
+    const r = runtimeFrame();
+    try {
+      const calls: string[] = [];
+      r.send('_canvas', { width: 4, height: 4 });
+      await r.api.canvas;
+      r.api._afterFrame(() => calls.push('posted'));
+      expect(calls).toEqual([]);
+      r.api.invalidate();
+      r.tick();
+      await flush();
+      expect(calls).toEqual(['posted']);
+      r.failPosts((d) => (d?.name === '_frame' ? new DOMException('tainted', 'DataCloneError') : null));
+      r.api._afterFrame(() => calls.push('failed'));
+      r.api._afterFrame(() => { throw new Error('a bad callback'); });
+      r.api._afterFrame(() => calls.push('after the bad one'));
+      r.api.invalidate();
+      r.tick();
+      r.tick();
+      await flush();
+      expect(calls).toEqual(['posted', 'failed', 'after the bad one']);
+      r.api.invalidate();
+      r.tick();
+      r.tick();
+      await flush();
+      expect(calls).toHaveLength(3); // each callback runs once
+    } finally {
+      r.dispose();
+    }
+  });
+
   it('reports a canvas it cannot turn into a bitmap', async () => {
     const r = runtimeFrame({ before: (win) => { win.createImageBitmap = () => Promise.reject(new DOMException('tainted', 'SecurityError')); } });
     try {
