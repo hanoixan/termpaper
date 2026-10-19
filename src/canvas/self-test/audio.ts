@@ -1,8 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { AudioPages } from '../../audio/pages';
+import { AudioPages, followMute } from '../../audio/pages';
 import type { Rect } from '../../audio/speaker';
-import type { AudioState } from '../../audio/window-audio';
+import { getWindowAudio, type AudioState, type WindowAudio } from '../../audio/window-audio';
 import { cellMetrics } from '../../cell-metrics';
 import type { CanvasRecord } from '../host';
 import type { SceneResult } from './index';
@@ -45,7 +45,17 @@ termpaper.canvas.then((c) => {
 const LINE_FEED_PAGE = `<div style="height:100%;background:#203040"></div><script>${TONE}
 playTone();</script>`;
 
-type Kind = 'canvas page' | 'line feed content';
+/** Line feed content that starts a 440 Hz oscillator in an AudioContext, with no interaction (it stays suspended). */
+const AUDIO_CONTEXT_PAGE = `<div style="height:100%;background:#302040"></div><script>
+const ctx = new AudioContext();
+const osc = ctx.createOscillator();
+const gain = ctx.createGain();
+gain.gain.value = 0.1;
+osc.frequency.value = 440;
+osc.connect(gain).connect(ctx.destination);
+osc.start();</script>`;
+
+type Kind = 'canvas page' | 'line feed content' | 'AudioContext content';
 
 interface SoundPage {
   kind: Kind;
@@ -70,7 +80,8 @@ const screenOf = (pane: TestPane) => pane.terminal.element!.querySelector<HTMLEl
 export async function openSoundPage(kind: Kind, audio: AudioPages): Promise<SoundPage> {
   const pane = await makeTestPane(60, 12, kind === 'canvas page' ? { audio } : { audio, lineFeed: true });
   try {
-    return await (kind === 'canvas page' ? canvasSoundPage(pane) : lineFeedSoundPage(pane));
+    return await (kind === 'canvas page' ? canvasSoundPage(pane)
+      : lineFeedSoundPage(pane, kind, kind === 'AudioContext content' ? AUDIO_CONTEXT_PAGE : LINE_FEED_PAGE));
   } catch (err) {
     pane.dispose(); // the scene never gets the pane to dispose
     throw err;
@@ -92,8 +103,8 @@ async function canvasSoundPage(pane: TestPane): Promise<SoundPage> {
   return { kind: 'canvas page', pane, source: frame.contentWindow, frame, visible, record };
 }
 
-async function lineFeedSoundPage(pane: TestPane): Promise<SoundPage> {
-  await pane.send(`c;k=${KEY};i=0;h=6`, LINE_FEED_PAGE);
+async function lineFeedSoundPage(pane: TestPane, kind: Kind, html: string): Promise<SoundPage> {
+  await pane.send(`c;k=${KEY};i=0;h=6`, html);
   await pane.feed('\x1b[12;1H\n\n');
   await pane.settle(1000);
   const frame = screenOf(pane).querySelector('iframe');
@@ -106,7 +117,7 @@ async function lineFeedSoundPage(pane: TestPane): Promise<SoundPage> {
     left: Math.max(f.left, screen.left), top: Math.max(f.top, screen.top),
     right: Math.min(f.right, screen.right), bottom: Math.min(f.bottom, screen.bottom),
   };
-  return { kind: 'line feed content', pane, source: frame.contentWindow, frame, visible, record: null };
+  return { kind, pane, source: frame.contentWindow, frame, visible, record: null };
 }
 
 const until = async (test: () => boolean, ms: number): Promise<boolean> => {
@@ -115,13 +126,53 @@ const until = async (test: () => boolean, ms: number): Promise<boolean> => {
   return test();
 };
 
-const KINDS: Kind[] = ['canvas page', 'line feed content'];
+const KINDS: Kind[] = ['canvas page', 'line feed content', 'AudioContext content'];
 
-/** The run is silent (the user's choice): the window is muted, and IsDocumentPlayingAudio still says when it plays. */
-async function muteWindow(): Promise<AudioState> {
+let started: Promise<WindowAudio> | null = null;
+
+/** The window's audio, started once per run as main.ts starts it (the self-test returns before that). */
+function startedWindowAudio(): Promise<WindowAudio> {
+  return (started ??= getWindowAudio().start(true).then(() => getWindowAudio()));
+}
+
+export interface SceneAudio {
+  audio: WindowAudio;
+  pages: AudioPages;
+  dispose(): void;
+}
+
+/**
+ * The app's wiring (getAudioPages): pages that follow the window's mute,
+ * hiding every icon while it is muted. The window starts muted.
+ */
+export async function sceneAudio(): Promise<SceneAudio> {
+  const audio = await startedWindowAudio();
+  await audio.setMuted(true);
+  if (!audio.state.muted) throw new Error('the window did not mute');
+  const pages = new AudioPages();
+  const follow = followMute(pages, audio);
+  return { audio, pages, dispose: () => { follow.dispose(); pages.dispose(); } };
+}
+
+/**
+ * The run is silent (the user's choice): the webview is muted behind the
+ * window's audio, which still counts the window unmuted, so icons stay; and
+ * IsDocumentPlayingAudio still says when it plays.
+ */
+async function muteWebviewOnly(): Promise<void> {
   const state = await invoke<AudioState>('set_window_muted', { muted: true });
   if (!state.muted) throw new Error('the window did not mute');
-  return state;
+}
+
+const shownIcon = (pages: AudioPages, source: Window) => pages.iconOf(source)?.style.display === 'block';
+
+/** A muted window shows no icon for a refused page; unmuting it shows one (spec 4.4). */
+async function unmuteShowsIcon(scene: SceneAudio, source: Window): Promise<{ ok: boolean; detail: string }> {
+  const refused = await until(() => !!scene.pages.iconOf(source), 2000);
+  const hiddenWhileMuted = !shownIcon(scene.pages, source);
+  await scene.audio.setMuted(false);
+  const shown = await until(() => shownIcon(scene.pages, source), 1000);
+  return { ok: refused && hiddenWhileMuted && shown, detail: `refused ${refused}, icon while muted ${!hiddenWhileMuted}, icon once unmuted ${shown}` };
 }
 
 /** Until the window's document stops playing audio (a page of an earlier scene may only just have gone). */
@@ -144,7 +195,6 @@ const rect = (r: Rect) => `${Math.round(r.left)},${Math.round(r.top)}-${Math.rou
  * part's vertical midpoint; for a canvas page and for line feed content.
  */
 export async function audioBlocked(): Promise<SceneResult> {
-  await muteWindow();
   // A real click on Termpaper itself first: its own document then has the
   // user's activation, which must unlock no page (spec 4.4). Without it, a
   // frame is refused sound with the shipped policy or WebView2's default
@@ -154,22 +204,25 @@ export async function audioBlocked(): Promise<SceneResult> {
   const details: string[] = [`Termpaper activated by a real click ${activated}`];
   let passed = activated;
   for (const kind of KINDS) {
-    const audio = new AudioPages();
+    const scene = await sceneAudio();
     let page: SoundPage | null = null;
     try {
-      page = await openSoundPage(kind, audio);
-      const icon = audio.iconOf(page.source);
+      page = await openSoundPage(kind, scene.pages);
+      const unmute = await unmuteShowsIcon(scene, page.source);
+      await muteWebviewOnly();
+      const icon = scene.pages.iconOf(page.source);
       const shown = !!icon && icon.style.display === 'block';
       const r = icon?.getBoundingClientRect();
       const v = page.visible;
       const placed = shown && !!r && near(r.right, v.right - 2) && near((r.top + r.bottom) / 2, (v.top + v.bottom) / 2)
         && near(r.width, 24) && near(r.height, 24);
       const silent = !(await invoke<AudioState>('window_audio_state')).playingAudio;
-      passed &&= placed && silent;
-      details.push(`${kind}: icon ${shown && r ? rect(r) : 'not shown'}, visible part ${rect(v)}; window playing ${!silent}`);
+      passed &&= unmute.ok && placed && silent;
+      details.push(`${kind}: ${unmute.detail}; icon ${shown && r ? rect(r) : 'not shown'}, visible part ${rect(v)}; window playing ${!silent}`);
     } finally {
       page?.pane.dispose();
-      audio.dispose();
+      scene.dispose();
+      await scene.audio.setMuted(true);
     }
   }
   return { name: 'audioBlocked', passed, detail: details.join('; ') };
@@ -188,10 +241,9 @@ export async function audioUnlock(): Promise<SceneResult> {
   const details: string[] = [];
   let passed = true;
   try {
-    await muteWindow();
-    await invoke('watch_window_audio');
     for (const kind of KINDS) {
-      const audio = new AudioPages();
+      const scene = await sceneAudio();
+      const audio = scene.pages;
       let page: SoundPage | null = null;
       try {
         const quiet = await silence();
@@ -199,10 +251,12 @@ export async function audioUnlock(): Promise<SceneResult> {
         const { frame, source } = page;
         let loads = 0;
         frame.addEventListener('load', () => loads++);
+        const unmute = await unmuteShowsIcon(scene, source);
+        await muteWebviewOnly();
         const icon = audio.iconOf(source);
-        if (!icon) {
+        if (!unmute.ok || !icon) {
           passed = false;
-          details.push(`${kind}: no icon to click`);
+          details.push(`${kind}: ${unmute.detail}; no icon to click`);
           continue;
         }
         const r = icon.getBoundingClientRect();
@@ -228,13 +282,14 @@ export async function audioUnlock(): Promise<SceneResult> {
           rate = ` (${record.frame - before} in ${Math.round(performance.now() - since)} ms)`;
         }
         // A canvas page's click must leave the keyboard where it was; line feed content takes it when it loads, as before.
-        const ok = quiet && hidden && playing && loads === 0 && flowing && (page.record ? keyboard : true);
+        const ok = unmute.ok && quiet && hidden && playing && loads === 0 && flowing && (page.record ? keyboard : true);
         passed &&= ok;
-        details.push(`${kind}: silent before ${quiet}; foreground ${foreground}; icon hidden ${hidden}; window playing ${playing}; reloads ${loads}`
+        details.push(`${kind}: ${unmute.detail}; silent before ${quiet}; foreground ${foreground}; icon hidden ${hidden}; window playing ${playing}; reloads ${loads}`
           + (page.record ? `; frames flowing ${flowing}${rate}; keyboard kept ${keyboard}` : ''));
       } finally {
         page?.pane.dispose();
-        audio.dispose();
+        scene.dispose();
+        await scene.audio.setMuted(true);
       }
     }
   } catch (err) {
