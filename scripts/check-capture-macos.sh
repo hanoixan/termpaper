@@ -13,17 +13,22 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 remote='termpaper-b3-check'
 mac() { ssh ${ssh_options[@]+"${ssh_options[@]}"} "$target" "$1"; }
 
-# The working tree's src-tauri as a tree object, through an index of its own (the real index is untouched).
-index="$(mktemp)"
-rm -f -- "$index"
-tree="$(cd "$repo" && GIT_INDEX_FILE="$index" git add -A -- src-tauri && GIT_INDEX_FILE="$index" git write-tree)"
-rm -f -- "$index"
-
-# Delete only that folder: the name is non-empty, the folder exists, and it is ~/termpaper-b3-check.
+# Removes the local temp folder (mktemp -d's tmp.*) and the Mac's ~/termpaper-b3-check, each only when
+# its name is non-empty, it exists, and it is that folder.
+scratch=''
 cleanup() {
-  mac "d=\"\$HOME/$remote\"; if [ -n '$remote' ] && [ -d \"\$d\" ] && [ \"\$(cd \"\$d\" && pwd -P)\" = \"\$(cd && pwd -P)/$remote\" ]; then rm -r -- \"\$d\"; fi"
+  if [ -n "$scratch" ] && [ -d "$scratch" ]; then
+    case "$(basename "$scratch")" in tmp.*) rm -r -- "$scratch" ;; esac
+  fi
+  if [ -n "${tree:-}" ]; then
+    mac "d=\"\$HOME/$remote\"; if [ -n '$remote' ] && [ -d \"\$d\" ] && [ \"\$(cd \"\$d\" && pwd -P)\" = \"\$(cd && pwd -P)/$remote\" ]; then rm -r -- \"\$d\"; fi"
+  fi
 }
 trap cleanup EXIT
+
+# The working tree's src-tauri as a tree object, through an index of its own (the real index is untouched).
+scratch="$(mktemp -d)"
+tree="$(cd "$repo" && GIT_INDEX_FILE="$scratch/index" git add -A -- src-tauri && GIT_INDEX_FILE="$scratch/index" git write-tree)"
 
 # tauri::generate_context! embeds ../dist; the check needs only that it exists.
 mac "mkdir -p ~/$remote/dist && echo '<!doctype html>' > ~/$remote/dist/index.html"

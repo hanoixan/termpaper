@@ -119,6 +119,13 @@ pub fn given_up(asked: std::time::Instant, now: std::time::Instant) -> bool {
     now.duration_since(asked) >= CAPTURE_TIMEOUT - GIVE_UP_MARGIN
 }
 
+/// How long a capture asked for at `asked` may still wait at `now` (for its turn, or its snapshot);
+/// None once given_up.
+#[cfg_attr(windows, allow(dead_code))] // macOS and Linux (platform_capture)
+pub fn time_left(asked: std::time::Instant, now: std::time::Instant) -> Option<std::time::Duration> {
+    (CAPTURE_TIMEOUT - GIVE_UP_MARGIN).checked_sub(now.duration_since(asked)).filter(|left| !left.is_zero())
+}
+
 /// The attribute the frontend names a frame by for the pause (FREEZE_ATTR in src/freeze/screen-capture.ts).
 const FREEZE_ATTR: &str = "data-termpaper-freeze";
 
@@ -209,7 +216,8 @@ pub struct WindowDevtools {
     /// Whether the frame events are registered (once per webview; they outlive navigations).
     pub watched: Mutex<bool>,
     /// Held for a whole capture, hide to show, so one capture ending never shows the window during another.
-    pub capture: tauri::async_runtime::Mutex<()>,
+    /// On macOS and Linux the turn is owned by the snapshot's callback, which shows the window again.
+    pub capture: Arc<tauri::async_runtime::Mutex<()>>,
     /// Held for a whole pause: DOM.getDocument invalidates the node ids of a pause in flight.
     pub pause: tauri::async_runtime::Mutex<()>,
 }
@@ -573,8 +581,12 @@ pub mod mac {
             config.setAfterScreenUpdates(false);
         }
         let done = RefCell::new(Some(done));
-        let block = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
-            let result = unsafe { image.as_ref() }.ok_or_else(|| "the snapshot failed".to_string()).and_then(png_of);
+        let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            let failed = || match unsafe { error.as_ref() } {
+                Some(error) => format!("the snapshot failed: {}", error.localizedDescription()),
+                None => "the snapshot failed".to_string(),
+            };
+            let result = unsafe { image.as_ref() }.ok_or_else(failed).and_then(png_of);
             if let Some(done) = done.borrow_mut().take() {
                 done(result);
             }
@@ -617,9 +629,22 @@ pub mod linux {
 }
 
 /// macOS and Linux: a snapshot from the main thread, waited for off the async runtime's threads.
+/// One capture at a time per window, as on Windows: the turn is moved into the snapshot's callback
+/// and ends there, after the window is shown again, so a late show never lands in the next capture.
+/// A capture the frontend has given up on (waiting for its turn, or for its snapshot) is not taken.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 async fn platform_capture(window: &tauri::WebviewWindow, rect: Rect) -> Result<CaptureArea, String> {
     use base64::Engine;
+    use std::time::Instant;
+    use tauri::Manager;
+    let asked = Instant::now();
+    let state = window.state::<Windows>().of(window.label());
+    let late = || "the capture before took this one's time; the frontend has given up on it".to_string();
+    let wait = time_left(asked, Instant::now()).ok_or_else(late)?;
+    let turn = tokio::time::timeout(wait, state.capture.clone().lock_owned()).await.map_err(|_| late())?;
+    if given_up(asked, Instant::now()) {
+        return Err(late());
+    }
     let (tx, rx) = std::sync::mpsc::channel::<Result<Vec<u8>, String>>();
     #[cfg(target_os = "linux")]
     let area = {
@@ -629,28 +654,31 @@ async fn platform_capture(window: &tauri::WebviewWindow, rect: Rect) -> Result<C
     };
     #[cfg(target_os = "macos")]
     let area = rect;
+    // whole_document is false here: the frontend screen-captures only frames shown in full (one with
+    // display:none comes out empty). _usesContentsRect and FULL_DOCUMENT are exercised by capture_check.
     window
         .with_webview(move |webview| {
+            let done = move |result| {
+                let _ = tx.send(result);
+                drop(turn);
+            };
             #[cfg(target_os = "macos")]
             {
                 let wk = unsafe { &*(webview.inner() as *const objc2_web_kit::WKWebView) };
-                mac::snapshot(wk, rect, false, move |result| {
-                    let _ = tx.send(result);
-                });
+                mac::snapshot(wk, rect, false, done);
             }
             #[cfg(target_os = "linux")]
             {
                 let _ = rect;
-                linux::snapshot(&webview.inner(), false, move |result| {
-                    let _ = tx.send(result);
-                });
+                linux::snapshot(&webview.inner(), false, done);
             }
         })
         .map_err(|e| e.to_string())?;
-    let png = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(CAPTURE_TIMEOUT))
+    let wait = time_left(asked, Instant::now()).unwrap_or_default();
+    let png = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(wait))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|_| "the snapshot did not finish within 2 s".to_string())??;
+        .map_err(|_| "the snapshot did not finish before the frontend gave up on it".to_string())??;
     Ok(CaptureArea { png: base64::engine::general_purpose::STANDARD.encode(png), x: area.x, y: area.y, width: area.width, height: area.height })
 }
 
@@ -792,6 +820,20 @@ mod tests {
         assert!(!given_up(now, now + deadline - std::time::Duration::from_millis(1)));
         assert!(given_up(now, now + deadline));
         assert!(given_up(now, now + CAPTURE_TIMEOUT));
+    }
+
+    #[test]
+    fn a_capture_waits_only_until_the_frontend_gives_up() {
+        let now = std::time::Instant::now();
+        let deadline = CAPTURE_TIMEOUT - GIVE_UP_MARGIN;
+        assert_eq!(time_left(now, now), Some(deadline));
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(time_left(now, now + deadline - ms(1)), Some(ms(1)));
+        assert_eq!(time_left(now, now + deadline), None);
+        assert_eq!(time_left(now, now + CAPTURE_TIMEOUT), None);
+        for later in [ms(0), ms(500), deadline - ms(1), deadline, CAPTURE_TIMEOUT] {
+            assert_eq!(time_left(now, now + later).is_none(), given_up(now, now + later), "{later:?}");
+        }
     }
 
     #[test]
