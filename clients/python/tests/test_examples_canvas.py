@@ -233,22 +233,29 @@ def test_start_explains_when_the_terminal_stops_answering_after_allow(monkeypatc
     assert "stopped answering" in capsys.readouterr().out
 
 
+def _has_audio(bodies, cmd):
+    return any(b.startswith(cmd + ";") and "AudioContext" in _decoded(b) for b in bodies)
+
+
 @pytest.mark.parametrize("name, sent", [
-    ("paint.py", ";in"),
-    ("blob_image.py", "bl;"),
-    ("draw_html.py", "drawHTML"),
-    ("sound.py", "c;"),
+    ("paint.py", lambda bodies: any(b.startswith("td;") and "in" in b.partition(":")[0].split(";") for b in bodies)),
+    ("blob_image.py", lambda bodies: any(b.startswith("bl;") for b in bodies)),
+    ("draw_html.py", lambda bodies: any(b.startswith("cv;") and "drawHTML" in _decoded(b) for b in bodies)),
+    ("sound.py", lambda bodies: _has_audio(bodies, "cv") and _has_audio(bodies, "c")),
 ])
 def test_the_b2_live_scripts_run(monkeypatch, name, sent):
     """Each B2 live-check script starts, sends what it should, and waits (spec 6.3)."""
     monkeypatch.setattr(sys, "argv", [name])
     term, _ = run_script(monkeypatch, name)
-    payloads = [b + " " + _decoded(b) for b in term.bodies]
-    if name == "sound.py":  # every message body contains "c;" somewhere; the content message starts with it
-        assert any(b.startswith("c;") for b in term.bodies), term.bodies
-        assert any("AudioContext" in p for p in payloads)
-    else:
-        assert any(sent in p for p in payloads), term.bodies
+    assert sent(term.bodies), term.bodies
+
+
+def test_paint_binds_its_area_again_in_place_after_a_rebuild(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["paint.py"])
+    term, tp = run_script(monkeypatch, "paint.py", on_wait=lapse)
+    rest = after_reopen(term)
+    # back up over the 10 rows and bind them again
+    assert "\r\x1b[10A" + OSC + "d;k=2;t=1" + BEL + "." * 60 in rest
 
 
 def test_video_script_sends_the_given_file_as_a_blob(monkeypatch, tmp_path):
@@ -275,12 +282,14 @@ def test_video_script_says_so_when_the_file_is_missing(monkeypatch, tmp_path):
 
 
 def _decoded(body):
-    """A message body's payload, decoded when it is Base64 text."""
+    """A message body's payload, decoded when it is Base64 text (and gunzipped when it has z)."""
     import base64
-    _, _, payload = body.partition(":")
+    import gzip
+    head, _, payload = body.partition(":")
     try:
-        return base64.b64decode(payload).decode("utf-8", "replace")
-    except ValueError:
+        data = base64.b64decode(payload)
+        return (gzip.decompress(data) if "z" in head.split(";") else data).decode("utf-8", "replace")
+    except (ValueError, OSError):
         return ""
 
 
@@ -310,3 +319,26 @@ def test_the_reader_passes_text_outside_frames_to_on_text():
     reader.start()
     reader._thread.join(2)
     assert got == ["a", "b", ("frame", "x"), "c"]
+
+
+def test_a_failing_on_text_callback_does_not_stop_the_reader(capsys):
+    import io
+    from termpaper.stdin_reader import StdinReader
+    got = []
+
+    def on_text(ch):
+        if ch == "a":
+            raise RuntimeError("bad callback")
+        got.append(ch)
+    reader = StdinReader(lambda body: got.append(("frame", body)), stdin=io.StringIO("ab\x011338;x\x07c"), on_text=on_text)
+    reader.start()
+    reader._thread.join(2)
+    assert got == ["b", ("frame", "x"), "c"]
+    assert "bad callback" in capsys.readouterr().err
+
+
+def test_on_input_is_off_until_set():
+    from test_client import connect
+    _, tp = connect()
+    assert tp._input_cb is None
+    tp._text("x")  # nothing to call

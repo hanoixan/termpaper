@@ -80,6 +80,7 @@ class Termpaper:
         self._send_lock = threading.RLock()
         self._last_beat = _now()
         self._beat_every = heartbeat or HEARTBEAT_S  # a long blob stream beats itself this often
+        self._input_cb: Callable[[str], None] | None = None  # on_input
         self._rebuild_lock = threading.Lock()
         self._key = make_key()
         self._k: str | None = None
@@ -629,11 +630,13 @@ class Termpaper:
 
     def on_input(self, fn: Callable[[str], None] | None) -> None:
         """Receive each character the terminal sends outside Termpaper messages (for example
-        mouse reports a program turned on), one at a time, from the reader thread. None stops."""
+        mouse reports a program turned on), one at a time. None stops. `fn` runs on the reader
+        thread, which reads the terminal's replies too: keep it quick and never block in it
+        (hand work to another thread). An exception it raises is printed and the reader goes on."""
         self._input_cb = fn
 
     def _text(self, ch: str) -> None:
-        fn = getattr(self, "_input_cb", None)
+        fn = self._input_cb
         if fn is not None:
             fn(ch)
 

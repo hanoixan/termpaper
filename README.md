@@ -189,6 +189,7 @@ tp.run()
 | `draw_rect(t, offset=None)` | Prints the texture's rows by columns of spaces at the cursor, bound to texture `t` |
 | `blob(v, name, source, mime=None)` | Sends a file (path) or bytes to canvas `v`'s page under `name`. Files are read only when the terminal lacks them; rebuilds send references. `on('blob-error', cb, canvas=True)` hears a blob given up |
 | `send(..., canvas=True)` / `on(..., canvas=True)` | Talks to a canvas page instead of a content item |
+| `on_input(fn)` | Calls `fn` with each character the terminal sends outside Termpaper messages (for example mouse reports the program turned on); `None` stops. It runs on the reader thread: keep it quick and non-blocking |
 | `run()` / `stop()` | Block until `stop()` or Ctrl+C |
 | `close()` | Ends the scope and restores the terminal (also run at exit) |
 | `status()` | The scope key, short id, and hash-check progress, for diagnostics |

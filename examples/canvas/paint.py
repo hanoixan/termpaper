@@ -5,7 +5,7 @@ With --mouse the script also turns on mouse reporting, so presses outside the pi
 import re
 import sys
 
-from _common import DRY_RUN, page, start, wait, write
+from _common import DRY_RUN, draw_in_place, page, start, wait, write
 
 ROWS, COLS = 10, 60
 
@@ -51,8 +51,14 @@ mouse = "--mouse" in sys.argv[1:]
 
 tp.canvas(1, PAGE, 640, 240)
 tp.texture(1, 1, rows=ROWS, cols=COLS, scale="stretch", interactive=True, no_fg=True)
-with tp.drawing(1):
-    write("\n".join("." * COLS for _ in range(ROWS)) + "\n")
+
+
+def draw() -> None:
+    with tp.drawing(1):
+        write("\n".join("." * COLS for _ in range(ROWS)) + "\n")
+
+
+draw_in_place(tp, draw, rows=ROWS, lines_under=0)  # bound again in place after a rebuild
 if mouse and not DRY_RUN:
     pending = ""
 

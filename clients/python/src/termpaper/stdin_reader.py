@@ -140,7 +140,13 @@ class StdinReader:
             elif ch == "\x01":
                 state, header = "header", ""
             elif self._on_text is not None:
-                self._on_text(ch)  # input outside frames, for a program that asked for it
+                self._text(ch)  # input outside frames, for a program that asked for it
+
+    def _text(self, ch: str) -> None:
+        try:
+            self._on_text(ch)
+        except Exception as err:  # a bad callback must not stop the reader
+            print(f"termpaper: {err!r}", file=sys.stderr)
 
     def _deliver(self, body: str) -> None:
         try:
