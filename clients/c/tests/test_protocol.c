@@ -131,6 +131,34 @@ static termpaper_t *interactive_scope(void) {
     return tp;
 }
 
+/* tp__open_scope against a terminal that answers its sc with short id 1: the reply waits on a pipe
+   standing in for stdin. */
+static void open_scope_with_reply(termpaper_t *tp) {
+    char reply[96];
+    int n = snprintf(reply, sizeof reply, "\x01" "1338;sr;k=%s;s=1;cs=y\a", tp->key);
+#ifdef _WIN32
+    HANDLE r, w, before = tp->in;
+    DWORD wrote = 0;
+    if (!CreatePipe(&r, &w, NULL, 0)) { CHECK(0, "cannot create a pipe"); return; }
+    WriteFile(w, reply, (DWORD)n, &wrote, NULL);
+    tp->in = r;
+    tp__open_scope(tp);
+    tp->in = before;
+    CloseHandle(r);
+    CloseHandle(w);
+#else
+    int fds[2], saved = dup(STDIN_FILENO);
+    if (pipe(fds) != 0) { CHECK(0, "cannot create a pipe"); return; }
+    if (write(fds[1], reply, (size_t)n) != n) CHECK(0, "cannot write the reply");
+    dup2(fds[0], STDIN_FILENO);
+    tp__open_scope(tp);
+    dup2(saved, STDIN_FILENO);
+    close(saved);
+    close(fds[0]);
+    close(fds[1]);
+#endif
+}
+
 static void write_file(const char *path, const char *text) {
     FILE *f = fopen(path, "wb");
     if (f) { fputs(text, f); fclose(f); }
@@ -353,7 +381,8 @@ static void blob_tests(void) {
         termpaper_on_canvas(tp, 1, "blob-error", on_blob_error, NULL);
         capture(tp, send_vector, &img, got, sizeof got);
         capture(tp, refuse, BLOB_BE, got, sizeof got);
-        tp__blobs_new_scope(tp, NULL);  /* what tp__open_scope does for every scope */
+        open_scope_with_reply(tp);  /* a new scope, as a rebuild opens it */
+        CHECK(tp->available && !strcmp(tp->k, "1"), "the scope did not open: k \"%s\"", tp->k);
         capture(tp, refuse, BLOB_BE, got, sizeof got);
         snprintf(want, sizeof want, "bl;k=1;v=1;n=img;h=%s;t=image/png:YWJj", abc);
         CHECK(!strcmp(got, want) && blob_errors == 0, "be in a later scope: got \"%s\", %d errors", got, blob_errors);

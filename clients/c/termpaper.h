@@ -86,7 +86,7 @@ void termpaper_draw_rect(termpaper_t *tp, int t, const char *keys);
 void termpaper_send_canvas(termpaper_t *tp, unsigned v, const char *name, const char *data_json);
 void termpaper_on_canvas(termpaper_t *tp, unsigned v, const char *name, termpaper_event_cb cb, void *ctx);
 /* Blobs (RFC 9.9). name: 1-64 printable characters, no ';', '=' or ':'. mime may be NULL.
- * termpaper_blob_bytes copies the bytes. Handshake scopes only; while there is no scope the
+ * path is UTF-8. termpaper_blob_bytes copies the bytes. Handshake scopes only; while there is no scope the
  * blob is only kept, and sent when one opens. Sending a name again replaces its blob. */
 void termpaper_blob_file(termpaper_t *tp, int v, const char *name, const char *path, const char *mime);
 void termpaper_blob_bytes(termpaper_t *tp, int v, const char *name, const void *data, size_t len, const char *mime);
