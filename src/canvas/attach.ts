@@ -52,12 +52,14 @@ export function attachCanvasMode(
     if (audio) {
       handler.own(audio.addResolver((source) => {
         const record = handler.host.recordFor(source);
-        if (!record) return undefined;
+        const page = record?.page;
+        if (!record || !page) return undefined;
+        // The page resolved now: a replacement page (RFC 9.2) is a different source.
         return {
           area: () => input.areaOf(record),
           viewport: () => screen.getBoundingClientRect(),
-          arm: (icon) => record.page?.arm(icon),
-          disarm: () => record.page?.disarm(),
+          arm: (icon) => page.arm(icon),
+          disarm: () => page.disarm(),
         };
       }));
     }

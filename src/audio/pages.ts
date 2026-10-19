@@ -21,6 +21,15 @@ export interface AudioPagesDeps {
   caf(id: number): void;
 }
 
+/**
+ * Icons are recomputed at most this often (an icon may follow a scroll up to
+ * this late): measuring a canvas page's area scans the pane's cells and forces
+ * layout, and a page that was refused sound may stay refused for hours.
+ */
+export const UPDATE_MS = 100;
+
+const empty = (r: Rect) => r.right <= r.left || r.bottom <= r.top;
+
 const browser: AudioPagesDeps = {
   now: () => performance.now(),
   raf: (fn) => requestAnimationFrame(fn),
@@ -36,9 +45,9 @@ interface Entry {
 
 /**
  * The window's pages that tried to make sound and were refused (spec 4.4).
- * Each gets its own 🔊 icon, kept at the right edge of its visible area every
- * animation frame while shown (areas move with scrolling, resizing, zoom and
- * reflow), with the page's unlock DIV armed beneath it. An icon goes when its
+ * Each gets its own 🔊 icon, kept at the right edge of its visible area, at
+ * most every UPDATE_MS while shown (areas move with scrolling, resizing, zoom
+ * and reflow), with the page's unlock DIV armed beneath it. An icon goes when its
  * page unlocks or plays, or the page goes; a muted window shows none.
  */
 export class AudioPages {
@@ -46,6 +55,10 @@ export class AudioPages {
   private readonly blocked = new Map<MessageEventSource, Entry>();
   private muted = false;
   private frame: number | null = null;
+  /** When icons were last recomputed. */
+  private last = -Infinity;
+  /** Recompute on the next frame, however soon: a new blocked attempt. */
+  private due = false;
   private readonly onMessage = (event: MessageEvent) => this.message(event);
 
   constructor(private readonly deps: AudioPagesDeps = browser) {
@@ -66,11 +79,13 @@ export class AudioPages {
     return this.blocked.get(source)?.icon.element ?? null;
   }
 
-  /** Place every icon and arm its page; runs each animation frame while an icon is shown. */
+  /** Place every icon and arm its page; repeats at most every UPDATE_MS while an icon is shown. */
   update(): void {
     if (this.frame !== null) this.deps.caf(this.frame);
     this.frame = null;
     const now = this.deps.now();
+    this.last = now;
+    this.due = false;
     for (const [source, entry] of [...this.blocked]) {
       const page = this.resolve(source);
       if (!page) {
@@ -78,9 +93,10 @@ export class AudioPages {
         continue;
       }
       entry.page = page;
-      const area = page.area();
-      const viewport = page.viewport();
-      const rect = this.muted || !area || !viewport ? null : iconPlace(area, viewport);
+      // A muted window, or a pane that shows nothing (a hidden tab), measures no area.
+      const viewport = this.muted ? null : page.viewport();
+      const area = viewport && !empty(viewport) ? page.area() : null;
+      const rect = viewport && area ? iconPlace(area, viewport) : null;
       entry.icon.place(rect, now);
       const key = rect && `${rect.left},${rect.top},${rect.right},${rect.bottom}`;
       if (key !== entry.armed) {
@@ -89,7 +105,7 @@ export class AudioPages {
         else page.disarm();
       }
     }
-    if (this.blocked.size > 0 && !this.muted) this.frame = this.deps.raf(() => this.update());
+    if (this.blocked.size > 0 && !this.muted) this.schedule();
   }
 
   dispose(): void {
@@ -112,10 +128,20 @@ export class AudioPages {
         this.blocked.set(event.source, entry);
       }
       entry.icon.bump(this.deps.now());
-      if (this.frame === null) this.frame = this.deps.raf(() => this.update());
+      this.due = true;
+      this.schedule();
     } else if (state === 'unlocked' || state === 'playing') {
       this.drop(event.source);
     }
+  }
+
+  private schedule(): void {
+    if (this.frame !== null) return;
+    this.frame = this.deps.raf(() => {
+      this.frame = null;
+      if (this.due || this.deps.now() - this.last >= UPDATE_MS) this.update();
+      else this.schedule();
+    });
   }
 
   private drop(source: MessageEventSource): void {

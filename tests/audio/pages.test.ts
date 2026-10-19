@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, Mock, vi } from 'vitest';
 import { AudioPage, AudioPages } from '../../src/audio/pages';
 
 function setup() {
@@ -9,9 +9,10 @@ function setup() {
   document.body.appendChild(frame);
   const source = frame.contentWindow!;
   let area = { left: 100, top: 50, right: 300, bottom: 150 };
+  let viewport = { left: 0, top: 0, right: 800, bottom: 600 };
   const page: AudioPage = {
     area: vi.fn(() => area),
-    viewport: vi.fn(() => ({ left: 0, top: 0, right: 800, bottom: 600 })),
+    viewport: vi.fn(() => viewport),
     arm: vi.fn(),
     disarm: vi.fn(),
   };
@@ -19,10 +20,15 @@ function setup() {
   pages.addResolver((s) => (alive && s === source ? page : undefined));
   const audio = (state: string, from: Window = source) =>
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_audio', data: { state } }, source: from }));
-  const step = () => frames.splice(0).forEach((f) => f());
+  /** One animation frame, `ms` after the last (by default the 100 ms between recomputes). */
+  const step = (ms = 100) => {
+    now += ms;
+    frames.splice(0).forEach((f) => f());
+  };
   return {
     pages, page, source, audio, step,
     setArea: (a: typeof area) => { area = a; },
+    setViewport: (v: typeof viewport) => { viewport = v; },
     setNow: (t: number) => { now = t; },
     kill: () => { alive = false; },
   };
@@ -95,6 +101,32 @@ describe('AudioPages (spec 4.4)', () => {
     t.kill();
     t.step();
     expect(t.pages.iconOf(t.source)).toBeNull();
+  });
+
+  it('recomputes icons at most every 100 ms, and at once on a new blocked attempt', () => {
+    const t = setup();
+    const measured = () => (t.page.area as Mock).mock.calls.length;
+    t.audio('blocked');
+    t.step(16);
+    expect(measured()).toBe(1);
+    for (let i = 0; i < 6; i++) t.step(16);
+    expect(measured()).toBe(1);
+    t.step(16);
+    expect(measured()).toBe(2);
+    t.audio('blocked');
+    t.step(16);
+    expect(measured()).toBe(3);
+  });
+
+  it('does not measure a page whose pane shows nothing (a hidden tab or pane)', () => {
+    const t = setup();
+    t.setViewport({ left: 0, top: 0, right: 0, bottom: 0 });
+    t.audio('blocked');
+    t.step();
+    t.step();
+    expect(t.page.area).not.toHaveBeenCalled();
+    expect(t.pages.iconOf(t.source)!.style.display).toBe('none');
+    expect(t.page.arm).not.toHaveBeenCalled();
   });
 
   it('ignores pages no pane knows', () => {

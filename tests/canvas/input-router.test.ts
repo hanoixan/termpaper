@@ -280,8 +280,19 @@ describe('InputRouter (RFC 9.11, spec 3)', () => {
     const other = t.canvas(2, 40, 40);
     t.texture(1, a, { rows: 2, cols: 4, interactive: true });
     t.draw(1, 1, 2);
+    t.screen.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 480, width: 800, height: 480 }) as DOMRect;
     expect(t.router.areaOf(a)).toEqual({ left: 20, top: 20, right: 60, bottom: 60 });
     expect(t.router.areaOf(other)).toBeNull();
+  });
+
+  it('does not scan the cells of a pane that shows nothing (a hidden tab or pane)', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    const scan = vi.spyOn(t.terminal, 'getCellBinding');
+    expect(t.router.areaOf(a)).toBeNull();
+    expect(scan).not.toHaveBeenCalled();
   });
 });
 

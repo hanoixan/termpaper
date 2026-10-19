@@ -147,6 +147,8 @@ export class InputRouter {
   /** A canvas page's area for its 🔊 icon (spec 4.4): the client box of the viewport cells bound to the canvas. */
   areaOf(record: CanvasRecord): Rect | null {
     const screen = this.screen.getBoundingClientRect();
+    // A pane that shows nothing (a hidden tab) has no visible cells: skip the scan.
+    if (!(screen.width > 0 && screen.height > 0)) return null;
     const cell = this.terminal.cellAt(screen.left, screen.top);
     if (!cell) return null;
     const first = this.terminal.buffer.active.viewportY;
