@@ -963,7 +963,7 @@ The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
 | Member | Behaviour |
 |---|---|
 | `send(name, data)` | Posts `{name, data}` to the terminal, which relays it as `x` while the item's scope is live (`src/protocol/handlers/line-feed.ts`) |
-| `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name |
+| `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name. `blob` is reserved for the runtime's own event (canvas pages, below), kept in a separate listener list: a program's `x` named `blob` reaches no listener, in any page |
 | `trapEscape(enabled)` | When on (the default), Escape returns keyboard focus to the terminal |
 
 Events the terminal itself sends to the program:

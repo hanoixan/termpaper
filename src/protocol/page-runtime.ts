@@ -1,6 +1,11 @@
 const BASE_RUNTIME = `
 window.termpaper = (() => {
+  // Messages from the terminal (the program's x, and internal ones), by name.
   const listeners = {};
+  // The runtime's own events (blob): kept apart, so a program's x of the same name never reaches them.
+  const RUNTIME_EVENTS = ['blob'];
+  const runtime = {};
+  const mapFor = (name) => (RUNTIME_EVENTS.includes(name) ? runtime : listeners);
   let escapeTrapped = true;
 
   window.addEventListener('message', (event) => {
@@ -79,20 +84,22 @@ window.termpaper = (() => {
       window.parent.postMessage({ type: 'termpaper', name, data }, '*');
     },
     on(name, callback) {
-      if (!listeners[name]) listeners[name] = [];
-      listeners[name].push(callback);
+      const map = mapFor(name);
+      if (!map[name]) map[name] = [];
+      map[name].push(callback);
     },
     off(name, callback) {
-      if (listeners[name]) {
-        listeners[name] = listeners[name].filter(cb => cb !== callback);
+      const map = mapFor(name);
+      if (map[name]) {
+        map[name] = map[name].filter(cb => cb !== callback);
       }
     },
     trapEscape(enabled) {
       escapeTrapped = enabled;
     },
-    // Internal: tell the page's own listeners (canvas runtime events such as 'blob').
+    // Internal: tell the page's listeners of a runtime event (RUNTIME_EVENTS, such as 'blob').
     _emit(name, data) {
-      (listeners[name] || []).slice().forEach((cb) => cb(data));
+      (runtime[name] || []).slice().forEach((cb) => cb(data));
     },
   };
   return api;

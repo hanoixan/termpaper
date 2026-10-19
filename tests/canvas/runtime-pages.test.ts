@@ -27,6 +27,20 @@ describe('termpaper.blob (spec 4.1)', () => {
     await expect(r.api.blob('other')).rejects.toThrow(/frozen/);
   });
 
+  it('keeps runtime events apart from program messages: a program\'s "blob" reaches no on("blob") listener', () => {
+    r = runtimeFrame();
+    const heard: unknown[] = [];
+    const program: unknown[] = [];
+    r.api.on('blob', (d: unknown) => heard.push(d));
+    r.api.on('score', (d: unknown) => program.push(d));
+    r.send('blob', { name: 'forged', blob: 'not a blob' }); // an x named blob from the program
+    r.send('score', 7);
+    expect([heard, program]).toEqual([[], [7]]);
+    const real = new Blob(['x']);
+    r.send('_blob', { name: 'img', blob: real, type: 'text/plain' });
+    expect(heard).toEqual([{ name: 'img', blob: real }]);
+  });
+
   it('takes blobs only from the terminal', async () => {
     r = runtimeFrame();
     let got = false;
