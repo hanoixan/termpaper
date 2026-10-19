@@ -519,6 +519,33 @@ describe('attachCanvasMode', () => {
     return { opened, screen };
   }
 
+  it('gives the window\'s audio pages a resolver for its live canvas pages only, removed with the pane', async () => {
+    const { attachCanvasMode } = await import('../../src/canvas/attach');
+    const { PaneProtocol } = await import('../../src/protocol/pane-protocol');
+    const { fakeFactory } = await import('./fakes');
+    const { opened, screen } = await openedTerminal();
+    screen.getBoundingClientRect = () => ({ left: 1, top: 2, right: 3, bottom: 4, width: 2, height: 2 }) as DOMRect;
+    let resolver: ((source: MessageEventSource) => any) | null = null;
+    const removed = vi.fn();
+    const audio = { addResolver: (r: typeof resolver) => { resolver = r; return { dispose: removed }; } };
+    const { factory, pages } = fakeFactory();
+    const protocol = new PaneProtocol(io);
+    const mode = attachCanvasMode(opened as never, protocol, factory, audio as never);
+    const record = mode.handler.host.create('', 10, 20);
+    const page = resolver!(pages[0].window);
+    expect(page).toBeDefined();
+    expect(page.viewport()).toMatchObject({ left: 1, top: 2, right: 3, bottom: 4 });
+    expect(page.area()).toBeNull(); // no cell is bound to it
+    page.arm({ left: 5, top: 6, right: 29, bottom: 30 });
+    page.disarm();
+    expect([pages[0].armed, pages[0].disarmed]).toEqual([[{ left: 5, top: 6, right: 29, bottom: 30 }], 1]);
+    expect(resolver!(window)).toBeUndefined(); // a source that is none of its pages
+    mode.handler.host.freeze(record, 'released');
+    expect(resolver!(pages[0].window)).toBeUndefined(); // a frozen canvas's page is skipped
+    protocol.dispose();
+    expect(removed).toHaveBeenCalled();
+  });
+
   it('gives an opened terminal a router, disposed with the pane, and an unopened one none', async () => {
     const { attachCanvasMode } = await import('../../src/canvas/attach');
     const { PaneProtocol } = await import('../../src/protocol/pane-protocol');

@@ -1,5 +1,5 @@
 import { iconPlace, Rect, SpeakerIcon } from './speaker';
-import { getWindowAudio } from './window-audio';
+import { getWindowAudio, WindowAudio } from './window-audio';
 
 /** A page that may want sound, as a pane describes it (spec 4.4). */
 export interface AudioPage {
@@ -72,6 +72,7 @@ export class AudioPages {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    this.sweep();
     this.update();
   }
 
@@ -121,6 +122,8 @@ export class AudioPages {
     if (!data || data.type !== 'termpaper' || data.name !== '_audio' || !event.source) return;
     const state = data.data?.state;
     if (state === 'blocked') {
+      // Muted, nothing recomputes on its own: forget pages that went since, so entries do not pile up.
+      this.sweep();
       if (!this.resolve(event.source)) return;
       let entry = this.blocked.get(event.source);
       if (!entry) {
@@ -144,6 +147,11 @@ export class AudioPages {
     });
   }
 
+  /** Drop the entries of pages no pane knows any more. */
+  private sweep(): void {
+    for (const source of [...this.blocked.keys()]) if (!this.resolve(source)) this.drop(source);
+  }
+
   private drop(source: MessageEventSource): void {
     const entry = this.blocked.get(source);
     if (!entry) return;
@@ -161,15 +169,26 @@ export class AudioPages {
   }
 }
 
+/**
+ * Hide the pages' icons while the window is muted, and until its audio has
+ * started: before then its state is a placeholder, and an icon could flash
+ * in a window that starts muted.
+ */
+export function followMute(
+  pages: Pick<AudioPages, 'setMuted'>,
+  audio: Pick<WindowAudio, 'ready' | 'state' | 'onChange'>,
+): { dispose(): void } {
+  pages.setMuted(!audio.ready || audio.state.muted);
+  return audio.onChange((state) => pages.setMuted(state.muted));
+}
+
 let instance: AudioPages | null = null;
 
 /** The window's audio pages, hidden while the window is muted. */
 export function getAudioPages(): AudioPages {
   if (!instance) {
     const pages = new AudioPages();
-    const audio = getWindowAudio();
-    pages.setMuted(audio.state.muted);
-    audio.onChange((state) => pages.setMuted(state.muted));
+    followMute(pages, getWindowAudio());
     instance = pages;
   }
   return instance;

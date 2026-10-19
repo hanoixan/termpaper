@@ -1,10 +1,15 @@
-import { beforeEach, describe, expect, it, Mock, vi } from 'vitest';
-import { AudioPage, AudioPages } from '../../src/audio/pages';
+import { afterEach, beforeEach, describe, expect, it, Mock, vi } from 'vitest';
+import { AudioPage, AudioPages, followMute } from '../../src/audio/pages';
+
+/** Every AudioPages a test makes, disposed after it so no window listener outlives the test. */
+const made: AudioPages[] = [];
+afterEach(() => { for (const pages of made.splice(0)) pages.dispose(); });
 
 function setup() {
   const frames: (() => void)[] = [];
   let now = 0;
   const pages = new AudioPages({ now: () => now, raf: (fn) => frames.push(fn), caf: () => {} });
+  made.push(pages);
   const frame = document.createElement('iframe');
   document.body.appendChild(frame);
   const source = frame.contentWindow!;
@@ -129,6 +134,24 @@ describe('AudioPages (spec 4.4)', () => {
     expect(t.page.arm).not.toHaveBeenCalled();
   });
 
+  it('forgets a page that went while the window is muted, at the next blocked attempt or mute change', () => {
+    const t = setup();
+    const other = document.createElement('iframe');
+    document.body.appendChild(other);
+    const otherPage: AudioPage = { area: () => null, viewport: () => null, arm: vi.fn(), disarm: vi.fn() };
+    t.pages.addResolver((s) => (s === other.contentWindow ? otherPage : undefined));
+    t.pages.setMuted(true);
+    t.audio('blocked');
+    t.step();
+    expect(t.pages.iconOf(t.source)).not.toBeNull();
+    t.kill(); // its pane closed; muted, nothing recomputes on its own
+    t.step();
+    expect(t.pages.iconOf(t.source)).not.toBeNull();
+    t.audio('blocked', other.contentWindow!);
+    expect(t.pages.iconOf(t.source)).toBeNull(); // swept at once, before any frame
+    expect(t.pages.iconOf(other.contentWindow!)).not.toBeNull();
+  });
+
   it('ignores pages no pane knows', () => {
     const t = setup();
     const stranger = document.createElement('iframe');
@@ -136,5 +159,24 @@ describe('AudioPages (spec 4.4)', () => {
     t.audio('blocked', stranger.contentWindow!);
     t.step();
     expect(t.pages.iconOf(stranger.contentWindow!)).toBeNull();
+  });
+});
+
+describe('followMute', () => {
+  it('hides icons until the window audio has started, then follows its mute', () => {
+    const setMuted = vi.fn();
+    const listeners: ((state: { muted: boolean; playingAudio: boolean }) => void)[] = [];
+    const audio = {
+      ready: false,
+      state: { muted: false, playingAudio: false },
+      onChange: (fn: (state: { muted: boolean; playingAudio: boolean }) => void) => { listeners.push(fn); return { dispose: () => {} }; },
+    };
+    followMute({ setMuted }, audio);
+    expect(setMuted).toHaveBeenLastCalledWith(true); // not started: its state is a placeholder
+    listeners[0]({ muted: false, playingAudio: false });
+    expect(setMuted).toHaveBeenLastCalledWith(false);
+    const started = { ...audio, ready: true, state: { muted: false, playingAudio: false } };
+    followMute({ setMuted }, started);
+    expect(setMuted).toHaveBeenLastCalledWith(false);
   });
 });
