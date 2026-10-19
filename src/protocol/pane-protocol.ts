@@ -60,6 +60,14 @@ export function scopeK(scope: Scope): string {
   return scope.short ?? scope.key;
 }
 
+/** What happens to an item when it ends (spec 1.1): f freezes it to a still, r removes it. */
+export type Lifetime = 'f' | 'r';
+
+/** l on cv and c: r only for l=r; absent, f, any other value or a bare flag is f. */
+export function parseLifetime(value: KeyValue | undefined): Lifetime {
+  return value === 'r' ? 'r' : 'f';
+}
+
 /** The protocol for one pane: text to xterm, messages to scopes and handlers, replies to stdin. */
 export class PaneProtocol implements HandlerContext {
   readonly scopes: ScopeRegistry;

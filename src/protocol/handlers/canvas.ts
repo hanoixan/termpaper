@@ -3,7 +3,7 @@ import { CanvasHost, CanvasRecord, FreezeReason, LIVE_CANVASES, FROZEN_BYTES, Pa
 import { parseOffset, parseTexture } from '../../canvas/keys';
 import { TextureKeys, TextureRegistry } from '../../canvas/registry';
 import type { DrawPen } from '../../canvas/types';
-import { DecodedMessage, Handler, HandlerContext, scopeK } from '../pane-protocol';
+import { DecodedMessage, Handler, HandlerContext, parseLifetime, scopeK } from '../pane-protocol';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
 
@@ -189,15 +189,17 @@ export class CanvasHandler implements Handler {
     if (v === undefined || msg.data === null) return;
     if ((msg.keys.has('w') && w === undefined) || (msg.keys.has('h') && h === undefined)) return;
     const html = new TextDecoder().decode(msg.data);
+    const lifetime = parseLifetime(msg.keys.get('l'));
     const existing = this.canvases.get(id)?.get(v);
     if (existing?.state === 'live') {
       this.host.replace(existing, html, w, h);
+      existing.lifetime = lifetime; // each cv states it (spec 1.1)
       return;
     }
     const width = w ?? existing?.width;
     const height = h ?? existing?.height;
     if (width === undefined || height === undefined) return;
-    const record = this.host.create(html, width, height);
+    const record = this.host.create(html, width, height, lifetime);
     if (!this.canvases.has(id)) this.canvases.set(id, new Map());
     this.canvases.get(id)!.set(v, record);
     this.owners.set(record, { scope, v });

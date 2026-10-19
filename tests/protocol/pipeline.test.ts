@@ -98,7 +98,7 @@ describe('pane pipeline: placement against queued writes', () => {
 
   it('does not place content removed before its turn in the stream', () => {
     const p = queuedPane();
-    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=2;lt=con:PGI+')}\n\n${c('sc;k=AAAAAA;x')}`));
+    p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=2;l=r:PGI+')}\n\n${c('sc;k=AAAAAA;x')}`));
     p.term.flush();
     expect(p.root.querySelectorAll('iframe')).toHaveLength(0);
   });

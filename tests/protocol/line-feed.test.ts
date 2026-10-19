@@ -142,12 +142,13 @@ describe('LineFeedHandler', () => {
     expect(t.frames()).toHaveLength(0);
   });
 
-  it('on program e and scope end, removes con content and keeps inf content without a channel', () => {
+  it('on scope end, removes l=r content and keeps l=f content without a channel; lt is ignored', () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=2;lt=con', 'con'), live);
-    t.handler.handle(message('c;k=1;i=1;h=2', 'inf'), live);
+    t.handler.handle(message('c;k=1;i=0;h=2;l=r', 'gone'), live);
+    t.handler.handle(message('c;k=1;i=1;h=2', 'kept'), live);
+    t.handler.handle(message('c;k=1;i=2;h=2;lt=con', 'old key'), live);
     t.handler.scopeEnded(live, 'lapsed');
-    expect(t.frames().map((f) => f.srcdoc.includes('inf'))).toEqual([true]);
+    expect(t.frames().map((f) => f.srcdoc.includes('kept') || f.srcdoc.includes('old key'))).toEqual([true, true]);
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: 'click' }, source: t.frames()[0].contentWindow }));
     expect(t.sent).toEqual([]);
   });

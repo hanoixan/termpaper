@@ -2,7 +2,7 @@ import type { AudioPage, AudioPages } from '../../audio/pages';
 import { FRAME_ALLOW } from '../../audio/policy';
 import { SegmentManager } from '../../segment-manager';
 import { TERMPAPER_RUNTIME } from '../page-runtime';
-import { DecodedMessage, Handler, HandlerContext, scopeK } from '../pane-protocol';
+import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scopeK } from '../pane-protocol';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
 
@@ -20,7 +20,7 @@ interface ContentItem {
   /** null once the item has no channel: its scope ended, or it was restored. */
   scope: Scope | null;
   index: number;
-  lifetime: 'con' | 'inf';
+  lifetime: Lifetime;
   element: HTMLIFrameElement;
   rows: number;
 }
@@ -59,7 +59,7 @@ export class LineFeedHandler implements Handler {
   }
 
   restoreState(states: SavedContent[]): void {
-    for (const state of states) this.place(state.srcdoc, state.rows, null, -1, 'inf');
+    for (const state of states) this.place(state.srcdoc, state.rows, null, -1, 'f');
   }
 
   dispose(): void {
@@ -74,13 +74,13 @@ export class LineFeedHandler implements Handler {
     if (rows === undefined || msg.data === null) return;
     const old = this.find(scope, index);
     if (old) this.remove(old);
-    const lifetime = msg.keys.get('lt') === 'con' ? 'con' : 'inf';
+    const lifetime = parseLifetime(msg.keys.get('l'));
     const body = new TextDecoder().decode(msg.data);
     const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${TERMPAPER_RUNTIME}</script></head><body>${body}</body></html>`;
     this.place(srcdoc, rows, scope, index, lifetime);
   }
 
-  private place(srcdoc: string, rows: number, scope: Scope | null, index: number, lifetime: 'con' | 'inf'): void {
+  private place(srcdoc: string, rows: number, scope: Scope | null, index: number, lifetime: Lifetime): void {
     const id = String(this.nextId++);
     const element = document.createElement('iframe');
     element.setAttribute('sandbox', 'allow-scripts');
@@ -134,7 +134,7 @@ export class LineFeedHandler implements Handler {
 
   /** The item's channel ended: con content goes, inf content stays without a channel. */
   private channelEnded(item: ContentItem): void {
-    if (item.lifetime === 'con') this.remove(item);
+    if (item.lifetime === 'r') this.remove(item);
     else item.scope = null;
   }
 

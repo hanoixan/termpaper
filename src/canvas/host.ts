@@ -1,4 +1,5 @@
 import type { Rect } from '../audio/speaker';
+import type { Lifetime } from '../protocol/pane-protocol';
 import type { CanvasRef } from './registry';
 
 export type CanvasState = 'live' | 'frozen' | 'discarded';
@@ -72,6 +73,8 @@ const blobMessage = (name: string, blob: Blob, type: string) => ({ name: '_blob'
 export class CanvasRecord implements CanvasRef {
   frame = 0;
   state: CanvasState = 'live';
+  /** What happens when the canvas ends (spec 1.1): f freezes, r removes. Set by its cv. */
+  lifetime: Lifetime = 'f';
   /** The live page; kept while freezing until its still is ready. */
   page: PageHandle | null;
   /** A replacement page, until its first frame (RFC 9.2). */
@@ -111,8 +114,9 @@ export class CanvasHost {
     window.addEventListener('message', this.onMessage);
   }
 
-  create(html: string, width: number, height: number): CanvasRecord {
+  create(html: string, width: number, height: number, lifetime: Lifetime = 'f'): CanvasRecord {
     const record = new CanvasRecord(this.nextId++, width, height, this.factory(html, width, height, this.layer));
+    record.lifetime = lifetime;
     this.records.add(record);
     // Pages still waiting for a first frame count against the live limit;
     // the oldest wait gives up first.

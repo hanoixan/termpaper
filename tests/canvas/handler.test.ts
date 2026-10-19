@@ -18,6 +18,17 @@ function setup() {
 describe('CanvasHandler', () => {
   beforeEach(() => { document.body.innerHTML = ''; });
 
+  it('takes a canvas lifetime from its cv, and from a cv that replaces its page (spec 1.1)', () => {
+    const t = setup();
+    expect(t.handler.canvas(liveScope, 1)!.lifetime).toBe('f');
+    t.handler.handle(message('cv;k=1;v=2;w=8;h=8;l=r', html), liveScope);
+    expect(t.handler.canvas(liveScope, 2)!.lifetime).toBe('r');
+    t.handler.handle(message('cv;k=1;v=1;l=r', '<p>new</p>'), liveScope);
+    expect(t.handler.canvas(liveScope, 1)!.lifetime).toBe('r');
+    t.handler.handle(message('cv;k=1;v=1', '<p>newer</p>'), liveScope);
+    expect(t.handler.canvas(liveScope, 1)!.lifetime).toBe('f');
+  });
+
   it('defines canvas pages and textures on them, and ignores textures on undefined canvases', () => {
     const t = setup();
     expect(t.pages.map((p) => [p.width, p.height])).toEqual([[64, 32]]);
