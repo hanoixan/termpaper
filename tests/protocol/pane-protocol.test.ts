@@ -298,3 +298,37 @@ describe('PaneProtocol: turning the setting off under a running program', () => 
     expect(r.seen.map((m) => m.cmd)).toEqual(['cx', 'tx', 'e']);
   });
 });
+
+describe('PaneProtocol: prompt marks (spec 1.3)', () => {
+  it('ends an output-only scope only once the terminal has parsed its sc (review focus 1)', () => {
+    const t = pane();
+    const parsed: (() => void)[] = [];
+    t.io.atStream = (fn) => parsed.push(fn);
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.promptMark(); // a mark earlier in the stream than the sc
+    expect(r.ended).toEqual([]);
+    parsed.splice(0).forEach((fn) => fn());
+    t.p.promptMark();
+    expect(r.ended).toEqual(['AAAAAA:prompt']);
+  });
+
+  it('never ends a handshake scope at a prompt mark', () => {
+    const t = pane();
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.promptMark();
+    expect(r.ended).toEqual([]);
+  });
+
+  it('arms at once when the pane has no stream callback', () => {
+    const t = pane();
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.promptMark();
+    expect(r.ended).toEqual(['AAAAAA:prompt']);
+  });
+});

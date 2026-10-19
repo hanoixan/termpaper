@@ -2,7 +2,7 @@ import { encodeBase62 } from './base62';
 import { FNV_BASIS, Fnv64, fnvUpdate } from './fnv';
 
 export type Consent = 'y' | 'n' | 'p';
-export type EndReason = 'ended' | 'lapsed' | 'reopened' | 'exited';
+export type EndReason = 'ended' | 'lapsed' | 'reopened' | 'exited' | 'prompt';
 
 /** A handshake scope lapses this long after it opened or after its last hb (RFC 6.6). */
 export const LAPSE_MS = 6000;
@@ -21,6 +21,11 @@ export interface Scope {
   readonly foreground: number | null;
   /** The program's blob cache token (bc, spec 1.1). Handshake scopes only. */
   readonly cacheToken?: string;
+  /**
+   * Output-only: the terminal has parsed the scope's sc, so a prompt mark later
+   * in the stream ends it (spec 1.3). A mark parsed before it never does.
+   */
+  armed?: boolean;
 }
 
 export type OpenResult = { kind: 'opened'; scope: Scope } | { kind: 'refused' } | { kind: 'malformed' };
@@ -86,6 +91,16 @@ export class ScopeRegistry {
     const scope = this.byShort.get(k);
     if (scope) scope.deadline = now + LAPSE_MS;
     return scope;
+  }
+
+  /** The terminal has parsed the scope's sc (PaneIO.atStream). */
+  arm(scope: Scope): void {
+    scope.armed = true;
+  }
+
+  /** A shell prompt mark: the foreground program is done, so its output-only scopes end (spec 1.3). */
+  promptMark(): void {
+    for (const scope of [...this.byKey.values()]) if (!scope.handshake && scope.armed) this.end(scope, 'prompt');
   }
 
   end(scope: Scope, reason: EndReason): void {

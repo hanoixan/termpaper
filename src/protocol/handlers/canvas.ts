@@ -3,6 +3,7 @@ import { CanvasHost, CanvasRecord, FreezeReason, LIVE_CANVASES, FROZEN_BYTES, Pa
 import { parseOffset, parseTexture } from '../../canvas/keys';
 import { TextureKeys, TextureRegistry } from '../../canvas/registry';
 import type { DrawPen } from '../../canvas/types';
+import { PROMPT_MARKS } from '../../collapse';
 import { DecodedMessage, Handler, HandlerContext, parseLifetime, scopeK } from '../pane-protocol';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
@@ -97,15 +98,11 @@ export class CanvasHandler implements Handler {
     this.registry.onChange(() => this.notify.changed());
     // RFC 9.4: a shell prompt mark ends any run, so a program that died in the middle of one
     // never binds the prompt. Returning false lets the pane's own handlers see the mark too.
-    const mark = (test: (data: string) => boolean) => (data: string) => {
-      if (test(data)) this.promptMark();
-      return false;
-    };
-    this.promptMarks = [
-      terminal.parser.registerOscHandler(133, mark((data) => data.startsWith('A'))),
-      terminal.parser.registerOscHandler(7, mark(() => true)),
-      terminal.parser.registerOscHandler(9, mark((data) => data.startsWith('9;'))),
-    ];
+    this.promptMarks = PROMPT_MARKS.map(([ident, test]) =>
+      terminal.parser.registerOscHandler(ident, (data) => {
+        if (test(data)) this.promptMark();
+        return false;
+      }));
   }
 
   /** Scopes are told apart by object: a reopened key is a new scope. */

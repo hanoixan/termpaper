@@ -11,6 +11,7 @@ import { PaneMetrics, ptyPixelSize } from './protocol/metadata';
 import { SelectionCursor } from './selection-cursor';
 import { cellMetrics } from './cell-metrics';
 import { showConsentBar } from './consent-prompt';
+import { onPromptMark } from './collapse';
 import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { parseOsc7, parseOsc9Cwd } from './cwd';
@@ -361,6 +362,7 @@ export class SplitViewTree {
             metrics,
             requestFrame: (fn) => requestAnimationFrame(fn),
             promptConsent: () => showConsentBar(container, (consent) => protocol.setConsent(consent)),
+            atStream: (fn) => terminal.write('', fn),
           },
           realClock,
           getSettings().alwaysAllowContent ? 'y' : 'p',
@@ -369,6 +371,8 @@ export class SplitViewTree {
         protocol.addHandler(lineFeed);
         const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages());
         webglAddon?.setTextureProvider(canvas.provider);
+        // Spec 1.3: a prompt mark ends the output-only scopes whose sc xterm has already parsed.
+        const promptMarks = onPromptMark(terminal.parser, () => protocol.promptMark());
 
         const resizePty = () => {
           const { pixelWidth, pixelHeight } = ptyPixelSize(metrics());
@@ -448,7 +452,7 @@ export class SplitViewTree {
       tabTitle: null,
       windowTitle: null,
       selectionCursor,
-      titleDisposables: [],
+      titleDisposables: [promptMarks],
       webglAddon,
       fit,
       fontOffset: 0,

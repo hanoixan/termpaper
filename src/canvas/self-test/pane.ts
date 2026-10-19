@@ -1,6 +1,7 @@
 import type { Terminal } from '@xterm/xterm';
 import type { WebglAddon } from '@xterm/addon-webgl';
 import type { AudioPages } from '../../audio/pages';
+import { onPromptMark } from '../../collapse';
 import { LineFeedHandler } from '../../protocol/handlers/line-feed';
 import { PaneProtocol } from '../../protocol/pane-protocol';
 import { encodeBase64Utf8 } from '../../protocol/wire';
@@ -67,9 +68,11 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     metrics: () => ({ rows, cols, cellWidth: 8, cellHeight: 16, dpr: devicePixelRatio, widthPx: 0, heightPx: 0 }),
     requestFrame: (fn) => requestAnimationFrame(fn),
     promptConsent: () => {},
+    atStream: (fn) => terminal.write('', fn),
   });
   const canvas = attachCanvasMode(terminal, protocol, undefined, options.audio);
   webgl.setTextureProvider(canvas.provider);
+  const promptMarks = onPromptMark(terminal.parser, () => protocol.promptMark());
   let segments: SegmentManager | null = null;
   if (options.lineFeed) {
     segments = new SegmentManager(host);
@@ -133,6 +136,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     },
     dispose: () => {
       if (beat !== null) clearInterval(beat);
+      promptMarks.dispose();
       protocol.dispose();
       segments?.dispose();
       terminal.dispose();

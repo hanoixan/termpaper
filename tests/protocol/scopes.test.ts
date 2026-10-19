@@ -97,4 +97,16 @@ describe('ScopeRegistry', () => {
     const a = (reg.open('AAAAAA', true, 'sc;k=AAAAAA;h', 0) as any).scope;
     expect(a.hash).toEqual(fnvUpdate(FNV_BASIS, 'sc;k=AAAAAA;h'));
   });
+  it('ends armed output-only scopes at a prompt mark, and leaves handshake and unarmed ones (spec 1.3)', () => {
+    const { reg, ended } = registry();
+    const armed = (reg.open('AAAAAA', false, 'sc;k=AAAAAA', 0) as any).scope;
+    const unarmed = (reg.open('BBBBBB', false, 'sc;k=BBBBBB', 0) as any).scope;
+    const live = (reg.open('CCCCCC', true, 'sc;k=CCCCCC;h', 0) as any).scope;
+    reg.arm(armed);
+    reg.arm(live);
+    reg.promptMark();
+    expect(ended.mock.calls).toEqual([[armed, 'prompt']]);
+    expect(reg.find('BBBBBB')).toBe(unarmed);
+    expect(reg.isLive(live)).toBe(true);
+  });
 });

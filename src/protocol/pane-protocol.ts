@@ -25,6 +25,11 @@ export interface PaneIO {
   requestFrame(fn: () => void): void;
   /** Shows the consent bar; returns what removes it. */
   promptConsent(): (() => void) | void;
+  /**
+   * Runs `fn` once the terminal has parsed everything written to it so far
+   * (xterm: write('', fn)). Absent, `fn` runs at once.
+   */
+  atStream?(fn: () => void): void;
 }
 
 export type Route = 'reply' | Scope;
@@ -164,6 +169,16 @@ export class PaneProtocol implements HandlerContext {
     this.schedule();
   }
 
+  /**
+   * A shell prompt mark, called by xterm at the mark's place in the stream:
+   * every output-only scope whose sc came before it ends (spec 1.3).
+   */
+  promptMark(): void {
+    if (this.disposed) return;
+    this.scopes.promptMark();
+    this.schedule();
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.scopes.endAll('exited');
@@ -270,6 +285,13 @@ export class PaneProtocol implements HandlerContext {
     const token = handshake && bc !== undefined && BLOB_ID.test(bc) ? bc : undefined;
     const result = this.scopes.open(k, handshake, msg.body, now, token);
     this.schedule();
+    if (!handshake && result.kind === 'opened') {
+      const scope = result.scope;
+      // Armed at its place in the stream: a prompt mark xterm has still to parse, but which came
+      // before this sc, must not end it (review focus 1).
+      if (this.io.atStream) this.io.atStream(() => this.scopes.arm(scope));
+      else this.scopes.arm(scope);
+    }
     if (!handshake || result.kind === 'malformed') return;
     const cs: [string, string] = ['cs', this.scopes.consent];
     if (result.kind === 'refused') {
