@@ -28,3 +28,12 @@ A screen capture on screen: done 98-225 ms, blink 95-216 ms (6-11 frames) — vi
 B page render: small 2-19 ms, medium 16-30, heavy 58-86, 5 parallel 34-96; no blink; host jank <=1 dropped frame p95 (SP); no long tasks anywhere. Heavy breakdown: wait rAF 6-17, canvas/video to data URL 8-10, SVG decode 32-38, raster 6.
 Fidelity B vs A (>24 diff): small 0-0.67%, medium 0.2-0.3%, heavy 0.15-0.7%; idle WebGL (no redraw) -> transparent in B (24% diff). B gaps: external/cross-origin images & fonts (taint), shadow DOM, nested iframes, inner scroll offsets, :hover/:focus.
 Recommendation: Windows default B; A as fallback (idle WebGL, script doesn't answer).
+
+## ConPTY collapse spike (spec 3.4; bundled conpty.dll flags 7, 60x20, two @xterm/headless 5.5.0 terminals: one collapsing, one oracle)
+- PowerShell 5.1 + PSReadLine 2.0.0 (Termpaper's pty.rs prompt marks): BREAKS on the first keystroke — ConPTY turns SetConsoleCursorPosition into absolute moves (`\x1b[10;9H` while the collapsed prompt is on row 4); text lands below a ghost prompt, the blank rows come back; only cls re-syncs.
+- cmd (PROMPT with OSC 9;9): BREAKS the same way (`\x1b[15;5Hecho`).
+- WSL bash (Ubuntu 22.04 via wsl.exe): CORRECT through wrap, Backspace across wrap, Up, Tab, Ctrl+C, 50-line scroll, resize, clear — ConPTY passes relative moves through; after a resize it asks `\x1b[6n` and follows the terminal's reply.
+- SSH (ssh.exe -tt to sshd in WSL): CORRECT, as WSL.
+- Resync tricks (resize, unsolicited DSR reply, ConptyClearPseudoConsole): none fixes PowerShell/cmd (an unsolicited DSR reply even ate a typed character).
+- Untested: Git Bash; Windows console programs run from WSL (interop broken in this distro).
+- Decision: collapse only where the line editor runs beyond ConPTY (WSL, SSH); off for PowerShell, cmd, Git Bash and anything else directly on ConPTY.
