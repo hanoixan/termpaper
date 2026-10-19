@@ -44,7 +44,8 @@ describe('RENDER_RUNTIME (spec 2.3)', () => {
     const RealImage = window.Image;
     window.Image = class { src = ''; decode() { sources.push(this.src); return Promise.reject(new Error('stub')); } } as never;
     const style = document.head.appendChild(document.createElement('style'));
-    style.textContent = 'canvas { margin: 2px 3px; vertical-align: top; display: inline-block; object-fit: contain; }';
+    style.textContent = 'canvas { margin: 2px 3px; vertical-align: top; display: inline-block; object-fit: contain; ' +
+      'image-rendering: pixelated; transform-origin: 0px 0px; mix-blend-mode: multiply; }';
     const canvas = document.body.appendChild(document.createElement('canvas'));
     canvas.width = 120;
     canvas.height = 60;
@@ -60,6 +61,10 @@ describe('RENDER_RUNTIME (spec 2.3)', () => {
       expect(img.style.verticalAlign).toBe('top');
       expect(img.style.display).toBe('inline-block');
       expect(img.style.objectFit).toBe('contain');
+      // Pixel-art canvases stay crisp; transforms pivot and blend as before.
+      expect(img.style.getPropertyValue('image-rendering')).toBe('pixelated');
+      expect(img.style.getPropertyValue('transform-origin')).toBe('0px 0px');
+      expect(img.style.getPropertyValue('mix-blend-mode')).toBe('multiply');
     } finally {
       window.Image = RealImage;
       toDataURL.mockRestore();
@@ -71,6 +76,7 @@ describe('RENDER_RUNTIME (spec 2.3)', () => {
   it('draws a video\'s frame as the page shows it: at its box\'s device size, fitted, at whole pixels, shown unscaled', async () => {
     const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,BBBB');
     const drawn: { size: [number, number]; quality: string; args: unknown[] }[] = [];
+    const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
       const canvas = this;
       const g = { imageSmoothingQuality: 'high', drawImage: (...args: unknown[]) => drawn.push({ size: [canvas.width, canvas.height], quality: g.imageSmoothingQuality, args }) };
@@ -104,6 +110,7 @@ describe('RENDER_RUNTIME (spec 2.3)', () => {
       expect(img.getAttribute('src')).toBe('data:image/png;base64,BBBB');
       expect(img.style.objectFit).toBe('fill');
     } finally {
+      HTMLCanvasElement.prototype.getContext = getContext;
       window.Image = RealImage;
       toDataURL.mockRestore();
       style.remove();

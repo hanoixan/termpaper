@@ -141,8 +141,9 @@ export async function freezePageHeavy(): Promise<SceneResult> {
     const record = await frozen(pane, frame);
     const ms = Math.round(performance.now() - began);
     const share = live && record?.still ? differing(record.still, live) : 1;
-    const passed = record?.made === 'page' && share <= FIDELITY_FRACTION && !frame.isConnected;
-    return { name: 'freezePageHeavy', passed, detail: `made by ${record?.made ?? 'nothing'} in ${ms} ms; ${percent(share)} of pixels differ; frame gone ${!frame.isConnected}` };
+    const shown = !!pane.terminal.element!.querySelector('.xterm-screen img.termpaper-still');
+    const passed = record?.made === 'page' && share <= FIDELITY_FRACTION && !frame.isConnected && shown;
+    return { name: 'freezePageHeavy', passed, detail: `made by ${record?.made ?? 'nothing'} in ${ms} ms; ${percent(share)} of pixels differ; frame gone ${!frame.isConnected}; still shown ${shown}` };
   } finally {
     pane.dispose();
   }
@@ -168,7 +169,7 @@ export async function freezeFallbackWedged(): Promise<SceneResult> {
     const record = await frozen(pane, frame);
     const ms = Math.round(performance.now() - began);
     const share = live && record?.still ? differing(record.still, live) : 1;
-    const passed = JSON.stringify(record?.tried) === '["page","screen"]' && record?.made === 'screen' && ms >= 2000 &&
+    const passed = JSON.stringify(record?.tried) === '["page","screen"]' && record?.made === 'screen' && ms >= 2000 && ms < 3000 &&
       share <= FIDELITY_FRACTION && !frame.isConnected;
     // Let the wedge run out, so the frames of the scenes after this one are not held up.
     await new Promise((r) => setTimeout(r, Math.max(0, wedged + 4500 - performance.now())));
@@ -208,13 +209,14 @@ export async function disappearContent(): Promise<SceneResult> {
   const pane = await makeTestPane(60, 12, { lineFeed: true });
   try {
     const frame = await content(pane, '<div style="width: 100%; height: 100%; background: rgb(255, 0, 255)"></div>', 3, ';l=r');
-    const drawn = cell(pane, 2, 1);
+    // Line feed content shows through a transparent hole in the renderer's canvas.
+    const hole = cell(pane, 2, 1);
     await pane.send(`sc;k=${pane.k};x`);
     await pane.settle(300);
     const marked = pane.collapse.marked();
     const left = pane.terminal.element!.querySelectorAll('.xterm-screen iframe, .xterm-screen img').length;
-    const passed = !near(drawn, BACKGROUND) && !frame.isConnected && left === 0 && JSON.stringify(marked) === '[0,1,2]' && pane.freezes.length === 0;
-    return { name: 'disappearContent', passed, detail: `drawn ${drawn}; frame gone ${!frame.isConnected}; left ${left}; marked ${marked.join(',')}; freezes ${pane.freezes.length}` };
+    const passed = hole[3] === 0 && !frame.isConnected && left === 0 && JSON.stringify(marked) === '[0,1,2]' && pane.freezes.length === 0;
+    return { name: 'disappearContent', passed, detail: `hole ${hole}; frame gone ${!frame.isConnected}; left ${left}; marked ${marked.join(',')}; freezes ${pane.freezes.length}` };
   } finally {
     pane.dispose();
   }

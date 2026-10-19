@@ -344,7 +344,7 @@ export const RENDER_RUNTIME = `
   // pinned inline (object-fit too: a video letterboxes by default, an image does not).
   const BOX = ['display', 'box-sizing', 'width', 'height', 'vertical-align', 'float', 'position', 'top', 'right', 'bottom', 'left',
     'z-index', 'object-fit', 'object-position', 'opacity', 'transform', 'filter', 'clip-path', 'box-shadow', 'visibility',
-    'background-color'];
+    'background-color', 'image-rendering', 'transform-origin', 'mix-blend-mode'];
   for (const side of ['top', 'right', 'bottom', 'left']) {
     BOX.push('margin-' + side, 'padding-' + side, 'border-' + side + '-width', 'border-' + side + '-style', 'border-' + side + '-color');
   }

@@ -179,6 +179,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     },
     dispose: () => {
       if (beat !== null) clearInterval(beat);
+      for (const record of freezes) record.still?.bitmap.close();
       promptMarks.dispose();
       collapse.dispose();
       protocol.dispose();
