@@ -239,4 +239,50 @@ export const CANVAS_INPUT = `
 })();
 `;
 
-export const CANVAS_RUNTIME = CANVAS_FRAMES + CANVAS_BLOBS + CANVAS_INPUT;
+/**
+ * drawHTML (spec 4.2): the HTML (and optional CSS), made well-formed XHTML
+ * without its scripts, inside an SVG <foreignObject> of the given size, loaded
+ * as an Image from a data: URL and drawn onto the page's canvas. A static
+ * snapshot: no script runs, and fonts, images and stylesheets must be inline
+ * data: URLs. A data: URL keeps the canvas origin-clean; an SVG drawn from a
+ * blob: URL would taint it.
+ */
+export const CANVAS_DRAW_HTML = `
+(() => {
+  const api = window.termpaper;
+  function svgUrl(html, css, width, height) {
+    const doc = document.implementation.createHTMLDocument('');
+    doc.body.innerHTML = html;
+    doc.body.querySelectorAll('script').forEach((s) => s.remove());
+    const style = doc.createElement('style');
+    style.textContent = 'body { margin: 0; }' + (css ? ' ' + css : '');
+    doc.body.prepend(style);
+    const body = new XMLSerializer().serializeToString(doc.body);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '">' +
+      '<foreignObject x="0" y="0" width="' + width + '" height="' + height + '">' + body + '</foreignObject></svg>';
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
+  api.drawHTML = (html, options) => api.canvas.then((canvas) => new Promise((resolve, reject) => {
+    const o = options || {};
+    const x = o.x || 0;
+    const y = o.y || 0;
+    const width = o.width || canvas.width;
+    const height = o.height || canvas.height;
+    const g = canvas.getContext('2d');
+    if (!g) {
+      reject(new Error('termpaper.drawHTML needs a 2D canvas'));
+      return;
+    }
+    const image = new Image();
+    image.onload = () => {
+      g.drawImage(image, x, y, width, height);
+      api._afterFrame(resolve);
+      api.invalidate();
+    };
+    image.onerror = () => reject(new Error('termpaper.drawHTML: the HTML could not be drawn'));
+    image.src = svgUrl(String(html), o.css, width, height);
+  }));
+})();
+`;
+
+export const CANVAS_RUNTIME = CANVAS_FRAMES + CANVAS_BLOBS + CANVAS_INPUT + CANVAS_DRAW_HTML;
