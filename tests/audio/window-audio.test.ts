@@ -11,12 +11,12 @@ function fake(webviewMuted: boolean, stored: Record<string, string> = {}) {
     if (cmd === 'set_window_muted') muted = Boolean(args!.muted);
     return { muted, playingAudio: false };
   });
-  const on = vi.fn(async (_event: string, handler: (e: { payload: AudioState }) => void) => {
+  const on = vi.fn(async (_event: string, handler: (e: { payload: AudioState }) => void, _options?: unknown) => {
     emit = handler;
     return () => {};
   });
   const session = { getItem: (k: string) => stored[k] ?? null, setItem: (k: string, v: string) => { stored[k] = v; } };
-  const audio = new WindowAudio(call as never, on as never, session);
+  const audio = new WindowAudio(call as never, on as never, session, () => 'termpaper-1');
   return { audio, calls, emit: (s: AudioState) => emit!({ payload: s }), on };
 }
 
@@ -40,10 +40,19 @@ describe('WindowAudio (spec 4.4)', () => {
     expect(reloaded.calls.map((c) => c[0])).toEqual(['watch_window_audio']);
   });
 
+  it('is not ready until start settles, so nothing reads the state it starts with', async () => {
+    const f = fake(true);
+    expect(f.audio.ready).toBe(false);
+    const started = f.audio.start(false);
+    expect(f.audio.ready).toBe(false);
+    await started;
+    expect(f.audio.ready).toBe(true);
+  });
+
   it('mutes and unmutes the window, telling listeners; the window-audio event updates the state', async () => {
     const f = fake(false);
     await f.audio.start(false);
-    expect(f.on).toHaveBeenCalledWith('window-audio', expect.any(Function));
+    expect(f.on).toHaveBeenCalledWith('window-audio', expect.any(Function), { target: { kind: 'WebviewWindow', label: 'termpaper-1' } });
     const heard: AudioState[] = [];
     f.audio.onChange((s) => heard.push(s));
     await f.audio.setMuted(true);

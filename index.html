@@ -321,6 +321,8 @@
         transition: background 0.1s;
       }
       .split-menu-item:hover { background: #313244; }
+      .split-menu-item[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+      .split-menu-item[aria-disabled="true"]:hover { background: transparent; }
       .split-menu-divider {
         height: 1px;
         background: #313244;

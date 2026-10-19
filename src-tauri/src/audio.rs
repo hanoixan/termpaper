@@ -22,8 +22,22 @@ pub struct AudioState {
 #[derive(Default)]
 pub struct Watched(pub std::sync::Mutex<std::collections::HashSet<String>>);
 
+impl Watched {
+    /// Runs `register` unless `label` is already watched, and marks it watched
+    /// only when `register` succeeds, so a failed registration is tried again
+    /// when the page reloads.
+    pub fn register_once<E>(&self, label: &str, register: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
+        let mut watched = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !watched.contains(label) {
+            register()?;
+            watched.insert(label.to_string());
+        }
+        Ok(())
+    }
+}
+
 #[cfg(windows)]
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 #[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
 #[cfg(windows)]
@@ -102,31 +116,36 @@ pub async fn set_window_muted(window: tauri::WebviewWindow, muted: bool) -> Resu
 /// From now on, emits `window-audio` (an AudioState) to this window whenever
 /// its document starts or stops playing audio. Returns the state now.
 #[tauri::command]
-pub async fn watch_window_audio(window: tauri::WebviewWindow, watched: tauri::State<'_, Watched>) -> Result<AudioState, String> {
-    let first = watched.0.lock().map_err(|e| e.to_string())?.insert(window.label().to_string());
+pub async fn watch_window_audio(window: tauri::WebviewWindow) -> Result<AudioState, String> {
     #[cfg(windows)]
     {
         let target = window.clone();
         on_webview(&window, move |wv| {
-            if first {
+            // On the main thread, so two watches of one window cannot both register.
+            let label = target.label().to_string();
+            target.state::<Watched>().register_once(&label, || {
+                let emitter = target.clone();
                 let handler = webview2_com::IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
                     if let Some(sender) = sender {
                         if let Ok(now) = sender.cast::<ICoreWebView2_8>().and_then(|w| state(&w)) {
-                            let _ = target.emit_to(target.label(), "window-audio", now);
+                            let _ = emitter.emit_to(emitter.label(), "window-audio", now);
                         }
                     }
                     Ok(())
                 }));
+                // The token is dropped: the webview releases the handler when its
+                // controller closes with the window, so no
+                // remove_IsDocumentPlayingAudioChanged is needed.
                 let mut token = 0i64;
-                unsafe { wv.add_IsDocumentPlayingAudioChanged(&handler, &mut token)? };
-            }
+                unsafe { wv.add_IsDocumentPlayingAudioChanged(&handler, &mut token) }
+            })?;
             state(wv)
         })
         .await
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, first);
+        let _ = window;
         Ok(AudioState::default())
     }
 }
@@ -149,6 +168,21 @@ mod tests {
         for window in windows {
             assert_eq!(window["additionalBrowserArgs"].as_str(), Some(BROWSER_ARGS));
         }
+    }
+
+    #[test]
+    fn a_window_is_watched_only_once_its_registration_succeeds() {
+        let watched = Watched::default();
+        let mut tries = 0;
+        let failed = watched.register_once("w", || {
+            tries += 1;
+            Err("no webview".to_string())
+        });
+        assert!(failed.is_err());
+        assert!(!watched.0.lock().unwrap().contains("w"), "a failed registration must be retried on reload");
+        watched.register_once("w", || { tries += 1; Ok::<(), String>(()) }).unwrap();
+        watched.register_once("w", || { tries += 1; Ok::<(), String>(()) }).unwrap();
+        assert_eq!(tries, 2, "registered again after the failure, then never twice");
     }
 
     #[test]
