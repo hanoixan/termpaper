@@ -2,7 +2,7 @@
 """termpaper.drawHTML (spec 4.2): styled HTML drawn into a canvas as a static snapshot."""
 import json
 
-from _common import start, wait
+from _common import draw_in_place, start, wait
 
 HTML = """<div style="font: 26px Georgia, serif; color: #f5e0dc; padding: 14px;">
   <b style="color: #f38ba8">drawHTML</b> renders <i>styled</i> text,
@@ -22,5 +22,5 @@ print("EXPECT: one sentence in a serif font: 'drawHTML' bold, pink and spaced ou
 print("'boxes' on a grey rounded box, and 'underlines' underlined in green.")
 tp.canvas(1, PAGE, 640, 120)
 tp.texture(1, 1, rows=5, cols=64)
-tp.draw_rect(1)
+draw_in_place(tp, lambda: tp.draw_rect(1), rows=5, lines_under=0)  # redrawn after a rebuild
 wait(tp)

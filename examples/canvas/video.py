@@ -3,10 +3,12 @@
 import sys
 from pathlib import Path
 
-from _common import start, wait
+from _common import draw_in_place, start, wait
 
-DEFAULT = Path(r"C:\Users\Sean\Downloads\Big_Buck_Bunny_720_10s_5MB.mp4")
-clip = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT
+# The same file from Windows, or from WSL (or Linux) through /mnt/c.
+DEFAULT = (r"C:\Users\Sean\Downloads\Big_Buck_Bunny_720_10s_5MB.mp4" if sys.platform == "win32"
+           else "/mnt/c/Users/Sean/Downloads/Big_Buck_Bunny_720_10s_5MB.mp4")
+clip = Path(sys.argv[1] if len(sys.argv) > 1 else DEFAULT)
 if not clip.is_file():
     print(f"Video file not found: {clip}")
     print("Give the path of an .mp4 or .webm file as the argument: python video.py <file>")
@@ -34,5 +36,5 @@ tp.on("blob-error", lambda data: print(f"blob-error: {data}"), canvas=True)
 tp.canvas(1, PAGE, 320, 180)
 tp.blob(1, "movie", clip, mime)
 tp.texture(1, 1, rows=12, cols=40)
-tp.draw_rect(1)
+draw_in_place(tp, lambda: tp.draw_rect(1), rows=12, lines_under=0)  # redrawn after a rebuild
 wait(tp)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sound (spec 4.4): a canvas page and line feed content, each playing a tone, stay silent until you click their icons."""
-from _common import start, wait, write
+from _common import draw_in_place, start, wait, write
 
 # Each page starts a Web Audio tone at load; the page runtime keeps it suspended until the user unlocks it.
 CANVAS_PAGE = """<script>termpaper.canvas.then((c) => {
@@ -47,7 +47,8 @@ for check in CHECKS:
     print("  - " + check)
 tp.canvas(1, CANVAS_PAGE, 320, 180)
 tp.texture(1, 1, rows=10, cols=36)
-tp.draw_rect(1)
+# redrawn after a rebuild, over the gap line and the content's 8 rows
+draw_in_place(tp, lambda: tp.draw_rect(1), rows=10, lines_under=9)
 write("\n")
 tp.content(0, CONTENT, rows=8)
 wait(tp)

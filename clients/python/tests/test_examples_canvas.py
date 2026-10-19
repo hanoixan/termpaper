@@ -346,3 +346,50 @@ def test_on_input_is_off_until_set():
     _, tp = connect()
     assert tp._input_cb is None
     tp._text("x")  # nothing to call
+
+
+WAITING = sorted(p.name for p in CANVAS.glob("*.py") if "wait(tp)" in p.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("name", WAITING)
+def test_every_waiting_script_that_binds_cells_binds_them_again_after_a_rebuild(monkeypatch, tmp_path, name):
+    """A rebuild (say after Ctrl+Z and fg) replays canvases and textures but not draw runs:
+    a script still showing its picture has to send d or dr again in the new scope."""
+    argv = [name]
+    if name == "video.py":
+        clip = tmp_path / "clip.mp4"
+        clip.write_bytes(b"not really a video")
+        argv.append(str(clip))
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    waited = []
+
+    def on_wait(tp, term):
+        waited.append(True)
+        lapse(tp, term)
+    term, _ = run_script(monkeypatch, name, on_wait=on_wait)
+    assert waited, f"{name} never waited"
+    if not any(b.startswith("td;") for b in term.bodies):
+        pytest.skip(f"{name} binds no cells")
+    rest = after_reopen(term)
+    assert re.search(re.escape(OSC) + r"dr?;k=2;", rest), f"{name} does not draw again after a rebuild"
+
+
+@pytest.mark.parametrize("platform, default", [
+    ("win32", r"C:\Users\Sean\Downloads\Big_Buck_Bunny_720_10s_5MB.mp4"),
+    ("linux", "/mnt/c/Users/Sean/Downloads/Big_Buck_Bunny_720_10s_5MB.mp4"),
+])
+def test_video_script_default_clip_suits_the_platform(monkeypatch, platform, default):
+    terms = []
+    original = Recorder.__init__
+
+    def remember(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        terms.append(self)
+    monkeypatch.setattr(Recorder, "__init__", remember)
+    monkeypatch.setattr(sys, "argv", ["video.py"])
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(Path, "is_file", lambda self: False)
+    with pytest.raises(SystemExit):
+        run_script(monkeypatch, "video.py")
+    assert f"Video file not found: {Path(default)}" in terms[0].raw
