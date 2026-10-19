@@ -1,5 +1,6 @@
 """The canvas visual checks (examples/canvas) against FakeTerminal."""
 import io
+import re
 import runpy
 import sys
 import threading
@@ -137,8 +138,7 @@ def lapse(tp, term):
 
 def after_reopen(term):
     """Everything sent after the rebuild reopened the scope (the second sc;…;h)."""
-    opens = [i for i in range(len(term.raw)) if term.raw.startswith(OSC + "sc;", i)
-             and term.raw.find(";h" + BEL, i) == term.raw.find(BEL, i) - 2]
+    opens = [m.start() for m in re.finditer(re.escape(OSC) + r"sc;k=[0-9A-Za-z]+;h;bc=[A-Za-z0-9_-]+" + BEL, term.raw)]
     assert len(opens) >= 2, "no rebuild happened"
     return term.raw[opens[1]:]
 
@@ -220,7 +220,7 @@ def test_start_explains_when_the_terminal_stops_answering_after_allow(monkeypatc
     opened = []
 
     def handle_first_scope_only(body):
-        if body.startswith("sc;") and body.endswith(";h"):
+        if body.startswith("sc;") and "h" in body.split(";"):
             opened.append(body)
             if len(opened) > 1:
                 return  # the rebuild's handshake gets no reply

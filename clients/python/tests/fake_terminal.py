@@ -14,6 +14,7 @@ class FakeTerminal:
         self.live: str | None = None
         self.hash = BASIS
         self.lapsed = False
+        self.held: set[str] = set()
 
     # file-like, used as the client's stdout
     def write(self, s: str) -> None:
@@ -55,7 +56,8 @@ class FakeTerminal:
                 self.next_short += 1
                 self.live, self.lapsed = short, False
                 self.hash = fnv_update(BASIS, body)
-                self._reply(f"sr;k={k};s={short};cs={self.consent}")
+                bh = f";bh={','.join(sorted(self.held))}" if self.held and "bc" in keys else ""
+                self._reply(f"sr;k={k};s={short};cs={self.consent}{bh}")
             return
         if cmd == "mq":
             self._reply(f"mr;h={keys['h']};r=24;c=80;cw=8.4;ch=17;dpr=1.25")

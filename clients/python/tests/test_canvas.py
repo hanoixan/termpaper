@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from termpaper.blobs import blob_token
 from test_client import connect
 
 VECTORS = json.loads((Path(__file__).resolve().parents[3] / "fixtures" / "1338" / "canvas.json").read_text(encoding="utf-8"))
@@ -44,7 +45,7 @@ def test_released_canvases_and_textures_are_not_replayed():
     term.lapsed = True
     tp._beat()
     tp._service()
-    assert term.bodies[-1] == f"sc;k={tp._key};h"
+    assert term.bodies[-1] == f"sc;k={tp._key};h;bc={blob_token()}"
 
 
 def test_drawing_wraps_text_in_a_run():

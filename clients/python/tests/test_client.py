@@ -5,6 +5,7 @@ import secrets
 
 from fake_terminal import FakeTerminal
 from termpaper import Termpaper
+from termpaper.blobs import blob_token
 from termpaper.wire import PART_BUDGET
 
 
@@ -48,7 +49,7 @@ def test_lapse_rebuilds_with_a_new_key_and_replays():
     tp._beat()
     tp._service()
     assert tp._key != old_key
-    assert term.bodies[-3:] == ["sc;k=1;x", f"sc;k={tp._key};h", "c;k=2;i=0;h=2;lt=con:PGI+aGk8L2I+"]
+    assert term.bodies[-3:] == ["sc;k=1;x", f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;h=2;lt=con:PGI+aGk8L2I+"]
     assert drawn == ["1", "2"]
 
 
@@ -72,7 +73,7 @@ def test_refused_scope_is_unavailable_and_sends_nothing():
     term, tp = connect("n")
     assert not tp.available
     tp.content(0, "x", rows=1)
-    assert term.bodies == [f"sc;k={tp._key};h"]
+    assert term.bodies == [f"sc;k={tp._key};h;bc={blob_token()}"]
 
 
 def test_events_are_dispatched_by_item_and_name():
@@ -121,7 +122,7 @@ def test_large_content_is_split_with_routing_keys_on_later_parts():
 def test_status_reports_scope_and_hash_progress():
     term, tp = connect()
     tp.content(0, "a", rows=1)
-    assert tp.status() == {"key": tp._key, "short": "1", "confirmed": None, "unconfirmed": 2}
+    assert tp.status() == {"key": tp._key, "short": "1", "confirmed": None, "unconfirmed": 2, "blobs": {"data": 0, "refs": 0}}
     tp._beat()
     assert tp.status()["unconfirmed"] == 0
     assert tp.status()["confirmed"] == tp._confirmed
@@ -205,7 +206,7 @@ def test_a_sigcont_that_lands_in_a_timed_out_wait_is_still_serviced():
     assert reader.reapplied >= 1
     assert not tp._resumed.is_set()
     assert tp._key != old_key
-    assert f"sc;k={tp._key};h" in term.bodies[sent:]
+    assert f"sc;k={tp._key};h;bc={blob_token()}" in term.bodies[sent:]
 
 
 class _OrderReader:

@@ -11,6 +11,7 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable
 
+from .blobs import BlobSource, blob_token
 from .fnv import BASIS, fnv_hex, fnv_update
 from .key import make_key
 from .stdin_reader import StdinReader
@@ -82,6 +83,10 @@ class Termpaper:
         self._stopped = threading.Event()
         self._closed = False
         self._reader: StdinReader | None = None
+        self._blobs: dict[tuple[int, str], BlobSource] = {}
+        self._held: set[str] = set()  # hashes the terminal holds under our token (bh, and what we sent since)
+        self._answered: set[tuple[str, str]] = set()  # (name, hash) pairs whose be was answered once
+        self._blob_stats = {"data": 0, "refs": 0}
         atexit.register(self.close)
         self._open()
         if interactive and heartbeat:
@@ -182,6 +187,7 @@ class Termpaper:
     def release_canvas(self, v: int, n: int = 1) -> None:
         for i in range(v, v + n):
             self._cache.pop(f"cv:{i}", None)
+            self._forget_blobs(i)
         self._message("cx", [("v", str(v))] + ([("n", str(n))] if n != 1 else []))
 
     def release_texture(self, t: int, n: int = 1) -> None:
@@ -223,6 +229,18 @@ class Termpaper:
         if offset is not None:
             keys.append(("o", f"{offset[0]},{offset[1]}"))
         self._message("dr", keys)
+
+    def blob(self, v: int, name: str, source, mime: str | None = None) -> None:
+        """Send a blob to canvas v's page under `name` (bl): a file path (str or Path) or bytes.
+        A file is hashed when first sent and read only to send its data; a rebuild sends a
+        reference for each blob the terminal still holds. Needs a handshake scope. A blob the
+        terminal refuses twice, or a file that cannot be read, fires 'blob-error' on the canvas
+        (listen with on('blob-error', cb, canvas=True))."""
+        if not self.interactive:
+            return
+        source = BlobSource(source, mime)
+        self._blobs[(v, name)] = source
+        self._send_blob(v, name, source)
 
     def metadata(self, *flags: str, timeout: float = REPLY_TIMEOUT_S) -> dict | None:
         """Ask the terminal for sizes and consent (mq). None if it does not answer."""
@@ -288,7 +306,8 @@ class Termpaper:
     def status(self) -> dict:
         """The scope and hash-check state, for diagnostics."""
         with self._lock:
-            return {"key": self._key, "short": self._k, "confirmed": self._confirmed, "unconfirmed": len(self._sent)}
+            return {"key": self._key, "short": self._k, "confirmed": self._confirmed, "unconfirmed": len(self._sent),
+                    "blobs": dict(self._blob_stats)}
 
 
     # ---- scope --------------------------------------------------------------
@@ -301,7 +320,7 @@ class Termpaper:
             self.available = True
             return
         self._ensure_reader()
-        bodies = message_bodies("sc", [("k", self._key), ("h", True)])
+        bodies = message_bodies("sc", [("k", self._key), ("h", True), ("bc", blob_token())])
         event, slot = self._expect("sr")
         with self._lock:
             self._hash = fnv_update(BASIS, bodies[0])
@@ -313,12 +332,15 @@ class Termpaper:
             self._set_consent(keys["cs"])  # a refused scope reports it too (cs=n)
         if not keys or keys.get("k") != self._key or not isinstance(keys.get("s"), str):
             self._k, self.available = None, False
+            self._held = set()
             # No Termpaper, or refused: give the terminal back to the program's fallback.
             if self._reader is not None:
                 self._reader.stop()
                 self._reader = None
             return
         self._k = keys["s"]
+        bh = keys.get("bh")
+        self._held = set(bh.split(",")) if isinstance(bh, str) and bh else set()
         self.available = True
 
     def _rebuild(self) -> None:
@@ -348,6 +370,9 @@ class Termpaper:
                 return
             for cmd, keys, data in list(self._cache.values()):
                 self._message(cmd, keys, data)
+                if cmd == "cv":
+                    # Blobs follow their canvas, before textures and drawing (spec 5.1).
+                    self._replay_blobs(int(dict(keys)["v"]))
                 if cmd == "c":
                     self._line_feeds(int(dict(keys)["h"]))
             for fn in list(self._rebuilders):
@@ -418,12 +443,12 @@ class Termpaper:
                 self._sent.append(fnv_hex(self._hash))
         self._out.flush()
 
-    def _message(self, cmd: str, keys: Keys, data: bytes | None = None, cache: str | None = None) -> None:
+    def _message(self, cmd: str, keys: Keys, data: bytes | None = None, cache: str | None = None, compress: bool | None = None) -> None:
         if cache is not None:
             self._cache[cache] = (cmd, keys, data)
         if self._k is None:
             return
-        bodies = message_bodies(cmd, [("k", self._k), *keys], data)
+        bodies = message_bodies(cmd, [("k", self._k), *keys], data, compress)
         with self._lock:
             self._emit(bodies, hashed=self.interactive)
 
@@ -431,6 +456,57 @@ class Termpaper:
         with self._lock:
             self._out.write("\n" * rows)
             self._out.flush()
+
+    def _send_blob(self, v: int, name: str, source: BlobSource, force_data: bool = False) -> None:
+        """bl: by reference when the terminal holds the hash, else with data (never gzipped: media is compressed already)."""
+        try:
+            h = source.current_hash()
+            keys: Keys = [("v", str(v)), ("n", name), ("h", h)]
+            if source.mime:
+                keys.append(("t", source.mime))
+            if not force_data and h in self._held:
+                self._blob_stats["refs"] += 1
+                self._message("bl", keys)
+                return
+            data = source.read()
+        except OSError as err:
+            self._blobs.pop((v, name), None)
+            self._dispatch("v", v, "blob-error", {"name": name, "error": str(err)})
+            return
+        self._blob_stats["data"] += 1
+        self._message("bl", keys, data, compress=False)
+        self._held.add(h)
+
+    def _replay_blobs(self, v: int) -> None:
+        for (bv, name), source in list(self._blobs.items()):
+            if bv == v:
+                self._send_blob(v, name, source)
+
+    def _forget_blobs(self, v: int) -> None:
+        for key in [key for key in self._blobs if key[0] == v]:
+            del self._blobs[key]
+
+    def _blob_refused(self, keys: dict) -> None:
+        """be: the terminal lacks the hash, or the data did not match it. Answered once per name
+        and hash, with data from the source hashed again; refused again, the blob is given up."""
+        name, h = keys.get("n"), keys.get("h")
+        if not isinstance(name, str) or not isinstance(h, str):
+            return
+        self._held.discard(h)
+        again = (name, h) in self._answered
+        self._answered.add((name, h))
+        for (v, n), source in list(self._blobs.items()):
+            if n != name or source.hash != h:
+                continue
+            if again:
+                del self._blobs[(v, n)]
+                self._dispatch("v", v, "blob-error", {"name": name, "hash": h})
+                continue
+            try:
+                source.current_hash(force=True)
+            except OSError:
+                pass  # _send_blob reports it
+            self._send_blob(v, n, source, force_data=True)
 
     # ---- reading ------------------------------------------------------------
 
@@ -480,6 +556,9 @@ class Termpaper:
         if cmd == "hr":
             self._heartbeat_reply(keys)
             return
+        if cmd == "be":
+            self._blob_refused(keys)
+            return
         kind = "i" if "i" in keys else "v"
         item = keys.get(kind)
         if not isinstance(item, str) or not item.isdigit():
@@ -493,6 +572,8 @@ class Termpaper:
             if isinstance(message, dict) and isinstance(message.get("name"), str):
                 self._dispatch(kind, index, message["name"], message.get("data"))
         elif cmd == "e":
+            if kind == "v":
+                self._forget_blobs(index)
             self._cache.pop(f"c:{index}" if kind == "i" else f"cv:{index}", None)
             self._dispatch(kind, index, "closed", None)
 
