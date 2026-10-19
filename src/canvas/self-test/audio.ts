@@ -67,23 +67,32 @@ const screenOf = (pane: TestPane) => pane.terminal.element!.querySelector<HTMLEl
  * rows × 10 columns at the top, scrolled up 1 row (2 rows show); line feed
  * content of 6 rows at the top, scrolled up 2 rows (4 show).
  */
-async function openSoundPage(kind: Kind, audio: AudioPages): Promise<SoundPage> {
-  if (kind === 'canvas page') {
-    const pane = await makeTestPane(60, 12, { audio });
-    await pane.send(`cv;k=${KEY};v=1;w=32;h=32`, CANVAS_PAGE);
-    await pane.send(`td;k=${KEY};t=1;v=1;r=3;c=10`);
-    await pane.send(`dr;k=${KEY};t=1`);
-    await pane.feed('\x1b[12;1H\n');
-    await pane.settle(1000);
-    const record = pane.canvas.handler.host.liveRecords()[0];
-    const frame = record?.page?.element as HTMLIFrameElement | undefined;
-    if (!record || !frame?.contentWindow) throw new Error('no live canvas');
-    const css = cellMetrics(pane.terminal)!;
-    const screen = screenOf(pane).getBoundingClientRect();
-    const visible = { left: screen.left, top: screen.top, right: screen.left + 10 * css.width, bottom: screen.top + 2 * css.height };
-    return { kind, pane, source: frame.contentWindow, frame, visible, record };
+export async function openSoundPage(kind: Kind, audio: AudioPages): Promise<SoundPage> {
+  const pane = await makeTestPane(60, 12, kind === 'canvas page' ? { audio } : { audio, lineFeed: true });
+  try {
+    return await (kind === 'canvas page' ? canvasSoundPage(pane) : lineFeedSoundPage(pane));
+  } catch (err) {
+    pane.dispose(); // the scene never gets the pane to dispose
+    throw err;
   }
-  const pane = await makeTestPane(60, 12, { audio, lineFeed: true });
+}
+
+async function canvasSoundPage(pane: TestPane): Promise<SoundPage> {
+  await pane.send(`cv;k=${KEY};v=1;w=32;h=32`, CANVAS_PAGE);
+  await pane.send(`td;k=${KEY};t=1;v=1;r=3;c=10`);
+  await pane.send(`dr;k=${KEY};t=1`);
+  await pane.feed('\x1b[12;1H\n');
+  await pane.settle(1000);
+  const record = pane.canvas.handler.host.liveRecords()[0];
+  const frame = record?.page?.element as HTMLIFrameElement | undefined;
+  if (!record || !frame?.contentWindow) throw new Error('no live canvas');
+  const css = cellMetrics(pane.terminal)!;
+  const screen = screenOf(pane).getBoundingClientRect();
+  const visible = { left: screen.left, top: screen.top, right: screen.left + 10 * css.width, bottom: screen.top + 2 * css.height };
+  return { kind: 'canvas page', pane, source: frame.contentWindow, frame, visible, record };
+}
+
+async function lineFeedSoundPage(pane: TestPane): Promise<SoundPage> {
   await pane.send(`c;k=${KEY};i=0;h=6`, LINE_FEED_PAGE);
   await pane.feed('\x1b[12;1H\n\n');
   await pane.settle(1000);
@@ -97,7 +106,7 @@ async function openSoundPage(kind: Kind, audio: AudioPages): Promise<SoundPage> 
     left: Math.max(f.left, screen.left), top: Math.max(f.top, screen.top),
     right: Math.min(f.right, screen.right), bottom: Math.min(f.bottom, screen.bottom),
   };
-  return { kind, pane, source: frame.contentWindow, frame, visible, record: null };
+  return { kind: 'line feed content', pane, source: frame.contentWindow, frame, visible, record: null };
 }
 
 const until = async (test: () => boolean, ms: number): Promise<boolean> => {
