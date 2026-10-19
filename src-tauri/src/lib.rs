@@ -1,5 +1,6 @@
 mod applog;
 mod audio;
+pub mod capture;
 mod cli;
 mod conpty_host;
 mod config;
@@ -403,6 +404,18 @@ pub fn run() {
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
         .manage(audio::Watched::default())
+        .manage(capture::Windows::default())
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                capture::watch(webview);
+            }
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                use tauri::Manager;
+                window.state::<capture::Windows>().forget(window.label());
+            }
+        })
         .setup(move |app| {
             match app.path().app_log_dir().map_err(|e| e.to_string()).and_then(|dir| applog::init(&dir).map_err(|e| e.to_string())) {
                 Ok(path) => applog::log(&format!("Termpaper {} started; log {}", app.package_info().version, path.display())),
@@ -445,6 +458,9 @@ pub fn run() {
             audio::window_audio_state,
             audio::set_window_muted,
             audio::watch_window_audio,
+            capture::capture_info,
+            capture::capture_region,
+            capture::pause_frame,
             get_session_meta,
             set_session_meta,
             config::read_config,

@@ -6,8 +6,8 @@ import { BROWSER_ARGS, withBrowserArgs } from '../../src/audio/policy';
 const read = (path: string) => readFileSync(resolve(__dirname, '../..', path), 'utf8');
 
 describe('the browser arguments (spec 4.4)', () => {
-  it('keep wry\'s defaults and require a user activation before any page makes sound', () => {
-    expect(BROWSER_ARGS).toBe('--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=document-user-activation-required');
+  it('keep wry\'s defaults, run every sandboxed frame out of process (spec 2.4), and require a user activation before any page makes sound', () => {
+    expect(BROWSER_ARGS).toBe('--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=IsolateSandboxedIframes --autoplay-policy=document-user-activation-required');
   });
 
   it('are one string, which Rust and tauri.conf.json use too', () => {

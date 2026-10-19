@@ -10,7 +10,7 @@
  * it, and tests/audio/policy.test.ts keeps all three equal.
  */
 export const BROWSER_ARGS =
-  '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=document-user-activation-required';
+  '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=IsolateSandboxedIframes --autoplay-policy=document-user-activation-required';
 
 /** Every canvas and line feed frame: no autoplay until a trusted input lands in the frame. */
 export const FRAME_ALLOW = "autoplay 'none'";

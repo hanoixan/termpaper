@@ -8,6 +8,7 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/target-b2/
+src-tauri/target-b3/
 src-tauri/gen/
 
 # Python

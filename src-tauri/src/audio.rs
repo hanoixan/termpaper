@@ -5,9 +5,11 @@
 /// defaults, so they are repeated here; WebView2 refuses windows of one
 /// process with different arguments, so every window uses this one string.
 /// src/audio/policy.ts and tauri.conf.json repeat it, and the tests keep
-/// them equal.
+/// them equal. IsolateSandboxedIframes is set explicitly so every sandboxed
+/// frame runs out of process on every launch, and pausing one (capture.rs)
+/// cannot stall the terminal (spec 2.4).
 pub const BROWSER_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=document-user-activation-required";
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=IsolateSandboxedIframes --autoplay-policy=document-user-activation-required";
 
 /// A window's audio, as the frontend sees it (src/audio/window-audio.ts).
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
@@ -251,6 +253,11 @@ mod tests {
     fn browser_args_keep_wry_defaults_and_require_a_user_activation() {
         assert!(BROWSER_ARGS.starts_with("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection "));
         assert!(BROWSER_ARGS.ends_with(" --autoplay-policy=document-user-activation-required"));
+    }
+
+    #[test]
+    fn every_sandboxed_frame_runs_out_of_process() {
+        assert!(BROWSER_ARGS.contains(" --enable-features=IsolateSandboxedIframes "));
     }
 
     #[test]
