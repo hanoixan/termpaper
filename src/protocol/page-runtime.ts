@@ -104,22 +104,40 @@ window.termpaper = (() => {
  * frame silent until a trusted input lands in it; this watches the page,
  * cooperatively, and tells the terminal with _audio:
  *   blocked   a media play() was refused, or an AudioContext is suspended
+ *             while the page has had no user activation; at most every 500 ms
  *   playing   unmuted media plays, or an AudioContext runs
  *   stopped   nothing plays any more
  *   unlocked  the user clicked the unlock DIV, and blocked sound was retried
- * The unlock DIV is inert until the terminal arms it under the page's 🔊 icon
- * (_audio_arm); only the user's own click unlocks, never a script's.
+ * playing and stopped are posted only when they change. The unlock DIV is
+ * inert until the terminal arms it under the page's 🔊 icon (_audio_arm);
+ * presses on it never reach the page, and only the user's own click unlocks,
+ * never a script's.
  */
 export const AUDIO_RUNTIME = `
 (() => {
   const api = window.termpaper;
-  const post = (state) => window.parent.postMessage({ type: 'termpaper', name: '_audio', data: { state } }, '*');
-  const media = new Set();
+  const BLOCKED_EVERY = 500;
+  let last = null;
+  let lastBlocked = -Infinity;
+  function post(state) {
+    if (state === 'blocked') {
+      const now = Date.now();
+      if (now - lastBlocked < BLOCKED_EVERY) return;
+      lastBlocked = now;
+    } else if (state === last) {
+      return;
+    }
+    last = state;
+    window.parent.postMessage({ type: 'termpaper', name: '_audio', data: { state } }, '*');
+  }
+  const watched = new WeakSet();
+  const sounding = new Set();
   const blocked = new Set();
   const contexts = new Set();
+  let unlocked = false;
   let div = null;
   function playing() {
-    for (const m of media) if (!m.paused && !m.muted) return true;
+    if (sounding.size) return true;
     for (const c of contexts) if (c.state === 'running') return true;
     return false;
   }
@@ -127,20 +145,27 @@ export const AUDIO_RUNTIME = `
     if (!playing()) post('stopped');
   }
   function watch(m) {
-    if (media.has(m)) return;
-    media.add(m);
+    if (watched.has(m)) return;
+    watched.add(m);
     m.addEventListener('playing', () => {
       if (m.muted) return;
       blocked.delete(m);
+      sounding.add(m);
       post('playing');
     });
-    m.addEventListener('pause', stopped);
-    m.addEventListener('ended', stopped);
+    for (const type of ['pause', 'ended', 'emptied']) {
+      m.addEventListener(type, () => {
+        sounding.delete(m);
+        if (type === 'emptied') blocked.delete(m);
+        stopped();
+      });
+    }
   }
-  const proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
-  if (proto && proto.play) {
-    const play = proto.play;
-    proto.play = function () {
+  const Media = window.HTMLMediaElement;
+  if (Media && Media.prototype.play) {
+    const play = Media.prototype.play;
+    Media.prototype.play = function () {
+      if (!(this instanceof Media)) return play.apply(this, arguments);
       watch(this);
       const result = play.apply(this, arguments);
       if (result && typeof result.catch === 'function') {
@@ -162,6 +187,15 @@ export const AUDIO_RUNTIME = `
       post('blocked');
     });
   });
+  // A suspended context is blocked only while the page has had no user
+  // activation (what the autoplay policy checks): an allowed context starts
+  // suspended and runs once the audio device starts, which can take a while.
+  function maybeBlocked(c) {
+    setTimeout(() => {
+      const active = unlocked || (navigator.userActivation && navigator.userActivation.hasBeenActive);
+      if (!active && c.state === 'suspended') post('blocked');
+    }, 0);
+  }
   for (const name of ['AudioContext', 'webkitAudioContext']) {
     const Base = window[name];
     if (typeof Base !== 'function') continue;
@@ -170,20 +204,21 @@ export const AUDIO_RUNTIME = `
         super(...args);
         contexts.add(this);
         this.addEventListener('statechange', () => {
+          if (this.state === 'closed') contexts.delete(this);
           if (this.state === 'running') post('playing');
           else stopped();
         });
-        // Chromium contexts start suspended, then run: blocked only if still suspended after a tick.
-        setTimeout(() => { if (this.state === 'suspended') post('blocked'); }, 0);
+        maybeBlocked(this);
       }
       resume() {
         const result = super.resume();
-        setTimeout(() => { if (this.state === 'suspended') post('blocked'); }, 0);
+        maybeBlocked(this);
         return result;
       }
     };
   }
   function unlock() {
+    unlocked = true;
     disarm();
     for (const m of [...blocked]) {
       const result = m.play();
@@ -193,30 +228,36 @@ export const AUDIO_RUNTIME = `
     for (const c of contexts) if (c.state === 'suspended') c.resume();
     post('unlocked');
   }
-  function unlockDiv() {
-    if (div) return div;
-    div = document.createElement('div');
-    div.setAttribute('data-termpaper-unlock', '');
-    div.style.cssText = 'position:fixed;z-index:2147483647;background:transparent;display:none;margin:0;padding:0;border:0;cursor:pointer;';
-    // The terminal keeps the keyboard: a press here must not focus the page.
-    div.addEventListener('mousedown', (e) => e.preventDefault());
-    div.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+  // Installed before the page's own scripts, so a press on the DIV stops here,
+  // first, and no listener of the page's sees it.
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
+    window.addEventListener(type, (e) => {
+      if (!div || e.target !== div) return;
+      e.stopImmediatePropagation();
+      // The terminal keeps the keyboard: a press here must not focus the page.
+      if (type === 'mousedown') e.preventDefault();
       // Only the user's own click unlocks; Termpaper never clicks it.
-      if (e.isTrusted) unlock();
-    });
-    (document.body || document.documentElement).appendChild(div);
-    return div;
+      if (type === 'click' && e.isTrusted) unlock();
+    }, true);
+  }
+  function style(props) {
+    for (const p in props) div.style.setProperty(p, props[p], 'important');
   }
   function arm(d) {
-    const el = unlockDiv();
-    if (d && d.fill) Object.assign(el.style, { left: '0px', top: '0px', width: '100%', height: '100%' });
-    else if (d) Object.assign(el.style, { left: d.left + 'px', top: d.top + 'px', width: d.width + 'px', height: d.height + 'px' });
-    el.style.display = 'block';
+    if (!div) {
+      div = document.createElement('div');
+      div.setAttribute('data-termpaper-unlock', '');
+    }
+    if (!div.isConnected) (document.body || document.documentElement).appendChild(div);
+    style({
+      position: 'fixed', 'z-index': '2147483647', background: 'transparent', margin: '0', padding: '0',
+      border: '0', cursor: 'pointer', 'pointer-events': 'auto', display: 'block',
+    });
+    if (d && d.fill) style({ left: '0px', top: '0px', width: '100%', height: '100%' });
+    else if (d) style({ left: d.left + 'px', top: d.top + 'px', width: d.width + 'px', height: d.height + 'px' });
   }
   function disarm() {
-    if (div) div.style.display = 'none';
+    if (div) div.style.setProperty('display', 'none', 'important');
   }
   api.on('_audio_arm', arm);
   api.on('_audio_disarm', disarm);
