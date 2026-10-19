@@ -110,10 +110,34 @@ pub fn object_id_of(reply: &Value, key: &str) -> Option<String> {
     reply[key]["objectId"].as_str().map(str::to_string)
 }
 
+/// The frontend's CAPTURE_TIMEOUT starts before the invoke reaches Rust; Rust gives up this much sooner.
+pub const GIVE_UP_MARGIN: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Whether a capture asked for at `asked` is one the frontend has given up on by `now`: taking it
 /// would hide the window for nobody, with no frame marked to stay visible.
 pub fn given_up(asked: std::time::Instant, now: std::time::Instant) -> bool {
-    now.duration_since(asked) >= CAPTURE_TIMEOUT
+    now.duration_since(asked) >= CAPTURE_TIMEOUT - GIVE_UP_MARGIN
+}
+
+/// The attribute the frontend names a frame by for the pause (FREEZE_ATTR in src/freeze/screen-capture.ts).
+const FREEZE_ATTR: &str = "data-termpaper-freeze";
+
+/// Whether `selector` is exactly `iframe[data-termpaper-freeze="<digits>"]`: the pause is for
+/// Termpaper's line feed frames only, never any other frame (a canvas page's).
+pub fn is_freeze_selector(selector: &str) -> bool {
+    selector
+        .strip_prefix("iframe[data-termpaper-freeze=\"")
+        .and_then(|rest| rest.strip_suffix("\"]"))
+        .is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether DOM.describeNode's node is an <iframe> carrying the pause's name attribute.
+pub fn is_freeze_frame(described: &Value) -> bool {
+    let node = &described["node"];
+    let named = node["attributes"]
+        .as_array()
+        .is_some_and(|attributes| attributes.chunks_exact(2).any(|pair| pair[0] == FREEZE_ATTR));
+    node["nodeName"] == "IFRAME" && named
 }
 
 /// The DevTools events a window's own session listens to from page load on (the pause spike's recipe).
@@ -235,6 +259,9 @@ pub async fn capture_region(window: tauri::WebviewWindow, rect: Rect) -> Result<
 
 #[tauri::command]
 pub async fn pause_frame(window: tauri::WebviewWindow, selector: String) -> Result<(), String> {
+    if !is_freeze_selector(&selector) {
+        return Err(format!("{selector:?} does not name a line feed frame marked for the pause"));
+    }
     #[cfg(windows)]
     {
         devtools::pause(&window, &selector).await
@@ -390,6 +417,9 @@ mod devtools {
             return Err(format!("no frame matches {selector}"));
         }
         let described = call(window, None, "DOM.describeNode", json!({ "nodeId": node })).await?;
+        if !super::is_freeze_frame(&described) {
+            return Err(format!("{selector} is not a line feed frame marked for the pause"));
+        }
         let frame_id = super::frame_id_of(&described).ok_or("the node is not a frame")?;
         // Out of process: the session auto-attached at page load, or, if its attach was not heard,
         // one of our own, detached when done.
@@ -447,6 +477,23 @@ mod devtools {
         paused
     }
 
+    /// The page's own background and the window shown again, sent in that order, not waited for.
+    fn restore(window: &tauri::WebviewWindow) {
+        let label = window.label().to_string();
+        let queued = window.with_webview(move |webview| {
+            let sent = core(&webview).and_then(|core| {
+                send(&core, "Emulation.setDefaultBackgroundColorOverride", json!({}))?;
+                send(&core, "Runtime.evaluate", json!({ "expression": super::SHOW_SCRIPT }))
+            });
+            if let Err(e) = sent {
+                crate::applog::log(&format!("capture: {label} not shown again: {e}"));
+            }
+        });
+        if let Err(e) = queued {
+            crate::applog::log(&format!("capture: {} not shown again: {e}", window.label()));
+        }
+    }
+
     /// Spec 2.3: everything but the targets hidden, the region captured over a transparent page, then shown again.
     /// One capture at a time; one the frontend has given up on while it waited is not taken.
     pub async fn capture(window: &tauri::WebviewWindow, rect: Rect) -> Result<CaptureArea, String> {
@@ -466,10 +513,10 @@ mod devtools {
             call(window, None, "Page.captureScreenshot", super::screenshot_params(&rect)).await
         }
         .await;
-        // Shown again whatever happened (review focus 5), before the next capture can hide; the frontend
-        // removes the class as well.
-        let _ = call(window, None, "Emulation.setDefaultBackgroundColorOverride", json!({})).await;
-        let _ = call(window, None, "Runtime.evaluate", json!({ "expression": super::SHOW_SCRIPT })).await;
+        // Shown again whatever happened (review focus 5); the frontend removes the class as well. Sent
+        // without waiting, so a webview that stopped answering does not hold the turn: they are queued
+        // on the main thread, and so on the window's session, before the next capture's hide.
+        restore(window);
         let png = shot?["data"].as_str().ok_or("Page.captureScreenshot gave no data")?.to_string();
         Ok(CaptureArea { png, x: rect.x, y: rect.y, width: rect.width, height: rect.height })
     }
@@ -607,7 +654,38 @@ mod tests {
     fn a_capture_that_waited_out_the_frontends_timeout_is_not_taken() {
         let now = std::time::Instant::now();
         assert!(!given_up(now, now));
-        assert!(!given_up(now, now + CAPTURE_TIMEOUT - std::time::Duration::from_millis(1)));
+        // The frontend's 2 s started before the invoke reached Rust: Rust gives up GIVE_UP_MARGIN sooner.
+        assert_eq!(GIVE_UP_MARGIN, std::time::Duration::from_millis(250));
+        let deadline = CAPTURE_TIMEOUT - GIVE_UP_MARGIN;
+        assert!(!given_up(now, now + deadline - std::time::Duration::from_millis(1)));
+        assert!(given_up(now, now + deadline));
         assert!(given_up(now, now + CAPTURE_TIMEOUT));
+    }
+
+    #[test]
+    fn only_a_line_feed_frame_marked_for_the_pause_can_be_paused() {
+        for ok in [r#"iframe[data-termpaper-freeze="1"]"#, r#"iframe[data-termpaper-freeze="1234567890"]"#] {
+            assert!(is_freeze_selector(ok), "{ok}");
+        }
+        for bad in [
+            "iframe",
+            "iframe.canvas-page",
+            r#"iframe[data-termpaper-freeze=""]"#,
+            r#"iframe[data-termpaper-freeze="1a"]"#,
+            r#"iframe[data-termpaper-freeze="-1"]"#,
+            r#"iframe[data-termpaper-freeze='1']"#,
+            r#"iframe[data-termpaper-freeze="1"], iframe"#,
+            r#"iframe[data-termpaper-freeze="1"] iframe"#,
+            r#" iframe[data-termpaper-freeze="1"]"#,
+            r#"IFRAME[data-termpaper-freeze="1"]"#,
+            r#"iframe[data-termpaper-freeze="١"]"#,
+        ] {
+            assert!(!is_freeze_selector(bad), "{bad}");
+        }
+        let node = |name: &str, attributes: Value| json!({"node": {"nodeName": name, "frameId": "F1", "attributes": attributes}});
+        assert!(is_freeze_frame(&node("IFRAME", json!(["src", "x", "data-termpaper-freeze", "3"]))));
+        assert!(!is_freeze_frame(&node("DIV", json!(["data-termpaper-freeze", "3"]))));
+        assert!(!is_freeze_frame(&node("IFRAME", json!(["src", "data-termpaper-freeze"]))));
+        assert!(!is_freeze_frame(&node("IFRAME", json!([]))));
     }
 }
