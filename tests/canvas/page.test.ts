@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { canvasDocument, CANVAS_POLICY, createIframePage } from '../../src/canvas/page';
 import type { PageHandle } from '../../src/canvas/host';
 import { FRAME_ALLOW } from '../../src/audio/policy';
@@ -197,7 +197,8 @@ describe('canvas pages', () => {
     // then counted hidden and drops to 0-1 animation frames a second; two frames at a
     // near-zero opacity leave it counted visible, as a frame inserted at full size is.
     const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    onTestFinished(() => raf.mockRestore());
     const layer = document.createElement('div');
     layer.style.opacity = '0';
     document.body.appendChild(layer);
