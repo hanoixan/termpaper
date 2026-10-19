@@ -1,5 +1,6 @@
 import type { Terminal } from '@xterm/xterm';
 import type { WebglAddon } from '@xterm/addon-webgl';
+import type { AudioPages } from '../../audio/pages';
 import { PaneProtocol } from '../../protocol/pane-protocol';
 import { encodeBase64Utf8 } from '../../protocol/wire';
 import { attachCanvasMode, CanvasMode } from '../attach';
@@ -8,16 +9,37 @@ import { makeTestTerminal, write } from './smoke';
 
 /** The output-only scope key the scenes use. */
 export const KEY = 'SLFTST';
+/** The handshake scope key, and its blob cache token, for scenes that need replies (blobs). */
+export const HANDSHAKE_KEY = 'SLFTSH';
+export const TOKEN = 'SELFTESTSELFTESTSELFTE';
+
+/** Base64 parts, as the clients send them. */
+const PART = 48000;
+
+export interface PaneOptions {
+  /** Open a handshake scope with TOKEN as its cache token, instead of an output-only one. */
+  handshake?: boolean;
+  /** The window's audio pages, for the sound scenes. */
+  audio?: AudioPages;
+}
 
 export interface TestPane {
   terminal: Terminal;
   webgl: WebglAddon;
   canvas: CanvasMode;
+  /** The k the scope's messages carry: KEY, or the handshake scope's short id. */
+  readonly k: string;
+  /** Bodies of the replies the terminal wrote to the PTY, in order. */
+  readonly replies: string[];
   /** One cell, in device pixels. */
   readonly cell: { width: number; height: number };
   feed(text: string): Promise<void>;
   /** Send a 1338 message, with an optional UTF-8 payload. */
   send(body: string, payload?: string): Promise<void>;
+  /** Send a blob with data (bl), in parts as the clients do, and wait until it is delivered. */
+  blob(v: number, name: string, hash: string, type: string, bytes: Uint8Array): Promise<void>;
+  /** Open the handshake scope again under the same token, as a rebuild does; the sr's body. */
+  reopen(): Promise<string>;
   /** Let pages draw, then let the renderer show it. */
   settle(ms?: number): Promise<void>;
   pixel(x: number, y: number): number[];
@@ -25,32 +47,65 @@ export interface TestPane {
   dispose(): void;
 }
 
+function base64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
 /** A real terminal, renderer and canvas mode, fed directly (no PTY). */
-export async function makeTestPane(cols = 60, rows = 12): Promise<TestPane> {
+export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = {}): Promise<TestPane> {
   const { terminal, webgl, host } = makeTestTerminal(cols, rows);
+  const replies: string[] = [];
   const protocol = new PaneProtocol({
     writeTerminal: (data) => terminal.write(data),
-    writePty: () => {},
+    writePty: (data) => replies.push(new TextDecoder().decode(data).replace(/^\x011338;/, '').replace(/\x07$/, '')),
     metrics: () => ({ rows, cols, cellWidth: 8, cellHeight: 16, dpr: devicePixelRatio, widthPx: 0, heightPx: 0 }),
     requestFrame: (fn) => requestAnimationFrame(fn),
     promptConsent: () => {},
   });
-  const canvas = attachCanvasMode(terminal, protocol);
+  const canvas = attachCanvasMode(terminal, protocol, undefined, options.audio);
   webgl.setTextureProvider(canvas.provider);
+  let k = KEY;
+  let beat: ReturnType<typeof setInterval> | null = null;
   const feed = async (text: string) => {
     protocol.feed(new TextEncoder().encode(text));
     await write(terminal, '');
     await nextFrames(2);
   };
+  const send = (body: string, payload?: string) => feed(`\x1b]1338;${body}${payload === undefined ? '' : ':' + encodeBase64Utf8(payload)}\x07`);
+  const openHandshake = async (): Promise<string> => {
+    const before = replies.length;
+    await send(`sc;k=${HANDSHAKE_KEY};h;bc=${TOKEN}`);
+    const sr = replies.slice(before).find((r) => r.startsWith('sr;')) ?? '';
+    const short = /;s=([0-9A-Za-z]+)/.exec(sr)?.[1];
+    if (!short) throw new Error(`no handshake reply: ${replies.join(' | ')}`);
+    k = short;
+    return sr;
+  };
   const pane: TestPane = {
     terminal,
     webgl,
     canvas,
+    get k() {
+      return k;
+    },
+    replies,
     get cell() {
       return (terminal as any)._core._renderService.dimensions.device.cell as { width: number; height: number };
     },
     feed,
-    send: (body, payload) => feed(`\x1b]1338;${body}${payload === undefined ? '' : ':' + encodeBase64Utf8(payload)}\x07`),
+    send,
+    blob: async (v, name, hash, type, bytes) => {
+      const b64 = base64(bytes);
+      for (let at = 0; at === 0 || at < b64.length; at += PART) {
+        const last = at + PART >= b64.length;
+        const keys = at === 0 ? `bl;k=${k};v=${v};n=${name};h=${hash};t=${type}` : `bl;k=${k};v=${v};n=${name}`;
+        await feed(`\x1b]1338;${keys}${last ? '' : ';p'}:${b64.slice(at, at + PART)}\x07`);
+      }
+      await canvas.handler.blobsIdle();
+    },
+    reopen: openHandshake,
     settle: async (ms = 400) => {
       await new Promise((r) => setTimeout(r, ms));
       terminal.refresh(0, rows - 1);
@@ -64,11 +119,18 @@ export async function makeTestPane(cols = 60, rows = 12): Promise<TestPane> {
       return out;
     },
     dispose: () => {
+      if (beat !== null) clearInterval(beat);
       protocol.dispose();
       terminal.dispose();
       host.remove();
     },
   };
-  await pane.send(`sc;k=${KEY}`);
+  if (options.handshake) {
+    await openHandshake();
+    // A handshake scope lapses after 6 s without a heartbeat (RFC 6.6).
+    beat = setInterval(() => void send(`hb;k=${k}`), 2000);
+  } else {
+    await send(`sc;k=${KEY}`);
+  }
   return pane;
 }

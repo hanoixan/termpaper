@@ -10,6 +10,8 @@ import { textureAlpha, texelClamp } from './textures';
 import { transparentBackground } from './background';
 import { tint, glyphBleed, noForeground, animatedGlyphs } from './tint';
 import { animateLive, imageMaskDry, imageMaskLive, selectCopyLive } from './scripts';
+import { blobImage, blobVideo, drawHtml } from './pages';
+import { pointerInput } from './pointer';
 
 export interface SceneResult {
   name: string;
@@ -47,6 +49,10 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'imageMaskDry', run: imageMaskDry },
     { name: 'animateLive', run: animateLive },
     { name: 'selectCopyLive', run: selectCopyLive },
+    { name: 'drawHtml', run: drawHtml },
+    { name: 'blobImage', run: blobImage },
+    { name: 'blobVideo', run: blobVideo },
+    { name: 'pointerInput', run: pointerInput },
   ],
 };
 
