@@ -415,15 +415,43 @@ static const char *tp__blob_token(void) {
     return token;
 }
 
+/* Blob paths are UTF-8. On Windows they are opened through the wide API, not the ANSI codepage. */
+#if TP_WINDOWS
+typedef struct _stat64 tp__stat_t;
+static wchar_t *tp__wide(const char *utf8) {
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, NULL, 0);
+    wchar_t *w = n > 0 ? (wchar_t *)malloc((size_t)n * sizeof *w) : NULL;
+    if (w && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, w, n) != n) { free(w); w = NULL; }
+    return w;
+}
+static int tp__stat(const char *path, tp__stat_t *st) {
+    wchar_t *w = tp__wide(path);
+    int r = w ? _wstat64(w, st) : -1;
+    free(w);
+    return r;
+}
+static FILE *tp__fopen(const char *path, const char *mode) {
+    wchar_t *w = tp__wide(path), *m = tp__wide(mode);
+    FILE *f = w && m ? _wfopen(w, m) : NULL;
+    free(w);
+    free(m);
+    return f;
+}
+#else
+typedef struct stat tp__stat_t;
+static int tp__stat(const char *path, tp__stat_t *st) { return stat(path, st); }
+static FILE *tp__fopen(const char *path, const char *mode) { return fopen(path, mode); }
+#endif
+
 /* A file's blob hash, streamed, with its size and mtime. 0 if it cannot be read. */
 static int tp__file_hash(const char *path, char out[23], long long *size, long long *mtime) {
-    struct stat st;
+    tp__stat_t st;
     unsigned char d[32], *buf;
     tp__sha256 s;
     size_t n;
     int ok;
     FILE *f;
-    if (stat(path, &st) != 0 || !(f = fopen(path, "rb"))) return 0;
+    if (tp__stat(path, &st) != 0 || !(f = tp__fopen(path, "rb"))) return 0;
     if (!(buf = (unsigned char *)malloc(65536))) { fclose(f); return 0; }
     tp__sha256_init(&s);
     while ((n = fread(buf, 1, 65536, f)) > 0) tp__sha256_update(&s, buf, n);
@@ -904,12 +932,12 @@ static void tp__blob_give_up(termpaper_t *tp, size_t i, const char *key, const c
 
 /* The blob's hash as its source is now. A file is hashed again only when its size or mtime changed. */
 static int tp__blob_rehash(tp__blob *b, int force) {
-    struct stat st;
+    tp__stat_t st;
     if (!b->path) {
         if (force || !b->h[0]) termpaper_blob_hash(b->data, b->len, b->h);
         return 1;
     }
-    if (stat(b->path, &st) != 0) return 0;
+    if (tp__stat(b->path, &st) != 0) return 0;
     if (!force && b->h[0] && (long long)st.st_size == b->size && (long long)st.st_mtime == b->mtime) return 1;
     return tp__file_hash(b->path, b->h, &b->size, &b->mtime);
 }
@@ -938,7 +966,7 @@ static int tp__blob_stream(termpaper_t *tp, const tp__blob *b, const char *keys,
         ncur = b->len < TP__BLOB_CHUNK ? b->len : TP__BLOB_CHUNK;
         off = ncur;
         ok = 1;
-    } else if ((f = fopen(b->path, "rb")) != NULL && (buf[0] = (unsigned char *)malloc(TP__BLOB_CHUNK)) != NULL
+    } else if ((f = tp__fopen(b->path, "rb")) != NULL && (buf[0] = (unsigned char *)malloc(TP__BLOB_CHUNK)) != NULL
                && (buf[1] = (unsigned char *)malloc(TP__BLOB_CHUNK)) != NULL) {
         tp->file_reads++;
         ncur = tp__fread(buf[0], TP__BLOB_CHUNK, f, &error);

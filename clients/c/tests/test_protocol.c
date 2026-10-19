@@ -268,6 +268,29 @@ static void blob_tests(void) {
     }
 
     {
+        /* A UTF-8 path with non-ASCII characters is hashed and read (on Windows, not through the ANSI codepage). */
+        static const char utf8_path[] = "out/Jos\xc3\xa9.bin";
+        termpaper_t *tp = interactive_scope();
+        FILE *f;
+#ifdef _WIN32
+        f = _wfopen(L"out/José.bin", L"wb");
+#else
+        f = fopen(utf8_path, "wb");
+#endif
+        CHECK(f != NULL, "cannot create %s", utf8_path);
+        if (f) { fputs("abc", f); fclose(f); }
+        blob_errors = 0;
+        termpaper_on_canvas(tp, 1, "blob-error", on_blob_error, NULL);
+        capture(tp, blob_file, utf8_path, got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=f;h=%s:YWJj", abc);
+        CHECK(!strcmp(got, want) && blob_errors == 0, "a non-ASCII path: got \"%s\", %d errors %s", got, blob_errors, blob_errors ? last_blob_error : "");
+        tp->n_held = 0;  /* the replay stats the path again and sends the data again */
+        capture(tp, replay_canvas_1, NULL, got, sizeof got);
+        CHECK(!strcmp(got, want), "a non-ASCII path replayed: got \"%s\"", got);
+        termpaper_close(tp);
+    }
+
+    {
         /* be: answered once with data; refused again, the blob is given up and blob-error fires. */
         termpaper_t *tp = interactive_scope();
         int img = 0;
