@@ -222,13 +222,22 @@ static void tp__new_key(char out[7]) {
 
 /* ---- time ---------------------------------------------------------------- */
 
-static double tp__now_ms(void) {
+static double tp__clock_ms(void) {
 #if TP_WINDOWS
     return (double)GetTickCount64();
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+#endif
+}
+
+/* The heartbeat clock; the tests can replace it. */
+static double tp__now_ms(void) {
+#ifdef TERMPAPER_TEST_NOW
+    return TERMPAPER_TEST_NOW();
+#else
+    return tp__clock_ms();
 #endif
 }
 
@@ -905,6 +914,8 @@ static int tp__blob_rehash(tp__blob *b, int force) {
     return tp__file_hash(b->path, b->h, &b->size, &b->mtime);
 }
 
+static void tp__beat(termpaper_t *tp);
+
 /* One bl part: `keys` (all of them on the first part, k, v and n on later ones), p when more follow. */
 static void tp__blob_part(termpaper_t *tp, char *body, size_t cap, const char *keys, const unsigned char *data, size_t len, int more) {
     int n = snprintf(body, cap, "bl;k=%s%s%s:", tp->k, keys, more ? ";p" : "");
@@ -948,6 +959,9 @@ static int tp__blob_stream(termpaper_t *tp, const tp__blob *b, const char *keys,
             nnext = ncur == TP__BLOB_CHUNK ? tp__fread(buf[which], TP__BLOB_CHUNK, f, &error) : 0;
             if (error) { ok = 0; break; }
         }
+        /* A long stream beats between its parts on the poll loop's schedule, so the scope does not
+           lapse mid-transfer (parts are matched by k, v and n, RFC 3.6). */
+        if (sent && tp->interactive && tp__now_ms() - tp->last_beat >= TP_HEARTBEAT_MS) tp__beat(tp);
         tp__blob_part(tp, body, cap, sent ? routing : keys, cur, ncur, nnext > 0);
         sent = 1;
         if (nnext == 0) break;

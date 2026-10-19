@@ -4,6 +4,9 @@
 /* Blob streaming reads go through this, so a test can make a read fail mid-file. */
 static size_t test_fread(void *buf, size_t n, FILE *f, int *error);
 #define TERMPAPER_TEST_FREAD test_fread
+/* The client's clock: real, or a fake one the blob tests move on as parts are read. */
+static double test_now(void);
+#define TERMPAPER_TEST_NOW test_now
 #define TERMPAPER_IMPLEMENTATION
 #include "../termpaper.h"
 #include "vectors.inc"
@@ -53,8 +56,12 @@ static void on_canvas_event(unsigned item, const char *name, const char *data, v
 
 static int fail_read_at = 0;  /* the n-th streaming read fails; 0: none */
 static int stream_reads = 0;
+static int fake_clock = 0;     /* 1: test_now() returns fake_ms, which each streaming read moves on */
+static double fake_ms = 0, ms_per_read = 0;
+static double test_now(void) { return fake_clock ? fake_ms : tp__clock_ms(); }
 static size_t test_fread(void *buf, size_t n, FILE *f, int *error) {
     size_t got;
+    fake_ms += ms_per_read;
     if (fail_read_at && ++stream_reads == fail_read_at) { *error = 1; return 0; }
     got = fread(buf, 1, n, f);
     *error = ferror(f) != 0;
@@ -119,6 +126,7 @@ static termpaper_t *interactive_scope(void) {
     termpaper_t *tp = termpaper_open(0);
     tp->interactive = 1;
     snprintf(tp->k, sizeof tp->k, "1");
+    tp->last_beat = tp__now_ms();  /* as tp__open_scope leaves it */
     termpaper_set_output(tp, blob_sink);
     return tp;
 }
@@ -423,6 +431,47 @@ static void blob_tests(void) {
             fail_read_at = 0;
             CHECK(big_got[0] == '\0' && blob_errors == 2, "a failed first read: got %.120s, %d errors", big_got, blob_errors);
             free(expect);
+            termpaper_close(tp);
+        }
+        {
+            /* A stream longer than the heartbeat interval beats between its parts; the parts keep their order. */
+            static const size_t PARTS = 8;
+            size_t big = PARTS * 36000;
+            unsigned char *eight = (unsigned char *)malloc(big);
+            termpaper_t *tp = interactive_scope();
+            char h[23], keys[96];
+            char *parts = (char *)malloc(cap * 4), *p, *q, *bl = (char *)malloc(cap * 4);
+            size_t beats = 0, o = 0;
+            int first_is_bl, last_is_bl;
+            for (size_t i = 0; i < big; i++) eight[i] = (unsigned char)(i % 251);
+            write_bytes("out/big.bin", eight, big);
+            termpaper_blob_hash(eight, big, h);
+            snprintf(keys, sizeof keys, ";v=1;n=big;h=%s;t=image/png", h);
+            expected_parts(eight, big, keys, ";v=1;n=big", bl, cap * 4);
+            fake_clock = 1;
+            fake_ms = 10000;
+            ms_per_read = 1000;  /* 8 s of reading */
+            tp->last_beat = fake_ms;
+            capture(tp, blob_big_file, "out/big.bin", parts, cap * 4);
+            fake_clock = 0;
+            ms_per_read = 0;
+            /* split the hb lines out; what is left must be the parts, in order */
+            first_is_bl = !strncmp(parts, "bl;", 3);
+            for (p = parts; *p; p = q + (*q ? 1 : 0)) {
+                q = strchr(p, '\n');
+                if (!q) q = p + strlen(p);
+                last_is_bl = !strncmp(p, "bl;", 3);
+                if ((size_t)(q - p) == 6 && !strncmp(p, "hb;k=1", 6)) { beats++; continue; }
+                memmove(parts + o, p, (size_t)(q - p));
+                o += (size_t)(q - p);
+                parts[o++] = '\n';
+            }
+            if (o) parts[o - 1] = '\0'; else parts[0] = '\0';
+            CHECK(beats >= 2 && first_is_bl && last_is_bl, "a long stream: %lu beats between its parts", (unsigned long)beats);
+            CHECK(!strcmp(parts, bl), "a long stream's parts out of order or changed (%lu characters)", (unsigned long)strlen(parts));
+            free(parts);
+            free(bl);
+            free(eight);
             termpaper_close(tp);
         }
         free(big_got);
