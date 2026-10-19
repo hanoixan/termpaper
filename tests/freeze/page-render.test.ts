@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pageRender } from '../../src/freeze/page-render';
+
+const bitmap = (width = 8, height = 4) => ({ width, height, close: vi.fn() }) as unknown as ImageBitmap;
+
+/** A frame whose "runtime" answers every _render with `reply(id)`. */
+function frame(reply: (id: number) => unknown) {
+  const f = document.body.appendChild(document.createElement('iframe'));
+  const asked: unknown[] = [];
+  f.contentWindow!.addEventListener('message', (event) => {
+    asked.push(event.data);
+    const answer = reply(event.data.data.id);
+    if (answer === undefined) return;
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_render_result', data: answer }, source: f.contentWindow }));
+  });
+  return { f, asked };
+}
+
+describe('pageRender (spec 2.3)', () => {
+  afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ''; });
+
+  it('asks the frame for its size at the window\'s scale, and takes its bitmap as the still', async () => {
+    const b = bitmap(16, 8);
+    const { f, asked } = frame((id) => ({ id, bitmap: b }));
+    const still = await pageRender(f, { width: 8, height: 4 });
+    expect(still).toEqual({ bitmap: b, width: 16, height: 8 });
+    expect(asked).toEqual([{ name: '_render', data: { id: expect.any(Number), width: 8, height: 4, scale: window.devicePixelRatio || 1 } }]);
+  });
+
+  it('is null when the runtime cannot draw, and ignores answers to other requests or from other frames', async () => {
+    const { f } = frame((id) => ({ id, bitmap: null }));
+    expect(await pageRender(f, { width: 8, height: 4 })).toBeNull();
+    const other = document.body.appendChild(document.createElement('iframe'));
+    const { f: g } = frame((id) => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_render_result', data: { id, bitmap: bitmap() } }, source: other.contentWindow }));
+      return { id: id + 1000, bitmap: bitmap() };
+    });
+    vi.useFakeTimers();
+    const pending = pageRender(g, { width: 8, height: 4 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await pending).toBeNull();
+  });
+
+  it('gives up after 2 s when the runtime does not answer (a wedged script)', async () => {
+    vi.useFakeTimers();
+    const { f } = frame(() => undefined);
+    const pending = pageRender(f, { width: 8, height: 4 });
+    await vi.advanceTimersByTimeAsync(1999);
+    let done = false;
+    void pending.then(() => { done = true; });
+    await Promise.resolve();
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await pending).toBeNull();
+  });
+
+  it('closes a bitmap that comes after it gave up, so freezeWith falls back and nothing leaks', async () => {
+    vi.useFakeTimers();
+    const b = bitmap();
+    const { f } = frame((id) => {
+      setTimeout(() => window.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'termpaper', name: '_render_result', data: { id, bitmap: b } }, source: f.contentWindow,
+      })), 2500);
+      return undefined;
+    });
+    const pending = pageRender(f, { width: 8, height: 4 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await pending).toBeNull();
+    expect(b.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(b.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('is null at once for a frame without a window, or of no size', async () => {
+    expect(await pageRender(document.createElement('iframe'), { width: 8, height: 4 })).toBeNull();
+    const { f } = frame((id) => ({ id, bitmap: bitmap() }));
+    expect(await pageRender(f, { width: 0, height: 4 })).toBeNull();
+  });
+});

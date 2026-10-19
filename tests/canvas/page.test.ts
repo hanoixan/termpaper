@@ -316,22 +316,14 @@ describe('page runtimes', () => {
     expect([canvas.width, canvas.height]).toEqual([8, 6]);
   });
 
-  it('deliver host messages and _capture only from the parent window', () => {
-    const frames: (() => void)[] = [];
-    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { frames.push(cb); return frames.length; });
+  it('deliver host messages only from the parent window', () => {
     new Function(TERMPAPER_RUNTIME)();
     const api = (window as any).termpaper;
     const heard: unknown[] = [];
     api.on('update', (data: unknown) => heard.push(data));
-    const other = sibling();
-    window.dispatchEvent(new MessageEvent('message', { data: { name: 'update', data: 1 }, source: other }));
-    window.dispatchEvent(new MessageEvent('message', { data: { name: '_capture' }, source: other }));
+    window.dispatchEvent(new MessageEvent('message', { data: { name: 'update', data: 1 }, source: sibling() }));
     expect(heard).toEqual([]);
-    expect(frames).toHaveLength(0);
     window.dispatchEvent(new MessageEvent('message', { data: { name: 'update', data: 2 }, source: window.parent }));
-    window.dispatchEvent(new MessageEvent('message', { data: { name: '_capture' }, source: window.parent }));
     expect(heard).toEqual([2]);
-    // Runtimes from earlier tests listen on this window too; each answers _capture.
-    expect(frames.length).toBeGreaterThan(0);
   });
 });

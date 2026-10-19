@@ -12,17 +12,6 @@ window.termpaper = (() => {
     // Only the terminal speaks to the page; another page could post here too.
     if (event.source !== window.parent) return;
     const { name, data } = event.data || {};
-    if (name === '_capture') {
-      requestAnimationFrame(function() {
-        var canvas = document.querySelector('canvas');
-        var url = null;
-        if (canvas) {
-          try { url = canvas.toDataURL('image/png'); } catch(e) {}
-        }
-        window.parent.postMessage({ type: 'termpaper', name: '_capture_result', data: url }, '*');
-      });
-      return;
-    }
     if (name && listeners[name]) {
       listeners[name].forEach(cb => cb(data));
     }
@@ -280,6 +269,129 @@ export const AUDIO_RUNTIME = `
 
 /** The runtime every page has, canvas or line feed (RFC appendix B.3). */
 export const TERMPAPER_RUNTIME = BASE_RUNTIME + AUDIO_RUNTIME;
+
+/**
+ * Page render (spec 2.3), line feed content only. On `_render` the runtime
+ * copies its document as it looks now (canvases and videos as images, form
+ * values kept, the properties an animation is moving pinned where they are, no
+ * scripts, no animations), lays it out at the size the terminal gives inside
+ * an SVG <foreignObject>, rasterizes that at `scale` with alpha, and answers
+ * `_render_result` with the ImageBitmap (null when it cannot draw one). It
+ * never waits for an animation frame, so a frame Termpaper hides still answers.
+ * Every WebGL context keeps its drawing buffer, so an idle WebGL canvas can be
+ * copied. Limits: external images and fonts, shadow DOM, nested frames, inner
+ * scroll positions, :hover and :focus.
+ */
+export const RENDER_RUNTIME = `
+(() => {
+  const WEBGL = ['webgl', 'webgl2', 'experimental-webgl'];
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, options) {
+    if (WEBGL.includes(type)) options = Object.assign({}, options, { preserveDrawingBuffer: true });
+    return getContext.call(this, type, options);
+  };
+  const MOVING = ['opacity', 'transform', 'translate', 'rotate', 'scale', 'color', 'background-color', 'background-position',
+    'border-color', 'box-shadow', 'filter', 'clip-path', 'left', 'top', 'right', 'bottom', 'width', 'height', 'visibility',
+    'fill', 'stroke'];
+  const moving = (el) => typeof el.getAnimations === 'function' && el.getAnimations().length > 0;
+  function frameOf(video) {
+    const c = document.createElement('canvas');
+    c.width = video.videoWidth;
+    c.height = video.videoHeight;
+    c.getContext('2d').drawImage(video, 0, 0);
+    return c.toDataURL('image/png');
+  }
+  function asImage(el, src) {
+    const img = document.createElement('img');
+    for (const name of ['id', 'class', 'style']) if (el.hasAttribute(name)) img.setAttribute(name, el.getAttribute(name));
+    img.setAttribute('width', String(el.getAttribute('width') || el.width || el.videoWidth || 300));
+    img.setAttribute('height', String(el.getAttribute('height') || el.height || el.videoHeight || 150));
+    img.src = src;
+    return img;
+  }
+  function snapshot() {
+    const root = document.documentElement.cloneNode(true);
+    const live = [document.documentElement, ...document.documentElement.querySelectorAll('*')];
+    const copy = [root, ...root.querySelectorAll('*')];
+    for (let i = 0; i < live.length; i++) {
+      const el = live[i];
+      const out = copy[i];
+      if (!out) continue;
+      const tag = el.localName;
+      if (tag === 'script' || (tag === 'meta' && el.httpEquiv)) {
+        out.remove();
+        continue;
+      }
+      if (tag === 'canvas' || tag === 'video') {
+        let src = null;
+        try {
+          src = tag === 'canvas' ? el.toDataURL('image/png') : (el.videoWidth ? frameOf(el) : null);
+        } catch (e) {
+          src = null;
+        }
+        if (src) {
+          out.replaceWith(asImage(el, src));
+          continue;
+        }
+      }
+      if (tag === 'input') {
+        if (el.type === 'checkbox' || el.type === 'radio') out.toggleAttribute('checked', el.checked);
+        else out.setAttribute('value', el.value);
+      } else if (tag === 'textarea') {
+        out.textContent = el.value;
+      } else if (tag === 'select') {
+        for (let j = 0; j < el.options.length; j++) out.options[j].toggleAttribute('selected', el.options[j].selected);
+      }
+      if (moving(el)) {
+        const cs = getComputedStyle(el);
+        for (const p of MOVING) out.style.setProperty(p, cs.getPropertyValue(p));
+      }
+    }
+    const still = document.createElement('style');
+    still.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}';
+    (root.querySelector('head') || root).appendChild(still);
+    return root;
+  }
+  function render(width, height, scale) {
+    const html = new XMLSerializer().serializeToString(snapshot());
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '">' +
+      '<foreignObject x="0" y="0" width="100%" height="100%">' + html + '</foreignObject></svg>';
+    const image = new Image();
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    return image.decode().then(() => {
+      const w = Math.max(1, Math.round(width * scale));
+      const h = Math.max(1, Math.round(height * scale));
+      const canvas = new OffscreenCanvas(w, h);
+      canvas.getContext('2d').drawImage(image, 0, 0, w, h);
+      return canvas.transferToImageBitmap();
+    });
+  }
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent) return;
+    const m = event.data || {};
+    if (m.name !== '_render' || !m.data) return;
+    const id = m.data.id;
+    const answer = (bitmap) => {
+      try {
+        window.parent.postMessage({ type: 'termpaper', name: '_render_result', data: { id, bitmap } }, '*', bitmap ? [bitmap] : []);
+      } catch (e) {
+        window.parent.postMessage({ type: 'termpaper', name: '_render_result', data: { id, bitmap: null } }, '*');
+      }
+    };
+    let pending;
+    try {
+      pending = render(m.data.width, m.data.height, m.data.scale || 1);
+    } catch (e) {
+      answer(null);
+      return;
+    }
+    pending.then(answer, () => answer(null));
+  });
+})();
+`;
+
+/** The runtime of line feed content: every page's, plus page render. */
+export const LINE_FEED_RUNTIME = TERMPAPER_RUNTIME + RENDER_RUNTIME;
 
 /**
  * Canvas pages only (RFC 9.10, appendix B.3). termpaper.canvas is a Promise of

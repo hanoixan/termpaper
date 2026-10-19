@@ -1,7 +1,7 @@
 import type { AudioPage, AudioPages } from '../../audio/pages';
 import { FRAME_ALLOW } from '../../audio/policy';
 import { SegmentManager } from '../../segment-manager';
-import { TERMPAPER_RUNTIME } from '../page-runtime';
+import { LINE_FEED_RUNTIME } from '../page-runtime';
 import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scopeK } from '../pane-protocol';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
@@ -76,7 +76,7 @@ export class LineFeedHandler implements Handler {
     if (old) this.remove(old);
     const lifetime = parseLifetime(msg.keys.get('l'));
     const body = new TextDecoder().decode(msg.data);
-    const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${TERMPAPER_RUNTIME}</script></head><body>${body}</body></html>`;
+    const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${LINE_FEED_RUNTIME}</script></head><body>${body}</body></html>`;
     this.place(srcdoc, rows, scope, index, lifetime);
   }
 
