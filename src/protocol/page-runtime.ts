@@ -294,22 +294,79 @@ export const RENDER_RUNTIME = `
     'border-color', 'box-shadow', 'filter', 'clip-path', 'left', 'top', 'right', 'bottom', 'width', 'height', 'visibility',
     'fill', 'stroke'];
   const moving = (el) => typeof el.getAnimations === 'function' && el.getAnimations().length > 0;
-  function frameOf(video) {
-    const c = document.createElement('canvas');
-    c.width = video.videoWidth;
-    c.height = video.videoHeight;
-    c.getContext('2d').drawImage(video, 0, 0);
-    return c.toDataURL('image/png');
+  // The offset of a fitted picture of size inner in a box of size outer, by
+  // one object-position token (a percentage, or a length scaled to device pixels).
+  function placed(token, outer, inner, scale) {
+    if (token && token.endsWith('%')) return (outer - inner) * parseFloat(token) / 100;
+    const px = parseFloat(token);
+    return isNaN(px) ? (outer - inner) / 2 : px * scale;
   }
-  function asImage(el, src) {
+  // A video's current frame, drawn as the page shows it: at its content box's
+  // device size, fitted by object-fit and object-position, smoothed bilinearly
+  // as the compositor scales video. The image then needs no scaling of its own
+  // (a small frame upscaled again by the SVG raster would blur differently).
+  // Laid out false: the frame at its own size, for a box with no layout size.
+  function frameOf(video, scale) {
+    const cs = getComputedStyle(video);
+    const px = (p) => parseFloat(cs.getPropertyValue(p)) || 0;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const boxW = video.offsetWidth - px('border-left-width') - px('border-right-width') - px('padding-left') - px('padding-right');
+    const boxH = video.offsetHeight - px('border-top-width') - px('border-bottom-width') - px('padding-top') - px('padding-bottom');
+    const c = document.createElement('canvas');
+    if (!(boxW > 0 && boxH > 0)) {
+      c.width = vw;
+      c.height = vh;
+      c.getContext('2d').drawImage(video, 0, 0);
+      return { src: c.toDataURL('image/png'), laidOut: false };
+    }
+    const w = Math.max(1, Math.round(boxW * scale));
+    const h = Math.max(1, Math.round(boxH * scale));
+    const fit = cs.getPropertyValue('object-fit') || 'fill';
+    const contain = Math.min(w / vw, h / vh);
+    const k = fit === 'contain' ? contain : fit === 'cover' ? Math.max(w / vw, h / vh) : fit === 'none' ? scale :
+      fit === 'scale-down' ? Math.min(scale, contain) : null;
+    const dw = k === null ? w : vw * k;
+    const dh = k === null ? h : vh * k;
+    const position = (cs.getPropertyValue('object-position') || '50% 50%').trim().split(/\\s+/);
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d');
+    g.imageSmoothingQuality = 'low';
+    // The compositor puts the fitted frame at whole device pixels.
+    const dx = Math.round(placed(position[0], w, dw, scale));
+    const dy = Math.round(placed(position[1] || position[0], h, dh, scale));
+    g.drawImage(video, dx, dy, dw, dh);
+    return { src: c.toDataURL('image/png'), laidOut: true };
+  }
+  // The box an element's styles gave it: the page's rules for canvas and video
+  // no longer match the <img> that stands in for one, so its computed box is
+  // pinned inline (object-fit too: a video letterboxes by default, an image does not).
+  const BOX = ['display', 'box-sizing', 'width', 'height', 'vertical-align', 'float', 'position', 'top', 'right', 'bottom', 'left',
+    'z-index', 'object-fit', 'object-position', 'opacity', 'transform', 'filter', 'clip-path', 'box-shadow', 'visibility',
+    'background-color'];
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    BOX.push('margin-' + side, 'padding-' + side, 'border-' + side + '-width', 'border-' + side + '-style', 'border-' + side + '-color');
+  }
+  BOX.push('border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius');
+  function asImage(el, src, laidOut) {
     const img = document.createElement('img');
     for (const name of ['id', 'class', 'style']) if (el.hasAttribute(name)) img.setAttribute(name, el.getAttribute(name));
     img.setAttribute('width', String(el.getAttribute('width') || el.width || el.videoWidth || 300));
     img.setAttribute('height', String(el.getAttribute('height') || el.height || el.videoHeight || 150));
+    const cs = getComputedStyle(el);
+    for (const p of BOX) {
+      const value = cs.getPropertyValue(p);
+      if (value) img.style.setProperty(p, value);
+    }
+    if (laidOut) {
+      img.style.setProperty('object-fit', 'fill');
+      img.style.removeProperty('object-position');
+    }
     img.src = src;
     return img;
   }
-  function snapshot() {
+  function snapshot(scale) {
     const root = document.documentElement.cloneNode(true);
     const live = [document.documentElement, ...document.documentElement.querySelectorAll('*')];
     const copy = [root, ...root.querySelectorAll('*')];
@@ -323,14 +380,14 @@ export const RENDER_RUNTIME = `
         continue;
       }
       if (tag === 'canvas' || tag === 'video') {
-        let src = null;
+        let frame = null;
         try {
-          src = tag === 'canvas' ? el.toDataURL('image/png') : (el.videoWidth ? frameOf(el) : null);
+          frame = tag === 'canvas' ? { src: el.toDataURL('image/png'), laidOut: false } : (el.videoWidth ? frameOf(el, scale) : null);
         } catch (e) {
-          src = null;
+          frame = null;
         }
-        if (src) {
-          out.replaceWith(asImage(el, src));
+        if (frame) {
+          out.replaceWith(asImage(el, frame.src, frame.laidOut));
           continue;
         }
       }
@@ -353,7 +410,7 @@ export const RENDER_RUNTIME = `
     return root;
   }
   function render(width, height, scale) {
-    const html = new XMLSerializer().serializeToString(snapshot());
+    const html = new XMLSerializer().serializeToString(snapshot(scale));
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '">' +
       '<foreignObject x="0" y="0" width="100%" height="100%">' + html + '</foreignObject></svg>';
     const image = new Image();

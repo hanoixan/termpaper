@@ -37,4 +37,77 @@ describe('RENDER_RUNTIME (spec 2.3)', () => {
     expect(answers.some((a) => (a as { id: number }).id === 1)).toBe(false);
     window.removeEventListener('message', listen);
   });
+
+  it('draws a canvas as an image that keeps the box the page\'s styles gave the canvas', async () => {
+    const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AAAA');
+    const sources: string[] = [];
+    const RealImage = window.Image;
+    window.Image = class { src = ''; decode() { sources.push(this.src); return Promise.reject(new Error('stub')); } } as never;
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = 'canvas { margin: 2px 3px; vertical-align: top; display: inline-block; object-fit: contain; }';
+    const canvas = document.body.appendChild(document.createElement('canvas'));
+    canvas.width = 120;
+    canvas.height = 60;
+    try {
+      new Function(RENDER_RUNTIME)();
+      window.dispatchEvent(new MessageEvent('message', { data: { name: '_render', data: { id: 3, width: 10, height: 10, scale: 1 } }, source: window.parent }));
+      await vi.waitFor(() => expect(sources.length).toBeGreaterThan(0));
+      const svg = decodeURIComponent(sources[0].replace(/^data:image\/svg\+xml;charset=utf-8,/, ''));
+      const img = new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('img')!;
+      expect(img.getAttribute('src')).toBe('data:image/png;base64,AAAA');
+      expect(img.style.marginTop).toBe('2px');
+      expect(img.style.marginLeft).toBe('3px');
+      expect(img.style.verticalAlign).toBe('top');
+      expect(img.style.display).toBe('inline-block');
+      expect(img.style.objectFit).toBe('contain');
+    } finally {
+      window.Image = RealImage;
+      toDataURL.mockRestore();
+      style.remove();
+      canvas.remove();
+    }
+  });
+
+  it('draws a video\'s frame as the page shows it: at its box\'s device size, fitted, at whole pixels, shown unscaled', async () => {
+    const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,BBBB');
+    const drawn: { size: [number, number]; quality: string; args: unknown[] }[] = [];
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
+      const canvas = this;
+      const g = { imageSmoothingQuality: 'high', drawImage: (...args: unknown[]) => drawn.push({ size: [canvas.width, canvas.height], quality: g.imageSmoothingQuality, args }) };
+      return g;
+    } as never;
+    const sources: string[] = [];
+    const RealImage = window.Image;
+    window.Image = class { src = ''; decode() { sources.push(this.src); return Promise.reject(new Error('stub')); } } as never;
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = 'video { object-fit: contain; }';
+    const video = document.body.appendChild(document.createElement('video'));
+    for (const [key, value] of Object.entries({ videoWidth: 64, videoHeight: 48, offsetWidth: 120, offsetHeight: 68 })) {
+      Object.defineProperty(video, key, { value });
+    }
+    try {
+      new Function(RENDER_RUNTIME)();
+      window.dispatchEvent(new MessageEvent('message', { data: { name: '_render', data: { id: 4, width: 10, height: 10, scale: 2 } }, source: window.parent }));
+      await vi.waitFor(() => expect(sources.length).toBeGreaterThan(0));
+      // 64 x 48 contained in 240 x 136 device pixels: 181.33 x 136, centred at x 29.33, put at x 29.
+      // Every runtime an earlier test installed answers too: all draw the same.
+      expect(drawn.length).toBeGreaterThan(0);
+      for (const d of drawn) expect(d).toEqual(drawn[0]);
+      expect(drawn[0].size).toEqual([240, 136]);
+      expect(drawn[0].quality).toBe('low');
+      const [source, x, y, w, h] = drawn[0].args as [unknown, number, number, number, number];
+      expect(source).toBe(video);
+      expect([x, y, h]).toEqual([29, 0, 136]);
+      expect(w).toBeCloseTo(181.33, 2);
+      const svg = decodeURIComponent(sources[0].replace(/^data:image\/svg\+xml;charset=utf-8,/, ''));
+      const img = new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('img')!;
+      expect(img.getAttribute('src')).toBe('data:image/png;base64,BBBB');
+      expect(img.style.objectFit).toBe('fill');
+    } finally {
+      window.Image = RealImage;
+      toDataURL.mockRestore();
+      style.remove();
+      video.remove();
+    }
+  });
 });
