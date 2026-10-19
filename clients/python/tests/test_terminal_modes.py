@@ -53,6 +53,84 @@ def test_suspend_turns_the_modes_off_and_resume_turns_them_on_again(monkeypatch)
     assert term.text.endswith(OFF)  # never on again after close()
 
 
+def tstp_handler(calls):
+    """SIGTSTP's handler as last set."""
+    return [c for c in calls if c[0] == "signal" and c[1] == SIGTSTP][-1][2]
+
+
+def deliver(monkeypatch, calls, stops, raw):
+    """os.kill(self, SIGTSTP): runs the Python handler, or stops the job (recording what was written) under SIG_DFL."""
+    def kill(pid, sig):
+        assert pid == os.getpid() and sig == SIGTSTP
+        handler = tstp_handler(calls)
+        if handler is signal.SIG_DFL:
+            stops.append("".join(raw))
+        else:
+            handler(sig, None)
+    monkeypatch.setattr(client_module.os, "kill", kill)
+
+
+def test_a_ctrl_z_inside_a_frame_turns_the_modes_off_after_the_frame(monkeypatch):
+    # PEP 475: the handler runs inside the main thread's own write, between the parts of a frame.
+    term, tp = connect()
+    calls = posix_signals(monkeypatch)
+    tp.terminal_modes(ON, OFF)
+    raw, stops = [], []
+    deliver(monkeypatch, calls, stops, raw)
+    write = term.write
+    interrupted = []
+
+    def write_in_two(s):
+        half = len(s) // 2
+        raw.append(s[:half])
+        write(s[:half])
+        if "hb;" in s and not interrupted:
+            interrupted.append(True)
+            tstp_handler(calls)(SIGTSTP, None)  # Ctrl+Z, mid-frame
+            assert stops == [] and OFF not in "".join(raw), "nothing written or stopped inside the frame"
+        raw.append(s[half:])
+        write(s[half:])
+    monkeypatch.setattr(term, "write", write_in_two)
+    tp._beat()
+    assert interrupted
+    assert len(stops) == 1
+    frame = "\x1b]1338;hb;k=1\x07"
+    assert stops[0].endswith(frame + OFF), repr(stops[0])  # off right after the frame, then the stop
+    assert "hb;k=1" in term.bodies
+
+
+def test_a_ctrl_z_while_another_thread_writes_waits_for_its_frame(monkeypatch):
+    import threading
+
+    term, tp = connect()
+    calls = posix_signals(monkeypatch)
+    tp.terminal_modes(ON, OFF)
+    raw, stops = [], []
+    deliver(monkeypatch, calls, stops, raw)
+    write = term.write
+    mid_frame, finish = threading.Event(), threading.Event()
+
+    def slow_write(s):
+        if "hb;" in s and threading.current_thread() is not threading.main_thread():
+            raw.append(s[:3])
+            write(s[:3])
+            mid_frame.set()
+            finish.wait(5)
+            s = s[3:]
+        raw.append(s)
+        write(s)
+    monkeypatch.setattr(term, "write", slow_write)
+    writer = threading.Thread(target=tp._beat)
+    writer.start()
+    assert mid_frame.wait(5)
+    tstp_handler(calls)(SIGTSTP, None)  # Ctrl+Z on the main thread while the heartbeat thread is mid-frame
+    assert stops == [] and OFF not in "".join(raw)
+    finish.set()
+    writer.join(5)
+    assert len(stops) == 1  # the writer stops the job once its frame is out
+    assert stops[0].endswith("\x1b]1338;hb;k=1\x07" + OFF), repr(stops[0])
+
+
 def test_on_windows_the_modes_are_only_turned_off_at_close(monkeypatch):
     term, tp = connect()
     calls = []

@@ -104,6 +104,12 @@ class Termpaper:
         self._stopped = threading.Event()
         self._closed = False
         self._modes: tuple[str, str] | None = None  # terminal_modes(on, off)
+        # Held for each write to the terminal: a Ctrl+Z that finds it taken, mid-frame, leaves its
+        # stop to the writer (_stop_deferred) instead of writing inside the frame. A plain Lock, so
+        # the handler's try fails inside its own thread's write too; _framed nests by owner instead.
+        self._frame_lock = threading.Lock()
+        self._frame_owner: int | None = None
+        self._stop_deferred: list[bool] = []  # popped (atomically) by whoever stops the job
         self._reader: StdinReader | None = None
         self._blobs: dict[tuple[int, str], BlobSource] = {}
         self._held: set[str] = set()  # hashes the terminal holds under our token (bh, and what we sent since)
@@ -303,13 +309,16 @@ class Termpaper:
         as the program runs: writes `on` now and `off` at close(). On POSIX, `off` is also
         written when the job is stopped (Ctrl+Z, SIGTSTP), so the shell does not get the modes,
         and `on` again when it resumes (written by the heartbeat thread, so it needs one).
+        `off` never lands inside a Termpaper message: a Ctrl+Z that arrives while one is being
+        written (by any thread) waits for it, and the job stops right after that message.
         Call it from the main thread; it replaces any earlier on/off pair."""
         with self._send_lock, self._lock:
             if self._closed:
                 return
             self._modes = (on, off)
-            self._out.write(on)
-            self._out.flush()
+            with self._framed():
+                self._out.write(on)
+                self._out.flush()
         if sys.platform != "win32" and _SIGTSTP is not None and threading.current_thread() is threading.main_thread():
             signal.signal(_SIGTSTP, self._on_tstp)
 
@@ -341,7 +350,7 @@ class Termpaper:
                 pass
         if self._modes is not None:
             try:
-                with self._send_lock, self._lock:
+                with self._send_lock, self._lock, self._framed():
                     self._out.write(self._modes[1])
                     self._out.flush()
             except (ValueError, OSError):
@@ -485,24 +494,68 @@ class Termpaper:
 
     def _on_tstp(self, signum, frame) -> None:
         # Ctrl+Z: turn the modes off before the job stops, then stop it the default way.
-        # os.write, not the stream: the main thread may be in the middle of a write to it.
-        modes = self._modes
-        if modes is not None:
-            data = modes[1].encode("utf-8")
-            try:
-                fd = self._out.fileno()
-            except (AttributeError, OSError, ValueError):
-                fd = None
-            try:
-                if fd is not None:
-                    os.write(fd, data)
-                else:
-                    self._out.write(modes[1])  # not a file (tests)
-            except (OSError, ValueError):
-                pass
+        # Never inside a frame: the handler may run in the middle of this thread's own write
+        # (PEP 475), or while another thread writes. Then the writer stops the job once its
+        # frame is out (_framed); the frame lock is not re-entrant, so this thread's own
+        # interrupted write counts as taken too.
+        if not self._frame_lock.acquire(blocking=False):
+            self._stop_deferred.append(True)
+            if not self._frame_lock.acquire(blocking=False):
+                return
+            if not self._claim_stop():  # the writer finished meanwhile and took the stop
+                self._frame_lock.release()
+                return
+        try:
+            self._write_off()
+        finally:
+            self._frame_lock.release()
         signal.signal(_SIGTSTP, signal.SIG_DFL)
         os.kill(os.getpid(), _SIGTSTP)  # stops here until SIGCONT
         signal.signal(_SIGTSTP, self._on_tstp)  # resumed: armed for the next Ctrl+Z
+
+    def _write_off(self) -> None:
+        """`off`, from the SIGTSTP handler with the frame lock held. os.write, not the stream:
+        the stream's lock may be held by the write this handler interrupted."""
+        modes = self._modes
+        if modes is None:
+            return
+        try:
+            fd = self._out.fileno()
+        except (AttributeError, OSError, ValueError):
+            fd = None
+        try:
+            if fd is not None:
+                os.write(fd, modes[1].encode("utf-8"))
+            else:
+                self._out.write(modes[1])  # not a file (tests)
+        except (OSError, ValueError):
+            pass
+
+    def _claim_stop(self) -> bool:
+        """Take a deferred Ctrl+Z; list.pop is atomic, so only one taker gets it."""
+        try:
+            self._stop_deferred.pop()
+            return True
+        except IndexError:
+            return False
+
+    @contextmanager
+    def _framed(self):
+        """One write to the terminal, which a Ctrl+Z must not split; a Ctrl+Z that came
+        during it is raised again once it is out."""
+        me = threading.get_ident()
+        if self._frame_owner == me:  # a write made from inside one (a reply handled on the spot)
+            yield
+            return
+        self._frame_lock.acquire()
+        self._frame_owner = me
+        try:
+            yield
+        finally:
+            self._frame_owner = None
+            self._frame_lock.release()
+            if self._claim_stop():
+                os.kill(os.getpid(), _SIGTSTP)  # the handler (on the main thread) turns the modes off and stops
 
     def _modes_on_again(self) -> None:
         """After a resume: the modes back on (the heartbeat thread)."""
@@ -510,8 +563,9 @@ class Termpaper:
             if self._closed or self._modes is None:
                 return
             try:
-                self._out.write(self._modes[0])
-                self._out.flush()
+                with self._framed():
+                    self._out.write(self._modes[0])
+                    self._out.flush()
             except (ValueError, OSError):
                 pass
 
@@ -530,12 +584,13 @@ class Termpaper:
 
     def _emit(self, bodies: list[str], hashed: bool) -> None:
         """Write message bodies; call with self._lock held."""
-        for b in bodies:
-            self._out.write(OUT_START + b + BEL)
-            if hashed:
-                self._hash = fnv_update(self._hash, b)
-                self._sent.append(fnv_hex(self._hash))
-        self._out.flush()
+        with self._framed():
+            for b in bodies:
+                self._out.write(OUT_START + b + BEL)
+                if hashed:
+                    self._hash = fnv_update(self._hash, b)
+                    self._sent.append(fnv_hex(self._hash))
+            self._out.flush()
 
     def _message(self, cmd: str, keys: Keys, data: bytes | None = None, cache: str | None = None, compress: bool | None = None) -> None:
         if cache is not None:
@@ -546,7 +601,7 @@ class Termpaper:
         self._write(bodies, hashed=self.interactive)
 
     def _line_feeds(self, rows: int) -> None:
-        with self._send_lock, self._lock:
+        with self._send_lock, self._lock, self._framed():
             self._out.write("\n" * rows)
             self._out.flush()
 
