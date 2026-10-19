@@ -291,3 +291,172 @@ def test_the_fixture_handshake_and_reply_vectors(monkeypatch):
     assert term.bodies[0] == VECTORS["sc"]
     assert tp._k == "1"
     assert tp._held == set(VECTORS["sr"]["held"])
+
+
+# ---- final review fixes ------------------------------------------------------
+
+import termpaper.client as client_module
+
+PART_BYTES = PART_BUDGET * 3 // 4
+
+
+def slow_stream(monkeypatch, seconds_per_part):
+    """A fake clock that moves on `seconds_per_part` each time a part's bytes are read."""
+    clock = [1000.0]
+    monkeypatch.setattr(client_module, "_now", lambda: clock[0])
+    real_chunks = BlobSource.chunks
+
+    def chunks(self, size):
+        for chunk in real_chunks(self, size):
+            clock[0] += seconds_per_part
+            yield chunk
+    monkeypatch.setattr(BlobSource, "chunks", chunks)
+    return clock
+
+
+@pytest.mark.parametrize("kind", ["file", "bytes"])
+def test_a_long_blob_stream_carries_heartbeats_between_its_parts_which_stay_in_order(tmp_path, monkeypatch, kind):
+    slow_stream(monkeypatch, 1.0)
+    data = bytes(i % 251 for i in range(PART_BYTES * 8))
+    path = tmp_path / "big.bin"
+    path.write_bytes(data)
+    term, tp = connect()
+    tp.canvas(1, "<p>", w=8, h=8)
+    start = len(term.bodies)
+    tp.blob(1, "big", path if kind == "file" else data, "image/png")
+    sent = term.bodies[start:]
+    parts = [b for b in sent if b.startswith("bl;")]
+    expected = message_bodies("bl", [("k", "1"), ("v", "1"), ("n", "big"), ("h", blob_hash(data)), ("t", "image/png")], data, False)
+    assert parts == expected  # every part, in order
+    beats = [i for i, b in enumerate(sent) if b == "hb;k=1"]
+    assert len(beats) >= 2  # 8 s of streaming: a beat at least every 2.5 s
+    assert all(0 < i < len(sent) - 1 for i in beats)  # between parts
+    assert not tp._rebuild_wanted.is_set()  # the beats' replies were in step
+
+
+def test_a_short_blob_stream_sends_no_heartbeat(monkeypatch):
+    slow_stream(monkeypatch, 0.1)
+    data = bytes(PART_BYTES * 3)
+    term, tp = connect()
+    tp.blob(1, "big", data)
+    assert "hb;k=1" not in term.bodies
+
+
+def test_the_heartbeat_thread_can_beat_while_a_blob_streams_but_other_messages_wait_for_it(tmp_path, monkeypatch):
+    data = bytes(PART_BYTES * 4)
+    path = tmp_path / "big.bin"
+    path.write_bytes(data)
+    gate, reading = threading.Event(), threading.Event()
+    real_chunks = BlobSource.chunks
+
+    def chunks(self, size):
+        for i, chunk in enumerate(real_chunks(self, size)):
+            if i == 2:  # the first part has been sent (parts are read one ahead)
+                reading.set()
+                gate.wait(5)
+            yield chunk
+    monkeypatch.setattr(BlobSource, "chunks", chunks)
+    term, tp = connect()
+    tp.canvas(1, "<p>", w=8, h=8)
+    streamer = threading.Thread(target=tp.blob, args=(1, "big", path))
+    streamer.start()
+    assert reading.wait(5)
+    beater = threading.Thread(target=tp._beat)
+    beater.start()
+    beater.join(2)
+    drawer = threading.Thread(target=tp.texture, args=(1, 1), kwargs={"rows": 2})
+    drawer.start()
+    drawer.join(0.3)
+    try:
+        assert not beater.is_alive()  # hb is not held up by the stream
+        assert drawer.is_alive()  # td waits until the blob's last part is out
+    finally:
+        gate.set()
+        streamer.join(5)
+        drawer.join(5)
+    sent = [b for b in term.bodies if b.startswith(("bl;", "hb;", "td;"))]
+    assert sent[0].startswith("bl;") and sent[1] == "hb;k=1"
+    assert sent[-1].startswith("td;")
+    assert [b for b in sent if b.startswith("bl;")] == message_bodies(
+        "bl", [("k", "1"), ("v", "1"), ("n", "big"), ("h", blob_hash(data))], data, False)
+
+
+def test_a_file_changed_in_place_with_the_same_size_is_hashed_again(tmp_path):
+    import os
+    path = tmp_path / "data.bin"
+    path.write_bytes(b"abc")
+    os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+    term, tp = connect()
+    tp.canvas(1, "<p>", w=8, h=8)
+    tp.blob(1, "data", path)
+    path.write_bytes(b"xyz")  # same size: only the mtime tells
+    os.utime(path, ns=(2_000_000_000, 2_000_000_000))
+    term.held = {ABC}
+    assert f"bl;k=2;v=1;n=data;h={blob_hash(b'xyz')}:eHl6" in rebuild(term, tp)
+
+
+def test_a_read_error_mid_stream_ends_the_open_transfer_with_an_empty_final_part(tmp_path, monkeypatch):
+    data = bytes(PART_BYTES * 4)
+    path = tmp_path / "big.bin"
+    path.write_bytes(data)
+    real_chunks = BlobSource.chunks
+
+    def failing(self, size):
+        for i, chunk in enumerate(real_chunks(self, size)):
+            if i == 2:
+                raise OSError("disk gone")
+            yield chunk
+    monkeypatch.setattr(BlobSource, "chunks", failing)
+    term, tp = connect()
+    errors = []
+    tp.on("blob-error", errors.append, canvas=True)
+    tp.blob(1, "big", path)
+    parts = sent_blob_bodies(term)
+    assert len(parts) == 2 and parts[0].endswith(tuple("=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"))
+    assert ";p:" in parts[0]
+    assert parts[1] == "bl;k=1;v=1;n=big:"
+    assert errors == [{"name": "big", "error": "disk gone"}]
+    assert tp.status()["blobs"] == {"data": 0, "refs": 0}  # counted only once a stream completes
+    assert blob_hash(data) not in tp._held
+
+
+def test_a_stream_whose_scope_went_away_before_it_began_sends_nothing(monkeypatch):
+    term, tp = connect()
+    real_hash = BlobSource.current_hash
+
+    def hash_then_lose_scope(self, force=False):
+        h = real_hash(self, force)
+        tp._k = None  # a rebuild on another thread closed the scope meanwhile
+        return h
+    monkeypatch.setattr(BlobSource, "current_hash", hash_then_lose_scope)
+    before = len(term.bodies)
+    tp.blob(1, "img", b"abc")
+    assert term.bodies[before:] == []
+    assert tp.status()["blobs"] == {"data": 0, "refs": 0}
+    assert ABC not in tp._held
+
+
+def test_blob_error_from_a_be_answer_fires_after_the_blob_lock_is_released(tmp_path):
+    path = tmp_path / "a.bin"
+    path.write_bytes(b"abc")
+    term, tp = connect()
+    tp.canvas(1, "<p>", w=8, h=8)
+    seen = []
+
+    def on_error(data):
+        got = []
+
+        def probe():  # can another thread take the lock while the listener runs?
+            got.append(tp._blob_lock.acquire(timeout=0.5))
+            if got[0]:
+                tp._blob_lock.release()
+        thread = threading.Thread(target=probe)
+        thread.start()
+        thread.join()
+        seen.append((data["name"], got[0]))
+    tp.on("blob-error", on_error, canvas=True)
+    tp.blob(1, "a", path)
+    path.unlink()
+    tp._frame(f"be;k=1;n=a;h={ABC}")
+    tp._service()
+    assert seen == [("a", True)]

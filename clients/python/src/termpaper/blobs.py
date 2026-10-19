@@ -64,7 +64,11 @@ class BlobSource:
         return self.hash
 
     def chunks(self, size: int):
-        """The file's bytes in pieces of `size`, read as they are asked for."""
+        """The bytes in pieces of `size`; a file's are read as they are asked for."""
+        if self.data is not None:
+            for start in range(0, len(self.data), size):
+                yield self.data[start:start + size]
+            return
         with open(self.path, "rb") as f:
             while chunk := f.read(size):
                 yield chunk

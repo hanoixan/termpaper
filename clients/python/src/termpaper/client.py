@@ -16,7 +16,7 @@ from .blobs import BlobSource, blob_token
 from .fnv import BASIS, fnv_hex, fnv_update
 from .key import make_key
 from .stdin_reader import StdinReader
-from .wire import BEL, OUT_START, PART_BUDGET, Keys, message_bodies, parse, stream_bodies
+from .wire import BEL, OUT_START, PART_BUDGET, Keys, body, message_bodies, parse, stream_bodies
 
 # td keys in the order the clients send them (fixtures/1338/canvas.json).
 TD_ORDER = ("t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed")
@@ -33,6 +33,7 @@ def _merge(old: Keys, new: Keys) -> Keys:
 
 HEARTBEAT_S = 2.5
 REPLY_TIMEOUT_S = 2.0
+_now = time.monotonic  # the heartbeat clock; tests replace it
 WAIT_SLICE_S = 0.05  # blocking waits wake this often, so Ctrl+C is handled on Windows
 _NUMERIC = {"wh": int, "ww": int, "r": int, "c": int, "cw": float, "ch": float, "dpr": float}
 
@@ -55,6 +56,11 @@ class Termpaper:
     suspended, a lost message, consent granted later), the client replays
     what it sent and calls the on_rebuild callbacks so the program redraws.
     interactive=False opens an output-only scope: nothing is read back.
+
+    heartbeat: seconds between heartbeats (hb). None starts no heartbeat thread:
+    then nothing notices a lapse, so no rebuild happens, and a be (a blob the
+    terminal lacks) is never answered, since both are handled on that thread.
+    A long blob stream still beats between its parts.
     """
 
     def __init__(self, interactive: bool = True, *, out=None, stdin=None, heartbeat: float | None = HEARTBEAT_S):
@@ -62,7 +68,12 @@ class Termpaper:
         self.available = False
         self._out = out if out is not None else sys.stdout
         self._stdin = stdin
-        self._lock = threading.RLock()
+        self._lock = threading.RLock()  # the output, the message hash and the reader's raw mode
+        # Held for a whole message, so nothing splits a blob's parts; hb takes only _lock and may.
+        # Lock order: _rebuild_lock, _blob_lock, _send_lock, _lock.
+        self._send_lock = threading.RLock()
+        self._last_beat = _now()
+        self._beat_every = heartbeat or HEARTBEAT_S  # a long blob stream beats itself this often
         self._rebuild_lock = threading.Lock()
         self._key = make_key()
         self._k: str | None = None
@@ -253,8 +264,7 @@ class Termpaper:
         self._ensure_reader()
         h = self._handle()
         event, slot = self._expect(f"mr:{h}")
-        with self._lock:
-            self._emit(message_bodies("mq", [("h", h), *[(f, True) for f in flags]]), hashed=False)
+        self._write(message_bodies("mq", [("h", h), *[(f, True) for f in flags]]), hashed=False)
         keys = self._await(f"mr:{h}", event, slot, timeout)
         return None if keys is None else _values(keys)
 
@@ -295,8 +305,7 @@ class Termpaper:
         self._wake.set()  # wake the heartbeat thread so it exits
         if self._k is not None:
             try:
-                with self._lock:
-                    self._emit([f"sc;k={self._k};x"], hashed=False)
+                self._write([f"sc;k={self._k};x"], hashed=False)
             except (ValueError, OSError):
                 pass
         # Under the lock: a heartbeat reapplying raw mode must not land after
@@ -320,15 +329,14 @@ class Termpaper:
 
     def _open(self) -> None:
         if not self.interactive:
-            with self._lock:
-                self._emit(message_bodies("sc", [("k", self._key)]), hashed=False)
+            self._write(message_bodies("sc", [("k", self._key)]), hashed=False)
             self._k = self._key
             self.available = True
             return
         self._ensure_reader()
         bodies = message_bodies("sc", [("k", self._key), ("h", True), ("bc", blob_token())])
         event, slot = self._expect("sr")
-        with self._lock:
+        with self._send_lock, self._lock:
             self._hash = fnv_update(BASIS, bodies[0])
             self._sent = [fnv_hex(self._hash)]
             self._confirmed = None
@@ -370,8 +378,7 @@ class Termpaper:
             if self._closed:
                 return
             if self._k is not None:
-                with self._lock:
-                    self._emit([f"sc;k={self._k};x"], hashed=False)
+                self._write([f"sc;k={self._k};x"], hashed=False)
             self._k = None
             self._key = make_key()
             self._open()
@@ -429,6 +436,7 @@ class Termpaper:
             if self._reader is not None and self._reader.raw_mode_lost():
                 self._reader.reapply_raw_mode()
             self._emit([f"hb;k={self._k}"], hashed=False)
+            self._last_beat = _now()
 
     def _install_sigcont(self) -> None:
         if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
@@ -443,6 +451,11 @@ class Termpaper:
         self._wake.set()
 
     # ---- writing ------------------------------------------------------------
+
+    def _write(self, bodies: list[str], hashed: bool) -> None:
+        """Write a whole message: no other message's parts in between."""
+        with self._send_lock, self._lock:
+            self._emit(bodies, hashed)
 
     def _emit(self, bodies: list[str], hashed: bool) -> None:
         """Write message bodies; call with self._lock held."""
@@ -459,18 +472,19 @@ class Termpaper:
         if self._k is None:
             return
         bodies = message_bodies(cmd, [("k", self._k), *keys], data, compress)
-        with self._lock:
-            self._emit(bodies, hashed=self.interactive)
+        self._write(bodies, hashed=self.interactive)
 
     def _line_feeds(self, rows: int) -> None:
-        with self._lock:
+        with self._send_lock, self._lock:
             self._out.write("\n" * rows)
             self._out.flush()
 
-    def _send_blob(self, v: int, name: str, source: BlobSource, force_data: bool = False) -> None:
+    def _send_blob(self, v: int, name: str, source: BlobSource, force_data: bool = False,
+                   errors: list | None = None) -> None:
         """bl: by reference when the terminal holds the hash, else with data (never gzipped: media is
-        compressed already). A file's data is streamed in parts, never held whole. Does nothing while
-        there is no scope; a replay sends the blob then."""
+        compressed already), streamed in parts. Does nothing while there is no scope; a replay sends
+        the blob then. A failure fires blob-error, or is added to `errors` for the caller to fire
+        once it has released _blob_lock."""
         failure = None
         with self._blob_lock:
             if self._k is None:
@@ -486,23 +500,43 @@ class Termpaper:
                         self._blob_stats["refs"] += 1
                         self._message("bl", keys)
                         return
-                self._blob_stats["data"] += 1
-                if source.data is not None:
-                    self._message("bl", keys, source.data, compress=False)
-                else:
-                    self._stream_blob(keys, source)
-                self._held.add(h)
+                if self._stream_blob(keys, source):
+                    self._blob_stats["data"] += 1
+                    self._held.add(h)
             except OSError as err:
                 self._blobs.pop((v, name), None)
-                failure = {"name": name, "error": str(err)}
-        if failure:
-            self._dispatch("v", v, "blob-error", failure)
+                failure = (v, {"name": name, "error": str(err)})
+        if failure and errors is not None:
+            errors.append(failure)
+        elif failure:
+            self._dispatch("v", failure[0], "blob-error", failure[1])
 
-    def _stream_blob(self, keys: Keys, source: BlobSource) -> None:
-        """Emit a file's bl part by part, holding the lock so no other message splits it."""
-        with self._lock:
-            for part in stream_bodies("bl", [("k", self._k), *keys], source.chunks(PART_BUDGET * 3 // 4)):
-                self._emit([part], hashed=self.interactive)
+    def _stream_blob(self, keys: Keys, source: BlobSource) -> bool:
+        """Emit bl with data part by part, as the bytes are read. The send lock keeps other messages
+        out of the transfer; the scope lock is taken per part, so the heartbeat thread can beat in
+        between, and a long stream beats itself once the heartbeat interval has passed (parts are
+        matched by k, v and n, RFC 3.6), so the scope does not lapse mid-transfer. False if the scope
+        went away before the stream began. A read error after a part was sent ends the transfer with
+        an empty final part, which the terminal drops, then propagates."""
+        with self._send_lock:
+            k = self._k
+            if k is None:
+                return False
+            routing: Keys = [("k", k), *[(key, value) for key, value in keys if key in ("v", "n")]]
+            sent = False
+            try:
+                for part in stream_bodies("bl", [("k", k), *keys], source.chunks(PART_BUDGET * 3 // 4)):
+                    if sent and _now() - self._last_beat >= self._beat_every:
+                        self._beat()
+                    with self._lock:
+                        self._emit([part], hashed=self.interactive)
+                    sent = True
+            except OSError:
+                if sent:
+                    with self._lock:
+                        self._emit([body("bl", routing, "")], hashed=self.interactive)
+                raise
+        return True
 
     def _replay_blobs(self, v: int) -> None:
         with self._blob_lock:
@@ -531,7 +565,7 @@ class Termpaper:
         name, h = keys.get("n"), keys.get("h")
         if not isinstance(name, str) or not isinstance(h, str):
             return
-        errors = []
+        errors: list = []  # fired once _blob_lock is released
         with self._blob_lock:
             self._held.discard(h)
             again = (name, h) in self._answered
@@ -547,7 +581,7 @@ class Termpaper:
                     source.current_hash(force=True)
                 except OSError:
                     pass  # _send_blob reports it
-                self._send_blob(v, n, source, force_data=True)
+                self._send_blob(v, n, source, force_data=True, errors=errors)
             if again:
                 self._answered.discard((name, h))
         for v, data in errors:
