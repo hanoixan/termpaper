@@ -11,7 +11,7 @@ import { PaneMetrics, ptyPixelSize } from './protocol/metadata';
 import { SelectionCursor } from './selection-cursor';
 import { cellMetrics } from './cell-metrics';
 import { showConsentBar } from './consent-prompt';
-import { onPromptMark } from './collapse';
+import { collapseAllowed, ON_WINDOWS, onPromptMark, RowCollapse, shellKind } from './collapse';
 import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { parseOsc7, parseOsc9Cwd } from './cwd';
@@ -367,12 +367,22 @@ export class SplitViewTree {
           realClock,
           getSettings().alwaysAllowContent ? 'y' : 'p',
         );
+        // Spec 3: rows l=r items leave, deleted at the next prompt mark where the pane's shell allows it.
+        const collapse = new RowCollapse(terminal, {
+          allowed: () => collapseAllowed(shellKind(leafRef ? leafRef.shellPath : shellPath, ON_WINDOWS)),
+          occupied: (line) => segmentManager.covers(line),
+        });
         const lineFeed = new LineFeedHandler(segmentManager, protocol, getAudioPages());
         protocol.addHandler(lineFeed);
         const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages());
         webglAddon?.setTextureProvider(canvas.provider);
-        // Spec 1.3: a prompt mark ends the output-only scopes whose sc xterm has already parsed.
-        const promptMarks = onPromptMark(terminal.parser, () => protocol.promptMark());
+        // Spec 1.3: a prompt mark ends the output-only scopes whose sc xterm has already parsed; then,
+        // after what those ends erase at the mark's place in the stream, the marked rows collapse (spec 3.2).
+        // RowCollapse defers if a draw run is still open then, so this needs no OSC handler order.
+        const promptMarks = onPromptMark(terminal.parser, () => {
+          protocol.promptMark();
+          terminal.write('', () => collapse.promptMark());
+        });
 
         const resizePty = () => {
           const { pixelWidth, pixelHeight } = ptyPixelSize(metrics());
@@ -452,7 +462,7 @@ export class SplitViewTree {
       tabTitle: null,
       windowTitle: null,
       selectionCursor,
-      titleDisposables: [promptMarks],
+      titleDisposables: [promptMarks, collapse],
       webglAddon,
       fit,
       fontOffset: 0,

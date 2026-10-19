@@ -23,6 +23,11 @@ describe('SegmentManager', () => {
     expect(active).toBeTruthy();
   });
 
+  it('covers the normal-buffer lines its content occupies (spec 3.2)', () => {
+    manager.insertIframe('c1', document.createElement('iframe'), 3); // anchored at line 4
+    expect([3, 4, 5, 6, 7].map((line) => manager.covers(line))).toEqual([false, true, true, true, false]);
+  });
+
   it('getActiveContainer returns the active div', () => {
     const container = manager.getActiveContainer();
     expect(container.className).toBe('term-segment active');

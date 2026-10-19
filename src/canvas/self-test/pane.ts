@@ -1,7 +1,7 @@
 import type { Terminal } from '@xterm/xterm';
 import type { WebglAddon } from '@xterm/addon-webgl';
 import type { AudioPages } from '../../audio/pages';
-import { onPromptMark } from '../../collapse';
+import { onPromptMark, RowCollapse } from '../../collapse';
 import { LineFeedHandler } from '../../protocol/handlers/line-feed';
 import { PaneProtocol } from '../../protocol/pane-protocol';
 import { encodeBase64Utf8 } from '../../protocol/wire';
@@ -32,6 +32,8 @@ export interface TestPane {
   terminal: Terminal;
   webgl: WebglAddon;
   canvas: CanvasMode;
+  /** The pane's collapse (spec 3), always allowed: the self-test has no shell. */
+  readonly collapse: RowCollapse;
   /** The k the scope's messages carry: KEY, or the handshake scope's short id. */
   readonly k: string;
   /** Bodies of the replies the terminal wrote to the PTY, in order. */
@@ -70,10 +72,14 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     promptConsent: () => {},
     atStream: (fn) => terminal.write('', fn),
   });
+  let segments: SegmentManager | null = null;
+  const collapse = new RowCollapse(terminal, { allowed: () => true, occupied: (line) => segments?.covers(line) ?? false });
   const canvas = attachCanvasMode(terminal, protocol, undefined, options.audio);
   webgl.setTextureProvider(canvas.provider);
-  const promptMarks = onPromptMark(terminal.parser, () => protocol.promptMark());
-  let segments: SegmentManager | null = null;
+  const promptMarks = onPromptMark(terminal.parser, () => {
+    protocol.promptMark();
+    terminal.write('', () => collapse.promptMark());
+  });
   if (options.lineFeed) {
     segments = new SegmentManager(host);
     segments.init(terminal);
@@ -100,6 +106,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     terminal,
     webgl,
     canvas,
+    collapse,
     get k() {
       return k;
     },
@@ -137,6 +144,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     dispose: () => {
       if (beat !== null) clearInterval(beat);
       promptMarks.dispose();
+      collapse.dispose();
       protocol.dispose();
       segments?.dispose();
       terminal.dispose();

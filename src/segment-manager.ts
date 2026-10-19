@@ -369,6 +369,14 @@ export class SegmentManager {
     return result;
   }
 
+  /** Whether content, live or a still, covers this absolute normal-buffer line; collapsing keeps it (spec 3.2). */
+  covers(line: number): boolean {
+    for (const entry of this.iframes.values()) {
+      if (entry.buffer === 'normal' && line >= entry.marker.line && line < entry.marker.line + entry.rows) return true;
+    }
+    return false;
+  }
+
   focusIframe(id: string): boolean {
     const entry = this.iframes.get(id);
     if (!entry) return false;
