@@ -55,7 +55,9 @@ class StdinReader:
             # MOUSE_EVENT records, which a raw read never sees.
             enable_virtual_terminal_input = 0x0200
             raw = (mode.value & ~enable_line_input & ~enable_echo_input) | enable_virtual_terminal_input
-            kernel32.SetConsoleMode(handle, ctypes.c_ulong(raw))
+            if not kernel32.SetConsoleMode(handle, ctypes.c_ulong(raw)):
+                # A legacy console refuses VT input: line input and echo still go off.
+                kernel32.SetConsoleMode(handle, ctypes.c_ulong(raw & ~enable_virtual_terminal_input))
             return
         try:
             import termios

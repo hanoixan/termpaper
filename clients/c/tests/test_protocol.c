@@ -570,9 +570,16 @@ static void blob_tests(void) {
 #endif
 static DWORD console_mode;   /* the fake console's input mode */
 static int console_sets = 0;
+static int console_refuses_vt = 0;  /* a legacy console: VT input is refused */
 static DWORD test_GetFileType(HANDLE h) { (void)h; return FILE_TYPE_CHAR; }
 static BOOL test_GetConsoleMode(HANDLE h, LPDWORD mode) { (void)h; *mode = console_mode; return TRUE; }
-static BOOL test_SetConsoleMode(HANDLE h, DWORD mode) { (void)h; console_mode = mode; console_sets++; return TRUE; }
+static BOOL test_SetConsoleMode(HANDLE h, DWORD mode) {
+    (void)h;
+    if (console_refuses_vt && (mode & ENABLE_VIRTUAL_TERMINAL_INPUT)) return FALSE;
+    console_mode = mode;
+    console_sets++;
+    return TRUE;
+}
 
 /* Raw mode asks for VT input: without it the console turns mouse reports (ESC [ < ...) into
    MOUSE_EVENT records, which a raw read never sees. */
@@ -588,6 +595,18 @@ static void test_raw_mode_console(void) {
     CHECK(!(console_mode & (ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)), "raw mode leaves line input or echo on: %#lx", (unsigned long)console_mode);
     tp__restore(tp);
     CHECK(console_mode == original, "restore gives back %#lx, not %#lx", (unsigned long)console_mode, (unsigned long)original);
+    termpaper_close(tp);
+
+    /* A legacy console refuses VT input: line input and echo still go off. */
+    tp = termpaper_open(0);
+    console_mode = original;
+    console_refuses_vt = 1;
+    tp__enter_raw(tp);
+    CHECK(console_mode == (original & ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)),
+          "raw mode on a legacy console: %#lx", (unsigned long)console_mode);
+    tp__restore(tp);
+    CHECK(console_mode == original, "restore on a legacy console gives back %#lx", (unsigned long)console_mode);
+    console_refuses_vt = 0;
     termpaper_close(tp);
 }
 #endif

@@ -110,3 +110,25 @@ def test_windows_raw_mode_asks_for_virtual_terminal_input(monkeypatch):
     assert raw & 0x6 == 0, "line input and echo off"
     reader._restore()
     assert kernel32.set_calls[-1] == original
+
+
+class LegacyKernel32(FakeKernel32):
+    """A console without VT input: SetConsoleMode refuses ENABLE_VIRTUAL_TERMINAL_INPUT."""
+
+    def SetConsoleMode(self, handle, mode):
+        if mode.value & 0x200:
+            self.set_calls.append(("refused", mode.value))
+            return 0
+        return super().SetConsoleMode(handle, mode)
+
+
+def test_windows_raw_mode_without_vt_input_still_turns_line_input_and_echo_off(monkeypatch):
+    original = 0x1F7 & ~0x200
+    kernel32 = LegacyKernel32(original)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr("ctypes.windll", type("WinDLL", (), {"kernel32": kernel32})(), raising=False)
+    reader = StdinReader(lambda body: None)
+    reader.reapply_raw_mode()
+    assert kernel32.mode == original & ~0x6, hex(kernel32.mode)
+    reader._restore()
+    assert kernel32.mode == original

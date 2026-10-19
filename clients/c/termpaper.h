@@ -704,7 +704,9 @@ static void tp__enter_raw(termpaper_t *tp) {
     if (!tp->raw) tp->old_mode = mode;
     /* VT input on: without it the console turns mouse reports (ESC [ < ...) into MOUSE_EVENT
        records, which a raw read never sees. */
-    tp__SetConsoleMode(tp->in, (mode & ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | TP__ENABLE_VIRTUAL_TERMINAL_INPUT);
+    mode &= ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
+    /* A legacy console refuses VT input: line input and echo still go off. */
+    if (!tp__SetConsoleMode(tp->in, mode | TP__ENABLE_VIRTUAL_TERMINAL_INPUT)) tp__SetConsoleMode(tp->in, mode);
 #else
     struct termios t;
     if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &t) != 0) return;
