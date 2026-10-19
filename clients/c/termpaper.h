@@ -581,8 +581,8 @@ static int tp__json_member(const char *json, const char *name, const char **star
 typedef struct { unsigned item; char kind; char name[64]; termpaper_event_cb cb; void *ctx; } tp__listener;
 typedef struct { char id[32]; char cmd[3]; char *keys; char *routing; char *b64; int rows; } tp__entry;
 typedef struct { char h[16]; termpaper_metadata_cb cb; void *ctx; } tp__sub;
-/* A blob to replay: a file (path) or a copy of the bytes (data). answered: in this scope, the hash
-   whose data was last sent as the answer to a be; empty once the blob is sent any other way. */
+/* A blob to replay: a file (path) or a copy of the bytes (data). answered: in this scope, the hash the
+   last answered be refused (the data sent may hash differently); empty once the blob is sent any other way. */
 typedef struct {
     int v;
     char name[65], mime[128], h[23], answered[23];
@@ -978,9 +978,12 @@ static int tp__blob_stream(termpaper_t *tp, const tp__blob *b, const char *keys,
 }
 
 /* bl: by reference when the terminal holds the hash, else with data (never gzipped: media is compressed
-   already). `answer`: the answer to a be, hashed again and sent with data. Does nothing while there is
-   no scope; a replay sends the blob then. May give the blob up. */
-static void tp__blob_send(termpaper_t *tp, size_t i, int answer) {
+   already). `refused`: the hash a be refused, when this is the answer to it: hashed again and sent with
+   data, and that hash is remembered as answered (spec 1.4: at most one be per name and hash refused).
+   NULL otherwise. Does nothing while there is no scope; a replay sends the blob then. May give the
+   blob up. */
+static void tp__blob_send(termpaper_t *tp, size_t i, const char *refused) {
+    int answer = refused != NULL;
     tp__blob *b = &tp->blobs[i];
     char keys[320], routing[96];
     if (!tp->k[0]) return;
@@ -996,14 +999,14 @@ static void tp__blob_send(termpaper_t *tp, size_t i, int answer) {
     }
     if (!tp__blob_stream(tp, b, keys, routing)) { tp__blob_give_up(tp, i, "error", "cannot read the file"); return; }
     tp__held_add(tp, b->h);
-    if (answer) snprintf(b->answered, sizeof b->answered, "%s", b->h);
+    if (answer) snprintf(b->answered, sizeof b->answered, "%s", refused);
 }
 
 /* Canvas v's blobs, after its cv in a rebuild (spec 5.1). */
 static void tp__blob_replay(termpaper_t *tp, int v) {
     for (size_t i = 0; i < tp->n_blobs;) {
         size_t before = tp->n_blobs;
-        if (tp->blobs[i].v == v) tp__blob_send(tp, i, 0);
+        if (tp->blobs[i].v == v) tp__blob_send(tp, i, NULL);
         if (tp->n_blobs == before) i++;
     }
 }
@@ -1028,7 +1031,7 @@ static void tp__blob_refused(termpaper_t *tp, const char *be_name, const char *b
         tp__blob *b = &tp->blobs[i];
         if (strcmp(b->name, name) == 0 && strcmp(b->h, h) == 0) {
             if (strcmp(b->answered, h) == 0) tp__blob_give_up(tp, i, "hash", h);
-            else tp__blob_send(tp, i, 1);
+            else tp__blob_send(tp, i, h);
         }
         if (tp->n_blobs == before) i++;
     }
@@ -1077,7 +1080,7 @@ void termpaper_blob_file(termpaper_t *tp, int v, const char *name, const char *p
     tp__blob *b;
     if (!tp__blob_args_ok(tp, v, name, mime) || !path || !(b = tp__blob_slot(tp, v, name, mime))) return;
     if (!(b->path = tp__strdup(path))) { tp__blob_remove(tp, (size_t)(b - tp->blobs)); return; }
-    tp__blob_send(tp, (size_t)(b - tp->blobs), 0);
+    tp__blob_send(tp, (size_t)(b - tp->blobs), NULL);
 }
 
 void termpaper_blob_bytes(termpaper_t *tp, int v, const char *name, const void *data, size_t len, const char *mime) {
@@ -1086,7 +1089,7 @@ void termpaper_blob_bytes(termpaper_t *tp, int v, const char *name, const void *
     if (!(b->data = (unsigned char *)malloc(len ? len : 1))) { tp__blob_remove(tp, (size_t)(b - tp->blobs)); return; }
     if (len) memcpy(b->data, data, len);
     b->len = len;
-    tp__blob_send(tp, (size_t)(b - tp->blobs), 0);
+    tp__blob_send(tp, (size_t)(b - tp->blobs), NULL);
 }
 
 static void tp__frame_put(termpaper_t *tp, char c) {

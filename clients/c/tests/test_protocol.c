@@ -288,6 +288,28 @@ static void blob_tests(void) {
     }
 
     {
+        /* be(h) answered with data that hashes to h2 now: a first be(h2) is answered too (at most one
+           be per name and hash refused, spec 1.4); a second be(h2) gives the blob up. */
+        termpaper_t *tp = interactive_scope();
+        char be[96];
+        blob_errors = 0;
+        termpaper_on_canvas(tp, 1, "blob-error", on_blob_error, NULL);
+        write_file("out/be.bin", "abc");
+        capture(tp, blob_file, "out/be.bin", got, sizeof got);
+        write_file("out/be.bin", "hello, blob");
+        snprintf(be, sizeof be, "be;k=1;n=f;h=%s", abc);
+        capture(tp, refuse, be, got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=f;h=%s:aGVsbG8sIGJsb2I=", hello);
+        CHECK(!strcmp(got, want), "be(h) answered under h2: got \"%s\"", got);
+        snprintf(be, sizeof be, "be;k=1;n=f;h=%s", hello);
+        capture(tp, refuse, be, got, sizeof got);
+        CHECK(!strcmp(got, want) && blob_errors == 0, "a first be(h2): got \"%s\", %d errors", got, blob_errors);
+        capture(tp, refuse, be, got, sizeof got);
+        CHECK(got[0] == '\0' && blob_errors == 1, "a second be(h2): got \"%s\", %d errors", got, blob_errors);
+        termpaper_close(tp);
+    }
+
+    {
         /* be for a reference: resent with data. */
         termpaper_t *tp = interactive_scope();
         char be[96];
