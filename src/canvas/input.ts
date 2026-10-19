@@ -252,7 +252,15 @@ export class InputRouter {
       return;
     }
     this.consume(e);
-    if (!target.point) return; // a gap left by fit: not delivered
+    if (!target.point) {
+      // A gap left by fit: not delivered, and it ends a page's focus as a press on other cells does.
+      // The press is consumed, so xterm does not take the keyboard back itself: give it back here.
+      if (this.focused) {
+        this.endFocus();
+        this.terminal.focus();
+      }
+      return;
+    }
     this.enter(target.record, target.point, e);
     const { def, hit, binding } = target;
     // The pressed point in the texture's unwrapped rectangle, moved into the tile pressed on a tiled axis.

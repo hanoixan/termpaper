@@ -98,6 +98,16 @@ describe('CanvasHost', () => {
     expect(records[0].source).toBeNull();
   });
 
+  it('tells that a live canvas was discarded before its page is destroyed, so its focus ends first', () => {
+    const { host, events, pages } = setup();
+    const record = host.create('a', 4, 4);
+    const destroyedWhenTold: boolean[] = [];
+    events.discarded = vi.fn(() => { destroyedWhenTold.push(pages[0].destroyed); });
+    host.discard(record);
+    expect(destroyedWhenTold).toEqual([false]);
+    expect(pages[0].destroyed).toBe(true);
+  });
+
   it('frees a still canvas when the canvas is discarded', async () => {
     const { host, pages } = setup();
     const record = host.create('a', 4, 4);

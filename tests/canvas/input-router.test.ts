@@ -402,6 +402,30 @@ describe('keyboard focus (RFC 9.11, spec 3.3)', () => {
     expect(t.screen.style.outline).toBe('');
   });
 
+  it('a press in a gap left by fit ends the page\'s focus and gives the keyboard back to the terminal', () => {
+    const t = focusSetup();
+    const b = t.canvas(2, 80, 20); // fitted into 40 × 40 as 40 × 10, 15 px from the top
+    t.texture(3, b, { rows: 2, cols: 4, interactive: true });
+    t.draw(3, 4, 0);
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    t.fire('pointerup', 33, 45);
+    expect(t.router.focusedCanvas).toBe(t.a);
+    const gap = t.fire('pointerdown', 5, 85); // consumed, so xterm does not take the keyboard itself
+    expect(gap.defaultPrevented).toBe(true);
+    expect(t.router.focusedCanvas?.id ?? null).toBeNull(); // an id: a failing match must not print the record's frame
+    expect(t.screen.style.outline).toBe('');
+    expect(t.terminal.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it('a router disposed while a page has the keyboard takes the pane\'s outline off', () => {
+    const t = focusSetup();
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    expect(t.screen.style.outline).not.toBe('');
+    t.router.dispose();
+    expect(t.screen.style.outline).toBe('');
+    expect(t.router.focusedCanvas).toBeNull();
+  });
+
   it('Escape in the page (_focus_release) gives the keyboard back to the terminal', () => {
     const t = focusSetup();
     t.fire('pointerdown', 33, 45, { buttons: 1 });

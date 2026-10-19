@@ -207,12 +207,13 @@ export class CanvasHost {
     // A zero-sized canvas frees its backing store now, not at garbage collection.
     else if (typeof HTMLCanvasElement !== 'undefined' && still instanceof HTMLCanvasElement) still.width = still.height = 0;
     record.still = null;
+    // Told first, while the page still exists: its focus and capture end before the frame goes.
+    if (live) this.events.discarded?.(record);
     record.page?.destroy();
     record.page = null;
     record.next?.page.destroy();
     record.next = null;
     this.records.delete(record);
-    if (live) this.events.discarded?.(record);
     this.events.changed();
   }
 
