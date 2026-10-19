@@ -46,6 +46,8 @@ export interface HostEvents {
   replaced?(record: CanvasRecord): void;
   /** A live canvas was discarded without freezing (the pane closing): it takes no more input. */
   discarded?(record: CanvasRecord): void;
+  /** An l=r canvas ended (spec 2.1): it is removed without a still; its cells are the handler's to erase. */
+  vanished?(record: CanvasRecord): void;
 }
 
 /** RFC 9.8: at least 8 live canvases per pane. */
@@ -174,6 +176,10 @@ export class CanvasHost {
 
   freeze(record: CanvasRecord, reason: FreezeReason): void {
     if (record.state !== 'live') return;
+    if (record.lifetime === 'r') {
+      this.vanish(record, reason);
+      return;
+    }
     // First, so a page waiting for a blob stops waiting (spec 4.1).
     record.page?.post({ name: '_frozen' });
     record.state = 'frozen';
@@ -219,6 +225,16 @@ export class CanvasHost {
     record.next = null;
     this.records.delete(record);
     this.events.changed();
+  }
+
+  /** An l=r canvas ends (spec 2.1): told as a freeze (input, blobs, e), then removed; discard sees it is no longer live. */
+  private vanish(record: CanvasRecord, reason: FreezeReason): void {
+    record.page?.post({ name: '_frozen' });
+    record.state = 'frozen';
+    record.blobs.clear();
+    this.events.frozen(record, reason);
+    this.events.vanished?.(record);
+    this.discard(record);
   }
 
   frozenBytes(): number {

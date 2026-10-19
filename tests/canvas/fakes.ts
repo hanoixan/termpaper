@@ -95,6 +95,14 @@ export function fakeTerminal() {
     calls,
     bound: new Set<number>(),
     boundHandles() { return terminal.bound; },
+    /** Lines eraseBound reports, as the vendored terminal would. */
+    boundLines: [] as number[],
+    erased: [] as number[][],
+    eraseBound(handles: ReadonlySet<number>) {
+      terminal.erased.push([...handles]);
+      calls.push(`erase:${[...handles].join(',')}`);
+      return terminal.boundLines;
+    },
     write(data: string, callback?: () => void) {
       if (data) calls.push(`text:${data}`);
       if (callback) queue.push(callback);

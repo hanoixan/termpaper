@@ -16,6 +16,8 @@ export interface CanvasTerminal {
   setDrawPen(pen: DrawPen | null): void;
   drawRect(rows: number, cols: number): void;
   boundHandles(): Set<number>;
+  /** Blank every cell bound to `handles`; the normal-buffer lines changed (vendor patch 16). */
+  eraseBound(handles: ReadonlySet<number>): number[];
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
 }
 
@@ -29,6 +31,8 @@ export interface CanvasNotify {
   focusRelease?(record: CanvasRecord): void;
   /** A replacement page took over a live canvas (RFC 9.2). */
   replaced?(record: CanvasRecord): void;
+  /** An l=r canvas's cells were erased on these normal-buffer lines: mark them for collapse (spec 3.1). */
+  vacated?(lines: readonly number[]): void;
 }
 
 interface Owner {
@@ -61,6 +65,8 @@ export class CanvasHandler implements Handler {
   private readonly canvases = new Map<number, Map<number, CanvasRecord>>();
   private readonly owners = new Map<CanvasRecord, Owner>();
   private penScope: Scope | null = null;
+  /** The pen of the run in progress, as last set at its place in the stream. */
+  private pen: DrawPen | null = null;
   private readonly promptMarks: { dispose(): void }[];
   /** Blobs are verified one after another, so they reach pages in the order they were sent (review focus 4). */
   private blobQueue: Promise<void> = Promise.resolve();
@@ -90,6 +96,7 @@ export class CanvasHandler implements Handler {
         this.ctx.blobs.release(record);
         this.notify.frozen?.(record);
       },
+      vanished: (record) => this.vanished(record),
       frame: () => this.notify.frame(),
       resized: (record) => this.registry.clip(record),
       changed: () => this.notify.changed(),
@@ -176,6 +183,7 @@ export class CanvasHandler implements Handler {
 
   private setPen(pen: DrawPen | null, scope: Scope | null): void {
     this.terminal.setDrawPen(pen);
+    this.pen = pen;
     this.penScope = pen ? scope : null;
   }
 
@@ -383,4 +391,25 @@ export class CanvasHandler implements Handler {
     if (!owner || !TERMINAL_FREEZES.has(reason) || !owner.scope.handshake) return;
     this.ctx.send('e', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], null, owner.scope);
   }
+
+  /**
+   * An l=r canvas was removed (spec 2.1). At this place in the stream, after
+   * the cells printed before the end, every cell bound to it is erased, and
+   * the normal-buffer rows it covered are marked for collapse (spec 3.1). A run
+   * whose pen draws one of its textures ends there, so it draws no cell after.
+   */
+  private vanished(record: CanvasRecord): void {
+    const handles = this.registry.handlesOf(record);
+    if (handles.size === 0) return;
+    this.atStream(() => {
+      const lines = this.terminal.eraseBound(handles);
+      if (this.pen && drawsAny(this.pen, handles)) this.setPen(null, null);
+      if (lines.length) this.notify.vacated?.(lines);
+    });
+  }
+}
+
+/** Whether a pen draws any of `handles`: its texture, or any texture of its glyph run. */
+function drawsAny(pen: DrawPen, handles: ReadonlySet<number>): boolean {
+  return handles.has(pen.handle) || (pen.glyph?.handles.some((h) => handles.has(h)) ?? false);
 }

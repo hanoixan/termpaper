@@ -374,7 +374,7 @@ export class SplitViewTree {
         });
         const lineFeed = new LineFeedHandler(segmentManager, protocol, getAudioPages());
         protocol.addHandler(lineFeed);
-        const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages());
+        const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages(), collapse);
         webglAddon?.setTextureProvider(canvas.provider);
         // Spec 1.3: a prompt mark ends the output-only scopes whose sc xterm has already parsed; then,
         // after what those ends erase at the mark's place in the stream, the marked rows collapse (spec 3.2).

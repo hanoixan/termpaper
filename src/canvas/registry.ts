@@ -154,6 +154,13 @@ export class TextureRegistry<C extends CanvasRef> {
     return new Set([...this.defs.values()].map((def) => def.canvas));
   }
 
+  /** Every handle, live or released, whose texture samples `canvas`: the cells an l=r canvas leaves (spec 2.1). */
+  handlesOf(canvas: C): Set<number> {
+    const handles = new Set<number>();
+    for (const def of this.defs.values()) if (def.canvas === canvas) handles.add(def.handle);
+    return handles;
+  }
+
   private single(scope: number, t: number, keys: TextureKeys<C>): boolean {
     const existing = this.lookup(scope, t);
     if (existing) {

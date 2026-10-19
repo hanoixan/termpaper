@@ -1,5 +1,6 @@
 import type { Terminal } from '@xterm/xterm';
 import type { AudioPages } from '../audio/pages';
+import type { RowCollapse } from '../collapse';
 import { CanvasHandler } from '../protocol/handlers/canvas';
 import type { PaneProtocol } from '../protocol/pane-protocol';
 import type { PageFactory } from './host';
@@ -28,6 +29,7 @@ export function attachCanvasMode(
   protocol: PaneProtocol,
   factory: PageFactory = createIframePage,
   audio?: Pick<AudioPages, 'addResolver'>,
+  rows?: Pick<RowCollapse, 'mark'>,
 ): CanvasMode {
   const layer = document.createElement('div');
   layer.className = 'canvas-pages';
@@ -41,6 +43,7 @@ export function attachCanvasMode(
     frozen: (record) => router?.canvasFrozen(record),
     focusRelease: (record) => router?.focusReleased(record),
     replaced: (record) => router?.pageReplaced(record),
+    vacated: (lines) => rows?.mark(lines),
   });
   provider = new TextureProvider(handler.registry);
   const screen = terminal.element?.querySelector<HTMLElement>('.xterm-screen') ?? null;

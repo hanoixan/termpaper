@@ -146,4 +146,16 @@ describe('TextureRegistry', () => {
     expect(reg.pen(SCOPE, 1, [1, -2])).toEqual({ handle: reg.lookup(SCOPE, 1)!.handle, mask: { kind: 'default' }, offset: [1, -2] });
     expect(reg.pen(SCOPE, 9, [0, 0])).toBeUndefined();
   });
+
+  it('lists the handles, live and released, of the textures cut from a canvas', () => {
+    const reg = new TextureRegistry<{ id: number; width: number; height: number }>();
+    const a = { id: 1, width: 10, height: 10 };
+    const b = { id: 2, width: 10, height: 10 };
+    reg.define(1, 1, { canvas: a });
+    reg.define(1, 2, { canvas: b });
+    reg.define(1, 3, { canvas: a });
+    const [h1, , h3] = [1, 2, 3].map((t) => reg.lookup(1, t)!.handle);
+    reg.release(1, 3);
+    expect(reg.handlesOf(a)).toEqual(new Set([h1, h3]));
+  });
 });

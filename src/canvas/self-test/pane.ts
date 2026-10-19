@@ -74,7 +74,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
   });
   let segments: SegmentManager | null = null;
   const collapse = new RowCollapse(terminal, { allowed: () => true, occupied: (line) => segments?.covers(line) ?? false });
-  const canvas = attachCanvasMode(terminal, protocol, undefined, options.audio);
+  const canvas = attachCanvasMode(terminal, protocol, undefined, options.audio, collapse);
   webgl.setTextureProvider(canvas.provider);
   const promptMarks = onPromptMark(terminal.parser, () => {
     protocol.promptMark();
