@@ -6,6 +6,7 @@
 
 export interface Still {
   readonly bitmap: ImageBitmap;
+  /** The bitmap's size, in device pixels (CSS size × devicePixelRatio), from either method. */
   readonly width: number;
   readonly height: number;
 }

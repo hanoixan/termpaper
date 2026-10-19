@@ -116,13 +116,21 @@ export const domHooks: ShownHooks = {
     return !!screen && fitsIn(rectOf(frame), rectOf(screen));
   },
   whenShown: (frame) => new Promise<void>((resolve) => {
-    // Any change in how much of the frame is visible (scrolling, a tab shown, a resize) may make it whole.
-    const observer = new IntersectionObserver(() => {
-      if (domHooks.shown(frame) || !frame.isConnected) {
+    const check = () => {
+      // A frame paused while not laid out (0×0: scrolled out, inactive tab) may turn out larger than its pane
+      // once it is; it never will be shown whole, so stop waiting and let the caller fail.
+      const r = frame.getBoundingClientRect();
+      const tooLarge = r.width > 0 && r.height > 0 && !domHooks.fits(frame);
+      if (!frame.isConnected || tooLarge || domHooks.shown(frame)) {
         observer.disconnect();
+        document.removeEventListener('visibilitychange', check);
         resolve();
       }
-    }, { threshold: [0, 0.25, 0.5, 0.75, 0.99, 1] });
+    };
+    // Any change in how much of the frame is visible (scrolling, a tab shown, a resize) may make it whole,
+    // and so may the window being shown again, which the observer does not report.
+    const observer = new IntersectionObserver(check, { threshold: [0, 0.25, 0.5, 0.75, 0.99, 1] });
+    document.addEventListener('visibilitychange', check);
     observer.observe(frame);
   }),
 };
@@ -139,9 +147,21 @@ const union = (rects: CaptureRect[]): CaptureRect => {
 
 const showAgain = () => document.documentElement.classList.remove(CAPTURE_CLASS);
 
+const unsupported = (): CaptureInfo => ({ supported: false, offScreen: 'none' });
+
+interface Shot {
+  area: CaptureArea;
+  rects: Map<HTMLIFrameElement, CaptureRect>;
+}
+
 export class ScreenCapture {
+  /** capture_info's answer, kept once it answers; one that failed or timed out is asked for again. */
   private platform: Promise<CaptureInfo> | null = null;
-  private batch: { rects: Map<HTMLIFrameElement, CaptureRect>; done: Promise<CaptureArea | null> } | null = null;
+  private batch: { frames: Set<HTMLIFrameElement>; done: Promise<Shot | null> } | null = null;
+  /** The last capture: each waits for the one before, so one ending never shows the window during another. */
+  private queue: Promise<unknown> = Promise.resolve();
+  /** While a capture call is ours to answer: a late answer to an earlier one must not show the window. */
+  private capturing = false;
 
   constructor(private readonly backend: ScreenBackend = tauriBackend, private readonly hooks: ShownHooks = domHooks) {}
 
@@ -168,44 +188,56 @@ export class ScreenCapture {
   }
 
   private info(): Promise<CaptureInfo> {
-    const unsupported = (): CaptureInfo => ({ supported: false, offScreen: 'none' });
-    this.platform ??= withTimeout(this.backend.info(), CAPTURE_TIMEOUT_MS).then((info) => info ?? unsupported(), unsupported);
-    return this.platform;
+    if (this.platform) return this.platform;
+    const asked: Promise<CaptureInfo> = withTimeout(this.backend.info(), CAPTURE_TIMEOUT_MS).then((info) => {
+      if (info) return info;
+      if (this.platform === asked) this.platform = null;
+      return unsupported();
+    });
+    this.platform = asked;
+    return asked;
   }
 
-  /** Frames asked for in the same task share one capture of their union. */
+  /** Frames asked for in the same task, or while the capture before is in flight, share one capture of their union. */
   private async shoot(frame: HTMLIFrameElement): Promise<Still | null> {
-    const rect = rectOf(frame);
     if (!this.batch) {
-      const rects = new Map<HTMLIFrameElement, CaptureRect>();
-      const done = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => this.flush(rects));
-      this.batch = { rects, done };
+      const frames = new Set<HTMLIFrameElement>();
+      const before = this.queue;
+      const done = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => before).then(() => this.flush(frames));
+      this.queue = done.catch(() => null);
+      this.batch = { frames, done };
     }
     const batch = this.batch;
-    batch.rects.set(frame, rect);
-    const area = await batch.done;
-    if (!area) return null;
+    batch.frames.add(frame);
+    const shot = await batch.done;
+    const rect = shot?.rects.get(frame);
+    if (!shot || !rect) return null;
     try {
-      return await this.backend.cut(area, rect);
+      return await this.backend.cut(shot.area, rect);
     } catch {
       return null;
     }
   }
 
-  private async flush(rects: Map<HTMLIFrameElement, CaptureRect>): Promise<CaptureArea | null> {
-    if (this.batch?.rects === rects) this.batch = null;
+  private async flush(frames: Set<HTMLIFrameElement>): Promise<Shot | null> {
+    if (this.batch?.frames === frames) this.batch = null;
     ensureCaptureStyle();
-    const frames = [...rects.keys()];
+    // Where the frames are now: a capture may have waited for the one before.
+    const rects = new Map([...frames].map((f) => [f, rectOf(f)] as const));
     for (const f of frames) f.setAttribute(CAPTURE_TARGET, '');
+    this.capturing = true;
     try {
       const captured = this.backend.capture(union([...rects.values()])).catch((err) => {
         console.warn('[freeze] capture_region failed:', err);
         throw err;
       });
-      // A late capture is dropped (a PNG string holds nothing to close); the window is shown again in case Rust hid it late.
-      return await withTimeout(captured, CAPTURE_TIMEOUT_MS, showAgain);
+      // A late capture is dropped (a PNG string holds nothing to close); the window is shown again in case
+      // Rust hid it late, unless a later capture is in flight and needs it hidden.
+      const area = await withTimeout(captured, CAPTURE_TIMEOUT_MS, () => { if (!this.capturing) showAgain(); });
+      return area ? { area, rects } : null;
     } finally {
       // Shown again whatever happened: Rust may have hidden the window and then failed or hung (review focus 5).
+      this.capturing = false;
       showAgain();
       for (const f of frames) f.removeAttribute(CAPTURE_TARGET);
     }

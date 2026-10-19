@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  CAPTURE_CLASS, CAPTURE_TARGET, CaptureArea, CaptureInfo, CaptureRect, FREEZE_ATTR, fitsIn, fullyShown, ScreenBackend, ScreenCapture, ShownHooks,
+  CAPTURE_CLASS, CAPTURE_TARGET, CaptureArea, CaptureInfo, CaptureRect, domHooks, FREEZE_ATTR, fitsIn, fullyShown, ScreenBackend, ScreenCapture,
+  ShownHooks, tauriBackend,
 } from '../../src/freeze/screen-capture';
 import type { Still } from '../../src/freeze/still';
 
@@ -140,6 +141,169 @@ describe('ScreenCapture (spec 2.3)', () => {
     h.show();
     expect(await pending).toBeNull();
     expect(b.capture).not.toHaveBeenCalled();
+  });
+});
+
+describe('ScreenCapture: fix round 1', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); document.body.innerHTML = ''; document.documentElement.className = ''; });
+
+  /** A capture call held open until released; records whether the window was still hidden when it answered. */
+  function gated(b: ReturnType<typeof backend>) {
+    const gates: (() => void)[] = [];
+    const hiddenAtAnswer: boolean[] = [];
+    b.capture = vi.fn((rect: CaptureRect) => {
+      document.documentElement.classList.add(CAPTURE_CLASS);
+      return new Promise<CaptureArea>((resolve) => gates.push(() => {
+        hiddenAtAnswer.push(document.documentElement.classList.contains(CAPTURE_CLASS));
+        resolve({ png: 'AAAA', ...rect });
+      }));
+    });
+    return { gates, hiddenAtAnswer };
+  }
+
+  it('fails a paused frame that turns out larger than its pane once laid out', async () => {
+    const b = backend();
+    let fits = true;
+    let wake: () => void = () => {};
+    const h: ShownHooks = { shown: () => false, fits: () => fits, whenShown: () => new Promise<void>((r) => { wake = r; }) };
+    const pending = new ScreenCapture(b, h).capture(frameAt(0, 0), size);
+    await vi.waitFor(() => expect(b.paused).toHaveLength(1));
+    fits = false;
+    wake();
+    expect(await pending).toBeNull();
+    expect(b.capture).not.toHaveBeenCalled();
+  });
+
+  it('never overlaps two captures, so one ending cannot show the window during the other', async () => {
+    const b = backend();
+    const { gates, hiddenAtAnswer } = gated(b);
+    const capture = new ScreenCapture(b, hooks());
+    const first = capture.capture(frameAt(0, 0), size);
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    const second = capture.capture(frameAt(0, 100), size);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(b.capture).toHaveBeenCalledTimes(1);
+    gates[0]();
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    gates[1]();
+    expect((await Promise.all([first, second])).every(Boolean)).toBe(true);
+    expect(hiddenAtAnswer).toEqual([true, true]);
+    expect(clean()).toBe(true);
+  });
+
+  it('keeps the window hidden for a capture in flight when an earlier one answers late', async () => {
+    vi.useFakeTimers();
+    const b = backend();
+    const { gates, hiddenAtAnswer } = gated(b);
+    const capture = new ScreenCapture(b, hooks());
+    const first = capture.capture(frameAt(0, 0), size);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await first).toBeNull();
+    const second = capture.capture(frameAt(0, 100), size);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(gates).toHaveLength(2);
+    gates[0](); // the first, late
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.documentElement.classList.contains(CAPTURE_CLASS)).toBe(true);
+    gates[1]();
+    expect(await second).not.toBeNull();
+    expect(hiddenAtAnswer).toEqual([true, true]);
+    expect(clean()).toBe(true);
+  });
+
+  it('asks again for capture_info that failed, and keeps one that answered', async () => {
+    const b = backend();
+    b.info = vi.fn()
+      .mockRejectedValueOnce(new Error('not yet'))
+      .mockResolvedValue({ supported: true, offScreen: 'pause' });
+    const capture = new ScreenCapture(b, hooks());
+    expect(await capture.capture(frameAt(0, 0), size)).toBeNull();
+    expect(await capture.capture(frameAt(0, 0), size)).not.toBeNull();
+    expect(await capture.capture(frameAt(0, 0), size)).not.toBeNull();
+    expect(b.info).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('domHooks.whenShown', () => {
+  let observers: { callback: () => void; disconnected: boolean }[];
+  let hidden = false;
+
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.innerHTML = ''; hidden = false; });
+
+  function setup(frameRect: CaptureRect) {
+    observers = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      entry: { callback: () => void; disconnected: boolean };
+      constructor(callback: () => void) { this.entry = { callback, disconnected: false }; observers.push(this.entry); }
+      observe() {}
+      disconnect() { this.entry.disconnected = true; }
+    });
+    vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+    const screen = document.body.appendChild(document.createElement('div'));
+    screen.className = 'xterm-screen';
+    screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 400, right: 800, bottom: 400, x: 0, y: 0, toJSON() {} }) as DOMRect;
+    const frame = screen.appendChild(document.createElement('iframe'));
+    let r = frameRect;
+    frame.getBoundingClientRect = () => ({ left: r.x, top: r.y, width: r.width, height: r.height, right: r.x + r.width, bottom: r.y + r.height, x: r.x, y: r.y, toJSON() {} }) as DOMRect;
+    return { frame, move: (to: CaptureRect) => { r = to; } };
+  }
+
+  const settled = async (p: Promise<void>) => {
+    let done = false;
+    void p.then(() => { done = true; });
+    await new Promise((r) => setTimeout(r, 0));
+    return done;
+  };
+
+  it('wakes once a frame not laid out (scrolled out, inactive tab) is laid out larger than its pane', async () => {
+    const { frame, move } = setup({ x: 0, y: 0, width: 0, height: 0 });
+    expect(domHooks.fits(frame)).toBe(true); // 0×0: cannot tell yet, so it is paused
+    const woken = domHooks.whenShown(frame);
+    move({ x: 0, y: -100, width: 800, height: 600 });
+    observers[0].callback();
+    expect(await settled(woken)).toBe(true);
+    expect(observers[0].disconnected).toBe(true);
+    expect(domHooks.shown(frame)).toBe(false);
+  });
+
+  it('keeps waiting for a frame that fits but is not shown whole yet', async () => {
+    const { frame, move } = setup({ x: 0, y: 0, width: 0, height: 0 });
+    const woken = domHooks.whenShown(frame);
+    move({ x: 0, y: 350, width: 800, height: 100 });
+    observers[0].callback();
+    expect(await settled(woken)).toBe(false);
+    move({ x: 0, y: 100, width: 800, height: 100 });
+    observers[0].callback();
+    expect(await settled(woken)).toBe(true);
+  });
+
+  it('wakes when the window is shown again (visibilitychange)', async () => {
+    hidden = true;
+    const { frame } = setup({ x: 0, y: 100, width: 800, height: 100 });
+    const woken = domHooks.whenShown(frame);
+    observers[0].callback();
+    expect(await settled(woken)).toBe(false);
+    hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(await settled(woken)).toBe(true);
+    expect(observers[0].disconnected).toBe(true);
+  });
+});
+
+describe('tauriBackend.cut (units)', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('makes a still in device pixels, its size its bitmap\'s, as page render does', async () => {
+    const crops: number[][] = [];
+    vi.stubGlobal('createImageBitmap', vi.fn(async (source: unknown, sx?: number, sy?: number, sw?: number, sh?: number) => {
+      if (source instanceof Blob) return { width: 200, height: 80, close: vi.fn() }; // the PNG at scale 2
+      crops.push([sx!, sy!, sw!, sh!]);
+      return { width: sw, height: sh, close: vi.fn() };
+    }));
+    const still = await tauriBackend.cut({ png: 'AAAA', x: 0, y: 0, width: 100, height: 40 }, { x: 10, y: 20, width: 50, height: 10 });
+    expect(crops).toEqual([[20, 40, 100, 20]]);
+    expect(still).toMatchObject({ width: 100, height: 20 });
+    expect([still.width, still.height]).toEqual([still.bitmap.width, still.bitmap.height]);
   });
 });
 
