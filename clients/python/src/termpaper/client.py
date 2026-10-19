@@ -5,6 +5,7 @@ import atexit
 import collections
 import base64
 import json
+import os
 import signal
 import sys
 import threading
@@ -39,6 +40,7 @@ def _merge(old: Keys, new: Keys) -> Keys:
 
 HEARTBEAT_S = 2.5
 REPLY_TIMEOUT_S = 2.0
+_SIGTSTP = getattr(signal, "SIGTSTP", None)  # None on Windows
 _now = time.monotonic  # the heartbeat clock; tests replace it
 WAIT_SLICE_S = 0.05  # blocking waits wake this often, so Ctrl+C is handled on Windows
 _NUMERIC = {"wh": int, "ww": int, "r": int, "c": int, "cw": float, "ch": float, "dpr": float}
@@ -101,6 +103,7 @@ class Termpaper:
         self._wake = threading.Event()
         self._stopped = threading.Event()
         self._closed = False
+        self._modes: tuple[str, str] | None = None  # terminal_modes(on, off)
         self._reader: StdinReader | None = None
         self._blobs: dict[tuple[int, str], BlobSource] = {}
         self._held: set[str] = set()  # hashes the terminal holds under our token (bh, and what we sent since)
@@ -295,6 +298,21 @@ class Termpaper:
         self._cache.pop(f"ms:{handle}", None)
         self._message("ms", [("h", handle)])
 
+    def terminal_modes(self, on: str, off: str) -> None:
+        """Turn terminal modes on (escape sequences, for example mouse reporting) for as long
+        as the program runs: writes `on` now and `off` at close(). On POSIX, `off` is also
+        written when the job is stopped (Ctrl+Z, SIGTSTP), so the shell does not get the modes,
+        and `on` again when it resumes (written by the heartbeat thread, so it needs one).
+        Call it from the main thread; it replaces any earlier on/off pair."""
+        with self._send_lock, self._lock:
+            if self._closed:
+                return
+            self._modes = (on, off)
+            self._out.write(on)
+            self._out.flush()
+        if sys.platform != "win32" and _SIGTSTP is not None and threading.current_thread() is threading.main_thread():
+            signal.signal(_SIGTSTP, self._on_tstp)
+
     def run(self) -> None:
         """Block until stop() or Ctrl+C."""
         main = threading.current_thread() is threading.main_thread()
@@ -319,6 +337,13 @@ class Termpaper:
         if self._k is not None:
             try:
                 self._write([f"sc;k={self._k};x"], hashed=False)
+            except (ValueError, OSError):
+                pass
+        if self._modes is not None:
+            try:
+                with self._send_lock, self._lock:
+                    self._out.write(self._modes[1])
+                    self._out.flush()
             except (ValueError, OSError):
                 pass
         # Under the lock: a heartbeat reapplying raw mode must not land after
@@ -418,6 +443,7 @@ class Termpaper:
             with self._lock:  # close() stops the reader under it
                 if not self._closed and self._reader is not None:
                     self._reader.reapply_raw_mode()
+            self._modes_on_again()
             self._beat()  # a scope that lapsed while stopped is reported at once
             beat = True
         if self._rebuild_wanted.is_set():
@@ -456,6 +482,38 @@ class Termpaper:
             return
 
         signal.signal(signal.SIGCONT, lambda *_: self._on_cont())
+
+    def _on_tstp(self, signum, frame) -> None:
+        # Ctrl+Z: turn the modes off before the job stops, then stop it the default way.
+        # os.write, not the stream: the main thread may be in the middle of a write to it.
+        modes = self._modes
+        if modes is not None:
+            data = modes[1].encode("utf-8")
+            try:
+                fd = self._out.fileno()
+            except (AttributeError, OSError, ValueError):
+                fd = None
+            try:
+                if fd is not None:
+                    os.write(fd, data)
+                else:
+                    self._out.write(modes[1])  # not a file (tests)
+            except (OSError, ValueError):
+                pass
+        signal.signal(_SIGTSTP, signal.SIG_DFL)
+        os.kill(os.getpid(), _SIGTSTP)  # stops here until SIGCONT
+        signal.signal(_SIGTSTP, self._on_tstp)  # resumed: armed for the next Ctrl+Z
+
+    def _modes_on_again(self) -> None:
+        """After a resume: the modes back on (the heartbeat thread)."""
+        with self._send_lock, self._lock:  # close() writes off under them
+            if self._closed or self._modes is None:
+                return
+            try:
+                self._out.write(self._modes[0])
+                self._out.flush()
+            except (ValueError, OSError):
+                pass
 
     def _on_cont(self) -> None:
         # Signal handlers run between bytecodes of the main thread, possibly in

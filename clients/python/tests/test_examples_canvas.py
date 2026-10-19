@@ -300,8 +300,12 @@ def test_paint_mouse_turns_reporting_on_reads_reports_and_turns_it_off(monkeypat
         for ch in "\x1b[<0;12;5M":
             tp._text(ch)
 
-    term, _ = run_script(monkeypatch, "paint.py", on_wait=press)
+    term, tp = run_script(monkeypatch, "paint.py", on_wait=press)
     on, off = "\x1b[?1000h\x1b[?1006h", "\x1b[?1000l\x1b[?1006l"
+    # The client owns the modes (terminal_modes): off while stopped (Ctrl+Z) and at close.
+    assert tp._modes == (on, off)
+    assert off not in term.raw
+    tp.close()
     assert term.raw.index(on) < term.raw.index("program got mouse press at 5,12") < term.raw.index(off)
 
 

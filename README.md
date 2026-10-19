@@ -190,6 +190,7 @@ tp.run()
 | `blob(v, name, source, mime=None)` | Sends a file (path) or bytes to canvas `v`'s page under `name`. A file is hashed when first sent (and again if it changed), and its data sent only when the terminal lacks it; rebuilds send references. `name` is 1-64 printable ASCII characters without `;`, `=` or `:` (else `ValueError`). `on('blob-error', cb, canvas=True)` hears a blob given up |
 | `send(..., canvas=True)` / `on(..., canvas=True)` | Talks to a canvas page instead of a content item |
 | `on_input(fn)` | Calls `fn` with each character the terminal sends outside Termpaper messages (for example mouse reports the program turned on); `None` stops. It runs on the reader thread: keep it quick and non-blocking |
+| `terminal_modes(on, off)` | Turns terminal modes on (for example mouse reporting, `"[?1000h[?1006h"`) for as long as the program runs: writes `on` now and `off` at `close()`. On POSIX it also writes `off` when the job is stopped (Ctrl+Z) and `on` again when it resumes, so the shell never gets the modes. Call it from the main thread |
 | `run()` / `stop()` | Block until `stop()` or Ctrl+C |
 | `close()` | Ends the scope and restores the terminal (also run at exit) |
 | `status()` | The scope key, short id, and hash-check progress, for diagnostics |

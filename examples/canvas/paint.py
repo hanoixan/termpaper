@@ -72,10 +72,6 @@ if mouse and not DRY_RUN:
             print(f"program got mouse press at {found.group(3)},{found.group(2)}", flush=True)
 
     tp.on_input(report)
-try:
-    if mouse:
-        write(MOUSE_ON)
-    wait(tp)
-finally:
-    if mouse:
-        write(MOUSE_OFF)
+if mouse:
+    tp.terminal_modes(MOUSE_ON, MOUSE_OFF)  # off at exit and while stopped (Ctrl+Z), on again at fg
+wait(tp)
