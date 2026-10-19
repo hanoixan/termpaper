@@ -378,7 +378,7 @@ export class SplitViewTree {
         webglAddon?.setTextureProvider(canvas.provider);
         // Spec 1.3: a prompt mark ends the output-only scopes whose sc xterm has already parsed; then,
         // after what those ends erase at the mark's place in the stream, the marked rows collapse (spec 3.2).
-        // RowCollapse defers if a draw run is still open then, so this needs no OSC handler order.
+        // If a draw run is open by then (one opened after the mark), RowCollapse deletes nothing and drops the marks.
         const promptMarks = onPromptMark(terminal.parser, () => {
           protocol.promptMark();
           terminal.write('', () => collapse.promptMark());

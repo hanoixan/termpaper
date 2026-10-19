@@ -147,22 +147,22 @@ export class RowCollapse {
   }
 
   /**
-   * A shell prompt mark (spec 3.2, 3.3), once the terminal has parsed it.
-   * Deleting lines under an open draw run would move rows beneath its pen
-   * (the deleteLines precondition), so while one is open nothing is deleted and
-   * the marks wait for the next prompt mark, or expire. Panes call this after
-   * the mark is parsed, when CanvasHandler has ended any run, so that case is a
-   * safeguard and does not depend on the order xterm runs OSC handlers in.
+   * A shell prompt mark (spec 3.2, 3.3), once the terminal has parsed it. Every
+   * mark is dropped, deleted or not. Deleting lines under an open draw run would
+   * move rows beneath its pen (the deleteLines precondition), so while one is
+   * open nothing is deleted. Panes call this from a write callback, after the
+   * rest of the chunk behind the mark is parsed, so a run opened after the mark
+   * can still be open here: whatever order xterm runs OSC handlers in.
    */
   promptMark(): void {
-    if (this.disposed || this.terminal.drawPen) return;
+    if (this.disposed) return;
     const marks = this.marks;
     this.marks = [];
     this.schedule();
     const lines = [...new Set(marks.filter((m) => !m.marker.isDisposed).map((m) => m.marker.line))];
     for (const m of marks) m.marker.dispose();
     if (lines.length === 0) return;
-    if (this.terminal.buffer.active.type !== 'normal' || !this.options.allowed()) return;
+    if (this.terminal.buffer.active.type !== 'normal' || this.terminal.drawPen || !this.options.allowed()) return;
     const normal = this.terminal.buffer.normal;
     const cursor = normal.baseY + normal.cursorY;
     const cell = normal.getNullCell();

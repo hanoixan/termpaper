@@ -72,16 +72,16 @@ describe('RowCollapse (spec 3)', () => {
     expect(collapse.marked()).toEqual([]);
   });
 
-  it('deletes nothing while a draw run is open, and keeps the marks for the next prompt mark', async () => {
+  it('deletes nothing while a draw run is open, and still drops the marks (spec 3.3)', async () => {
     const { t, collapse } = await setup('top\r\n\r\nend\r\n$ ');
     collapse.mark([1]);
     t.setDrawPen({ handle: 7, mask: { kind: 'any' }, offset: [0, 0] });
     collapse.promptMark();
     expect(lines(t).slice(0, 3)).toEqual(['top', '', 'end']);
-    expect(collapse.marked()).toEqual([1]);
+    expect(collapse.marked()).toEqual([]);
     t.setDrawPen(null);
     collapse.promptMark();
-    expect(lines(t).slice(0, 3)).toEqual(['top', 'end', '$ ']);
+    expect(lines(t).slice(0, 3)).toEqual(['top', '', 'end']);
     expect(collapse.marked()).toEqual([]);
   });
 
