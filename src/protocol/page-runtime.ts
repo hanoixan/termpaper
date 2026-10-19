@@ -89,7 +89,11 @@ window.termpaper = (() => {
     },
     trapEscape(enabled) {
       escapeTrapped = enabled;
-    }
+    },
+    // Internal: tell the page's own listeners (canvas runtime events such as 'blob').
+    _emit(name, data) {
+      (listeners[name] || []).slice().forEach((cb) => cb(data));
+    },
   };
   return api;
 })();
@@ -100,9 +104,10 @@ window.termpaper = (() => {
  * the page's own OffscreenCanvas, made at the size the terminal sends. Each
  * frame is posted as an ImageBitmap one animation frame after it was drawn,
  * once it has been committed; termpaper.invalidate() reports a frame drawn
- * outside requestAnimationFrame.
+ * outside requestAnimationFrame. A frame that cannot be sent (a tainted
+ * canvas) is reported once per distinct error as _frame_error (spec 4.3).
  */
-export const CANVAS_RUNTIME = `
+export const CANVAS_FRAMES = `
 (() => {
   const api = window.termpaper;
   let resolveCanvas;
@@ -110,7 +115,22 @@ export const CANVAS_RUNTIME = `
   let canvas = null;
   let scheduled = false;
   let drawn = false;
+  const afterFrame = [];
+  const reported = new Set();
   const raf = window.requestAnimationFrame.bind(window);
+  function frameError(err) {
+    const name = (err && err.name) || 'Error';
+    const message = String((err && err.message) || err);
+    const key = name + ': ' + message;
+    if (reported.has(key)) return;
+    reported.add(key);
+    window.parent.postMessage({ type: 'termpaper', name: '_frame_error', data: { name, message } }, '*');
+  }
+  function sent() {
+    for (const cb of afterFrame.splice(0)) {
+      try { cb(); } catch (e) {}
+    }
+  }
   // A report runs after the page's own callbacks in its animation frame, so it
   // covers a frame drawn in that same animation frame too: while the page keeps
   // drawing, the report stays scheduled and every animation frame reports one.
@@ -122,8 +142,16 @@ export const CANVAS_RUNTIME = `
     drawn = false;
     raf(report);
     createImageBitmap(canvas).then((bitmap) => {
-      window.parent.postMessage({ type: 'termpaper', name: '_frame', data: bitmap }, '*', [bitmap]);
-    }, () => {});
+      try {
+        window.parent.postMessage({ type: 'termpaper', name: '_frame', data: bitmap }, '*', [bitmap]);
+      } catch (err) {
+        frameError(err);
+      }
+      sent();
+    }, (err) => {
+      frameError(err);
+      sent();
+    });
   }
   function frame() {
     drawn = true;
@@ -132,6 +160,8 @@ export const CANVAS_RUNTIME = `
     raf(report);
   }
   api.invalidate = frame;
+  // Internal: run cb once the next frame has been posted (or has failed).
+  api._afterFrame = (cb) => { afterFrame.push(cb); };
   window.requestAnimationFrame = (callback) => raf((time) => {
     try { callback(time); } finally { frame(); }
   });
@@ -143,3 +173,42 @@ export const CANVAS_RUNTIME = `
   });
 })();
 `;
+
+/**
+ * Blobs (spec 4.1): termpaper.blob(name) resolves with the current Blob for
+ * name, or waits for its first delivery, and rejects once the canvas froze;
+ * termpaper.on('blob', ({name, blob}) => …) hears every delivery.
+ */
+export const CANVAS_BLOBS = `
+(() => {
+  const api = window.termpaper;
+  const blobs = new Map();
+  const waiting = new Map();
+  let frozen = false;
+  api.on('_blob', (data) => {
+    if (!data || typeof data.name !== 'string') return;
+    blobs.set(data.name, data.blob);
+    const waiters = waiting.get(data.name) || [];
+    waiting.delete(data.name);
+    waiters.forEach((w) => w.resolve(data.blob));
+    api._emit('blob', { name: data.name, blob: data.blob });
+  });
+  api.on('_frozen', () => {
+    frozen = true;
+    const waiters = [].concat(...waiting.values());
+    waiting.clear();
+    waiters.forEach((w) => w.reject(new Error('termpaper: the canvas froze before the blob arrived')));
+  });
+  api.blob = (name) => {
+    if (blobs.has(name)) return Promise.resolve(blobs.get(name));
+    if (frozen) return Promise.reject(new Error('termpaper: the canvas is frozen'));
+    return new Promise((resolve, reject) => {
+      const list = waiting.get(name) || [];
+      list.push({ resolve, reject });
+      waiting.set(name, list);
+    });
+  };
+})();
+`;
+
+export const CANVAS_RUNTIME = CANVAS_FRAMES + CANVAS_BLOBS;

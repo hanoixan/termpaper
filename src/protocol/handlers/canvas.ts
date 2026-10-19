@@ -18,10 +18,14 @@ export interface CanvasTerminal {
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
 }
 
-/** Tells the renderer to redraw (TextureProvider). */
+/** Tells the renderer to redraw (TextureProvider), and the pane's input router what changed. */
 export interface CanvasNotify {
   frame(): void;
   changed(): void;
+  /** A canvas froze: it takes no more input (RFC 9.11). */
+  frozen?(record: CanvasRecord): void;
+  /** A page gave keyboard focus back. */
+  focusRelease?(record: CanvasRecord): void;
 }
 
 interface Owner {
@@ -53,6 +57,8 @@ export class CanvasHandler implements Handler {
   private readonly promptMarks: { dispose(): void }[];
   /** Blobs are verified one after another, so they reach pages in the order they were sent (review focus 4). */
   private blobQueue: Promise<void> = Promise.resolve();
+  /** Distinct frame errors already reported, per canvas (spec 4.3). */
+  private readonly frameErrors = new WeakMap<CanvasRecord, Set<string>>();
 
   constructor(
     private readonly terminal: CanvasTerminal,
@@ -64,7 +70,12 @@ export class CanvasHandler implements Handler {
   ) {
     this.host = new CanvasHost(factory, layer, {
       message: (record, name, data) => this.pageMessage(record, name, data),
-      frozen: (record, reason) => this.frozen(record, reason),
+      frozen: (record, reason) => {
+        this.frozen(record, reason);
+        this.notify.frozen?.(record);
+      },
+      frameError: (record, error) => this.frameError(record, error),
+      focusRelease: (record) => this.notify.focusRelease?.(record),
       frame: () => this.notify.frame(),
       resized: (record) => this.registry.clip(record),
       changed: () => this.notify.changed(),
@@ -328,6 +339,19 @@ export class CanvasHandler implements Handler {
     if (!owner) return;
     const payload = encodeBase64Utf8(JSON.stringify({ name, data }));
     this.ctx.send('x', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], payload, owner.scope);
+  }
+
+  /** frame-error (spec 4.3): once per distinct error per canvas, so a broken page cannot flood the program. */
+  private frameError(record: CanvasRecord, error: unknown): void {
+    const e = error as { name?: unknown; message?: unknown } | null;
+    const name = typeof e?.name === 'string' ? e.name.slice(0, 100) : 'Error';
+    const detail = typeof e?.message === 'string' ? e.message.slice(0, 500) : '';
+    let seen = this.frameErrors.get(record);
+    if (!seen) this.frameErrors.set(record, (seen = new Set()));
+    const key = `${name}: ${detail}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    this.pageMessage(record, 'frame-error', { name, message: detail });
   }
 
   private frozen(record: CanvasRecord, reason: FreezeReason): void {

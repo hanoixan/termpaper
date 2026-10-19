@@ -41,8 +41,15 @@ export function createIframePage(html: string, width: number, height: number, la
   surface.height = height;
   let drawn = false;
 
+  // A frame still on its initial about:blank drops messages: hold them until
+  // the page's document has loaded, then send them after _canvas, in order
+  // (a program sends cv and then bl or x at once; review focus 2).
+  let loaded = false;
+  const queued: unknown[] = [];
   iframe.addEventListener('load', () => {
+    loaded = true;
     iframe.contentWindow?.postMessage({ name: '_canvas', data: { width, height } }, '*');
+    for (const message of queued.splice(0)) iframe.contentWindow?.postMessage(message, '*');
   }, { once: true });
 
   return {
@@ -52,7 +59,10 @@ export function createIframePage(html: string, width: number, height: number, la
     get source() {
       return drawn ? surface : null;
     },
-    post: (message) => iframe.contentWindow?.postMessage(message, '*'),
+    post: (message) => {
+      if (loaded) iframe.contentWindow?.postMessage(message, '*');
+      else queued.push(message);
+    },
     frame: (data) => {
       if (!isBitmap(data)) return;
       // A page that resizes its canvas resizes what is sampled.

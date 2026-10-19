@@ -1,0 +1,49 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CanvasHandler } from '../../src/protocol/handlers/canvas';
+import { fakeContext, fakeFactory, fakeTerminal, fromPage, liveScope, message } from './fakes';
+
+function setup() {
+  const { ctx, sent } = fakeContext();
+  const { factory, pages } = fakeFactory();
+  const notify = { frame: vi.fn(), changed: vi.fn(), frozen: vi.fn(), focusRelease: vi.fn() };
+  const handler = new CanvasHandler(fakeTerminal(), ctx, factory, document.createElement('div'), notify);
+  handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
+  const record = handler.canvas(liveScope, 1)!;
+  const relayed = () => sent.filter((s) => s.cmd === 'x').map((s) => JSON.parse(atob(s.payload!)));
+  return { handler, pages, notify, record, relayed };
+}
+
+describe('messages from canvas pages (spec 3.3, 4.3)', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  it('relays a frame error to the program as frame-error, once per distinct error per canvas', () => {
+    const t = setup();
+    fromPage(t.pages[0], '_frame_error', { name: 'DataCloneError', message: 'tainted' });
+    fromPage(t.pages[0], '_frame_error', { name: 'DataCloneError', message: 'tainted' });
+    fromPage(t.pages[0], '_frame_error', { name: 'SecurityError', message: 'no' });
+    expect(t.relayed()).toEqual([
+      { name: 'frame-error', data: { name: 'DataCloneError', message: 'tainted' } },
+      { name: 'frame-error', data: { name: 'SecurityError', message: 'no' } },
+    ]);
+  });
+
+  it('tells the page its canvas froze, and the pane', () => {
+    const t = setup();
+    t.handler.handle(message('cx;k=1;v=1'), liveScope);
+    expect(t.pages[0].posted).toContainEqual({ name: '_frozen' });
+    expect(t.notify.frozen).toHaveBeenCalledWith(t.record);
+  });
+
+  it('passes _focus_release from a live page to the pane', () => {
+    const t = setup();
+    fromPage(t.pages[0], '_focus_release');
+    expect(t.notify.focusRelease).toHaveBeenCalledWith(t.record);
+  });
+
+  it('relays no other internal message to the program', () => {
+    const t = setup();
+    fromPage(t.pages[0], '_audio', { state: 'blocked' });
+    fromPage(t.pages[0], '_nav_key', {});
+    expect(t.relayed()).toEqual([]);
+  });
+});

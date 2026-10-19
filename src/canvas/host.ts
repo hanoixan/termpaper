@@ -29,6 +29,10 @@ export interface HostEvents {
   /** A canvas changed state or source. */
   changed(): void;
   overBudget(): void;
+  /** A live page could not send a frame (spec 4.3). */
+  frameError?(record: CanvasRecord, error: unknown): void;
+  /** A live page gave keyboard focus back (Escape, RFC appendix B.3). */
+  focusRelease?(record: CanvasRecord): void;
 }
 
 /** RFC 9.8: at least 8 live canvases per pane. */
@@ -133,6 +137,8 @@ export class CanvasHost {
 
   freeze(record: CanvasRecord, reason: FreezeReason): void {
     if (record.state !== 'live') return;
+    // First, so a page waiting for a blob stops waiting (spec 4.1).
+    record.page?.post({ name: '_frozen' });
     record.state = 'frozen';
     record.blobs.clear();
     record.next?.page.destroy();
@@ -224,6 +230,10 @@ export class CanvasHost {
         record.page.frame(data.data);
         record.frame++;
         this.events.frame(record);
+      } else if (data.name === '_frame_error') {
+        this.events.frameError?.(record, data.data);
+      } else if (data.name === '_focus_release') {
+        this.events.focusRelease?.(record);
       } else if (!data.name.startsWith('_')) {
         this.events.message(record, data.name, data.data);
       }

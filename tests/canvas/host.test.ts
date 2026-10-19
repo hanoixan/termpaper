@@ -69,7 +69,7 @@ describe('CanvasHost', () => {
     host.post(record, { name: 'x' });
     host.freeze(record, 'released');
     host.post(record, { name: 'y' });
-    expect(pages[0].posted).toEqual([{ name: 'x' }]);
+    expect(pages[0].posted).toEqual([{ name: 'x' }, { name: '_frozen' }]);
   });
 
   it('past the frozen budget, discards what no texture uses, then the oldest', async () => {

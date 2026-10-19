@@ -51,6 +51,21 @@ describe('canvas pages', () => {
     }
   });
 
+  it('queues messages posted before the page has loaded, and sends them after _canvas, in order', () => {
+    const layer = document.createElement('div');
+    document.body.appendChild(layer);
+    const page = createIframePage('<p>', 8, 8, layer);
+    const frame = layer.querySelector('iframe')!;
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+    page.post({ name: 'a' });
+    page.post({ name: 'b' });
+    expect(post).not.toHaveBeenCalled();
+    frame.dispatchEvent(new Event('load'));
+    expect(post.mock.calls.map((c) => (c[0] as { name: string }).name)).toEqual(['_canvas', 'a', 'b']);
+    page.post({ name: 'c' });
+    expect(post).toHaveBeenLastCalledWith({ name: 'c' }, '*');
+  });
+
   /** 2D contexts that record what was drawn (jsdom has no canvas). */
   function recordingContexts() {
     const drawn = new Map<HTMLCanvasElement, unknown[][]>();
