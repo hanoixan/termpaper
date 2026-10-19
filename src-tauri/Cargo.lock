@@ -4111,20 +4111,31 @@ name = "termpaper"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "block2",
+ "cairo-rs",
  "clap",
  "ctrlc",
  "fontdb",
+ "gio",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
+ "png",
  "portable-pty",
  "rfd",
  "serde",
  "serde_json",
+ "tao",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
  "uuid",
+ "webkit2gtk",
  "webview2-com",
  "which",
  "windows",
+ "wry",
 ]
 
 [[package]]

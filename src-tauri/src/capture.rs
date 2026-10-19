@@ -241,7 +241,11 @@ pub fn watch(webview: &tauri::Webview) {
 
 #[tauri::command]
 pub fn capture_info() -> CaptureInfo {
-    CaptureInfo { supported: cfg!(windows), off_screen: if cfg!(windows) { "pause" } else { "none" } }
+    // Off screen, only WebView2 can pause a frame; elsewhere screen capture fails there and page render is used.
+    CaptureInfo {
+        supported: cfg!(any(windows, target_os = "macos", target_os = "linux")),
+        off_screen: if cfg!(windows) { "pause" } else { "none" },
+    }
 }
 
 #[tauri::command]
@@ -250,7 +254,11 @@ pub async fn capture_region(window: tauri::WebviewWindow, rect: Rect) -> Result<
     {
         devtools::capture(&window, rect).await
     }
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        platform_capture(&window, rect).await
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = (window, rect);
         Err("screen capture is not supported on this platform".into())
@@ -522,6 +530,130 @@ mod devtools {
     }
 }
 
+/// macOS (spec 2.3): WKWebView's software snapshot, with the terminal hidden in the same run-loop turn: no blink.
+#[cfg(target_os = "macos")]
+pub mod mac {
+    use super::{Rect, HIDE_SCRIPT, SHOW_SCRIPT};
+    use block2::RcBlock;
+    use objc2::runtime::{AnyObject, Bool, Sel};
+    use objc2::{msg_send, sel, MainThreadMarker};
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+    use objc2_foundation::{NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString};
+    use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
+    use std::cell::RefCell;
+
+    fn png_of(image: &NSImage) -> Result<Vec<u8>, String> {
+        let tiff = image.TIFFRepresentation().ok_or("the snapshot has no TIFF representation")?;
+        let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or("the snapshot is not a bitmap")?;
+        let png = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
+            .ok_or("the snapshot cannot be written as PNG")?;
+        Ok(png.to_vec())
+    }
+
+    /// Must run on the main thread (with_webview). `done` is called there, once.
+    pub fn snapshot(webview: &WKWebView, rect: Rect, whole_document: bool, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            done(Err("not on the main thread".into()));
+            return;
+        };
+        let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+        let responds = |s: Sel| -> bool { unsafe { msg_send![&*config, respondsToSelector: s] } };
+        // Private (macOS 14.2+ and 15+): without them the snapshot is opaque white, or only the viewport.
+        if !responds(sel!(_setUsesTransparentBackground:)) || (whole_document && !responds(sel!(_setUsesContentsRect:))) {
+            done(Err("this macOS cannot take transparent snapshots".into()));
+            return;
+        }
+        unsafe {
+            let _: () = msg_send![&*config, _setUsesTransparentBackground: Bool::YES];
+            if whole_document {
+                let _: () = msg_send![&*config, _setUsesContentsRect: Bool::YES];
+            } else {
+                config.setRect(NSRect::new(NSPoint::new(rect.x, rect.y), NSSize::new(rect.width, rect.height)));
+            }
+            config.setAfterScreenUpdates(false);
+        }
+        let done = RefCell::new(Some(done));
+        let block = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+            let result = unsafe { image.as_ref() }.ok_or_else(|| "the snapshot failed".to_string()).and_then(png_of);
+            if let Some(done) = done.borrow_mut().take() {
+                done(result);
+            }
+        });
+        // One run-loop turn: the web process applies the hide, paints the snapshot from the DOM, then restores.
+        unsafe {
+            webview.evaluateJavaScript_completionHandler(&NSString::from_str(HIDE_SCRIPT), None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>);
+            webview.takeSnapshotWithConfiguration_completionHandler(Some(&config), &block);
+            webview.evaluateJavaScript_completionHandler(&NSString::from_str(SHOW_SCRIPT), None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>);
+        }
+    }
+}
+
+/// Linux (spec 2.3): WebKitGTK's snapshot with a transparent background, the terminal hidden around it.
+#[cfg(target_os = "linux")]
+pub mod linux {
+    use super::{HIDE_SCRIPT, SHOW_SCRIPT};
+    use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
+
+    fn png_of(surface: cairo::Surface) -> Result<Vec<u8>, String> {
+        let image = cairo::ImageSurface::try_from(surface).map_err(|_| "the snapshot is not an image surface".to_string())?;
+        let mut out = Vec::new();
+        image.write_to_png(&mut out).map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    /// Must run on the GTK main thread (with_webview). `done` is called there, once.
+    #[allow(deprecated)] // run_javascript: evaluate_javascript needs WebKitGTK 2.40
+    pub fn snapshot(webview: &webkit2gtk::WebView, whole_document: bool, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+        let region = if whole_document { SnapshotRegion::FullDocument } else { SnapshotRegion::Visible };
+        let view = webview.clone();
+        webview.run_javascript(HIDE_SCRIPT, None::<&gio::Cancellable>, move |_| {
+            let restore = view.clone();
+            view.snapshot(region, SnapshotOptions::TRANSPARENT_BACKGROUND, None::<&gio::Cancellable>, move |result| {
+                restore.run_javascript(SHOW_SCRIPT, None::<&gio::Cancellable>, |_| {});
+                done(result.map_err(|e| e.to_string()).and_then(png_of));
+            });
+        });
+    }
+}
+
+/// macOS and Linux: a snapshot from the main thread, waited for off the async runtime's threads.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+async fn platform_capture(window: &tauri::WebviewWindow, rect: Rect) -> Result<CaptureArea, String> {
+    use base64::Engine;
+    let (tx, rx) = std::sync::mpsc::channel::<Result<Vec<u8>, String>>();
+    #[cfg(target_os = "linux")]
+    let area = {
+        let scale = window.scale_factor().map_err(|e| e.to_string())?;
+        let size = window.inner_size().map_err(|e| e.to_string())?.to_logical::<f64>(scale);
+        Rect { x: 0.0, y: 0.0, width: size.width, height: size.height }
+    };
+    #[cfg(target_os = "macos")]
+    let area = rect;
+    window
+        .with_webview(move |webview| {
+            #[cfg(target_os = "macos")]
+            {
+                let wk = unsafe { &*(webview.inner() as *const objc2_web_kit::WKWebView) };
+                mac::snapshot(wk, rect, false, move |result| {
+                    let _ = tx.send(result);
+                });
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let _ = rect;
+                linux::snapshot(&webview.inner(), false, move |result| {
+                    let _ = tx.send(result);
+                });
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    let png = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(CAPTURE_TIMEOUT))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| "the snapshot did not finish within 2 s".to_string())??;
+    Ok(CaptureArea { png: base64::engine::general_purpose::STANDARD.encode(png), x: area.x, y: area.y, width: area.width, height: area.height })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -588,7 +720,7 @@ mod tests {
     #[test]
     fn every_platform_says_what_it_can_do() {
         let info = capture_info();
-        assert_eq!(info.supported, cfg!(windows));
+        assert_eq!(info.supported, cfg!(any(windows, target_os = "macos", target_os = "linux")));
         assert_eq!(info.off_screen, if cfg!(windows) { "pause" } else { "none" });
     }
 
