@@ -130,9 +130,31 @@ const KINDS: Kind[] = ['canvas page', 'line feed content', 'AudioContext content
 
 let started: Promise<WindowAudio> | null = null;
 
-/** The window's audio, started once per run as main.ts starts it (the self-test returns before that). */
+/**
+ * The window's audio, started once per run as main.ts starts it (the self-test
+ * returns before that). A start that failed is not kept: the next scene tries again.
+ */
 function startedWindowAudio(): Promise<WindowAudio> {
-  return (started ??= getWindowAudio().start(true).then(() => getWindowAudio()));
+  started ??= getWindowAudio().start(true).then(() => getWindowAudio(), (err) => {
+    started = null;
+    throw err;
+  });
+  return started;
+}
+
+/**
+ * Mute the window again after a scene's page. A failure is logged and noted in
+ * the details, never thrown: it must not take the place of the scene's own error.
+ */
+async function muteAgain(scene: SceneAudio, details: string[]): Promise<boolean> {
+  try {
+    await scene.audio.setMuted(true);
+    return true;
+  } catch (err) {
+    console.warn(`[self-test] muting the window again: ${String(err)}`);
+    details.push(`muting the window again failed: ${String(err)}`);
+    return false;
+  }
 }
 
 export interface SceneAudio {
@@ -222,7 +244,7 @@ export async function audioBlocked(): Promise<SceneResult> {
     } finally {
       page?.pane.dispose();
       scene.dispose();
-      await scene.audio.setMuted(true);
+      if (!(await muteAgain(scene, details))) passed = false;
     }
   }
   return { name: 'audioBlocked', passed, detail: details.join('; ') };
@@ -289,7 +311,7 @@ export async function audioUnlock(): Promise<SceneResult> {
       } finally {
         page?.pane.dispose();
         scene.dispose();
-        await scene.audio.setMuted(true);
+        if (!(await muteAgain(scene, details))) passed = false;
       }
     }
   } catch (err) {
