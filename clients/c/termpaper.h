@@ -683,12 +683,28 @@ static char *tp__strdup(const char *s) {
     return d;
 }
 
+#if TP_WINDOWS
+#define TP__ENABLE_VIRTUAL_TERMINAL_INPUT 0x0200  /* ENABLE_VIRTUAL_TERMINAL_INPUT; older MinGW headers lack it */
+/* The console calls of raw mode; the tests can replace them. */
+#  ifdef TERMPAPER_TEST_CONSOLE
+#    define tp__GetFileType test_GetFileType
+#    define tp__GetConsoleMode test_GetConsoleMode
+#    define tp__SetConsoleMode test_SetConsoleMode
+#  else
+#    define tp__GetFileType GetFileType
+#    define tp__GetConsoleMode GetConsoleMode
+#    define tp__SetConsoleMode SetConsoleMode
+#  endif
+#endif
+
 static void tp__enter_raw(termpaper_t *tp) {
 #if TP_WINDOWS
     DWORD mode;
-    if (GetFileType(tp->in) != FILE_TYPE_CHAR || !GetConsoleMode(tp->in, &mode)) return;
+    if (tp__GetFileType(tp->in) != FILE_TYPE_CHAR || !tp__GetConsoleMode(tp->in, &mode)) return;
     if (!tp->raw) tp->old_mode = mode;
-    SetConsoleMode(tp->in, mode & ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT));
+    /* VT input on: without it the console turns mouse reports (ESC [ < ...) into MOUSE_EVENT
+       records, which a raw read never sees. */
+    tp__SetConsoleMode(tp->in, (mode & ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | TP__ENABLE_VIRTUAL_TERMINAL_INPUT);
 #else
     struct termios t;
     if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &t) != 0) return;
@@ -704,7 +720,7 @@ static void tp__enter_raw(termpaper_t *tp) {
 static void tp__restore(termpaper_t *tp) {
     if (!tp->raw) return;
 #if TP_WINDOWS
-    SetConsoleMode(tp->in, tp->old_mode);
+    tp__SetConsoleMode(tp->in, tp->old_mode);
 #else
     tcsetattr(STDIN_FILENO, TCSADRAIN, &tp->old_termios);
 #endif

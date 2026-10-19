@@ -7,6 +7,14 @@ static size_t test_fread(void *buf, size_t n, FILE *f, int *error);
 /* The client's clock: real, or a fake one the blob tests move on as parts are read. */
 static double test_now(void);
 #define TERMPAPER_TEST_NOW test_now
+#ifdef _WIN32
+/* Raw mode's console calls go through these, so a test can see the modes set. */
+#include <windows.h>
+static DWORD test_GetFileType(HANDLE h);
+static BOOL test_GetConsoleMode(HANDLE h, LPDWORD mode);
+static BOOL test_SetConsoleMode(HANDLE h, DWORD mode);
+#define TERMPAPER_TEST_CONSOLE 1
+#endif
 #define TERMPAPER_IMPLEMENTATION
 #include "../termpaper.h"
 #include "vectors.inc"
@@ -556,8 +564,40 @@ static void blob_tests(void) {
     blob_sink = NULL;
 }
 
+#ifdef _WIN32
+#ifndef ENABLE_VIRTUAL_TERMINAL_INPUT
+#define ENABLE_VIRTUAL_TERMINAL_INPUT 0x0200  /* older MinGW headers */
+#endif
+static DWORD console_mode;   /* the fake console's input mode */
+static int console_sets = 0;
+static DWORD test_GetFileType(HANDLE h) { (void)h; return FILE_TYPE_CHAR; }
+static BOOL test_GetConsoleMode(HANDLE h, LPDWORD mode) { (void)h; *mode = console_mode; return TRUE; }
+static BOOL test_SetConsoleMode(HANDLE h, DWORD mode) { (void)h; console_mode = mode; console_sets++; return TRUE; }
+
+/* Raw mode asks for VT input: without it the console turns mouse reports (ESC [ < ...) into
+   MOUSE_EVENT records, which a raw read never sees. */
+static void test_raw_mode_console(void) {
+    const DWORD original = (ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_MOUSE_INPUT
+                            | ENABLE_QUICK_EDIT_MODE | ENABLE_EXTENDED_FLAGS);
+    termpaper_t *tp = termpaper_open(0);
+    console_mode = original;
+    console_sets = 0;
+    tp__enter_raw(tp);
+    CHECK(console_sets == 1, "raw mode sets the console mode once, not %d times", console_sets);
+    CHECK(console_mode & ENABLE_VIRTUAL_TERMINAL_INPUT, "raw mode leaves VT input off: %#lx", (unsigned long)console_mode);
+    CHECK(!(console_mode & (ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)), "raw mode leaves line input or echo on: %#lx", (unsigned long)console_mode);
+    tp__restore(tp);
+    CHECK(console_mode == original, "restore gives back %#lx, not %#lx", (unsigned long)console_mode, (unsigned long)original);
+    termpaper_close(tp);
+}
+#endif
+
 int main(void) {
     char text[512], out[512];
+
+#ifdef _WIN32
+    test_raw_mode_console();
+#endif
 
     for (size_t i = 0; i < COUNT(FNV_SINGLE); i++) {
         hex64(termpaper_fnv(TERMPAPER_FNV_BASIS, FNV_SINGLE[i].text, strlen(FNV_SINGLE[i].text)), text);

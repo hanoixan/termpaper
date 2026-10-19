@@ -74,3 +74,39 @@ def test_a_stdin_without_a_raw_stream_is_still_read(monkeypatch):
     reader._thread.join(2)
     assert errors == []
     assert frames == ["sr;k=a"]
+
+
+class FakeKernel32:
+    """Stands in for kernel32's console calls; records each SetConsoleMode."""
+
+    def __init__(self, mode):
+        self.mode = mode
+        self.set_calls = []
+
+    def GetStdHandle(self, which):
+        return 7
+
+    def GetConsoleMode(self, handle, mode_ref):
+        mode_ref._obj.value = self.mode
+        return 1
+
+    def SetConsoleMode(self, handle, mode):
+        self.mode = mode.value
+        self.set_calls.append(mode.value)
+        return 1
+
+
+def test_windows_raw_mode_asks_for_virtual_terminal_input(monkeypatch):
+    # Without ENABLE_VIRTUAL_TERMINAL_INPUT the console turns SGR mouse reports into
+    # MOUSE_EVENT records, which a raw read never sees.
+    original = 0x1F7 & ~0x200  # line, echo, processed input and others on; VT input off
+    kernel32 = FakeKernel32(original)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr("ctypes.windll", type("WinDLL", (), {"kernel32": kernel32})(), raising=False)
+    reader = StdinReader(lambda body: None)
+    reader.reapply_raw_mode()
+    raw = kernel32.set_calls[-1]
+    assert raw & 0x200, "ENABLE_VIRTUAL_TERMINAL_INPUT set"
+    assert raw & 0x6 == 0, "line input and echo off"
+    reader._restore()
+    assert kernel32.set_calls[-1] == original

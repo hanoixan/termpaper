@@ -1,7 +1,8 @@
 """Reads SOH-framed Termpaper messages from stdin (RFC 2.2, 2.4).
 
 A handshake scope needs stdin in raw mode: line input and echo off, so
-messages arrive whole and are not echoed. Input outside frames is
+messages arrive whole and are not echoed (and, on Windows, VT input on, so
+mouse reports arrive as bytes). Input outside frames is
 dropped unless a program asks for it (on_text); programs that use the protocol
 otherwise take their input from their pages.
 """
@@ -50,7 +51,11 @@ class StdinReader:
             if self._old_console_mode is None:
                 self._old_console_mode = mode.value
             enable_line_input, enable_echo_input = 0x0002, 0x0004
-            kernel32.SetConsoleMode(handle, ctypes.c_ulong(mode.value & ~enable_line_input & ~enable_echo_input))
+            # Without VT input the console turns mouse reports (SGR, ESC [ < ...) into
+            # MOUSE_EVENT records, which a raw read never sees.
+            enable_virtual_terminal_input = 0x0200
+            raw = (mode.value & ~enable_line_input & ~enable_echo_input) | enable_virtual_terminal_input
+            kernel32.SetConsoleMode(handle, ctypes.c_ulong(raw))
             return
         try:
             import termios
