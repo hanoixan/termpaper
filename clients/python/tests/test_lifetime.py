@@ -259,3 +259,71 @@ def test_the_constructor_installs_job_control_on_posix_and_close_gives_both_hand
     assert installed[SIGTSTP] == tp._on_tstp and installed[SIGCONT] is not programs_cont
     tp.close()
     assert installed[SIGTSTP] is programs_tstp and installed[SIGCONT] is programs_cont
+
+
+def test_a_replay_cut_by_a_ctrl_z_stops_there_and_writes_no_more_rows(monkeypatch):
+    term, tp = connect()
+    seen = []
+    tp.on_rebuild(lambda: seen.append((tp._k, tp.resuming)))
+    tp.content(0, "<b>a</b>", rows=2)
+    tp.content(1, "<b>b</b>", rows=3)
+    text_at_stop = []
+    tstp, cont, stops = job_control(monkeypatch, tp, lambda: text_at_stop.append(len(term.text)))
+    write = term.write
+
+    def ctrl_z_inside_the_first_replayed_content(s):
+        write(s)
+        if s.startswith("\x1b]1338;c;k=2;i=0") and not stops:
+            tstp(SIGTSTP, None)  # mid-frame: the stop comes once the frame (and its rows) is out
+    monkeypatch.setattr(term, "write", ctrl_z_inside_the_first_replayed_content)
+    term.lapsed = True
+    tp._beat()
+    tp._service()  # the rebuild: stopped after the first content, then resumed by the shell
+    assert stops == [SIGTSTP]
+    assert "\n" not in term.text[text_at_stop[0]:]  # the rest of the replay wrote no rows
+    assert seen == [("1", False)]  # and the redraw functions did not run for the ended scope
+    cont(SIGCONT, None)
+    tp._service()
+    assert term.text[text_at_stop[0]:].count("\n") == 5
+    assert seen == [("1", False), ("3", True)]
+
+
+def test_content_drawn_after_fg_before_the_rebuild_writes_its_rows_only_with_the_replay(monkeypatch):
+    term, tp = connect()
+    tp.content(0, "<b>hi</b>", rows=2)
+    tstp, cont, _ = job_control(monkeypatch, tp)
+    tstp(SIGTSTP, None)
+    sent, text = len(term.bodies), len(term.text)
+    tp.content(1, "<b>new</b>", rows=4)  # the program draws as soon as it runs again
+    assert len(term.bodies) == sent and "\n" not in term.text[text:]
+    cont(SIGCONT, None)
+    tp._service()
+    assert term.bodies[sent:] == [f"sc;k={tp._key};h;bc={blob_token()}",
+                                  "c;k=2;i=0;h=2:PGI+aGk8L2I+", "c;k=2;i=1;h=4:PGI+bmV3PC9iPg=="]
+    assert term.text[text:].count("\n") == 6
+
+
+def test_a_ctrl_z_between_ending_the_old_scope_and_opening_the_new_one_is_a_resume(monkeypatch):
+    term, tp = connect()
+    seen = []
+    tp.on_rebuild(lambda: seen.append((tp._k, tp.resuming)))
+    tp.content(0, "<b>hi</b>", rows=2)
+    tstp, cont, stops = job_control(monkeypatch, tp)
+    make_key = client_module.make_key
+
+    def ctrl_z_then_a_key():
+        if not stops:
+            tstp(SIGTSTP, None)  # after sc;k=1;x, before the new scope's sc
+        return make_key()
+    monkeypatch.setattr(client_module, "make_key", ctrl_z_then_a_key)
+    term.lapsed = True
+    tp._beat()
+    tp._service()
+    assert stops == [SIGTSTP]
+    assert term.bodies[-1] == "sc;k=1;x"  # no scope opened while the job was stopped
+    text = len(term.text)
+    cont(SIGCONT, None)
+    tp._service()
+    assert term.bodies[-2:] == [f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;h=2:PGI+aGk8L2I+"]
+    assert term.text[text:].count("\n") == 2
+    assert seen == [("1", False), ("2", True)]

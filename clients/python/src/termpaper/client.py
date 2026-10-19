@@ -125,6 +125,7 @@ class Termpaper:
         self._cont_previous: Any = None  # and its SIGCONT handler
         self._opening: str | None = None  # the key of a handshake scope whose sc is out, until its reply is read
         self._opening_ended = False  # the SIGTSTP handler ended that scope (its reply was in)
+        self._rebuilding = False  # from ending the old scope until the replay is done
         self._stop_deferred: list[bool] = []  # popped (atomically) by whoever stops the job
         self._reader: StdinReader | None = None
         self._blobs: dict[tuple[int, str], BlobSource] = {}
@@ -150,8 +151,7 @@ class Termpaper:
         lifetime: what happens when it ends (the program exits, is suspended, or replaces it):
         "f" freezes it to a still; "r" removes it, and its blank rows go at the next prompt."""
         keys: Keys = [("i", str(i)), ("h", str(rows)), *_lifetime_keys(lifetime)]
-        if self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}"):
-            self._line_feeds(rows)  # else the replay after the resume makes the rows
+        self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}", rows=rows)
 
     def send(self, i: int, name: str, data: Any = None, *, canvas: bool = False) -> None:
         """Send an event to item i's page: content, or canvas i with canvas=True."""
@@ -414,6 +414,8 @@ class Termpaper:
         # sees either no scope, a scope opening (_opening, its sc out) or the scope, never between.
         if not self.interactive:
             with self._send_lock, self._lock, self._framed():
+                if self._suspended:
+                    return  # stopped before the scope opened: the resume opens it
                 self._emit(message_bodies("sc", [("k", self._key)]), hashed=False)
                 self._k = self._key
             self.available = True
@@ -422,6 +424,9 @@ class Termpaper:
         bodies = message_bodies("sc", [("k", self._key), ("h", True), ("bc", blob_token())])
         event, slot = self._expect("sr")
         with self._send_lock, self._lock, self._framed():
+            if self._suspended:
+                self._pending.pop("sr", None)
+                return  # stopped before the scope opened: the resume opens it
             self._hash = fnv_update(BASIS, bodies[0])
             self._sent = [fnv_hex(self._hash)]
             self._confirmed = None
@@ -478,19 +483,26 @@ class Termpaper:
                 if self._k is not None:
                     self._emit([f"sc;k={self._k};x"], hashed=False)
                 self._k = None
-            self._key = make_key()
-            self._open()
-            if self._k is None:
-                return
-            for cmd, keys, data in list(self._cache.values()):
-                self._message(cmd, keys, data)
-                if cmd == "cv":
-                    # Blobs follow their canvas, before textures and drawing (spec 5.1).
-                    self._replay_blobs(int(dict(keys)["v"]))
-                if cmd == "c":
-                    self._line_feeds(int(dict(keys)["h"]))
-            for fn in list(self._rebuilders):
-                self._call(fn)
+                self._rebuilding = True  # a Ctrl+Z from here on is a suspend (_end_scope_for_stop)
+            try:
+                self._key = make_key()
+                self._open()
+                opened = self._k
+                if opened is None:
+                    return
+                for cmd, keys, data in list(self._cache.values()):
+                    rows = int(dict(keys)["h"]) if cmd == "c" else 0
+                    if not self._message(cmd, keys, data, rows=rows):
+                        return  # a Ctrl+Z ended the scope: the resume replays it all
+                    if cmd == "cv":
+                        # Blobs follow their canvas, before textures and drawing (spec 5.1).
+                        self._replay_blobs(int(dict(keys)["v"]))
+                if self._k != opened:
+                    return
+                for fn in list(self._rebuilders):
+                    self._call(fn)
+            finally:
+                self._rebuilding = False
 
     def _service(self) -> bool:
         """Handle a resume or a wanted rebuild; True if it sent a heartbeat."""
@@ -605,6 +617,8 @@ class Termpaper:
             self._opening = None
             self._suspended = True
         if k is None:
+            if self._rebuilding:
+                self._suspended = True  # the old scope ended, the new one not opened: _open waits for fg
             return
         self._k = None
         self._suspended = True
@@ -677,25 +691,24 @@ class Termpaper:
             self._out.flush()
 
     def _message(self, cmd: str, keys: Keys, data: bytes | None = None, cache: str | None = None,
-                 compress: bool | None = None) -> bool:
-        """False if the scope it was built for ended (Ctrl+Z) before it could go out: dropped, as the
-        cache replays it in the next scope."""
+                 compress: bool | None = None, rows: int = 0) -> bool:
+        """Send a message, then `rows` line feeds (content) in the same frame. With no scope only the
+        rows go out (they keep the program's layout). False if nothing went out: the scope it was
+        built for ended (Ctrl+Z) first, or there is none while the job is suspended or a rebuild
+        runs; the cache replays it, rows and all, in the next scope."""
         if cache is not None:
             self._cache[cache] = (cmd, keys, data)
         k = self._k
-        if k is None:
-            return True
-        bodies = message_bodies(cmd, [("k", k), *keys], data, compress)
+        bodies = None if k is None else message_bodies(cmd, [("k", k), *keys], data, compress)
         with self._send_lock, self._lock, self._framed():
-            if self._k != k:
+            if self._k != k or (k is None and (self._suspended or self._rebuilding)):
                 return False
-            self._emit(bodies, hashed=self.interactive)
+            if bodies is not None:
+                self._emit(bodies, hashed=self.interactive)
+            if rows:
+                self._out.write("\n" * rows)
+                self._out.flush()
         return True
-
-    def _line_feeds(self, rows: int) -> None:
-        with self._send_lock, self._lock, self._framed():
-            self._out.write("\n" * rows)
-            self._out.flush()
 
     def _send_blob(self, v: int, name: str, source: BlobSource, force_data: bool = False,
                    errors: list | None = None) -> None:
