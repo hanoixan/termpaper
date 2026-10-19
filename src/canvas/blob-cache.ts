@@ -67,8 +67,10 @@ export class BlobCache {
   }
 
   /**
-   * Store a verified blob. False when it is not stored: it is larger than the
-   * space free after evicting every unpinned blob, and then nothing is evicted.
+   * Store a verified blob. A hash already stored under the token is not stored
+   * again, only marked as just used (its place in the LRU order refreshed).
+   * False when it is not stored: it is larger than the space free after
+   * evicting every unpinned blob, and then nothing is evicted.
    */
   put(token: string, hash: string, blob: Blob, type: string): boolean {
     if (this.get(token, hash)) return true;

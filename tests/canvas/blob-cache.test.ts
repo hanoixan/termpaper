@@ -54,6 +54,40 @@ describe('BlobCache (spec 1.5)', () => {
     expect(c.held(T)).toEqual(['h4', 'h3', 'h2']);
   });
 
+  it('evicts only the unpinned blobs, oldest first, when pinned and unpinned ones are mixed', () => {
+    const c = new BlobCache(40);
+    const canvas = {};
+    for (const h of ['h1', 'h2', 'h3', 'h4']) c.put(T, h, blob(10), 'x');
+    c.pin(canvas, 'a', T, 'h1'); // the oldest, but pinned
+    c.pin(canvas, 'b', T, 'h3');
+    expect(c.put(T, 'h5', blob(20), 'x')).toBe(true);
+    expect(c.held(T)).toEqual(['h5', 'h3', 'h1']); // h2 and h4 went; the pinned h1 and h3 stayed
+    expect(c.bytes).toBe(40);
+  });
+
+  it('keeps a hash pinned under two names until both let it go', () => {
+    const c = new BlobCache(20);
+    const canvas = {};
+    c.put(T, 'h1', blob(10), 'x');
+    c.pin(canvas, 'a', T, 'h1');
+    c.pin(canvas, 'b', T, 'h1');
+    c.unpin(canvas, 'a');
+    expect(c.isPinned(T, 'h1')).toBe(true);
+    expect(c.put(T, 'h2', blob(20), 'x')).toBe(false); // h1 cannot be evicted for it
+    c.unpin(canvas, 'b');
+    expect(c.isPinned(T, 'h1')).toBe(false);
+    expect(c.put(T, 'h2', blob(20), 'x')).toBe(true);
+  });
+
+  it('refreshes a blob\'s place in the LRU order when it is put again', () => {
+    const c = new BlobCache(30);
+    for (const h of ['h1', 'h2', 'h3']) c.put(T, h, blob(10), 'x');
+    expect(c.put(T, 'h1', blob(10), 'x')).toBe(true);
+    expect(c.bytes).toBe(30); // stored once
+    c.put(T, 'h4', blob(10), 'x');
+    expect(c.held(T)).toEqual(['h4', 'h1', 'h3']); // h2 was the oldest now
+  });
+
   it('does not store a blob larger than the whole budget', () => {
     const c = new BlobCache(30);
     expect(c.put(T, 'big', blob(31), 'x')).toBe(false);
