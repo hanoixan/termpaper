@@ -6,6 +6,7 @@ import { parseBody } from '../../src/protocol/wire';
 import type { DrawPen } from '../../src/canvas/types';
 import type { PageFactory, PageHandle } from '../../src/canvas/host';
 import { BlobCache } from '../../src/canvas/blob-cache';
+import type { Rect } from '../../src/audio/speaker';
 
 /** A canvas page without a browser: its window is a real (empty) iframe window, for message routing. */
 export class FakePage implements PageHandle {
@@ -37,6 +38,17 @@ export class FakePage implements PageHandle {
 
   focus(): void {
     this.focused++;
+  }
+
+  readonly armed: Rect[] = [];
+  disarmed = 0;
+
+  arm(icon: Rect): void {
+    this.armed.push(icon);
+  }
+
+  disarm(): void {
+    this.disarmed++;
   }
 
   snapshot = vi.fn(() => Promise.resolve({ still: this.html } as unknown as TexImageSource));

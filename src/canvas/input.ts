@@ -1,4 +1,5 @@
 import { placement, sourcePoint, wrapAxis } from 'xterm-webgl/canvas/Geometry';
+import type { Rect } from '../audio/speaker';
 import type { CanvasRecord, PageHandle } from './host';
 import type { TextureDef, TextureRegistry } from './registry';
 import type { CellHit } from './types';
@@ -8,6 +9,9 @@ export interface InputTerminal {
   cellAt(clientX: number, clientY: number): CellHit | undefined;
   getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
   focus(): void;
+  readonly rows: number;
+  readonly cols: number;
+  readonly buffer: { readonly active: { readonly viewportY: number } };
 }
 
 /** What the router needs of the canvas host. */
@@ -138,6 +142,35 @@ export class InputRouter {
     if (this.focused?.record !== record) return;
     this.endFocus();
     this.terminal.focus();
+  }
+
+  /** A canvas page's area for its 🔊 icon (spec 4.4): the client box of the viewport cells bound to the canvas. */
+  areaOf(record: CanvasRecord): Rect | null {
+    const screen = this.screen.getBoundingClientRect();
+    const cell = this.terminal.cellAt(screen.left, screen.top);
+    if (!cell) return null;
+    const first = this.terminal.buffer.active.viewportY;
+    let minRow = Infinity;
+    let maxRow = -1;
+    let minCol = Infinity;
+    let maxCol = -1;
+    for (let row = 0; row < this.terminal.rows; row++) {
+      for (let col = 0; col < this.terminal.cols; col++) {
+        const binding = this.terminal.getCellBinding(first + row, col);
+        if (!binding || this.registry.get(binding[0])?.canvas !== record) continue;
+        minRow = Math.min(minRow, row);
+        maxRow = Math.max(maxRow, row);
+        minCol = Math.min(minCol, col);
+        maxCol = Math.max(maxCol, col);
+      }
+    }
+    if (maxRow < 0) return null;
+    return {
+      left: screen.left + minCol * cell.width,
+      top: screen.top + minRow * cell.height,
+      right: screen.left + (maxCol + 1) * cell.width,
+      bottom: screen.top + (maxRow + 1) * cell.height,
+    };
   }
 
   /**

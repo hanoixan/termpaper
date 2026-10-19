@@ -159,4 +159,22 @@ describe('LineFeedHandler', () => {
     u.handler.restoreState(state);
     expect(u.frames()).toHaveLength(1);
   });
+
+  it('gives the window\'s audio pages its content frames, arming them in frame coordinates', () => {
+    let resolver: ((source: MessageEventSource) => any) | null = null;
+    const audio = { addResolver: vi.fn((r: (source: MessageEventSource) => any) => { resolver = r; return { dispose: vi.fn() }; }) };
+    const t = setup();
+    const handler = new LineFeedHandler(t.segments, { send: () => true, isLive: () => true, blobs: new BlobCache() }, audio);
+    handler.handle(message('c;k=1;i=1;h=2', '<p>'), live);
+    const frame = t.frames().slice(-1)[0];
+    const page = resolver!(frame.contentWindow!);
+    expect(page).toBeDefined();
+    expect(resolver!(window)).toBeUndefined();
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+    page.arm({ left: 30, top: 40, right: 54, bottom: 64 });
+    expect(post).toHaveBeenCalledWith({ name: '_audio_arm', data: { left: 30, top: 40, width: 24, height: 24 } }, '*');
+    page.disarm();
+    expect(post).toHaveBeenLastCalledWith({ name: '_audio_disarm' }, '*');
+    handler.dispose();
+  });
 });

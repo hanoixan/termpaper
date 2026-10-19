@@ -158,6 +158,37 @@ describe('canvas pages', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
+
+  it('arming puts the invisible frame under the icon without moving it in the DOM; disarming restores it', () => {
+    const layer = document.createElement('div');
+    document.body.appendChild(layer);
+    const page = createIframePage('<p>', 8, 8, layer);
+    const frame = layer.querySelector('iframe')!;
+    frame.dispatchEvent(new Event('load'));
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const before = frame.style.cssText;
+    page.arm({ left: 10, top: 20, right: 34, bottom: 44 });
+    expect(frame.parentElement).toBe(layer);
+    const s = frame.style;
+    expect([s.position, s.left, s.top, s.width, s.height, s.pointerEvents]).toEqual(['fixed', '10px', '20px', '24px', '24px', 'auto']);
+    expect(layer.style.zIndex).toBe('2147483647');
+    page.arm({ left: 12, top: 20, right: 36, bottom: 44 });
+    expect(s.left).toBe('12px');
+    expect(post.mock.calls.filter((c) => (c[0] as { name: string }).name === '_audio_arm')).toEqual([[{ name: '_audio_arm', data: { fill: true } }, '*']]);
+    page.disarm();
+    expect(frame.style.cssText).toBe(before);
+    expect(layer.style.zIndex).toBe('');
+    expect(post).toHaveBeenLastCalledWith({ name: '_audio_disarm' }, '*');
+  });
+
+  it('an armed page that is destroyed leaves the layer under the terminal again', () => {
+    const layer = document.createElement('div');
+    document.body.appendChild(layer);
+    const page = createIframePage('<p>', 8, 8, layer);
+    page.arm({ left: 0, top: 0, right: 24, bottom: 24 });
+    page.destroy();
+    expect(layer.style.zIndex).toBe('');
+  });
 });
 
 /** The runtime in this window, as a canvas page: OffscreenCanvas and createImageBitmap are stubs. */

@@ -26,6 +26,7 @@ import { openPaneConfig } from './pane-config';
 import { MiniSplit } from './mini-split';
 import { appendAudioSection } from './audio/menu';
 import { getWindowAudio } from './audio/window-audio';
+import { getAudioPages } from './audio/pages';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -364,9 +365,9 @@ export class SplitViewTree {
           realClock,
           getSettings().alwaysAllowContent ? 'y' : 'p',
         );
-        const lineFeed = new LineFeedHandler(segmentManager, protocol);
+        const lineFeed = new LineFeedHandler(segmentManager, protocol, getAudioPages());
         protocol.addHandler(lineFeed);
-        const canvas = attachCanvasMode(terminal, protocol);
+        const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages());
         webglAddon?.setTextureProvider(canvas.provider);
 
         const resizePty = () => {

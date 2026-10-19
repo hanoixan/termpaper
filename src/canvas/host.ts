@@ -1,3 +1,4 @@
+import type { Rect } from '../audio/speaker';
 import type { CanvasRef } from './registry';
 
 export type CanvasState = 'live' | 'frozen' | 'discarded';
@@ -19,6 +20,9 @@ export interface PageHandle {
   readonly element: HTMLElement | null;
   /** Give the page keyboard focus (RFC 9.11). */
   focus(): void;
+  /** Sound (spec 4.4): put the page's frame, and its unlock DIV, exactly under its 🔊 icon. */
+  arm(icon: Rect): void;
+  disarm(): void;
 }
 
 export type PageFactory = (html: string, width: number, height: number, layer: HTMLElement) => PageHandle;
@@ -148,6 +152,12 @@ export class CanvasHost {
     if (record.state !== 'live' || !record.page) return null;
     record.page.focus();
     return record.page.element;
+  }
+
+  /** The live canvas whose page posted from `source`, if any. */
+  recordFor(source: MessageEventSource): CanvasRecord | undefined {
+    for (const record of this.records) if (record.state === 'live' && record.page?.window === source) return record;
+    return undefined;
   }
 
   freeze(record: CanvasRecord, reason: FreezeReason): void {

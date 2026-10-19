@@ -1,3 +1,4 @@
+import type { AudioPage, AudioPages } from '../../audio/pages';
 import { FRAME_ALLOW } from '../../audio/policy';
 import { SegmentManager } from '../../segment-manager';
 import { TERMPAPER_RUNTIME } from '../page-runtime';
@@ -30,10 +31,13 @@ export class LineFeedHandler implements Handler {
   private items = new Map<string, ContentItem>();
   private nextId = 0;
   private onMessage = (event: MessageEvent) => this.pageMessage(event);
+  private readonly audioResolver: { dispose(): void } | undefined;
 
-  constructor(private segments: SegmentManager, private ctx: HandlerContext) {
+  constructor(private segments: SegmentManager, private ctx: HandlerContext, audio?: Pick<AudioPages, 'addResolver'>) {
     segments.onRemoved = (id) => this.removedByTerminal(id);
     window.addEventListener('message', this.onMessage);
+    // Sound (spec 4.4): this pane's content frames, their areas, and where to arm them.
+    this.audioResolver = audio?.addResolver((source) => this.audioPage(source));
   }
 
   handle(msg: DecodedMessage, scope: Scope): void {
@@ -59,6 +63,7 @@ export class LineFeedHandler implements Handler {
   }
 
   dispose(): void {
+    this.audioResolver?.dispose();
     window.removeEventListener('message', this.onMessage);
     for (const id of [...this.items.keys()]) this.segments.removeIframe(id, false);
     this.items.clear();
@@ -148,5 +153,24 @@ export class LineFeedHandler implements Handler {
   private find(scope: Scope, index: number): ContentItem | undefined {
     for (const item of this.items.values()) if (item.scope === scope && item.index === index) return item;
     return undefined;
+  }
+
+  private audioPage(source: MessageEventSource): AudioPage | undefined {
+    const item = [...this.items.values()].find((i) => i.element.contentWindow === source);
+    if (!item) return undefined;
+    const element = item.element;
+    return {
+      area: () => element.getBoundingClientRect(),
+      viewport: () => (element.closest('.xterm-screen') as HTMLElement | null)?.getBoundingClientRect() ?? null,
+      // The runtime places its DIV in the frame's own coordinates.
+      arm: (icon) => {
+        const frame = element.getBoundingClientRect();
+        element.contentWindow?.postMessage({
+          name: '_audio_arm',
+          data: { left: icon.left - frame.left, top: icon.top - frame.top, width: icon.right - icon.left, height: icon.bottom - icon.top },
+        }, '*');
+      },
+      disarm: () => element.contentWindow?.postMessage({ name: '_audio_disarm' }, '*'),
+    };
   }
 }

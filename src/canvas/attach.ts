@@ -1,4 +1,5 @@
 import type { Terminal } from '@xterm/xterm';
+import type { AudioPages } from '../audio/pages';
 import { CanvasHandler } from '../protocol/handlers/canvas';
 import type { PaneProtocol } from '../protocol/pane-protocol';
 import type { PageFactory } from './host';
@@ -26,6 +27,7 @@ export function attachCanvasMode(
   terminal: Terminal,
   protocol: PaneProtocol,
   factory: PageFactory = createIframePage,
+  audio?: Pick<AudioPages, 'addResolver'>,
 ): CanvasMode {
   const layer = document.createElement('div');
   layer.className = 'canvas-pages';
@@ -43,8 +45,22 @@ export function attachCanvasMode(
   provider = new TextureProvider(handler.registry);
   const screen = terminal.element?.querySelector<HTMLElement>('.xterm-screen') ?? null;
   if (screen) {
-    router = new InputRouter(terminal, screen, handler.registry, handler.host);
-    handler.own(router);
+    const input = new InputRouter(terminal, screen, handler.registry, handler.host);
+    router = input;
+    handler.own(input);
+    // Sound (spec 4.4): this pane's canvas pages, their areas and their frames to arm.
+    if (audio) {
+      handler.own(audio.addResolver((source) => {
+        const record = handler.host.recordFor(source);
+        if (!record) return undefined;
+        return {
+          area: () => input.areaOf(record),
+          viewport: () => screen.getBoundingClientRect(),
+          arm: (icon) => record.page?.arm(icon),
+          disarm: () => record.page?.disarm(),
+        };
+      }));
+    }
   }
   protocol.addHandler(handler);
   return { handler, provider, router };

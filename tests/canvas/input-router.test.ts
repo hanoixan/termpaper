@@ -273,6 +273,16 @@ describe('InputRouter (RFC 9.11, spec 3)', () => {
     child.dispatchEvent(new MouseEvent('pointerleave', { clientX: 300, clientY: 300 }));
     expect(t.types()).toEqual(['pointerenter', 'pointermove']);
   });
+
+  it('gives a canvas\'s area: the bounding box of the viewport cells bound to it', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    const other = t.canvas(2, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    expect(t.router.areaOf(a)).toEqual({ left: 20, top: 20, right: 60, bottom: 60 });
+    expect(t.router.areaOf(other)).toBeNull();
+  });
 });
 
 describe('keyboard focus (RFC 9.11, spec 3.3)', () => {

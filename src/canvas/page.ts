@@ -51,6 +51,17 @@ export function createIframePage(html: string, width: number, height: number, la
   // (a program sends cv and then bl or x at once; review focus 2).
   let loaded = false;
   const queued: unknown[] = [];
+  // Sound (spec 4.4): while the page's icon is shown, the invisible frame sits
+  // exactly under it, so the user's click lands in the page itself. It is
+  // restyled, never moved in the DOM: moving a frame reloads it.
+  let restore: string | null = null;
+  const send = (message: unknown) => {
+    if (loaded) iframe.contentWindow?.postMessage(message, '*');
+    else queued.push(message);
+  };
+  const settleLayer = () => {
+    if (!layer.querySelector('iframe[data-armed]')) layer.style.zIndex = '';
+  };
   iframe.addEventListener('load', () => {
     loaded = true;
     iframe.contentWindow?.postMessage({ name: '_canvas', data: { width, height } }, '*');
@@ -73,9 +84,28 @@ export function createIframePage(html: string, width: number, height: number, la
       iframe.focus();
       iframe.contentWindow?.focus();
     },
-    post: (message) => {
-      if (loaded) iframe.contentWindow?.postMessage(message, '*');
-      else queued.push(message);
+    post: send,
+    arm: (icon) => {
+      if (restore === null) {
+        restore = iframe.style.cssText;
+        iframe.dataset.armed = '';
+        send({ name: '_audio_arm', data: { fill: true } });
+      }
+      Object.assign(iframe.style, {
+        position: 'fixed', inset: 'auto',
+        left: `${icon.left}px`, top: `${icon.top}px`,
+        width: `${icon.right - icon.left}px`, height: `${icon.bottom - icon.top}px`,
+        pointerEvents: 'auto', zIndex: '2147483647',
+      });
+      layer.style.zIndex = '2147483647';
+    },
+    disarm: () => {
+      if (restore === null) return;
+      iframe.style.cssText = restore;
+      restore = null;
+      delete iframe.dataset.armed;
+      settleLayer();
+      send({ name: '_audio_disarm' });
     },
     frame: (data) => {
       if (!isBitmap(data)) return;
@@ -104,6 +134,7 @@ export function createIframePage(html: string, width: number, height: number, la
     },
     destroy: () => {
       iframe.remove();
+      settleLayer();
       // Frees the backing store now, not at garbage collection.
       surface.width = surface.height = 0;
     },
