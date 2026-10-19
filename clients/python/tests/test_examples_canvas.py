@@ -231,3 +231,54 @@ def test_start_explains_when_the_terminal_stops_answering_after_allow(monkeypatc
         _common.start()
     assert exited.value.code == 1
     assert "stopped answering" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name, sent", [
+    ("paint.py", ";in"),
+    ("blob_image.py", "bl;"),
+    ("draw_html.py", "drawHTML"),
+    ("sound.py", "c;"),
+])
+def test_the_b2_live_scripts_run(monkeypatch, name, sent):
+    """Each B2 live-check script starts, sends what it should, and waits (spec 6.3)."""
+    monkeypatch.setattr(sys, "argv", [name])
+    term, _ = run_script(monkeypatch, name)
+    payloads = [b + " " + _decoded(b) for b in term.bodies]
+    if name == "sound.py":  # every message body contains "c;" somewhere; the content message starts with it
+        assert any(b.startswith("c;") for b in term.bodies), term.bodies
+        assert any("AudioContext" in p for p in payloads)
+    else:
+        assert any(sent in p for p in payloads), term.bodies
+
+
+def test_video_script_sends_the_given_file_as_a_blob(monkeypatch, tmp_path):
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"not really a video")
+    monkeypatch.setattr(sys, "argv", ["video.py", str(clip)])
+    term, _ = run_script(monkeypatch, "video.py")
+    assert any(b.startswith("bl;") and ";t=video/mp4" in b for b in term.bodies), term.bodies
+
+
+def test_video_script_says_so_when_the_file_is_missing(monkeypatch, tmp_path):
+    terms = []
+    original = Recorder.__init__
+
+    def remember(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        terms.append(self)
+    monkeypatch.setattr(Recorder, "__init__", remember)
+    monkeypatch.setattr(sys, "argv", ["video.py", str(tmp_path / "nope.mp4")])
+    with pytest.raises(SystemExit) as exited:
+        run_script(monkeypatch, "video.py")
+    assert exited.value.code == 1
+    assert "Video file not found" in terms[0].raw
+
+
+def _decoded(body):
+    """A message body's payload, decoded when it is Base64 text."""
+    import base64
+    _, _, payload = body.partition(":")
+    try:
+        return base64.b64decode(payload).decode("utf-8", "replace")
+    except ValueError:
+        return ""

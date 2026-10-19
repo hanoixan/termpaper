@@ -1,4 +1,4 @@
-# Canvas address mode visual checks (sub-project B1)
+# Canvas address mode visual checks (sub-projects B1 and B2)
 
 Run each script inside Termpaper, with no arguments: `python examples\canvas\<name>.py`. Each prints a line starting `EXPECT:` saying what you should see. Outside Termpaper (no handshake reply) a script says so and exits. If Termpaper asks whether to allow content, a script waits until you click Allow on the bar (Deny makes it exit).
 
@@ -10,6 +10,11 @@ Run each script inside Termpaper, with no arguments: `python examples\canvas\<na
 | `nine_canvases.py` | 9.8 | Nine numbered coloured bars appear one by one, half a second apart so each draws first. When bar 9 appears, bar 1 freezes showing its last frame (limit of 8 live canvases); 2 to 9 animate. Press Ctrl+C to end (Enter is not read: a handshake scope drops keyboard input). |
 | `zoom_seams.py` | 9.7.5 | Static fine checkerboard, red diagonals, 1 px green grid. Ctrl+wheel to zoom and change the font size in Settings: no gaps, dark or light lines, or uneven grid lines between cells. |
 | `select_copy.py` | 9.4, 9.7.4 | Three image bands with the glyphs hidden (`nf`). Selecting across them shows the highlight over the image; copy and paste gives exactly the three lines printed under `EXPECTED COPY:`. |
+| `paint.py` | 9.11 | Drawing with the mouse; typing after a click (an IME too); Escape gives the keyboard back; Shift-drag selects the text under the picture; wheel squares; presses still reach the page with vim's `mouse=a` in the same pane. |
+| `blob_image.py` | 9.9 | A gradient picture sent as a blob. After a rebuild (WSL: Ctrl+Z, wait, `fg`) the line under it counts one more reference and no more data. |
+| `video.py` | 9.9, 9.10 | A video file playing muted in a 40 x 12 block, with no `frame-error`. Defaults to `C:\Users\Sean\Downloads\Big_Buck_Bunny_720_10s_5MB.mp4` (not in the repository; it has no audio track); give another .mp4 or .webm as the argument. Prints a message if the file is missing. |
+| `draw_html.py` | 9.10 | A styled sentence drawn by `termpaper.drawHTML`. |
+| `sound.py` | 9.10 (B.3) | The sound checklist it prints, using an in-page Web Audio tone (440 Hz canvas page, 660 Hz line feed content): silent pages, an icon per page that follows scrolling, a click unlocks one page, Mute Window Audio, new windows start muted, unlocking with Termpaper partly covered. |
 
 **Rebuilds.** If the scope has to be rebuilt while a script runs (it lapsed, a message was lost, or content was allowed again mid-run), the client replays the canvases and textures. `animate.py` and `nine_canvases.py` then draw their cells again in place, moving the cursor back up over what they drew; `die_mid_run.py` reopens its draw run. That needs the pane tall enough to show the drawing and the line under it: about 10 rows for `animate.py`, about 20 for `nine_canvases.py`. In a shorter pane the redraw lands too high. A rebuild also recreates all nine of `nine_canvases.py`'s canvases at once, so bar 1 may then freeze before drawing and stay blank.
 
