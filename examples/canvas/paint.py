@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""Input to an interactive texture (RFC 9.11): draw with the mouse, type, Shift-drag to select."""
-from _common import page, start, wait, write
+"""Input to an interactive texture (RFC 9.11): draw with the mouse, type, Shift-drag to select.
+
+With --mouse the script also turns on mouse reporting, so presses outside the picture reach it."""
+import re
+import sys
+
+from _common import DRY_RUN, page, start, wait, write
 
 ROWS, COLS = 10, 60
 
@@ -38,9 +43,33 @@ print("EXPECT: a dark area with a line of blue instructions. Drag in it: a yello
 print("Click it, then type (with an IME too, if you have one): the letters appear at its bottom, and a thin outline shows the page has the keyboard.")
 print("Escape gives the keyboard back to the shell. Shift-drag over the area selects the dots under it (text), not the picture.")
 print("Wheel over it: a green (up) or red (down) square at its right.")
-print("Then run a program with mouse reporting in this pane (vim, :set mouse=a) over the area: presses on it still go to the page.")
+print("With --mouse, mouse reporting is on: presses on the picture still draw (they go to the page, no report printed),")
+print("while presses on the plain cells around it print 'program got mouse press at row,col' (they go to this program). Shift-drag still selects.")
+MOUSE_ON, MOUSE_OFF = "\x1b[?1000h\x1b[?1006h", "\x1b[?1000l\x1b[?1006l"
+SGR_PRESS = re.compile(r"\x1b\[<(\d+);(\d+);(\d+)M")
+mouse = "--mouse" in sys.argv[1:]
+
 tp.canvas(1, PAGE, 640, 240)
 tp.texture(1, 1, rows=ROWS, cols=COLS, scale="stretch", interactive=True, no_fg=True)
 with tp.drawing(1):
     write("\n".join("." * COLS for _ in range(ROWS)) + "\n")
-wait(tp)
+if mouse and not DRY_RUN:
+    pending = ""
+
+    def report(ch: str) -> None:
+        """Read the SGR mouse reports the terminal sends for presses it keeps for this program."""
+        global pending
+        pending = (pending + ch)[-32:]
+        found = SGR_PRESS.search(pending)
+        if found:
+            pending = ""
+            print(f"program got mouse press at {found.group(3)},{found.group(2)}", flush=True)
+
+    tp.on_input(report)
+try:
+    if mouse:
+        write(MOUSE_ON)
+    wait(tp)
+finally:
+    if mouse:
+        write(MOUSE_OFF)

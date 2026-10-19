@@ -1,8 +1,9 @@
 """Reads SOH-framed Termpaper messages from stdin (RFC 2.2, 2.4).
 
 A handshake scope needs stdin in raw mode: line input and echo off, so
-messages arrive whole and are not echoed. Keyboard input outside frames is
-dropped: programs that use the protocol take their input from their pages.
+messages arrive whole and are not echoed. Input outside frames is
+dropped unless a program asks for it (on_text); programs that use the protocol
+otherwise take their input from their pages.
 """
 from __future__ import annotations
 
@@ -16,8 +17,9 @@ HEADER = "1338;"
 
 
 class StdinReader:
-    def __init__(self, on_frame: Callable[[str], None], stdin=None):
+    def __init__(self, on_frame: Callable[[str], None], stdin=None, on_text: Callable[[str], None] | None = None):
         self._on_frame = on_frame
+        self._on_text = on_text
         self._stdin = stdin
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -137,6 +139,8 @@ class StdinReader:
                     state = "text"
             elif ch == "\x01":
                 state, header = "header", ""
+            elif self._on_text is not None:
+                self._on_text(ch)  # input outside frames, for a program that asked for it
 
     def _deliver(self, body: str) -> None:
         try:

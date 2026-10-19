@@ -282,3 +282,31 @@ def _decoded(body):
         return base64.b64decode(payload).decode("utf-8", "replace")
     except ValueError:
         return ""
+
+
+def test_paint_mouse_turns_reporting_on_reads_reports_and_turns_it_off(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["paint.py", "--mouse"])
+
+    def press(tp, term):
+        for ch in "\x1b[<0;12;5M":
+            tp._text(ch)
+
+    term, _ = run_script(monkeypatch, "paint.py", on_wait=press)
+    on, off = "\x1b[?1000h\x1b[?1006h", "\x1b[?1000l\x1b[?1006l"
+    assert term.raw.index(on) < term.raw.index("program got mouse press at 5,12") < term.raw.index(off)
+
+
+def test_paint_without_mouse_leaves_reporting_alone(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["paint.py"])
+    term, _ = run_script(monkeypatch, "paint.py")
+    assert "\x1b[?1000" not in term.raw
+
+
+def test_the_reader_passes_text_outside_frames_to_on_text():
+    import io
+    from termpaper.stdin_reader import StdinReader
+    got = []
+    reader = StdinReader(lambda body: got.append(("frame", body)), stdin=io.StringIO("ab\x011338;x\x07c"), on_text=lambda ch: got.append(ch))
+    reader.start()
+    reader._thread.join(2)
+    assert got == ["a", "b", ("frame", "x"), "c"]

@@ -557,7 +557,7 @@ class Termpaper:
 
     def _ensure_reader(self) -> None:
         if self._reader is None:
-            self._reader = StdinReader(self._frame, stdin=self._stdin)
+            self._reader = StdinReader(self._frame, stdin=self._stdin, on_text=self._text)
             self._reader.start()
 
     def _handle(self) -> str:
@@ -580,6 +580,16 @@ class Termpaper:
         if pending:
             pending[1].append(keys)
             pending[0].set()
+
+    def on_input(self, fn: Callable[[str], None] | None) -> None:
+        """Receive each character the terminal sends outside Termpaper messages (for example
+        mouse reports a program turned on), one at a time, from the reader thread. None stops."""
+        self._input_cb = fn
+
+    def _text(self, ch: str) -> None:
+        fn = getattr(self, "_input_cb", None)
+        if fn is not None:
+            fn(ch)
 
     def _frame(self, body: str) -> None:
         parsed = parse(body)
