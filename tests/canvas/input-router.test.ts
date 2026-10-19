@@ -166,4 +166,111 @@ describe('InputRouter (RFC 9.11, spec 3)', () => {
     t.fire('pointerdown', 33, 45);
     expect(t.posted).toEqual([]);
   });
+
+  it('keeps the compatibility mouse events of routed points from xterm', () => {
+    const t = setup();
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    parent.appendChild(t.screen);
+    const seen: string[] = [];
+    for (const type of ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
+      parent.addEventListener(type, (e) => seen.push(`${type} ${(e as MouseEvent).clientX}`));
+    }
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    t.fire('mousemove', 33, 45); // over an interactive cell: routed, so stopped
+    t.fire('mousemove', 5, 5); // an ordinary cell
+    t.fire('mousemove', 33, 45, { shiftKey: true }); // Shift: a text selection
+    t.fire('mousemove', 34, 45, { buttons: 1 }); // a drag that began elsewhere
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    for (const type of ['mousedown', 'mousemove', 'mouseup']) t.fire(type, 500, 400);
+    t.fire('pointerup', 500, 400);
+    t.fire('mouseup', 500, 400);
+    t.fire('click', 500, 400);
+    t.fire('dblclick', 500, 400); // after a second click on the page
+    t.fire('contextmenu', 33, 45);
+    t.fire('pointerdown', 5, 5);
+    for (const type of ['mousedown', 'mouseup', 'click']) t.fire(type, 5, 5);
+    expect(seen).toEqual(['mousemove 5', 'mousemove 33', 'mousemove 34', 'mousedown 5', 'mouseup 5', 'click 5']);
+  });
+
+  it('ends a capture whose pointer capture was lost, cancelling the drag on the page', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    t.fire('lostpointercapture', 33, 45);
+    expect(t.types()).toEqual(['pointerenter', 'pointerdown', 'pointercancel', 'pointerleave']);
+    expect(t.fire('pointerdown', 5, 5).defaultPrevented).toBe(false);
+    expect(t.posted.length).toBe(4);
+  });
+
+  it('ends a stale capture when its pointer is pressed again, then routes the press', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    t.fire('pointerdown', 33, 45, { buttons: 1 }); // its release was never seen
+    expect(t.fire('pointerdown', 5, 5).defaultPrevented).toBe(false);
+    expect(t.types()).toEqual(['pointerenter', 'pointerdown', 'pointercancel', 'pointerleave']);
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    t.fire('pointerdown', 34, 45, { buttons: 1 });
+    expect(t.types().slice(4)).toEqual(['pointerenter', 'pointerdown', 'pointercancel', 'pointerdown']);
+  });
+
+  it('releases the pointer capture when disposed', () => {
+    const t = setup();
+    Object.assign(t.screen, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn() });
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    expect(t.screen.setPointerCapture).toHaveBeenCalledWith(1);
+    t.router.dispose();
+    expect(t.screen.releasePointerCapture).toHaveBeenCalledWith(1);
+  });
+
+  it('maps a captured drag over the pressed texture\'s tiles into the tile they repeat, and clamps it past them without wrapping', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true, edges: 'tc' });
+    const handle = t.registry.lookup(1, 1)!.handle;
+    // Two tiles side by side: columns 2–9, offsets 0–7.
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 8; c++) t.bindings.set(`${1 + r},${2 + c}`, [handle, r, c]);
+    t.fire('pointerdown', 73, 45, { buttons: 1 }); // the second tile: offset 5, (13, 25)
+    t.fire('pointermove', 33, 45, { buttons: 1 }); // the first tile, same pixel
+    t.fire('pointermove', 150, 45, { buttons: 1 }); // past the right tile: the canvas's right edge
+    t.fire('pointermove', 5, 45, { buttons: 1 }); // left of the left tile: its left edge
+    t.fire('pointermove', 73, 300, { buttons: 1 }); // below the pressed tile: its bottom edge
+    expect(t.posted.slice(1).map((p) => [p.data.type, p.data.x, p.data.y])).toEqual([
+      ['pointerdown', 13, 25], ['pointermove', 13, 25], ['pointermove', 40, 25], ['pointermove', 0, 25], ['pointermove', 13, 40],
+    ]);
+  });
+
+  it('leaves a move with a button held, but no press on a page, to xterm', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    const e = t.fire('pointermove', 33, 45, { buttons: 1 });
+    expect(t.types()).toEqual([]);
+    expect(e.defaultPrevented).toBe(false);
+  });
+
+  it('takes enter and leave only for the screen itself, not its descendants', () => {
+    const t = setup();
+    const child = document.createElement('div');
+    t.screen.appendChild(child);
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    const enter = new MouseEvent('pointerenter', { clientX: 33, clientY: 45 });
+    child.dispatchEvent(enter);
+    expect(t.types()).toEqual([]);
+    t.fire('pointermove', 33, 45);
+    child.dispatchEvent(new MouseEvent('pointerleave', { clientX: 300, clientY: 300 }));
+    expect(t.types()).toEqual(['pointerenter', 'pointermove']);
+  });
 });

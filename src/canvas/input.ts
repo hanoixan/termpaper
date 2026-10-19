@@ -72,13 +72,18 @@ interface Capture {
   record: CanvasRecord;
   def: TextureDef<CanvasRecord>;
   pointerId: number;
-  /** Added to a client point, gives the point in the pressed texture's unwrapped rectangle. */
+  /** Added to a client point, gives the point in the rectangle of the tile pressed (the rectangle itself when not tiled). */
   base: [number, number];
   cellW: number;
   cellH: number;
+  /** The last point delivered, for the pointercancel that ends a lost or stale capture. */
+  last: [number, number];
 }
 
-const ROUTED = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerenter', 'pointerleave', 'wheel'] as const;
+const ROUTED = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerenter', 'pointerleave', 'wheel', 'lostpointercapture'] as const;
+
+/** The mouse events a browser fires alongside pointer events, which xterm selects, reports motion and hovers links with. */
+const COMPAT = ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu'] as const;
 
 const pointerIdOf = (e: RoutedEvent) => (typeof e.pointerId === 'number' ? e.pointerId : 1);
 
@@ -86,14 +91,19 @@ const pointerIdOf = (e: RoutedEvent) => (typeof e.pointerId === 'number' ? e.poi
  * Input to interactive textures for one pane (RFC 9.11, spec 3). It listens on
  * the terminal's screen element in the capture phase, before xterm's own
  * handlers. Events over interactive cells of live canvases go to their pages
- * as `_input` and stop there (preventDefault on pointerdown also stops the
- * mouse events xterm selects and reports with). Everything else, and anything
- * with Shift held (a text selection, spec 3.4), is left to xterm.
+ * as `_input` and stop there, and so do the compatibility mouse events of the
+ * same points. Everything else is left to xterm: anything with Shift held (a
+ * text selection, spec 3.4), and moves with a button held that began elsewhere.
  */
 export class InputRouter {
   private capture: Capture | null = null;
   private hover: { record: CanvasRecord; point: [number, number] } | null = null;
+  /** The last press went to a page (or a gap left by fit): its mouseup and click are not xterm's. */
+  private pressed = false;
   private readonly onEvent = (event: Event) => this.route(event as RoutedEvent);
+  private readonly onMouse = (event: Event) => {
+    if (this.routes(event as MouseEvent)) this.consume(event);
+  };
 
   constructor(
     private readonly terminal: InputTerminal,
@@ -102,6 +112,7 @@ export class InputRouter {
     private readonly host: InputHost,
   ) {
     for (const type of ROUTED) screen.addEventListener(type, this.onEvent, { capture: true, passive: false });
+    for (const type of COMPAT) screen.addEventListener(type, this.onMouse, { capture: true });
   }
 
   /** A canvas froze: it takes no more input (RFC 9.11). */
@@ -112,42 +123,72 @@ export class InputRouter {
 
   dispose(): void {
     for (const type of ROUTED) this.screen.removeEventListener(type, this.onEvent, { capture: true });
-    this.capture = null;
+    for (const type of COMPAT) this.screen.removeEventListener(type, this.onMouse, { capture: true });
+    this.endCapture();
     this.hover = null;
   }
 
   private route(e: RoutedEvent): void {
     switch (e.type) {
       case 'pointerdown': return this.down(e);
-      case 'pointermove':
-      case 'pointerenter': return this.move(e);
+      case 'pointermove': return this.move(e);
+      // Enter and leave do not bubble, but a capture listener sees them for every descendant too.
+      case 'pointerenter': if (e.target === this.screen) this.move(e); return;
+      case 'pointerleave': if (e.target === this.screen && !this.capture) this.leave(e); return;
       case 'pointerup':
       case 'pointercancel': return this.up(e);
-      case 'pointerleave': if (!this.capture) this.leave(e); return;
       case 'wheel': return this.wheel(e);
+      case 'lostpointercapture':
+        // Capture taken away without a release (a lost pointerup): end it rather than keep the pane's input.
+        if (this.capture && pointerIdOf(e) === this.capture.pointerId) {
+          this.cancel(e);
+          this.leave(e);
+        }
+    }
+  }
+
+  /** Whether a compatibility mouse event belongs to a point the router routes, or routed. */
+  private routes(e: MouseEvent): boolean {
+    if (this.capture) return true;
+    switch (e.type) {
+      case 'mousemove': return e.buttons === 0 && !e.shiftKey && this.target(e) !== null;
+      case 'mousedown': return !e.shiftKey && this.target(e) !== null;
+      case 'contextmenu': return this.pressed || (!e.shiftKey && this.target(e) !== null);
+      default: return this.pressed; // mouseup, click, dblclick, auxclick: they follow the last press
     }
   }
 
   private down(e: RoutedEvent): void {
     if (this.capture) {
-      // Another pointer while one is captured: the captured page keeps the input.
-      this.consume(e);
-      return;
+      if (pointerIdOf(e) !== this.capture.pointerId) {
+        // Another pointer while one is captured: the captured page keeps the input.
+        this.consume(e);
+        return;
+      }
+      // The captured pointer pressed again: its release was lost. End the stale capture, then route the press.
+      this.cancel(e);
     }
-    if (e.shiftKey) return; // Shift starts a text selection (spec 3.4)
-    const target = this.target(e);
+    const target = e.shiftKey ? null : this.target(e); // Shift starts a text selection (spec 3.4)
+    this.pressed = target !== null;
+    if (!target?.point) this.leave(e);
     if (!target) return;
     this.consume(e);
     if (!target.point) return; // a gap left by fit: not delivered
     this.enter(target.record, target.point, e);
-    const { hit, binding } = target;
+    const { def, hit, binding } = target;
+    // The pressed point in the texture's unwrapped rectangle, moved into the tile pressed on a tiled axis.
+    let px = binding[2] * hit.width + hit.x;
+    let py = binding[1] * hit.height + hit.y;
+    if (def.edges[0] === 't') px = wrapAxis(px, def.cols * hit.width, 't');
+    if (def.edges[1] === 't') py = wrapAxis(py, def.rows * hit.height, 't');
     this.capture = {
       record: target.record,
-      def: target.def,
+      def,
       pointerId: pointerIdOf(e),
-      base: [binding[2] * hit.width + hit.x - e.clientX, binding[1] * hit.height + hit.y - e.clientY],
+      base: [px - e.clientX, py - e.clientY],
       cellW: hit.width,
       cellH: hit.height,
+      last: target.point,
     };
     try {
       this.screen.setPointerCapture?.(pointerIdOf(e));
@@ -164,6 +205,8 @@ export class InputRouter {
       this.send(this.capture.record, 'pointermove', this.capturedPoint(e), e);
       return;
     }
+    // A button held without a press on a page: a selection or drag that began elsewhere is xterm's.
+    if (e.buttons) return;
     const target = e.shiftKey ? null : this.target(e);
     if (!target?.point) {
       this.leave(e);
@@ -211,11 +254,27 @@ export class InputRouter {
     return { record: def.canvas, def, hit, binding, point };
   }
 
-  /** A captured pointer, through the pressed texture's geometry even outside its cells, clamped to the canvas. */
+  /**
+   * A captured pointer. Over the pressed texture's cells it maps as an
+   * uncaptured one does (a tiled cell into the tile it repeats; a gap left by
+   * fit to the nearest source edge). Outside them the pressed tile's placement
+   * is extended without wrapping, and the point clamped to the canvas, so a
+   * drag past the texture stops at its edge.
+   */
   private capturedPoint(e: RoutedEvent): [number, number] {
     const c = this.capture!;
-    const [x, y] = canvasPoint(c.def, e.clientX + c.base[0], e.clientY + c.base[1], c.cellW, c.cellH, true)!;
-    return [clamp(x, 0, c.record.width), clamp(y, 0, c.record.height)];
+    const { def } = c;
+    const hit = this.terminal.cellAt(e.clientX, e.clientY);
+    const binding = hit && this.terminal.getCellBinding(hit.line, hit.col);
+    let point: [number, number];
+    if (hit && binding && binding[0] === def.handle) {
+      point = canvasPoint(def, binding[2] * hit.width + hit.x, binding[1] * hit.height + hit.y, hit.width, hit.height, true)!;
+    } else {
+      const place = placement(def.cols * c.cellW, def.rows * c.cellH, def.w, def.h, def.scale, def.justify);
+      point = [def.x + (e.clientX + c.base[0] - place.ox) / place.sx, def.y + (e.clientY + c.base[1] - place.oy) / place.sy];
+    }
+    c.last = [clamp(point[0], 0, c.record.width), clamp(point[1], 0, c.record.height)];
+    return c.last;
   }
 
   private endCapture(): void {
@@ -227,6 +286,13 @@ export class InputRouter {
     } catch {
       // Not captured (a synthetic event), or already released.
     }
+  }
+
+  /** End the capture where the page last saw the pointer: a pointercancel at the last point delivered. */
+  private cancel(e: RoutedEvent): void {
+    const capture = this.capture!;
+    this.endCapture();
+    this.send(capture.record, 'pointercancel', capture.last, e);
   }
 
   private enter(record: CanvasRecord, point: [number, number], e: RoutedEvent): void {
