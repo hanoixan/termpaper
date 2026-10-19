@@ -431,3 +431,9 @@ def test_disappear_shows_both_pages_with_l_r_and_ends_its_scope(monkeypatch):
     assert any(b.startswith("x;k=1;i=0:") for b in term.bodies)  # the progress
     assert term.bodies[-1] == "sc;k=1;x"
     assert term.raw.endswith("done\r\n")
+
+
+def test_the_canvas_readme_and_scripts_have_no_control_characters():
+    for name in ("README.md", "disappear.py", "_common.py"):
+        text = (CANVAS / name).read_text(encoding="utf-8")
+        assert not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text), name
