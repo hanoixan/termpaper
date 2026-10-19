@@ -294,6 +294,29 @@ fn finish_self_test(
     Ok(())
 }
 
+/// Commands that act as the user exist only in a --self-test run.
+fn self_test_only(args: &Args) -> Result<(), String> {
+    if args.self_test.is_some() {
+        Ok(())
+    } else {
+        Err("only in a --self-test run".into())
+    }
+}
+
+/// Self-test only: a real (trusted) click at a point of this window, in CSS pixels (spec 6.2, audioUnlock).
+#[tauri::command]
+fn self_test_click(window: tauri::WebviewWindow, state: tauri::State<LaunchArgs>, x: f64, y: f64) -> Result<(), String> {
+    self_test_only(&state.0)?;
+    audio::click(&window, x, y)
+}
+
+/// Self-test only: a real (trusted) Escape key press in this window (pointerInput).
+#[tauri::command]
+fn self_test_escape(window: tauri::WebviewWindow, state: tauri::State<LaunchArgs>) -> Result<(), String> {
+    self_test_only(&state.0)?;
+    audio::press_escape(&window)
+}
+
 /// For a --self-test run, write the report and return the status to exit with:
 /// 0 passed, 1 failed, 2 the report could not be written. None when the app was
 /// not started with --self-test.
@@ -416,6 +439,8 @@ pub fn run() {
             read_image_base64,
             get_launch_args,
             finish_self_test,
+            self_test_click,
+            self_test_escape,
             audio::window_audio_state,
             audio::set_window_muted,
             audio::watch_window_audio,
@@ -468,6 +493,12 @@ mod tests {
         let path = std::env::temp_dir().join(format!("termpaper-{name}-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    #[test]
+    fn self_test_click_works_only_in_a_self_test_run() {
+        assert!(self_test_only(&Args::default()).is_err());
+        assert!(self_test_only(&Args { self_test: Some("canvas".into()), ..Args::default() }).is_ok());
     }
 
     #[test]

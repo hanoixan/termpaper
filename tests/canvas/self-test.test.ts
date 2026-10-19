@@ -36,6 +36,11 @@ describe('SUITES', () => {
     for (const name of ['drawHtml', 'blobImage', 'blobVideo', 'pointerInput']) expect(names).toContain(name);
   });
 
+  it('includes the sound scenes', () => {
+    const names = SUITES.canvas.map((s) => s.name);
+    for (const name of ['audioBlocked', 'audioUnlock']) expect(names).toContain(name);
+  });
+
   it('names every scene with a fixed string, unique within its suite, that minification cannot change', () => {
     const source = readFileSync(resolve(__dirname, '../../src/canvas/self-test/index.ts'), 'utf8');
     for (const scenes of Object.values(SUITES)) {

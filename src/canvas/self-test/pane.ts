@@ -1,8 +1,10 @@
 import type { Terminal } from '@xterm/xterm';
 import type { WebglAddon } from '@xterm/addon-webgl';
 import type { AudioPages } from '../../audio/pages';
+import { LineFeedHandler } from '../../protocol/handlers/line-feed';
 import { PaneProtocol } from '../../protocol/pane-protocol';
 import { encodeBase64Utf8 } from '../../protocol/wire';
+import { SegmentManager } from '../../segment-manager';
 import { attachCanvasMode, CanvasMode } from '../attach';
 import { nextFrames, readCanvasPixels, rendererCanvas } from './pixels';
 import { makeTestTerminal, write } from './smoke';
@@ -21,6 +23,8 @@ export interface PaneOptions {
   handshake?: boolean;
   /** The window's audio pages, for the sound scenes. */
   audio?: AudioPages;
+  /** Also take line feed content (RFC 8), as a real pane does. */
+  lineFeed?: boolean;
 }
 
 export interface TestPane {
@@ -66,6 +70,12 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
   });
   const canvas = attachCanvasMode(terminal, protocol, undefined, options.audio);
   webgl.setTextureProvider(canvas.provider);
+  let segments: SegmentManager | null = null;
+  if (options.lineFeed) {
+    segments = new SegmentManager(host);
+    segments.init(terminal);
+    protocol.addHandler(new LineFeedHandler(segments, protocol, options.audio));
+  }
   let k = KEY;
   let beat: ReturnType<typeof setInterval> | null = null;
   const feed = async (text: string) => {
@@ -121,6 +131,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     dispose: () => {
       if (beat !== null) clearInterval(beat);
       protocol.dispose();
+      segments?.dispose();
       terminal.dispose();
       host.remove();
     },

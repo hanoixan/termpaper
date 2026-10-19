@@ -12,6 +12,7 @@ import { tint, glyphBleed, noForeground, animatedGlyphs } from './tint';
 import { animateLive, imageMaskDry, imageMaskLive, selectCopyLive } from './scripts';
 import { blobImage, blobVideo, drawHtml } from './pages';
 import { pointerInput } from './pointer';
+import { audioBlocked, audioUnlock } from './audio';
 
 export interface SceneResult {
   name: string;
@@ -53,6 +54,8 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'blobImage', run: blobImage },
     { name: 'blobVideo', run: blobVideo },
     { name: 'pointerInput', run: pointerInput },
+    { name: 'audioBlocked', run: audioBlocked },
+    { name: 'audioUnlock', run: audioUnlock },
   ],
 };
 

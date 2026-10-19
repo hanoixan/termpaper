@@ -1,12 +1,9 @@
+import { invoke } from '@tauri-apps/api/core';
 import { cellMetrics } from '../../cell-metrics';
 import type { SceneResult } from './index';
 import { KEY, makeTestPane, TestPane } from './pane';
 
-/**
- * Black, and yellow 3 × 3 under every press, at the canvas pixel the page is
- * given. An `escape` message from the program presses Escape in the page, as
- * the user would once it has the keyboard (a script cannot type into it).
- */
+/** Black, and yellow 3 × 3 under every press, at the canvas pixel the page is given. */
 const PAINT_PAGE = `<script>termpaper.canvas.then((c) => {
   const g = c.getContext('2d');
   g.fillStyle = 'rgb(0, 0, 0)';
@@ -17,8 +14,7 @@ const PAINT_PAGE = `<script>termpaper.canvas.then((c) => {
     g.fillRect(Math.floor(e.offsetX) - 1, Math.floor(e.offsetY) - 1, 3, 3);
     termpaper.invalidate();
   });
-});
-termpaper.on('escape', () => dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));</script>`;
+});</script>`;
 
 const screenOf = (pane: TestPane) => pane.terminal.element!.querySelector<HTMLElement>('.xterm-screen')!;
 
@@ -54,7 +50,8 @@ const describe = (el: Element | null) => (el ? `${el.tagName.toLowerCase()}${el.
  * mouse events of those presses never reach xterm, whose mouse reporting is
  * on (a program gets no reports for them, but does for a plain cell); and a
  * press gives the page's frame the keyboard (xterm does not take it back on
- * the consumed mousedown), which Escape in the page returns to the terminal.
+ * the consumed mousedown), which a real Escape key press in the page (trusted
+ * input, sent by the OS) returns to the terminal.
  */
 export async function pointerInput(): Promise<SceneResult> {
   const pane = await makeTestPane(60, 12);
@@ -95,8 +92,8 @@ export async function pointerInput(): Promise<SceneResult> {
     const frame = document.activeElement;
     const focusIn = frame instanceof HTMLIFrameElement && frame.contentWindow !== null
       && pane.canvas.handler.host.recordFor(frame.contentWindow)?.page?.element === frame;
-    // Escape in the page gives the keyboard back to the terminal.
-    await pane.send(`x;k=${KEY};v=1`, JSON.stringify({ name: 'escape' }));
+    // A real Escape, pressed in the page, gives the keyboard back to the terminal.
+    await invoke('self_test_escape');
     await pane.settle(200);
     const back = document.activeElement;
     const focusBack = back === pane.terminal.textarea;

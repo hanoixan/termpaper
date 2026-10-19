@@ -160,6 +160,11 @@ export class CanvasHost {
     return undefined;
   }
 
+  /** The live canvases, oldest first. */
+  liveRecords(): CanvasRecord[] {
+    return [...this.records].filter((r) => r.state === 'live');
+  }
+
   freeze(record: CanvasRecord, reason: FreezeReason): void {
     if (record.state !== 'live') return;
     // First, so a page waiting for a blob stops waiting (spec 4.1).

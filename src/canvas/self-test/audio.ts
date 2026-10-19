@@ -1,0 +1,233 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { AudioPages } from '../../audio/pages';
+import type { Rect } from '../../audio/speaker';
+import type { AudioState } from '../../audio/window-audio';
+import { cellMetrics } from '../../cell-metrics';
+import type { CanvasRecord } from '../host';
+import type { SceneResult } from './index';
+import { KEY, makeTestPane, TestPane } from './pane';
+
+/** A looping 440 Hz tone as a WAV data: URL, made in the page (no file). */
+const TONE = `function tone() {
+  const rate = 8000, n = rate, buf = new ArrayBuffer(44 + n * 2), d = new DataView(buf);
+  const s = (o, t) => { for (let i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); };
+  s(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); s(8, 'WAVE'); s(12, 'fmt ');
+  d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+  d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true);
+  s(36, 'data'); d.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) d.setInt16(44 + i * 2, Math.sin(i / rate * 2 * Math.PI * 440) * 3000, true);
+  let bin = '';
+  const b = new Uint8Array(buf);
+  for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]);
+  return 'data:audio/wav;base64,' + btoa(bin);
+}
+function playTone() {
+  const audio = new Audio(tone());
+  audio.loop = true;
+  audio.play();
+}`;
+
+/** An animating canvas that tries to play the tone, unmuted, with no interaction. */
+const CANVAS_PAGE = `<script>${TONE}
+termpaper.canvas.then((c) => {
+  const g = c.getContext('2d');
+  const draw = (t) => {
+    g.fillStyle = 'rgb(40,' + (100 + Math.floor(t / 10) % 100) + ',60)';
+    g.fillRect(0, 0, c.width, c.height);
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+  playTone();
+});</script>`;
+
+/** Line feed content that tries to play the tone, unmuted, with no interaction. */
+const LINE_FEED_PAGE = `<div style="height:100%;background:#203040"></div><script>${TONE}
+playTone();</script>`;
+
+type Kind = 'canvas page' | 'line feed content';
+
+interface SoundPage {
+  kind: Kind;
+  pane: TestPane;
+  /** The page's window, as its messages name it. */
+  source: Window;
+  frame: HTMLIFrameElement;
+  /** The part of the page's area inside the pane's viewport, worked out here from the layout. */
+  visible: Rect;
+  /** A canvas page's record (its frames), for line feed content null. */
+  record: CanvasRecord | null;
+}
+
+const screenOf = (pane: TestPane) => pane.terminal.element!.querySelector<HTMLElement>('.xterm-screen')!;
+
+/**
+ * Each kind of page, with the tone refused, and its area scrolled partly out
+ * of view so that its icon must go by the visible part: a canvas bound to 3
+ * rows × 10 columns at the top, scrolled up 1 row (2 rows show); line feed
+ * content of 6 rows at the top, scrolled up 2 rows (4 show).
+ */
+async function openSoundPage(kind: Kind, audio: AudioPages): Promise<SoundPage> {
+  if (kind === 'canvas page') {
+    const pane = await makeTestPane(60, 12, { audio });
+    await pane.send(`cv;k=${KEY};v=1;w=32;h=32`, CANVAS_PAGE);
+    await pane.send(`td;k=${KEY};t=1;v=1;r=3;c=10`);
+    await pane.send(`dr;k=${KEY};t=1`);
+    await pane.feed('\x1b[12;1H\n');
+    await pane.settle(1000);
+    const record = pane.canvas.handler.host.liveRecords()[0];
+    const frame = record?.page?.element as HTMLIFrameElement | undefined;
+    if (!record || !frame?.contentWindow) throw new Error('no live canvas');
+    const css = cellMetrics(pane.terminal)!;
+    const screen = screenOf(pane).getBoundingClientRect();
+    const visible = { left: screen.left, top: screen.top, right: screen.left + 10 * css.width, bottom: screen.top + 2 * css.height };
+    return { kind, pane, source: frame.contentWindow, frame, visible, record };
+  }
+  const pane = await makeTestPane(60, 12, { audio, lineFeed: true });
+  await pane.send(`c;k=${KEY};i=0;h=6`, LINE_FEED_PAGE);
+  await pane.feed('\x1b[12;1H\n\n');
+  await pane.settle(1000);
+  const frame = screenOf(pane).querySelector('iframe');
+  if (!frame?.contentWindow) throw new Error('no line feed content');
+  const f = frame.getBoundingClientRect();
+  const screen = screenOf(pane).getBoundingClientRect();
+  // Partly scrolled out at the top, as set up: otherwise the check below proves nothing about the visible part.
+  if (!(f.top < screen.top && f.bottom > screen.top)) throw new Error(`content not partly scrolled out: ${f.top}-${f.bottom}, screen from ${screen.top}`);
+  const visible = {
+    left: Math.max(f.left, screen.left), top: Math.max(f.top, screen.top),
+    right: Math.min(f.right, screen.right), bottom: Math.min(f.bottom, screen.bottom),
+  };
+  return { kind, pane, source: frame.contentWindow, frame, visible, record: null };
+}
+
+const until = async (test: () => boolean, ms: number): Promise<boolean> => {
+  const end = performance.now() + ms;
+  while (!test() && performance.now() < end) await new Promise((r) => setTimeout(r, 50));
+  return test();
+};
+
+const KINDS: Kind[] = ['canvas page', 'line feed content'];
+
+/** The run is silent (the user's choice): the window is muted, and IsDocumentPlayingAudio still says when it plays. */
+async function muteWindow(): Promise<AudioState> {
+  const state = await invoke<AudioState>('set_window_muted', { muted: true });
+  if (!state.muted) throw new Error('the window did not mute');
+  return state;
+}
+
+/** Until the window's document stops playing audio (a page of an earlier scene may only just have gone). */
+async function silence(ms = 5000): Promise<boolean> {
+  const end = performance.now() + ms;
+  for (;;) {
+    const state = await invoke<AudioState>('window_audio_state');
+    if (!state.playingAudio) return true;
+    if (performance.now() >= end) return false;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+const rect = (r: Rect) => `${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)}`;
+
+/**
+ * Spec 4.4: an unmuted play() with no interaction is refused, and the page's
+ * icon appears at the right edge of the visible part of its area, at that
+ * part's vertical midpoint; for a canvas page and for line feed content.
+ */
+export async function audioBlocked(): Promise<SceneResult> {
+  await muteWindow();
+  // A real click on Termpaper itself first: its own document then has the
+  // user's activation, which must unlock no page (spec 4.4). Without it, a
+  // frame is refused sound however the window's autoplay is configured.
+  await invoke('self_test_click', { x: innerWidth - 40, y: innerHeight - 40 });
+  const activated = await until(() => navigator.userActivation?.hasBeenActive === true, 1000);
+  const details: string[] = [`Termpaper activated by a real click ${activated}`];
+  let passed = activated;
+  for (const kind of KINDS) {
+    const audio = new AudioPages();
+    let page: SoundPage | null = null;
+    try {
+      page = await openSoundPage(kind, audio);
+      const icon = audio.iconOf(page.source);
+      const shown = !!icon && icon.style.display === 'block';
+      const r = icon?.getBoundingClientRect();
+      const v = page.visible;
+      const placed = shown && !!r && near(r.right, v.right - 2) && near((r.top + r.bottom) / 2, (v.top + v.bottom) / 2)
+        && near(r.width, 24) && near(r.height, 24);
+      const silent = !(await invoke<AudioState>('window_audio_state')).playingAudio;
+      passed &&= placed && silent;
+      details.push(`${kind}: icon ${shown && r ? rect(r) : 'not shown'}, visible part ${rect(v)}; window playing ${!silent}`);
+    } finally {
+      page?.pane.dispose();
+      audio.dispose();
+    }
+  }
+  return { name: 'audioBlocked', passed, detail: details.join('; ') };
+}
+
+/**
+ * Spec 4.4: a trusted click at the icon lands in the armed DIV inside the
+ * page; the page plays, the window reports audio, the icon hides, and the
+ * page's frame was not reloaded (a canvas page's frame was restyled, and its
+ * frames keep coming; the click did not give it the keyboard).
+ */
+export async function audioUnlock(): Promise<SceneResult> {
+  const started = performance.now();
+  const states: AudioState[] = [];
+  const unlisten = await listen<AudioState>('window-audio', (e) => states.push(e.payload));
+  const details: string[] = [];
+  let passed = true;
+  try {
+    await muteWindow();
+    await invoke('watch_window_audio');
+    for (const kind of KINDS) {
+      const audio = new AudioPages();
+      let page: SoundPage | null = null;
+      try {
+        const quiet = await silence();
+        page = await openSoundPage(kind, audio);
+        const { frame, source } = page;
+        let loads = 0;
+        frame.addEventListener('load', () => loads++);
+        const icon = audio.iconOf(source);
+        if (!icon) {
+          passed = false;
+          details.push(`${kind}: no icon to click`);
+          continue;
+        }
+        const r = icon.getBoundingClientRect();
+        const focused = document.activeElement;
+        const heard = states.length;
+        await invoke('self_test_click', { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+        const isHidden = () => !audio.iconOf(source);
+        const isPlaying = () => states.slice(heard).some((s) => s.playingAudio);
+        // Both waited for together, so a failing run reports before the scene's timeout.
+        await until(() => isHidden() && isPlaying(), 3000);
+        const hidden = isHidden();
+        const playing = isPlaying();
+        const keyboard = document.activeElement === focused;
+        let flowing = true;
+        if (page.record) {
+          const before = page.record.frame;
+          await page.pane.settle(500);
+          flowing = page.record.frame > before && page.record.page?.element === frame;
+        }
+        // A canvas page's click must leave the keyboard where it was; line feed content takes it when it loads, as before.
+        const ok = quiet && hidden && playing && loads === 0 && flowing && (page.record ? keyboard : true);
+        passed &&= ok;
+        details.push(`${kind}: silent before ${quiet}; icon hidden ${hidden}; window playing ${playing}; reloads ${loads}`
+          + (page.record ? `; frames flowing ${flowing}; keyboard kept ${keyboard}` : ''));
+      } finally {
+        page?.pane.dispose();
+        audio.dispose();
+      }
+    }
+  } catch (err) {
+    passed = false;
+    details.push(String(err));
+  } finally {
+    unlisten();
+  }
+  details.push(`in ${Math.round(performance.now() - started)} ms`);
+  return { name: 'audioUnlock', passed, detail: details.join('; ') };
+}
