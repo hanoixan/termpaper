@@ -404,3 +404,30 @@ def test_sound_checklist_starts_by_unmuting_the_window(monkeypatch):
     first = checks.split("\n  - ")[1]
     assert "Mute Window Audio" in first and "uncheck" in first.lower(), first
     assert first.lower().index("uncheck") < first.index("🔊")  # unmute before looking for the icons
+
+
+def resume(tp, term):
+    """Ctrl+Z, then fg: the scope ended at the stop, and the service thread rebuilds (spec 1.4)."""
+    tp._k = None
+    tp._suspended = True
+    tp._resumed.set()
+    tp._service()
+
+
+def test_after_ctrl_z_and_fg_a_script_draws_again_at_the_cursor(monkeypatch):
+    term, tp = run_script(monkeypatch, "animate.py", on_wait=resume)
+    rest = after_reopen(term)
+    assert OSC + "dr;k=2;t=1" + BEL in rest
+    assert "\x1b[9A" not in rest  # not moved up over the old picture, which is gone
+
+
+def test_disappear_shows_both_pages_with_l_r_and_ends_its_scope(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    monkeypatch.setattr(sys, "argv", ["disappear.py"])
+    term, tp = run_script(monkeypatch, "disappear.py")
+    heads = [b.split(":")[0] for b in term.bodies]
+    assert "c;k=1;i=0;h=3;l=r" in heads
+    assert "cv;k=1;v=1;w=64;h=64;l=r" in heads
+    assert any(b.startswith("x;k=1;i=0:") for b in term.bodies)  # the progress
+    assert term.bodies[-1] == "sc;k=1;x"
+    assert term.raw.endswith("done\r\n")

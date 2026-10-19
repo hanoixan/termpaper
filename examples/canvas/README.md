@@ -1,4 +1,4 @@
-# Canvas address mode visual checks (sub-projects B1 and B2)
+# Canvas address mode visual checks (sub-projects B1, B2 and B3)
 
 Run each script inside Termpaper, with no arguments: `python examples\canvas\<name>.py`. Each prints a line starting `EXPECT:` saying what you should see. Outside Termpaper (no handshake reply) a script says so and exits. If Termpaper asks whether to allow content, a script waits until you click Allow on the bar (Deny makes it exit).
 
@@ -11,12 +11,13 @@ Run each script inside Termpaper, with no arguments: `python examples\canvas\<na
 | `zoom_seams.py` | 9.7.5 | Static fine checkerboard, red diagonals, 1 px green grid. Ctrl+wheel to zoom and change the font size in Settings: no gaps, dark or light lines, or uneven grid lines between cells. |
 | `select_copy.py` | 9.4, 9.7.4 | Three image bands with the glyphs hidden (`nf`). Selecting across them shows the highlight over the image; copy and paste gives exactly the three lines printed under `EXPECTED COPY:`. |
 | `paint.py` | 9.11 | Drawing with the mouse; typing after a click (an IME too); Escape gives the keyboard back; Shift-drag selects the text under the picture; wheel squares; with `--mouse` the script turns mouse reporting on: presses on the picture draw (no report), presses on plain cells print `program got mouse press at row,col`. |
-| `blob_image.py` | 9.9 | A gradient picture sent as a blob. After a rebuild (WSL: Ctrl+Z, wait, `fg`) the line under it counts one more reference and no more data (the redraw may sit a few rows low; read the count line). |
+| `blob_image.py` | 9.9 | A gradient picture sent as a blob. After a rebuild (WSL: Ctrl+Z, then `fg`) the picture comes back below the new prompt, and the line under it counts one more reference and no more data. |
 | `video.py` | 9.9, 9.10 | A video file playing muted in a 40 x 12 block, with no `frame-error`. Defaults to `C:\Users\Sean\Downloads\Big_Buck_Bunny_720_10s_5MB.mp4` on Windows, `/mnt/c/Users/Sean/Downloads/Big_Buck_Bunny_720_10s_5MB.mp4` in WSL or Linux (not in the repository; it has no audio track); give another .mp4 or .webm as the argument. Prints a message if the file is missing. |
 | `draw_html.py` | 9.10 | A styled sentence drawn by `termpaper.drawHTML`. |
 | `sound.py` | 9.10 (B.3) | The sound checklist it prints, using an in-page Web Audio tone (440 Hz canvas page, 660 Hz line feed content). New windows start muted and a muted window shows no icons, so first uncheck right-click > Mute Window Audio; then both icons appear. The checks: silent pages, an icon per page that follows scrolling, a click unlocks one page, Mute Window Audio, new windows start muted, unlocking with Termpaper partly covered. |
+| `disappear.py` | 8, 9.8, 8.1 | A progress bar (line feed content) and a spinning arc (a canvas), both `l=r`. When it ends (20 s, or Ctrl+C) both vanish at once; at the next prompt their rows are deleted and the prompt moves up (where collapsing is on: WSL, SSH, macOS, Linux; see `docs/termpaper-usage.md`). Ctrl+Z: both vanish; `fg`: both come back below the new prompt. |
 
-**Rebuilds.** If the scope has to be rebuilt while a script runs (it lapsed, a message was lost, or content was allowed again mid-run), the client replays the canvases and textures. Every script that waits (`animate.py`, `nine_canvases.py`, `paint.py`, `blob_image.py`, `video.py`, `draw_html.py`, `sound.py`) then draws its cells again in place, moving the cursor back up over what they drew; `die_mid_run.py` reopens its draw run. That needs the pane tall enough to show the drawing and the line under it: about 10 rows for `animate.py`, about 20 for `nine_canvases.py`. In a shorter pane the redraw lands too high. A rebuild also recreates all nine of `nine_canvases.py`'s canvases at once, so bar 1 may then freeze before drawing and stay blank.
+**Rebuilds.** If the scope has to be rebuilt while a script runs (it lapsed, a message was lost, or content was allowed again mid-run), the client replays the canvases and textures. After Ctrl+Z and `fg` there is nothing to move up over (the pages ended at the stop, and the shell has printed below them), so the scripts draw again at the cursor, below the new prompt. Every script that waits (`animate.py`, `nine_canvases.py`, `paint.py`, `blob_image.py`, `video.py`, `draw_html.py`, `sound.py`) then draws its cells again in place, moving the cursor back up over what they drew; `die_mid_run.py` reopens its draw run. That needs the pane tall enough to show the drawing and the line under it: about 10 rows for `animate.py`, about 20 for `nine_canvases.py`. In a shorter pane the redraw lands too high. A rebuild also recreates all nine of `nine_canvases.py`'s canvases at once, so bar 1 may then freeze before drawing and stay blank.
 
 `_common.py` holds the shared start-up code. Setting `TP_DRY_RUN=<file>` makes a script write everything it would send to that file instead (output-only scope, no wait), for offline inspection.
 
@@ -30,3 +31,11 @@ Run each script inside Termpaper, with no arguments: `python examples\canvas\<na
   ```
 
   `die_mid_run.py` tests this: it leaves a draw run open and prints forever; press Ctrl+C and look at the next prompt. It must be plain text in cmd and PowerShell; in Git Bash it may stay textured until a prompt mark is configured. The other scripts end their runs themselves.
+
+## Lifetime checks (B3)
+
+Use a release build. Run each in bash (WSL) and in PowerShell; Ctrl+Z exists only in bash.
+
+1. **Ctrl+Z and `fg`** with `blob_image.py`, `video.py` and `disappear.py`: on Ctrl+Z the freeze pages (`blob_image.py`, `video.py`) stay as stills and nothing plays; the disappear pages vanish. After `fg` every script draws again below the new prompt, and nothing is drawn over the old picture.
+2. **Kill each script** (Ctrl+C, or close the pane's program from another pane with `kill`): nothing keeps animating or playing; a freeze page leaves a still; `disappear.py` leaves no trace once the next prompt appears (in PowerShell, cmd and Git Bash its blank rows stay: collapsing is off on ConPTY shells).
+3. **Frozen Content Capture.** Run `python examples\imgview.py <an image with transparency>` and `sound.py`, end them, and look at the stills. Switch Settings → Frozen Content Capture to Screen capture, run them again, and compare: the stills should look the same, with the terminal's background showing through transparent parts.

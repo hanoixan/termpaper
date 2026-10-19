@@ -41,19 +41,21 @@ def page(js: str) -> str:
 
 
 def draw_in_place(tp: Termpaper, draw, rows: int, lines_under: int) -> None:
-    """Run `draw` now, and again over the same rows after every rebuild.
+    """Run `draw` now, and again after every rebuild.
 
     A rebuild replays canvases and textures but not draw runs, so the new
     scope's cells have to be bound again. `draw` binds `rows` lines from the
     cursor at column 1 and leaves the cursor below them; the script then prints
     exactly `lines_under` lines (short enough not to wrap) and waits. A redraw
-    moves up over all of them, draws, and moves back down. The pane must be
-    tall enough to show the drawing and those lines."""
+    after a lapse or a lost message moves up over all of them, draws, and moves
+    back down; the pane must be tall enough to show the drawing and those lines.
+    After Ctrl+Z and fg the old drawing is gone (its scope ended at the stop)
+    and the shell has printed below it, so the redraw is at the cursor."""
     drawn = False
 
     def run() -> None:
         nonlocal drawn
-        if not drawn:
+        if not drawn or tp.resuming:
             drawn = True
             draw()
             return
