@@ -138,7 +138,8 @@ export async function audioBlocked(): Promise<SceneResult> {
   await muteWindow();
   // A real click on Termpaper itself first: its own document then has the
   // user's activation, which must unlock no page (spec 4.4). Without it, a
-  // frame is refused sound however the window's autoplay is configured.
+  // frame is refused sound with the shipped policy or WebView2's default
+  // (frames play only under a permissive policy, e.g. no-user-gesture-required).
   await invoke('self_test_click', { x: innerWidth - 40, y: innerHeight - 40 });
   const activated = await until(() => navigator.userActivation?.hasBeenActive === true, 1000);
   const details: string[] = [`Termpaper activated by a real click ${activated}`];

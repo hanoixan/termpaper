@@ -101,6 +101,8 @@ Right-click anywhere in a terminal pane to open the context menu:
 | **New V Split** | Split pane vertically (left/right) |
 | **Remove View** | Close this pane (hidden if it is the only pane) |
 | *(separator)* | |
+| **Mute Window Audio** | Mute or unmute sound from every pane of this window (a checkbox) |
+| *(separator)* | |
 | **Pane Settings…** | Shell, starting folder and initial command for this pane (see [Pane Settings](#pane-settings)) |
 | **Save Tab as Template…** | Save this pane's tab under a name (see [Tab Templates](#tab-templates)) |
 | **Save Window as Preset…** | Save this window's tabs and panes under a name (see [Presets](#presets)) |
@@ -122,6 +124,10 @@ When a rectangle selection is active, **Ctrl+C** copies the rectangle content ra
 Programs can show HTML content inline using the Termpaper protocol (OSC 1338; see `reference/designs/termpaper-rfc.md`). Content appears inline between terminal output, over rows the program reserved.
 
 Programs can also draw pictures into the text itself (canvas address mode): characters they print show pieces of an image, a video or a custom font, and keep them as the text scrolls. A background image no longer switches Termpaper away from its GPU renderer.
+
+**Interactive pictures.** Some program pictures take the mouse and keyboard: click one to use it, and press **Escape** to give the keyboard back to the shell. Hold **Shift** and drag to select the text under a picture instead.
+
+**Sound.** Pages from programs are silent until you allow them, one by one: a page that tries to play sound shows a 🔊 icon at its right edge; click the icon to let that page play. **Mute Window Audio** in the pane menu silences the whole window, and new windows start muted while **Window Audio Starts Muted** is on in Settings.
 
 **Prompt marks.** A drawing program interrupted mid-run (Ctrl+C, say) can leave its draw run open, so the next prompt would be drawn as part of its picture. Termpaper ends any run at the shell's next prompt mark: OSC 133;A, OSC 7 or OSC 9;9. It adds OSC 9;9 to the prompt of cmd, PowerShell and bash (Git Bash and WSL bash) itself; for bash it sets `PROMPT_COMMAND`, ahead of any you have, and passes it into WSL through `WSLENV`. Other shells (zsh, fish, MSYS2 shells other than bash and so on) need to send a prompt mark themselves, for example in bash outside Termpaper:
 
@@ -148,6 +154,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 
 | Setting | Type | Range | Default |
 |---------|------|-------|---------|
+| Window Audio Starts Muted | Checkbox | On / Off | On |
 | Restore windows and panes on start | Checkbox | On / Off | On |
 | Always allow content from programs | Checkbox | On / Off | On |
 | Window opacity | Slider | 10% -- 100% | 100% |
@@ -164,6 +171,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 | Focused pane min height | Slider | Off, 5% -- 95% | Off |
 | Mini split rows | Slider | Off, 2 -- 20 | 6 |
 
+- **Window Audio Starts Muted**: each new window starts with its sound muted; use **Mute Window Audio** in the pane menu to unmute it.
 - **Always allow content from programs**: when off, the first program to show content in a pane asks first, with **Allow** or **Deny**.
 - **Window opacity** controls the overall window transparency (see through to the desktop).
 - **Background image** is displayed behind the terminal text. The **Background image opacity** slider controls how visible the image is; it is disabled when no image is set.

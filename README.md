@@ -152,6 +152,7 @@ In short:
 - A program opens a **scope**: `sc;k=<key>` for output only, or `sc;k=<key>;h` for a handshake, which returns a short id and keeps a heartbeat.
 - **Line feed content** (`c`) shows an HTML page in a band of rows; with a handshake, the page and the program exchange `x` messages.
 - **Canvas address mode** (`cv`, `td`, `d`, `dr`): a program defines canvases (hidden HTML pages drawing into a pixel canvas) and textures cut from them, then prints ordinary text with a draw pen set; each printed cell shows its piece of the texture, live, and keeps it as the text scrolls or reflows.
+- **Blobs and input** (`bl`): a program sends files and bytes to its canvas pages, cached by hash so a rebuild resends only what the terminal lacks; pointer, wheel and keyboard input on interactive cells (`td … in`) reach the page as its own events.
 - If anything gets out of step (the program was suspended, a message was lost, consent was granted later), the heartbeat reply says so, and the program **rebuilds** its display from its own state.
 
 ## Python Client API
@@ -186,6 +187,7 @@ tp.run()
 | `release_canvas(v)` / `release_texture(t)` | Frees a canvas or texture id |
 | `pen(t, offset=None)` / `glyphs(t, first, count=None)` / `pen_end()` / `drawing(t, offset=None)` | Starts a draw run so printed characters show pieces of texture `t` (`glyphs`: code point `first + k` draws texture `t + k`); `pen_end` ends it, and `with tp.drawing(t):` does both |
 | `draw_rect(t, offset=None)` | Prints the texture's rows by columns of spaces at the cursor, bound to texture `t` |
+| `blob(v, name, source, mime=None)` | Sends a file (path) or bytes to canvas `v`'s page under `name`. Files are read only when the terminal lacks them; rebuilds send references. `on('blob-error', cb, canvas=True)` hears a blob given up |
 | `send(..., canvas=True)` / `on(..., canvas=True)` | Talks to a canvas page instead of a content item |
 | `run()` / `stop()` | Block until `stop()` or Ctrl+C |
 | `close()` | Ends the scope and restores the terminal (also run at exit) |
@@ -210,7 +212,7 @@ termpaper.off("update", handler);
 termpaper.trapEscape(true);
 ```
 
-Canvas pages also get `termpaper.canvas`, a Promise of the page's `OffscreenCanvas`, and `termpaper.invalidate()` for frames drawn outside `requestAnimationFrame`.
+Canvas pages also get `termpaper.canvas` (a Promise of the page's `OffscreenCanvas`), `termpaper.invalidate()`, `termpaper.blob(name)` and `termpaper.on('blob', …)` for blobs, and `termpaper.drawHTML(html, options)`. Input on interactive cells arrives as `PointerEvent`s and `WheelEvent`s on `window`, at canvas pixels. Pages are silent until the user clicks their 🔊 icon. See RFC appendix B.3.
 
 Termpaper itself sends the program two events: `loaded` when the page has loaded, and `drop` with `{name, size, type, data}` when a file is dropped on it. See RFC appendix B.3.
 
@@ -227,6 +229,8 @@ Termpaper itself sends the program two events: `loaded` when the page has loaded
 | GPU self-test (after `npx tauri build --no-bundle`) | `src-tauri/target/release/termpaper.exe --self-test canvas --report report.json` |
 
 The self-test exits 0 when every scene passed, 1 when a scene failed or the suite is unknown, and 2 when the report file can't be written.
+
+The `canvas` suite runs 24 scenes in order, each named in the report; a scene that takes longer than 15 seconds is recorded as failed, so a hung scene cannot stall the run. The sound scenes mute the test window, so the run is silent. Set `CARGO_TARGET_DIR` to build into a separate directory (and run the `termpaper.exe` from there) when a running Termpaper locks `src-tauri/target/release`.
 
 The TypeScript, Python and C suites all load the shared vectors in `fixtures/1338/` (see `fixtures/README.md`), so the three implementations must agree on hashes, keys, the wire format, multipart assembly and scope exchanges.
 

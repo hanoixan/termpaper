@@ -32,7 +32,7 @@ After B2, a terminal that answers `mq` supports the whole protocol (RFC 5.3), an
 | E6 | **Keys reach a page through real focus** on its hidden frame. Escape, a freeze, or a press elsewhere returns focus to the terminal | Forwarding keys as synthetic events (no IME, much mapping code) |
 | E7 | **Shift starts a text selection** over interactive cells | Alt (used for navigation), Ctrl (links) |
 | E8 | **`drawHTML` draws through an SVG `<foreignObject>` image from a `data:` URL** built by the runtime. A static snapshot: no script; fonts and images inlined as `data:` URLs | Chromium's HTML-in-Canvas API (behind an experimental flag, cannot draw into an `OffscreenCanvas`, renamed once already); a JavaScript HTML renderer |
-| E9 | **Every page, canvas or line feed, is silent until the user unlocks it** by clicking a 🔊 icon on that page, whose click lands in the page itself; windows can be muted, and start muted by default (section 4.4) | Free sound from any page (today's behaviour); always silent; a script-level per-page mute (bypassable) |
+| E9 | **Every page, canvas or line feed, is silent until the user unlocks it** by clicking a 🔊 icon on that page, whose click lands in the page itself; windows can be muted, and start muted by default (section 4.4) | Leaving sound to the webview's default (measured: WebView2's default already refuses sandboxed frames, but Termpaper sets the policy explicitly so it does not depend on that); always silent; a script-level per-page mute (bypassable) |
 | E10 | **Frame errors are reported** to the program as `frame-error`, not dropped silently | The B1 runtime's silent `catch` |
 
 ### Success criteria
@@ -276,7 +276,7 @@ Same behaviour. SHA-256 is implemented in the header (public-domain-style compac
 
 ### 6.2 The GPU self-test
 
-New scenes: `drawHtml` (pixel of a coloured div), `blobImage` (an image sent as a blob, drawn), `blobVideo` (a short generated video; frames change and are origin-clean), `pointerInput` (synthetic pointer events through the real router reach a page that paints the pixel under the pointer, read back on screen, for `fit` and tiled textures), `audioBlocked` (a page's unmuted `play()` is refused with no interaction, and its icon appears at its area's right edge, midpoint), `audioUnlock` (a trusted click delivered at the icon reaches the armed DIV, the page plays, the window reports audio, the icon hides; the canvas frame did not reload).
+New scenes: `drawHtml` (pixel of a coloured div), `blobImage` (an image sent as a blob, drawn), `blobVideo` (a short generated video; frames change and are origin-clean), `pointerInput` (synthetic pointer events through the real router reach a page that paints the pixel under the pointer, read back on screen, for `fit` and tiled textures; its Escape is a real keystroke into the page's frame, which must return the keyboard to the terminal), `audioBlocked` (a page's unmuted `play()` is refused with no interaction, and its icon appears at its area's right edge, midpoint), `audioUnlock` (a trusted click delivered at the icon reaches the armed DIV, the page plays, the window reports audio, the icon hides; the canvas frame did not reload).
 
 ### 6.3 Live checklist (release build, by hand)
 

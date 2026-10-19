@@ -230,6 +230,7 @@ There is no "current scope". Messages without a required `k` are malformed. Sect
 | `cx` | out | yes | Canvas release | 9.6 |
 | `tx` | out | yes | Texture release | 9.6 |
 | `bl` | out | short id | Blob stream to a canvas page | 9.9 |
+| `be` | in | short id | Blob missing or refused | 9.9 |
 
 ---
 
@@ -332,6 +333,14 @@ E]1338;sc;k=<key>[;h] ST              open the scope; h = expect a handshake
 E]1338;sc;k=<key or short id>;x ST    end the scope
 ```
 
+A handshake `sc` MAY also carry a blob cache token:
+
+```
+E]1338;sc;k=<key>;h;bc=<token> ST
+```
+
+**`bc`: the blob cache token.** 22 Base64url characters (128 bits), which the program chooses at random once per process and reuses on every rebuild. It names the program's blob cache in this pane (9.9): holding the token is what grants access to it, and the terminal never lists one token's blobs to a scope opened with another. A terminal ignores `bc` on an output-only `sc`, and ignores a malformed one.
+
 **Opening always starts fresh.** If a scope with this key already exists in the pane, it is ended first, exactly as by `x`. A program therefore rebuilds its display by repeating its opening sequence:
 1. `sc`;
 2. its definitions;
@@ -354,7 +363,7 @@ No reply is sent. Programs SHOULD end their scope when they exit.
 ### 6.3 `sr`: the handshake reply
 
 ```
-SOH 1338;sr;k=<key>;s=<short id>;cs=<y|n|p> BEL
+SOH 1338;sr;k=<key>;s=<short id>;cs=<y|n|p>[;bh=<hash>,<hash>,…] BEL
 SOH 1338;sr;k=<key>;cs=<…> BEL                     refused: no s
 ```
 
@@ -363,6 +372,7 @@ SOH 1338;sr;k=<key>;cs=<…> BEL                     refused: no s
 | `k` | The key from `sc` |
 | `s` | The short id: 1–5 Base62 characters, chosen by the terminal. A short id is never issued twice while the pane's process runs, so a lapsed one can never reach another program. Absent: refused, and no scope was opened |
 | `cs` | Consent state (6.7) |
+| `bh` | The hashes of the blobs the terminal holds under the `sc`'s `bc` token (9.9): comma-separated, unordered, without duplicates. Present only when the `sc` carried `bc` and at least one is held. A terminal MAY leave hashes out (to keep the reply short, say), but every hash listed MUST be held when the reply is sent |
 
 A terminal MAY refuse a scope, for instance when consent is denied or a pane limit is reached. A refused program shows only its fallback, and MAY try again later.
 
@@ -752,21 +762,29 @@ An output-only program's canvases therefore stay live, as interactive pages, unt
 ### 9.9 `bl`: blob streams
 
 ```
-E]1338;bl;k=<short id>;v=<canvas>;n=<name>[;t=<mime>][;z][;p]:<base64> ST
+E]1338;bl;k=<short id>;v=<canvas>;n=<name>;h=<hash>[;t=<mime>][;z][;p]:<base64> ST    with data
+E]1338;bl;k=<short id>;v=<canvas>;n=<name>;h=<hash>[;t=<mime>] ST                       by reference
+SOH 1338;be;k=<short id>;n=<name>;h=<hash> BEL                                          missing or refused
 ```
 
 - **What it does.** `bl` delivers a binary object, such as a video file, to canvas `v`'s page under `name` (1–64 printable characters). It needs a handshake scope.
-- **Sending.** It is normally multipart. Its parts are matched by `k`, `v` and `n`, so several blobs may stream at once, to one page or several.
-- **Delivery.** When the final part arrives, the page receives the blob, typed `t` (default `application/octet-stream`), as a `blob:` URL under `name`. Sending the same name again replaces it.
+- **The hash.** `h` is required: the first 16 bytes of the SHA-256 of the blob's bytes (after `z` decompression), in Base64url without padding, 22 characters.
+- **With data.** It is normally multipart. Its parts are matched by `k`, `v` and `n`, so several blobs may stream at once, to one page or several. When the final part arrives, the terminal computes the hash. If it equals `h`, the blob is delivered and kept under the scope's cache token (6.2). If not, it is dropped and the terminal sends `be`.
+- **By reference.** Without a payload, `bl` names a blob the terminal holds under the scope's token. It is delivered under `name`, typed `t` if given or as it was stored. If the terminal does not hold it, it sends `be`.
+- **Delivery.** The page receives the blob as a `Blob` object, typed `t` (default `application/octet-stream`). Sending the same name again replaces it.
+- **`be`.** Sent when a reference names a hash the terminal does not hold (for instance, evicted after the `sr`), or when data does not match its `h`. The program answers by sending the blob with data, after hashing its source again. It answers at most one `be` for a given name and hash: if the data it sent with that hash is refused again, it gives up on that blob and reports the failure, so a program and a terminal that disagree about a hash cannot loop. `be` is an input-direction reply: it is written only to a live handshake scope (2.5).
+- **The cache.** The terminal keeps blobs per pane, by token and then by hash, across the program's scopes, and loses them when the pane closes. A blob delivered to a live page is kept while its name holds it and its canvas is live; past the terminal's budget, other blobs are evicted least recently used first, and a blob larger than the budget can make room for is delivered but not kept. A terminal without a cache still conforms: it lists nothing in `bh` and answers every reference with `be`.
 - **Limits.** A blob may be up to 256 MiB (3.5). It has no timeout while its scope is alive.
-- **Rebuilds.** Blobs are part of the scope's state, so a rebuild sends them again. Data that changes continuously is better streamed with `x` (7.2).
+- **Rebuilds.** Blobs are part of the scope's state, so a rebuild sends them again: by reference for each hash the `sr` listed in `bh`, and with data for the rest. Data that changes continuously is better streamed with `x` (7.2).
 
 ### 9.10 Canvas pages
 
 A canvas page is shown under the same sandbox and policy as line feed content (11). It is never displayed itself: it draws into the canvas the terminal gives it, and receives input through its interactive textures (9.11). It MAY:
 - use 2D, WebGL and WebGL2 rendering;
-- use media from `data:` and `blob:` URLs, blobs from `bl` included;
+- use media from `data:` and `blob:` URLs, and the blobs `bl` delivers, which it receives as `Blob` objects;
 - draw HTML of its own through an image of it.
+
+A terminal SHOULD keep every page, canvas page or line feed content, silent until the user interacts with it.
 
 The page script interface is defined by each terminal. Termpaper's is recorded in Appendix B.3. The protocol deliberately fixes only the message shape (7.2), so that pages and libraries can grow on top of it.
 
@@ -811,7 +829,7 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
   - no top-level navigation, pop-ups or forms.
 - **Content policy.**
   - Resources MUST be limited to the document itself and `data:` URLs.
-  - Canvas pages may also use `blob:` URLs for media and workers.
+  - Pages may also use `blob:` URLs for media, and canvas pages for workers.
   - Connections to any host MUST be refused.
 - **What pages can see.** Pages MUST NOT be able to read the terminal's buffer, its other content, or other canvases.
 - **Consent.** Consent is required (6.7). A terminal that grants it always, by default, SHOULD make the setting easy to find.
@@ -891,7 +909,7 @@ E]1338;d;k=3;t=100;u=65;n=26\aSCORE E]1338;d;k=3;t=126;u=48;n=10\a042 E]1338;d;k
 
 ```
 E]1338;cv;k=3;v=3;w=1280;h=720:<page that plays blob "movie" into the canvas>\a
-E]1338;bl;k=3;v=3;n=movie;t=video/webm;p:<part 1>\a  …  E]1338;bl;k=3;v=3;n=movie:<last part>\a
+E]1338;bl;k=3;v=3;n=movie;h=<hash>;t=video/webm;p:<part 1>\a  …  E]1338;bl;k=3;v=3;n=movie:<last part>\a
 E]1338;td;k=3;t=7;v=3;r=18;c=64\a
 E]1338;dr;k=3;t=7\a
 ```
@@ -909,16 +927,13 @@ rebuild: E]1338;sc;k=4fT0bQ;h\a      term: SOH 1338;sr;k=4fT0bQ;s=5;cs=y\a
 
 ## Appendix B: The current Termpaper implementation (informative)
 
-This appendix records how Termpaper, as of the end of sub-project A (the protocol core and line feed mode, branch `rfc-consolidation`), differs from this document. It also records the transport handling, page interface and client behaviour the implementation has. It is a list of work to do, not part of the protocol.
+This appendix records how Termpaper, as of sub-project B2 (canvas pages: blobs, input and drawHTML), differs from this document. It also records the transport handling, page interface and client behaviour the implementation has. It is a list of work to do, not part of the protocol.
 
 ### B.1 Differences from this document
 
 | # | Section | This document | Current code |
 |---|---|---|---|
-| 15 | 9.9 | Blobs (`bl`) | Not implemented yet (sub-project B2) |
-| 19 | 9.11 | Interactive canvas textures (`in`) | `in` is parsed and stored; input is not delivered yet (sub-project B2) |
 | 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, the `foreground-changed` event) but not yet run: Termpaper builds only for Windows |
-| 23 | 5.3 | A terminal that replies to `mq` supports the whole protocol | True only once B2 lands; until then `bl` and canvas input are missing |
 | 24 | 9.4 | A run ends at a shell prompt mark | Termpaper adds OSC 9;9 to the prompts of cmd, PowerShell and bash (Git Bash and WSL bash, through `PROMPT_COMMAND` and `WSLENV`; `src-tauri/src/pty.rs`). Other shells (zsh, fish, MSYS2 shells other than bash) must send OSC 133;A or OSC 7 in their prompt themselves, or a drawing program interrupted mid-run leaves its run open over the prompt (`docs/termpaper-usage.md`) |
 | 25 | 9.5 | `dr` draws any texture size | A `dr` whose texture is wider than the screen, or taller than both the screen and 1000 rows, is ignored, since it is drawn at once on the UI thread (`DRAW_RECT_ROWS` in `src/protocol/handlers/canvas.ts`). Programs drawing larger pictures use `d` runs |
 
@@ -935,11 +950,13 @@ This appendix records how Termpaper, as of the end of sub-project A (the protoco
 ### B.3 Page interface
 
 Content runs in an `<iframe sandbox="allow-scripts">` whose `srcdoc` is:
-- the content policy `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'`;
+- the content policy `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'`;
 - the runtime script;
 - the payload as the body (`src/protocol/handlers/line-feed.ts`).
 
 The frame's `csp` attribute carries the same policy, so the webview enforces it on every document the frame loads: a page cannot navigate itself to a document without the policy. The runtime takes messages only from the terminal (the parent window), never from another page.
+
+Every frame, line feed content and canvas page alike, also has `allow="autoplay 'none'"`.
 
 The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
 
@@ -960,10 +977,15 @@ Internal messages, all with names beginning with `_`, are never relayed:
 
 Canvas pages (`src/canvas/`) differ as follows:
 - Their content policy is `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'`, with `sandbox="allow-scripts"`.
-- `termpaper.canvas` is a Promise of the page's own `OffscreenCanvas`, of the canvas's size; the runtime sends the terminal each frame as an `ImageBitmap`.
-- `termpaper.invalidate()` asks for a frame drawn outside `requestAnimationFrame`.
-- The internal messages `_canvas` and `_frame` carry the canvas and its frames.
-- `drawHTML` and blob access are planned for B2.
+- `termpaper.canvas` is a Promise of the page's own `OffscreenCanvas`, of the canvas's size; the runtime sends the terminal each frame as an `ImageBitmap`. `termpaper.invalidate()` asks for a frame drawn outside `requestAnimationFrame`.
+- `termpaper.blob(name)` is a Promise of the current `Blob` for `name`, waiting for its first delivery; it rejects if the canvas freezes first. `termpaper.on('blob', ({name, blob}) => …)` hears every delivery, replacements included. Images go through `createImageBitmap(blob)`, video through `URL.createObjectURL(blob)`. A page must not draw an SVG image from a `blob:` URL: that taints the canvas, and its frames are lost (reported as `frame-error`).
+- `termpaper.drawHTML(html, {x, y, width, height, css})` draws a static snapshot of HTML through an SVG `<foreignObject>` image from a `data:` URL, and resolves once the next frame is sent. Scripts in the HTML do not run; fonts, images and stylesheets must be inline `data:` URLs.
+- **Input** to interactive textures arrives as real `PointerEvent`s (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`, `pointerenter`, `pointerleave`) and `WheelEvent`s dispatched on the page's `window`, with `clientX`, `clientY`, `offsetX` and `offsetY` set to the canvas pixel. A press gives the page keyboard focus; keys then arrive as the browser's own events. **Escape** gives the keyboard back to the terminal (`trapEscape`), as do the canvas freezing and a press on other cells or another pane. **Shift** with a press starts a text selection over interactive cells.
+- While its 🔊 icon is shown, a canvas page's frame is restyled to the icon's size and back, so the page sees `resize` events: a canvas page should size itself from its canvas, not from `innerWidth`.
+- The terminal sends the program `frame-error`, with `{name, message}` (the error's name and message), when the page cannot send a frame, once per distinct error per canvas.
+- Internal messages: `_canvas`, `_frame`, `_frame_error`, `_blob`, `_frozen`, `_input`, `_audio`, `_audio_arm`, `_audio_disarm`.
+
+**Sound.** Every window's webview runs with `--autoplay-policy=document-user-activation-required`, and every frame with `allow="autoplay 'none'"`, so no page makes sound until a trusted input lands inside it. Each runtime reports a refused `play()` or a suspended `AudioContext` (`_audio`); Termpaper then shows a 🔊 icon at the right edge of the page's visible area, at its vertical middle (fully opaque for 5 seconds, then half), and arms an unlock DIV inside the page under it (`_audio_arm`, `_audio_disarm`). The user's click lands in the page itself and unlocks that page only, for its life; the icon hides once the page is unlocked or plays. Windows can be muted ("Mute Window Audio" in the pane menu), and start muted by default ("Window Audio Starts Muted" in Settings); a muted window shows no icons.
 
 ### B.4 Client libraries
 
@@ -972,6 +994,7 @@ Two client libraries implement the program side: Python (`clients/python/src/ter
 - **Keep the heartbeat**: `hb` every 2.5 seconds, checking each `hr` hash against the list of hashes sent, and dropping the list up to the match.
 - **Rebuild** on a lapse, a hash mismatch, or consent becoming `y`: they open a new scope, replay every content item, and call the program's `on_rebuild` functions, which redraw text only.
 - **Split and compress** payloads: parts of 48,000 Base64 characters, each repeating `k` and the routing keys, and gzip above 4,096 bytes (in C, only when built with `TERMPAPER_USE_ZLIB`).
+- **Send blobs** from a path or bytes (Python `blob`; C `termpaper_blob_file`, `termpaper_blob_bytes`), with a cache token chosen once per process (`bc`). A file is hashed when first sent and read only to send its data. A rebuild sends a reference for each hash the `sr` listed in `bh`, and data for the rest. A `be` is answered once per name and hash; a second refusal fires `blob-error`.
 - **Reserve rows** by printing the `h` line feeds after `c` themselves.
 - **Read input** in raw mode, scanning for `SOH 1338;…BEL` frames. Python reads on a thread; C is driven by `termpaper_poll`.
 
