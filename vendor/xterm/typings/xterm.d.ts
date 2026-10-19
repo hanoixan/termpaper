@@ -786,6 +786,8 @@ declare module '@xterm/xterm' {
     getCellBinding(line: number, col: number): [number, number, number] | undefined;
     boundHandles(): Set<number>;
     cellAt(clientX: number, clientY: number): { line: number; col: number; x: number; y: number; width: number; height: number } | undefined;
+    // Termpaper (RFC 8.1)
+    deleteLines(start: number, count: number): boolean;
     /**
      * The element containing the terminal.
      */

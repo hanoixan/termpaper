@@ -113,6 +113,10 @@ export class Terminal extends Disposable implements ITerminalApi {
   public cellAt(clientX: number, clientY: number): ICellHit | undefined {
     return this._core.cellAt(clientX, clientY);
   }
+  // Termpaper (RFC 8.1)
+  public deleteLines(start: number, count: number): boolean {
+    return this._core.deleteLines(start, count);
+  }
   public get buffer(): IBufferNamespaceApi {
     if (!this._buffer) {
       this._buffer = this.register(new BufferNamespaceApi(this._core));

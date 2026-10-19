@@ -259,6 +259,15 @@ export class Terminal extends CoreTerminal implements ITerminal {
     );
   }
 
+  // Termpaper (RFC 8.1)
+  /** Termpaper (RFC 8.1): CoreTerminal.deleteLines, then a redraw and the scroll bar in step. */
+  public override deleteLines(start: number, count: number): boolean {
+    if (!super.deleteLines(start, count)) return false;
+    this.refresh(0, this.rows - 1);
+    this.viewport?.syncScrollArea();
+    return true;
+  }
+
   /**
    * Focus the terminal. Delegates focus handling to the terminal's DOM element.
    */

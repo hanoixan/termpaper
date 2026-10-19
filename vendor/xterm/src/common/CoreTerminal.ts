@@ -42,6 +42,7 @@ import { OscLinkService } from 'common/services/OscLinkService';
 import { IDrawPen } from 'common/canvas/Types';
 import { CellData } from 'common/buffer/CellData';
 import { BgFlags } from 'common/buffer/Constants';
+import { DEFAULT_ATTR_DATA } from 'common/buffer/BufferLine';  // Termpaper (RFC 8.1)
 
 // Only trigger this warning a single time per session
 let hasWriteSyncWarnHappened = false;
@@ -128,6 +129,47 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
       }
     }
     return handles;
+  }
+
+  // Termpaper (RFC 8.1)
+  /**
+   * Termpaper (RFC 8.1, collapsing rows): delete `count` lines of the normal
+   * buffer from absolute line `start`, all above the cursor's line. What is
+   * below moves up. The scrollback gives up lines first; blank lines are added
+   * at the bottom for the rest, so the screen keeps its rows. The cursor, the
+   * saved cursor and the viewport follow; markers follow through the line
+   * list's delete event (those inside the range are disposed). The line after
+   * the deleted ones loses its wrapped flag, since what it continued is gone.
+   * Called at a prompt mark, when no draw run is open. False, and nothing
+   * changes, when the normal buffer is not active or the range is not above
+   * the cursor.
+   */
+  public deleteLines(start: number, count: number): boolean {
+    const buffers = this._bufferService.buffers;
+    const buffer = buffers.normal;
+    if (buffers.active !== buffer) return false;
+    if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 1) return false;
+    const cursor = buffer.ybase + buffer.y;
+    if (start + count > cursor) return false;
+    const atBottom = buffer.ydisp === buffer.ybase;
+    const viewTop = buffer.ydisp;
+    const saved = buffer.ybase + buffer.savedY;
+    buffer.lines.splice(start, count);
+    const fromScrollback = Math.min(count, buffer.ybase);
+    buffer.ybase -= fromScrollback;
+    for (let i = fromScrollback; i < count; i++) buffer.lines.push(buffer.getBlankLine(DEFAULT_ATTR_DATA));
+    buffer.y = cursor - count - buffer.ybase;
+    const savedNow = saved >= start + count ? saved - count : Math.min(saved, start);
+    buffer.savedY = Math.max(0, Math.min(this.rows - 1, savedNow - buffer.ybase));
+    if (atBottom) {
+      buffer.ydisp = buffer.ybase;
+    } else {
+      const above = Math.max(0, Math.min(count, viewTop - start));
+      buffer.ydisp = Math.max(0, Math.min(buffer.ybase, viewTop - above));
+    }
+    const next = buffer.lines.get(start);
+    if (next) next.isWrapped = false;
+    return true;
   }
 
   public get cols(): number { return this._bufferService.cols; }

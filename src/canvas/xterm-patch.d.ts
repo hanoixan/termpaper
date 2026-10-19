@@ -17,6 +17,8 @@ declare module '@xterm/xterm' {
     boundHandles(): Set<number>;
     /** RFC 9.11: the buffer cell under a viewport point, or undefined (vendor/xterm/PATCHES.md, patch 14). */
     cellAt(clientX: number, clientY: number): CellHit | undefined;
+    /** RFC 8.1: delete normal-buffer lines above the cursor; false when refused (vendor/xterm/PATCHES.md, patch 15). */
+    deleteLines(start: number, count: number): boolean;
   }
 }
 
