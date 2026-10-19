@@ -378,6 +378,7 @@ pub fn run() {
     let app = builder
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
+        .manage(audio::Watched::default())
         .setup(move |app| {
             match app.path().app_log_dir().map_err(|e| e.to_string()).and_then(|dir| applog::init(&dir).map_err(|e| e.to_string())) {
                 Ok(path) => applog::log(&format!("Termpaper {} started; log {}", app.package_info().version, path.display())),
@@ -415,6 +416,9 @@ pub fn run() {
             read_image_base64,
             get_launch_args,
             finish_self_test,
+            audio::window_audio_state,
+            audio::set_window_muted,
+            audio::watch_window_audio,
             get_session_meta,
             set_session_meta,
             config::read_config,

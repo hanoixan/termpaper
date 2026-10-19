@@ -24,6 +24,8 @@ import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePane
 import type { PaneHeader } from './pane-header';
 import { openPaneConfig } from './pane-config';
 import { MiniSplit } from './mini-split';
+import { appendAudioSection } from './audio/menu';
+import { getWindowAudio } from './audio/window-audio';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -1195,6 +1197,9 @@ export class SplitViewTree {
     }
 
     addDivider();
+
+    // Mute Window Audio: a section of its own, directly above "Pane Settings" (spec 4.4).
+    appendAudioSection(menu, getWindowAudio(), hideContextMenu);
 
     addItem('Pane Settings\u2026', () => openPaneConfig(leaf));
     if (this.onSaveTemplate) {

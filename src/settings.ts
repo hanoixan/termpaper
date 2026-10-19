@@ -3,6 +3,8 @@ import type { ITheme } from '@xterm/xterm';
 import { stableStringify } from './layout';
 
 export interface Settings {
+  /** Each new window starts with its audio muted (spec 4.4). */
+  windowAudioStartsMuted: boolean;
   /** Reopen the last windows, tabs and panes (with their scrollback) on start. */
   restoreSession: boolean;
   windowOpacity: number;
@@ -34,6 +36,7 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
+  windowAudioStartsMuted: true,
   restoreSession: true,
   windowOpacity: 100,
   backgroundColor: '#1e1e2e',

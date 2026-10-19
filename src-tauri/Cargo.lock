@@ -4122,7 +4122,9 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "uuid",
+ "webview2-com",
  "which",
+ "windows",
 ]
 
 [[package]]

@@ -6,6 +6,7 @@ import { listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial } from './settings';
 import { applyTerminalPadding, fontStack, paneFontSize } from './terminal';
 import { SettingsPanel } from './settings-panel';
+import { getWindowAudio } from './audio/window-audio';
 import type { Settings } from './settings';
 import { applyPaneHeaderSettings } from './pane-header';
 import {
@@ -28,6 +29,8 @@ async function main() {
 
   // Load settings before creating tabs
   await loadSettings();
+  // Window audio (spec 4.4): mute per the setting, and hear when the window plays audio.
+  getWindowAudio().start(getSettings().windowAudioStartsMuted).catch((err) => console.warn('[audio] start', err));
 
   const tabManager = new TabManager(root, tabBar);
 

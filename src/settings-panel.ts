@@ -52,6 +52,7 @@ export class SettingsPanel {
     const body = document.createElement('div');
     body.style.cssText = 'padding: 8px 12px;';
 
+    this.addCheckbox(body, 'windowAudioStartsMuted', 'Window Audio Starts Muted', false);
     this.addCheckbox(body, 'restoreSession', 'Restore windows and panes on start', false);
     this.addCheckbox(body, 'alwaysAllowContent', 'Always allow content from programs', false);
 
@@ -402,7 +403,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['restoreSession', 'paneHeaderHoverOnly', 'alwaysAllowContent'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'restoreSession', 'paneHeaderHoverOnly', 'alwaysAllowContent'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {
