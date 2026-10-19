@@ -83,7 +83,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
   if (options.lineFeed) {
     segments = new SegmentManager(host);
     segments.init(terminal);
-    protocol.addHandler(new LineFeedHandler(segments, protocol, options.audio));
+    protocol.addHandler(new LineFeedHandler(segments, protocol, options.audio, { collapse }));
   }
   let k = KEY;
   let beat: ReturnType<typeof setInterval> | null = null;

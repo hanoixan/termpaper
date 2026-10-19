@@ -67,9 +67,10 @@ export function createMockTerminal() {
     registerMarker: vi.fn((offset: number) => {
       const marker = {
         line: active.baseY + active.cursorY + offset,
+        isDisposed: false,
         disposeHandlers: [] as (() => void)[],
         onDispose: (fn: () => void) => (marker.disposeHandlers.push(fn), { dispose: vi.fn() }),
-        dispose: () => marker.disposeHandlers.forEach((fn) => fn()),
+        dispose: () => { marker.isDisposed = true; marker.disposeHandlers.forEach((fn) => fn()); },
       };
       markers.push(marker);
       return marker;
@@ -81,6 +82,7 @@ export function createMockTerminal() {
     setDrawPen: vi.fn((pen: unknown) => { term.pen = pen; }),
     drawRect: vi.fn(),
     boundHandles: vi.fn(() => new Set<number>()),
+    eraseLines: vi.fn(),
     osc: (ident: number, data: string) => {
       for (const callback of [...(oscHandlers.get(ident) ?? [])].reverse()) if (callback(data)) return;
     },

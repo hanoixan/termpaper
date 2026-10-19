@@ -372,7 +372,7 @@ export class SplitViewTree {
           allowed: () => collapseAllowed(shellKind(leafRef ? leafRef.shellPath : shellPath, ON_WINDOWS)),
           occupied: (line) => segmentManager.covers(line),
         });
-        const lineFeed = new LineFeedHandler(segmentManager, protocol, getAudioPages());
+        const lineFeed = new LineFeedHandler(segmentManager, protocol, getAudioPages(), { collapse });
         protocol.addHandler(lineFeed);
         const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages(), collapse);
         webglAddon?.setTextureProvider(canvas.provider);

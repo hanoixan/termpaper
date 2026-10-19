@@ -136,71 +136,61 @@ describe('SegmentManager', () => {
     expect(terminal.scrollToBottom).toHaveBeenCalled();
   });
 
-  it('freezeIframe applies grayscale styles to wrapper', () => {
+  it('shows a picture in place of its frame, which is removed (spec 2.2)', () => {
     const iframe = document.createElement('iframe');
     manager.insertIframe('test-1', iframe, 5);
-
-    manager.freezeIframe('test-1');
-
-    const screen = root.querySelector('.xterm-screen')!;
-    const wrapper = screen.querySelector('div')!;
-    expect(wrapper.style.filter).toBe('grayscale(100%)');
-    expect(wrapper.style.pointerEvents).toBe('none');
-    expect(wrapper.style.opacity).toBe('0.6');
+    const img = Object.assign(document.createElement('img'), { src: 'data:image/png;base64,QQ==' });
+    expect(manager.stillOf('test-1')).toBeNull();
+    expect(manager.freezeTo('test-1', img)).toBe(true);
+    const wrapper = root.querySelector('.xterm-screen')!.querySelector('div')!;
+    expect([wrapper.contains(img), wrapper.contains(iframe)]).toEqual([true, false]);
+    expect([img.style.width, img.style.height]).toEqual(['100%', '100%']);
+    expect(manager.stillOf('test-1')).toBe('data:image/png;base64,QQ==');
+    expect(manager.getVisibleIframesSorted()).toEqual([]);
+    expect(manager.focusIframe('test-1')).toBe(false);
+    expect(manager.freezeTo('test-1', document.createElement('img'))).toBe(false);
+    expect(manager.covers(4)).toBe(true);
   });
 
-  it('freezeIframe on unknown id does nothing', () => {
-    manager.freezeIframe('nonexistent');
-    // No error thrown
+  it('places a still carried from another window, and an empty box as an empty still', () => {
+    manager.insertIframe('s', document.createElement('div'), 2);
+    expect(root.querySelector('iframe')).toBeNull();
+    expect(manager.stillOf('s')).toBe('');
+    expect(manager.sizeOf('s')).toEqual({ width: 0, height: 2 * 17 });
+    expect(manager.sizeOf('nope')).toBeNull();
+    expect([3, 4, 5, 6].map((line) => manager.covers(line))).toEqual([false, true, true, false]); // collapse keeps its rows
   });
 
-  it('freezeIframe clears iframe srcdoc via fallback when no capture response', async () => {
-    const iframe = document.createElement('iframe');
-    manager.insertIframe('test-1', iframe, 5);
-
-    manager.freezeIframe('test-1');
-
-    // Wait for fallback timeout (100ms) + buffer
-    await new Promise((r) => setTimeout(r, 150));
-
-    expect(iframe.srcdoc).toBe('');
+  it('vacates content: gone now, its rows erased at its place in the stream, then reported (spec 2.2)', () => {
+    terminal.queueWrites = true;
+    manager.insertIframe('test-1', document.createElement('iframe'), 3);
+    terminal.flush();
+    const done = vi.fn();
+    manager.vacate('test-1', done);
+    expect(root.querySelector('iframe')).toBeNull();
+    expect(terminal.eraseLines).not.toHaveBeenCalled();
+    terminal.flush();
+    expect(terminal.eraseLines).toHaveBeenCalledWith(4, 3);
+    expect(done).toHaveBeenCalledWith([4, 5, 6]);
   });
 
-  it('freezeIframe replaces iframe with img when capture responds', async () => {
-    const iframe = document.createElement('iframe');
-    manager.insertIframe('test-1', iframe, 5);
-
-    // Mock contentWindow so the capture message listener matches event.source
-    const fakeWindow = { postMessage: vi.fn() } as unknown as Window;
-    Object.defineProperty(iframe, 'contentWindow', {
-      value: fakeWindow,
-      configurable: true,
-    });
-
-    manager.freezeIframe('test-1');
-
-    // Simulate the iframe posting back a capture result
-    const event = new MessageEvent('message', {
-      data: { type: 'termpaper', name: '_capture_result', data: 'data:image/png;base64,abc' },
-      source: fakeWindow,
-    });
-    window.dispatchEvent(event);
-
-    // Allow microtasks to flush
-    await new Promise((r) => setTimeout(r, 0));
-
-    const screen = root.querySelector('.xterm-screen')!;
-    const wrapper = screen.querySelector('div')!;
-    const img = wrapper.querySelector('img');
-    expect(img).toBeTruthy();
-    expect(img!.src).toBe('data:image/png;base64,abc');
-    expect(img!.style.display).toBe('block');
-    expect(img!.style.maxWidth).toBe('100%');
-    expect(img!.style.maxHeight).toBe('100%');
-    expect(img!.style.margin).toBe('0px auto');
-    expect(wrapper.style.background).toContain('rgb(0, 0, 0)');
-    // iframe should have been replaced
-    expect(wrapper.querySelector('iframe')).toBeNull();
+  it('reports no lines for vacated content not yet placed, or on the alternate screen', () => {
+    terminal.queueWrites = true;
+    manager.insertIframe('pending', document.createElement('iframe'), 3);
+    expect(manager.isPending('pending')).toBe(true);
+    const early = vi.fn();
+    manager.vacate('pending', early);
+    expect(early).toHaveBeenCalledWith([]);
+    terminal.flush();
+    expect(root.querySelector('iframe')).toBeNull();
+    terminal.switchBuffer('alternate');
+    manager.insertIframe('alt', document.createElement('iframe'), 2);
+    terminal.flush();
+    const alt = vi.fn();
+    manager.vacate('alt', alt);
+    terminal.flush();
+    expect(alt).toHaveBeenCalledWith([]);
+    expect(terminal.eraseLines).not.toHaveBeenCalled();
   });
 
   it('removeIframe removes wrapper from DOM', () => {

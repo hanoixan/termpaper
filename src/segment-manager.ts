@@ -1,11 +1,17 @@
 import { Terminal, IMarker, IDisposable } from '@xterm/xterm';
 import { cellMetrics } from './cell-metrics';
+import type { Size } from './freeze/still';
 
 export type RemovalReason = 'closed' | 'erased' | 'trimmed' | 'buffer';
 type BufferType = 'normal' | 'alternate';
 
 interface TrackedIframe {
-  element: HTMLIFrameElement;
+  /** The live frame; null once the content is a still, or was placed as one. */
+  element: HTMLIFrameElement | null;
+  /** The still (an <img>) or empty box shown instead of the frame. */
+  picture: HTMLElement | null;
+  /** The wrapper's width when last shown, in CSS pixels: a still is made at it while hidden. */
+  width: number;
   wrapper: HTMLElement;
   marker: IMarker;
   buffer: BufferType;
@@ -104,7 +110,7 @@ export class SegmentManager {
     return this.activeContainer;
   }
 
-  insertIframe(id: string, iframe: HTMLIFrameElement, rows: number): void {
+  insertIframe(id: string, iframe: HTMLElement, rows: number): void {
     // xterm parses writes later, in order. This callback runs at the message's
     // place in the stream: after the text before it, before the program's line
     // feeds. The cursor's line then is the anchor (RFC 8: c is sent at column 1),
@@ -131,7 +137,7 @@ export class SegmentManager {
     });
   }
 
-  private placeIframe(id: string, iframe: HTMLIFrameElement, rows: number, lineOffset: number): void {
+  private placeIframe(id: string, iframe: HTMLElement, rows: number, lineOffset: number): void {
     const buffer = this.terminal.buffer.active.type as BufferType;
     const marker = this.terminal.registerMarker(lineOffset);
     if (!marker) return;
@@ -154,7 +160,9 @@ export class SegmentManager {
     iframe.style.height = '100%';
     iframe.style.border = 'none';
     iframe.style.display = 'block';
-    iframe.addEventListener('focus', () => this.onIframeFocused?.(id));
+    // A still carried from another window is placed as it is (restoreState).
+    const frame = iframe instanceof HTMLIFrameElement ? iframe : null;
+    frame?.addEventListener('focus', () => this.onIframeFocused?.(id));
     wrapper.appendChild(iframe);
 
     const toggleButton = document.createElement('button');
@@ -164,7 +172,7 @@ export class SegmentManager {
     toggleButton.addEventListener('click', (e) => {
       e.stopPropagation();
       this.toggleMaximize(id);
-      this.iframes.get(id)?.element.contentWindow?.focus();
+      this.iframes.get(id)?.element?.contentWindow?.focus();
     });
     wrapper.appendChild(toggleButton);
 
@@ -215,11 +223,14 @@ export class SegmentManager {
       } else {
         wrapper.style.display = 'block';
         wrapper.style.top = `${top}px`;
+        if (wrapper.offsetWidth > 0) entry.width = wrapper.offsetWidth;
       }
     };
 
     this.iframes.set(id, {
-      element: iframe,
+      element: frame,
+      picture: frame ? null : iframe,
+      width: (screen as HTMLElement).clientWidth,
       wrapper,
       marker,
       buffer,
@@ -249,54 +260,6 @@ export class SegmentManager {
 
   focusTerminal(): void {
     this.terminal.focus();
-  }
-
-  freezeIframe(id: string): void {
-    const entry = this.iframes.get(id);
-    if (!entry) return;
-
-    entry.wrapper.style.filter = 'grayscale(100%)';
-    entry.wrapper.style.pointerEvents = 'none';
-    entry.wrapper.style.opacity = '0.6';
-
-    let handled = false;
-    const onResult = (event: MessageEvent) => {
-      if (handled) return;
-      if (
-        event.data?.type !== 'termpaper' ||
-        event.data?.name !== '_capture_result' ||
-        event.source !== entry.element.contentWindow
-      ) return;
-      handled = true;
-      window.removeEventListener('message', onResult);
-      clearTimeout(fallback);
-      this.replaceWithSnapshot(entry, event.data.data);
-    };
-
-    window.addEventListener('message', onResult);
-    entry.element.contentWindow?.postMessage({ name: '_capture' }, '*');
-
-    const fallback = setTimeout(() => {
-      if (handled) return;
-      handled = true;
-      window.removeEventListener('message', onResult);
-      this.replaceWithSnapshot(entry, null);
-    }, 100);
-  }
-
-  private replaceWithSnapshot(entry: TrackedIframe, dataUrl: string | null): void {
-    if (dataUrl) {
-      const img = document.createElement('img');
-      img.src = dataUrl;
-      img.style.display = 'block';
-      img.style.maxWidth = '100%';
-      img.style.maxHeight = '100%';
-      img.style.margin = '0 auto';
-      entry.wrapper.style.background = '#000';
-      entry.wrapper.replaceChild(img, entry.element);
-    } else {
-      entry.element.srcdoc = '';
-    }
   }
 
   /** Remove content the user or the terminal took away, and say why. */
@@ -360,6 +323,7 @@ export class SegmentManager {
     const viewportHeight = this.terminal.rows * rowHeight;
     for (const [id, entry] of this.iframes) {
       if (entry.buffer !== this.terminal.buffer.active.type) continue;
+      if (!entry.element) continue;
       const top = (entry.marker.line - viewportY) * rowHeight;
       if (top + entry.rows * rowHeight > 0 && top < viewportHeight) {
         result.push({ id, element: entry.element, line: entry.marker.line });
@@ -377,10 +341,73 @@ export class SegmentManager {
     return false;
   }
 
-  focusIframe(id: string): boolean {
+  /** Inserted, still waiting for its place in the stream. */
+  isPending(id: string): boolean {
+    return this.pending.has(id);
+  }
+
+  /** The content's size in CSS pixels, kept while it is hidden; null before it is placed. */
+  sizeOf(id: string): Size | null {
     const entry = this.iframes.get(id);
-    if (!entry) return false;
-    entry.element.contentWindow?.focus();
+    return entry ? { width: entry.width, height: entry.rows * this.getRowHeight() } : null;
+  }
+
+  /**
+   * Ended l=f content becomes `picture` at its rows (spec 2.2); its frame is
+   * removed from the document, which destroys it. False when the content is
+   * gone, not placed yet, or already a still.
+   */
+  freezeTo(id: string, picture: HTMLElement): boolean {
+    const entry = this.iframes.get(id);
+    if (!entry || !entry.element) return false;
+    Object.assign(picture.style, { width: '100%', height: '100%', display: 'block' });
+    entry.wrapper.replaceChild(picture, entry.element);
+    entry.element = null;
+    entry.picture = picture;
+    return true;
+  }
+
+  /** A still's data: URL ('' for an empty box), or null while the content is live: to carry it to another window. */
+  stillOf(id: string): string | null {
+    const picture = this.iframes.get(id)?.picture;
+    if (!picture) return null;
+    return picture instanceof HTMLImageElement ? picture.src : '';
+  }
+
+  /**
+   * Ended l=r content (spec 2.2): it goes now. At its place in the stream its
+   * rows are erased, and `done` gets the normal-buffer lines it covered, to
+   * mark for collapse; [] when it was never placed, was on the alternate
+   * screen, or its lines have left the scrollback.
+   */
+  vacate(id: string, done: (lines: number[]) => void): void {
+    if (this.pending.delete(id)) {
+      done([]);
+      return;
+    }
+    const entry = this.iframes.get(id);
+    if (!entry) {
+      done([]);
+      return;
+    }
+    this.iframes.delete(id);
+    for (const d of entry.disposables) d.dispose();
+    entry.wrapper.remove();
+    const { marker, rows, buffer } = entry;
+    this.terminal.write('', () => {
+      const lines = buffer === 'normal' && !marker.isDisposed && marker.line >= 0
+        ? Array.from({ length: rows }, (_, i) => marker.line + i)
+        : [];
+      marker.dispose();
+      if (lines.length) this.terminal.eraseLines(lines[0], rows);
+      done(lines);
+    });
+  }
+
+  focusIframe(id: string): boolean {
+    const element = this.iframes.get(id)?.element;
+    if (!element) return false;
+    element.contentWindow?.focus();
     return true;
   }
 
@@ -391,7 +418,7 @@ export class SegmentManager {
   }
 
   findIframeIdByWindow(source: Window): string | null {
-    for (const [id, entry] of this.iframes) if (entry.element.contentWindow === source) return id;
+    for (const [id, entry] of this.iframes) if (entry.element?.contentWindow === source) return id;
     return null;
   }
 

@@ -103,10 +103,10 @@ describe('pane pipeline: placement against queued writes', () => {
     expect(p.root.querySelectorAll('iframe')).toHaveLength(0);
   });
 
-  it('places only the last of two contents with the same id', () => {
+  it('places both contents with the same id; the first has ended (spec 1.2)', () => {
     const p = queuedPane();
     p.protocol.feed(enc(`${c('sc;k=AAAAAA')}${c('c;k=AAAAAA;i=0;h=2:PGI+')}\n\n${c('c;k=AAAAAA;i=0;h=2:PGk+')}\n\n`));
     p.term.flush();
-    expect(p.root.querySelectorAll('iframe')).toHaveLength(1);
+    expect(p.root.querySelectorAll('iframe')).toHaveLength(2);
   });
 });

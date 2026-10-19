@@ -1,5 +1,9 @@
 import type { AudioPage, AudioPages } from '../../audio/pages';
 import { FRAME_ALLOW } from '../../audio/policy';
+import type { RowCollapse } from '../../collapse';
+import { freezeContent } from '../../freeze';
+import { LOAD_WAIT_MS } from '../../freeze/policy';
+import { savedPicture, type Size, type Still, stillPicture } from '../../freeze/still';
 import { SegmentManager } from '../../segment-manager';
 import { LINE_FEED_RUNTIME } from '../page-runtime';
 import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scopeK } from '../pane-protocol';
@@ -10,34 +14,57 @@ import { decimal, encodeBase64Utf8 } from '../wire';
 export const LINE_FEED_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'";
 const CSP = `<meta http-equiv="Content-Security-Policy" content="${LINE_FEED_POLICY}">`;
 
-export interface SavedContent {
-  srcdoc: string;
-  rows: number;
+/** Content carried to another window (a tab torn off): live content's page, or a still's data: URL ('' for an empty box). */
+export type SavedContent =
+  | { rows: number; srcdoc: string; lifetime?: Lifetime }
+  | { rows: number; still: string };
+
+export interface LineFeedOptions {
+  /** Makes the still of ended l=f content (spec 2.3). Default: page render, then screen capture. */
+  freeze?: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
+  /** The still as an element: an <img>, or an empty box without one (default stillPicture). */
+  picture?: (still: Still | null) => Promise<HTMLElement>;
+  /** Where the rows of removed l=r content go to be collapsed (spec 3.1). */
+  collapse?: Pick<RowCollapse, 'mark'>;
 }
 
 interface ContentItem {
   id: string;
-  /** null once the item has no channel: its scope ended, or it was restored. */
+  /** null once the item has ended (spec 1.2): nothing more is sent to or from it. */
   scope: Scope | null;
   index: number;
   lifetime: Lifetime;
-  element: HTMLIFrameElement;
+  /** The live frame; null for a still carried from another window. */
+  element: HTMLIFrameElement | null;
   rows: number;
+  /** live; freezing once ended, until its still is shown; frozen: a still. */
+  state: 'live' | 'freezing' | 'frozen';
+  /** Resolves at the frame's load. */
+  loaded: Promise<void>;
 }
 
-/** Line feed mode (RFC 8): content items, their channels and their removal. */
+/** Line feed mode (RFC 8): content items, their channels, and how they end. */
 export class LineFeedHandler implements Handler {
   readonly commands = ['c', 'x:i', 'e:i'] as const;
   private items = new Map<string, ContentItem>();
   private nextId = 0;
   private onMessage = (event: MessageEvent) => this.pageMessage(event);
   private readonly audioResolver: { dispose(): void } | undefined;
+  private readonly freeze: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
+  private readonly picture: (still: Still | null) => Promise<HTMLElement>;
 
-  constructor(private segments: SegmentManager, private ctx: HandlerContext, audio?: Pick<AudioPages, 'addResolver'>) {
+  constructor(
+    private segments: SegmentManager,
+    private ctx: HandlerContext,
+    audio?: Pick<AudioPages, 'addResolver'>,
+    private readonly options: LineFeedOptions = {},
+  ) {
     segments.onRemoved = (id) => this.removedByTerminal(id);
     window.addEventListener('message', this.onMessage);
     // Sound (spec 4.4): this pane's content frames, their areas, and where to arm them.
     this.audioResolver = audio?.addResolver((source) => this.audioPage(source));
+    this.freeze = options.freeze ?? ((frame, size) => freezeContent(frame, size, 'page'));
+    this.picture = options.picture ?? stillPicture;
   }
 
   handle(msg: DecodedMessage, scope: Scope): void {
@@ -47,19 +74,30 @@ export class LineFeedHandler implements Handler {
     const item = this.find(scope, index);
     if (!item) return;
     if (msg.cmd === 'x') this.transmit(item, msg.data);
-    else if (msg.cmd === 'e') this.channelEnded(item);
+    else if (msg.cmd === 'e') this.ended(item);
   }
 
   scopeEnded(scope: Scope, _reason: EndReason): void {
-    for (const item of [...this.items.values()]) if (item.scope === scope) this.channelEnded(item);
+    for (const item of [...this.items.values()]) if (item.scope === scope) this.ended(item);
   }
 
+  /** l=r content that is still live is left out: it would end, and vanish, as it arrived. */
   exportState(): SavedContent[] {
-    return [...this.items.values()].map((item) => ({ srcdoc: item.element.srcdoc, rows: item.rows }));
+    const out: SavedContent[] = [];
+    for (const item of this.items.values()) {
+      const still = this.segments.stillOf(item.id);
+      if (still !== null) out.push({ rows: item.rows, still });
+      else if (item.element && item.lifetime === 'f') out.push({ rows: item.rows, srcdoc: item.element.srcdoc, lifetime: 'f' });
+    }
+    return out;
   }
 
+  /** In the new window no program owns it: live content ends at once, and freezes. */
   restoreState(states: SavedContent[]): void {
-    for (const state of states) this.place(state.srcdoc, state.rows, null, -1, 'f');
+    for (const state of states) {
+      if ('still' in state) this.placeStill(state.rows, savedPicture(state.still));
+      else if ((state.lifetime ?? 'f') === 'f') this.ended(this.place(state.srcdoc, state.rows, null, -1, 'f'));
+    }
   }
 
   dispose(): void {
@@ -72,15 +110,16 @@ export class LineFeedHandler implements Handler {
   private content(msg: DecodedMessage, scope: Scope, index: number): void {
     const rows = decimal(msg.keys.get('h'), 1, 65535);
     if (rows === undefined || msg.data === null) return;
+    // Replacing content ends the old item, which follows its own l (spec 1.2).
     const old = this.find(scope, index);
-    if (old) this.remove(old);
+    if (old) this.ended(old);
     const lifetime = parseLifetime(msg.keys.get('l'));
     const body = new TextDecoder().decode(msg.data);
     const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${LINE_FEED_RUNTIME}</script></head><body>${body}</body></html>`;
     this.place(srcdoc, rows, scope, index, lifetime);
   }
 
-  private place(srcdoc: string, rows: number, scope: Scope | null, index: number, lifetime: Lifetime): void {
+  private place(srcdoc: string, rows: number, scope: Scope | null, index: number, lifetime: Lifetime): ContentItem {
     const id = String(this.nextId++);
     const element = document.createElement('iframe');
     element.setAttribute('sandbox', 'allow-scripts');
@@ -90,23 +129,82 @@ export class LineFeedHandler implements Handler {
     // Silent until a trusted click lands in the content itself (spec 4.4).
     element.setAttribute('allow', FRAME_ALLOW);
     element.srcdoc = srcdoc;
-    const item: ContentItem = { id, scope, index, lifetime, element, rows };
+    let loaded!: () => void;
+    const item: ContentItem = {
+      id, scope, index, lifetime, element, rows, state: 'live',
+      loaded: new Promise<void>((resolve) => { loaded = resolve; }),
+    };
     this.items.set(id, item);
     this.segments.insertIframe(id, element, rows);
     element.addEventListener('load', () => {
+      loaded();
       if (!item.scope) return;
       // Termpaper's own event (RFC appendix B.3): the page has loaded.
       this.sendX(item, { name: 'loaded', data: {} });
       element.contentWindow?.focus();
       this.segments.onIframeFocused?.(id);
     }, { once: true });
+    return item;
+  }
+
+  private placeStill(rows: number, picture: HTMLElement): void {
+    const id = String(this.nextId++);
+    this.items.set(id, { id, scope: null, index: -1, lifetime: 'f', element: null, rows, state: 'frozen', loaded: Promise.resolve() });
+    this.segments.insertIframe(id, picture, rows);
+  }
+
+  /** The item ended (spec 1.2): l=r goes at once, its rows erased and marked; l=f freezes to a still. */
+  private ended(item: ContentItem): void {
+    if (item.state !== 'live') return;
+    item.scope = null;
+    if (item.lifetime === 'r') {
+      this.items.delete(item.id);
+      this.segments.vacate(item.id, (lines) => {
+        if (lines.length) this.options.collapse?.mark(lines);
+      });
+      return;
+    }
+    item.state = 'freezing';
+    void this.freezeItem(item);
+  }
+
+  /**
+   * Spec 2.2: the frame stays in place, talking to no one, until its still is
+   * ready; then the still replaces it and the frame is destroyed. Content
+   * that has not loaded is given LOAD_WAIT_MS first. Content removed
+   * meanwhile (closed, erased, trimmed) gets no still (review focus 2).
+   */
+  private async freezeItem(item: ContentItem): Promise<void> {
+    await Promise.race([item.loaded, new Promise<void>((resolve) => setTimeout(resolve, LOAD_WAIT_MS))]);
+    const size = this.segments.sizeOf(item.id);
+    let still: Still | null = null;
+    if (size && item.element && this.items.get(item.id) === item) {
+      try {
+        still = await this.freeze(item.element, size);
+      } catch {
+        still = null;
+      }
+    }
+    if (this.items.get(item.id) !== item) {
+      still?.bitmap.close();
+      return;
+    }
+    const picture = await this.picture(still);
+    if (this.items.get(item.id) !== item) return;
+    if (this.segments.freezeTo(item.id, picture)) {
+      item.state = 'frozen';
+      return;
+    }
+    // Never placed: it must not appear later, live.
+    this.items.delete(item.id);
+    this.segments.removeIframe(item.id, false);
   }
 
   private pageMessage(event: MessageEvent): void {
     const { type, name, data } = event.data ?? {};
     if (type !== 'termpaper' || typeof name !== 'string' || name.startsWith('_')) return;
     for (const item of this.items.values()) {
-      if (item.element.contentWindow === event.source) {
+      if (item.element && item.element.contentWindow === event.source) {
         if (item.scope) this.sendX(item, { name, data });
         return;
       }
@@ -129,18 +227,7 @@ export class LineFeedHandler implements Handler {
     const message = parsed as { name?: unknown; data?: unknown };
     // Names beginning with _ are the terminal's own and are never relayed (RFC 7.2).
     if (!message || typeof message.name !== 'string' || message.name.startsWith('_')) return;
-    item.element.contentWindow?.postMessage({ name: message.name, data: message.data }, '*');
-  }
-
-  /** The item's channel ended: con content goes, inf content stays without a channel. */
-  private channelEnded(item: ContentItem): void {
-    if (item.lifetime === 'r') this.remove(item);
-    else item.scope = null;
-  }
-
-  private remove(item: ContentItem): void {
-    this.items.delete(item.id);
-    this.segments.removeIframe(item.id, false);
+    item.element?.contentWindow?.postMessage({ name: message.name, data: message.data }, '*');
   }
 
   private removedByTerminal(id: string): void {
@@ -150,15 +237,15 @@ export class LineFeedHandler implements Handler {
     if (item.scope) this.ctx.send('e', [['k', scopeK(item.scope)], ['i', String(item.index)]], null, item.scope);
   }
 
+  /** Live items only: an ended item has no scope. */
   private find(scope: Scope, index: number): ContentItem | undefined {
     for (const item of this.items.values()) if (item.scope === scope && item.index === index) return item;
     return undefined;
   }
 
   private audioPage(source: MessageEventSource): AudioPage | undefined {
-    const item = [...this.items.values()].find((i) => i.element.contentWindow === source);
-    if (!item) return undefined;
-    const element = item.element;
+    const element = [...this.items.values()].find((i) => i.element && i.element.contentWindow === source)?.element;
+    if (!element) return undefined;
     return {
       area: () => element.getBoundingClientRect(),
       viewport: () => (element.closest('.xterm-screen') as HTMLElement | null)?.getBoundingClientRect() ?? null,

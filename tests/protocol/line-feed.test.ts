@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FRAME_ALLOW } from '../../src/audio/policy';
-import { LINE_FEED_POLICY, LineFeedHandler } from '../../src/protocol/handlers/line-feed';
+import { LINE_FEED_POLICY, LineFeedHandler, LineFeedOptions } from '../../src/protocol/handlers/line-feed';
 import { DecodedMessage, HandlerContext } from '../../src/protocol/pane-protocol';
 import { Scope } from '../../src/protocol/scopes';
 import { FNV_BASIS } from '../../src/protocol/fnv';
@@ -17,7 +17,9 @@ function message(body: string, data?: string): DecodedMessage {
   return { ...parseBody(body)!, data: data === undefined ? null : new TextEncoder().encode(data) };
 }
 
-function setup() {
+const still = () => ({ bitmap: { close: vi.fn() } as unknown as ImageBitmap, width: 4, height: 2 });
+
+function setup(options: LineFeedOptions = {}) {
   const term = createMockTerminal();
   const root = createRoot();
   const segments = new SegmentManager(root);
@@ -32,10 +34,20 @@ function setup() {
     isLive: (s) => s === live,
     blobs: new BlobCache(),
   };
-  const handler = new LineFeedHandler(segments, ctx);
+  const freeze = vi.fn(async () => still());
+  const picture = vi.fn(async (s: unknown) => {
+    const img = document.createElement('img');
+    img.dataset.still = s ? 'yes' : 'empty';
+    img.src = 'data:image/png;base64,QQ==';
+    return img;
+  });
+  const collapse = { mark: vi.fn() };
+  const handler = new LineFeedHandler(segments, ctx, undefined, { freeze, picture, collapse, ...options });
   const frames = () => [...root.querySelectorAll('iframe')] as HTMLIFrameElement[];
-  return { term, root, segments, handler, sent, frames };
+  return { term, root, segments, handler, sent, frames, freeze, picture, collapse };
 }
+
+const load = (frame: HTMLIFrameElement) => frame.dispatchEvent(new Event('load'));
 
 describe('LineFeedHandler', () => {
   it('keeps content silent until the user unlocks it, and lets it play data: and blob: media (spec 4.4)', () => {
@@ -79,11 +91,15 @@ describe('LineFeedHandler', () => {
     expect(t.frames()).toHaveLength(0);
   });
 
-  it('replaces content with the same i, keeping its rows', () => {
+  it('ends the old content when content with the same i replaces it, and talks only to the new one (spec 1.2)', () => {
     const t = setup();
     t.handler.handle(message('c;k=1;i=0;h=3', 'one'), live);
     t.handler.handle(message('c;k=1;i=0;h=3', 'two'), live);
-    expect(t.frames().map((f) => f.srcdoc.includes('two'))).toEqual([true]);
+    const [one, two] = t.frames();
+    expect([one.srcdoc.includes('one'), two.srcdoc.includes('two')]).toEqual([true, true]);
+    const posts = [vi.spyOn(one.contentWindow!, 'postMessage'), vi.spyOn(two.contentWindow!, 'postMessage')];
+    t.handler.handle(message('x;k=1;i=0', '{"name":"hi","data":1}'), live);
+    expect(posts.map((p) => p.mock.calls.length)).toEqual([0, 1]);
     expect(t.term.write).not.toHaveBeenCalledWith(expect.stringContaining('\x1b[J'));
   });
 
@@ -143,25 +159,98 @@ describe('LineFeedHandler', () => {
     expect(t.frames()).toHaveLength(0);
   });
 
-  it('on scope end, removes l=r content and keeps l=f content without a channel; lt is ignored', () => {
+  it('freezes ended l=f content to a still at its rows, relaying nothing meanwhile (spec 2.2, review focus 2)', async () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=2;l=r', 'gone'), live);
-    t.handler.handle(message('c;k=1;i=1;h=2', 'kept'), live);
-    t.handler.handle(message('c;k=1;i=2;h=2;lt=con', 'old key'), live);
-    t.handler.scopeEnded(live, 'lapsed');
-    expect(t.frames().map((f) => f.srcdoc.includes('kept') || f.srcdoc.includes('old key'))).toEqual([true, true]);
-    window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: 'click' }, source: t.frames()[0].contentWindow }));
-    expect(t.sent).toEqual([]);
+    t.handler.handle(message('c;k=1;i=0;h=2;lt=con', '<p>'), live); // lt is ignored: l=f
+    const [frame] = t.frames();
+    t.handler.scopeEnded(live, 'ended');
+    expect(t.frames()).toEqual([frame]); // stays until its still is ready
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: 'click' }, source: frame.contentWindow }));
+    load(frame);
+    await vi.waitFor(() => expect(t.root.querySelector('img[data-still="yes"]')).not.toBeNull());
+    expect(t.frames()).toEqual([]);
+    expect(t.freeze).toHaveBeenCalledWith(frame, expect.objectContaining({ height: 2 * 17 }));
+    expect(t.sent).toEqual([]); // no click, no loaded
   });
 
-  it('exports content and restores it without a scope', () => {
+  it('becomes an empty box when neither method can freeze it, or freezing throws', async () => {
+    for (const freeze of [vi.fn(async () => null), vi.fn(async () => { throw new Error('x'); })]) {
+      const t = setup({ freeze });
+      t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+      t.handler.handle(message('e;k=1;i=0'), live);
+      load(t.frames()[0]);
+      await vi.waitFor(() => expect(t.root.querySelector('img[data-still="empty"]')).not.toBeNull());
+      expect(t.frames()).toEqual([]);
+    }
+  });
+
+  it('freezes content that has not loaded after 2 s', async () => {
+    vi.useFakeTimers();
+    // jsdom loads the frame itself: keep this one from loading.
+    const listen = HTMLIFrameElement.prototype.addEventListener;
+    const noLoad = vi.spyOn(HTMLIFrameElement.prototype, 'addEventListener').mockImplementation(function (this: HTMLIFrameElement, type: string, ...rest: [EventListenerOrEventListenerObject, (boolean | AddEventListenerOptions)?]) {
+      if (type !== 'load') listen.call(this, type, ...rest);
+    });
+    try {
+      const t = setup();
+      t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+      t.handler.scopeEnded(live, 'ended');
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(t.freeze).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(t.freeze).toHaveBeenCalled());
+    } finally {
+      noLoad.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('removes ended l=r content at once, erasing its rows and marking them for collapse (spec 2.2, 3.1)', () => {
     const t = setup();
-    t.handler.handle(message('c;k=1;i=0;h=4', 'saved'), live);
+    t.term.buffer.active.cursorY = 3;
+    t.handler.handle(message('c;k=1;i=0;h=2;l=r', '<p>'), live);
+    t.handler.scopeEnded(live, 'lapsed');
+    expect(t.frames()).toEqual([]);
+    expect(t.term.eraseLines).toHaveBeenCalledWith(3, 2);
+    expect(t.collapse.mark).toHaveBeenCalledWith([3, 4]);
+    expect(t.freeze).not.toHaveBeenCalled();
+  });
+
+  it('drops a still made for content the user closed meanwhile, closing its bitmap (review focus 2)', async () => {
+    let finish!: (s: ReturnType<typeof still>) => void;
+    const t = setup({ freeze: vi.fn(() => new Promise<ReturnType<typeof still>>((r) => { finish = r; })) });
+    t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    t.handler.scopeEnded(live, 'ended');
+    load(t.frames()[0]);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    (t.root.querySelector('.termpaper-kill-toggle') as HTMLButtonElement).click();
+    const late = still();
+    finish(late);
+    await vi.waitFor(() => expect(late.bitmap.close).toHaveBeenCalled());
+    expect(t.picture).not.toHaveBeenCalled();
+    expect(t.root.querySelector('img')).toBeNull();
+    expect(t.sent).toEqual([]); // ended: the program is not told again
+  });
+
+  it('carries live content as its page and stills as data: URLs to another window, where they arrive ended', async () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=2', 'frozen'), live);
+    t.handler.handle(message('c;k=1;i=1;h=3', 'live'), live);
+    t.handler.handle(message('c;k=1;i=2;h=1;l=r', 'gone'), live);
+    t.handler.handle(message('e;k=1;i=0'), live);
+    load(t.frames()[0]);
+    await vi.waitFor(() => expect(t.root.querySelector('img')).not.toBeNull());
     const state = t.handler.exportState();
-    expect(state).toEqual([{ srcdoc: expect.stringContaining('saved'), rows: 4 }]);
+    expect(state).toEqual([
+      { rows: 2, still: 'data:image/png;base64,QQ==' },
+      { rows: 3, srcdoc: expect.stringContaining('live'), lifetime: 'f' },
+    ]);
     const u = setup();
     u.handler.restoreState(state);
-    expect(u.frames()).toHaveLength(1);
+    expect(u.root.querySelectorAll('img.termpaper-still')).toHaveLength(1);
+    const [frame] = u.frames();
+    load(frame);
+    await vi.waitFor(() => expect(u.freeze).toHaveBeenCalledWith(frame, expect.anything()));
   });
 
   it('gives the window\'s audio pages its content frames, arming them in frame coordinates', () => {
