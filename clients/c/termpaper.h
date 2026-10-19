@@ -16,6 +16,10 @@
  * and textures, termpaper_pen() and termpaper_draw_rect() draw runs, and
  * termpaper_send_canvas() and termpaper_on_canvas() are the canvas channels.
  *
+ * Job control (POSIX): Ctrl+Z ends the scope (sc;...;x) before the job stops, so its pages freeze or
+ * disappear; after fg, termpaper_poll() opens a new scope and rebuilds, with termpaper_resuming() 1
+ * while on_rebuild runs, so it draws at the cursor rather than over the old place.
+ *
  * Blobs (RFC 9.9): termpaper_blob_file() and termpaper_blob_bytes() send a file
  * or bytes to a canvas page. A file is hashed when first sent and read only to
  * send its data, part by part, never whole; a rebuild sends a reference for
@@ -61,7 +65,9 @@ termpaper_t *termpaper_open(int interactive);
 int  termpaper_available(const termpaper_t *tp);
 /** Register the redraw callback; it is called once now and after every rebuild. */
 void termpaper_on_rebuild(termpaper_t *tp, termpaper_rebuild_cb cb, void *ctx);
-/** Line feed content: `rows` 1-65535, lifetime "inf" or "con". Send it at column 1. */
+/** Line feed content: `rows` 1-65535. `lifetime`: what happens when it ends (the program exits, is
+ *  suspended, or replaces it): "f" or NULL freezes it to a still, "r" removes it and its blank rows go at
+ *  the next prompt. Any other value: -1, nothing sent. Send it at column 1. */
 int  termpaper_content(termpaper_t *tp, unsigned i, const char *html, int rows, const char *lifetime);
 /** Send an event to item i's page; `data_json` is JSON text, or NULL. */
 void termpaper_send(termpaper_t *tp, unsigned i, const char *name, const char *data_json);
@@ -77,6 +83,11 @@ void termpaper_close(termpaper_t *tp);
 
 /* Canvas mode (RFC 9). */
 void termpaper_canvas(termpaper_t *tp, int v, const char *html, int w, int h);   /* w, h <= 0: leave out */
+/** termpaper_canvas with a lifetime: "f" or NULL freezes the canvas to its last frame when it ends, "r"
+ *  removes it and erases its cells. Any other value: nothing sent. */
+void termpaper_canvas_lifetime(termpaper_t *tp, int v, const char *html, int w, int h, const char *lifetime);
+/** 1 while the on_rebuild callback runs after the job was resumed (fg) from Ctrl+Z: draw at the cursor. */
+int  termpaper_resuming(const termpaper_t *tp);
 void termpaper_texture(termpaper_t *tp, int t, int v, const char *keys);         /* v < 0: leave out; keys like "r=10;c=40;m=4" */
 void termpaper_release_canvas(termpaper_t *tp, int v, int n);
 void termpaper_release_texture(termpaper_t *tp, int t, int n);
@@ -137,6 +148,7 @@ ULONGLONG WINAPI GetTickCount64(void);
 #  endif
 BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG length); /* RtlGenRandom */
 #else
+#  include <errno.h>
 #  include <poll.h>
 #  include <termios.h>
 #  include <time.h>
@@ -622,7 +634,9 @@ typedef struct {
 
 struct termpaper {
     FILE *out;
-    int interactive, available, closed, running, rebuilding, want_rebuild, raw;
+    int interactive, available, closed, running, rebuilding, want_rebuild, raw, resuming, resumed;
+    int holds;                     /* frames being written (nested): a Ctrl+Z waits until the outermost is out */
+    long rows_owed;                /* content rows held back while a Ctrl+Z ended the scope: the rebuild replays them */
     char key[7];
     char k[8];
     uint64_t hash;
@@ -656,6 +670,7 @@ struct termpaper {
     DWORD old_mode;
 #else
     struct termios old_termios;
+    sigset_t held_mask;            /* the signal mask before the outermost frame */
 #endif
 };
 
@@ -671,6 +686,38 @@ static void tp__on_signal(int sig) {
     if (sig == SIGINT) tp__interrupted = 1;
     else if (sig == SIGCONT) tp__continued = 1;
 }
+
+/* Job control (spec 1.4), for the first client opened (one client per process): the frame that ends
+   its scope, written by the SIGTSTP handler with write(2). */
+static char tp__end_frame[32];
+static volatile sig_atomic_t tp__end_len = 0;
+static volatile sig_atomic_t tp__scoped = 0;     /* a scope is open, opening or being rebuilt: a stop suspends it */
+static volatile sig_atomic_t tp__suspended = 0;  /* the handler ended the scope; tp__take_stop takes it */
+static int tp__out_fd = 1;
+static termpaper_t *tp__owner = NULL;
+static struct sigaction tp__old_tstp, tp__old_cont;  /* the program's, given back at close */
+
+#ifdef TERMPAPER_TEST_STOP
+#  define tp__stop_job TERMPAPER_TEST_STOP
+#else
+/* SIGSTOP, not SIGTSTP again: SIGTSTP is blocked inside its own handler. */
+static void tp__stop_job(void) { kill(getpid(), SIGSTOP); }
+#endif
+
+static void tp__on_tstp(int sig) {
+    int saved = errno;
+    (void)sig;
+    if (tp__scoped) {
+        if (tp__end_len > 0) {
+            ssize_t written = write(tp__out_fd, tp__end_frame, (size_t)tp__end_len);
+            (void)written;
+            tp__end_len = 0;
+        }
+        tp__suspended = 1;
+    }
+    tp__stop_job();
+    errno = saved;
+}
 #endif
 
 static char *tp__strdup(const char *s) {
@@ -681,6 +728,75 @@ static char *tp__strdup(const char *s) {
     d = (char *)malloc(n);
     if (d) memcpy(d, s, n);
     return d;
+}
+
+/* The frame that ends the scope now open, for the SIGTSTP handler; k NULL or empty: none. */
+static void tp__set_end_frame(termpaper_t *tp, const char *k) {
+#if TP_WINDOWS
+    (void)tp; (void)k;
+#else
+    sigset_t set, old;
+    int n;
+    if (tp != tp__owner) return;
+    sigemptyset(&set);
+    sigaddset(&set, SIGTSTP);
+    sigprocmask(SIG_BLOCK, &set, &old);  /* the handler never reads a half-written frame */
+    tp__end_len = 0;
+    if (k && k[0]) {
+        tp__out_fd = fileno(tp->out);
+        n = snprintf(tp__end_frame, sizeof tp__end_frame, "\x1b]1338;sc;k=%s;x\a", k);
+        if (n > 0 && (size_t)n < sizeof tp__end_frame) tp__end_len = n;
+    }
+    sigprocmask(SIG_SETMASK, &old, NULL);
+#endif
+}
+
+/* Whether a Ctrl+Z suspends: a scope is open, opening or being rebuilt. Set inside a frame. */
+static void tp__set_scoped(termpaper_t *tp, int scoped) {
+#if TP_WINDOWS
+    (void)tp; (void)scoped;
+#else
+    if (tp == tp__owner) tp__scoped = scoped;
+#endif
+}
+
+/* A Ctrl+Z that ended the scope (the handler wrote sc;...;x): no short id until a new scope opens, so
+   nothing is sent under the old one and its replies are ignored (review focus 4); the resume rebuilds.
+   Called inside a frame, where the handler cannot run. */
+static void tp__take_stop(termpaper_t *tp) {
+#if TP_WINDOWS
+    (void)tp;
+#else
+    if (tp != tp__owner || !tp__suspended) return;
+    tp__suspended = 0;
+    tp->k[0] = '\0';
+    tp->resumed = 1;
+    tp->want_rebuild = 1;
+#endif
+}
+
+/* A frame: what goes out with SIGTSTP held, so the handler's write never splits it, and flushed before
+   SIGTSTP is let through. Frames nest; the scope's state changes only inside one. A Ctrl+Z that came
+   before the frame is taken first, so the frame is built for the scope as it is. */
+static void tp__hold(termpaper_t *tp) {
+#if !TP_WINDOWS
+    if (tp->holds == 0 && tp == tp__owner) {
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGTSTP);
+        sigprocmask(SIG_BLOCK, &set, &tp->held_mask);
+    }
+#endif
+    tp->holds++;
+    tp__take_stop(tp);
+}
+
+static void tp__unhold(termpaper_t *tp) {
+    if (--tp->holds > 0) return;
+    fflush(tp->out);
+#if !TP_WINDOWS
+    if (tp == tp__owner) sigprocmask(SIG_SETMASK, &tp->held_mask, NULL);
+#endif
 }
 
 #if TP_WINDOWS
@@ -743,7 +859,9 @@ static void tp__push_sent(termpaper_t *tp) {
     hex[16] = 0;
 }
 
+/* One body. A body built from tp->k is built inside the caller's frame (tp__hold), after a Ctrl+Z is taken. */
 static void tp__write_body(termpaper_t *tp, const char *body, int hashed) {
+    tp__hold(tp);
     fputs("\x1b]1338;", tp->out);
     fputs(body, tp->out);
     fputc('\a', tp->out);
@@ -751,19 +869,27 @@ static void tp__write_body(termpaper_t *tp, const char *body, int hashed) {
         tp->hash = termpaper_fnv(tp->hash, body, strlen(body));
         tp__push_sent(tp);
     }
+    tp__unhold(tp);
 }
 
-static void tp__line_feeds(termpaper_t *tp, int rows) {
-    for (int i = 0; i < rows; i++) fputc('\n', tp->out);
+static void tp__line_feeds(termpaper_t *tp, long rows) {
+    for (long i = 0; i < rows; i++) fputc('\n', tp->out);
     fflush(tp->out);
 }
 
-/* One message, in parts of TP_PART_BUDGET; later parts carry only k and the routing keys. */
-static void tp__send_parts(termpaper_t *tp, const char *cmd, const char *keys, const char *routing, const char *b64) {
+/* One message, in parts of TP_PART_BUDGET, in one frame; later parts carry only k and the routing keys.
+   0 if there is no scope to send it in. */
+static int tp__send_parts(termpaper_t *tp, const char *cmd, const char *keys, const char *routing, const char *b64) {
     size_t total = b64 ? strlen(b64) : 0;
-    size_t head = strlen(cmd) + strlen(tp->k) + strlen(keys) + strlen(routing) + 16;
+    size_t head = strlen(cmd) + sizeof tp->k + strlen(keys) + strlen(routing) + 16;
     char *body = (char *)malloc(head + (total < TP_PART_BUDGET ? total : TP_PART_BUDGET) + 1);
-    if (!body) return;
+    if (!body) return 0;
+    tp__hold(tp);
+    if (!tp->k[0]) {
+        tp__unhold(tp);
+        free(body);
+        return 0;
+    }
     if (!b64) {
         snprintf(body, head, "%s;k=%s%s", cmd, tp->k, keys);
         tp__write_body(tp, body, tp->interactive);
@@ -781,8 +907,9 @@ static void tp__send_parts(termpaper_t *tp, const char *cmd, const char *keys, c
             first = 0;
         } while (off < total);
     }
-    fflush(tp->out);
+    tp__unhold(tp);
     free(body);
+    return 1;
 }
 
 static void tp__cache_put(termpaper_t *tp, const char *id, const char *cmd, const char *keys, const char *routing, const char *b64, int rows) {
@@ -859,7 +986,17 @@ static void tp__message(termpaper_t *tp, const char *cmd, const char *keys, cons
         if (!b64) return;
     }
     if (cache_id) tp__cache_put(tp, cache_id, cmd, keybuf, routing, b64, rows);
-    if (tp->k[0]) tp__send_parts(tp, cmd, keybuf, routing, b64);
+    /* The message, then `rows` line feeds (content), in one frame. With no scope only the rows go out (they
+       keep the program's layout), except after a Ctrl+Z ended it or while a rebuild runs: the rebuild's
+       replay makes them. */
+    tp__hold(tp);
+    if (!tp->k[0] && (tp->resumed || tp->rebuilding)) {
+        tp->rows_owed += rows;
+    } else {
+        tp__send_parts(tp, cmd, keybuf, routing, b64);
+        tp__line_feeds(tp, rows);
+    }
+    tp__unhold(tp);
     free(b64);
 }
 
@@ -962,23 +1099,30 @@ static int tp__blob_rehash(tp__blob *b, int force) {
 
 static void tp__beat(termpaper_t *tp);
 
-/* One bl part: `keys` (all of them on the first part, k, v and n on later ones), p when more follow. */
-static void tp__blob_part(termpaper_t *tp, char *body, size_t cap, const char *keys, const unsigned char *data, size_t len, int more) {
-    int n = snprintf(body, cap, "bl;k=%s%s%s:", tp->k, keys, more ? ";p" : "");
+/* One bl part in scope k: `keys` (all of them on the first part, k, v and n on later ones), p when more
+   follow. 0, and nothing sent, if a Ctrl+Z ended that scope. */
+static int tp__blob_part(termpaper_t *tp, const char *k, char *body, size_t cap, const char *keys, const unsigned char *data, size_t len, int more) {
+    int n;
+    tp__hold(tp);
+    if (strcmp(tp->k, k) != 0) { tp__unhold(tp); return 0; }
+    n = snprintf(body, cap, "bl;k=%s%s%s:", k, keys, more ? ";p" : "");
     tp__b64_put(data, len, body + n);
     tp__write_body(tp, body, tp->interactive);
+    tp__unhold(tp);
+    return 1;
 }
 
-/* bl with data, part by part as it is read: a file is never held whole. 0 if the file could not be
-   read; a transfer already begun is then ended with an empty final part, which the terminal drops. */
-static int tp__blob_stream(termpaper_t *tp, const tp__blob *b, const char *keys, const char *routing) {
-    size_t cap = strlen(tp->k) + strlen(keys) + 16 + TP_PART_BUDGET + 1;
+/* bl with data in scope k, part by part as it is read: a file is never held whole. 0 if the file could
+   not be read; a transfer already begun is then ended with an empty final part, which the terminal
+   drops. -1 if a Ctrl+Z ended the scope part way: the resume's replay sends the blob again. */
+static int tp__blob_stream(termpaper_t *tp, const char *k, const tp__blob *b, const char *keys, const char *routing) {
+    size_t cap = strlen(k) + strlen(keys) + 16 + TP_PART_BUDGET + 1;
     char *body = (char *)malloc(cap);
     unsigned char *buf[2] = { NULL, NULL };
     const unsigned char *cur = b->data;
     size_t ncur = 0, off = 0;
     FILE *f = NULL;
-    int ok = 0, sent = 0, error = 0, which = 0;
+    int ok = 0, sent = 0, error = 0, which = 0, cut = 0;
     if (!body) return 0;
     if (!b->path) {
         ncur = b->len < TP__BLOB_CHUNK ? b->len : TP__BLOB_CHUNK;
@@ -1008,19 +1152,19 @@ static int tp__blob_stream(termpaper_t *tp, const tp__blob *b, const char *keys,
         /* A long stream beats between its parts on the poll loop's schedule, so the scope does not
            lapse mid-transfer (parts are matched by k, v and n, RFC 3.6). */
         if (sent && tp->interactive && tp__now_ms() - tp->last_beat >= TP_HEARTBEAT_MS) tp__beat(tp);
-        tp__blob_part(tp, body, cap, sent ? routing : keys, cur, ncur, nnext > 0);
+        if (!tp__blob_part(tp, k, body, cap, sent ? routing : keys, cur, ncur, nnext > 0)) { cut = 1; break; }
         sent = 1;
         if (nnext == 0) break;
         cur = next;
         ncur = nnext;
     }
-    if (!ok && sent) tp__blob_part(tp, body, cap, routing, NULL, 0, 0);
+    if (!ok && sent) tp__blob_part(tp, k, body, cap, routing, NULL, 0, 0);
     fflush(tp->out);
     if (f) fclose(f);
     free(buf[0]);
     free(buf[1]);
     free(body);
-    return ok;
+    return cut ? -1 : ok;
 }
 
 /* bl: by reference when the terminal holds the hash, else with data (never gzipped: media is compressed
@@ -1031,8 +1175,12 @@ static int tp__blob_stream(termpaper_t *tp, const tp__blob *b, const char *keys,
 static void tp__blob_send(termpaper_t *tp, size_t i, const char *refused) {
     int answer = refused != NULL;
     tp__blob *b = &tp->blobs[i];
-    char keys[320], routing[96];
-    if (!tp->k[0]) return;
+    char keys[320], routing[96], k[sizeof tp->k];
+    int streamed;
+    tp__hold(tp);  /* takes a Ctrl+Z that ended the scope */
+    snprintf(k, sizeof k, "%s", tp->k);
+    tp__unhold(tp);
+    if (!k[0]) return;
     if (!tp__blob_rehash(b, answer)) { tp__blob_give_up(tp, i, "error", "cannot read the file"); return; }
     snprintf(keys, sizeof keys, ";v=%d;n=%s;h=%s%s%s", b->v, b->name, b->h, b->mime[0] ? ";t=" : "", b->mime);
     snprintf(routing, sizeof routing, ";v=%d;n=%s", b->v, b->name);
@@ -1043,7 +1191,9 @@ static void tp__blob_send(termpaper_t *tp, size_t i, const char *refused) {
             return;
         }
     }
-    if (!tp__blob_stream(tp, b, keys, routing)) { tp__blob_give_up(tp, i, "error", "cannot read the file"); return; }
+    streamed = tp__blob_stream(tp, k, b, keys, routing);
+    if (streamed == 0) { tp__blob_give_up(tp, i, "error", "cannot read the file"); return; }
+    if (streamed < 0) return;
     tp__held_add(tp, b->h);
     if (answer) snprintf(b->answered, sizeof b->answered, "%s", refused);
 }
@@ -1321,9 +1471,17 @@ static void tp__read_input(termpaper_t *tp) {
 
 static int tp__wait(termpaper_t *tp, const char *want, double timeout_ms) {
     double end = tp__now_ms() + timeout_ms;
+#if !TP_WINDOWS
+    int stopped = 0;
+#endif
     snprintf(tp->want, sizeof tp->want, "%s", want);
     tp->got = 0;
-    while (!tp->got && tp__now_ms() < end) {
+    while (!tp->got) {
+#if !TP_WINDOWS
+        /* Stopped (Ctrl+Z) while waiting: the time stopped does not count, so a reply that comes after fg is read. */
+        if (!stopped && tp__suspended && tp == tp__owner) { stopped = 1; end = tp__now_ms() + timeout_ms; }
+#endif
+        if (tp__now_ms() >= end) break;
         tp__read_input(tp);
         if (!tp->got) tp__sleep_ms(5);
     }
@@ -1337,20 +1495,27 @@ static void tp__scope_body(const termpaper_t *tp, char *out, size_t cap) {
     else snprintf(out, cap, "sc;k=%s", tp->key);
 }
 
+/* The scope's state changes inside a frame, which a Ctrl+Z waits for: the SIGTSTP handler sees no
+   scope, a scope opening (its sc out, tp__scoped set) or the scope (its end frame set), never between. */
 static void tp__open_scope(termpaper_t *tp) {
     char body[64];
-    const char *cmd, *payload, *k, *s, *cs;
+    const char *cmd, *payload, *k = NULL, *s = NULL, *cs = NULL;
     termpaper_kv_t kv[TP_MAX_KVS];
-    int n;
+    int n = -1, answered;
+    tp__hold(tp);
     tp->k[0] = '\0';
+    tp__set_end_frame(tp, NULL);
     tp->available = 0;
     tp__blobs_new_scope(tp, NULL);
+    if (tp->resumed) { tp__unhold(tp); return; }  /* stopped before the scope opened: the resume opens it */
     tp__scope_body(tp, body, sizeof body);
+    tp__set_scoped(tp, 1);
     if (!tp->interactive) {
         tp__write_body(tp, body, 0);
-        fflush(tp->out);
         snprintf(tp->k, sizeof tp->k, "%s", tp->key);
+        tp__set_end_frame(tp, tp->k);
         tp->available = 1;
+        tp__unhold(tp);
         return;
     }
     tp->hash = termpaper_fnv(TERMPAPER_FNV_BASIS, body, strlen(body));
@@ -1358,54 +1523,107 @@ static void tp__open_scope(termpaper_t *tp) {
     tp__push_sent(tp);
     tp->confirmed[0] = '\0';
     tp__write_body(tp, body, 0);
-    fflush(tp->out);
-    if (!tp__wait(tp, "sr", TP_REPLY_MS)) return;
-    n = termpaper_parse(tp->reply, &cmd, kv, TP_MAX_KVS, &payload);
-    if (n < 0) return;
-    k = tp__kv(kv, n, "k");
-    s = tp__kv(kv, n, "s");
-    cs = tp__kv(kv, n, "cs");
-    if (!k || strcmp(k, tp->key) != 0 || !s || strlen(s) > 5) return;
-    snprintf(tp->k, sizeof tp->k, "%s", s);
-    if (cs) tp->consent = cs[0];
-    tp->available = 1;
-    tp->last_beat = tp__now_ms();
-    tp__held_parse(tp, tp__kv(kv, n, "bh"));
+    tp__unhold(tp);
+    /* A Ctrl+Z may come while the reply is awaited: the scope has no short id to end it by yet. */
+    if (tp__wait(tp, "sr", TP_REPLY_MS)) n = termpaper_parse(tp->reply, &cmd, kv, TP_MAX_KVS, &payload);
+    if (n >= 0) {
+        k = tp__kv(kv, n, "k");
+        s = tp__kv(kv, n, "s");
+        cs = tp__kv(kv, n, "cs");
+    }
+    answered = k && strcmp(k, tp->key) == 0 && s && strlen(s) <= 5;
+    tp__hold(tp);
+    if (tp->resumed) {
+        /* A Ctrl+Z stopped the job while this scope opened. The terminal finds a handshake scope only by
+           its short id, which only the reply gives: with the reply in, end the scope now; without one it
+           lapses (RFC 6.6). Nothing was replayed into it; the resume opens another. */
+        if (answered) {
+            char end[24];
+            snprintf(end, sizeof end, "sc;k=%s;x", s);
+            tp__write_body(tp, end, 0);
+        }
+    } else if (answered) {
+        snprintf(tp->k, sizeof tp->k, "%s", s);
+        tp__set_end_frame(tp, tp->k);
+        if (cs) tp->consent = cs[0];
+        tp->available = 1;
+        tp->last_beat = tp__now_ms();
+        tp__held_parse(tp, tp__kv(kv, n, "bh"));
+    } else {
+        tp__set_scoped(tp, 0);  /* no Termpaper, or refused: a Ctrl+Z only stops the job */
+    }
+    tp__unhold(tp);
 }
 
 static void tp__beat(termpaper_t *tp) {
     char body[24];
-    snprintf(body, sizeof body, "hb;k=%s", tp->k);
-    tp__write_body(tp, body, 0);
-    fflush(tp->out);
-    tp->last_beat = tp__now_ms();
+    tp__hold(tp);  /* a Ctrl+Z cannot end the scope between the check and the hb */
+    if (tp->k[0]) {
+        snprintf(body, sizeof body, "hb;k=%s", tp->k);
+        tp__write_body(tp, body, 0);
+        tp->last_beat = tp__now_ms();
+    }
+    tp__unhold(tp);
 }
 
-/* Everything sent so far, again; each canvas's blobs right after it (spec 5.1). */
-static void tp__replay(termpaper_t *tp) {
+/* Everything sent so far, again, into scope `opened`; each canvas's blobs right after it (spec 5.1).
+   0 if a Ctrl+Z ended that scope part way: the resume replays it all. */
+static int tp__replay(termpaper_t *tp, const char *opened) {
+    char k[sizeof tp->k];
+    snprintf(k, sizeof k, "%s", opened);
     for (size_t i = 0; i < tp->n_cache; i++) {
         tp__entry *e = &tp->cache[i];
-        tp__send_parts(tp, e->cmd, e->keys, e->routing, e->b64);
-        if (strcmp(e->cmd, "c") == 0) tp__line_feeds(tp, e->rows);
+        int sent;
+        tp__hold(tp);
+        sent = strcmp(tp->k, k) == 0 && tp__send_parts(tp, e->cmd, e->keys, e->routing, e->b64);
+        if (sent && strcmp(e->cmd, "c") == 0) tp__line_feeds(tp, e->rows);
+        tp__unhold(tp);
+        if (!sent) return 0;
         if (strcmp(e->cmd, "cv") == 0) tp__blob_replay(tp, atoi(e->id + 3));
+    }
+    {
+        int same;
+        tp__hold(tp);
+        same = strcmp(tp->k, k) == 0;
+        tp__unhold(tp);
+        return same;
     }
 }
 
 static void tp__rebuild(termpaper_t *tp) {
+    char opened[sizeof tp->k];
+    tp__hold(tp);
     tp->rebuilding = 1;
+    /* A resume hands over to the rebuild in this frame: content holds its rows back throughout. */
+    tp->resuming = tp->resumed;
+    tp->resumed = 0;
+    tp__set_scoped(tp, 1);  /* a Ctrl+Z from here on suspends: the resume rebuilds again */
     if (tp->k[0]) {
         char body[24];
         snprintf(body, sizeof body, "sc;k=%s;x", tp->k);
         tp__write_body(tp, body, 0);
-        fflush(tp->out);
     }
+    tp->k[0] = '\0';
+    tp__set_end_frame(tp, NULL);
+    tp__unhold(tp);
     tp__new_key(tp->key);
     tp__open_scope(tp);
-    if (!tp->k[0]) tp__restore(tp);  /* no scope: give the terminal back to the fallback */
-    if (tp->k[0]) {
-        tp__replay(tp);
-        if (tp->rebuild_cb) tp->rebuild_cb(tp, tp->rebuild_ctx);
+    tp__hold(tp);
+    snprintf(opened, sizeof opened, "%s", tp->k);
+    if (opened[0]) {
+        tp->rows_owed = 0;  /* the replay makes them */
+    } else if (!tp->resumed && tp->rows_owed > 0) {
+        /* No scope (no terminal, or refused): the held-back content keeps its rows. */
+        tp__line_feeds(tp, tp->rows_owed);
+        tp->rows_owed = 0;
     }
+    tp__unhold(tp);
+    if (!opened[0]) {
+        if (!tp->resumed) tp__restore(tp);  /* no scope: give the terminal back to the fallback */
+    } else if (tp__replay(tp, opened) && tp->rebuild_cb) {
+        tp->rebuild_cb(tp, tp->rebuild_ctx);
+    }
+    tp->resuming = 0;
     tp->rebuilding = 0;
 }
 
@@ -1431,15 +1649,30 @@ termpaper_t *termpaper_open(int interactive) {
     tp->in = GetStdHandle(STD_INPUT_HANDLE);
 #endif
     tp__new_key(tp->key);
+#if !TP_WINDOWS
+    if (!tp__owner) tp__owner = tp;  /* job control is the first client's: one client per process */
+#endif
     if (interactive) tp__enter_raw(tp);
     tp__open_scope(tp);
     /* No Termpaper, or refused: give the terminal back to the program's fallback. */
     if (interactive && !tp->k[0]) tp__restore(tp);
 #if !TP_WINDOWS
-    if (interactive) signal(SIGCONT, tp__on_signal);
+    if (tp == tp__owner) {
+        /* Every client: Ctrl+Z ends the scope before the job stops, fg reopens it (spec 1.4). */
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART;
+        sa.sa_handler = tp__on_tstp;
+        sigaction(SIGTSTP, &sa, &tp__old_tstp);
+        sa.sa_handler = tp__on_signal;
+        sigaction(SIGCONT, &sa, &tp__old_cont);
+    }
 #endif
     return tp;
 }
+
+int termpaper_resuming(const termpaper_t *tp) { return tp && tp->resuming; }
 
 int termpaper_available(const termpaper_t *tp) { return tp && tp->available; }
 
@@ -1450,14 +1683,21 @@ void termpaper_on_rebuild(termpaper_t *tp, termpaper_rebuild_cb cb, void *ctx) {
     if (cb) cb(tp, ctx);
 }
 
+/* l on c and cv (spec 1.1): "" for f (the default, never sent), ";l=r" for r, NULL for any other value. */
+static const char *tp__lifetime_key(const char *lifetime) {
+    if (!lifetime || strcmp(lifetime, "f") == 0) return "";
+    if (strcmp(lifetime, "r") == 0) return ";l=r";
+    return NULL;
+}
+
 int termpaper_content(termpaper_t *tp, unsigned i, const char *html, int rows, const char *lifetime) {
     char keys[64], routing[24], id[32];
-    if (!tp || !html || rows < 1 || rows > 65535) return -1;
-    snprintf(keys, sizeof keys, ";i=%u;h=%d%s", i, rows, lifetime && strcmp(lifetime, "con") == 0 ? ";lt=con" : "");
+    const char *l = tp__lifetime_key(lifetime);
+    if (!tp || !html || rows < 1 || rows > 65535 || !l) return -1;
+    snprintf(keys, sizeof keys, ";i=%u;h=%d%s", i, rows, l);
     snprintf(routing, sizeof routing, ";i=%u", i);
     snprintf(id, sizeof id, "c:%u", i);
-    tp__message(tp, "c", keys, routing, (const unsigned char *)html, strlen(html), id, rows);
-    tp__line_feeds(tp, rows);
+    tp__message(tp, "c", keys, routing, (const unsigned char *)html, strlen(html), id, rows);  /* and its rows */
     return tp->available ? 0 : -1;
 }
 
@@ -1486,7 +1726,13 @@ void termpaper_on(termpaper_t *tp, unsigned i, const char *name, termpaper_event
     l->ctx = ctx;
 }
 
-void termpaper_set_output(termpaper_t *tp, FILE *out) { if (tp && out) tp->out = out; }
+void termpaper_set_output(termpaper_t *tp, FILE *out) {
+    if (!tp || !out) return;
+    tp__hold(tp);
+    tp->out = out;
+    if (tp->k[0]) tp__set_end_frame(tp, tp->k); /* the handler writes where the messages go */
+    tp__unhold(tp);
+}
 
 /* td keys in the order the clients send them (fixtures/1338/canvas.json). */
 static const char *const TP__TD_ORDER[] = { "t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed" };
@@ -1540,15 +1786,23 @@ static void tp__append_keys(char *buf, size_t cap, const char *keys) {
     if (keys && *keys) snprintf(buf + len, cap - len, ";%s", keys);
 }
 
-void termpaper_canvas(termpaper_t *tp, int v, const char *html, int w, int h) {
+void termpaper_canvas_lifetime(termpaper_t *tp, int v, const char *html, int w, int h, const char *lifetime) {
     char keys[64] = "", routing[24] = "", id[32];
-    if (!tp || !html || v < 0 || v > 65535) return;
+    const char *l = tp__lifetime_key(lifetime);
+    size_t len;
+    if (!tp || !html || v < 0 || v > 65535 || !l) return;
     tp__append(keys, sizeof keys, ";v=%d", v);
     if (w > 0) tp__append(keys, sizeof keys, ";w=%d", w);
     if (h > 0) tp__append(keys, sizeof keys, ";h=%d", h);
+    len = strlen(keys);
+    snprintf(keys + len, sizeof keys - len, "%s", l);
     tp__append(routing, sizeof routing, ";v=%d", v);
     snprintf(id, sizeof id, "cv:%d", v);
     tp__message(tp, "cv", keys, routing, (const unsigned char *)html, strlen(html), id, 0);
+}
+
+void termpaper_canvas(termpaper_t *tp, int v, const char *html, int w, int h) {
+    termpaper_canvas_lifetime(tp, v, html, w, h, NULL);
 }
 
 void termpaper_texture(termpaper_t *tp, int t, int v, const char *keys) {
@@ -1681,11 +1935,15 @@ int termpaper_subscribe(termpaper_t *tp, const char *flags, termpaper_metadata_c
 
 int termpaper_poll(termpaper_t *tp) {
     if (!tp || tp->closed) return -1;
+    tp__hold(tp);  /* takes a Ctrl+Z that ended the scope: the rebuild below reopens it */
+    tp__unhold(tp);
     tp__read_input(tp);
 #if !TP_WINDOWS
     if (tp__continued) {
         tp__continued = 0;
-        if (tp->interactive && tp->k[0]) { tp__enter_raw(tp); tp__beat(tp); }
+        /* raw mode for the scope, or for the rebuild's handshake after a Ctrl+Z */
+        if (tp->interactive && (tp->k[0] || tp->resumed)) tp__enter_raw(tp);
+        if (tp->interactive && tp->k[0]) tp__beat(tp);  /* a scope that lapsed while stopped is reported at once */
     }
 #endif
     if (tp->interactive && tp->k[0] && tp__now_ms() - tp->last_beat >= TP_HEARTBEAT_MS) tp__beat(tp);
@@ -1721,12 +1979,25 @@ void termpaper_stop(termpaper_t *tp) { if (tp) tp->running = 0; }
 
 void termpaper_close(termpaper_t *tp) {
     if (!tp) return;
+    tp__hold(tp);
     if (!tp->closed && tp->k[0]) {
         char body[24];
         snprintf(body, sizeof body, "sc;k=%s;x", tp->k);
         tp__write_body(tp, body, 0);
-        fflush(tp->out);
     }
+    tp->k[0] = '\0';
+    tp__set_end_frame(tp, NULL);
+    tp__set_scoped(tp, 0);
+    tp__unhold(tp);
+#if !TP_WINDOWS
+    if (tp == tp__owner) {
+        /* the program's earlier handlers back */
+        sigaction(SIGTSTP, &tp__old_tstp, NULL);
+        sigaction(SIGCONT, &tp__old_cont, NULL);
+        tp__suspended = 0;
+        tp__owner = NULL;
+    }
+#endif
     tp->closed = 1;
     tp__restore(tp);
     for (size_t i = 0; i < tp->n_cache; i++) { free(tp->cache[i].keys); free(tp->cache[i].routing); free(tp->cache[i].b64); }

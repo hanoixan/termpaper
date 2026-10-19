@@ -15,6 +15,12 @@ static BOOL test_GetConsoleMode(HANDLE h, LPDWORD mode);
 static BOOL test_SetConsoleMode(HANDLE h, DWORD mode);
 #define TERMPAPER_TEST_CONSOLE 1
 #endif
+#ifndef _WIN32
+/* Ctrl+Z in the tests: count the stop instead of stopping the test. */
+static int test_stops = 0;
+static void test_stop(void) { test_stops++; }
+#define TERMPAPER_TEST_STOP test_stop
+#endif
 #define TERMPAPER_IMPLEMENTATION
 #include "../termpaper.h"
 #include "vectors.inc"
@@ -30,7 +36,11 @@ static void hex64(unsigned long long h, char out[17]) { snprintf(out, 17, "%016l
 
 static void run_client(termpaper_t *tp, int i) {
     const char *call = CLIENTS[i].call;
-    if (!strcmp(call, "canvas")) termpaper_canvas(tp, CLIENTS[i].v, CLIENTS[i].html, CLIENTS[i].w, CLIENTS[i].h);
+    if (!strcmp(call, "canvas")) {
+        if (CLIENTS[i].lifetime) termpaper_canvas_lifetime(tp, CLIENTS[i].v, CLIENTS[i].html, CLIENTS[i].w, CLIENTS[i].h, CLIENTS[i].lifetime);
+        else termpaper_canvas(tp, CLIENTS[i].v, CLIENTS[i].html, CLIENTS[i].w, CLIENTS[i].h);
+    }
+    else if (!strcmp(call, "content")) termpaper_content(tp, (unsigned)CLIENTS[i].i, CLIENTS[i].html, CLIENTS[i].rows, CLIENTS[i].lifetime);
     else if (!strcmp(call, "texture")) termpaper_texture(tp, CLIENTS[i].t, CLIENTS[i].v, CLIENTS[i].keys);
     else if (!strcmp(call, "pen") || !strcmp(call, "glyphs")) termpaper_pen(tp, CLIENTS[i].t, CLIENTS[i].keys);
     else if (!strcmp(call, "pen_end")) termpaper_pen_end(tp);
@@ -66,7 +76,15 @@ static int fail_read_at = 0;  /* the n-th streaming read fails; 0: none */
 static int stream_reads = 0;
 static int fake_clock = 0;     /* 1: test_now() returns fake_ms, which each streaming read moves on */
 static double fake_ms = 0, ms_per_read = 0;
-static double test_now(void) { return fake_clock ? fake_ms : tp__clock_ms(); }
+#ifndef _WIN32
+static int stop_on_clock = 0;  /* the n-th read of the clock raises SIGTSTP (Ctrl+Z); 0: none */
+#endif
+static double test_now(void) {
+#ifndef _WIN32
+    if (stop_on_clock && !--stop_on_clock) raise(SIGTSTP);
+#endif
+    return fake_clock ? fake_ms : tp__clock_ms();
+}
 static size_t test_fread(void *buf, size_t n, FILE *f, int *error) {
     size_t got;
     fake_ms += ms_per_read;
@@ -115,7 +133,7 @@ static void send_vector(termpaper_t *tp, const void *arg) {
     termpaper_blob_bytes(tp, BLOB_SEND[i].v, BLOB_SEND[i].name, BLOB_SEND[i].text, strlen(BLOB_SEND[i].text), BLOB_SEND[i].mime);
 }
 static void replay_canvas_1(termpaper_t *tp, const void *arg) { (void)arg; tp__blob_replay(tp, 1); }
-static void replay_all(termpaper_t *tp, const void *arg) { (void)arg; tp__replay(tp); }
+static void replay_all(termpaper_t *tp, const void *arg) { (void)arg; tp__replay(tp, tp->k); }
 static void blob_file(termpaper_t *tp, const void *arg) { termpaper_blob_file(tp, 1, "f", (const char *)arg, NULL); }
 static void refuse(termpaper_t *tp, const void *arg) {
     char body[128];
@@ -611,6 +629,129 @@ static void test_raw_mode_console(void) {
 }
 #endif
 
+static void bad_content(termpaper_t *tp, const void *arg) {
+    (void)arg;
+    CHECK(termpaper_content(tp, 0, "x", 1, "con") == -1, "lifetime con accepted");
+    termpaper_canvas_lifetime(tp, 1, "x", 8, 8, "inf");
+}
+
+static void test_lifetimes(void) {
+    termpaper_t *tp = termpaper_open(0);
+    char got[512];
+    capture(tp, bad_content, NULL, got, sizeof got);
+    CHECK(got[0] == '\0', "an unknown lifetime sent \"%s\"", got);
+    termpaper_close(tp);
+}
+
+#ifndef _WIN32
+static int plain_draws = 0, resumed_draws = 0;
+static void count_draws(termpaper_t *tp, void *ctx) {
+    (void)ctx;
+    if (termpaper_resuming(tp)) resumed_draws++;
+    else plain_draws++;
+}
+
+static void suspend_and_resume(termpaper_t *tp, const void *arg) {
+    char stale[32];
+    termpaper_on_rebuild(tp, count_draws, NULL);
+    termpaper_content(tp, 0, "<b>hi</b>", 1, "r");
+    raise(SIGTSTP);
+    CHECK(test_stops == 1, "Ctrl+Z stopped the job %d times", test_stops);
+    raise(SIGCONT);
+    termpaper_poll(tp);
+    /* a late reply for the old scope must not cause a second rebuild (review focus 4) */
+    snprintf(stale, sizeof stale, "hr;k=%s", (const char *)arg);
+    tp__handle(tp, stale);
+    termpaper_poll(tp);
+}
+
+/* Spec 1.4: Ctrl+Z ends the scope before the job stops; after fg, poll reopens it and rebuilds once. */
+static void test_job_control(void) {
+    termpaper_t *tp = termpaper_open(0);
+    char old[8], got[4096], want[512];
+    snprintf(old, sizeof old, "%s", tp->k);
+    capture(tp, suspend_and_resume, old, got, sizeof got);
+    snprintf(want, sizeof want, "c;k=%s;i=0;h=1;l=r:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;h=1;l=r:PGI+aGk8L2I+", old, old, tp->k, tp->k);
+    CHECK(strcmp(got, want) == 0, "suspend and resume: got \"%s\", want \"%s\"", got, want);
+    CHECK(strcmp(old, tp->k) != 0, "the resumed scope kept its key");
+    CHECK(plain_draws == 1 && resumed_draws == 1, "draws: %d plain, %d after the resume", plain_draws, resumed_draws);
+    CHECK(!termpaper_resuming(tp), "still resuming after the rebuild");
+    termpaper_close(tp);
+}
+
+/* Content sent after a Ctrl+Z, before poll takes it, goes out neither under the old scope nor as rows:
+   the rebuild replays it, rows and all. */
+static void test_held_back_content(void) {
+    termpaper_t *tp = termpaper_open(0);
+    FILE *f = fopen("out/held.txt", "w+b");
+    char old[8], raw[4096], got[4096], want[512];
+    size_t n, rows = 0;
+    if (!f) { CHECK(0, "cannot open out/held.txt"); termpaper_close(tp); return; }
+    termpaper_set_output(tp, f);
+    snprintf(old, sizeof old, "%s", tp->k);
+    termpaper_content(tp, 0, "<b>hi</b>", 1, NULL);
+    raise(SIGTSTP);
+    raise(SIGCONT);
+    termpaper_content(tp, 1, "<b>hi</b>", 2, "r");
+    termpaper_poll(tp);
+    fflush(f);
+    rewind(f);
+    n = fread(raw, 1, sizeof raw - 1, f);
+    raw[n] = '\0';
+    fclose(f);
+    termpaper_set_output(tp, stdout);
+    for (size_t i = 0; i < n; i++) rows += raw[i] == '\n';
+    bodies(raw, got, sizeof got);
+    snprintf(want, sizeof want, "c;k=%s;i=0;h=1:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;h=1:PGI+aGk8L2I+\nc;k=%s;i=1;h=2;l=r:PGI+aGk8L2I+",
+             old, old, tp->k, tp->k, tp->k);
+    CHECK(strcmp(got, want) == 0, "held back: got \"%s\", want \"%s\"", got, want);
+    CHECK(rows == 4, "held back: %lu rows, want 1 before the stop and 3 replayed", (unsigned long)rows);
+    termpaper_close(tp);
+}
+
+/* A Ctrl+Z while a handshake scope opens: once its reply is in, the scope is ended by its short id (the
+   terminal finds handshake scopes only by it), and nothing opens until the resume. */
+static void stop_while_opening(termpaper_t *tp, const void *arg) {
+    (void)arg;
+    stop_on_clock = 2;  /* the wait's first check of its deadline */
+    open_scope_with_reply(tp);
+    stop_on_clock = 0;
+}
+
+/* close gives the program's own SIGTSTP and SIGCONT handlers back. */
+static void program_handler(int sig) { (void)sig; }
+static void test_close_restores_handlers(void) {
+    struct sigaction mine, before_tstp, before_cont, now;
+    termpaper_t *tp;
+    memset(&mine, 0, sizeof mine);
+    sigemptyset(&mine.sa_mask);
+    mine.sa_handler = program_handler;
+    sigaction(SIGTSTP, &mine, &before_tstp);
+    sigaction(SIGCONT, &mine, &before_cont);
+    tp = termpaper_open(0);
+    sigaction(SIGTSTP, NULL, &now);
+    CHECK(now.sa_handler == tp__on_tstp, "open did not install the SIGTSTP handler");
+    termpaper_close(tp);
+    sigaction(SIGTSTP, NULL, &now);
+    CHECK(now.sa_handler == program_handler, "close did not give SIGTSTP back");
+    sigaction(SIGCONT, NULL, &now);
+    CHECK(now.sa_handler == program_handler, "close did not give SIGCONT back");
+    sigaction(SIGTSTP, &before_tstp, NULL);
+    sigaction(SIGCONT, &before_cont, NULL);
+}
+
+static void test_stop_while_opening(void) {
+    termpaper_t *tp = interactive_scope();
+    char got[512], want[512];
+    tp->k[0] = '\0';
+    capture(tp, stop_while_opening, NULL, got, sizeof got);
+    snprintf(want, sizeof want, "sc;k=%s;h;bc=%s\nsc;k=1;x", tp->key, tp__blob_token());
+    CHECK(strcmp(got, want) == 0, "a stop while opening: got \"%s\", want \"%s\"", got, want);
+    CHECK(!tp->k[0] && !tp->available && tp->resumed && tp->want_rebuild, "a stop while opening left k \"%s\", resumed %d", tp->k, tp->resumed);
+    termpaper_close(tp);
+}
+#endif
+
 int main(void) {
     char text[512], out[512];
 
@@ -740,6 +881,13 @@ int main(void) {
         termpaper_close(tp);
     }
 
+    test_lifetimes();
+#ifndef _WIN32
+    test_job_control();
+    test_held_back_content();
+    test_stop_while_opening();
+    test_close_restores_handlers();
+#endif
     blob_tests();
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;

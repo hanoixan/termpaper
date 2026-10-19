@@ -65,12 +65,13 @@ for v in wire["encodeOutput"]:
 lines.append("};")
 
 canvas = load("canvas")
-lines.append("static const struct { const char *call; int t, v, n; const char *html; int w, h; const char *keys; const char *bodies; } CLIENTS[] = {")
+lines.append("static const struct { const char *call; int t, v, n; const char *html; int w, h; const char *keys; const char *bodies; int i, rows; const char *lifetime; } CLIENTS[] = {")
 for case in canvas["clients"]:
     a = case["args"]
     lines.append(
         f"    {{ {c(case['call'])}, {a.get('t', -1)}, {a.get('v', -1)}, {a.get('n', 1)}, {c(a.get('html'))}, "
-        f"{a.get('w', 0)}, {a.get('h', 0)}, {c(case['c_keys'])}, {c(chr(10).join(case['bodies']))} }},"
+        f"{a.get('w', 0)}, {a.get('h', 0)}, {c(case['c_keys'])}, {c(chr(10).join(case['bodies']))}, "
+        f"{a.get('i', 0)}, {a.get('rows', 0)}, {c(a.get('lifetime'))} }},"
     )
 lines.append("};")
 

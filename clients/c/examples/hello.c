@@ -21,7 +21,7 @@ int main(void) {
         return 0;
     }
     termpaper_on(tp, 0, "click", on_click, NULL);
-    termpaper_content(tp, 0, HTML, 4, "con");
+    termpaper_content(tp, 0, HTML, 4, "r");
     termpaper_run(tp);   /* Ctrl+C to quit */
     termpaper_close(tp);
     return 0;
