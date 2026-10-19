@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { FRAME_ALLOW } from '../../src/audio/policy';
 import { LINE_FEED_POLICY, LineFeedHandler } from '../../src/protocol/handlers/line-feed';
 import { DecodedMessage, HandlerContext } from '../../src/protocol/pane-protocol';
 import { Scope } from '../../src/protocol/scopes';
@@ -36,6 +37,14 @@ function setup() {
 }
 
 describe('LineFeedHandler', () => {
+  it('keeps content silent until the user unlocks it, and lets it play data: and blob: media (spec 4.4)', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=3', '<video></video>'), live);
+    const [frame] = t.frames();
+    expect(frame.getAttribute('allow')).toBe(FRAME_ALLOW);
+    expect(LINE_FEED_POLICY).toBe("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'");
+  });
+
   beforeEach(() => { document.body.innerHTML = ''; });
 
   it('never relays reserved names from a program to its content (RFC 7.2)', () => {

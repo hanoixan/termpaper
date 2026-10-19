@@ -1,3 +1,4 @@
+import { withBrowserArgs } from './audio/policy';
 import { invoke } from '@tauri-apps/api/core';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
@@ -540,7 +541,7 @@ export class TabManager {
       const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shellName=${encodeURIComponent(shellName)}`;
       const origin = tearOffWindowOrigin(screenX, screenY, anchor);
 
-      new WebviewWindow(label, {
+      new WebviewWindow(label, withBrowserArgs({
         url: `index.html${adoptParams}`,
         title: 'Termpaper',
         width: 800,
@@ -548,7 +549,7 @@ export class TabManager {
         x: origin.x,
         y: origin.y,
         decorations: false,
-      });
+      }));
     }
 
     if (wasLastTab) {
@@ -563,7 +564,7 @@ export class TabManager {
     const pos = await win.outerPosition();
     const size = await win.outerSize();
     const params = new URLSearchParams({ shell: shellPath, shellName });
-    new WebviewWindow(`termpaper-${Date.now()}`, {
+    new WebviewWindow(`termpaper-${Date.now()}`, withBrowserArgs({
       url: `index.html?${params}`,
       title: 'Termpaper',
       width: size.width / scale,
@@ -571,7 +572,7 @@ export class TabManager {
       x: pos.x / scale + 32,
       y: pos.y / scale + 32,
       decorations: false,
-    });
+    }));
   }
 
   enterTabFocusMode(): void {

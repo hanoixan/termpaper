@@ -13,6 +13,7 @@
  * closing window would otherwise see the others still open.
  */
 
+import { withBrowserArgs } from './audio/policy';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, availableMonitors, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -205,12 +206,12 @@ export class WindowSession {
     await this.restoreTabs(first.layout);
     rest.forEach(({ layout }, i) => {
       const b = layout.bounds;
-      new WebviewWindow(`termpaper-${Date.now()}-${i}`, {
+      new WebviewWindow(`termpaper-${Date.now()}-${i}`, withBrowserArgs({
         url: `index.html?${new URLSearchParams({ restore: layout.id })}`,
         title: 'Termpaper',
         decorations: false,
         ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}),
-      });
+      }));
     });
     return 'restored';
   }
@@ -254,7 +255,7 @@ export async function openPresetWindow(name: string): Promise<void> {
   const pos = (await win.outerPosition()).toLogical(scale);
   const current = (await win.outerSize()).toLogical(scale);
   const dim = (v: unknown, fallback: number) => (typeof v === 'number' && v >= 100 ? v : fallback);
-  new WebviewWindow(`termpaper-${Date.now()}`, {
+  new WebviewWindow(`termpaper-${Date.now()}`, withBrowserArgs({
     url: `index.html?${new URLSearchParams({ preset: name })}`,
     title: 'Termpaper',
     width: dim(raw?.size?.width, current.width),
@@ -262,7 +263,7 @@ export async function openPresetWindow(name: string): Promise<void> {
     x: pos.x + 32,
     y: pos.y + 32,
     decorations: false,
-  });
+  }));
 }
 
 /** Build this (new) window's tabs from a preset, with fresh pane ids. False if it can't be read. */
@@ -309,7 +310,7 @@ export async function openTemplateWindow(name: string): Promise<void> {
   const scale = await win.scaleFactor();
   const pos = (await win.outerPosition()).toLogical(scale);
   const size = (await win.outerSize()).toLogical(scale);
-  new WebviewWindow(`termpaper-${Date.now()}`, {
+  new WebviewWindow(`termpaper-${Date.now()}`, withBrowserArgs({
     url: `index.html?${new URLSearchParams({ template: name })}`,
     title: 'Termpaper',
     width: size.width,
@@ -317,5 +318,5 @@ export async function openTemplateWindow(name: string): Promise<void> {
     x: pos.x + 32,
     y: pos.y + 32,
     decorations: false,
-  });
+  }));
 }

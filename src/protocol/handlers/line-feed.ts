@@ -1,11 +1,12 @@
+import { FRAME_ALLOW } from '../../audio/policy';
 import { SegmentManager } from '../../segment-manager';
 import { TERMPAPER_RUNTIME } from '../page-runtime';
 import { DecodedMessage, Handler, HandlerContext, scopeK } from '../pane-protocol';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
 
-/** The content policy of line feed content (RFC 11, appendix B.3). */
-export const LINE_FEED_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'";
+/** The content policy of line feed content (RFC 11, appendix B.3). Media from data: and blob: URLs plays (spec 4.4). */
+export const LINE_FEED_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'";
 const CSP = `<meta http-equiv="Content-Security-Policy" content="${LINE_FEED_POLICY}">`;
 
 export interface SavedContent {
@@ -81,6 +82,8 @@ export class LineFeedHandler implements Handler {
     // Enforced on every document the frame ever loads: the page cannot navigate
     // itself to one without the policy and reach the network (RFC 11).
     element.setAttribute('csp', LINE_FEED_POLICY);
+    // Silent until a trusted click lands in the content itself (spec 4.4).
+    element.setAttribute('allow', FRAME_ALLOW);
     element.srcdoc = srcdoc;
     const item: ContentItem = { id, scope, index, lifetime, element, rows };
     this.items.set(id, item);

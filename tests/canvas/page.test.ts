@@ -1,9 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canvasDocument, CANVAS_POLICY, createIframePage } from '../../src/canvas/page';
+import { FRAME_ALLOW } from '../../src/audio/policy';
 import { CANVAS_RUNTIME, TERMPAPER_RUNTIME } from '../../src/protocol/page-runtime';
 
 describe('canvas pages', () => {
   afterEach(() => { document.body.innerHTML = ''; });
+
+  it('is silent until the user unlocks it: allow="autoplay \'none\'", set before the frame is inserted', () => {
+    const layer = document.createElement('div');
+    document.body.appendChild(layer);
+    let atInsert: string | null = null;
+    const append = layer.appendChild.bind(layer);
+    vi.spyOn(layer, 'appendChild').mockImplementation(<T extends Node>(node: T): T => {
+      atInsert = (node as unknown as Element).getAttribute('allow');
+      return append(node);
+    });
+    createIframePage('<p>', 8, 8, layer);
+    expect(atInsert).toBe(FRAME_ALLOW);
+  });
 
   it('wrap the page in the canvas policy and both runtimes', () => {
     const doc = canvasDocument('<p>hi</p>');

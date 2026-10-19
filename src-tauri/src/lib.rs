@@ -1,4 +1,5 @@
 mod applog;
+mod audio;
 mod cli;
 mod conpty_host;
 mod config;
@@ -352,6 +353,7 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
             .decorations(false)
             .transparent(true)
             .shadow(false)
+            .additional_browser_args(audio::BROWSER_ARGS)
             .build() {
                 #[cfg(windows)]
                 apply_rounded_corners(&win);

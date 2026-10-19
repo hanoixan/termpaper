@@ -1,0 +1,35 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { BROWSER_ARGS, withBrowserArgs } from '../../src/audio/policy';
+
+const read = (path: string) => readFileSync(resolve(__dirname, '../..', path), 'utf8');
+
+describe('the browser arguments (spec 4.4)', () => {
+  it('keep wry\'s defaults and require a user activation before any page makes sound', () => {
+    expect(BROWSER_ARGS).toBe('--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=document-user-activation-required');
+  });
+
+  it('are one string, which Rust and tauri.conf.json use too', () => {
+    const rust = /pub const BROWSER_ARGS: &str =\s*"([^"]+)";/.exec(read('src-tauri/src/audio.rs'));
+    expect(rust?.[1]).toBe(BROWSER_ARGS);
+    const conf = JSON.parse(read('src-tauri/tauri.conf.json'));
+    expect(conf.app.windows.length).toBeGreaterThan(0);
+    for (const window of conf.app.windows) expect(window.additionalBrowserArgs).toBe(BROWSER_ARGS);
+    expect(read('src-tauri/src/lib.rs')).toContain('.additional_browser_args(audio::BROWSER_ARGS)');
+  });
+
+  it('are given to every window the frontend opens', () => {
+    for (const file of ['src/tab-manager.ts', 'src/window-session.ts']) {
+      const text = read(file);
+      const opened = text.match(/new WebviewWindow\(/g)?.length ?? 0;
+      const withArgs = text.match(/new WebviewWindow\([^,]+,\s*withBrowserArgs\(\{/g)?.length ?? 0;
+      expect(opened).toBeGreaterThan(0);
+      expect(withArgs).toBe(opened);
+    }
+  });
+
+  it('withBrowserArgs adds them to a window\'s options', () => {
+    expect(withBrowserArgs({ title: 'x' })).toEqual({ title: 'x', additionalBrowserArgs: BROWSER_ARGS });
+  });
+});

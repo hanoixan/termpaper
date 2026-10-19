@@ -1,3 +1,4 @@
+import { FRAME_ALLOW } from '../audio/policy';
 import { CANVAS_RUNTIME, TERMPAPER_RUNTIME } from '../protocol/page-runtime';
 import type { PageHandle } from './host';
 
@@ -31,6 +32,9 @@ export function createIframePage(html: string, width: number, height: number, la
   // Enforced on every document the frame ever loads: the page cannot navigate
   // itself to one without the policy and reach the network (RFC 11).
   iframe.setAttribute('csp', CANVAS_POLICY);
+  // Silent until a trusted click lands in the page itself (spec 4.4). Set before
+  // the frame loads: changing it later takes a reload.
+  iframe.setAttribute('allow', FRAME_ALLOW);
   // Pointer input reaches the page through the terminal's screen (input.ts), never the frame itself.
   Object.assign(iframe.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', border: '0', pointerEvents: 'none' });
   iframe.srcdoc = canvasDocument(html);
