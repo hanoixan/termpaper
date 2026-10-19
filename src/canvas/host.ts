@@ -66,6 +66,9 @@ export const FIRST_FRAME_MS = 2000;
  */
 const WAITS_FOR_FIRST_FRAME = new Set<FreezeReason>(['scope', 'released', 'channel']);
 
+/** The page message that delivers a blob (`_blob`, RFC B.3). */
+const blobMessage = (name: string, blob: Blob, type: string) => ({ name: '_blob', data: { name, blob, type } });
+
 export class CanvasRecord implements CanvasRef {
   frame = 0;
   state: CanvasState = 'live';
@@ -131,7 +134,7 @@ export class CanvasHost {
     const h = height ?? record.height;
     record.next = { page: this.factory(html, w, h, this.layer), width: w, height: h };
     // The new page draws its first frame from the canvas's blobs: give them to it now (review focus 5).
-    for (const [name, { blob, type }] of record.blobs) record.next.page.post({ name: '_blob', data: { name, blob, type } });
+    for (const [name, { blob, type }] of record.blobs) record.next.page.post(blobMessage(name, blob, type));
   }
 
   post(record: CanvasRecord, message: unknown): void {
@@ -142,7 +145,7 @@ export class CanvasHost {
   deliverBlob(record: CanvasRecord, name: string, blob: Blob, type: string): void {
     if (record.state !== 'live') return;
     record.blobs.set(name, { blob, type });
-    const message = { name: '_blob', data: { name, blob, type } };
+    const message = blobMessage(name, blob, type);
     record.page?.post(message);
     record.next?.page.post(message);
   }

@@ -45,6 +45,8 @@ export const DRAW_RECT_ROWS = 1000;
 
 /** Freezes the terminal decides on, which it reports to the program with e (RFC 7.3). */
 const TERMINAL_FREEZES = new Set<FreezeReason>(['limit', 'closed']);
+/** A blob name: 1 to 64 printable ASCII characters (spec 1.3). */
+const BLOB_NAME = /^[\x20-\x7e]{1,64}$/;
 
 /** Canvas address mode (RFC 9): canvases, textures, draw runs. */
 export class CanvasHandler implements Handler {
@@ -288,7 +290,7 @@ export class CanvasHandler implements Handler {
     const name = text(msg.keys.get('n'));
     const hash = text(msg.keys.get('h'));
     const type = msg.keys.has('t') ? text(msg.keys.get('t')) : undefined;
-    if (v === undefined || !name || name.length > 64 || !hash || !BLOB_ID.test(hash)) return;
+    if (v === undefined || !name || !BLOB_NAME.test(name) || !hash || !BLOB_ID.test(hash)) return;
     if (msg.keys.has('t') && !type) return;
     const record = this.canvas(scope, v);
     if (!record || record.state !== 'live') return;
@@ -311,7 +313,11 @@ export class CanvasHandler implements Handler {
     if ((await blobHash(data)) !== hash) return this.refuseBlob(scope, name, hash);
     const blobType = type ?? 'application/octet-stream';
     const blob = new Blob([data as BlobPart], { type: blobType });
-    // A blob larger than the cache can make room for is delivered but not stored (spec 1.5).
+    // This blob replaces the name's old one: let the old one go first, so near the budget it can make room.
+    cache.unpin(record, name);
+    // A blob larger than the cache can make room for is delivered but not stored (spec 1.5). A blob
+    // queued before its canvas froze is still hashed and stored, though not delivered: a rebuild can
+    // send it by reference.
     const stored = token !== undefined && cache.put(token, hash, blob, blobType);
     this.deliverBlob(record, name, blob, blobType, stored ? token : undefined, hash);
   }

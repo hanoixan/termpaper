@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { blobHash } from '../../src/canvas/blob-cache';
 import { CanvasHandler } from '../../src/protocol/handlers/canvas';
 import type { Scope } from '../../src/protocol/scopes';
 import { loadVectors } from '../protocol/vectors';
@@ -14,9 +15,9 @@ const cached: Scope = { ...liveScope, cacheToken: TOKEN };
 
 type Delivered = { name: string; blob: Blob; type: string };
 
-function setup(scope: Scope = cached, live: Scope[] = [scope]) {
+function setup(scope: Scope = cached, live: Scope[] = [scope], budget?: number) {
   const terminal = fakeTerminal();
-  const { ctx, sent, blobs: cache } = fakeContext(live);
+  const { ctx, sent, blobs: cache } = fakeContext(live, budget);
   const { factory, pages } = fakeFactory();
   const handler = new CanvasHandler(terminal, ctx, factory, document.createElement('div'));
   handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), scope);
@@ -83,6 +84,39 @@ describe('bl (spec 1.3, 1.4)', () => {
     await t.handler.blobsIdle();
     expect(t.delivered()).toHaveLength(1);
     expect(t.cache.bytes).toBe(0);
+  });
+
+  it('delivers a blob larger than the cache can make room for without storing it; a reference to it then gets be', async () => {
+    const t = setup(cached, [cached], 5);
+    t.handler.handle(message(`bl;k=1;v=1;n=data;h=${HELLO}`, 'hello, blob'), t.scope);
+    await t.handler.blobsIdle();
+    expect(t.delivered().map((d) => [d.name, d.blob.size])).toEqual([['data', 11]]);
+    expect([t.cache.bytes, t.cache.held(TOKEN)]).toEqual([0, []]);
+    t.handler.handle(message(`bl;k=1;v=1;n=again;h=${HELLO}`), t.scope);
+    await t.handler.blobsIdle();
+    expect(t.refused()).toEqual([`be;k=1;n=again;h=${HELLO}`]);
+  });
+
+  it('lets a name\'s new blob take its old blob\'s room near the budget', async () => {
+    const t = setup(cached, [cached], 15);
+    const other = 'hello, blub';
+    const otherHash = await blobHash(new TextEncoder().encode(other));
+    t.handler.handle(message(`bl;k=1;v=1;n=img;h=${HELLO}`, 'hello, blob'), t.scope);
+    t.handler.handle(message(`bl;k=1;v=1;n=img;h=${otherHash}`, other), t.scope);
+    await t.handler.blobsIdle();
+    expect(t.cache.held(TOKEN)).toEqual([otherHash]); // the old one, pinned only by this name, made room
+    expect(t.cache.isPinned(TOKEN, otherHash)).toBe(true);
+  });
+
+  it('refuses a name that is not printable ASCII, even if one reaches it past the parser', async () => {
+    const t = setup();
+    for (const name of ['caf\u00e9', 'a\u007fb', 'tab\there']) {
+      const msg = message(`bl;k=1;v=1;n=x;h=${ABC}`, 'abc');
+      (msg.keys as Map<string, string | true>).set('n', name);
+      t.handler.handle(msg, t.scope);
+    }
+    await t.handler.blobsIdle();
+    expect([t.delivered(), t.refused()]).toEqual([[], []]);
   });
 
   it('needs a handshake scope, a live canvas, a name of 1 to 64 characters and a well-formed h', async () => {

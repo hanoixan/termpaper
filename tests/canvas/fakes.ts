@@ -123,9 +123,9 @@ export function fakeTerminal() {
   return terminal;
 }
 
-export function fakeContext(live: Scope[] = [liveScope]) {
+export function fakeContext(live: Scope[] = [liveScope], budget?: number) {
   const sent: { cmd: string; keys: [string, unknown][]; payload: string | null }[] = [];
-  const blobs = new BlobCache();
+  const blobs = new BlobCache(budget);
   const ctx: HandlerContext = {
     send: (cmd, keys, payload, route) => {
       if (route !== 'reply' && !live.includes(route)) return false;
