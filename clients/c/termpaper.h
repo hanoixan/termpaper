@@ -18,7 +18,9 @@
  *
  * Job control (POSIX): Ctrl+Z ends the scope (sc;...;x) before the job stops, so its pages freeze or
  * disappear; after fg, termpaper_poll() opens a new scope and rebuilds, with termpaper_resuming() 1
- * while on_rebuild runs, so it draws at the cursor rather than over the old place.
+ * while on_rebuild runs, so it draws at the cursor rather than over the old place. One Termpaper
+ * client per process (job control belongs to the first opened). The client takes over SIGTSTP and
+ * SIGCONT while open and gives them back at close.
  *
  * Blobs (RFC 9.9): termpaper_blob_file() and termpaper_blob_bytes() send a file
  * or bytes to a canvas page. A file is hashed when first sent and read only to
@@ -697,11 +699,27 @@ static int tp__out_fd = 1;
 static termpaper_t *tp__owner = NULL;
 static struct sigaction tp__old_tstp, tp__old_cont;  /* the program's, given back at close */
 
+/* Stop the default way, as the shell expects ("Stopped", and never an orphaned process group): SIGTSTP
+   again with its default action, let through (it is blocked inside its own handler); then the handler
+   back for the next Ctrl+Z. All async-signal-safe. */
+static void tp__stop_default(void) {
+    struct sigaction dfl, mine;
+    sigset_t set;
+    memset(&dfl, 0, sizeof dfl);
+    sigemptyset(&dfl.sa_mask);
+    dfl.sa_handler = SIG_DFL;
+    sigaction(SIGTSTP, &dfl, &mine);
+    sigemptyset(&set);
+    sigaddset(&set, SIGTSTP);
+    sigprocmask(SIG_UNBLOCK, &set, NULL);
+    raise(SIGTSTP);  /* stops here until SIGCONT */
+    sigaction(SIGTSTP, &mine, NULL);
+}
+
 #ifdef TERMPAPER_TEST_STOP
-#  define tp__stop_job TERMPAPER_TEST_STOP
+#  define tp__stop_job TERMPAPER_TEST_STOP  /* the tests' stop; it may call tp__stop_default */
 #else
-/* SIGSTOP, not SIGTSTP again: SIGTSTP is blocked inside its own handler. */
-static void tp__stop_job(void) { kill(getpid(), SIGSTOP); }
+#  define tp__stop_job tp__stop_default
 #endif
 
 static void tp__on_tstp(int sig) {
@@ -1472,7 +1490,7 @@ static void tp__read_input(termpaper_t *tp) {
 static int tp__wait(termpaper_t *tp, const char *want, double timeout_ms) {
     double end = tp__now_ms() + timeout_ms;
 #if !TP_WINDOWS
-    int stopped = 0;
+    int stopped = 0, raw_again = 0;
 #endif
     snprintf(tp->want, sizeof tp->want, "%s", want);
     tp->got = 0;
@@ -1480,6 +1498,9 @@ static int tp__wait(termpaper_t *tp, const char *want, double timeout_ms) {
 #if !TP_WINDOWS
         /* Stopped (Ctrl+Z) while waiting: the time stopped does not count, so a reply that comes after fg is read. */
         if (!stopped && tp__suspended && tp == tp__owner) { stopped = 1; end = tp__now_ms() + timeout_ms; }
+        /* Resumed (fg) while waiting: the shell left the terminal in cooked mode, where the reply would
+           wait for a newline, echoed. Raw mode now; the flag stays for poll's heartbeat. */
+        if (!raw_again && tp__continued && tp->raw) { raw_again = 1; tp__enter_raw(tp); }
 #endif
         if (tp__now_ms() >= end) break;
         tp__read_input(tp);

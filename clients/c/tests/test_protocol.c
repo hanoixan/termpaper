@@ -1,4 +1,7 @@
 #define __USE_MINGW_ANSI_STDIO 1  /* %llu with MinGW's msvcrt */
+#ifndef _WIN32
+#define _GNU_SOURCE  /* posix_openpt and friends, for the pseudo-terminal test */
+#endif
 #include <stdio.h>
 
 /* Blob streaming reads go through this, so a test can make a read fail mid-file. */
@@ -16,9 +19,16 @@ static BOOL test_SetConsoleMode(HANDLE h, DWORD mode);
 #define TERMPAPER_TEST_CONSOLE 1
 #endif
 #ifndef _WIN32
-/* Ctrl+Z in the tests: count the stop instead of stopping the test. */
-static int test_stops = 0;
-static void test_stop(void) { test_stops++; }
+#include <signal.h>
+/* Ctrl+Z in the tests: count the stop instead of stopping the test. With cont_on_stop the job is
+   resumed (fg) at once; with real_stop (a forked child) it really stops. */
+static int test_stops = 0, cont_on_stop = 0;
+static void (*real_stop)(void) = NULL;
+static void test_stop(void) {
+    test_stops++;
+    if (real_stop) real_stop();
+    if (cont_on_stop) raise(SIGCONT);
+}
 #define TERMPAPER_TEST_STOP test_stop
 #endif
 #define TERMPAPER_IMPLEMENTATION
@@ -27,9 +37,14 @@ static void test_stop(void) { test_stops++; }
 
 #include <stdio.h>
 #include <string.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/wait.h>
+#endif
 
 static int failures = 0;
-#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+/* Results go to stderr; stdout, where clients write before a test can redirect them, goes to out/stdout.txt. */
+#define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL line %d: ", __LINE__); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 static void hex64(unsigned long long h, char out[17]) { snprintf(out, 17, "%016llx", h); }
@@ -77,11 +92,16 @@ static int stream_reads = 0;
 static int fake_clock = 0;     /* 1: test_now() returns fake_ms, which each streaming read moves on */
 static double fake_ms = 0, ms_per_read = 0;
 #ifndef _WIN32
-static int stop_on_clock = 0;  /* the n-th read of the clock raises SIGTSTP (Ctrl+Z); 0: none */
+/* Ctrl+Z during a handshake: the first read of the clock while this client waits for its sr (tp__wait
+   reads the clock in its loop, after it has set want) raises SIGTSTP. NULL: none. */
+static termpaper_t *stop_while_waiting = NULL;
 #endif
 static double test_now(void) {
 #ifndef _WIN32
-    if (stop_on_clock && !--stop_on_clock) raise(SIGTSTP);
+    if (stop_while_waiting && !strcmp(stop_while_waiting->want, "sr")) {
+        stop_while_waiting = NULL;
+        raise(SIGTSTP);
+    }
 #endif
     return fake_clock ? fake_ms : tp__clock_ms();
 }
@@ -669,6 +689,7 @@ static void suspend_and_resume(termpaper_t *tp, const void *arg) {
 static void test_job_control(void) {
     termpaper_t *tp = termpaper_open(0);
     char old[8], got[4096], want[512];
+    test_stops = 0;
     snprintf(old, sizeof old, "%s", tp->k);
     capture(tp, suspend_and_resume, old, got, sizeof got);
     snprintf(want, sizeof want, "c;k=%s;i=0;h=1;l=r:PGI+aGk8L2I+\nsc;k=%s;x\nsc;k=%s\nc;k=%s;i=0;h=1;l=r:PGI+aGk8L2I+", old, old, tp->k, tp->k);
@@ -686,6 +707,7 @@ static void test_held_back_content(void) {
     FILE *f = fopen("out/held.txt", "w+b");
     char old[8], raw[4096], got[4096], want[512];
     size_t n, rows = 0;
+    test_stops = 0;
     if (!f) { CHECK(0, "cannot open out/held.txt"); termpaper_close(tp); return; }
     termpaper_set_output(tp, f);
     snprintf(old, sizeof old, "%s", tp->k);
@@ -713,9 +735,104 @@ static void test_held_back_content(void) {
    terminal finds handshake scopes only by it), and nothing opens until the resume. */
 static void stop_while_opening(termpaper_t *tp, const void *arg) {
     (void)arg;
-    stop_on_clock = 2;  /* the wait's first check of its deadline */
+    stop_while_waiting = tp;
     open_scope_with_reply(tp);
-    stop_on_clock = 0;
+    stop_while_waiting = NULL;
+}
+
+/* Ctrl+Z, then fg, during the handshake wait: the shell left the terminal cooked, so the wait puts raw
+   mode back, and the reply (no newline) is read rather than held for a line, echoed. stdin is a
+   pseudo-terminal in cooked mode with the reply already in it. */
+static void test_raw_again_in_wait(void) {
+    termpaper_t *tp = interactive_scope();
+    char reply[96], name[128], got[512], want[512];
+    int master, slave, saved, n;
+    struct termios t;
+    master = posix_openpt(O_RDWR | O_NOCTTY);
+    if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0 || ptsname_r(master, name, sizeof name) != 0
+        || (slave = open(name, O_RDWR | O_NOCTTY)) < 0) {
+        CHECK(0, "cannot open a pseudo-terminal");
+        if (master >= 0) close(master);
+        termpaper_close(tp);
+        return;
+    }
+    tcgetattr(slave, &t);
+    t.c_lflag |= ICANON | ECHO;
+    tcsetattr(slave, TCSANOW, &t);
+    tp->old_termios = t;
+    tp->raw = 1;  /* the client was raw before the stop */
+    tp->k[0] = '\0';
+    n = snprintf(reply, sizeof reply, "\x01" "1338;sr;k=%s;s=1;cs=y\a", tp->key);
+    if (write(master, reply, (size_t)n) != n) CHECK(0, "cannot write the reply");
+    saved = dup(STDIN_FILENO);
+    dup2(slave, STDIN_FILENO);
+    test_stops = 0;
+    cont_on_stop = 1;
+    stop_while_waiting = tp;
+    {
+        FILE *f = fopen("out/raw.txt", "w+b");
+        char raw[1024];
+        size_t len;
+        termpaper_set_output(tp, f);
+        tp__open_scope(tp);
+        fflush(f);
+        rewind(f);
+        len = fread(raw, 1, sizeof raw - 1, f);
+        raw[len] = '\0';
+        fclose(f);
+        termpaper_set_output(tp, stdout);
+        bodies(raw, got, sizeof got);
+    }
+    stop_while_waiting = NULL;
+    cont_on_stop = 0;
+    tcgetattr(slave, &t);
+    tp->raw = 0;  /* close must not restore the test's stdin from the pseudo-terminal's modes */
+    dup2(saved, STDIN_FILENO);
+    close(saved);
+    close(slave);
+    close(master);
+    CHECK(test_stops == 1, "the handshake was stopped %d times", test_stops);
+    CHECK(!(t.c_lflag & (ICANON | ECHO)), "the wait left the terminal cooked after fg");
+    snprintf(want, sizeof want, "sc;k=%s;h;bc=%s\nsc;k=1;x", tp->key, tp__blob_token());
+    CHECK(strcmp(got, want) == 0, "a reply after fg: got \"%s\", want \"%s\"", got, want);
+    tp__continued = 0;
+    termpaper_close(tp);
+}
+
+/* The handler stops the job the default way: stopped by SIGTSTP (the shell says "Stopped", and an
+   orphaned process group is not stopped), and armed again after fg. In a child, which really stops. */
+static void test_real_stop(void) {
+    pid_t pid;
+    int status = 0, stopped = 0, waited;
+    fflush(NULL);
+    pid = fork();
+    if (pid < 0) { CHECK(0, "cannot fork"); return; }
+    if (pid == 0) {
+        termpaper_t *tp;
+        struct sigaction now;
+        FILE *sink = fopen("/dev/null", "wb");
+        setpgid(0, 0);  /* a process group of its own, whose parent is in the session: not orphaned */
+        tp = termpaper_open(0);
+        if (sink) termpaper_set_output(tp, sink);
+        real_stop = tp__stop_default;
+        raise(SIGTSTP);
+        sigaction(SIGTSTP, NULL, &now);
+        _exit(now.sa_handler == tp__on_tstp ? 0 : 3);
+    }
+    for (waited = 0; waited < 500; waited++) {  /* 5 s at most */
+        pid_t r = waitpid(pid, &status, WUNTRACED | WNOHANG);
+        if (r == pid) { stopped = WIFSTOPPED(status); break; }
+        tp__sleep_ms(10);
+    }
+    CHECK(stopped && WSTOPSIG(status) == SIGTSTP, "the job was not stopped by SIGTSTP (status %#x)", status);
+    kill(pid, SIGCONT);
+    for (waited = 0; waited < 500; waited++) {
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid) break;
+        tp__sleep_ms(10);
+    }
+    if (waited == 500) { kill(pid, SIGKILL); waitpid(pid, &status, 0); }
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "after fg the handler was not armed again (status %#x)", status);
 }
 
 /* close gives the program's own SIGTSTP and SIGCONT handlers back. */
@@ -744,7 +861,9 @@ static void test_stop_while_opening(void) {
     termpaper_t *tp = interactive_scope();
     char got[512], want[512];
     tp->k[0] = '\0';
+    test_stops = 0;
     capture(tp, stop_while_opening, NULL, got, sizeof got);
+    CHECK(test_stops == 1, "the handshake was stopped %d times", test_stops);
     snprintf(want, sizeof want, "sc;k=%s;h;bc=%s\nsc;k=1;x", tp->key, tp__blob_token());
     CHECK(strcmp(got, want) == 0, "a stop while opening: got \"%s\", want \"%s\"", got, want);
     CHECK(!tp->k[0] && !tp->available && tp->resumed && tp->want_rebuild, "a stop while opening left k \"%s\", resumed %d", tp->k, tp->resumed);
@@ -754,6 +873,9 @@ static void test_stop_while_opening(void) {
 
 int main(void) {
     char text[512], out[512];
+
+    /* Clients write frames to stdout when opened: keep them off the screen, so the run shows only results. */
+    if (!freopen("out/stdout.txt", "wb", stdout)) fprintf(stderr, "cannot redirect stdout\n");
 
 #ifdef _WIN32
     test_raw_mode_console();
@@ -887,8 +1009,10 @@ int main(void) {
     test_held_back_content();
     test_stop_while_opening();
     test_close_restores_handlers();
+    test_raw_again_in_wait();
+    test_real_stop();
 #endif
     blob_tests();
-    printf("%s\n", failures ? "FAILED" : "all passed");
+    fprintf(stderr, "%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;
 }
