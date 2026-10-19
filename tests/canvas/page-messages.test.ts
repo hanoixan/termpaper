@@ -27,6 +27,15 @@ describe('messages from canvas pages (spec 3.3, 4.3)', () => {
     ]);
   });
 
+  it('relays a frame error from a replacement page that has not drawn yet', () => {
+    const t = setup();
+    t.handler.handle(message('cv;k=1;v=1;w=8;h=8', '<q>'), liveScope);
+    expect(t.pages).toHaveLength(2);
+    fromPage(t.pages[1], '_frame_error', { name: 'SecurityError', message: 'tainted' });
+    fromPage(t.pages[1], '_frame_error', { name: 'SecurityError', message: 'tainted' });
+    expect(t.relayed()).toEqual([{ name: 'frame-error', data: { name: 'SecurityError', message: 'tainted' } }]);
+  });
+
   it('tells the page its canvas froze, and the pane', () => {
     const t = setup();
     t.handler.handle(message('cx;k=1;v=1'), liveScope);

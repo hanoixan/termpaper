@@ -222,7 +222,9 @@ export class CanvasHost {
         return;
       }
       if (record.next && event.source === record.next.page.window) {
+        // A replacement that cannot send a frame never takes over: say why (spec 4.3).
         if (data.name === '_frame') this.swap(record, data.data);
+        else if (data.name === '_frame_error') this.events.frameError?.(record, data.data);
         return;
       }
       if (!record.page || event.source !== record.page.window) continue;
