@@ -26,6 +26,12 @@ def _texture_keys(values: dict) -> Keys:
     return [(k, True if values[k] is True else str(values[k])) for k in TD_ORDER if values.get(k) is not None]
 
 
+def _value_ok(text, longest: int) -> bool:
+    """A key value: 1 to `longest` printable ASCII characters, none of ; = and : (as the C client checks)."""
+    return (isinstance(text, str) and 1 <= len(text) <= longest
+            and all(" " <= ch <= "~" for ch in text) and not any(ch in ";=:" for ch in text))
+
+
 def _merge(old: Keys, new: Keys) -> Keys:
     merged = dict(old)
     merged.update(new)
@@ -250,7 +256,13 @@ class Termpaper:
         A file is hashed when first sent and read only to send its data; a rebuild sends a
         reference for each blob the terminal still holds. Needs a handshake scope. A blob the
         terminal refuses twice, or a file that cannot be read, fires 'blob-error' on the canvas
-        (listen with on('blob-error', cb, canvas=True))."""
+        (listen with on('blob-error', cb, canvas=True)). name: 1-64 printable ASCII characters
+        without ; = or :, mime 1-127 of them (so the first part stays under 64 KiB); otherwise
+        ValueError."""
+        if not _value_ok(name, 64):
+            raise ValueError(f"blob name must be 1-64 printable characters without ; = or : (got {name!r})")
+        if mime is not None and not _value_ok(mime, 127):
+            raise ValueError(f"blob mime type must be 1-127 printable characters without ; = or : (got {mime!r})")
         if not self.interactive:
             return
         source = BlobSource(source, mime)

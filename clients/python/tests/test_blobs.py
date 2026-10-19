@@ -460,3 +460,22 @@ def test_blob_error_from_a_be_answer_fires_after_the_blob_lock_is_released(tmp_p
     tp._frame(f"be;k=1;n=a;h={ABC}")
     tp._service()
     assert seen == [("a", True)]
+
+
+@pytest.mark.parametrize("name, mime", [
+    ("", None), ("x" * 65, None), ("a;b", None), ("a=b", None), ("a:b", None), ("caf\u00e9", None), ("tab\t", None),
+    ("ok", ""), ("ok", "image/png;x"), ("ok", "t" * 128), ("ok", "a=b"),
+])
+def test_blob_rejects_names_and_mime_types_the_message_grammar_cannot_carry(name, mime):
+    term, tp = connect()
+    before = len(term.bodies)
+    with pytest.raises(ValueError):
+        tp.blob(1, name, b"abc", mime)
+    assert term.bodies[before:] == [] and tp._blobs == {}
+
+
+def test_blob_accepts_the_longest_name_and_mime_type_and_the_first_part_fits_64_kib():
+    term, tp = connect()
+    tp.blob(1, "n" * 64, bytes(100000), "t" * 127)
+    first = sent_blob_bodies(term)[0]
+    assert len(first) + 8 <= 65536
