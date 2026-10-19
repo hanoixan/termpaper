@@ -16,6 +16,13 @@
  * and textures, termpaper_pen() and termpaper_draw_rect() draw runs, and
  * termpaper_send_canvas() and termpaper_on_canvas() are the canvas channels.
  *
+ * Blobs (RFC 9.9): termpaper_blob_file() and termpaper_blob_bytes() send a file
+ * or bytes to a canvas page. A file is hashed when first sent and read only to
+ * send its data, part by part, never whole; a rebuild sends a reference for
+ * each blob the terminal still holds. A blob refused twice, or a file that
+ * cannot be read, fires "blob-error" on termpaper_on_canvas listeners, with
+ * data {"name":...,"hash":...} or {"name":...,"error":...}.
+ *
  * Optional: #define TERMPAPER_USE_ZLIB before the implementation to gzip
  * payloads larger than 4 KB (link with -lz).
  */
@@ -78,6 +85,14 @@ void termpaper_pen_end(termpaper_t *tp);
 void termpaper_draw_rect(termpaper_t *tp, int t, const char *keys);
 void termpaper_send_canvas(termpaper_t *tp, unsigned v, const char *name, const char *data_json);
 void termpaper_on_canvas(termpaper_t *tp, unsigned v, const char *name, termpaper_event_cb cb, void *ctx);
+/* Blobs (RFC 9.9). name: 1-64 printable characters, no ';', '=' or ':'. mime may be NULL.
+ * termpaper_blob_bytes copies the bytes. Handshake scopes only; while there is no scope the
+ * blob is only kept, and sent when one opens. Sending a name again replaces its blob. */
+void termpaper_blob_file(termpaper_t *tp, int v, const char *name, const char *path, const char *mime);
+void termpaper_blob_bytes(termpaper_t *tp, int v, const char *name, const void *data, size_t len, const char *mime);
+void termpaper_sha256(const void *data, size_t len, unsigned char out[32]);
+/** A blob's h: the first 16 bytes of its SHA-256, Base64url without padding; 22 characters. */
+void termpaper_blob_hash(const void *data, size_t len, char out[23]);
 
 /* Lower level, used by the tests. */
 void termpaper_set_output(termpaper_t *tp, FILE *out);                            /* where messages go */
@@ -103,6 +118,7 @@ int  termpaper_encode(char *out, size_t cap, const char *cmd, const char *keys, 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #ifdef _WIN32
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
@@ -229,10 +245,9 @@ static void tp__sleep_ms(int ms) {
 
 static const char tp__b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-static char *tp__b64_encode(const unsigned char *data, size_t len) {
-    char *out = (char *)malloc(4 * ((len + 2) / 3) + 1);
+/* Base64 of `data` into `out`, which has room for 4 * ((len + 2) / 3) + 1 characters. Returns the length. */
+static size_t tp__b64_put(const unsigned char *data, size_t len, char *out) {
     size_t o = 0;
-    if (!out) return NULL;
     for (size_t i = 0; i < len; i += 3) {
         uint32_t v = (uint32_t)data[i] << 16;
         if (i + 1 < len) v |= (uint32_t)data[i + 1] << 8;
@@ -243,6 +258,12 @@ static char *tp__b64_encode(const unsigned char *data, size_t len) {
         out[o++] = i + 2 < len ? tp__b64[v & 63] : '=';
     }
     out[o] = '\0';
+    return o;
+}
+
+static char *tp__b64_encode(const unsigned char *data, size_t len) {
+    char *out = (char *)malloc(4 * ((len + 2) / 3) + 1);
+    if (out) tp__b64_put(data, len, out);
     return out;
 }
 
@@ -268,6 +289,155 @@ static size_t tp__b64_decode(const char *in, unsigned char *out) {
         if (bits >= 8) { bits -= 8; out[o++] = (unsigned char)(v >> bits); }
     }
     return o;
+}
+
+/* ---- SHA-256 (FIPS 180-4) and blob hashes ---------------------------------- */
+
+typedef struct { uint32_t h[8]; uint64_t bytes; unsigned char buf[64]; size_t n; } tp__sha256;
+
+static const uint32_t tp__k256[64] = {
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+};
+
+#define TP__ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
+
+static void tp__sha256_block(tp__sha256 *s, const unsigned char *p) {
+    uint32_t w[64], a, b, c, d, e, f, g, h;
+    int i;
+    for (i = 0; i < 16; i++) w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
+    for (i = 16; i < 64; i++) {
+        uint32_t s0 = TP__ROR(w[i - 15], 7) ^ TP__ROR(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = TP__ROR(w[i - 2], 17) ^ TP__ROR(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    a = s->h[0]; b = s->h[1]; c = s->h[2]; d = s->h[3]; e = s->h[4]; f = s->h[5]; g = s->h[6]; h = s->h[7];
+    for (i = 0; i < 64; i++) {
+        uint32_t t1 = h + (TP__ROR(e, 6) ^ TP__ROR(e, 11) ^ TP__ROR(e, 25)) + ((e & f) ^ (~e & g)) + tp__k256[i] + w[i];
+        uint32_t t2 = (TP__ROR(a, 2) ^ TP__ROR(a, 13) ^ TP__ROR(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+        h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    s->h[0] += a; s->h[1] += b; s->h[2] += c; s->h[3] += d; s->h[4] += e; s->h[5] += f; s->h[6] += g; s->h[7] += h;
+}
+
+static void tp__sha256_init(tp__sha256 *s) {
+    static const uint32_t h0[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
+    memcpy(s->h, h0, sizeof h0);
+    s->bytes = 0;
+    s->n = 0;
+}
+
+static void tp__sha256_update(tp__sha256 *s, const unsigned char *p, size_t len) {
+    s->bytes += len;
+    while (len > 0) {
+        size_t take = 64 - s->n < len ? 64 - s->n : len;
+        memcpy(s->buf + s->n, p, take);
+        s->n += take;
+        p += take;
+        len -= take;
+        if (s->n == 64) { tp__sha256_block(s, s->buf); s->n = 0; }
+    }
+}
+
+static void tp__sha256_final(tp__sha256 *s, unsigned char out[32]) {
+    uint64_t bits = s->bytes * 8;
+    unsigned char one = 0x80, zero = 0, length[8];
+    int i;
+    tp__sha256_update(s, &one, 1);
+    while (s->n != 56) tp__sha256_update(s, &zero, 1);
+    for (i = 0; i < 8; i++) length[i] = (unsigned char)(bits >> (56 - 8 * i));
+    tp__sha256_update(s, length, 8);
+    for (i = 0; i < 8; i++) {
+        out[4 * i] = (unsigned char)(s->h[i] >> 24);
+        out[4 * i + 1] = (unsigned char)(s->h[i] >> 16);
+        out[4 * i + 2] = (unsigned char)(s->h[i] >> 8);
+        out[4 * i + 3] = (unsigned char)s->h[i];
+    }
+}
+
+void termpaper_sha256(const void *data, size_t len, unsigned char out[32]) {
+    tp__sha256 s;
+    tp__sha256_init(&s);
+    tp__sha256_update(&s, (const unsigned char *)data, len);
+    tp__sha256_final(&s, out);
+}
+
+/* Base64url without padding. */
+static void tp__b64url(const unsigned char *in, size_t len, char *out) {
+    static const char a[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    size_t o = 0, i;
+    for (i = 0; i + 2 < len; i += 3) {
+        uint32_t v = (uint32_t)in[i] << 16 | (uint32_t)in[i + 1] << 8 | in[i + 2];
+        out[o++] = a[v >> 18 & 63]; out[o++] = a[v >> 12 & 63]; out[o++] = a[v >> 6 & 63]; out[o++] = a[v & 63];
+    }
+    if (len - i == 1) {
+        uint32_t v = (uint32_t)in[i] << 16;
+        out[o++] = a[v >> 18 & 63]; out[o++] = a[v >> 12 & 63];
+    } else if (len - i == 2) {
+        uint32_t v = (uint32_t)in[i] << 16 | (uint32_t)in[i + 1] << 8;
+        out[o++] = a[v >> 18 & 63]; out[o++] = a[v >> 12 & 63]; out[o++] = a[v >> 6 & 63];
+    }
+    out[o] = '\0';
+}
+
+void termpaper_blob_hash(const void *data, size_t len, char out[23]) {
+    unsigned char d[32];
+    termpaper_sha256(data, len, d);
+    tp__b64url(d, 16, out);
+}
+
+/* The blob cache token (bc): 128 random bits, chosen once per process. */
+static const char *tp__blob_token(void) {
+    static char token[23];
+    if (!token[0]) {
+        unsigned char r[16];
+        for (int i = 0; i < 4; i++) {
+            uint32_t x = tp__random32();
+            memcpy(r + 4 * i, &x, 4);
+        }
+        tp__b64url(r, 16, token);
+    }
+    return token;
+}
+
+/* A file's blob hash, streamed, with its size and mtime. 0 if it cannot be read. */
+static int tp__file_hash(const char *path, char out[23], long long *size, long long *mtime) {
+    struct stat st;
+    unsigned char d[32], *buf;
+    tp__sha256 s;
+    size_t n;
+    int ok;
+    FILE *f;
+    if (stat(path, &st) != 0 || !(f = fopen(path, "rb"))) return 0;
+    if (!(buf = (unsigned char *)malloc(65536))) { fclose(f); return 0; }
+    tp__sha256_init(&s);
+    while ((n = fread(buf, 1, 65536, f)) > 0) tp__sha256_update(&s, buf, n);
+    ok = !ferror(f);
+    fclose(f);
+    free(buf);
+    if (!ok) return 0;
+    tp__sha256_final(&s, d);
+    tp__b64url(d, 16, out);
+    *size = (long long)st.st_size;
+    *mtime = (long long)st.st_mtime;
+    return 1;
+}
+
+/* Blob data is read through this, so the tests can make a read fail part way. */
+static size_t tp__fread(void *buf, size_t n, FILE *f, int *error) {
+#ifdef TERMPAPER_TEST_FREAD
+    return TERMPAPER_TEST_FREAD(buf, n, f, error);
+#else
+    size_t got = fread(buf, 1, n, f);
+    *error = ferror(f) != 0;
+    return got;
+#endif
 }
 
 /* ---- message grammar ----------------------------------------------------- */
@@ -402,6 +572,16 @@ static int tp__json_member(const char *json, const char *name, const char **star
 typedef struct { unsigned item; char kind; char name[64]; termpaper_event_cb cb; void *ctx; } tp__listener;
 typedef struct { char id[32]; char cmd[3]; char *keys; char *routing; char *b64; int rows; } tp__entry;
 typedef struct { char h[16]; termpaper_metadata_cb cb; void *ctx; } tp__sub;
+/* A blob to replay: a file (path) or a copy of the bytes (data). answered: in this scope, the hash
+   whose data was last sent as the answer to a be; empty once the blob is sent any other way. */
+typedef struct {
+    int v;
+    char name[65], mime[128], h[23], answered[23];
+    char *path;
+    unsigned char *data;
+    size_t len;
+    long long size, mtime;
+} tp__blob;
 
 struct termpaper {
     FILE *out;
@@ -429,6 +609,11 @@ struct termpaper {
     size_t frame_len, frame_cap;
     double last_beat;
     unsigned handles;
+    tp__blob *blobs;               /* blobs to replay, by canvas and name */
+    size_t n_blobs, cap_blobs;
+    char (*held)[23];              /* hashes the terminal holds under our token (bh, and what we sent since) */
+    size_t n_held, cap_held;
+    unsigned long file_reads;      /* files read to send their data */
 #if TP_WINDOWS
     HANDLE in;
     DWORD old_mode;
@@ -623,6 +808,273 @@ static void tp__message(termpaper_t *tp, const char *cmd, const char *keys, cons
     free(b64);
 }
 
+/* ---- blobs (RFC 9.9) -------------------------------------------------------- */
+
+static void tp__dispatch(termpaper_t *tp, char kind, unsigned item, const char *name, const char *data);
+
+#define TP__BLOB_CHUNK (TP_PART_BUDGET / 4 * 3)  /* bytes per bl part: TP_PART_BUDGET Base64 characters */
+
+static int tp__held_has(const termpaper_t *tp, const char *h) {
+    for (size_t i = 0; i < tp->n_held; i++) if (strcmp(tp->held[i], h) == 0) return 1;
+    return 0;
+}
+
+static void tp__held_add(termpaper_t *tp, const char *h) {
+    if (strlen(h) != 22 || tp__held_has(tp, h)) return;
+    if (tp->n_held == tp->cap_held) {
+        size_t cap = tp->cap_held ? tp->cap_held * 2 : 16;
+        void *grown = realloc(tp->held, cap * sizeof *tp->held);
+        if (!grown) return;
+        tp->held = (char (*)[23])grown;
+        tp->cap_held = cap;
+    }
+    snprintf(tp->held[tp->n_held++], 23, "%s", h);
+}
+
+static void tp__held_remove(termpaper_t *tp, const char *h) {
+    for (size_t i = 0; i < tp->n_held; i++) {
+        if (strcmp(tp->held[i], h) != 0) continue;
+        memmove(tp->held + i, tp->held + i + 1, (tp->n_held - i - 1) * sizeof *tp->held);
+        tp->n_held--;
+        return;
+    }
+}
+
+/* An sr's bh: what the terminal holds under our token now. NULL: nothing. */
+static void tp__held_parse(termpaper_t *tp, const char *bh) {
+    tp->n_held = 0;
+    while (bh && *bh) {
+        const char *comma = strchr(bh, ',');
+        size_t n = comma ? (size_t)(comma - bh) : strlen(bh);
+        if (n == 22) {
+            char h[23];
+            memcpy(h, bh, 22);
+            h[22] = '\0';
+            tp__held_add(tp, h);
+        }
+        bh += n + (comma ? 1 : 0);
+    }
+}
+
+/* A new scope: the terminal holds what its sr listed, and no be has been answered in it yet. */
+static void tp__blobs_new_scope(termpaper_t *tp, const char *bh) {
+    tp__held_parse(tp, bh);
+    for (size_t i = 0; i < tp->n_blobs; i++) tp->blobs[i].answered[0] = '\0';
+}
+
+/* JSON text of a string; names and errors are short and printable. */
+static void tp__json_text(char *out, size_t cap, const char *s) {
+    size_t o = 0;
+    if (cap < 3) return;
+    out[o++] = '"';
+    for (; *s && o + 3 < cap; s++) {
+        if (*s == '"' || *s == '\\') out[o++] = '\\';
+        out[o++] = *s;
+    }
+    out[o++] = '"';
+    out[o] = '\0';
+}
+
+static void tp__blob_remove(termpaper_t *tp, size_t i) {
+    free(tp->blobs[i].path);
+    free(tp->blobs[i].data);
+    memmove(tp->blobs + i, tp->blobs + i + 1, (tp->n_blobs - i - 1) * sizeof *tp->blobs);
+    tp->n_blobs--;
+}
+
+/* Give a blob up: forget it, then fire blob-error on its canvas with {"name", key: value}. */
+static void tp__blob_give_up(termpaper_t *tp, size_t i, const char *key, const char *value) {
+    char name[140], text[140], json[320];
+    unsigned v = (unsigned)tp->blobs[i].v;
+    tp__json_text(name, sizeof name, tp->blobs[i].name);
+    tp__json_text(text, sizeof text, value);
+    snprintf(json, sizeof json, "{\"name\":%s,\"%s\":%s}", name, key, text);
+    tp__blob_remove(tp, i);
+    tp__dispatch(tp, 'v', v, "blob-error", json);
+}
+
+/* The blob's hash as its source is now. A file is hashed again only when its size or mtime changed. */
+static int tp__blob_rehash(tp__blob *b, int force) {
+    struct stat st;
+    if (!b->path) {
+        if (force || !b->h[0]) termpaper_blob_hash(b->data, b->len, b->h);
+        return 1;
+    }
+    if (stat(b->path, &st) != 0) return 0;
+    if (!force && b->h[0] && (long long)st.st_size == b->size && (long long)st.st_mtime == b->mtime) return 1;
+    return tp__file_hash(b->path, b->h, &b->size, &b->mtime);
+}
+
+/* One bl part: `keys` (all of them on the first part, k, v and n on later ones), p when more follow. */
+static void tp__blob_part(termpaper_t *tp, char *body, size_t cap, const char *keys, const unsigned char *data, size_t len, int more) {
+    int n = snprintf(body, cap, "bl;k=%s%s%s:", tp->k, keys, more ? ";p" : "");
+    tp__b64_put(data, len, body + n);
+    tp__write_body(tp, body, tp->interactive);
+}
+
+/* bl with data, part by part as it is read: a file is never held whole. 0 if the file could not be
+   read; a transfer already begun is then ended with an empty final part, which the terminal drops. */
+static int tp__blob_stream(termpaper_t *tp, const tp__blob *b, const char *keys, const char *routing) {
+    size_t cap = strlen(tp->k) + strlen(keys) + 16 + TP_PART_BUDGET + 1;
+    char *body = (char *)malloc(cap);
+    unsigned char *buf[2] = { NULL, NULL };
+    const unsigned char *cur = b->data;
+    size_t ncur = 0, off = 0;
+    FILE *f = NULL;
+    int ok = 0, sent = 0, error = 0, which = 0;
+    if (!body) return 0;
+    if (!b->path) {
+        ncur = b->len < TP__BLOB_CHUNK ? b->len : TP__BLOB_CHUNK;
+        off = ncur;
+        ok = 1;
+    } else if ((f = fopen(b->path, "rb")) != NULL && (buf[0] = (unsigned char *)malloc(TP__BLOB_CHUNK)) != NULL
+               && (buf[1] = (unsigned char *)malloc(TP__BLOB_CHUNK)) != NULL) {
+        tp->file_reads++;
+        ncur = tp__fread(buf[0], TP__BLOB_CHUNK, f, &error);
+        cur = buf[0];
+        ok = !error;
+    }
+    while (ok) {
+        const unsigned char *next;
+        size_t nnext;
+        if (!b->path) {
+            next = b->data + off;
+            nnext = b->len - off < TP__BLOB_CHUNK ? b->len - off : TP__BLOB_CHUNK;
+            off += nnext;
+        } else {
+            /* read one part ahead, to know whether this one is the last */
+            which ^= 1;
+            next = buf[which];
+            nnext = ncur == TP__BLOB_CHUNK ? tp__fread(buf[which], TP__BLOB_CHUNK, f, &error) : 0;
+            if (error) { ok = 0; break; }
+        }
+        tp__blob_part(tp, body, cap, sent ? routing : keys, cur, ncur, nnext > 0);
+        sent = 1;
+        if (nnext == 0) break;
+        cur = next;
+        ncur = nnext;
+    }
+    if (!ok && sent) tp__blob_part(tp, body, cap, routing, NULL, 0, 0);
+    fflush(tp->out);
+    if (f) fclose(f);
+    free(buf[0]);
+    free(buf[1]);
+    free(body);
+    return ok;
+}
+
+/* bl: by reference when the terminal holds the hash, else with data (never gzipped: media is compressed
+   already). `answer`: the answer to a be, hashed again and sent with data. Does nothing while there is
+   no scope; a replay sends the blob then. May give the blob up. */
+static void tp__blob_send(termpaper_t *tp, size_t i, int answer) {
+    tp__blob *b = &tp->blobs[i];
+    char keys[320], routing[96];
+    if (!tp->k[0]) return;
+    if (!tp__blob_rehash(b, answer)) { tp__blob_give_up(tp, i, "error", "cannot read the file"); return; }
+    snprintf(keys, sizeof keys, ";v=%d;n=%s;h=%s%s%s", b->v, b->name, b->h, b->mime[0] ? ";t=" : "", b->mime);
+    snprintf(routing, sizeof routing, ";v=%d;n=%s", b->v, b->name);
+    if (!answer) {
+        b->answered[0] = '\0';
+        if (tp__held_has(tp, b->h)) {
+            tp__send_parts(tp, "bl", keys, routing, NULL);
+            return;
+        }
+    }
+    if (!tp__blob_stream(tp, b, keys, routing)) { tp__blob_give_up(tp, i, "error", "cannot read the file"); return; }
+    tp__held_add(tp, b->h);
+    if (answer) snprintf(b->answered, sizeof b->answered, "%s", b->h);
+}
+
+/* Canvas v's blobs, after its cv in a rebuild (spec 5.1). */
+static void tp__blob_replay(termpaper_t *tp, int v) {
+    for (size_t i = 0; i < tp->n_blobs;) {
+        size_t before = tp->n_blobs;
+        if (tp->blobs[i].v == v) tp__blob_send(tp, i, 0);
+        if (tp->n_blobs == before) i++;
+    }
+}
+
+static void tp__blob_forget_canvas(termpaper_t *tp, int v) {
+    for (size_t i = 0; i < tp->n_blobs;) {
+        if (tp->blobs[i].v == v) tp__blob_remove(tp, i);
+        else i++;
+    }
+}
+
+/* be: the terminal lacks the hash, or the data did not match it. Answered with data, hashed again;
+   refused again right after that answer (spec 1.4), the blob is given up. */
+static void tp__blob_refused(termpaper_t *tp, const char *be_name, const char *be_h) {
+    char name[65], h[23];  /* copies: a blob-error listener may read input, which reuses the frame */
+    if (!be_name || !be_h || strlen(be_name) >= sizeof name || strlen(be_h) != 22) return;
+    snprintf(name, sizeof name, "%s", be_name);
+    snprintf(h, sizeof h, "%s", be_h);
+    tp__held_remove(tp, h);
+    for (size_t i = 0; i < tp->n_blobs;) {
+        size_t before = tp->n_blobs;
+        tp__blob *b = &tp->blobs[i];
+        if (strcmp(b->name, name) == 0 && strcmp(b->h, h) == 0) {
+            if (strcmp(b->answered, h) == 0) tp__blob_give_up(tp, i, "hash", h);
+            else tp__blob_send(tp, i, 1);
+        }
+        if (tp->n_blobs == before) i++;
+    }
+}
+
+/* A slot for canvas v's blob `name`, replacing any earlier one. */
+static tp__blob *tp__blob_slot(termpaper_t *tp, int v, const char *name, const char *mime) {
+    tp__blob *b = NULL;
+    for (size_t i = 0; i < tp->n_blobs; i++) {
+        if (tp->blobs[i].v == v && strcmp(tp->blobs[i].name, name) == 0) {
+            b = &tp->blobs[i];
+            free(b->path);
+            free(b->data);
+            break;
+        }
+    }
+    if (!b) {
+        if (tp->n_blobs == tp->cap_blobs) {
+            size_t cap = tp->cap_blobs ? tp->cap_blobs * 2 : 8;
+            void *grown = realloc(tp->blobs, cap * sizeof *tp->blobs);
+            if (!grown) return NULL;
+            tp->blobs = (tp__blob *)grown;
+            tp->cap_blobs = cap;
+        }
+        b = &tp->blobs[tp->n_blobs++];
+    }
+    memset(b, 0, sizeof *b);
+    b->v = v;
+    snprintf(b->name, sizeof b->name, "%s", name);
+    snprintf(b->mime, sizeof b->mime, "%s", mime ? mime : "");
+    return b;
+}
+
+/* A key value: printable, and none of the characters the message grammar gives a meaning. */
+static int tp__value_ok(const char *s, size_t max) {
+    size_t n = strlen(s);
+    if (n < 1 || n > max || !tp__token(s)) return 0;
+    return strpbrk(s, ";=:") == NULL;
+}
+
+static int tp__blob_args_ok(const termpaper_t *tp, int v, const char *name, const char *mime) {
+    return tp && tp->interactive && name && tp__value_ok(name, 64) && (!mime || tp__value_ok(mime, 127)) && v >= 0 && v <= 65535;
+}
+
+void termpaper_blob_file(termpaper_t *tp, int v, const char *name, const char *path, const char *mime) {
+    tp__blob *b;
+    if (!tp__blob_args_ok(tp, v, name, mime) || !path || !(b = tp__blob_slot(tp, v, name, mime))) return;
+    if (!(b->path = tp__strdup(path))) { tp__blob_remove(tp, (size_t)(b - tp->blobs)); return; }
+    tp__blob_send(tp, (size_t)(b - tp->blobs), 0);
+}
+
+void termpaper_blob_bytes(termpaper_t *tp, int v, const char *name, const void *data, size_t len, const char *mime) {
+    tp__blob *b;
+    if (!tp__blob_args_ok(tp, v, name, mime) || (!data && len) || !(b = tp__blob_slot(tp, v, name, mime))) return;
+    if (!(b->data = (unsigned char *)malloc(len ? len : 1))) { tp__blob_remove(tp, (size_t)(b - tp->blobs)); return; }
+    if (len) memcpy(b->data, data, len);
+    b->len = len;
+    tp__blob_send(tp, (size_t)(b - tp->blobs), 0);
+}
+
 static void tp__frame_put(termpaper_t *tp, char c) {
     if (tp->frame_len + 1 >= tp->frame_cap) {
         size_t cap = tp->frame_cap ? tp->frame_cap * 2 : 256;
@@ -712,6 +1164,7 @@ static void tp__handle(termpaper_t *tp, char *body) {
     free(orig);
     if (!k || !tp->k[0] || strcmp(k, tp->k) != 0) return;
     if (strcmp(cmd, "hr") == 0) { tp__heartbeat_reply(tp, kv, n); return; }
+    if (strcmp(cmd, "be") == 0) { tp__blob_refused(tp, tp__kv(kv, n, "n"), h); return; }
     {
         char kind = 'i';
         item = tp__kv(kv, n, "i");
@@ -739,6 +1192,7 @@ static void tp__handle(termpaper_t *tp, char *body) {
             char id[32];
             snprintf(id, sizeof id, kind == 'i' ? "c:%u" : "cv:%u", index);
             tp__cache_drop(tp, id);
+            if (kind == 'v') tp__blob_forget_canvas(tp, (int)index);
             tp__dispatch(tp, kind, index, "closed", "null");
         }
     }
@@ -814,22 +1268,28 @@ static int tp__wait(termpaper_t *tp, const char *want, double timeout_ms) {
     return tp->got;
 }
 
+/* The opening sc: a handshake scope carries the blob cache token (bc). */
+static void tp__scope_body(const termpaper_t *tp, char *out, size_t cap) {
+    if (tp->interactive) snprintf(out, cap, "sc;k=%s;h;bc=%s", tp->key, tp__blob_token());
+    else snprintf(out, cap, "sc;k=%s", tp->key);
+}
+
 static void tp__open_scope(termpaper_t *tp) {
-    char body[32];
+    char body[64];
     const char *cmd, *payload, *k, *s, *cs;
     termpaper_kv_t kv[TP_MAX_KVS];
     int n;
     tp->k[0] = '\0';
     tp->available = 0;
+    tp__blobs_new_scope(tp, NULL);
+    tp__scope_body(tp, body, sizeof body);
     if (!tp->interactive) {
-        snprintf(body, sizeof body, "sc;k=%s", tp->key);
         tp__write_body(tp, body, 0);
         fflush(tp->out);
         snprintf(tp->k, sizeof tp->k, "%s", tp->key);
         tp->available = 1;
         return;
     }
-    snprintf(body, sizeof body, "sc;k=%s;h", tp->key);
     tp->hash = termpaper_fnv(TERMPAPER_FNV_BASIS, body, strlen(body));
     tp->n_sent = 0;
     tp__push_sent(tp);
@@ -847,6 +1307,7 @@ static void tp__open_scope(termpaper_t *tp) {
     if (cs) tp->consent = cs[0];
     tp->available = 1;
     tp->last_beat = tp__now_ms();
+    tp__held_parse(tp, tp__kv(kv, n, "bh"));
 }
 
 static void tp__beat(termpaper_t *tp) {
@@ -855,6 +1316,16 @@ static void tp__beat(termpaper_t *tp) {
     tp__write_body(tp, body, 0);
     fflush(tp->out);
     tp->last_beat = tp__now_ms();
+}
+
+/* Everything sent so far, again; each canvas's blobs right after it (spec 5.1). */
+static void tp__replay(termpaper_t *tp) {
+    for (size_t i = 0; i < tp->n_cache; i++) {
+        tp__entry *e = &tp->cache[i];
+        tp__send_parts(tp, e->cmd, e->keys, e->routing, e->b64);
+        if (strcmp(e->cmd, "c") == 0) tp__line_feeds(tp, e->rows);
+        if (strcmp(e->cmd, "cv") == 0) tp__blob_replay(tp, atoi(e->id + 3));
+    }
 }
 
 static void tp__rebuild(termpaper_t *tp) {
@@ -869,11 +1340,7 @@ static void tp__rebuild(termpaper_t *tp) {
     tp__open_scope(tp);
     if (!tp->k[0]) tp__restore(tp);  /* no scope: give the terminal back to the fallback */
     if (tp->k[0]) {
-        for (size_t i = 0; i < tp->n_cache; i++) {
-            tp__entry *e = &tp->cache[i];
-            tp__send_parts(tp, e->cmd, e->keys, e->routing, e->b64);
-            if (strcmp(e->cmd, "c") == 0) tp__line_feeds(tp, e->rows);
-        }
+        tp__replay(tp);
         if (tp->rebuild_cb) tp->rebuild_cb(tp, tp->rebuild_ctx);
     }
     tp->rebuilding = 0;
@@ -1041,7 +1508,7 @@ void termpaper_texture(termpaper_t *tp, int t, int v, const char *keys) {
 void termpaper_release_canvas(termpaper_t *tp, int v, int n) {
     char keys[48] = "", id[32];
     if (!tp || v < 0 || n < 1) return;
-    for (int i = v; i < v + n; i++) { snprintf(id, sizeof id, "cv:%d", i); tp__cache_drop(tp, id); }
+    for (int i = v; i < v + n; i++) { snprintf(id, sizeof id, "cv:%d", i); tp__cache_drop(tp, id); tp__blob_forget_canvas(tp, i); }
     tp__append(keys, sizeof keys, ";v=%d", v);
     if (n != 1) tp__append(keys, sizeof keys, ";n=%d", n);
     tp__message(tp, "cx", keys, "", NULL, 0, NULL, 0);
@@ -1200,6 +1667,9 @@ void termpaper_close(termpaper_t *tp) {
     tp->closed = 1;
     tp__restore(tp);
     for (size_t i = 0; i < tp->n_cache; i++) { free(tp->cache[i].keys); free(tp->cache[i].routing); free(tp->cache[i].b64); }
+    while (tp->n_blobs) tp__blob_remove(tp, tp->n_blobs - 1);
+    free(tp->blobs);
+    free(tp->held);
     free(tp->cache);
     free(tp->sent);
     free(tp->frame);

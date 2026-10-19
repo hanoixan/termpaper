@@ -74,5 +74,26 @@ for case in canvas["clients"]:
     )
 lines.append("};")
 
+blobs = canvas["blobs"]
+lines.append("static const struct { const char *text; const char *hex; } SHA256[] = {")
+lines += [f"    {{ {c(v['text'])}, {c(v['hex'])} }}," for v in blobs["sha256"] if "text" in v]
+lines.append("};")
+million = next(v for v in blobs["sha256"] if "repeat" in v)
+lines.append(f"static const struct {{ char c; unsigned long count; const char *hex; }} SHA256_REPEAT = {{ '{million['repeat']}', {million['count']}UL, {c(million['hex'])} }};")
+lines.append("static const struct { const char *text; const char *h; } BLOB_HASHES[] = {")
+lines += [f"    {{ {c(v['text'])}, {c(v['h'])} }}," for v in blobs["hashes"]]
+lines.append("};")
+lines.append("static const struct { int v; const char *name; const char *text; const char *mime; const char *held; const char *bodies; } BLOB_SEND[] = {")
+for case in blobs["send"]:
+    a = case["args"]
+    lines.append(
+        f"    {{ {a['v']}, {c(a['name'])}, {c(a['text'])}, {c(a.get('mime'))}, "
+        f"{c(','.join(case['held']))}, {c(chr(10).join(case['bodies']))} }},"
+    )
+lines.append("};")
+lines.append(f"static const char BLOB_BE[] = {c(blobs['be']['body'])};")
+lines.append(f"static const char BLOB_SR_BODY[] = {c(blobs['sr']['body'])};")
+lines.append(f"static const char BLOB_SR_HELD[] = {c(','.join(blobs['sr']['held']))};")
+
 (HERE / "vectors.inc").write_text("\n".join(lines) + "\n", encoding="ascii")
 print("wrote", HERE / "vectors.inc")

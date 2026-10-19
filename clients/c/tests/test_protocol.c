@@ -1,3 +1,9 @@
+#define __USE_MINGW_ANSI_STDIO 1  /* %llu with MinGW's msvcrt */
+#include <stdio.h>
+
+/* Blob streaming reads go through this, so a test can make a read fail mid-file. */
+static size_t test_fread(void *buf, size_t n, FILE *f, int *error);
+#define TERMPAPER_TEST_FREAD test_fread
 #define TERMPAPER_IMPLEMENTATION
 #include "../termpaper.h"
 #include "vectors.inc"
@@ -41,6 +47,390 @@ static int canvas_event_count = 0;
 static void on_canvas_event(unsigned item, const char *name, const char *data, void *ctx) {
     (void)ctx;
     if (item == 2 && !strcmp(name, "click") && !strcmp(data, "5")) canvas_event_count++;
+}
+
+/* ---- blobs (RFC 9.9) --------------------------------------------------------- */
+
+static int fail_read_at = 0;  /* the n-th streaming read fails; 0: none */
+static int stream_reads = 0;
+static size_t test_fread(void *buf, size_t n, FILE *f, int *error) {
+    size_t got;
+    if (fail_read_at && ++stream_reads == fail_read_at) { *error = 1; return 0; }
+    got = fread(buf, 1, n, f);
+    *error = ferror(f) != 0;
+    return got;
+}
+
+static FILE *blob_sink = NULL;  /* where the blob tests' scopes write when not captured */
+static int blob_errors = 0;
+static char last_blob_error[256];
+static void on_blob_error(unsigned item, const char *name, const char *data, void *ctx) {
+    (void)item; (void)ctx;
+    if (!strcmp(name, "blob-error")) { blob_errors++; snprintf(last_blob_error, sizeof last_blob_error, "%s", data); }
+}
+
+/* Run `call(tp, arg)` with tp's output captured; the 1338 bodies it wrote, one per line, in `out`. */
+static void capture(termpaper_t *tp, void (*call)(termpaper_t *, const void *), const void *arg, char *out, size_t cap) {
+    char *raw;
+    long size;
+    size_t n;
+    FILE *before = tp->out;
+    FILE *f = fopen("out/capture.txt", "w+b");
+    out[0] = '\0';
+    if (!f) { CHECK(0, "cannot open out/capture.txt"); return; }
+    termpaper_set_output(tp, f);
+    call(tp, arg);
+    fflush(f);
+    fseek(f, 0, SEEK_END);
+    size = ftell(f);
+    rewind(f);
+    raw = (char *)malloc((size_t)size + 1);
+    if (raw) {
+        n = fread(raw, 1, (size_t)size, f);
+        raw[n] = '\0';
+        bodies(raw, out, cap);
+        free(raw);
+    }
+    fclose(f);
+    termpaper_set_output(tp, before);
+}
+
+static void send_vector(termpaper_t *tp, const void *arg) {
+    int i = *(const int *)arg;
+    termpaper_blob_bytes(tp, BLOB_SEND[i].v, BLOB_SEND[i].name, BLOB_SEND[i].text, strlen(BLOB_SEND[i].text), BLOB_SEND[i].mime);
+}
+static void replay_canvas_1(termpaper_t *tp, const void *arg) { (void)arg; tp__blob_replay(tp, 1); }
+static void replay_all(termpaper_t *tp, const void *arg) { (void)arg; tp__replay(tp); }
+static void blob_file(termpaper_t *tp, const void *arg) { termpaper_blob_file(tp, 1, "f", (const char *)arg, NULL); }
+static void refuse(termpaper_t *tp, const void *arg) {
+    char body[128];
+    snprintf(body, sizeof body, "%s", (const char *)arg);
+    tp__handle(tp, body);
+}
+typedef struct { const unsigned char *data; size_t len; } bytes_arg;
+static void blob_big_bytes(termpaper_t *tp, const void *arg) {
+    const bytes_arg *a = (const bytes_arg *)arg;
+    termpaper_blob_bytes(tp, 1, "big", a->data, a->len, "image/png");
+}
+static void blob_big_file(termpaper_t *tp, const void *arg) { termpaper_blob_file(tp, 1, "big", (const char *)arg, "image/png"); }
+
+/* A handshake scope with short id 1, without a terminal: what the blob tests need. */
+static termpaper_t *interactive_scope(void) {
+    termpaper_t *tp = termpaper_open(0);
+    tp->interactive = 1;
+    snprintf(tp->k, sizeof tp->k, "1");
+    termpaper_set_output(tp, blob_sink);
+    return tp;
+}
+
+static void write_file(const char *path, const char *text) {
+    FILE *f = fopen(path, "wb");
+    if (f) { fputs(text, f); fclose(f); }
+}
+
+static void write_bytes(const char *path, const unsigned char *data, size_t len) {
+    FILE *f = fopen(path, "wb");
+    if (f) { fwrite(data, 1, len, f); fclose(f); }
+}
+
+/* The bl bodies RFC 9.9 multipart gives for `data`: parts of 48000 Base64 characters. */
+static void expected_parts(const unsigned char *data, size_t len, const char *keys, const char *routing, char *out, size_t cap) {
+    char *b64 = tp__b64_encode(data, len);
+    size_t total = strlen(b64), off = 0, o = 0;
+    int first = 1;
+    do {
+        size_t n = total - off > 48000 ? 48000 : total - off;
+        int more = off + n < total;
+        o += snprintf(out + o, o < cap ? cap - o : 0, "%sbl;k=1%s%s:%.*s", first ? "" : "\n", first ? keys : routing, more ? ";p" : "", (int)n, b64 + off);
+        off += n;
+        first = 0;
+    } while (off < total);
+    free(b64);
+}
+
+static size_t longest_line(const char *text) {
+    size_t best = 0;
+    while (*text) {
+        const char *nl = strchr(text, '\n');
+        size_t n = nl ? (size_t)(nl - text) : strlen(text);
+        if (n > best) best = n;
+        text += n + (nl ? 1 : 0);
+    }
+    return best;
+}
+
+static void blob_tests(void) {
+    char got[2048], want[2048];
+    const char *abc = NULL, *hello = NULL;
+    blob_sink = fopen("out/sink.txt", "wb");
+    if (!blob_sink) { CHECK(0, "cannot open out/sink.txt"); return; }
+    for (size_t i = 0; i < COUNT(BLOB_HASHES); i++) {
+        if (!strcmp(BLOB_HASHES[i].text, "abc")) abc = BLOB_HASHES[i].h;
+        if (!strcmp(BLOB_HASHES[i].text, "hello, blob")) hello = BLOB_HASHES[i].h;
+    }
+
+    for (size_t i = 0; i < COUNT(SHA256); i++) {
+        unsigned char d[32];
+        char hex[65];
+        termpaper_sha256(SHA256[i].text, strlen(SHA256[i].text), d);
+        for (int b = 0; b < 32; b++) snprintf(hex + 2 * b, 3, "%02x", d[b]);
+        CHECK(!strcmp(hex, SHA256[i].hex), "sha256(\"%s\") = %s", SHA256[i].text, hex);
+    }
+    {
+        char *a = (char *)malloc(SHA256_REPEAT.count);
+        unsigned char d[32];
+        char hex[65];
+        memset(a, SHA256_REPEAT.c, SHA256_REPEAT.count);
+        termpaper_sha256(a, SHA256_REPEAT.count, d);
+        for (int b = 0; b < 32; b++) snprintf(hex + 2 * b, 3, "%02x", d[b]);
+        CHECK(!strcmp(hex, SHA256_REPEAT.hex), "sha256 of a million 'a' = %s", hex);
+        free(a);
+    }
+    for (size_t i = 0; i < COUNT(BLOB_HASHES); i++) {
+        char h[23];
+        termpaper_blob_hash(BLOB_HASHES[i].text, strlen(BLOB_HASHES[i].text), h);
+        CHECK(!strcmp(h, BLOB_HASHES[i].h), "blob hash of \"%s\" = %s", BLOB_HASHES[i].text, h);
+    }
+
+    {
+        /* The token: 22 Base64url characters, the same for the whole process, on every handshake sc. */
+        termpaper_t *tp = interactive_scope();
+        const char *token = tp__blob_token();
+        char body[64], expect[64], sr[160];
+        const char *cmd, *payload;
+        termpaper_kv_t kv[24];
+        int n;
+        CHECK(strlen(token) == 22 && strspn(token, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == 22, "token %s", token);
+        CHECK(tp__blob_token() == token, "the token changed");
+        tp__scope_body(tp, body, sizeof body);
+        snprintf(expect, sizeof expect, "sc;k=%s;h;bc=%s", tp->key, token);
+        CHECK(!strcmp(body, expect), "sc body %s", body);
+        tp->interactive = 0;
+        tp__scope_body(tp, body, sizeof body);
+        snprintf(expect, sizeof expect, "sc;k=%s", tp->key);
+        CHECK(!strcmp(body, expect), "output-only sc body %s", body);
+        tp->interactive = 1;
+        tp__held_parse(tp, BLOB_SR_HELD);
+        CHECK(tp__held_has(tp, abc) && tp__held_has(tp, hello) && !tp__held_has(tp, "zzzzzzzzzzzzzzzzzzzzzz"), "bh parsed");
+        snprintf(sr, sizeof sr, "%s", BLOB_SR_BODY);
+        n = termpaper_parse(sr, &cmd, kv, 24, &payload);
+        tp__held_parse(tp, n < 0 ? NULL : tp__kv(kv, n, "bh"));
+        CHECK(tp->n_held == 2 && tp__held_has(tp, abc) && tp__held_has(tp, hello), "the sr vector's bh");
+        termpaper_close(tp);
+    }
+
+    for (int i = 0; i < (int)COUNT(BLOB_SEND); i++) {
+        termpaper_t *tp = interactive_scope();
+        tp__held_parse(tp, BLOB_SEND[i].held);
+        capture(tp, send_vector, &i, got, sizeof got);
+        CHECK(!strcmp(got, BLOB_SEND[i].bodies), "blob vector %d: got \"%s\", want \"%s\"", i, got, BLOB_SEND[i].bodies);
+        termpaper_close(tp);
+    }
+
+    {
+        /* A rebuild: the canvas, then its blobs (by reference when held, else with data), then textures. */
+        termpaper_t *tp = interactive_scope();
+        termpaper_canvas(tp, 1, "<p>", 8, 8);
+        termpaper_blob_bytes(tp, 1, "a", "abc", 3, "image/png");
+        termpaper_blob_bytes(tp, 1, "b", "hello, blob", 11, NULL);
+        termpaper_texture(tp, 1, 1, "r=2");
+        tp__held_parse(tp, abc);
+        capture(tp, replay_all, NULL, got, sizeof got);
+        snprintf(want, sizeof want, "cv;k=1;v=1;w=8;h=8:PHA+\nbl;k=1;v=1;n=a;h=%s;t=image/png\nbl;k=1;v=1;n=b;h=%s:aGVsbG8sIGJsb2I=\ntd;k=1;t=1;v=1;r=2", abc, hello);
+        CHECK(!strcmp(got, want), "replay: got \"%s\"", got);
+        termpaper_close(tp);
+    }
+
+    {
+        /* A file: read only to send its data; hashed again when it changes. */
+        termpaper_t *tp = interactive_scope();
+        write_file("out/blob.bin", "abc");
+        capture(tp, blob_file, "out/blob.bin", got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=f;h=%s:YWJj", abc);
+        CHECK(!strcmp(got, want), "file blob: got \"%s\"", got);
+        CHECK(tp->file_reads == 1, "file read %lu times", tp->file_reads);
+        capture(tp, replay_canvas_1, NULL, got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=f;h=%s", abc);
+        CHECK(!strcmp(got, want) && tp->file_reads == 1, "held file: got \"%s\", %lu reads", got, tp->file_reads);
+        write_file("out/blob.bin", "hello, blob");
+        capture(tp, replay_canvas_1, NULL, got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=f;h=%s:aGVsbG8sIGJsb2I=", hello);
+        CHECK(!strcmp(got, want), "changed file: got \"%s\"", got);
+        termpaper_close(tp);
+    }
+
+    {
+        /* be: answered once with data; refused again, the blob is given up and blob-error fires. */
+        termpaper_t *tp = interactive_scope();
+        int img = 0;
+        blob_errors = 0;
+        termpaper_on_canvas(tp, 1, "blob-error", on_blob_error, NULL);
+        capture(tp, send_vector, &img, got, sizeof got);
+        capture(tp, refuse, BLOB_BE, got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=img;h=%s;t=image/png:YWJj", abc);
+        CHECK(!strcmp(got, want), "be answered: got \"%s\"", got);
+        capture(tp, refuse, BLOB_BE, got, sizeof got);
+        CHECK(got[0] == '\0' && blob_errors == 1, "be refused again: got \"%s\", %d errors", got, blob_errors);
+        snprintf(want, sizeof want, "{\"name\":\"img\",\"hash\":\"%s\"}", abc);
+        CHECK(!strcmp(last_blob_error, want), "blob-error data %s", last_blob_error);
+        tp__held_parse(tp, abc);
+        capture(tp, replay_canvas_1, NULL, got, sizeof got);
+        CHECK(got[0] == '\0', "a given-up blob was replayed: \"%s\"", got);
+        termpaper_close(tp);
+    }
+
+    {
+        /* be for a reference: resent with data. */
+        termpaper_t *tp = interactive_scope();
+        char be[96];
+        tp__held_parse(tp, abc);
+        termpaper_blob_bytes(tp, 1, "img", "abc", 3, NULL);
+        snprintf(be, sizeof be, "be;k=1;n=img;h=%s", abc);
+        capture(tp, refuse, be, got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=img;h=%s:YWJj", abc);
+        CHECK(!strcmp(got, want), "be for a reference: got \"%s\"", got);
+        termpaper_close(tp);
+    }
+
+    {
+        /* A be in a later scope is answered again, not taken as a second refusal. */
+        termpaper_t *tp = interactive_scope();
+        int img = 0;
+        blob_errors = 0;
+        termpaper_on_canvas(tp, 1, "blob-error", on_blob_error, NULL);
+        capture(tp, send_vector, &img, got, sizeof got);
+        capture(tp, refuse, BLOB_BE, got, sizeof got);
+        tp__blobs_new_scope(tp, NULL);  /* what tp__open_scope does for every scope */
+        capture(tp, refuse, BLOB_BE, got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=img;h=%s;t=image/png:YWJj", abc);
+        CHECK(!strcmp(got, want) && blob_errors == 0, "be in a later scope: got \"%s\", %d errors", got, blob_errors);
+        termpaper_close(tp);
+    }
+
+    {
+        /* Sending the same blob again resets its refusal count. */
+        termpaper_t *tp = interactive_scope();
+        int img = 0;
+        blob_errors = 0;
+        termpaper_on_canvas(tp, 1, "blob-error", on_blob_error, NULL);
+        capture(tp, send_vector, &img, got, sizeof got);
+        capture(tp, refuse, BLOB_BE, got, sizeof got);
+        capture(tp, send_vector, &img, got, sizeof got);
+        capture(tp, refuse, BLOB_BE, got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=img;h=%s;t=image/png:YWJj", abc);
+        CHECK(!strcmp(got, want) && blob_errors == 0, "be after a resend: got \"%s\", %d errors", got, blob_errors);
+        termpaper_close(tp);
+    }
+
+    {
+        /* Releasing a canvas, or the terminal ending it, forgets its blobs. */
+        termpaper_t *tp = interactive_scope();
+        int img = 0;
+        char e[] = "e;k=1;v=2";
+        capture(tp, send_vector, &img, got, sizeof got);
+        termpaper_blob_bytes(tp, 2, "b", "abc", 3, NULL);
+        termpaper_release_canvas(tp, 1, 1);
+        capture(tp, replay_canvas_1, NULL, got, sizeof got);
+        CHECK(got[0] == '\0', "a released canvas's blob was replayed: \"%s\"", got);
+        tp__handle(tp, e);
+        CHECK(tp->n_blobs == 0, "an ended canvas kept %lu blobs", (unsigned long)tp->n_blobs);
+        termpaper_close(tp);
+    }
+
+    {
+        /* Without a scope a blob is only registered: no read, no hash. The replay sends it. */
+        termpaper_t *tp = interactive_scope();
+        tp->k[0] = '\0';
+        write_file("out/blob.bin", "abc");
+        capture(tp, blob_file, "out/blob.bin", got, sizeof got);
+        CHECK(got[0] == '\0' && tp->file_reads == 0 && tp->n_blobs == 1 && tp->blobs[0].h[0] == '\0',
+              "a blob without a scope: got \"%s\", %lu reads", got, tp->file_reads);
+        snprintf(tp->k, sizeof tp->k, "1");
+        capture(tp, replay_canvas_1, NULL, got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=f;h=%s:YWJj", abc);
+        CHECK(!strcmp(got, want), "replayed after the scope opened: got \"%s\"", got);
+        termpaper_close(tp);
+    }
+
+    {
+        /* Output-only scopes send no blobs. */
+        termpaper_t *tp = termpaper_open(0);
+        int img = 0;
+        capture(tp, send_vector, &img, got, sizeof got);
+        CHECK(got[0] == '\0' && tp->n_blobs == 0, "an output-only scope sent \"%s\"", got);
+        termpaper_close(tp);
+    }
+
+    {
+        /* A file that cannot be read fires blob-error and sends nothing. */
+        termpaper_t *tp = interactive_scope();
+        blob_errors = 0;
+        termpaper_on_canvas(tp, 1, "blob-error", on_blob_error, NULL);
+        capture(tp, blob_file, "out/missing.bin", got, sizeof got);
+        CHECK(got[0] == '\0' && blob_errors == 1 && strstr(last_blob_error, "\"name\":\"f\",\"error\":") && tp->n_blobs == 0,
+              "missing file: got \"%s\", %d errors, %s", got, blob_errors, last_blob_error);
+        termpaper_close(tp);
+    }
+
+    {
+        /* Large blobs go out part by part, in the RFC 9.9 multipart format, from a file or bytes. */
+        static const size_t SIZES[] = { 0, 5, 36000, 36001, 100000 };
+        size_t cap = 400000;
+        char *big_got = (char *)malloc(cap), *big_want = (char *)malloc(cap);
+        unsigned char *data = (unsigned char *)malloc(100000);
+        for (size_t i = 0; i < 100000; i++) data[i] = (unsigned char)(i % 251);
+        for (size_t s = 0; s < COUNT(SIZES); s++) {
+            termpaper_t *tp = interactive_scope();
+            char h[23], keys[96];
+            bytes_arg a = { data, SIZES[s] };
+            termpaper_blob_hash(data, SIZES[s], h);
+            snprintf(keys, sizeof keys, ";v=1;n=big;h=%s;t=image/png", h);
+            expected_parts(data, SIZES[s], keys, ";v=1;n=big", big_want, cap);
+            write_bytes("out/big.bin", data, SIZES[s]);
+            capture(tp, blob_big_file, "out/big.bin", big_got, cap);
+            CHECK(!strcmp(big_got, big_want), "streamed file of %lu bytes: got %lu characters, want %lu", (unsigned long)SIZES[s],
+                  (unsigned long)strlen(big_got), (unsigned long)strlen(big_want));
+            CHECK(longest_line(big_got) < 48000 + 200, "a part of %lu characters", (unsigned long)longest_line(big_got));
+            tp->n_held = 0;  /* so the bytes go with data too */
+            capture(tp, blob_big_bytes, &a, big_got, cap);
+            CHECK(!strcmp(big_got, big_want), "bytes of %lu bytes: got %lu characters", (unsigned long)SIZES[s], (unsigned long)strlen(big_got));
+            termpaper_close(tp);
+        }
+
+        {
+            /* A read that fails mid-file closes the open transfer with a final empty part, then reports. */
+            termpaper_t *tp = interactive_scope();
+            char h[23];
+            char *expect = (char *)malloc(cap);
+            const char *colon;
+            blob_errors = 0;
+            termpaper_on_canvas(tp, 1, "blob-error", on_blob_error, NULL);
+            write_bytes("out/big.bin", data, 100000);
+            termpaper_blob_hash(data, 100000, h);
+            expected_parts(data, 36000, "", "", big_want, cap);  /* "bl;k=1:" and the first part's 48000 characters */
+            colon = strchr(big_want, ':');
+            snprintf(expect, cap, "bl;k=1;v=1;n=big;h=%s;t=image/png;p:%s\nbl;k=1;v=1;n=big:", h, colon ? colon + 1 : "");
+            stream_reads = 0;
+            fail_read_at = 3;
+            capture(tp, blob_big_file, "out/big.bin", big_got, cap);
+            fail_read_at = 0;
+            CHECK(!strcmp(big_got, expect), "a failed read mid-file: got %.120s...", big_got);
+            CHECK(blob_errors == 1 && strstr(last_blob_error, "\"error\":") && tp->n_blobs == 0, "a failed read: %d errors, %s", blob_errors, last_blob_error);
+            /* failing on the first read: nothing was open, nothing is sent */
+            stream_reads = 0;
+            fail_read_at = 1;
+            capture(tp, blob_big_file, "out/big.bin", big_got, cap);
+            fail_read_at = 0;
+            CHECK(big_got[0] == '\0' && blob_errors == 2, "a failed first read: got %.120s, %d errors", big_got, blob_errors);
+            free(expect);
+            termpaper_close(tp);
+        }
+        free(big_got);
+        free(big_want);
+        free(data);
+    }
+    fclose(blob_sink);
+    blob_sink = NULL;
 }
 
 int main(void) {
@@ -168,6 +558,7 @@ int main(void) {
         termpaper_close(tp);
     }
 
-printf("%s\n", failures ? "FAILED" : "all passed");
+    blob_tests();
+    printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;
 }
