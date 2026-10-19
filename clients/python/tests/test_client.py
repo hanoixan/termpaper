@@ -43,13 +43,13 @@ def test_lapse_rebuilds_with_a_new_key_and_replays():
     term, tp = connect()
     drawn = []
     tp.on_rebuild(lambda: drawn.append(tp._k))
-    tp.content(0, "<b>hi</b>", rows=2, lifetime="con")
+    tp.content(0, "<b>hi</b>", rows=2, lifetime="r")
     old_key = tp._key
     term.lapsed = True
     tp._beat()
     tp._service()
     assert tp._key != old_key
-    assert term.bodies[-3:] == ["sc;k=1;x", f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;h=2;lt=con:PGI+aGk8L2I+"]
+    assert term.bodies[-3:] == ["sc;k=1;x", f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;h=2;l=r:PGI+aGk8L2I+"]
     assert drawn == ["1", "2"]
 
 

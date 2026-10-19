@@ -38,9 +38,18 @@ def _merge(old: Keys, new: Keys) -> Keys:
     merged.update(new)
     return [(k, merged[k]) for k in TD_ORDER if k in merged]
 
+
+def _lifetime_keys(lifetime: str) -> Keys:
+    """l (spec 1.1): sent only as l=r; f is the default."""
+    if lifetime not in _LIFETIMES:
+        raise ValueError(f"lifetime must be 'f' (freeze to a still) or 'r' (remove), not {lifetime!r}")
+    return [("l", "r")] if lifetime == "r" else []
+
 HEARTBEAT_S = 2.5
 REPLY_TIMEOUT_S = 2.0
 _SIGTSTP = getattr(signal, "SIGTSTP", None)  # None on Windows
+_SIGCONT = getattr(signal, "SIGCONT", None)  # None on Windows
+_LIFETIMES = ("f", "r")
 _now = time.monotonic  # the heartbeat clock; tests replace it
 WAIT_SLICE_S = 0.05  # blocking waits wake this often, so Ctrl+C is handled on Windows
 _NUMERIC = {"wh": int, "ww": int, "r": int, "c": int, "cw": float, "ch": float, "dpr": float}
@@ -64,11 +73,13 @@ class Termpaper:
     suspended, a lost message, consent granted later), the client replays
     what it sent and calls the on_rebuild callbacks so the program redraws.
     interactive=False opens an output-only scope: nothing is read back.
+    On POSIX, Ctrl+Z ends the scope before the job stops, and fg opens a new one and rebuilds:
+    on_rebuild functions then see resuming True and draw at the cursor (spec 1.4).
 
-    heartbeat: seconds between heartbeats (hb). None starts no heartbeat thread:
-    then nothing notices a lapse, so no rebuild happens, and a be (a blob the
-    terminal lacks) is never answered, since both are handled on that thread.
-    A long blob stream still beats between its parts.
+    heartbeat: seconds between heartbeats (hb). None sends none: then nothing
+    notices a lapse, so no rebuild happens, and a be (a blob the terminal lacks)
+    is never answered, unless job control (POSIX, main thread) keeps the service
+    thread running anyway. A long blob stream still beats between its parts.
     """
 
     def __init__(self, interactive: bool = True, *, out=None, stdin=None, heartbeat: float | None = HEARTBEAT_S):
@@ -120,19 +131,22 @@ class Termpaper:
         self._blob_lock = threading.RLock()  # _blobs, _held, _answered, _blob_stats: reader, heartbeat and program threads
         self._refusals: collections.deque[tuple[str | None, dict]] = collections.deque()  # be, answered by _service
         self._blob_stats = {"data": 0, "refs": 0}
+        self._beats = bool(interactive and heartbeat)  # the service thread sends hb only then
+        self._suspended = False  # Ctrl+Z ended the scope; SIGCONT reopens it (spec 1.4)
+        self._resuming = False  # on_rebuild functions run after a resume
         atexit.register(self.close)
         self._open()
-        if interactive and heartbeat:
-            threading.Thread(target=self._heartbeat_loop, args=(heartbeat,), daemon=True).start()
-            self._install_sigcont()
+        self._install_job_control()
+        if self._beats or self._tstp_installed:
+            threading.Thread(target=self._heartbeat_loop, args=(heartbeat or HEARTBEAT_S,), daemon=True).start()
 
     # ---- public API ---------------------------------------------------------
 
-    def content(self, i: int, html: str, rows: int = 10, lifetime: str = "inf") -> None:
-        """Show `html` in `rows` rows at the cursor (line feed mode). Send it at column 1."""
-        keys: Keys = [("i", str(i)), ("h", str(rows))]
-        if lifetime == "con":
-            keys.append(("lt", "con"))
+    def content(self, i: int, html: str, rows: int = 10, lifetime: str = "f") -> None:
+        """Show `html` in `rows` rows at the cursor (line feed mode). Send it at column 1.
+        lifetime: what happens when it ends (the program exits, is suspended, or replaces it):
+        "f" freezes it to a still; "r" removes it, and its blank rows go at the next prompt."""
+        keys: Keys = [("i", str(i)), ("h", str(rows)), *_lifetime_keys(lifetime)]
         self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}")
         self._line_feeds(rows)
 
@@ -169,6 +183,12 @@ class Termpaper:
         'p' (the user has not chosen yet; content is held back) or 'n' (denied)."""
         return self._consent
 
+    @property
+    def resuming(self) -> bool:
+        """True while on_rebuild functions run after the job was resumed (fg) from Ctrl+Z: its pages
+        ended at the stop (spec 1.4), so draw at the cursor, not over the old place."""
+        return self._resuming
+
     def wait_for_consent(self, timeout: float | None = None) -> str:
         """Block while consent is 'p'. Returns 'y' once the scope has been reopened
         under the new consent (what was sent is replayed and on_rebuild callbacks
@@ -192,14 +212,17 @@ class Termpaper:
 
     # ---- canvas address mode (RFC 9) --------------------------------------------
 
-    def canvas(self, v: int, html: str, w: int | None = None, h: int | None = None) -> None:
+    def canvas(self, v: int, html: str, w: int | None = None, h: int | None = None, lifetime: str = "f") -> None:
         """Define canvas v: an HTML page drawing into a w × h canvas (both needed for a new id),
-        or give an existing canvas a new page. Replayed on a rebuild."""
+        or give an existing canvas a new page. Replayed on a rebuild. lifetime: "f" freezes it to
+        its last frame when it ends; "r" removes it, erasing its cells."""
+        end = _lifetime_keys(lifetime)
         keys: Keys = [("v", str(v))]
         if w is not None:
             keys.append(("w", str(w)))
         if h is not None:
             keys.append(("h", str(h)))
+        keys += end
         self._message("cv", keys, html.encode("utf-8"), cache=f"cv:{v}")
 
     def texture(self, t: int, v: int | None = None, *, x=None, y=None, w=None, h=None, rows=None, cols=None,
@@ -313,8 +336,7 @@ class Termpaper:
         and `on` again when it resumes (written by the heartbeat thread, so it needs one).
         `off` never lands inside a Termpaper message: a Ctrl+Z that arrives while one is being
         written (by any thread) waits for it, and the job stops right after that message.
-        Call it from the main thread; it replaces any earlier on/off pair. close() gives SIGTSTP
-        back to the handler the program had before."""
+        Call it from the main thread. close() gives SIGTSTP back to the handler the program had before."""
         with self._send_lock, self._lock:
             if self._closed:
                 return
@@ -322,10 +344,7 @@ class Termpaper:
             with self._framed():
                 self._out.write(on)
                 self._out.flush()
-        if (sys.platform != "win32" and _SIGTSTP is not None and not self._tstp_installed
-                and threading.current_thread() is threading.main_thread()):
-            self._tstp_previous = signal.signal(_SIGTSTP, self._on_tstp)
-            self._tstp_installed = True
+        self._install_job_control()
 
     def run(self) -> None:
         """Block until stop() or Ctrl+C."""
@@ -420,14 +439,16 @@ class Termpaper:
             self._answered = set()
         self.available = True
 
-    def _rebuild(self) -> None:
+    def _rebuild(self, resuming: bool = False) -> None:
         # Hold waiters until the scope is reopened and redrawn: the rebuild's own
         # sr can be what reports y (consent given while the scope had lapsed).
         with self._consent_changed:
             self._reopening = True
+        self._resuming = resuming
         try:
             self._rebuild_locked()
         finally:
+            self._resuming = False
             # Wake wait_for_consent, unless another rebuild was asked for meanwhile
             # (consent may have turned y after this one reopened the scope).
             with self._consent_changed:  # a Condition's lock is reentrant
@@ -466,7 +487,12 @@ class Termpaper:
                 if not self._closed and self._reader is not None:
                     self._reader.reapply_raw_mode()
             self._modes_on_again()
-            self._beat()  # a scope that lapsed while stopped is reported at once
+            if self._suspended:
+                # Ctrl+Z ended the scope: a new one, and everything drawn again, at the cursor (spec 1.4).
+                self._suspended = False
+                self._rebuild(resuming=True)
+            else:
+                self._beat()  # a scope that lapsed while stopped is reported at once
             beat = True
         if self._rebuild_wanted.is_set():
             self._rebuild_wanted.clear()
@@ -480,7 +506,7 @@ class Termpaper:
             # Service every turn: SIGCONT can set the wake event after the wait
             # timed out and before clear(), and then only _resumed remembers it.
             beat = self._service()
-            if not woke and not beat:
+            if not woke and not beat and self._beats:
                 self._beat()
 
     def _beat(self) -> None:
@@ -499,11 +525,15 @@ class Termpaper:
             self._emit([f"hb;k={self._k}"], hashed=False)
             self._last_beat = _now()
 
-    def _install_sigcont(self) -> None:
-        if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
+    def _install_job_control(self) -> None:
+        """POSIX, main thread: Ctrl+Z ends the scope (sc;…;x) and turns the modes off before the job
+        stops; fg reopens the scope and rebuilds once, on the service thread (spec 1.4)."""
+        if (sys.platform == "win32" or _SIGTSTP is None or _SIGCONT is None or self._tstp_installed
+                or threading.current_thread() is not threading.main_thread()):
             return
-
-        signal.signal(signal.SIGCONT, lambda *_: self._on_cont())
+        self._tstp_previous = signal.signal(_SIGTSTP, self._on_tstp)
+        signal.signal(_SIGCONT, lambda *_: self._on_cont())
+        self._tstp_installed = True
 
     def _on_tstp(self, signum, frame) -> None:
         # Ctrl+Z: turn the modes off before the job stops, then stop it the default way.
@@ -519,6 +549,7 @@ class Termpaper:
                 self._frame_lock.release()
                 return
         try:
+            self._end_scope_for_stop()
             self._write_off()
         finally:
             self._frame_lock.release()
@@ -526,23 +557,35 @@ class Termpaper:
         os.kill(os.getpid(), _SIGTSTP)  # stops here until SIGCONT
         signal.signal(_SIGTSTP, self._on_tstp)  # resumed: armed for the next Ctrl+Z
 
-    def _write_off(self) -> None:
-        """`off`, from the SIGTSTP handler with the frame lock held. os.write, not the stream:
-        the stream's lock may be held by the write this handler interrupted."""
-        modes = self._modes
-        if modes is None:
-            return
+    def _raw_write(self, text: str) -> None:
+        """From the SIGTSTP handler with the frame lock held: os.write, not the stream, whose lock the
+        write this handler interrupted may hold."""
         try:
             fd = self._out.fileno()
         except (AttributeError, OSError, ValueError):
             fd = None
         try:
             if fd is not None:
-                os.write(fd, modes[1].encode("utf-8"))
+                os.write(fd, text.encode("utf-8"))
             else:
-                self._out.write(modes[1])  # not a file (tests)
+                self._out.write(text)  # not a file (tests)
         except (OSError, ValueError):
             pass
+
+    def _end_scope_for_stop(self) -> None:
+        """sc;…;x before the job stops (spec 1.4). The short id goes at once, so nothing is sent under it
+        after the stop and a late reply for it is ignored (review focus 4)."""
+        k = self._k
+        if k is None:
+            return
+        self._k = None
+        self._suspended = True
+        self._raw_write(OUT_START + f"sc;k={k};x" + BEL)
+
+    def _write_off(self) -> None:
+        """`off`, from the SIGTSTP handler with the frame lock held."""
+        if self._modes is not None:
+            self._raw_write(self._modes[1])
 
     def _claim_stop(self) -> bool:
         """Take a deferred Ctrl+Z; list.pop is atomic, so only one taker gets it."""

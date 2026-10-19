@@ -111,7 +111,7 @@ def main() -> None:
         del history[:-keep[0]]
         tp.send(0, "history", history)
 
-    tp.content(0, HTML, rows=5, lifetime="con")
+    tp.content(0, HTML, rows=5, lifetime="r")
     tp.on("loaded", lambda _: tp.send(0, "history", history), item=0)  # also after every rebuild
     tp.subscribe(on_size, "c")
 

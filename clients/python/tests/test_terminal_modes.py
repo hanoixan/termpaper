@@ -12,6 +12,7 @@ from test_client import connect
 
 ON, OFF = "\x1b[?1000h\x1b[?1006h", "\x1b[?1000l\x1b[?1006l"
 SIGTSTP = getattr(signal, "SIGTSTP", 20)
+SIGCONT = getattr(signal, "SIGCONT", 18)
 
 
 def posix_signals(monkeypatch):
@@ -25,6 +26,7 @@ def posix_signals(monkeypatch):
         return previous
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(client_module, "_SIGTSTP", SIGTSTP)
+    monkeypatch.setattr(client_module, "_SIGCONT", SIGCONT)
     monkeypatch.setattr(client_module.signal, "signal", set_handler)
     return calls
 
@@ -47,7 +49,7 @@ def test_suspend_turns_the_modes_off_and_resume_turns_them_on_again(monkeypatch)
     calls = posix_signals(monkeypatch)
     tp.terminal_modes(ON, OFF)
     assert term.text.endswith(ON)
-    assert [c[:2] for c in calls] == [("signal", SIGTSTP)]
+    assert [c[:2] for c in calls] == [("signal", SIGTSTP), ("signal", SIGCONT)]
     handler = calls[0][2]
 
     def kill(pid, sig):
@@ -114,7 +116,8 @@ def test_a_ctrl_z_inside_a_frame_turns_the_modes_off_after_the_frame(monkeypatch
     assert interrupted
     assert len(stops) == 1
     frame = "\x1b]1338;hb;k=1\x07"
-    assert stops[0].endswith(frame + OFF), repr(stops[0])  # off right after the frame, then the stop
+    end = "\x1b]1338;sc;k=1;x\x07"
+    assert stops[0].endswith(frame + end + OFF), repr(stops[0])  # the scope ends right after the frame, then the modes go off
     assert "hb;k=1" in term.bodies
 
 
@@ -147,7 +150,7 @@ def test_a_ctrl_z_while_another_thread_writes_waits_for_its_frame(monkeypatch):
     finish.set()
     writer.join(5)
     assert len(stops) == 1  # the writer stops the job once its frame is out
-    assert stops[0].endswith("\x1b]1338;hb;k=1\x07" + OFF), repr(stops[0])
+    assert stops[0].endswith("\x1b]1338;hb;k=1\x07" + "\x1b]1338;sc;k=1;x\x07" + OFF), repr(stops[0])
 
 
 def test_on_windows_the_modes_are_only_turned_off_at_close(monkeypatch):
