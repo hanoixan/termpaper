@@ -1,4 +1,4 @@
-export const TERMPAPER_RUNTIME = `
+const BASE_RUNTIME = `
 window.termpaper = (() => {
   const listeners = {};
   let escapeTrapped = true;
@@ -98,6 +98,133 @@ window.termpaper = (() => {
   return api;
 })();
 `;
+
+/**
+ * Sound (spec 4.4), in every page, canvas or line feed. The browser keeps a
+ * frame silent until a trusted input lands in it; this watches the page,
+ * cooperatively, and tells the terminal with _audio:
+ *   blocked   a media play() was refused, or an AudioContext is suspended
+ *   playing   unmuted media plays, or an AudioContext runs
+ *   stopped   nothing plays any more
+ *   unlocked  the user clicked the unlock DIV, and blocked sound was retried
+ * The unlock DIV is inert until the terminal arms it under the page's 🔊 icon
+ * (_audio_arm); only the user's own click unlocks, never a script's.
+ */
+export const AUDIO_RUNTIME = `
+(() => {
+  const api = window.termpaper;
+  const post = (state) => window.parent.postMessage({ type: 'termpaper', name: '_audio', data: { state } }, '*');
+  const media = new Set();
+  const blocked = new Set();
+  const contexts = new Set();
+  let div = null;
+  function playing() {
+    for (const m of media) if (!m.paused && !m.muted) return true;
+    for (const c of contexts) if (c.state === 'running') return true;
+    return false;
+  }
+  function stopped() {
+    if (!playing()) post('stopped');
+  }
+  function watch(m) {
+    if (media.has(m)) return;
+    media.add(m);
+    m.addEventListener('playing', () => {
+      if (m.muted) return;
+      blocked.delete(m);
+      post('playing');
+    });
+    m.addEventListener('pause', stopped);
+    m.addEventListener('ended', stopped);
+  }
+  const proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
+  if (proto && proto.play) {
+    const play = proto.play;
+    proto.play = function () {
+      watch(this);
+      const result = play.apply(this, arguments);
+      if (result && typeof result.catch === 'function') {
+        result.catch((err) => {
+          if (!err || err.name !== 'NotAllowedError') return;
+          blocked.add(this);
+          post('blocked');
+        });
+      }
+      return result;
+    };
+  }
+  // Media that starts with the autoplay attribute never calls play(): look for it once loaded.
+  window.addEventListener('load', () => {
+    document.querySelectorAll('audio[autoplay], video[autoplay]').forEach((m) => {
+      watch(m);
+      if (!m.paused || m.muted) return;
+      blocked.add(m);
+      post('blocked');
+    });
+  });
+  for (const name of ['AudioContext', 'webkitAudioContext']) {
+    const Base = window[name];
+    if (typeof Base !== 'function') continue;
+    window[name] = class extends Base {
+      constructor(...args) {
+        super(...args);
+        contexts.add(this);
+        this.addEventListener('statechange', () => {
+          if (this.state === 'running') post('playing');
+          else stopped();
+        });
+        // Chromium contexts start suspended, then run: blocked only if still suspended after a tick.
+        setTimeout(() => { if (this.state === 'suspended') post('blocked'); }, 0);
+      }
+      resume() {
+        const result = super.resume();
+        setTimeout(() => { if (this.state === 'suspended') post('blocked'); }, 0);
+        return result;
+      }
+    };
+  }
+  function unlock() {
+    disarm();
+    for (const m of [...blocked]) {
+      const result = m.play();
+      if (result && result.catch) result.catch(() => {});
+    }
+    blocked.clear();
+    for (const c of contexts) if (c.state === 'suspended') c.resume();
+    post('unlocked');
+  }
+  function unlockDiv() {
+    if (div) return div;
+    div = document.createElement('div');
+    div.setAttribute('data-termpaper-unlock', '');
+    div.style.cssText = 'position:fixed;z-index:2147483647;background:transparent;display:none;margin:0;padding:0;border:0;cursor:pointer;';
+    // The terminal keeps the keyboard: a press here must not focus the page.
+    div.addEventListener('mousedown', (e) => e.preventDefault());
+    div.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      // Only the user's own click unlocks; Termpaper never clicks it.
+      if (e.isTrusted) unlock();
+    });
+    (document.body || document.documentElement).appendChild(div);
+    return div;
+  }
+  function arm(d) {
+    const el = unlockDiv();
+    if (d && d.fill) Object.assign(el.style, { left: '0px', top: '0px', width: '100%', height: '100%' });
+    else if (d) Object.assign(el.style, { left: d.left + 'px', top: d.top + 'px', width: d.width + 'px', height: d.height + 'px' });
+    el.style.display = 'block';
+  }
+  function disarm() {
+    if (div) div.style.display = 'none';
+  }
+  api.on('_audio_arm', arm);
+  api.on('_audio_disarm', disarm);
+})();
+`;
+
+/** The runtime every page has, canvas or line feed (RFC appendix B.3). */
+export const TERMPAPER_RUNTIME = BASE_RUNTIME + AUDIO_RUNTIME;
 
 /**
  * Canvas pages only (RFC 9.10, appendix B.3). termpaper.canvas is a Promise of
