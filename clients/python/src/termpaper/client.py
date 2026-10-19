@@ -122,6 +122,9 @@ class Termpaper:
         self._frame_owner: int | None = None
         self._tstp_installed = False
         self._tstp_previous: Any = None  # the program's SIGTSTP handler, given back at close()
+        self._cont_previous: Any = None  # and its SIGCONT handler
+        self._opening: str | None = None  # the key of a handshake scope whose sc is out, until its reply is read
+        self._opening_ended = False  # the SIGTSTP handler ended that scope (its reply was in)
         self._stop_deferred: list[bool] = []  # popped (atomically) by whoever stops the job
         self._reader: StdinReader | None = None
         self._blobs: dict[tuple[int, str], BlobSource] = {}
@@ -147,8 +150,8 @@ class Termpaper:
         lifetime: what happens when it ends (the program exits, is suspended, or replaces it):
         "f" freezes it to a still; "r" removes it, and its blank rows go at the next prompt."""
         keys: Keys = [("i", str(i)), ("h", str(rows)), *_lifetime_keys(lifetime)]
-        self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}")
-        self._line_feeds(rows)
+        if self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}"):
+            self._line_feeds(rows)  # else the replay after the resume makes the rows
 
     def send(self, i: int, name: str, data: Any = None, *, canvas: bool = False) -> None:
         """Send an event to item i's page: content, or canvas i with canvas=True."""
@@ -382,11 +385,11 @@ class Termpaper:
         if self._tstp_installed and threading.current_thread() is threading.main_thread():
             self._tstp_installed = False
             # None: the handler was not set from Python; the default is the nearest.
-            previous = self._tstp_previous if self._tstp_previous is not None else signal.SIG_DFL
-            try:
-                signal.signal(_SIGTSTP, previous)
-            except (ValueError, OSError, TypeError):
-                pass
+            for sig, previous in ((_SIGTSTP, self._tstp_previous), (_SIGCONT, self._cont_previous)):
+                try:
+                    signal.signal(sig, previous if previous is not None else signal.SIG_DFL)
+                except (ValueError, OSError, TypeError):
+                    pass
         # Under the lock: a heartbeat reapplying raw mode must not land after
         # stop() has restored the terminal.
         with self._lock:
@@ -407,24 +410,38 @@ class Termpaper:
     # ---- scope --------------------------------------------------------------
 
     def _open(self) -> None:
+        # The scope's state changes inside a frame, which a Ctrl+Z waits for: the SIGTSTP handler
+        # sees either no scope, a scope opening (_opening, its sc out) or the scope, never between.
         if not self.interactive:
-            self._write(message_bodies("sc", [("k", self._key)]), hashed=False)
-            self._k = self._key
+            with self._send_lock, self._lock, self._framed():
+                self._emit(message_bodies("sc", [("k", self._key)]), hashed=False)
+                self._k = self._key
             self.available = True
             return
         self._ensure_reader()
         bodies = message_bodies("sc", [("k", self._key), ("h", True), ("bc", blob_token())])
         event, slot = self._expect("sr")
-        with self._send_lock, self._lock:
+        with self._send_lock, self._lock, self._framed():
             self._hash = fnv_update(BASIS, bodies[0])
             self._sent = [fnv_hex(self._hash)]
             self._confirmed = None
             self._emit(bodies, hashed=False)
+            self._opening = self._key
         keys = self._await("sr", event, slot, REPLY_TIMEOUT_S)
         if keys and isinstance(keys.get("cs"), str):
             self._set_consent(keys["cs"])  # a refused scope reports it too (cs=n)
-        if not keys or keys.get("k") != self._key or not isinstance(keys.get("s"), str):
-            self._k, self.available = None, False
+        answered = bool(keys) and keys.get("k") == self._key and isinstance(keys.get("s"), str)
+        with self._send_lock, self._lock, self._framed():
+            # None: a Ctrl+Z stopped the job while this scope opened; the resume opens another.
+            ended, self._opening = self._opening is None, None
+            if ended and answered and not self._opening_ended:
+                self._emit([f"sc;k={keys['s']};x"], hashed=False)  # the reply came during the stop
+            elif not ended and answered:
+                self._k = keys["s"]
+        if ended:
+            return
+        if self._k is None:
+            self.available = False
             with self._blob_lock:
                 self._held = set()
             # No Termpaper, or refused: give the terminal back to the program's fallback.
@@ -432,7 +449,6 @@ class Termpaper:
                 self._reader.stop()
                 self._reader = None
             return
-        self._k = keys["s"]
         bh = keys.get("bh")
         with self._blob_lock:
             self._held = set(bh.split(",")) if isinstance(bh, str) and bh else set()
@@ -458,9 +474,10 @@ class Termpaper:
         with self._rebuild_lock:
             if self._closed:
                 return
-            if self._k is not None:
-                self._write([f"sc;k={self._k};x"], hashed=False)
-            self._k = None
+            with self._send_lock, self._lock, self._framed():
+                if self._k is not None:
+                    self._emit([f"sc;k={self._k};x"], hashed=False)
+                self._k = None
             self._key = make_key()
             self._open()
             if self._k is None:
@@ -514,7 +531,7 @@ class Termpaper:
             return
         # Under the lock, which close() holds to stop the reader, so raw mode
         # is never reapplied after the terminal has been restored.
-        with self._lock:
+        with self._lock, self._framed():  # a Ctrl+Z cannot end the scope between the check and the hb
             if self._k is None or self._closed:
                 return
             # A shell puts the tty back in cooked mode while the job is stopped,
@@ -532,7 +549,7 @@ class Termpaper:
                 or threading.current_thread() is not threading.main_thread()):
             return
         self._tstp_previous = signal.signal(_SIGTSTP, self._on_tstp)
-        signal.signal(_SIGCONT, lambda *_: self._on_cont())
+        self._cont_previous = signal.signal(_SIGCONT, lambda *_: self._on_cont())
         self._tstp_installed = True
 
     def _on_tstp(self, signum, frame) -> None:
@@ -576,6 +593,17 @@ class Termpaper:
         """sc;…;x before the job stops (spec 1.4). The short id goes at once, so nothing is sent under it
         after the stop and a late reply for it is ignored (review focus 4)."""
         k = self._k
+        if k is None and self._opening is not None:
+            # A handshake scope whose sc is out: ended by its short id, which only its reply gives.
+            # If that has not come yet, _open ends the scope once it does, or it lapses (RFC 6.6);
+            # nothing was replayed into it.
+            pending = self._pending.get("sr")
+            reply = pending[1][0] if pending and pending[1] else {}
+            if reply.get("k") == self._opening and isinstance(reply.get("s"), str):
+                k = reply["s"]
+            self._opening_ended = k is not None
+            self._opening = None
+            self._suspended = True
         if k is None:
             return
         self._k = None
@@ -648,13 +676,21 @@ class Termpaper:
                     self._sent.append(fnv_hex(self._hash))
             self._out.flush()
 
-    def _message(self, cmd: str, keys: Keys, data: bytes | None = None, cache: str | None = None, compress: bool | None = None) -> None:
+    def _message(self, cmd: str, keys: Keys, data: bytes | None = None, cache: str | None = None,
+                 compress: bool | None = None) -> bool:
+        """False if the scope it was built for ended (Ctrl+Z) before it could go out: dropped, as the
+        cache replays it in the next scope."""
         if cache is not None:
             self._cache[cache] = (cmd, keys, data)
-        if self._k is None:
-            return
-        bodies = message_bodies(cmd, [("k", self._k), *keys], data, compress)
-        self._write(bodies, hashed=self.interactive)
+        k = self._k
+        if k is None:
+            return True
+        bodies = message_bodies(cmd, [("k", k), *keys], data, compress)
+        with self._send_lock, self._lock, self._framed():
+            if self._k != k:
+                return False
+            self._emit(bodies, hashed=self.interactive)
+        return True
 
     def _line_feeds(self, rows: int) -> None:
         with self._send_lock, self._lock, self._framed():
@@ -698,7 +734,8 @@ class Termpaper:
         out of the transfer; the scope lock is taken per part, so the heartbeat thread can beat in
         between, and a long stream beats itself once the heartbeat interval has passed (parts are
         matched by k, v and n, RFC 3.6), so the scope does not lapse mid-transfer. False if the scope
-        went away before the stream began. A read error after a part was sent ends the transfer with
+        went away before the stream began
+        or (Ctrl+Z) during it. A read error after a part was sent ends the transfer with
         an empty final part, which the terminal drops, then propagates."""
         with self._send_lock:
             k = self._k
@@ -710,13 +747,16 @@ class Termpaper:
                 for part in stream_bodies("bl", [("k", k), *keys], source.chunks(PART_BUDGET * 3 // 4)):
                     if sent and _now() - self._last_beat >= self._beat_every:
                         self._beat()
-                    with self._lock:
+                    with self._lock, self._framed():
+                        if self._k != k:
+                            return False  # the scope ended (Ctrl+Z): the replay sends it whole
                         self._emit([part], hashed=self.interactive)
                     sent = True
             except OSError:
                 if sent:
-                    with self._lock:
-                        self._emit([body("bl", routing, "")], hashed=self.interactive)
+                    with self._lock, self._framed():
+                        if self._k == k:
+                            self._emit([body("bl", routing, "")], hashed=self.interactive)
                 raise
         return True
 
