@@ -327,3 +327,37 @@ def test_a_ctrl_z_between_ending_the_old_scope_and_opening_the_new_one_is_a_resu
     assert term.bodies[-2:] == [f"sc;k={tp._key};h;bc={blob_token()}", "c;k=2;i=0;h=2:PGI+aGk8L2I+"]
     assert term.text[text:].count("\n") == 2
     assert seen == [("1", False), ("2", True)]
+
+
+def test_content_drawn_as_the_resume_rebuild_starts_writes_its_rows_only_with_the_replay(monkeypatch):
+    term, tp = connect()
+    tp.content(0, "<b>hi</b>", rows=2)
+    tstp, cont, _ = job_control(monkeypatch, tp)
+    tstp(SIGTSTP, None)
+    text = len(term.text)
+    rebuild = tp._rebuild
+
+    def the_program_draws_first(resuming=False):
+        tp.content(1, "<b>new</b>", rows=4)  # between _service taking the resume and the rebuild's first frame
+        assert "\n" not in term.text[text:]
+        rebuild(resuming)
+    monkeypatch.setattr(tp, "_rebuild", the_program_draws_first)
+    cont(SIGCONT, None)
+    tp._service()
+    assert term.bodies[-2:] == ["c;k=2;i=0;h=2:PGI+aGk8L2I+", "c;k=2;i=1;h=4:PGI+bmV3PC9iPg=="]
+    assert term.text[text:].count("\n") == 6
+
+
+def test_content_held_back_while_stopped_gets_its_rows_when_no_scope_opens_after_fg(monkeypatch):
+    term, tp = connect()
+    tp.content(0, "<b>hi</b>", rows=2)
+    tstp, cont, _ = job_control(monkeypatch, tp)
+    tstp(SIGTSTP, None)
+    text = len(term.text)
+    tp.content(1, "<b>new</b>", rows=4)
+    assert "\n" not in term.text[text:]
+    term.consent = "n"  # the reopened scope is refused: nothing replays
+    cont(SIGCONT, None)
+    tp._service()
+    assert tp._k is None
+    assert term.text[text:] == "\n" * 4  # the rows it was owed, as plain line feeds

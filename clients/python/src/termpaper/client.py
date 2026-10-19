@@ -126,6 +126,7 @@ class Termpaper:
         self._opening: str | None = None  # the key of a handshake scope whose sc is out, until its reply is read
         self._opening_ended = False  # the SIGTSTP handler ended that scope (its reply was in)
         self._rebuilding = False  # from ending the old scope until the replay is done
+        self._rows_owed = 0  # rows of content held back for a replay; line feeds if no scope opens
         self._stop_deferred: list[bool] = []  # popped (atomically) by whoever stops the job
         self._reader: StdinReader | None = None
         self._blobs: dict[tuple[int, str], BlobSource] = {}
@@ -484,13 +485,24 @@ class Termpaper:
                     self._emit([f"sc;k={self._k};x"], hashed=False)
                 self._k = None
                 self._rebuilding = True  # a Ctrl+Z from here on is a suspend (_end_scope_for_stop)
+                if self._resuming:
+                    self._suspended = False  # handed over in one frame: content() holds its rows back throughout
             try:
                 self._key = make_key()
                 self._open()
-                opened = self._k
+                with self._send_lock, self._lock, self._framed():
+                    opened = self._k
+                    if opened is not None:
+                        replay = list(self._cache.values())
+                        self._rows_owed = 0  # the replay makes them
+                    elif not self._suspended and self._rows_owed:
+                        # No scope (no terminal, or refused): the held-back content keeps its rows.
+                        self._out.write("\n" * self._rows_owed)
+                        self._out.flush()
+                        self._rows_owed = 0
                 if opened is None:
                     return
-                for cmd, keys, data in list(self._cache.values()):
+                for cmd, keys, data in replay:
                     rows = int(dict(keys)["h"]) if cmd == "c" else 0
                     if not self._message(cmd, keys, data, rows=rows):
                         return  # a Ctrl+Z ended the scope: the resume replays it all
@@ -518,7 +530,7 @@ class Termpaper:
             self._modes_on_again()
             if self._suspended:
                 # Ctrl+Z ended the scope: a new one, and everything drawn again, at the cursor (spec 1.4).
-                self._suspended = False
+                # The rebuild clears _suspended in its first frame.
                 self._rebuild(resuming=True)
             else:
                 self._beat()  # a scope that lapsed while stopped is reported at once
@@ -702,6 +714,7 @@ class Termpaper:
         bodies = None if k is None else message_bodies(cmd, [("k", k), *keys], data, compress)
         with self._send_lock, self._lock, self._framed():
             if self._k != k or (k is None and (self._suspended or self._rebuilding)):
+                self._rows_owed += rows
                 return False
             if bodies is not None:
                 self._emit(bodies, hashed=self.interactive)
