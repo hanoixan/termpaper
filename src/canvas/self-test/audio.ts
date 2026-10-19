@@ -208,7 +208,7 @@ export async function audioUnlock(): Promise<SceneResult> {
         const r = icon.getBoundingClientRect();
         const focused = document.activeElement;
         const heard = states.length;
-        await invoke('self_test_click', { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+        const foreground = await invoke<boolean>('self_test_click', { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
         const isHidden = () => !audio.iconOf(source);
         const isPlaying = () => states.slice(heard).some((s) => s.playingAudio);
         // Both waited for together, so a failing run reports before the scene's timeout.
@@ -217,16 +217,21 @@ export async function audioUnlock(): Promise<SceneResult> {
         const playing = isPlaying();
         const keyboard = document.activeElement === focused;
         let flowing = true;
+        let rate = '';
         if (page.record) {
-          const before = page.record.frame;
-          await page.pane.settle(500);
-          flowing = page.record.frame > before && page.record.page?.element === frame;
+          // The page animates at the display's rate: several new frames, not one, show it was not throttled.
+          const record = page.record;
+          const before = record.frame;
+          const since = performance.now();
+          const got = await until(() => record.frame >= before + 3, 2000);
+          flowing = got && record.page?.element === frame;
+          rate = ` (${record.frame - before} in ${Math.round(performance.now() - since)} ms)`;
         }
         // A canvas page's click must leave the keyboard where it was; line feed content takes it when it loads, as before.
         const ok = quiet && hidden && playing && loads === 0 && flowing && (page.record ? keyboard : true);
         passed &&= ok;
-        details.push(`${kind}: silent before ${quiet}; icon hidden ${hidden}; window playing ${playing}; reloads ${loads}`
-          + (page.record ? `; frames flowing ${flowing}; keyboard kept ${keyboard}` : ''));
+        details.push(`${kind}: silent before ${quiet}; foreground ${foreground}; icon hidden ${hidden}; window playing ${playing}; reloads ${loads}`
+          + (page.record ? `; frames flowing ${flowing}${rate}; keyboard kept ${keyboard}` : ''));
       } finally {
         page?.pane.dispose();
         audio.dispose();

@@ -155,14 +155,15 @@ pub async fn watch_window_audio(window: tauri::WebviewWindow) -> Result<AudioSta
 /// The window is brought to the front for the click, and the click is refused
 /// unless the point is inside the window's client area and the window is what
 /// lies on top there, so it can never land in another application. The pointer
-/// goes back where it was afterwards.
+/// goes back where it was afterwards. Returns whether the window was the
+/// foreground window when the click was sent, for the self-test's report.
 #[cfg(windows)]
-pub fn click(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+pub fn click(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<bool, String> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, MOUSE_EVENT_FLAGS,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, SetCursorPos, WindowFromPoint, GA_ROOT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, GetForegroundWindow, SetCursorPos, WindowFromPoint, GA_ROOT};
     let hwnd = window.hwnd().map_err(|e| e.to_string())?;
     let origin = window.inner_position().map_err(|e| e.to_string())?;
     let size = window.inner_size().map_err(|e| e.to_string())?;
@@ -188,6 +189,7 @@ pub fn click(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: 0, dy: 0, mouseData: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
         };
+        let foreground = unsafe { GetForegroundWindow() } == hwnd;
         let inputs = [input(MOUSEEVENTF_LEFTDOWN), input(MOUSEEVENTF_LEFTUP)];
         let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
         if sent as usize != inputs.len() {
@@ -195,7 +197,7 @@ pub fn click(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String
         }
         // Let the click be taken from the input queue before the pointer moves away.
         std::thread::sleep(std::time::Duration::from_millis(100));
-        Ok(())
+        Ok(foreground)
     })();
     if had_cursor {
         let _ = unsafe { SetCursorPos(before.x, before.y) };
@@ -205,7 +207,7 @@ pub fn click(window: &tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String
 }
 
 #[cfg(not(windows))]
-pub fn click(_window: &tauri::WebviewWindow, _x: f64, _y: f64) -> Result<(), String> {
+pub fn click(_window: &tauri::WebviewWindow, _x: f64, _y: f64) -> Result<bool, String> {
     Err("not supported on this platform".into())
 }
 

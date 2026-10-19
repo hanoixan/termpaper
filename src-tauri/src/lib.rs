@@ -303,18 +303,19 @@ fn self_test_only(args: &Args) -> Result<(), String> {
     }
 }
 
-/// Self-test only: a real (trusted) click at a point of this window, in CSS pixels (spec 6.2, audioUnlock).
+/// Self-test only: a real (trusted) click at a point of this window, in CSS pixels (spec 6.2, audioUnlock);
+/// whether the window was in the foreground for it. Off the main thread: it sleeps while the click lands.
 #[tauri::command]
-fn self_test_click(window: tauri::WebviewWindow, state: tauri::State<LaunchArgs>, x: f64, y: f64) -> Result<(), String> {
+async fn self_test_click(window: tauri::WebviewWindow, state: tauri::State<'_, LaunchArgs>, x: f64, y: f64) -> Result<bool, String> {
     self_test_only(&state.0)?;
-    audio::click(&window, x, y)
+    tauri::async_runtime::spawn_blocking(move || audio::click(&window, x, y)).await.map_err(|e| e.to_string())?
 }
 
-/// Self-test only: a real (trusted) Escape key press in this window (pointerInput).
+/// Self-test only: a real (trusted) Escape key press in this window (pointerInput). Off the main thread.
 #[tauri::command]
-fn self_test_escape(window: tauri::WebviewWindow, state: tauri::State<LaunchArgs>) -> Result<(), String> {
+async fn self_test_escape(window: tauri::WebviewWindow, state: tauri::State<'_, LaunchArgs>) -> Result<(), String> {
     self_test_only(&state.0)?;
-    audio::press_escape(&window)
+    tauri::async_runtime::spawn_blocking(move || audio::press_escape(&window)).await.map_err(|e| e.to_string())?
 }
 
 /// For a --self-test run, write the report and return the status to exit with:

@@ -11,6 +11,17 @@ export function canvasDocument(html: string): string {
     `<script>${TERMPAPER_RUNTIME}${CANVAS_RUNTIME}</script></head><body>${html}</body></html>`;
 }
 
+/**
+ * The pages' layer is opacity 0. WebView2 (Chromium) decides again whether a
+ * cross-origin frame is hidden, and so throttled, when its geometry changes:
+ * under the layer's opacity 0 a restyled frame then counts as hidden and gets
+ * 0-1 animation frames a second (measured on the GPU self-test after disarm).
+ * A frame inserted at full size is counted visible and keeps its rate; showing
+ * the layer at this opacity, which draws nothing visible, for two animation
+ * frames after a restyle leaves the frame counted visible again.
+ */
+const WAKE_OPACITY = '0.004';
+
 const isBitmap = (data: unknown): data is ImageBitmap => typeof ImageBitmap !== 'undefined' && data instanceof ImageBitmap;
 
 /**
@@ -62,6 +73,15 @@ export function createIframePage(html: string, width: number, height: number, la
   const settleLayer = () => {
     if (!layer.querySelector('iframe[data-armed]')) layer.style.zIndex = '';
   };
+  /** After the frame is restyled back to full size: keep the webview from throttling it (WAKE_OPACITY). */
+  const wakeLayer = () => {
+    const before = layer.style.opacity;
+    if (before === WAKE_OPACITY) return; // a wake under way restores the opacity
+    layer.style.opacity = WAKE_OPACITY;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (layer.style.opacity === WAKE_OPACITY) layer.style.opacity = before;
+    }));
+  };
   iframe.addEventListener('load', () => {
     loaded = true;
     iframe.contentWindow?.postMessage({ name: '_canvas', data: { width, height } }, '*');
@@ -105,6 +125,7 @@ export function createIframePage(html: string, width: number, height: number, la
       restore = null;
       delete iframe.dataset.armed;
       settleLayer();
+      wakeLayer();
       send({ name: '_audio_disarm' });
     },
     frame: (data) => {

@@ -192,6 +192,27 @@ describe('canvas pages', () => {
     expect(post).toHaveBeenLastCalledWith({ name: '_audio_disarm' }, '*');
   });
 
+  it('disarming shows the pages\' layer at a near-zero opacity for two animation frames, so the webview does not throttle the page', () => {
+    // Measured on the GPU (WebView2): a frame restyled under the layer's opacity 0 is
+    // then counted hidden and drops to 0-1 animation frames a second; two frames at a
+    // near-zero opacity leave it counted visible, as a frame inserted at full size is.
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    const layer = document.createElement('div');
+    layer.style.opacity = '0';
+    document.body.appendChild(layer);
+    const page = newPage('<p>', 8, 8, layer);
+    page.arm({ left: 0, top: 0, right: 24, bottom: 24 });
+    expect(layer.style.opacity).toBe('0');
+    page.disarm();
+    expect(layer.style.opacity).toBe('0.004');
+    frames.splice(0).forEach((cb) => cb(0));
+    expect(layer.style.opacity).toBe('0.004');
+    frames.splice(0).forEach((cb) => cb(0));
+    expect(layer.style.opacity).toBe('0');
+    expect(frames).toEqual([]);
+  });
+
   it('an armed page that is destroyed leaves the layer under the terminal again', () => {
     const layer = document.createElement('div');
     document.body.appendChild(layer);
