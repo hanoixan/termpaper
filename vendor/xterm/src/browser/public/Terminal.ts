@@ -117,6 +117,17 @@ export class Terminal extends Disposable implements ITerminalApi {
   public deleteLines(start: number, count: number): boolean {
     return this._core.deleteLines(start, count);
   }
+  // Termpaper canvas mode (RFC 9.8)
+  public eraseBound(handles: ReadonlySet<number>): number[] {
+    const lines = this._core.eraseBound(handles);
+    this._core.refresh(0, this._core.rows - 1);
+    return lines;
+  }
+  // Termpaper (RFC 8.1)
+  public eraseLines(start: number, count: number): void {
+    this._core.eraseLines(start, count);
+    this._core.refresh(0, this._core.rows - 1);
+  }
   public get buffer(): IBufferNamespaceApi {
     if (!this._buffer) {
       this._buffer = this.register(new BufferNamespaceApi(this._core));

@@ -19,6 +19,10 @@ declare module '@xterm/xterm' {
     cellAt(clientX: number, clientY: number): CellHit | undefined;
     /** RFC 8.1: delete normal-buffer lines above the cursor; false when refused (vendor/xterm/PATCHES.md, patch 15). */
     deleteLines(start: number, count: number): boolean;
+    /** RFC 9.8: blank every cell bound to `handles`; the normal-buffer lines changed (patch 16). */
+    eraseBound(handles: ReadonlySet<number>): number[];
+    /** RFC 8: blank normal-buffer lines `start` … `start + count − 1` (patch 16). */
+    eraseLines(start: number, count: number): void;
   }
 }
 

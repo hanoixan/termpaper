@@ -25,6 +25,8 @@ export interface ITerminal extends InternalPassthroughApis, ICoreTerminal {
   boundHandles(): Set<number>;
   cellAt(clientX: number, clientY: number): ICellHit | undefined;  // Termpaper canvas mode (RFC 9.11)
   deleteLines(start: number, count: number): boolean;  // Termpaper (RFC 8.1)
+  eraseBound(handles: ReadonlySet<number>): number[];  // Termpaper canvas mode (RFC 9.8)
+  eraseLines(start: number, count: number): void;  // Termpaper (RFC 8.1)
   screenElement: HTMLElement | undefined;
   browser: IBrowser;
   buffer: IBuffer;

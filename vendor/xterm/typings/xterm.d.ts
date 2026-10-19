@@ -788,6 +788,10 @@ declare module '@xterm/xterm' {
     cellAt(clientX: number, clientY: number): { line: number; col: number; x: number; y: number; width: number; height: number } | undefined;
     // Termpaper (RFC 8.1)
     deleteLines(start: number, count: number): boolean;
+    // Termpaper canvas mode (RFC 9.8)
+    eraseBound(handles: ReadonlySet<number>): number[];
+    // Termpaper (RFC 8.1)
+    eraseLines(start: number, count: number): void;
     /**
      * The element containing the terminal.
      */
