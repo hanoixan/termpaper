@@ -55,6 +55,33 @@ describe('termpaper.drawHTML (spec 4.2)', () => {
     expect(r.drawn.find((c) => c[0] === 'drawImage')?.slice(2)).toEqual([0, 0, 64, 32]);
   });
 
+  it('makes malformed HTML well-formed: unclosed tags, a stray < and &, entities, quotes in attributes', async () => {
+    const srcs: string[] = [];
+    r = runtimeFrame({ before: images(srcs) });
+    r.send('_canvas', { width: 64, height: 32 });
+    r.api.drawHTML('<div title=\'say "hi"\'><p>one <b>bold<i>both</p> a < b && c &nbsp; &copy; <img src="data:,x"><hr>');
+    await flush();
+    const svg = decodeURIComponent(srcs[0].slice(PREFIX.length));
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    expect(doc.querySelector('parsererror')).toBeNull();
+    expect(doc.querySelector('foreignObject div')?.getAttribute('title')).toBe('say "hi"');
+    expect(doc.querySelector('foreignObject')!.textContent).toContain('a < b && c');
+  });
+
+  it('rejects a non-finite position and a size that is not a positive finite number, drawing nothing', async () => {
+    r = runtimeFrame({ before: images([]) });
+    r.send('_canvas', { width: 64, height: 32 });
+    for (const options of [{ x: NaN }, { y: Infinity }, { x: '3' }, { width: 0 }, { height: -5 }, { width: Infinity }, { height: NaN }]) {
+      // A drawn call stays pending until its frame is sent: 'pending' is what it gives without the check.
+      const settled = Promise.race([r.api.drawHTML('<p>', options), flush().then(() => flush()).then(() => 'pending')]);
+      await expect(settled, JSON.stringify(options)).rejects.toThrow(/x, y, width and height/);
+    }
+    expect(r.drawn.filter((c) => c[0] === 'drawImage')).toEqual([]);
+    r.api.drawHTML('<p>', { x: -4, y: 2.5, width: 0.5, height: 100 });
+    await flush();
+    expect(r.drawn.find((c) => c[0] === 'drawImage')?.slice(2)).toEqual([-4, 2.5, 0.5, 100]);
+  });
+
   it('rejects HTML the browser cannot draw, and a canvas without a 2D context', async () => {
     r = runtimeFrame({ before: images([], true) });
     r.send('_canvas', { width: 8, height: 8 });

@@ -433,10 +433,15 @@ export const CANVAS_DRAW_HTML = `
   }
   api.drawHTML = (html, options) => api.canvas.then((canvas) => new Promise((resolve, reject) => {
     const o = options || {};
-    const x = o.x || 0;
-    const y = o.y || 0;
-    const width = o.width || canvas.width;
-    const height = o.height || canvas.height;
+    const given = (v, fallback) => (v === undefined || v === null ? fallback : v);
+    const x = given(o.x, 0);
+    const y = given(o.y, 0);
+    const width = given(o.width, canvas.width);
+    const height = given(o.height, canvas.height);
+    if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
+      reject(new Error('termpaper.drawHTML: x, y, width and height must be finite numbers, the size above 0'));
+      return;
+    }
     const g = canvas.getContext('2d');
     if (!g) {
       reject(new Error('termpaper.drawHTML needs a 2D canvas'));
