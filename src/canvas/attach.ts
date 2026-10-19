@@ -38,6 +38,7 @@ export function attachCanvasMode(
     changed: () => provider?.changed(),
     frozen: (record) => router?.canvasFrozen(record),
     focusRelease: (record) => router?.focusReleased(record),
+    replaced: (record) => router?.pageReplaced(record),
   });
   provider = new TextureProvider(handler.registry);
   const screen = terminal.element?.querySelector<HTMLElement>('.xterm-screen') ?? null;

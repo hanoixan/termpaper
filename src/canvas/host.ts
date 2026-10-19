@@ -37,6 +37,10 @@ export interface HostEvents {
   frameError?(record: CanvasRecord, error: unknown): void;
   /** A live page gave keyboard focus back (Escape, RFC appendix B.3). */
   focusRelease?(record: CanvasRecord): void;
+  /** A replacement page took over a live canvas (RFC 9.2): record.page is the new one. */
+  replaced?(record: CanvasRecord): void;
+  /** A live canvas was discarded without freezing (the pane closing): it takes no more input. */
+  discarded?(record: CanvasRecord): void;
 }
 
 /** RFC 9.8: at least 8 live canvases per pane. */
@@ -177,6 +181,7 @@ export class CanvasHost {
 
   discard(record: CanvasRecord): void {
     if (record.state === 'discarded') return;
+    const live = record.state === 'live';
     record.state = 'discarded';
     this.awaitingFirst.get(record)?.();
     const still = record.still;
@@ -189,6 +194,7 @@ export class CanvasHost {
     record.next?.page.destroy();
     record.next = null;
     this.records.delete(record);
+    if (live) this.events.discarded?.(record);
     this.events.changed();
   }
 
@@ -279,7 +285,7 @@ export class CanvasHost {
   private swap(record: CanvasRecord, data: unknown): void {
     const next = record.next!;
     record.next = null;
-    record.page?.destroy();
+    const old = record.page;
     record.page = next.page;
     next.page.frame(data);
     const resized = record.width !== next.width || record.height !== next.height;
@@ -287,6 +293,9 @@ export class CanvasHost {
     record.height = next.height;
     record.frame++;
     if (resized) this.events.resized(record);
+    // Before the old page goes: a keyboard it had moves to the new one first.
+    this.events.replaced?.(record);
+    old?.destroy();
     this.events.frame(record);
     this.events.changed();
   }

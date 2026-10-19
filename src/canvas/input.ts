@@ -1,5 +1,5 @@
 import { placement, sourcePoint, wrapAxis } from 'xterm-webgl/canvas/Geometry';
-import type { CanvasRecord } from './host';
+import type { CanvasRecord, PageHandle } from './host';
 import type { TextureDef, TextureRegistry } from './registry';
 import type { CellHit } from './types';
 
@@ -103,7 +103,14 @@ const pointerIdOf = (e: RoutedEvent) => (typeof e.pointerId === 'number' ? e.poi
 export class InputRouter {
   private capture: Capture | null = null;
   private hover: { record: CanvasRecord; point: [number, number] } | null = null;
-  private focused: { record: CanvasRecord; element: HTMLElement; onBlur: () => void } | null = null;
+  /** The page with the keyboard, its frame, and what ends it: the frame's blur, the pane hidden. */
+  private focused: {
+    record: CanvasRecord;
+    page: PageHandle | null;
+    element: HTMLElement;
+    onBlur: () => void;
+    shown: IntersectionObserver | null;
+  } | null = null;
   /** The last press went to a page (or a gap left by fit): its mouseup and click are not xterm's. */
   private pressed = false;
   private readonly onEvent = (event: Event) => this.route(event as RoutedEvent);
@@ -133,7 +140,17 @@ export class InputRouter {
     this.terminal.focus();
   }
 
-  /** A canvas froze: it takes no more input (RFC 9.11). */
+  /**
+   * A replacement page took over the canvas (RFC 9.2). The old frame is gone,
+   * and may never have fired blur: the keyboard moves to the new page.
+   */
+  pageReplaced(record: CanvasRecord): void {
+    if (this.focused?.record !== record) return;
+    this.endFocus();
+    this.focusPage(record);
+  }
+
+  /** A canvas froze or was discarded: it takes no more input (RFC 9.11). */
   canvasFrozen(record: CanvasRecord): void {
     if (this.capture?.record === record) this.endCapture();
     if (this.hover?.record === record) this.hover = null;
@@ -317,7 +334,8 @@ export class InputRouter {
   }
 
   private focusPage(record: CanvasRecord): void {
-    if (this.focused?.record === record) return;
+    // The same page: a replaced one is a new frame to focus.
+    if (this.focused?.record === record && this.focused.page === record.page) return;
     this.endFocus();
     const element = this.host.focus(record);
     if (!element) return;
@@ -326,7 +344,18 @@ export class InputRouter {
       if (this.focused?.element === element) this.endFocus();
     };
     element.addEventListener('blur', onBlur);
-    this.focused = { record, element, onBlur };
+    // The pages' layer is the document's, so hiding the pane (a tab switch)
+    // leaves the frame focused: take the keyboard from a page no one can see.
+    let shown: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      shown = new IntersectionObserver((entries) => {
+        if (this.focused?.element !== element || entries[entries.length - 1]?.isIntersecting !== false) return;
+        this.endFocus();
+        element.blur();
+      });
+      shown.observe(this.screen);
+    }
+    this.focused = { record, page: record.page, element, onBlur, shown };
     this.screen.style.outline = FOCUS_OUTLINE;
     this.screen.style.outlineOffset = '-1px';
   }
@@ -336,6 +365,7 @@ export class InputRouter {
     if (!focused) return;
     this.focused = null;
     focused.element.removeEventListener('blur', focused.onBlur);
+    focused.shown?.disconnect();
     this.screen.style.outline = '';
     this.screen.style.outlineOffset = '';
   }

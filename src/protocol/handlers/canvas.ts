@@ -26,6 +26,8 @@ export interface CanvasNotify {
   frozen?(record: CanvasRecord): void;
   /** A page gave keyboard focus back. */
   focusRelease?(record: CanvasRecord): void;
+  /** A replacement page took over a live canvas (RFC 9.2). */
+  replaced?(record: CanvasRecord): void;
 }
 
 interface Owner {
@@ -77,6 +79,12 @@ export class CanvasHandler implements Handler {
       },
       frameError: (record, error) => this.frameError(record, error),
       focusRelease: (record) => this.notify.focusRelease?.(record),
+      replaced: (record) => this.notify.replaced?.(record),
+      // Discarded while live: like a freeze, it takes no more input, and its blobs may go.
+      discarded: (record) => {
+        this.ctx.blobs.release(record);
+        this.notify.frozen?.(record);
+      },
       frame: () => this.notify.frame(),
       resized: (record) => this.registry.clip(record),
       changed: () => this.notify.changed(),

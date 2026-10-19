@@ -327,6 +327,48 @@ describe('keyboard focus (RFC 9.11, spec 3.3)', () => {
     expect(t.router.focusedCanvas).toBeNull();
     expect(t.terminal.focus).not.toHaveBeenCalled();
   });
+
+  it('a press focuses the canvas again once its page was replaced, even unannounced', () => {
+    const t = focusSetup();
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    t.fire('pointerup', 33, 45);
+    t.a.page = new FakePage('', 40, 40);
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    expect(t.host.focus).toHaveBeenCalledTimes(2);
+    expect(t.router.focusedCanvas).toBe(t.a);
+  });
+
+  it('a pane that is hidden (a tab switch) takes the keyboard from its page, without taking it back', () => {
+    const observers: { callback: IntersectionObserverCallback; observed: Element[]; disconnected: boolean }[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      readonly entry: (typeof observers)[number];
+      constructor(callback: IntersectionObserverCallback) {
+        this.entry = { callback, observed: [], disconnected: false };
+        observers.push(this.entry);
+      }
+      observe(el: Element) { this.entry.observed.push(el); }
+      disconnect() { this.entry.disconnected = true; }
+    });
+    try {
+      const t = focusSetup();
+      const blur = vi.spyOn(t.element, 'blur');
+      t.fire('pointerdown', 33, 45, { buttons: 1 });
+      expect(observers).toHaveLength(1);
+      expect(observers[0].observed).toEqual([t.screen]);
+      const report = (isIntersecting: boolean) =>
+        observers[0].callback([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver);
+      report(true); // the first report: still shown
+      expect(t.router.focusedCanvas).toBe(t.a);
+      report(false);
+      expect(t.router.focusedCanvas).toBeNull();
+      expect(t.screen.style.outline).toBe('');
+      expect(blur).toHaveBeenCalled();
+      expect(observers[0].disconnected).toBe(true);
+      expect(t.terminal.focus).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('attachCanvasMode', () => {
@@ -409,6 +451,57 @@ describe('attachCanvasMode', () => {
     expect(mode.router!.focusedCanvas).toBe(b);
     fromPage(pages[1], '_focus_release');
     expect(opened.focus).toHaveBeenCalledTimes(2);
+    expect(mode.router!.focusedCanvas).toBeNull();
+
+    // A live canvas discarded without freezing takes no more input, nor the keyboard.
+    fire('pointerdown');
+    expect(mode.router!.focusedCanvas).toBe(b);
+    mode.handler.host.discard(b);
+    expect(mode.router!.focusedCanvas).toBeNull();
+    expect(opened.focus).toHaveBeenCalledTimes(3);
+  });
+
+  it('moves the keyboard to the replacement of a focused page (RFC 9.2), and the outline stays', async () => {
+    const { attachCanvasMode } = await import('../../src/canvas/attach');
+    const { PaneProtocol } = await import('../../src/protocol/pane-protocol');
+    const { fakeFactory, fromPage } = await import('./fakes');
+    let handle = 0;
+    const { opened, screen } = await openedTerminal(
+      () => ({ line: 0, col: 0, x: 5, y: 5, width: 10, height: 20 }),
+      () => [handle, 0, 0],
+    );
+    const { factory, pages } = fakeFactory();
+    const mode = attachCanvasMode(opened as never, new PaneProtocol(io), factory);
+    const fire = (type: string) => screen.dispatchEvent(Object.assign(
+      new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 5, clientY: 5, buttons: 1 }),
+      { pointerId: 1, pointerType: 'mouse' },
+    ));
+    const a = mode.handler.host.create('', 10, 20);
+    mode.handler.registry.define(1, 1, { canvas: a, rows: 1, cols: 1, interactive: true });
+    handle = mode.handler.registry.lookup(1, 1)!.handle;
+    fire('pointerdown');
+    fire('pointerup');
+    expect(pages[0].focused).toBe(1);
+
+    // Should the browser fire blur on the old frame as it is removed, the keyboard still moves.
+    const old = pages[0];
+    old.destroy = () => {
+      old.iframe.dispatchEvent(new FocusEvent('blur'));
+      old.destroyed = true;
+    };
+    mode.handler.host.replace(a, '<p>');
+    fromPage(pages[1], '_frame');
+    expect(old.destroyed).toBe(true);
+    expect(a.page).toBe(pages[1]);
+    expect(pages[1].focused).toBe(1);
+    expect(mode.router!.focusedCanvas).toBe(a);
+    expect(screen.style.outline).not.toBe('');
+    pages[0].iframe.dispatchEvent(new FocusEvent('blur')); // the old frame's blur no longer counts
+    expect(mode.router!.focusedCanvas).toBe(a);
+    fire('pointerdown');
+    expect(pages[1].focused).toBe(1);
+    expect(mode.router!.focusedCanvas).toBe(a);
+    pages[1].iframe.dispatchEvent(new FocusEvent('blur'));
     expect(mode.router!.focusedCanvas).toBeNull();
   });
 
