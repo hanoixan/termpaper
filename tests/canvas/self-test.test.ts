@@ -41,6 +41,13 @@ describe('SUITES', () => {
     for (const name of ['audioBlocked', 'audioUnlock']) expect(names).toContain(name);
   });
 
+  it('includes the lifetime scenes (spec 6.3)', () => {
+    const names = SUITES.canvas.map((s) => s.name);
+    for (const name of ['freezePageSmall', 'freezePageHeavy', 'freezeFallbackWedged', 'disappearCanvas', 'disappearContent', 'collapseAtPrompt']) {
+      expect(names).toContain(name);
+    }
+  });
+
   it('names every scene with a fixed string, unique within its suite, that minification cannot change', () => {
     const source = readFileSync(resolve(__dirname, '../../src/canvas/self-test/index.ts'), 'utf8');
     for (const scenes of Object.values(SUITES)) {

@@ -2,6 +2,9 @@ import type { Terminal } from '@xterm/xterm';
 import type { WebglAddon } from '@xterm/addon-webgl';
 import type { AudioPages } from '../../audio/pages';
 import { onPromptMark, RowCollapse } from '../../collapse';
+import { defaultCapturers, freezeContent } from '../../freeze';
+import type { CaptureMethod } from '../../freeze/policy';
+import type { Size, Still } from '../../freeze/still';
 import { LineFeedHandler } from '../../protocol/handlers/line-feed';
 import { PaneProtocol } from '../../protocol/pane-protocol';
 import { encodeBase64Utf8 } from '../../protocol/wire';
@@ -26,6 +29,16 @@ export interface PaneOptions {
   audio?: AudioPages;
   /** Also take line feed content (RFC 8), as a real pane does. */
   lineFeed?: boolean;
+  /** How ended line feed content is frozen (the "Frozen Content Capture" setting); default page render. */
+  capture?: CaptureMethod;
+}
+
+/** One freeze of line feed content: the methods tried, the one that made the still, and a copy of it. */
+export interface FreezeRecord {
+  tried: CaptureMethod[];
+  made: CaptureMethod | null;
+  still: Still | null;
+  done: boolean;
 }
 
 export interface TestPane {
@@ -34,6 +47,9 @@ export interface TestPane {
   canvas: CanvasMode;
   /** The pane's collapse (spec 3), always allowed: the self-test has no shell. */
   readonly collapse: RowCollapse;
+  readonly segments: SegmentManager | null;
+  /** Every freeze of the pane's line feed content, in order. */
+  readonly freezes: FreezeRecord[];
   /** The k the scope's messages carry: KEY, or the handshake scope's short id. */
   readonly k: string;
   /** Bodies of the replies the terminal wrote to the PTY, in order. */
@@ -80,10 +96,26 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     protocol.promptMark();
     terminal.write('', () => collapse.promptMark());
   });
+  const freezes: FreezeRecord[] = [];
+  const freeze = async (frame: HTMLIFrameElement, size: Size): Promise<Still | null> => {
+    const record: FreezeRecord = { tried: [], made: null, still: null, done: false };
+    freezes.push(record);
+    const tracked = (which: CaptureMethod) => async (f: HTMLIFrameElement, s: Size) => {
+      record.tried.push(which);
+      const still = await defaultCapturers[which](f, s);
+      if (still && !record.made) record.made = which;
+      return still;
+    };
+    const still = await freezeContent(frame, size, options.capture ?? 'page', { page: tracked('page'), screen: tracked('screen') });
+    // A copy: the pane's picture closes the still's own bitmap.
+    if (still) record.still = { bitmap: await createImageBitmap(still.bitmap), width: still.width, height: still.height };
+    record.done = true;
+    return still;
+  };
   if (options.lineFeed) {
     segments = new SegmentManager(host);
     segments.init(terminal);
-    protocol.addHandler(new LineFeedHandler(segments, protocol, options.audio, { collapse }));
+    protocol.addHandler(new LineFeedHandler(segments, protocol, options.audio, { collapse, freeze }));
   }
   let k = KEY;
   let beat: ReturnType<typeof setInterval> | null = null;
@@ -107,6 +139,10 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     webgl,
     canvas,
     collapse,
+    get segments() {
+      return segments;
+    },
+    freezes,
     get k() {
       return k;
     },

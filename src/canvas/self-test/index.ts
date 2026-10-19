@@ -13,6 +13,7 @@ import { animateLive, imageMaskDry, imageMaskLive, selectCopyLive } from './scri
 import { blobImage, blobVideo, drawHtml } from './pages';
 import { pointerInput } from './pointer';
 import { audioBlocked, audioUnlock } from './audio';
+import { collapseAtPrompt, disappearCanvas, disappearContent, freezeFallbackWedged, freezePageHeavy, freezePageSmall } from './freeze';
 
 export interface SceneResult {
   name: string;
@@ -56,6 +57,12 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'pointerInput', run: pointerInput },
     { name: 'audioBlocked', run: audioBlocked },
     { name: 'audioUnlock', run: audioUnlock },
+    { name: 'freezePageSmall', run: freezePageSmall },
+    { name: 'freezePageHeavy', run: freezePageHeavy },
+    { name: 'freezeFallbackWedged', run: freezeFallbackWedged },
+    { name: 'disappearCanvas', run: disappearCanvas },
+    { name: 'disappearContent', run: disappearContent },
+    { name: 'collapseAtPrompt', run: collapseAtPrompt },
   ],
 };
 
