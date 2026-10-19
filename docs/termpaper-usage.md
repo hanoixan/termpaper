@@ -127,7 +127,7 @@ Programs can also draw pictures into the text itself (canvas address mode): char
 
 **Interactive pictures.** Some program pictures take the mouse and keyboard: click one to use it, and press **Escape** to give the keyboard back to the shell. Hold **Shift** and drag to select the text under a picture instead.
 
-**Sound.** Pages from programs are silent until you allow them, one by one: a page that tries to play sound shows a 🔊 icon at its right edge; click the icon to let that page play. **Mute Window Audio** in the pane menu silences the whole window, and new windows start muted while **Window Audio Starts Muted** is on in Settings.
+**Sound.** Pages from programs are silent until you allow them, one by one: a page that tries to play sound shows a 🔊 icon at its right edge; click the icon to let that page play. **Mute Window Audio** in the pane menu silences the whole window, and new windows start muted while **Window Audio Starts Muted** is on in Settings (the default). A muted window shows no 🔊 icons: unmute it to see them and allow a page.
 
 **Prompt marks.** A drawing program interrupted mid-run (Ctrl+C, say) can leave its draw run open, so the next prompt would be drawn as part of its picture. Termpaper ends any run at the shell's next prompt mark: OSC 133;A, OSC 7 or OSC 9;9. It adds OSC 9;9 to the prompt of cmd, PowerShell and bash (Git Bash and WSL bash) itself; for bash it sets `PROMPT_COMMAND`, ahead of any you have, and passes it into WSL through `WSLENV`. Other shells (zsh, fish, MSYS2 shells other than bash and so on) need to send a prompt mark themselves, for example in bash outside Termpaper:
 

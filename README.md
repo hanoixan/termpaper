@@ -187,7 +187,7 @@ tp.run()
 | `release_canvas(v)` / `release_texture(t)` | Frees a canvas or texture id |
 | `pen(t, offset=None)` / `glyphs(t, first, count=None)` / `pen_end()` / `drawing(t, offset=None)` | Starts a draw run so printed characters show pieces of texture `t` (`glyphs`: code point `first + k` draws texture `t + k`); `pen_end` ends it, and `with tp.drawing(t):` does both |
 | `draw_rect(t, offset=None)` | Prints the texture's rows by columns of spaces at the cursor, bound to texture `t` |
-| `blob(v, name, source, mime=None)` | Sends a file (path) or bytes to canvas `v`'s page under `name`. Files are read only when the terminal lacks them; rebuilds send references. `on('blob-error', cb, canvas=True)` hears a blob given up |
+| `blob(v, name, source, mime=None)` | Sends a file (path) or bytes to canvas `v`'s page under `name`. A file is hashed when first sent (and again if it changed), and its data sent only when the terminal lacks it; rebuilds send references. `name` is 1-64 printable ASCII characters without `;`, `=` or `:` (else `ValueError`). `on('blob-error', cb, canvas=True)` hears a blob given up |
 | `send(..., canvas=True)` / `on(..., canvas=True)` | Talks to a canvas page instead of a content item |
 | `on_input(fn)` | Calls `fn` with each character the terminal sends outside Termpaper messages (for example mouse reports the program turned on); `None` stops. It runs on the reader thread: keep it quick and non-blocking |
 | `run()` / `stop()` | Block until `stop()` or Ctrl+C |
@@ -213,7 +213,7 @@ termpaper.off("update", handler);
 termpaper.trapEscape(true);
 ```
 
-Canvas pages also get `termpaper.canvas` (a Promise of the page's `OffscreenCanvas`), `termpaper.invalidate()`, `termpaper.blob(name)` and `termpaper.on('blob', …)` for blobs, and `termpaper.drawHTML(html, options)`. Input on interactive cells arrives as `PointerEvent`s and `WheelEvent`s on `window`, at canvas pixels. Pages are silent until the user clicks their 🔊 icon. See RFC appendix B.3.
+Canvas pages also get `termpaper.canvas` (a Promise of the page's `OffscreenCanvas`), `termpaper.invalidate()`, `termpaper.blob(name)` and `termpaper.on('blob', …)` for blobs, and `termpaper.drawHTML(html, options)`. Input on interactive cells arrives as `PointerEvent`s and `WheelEvent`s on `window`, at canvas pixels. Pages are silent until you allow them: a page refused sound shows a 🔊 icon, and clicking it lets that page play. A muted window (new windows start muted by default) shows no icons; unmute it (**Mute Window Audio** in the pane menu) to see and click them. See RFC appendix B.3.
 
 Termpaper itself sends the program two events: `loaded` when the page has loaded, and `drop` with `{name, size, type, data}` when a file is dropped on it. See RFC appendix B.3.
 

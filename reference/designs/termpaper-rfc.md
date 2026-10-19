@@ -134,7 +134,7 @@ In canonical mode, long messages are cut at the line limit and echoed back to th
 
 The terminal writes input-direction messages only:
 - in reply to a message the program just sent (`mr`, `sr`, `hr`);
-- or to a live handshake scope (`x`, `e`, and `mr` for `ms` subscriptions).
+- or to a live handshake scope (`x`, `e`, `be`, and `mr` for `ms` subscriptions).
 
 It MUST NOT write to stdin for an output-only scope, a lapsed scope, or no scope. Whatever it writes would otherwise be read by whichever process is in the foreground, such as the shell.
 
@@ -339,7 +339,7 @@ A handshake `sc` MAY also carry a blob cache token:
 E]1338;sc;k=<key>;h;bc=<token> ST
 ```
 
-**`bc`: the blob cache token.** 22 Base64url characters (128 bits), which the program chooses at random once per process and reuses on every rebuild. It names the program's blob cache in this pane (9.9): holding the token is what grants access to it, and the terminal never lists one token's blobs to a scope opened with another. A terminal ignores `bc` on an output-only `sc`, and ignores a malformed one.
+**`bc`: the blob cache token.** 22 Base64url characters (128 bits), which the program chooses at random once per process and reuses on every rebuild. It names the program's blob cache in this pane (9.9): holding the token is what grants access to it, and the terminal never lists one token's blobs to a scope opened with another. A terminal ignores `bc` on an output-only `sc`, and ignores a malformed one. A handshake scope without a token (none sent, or a malformed one) still gets its blobs delivered, but none is kept for it: its `sr` lists no `bh`, and every reference it sends is answered with `be`.
 
 **Opening always starts fresh.** If a scope with this key already exists in the pane, it is ended first, exactly as by `x`. A program therefore rebuilds its display by repeating its opening sequence:
 1. `sc`;
@@ -773,7 +773,7 @@ SOH 1338;be;k=<short id>;n=<name>;h=<hash> BEL                                  
 - **By reference.** Without a payload, `bl` names a blob the terminal holds under the scope's token. It is delivered under `name`, typed `t` if given or as it was stored. If the terminal does not hold it, it sends `be`.
 - **Delivery.** The page receives the blob as a `Blob` object, typed `t` (default `application/octet-stream`). Sending the same name again replaces it.
 - **`be`.** Sent when a reference names a hash the terminal does not hold (for instance, evicted after the `sr`), or when data does not match its `h`. The program answers by sending the blob with data, after hashing its source again. It answers at most one `be` for a given name and hash: if the data it sent with that hash is refused again, it gives up on that blob and reports the failure, so a program and a terminal that disagree about a hash cannot loop. `be` is an input-direction reply: it is written only to a live handshake scope (2.5).
-- **The cache.** The terminal keeps blobs per pane, by token and then by hash, across the program's scopes, and loses them when the pane closes. A blob delivered to a live page is kept while its name holds it and its canvas is live; past the terminal's budget, other blobs are evicted least recently used first, and a blob larger than the budget can make room for is delivered but not kept. A terminal without a cache still conforms: it lists nothing in `bh` and answers every reference with `be`.
+- **The cache.** The terminal keeps blobs per pane, by token and then by hash, across the program's scopes, and loses them when the pane closes. A scope opened without a token (6.2) has its blobs delivered but not kept, and gets `be` for every reference. A blob delivered to a live page is kept while its name holds it and its canvas is live; past the terminal's budget, other blobs are evicted least recently used first, and a blob larger than the budget can make room for is delivered but not kept. A terminal without a cache still conforms: it lists nothing in `bh` and answers every reference with `be`.
 - **Limits.** A blob may be up to 256 MiB (3.5). It has no timeout while its scope is alive.
 - **Rebuilds.** Blobs are part of the scope's state, so a rebuild sends them again: by reference for each hash the `sr` listed in `bh`, and with data for the rest. Data that changes continuously is better streamed with `x` (7.2).
 
@@ -833,6 +833,7 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
   - Connections to any host MUST be refused.
 - **What pages can see.** Pages MUST NOT be able to read the terminal's buffer, its other content, or other canvases.
 - **Consent.** Consent is required (6.7). A terminal that grants it always, by default, SHOULD make the setting easy to find.
+- **Sound.** A terminal SHOULD keep every page silent until the user interacts with it (9.10), so output cannot make noise on its own.
 - **Imitated text.** Canvas address mode lets output imitate other text, for instance a fake prompt drawn in a custom font. Copying from the screen always yields the real text. Terminals SHOULD let the user reveal the plain text of bound cells.
 - **Limits.** Terminals SHOULD enforce:
   - canvas size (4096 × 4096);
@@ -983,9 +984,9 @@ Canvas pages (`src/canvas/`) differ as follows:
 - **Input** to interactive textures arrives as real `PointerEvent`s (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`, `pointerenter`, `pointerleave`) and `WheelEvent`s dispatched on the page's `window`, with `clientX`, `clientY`, `offsetX` and `offsetY` set to the canvas pixel. A press gives the page keyboard focus; keys then arrive as the browser's own events. **Escape** gives the keyboard back to the terminal (`trapEscape`), as do the canvas freezing and a press on other cells or another pane. **Shift** with a press starts a text selection over interactive cells.
 - While its 🔊 icon is shown, a canvas page's frame is restyled to the icon's size and back, so the page sees `resize` events: a canvas page should size itself from its canvas, not from `innerWidth`.
 - The terminal sends the program `frame-error`, with `{name, message}` (the error's name and message), when the page cannot send a frame, once per distinct error per canvas.
-- Internal messages: `_canvas`, `_frame`, `_frame_error`, `_blob`, `_frozen`, `_input`, `_audio`, `_audio_arm`, `_audio_disarm`.
+- Internal messages: `_canvas`, `_frame`, `_frame_error`, `_blob`, `_frozen`, `_input`, and the sound messages every page has (below).
 
-**Sound.** Every window's webview runs with `--autoplay-policy=document-user-activation-required`, and every frame with `allow="autoplay 'none'"`, so no page makes sound until a trusted input lands inside it. Each runtime reports a refused `play()` or a suspended `AudioContext` (`_audio`); Termpaper then shows a 🔊 icon at the right edge of the page's visible area, at its vertical middle (fully opaque for 5 seconds, then half), and arms an unlock DIV inside the page under it (`_audio_arm`, `_audio_disarm`). The user's click lands in the page itself and unlocks that page only, for its life; the icon hides once the page is unlocked or plays. Windows can be muted ("Mute Window Audio" in the pane menu), and start muted by default ("Window Audio Starts Muted" in Settings); a muted window shows no icons.
+**Sound.** Every window's webview runs with `--autoplay-policy=document-user-activation-required`, and every frame with `allow="autoplay 'none'"`, so no page makes sound until a trusted input lands inside it. Each runtime reports a refused `play()` or a suspended `AudioContext` (`_audio`); Termpaper then shows a 🔊 icon at the right edge of the page's visible area, at its vertical middle (fully opaque for 5 seconds, then half), and arms an unlock DIV inside the page under it (`_audio_arm`, `_audio_disarm`, which the runtime takes only from the terminal). The user's click lands in the page itself and unlocks that page only, for its life; the icon hides once the page is unlocked or plays. Windows can be muted ("Mute Window Audio" in the pane menu), and start muted by default ("Window Audio Starts Muted" in Settings); a muted window shows no icons.
 
 ### B.4 Client libraries
 
