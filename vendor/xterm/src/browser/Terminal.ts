@@ -260,11 +260,18 @@ export class Terminal extends CoreTerminal implements ITerminal {
   }
 
   // Termpaper (RFC 8.1)
-  /** Termpaper (RFC 8.1): CoreTerminal.deleteLines, then a redraw and the scroll bar in step. */
+  /**
+   * Termpaper (RFC 8.1): CoreTerminal.deleteLines, then a redraw and the scroll
+   * bar in step. The selection is cleared, since the lines under it moved, and a
+   * scroll event fires when the viewport moved, as for any other scroll.
+   */
   public override deleteLines(start: number, count: number): boolean {
+    const viewTop = this.buffer.ydisp;
     if (!super.deleteLines(start, count)) return false;
+    this.clearSelection();
     this.refresh(0, this.rows - 1);
     this.viewport?.syncScrollArea();
+    if (this.buffer.ydisp !== viewTop) this._onScroll.fire({ position: this.buffer.ydisp, source: ScrollSource.TERMINAL });
     return true;
   }
 

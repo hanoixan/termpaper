@@ -137,9 +137,10 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
    * buffer from absolute line `start`, all above the cursor's line. What is
    * below moves up. The scrollback gives up lines first; blank lines are added
    * at the bottom for the rest, so the screen keeps its rows. The cursor, the
-   * saved cursor and the viewport follow; markers follow through the line
-   * list's delete event (those inside the range are disposed). The line after
-   * the deleted ones loses its wrapped flag, since what it continued is gone.
+   * saved cursor (an absolute line) and the viewport follow; markers follow
+   * through the line list's delete event (those inside the range are
+   * disposed). The line after the deleted ones loses its wrapped flag, since
+   * what it continued is gone.
    * Called at a prompt mark, when no draw run is open. False, and nothing
    * changes, when the normal buffer is not active or the range is not above
    * the cursor.
@@ -153,14 +154,14 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
     if (start + count > cursor) return false;
     const atBottom = buffer.ydisp === buffer.ybase;
     const viewTop = buffer.ydisp;
-    const saved = buffer.ybase + buffer.savedY;
+    const saved = buffer.savedY;  // absolute, as InputHandler.saveCursor stores it
     buffer.lines.splice(start, count);
     const fromScrollback = Math.min(count, buffer.ybase);
     buffer.ybase -= fromScrollback;
     for (let i = fromScrollback; i < count; i++) buffer.lines.push(buffer.getBlankLine(DEFAULT_ATTR_DATA));
     buffer.y = cursor - count - buffer.ybase;
     const savedNow = saved >= start + count ? saved - count : Math.min(saved, start);
-    buffer.savedY = Math.max(0, Math.min(this.rows - 1, savedNow - buffer.ybase));
+    buffer.savedY = Math.max(0, savedNow);
     if (atBottom) {
       buffer.ydisp = buffer.ybase;
     } else {
