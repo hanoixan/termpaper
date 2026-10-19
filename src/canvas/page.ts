@@ -31,7 +31,8 @@ export function createIframePage(html: string, width: number, height: number, la
   // Enforced on every document the frame ever loads: the page cannot navigate
   // itself to one without the policy and reach the network (RFC 11).
   iframe.setAttribute('csp', CANVAS_POLICY);
-  Object.assign(iframe.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', border: '0' });
+  // Pointer input reaches the page through the terminal's screen (input.ts), never the frame itself.
+  Object.assign(iframe.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', border: '0', pointerEvents: 'none' });
   iframe.srcdoc = canvasDocument(html);
   layer.appendChild(iframe);
 
@@ -58,6 +59,15 @@ export function createIframePage(html: string, width: number, height: number, la
     },
     get source() {
       return drawn ? surface : null;
+    },
+    get element() {
+      return iframe;
+    },
+    // The layer is transparent, not hidden, so the frame can take focus; keys
+    // then arrive as the browser's own KeyboardEvents, with IME (spec 3.3).
+    focus: () => {
+      iframe.focus();
+      iframe.contentWindow?.focus();
     },
     post: (message) => {
       if (loaded) iframe.contentWindow?.postMessage(message, '*');

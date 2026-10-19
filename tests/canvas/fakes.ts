@@ -10,15 +10,21 @@ import { BlobCache } from '../../src/canvas/blob-cache';
 /** A canvas page without a browser: its window is a real (empty) iframe window, for message routing. */
 export class FakePage implements PageHandle {
   readonly window: Window;
+  readonly iframe: HTMLIFrameElement;
   source: TexImageSource | null = null;
   readonly posted: unknown[] = [];
   destroyed = false;
+  focused = 0;
 
   constructor(readonly html: string, readonly width: number, readonly height: number, placeholder = false) {
     if (placeholder) this.source = { placeholder: 'loaded' } as unknown as TexImageSource;
-    const frame = document.createElement('iframe');
-    document.body.appendChild(frame);
-    this.window = frame.contentWindow!;
+    this.iframe = document.createElement('iframe');
+    document.body.appendChild(this.iframe);
+    this.window = this.iframe.contentWindow!;
+  }
+
+  get element(): HTMLElement {
+    return this.iframe;
   }
 
   post(message: unknown): void {
@@ -27,6 +33,10 @@ export class FakePage implements PageHandle {
 
   frame(data: unknown): void {
     this.source = (data ?? { placeholder: this.html }) as TexImageSource;
+  }
+
+  focus(): void {
+    this.focused++;
   }
 
   snapshot = vi.fn(() => Promise.resolve({ still: this.html } as unknown as TexImageSource));

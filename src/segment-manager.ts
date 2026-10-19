@@ -91,7 +91,10 @@ export class SegmentManager {
 
     const onMessage = (event: MessageEvent) => {
       const { type, name } = event.data ?? {};
-      if (type === 'termpaper' && name === '_focus_release') this.terminal.focus();
+      if (type !== 'termpaper' || name !== '_focus_release') return;
+      // Only this pane's own content: every pane hears every frame's messages (review focus 3).
+      if (!event.source || this.findIframeIdByWindow(event.source as Window) === null) return;
+      this.terminal.focus();
     };
     window.addEventListener('message', onMessage);
     this.disposables.push({ dispose: () => window.removeEventListener('message', onMessage) });

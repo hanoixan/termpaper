@@ -13,6 +13,8 @@ export interface InputTerminal {
 /** What the router needs of the canvas host. */
 export interface InputHost {
   post(record: CanvasRecord, message: unknown): void;
+  /** Give the page keyboard focus; its frame, or null. */
+  focus(record: CanvasRecord): HTMLElement | null;
 }
 
 export type InputType = 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'pointerenter' | 'pointerleave' | 'wheel';
@@ -82,6 +84,9 @@ interface Capture {
 
 const ROUTED = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerenter', 'pointerleave', 'wheel', 'lostpointercapture'] as const;
 
+/** Shown on the pane while one of its pages has the keyboard (spec 3.3). */
+const FOCUS_OUTLINE = '1px solid rgba(137, 180, 250, 0.9)';
+
 /** The mouse events a browser fires alongside pointer events, which xterm selects, reports motion and hovers links with. */
 const COMPAT = ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu'] as const;
 
@@ -98,6 +103,7 @@ const pointerIdOf = (e: RoutedEvent) => (typeof e.pointerId === 'number' ? e.poi
 export class InputRouter {
   private capture: Capture | null = null;
   private hover: { record: CanvasRecord; point: [number, number] } | null = null;
+  private focused: { record: CanvasRecord; element: HTMLElement; onBlur: () => void } | null = null;
   /** The last press went to a page (or a gap left by fit): its mouseup and click are not xterm's. */
   private pressed = false;
   private readonly onEvent = (event: Event) => this.route(event as RoutedEvent);
@@ -115,13 +121,30 @@ export class InputRouter {
     for (const type of COMPAT) screen.addEventListener(type, this.onMouse, { capture: true });
   }
 
+  /** The canvas whose page has the keyboard, if any. */
+  get focusedCanvas(): CanvasRecord | null {
+    return this.focused?.record ?? null;
+  }
+
+  /** The page gave the keyboard back (Escape: `_focus_release`). */
+  focusReleased(record: CanvasRecord): void {
+    if (this.focused?.record !== record) return;
+    this.endFocus();
+    this.terminal.focus();
+  }
+
   /** A canvas froze: it takes no more input (RFC 9.11). */
   canvasFrozen(record: CanvasRecord): void {
     if (this.capture?.record === record) this.endCapture();
     if (this.hover?.record === record) this.hover = null;
+    if (this.focused?.record === record) {
+      this.endFocus();
+      this.terminal.focus();
+    }
   }
 
   dispose(): void {
+    this.endFocus();
     for (const type of ROUTED) this.screen.removeEventListener(type, this.onEvent, { capture: true });
     for (const type of COMPAT) this.screen.removeEventListener(type, this.onMouse, { capture: true });
     this.endCapture();
@@ -171,7 +194,11 @@ export class InputRouter {
     const target = e.shiftKey ? null : this.target(e); // Shift starts a text selection (spec 3.4)
     this.pressed = target !== null;
     if (!target?.point) this.leave(e);
-    if (!target) return;
+    if (!target) {
+      // A press on other cells: xterm takes the keyboard back itself.
+      this.endFocus();
+      return;
+    }
     this.consume(e);
     if (!target.point) return; // a gap left by fit: not delivered
     this.enter(target.record, target.point, e);
@@ -196,6 +223,7 @@ export class InputRouter {
       // A synthetic event has no active pointer to capture; the router still routes to the page.
     }
     this.send(target.record, 'pointerdown', target.point, e);
+    this.focusPage(target.record);
   }
 
   private move(e: RoutedEvent): void {
@@ -286,6 +314,30 @@ export class InputRouter {
     } catch {
       // Not captured (a synthetic event), or already released.
     }
+  }
+
+  private focusPage(record: CanvasRecord): void {
+    if (this.focused?.record === record) return;
+    this.endFocus();
+    const element = this.host.focus(record);
+    if (!element) return;
+    // Focus leaving the frame (another pane, the tab bar) ends it, keyboard and all.
+    const onBlur = () => {
+      if (this.focused?.element === element) this.endFocus();
+    };
+    element.addEventListener('blur', onBlur);
+    this.focused = { record, element, onBlur };
+    this.screen.style.outline = FOCUS_OUTLINE;
+    this.screen.style.outlineOffset = '-1px';
+  }
+
+  private endFocus(): void {
+    const focused = this.focused;
+    if (!focused) return;
+    this.focused = null;
+    focused.element.removeEventListener('blur', focused.onBlur);
+    this.screen.style.outline = '';
+    this.screen.style.outlineOffset = '';
   }
 
   /** End the capture where the page last saw the pointer: a pointercancel at the last point delivered. */

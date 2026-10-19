@@ -15,6 +15,10 @@ export interface PageHandle {
   /** A still copy of the current frame, for freezing. */
   snapshot(): Promise<TexImageSource | null>;
   destroy(): void;
+  /** The page's frame, for focus and arming; null for a page without one. */
+  readonly element: HTMLElement | null;
+  /** Give the page keyboard focus (RFC 9.11). */
+  focus(): void;
 }
 
 export type PageFactory = (html: string, width: number, height: number, layer: HTMLElement) => PageHandle;
@@ -133,6 +137,13 @@ export class CanvasHost {
     const message = { name: '_blob', data: { name, blob, type } };
     record.page?.post(message);
     record.next?.page.post(message);
+  }
+
+  /** Give a live page keyboard focus; its frame, or null when there is none. */
+  focus(record: CanvasRecord): HTMLElement | null {
+    if (record.state !== 'live' || !record.page) return null;
+    record.page.focus();
+    return record.page.element;
   }
 
   freeze(record: CanvasRecord, reason: FreezeReason): void {

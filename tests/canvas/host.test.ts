@@ -28,6 +28,16 @@ describe('CanvasHost', () => {
     expect(events.message).toHaveBeenCalledWith(record, 'click', { x: 1 });
   });
 
+  it('gives keyboard focus to live pages only, returning their frame', () => {
+    const { host, pages } = setup();
+    const record = host.create('a', 4, 4);
+    expect(host.focus(record)).toBe(pages[0].iframe);
+    expect(pages[0].focused).toBe(1);
+    host.freeze(record, 'released');
+    expect(host.focus(record)).toBeNull();
+    expect(pages[0].focused).toBe(1);
+  });
+
   it('freezes the oldest live canvas past the live limit', () => {
     const { host, events } = setup({ live: 2, frozenBytes: 1 << 28 });
     const [a, b, c] = [host.create('a', 1, 1), host.create('b', 1, 1), host.create('c', 1, 1)];

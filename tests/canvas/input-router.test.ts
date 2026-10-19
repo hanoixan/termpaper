@@ -274,3 +274,155 @@ describe('InputRouter (RFC 9.11, spec 3)', () => {
     expect(t.types()).toEqual(['pointerenter', 'pointermove']);
   });
 });
+
+describe('keyboard focus (RFC 9.11, spec 3.3)', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  function focusSetup() {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    const element = document.createElement('iframe');
+    document.body.appendChild(element);
+    t.host.focus.mockImplementation(() => element);
+    return { ...t, a, element };
+  }
+
+  it('a press on an interactive cell focuses its page and outlines the pane; a press elsewhere ends it', () => {
+    const t = focusSetup();
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    t.fire('pointerup', 33, 45);
+    expect(t.host.focus).toHaveBeenCalledWith(t.a);
+    expect(t.router.focusedCanvas).toBe(t.a);
+    expect(t.screen.style.outline).not.toBe('');
+    t.fire('pointerdown', 5, 5);
+    expect(t.router.focusedCanvas).toBeNull();
+    expect(t.screen.style.outline).toBe('');
+  });
+
+  it('Escape in the page (_focus_release) gives the keyboard back to the terminal', () => {
+    const t = focusSetup();
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    t.router.focusReleased(t.canvas(9, 1, 1));
+    expect(t.terminal.focus).not.toHaveBeenCalled();
+    t.router.focusReleased(t.a);
+    expect(t.terminal.focus).toHaveBeenCalledTimes(1);
+    expect(t.router.focusedCanvas).toBeNull();
+  });
+
+  it('a canvas that freezes gives the keyboard back to the terminal', () => {
+    const t = focusSetup();
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    t.a.state = 'frozen';
+    t.router.canvasFrozen(t.a);
+    expect(t.terminal.focus).toHaveBeenCalledTimes(1);
+    expect(t.screen.style.outline).toBe('');
+  });
+
+  it('focus moving to another pane ends it, without taking the keyboard back', () => {
+    const t = focusSetup();
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    t.element.dispatchEvent(new FocusEvent('blur'));
+    expect(t.router.focusedCanvas).toBeNull();
+    expect(t.terminal.focus).not.toHaveBeenCalled();
+  });
+});
+
+describe('attachCanvasMode', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  const io = {
+    writeTerminal: () => {},
+    writePty: () => {},
+    requestFrame: (fn: () => void) => fn(),
+    promptConsent: () => {},
+    metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 640, heightPx: 384 }),
+  };
+
+  /** A fake terminal opened in the document: its element holds an .xterm-screen. */
+  async function openedTerminal(cellAt: () => unknown = () => undefined, getCellBinding: () => unknown = () => undefined) {
+    const { fakeTerminal } = await import('./fakes');
+    const element = document.createElement('div');
+    const screen = document.createElement('div');
+    screen.className = 'xterm-screen';
+    element.appendChild(screen);
+    document.body.appendChild(element);
+    const opened = Object.assign(fakeTerminal(), { element, cellAt, getCellBinding, focus: vi.fn() });
+    return { opened, screen };
+  }
+
+  it('gives an opened terminal a router, disposed with the pane, and an unopened one none', async () => {
+    const { attachCanvasMode } = await import('../../src/canvas/attach');
+    const { PaneProtocol } = await import('../../src/protocol/pane-protocol');
+    const { fakeFactory, fakeTerminal } = await import('./fakes');
+    const { opened, screen } = await openedTerminal();
+    const protocol = new PaneProtocol(io);
+    const mode = attachCanvasMode(opened as never, protocol, fakeFactory().factory);
+    expect(mode.router).not.toBeNull();
+    const removed = vi.spyOn(screen, 'removeEventListener');
+    protocol.dispose();
+    expect(removed).toHaveBeenCalled();
+    const unopened = attachCanvasMode(fakeTerminal() as never, new PaneProtocol(io), fakeFactory().factory);
+    expect(unopened.router).toBeNull();
+  });
+
+  it('a freeze ends the capture and the keyboard, and _focus_release gives the keyboard back, through the host', async () => {
+    const { attachCanvasMode } = await import('../../src/canvas/attach');
+    const { PaneProtocol } = await import('../../src/protocol/pane-protocol');
+    const { fakeFactory, fromPage } = await import('./fakes');
+    let handle = 0;
+    const { opened, screen } = await openedTerminal(
+      () => ({ line: 0, col: 0, x: 5, y: 5, width: 10, height: 20 }),
+      () => [handle, 0, 0],
+    );
+    const released = vi.fn();
+    Object.assign(screen, { setPointerCapture: () => {}, releasePointerCapture: released });
+    const { factory, pages } = fakeFactory();
+    const mode = attachCanvasMode(opened as never, new PaneProtocol(io), factory);
+    const fire = (type: string) => {
+      const e = Object.assign(
+        new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 5, clientY: 5, buttons: 1 }),
+        { pointerId: 1, pointerType: 'mouse' },
+      );
+      screen.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+
+    const a = mode.handler.host.create('', 10, 20);
+    mode.handler.registry.define(1, 1, { canvas: a, rows: 1, cols: 1, interactive: true });
+    handle = mode.handler.registry.lookup(1, 1)!.handle;
+    fire('pointerdown');
+    expect(pages[0].focused).toBe(1);
+    expect(mode.router!.focusedCanvas).toBe(a);
+    expect(fire('pointermove')).toBe(true); // captured
+    mode.handler.host.freeze(a, 'released');
+    expect(released).toHaveBeenCalledWith(1);
+    expect(fire('pointermove')).toBe(false); // the capture ended: a drag is xterm's again
+    expect(opened.focus).toHaveBeenCalledTimes(1);
+    expect(mode.router!.focusedCanvas).toBeNull();
+
+    const b = mode.handler.host.create('', 10, 20);
+    mode.handler.registry.define(1, 2, { canvas: b, rows: 1, cols: 1, interactive: true });
+    handle = mode.handler.registry.lookup(1, 2)!.handle;
+    fire('pointerdown');
+    expect(mode.router!.focusedCanvas).toBe(b);
+    fromPage(pages[1], '_focus_release');
+    expect(opened.focus).toHaveBeenCalledTimes(2);
+    expect(mode.router!.focusedCanvas).toBeNull();
+  });
+
+  it('keeps the canvas pages layer and its frames from taking the pointer hits meant for the screen', async () => {
+    const { attachCanvasMode } = await import('../../src/canvas/attach');
+    const { PaneProtocol } = await import('../../src/protocol/pane-protocol');
+    const { createIframePage } = await import('../../src/canvas/page');
+    const { opened } = await openedTerminal();
+    const mode = attachCanvasMode(opened as never, new PaneProtocol(io), createIframePage);
+    const layer = document.querySelector<HTMLElement>('.canvas-pages')!;
+    expect(layer.style.pointerEvents).toBe('none');
+    const record = mode.handler.host.create('', 10, 20);
+    const frame = layer.querySelector('iframe')!;
+    expect(record.page!.element).toBe(frame);
+    expect(frame.style.pointerEvents).toBe('none');
+  });
+});

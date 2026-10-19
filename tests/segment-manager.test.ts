@@ -255,15 +255,15 @@ describe('SegmentManager', () => {
     expect(manager.getRowHeight()).toBe(17);
   });
 
-  it('_focus_release postMessage calls terminal.focus()', () => {
-    window.postMessage({ type: 'termpaper', name: '_focus_release' }, '*');
-
-    return new Promise<void>((resolve) => {
-      setTimeout(() => {
-        expect(terminal.focus).toHaveBeenCalled();
-        resolve();
-      }, 10);
-    });
+  it('_focus_release from one of its own content frames focuses its terminal; from any other frame, nothing', () => {
+    const iframe = document.createElement('iframe');
+    manager.insertIframe('own', iframe, 2);
+    const other = document.createElement('iframe');
+    document.body.appendChild(other);
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_focus_release' }, source: other.contentWindow }));
+    expect(terminal.focus).not.toHaveBeenCalled();
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_focus_release' }, source: iframe.contentWindow }));
+    expect(terminal.focus).toHaveBeenCalledTimes(1);
   });
 
   it('dispose removes all wrappers', () => {

@@ -211,4 +211,32 @@ export const CANVAS_BLOBS = `
 })();
 `;
 
-export const CANVAS_RUNTIME = CANVAS_FRAMES + CANVAS_BLOBS;
+/**
+ * Input (spec 3.2): each `_input` from the terminal becomes a real PointerEvent
+ * or WheelEvent dispatched on the page's window, with clientX, clientY,
+ * offsetX and offsetY all set to the canvas pixel. Pages listen on window.
+ */
+export const CANVAS_INPUT = `
+(() => {
+  const api = window.termpaper;
+  const TYPES = new Set(['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerenter', 'pointerleave', 'wheel']);
+  api.on('_input', (d) => {
+    if (!d || !TYPES.has(d.type)) return;
+    const init = {
+      bubbles: d.type !== 'pointerenter' && d.type !== 'pointerleave',
+      cancelable: true,
+      clientX: d.x, clientY: d.y, screenX: d.x, screenY: d.y,
+      button: d.button, buttons: d.buttons,
+      ctrlKey: d.ctrlKey, altKey: d.altKey, metaKey: d.metaKey,
+    };
+    const event = d.type === 'wheel'
+      ? new WheelEvent('wheel', Object.assign(init, { deltaX: d.deltaX, deltaY: d.deltaY, deltaMode: d.deltaMode }))
+      : new PointerEvent(d.type, Object.assign(init, { pointerId: d.pointerId, pointerType: d.pointerType, isPrimary: true }));
+    Object.defineProperty(event, 'offsetX', { value: d.x });
+    Object.defineProperty(event, 'offsetY', { value: d.y });
+    window.dispatchEvent(event);
+  });
+})();
+`;
+
+export const CANVAS_RUNTIME = CANVAS_FRAMES + CANVAS_BLOBS + CANVAS_INPUT;

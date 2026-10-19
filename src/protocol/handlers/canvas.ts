@@ -59,6 +59,7 @@ export class CanvasHandler implements Handler {
   private blobQueue: Promise<void> = Promise.resolve();
   /** Distinct frame errors already reported, per canvas (spec 4.3). */
   private readonly frameErrors = new WeakMap<CanvasRecord, Set<string>>();
+  private readonly owned: { dispose(): void }[] = [];
 
   constructor(
     private readonly terminal: CanvasTerminal,
@@ -147,7 +148,13 @@ export class CanvasHandler implements Handler {
     this.host.enforceBudget(this.registry.canvasesInUse());
   }
 
+  /** Dispose `d` with the handler, and so with the pane. */
+  own(d: { dispose(): void }): void {
+    this.owned.push(d);
+  }
+
   dispose(): void {
+    for (const d of this.owned.splice(0)) d.dispose();
     for (const mark of this.promptMarks) mark.dispose();
     this.host.dispose();
     this.layer.remove();
