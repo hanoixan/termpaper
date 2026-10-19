@@ -84,29 +84,46 @@ export async function pointerInput(): Promise<SceneResult> {
     const tile = point(5.5, 4.5); // the run's sixth cell: the second half of its third tile
     const hit = pane.terminal.cellAt(middle[0] + 1, middle[1] + 1);
     const cellOk = hit?.col === 4 && hit?.line === 2;
+    // The image's top edge under the gap press: where a press wrongly delivered (clamped to the canvas) would paint.
+    const fitted = 8 * css.width / 2; // the 64 × 32 canvas's height fitted to 8 cells' width
+    const edge: [number, number] = [gap[0], rect.top + (4 * css.height - fitted) / 2 + 0.75];
     for (const p of [middle, gap, tile]) press(pane, p[0], p[1]);
-    const routedReports = reports.length;
-    const frame = document.activeElement;
-    const focusIn = frame instanceof HTMLIFrameElement && frame.closest('.canvas-pages') !== null;
     await pane.settle(400);
-    const got = { middle: shown(middle), gap: shown(gap), tile: shown(tile) };
-    // A plain cell: xterm reports the motion, so reporting was on all along.
-    const plain = point(30.5, 9.5);
-    screenOf(pane).dispatchEvent(new MouseEvent('mousemove', { clientX: plain[0], clientY: plain[1], bubbles: true, cancelable: true }));
-    const plainReported = reports.slice(routedReports).some((r) => r.startsWith('\x1b[<'));
+    const routedReports = reports.length;
+    const got = { middle: shown(middle), gap: shown(gap), edge: shown(edge), tile: shown(tile) };
+    // Just before Escape, still this pane's page frame: xterm did not take the keyboard back after the settle.
+    const frame = document.activeElement;
+    const focusIn = frame instanceof HTMLIFrameElement && frame.contentWindow !== null
+      && pane.canvas.handler.host.recordFor(frame.contentWindow)?.page?.element === frame;
     // Escape in the page gives the keyboard back to the terminal.
     await pane.send(`x;k=${KEY};v=1`, JSON.stringify({ name: 'escape' }));
     await pane.settle(200);
     const back = document.activeElement;
     const focusBack = back === pane.terminal.textarea;
-    const passed = yellow(got.middle) && !yellow(got.gap) && yellow(got.tile)
-      && cellOk && routedReports === 0 && plainReported && focusIn && focusBack;
+    // Controls, so no reports above means suppression: Shift over the page is xterm's, and so is a plain cell.
+    const screen = screenOf(pane);
+    const mouse = ([x, y]: [number, number], type: string, init: MouseEventInit = {}) =>
+      screen.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0, ...init }));
+    let seen = reports.length;
+    mouse(middle, 'mousemove', { shiftKey: true });
+    const shiftReported = reports.slice(seen).some((r) => r.startsWith('\x1b[<'));
+    seen = reports.length;
+    const plain = point(30.5, 9.5);
+    screen.dispatchEvent(new PointerEvent('pointerdown', {
+      clientX: plain[0], clientY: plain[1], bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1,
+    }));
+    mouse(plain, 'mousedown', { buttons: 1 });
+    mouse(plain, 'mouseup', { buttons: 0 });
+    const plainReports = reports.slice(seen).join('');
+    const plainPress = /\x1b\[<0;31;10M/.test(plainReports) && /\x1b\[<0;31;10m/.test(plainReports);
+    const passed = yellow(got.middle) && !yellow(got.gap) && !yellow(got.edge) && yellow(got.tile)
+      && cellOk && routedReports === 0 && shiftReported && plainPress && focusIn && focusBack;
     return {
       name: 'pointerInput',
       passed,
-      detail: `middle ${got.middle}; gap ${got.gap}; tile ${got.tile}; cellAt ${hit ? `line ${hit.line} col ${hit.col}` : 'none'}`
-        + `; reports over pages ${routedReports}, over a plain cell ${plainReported}`
-        + `; focus on press ${describe(frame)}, after Escape ${describe(back)}`,
+      detail: `middle ${got.middle}; gap ${got.gap}, image edge under it ${got.edge}; tile ${got.tile}; cellAt ${hit ? `line ${hit.line} col ${hit.col}` : 'none'}`
+        + `; reports over pages ${routedReports}, with Shift ${shiftReported}, plain cell press and release ${plainPress} (${JSON.stringify(plainReports)})`
+        + `; focus after the presses ${describe(frame)}, after Escape ${describe(back)}`,
     };
   } finally {
     data.dispose();

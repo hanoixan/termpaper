@@ -14,6 +14,17 @@ describe('runScenes', () => {
     expect(r.results[1]).toEqual({ name: 'bad', passed: false, detail: 'Error: boom' });
   });
 
+  it('records a scene that never settles as timed out, and runs the next one', async () => {
+    const hung: Scene = { name: 'hung', run: () => new Promise<never>(() => {}) };
+    const ok: Scene = { name: 'ok', run: async () => ({ name: 'ok', passed: true, detail: '' }) };
+    const r = await runScenes([hung, ok], 20);
+    expect(r.passed).toBe(false);
+    expect(r.results).toEqual([
+      { name: 'hung', passed: false, detail: 'timed out after 20 ms' },
+      { name: 'ok', passed: true, detail: '' },
+    ]);
+  });
+
   it('fails an empty suite', async () => {
     expect((await runScenes([])).passed).toBe(false);
   });
