@@ -7,8 +7,9 @@
 
 /** Per pane (spec 1.5). */
 export const BLOB_BUDGET = 512 * 1024 * 1024;
-/** Hashes listed in an sr's bh at most: a terminal MAY leave some out (spec 1.2). */
-export const MAX_LISTED = 4096;
+/** Hashes listed in an sr's bh at most: a terminal MAY leave some out (spec 1.2). 2048 × 23 characters
+    keeps the sr inside the 65,536 bytes a client must accept (RFC 3.5). */
+export const MAX_LISTED = 2048;
 /** A blob hash or a cache token: 128 bits in Base64url without padding. */
 export const BLOB_ID = /^[A-Za-z0-9_-]{22}$/;
 

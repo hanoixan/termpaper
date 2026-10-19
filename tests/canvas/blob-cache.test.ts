@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLOB_ID, BlobCache, blobHash } from '../../src/canvas/blob-cache';
+import { BLOB_ID, BlobCache, MAX_LISTED, blobHash } from '../../src/canvas/blob-cache';
 import { loadVectors } from '../protocol/vectors';
 
 interface Vectors { blobs: { hashes: { text: string; h: string }[] } }
@@ -84,6 +84,15 @@ describe('BlobCache (spec 1.5)', () => {
     c.put(T, 'h1', blob(5), 'x');
     c.clear();
     expect([c.bytes, c.held(T).length]).toEqual([0, 0]);
+  });
+
+  it('lists few enough hashes that an sr fits the 65,536 bytes a client must accept (RFC 3.5)', () => {
+    const c = new BlobCache(1 << 30);
+    for (let i = 0; i < MAX_LISTED + 10; i++) c.put(T, `${i}`.padStart(22, 'h'), blob(1), 'x');
+    const held = c.held(T);
+    expect(held).toHaveLength(MAX_LISTED);
+    const sr = `\x011338;sr;k=AbCdEf;s=99999;cs=y;bh=${held.join(',')}\x07`;
+    expect(sr.length).toBeLessThanOrEqual(65536);
   });
 
   it('lists at most `max` hashes', () => {
