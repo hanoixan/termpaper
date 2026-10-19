@@ -43,7 +43,7 @@ describe('SUITES', () => {
 
   it('includes the lifetime scenes (spec 6.3)', () => {
     const names = SUITES.canvas.map((s) => s.name);
-    for (const name of ['freezePageSmall', 'freezePageHeavy', 'freezeFallbackWedged', 'disappearCanvas', 'disappearContent', 'collapseAtPrompt']) {
+    for (const name of ['freezePageSmall', 'freezePageHeavy', 'freezeFallbackWedged', 'disappearCanvas', 'disappearContent', 'collapseAtPrompt', 'freezeScreenOnScreen', 'freezeScreenOffScreen']) {
       expect(names).toContain(name);
     }
   });

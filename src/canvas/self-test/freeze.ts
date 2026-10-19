@@ -1,7 +1,9 @@
-import { ScreenCapture } from '../../freeze/screen-capture';
+import { pageRender } from '../../freeze/page-render';
+import { CAPTURE_CLASS, ScreenCapture } from '../../freeze/screen-capture';
 import type { Still } from '../../freeze/still';
 import type { SceneResult } from './index';
 import { makeTestPane, TestPane } from './pane';
+import { rendererCanvas } from './pixels';
 import videoBase64 from './media/test-video.b64?raw';
 
 /** Spike tolerance (spec 1, success criterion 2): at most 0.7% of pixels more than 24 apart in any channel. */
@@ -244,6 +246,84 @@ export async function collapseAtPrompt(): Promise<SceneResult> {
     const passed = before === 'after' && lines[0] === 'after' && lines[1] === '$ ' && left === 0 && pane.collapse.marked().length === 0;
     return { name: 'collapseAtPrompt', passed, detail: `line 5 before "${before}"; lines now ${JSON.stringify(lines)}; items left ${left}` };
   } finally {
+    pane.dispose();
+  }
+}
+
+// Fixed to the frame's edges: height 100% of the document's auto-height body would be 0 tall.
+const HALF_RED = '<div style="position: fixed; inset: 0; background: rgba(255, 0, 0, 0.5)"></div>';
+
+/** A pixel of a still, at its middle. */
+function middle(still: Still): Uint8ClampedArray {
+  const p = pixels(still);
+  const i = ((Math.floor(still.height / 2) * still.width) + Math.floor(still.width / 2)) * 4;
+  return p.slice(i, i + 4);
+}
+
+/**
+ * Spec 2.3 (Windows): with Screen capture, content on screen ends; DevTools
+ * captures it with exact alpha (half-transparent red stays half-transparent),
+ * it matches a page render of the same frame, and the terminal is shown again.
+ */
+export async function freezeScreenOnScreen(): Promise<SceneResult> {
+  const pane = await makeTestPane(60, 12, { lineFeed: true, capture: 'screen' });
+  try {
+    const frame = await content(pane, HALF_RED, 3);
+    const r = frame.getBoundingClientRect();
+    const rendered = await pageRender(frame, { width: r.width, height: r.height });
+    await pane.send(`sc;k=${pane.k};x`);
+    const record = await frozen(pane, frame);
+    const p = record?.still ? middle(record.still) : new Uint8ClampedArray(4);
+    const share = rendered && record?.still ? differing(record.still, rendered) : 1;
+    rendered?.bitmap.close();
+    const hidden = document.documentElement.classList.contains(CAPTURE_CLASS);
+    await pane.settle(200);
+    // Shown again: the capture's rule no longer hides it. (Its pixels cannot tell: a line feed pane's
+    // renderer draws the default background transparent, before the capture as after.)
+    const terminalBack = getComputedStyle(rendererCanvas(pane.terminal)).visibility === 'visible';
+    const passed = record?.made === 'screen' && near(p, [255, 0, 0, 128], 8) && share <= FIDELITY_FRACTION && !hidden && terminalBack;
+    return { name: 'freezeScreenOnScreen', passed, detail: `made by ${record?.made ?? 'nothing'}; middle ${[...p]}; ${percent(share)} differ from a page render; still hidden ${hidden}; terminal back ${terminalBack}` };
+  } finally {
+    pane.dispose();
+  }
+}
+
+const TICKING = `<div style="position: fixed; inset: 0; background: rgba(0, 255, 0, 0.5)"></div>
+<script>setInterval(() => window.parent.postMessage({ type: 'termpaper', name: 'tick' }, '*'), 50);</script>`;
+
+/**
+ * Spec 2.4 (Windows): content scrolled out of view ends with Screen capture.
+ * It cannot be captured, so it is paused: its timers stop. Scrolled back into
+ * view, it is captured and destroyed.
+ */
+export async function freezeScreenOffScreen(): Promise<SceneResult> {
+  const pane = await makeTestPane(60, 12, { lineFeed: true, capture: 'screen' });
+  let ticks = 0;
+  const count = (event: MessageEvent) => {
+    if (event.data?.name === 'tick') ticks++;
+  };
+  window.addEventListener('message', count);
+  try {
+    const frame = await content(pane, TICKING, 3);
+    await pane.feed('\r\n'.repeat(30)); // scrolled out: Termpaper hides the frame
+    await pane.settle(300);
+    const ticking = ticks;
+    await pane.send(`sc;k=${pane.k};x`);
+    // Paused: no more ticks, while the frame is still there.
+    let stopped = false;
+    for (let i = 0; i < 30 && !stopped; i++) {
+      const seen = ticks;
+      await new Promise((r) => setTimeout(r, 200));
+      stopped = ticks === seen;
+    }
+    const waited = frame.isConnected && !pane.freezes[0]?.done;
+    pane.terminal.scrollToTop();
+    const record = await frozen(pane, frame);
+    const p = record?.still ? middle(record.still) : new Uint8ClampedArray(4);
+    const passed = ticking > 0 && stopped && waited && record?.made === 'screen' && near(p, [0, 255, 0, 128], 8) && !frame.isConnected;
+    return { name: 'freezeScreenOffScreen', passed, detail: `ticks before ${ticking}; stopped ${stopped}; waited off screen ${waited}; made by ${record?.made ?? 'nothing'}; middle ${[...p]}; frame gone ${!frame.isConnected}` };
+  } finally {
+    window.removeEventListener('message', count);
     pane.dispose();
   }
 }
