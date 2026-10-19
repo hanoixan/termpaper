@@ -43,6 +43,7 @@ import { IDrawPen } from 'common/canvas/Types';
 import { CellData } from 'common/buffer/CellData';
 import { BgFlags } from 'common/buffer/Constants';
 import { DEFAULT_ATTR_DATA } from 'common/buffer/BufferLine';  // Termpaper (RFC 8.1)
+import type { IBufferLine } from 'common/Types';  // Termpaper canvas mode (RFC 9.8)
 
 // Only trigger this warning a single time per session
 let hasWriteSyncWarnHappened = false;
@@ -178,7 +179,9 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
    * Termpaper canvas mode (RFC 9.8, l=r): every cell bound to one of `handles`,
    * in the normal and alternate buffers, scrollback included, becomes a blank
    * cell with default attributes. Returns the absolute normal-buffer lines that
-   * had one, ascending, so their rows can be collapsed (RFC 8.1).
+   * had one, ascending, so their rows can be collapsed (RFC 8.1). A row left
+   * entirely blank loses its wrapped flag, so it can collapse (spec 3.2 never
+   * collapses a wrapped continuation). Handle 0 means unbound and never matches.
    */
   public eraseBound(handles: ReadonlySet<number>): number[] {
     const changed: number[] = [];
@@ -194,23 +197,45 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
         for (let x = 0; x < line.length; x++) {
           if (!(line.getBg(x) & BgFlags.HAS_EXTENDED)) continue;
           line.loadCell(x, cell);
-          if (!handles.has(cell.extended.texHandle)) continue;
+          const handle = cell.extended.texHandle;
+          if (!handle || !handles.has(handle)) continue;
           line.setCell(x, blank);
           hit = true;
         }
-        if (hit && buffer === normal) changed.push(y);
+        if (!hit) continue;
+        if (line.isWrapped && this._isBlankLine(line, cell)) line.isWrapped = false;
+        if (buffer === normal) changed.push(y);
       }
     }
     return changed;
   }
 
+  /** Termpaper canvas mode (RFC 9.8): every cell is '' or ' ' with default attributes. */
+  private _isBlankLine(line: IBufferLine, cell: CellData): boolean {
+    for (let x = 0; x < line.length; x++) {
+      line.loadCell(x, cell);
+      const chars = cell.getChars();
+      if ((chars !== '' && chars !== ' ') || !cell.isAttributeDefault()) return false;
+    }
+    return true;
+  }
+
   // Termpaper (RFC 8.1)
-  /** Termpaper (RFC 8, l=r): normal-buffer lines `start` … `start + count − 1` become blank, with default attributes. */
+  /**
+   * Termpaper (RFC 8, l=r): normal-buffer lines `start` … `start + count − 1`
+   * become blank, with default attributes, and lose their wrapped flag (so they
+   * can collapse); the line after them keeps its own.
+   */
   public eraseLines(start: number, count: number): void {
     const buffer = this._bufferService.buffers.normal;
     const blank = buffer.getNullCell(DEFAULT_ATTR_DATA);
     const end = Math.min(buffer.lines.length, start + count);
-    for (let y = Math.max(0, start); y < end; y++) buffer.lines.get(y)?.fill(blank);
+    for (let y = Math.max(0, start); y < end; y++) {
+      const line = buffer.lines.get(y);
+      if (!line) continue;
+      line.fill(blank);
+      line.isWrapped = false;
+    }
   }
 
   public get cols(): number { return this._bufferService.cols; }
