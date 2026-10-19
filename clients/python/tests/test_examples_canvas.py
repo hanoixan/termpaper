@@ -418,7 +418,7 @@ def test_after_ctrl_z_and_fg_a_script_draws_again_at_the_cursor(monkeypatch):
     term, tp = run_script(monkeypatch, "animate.py", on_wait=resume)
     rest = after_reopen(term)
     assert OSC + "dr;k=2;t=1" + BEL in rest
-    assert "\x1b[9A" not in rest  # not moved up over the old picture, which is gone
+    assert "\x1b[9A" not in rest  # 9 = animate.py's 8 rows + 1 line under; not moved up over the old picture, which is gone
 
 
 def test_disappear_shows_both_pages_with_l_r_and_ends_its_scope(monkeypatch):
