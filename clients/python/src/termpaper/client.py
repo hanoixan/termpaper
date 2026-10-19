@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import atexit
+import collections
 import base64
 import json
 import signal
@@ -15,7 +16,7 @@ from .blobs import BlobSource, blob_token
 from .fnv import BASIS, fnv_hex, fnv_update
 from .key import make_key
 from .stdin_reader import StdinReader
-from .wire import BEL, OUT_START, Keys, message_bodies, parse
+from .wire import BEL, OUT_START, PART_BUDGET, Keys, message_bodies, parse, stream_bodies
 
 # td keys in the order the clients send them (fixtures/1338/canvas.json).
 TD_ORDER = ("t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed")
@@ -85,7 +86,10 @@ class Termpaper:
         self._reader: StdinReader | None = None
         self._blobs: dict[tuple[int, str], BlobSource] = {}
         self._held: set[str] = set()  # hashes the terminal holds under our token (bh, and what we sent since)
-        self._answered: set[tuple[str, str]] = set()  # (name, hash) pairs whose be was answered once
+        # (name, hash) pairs whose last bl was the answer to a be, in this scope
+        self._answered: set[tuple[str, str]] = set()
+        self._blob_lock = threading.RLock()  # _blobs, _held, _answered, _blob_stats: reader, heartbeat and program threads
+        self._refusals: collections.deque[tuple[str | None, dict]] = collections.deque()  # be, answered by _service
         self._blob_stats = {"data": 0, "refs": 0}
         atexit.register(self.close)
         self._open()
@@ -239,7 +243,9 @@ class Termpaper:
         if not self.interactive:
             return
         source = BlobSource(source, mime)
-        self._blobs[(v, name)] = source
+        with self._blob_lock:
+            self._blobs[(v, name)] = source
+            self._answered = {pair for pair in self._answered if pair[0] != name}
         self._send_blob(v, name, source)
 
     def metadata(self, *flags: str, timeout: float = REPLY_TIMEOUT_S) -> dict | None:
@@ -332,7 +338,8 @@ class Termpaper:
             self._set_consent(keys["cs"])  # a refused scope reports it too (cs=n)
         if not keys or keys.get("k") != self._key or not isinstance(keys.get("s"), str):
             self._k, self.available = None, False
-            self._held = set()
+            with self._blob_lock:
+                self._held = set()
             # No Termpaper, or refused: give the terminal back to the program's fallback.
             if self._reader is not None:
                 self._reader.stop()
@@ -340,7 +347,9 @@ class Termpaper:
             return
         self._k = keys["s"]
         bh = keys.get("bh")
-        self._held = set(bh.split(",")) if isinstance(bh, str) and bh else set()
+        with self._blob_lock:
+            self._held = set(bh.split(",")) if isinstance(bh, str) and bh else set()
+            self._answered = set()
         self.available = True
 
     def _rebuild(self) -> None:
@@ -383,6 +392,7 @@ class Termpaper:
         if self._closed:
             return False
         beat = False
+        self._answer_refusals()
         if self._resumed.is_set():
             self._resumed.clear()
             with self._lock:  # close() stops the reader under it
@@ -458,55 +468,90 @@ class Termpaper:
             self._out.flush()
 
     def _send_blob(self, v: int, name: str, source: BlobSource, force_data: bool = False) -> None:
-        """bl: by reference when the terminal holds the hash, else with data (never gzipped: media is compressed already)."""
-        try:
-            h = source.current_hash()
-            keys: Keys = [("v", str(v)), ("n", name), ("h", h)]
-            if source.mime:
-                keys.append(("t", source.mime))
-            if not force_data and h in self._held:
-                self._blob_stats["refs"] += 1
-                self._message("bl", keys)
+        """bl: by reference when the terminal holds the hash, else with data (never gzipped: media is
+        compressed already). A file's data is streamed in parts, never held whole. Does nothing while
+        there is no scope; a replay sends the blob then."""
+        failure = None
+        with self._blob_lock:
+            if self._k is None:
                 return
-            data = source.read()
-        except OSError as err:
-            self._blobs.pop((v, name), None)
-            self._dispatch("v", v, "blob-error", {"name": name, "error": str(err)})
-            return
-        self._blob_stats["data"] += 1
-        self._message("bl", keys, data, compress=False)
-        self._held.add(h)
+            try:
+                h = source.current_hash()
+                keys: Keys = [("v", str(v)), ("n", name), ("h", h)]
+                if source.mime:
+                    keys.append(("t", source.mime))
+                if not force_data:
+                    self._answered.discard((name, h))
+                    if h in self._held:
+                        self._blob_stats["refs"] += 1
+                        self._message("bl", keys)
+                        return
+                self._blob_stats["data"] += 1
+                if source.data is not None:
+                    self._message("bl", keys, source.data, compress=False)
+                else:
+                    self._stream_blob(keys, source)
+                self._held.add(h)
+            except OSError as err:
+                self._blobs.pop((v, name), None)
+                failure = {"name": name, "error": str(err)}
+        if failure:
+            self._dispatch("v", v, "blob-error", failure)
+
+    def _stream_blob(self, keys: Keys, source: BlobSource) -> None:
+        """Emit a file's bl part by part, holding the lock so no other message splits it."""
+        with self._lock:
+            for part in stream_bodies("bl", [("k", self._k), *keys], source.chunks(PART_BUDGET * 3 // 4)):
+                self._emit([part], hashed=self.interactive)
 
     def _replay_blobs(self, v: int) -> None:
-        for (bv, name), source in list(self._blobs.items()):
-            if bv == v:
-                self._send_blob(v, name, source)
+        with self._blob_lock:
+            pending = [(name, source) for (bv, name), source in self._blobs.items() if bv == v]
+        for name, source in pending:
+            self._send_blob(v, name, source)
 
     def _forget_blobs(self, v: int) -> None:
-        for key in [key for key in self._blobs if key[0] == v]:
-            del self._blobs[key]
+        with self._blob_lock:
+            for key in [key for key in self._blobs if key[0] == v]:
+                del self._blobs[key]
+
+    def _answer_refusals(self) -> None:
+        while self._refusals:
+            k, keys = self._refusals.popleft()
+            if k != self._k:
+                continue  # for a scope that has since been rebuilt
+            try:
+                self._blob_refused(keys)
+            except Exception as err:
+                print(f"termpaper: blob refusal failed: {err!r}", file=sys.stderr)
 
     def _blob_refused(self, keys: dict) -> None:
-        """be: the terminal lacks the hash, or the data did not match it. Answered once per name
-        and hash, with data from the source hashed again; refused again, the blob is given up."""
+        """be: the terminal lacks the hash, or the data did not match it. Answered with data from the
+        source hashed again; refused again right after that answer, the blob is given up."""
         name, h = keys.get("n"), keys.get("h")
         if not isinstance(name, str) or not isinstance(h, str):
             return
-        self._held.discard(h)
-        again = (name, h) in self._answered
-        self._answered.add((name, h))
-        for (v, n), source in list(self._blobs.items()):
-            if n != name or source.hash != h:
-                continue
+        errors = []
+        with self._blob_lock:
+            self._held.discard(h)
+            again = (name, h) in self._answered
+            for (v, n), source in list(self._blobs.items()):
+                if n != name or source.hash != h:
+                    continue
+                if again:
+                    del self._blobs[(v, n)]
+                    errors.append((v, {"name": name, "hash": h}))
+                    continue
+                self._answered.add((name, h))
+                try:
+                    source.current_hash(force=True)
+                except OSError:
+                    pass  # _send_blob reports it
+                self._send_blob(v, n, source, force_data=True)
             if again:
-                del self._blobs[(v, n)]
-                self._dispatch("v", v, "blob-error", {"name": name, "hash": h})
-                continue
-            try:
-                source.current_hash(force=True)
-            except OSError:
-                pass  # _send_blob reports it
-            self._send_blob(v, n, source, force_data=True)
+                self._answered.discard((name, h))
+        for v, data in errors:
+            self._dispatch("v", v, "blob-error", data)
 
     # ---- reading ------------------------------------------------------------
 
@@ -557,7 +602,9 @@ class Termpaper:
             self._heartbeat_reply(keys)
             return
         if cmd == "be":
-            self._blob_refused(keys)
+            # Answered by the heartbeat thread (rehashing a file takes time); the reader keeps draining.
+            self._refusals.append((self._k, keys))
+            self._wake.set()
             return
         kind = "i" if "i" in keys else "v"
         item = keys.get(kind)

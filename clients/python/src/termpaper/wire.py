@@ -51,6 +51,23 @@ def message_bodies(cmd: str, keys: Keys, data: bytes | None = None, compress: bo
     return out
 
 
+def stream_bodies(cmd: str, keys: Keys, chunks):
+    """The bodies of one multipart message whose payload arrives as raw chunks, produced one at a time.
+    Every chunk but the last must be PART_BUDGET * 3 // 4 bytes, so the parts match message_bodies."""
+    routing = [(k, v) for k, v in keys if k == "k" or k in ROUTING.get(cmd, ())]
+    it = iter(chunks)
+    current = next(it, b"")
+    first = True
+    while True:
+        following = next(it, None)
+        head = keys if first else routing
+        more = [("p", True)] if following is not None else []
+        yield body(cmd, [*head, *more], base64.b64encode(current).decode("ascii"))
+        if following is None:
+            return
+        current, first = following, False
+
+
 def parse(text: str) -> tuple[str, dict[str, str | bool], str | None] | None:
     head, colon, payload = text.partition(":")
     if colon and not _BASE64.match(payload):
