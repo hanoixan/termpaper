@@ -116,6 +116,14 @@ export class SettingsPanel {
       { value: 'newTab', label: 'New Tab' },
     ]);
 
+    this.addSeparator(body);
+
+    // Last (spec 2.6): how ended line feed content becomes a still.
+    this.addSelect(body, 'frozenContentCapture', 'Frozen Content Capture', [
+      { value: 'page', label: 'Page render' },
+      { value: 'screen', label: 'Screen capture' },
+    ]);
+
     this.el.appendChild(body);
   }
 
@@ -447,6 +455,9 @@ export class SettingsPanel {
     // Select controls
     if (this.controls.spawnBehavior) {
       (this.controls.spawnBehavior as unknown as HTMLSelectElement).value = settings.spawnBehavior;
+    }
+    if (this.controls.frozenContentCapture) {
+      (this.controls.frozenContentCapture as unknown as HTMLSelectElement).value = settings.frozenContentCapture;
     }
   }
 

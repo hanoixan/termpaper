@@ -5,6 +5,7 @@ import type { WebglAddon } from '@xterm/addon-webgl';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { SegmentManager } from './segment-manager';
 import { PaneProtocol, realClock } from './protocol/pane-protocol';
+import { freezeContent } from './freeze';
 import { LineFeedHandler } from './protocol/handlers/line-feed';
 import { attachCanvasMode, CanvasMode } from './canvas/attach';
 import { PaneMetrics, ptyPixelSize } from './protocol/metadata';
@@ -372,7 +373,11 @@ export class SplitViewTree {
           allowed: () => collapseAllowed(shellKind(leafRef ? leafRef.shellPath : shellPath, ON_WINDOWS)),
           occupied: (line) => segmentManager.covers(line),
         });
-        const lineFeed = new LineFeedHandler(segmentManager, protocol, getAudioPages(), { collapse });
+        const lineFeed = new LineFeedHandler(segmentManager, protocol, getAudioPages(), {
+          collapse,
+          // Read at each freeze: changing the setting applies to the next item that ends.
+          freeze: (frame, size) => freezeContent(frame, size, getSettings().frozenContentCapture),
+        });
         protocol.addHandler(lineFeed);
         const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages(), collapse);
         webglAddon?.setTextureProvider(canvas.provider);

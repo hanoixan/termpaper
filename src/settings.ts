@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { ITheme } from '@xterm/xterm';
 import { stableStringify } from './layout';
+import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -33,6 +34,8 @@ export interface Settings {
   miniSplitRows: number;
   /** Show content from programs without asking (RFC 6.7). */
   alwaysAllowContent: boolean;
+  /** How ended line feed content is frozen to a still: page render (default) or screen capture (spec 2.6). */
+  frozenContentCapture: CaptureMethod;
 }
 
 const DEFAULTS: Settings = {
@@ -58,6 +61,7 @@ const DEFAULTS: Settings = {
   focusMinHeight: 0,
   miniSplitRows: 6,
   alwaysAllowContent: true,
+  frozenContentCapture: 'page',
 };
 
 let current: Settings = { ...DEFAULTS };
@@ -70,6 +74,7 @@ export function parseSettings(raw: string): Settings {
   for (const key of Object.keys(DEFAULTS) as (keyof Settings)[]) {
     if (key in parsed && typeof parsed[key] === typeof DEFAULTS[key]) (merged as any)[key] = parsed[key];
   }
+  merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   return merged;
 }
 
