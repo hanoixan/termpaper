@@ -9,9 +9,19 @@ const at = (pane: TestPane, col: number, row: number) =>
 
 const near = (p: number[], rgb: [number, number, number], tolerance = 24) => rgb.every((v, i) => Math.abs(p[i] - v) <= tolerance);
 
+/** An x reply's payload as text; empty when there is none, or it is not Base64. */
+const payloadText = (reply: string) => {
+  const colon = reply.indexOf(':');
+  try {
+    return colon < 0 ? '' : atob(reply.slice(colon + 1));
+  } catch {
+    return '';
+  }
+};
+
 /** The frame-error messages (spec 4.3) the pane's pages sent the program. */
-const frameErrors = (pane: TestPane) =>
-  pane.replies.filter((r) => r.startsWith('x;') && atob(r.slice(r.indexOf(':') + 1)).includes('frame-error'));
+export const frameErrors = (pane: Pick<TestPane, 'replies'>) =>
+  pane.replies.filter((r) => r.startsWith('x;') && payloadText(r).includes('frame-error'));
 
 /** The test pane's theme background, #1e1e2e. */
 const BACKGROUND: [number, number, number] = [0x1e, 0x1e, 0x2e];
@@ -125,14 +135,21 @@ const VIDEO_PAGE = `<script>termpaper.blob('movie').then((b) => termpaper.canvas
 
 const decode = (b64: string) => Uint8Array.from(atob(b64.trim()), (ch) => ch.charCodeAt(0));
 
-/** Spec 4.1: a page plays a video from a blob; its frames change on screen and stay origin-clean (no frame-error). */
+/** Base64 characters per bl part for the video: well under its size, so it goes in several parts (;p). */
+const VIDEO_PART = 4096;
+
+/**
+ * Spec 4.1: a page plays a video from a blob; its frames change on screen and
+ * stay origin-clean (no frame-error). The blob is sent in parts (RFC 3.6), so
+ * the multipart path is the one checked.
+ */
 export async function blobVideo(): Promise<SceneResult> {
   const pane = await makeTestPane(60, 12, { handshake: true });
   try {
     const bytes = decode(videoBase64);
     const hash = await blobHash(bytes);
     await pane.send(`cv;k=${pane.k};v=1;w=64;h=48`, VIDEO_PAGE);
-    await pane.blob(1, 'movie', hash, 'video/webm', bytes);
+    const parts = await pane.blob(1, 'movie', hash, 'video/webm', bytes, VIDEO_PART);
     await pane.send(`td;k=${pane.k};t=1;v=1;r=4;c=8;a=stretch`);
     await pane.send(`dr;k=${pane.k};t=1`);
     await pane.settle(1000);
@@ -144,8 +161,12 @@ export async function blobVideo(): Promise<SceneResult> {
     const errors = frameErrors(pane);
     const middle = at(pane, 4, 2);
     const drawn = !near(middle, BACKGROUND, 4);
-    const passed = drawn && before !== after && errors.length === 0;
-    return { name: 'blobVideo', passed, detail: `drawn ${drawn} (${middle}); frames changed ${before !== after}; frame errors ${errors.length}` };
+    const passed = parts > 1 && drawn && before !== after && errors.length === 0;
+    return {
+      name: 'blobVideo',
+      passed,
+      detail: `sent in ${parts} parts; drawn ${drawn} (${middle}); frames changed ${before !== after}; frame errors ${errors.length}`,
+    };
   } finally {
     pane.dispose();
   }

@@ -22,3 +22,16 @@ describe('the sound scenes\' pages', () => {
     expect(pane.dispose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('the page scenes\' frame-error count', () => {
+  it('counts frame-error replies and skips any reply it cannot decode, rather than throwing', async () => {
+    const { frameErrors } = await import('../../src/canvas/self-test/pages');
+    const replies = [
+      'x;k=1;v=1:' + btoa(JSON.stringify({ name: 'frame-error', data: { name: 'SecurityError', message: 'tainted' } })),
+      'x;k=1;v=1:not base64!',
+      'x;k=1;v=1',
+      'x;k=1;v=1:' + btoa(JSON.stringify({ name: 'score', data: 1 })),
+    ];
+    expect(frameErrors({ replies } as never)).toHaveLength(1);
+  });
+});

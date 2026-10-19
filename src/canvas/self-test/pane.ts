@@ -40,8 +40,8 @@ export interface TestPane {
   feed(text: string): Promise<void>;
   /** Send a 1338 message, with an optional UTF-8 payload. */
   send(body: string, payload?: string): Promise<void>;
-  /** Send a blob with data (bl), in parts as the clients do, and wait until it is delivered. */
-  blob(v: number, name: string, hash: string, type: string, bytes: Uint8Array): Promise<void>;
+  /** Send a blob with data (bl), in parts of `part` Base64 characters as the clients do, and wait until it is delivered; the number of parts. */
+  blob(v: number, name: string, hash: string, type: string, bytes: Uint8Array, part?: number): Promise<number>;
   /** Open the handshake scope again under the same token, as a rebuild does; the sr's body. */
   reopen(): Promise<string>;
   /** Let pages draw, then let the renderer show it. */
@@ -106,14 +106,17 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     },
     feed,
     send,
-    blob: async (v, name, hash, type, bytes) => {
+    blob: async (v, name, hash, type, bytes, part = PART) => {
       const b64 = base64(bytes);
-      for (let at = 0; at === 0 || at < b64.length; at += PART) {
-        const last = at + PART >= b64.length;
+      let parts = 0;
+      for (let at = 0; at === 0 || at < b64.length; at += part) {
+        const last = at + part >= b64.length;
         const keys = at === 0 ? `bl;k=${k};v=${v};n=${name};h=${hash};t=${type}` : `bl;k=${k};v=${v};n=${name}`;
-        await feed(`\x1b]1338;${keys}${last ? '' : ';p'}:${b64.slice(at, at + PART)}\x07`);
+        await feed(`\x1b]1338;${keys}${last ? '' : ';p'}:${b64.slice(at, at + part)}\x07`);
+        parts++;
       }
       await canvas.handler.blobsIdle();
+      return parts;
     },
     reopen: openHandshake,
     settle: async (ms = 400) => {
