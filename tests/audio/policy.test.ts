@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BROWSER_ARGS, withBrowserArgs } from '../../src/audio/policy';
 
@@ -19,14 +19,20 @@ describe('the browser arguments (spec 4.4)', () => {
     expect(read('src-tauri/src/lib.rs')).toContain('.additional_browser_args(audio::BROWSER_ARGS)');
   });
 
-  it('are given to every window the frontend opens', () => {
-    for (const file of ['src/tab-manager.ts', 'src/window-session.ts']) {
+  it('are given to every window the frontend opens, in any source file', () => {
+    const files = (readdirSync(resolve(__dirname, '../../src'), { recursive: true }) as string[])
+      .filter((f) => f.endsWith('.ts'))
+      .map((f) => `src/${f.split(sep).join('/')}`);
+    const opening: string[] = [];
+    for (const file of files) {
       const text = read(file);
       const opened = text.match(/new WebviewWindow\(/g)?.length ?? 0;
+      if (opened === 0) continue;
+      opening.push(file);
       const withArgs = text.match(/new WebviewWindow\([^,]+,\s*withBrowserArgs\(\{/g)?.length ?? 0;
-      expect(opened).toBeGreaterThan(0);
-      expect(withArgs).toBe(opened);
+      expect([file, withArgs]).toEqual([file, opened]);
     }
+    expect(opening).toEqual(expect.arrayContaining(['src/tab-manager.ts', 'src/window-session.ts']));
   });
 
   it('withBrowserArgs adds them to a window\'s options', () => {
