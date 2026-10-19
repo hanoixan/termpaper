@@ -285,6 +285,86 @@ describe('InputRouter (RFC 9.11, spec 3)', () => {
     expect(t.router.areaOf(other)).toBeNull();
   });
 
+  it('delivers a browser pointercancel during a capture to the pressed page, and ends the capture', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    const cancel = t.fire('pointercancel', 500, 400);
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(t.posted.slice(2).map((p) => [p.data.type, p.data.x, p.data.y])).toEqual([['pointercancel', 40, 40], ['pointerleave', 13, 25]]);
+    expect(t.fire('pointermove', 500, 400, { buttons: 1 }).defaultPrevented).toBe(false); // no longer captured
+    expect(t.posted).toHaveLength(4);
+  });
+
+  it('sends a wheel turn during a capture to the pressed page, wherever the pointer is', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    const e = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 500, clientY: 400, deltaY: -120 });
+    t.screen.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(t.last().record).toBe(a);
+    expect(t.last().data).toMatchObject({ type: 'wheel', x: 40, y: 40, deltaY: -120 });
+  });
+
+  it('released over another page: the release goes to the pressed page, which is left, and the other is entered', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    const c = t.canvas(3, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.texture(4, c, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    t.draw(4, 1, 10);
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    t.fire('pointerup', 105, 25);
+    expect(t.posted.map((p) => [p.record.id, p.data.type])).toEqual([
+      [1, 'pointerenter'], [1, 'pointerdown'], [1, 'pointerup'], [1, 'pointerleave'], [3, 'pointerenter'],
+    ]);
+    expect([t.posted[2].data.x, t.posted[2].data.y]).toEqual([40, 5]); // clamped to a's canvas, at the pointer's row
+    expect([t.posted[4].data.x, t.posted[4].data.y]).toEqual([5, 5]); // c's own pixel
+  });
+
+  it('maps a cell bound at an offset into the texture (a draw run with o=) from that offset', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    const handle = t.registry.lookup(1, 1)!.handle;
+    // o=2,1: the run starts at the texture's column 2, row 1; drawn at the screen's row 5, column 0.
+    t.bindings.set('5,0', [handle, 1, 2]);
+    t.bindings.set('5,1', [handle, 1, 3]);
+    t.fire('pointerdown', 3, 105);
+    expect(t.last().data).toMatchObject({ type: 'pointerdown', x: 23, y: 25 }); // column 2 × 10 + 3, row 1 × 20 + 5
+    t.fire('pointerup', 3, 105);
+    t.fire('pointerdown', 17, 119);
+    expect(t.last().data).toMatchObject({ type: 'pointerdown', x: 37, y: 39 });
+  });
+
+  it('maps through stretch, fill and a source rectangle, by numbers worked out by hand', () => {
+    // Each texture is 2 × 4 cells (a 40 × 40 rectangle), drawn at row 1, column 2; the press is at (13, 25) in it.
+    const cases: [string, number, number, TextureOptions, [number, number]][] = [
+      // stretch 100 × 50 into 40 × 40: x / 0.4, y / 0.8
+      ['stretch', 100, 50, { scale: 'stretch' }, [32.5, 31.25]],
+      // fill 80 × 20 into 40 × 40: scale 2, the image 160 wide, centred 60 px left of the rectangle
+      ['fill', 80, 20, { scale: 'fill' }, [36.5, 12.5]],
+      // fit the source rectangle (10, 5) 20 × 20 into 40 × 40: scale 2, from its corner
+      ['source rectangle', 40, 40, { x: 10, y: 5, w: 20, h: 20 }, [16.5, 17.5]],
+    ];
+    for (const [label, w, h, keys, expected] of cases) {
+      const t = setup();
+      const a = t.canvas(1, w, h);
+      t.texture(1, a, { rows: 2, cols: 4, interactive: true, ...keys });
+      t.draw(1, 1, 2);
+      t.fire('pointerdown', 33, 45);
+      expect([label, t.last().data.x, t.last().data.y]).toEqual([label, ...expected]);
+      t.router.dispose();
+      document.body.innerHTML = '';
+    }
+  });
+
   it('does not scan the cells of a pane that shows nothing (a hidden tab or pane)', () => {
     const t = setup();
     const a = t.canvas(1, 40, 40);
