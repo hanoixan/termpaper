@@ -175,7 +175,9 @@ export class LineFeedHandler implements Handler {
    * meanwhile (closed, erased, trimmed) gets no still (review focus 2).
    */
   private async freezeItem(item: ContentItem): Promise<void> {
-    await Promise.race([item.loaded, new Promise<void>((resolve) => setTimeout(resolve, LOAD_WAIT_MS))]);
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([item.loaded, new Promise<void>((resolve) => { wait = setTimeout(resolve, LOAD_WAIT_MS); })]);
+    clearTimeout(wait);
     const size = this.segments.sizeOf(item.id);
     let still: Still | null = null;
     if (size && item.element && this.items.get(item.id) === item) {
@@ -244,7 +246,8 @@ export class LineFeedHandler implements Handler {
   }
 
   private audioPage(source: MessageEventSource): AudioPage | undefined {
-    const element = [...this.items.values()].find((i) => i.element && i.element.contentWindow === source)?.element;
+    // Ended content is talking to no one: it is never armed or disarmed again.
+    const element = [...this.items.values()].find((i) => i.state === 'live' && i.element && i.element.contentWindow === source)?.element;
     if (!element) return undefined;
     return {
       area: () => element.getBoundingClientRect(),

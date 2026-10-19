@@ -156,9 +156,20 @@ describe('SegmentManager', () => {
     manager.insertIframe('s', document.createElement('div'), 2);
     expect(root.querySelector('iframe')).toBeNull();
     expect(manager.stillOf('s')).toBe('');
-    expect(manager.sizeOf('s')).toEqual({ width: 0, height: 2 * 17 });
+    expect(manager.sizeOf('s')).toEqual({ width: 80 * 8, height: 2 * 17 }); // never shown: cols × cell width
     expect(manager.sizeOf('nope')).toBeNull();
     expect([3, 4, 5, 6].map((line) => manager.covers(line))).toEqual([false, true, true, false]); // collapse keeps its rows
+  });
+
+  it('sizes content by its last shown width, or by cols × cell width if it was never shown (a hidden tab)', () => {
+    manager.insertIframe('c', document.createElement('iframe'), 2);
+    expect(manager.sizeOf('c')).toEqual({ width: 80 * 8, height: 2 * 17 });
+    const wrapper = root.querySelector('.xterm-screen')!.querySelector('div')!;
+    Object.defineProperty(wrapper, 'offsetWidth', { value: 500, configurable: true });
+    terminal.scrollCallbacks.forEach((cb: (y: number) => void) => cb(0));
+    Object.defineProperty(wrapper, 'offsetWidth', { value: 0, configurable: true }); // hidden again
+    terminal.scrollCallbacks.forEach((cb: (y: number) => void) => cb(0));
+    expect(manager.sizeOf('c')).toEqual({ width: 500, height: 2 * 17 });
   });
 
   it('vacates content: gone now, its rows erased at its place in the stream, then reported (spec 2.2)', () => {

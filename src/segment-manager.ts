@@ -346,10 +346,16 @@ export class SegmentManager {
     return this.pending.has(id);
   }
 
-  /** The content's size in CSS pixels, kept while it is hidden; null before it is placed. */
+  /**
+   * The content's size in CSS pixels, kept while it is hidden; null before it
+   * is placed. Content never shown (placed in a hidden tab) has no measured
+   * width: the terminal's columns give it.
+   */
   sizeOf(id: string): Size | null {
     const entry = this.iframes.get(id);
-    return entry ? { width: entry.width, height: entry.rows * this.getRowHeight() } : null;
+    if (!entry) return null;
+    const width = entry.width || this.terminal.cols * (cellMetrics(this.terminal)?.width ?? 0);
+    return { width, height: entry.rows * this.getRowHeight() };
   }
 
   /**

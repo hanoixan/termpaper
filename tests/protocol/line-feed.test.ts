@@ -253,6 +253,72 @@ describe('LineFeedHandler', () => {
     await vi.waitFor(() => expect(u.freeze).toHaveBeenCalledWith(frame, expect.anything()));
   });
 
+  it('freezes replaced l=f content and vacates replaced l=r content (spec 1.2)', async () => {
+    const t = setup();
+    t.term.buffer.active.cursorY = 3;
+    t.handler.handle(message('c;k=1;i=0;h=2', 'one'), live);
+    const [one] = t.frames();
+    t.handler.handle(message('c;k=1;i=0;h=2', 'two'), live);
+    load(one);
+    await vi.waitFor(() => expect(t.freeze).toHaveBeenCalledWith(one, expect.anything()));
+    t.handler.handle(message('c;k=1;i=1;h=2;l=r', 'gone'), live);
+    const [gone] = t.frames().filter((f) => f.srcdoc.includes('gone'));
+    t.handler.handle(message('c;k=1;i=1;h=2;l=r', 'new'), live);
+    expect(t.frames()).not.toContain(gone);
+    expect(t.term.eraseLines).toHaveBeenCalledWith(3, 2);
+    expect(t.collapse.mark).toHaveBeenCalledWith([3, 4]);
+    expect(t.freeze).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes content that ends before its place in the stream, never placing it', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const l of ['f', 'r']) {
+        const t = setup();
+        t.term.queueWrites = true;
+        t.handler.handle(message(`c;k=1;i=0;h=2;l=${l}`, '<p>'), live);
+        t.handler.scopeEnded(live, 'ended');
+        await vi.advanceTimersByTimeAsync(2000);
+        t.term.flush();
+        await vi.advanceTimersByTimeAsync(0);
+        expect([t.frames(), t.root.querySelector('img'), t.root.querySelector('.xterm-screen div')]).toEqual([[], null, null]);
+        expect(t.freeze).not.toHaveBeenCalled();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops waiting for the load once the frame has loaded', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+      await vi.advanceTimersByTimeAsync(0);
+      t.handler.scopeEnded(live, 'ended');
+      load(t.frames()[0]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.freeze).toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives the audio pages no ended content: nothing is armed in a frame that is freezing', () => {
+    let resolver: ((source: MessageEventSource) => any) | null = null;
+    const audio = { addResolver: vi.fn((r: (source: MessageEventSource) => any) => { resolver = r; return { dispose: vi.fn() }; }) };
+    const t = setup();
+    const handler = new LineFeedHandler(t.segments, { send: () => true, isLive: () => true, blobs: new BlobCache() }, audio, { freeze: () => new Promise(() => {}) });
+    handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    const frame = t.frames().slice(-1)[0];
+    expect(resolver!(frame.contentWindow!)).toBeDefined();
+    handler.scopeEnded(live, 'ended');
+    expect(t.frames()).toContain(frame); // still shown while it freezes
+    expect(resolver!(frame.contentWindow!)).toBeUndefined();
+    handler.dispose();
+  });
+
   it('gives the window\'s audio pages its content frames, arming them in frame coordinates', () => {
     let resolver: ((source: MessageEventSource) => any) | null = null;
     const audio = { addResolver: vi.fn((r: (source: MessageEventSource) => any) => { resolver = r; return { dispose: vi.fn() }; }) };
