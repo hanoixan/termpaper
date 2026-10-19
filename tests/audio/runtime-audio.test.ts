@@ -176,7 +176,8 @@ describe('sound in page runtimes (spec 4.4)', () => {
   it("swallows every press on the DIV before the page's own listeners see it", () => {
     r = runtimeFrame({ code: TERMPAPER_RUNTIME });
     const seen: string[] = [];
-    const types = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'];
+    const types = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu',
+      'touchstart', 'touchmove', 'touchend', 'touchcancel'];
     for (const type of types) {
       for (const capture of [true, false]) {
         r.win.addEventListener(type, () => seen.push('window ' + type), capture);
@@ -216,6 +217,61 @@ describe('sound in page runtimes (spec 4.4)', () => {
     expect([div.style.left, div.style.top, div.style.width, div.style.height]).toEqual(['0px', '0px', '100%', '100%']);
     r.send('_audio_disarm');
     expect(div.style.display).toBe('none');
+  });
+
+  it('takes _audio_arm only from the terminal: the page cannot arm its own DIV through the api', () => {
+    r = runtimeFrame({ code: TERMPAPER_RUNTIME });
+    r.api._emit('_audio_arm', { fill: true });
+    r.api.on('_audio_arm', () => {});
+    r.win.dispatchEvent(new r.win.MessageEvent('message', { data: { name: '_audio_arm', data: { fill: true } }, source: r.win }));
+    expect(unlockDiv(r) === null).toBe(true); // not printed: a frame element
+    r.send('_audio_arm', { fill: true });
+    expect(unlockDiv(r).style.display).toBe('block');
+    r.api._emit('_audio_disarm');
+    expect(unlockDiv(r).style.display).toBe('block');
+  });
+
+  it('reports stopped when a running AudioContext closes, and forgets it: an unlock does not resume it', async () => {
+    const resumed: unknown[] = [];
+    r = runtimeFrame({ code: TERMPAPER_RUNTIME, before: (win) => {
+      win.AudioContext = class extends win.EventTarget {
+        state = 'running';
+        resume() { resumed.push(this); return Promise.resolve(); }
+      };
+    } });
+    const context = new r.win.AudioContext();
+    context.dispatchEvent(new r.win.Event('statechange'));
+    context.state = 'closed';
+    context.dispatchEvent(new r.win.Event('statechange'));
+    expect(states(r)).toEqual(['playing', 'stopped']);
+    context.state = 'suspended'; // were it still counted, the unlock would resume it
+    r.send('_audio_arm', { fill: true });
+    userClick(r, unlockDiv(r));
+    await flush();
+    expect(resumed).toEqual([]);
+  });
+
+  it('finds media that starts with the autoplay attribute once the page has loaded', () => {
+    r = runtimeFrame({ code: TERMPAPER_RUNTIME });
+    const doc = r.win.document;
+    const make = (tag: string, muted: boolean, paused: boolean) => {
+      const m = doc.createElement(tag);
+      m.setAttribute('autoplay', '');
+      m.muted = muted;
+      Object.defineProperty(m, 'paused', { value: paused, configurable: true });
+      doc.body.appendChild(m);
+      return m;
+    };
+    make('video', true, true); // muted: allowed to play
+    make('audio', false, false); // already playing
+    r.win.dispatchEvent(new r.win.Event('load'));
+    expect(states(r)).toEqual([]);
+    const refused = make('audio', false, true);
+    r.win.dispatchEvent(new r.win.Event('load'));
+    expect(states(r)).toEqual(['blocked']);
+    refused.dispatchEvent(new r.win.Event('playing'));
+    refused.dispatchEvent(new r.win.Event('ended'));
+    expect(states(r)).toEqual(['blocked', 'playing', 'stopped']);
   });
 
   it('ignores a click that is not the user\'s own: a script-made click unlocks nothing', async () => {

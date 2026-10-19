@@ -5,6 +5,7 @@ import { DecodedMessage, HandlerContext } from '../../src/protocol/pane-protocol
 import { Scope } from '../../src/protocol/scopes';
 import { FNV_BASIS } from '../../src/protocol/fnv';
 import { parseBody } from '../../src/protocol/wire';
+import { AUDIO_RUNTIME } from '../../src/protocol/page-runtime';
 import { SegmentManager } from '../../src/segment-manager';
 import { createMockTerminal, createRoot } from './mock-terminal';
 import { BlobCache } from '../../src/canvas/blob-cache';
@@ -66,6 +67,7 @@ describe('LineFeedHandler', () => {
     // Enforced on every document the frame loads, so navigating away cannot shed it (RFC 11).
     expect(frame.getAttribute('csp')).toBe(LINE_FEED_POLICY);
     expect(frame.srcdoc).toContain('<body><b>hi</b></body>');
+    expect(frame.srcdoc).toContain(AUDIO_RUNTIME); // its sound is watched too (spec 4.4)
   });
 
   it('ignores content without a valid h or i', () => {

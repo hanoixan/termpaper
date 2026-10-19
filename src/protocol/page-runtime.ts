@@ -237,7 +237,9 @@ export const AUDIO_RUNTIME = `
   }
   // Installed before the page's own scripts, so a press on the DIV stops here,
   // first, and no listener of the page's sees it.
-  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
+  const PRESSES = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu',
+    'touchstart', 'touchmove', 'touchend', 'touchcancel'];
+  for (const type of PRESSES) {
     window.addEventListener(type, (e) => {
       if (!div || e.target !== div) return;
       e.stopImmediatePropagation();
@@ -266,8 +268,13 @@ export const AUDIO_RUNTIME = `
   function disarm() {
     if (div) div.style.setProperty('display', 'none', 'important');
   }
-  api.on('_audio_arm', arm);
-  api.on('_audio_disarm', disarm);
+  // Straight from the terminal, not through termpaper.on: nothing the page does with the api arms it.
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent) return;
+    const message = event.data || {};
+    if (message.name === '_audio_arm') arm(message.data);
+    else if (message.name === '_audio_disarm') disarm();
+  });
 })();
 `;
 
