@@ -153,6 +153,7 @@ In short:
 - **Line feed content** (`c`) shows an HTML page in a band of rows; with a handshake, the page and the program exchange `x` messages.
 - **Canvas address mode** (`cv`, `td`, `d`, `dr`): a program defines canvases (hidden HTML pages drawing into a pixel canvas) and textures cut from them, then prints ordinary text with a draw pen set; each printed cell shows its piece of the texture, live, and keeps it as the text scrolls or reflows.
 - **Blobs and input** (`bl`): a program sends files and bytes to its canvas pages, cached by hash so a rebuild resends only what the terminal lacks; pointer, wheel and keyboard input on interactive cells (`td … in`) reach the page as its own events.
+- **Lifetimes** (`l=f|r` on `c` and `cv`): when its program ends or is suspended, each page freezes to a still or disappears; a disappearing page's blank rows are deleted at the next prompt. An output-only program's pages end at the next prompt.
 - If anything gets out of step (the program was suspended, a message was lost, consent was granted later), the heartbeat reply says so, and the program **rebuilds** its display from its own state.
 
 ## Python Client API
@@ -176,13 +177,14 @@ tp.run()
 | `available` | True once the terminal has answered the handshake (always true for output-only) |
 | `consent` | The pane's consent as last reported: `'y'` (allowed), `'p'` (the user hasn't chosen; content is held back) or `'n'` (denied). Read-only |
 | `wait_for_consent(timeout=None)` | Blocks while consent is `'p'`. Returns `'y'` once the scope has been reopened under it (replayed, `on_rebuild` functions run), `'n'` if denied, or the current value after `timeout` seconds. If the scope could not be reopened (the terminal stopped answering), `available` turns False and it returns `'p'` |
-| `content(i, html, rows=10, lifetime="inf")` | Shows content item `i` at the cursor and prints `rows` line feeds. `lifetime="con"` removes it when its channel ends |
+| `content(i, html, rows=10, lifetime="f")` | Shows content item `i` at the cursor and prints `rows` line feeds. When it ends (the program exits or is suspended, or `i` is shown again), `lifetime="f"` freezes it to a still and `"r"` removes it |
 | `send(i, name, data=None)` | Sends an event to item `i`'s page |
 | `on(name, callback=None, *, item=None)` | Listens for events from pages (usable as a decorator). `closed` fires when the terminal ends an item |
 | `on_rebuild(fn)` | Registers a drawing function, called now and after every rebuild. Content, canvases and textures are replayed by the client; don't call `content()` from it. Draw runs (`pen`, `glyphs`, `draw_rect`) are not replayed: a program binds its cells again from here, in the same place |
+| `resuming` | True while `on_rebuild` functions run after Ctrl+Z and `fg`: the old pages are gone, so draw at the cursor |
 | `metadata(*flags)` | Asks for sizes and consent (`wh`, `ww`, `r`, `c`, `cw`, `ch`, `dpr`, `cs`); None if the terminal doesn't answer |
 | `subscribe(callback, *flags)` / `unsubscribe(handle)` | The same values now and whenever they change |
-| `canvas(v, html, w=None, h=None)` | Defines canvas `v`: a hidden page drawing into a `w` by `h` pixel canvas |
+| `canvas(v, html, w=None, h=None, lifetime="f")` | Defines canvas `v`: a hidden page drawing into a `w` by `h` pixel canvas; when it ends, `"f"` freezes it to its last frame and `"r"` removes it, erasing its cells |
 | `texture(t, v=None, *, x, y, w, h, rows, cols, ...)` | Defines or updates texture `t`, cut from canvas `v`; keys left out keep their values |
 | `release_canvas(v)` / `release_texture(t)` | Frees a canvas or texture id |
 | `pen(t, offset=None)` / `glyphs(t, first, count=None)` / `pen_end()` / `drawing(t, offset=None)` | Starts a draw run so printed characters show pieces of texture `t` (`glyphs`: code point `first + k` draws texture `t + k`); `pen_end` ends it, and `with tp.drawing(t):` does both |
@@ -190,7 +192,7 @@ tp.run()
 | `blob(v, name, source, mime=None)` | Sends a file (path) or bytes to canvas `v`'s page under `name`. A file is hashed when first sent (and again if it changed), and its data sent only when the terminal lacks it; rebuilds send references. `name` is 1-64 printable ASCII characters without `;`, `=` or `:` (else `ValueError`). `on('blob-error', cb, canvas=True)` hears a blob given up |
 | `send(..., canvas=True)` / `on(..., canvas=True)` | Talks to a canvas page instead of a content item |
 | `on_input(fn)` | Calls `fn` with each character the terminal sends outside Termpaper messages (for example mouse reports the program turned on); `None` stops. It runs on the reader thread: keep it quick and non-blocking |
-| `terminal_modes(on, off)` | Turns terminal modes on (for example mouse reporting, `"\x1b[?1000h\x1b[?1006h"`) for as long as the program runs: writes `on` now and `off` at `close()`. On POSIX it also writes `off` when the job is stopped (Ctrl+Z) and `on` again when it resumes, so the shell never gets the modes. Call it from the main thread |
+| `terminal_modes(on, off)` | Turns terminal modes on (for example mouse reporting, `"\x1b[?1000h\x1b[?1006h"`) for as long as the program runs: writes `on` now and `off` at `close()`. On POSIX it also writes `off` when the job is stopped (Ctrl+Z) and `on` again when it resumes, so the shell never gets the modes. (Ctrl+Z also ends the scope, for every program on POSIX; `fg` reopens it and rebuilds.) Call it from the main thread |
 | `run()` / `stop()` | Block until `stop()` or Ctrl+C |
 | `close()` | Ends the scope and restores the terminal (also run at exit) |
 | `status()` | The scope key, short id, and hash-check progress, for diagnostics |
@@ -215,6 +217,8 @@ termpaper.trapEscape(true);
 ```
 
 Canvas pages also get `termpaper.canvas` (a Promise of the page's `OffscreenCanvas`), `termpaper.invalidate()`, `termpaper.blob(name)` and `termpaper.on('blob', …)` for blobs, and `termpaper.drawHTML(html, options)`. Input on interactive cells arrives as `PointerEvent`s and `WheelEvent`s on `window`, at canvas pixels. Pages are silent until you allow them: a page refused sound shows a 🔊 icon, and clicking it lets that page play. A muted window (new windows start muted by default) shows no icons; unmute it (**Mute Window Audio** in the pane menu) to see and click them. See RFC appendix B.3.
+
+When line feed content ends, its page is replaced by a still, rendered by the page itself or captured from the screen (Settings → Frozen Content Capture). See RFC appendix B.3.
 
 Termpaper itself sends the program two events: `loaded` when the page has loaded, and `drop` with `{name, size, type, data}` when a file is dropped on it. See RFC appendix B.3.
 

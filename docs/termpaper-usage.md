@@ -129,7 +129,9 @@ Programs can also draw pictures into the text itself (canvas address mode): char
 
 **Sound.** Pages from programs are silent until you allow them, one by one: a page that tries to play sound shows a 🔊 icon at its right edge; click the icon to let that page play. **Mute Window Audio** in the pane menu silences the whole window, and new windows start muted while **Window Audio Starts Muted** is on in Settings (the default). A muted window shows no 🔊 icons: unmute it to see them and allow a page.
 
-**Prompt marks.** A drawing program interrupted mid-run (Ctrl+C, say) can leave its draw run open, so the next prompt would be drawn as part of its picture. Termpaper ends any run at the shell's next prompt mark: OSC 133;A, OSC 7 or OSC 9;9. It adds OSC 9;9 to the prompt of cmd, PowerShell and bash (Git Bash and WSL bash) itself; for bash it sets `PROMPT_COMMAND`, ahead of any you have, and passes it into WSL through `WSLENV`. Other shells (zsh, fish, MSYS2 shells other than bash and so on) need to send a prompt mark themselves, for example in bash outside Termpaper:
+**When a program ends.** Nothing a program showed stays live once it ends or is suspended (Ctrl+Z). Each picture or page either freezes into a still image where it was, or disappears, as the program chose. A program that only prints (no handshake) is taken to be done at the shell's next prompt. In WSL and SSH panes, and on macOS and Linux, the blank rows a disappearing page leaves are deleted at the next prompt, so the prompt moves up; in PowerShell, cmd and Git Bash panes they stay, since deleting them would put the shell's line editor out of step. A WSL pane is one whose shell is `wsl.exe`, or **Bash** when that is Windows' own `bash.exe` (in System32, which starts WSL); an SSH pane is one whose shell is `ssh.exe`. Running `wsl` or `ssh` from inside PowerShell, cmd or Git Bash counts as that shell. After Ctrl+Z and `fg`, a program draws again below the new prompt.
+
+**Prompt marks.** A drawing program interrupted mid-run (Ctrl+C, say) can leave its draw run open, so the next prompt would be drawn as part of its picture. Termpaper ends any run at the shell's next prompt mark: OSC 133;A, OSC 7 or OSC 9;9. Prompt marks also end the pages of programs that only print, and delete the rows disappearing pages left. It adds OSC 9;9 to the prompt of cmd, PowerShell and bash (Git Bash and WSL bash) itself; for bash it sets `PROMPT_COMMAND`, ahead of any you have, and passes it into WSL through `WSLENV`. Other shells (zsh, fish, MSYS2 shells other than bash and so on) need to send a prompt mark themselves, for example in bash outside Termpaper:
 
 ```bash
 PROMPT_COMMAND='printf "\033]133;A\007"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
@@ -170,6 +172,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 | Focused pane min width | Slider | Off, 5% -- 95% | Off |
 | Focused pane min height | Slider | Off, 5% -- 95% | Off |
 | Mini split rows | Slider | Off, 2 -- 20 | 6 |
+| Frozen Content Capture | Dropdown | Page render / Screen capture | Page render |
 
 - **Window Audio Starts Muted**: each new window starts with its sound muted; use **Mute Window Audio** in the pane menu to unmute it.
 - **Always allow content from programs**: when off, the first program to show content in a pane asks first, with **Allow** or **Deny**.
@@ -178,6 +181,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 - **Temperature** shifts the hue of all ANSI colors and the default text color.
 - **Saturation** and **Brightness** overrides boost the saturation and brightness of all terminal colors toward their maximum.
 - **Focused pane min width** and **min height** show the focused pane at least that share of the tab's width and height, shrinking the other panes to make room, while it has focus. Your own split sizes are kept: they come back when focus moves, and they are what is saved. Dragging a divider (or resizing from the keyboard) while a pane is enlarged makes the sizes you see your own.
+- **Frozen Content Capture**: how a program's page becomes a still when the program ends. **Page render** asks the page to draw itself, which never blinks; **Screen capture** copies it from the screen, which shows everything exactly but hides the terminal for a moment. Each falls back to the other.
 
 Settings are saved automatically and persist across sessions.
 

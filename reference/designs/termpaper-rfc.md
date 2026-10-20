@@ -423,6 +423,8 @@ A lapse ends the scope as `sc;…;x` does, with three differences:
 
 A suspended program therefore finds its scope lapsed when it resumes, and rebuilds from its current state.
 
+A program that can tell it is being suspended (SIGTSTP on POSIX) SHOULD end its scope itself, with `sc;…;x`, before it stops, and open a new scope when it resumes (SIGCONT), drawing again at the cursor. Its items then end at once, by their lifetime (8, 9.8), rather than when the lapse comes, up to 6 seconds later. On Windows there is no SIGTSTP, and the lapse ends the scope.
+
 ### 6.7 Consent
 
 A terminal MUST NOT show content or canvases from a program without the user's consent. It MAY obtain consent in any of these ways:
@@ -467,7 +469,7 @@ E]1338;e;k=<short id>;i=<content>|v=<canvas> ST       program ends it
 SOH 1338;e;k=<short id>;i=<content>|v=<canvas> BEL    terminal ends it
 ```
 
-- **After `e`.** No further `x` is sent for that item, and the item follows its lifetime: line feed content by `lt` (8), canvases by freezing (9.8).
+- **After `e`.** No further `x` is sent for that item, and the item ends and follows its lifetime, `l`: line feed content by 8, canvases by 9.8.
 - **Terminal-side end.** The terminal sends `e` when it ends an item itself: when the user closes it, or when it is removed from the buffer. It does so only while the scope is live (2.5).
 
 ---
@@ -475,7 +477,7 @@ SOH 1338;e;k=<short id>;i=<content>|v=<canvas> BEL    terminal ends it
 ## 8. Line feed mode: `c`
 
 ```
-E]1338;c;k=<scope>;i=<content>;h=<rows>[;lt=<con|inf>][;z][;p]:<base64 html> ST
+E]1338;c;k=<scope>;i=<content>;h=<rows>[;l=<f|r>][;z][;p]:<base64 html> ST
 ```
 
 | Key | Req | Value | Meaning |
@@ -483,7 +485,7 @@ E]1338;c;k=<scope>;i=<content>;h=<rows>[;lt=<con|inf>][;z][;p]:<base64 html> ST
 | `k` | yes | | Scope. Content always belongs to a scope; an output-only scope (6.2) is enough for content the program never talks to |
 | `i` | yes | 0–65535 | Content id |
 | `h` | yes | 1–65535 | Rows the content occupies |
-| `lt` | no | `con` or `inf` | Lifetime. `con`: removed when its channel or scope ends. `inf`: stays until dismissed, erased, or scrolled out of the scrollback. Default `inf` |
+| `l` | no | `f` or `r` | Lifetime: what happens when the item ends (below). `f`: it freezes to a still. `r`: it is removed. Default `f`; any other value is `f` |
 | `z`, `p` | no | flags | Compression and multipart |
 
 **Placing content.**
@@ -495,17 +497,30 @@ E]1338;c;k=<scope>;i=<content>;h=<rows>[;lt=<con|inf>][;z][;p]:<base64 html> ST
 - The frame is `h` rows tall and as wide as the pane, and follows its anchor line as the buffer scrolls.
 - A `c` without a valid `h` MUST be ignored.
 
-**Replacing content.** A scoped `c` whose `i` already exists replaces that item. The old frame is removed and its rows stay in the buffer. The new content anchors where the new `c` is sent.
+**Replacing content.** A scoped `c` whose `i` already exists replaces that item: the old item ends (below), and the new content anchors where the new `c` is sent.
 
 **Removing content.** Content is removed, and its channel ended (7.3), when:
 - its rows are erased (ED, or the screen is cleared);
 - its anchor line leaves the scrollback;
-- the user dismisses it;
-- with `lt=con`, its channel or scope ends.
+- the user dismisses it.
 
 Removing content leaves its rows in the buffer.
 
+**Ending content.** An item ends when its scope ends (`sc;…;x`, the same key opening a scope again, a lapse (6.6), the pane's process exiting, or a prompt mark ending an output-only scope, 9.8), when its channel ends (`e`, either side), or when content with the same `i` replaces it. It then follows its `l`:
+- `f`: it freezes. The terminal replaces the page with a still image of it, at the same rows and size and with its own transparency, and destroys the page. Until the still is ready the page stays in place, but nothing is sent to or from it.
+- `r`: it is removed, and its rows are erased to blank. Those rows may then collapse (8.1).
+
+An item that has ended is never live again. Removing content for the reasons above (erased rows, the anchor leaving the scrollback, the user dismissing it) removes it without a still, whatever its `l`.
+
 **Screen buffers.** Content placed on the alternate screen buffer is removed when that buffer is left. Content on the main buffer MUST NOT be shown while the alternate buffer is displayed.
+
+### 8.1 Collapsing rows
+
+A terminal MAY delete the blank rows that removed `l=r` items leave (8, 9.8), so that what follows them moves up:
+- **Marking.** When an `l=r` item is removed, the rows it covered are marked: the content's `h` rows, or each row that had a cell bound to the canvas. The marks follow their rows as the buffer scrolls, reflows and resizes.
+- **Collapsing.** At the next shell prompt mark (OSC 133;A, OSC 7 or OSC 9;9), the terminal deletes each marked row that is entirely blank (spaces only, with default attributes), is not a wrapped continuation, is not covered by other content, and lies above the cursor's row. Everything below moves up. A row written to since it was marked is therefore kept.
+- **When nothing collapses.** On the alternate screen; while a draw run is open (9.4), since deleting rows would move cells under its pen; and where deleting rows would put the terminal out of step with what draws the prompt (a line editor that tracks absolute positions through an intermediate copy of the screen, such as ConPTY's).
+- **Expiry.** Marks are dropped at the first prompt mark, whether or not their rows were deleted, and after 60 seconds without one.
 
 ---
 
@@ -525,7 +540,7 @@ In a terminal without the protocol, every message is dropped and the printed tex
 ### 9.2 `cv`: canvas define
 
 ```
-E]1338;cv;k=<scope>;v=<id>[;w=<px>;h=<px>][;z][;p]:<base64 html> ST
+E]1338;cv;k=<scope>;v=<id>[;w=<px>;h=<px>][;l=<f|r>][;z][;p]:<base64 html> ST
 ```
 
 | Key | Req | Value | Meaning |
@@ -533,6 +548,7 @@ E]1338;cv;k=<scope>;v=<id>[;w=<px>;h=<px>][;z][;p]:<base64 html> ST
 | `k` | yes | | Scope |
 | `v` | yes | 0–65535 | Canvas id |
 | `w`, `h` | for a new id | 1–4096 | Canvas size in pixels |
+| `l` | no | `f` or `r` | Lifetime (9.8): `f` freezes the canvas when it ends, `r` removes it. Default `f`; any other value is `f`. Each `cv` for the id states it, so a `cv` that replaces the page may change it |
 | `z`, `p` | no | flags | Compression and multipart |
 
 - **The page.** The payload is the body of an HTML document, shown in a sandboxed frame that is never displayed (11). The terminal gives the page a canvas of `w × h` pixels to draw into, by 2D or WebGL rendering, including video frames. The page's pixels reach the screen only through textures.
@@ -654,7 +670,7 @@ E]1338;tx;k=<scope>;t=<id>[;n=<count>] ST
 ```
 
 - **The range.** Each releases ids `id` to `id + n − 1` in the scope. `n` defaults to 1. Undefined ids in the range are skipped.
-- **`cx`.** Each canvas freezes (9.8), its page is destroyed and its channel ended. Textures and cells drawn from it keep its last frame.
+- **`cx`.** Each canvas ends (9.8), its page is destroyed and its channel ended. Textures and cells drawn from a frozen canvas keep its last frame; a removed canvas's cells are erased.
 - **`tx`.** Each texture id is freed. Cells drawn from it keep showing it as it was. A released id also leaves its grid.
 
 ### 9.7 How bound cells are drawn
@@ -741,20 +757,21 @@ To meet this, a terminal:
 | State | Entered when | Cells show |
 |---|---|---|
 | live | `cv` defines the canvas | The canvas as it is now |
-| frozen | See below | The last frame, as a still image; the page is destroyed |
+| frozen | It ends with `l=f` (below) | The last frame, as a still image; the page is destroyed |
+| removed | It ends with `l=r` (below) | Nothing: the page is destroyed and every cell bound to it is erased to blank |
 | discarded | No cell, texture or id refers to the frozen image, or a memory limit forces it | Cells left fall back to their own text and colours |
 
-A canvas **freezes** when any of these happens:
-- **always:** `cx`; its scope ends (`sc;…;x`, or the same key opens a scope again); the pane's process exits; the user closes it; a terminal limit forces it;
+A canvas **ends** when any of these happens. With `l=f` (9.2) it then freezes; with `l=r` it is removed instead: discarded at once, and every cell bound to it erased to blank (those rows may then collapse, 8.1).
+- **always:** `cx`; its scope ends (`sc;…;x`, the same key opening a scope again, or a prompt mark ending an output-only scope); the pane's process exits; the user closes it; a terminal limit forces it;
 - **in a handshake scope, also:** its channel ends (`e`, either side), or the scope lapses.
 
-An output-only program's canvases therefore stay live, as interactive pages, until:
+A shell prompt mark (OSC 133;A, OSC 7 or OSC 9;9) means the foreground program is done: it ends every output-only scope opened in the pane since the previous prompt mark, and with them their canvases and content. A terminal ends only the scopes whose `sc` came before the mark in the stream. Handshake scopes end by their own rules. Without prompt marks, an output-only program's canvases stay live, as interactive pages, until:
 - the same program redraws (repeats its opening `sc`) or exits formally (`sc;…;x`);
 - the user closes them;
-- or a limit forces them to freeze.
+- or a limit forces them to end.
 
 **Limits.** Terminals MUST support at least 8 live canvases and 4096 textures per pane, across all scopes:
-- Past the live-canvas limit, the oldest live canvas freezes.
+- Past the live-canvas limit, the oldest live canvas ends.
 - Past a memory limit, the oldest frozen images are discarded.
 
 **Frames.** The terminal shows a canvas's new frames as the page produces them, while any cell drawn from it is visible. A canvas with no visible cell need not be composited, but its page keeps running.
@@ -918,25 +935,27 @@ E]1338;dr;k=3;t=7\a
 ### A.6 Suspend and resume
 
 ```
-… program suspended; the terminal sees the foreground process group change, and the scope lapses …
-resume:  E]1338;hb;k=3\a             term: SOH 1338;hr;k=3\a        lapsed
-rebuild: E]1338;sc;k=4fT0bQ;h\a      term: SOH 1338;sr;k=4fT0bQ;s=5;cs=y\a
-         … definitions and drawing from current state, with k=5 …
+suspend: E]1338;sc;k=3;x\a            the SIGTSTP handler ends the scope: its items freeze or are removed
+resume:  E]1338;sc;k=4fT0bQ;h\a       term: SOH 1338;sr;k=4fT0bQ;s=5;cs=y\a
+         … definitions and drawing from current state, with k=5, at the cursor …
 ```
+
+A program without a SIGTSTP handler (on Windows, say) finds its scope lapsed when it resumes: its `hb` gets a reply without `y`, and it rebuilds the same way.
 
 ---
 
 ## Appendix B: The current Termpaper implementation (informative)
 
-This appendix records how Termpaper, as of sub-project B2 (canvas pages: blobs, input and drawHTML), differs from this document. It also records the transport handling, page interface and client behaviour the implementation has. It is a list of work to do, not part of the protocol.
+This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze or disappear), differs from this document. It also records the transport handling, page interface and client behaviour the implementation has. It is a list of work to do, not part of the protocol.
 
 ### B.1 Differences from this document
 
 | # | Section | This document | Current code |
 |---|---|---|---|
-| 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, the `foreground-changed` event) but not yet run: Termpaper builds only for Windows |
+| 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, the `foreground-changed` event) but not yet run: Termpaper runs only on Windows so far |
 | 24 | 9.4 | A run ends at a shell prompt mark | Termpaper adds OSC 9;9 to the prompts of cmd, PowerShell and bash (Git Bash and WSL bash, through `PROMPT_COMMAND` and `WSLENV`; `src-tauri/src/pty.rs`). Other shells (zsh, fish, MSYS2 shells other than bash) must send OSC 133;A or OSC 7 in their prompt themselves, or a drawing program interrupted mid-run leaves its run open over the prompt (`docs/termpaper-usage.md`) |
 | 25 | 9.5 | `dr` draws any texture size | A `dr` whose texture is wider than the screen, or taller than both the screen and 1000 rows, is ignored, since it is drawn at once on the UI thread (`DRAW_RECT_ROWS` in `src/protocol/handlers/canvas.ts`). Programs drawing larger pictures use `d` runs |
+| 26 | 8.1 | A terminal MAY collapse rows where it stays in step with the shell | Termpaper collapses on macOS and Linux, and in Windows panes whose shell is WSL (`wsl.exe`, System32's `bash.exe`) or SSH (`ssh.exe`); never in PowerShell, cmd or Git Bash panes, whose line editors run on ConPTY (`collapseAllowed` in `src/collapse.ts`). An SSH or WSL session started from inside another shell counts as that shell |
 
 ### B.2 Transport handling
 
@@ -974,7 +993,13 @@ Events the terminal itself sends to the program:
 Internal messages, all with names beginning with `_`, are never relayed:
 - `_focus_release`;
 - `_nav_key` (Alt+arrows, Alt+F11);
-- `_capture`.
+- `_render` and `_render_result` (line feed content, below).
+
+**Freezing line feed content.** When `l=f` content ends, Termpaper makes its still by the method the "Frozen Content Capture" setting picks (the last item in Settings), and falls back to the other. Content that has not loaded yet is given 2 seconds to load first.
+- **Page render**, the default on every platform. The frame's runtime copies its document as it looks (canvases and videos as images, form values, the properties animations are moving), lays it out at the content's size in an SVG `<foreignObject>`, rasterizes it with alpha at the window's device pixel ratio, and answers `_render_result` with an `ImageBitmap`. Every WebGL context in line feed content keeps its drawing buffer (`preserveDrawingBuffer`), so an idle one is copied too. It misses external or cross-origin images and fonts, shadow DOM, nested frames, inner scroll positions and `:hover`/`:focus` state. An upscaled video can differ by about 1% from the screen, since the compositor scales video from YUV. A runtime that does not answer within 2 seconds has failed.
+- **Screen capture.** Termpaper hides everything but the frame and captures it from the webview with alpha: on Windows through DevTools (`Page.captureScreenshot` over a transparent background), on macOS through `takeSnapshot` with two private selectors, on Linux through WebKitGTK's snapshot. Frames ending together share one capture, and each capture call has 2 seconds. On Windows a frame Termpaper is not showing (scrolled out, an inactive tab) is paused through DevTools (its media paused, its audio contexts closed, its animations, timers and animation frames stopped) and captured when it is next shown whole; elsewhere, and for content taller than its pane, page render is used. Windows run with `--enable-features=IsolateSandboxedIframes`, so every frame runs out of process and a pause cannot stall the terminal. The macOS selectors are private WebKit API: they may change between releases, and may be a problem for App Store review. The Linux path is built, and its check script has run under WSL, but it has not yet run on a Linux host.
+- Until the still is ready the frame stays in place, sending and receiving nothing. If both methods fail, the content becomes an empty box of its size. A still costs width × height × 4 bytes and goes with its rows.
+- Content carried to another window (a tab torn off) has no program there: live `l=f` content freezes as it arrives, and live `l=r` content is left behind.
 
 Canvas pages (`src/canvas/`) differ as follows:
 - Their content policy is `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'`, with `sandbox="allow-scripts"`.
@@ -996,6 +1021,8 @@ Two client libraries implement the program side: Python (`clients/python/src/ter
 - **Rebuild** on a lapse, a hash mismatch, or consent becoming `y`: they open a new scope, replay every content item, and call the program's `on_rebuild` functions, which redraw text only.
 - **Split and compress** payloads: parts of 48,000 Base64 characters, each repeating `k` and the routing keys, and gzip above 4,096 bytes (in C, only when built with `TERMPAPER_USE_ZLIB`).
 - **Send blobs** from a path or bytes (Python `blob`; C `termpaper_blob_file`, `termpaper_blob_bytes`), with a cache token chosen once per process (`bc`). A file is hashed when first sent and read only to send its data. A rebuild sends a reference for each hash the `sr` listed in `bh`, and data for the rest. A `be` is answered once per name and hash; a second refusal fires `blob-error`.
+- **Give items a lifetime** (Python `content(…, lifetime="f"|"r")`, `canvas(…, lifetime=…)`; C `termpaper_content(…, lifetime)`, `termpaper_canvas_lifetime`), sent as `l=r` only; any other value is refused.
+- **End the scope on Ctrl+Z** (POSIX): the SIGTSTP handler writes `sc;…;x`, never inside another message, before the job stops; after SIGCONT a new scope opens and everything is replayed, with `resuming` (Python) or `termpaper_resuming()` (C) true while the program's `on_rebuild` runs, so it draws at the cursor.
 - **Reserve rows** by printing the `h` line feeds after `c` themselves.
 - **Read input** in raw mode, scanning for `SOH 1338;…BEL` frames. Python reads on a thread; C is driven by `termpaper_poll`.
 
