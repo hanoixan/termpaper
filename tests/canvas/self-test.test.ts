@@ -28,9 +28,35 @@ describe('runScenes', () => {
   it('fails an empty suite', async () => {
     expect((await runScenes([])).passed).toBe(false);
   });
+
+  it('skips the scenes that send real input unless asked, reporting them as skipped, not failed', async () => {
+    const ran: string[] = [];
+    const scene = (name: string, realInput?: boolean): Scene =>
+      ({ name, realInput, run: async () => { ran.push(name); return { name, passed: true, detail: '' }; } });
+    const r = await runScenes([scene('ok'), scene('clicks', true)]);
+    expect(ran).toEqual(['ok']);
+    expect(r.passed).toBe(true);
+    expect(r.results[1]).toEqual({ name: 'clicks', passed: true, skipped: true, detail: 'skipped: it sends real input and takes the focus (--real-input runs it)' });
+    ran.length = 0;
+    expect((await runScenes([scene('ok'), scene('clicks', true)], 1000, true)).results[1]).toEqual({ name: 'clicks', passed: true, detail: '' });
+    expect(ran).toEqual(['ok', 'clicks']);
+    // Nothing run is no pass.
+    expect((await runScenes([scene('clicks', true)])).passed).toBe(false);
+  });
 });
 
 describe('SUITES', () => {
+  it('marks every scene that sends real input (it takes the focus) as needing it', async () => {
+    const real = SUITES.canvas.filter((s) => s.realInput).map((s) => s.name).sort();
+    expect(real).toEqual(['audioBlocked', 'audioUnlock', 'pointerInput']);
+    // And no other scene's file calls the commands that send it.
+    const dir = resolve(__dirname, '../../src/canvas/self-test');
+    for (const file of ['audio.ts', 'pointer.ts']) expect(readFileSync(resolve(dir, file), 'utf8')).toMatch(/self_test_(click|escape)/);
+    const { readdirSync } = await import('node:fs');
+    const others = readdirSync(dir).filter((f) => f.endsWith('.ts') && !['audio.ts', 'pointer.ts', 'index.ts'].includes(f));
+    for (const file of others) expect(readFileSync(resolve(dir, file), 'utf8')).not.toMatch(/self_test_(click|escape)/);
+  });
+
   it('includes the B2 page and input scenes', () => {
     const names = SUITES.canvas.map((s) => s.name);
     for (const name of ['drawHtml', 'blobImage', 'blobVideo', 'pointerInput']) expect(names).toContain(name);

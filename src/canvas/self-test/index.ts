@@ -28,6 +28,8 @@ export interface SceneResult {
   name: string;
   passed: boolean;
   detail: string;
+  /** Not run: it sends real input, and the run did not ask for that (--real-input). */
+  skipped?: boolean;
 }
 
 /**
@@ -37,6 +39,12 @@ export interface SceneResult {
 export interface Scene {
   name: string;
   run: () => Promise<SceneResult>;
+  /**
+   * The scene sends real input (self_test_click, self_test_escape), which takes the foreground: it runs
+   * only when the run asks for that (--real-input), and is otherwise skipped, so a default run never
+   * takes the focus from the user.
+   */
+  realInput?: boolean;
 }
 
 /** Suites by the name given to --self-test. Later tasks append scenes. */
@@ -63,9 +71,9 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'drawHtml', run: drawHtml },
     { name: 'blobImage', run: blobImage },
     { name: 'blobVideo', run: blobVideo },
-    { name: 'pointerInput', run: pointerInput },
-    { name: 'audioBlocked', run: audioBlocked },
-    { name: 'audioUnlock', run: audioUnlock },
+    { name: 'pointerInput', run: pointerInput, realInput: true },
+    { name: 'audioBlocked', run: audioBlocked, realInput: true },
+    { name: 'audioUnlock', run: audioUnlock, realInput: true },
     { name: 'freezePageSmall', run: freezePageSmall },
     { name: 'freezePageHeavy', run: freezePageHeavy },
     { name: 'freezeFallbackWedged', run: freezeFallbackWedged },
@@ -80,9 +88,17 @@ export const SUITES: Record<string, Scene[]> = {
 /** How long one scene may take before it is recorded as failed, so a hung scene cannot stall the run. */
 export const SCENE_TIMEOUT_MS = 15000;
 
-export async function runScenes(scenes: Scene[], timeoutMs = SCENE_TIMEOUT_MS): Promise<{ passed: boolean; results: SceneResult[] }> {
+export async function runScenes(
+  scenes: Scene[],
+  timeoutMs = SCENE_TIMEOUT_MS,
+  realInput = false,
+): Promise<{ passed: boolean; results: SceneResult[] }> {
   const results: SceneResult[] = [];
   for (const scene of scenes) {
+    if (scene.realInput && !realInput) {
+      results.push({ name: scene.name, passed: true, skipped: true, detail: 'skipped: it sends real input and takes the focus (--real-input runs it)' });
+      continue;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<SceneResult>((resolve) => {
       timer = setTimeout(() => resolve({ name: scene.name, passed: false, detail: `timed out after ${timeoutMs} ms` }), timeoutMs);
@@ -95,17 +111,17 @@ export async function runScenes(scenes: Scene[], timeoutMs = SCENE_TIMEOUT_MS): 
       clearTimeout(timer);
     }
   }
-  return { passed: results.length > 0 && results.every((r) => r.passed), results };
+  return { passed: results.some((r) => !r.skipped) && results.every((r) => r.passed), results };
 }
 
 /** Run a suite in this window, write the report and exit (src-tauri finish_self_test). */
-export async function runSelfTest(suite: string): Promise<void> {
+export async function runSelfTest(suite: string, realInput = false): Promise<void> {
   let passed = false;
   let report: string;
   try {
-    const run = await runScenes(SUITES[suite] ?? []);
+    const run = await runScenes(SUITES[suite] ?? [], SCENE_TIMEOUT_MS, realInput);
     passed = run.passed;
-    report = JSON.stringify({ suite, passed, results: run.results }, null, 2);
+    report = JSON.stringify({ suite, passed, realInput, results: run.results }, null, 2);
   } catch (err) {
     report = JSON.stringify({ suite, passed: false, error: String(err), results: [] }, null, 2);
   }

@@ -12,4 +12,9 @@ pub struct Args {
     /// Where --self-test writes its JSON report
     #[arg(long)]
     pub report: Option<String>,
+    /// Let --self-test take the focus and send real input (clicks, keys) for the scenes that need it;
+    /// also TERMPAPER_SELFTEST_REAL_INPUT=1. Without it the window never takes the focus and those
+    /// scenes are skipped
+    #[arg(long = "real-input")]
+    pub real_input: bool,
 }

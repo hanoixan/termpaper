@@ -276,7 +276,22 @@ fn apply_rounded_corners(window: &tauri::WebviewWindow) {
 
 #[tauri::command]
 fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
-    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report })
+    let real = real_input(&state.0, std::env::var(REAL_INPUT_ENV).ok().as_deref());
+    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "realInput": real })
+}
+
+/// Set to 1, as --real-input: the self-test may take the focus and send real input.
+const REAL_INPUT_ENV: &str = "TERMPAPER_SELFTEST_REAL_INPUT";
+
+/// Whether a --self-test run asked for real input (--real-input, or REAL_INPUT_ENV=1, its value given).
+fn real_input(args: &Args, env: Option<&str>) -> bool {
+    args.real_input || env == Some("1")
+}
+
+/// Whether the main window is shown activated, with the focus: always, except in a --self-test run
+/// without real input, which must never take the focus from the user's own work.
+fn window_takes_focus(args: &Args, env: Option<&str>) -> bool {
+    args.self_test.is_none() || real_input(args, env)
 }
 
 /// Ends a --self-test run: writes the report and exits, with status 0 when it passed.
@@ -295,27 +310,34 @@ fn finish_self_test(
     Ok(())
 }
 
-/// Commands that act as the user exist only in a --self-test run.
-fn self_test_only(args: &Args) -> Result<(), String> {
-    if args.self_test.is_some() {
-        Ok(())
-    } else {
+/// Commands that act as the user (they take the foreground) exist only in a --self-test run that
+/// asked for real input (REAL_INPUT_ENV's value given).
+fn self_test_input_only(args: &Args, env: Option<&str>) -> Result<(), String> {
+    if args.self_test.is_none() {
         Err("only in a --self-test run".into())
+    } else if !real_input(args, env) {
+        Err("only with --real-input".into())
+    } else {
+        Ok(())
     }
+}
+
+fn self_test_input_allowed(args: &Args) -> Result<(), String> {
+    self_test_input_only(args, std::env::var(REAL_INPUT_ENV).ok().as_deref())
 }
 
 /// Self-test only: a real (trusted) click at a point of this window, in CSS pixels (spec 6.2, audioUnlock);
 /// whether the window was in the foreground for it. Off the main thread: it sleeps while the click lands.
 #[tauri::command]
 async fn self_test_click(window: tauri::WebviewWindow, state: tauri::State<'_, LaunchArgs>, x: f64, y: f64) -> Result<bool, String> {
-    self_test_only(&state.0)?;
+    self_test_input_allowed(&state.0)?;
     tauri::async_runtime::spawn_blocking(move || audio::click(&window, x, y)).await.map_err(|e| e.to_string())?
 }
 
 /// Self-test only: a real (trusted) Escape key press in this window (pointerInput). Off the main thread.
 #[tauri::command]
 async fn self_test_escape(window: tauri::WebviewWindow, state: tauri::State<'_, LaunchArgs>) -> Result<(), String> {
-    self_test_only(&state.0)?;
+    self_test_input_allowed(&state.0)?;
     tauri::async_runtime::spawn_blocking(move || audio::press_escape(&window)).await.map_err(|e| e.to_string())?
 }
 
@@ -428,12 +450,16 @@ pub fn run() {
                 Ok(()) => applog::log("DLL search: current directory excluded"),
                 Err(e) => applog::log(&format!("DLL search: current directory not excluded: {e}")),
             }
-            #[cfg(windows)]
+            // The main window (tauri.conf.json, create: false), built here so a --self-test run without
+            // real input shows it without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
             {
-                use tauri::Manager;
-                if let Some(window) = app.get_webview_window("main") {
-                    apply_rounded_corners(&window);
-                }
+                let args = &app.state::<LaunchArgs>().0;
+                let focus = window_takes_focus(args, std::env::var(REAL_INPUT_ENV).ok().as_deref());
+                let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned()
+                    .ok_or("tauri.conf.json has no main window")?;
+                let _window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.focused(focus).build()?;
+                #[cfg(windows)]
+                apply_rounded_corners(&_window);
             }
             config::start_watcher(app.handle().clone());
             Ok(())
@@ -513,9 +539,47 @@ mod tests {
     }
 
     #[test]
-    fn self_test_click_works_only_in_a_self_test_run() {
-        assert!(self_test_only(&Args::default()).is_err());
-        assert!(self_test_only(&Args { self_test: Some("canvas".into()), ..Args::default() }).is_ok());
+    fn self_test_click_works_only_in_a_self_test_run_that_asked_for_real_input() {
+        let run = Args { self_test: Some("canvas".into()), ..Args::default() };
+        assert!(self_test_input_only(&Args::default(), None).is_err());
+        assert!(self_test_input_only(&Args { real_input: true, ..Args::default() }, Some("1")).is_err());
+        assert!(self_test_input_only(&run, None).is_err());
+        assert!(self_test_input_only(&Args { real_input: true, ..run.clone() }, None).is_ok());
+        assert!(self_test_input_only(&run, Some("1")).is_ok());
+    }
+
+    #[test]
+    fn real_input_is_opt_in_by_flag_or_environment() {
+        let run = Args { self_test: Some("canvas".into()), ..Args::default() };
+        assert!(!real_input(&run, None));
+        assert!(!real_input(&run, Some("0")));
+        assert!(!real_input(&run, Some("")));
+        assert!(real_input(&run, Some("1")));
+        assert!(real_input(&Args { real_input: true, ..run }, None));
+    }
+
+    #[test]
+    fn a_self_test_window_takes_the_focus_only_with_real_input() {
+        let run = Args { self_test: Some("canvas".into()), ..Args::default() };
+        assert!(window_takes_focus(&Args::default(), None));
+        assert!(!window_takes_focus(&run, None));
+        assert!(window_takes_focus(&run, Some("1")));
+        assert!(window_takes_focus(&Args { real_input: true, ..run }, None));
+    }
+
+    #[test]
+    fn the_main_window_is_built_at_setup_where_its_focus_is_decided() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let window = &conf["app"]["windows"][0];
+        assert_eq!(window["create"].as_bool(), Some(false));
+        assert_eq!(window["label"].as_str(), Some("main"));
+    }
+
+    #[test]
+    fn the_real_input_flag_parses() {
+        let args = Args::try_parse_from(["termpaper", "--self-test", "canvas", "--real-input"]).unwrap();
+        assert!(args.real_input);
+        assert!(!Args::try_parse_from(["termpaper", "--self-test", "canvas"]).unwrap().real_input);
     }
 
     #[test]
