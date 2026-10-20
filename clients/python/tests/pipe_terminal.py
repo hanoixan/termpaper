@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = ROOT / "examples"
 C_OUT = EXAMPLES / "c" / "out"
 OSC, BEL = "\x1b]1338;", "\x07"
+HEARTBEAT = re.compile(re.escape(OSC) + r"hb;[^\x07]*\x07")
 JOIN = 5.0  # seconds the output may stay open after the program exits
 
 
@@ -122,6 +123,11 @@ class PipeTerminal(FakeTerminal):
 class Result:
     def __init__(self, raw: str, code: int, err: str, marks: list[int]):
         self.raw, self.code, self.err, self.marks = raw, code, err, marks
+
+    @property
+    def quiet(self) -> str:
+        """raw without heartbeats, for tests that cut exact text out of it: an hb frame can land anywhere."""
+        return HEARTBEAT.sub("", self.raw)
 
     @property
     def items(self) -> list[tuple]:

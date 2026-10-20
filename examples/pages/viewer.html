@@ -1,0 +1,37 @@
+<script>
+// The viewer's page (examples/README.md; viewer.py, viewer.c). It decodes the blob "image" and draws it
+// scaled to fit, centred, then says so (drawn): the program keeps its scope until then, so the canvas
+// freezes on the picture. With CONFIG.probe it only reports the picture's size (size): the program shows
+// it on a 1 x 1 canvas first, to learn the size the real canvas needs. Any format WebView2 shows works.
+(() => {
+  const CONFIG = window.CONFIG || {};
+  // A data: URL, not blob:: an SVG drawn from a blob: URL would taint the canvas, and lose its frames.
+  const dataUrl = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  async function decode(blob) {
+    const img = new Image();
+    img.src = await dataUrl(blob);
+    await img.decode();
+    if (!img.naturalWidth || !img.naturalHeight) throw new Error('the picture has no size');
+    return img;
+  }
+  termpaper.blob('image').then(decode).then(async (img) => {
+    if (CONFIG.probe) {
+      termpaper.send('size', { width: img.naturalWidth, height: img.naturalHeight });
+      return;
+    }
+    const c = await termpaper.canvas;
+    const g = c.getContext('2d');
+    const s = Math.min(c.width / img.naturalWidth, c.height / img.naturalHeight);
+    const w = img.naturalWidth * s, h = img.naturalHeight * s;
+    g.clearRect(0, 0, c.width, c.height);
+    g.drawImage(img, (c.width - w) / 2, (c.height - h) / 2, w, h);
+    termpaper.invalidate();
+    termpaper.send('drawn', {});
+  }).catch((err) => termpaper.send('error', { message: String((err && err.message) || err) }));
+})();
+</script>

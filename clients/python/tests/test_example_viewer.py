@@ -1,0 +1,145 @@
+"""viewer.py against a fake terminal (spec 2, 7.1)."""
+import sys
+
+import pytest
+
+from in_process import EXAMPLES, InProcess
+from pipe_terminal import make_png, python_command, run
+from termpaper.blobs import blob_hash
+
+sys.path.insert(0, str(EXAMPLES))
+import viewer as module  # noqa: E402  (main() runs only as __main__)
+
+PNG = make_png(320, 160)
+SIZE = ("until", "bl;k=1;v=2"), ("event", 2, "size", {"width": 320, "height": 160})
+CANVAS = [*SIZE, ("until", "dr;k=1;t=1"), ("event", 1, "drawn", {})]
+
+
+@pytest.fixture
+def photo(tmp_path):
+    path = tmp_path / "photo.png"
+    path.write_bytes(PNG)
+    return path
+
+
+def viewer(*args, steps=(), **kwargs):
+    return run(python_command("viewer") + [str(a) for a in args], steps, **kwargs)
+
+
+def payloads(result, cmd):
+    return [item[3] for item in result.items if item[0] == "msg" and item[1] == cmd]
+
+
+def test_text_mode_is_one_content_item_in_an_output_only_scope(photo):
+    r = viewer("--mode", "text", photo)
+    assert r.code == 0, r.err
+    assert r.heads == ["sc;k=KEY1", "mq;h=q1;r;c;cw;ch;dpr;cs", "c;k=KEY1;i=0;h=20", "sc;k=KEY1;x"]
+    content = payloads(r, "c")[0]
+    assert content.startswith("<style>html,body{margin:0;") and '<img src="data:image/png;base64,' in content
+    assert r.text.endswith("\n" * 20 + "photo.png  320x160  text\r\n")
+
+
+def test_canvas_mode_learns_the_size_then_shows_the_blob_by_reference(photo):
+    r = viewer(photo, steps=CANVAS)
+    h = blob_hash(PNG)
+    assert r.code == 0, r.err
+    assert r.heads == [
+        "sc;k=KEY1;h;bc=TOKEN1", "mq;h=q1;r;c;cw;ch;dpr",
+        "cv;k=1;v=2;w=1;h=1", f"bl;k=1;v=2;n=image;h={h};t=image/png", "cx;k=1;v=2",
+        "cv;k=1;v=1;w=840;h=425", f"bl;k=1;v=1;n=image;h={h};t=image/png",
+        "td;k=1;t=1;v=1;r=20;c=80", "dr;k=1;t=1", "sc;k=1;x",
+    ]
+    blobs = payloads(r, "bl")
+    assert blobs[0].startswith(f"{len(PNG)} bytes") and blobs[1] is None  # data once, then a reference
+    pages = payloads(r, "cv")
+    assert pages[0].startswith('<script>window.CONFIG={"probe":true};</script>\n<script>')
+    assert pages[1].startswith('<script>window.CONFIG={"probe":false};</script>\n<script>')
+    assert r.text.endswith("photo.png  320x160  canvas\r\n")
+
+
+def test_canvas_mode_keeps_its_scope_until_the_page_has_drawn(photo):
+    # Review focus 1: ending the scope first would freeze an empty canvas.
+    r = viewer(photo, steps=[*CANVAS[:3], ("pause", 0.5), CANVAS[3]])
+    assert r.code == 0, r.err
+    assert "sc;k=1;x" not in r.raw[:r.marks[-1]]
+
+
+def test_mask_mode_draws_a_run_over_blue_cells_under_a_border_and_caption(photo):
+    r = viewer("--mode", "mask", photo, steps=[*SIZE, ("until", "d;k=1\x07"), ("event", 1, "drawn", {})])
+    assert r.code == 0, r.err
+    assert "td;k=1;t=1;v=1;r=20;c=80;m=4" in r.heads and "dr;k=1;t=1" not in r.heads
+    raw = r.quiet  # heartbeats out: one landing inside the run would break the slice (F2)
+    run_text = raw[raw.index("d;k=1;t=1\x07") + len("d;k=1;t=1\x07"):raw.index("\x1b]1338;d;k=1\x07")]
+    lines = run_text.split("\r\n")
+    assert len(lines) == 21 and lines[-1] == ""                       # 20 rows, each ended by CR LF
+    assert lines[0] == "┌" + "─" * 78 + "┐"            # the border's top
+    assert lines[1] == "│\x1b[44m" + " " * 78 + "\x1b[49m│"  # blue cells inside it
+    assert "│ photo.png  320x160 │" in lines[17]            # the caption box, bottom left
+    assert r.text.endswith("photo.png  320x160  mask\r\n")
+
+
+def test_rows_sets_the_height_and_the_width_follows_the_picture(photo):
+    r = viewer("--rows", "10", photo, steps=CANVAS)
+    assert "td;k=1;t=1;v=1;r=10;c=40" in r.heads and "cv;k=1;v=1;w=420;h=213" in r.heads
+
+
+def test_a_wide_pane_caps_the_canvas_at_4096_pixels(photo):
+    r = viewer(photo, steps=CANVAS, meta="r=24;c=500;cw=8.4;ch=17;dpr=1.25")
+    assert "cv;k=1;v=1;w=4096;h=2635" in r.heads and "td;k=1;t=1;v=1;r=124;c=500" in r.heads
+
+
+@pytest.mark.parametrize("mode", ["text", "canvas"])
+def test_without_content_it_prints_a_plain_line(photo, mode):
+    r = viewer("--mode", mode, photo, consent="n")
+    assert r.code == 0, r.err
+    assert not any(h.startswith(("c;", "cv;", "td;")) for h in r.heads)
+    assert r.text.endswith(f"photo.png  {len(PNG)} bytes  (this terminal cannot show pictures)\r\n")
+
+
+def test_a_picture_the_page_cannot_decode_exits_1(photo):
+    r = viewer(photo, steps=[SIZE[0], ("event", 2, "error", {"message": "bad data"})])
+    assert (r.code, r.err) == (1, "viewer: cannot show photo.png: bad data\n")
+    assert r.heads[-1] == "sc;k=1;x"
+
+
+@pytest.mark.parametrize("args, message", [
+    ([], "give an image file (viewer --help)"),
+    (["--mode"], "--mode needs a value"),
+    (["--mode", "film", "x.png"], "--mode must be text, canvas or mask"),
+    (["--rows", "0", "x.png"], "--rows must be a whole number from 1 to 1000"),
+    (["--zoom", "x.png"], "unknown option --zoom"),
+    (["a.png", "b.png"], "give one image file"),
+    (["notes.txt"], "notes.txt is not a picture type it knows (png, jpg, gif, webp, svg, avif, bmp)"),
+    (["missing.png"], "cannot read missing.png"),
+])
+def test_usage_and_file_errors_exit_1_with_one_line(args, message):
+    r = viewer(*args)
+    assert (r.code, r.err, r.heads) == (1, f"viewer: {message}\n", [])
+
+
+def test_help_prints_the_usage_and_exits_0():
+    r = viewer("--help")
+    assert r.code == 0 and r.text.startswith("usage: viewer [--mode text|canvas|mask] [--rows N] <image>\n")
+
+
+def test_sniff_reads_png_gif_and_jpeg_sizes():
+    assert module.sniff(PNG) == (320, 160)
+    assert module.sniff(b"GIF89a\x40\x01\xa0\x00" + b"\x00" * 8) == (320, 160)
+    jpeg = b"\xff\xd8" + b"\xff\xe0\x00\x04ab" + b"\xff\xc0\x00\x11\x08\x00\xa0\x01\x40" + b"\x00" * 12
+    assert module.sniff(jpeg) == (320, 160)
+    assert module.sniff(b"<svg/>") is None
+
+
+def test_a_rebuild_draws_again_in_place_and_a_resume_at_the_cursor(monkeypatch, photo):
+    run_ = InProcess(monkeypatch, "viewer.py", str(photo))
+    run_.wait_for("bl;k=1;v=2")
+    run_.event(2, "size", {"width": 320, "height": 160})
+    first = run_.wait_for("dr;k=1;t=1")
+    run_.lapse()  # the old picture is still there: move up over it
+    second = run_.wait_for("dr;k=2;t=1", first)
+    assert "\r\x1b[20A" in run_.screen.raw[first:second]
+    run_.resume()  # after Ctrl+Z it is gone, and the shell printed below it: draw at the cursor
+    third = run_.wait_for("dr;k=3;t=1", second)
+    assert "\x1b[20A" not in run_.screen.raw[second:third]
+    run_.event(1, "drawn", {})
+    assert run_.finish() == 0

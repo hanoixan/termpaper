@@ -64,6 +64,11 @@ def test_heartbeats_go_and_the_text_around_them_joins_with_crs_before_lf_as_one(
     assert transcript(raw) == [("text", "a\r\nb\r\n"), ("msg", "dr", (("k", "1"), ("t", "1")), None), ("text", "c")]
 
 
+def test_quiet_is_the_raw_output_without_heartbeats():
+    raw = "a" + msg("hb;k=1") + "b" + msg("dr;k=1;t=1") + msg("hb;k=Zz9Yy8") + "c"
+    assert Result(raw, 0, "", []).quiet == "ab" + msg("dr;k=1;t=1") + "c"
+
+
 def test_scope_keys_and_cache_tokens_are_named_not_compared():
     raw = (msg("sc;k=4fT0bQ;h;bc=AAAABBBBCCCCDDDDEEEEFF") + msg("sc;k=Zz9Yy8") + msg("c;k=Zz9Yy8;i=0;h=1:" + b64(b"x"))
            + msg("sc;k=1;x"))
