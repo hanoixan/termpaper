@@ -19,6 +19,8 @@ from termpaper import Termpaper
 PAGES = Path(__file__).resolve().parent / "pages"
 FLAGS = ("r", "c", "cw", "ch", "dpr")  # asked of the terminal (mq): the pane in cells, a cell in CSS pixels
 MAX_CANVAS = 4096                      # largest canvas side (RFC 9.2)
+CELL = {"cw": 8.0, "ch": 16.0, "dpr": 1.0}  # a cell's size when the terminal gives none usable (cell)
+LOTS = 1e9                             # the most rows or columns fit gives, so C's int holds them
 PAGE_KEYS = {"ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right"}
 ARROWS = {"A": "up", "B": "down", "C": "right", "D": "left"}
 
@@ -43,8 +45,9 @@ def write(text: str) -> None:
 
 
 def fail(program: str, message: str) -> int:
-    """A usage or file error: one line on stderr; the exit status is 1."""
-    print(f"{program}: {message}", file=sys.stderr)
+    """A usage or file error: one line on stderr; the exit status is 1. The message is made printable,
+    since it may carry text from the command line."""
+    print(f"{program}: {printable(message)}", file=sys.stderr)
     return 1
 
 
@@ -72,8 +75,11 @@ def ascii_only(text: str) -> str:
 
 def printable(text: str) -> str:
     """Text from outside (a file name, a page's message) made safe to print: each C0 control, DEL and C1
-    control is "?", so it cannot start an escape sequence; other characters are kept."""
-    return "".join("?" if ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F else ch for ch in text)
+    control is "?", so it cannot start an escape sequence, and so is each lone surrogate (on POSIX, a
+    byte of the command line that was not UTF-8 comes as U+DC80..U+DCFF); other characters are kept. As
+    ex_printable, which makes each byte that is not UTF-8 one "?"."""
+    return "".join("?" if ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F or 0xD800 <= ord(ch) <= 0xDFFF else ch
+                   for ch in text)
 
 
 def rnd(x: float) -> int:
@@ -86,27 +92,35 @@ def pixels(cells: int, size: float, dpr: float) -> int:
     return min(MAX_CANVAS, max(1, rnd(cells * size * dpr)))
 
 
+def cell(meta: dict, key: str) -> float:
+    """meta's cw, ch or dpr: CELL's when the terminal gave none, or one no terminal reports (not from
+    0.001 to 10000; so no size below divides by zero). As ex_cell."""
+    value = meta.get(key)
+    usable = isinstance(value, (int, float)) and not isinstance(value, bool) and 0.001 <= value <= 10000
+    return float(value) if usable else CELL[key]
+
+
 def canvas_size(cols: int, rows: int, meta: dict) -> tuple[int, int]:
-    """(width, height) in canvas pixels for cols x rows cells: both sides scaled by one factor, so that
-    neither is over MAX_CANVAS and the picture keeps its shape. The same expressions, in the same order,
-    as ex_canvas_size in common.h."""
-    w = cols * meta["cw"] * meta["dpr"]
-    h = rows * meta["ch"] * meta["dpr"]
+    """(width, height) in canvas pixels for cols x rows cells (each at least 1): both sides scaled by one
+    factor, so that neither is over MAX_CANVAS and the picture keeps its shape. The same expressions, in
+    the same order, as ex_canvas_size in common.h."""
+    w = cols * cell(meta, "cw") * cell(meta, "dpr")
+    h = rows * cell(meta, "ch") * cell(meta, "dpr")
     s = min(1.0, MAX_CANVAS / w, MAX_CANVAS / h)
     return min(MAX_CANVAS, max(1, rnd(w * s))), min(MAX_CANVAS, max(1, rnd(h * s)))
 
 
 def fit(width: int, height: int, meta: dict, rows: int | None = None, most: int | None = None) -> tuple[int, int]:
-    """(rows, cols) for a width x height picture: the pane's width at its aspect ratio, or `rows` tall
-    when given; at most `most` rows, and narrower then. The same expressions, in the same order, as
-    ex_fit in common.h."""
-    cols = meta["c"]
+    """(rows, cols) for a width x height picture (each at least 1): the pane's width at its aspect
+    ratio, or `rows` tall when given; at most `most` rows, and narrower then; never more than LOTS. The
+    same expressions, in the same order, as ex_fit in common.h."""
+    cw, ch, cols = cell(meta, "cw"), cell(meta, "ch"), max(1, meta.get("c") or 0)
     if rows is None:
-        rows = max(1, rnd(cols * meta["cw"] * height / (width * meta["ch"])))
+        rows = max(1, rnd(min(LOTS, cols * cw * height / (width * ch))))
         if most is None or rows <= most:
             return rows, cols
         rows = most
-    return rows, max(1, min(cols, rnd(rows * meta["ch"] * width / (height * meta["cw"]))))
+    return rows, max(1, min(cols, rnd(min(LOTS, rows * ch * width / (height * cw)))))
 
 
 def page_key(data) -> str:

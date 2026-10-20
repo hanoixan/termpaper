@@ -130,9 +130,10 @@ def show_canvas(tp, meta, name, data, mime, rows_wanted, masked: bool) -> str | 
         return f"the terminal did not decode {name}"
     if kind == "error":
         return f"cannot show {name}: {printable(string(value, 'message') or '')}"
-    width, height = int(number(value, "width")), int(number(value, "height"))
-    if width < 1 or height < 1:
+    width, height = number(value, "width"), number(value, "height")
+    if not (1 <= width < BIGGEST + 1 and 1 <= height < BIGGEST + 1):  # as sniff: no picture is bigger
         return f"the terminal did not decode {name}"
+    width, height = int(width), int(height)
     rows, cols = fit(width, height, meta, rows_wanted, MOST_ROWS)
     tp.canvas(1, page("viewer", probe=False), *canvas_size(cols, rows, meta))
     tp.blob(1, "image", data, mime)

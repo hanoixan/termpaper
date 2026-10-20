@@ -75,6 +75,33 @@ def test_names_and_text():
     assert _shared.wants_help(["x", "-h"]) and not _shared.wants_help(["x"])
 
 
+def test_printable_turns_bytes_that_were_not_utf8_into_question_marks():
+    # On POSIX, argv bytes that are not UTF-8 come as U+DC80..U+DCFF (surrogateescape); C's
+    # ex_printable makes each such byte one "?", and so does this.
+    name = b"a\xff\xe2\x82b\xc2\x85\xed\xa0\x80.png".decode("utf-8", "surrogateescape")
+    assert _shared.printable(name) == "a???b????.png"
+    assert _shared.printable("\ud800x\udfff") == "?x?"  # any lone surrogate: it cannot be written as UTF-8
+
+
+def test_fail_prints_its_message_safely(capsys):
+    assert _shared.fail("viewer", "unknown option --z\x1b[2J\x9b\udcff") == 1
+    assert capsys.readouterr().err == "viewer: unknown option --z?[2J??\n"
+
+
+@pytest.mark.parametrize("meta", [
+    {"c": 80}, {"c": 80, "cw": 0, "ch": -17, "dpr": 0}, {"c": 80, "cw": float("nan"), "ch": float("inf"), "dpr": None},
+])
+def test_fit_and_canvas_size_take_defaults_for_a_cell_size_that_is_missing_or_not_usable(meta):
+    defaults = {"c": 80, **_shared.CELL}
+    assert _shared.fit(320, 160, meta) == _shared.fit(320, 160, defaults) == (20, 80)
+    assert _shared.canvas_size(80, 20, meta) == _shared.canvas_size(80, 20, defaults) == (640, 320)
+
+
+def test_fit_keeps_sizes_within_what_c_can_hold():
+    assert _shared.fit(1, 100000, {"c": 2 ** 40, "cw": 10000, "ch": 0.001, "dpr": 1}) == (_shared.LOTS, 2 ** 40)
+    assert _shared.fit(100000, 1, {"c": 0, "cw": 0.001, "ch": 10000, "dpr": 1}, rows=1) == (1, 1)
+
+
 @pytest.mark.parametrize("data, key", [
     ({"key": "ArrowUp"}, "up"), ({"key": "ArrowRight"}, "right"), ({"key": "q"}, "q"), ({"key": " "}, " "),
     ({"key": "Shift"}, ""), ({"key": 3}, ""), (None, ""),
