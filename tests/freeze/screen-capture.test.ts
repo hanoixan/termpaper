@@ -279,6 +279,16 @@ describe('domHooks.whenShown', () => {
     expect(await settled(woken)).toBe(true);
   });
 
+  it('wakes, and lets go of its observer and listener, when the frame is removed before it is shown', async () => {
+    const removed = vi.spyOn(document, 'removeEventListener');
+    const { frame } = setup({ x: 0, y: 0, width: 0, height: 0 });
+    const woken = domHooks.whenShown(frame);
+    frame.parentElement!.remove(); // its pane closed: the observer reports nothing for a frame that never intersected
+    expect(await settled(woken)).toBe(true);
+    expect(observers[0].disconnected).toBe(true);
+    expect(removed).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  });
+
   it('wakes when the window is shown again (visibilitychange)', async () => {
     hidden = true;
     const { frame } = setup({ x: 0, y: 100, width: 800, height: 100 });

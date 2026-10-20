@@ -121,17 +121,23 @@ export const domHooks: ShownHooks = {
       // once it is; it never will be shown whole, so stop waiting and let the caller fail.
       const r = frame.getBoundingClientRect();
       const tooLarge = r.width > 0 && r.height > 0 && !domHooks.fits(frame);
-      if (!frame.isConnected || tooLarge || domHooks.shown(frame)) {
-        observer.disconnect();
-        document.removeEventListener('visibilitychange', check);
-        resolve();
-      }
+      if (!frame.isConnected || tooLarge || domHooks.shown(frame)) done();
+    };
+    const done = () => {
+      observer.disconnect();
+      removal.disconnect();
+      document.removeEventListener('visibilitychange', check);
+      resolve();
     };
     // Any change in how much of the frame is visible (scrolling, a tab shown, a resize) may make it whole,
     // and so may the window being shown again, which the observer does not report.
     const observer = new IntersectionObserver(check, { threshold: [0, 0.25, 0.5, 0.75, 0.99, 1] });
+    // Nor does it report a frame removed (rows trimmed, its pane or tab closed) that never intersected:
+    // without this the frame and its freeze would be held until the next visibilitychange.
+    const removal = new MutationObserver(() => { if (!frame.isConnected) done(); });
     document.addEventListener('visibilitychange', check);
     observer.observe(frame);
+    removal.observe(document, { childList: true, subtree: true });
   }),
 };
 
