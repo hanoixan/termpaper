@@ -241,10 +241,12 @@ def transcript(raw: str) -> list[tuple]:
     """What a program wrote, comparable between Python and C (spec 8): ("text", s) runs, with each run of
     CRs before an LF read as one CR LF (a bare LF stays as it is), and ("msg", cmd, fields, payload)
     messages. The fields are the head's (key, value) pairs in order, repeats kept (True for a flag). Parts
-    are joined, gzip undone, x payloads shown as sorted JSON, blob data as its length and hash; 6-character
-    scope keys read as KEY1, KEY2, ... and cache tokens (bc) as TOKEN1, ... by first appearance. A part
-    after the first must carry only the routing keys (k, and those of termpaper.wire.ROUTING) and p, or a
-    ("bad part", head) item says so; parts never finished end the transcript as ("unfinished", head).
+    are joined, gzip undone, x payloads compared as parsed JSON with object keys sorted (key order carries
+    no meaning to the page, and a number reads as its value: C's %.17g against Python's repr), blob data
+    as its length and hash; 6-character scope keys read as KEY1, KEY2, ... and cache tokens (bc) as
+    TOKEN1, ... by first appearance. A part after the first must carry only the routing keys (k, and those
+    of termpaper.wire.ROUTING) and p, or a ("bad part", head) item says so; parts never finished end the
+    transcript as ("unfinished", head).
     Heartbeats (hb) are left out, and the text on either side of one joins."""
     items: list[tuple] = []
     pending: list[str] = []
