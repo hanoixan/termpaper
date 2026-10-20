@@ -26,13 +26,21 @@ class StdinReader:
         self._stop = threading.Event()
         self._old_console_mode: int | None = None
         self._old_termios = None
+        self._lock = threading.Lock()  # start() and the thread's own check of _stop
+        self._running = False  # a thread is in _loop: it may be waiting for input while stopped
 
     def start(self) -> None:
-        if self._thread is not None:
-            return
-        self.reapply_raw_mode()
-        self._thread = threading.Thread(target=self._loop, daemon=True)
-        self._thread.start()
+        """Read stdin, in raw mode. Started again after stop(), the same thread carries on if it is still
+        waiting for input: a second would race it for stdin, and what one read into a buffered stdin
+        would stay in a buffer the other never sees."""
+        with self._lock:
+            self._stop.clear()
+            self.reapply_raw_mode()
+            if self._running:
+                return
+            self._running = True
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -123,11 +131,17 @@ class StdinReader:
 
     def _loop(self) -> None:
         state, header, frame = "text", "", []
-        while not self._stop.is_set():
+        while True:
+            with self._lock:  # with start(): a stop either ends this thread, or start() finds it running
+                if self._stop.is_set():
+                    self._running = False
+                    return
             ch = self._read_char()
             if ch is None:
                 continue
             if ch == "":
+                with self._lock:
+                    self._running = False
                 return
             if state == "frame":
                 if ch == "\x07":

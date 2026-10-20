@@ -1,8 +1,11 @@
 import base64
 import io
 import json
+import queue
 import secrets
+import threading
 
+import pytest
 from fake_terminal import FakeTerminal
 from termpaper import Termpaper
 from termpaper.blobs import blob_token
@@ -456,3 +459,120 @@ def test_a_rebuild_decides_whether_waiters_may_wake_under_the_consent_lock():
     tp._rebuild_wanted = Watched()
     tp._rebuild()
     assert owned and all(owned)
+
+
+class Typing:
+    """A stdin whose read(1) blocks until the test types a character ("" ends it)."""
+
+    def __init__(self):
+        self.chars = queue.Queue()
+
+    def read(self, n=1):
+        return self.chars.get()
+
+
+def test_on_input_reads_keys_without_a_scope():
+    keys = Typing()
+    term = FakeTerminal("n")
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(out=term, stdin=keys, heartbeat=None)
+    assert not tp.available and tp._reader is None  # refused: the reader stopped (its thread still waits)
+    got, done = [], threading.Event()
+
+    def typed(ch):
+        got.append(ch)
+        if len(got) == 2:
+            done.set()
+    tp.on_input(typed)
+    assert tp._reader is not None
+    keys.chars.put("a")
+    keys.chars.put("b")
+    assert done.wait(2)
+    assert got == ["a", "b"]
+    tp.close()
+    keys.chars.put("")
+
+
+def test_a_failed_rebuild_keeps_reading_keys():
+    term, tp = connect()
+    tp.on_input(lambda ch: None)
+    term.consent = "n"
+    tp._rebuild()
+    assert not tp.available and tp._reader is not None
+    tp.close()
+
+
+RAW_WITHOUT_A_SCOPE = r"""
+import atexit, sys, termios, threading
+sys.path.insert(0, sys.argv[1])
+
+def mode():
+    lflag = termios.tcgetattr(0)[3]
+    return "COOKED" if lflag & termios.ICANON and lflag & termios.ECHO else "RAW"
+atexit.register(lambda: print("AT EXIT", mode(), flush=True))  # registered first: runs after the client's
+from termpaper import Termpaper
+tp = Termpaper(heartbeat=None)  # nothing answers the handshake: no scope
+quit = threading.Event()
+tp.on_input(lambda ch: ch == "q" and quit.set())
+print("READY", tp.available, mode(), flush=True)
+while not quit.wait(0.05):
+    pass
+"""
+
+
+@pytest.mark.parametrize("key", ["\x03", "q"], ids=["ctrl_c", "exit_without_close"])
+def test_raw_mode_without_a_scope_is_given_back_on_ctrl_c_and_on_an_exit_without_close(key):
+    import os
+    import re
+    import select
+    import signal
+    import sys
+    import time
+    from pathlib import Path
+
+    if sys.platform == "win32":
+        pytest.skip("a pty")
+    import pty
+
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.execv(sys.executable, [sys.executable, "-c", RAW_WITHOUT_A_SCOPE, src])
+        finally:
+            os._exit(127)
+    seen = ""
+
+    def read_until(pattern, timeout=10.0):
+        nonlocal seen
+        deadline = time.monotonic() + timeout
+        while not re.search(pattern, seen):
+            left = deadline - time.monotonic()
+            assert left > 0, f"no {pattern!r} in {seen!r}"
+            if select.select([fd], [], [], left)[0]:
+                try:
+                    data = os.read(fd, 4096)
+                except OSError:
+                    data = b""
+                if not data:
+                    break
+                seen += data.decode("latin-1")
+        return re.search(pattern, seen)
+
+    try:
+        assert read_until(r"READY False RAW"), seen
+        os.write(fd, key.encode())
+        assert read_until(r"AT EXIT (\w+)").group(1) == "COOKED", seen
+        _, status = os.waitpid(pid, 0)
+        pid = 0
+        # Ctrl+C: an uncaught KeyboardInterrupt ends Python by SIGINT, after its atexit functions.
+        assert os.WIFEXITED(status) or os.WTERMSIG(status) == signal.SIGINT, status
+    finally:
+        if pid:
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+        os.close(fd)

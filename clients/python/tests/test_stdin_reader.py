@@ -132,3 +132,32 @@ def test_windows_raw_mode_without_vt_input_still_turns_line_input_and_echo_off(m
     assert kernel32.mode == original & ~0x6, hex(kernel32.mode)
     reader._restore()
     assert kernel32.mode == original
+
+
+def test_a_stopped_reader_started_again_carries_on_with_its_waiting_thread():
+    import queue
+    import threading
+    chars = queue.Queue()
+    reading = threading.Event()
+
+    class Typing:
+        def read(self, n=1):
+            reading.set()
+            return chars.get()
+
+    got = []
+    reader = StdinReader(lambda body: None, stdin=Typing(), on_text=got.append)
+    reader.start()
+    first = reader._thread
+    assert reading.wait(2)  # stopped before its first read, a thread ends instead, and start() makes another
+    reader.stop()
+    reader.start()  # before any input: the first thread is still waiting in read()
+    assert reader._thread is first
+    chars.put("a")
+    chars.put("")
+    first.join(2)
+    assert got == ["a"] and not first.is_alive()
+    reader.start()  # it ended at the end of input: a new thread
+    assert reader._thread is not first
+    chars.put("")
+    reader._thread.join(2)

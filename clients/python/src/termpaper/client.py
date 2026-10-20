@@ -129,6 +129,7 @@ class Termpaper:
         self._rows_owed = 0  # rows of content held back for a replay; line feeds if no scope opens
         self._stop_deferred: list[bool] = []  # popped (atomically) by whoever stops the job
         self._reader: StdinReader | None = None
+        self._idle_reader: StdinReader | None = None  # stopped when no scope opened; started again for on_input
         self._blobs: dict[tuple[int, str], BlobSource] = {}
         self._held: set[str] = set()  # hashes the terminal holds under our token (bh, and what we sent since)
         # (name, hash) pairs whose last bl was the answer to a be, in this scope
@@ -450,10 +451,10 @@ class Termpaper:
             self.available = False
             with self._blob_lock:
                 self._held = set()
-            # No Termpaper, or refused: give the terminal back to the program's fallback.
-            if self._reader is not None:
+            # No Termpaper, or refused: give the terminal back to the program's fallback, unless it reads keys.
+            if self._reader is not None and self._input_cb is None:
                 self._reader.stop()
-                self._reader = None
+                self._idle_reader, self._reader = self._reader, None
             return
         bh = keys.get("bh")
         with self._blob_lock:
@@ -839,7 +840,9 @@ class Termpaper:
 
     def _ensure_reader(self) -> None:
         if self._reader is None:
-            self._reader = StdinReader(self._frame, stdin=self._stdin, on_text=self._text)
+            # The reader a failed handshake stopped, if any: its thread may still be waiting for input.
+            self._reader = self._idle_reader or StdinReader(self._frame, stdin=self._stdin, on_text=self._text)
+            self._idle_reader = None
             self._reader.start()
 
     def _handle(self) -> str:
@@ -864,11 +867,14 @@ class Termpaper:
             pending[0].set()
 
     def on_input(self, fn: Callable[[str], None] | None) -> None:
-        """Receive each character the terminal sends outside Termpaper messages (for example
-        mouse reports a program turned on), one at a time. None stops. `fn` runs on the reader
-        thread, which reads the terminal's replies too: keep it quick and never block in it
-        (hand work to another thread). An exception it raises is printed and the reader goes on."""
+        """Receive each character the terminal sends outside Termpaper messages (keys typed, or mouse
+        reports a program turned on), one at a time. Setting a function also keeps stdin read, in raw
+        mode, with or without a scope (no Termpaper, consent denied), until close(); None stops. `fn`
+        runs on the reader thread, which reads the terminal's replies too: keep it quick and never block
+        in it (hand work to another thread). An exception it raises is printed and the reader goes on."""
         self._input_cb = fn
+        if fn is not None and not self._closed:
+            self._ensure_reader()
 
     def _text(self, ch: str) -> None:
         fn = self._input_cb
