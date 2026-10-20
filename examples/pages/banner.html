@@ -1,0 +1,55 @@
+<script>
+// The banner's font (examples/README.md; banner.py, banner.c): printable ASCII in a 3 x 6 pixel face.
+// FONT has 6 digits per glyph, from code point 32 on, one per pixel row, bit 4 the left pixel; banner.py and
+// gen_pages.py (for banner.c) read it from this line, for the letters' widths and the block-character
+// fallback, so keep it on one line. A glyph is 1-3 pixels wide and a pixel of space: 2-4 cells, a pixel per
+// cell across and two per cell down. The atlas has a slot of 4 x CONFIG.height cells per glyph, 16 slots a
+// row, each cell CONFIG.cell[0] x CONFIG.cell[1] canvas pixels. The program cuts a tinted texture (tn) from
+// each slot, so the alpha drawn here is coverage, painted in each cell's foreground colour.
+// It draws at once, with no waiting: the banner's scope is output-only and ends as soon as the letters are
+// printed, so the canvas freezes (l=f) on the first frame the terminal takes.
+const FONT = '000000444040550000575750767370512450252530440000244420422240052500027200000044007000000040112440755570262270717470713170557110747170747570711220757570757170040400040440124210070700421240713020257430257550656560344430655560746470746440345530557550722270111520556550444470577550655550255520656440255630656550342160722220555570555520557750552550552220712470644460442110622260250000000070420000035530465560034430135530025630127220035316465550404440202224456650444440067550065550025520065564035531056440036160272210055530055520055750052250055316072470326230444444623260036000';
+(() => {
+  const CONFIG = window.CONFIG || {};
+  const H = CONFIG.height || 3;
+  const [U, V] = CONFIG.cell || [8, 16];
+  const STYLE = CONFIG.style || 'block';
+  const ROWS = 2 * H;  // pixel rows: two per cell row; the face's 6 rows repeat to fill them
+  const on = (k, x, q) => x >= 0 && x < 3 && q >= 0 && q < ROWS
+    && (((FONT.charCodeAt(k * 6 + Math.floor(q * 6 / ROWS)) - 48) >> (2 - x)) & 1) === 1;
+  termpaper.canvas.then((c) => {
+    const g = c.getContext('2d');
+    const t = Math.max(1, Math.round(U / 5));  // the outline's width, and the shadow's offset
+    g.clearRect(0, 0, c.width, c.height);
+    for (let k = 0; k < 95; k++) {
+      const ox = (k % 16) * 4 * U, oy = Math.floor(k / 16) * H * V;
+      const box = (x, q) => {
+        const top = oy + Math.round(q * V / 2);
+        return [ox + x * U, top, U, oy + Math.round((q + 1) * V / 2) - top];
+      };
+      if (STYLE === 'shadow') {
+        g.fillStyle = 'rgba(255,255,255,0.4)';
+        for (let q = 0; q < ROWS; q++) for (let x = 0; x < 3; x++) {
+          if (!on(k, x, q)) continue;
+          const [bx, by, bw, bh] = box(x, q);
+          g.fillRect(bx + t, by + t, bw, bh);
+        }
+      }
+      g.fillStyle = '#fff';
+      for (let q = 0; q < ROWS; q++) for (let x = 0; x < 3; x++) {
+        if (!on(k, x, q)) continue;
+        const [bx, by, bw, bh] = box(x, q);
+        if (STYLE !== 'outline') {
+          g.fillRect(bx, by, bw, bh);
+          continue;
+        }
+        if (!on(k, x, q - 1)) g.fillRect(bx, by, bw, t);
+        if (!on(k, x, q + 1)) g.fillRect(bx, by + bh - t, bw, t);
+        if (!on(k, x - 1, q)) g.fillRect(bx, by, t, bh);
+        if (!on(k, x + 1, q)) g.fillRect(bx + bw - t, by, t, bh);
+      }
+    }
+    termpaper.invalidate();
+  });
+})();
+</script>
