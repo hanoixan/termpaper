@@ -540,6 +540,73 @@ def test_on_input_starts_the_reader_under_the_lock_close_takes():
     keys.chars.put("")
 
 
+def test_on_input_none_without_a_scope_stops_the_reader_and_on_input_starts_it_again():
+    # As C's termpaper_on_input(tp, NULL): with no scope, None gives the terminal back.
+    keys = Typing()
+    term = FakeTerminal("n")
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(out=term, stdin=keys, heartbeat=None)
+    tp.on_input(lambda ch: None)
+    reader = tp._reader
+    tp.on_input(None)
+    assert tp._reader is None and tp._idle_reader is reader and reader._stop.is_set()
+    got, done = [], threading.Event()
+
+    def typed(ch):
+        got.append(ch)
+        done.set()
+    tp.on_input(typed)
+    assert tp._reader is reader and not reader._stop.is_set()
+    keys.chars.put("a")
+    assert done.wait(2) and got == ["a"]
+    tp.close()
+    keys.chars.put("")
+
+
+def test_on_input_none_in_a_scope_keeps_the_reader():
+    term, tp = connect()
+    tp.on_input(lambda ch: None)
+    reader = tp._reader
+    tp.on_input(None)
+    assert tp._reader is reader and not reader._stop.is_set()
+    tp.close()
+
+
+def test_on_input_none_without_a_scope_gives_the_console_its_mode_back(monkeypatch):
+    # Windows: a console whose mode a fake kernel32 keeps; stdin is the terminal (no test stream).
+    from test_stdin_reader import FakeKernel32
+    from termpaper.stdin_reader import StdinReader
+
+    original = 0x1F7 & ~0x200
+    kernel32 = FakeKernel32(original)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr("ctypes.windll", type("WinDLL", (), {"kernel32": kernel32})(), raising=False)
+    chars = queue.Queue()
+    monkeypatch.setattr(StdinReader, "_read_char", lambda self: chars.get())
+    term = FakeTerminal("n")
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(out=term, heartbeat=None)
+    assert kernel32.mode == original  # refused: given back
+    tp.on_input(lambda ch: None)
+    assert kernel32.mode & 0x6 == 0, "raw while keys are read"
+    tp.on_input(None)
+    assert kernel32.mode == original, "on_input(None) left the console raw"
+    got, done = [], threading.Event()
+
+    def typed(ch):
+        got.append(ch)
+        done.set()
+    tp.on_input(typed)
+    assert kernel32.mode & 0x6 == 0, "on_input again left the console cooked"
+    chars.put("a")
+    assert done.wait(2) and got == ["a"]
+    tp.close()
+    assert kernel32.mode == original
+    chars.put("")
+
+
 EXIT_SIGNALS = ("SIGTERM", "SIGHUP", "SIGQUIT")
 
 
@@ -597,14 +664,14 @@ while not quit.wait(0.05):
 class RawChild:
     """RAW_WITHOUT_A_SCOPE on a pty: its output, and its terminal's mode as seen from outside."""
 
-    def __init__(self, handler="-"):
+    def __init__(self, handler="-", script=RAW_WITHOUT_A_SCOPE):
         import pty
 
         src = str(Path(__file__).resolve().parents[1] / "src")
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             try:
-                os.execv(sys.executable, [sys.executable, "-c", RAW_WITHOUT_A_SCOPE, src, handler])
+                os.execv(sys.executable, [sys.executable, "-c", script, src, handler])
             finally:
                 os._exit(127)
         self.seen = ""
@@ -711,3 +778,50 @@ def test_a_program_handler_set_before_open_still_runs_with_the_terminal_given_ba
     finally:
         child.close()
 
+
+
+MENU_THEN_LINE = r"""
+import sys, termios, threading
+sys.path.insert(0, sys.argv[1])
+
+def mode():
+    lflag = termios.tcgetattr(0)[3]
+    return "COOKED" if lflag & termios.ICANON and lflag & termios.ECHO else "RAW"
+from termpaper import Termpaper
+tp = Termpaper(heartbeat=None)  # nothing answers the handshake: no scope
+menu = threading.Event()
+tp.on_input(lambda ch: menu.set())
+print("READY", tp.available, mode(), __import__("os").ttyname(0), flush=True)
+menu.wait()
+tp.on_input(None)
+print("STOPPED", mode(), flush=True)
+print("LINE", repr(sys.stdin.readline()), flush=True)
+again = threading.Event()
+tp.on_input(lambda ch: again.set())
+print("AGAIN", mode(), flush=True)
+again.wait()
+print("KEYS AGAIN", flush=True)
+tp.close()
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a pty")
+def test_on_input_none_without_a_scope_gives_the_terminal_back_for_a_line():
+    child = RawChild(script=MENU_THEN_LINE)
+    try:
+        child.ready()
+        os.write(child.fd, b"m")  # a menu key
+        assert child.read_until(r"STOPPED (\w+)").group(1) == "COOKED", child.seen
+        assert child.mode() == "COOKED"
+        # The stopped reader takes nothing more: the whole line reaches the program.
+        os.write(child.fd, b"xhello\n")
+        assert child.read_until(r"LINE '(\w*)\\n'").group(1) == "xhello", child.seen
+        assert child.read_until(r"AGAIN (\w+)").group(1) == "RAW", child.seen
+        assert child.mode() == "RAW"
+        os.write(child.fd, b"k")
+        assert child.read_until(r"KEYS AGAIN"), child.seen
+        status = child.wait()
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+        assert child.mode() == "COOKED"
+    finally:
+        child.close()

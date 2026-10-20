@@ -926,13 +926,19 @@ class Termpaper:
     def on_input(self, fn: Callable[[str], None] | None) -> None:
         """Receive each character the terminal sends outside Termpaper messages (keys typed, or mouse
         reports a program turned on), one at a time. Setting a function also keeps stdin read, in raw
-        mode, with or without a scope (no Termpaper, consent denied), until close(); None stops. `fn`
+        mode, with or without a scope (no Termpaper, consent denied), until close(); None stops, and
+        with no handshake scope open gives the terminal back (cooked stdin), as C does. `fn`
         runs on the reader thread, which reads the terminal's replies too: keep it quick and never block
         in it (hand work to another thread). An exception it raises is printed and the reader goes on."""
         self._input_cb = fn
         with self._lock:  # with close(): it either finds this reader to stop, or this finds it closed
             if fn is not None and not self._closed:
                 self._ensure_reader()
+            elif (fn is None and (not self.interactive or self._k is None) and self._reader is not None
+                  and self._opening is None and not self._rebuilding):  # not while a reopen waits for its reply
+                # As a failed handshake does: parked, its thread may still be waiting for input.
+                self._reader.stop()
+                self._idle_reader, self._reader = self._reader, None
 
     def _text(self, ch: str) -> None:
         fn = self._input_cb

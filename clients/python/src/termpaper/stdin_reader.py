@@ -8,14 +8,18 @@ otherwise take their input from their pages.
 """
 from __future__ import annotations
 
+import codecs
 import ctypes
+import io
 import os
+import select
 import sys
 import threading
 import time
 from typing import Callable
 
 HEADER = "1338;"
+POLL_S = 0.05  # POSIX: how long a read waits before it looks at stop() again
 
 
 class StdinReader:
@@ -29,6 +33,8 @@ class StdinReader:
         self._old_termios = None
         self._lock = threading.Lock()  # start() and the thread's own check of _stop
         self._running = False  # a thread is in _loop: it may be waiting for input while stopped
+        self._decoder = None  # POSIX: bytes from the descriptor to characters
+        self._decoded = ""  # characters decoded and not yet returned
 
     def start(self) -> None:
         """Read stdin, in raw mode. Started again after stop(), the same thread carries on if it is still
@@ -148,10 +154,33 @@ class StdinReader:
                     return sys.stdin.read(1)
                 data = stream.read(1)
                 return data.decode("latin-1") if data else ""
-            return sys.stdin.read(1)
+            return self._read_posix()
         except (IOError, OSError):
             time.sleep(0.05)  # e.g. EIO while in the background
             return None
+
+    def _read_posix(self) -> str | None:
+        """A byte from the descriptor once it has one, a short wait at a time: a stopped reader takes
+        nothing more, so the program's own reads (input(), readline) get the whole line. Bytes are
+        decoded as sys.stdin decodes them. A stdin with no descriptor is read as it is."""
+        try:
+            fd = sys.stdin.fileno()
+        except (AttributeError, ValueError, io.UnsupportedOperation):
+            return sys.stdin.read(1)
+        if not self._decoded:
+            if not select.select([fd], [], [], POLL_S)[0]:
+                return None
+            data = os.read(fd, 1)
+            if not data:
+                return ""
+            if self._decoder is None:
+                encoding = getattr(sys.stdin, "encoding", None) or "utf-8"
+                self._decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
+            self._decoded = self._decoder.decode(data)
+            if not self._decoded:
+                return None  # the middle of a character
+        ch, self._decoded = self._decoded[0], self._decoded[1:]
+        return ch
 
     def _loop(self) -> None:
         try:

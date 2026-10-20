@@ -188,3 +188,30 @@ def test_a_reader_whose_thread_died_of_an_exception_starts_again():
     chars.put("")
     reader._thread.join(2)
     assert got == ["a"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the POSIX branch reads the descriptor")
+def test_a_stopped_reader_takes_nothing_more_and_characters_decode_whole(monkeypatch):
+    import threading
+    r, w = os.pipe()
+    stdin = open(r, encoding="utf-8")
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(StdinReader, "reapply_raw_mode", lambda self: None)
+    monkeypatch.setattr(StdinReader, "_restore", lambda self: None)
+    got, done = [], threading.Event()
+
+    def typed(ch):
+        got.append(ch)
+        done.set()
+    reader = StdinReader(lambda body: None, on_text=typed)
+    reader.start()
+    os.write(w, "\u00e9".encode())  # two bytes, one character
+    assert done.wait(2) and got == ["\u00e9"]
+    thread = reader._thread
+    reader.stop()
+    thread.join(2)
+    assert not thread.is_alive()
+    os.write(w, b"line\n")
+    assert stdin.readline() == "line\n"  # nothing taken by the stopped reader
+    stdin.close()
+    os.close(w)
