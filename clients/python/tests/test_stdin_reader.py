@@ -161,3 +161,30 @@ def test_a_stopped_reader_started_again_carries_on_with_its_waiting_thread():
     assert reader._thread is not first
     chars.put("")
     reader._thread.join(2)
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_reader_whose_thread_died_of_an_exception_starts_again():
+    import queue
+    chars = queue.Queue()
+    reads = []
+
+    class Breaks:
+        def read(self, n=1):
+            reads.append(n)
+            if len(reads) == 1:
+                raise RuntimeError("a stdin that broke")
+            return chars.get()
+
+    got = []
+    reader = StdinReader(lambda body: None, stdin=Breaks(), on_text=got.append)
+    reader.start()
+    first = reader._thread
+    first.join(2)
+    assert not first.is_alive()
+    reader.start()
+    assert reader._thread is not first
+    chars.put("a")
+    chars.put("")
+    reader._thread.join(2)
+    assert got == ["a"]

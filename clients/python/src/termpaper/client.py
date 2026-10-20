@@ -49,6 +49,10 @@ HEARTBEAT_S = 2.5
 REPLY_TIMEOUT_S = 2.0
 _SIGTSTP = getattr(signal, "SIGTSTP", None)  # None on Windows
 _SIGCONT = getattr(signal, "SIGCONT", None)  # None on Windows
+# Signals that end a program without atexit (a kill, a hangup, Ctrl+\): handled while raw (POSIX).
+# SIGINT is not among them: Python raises KeyboardInterrupt, and atexit gives the terminal back.
+_EXIT_SIGNALS = tuple(s for s in (getattr(signal, n, None) for n in ("SIGTERM", "SIGHUP", "SIGQUIT"))
+                      if s is not None)
 _LIFETIMES = ("f", "r")
 _now = time.monotonic  # the heartbeat clock; tests replace it
 WAIT_SLICE_S = 0.05  # blocking waits wake this often, so Ctrl+C is handled on Windows
@@ -122,6 +126,7 @@ class Termpaper:
         self._frame_owner: int | None = None
         self._tstp_installed = False
         self._tstp_previous: Any = None  # the program's SIGTSTP handler, given back at close()
+        self._exit_previous: dict[int, Any] | None = None  # the program's _EXIT_SIGNALS handlers, once taken
         self._cont_previous: Any = None  # and its SIGCONT handler
         self._opening: str | None = None  # the key of a handshake scope whose sc is out, until its reply is read
         self._opening_ended = False  # the SIGTSTP handler ended that scope (its reply was in)
@@ -397,6 +402,7 @@ class Termpaper:
         with self._lock:
             if self._reader is not None:
                 self._reader.stop()
+        self._give_back_exit_signals()  # after the stop: until then a kill still gives the terminal back
 
     @staticmethod
     def decode_drop(data: dict) -> tuple[str, bytes]:
@@ -844,6 +850,52 @@ class Termpaper:
             self._reader = self._idle_reader or StdinReader(self._frame, stdin=self._stdin, on_text=self._text)
             self._idle_reader = None
             self._reader.start()
+            if self._stdin is None:  # a terminal, not a test stream
+                self._take_exit_signals()
+
+    def _take_exit_signals(self) -> None:
+        """POSIX, main thread: while open, a kill, a hangup or a quit (SIGQUIT) gives the terminal back
+        before the program's handler runs, or the default action ends the program. Signals the program
+        ignores stay ignored."""
+        if (sys.platform == "win32" or self._exit_previous is not None
+                or threading.current_thread() is not threading.main_thread()):
+            return
+        self._exit_previous = {}
+        for sig in _EXIT_SIGNALS:
+            try:
+                previous = signal.getsignal(sig)
+                if previous == signal.SIG_IGN:
+                    continue  # nohup
+                signal.signal(sig, self._on_exit_signal)
+            except (ValueError, OSError, TypeError):
+                continue
+            self._exit_previous[sig] = previous
+
+    def _give_back_exit_signals(self) -> None:
+        """The program's handlers back, except where it set its own since."""
+        if not self._exit_previous or threading.current_thread() is not threading.main_thread():
+            return
+        taken, self._exit_previous = self._exit_previous, {}
+        for sig, previous in taken.items():
+            try:
+                if signal.getsignal(sig) == self._on_exit_signal:
+                    # None: the handler was not set from Python; the default is the nearest.
+                    signal.signal(sig, previous if previous is not None else signal.SIG_DFL)
+            except (ValueError, OSError, TypeError):
+                pass
+
+    def _on_exit_signal(self, signum, frame) -> None:
+        reader = self._reader
+        given_back = reader is not None and reader.restore_now()
+        previous = (self._exit_previous or {}).get(signum)
+        if callable(previous):
+            previous(signum, frame)  # may end the program (SystemExit: atexit runs close())
+            with self._lock:  # it returned: the program goes on, raw again (close() stops under _lock)
+                if given_back and not self._closed and self._reader is reader:
+                    reader.reapply_raw_mode()
+            return
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)  # ends the program, with the signal's status
 
     def _handle(self) -> str:
         self._handles += 1
@@ -873,8 +925,9 @@ class Termpaper:
         runs on the reader thread, which reads the terminal's replies too: keep it quick and never block
         in it (hand work to another thread). An exception it raises is printed and the reader goes on."""
         self._input_cb = fn
-        if fn is not None and not self._closed:
-            self._ensure_reader()
+        with self._lock:  # with close(): it either finds this reader to stop, or this finds it closed
+            if fn is not None and not self._closed:
+                self._ensure_reader()
 
     def _text(self, ch: str) -> None:
         fn = self._input_cb

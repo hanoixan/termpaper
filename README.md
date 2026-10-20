@@ -194,7 +194,7 @@ tp.run()
 | `on_input(fn)` | Calls `fn` with each character the terminal sends outside Termpaper messages (keys, or mouse reports the program turned on); `None` stops. While set, stdin is read in raw mode even without a scope, so a plain text fallback still gets keys. It runs on the reader thread: keep it quick and non-blocking |
 | `terminal_modes(on, off)` | Turns terminal modes on (for example mouse reporting, `"\x1b[?1000h\x1b[?1006h"`) for as long as the program runs: writes `on` now and `off` at `close()`. On POSIX it also writes `off` when the job is stopped (Ctrl+Z) and `on` again when it resumes, so the shell never gets the modes. (Ctrl+Z also ends the scope, for every program on POSIX; `fg` reopens it and rebuilds.) Call it from the main thread |
 | `run()` / `stop()` | Block until `stop()` or Ctrl+C |
-| `close()` | Ends the scope and restores the terminal (also run at exit) |
+| `close()` | Ends the scope and restores the terminal (also run at exit; on POSIX, SIGTERM, SIGHUP and SIGQUIT give the terminal back too, then run the program's own handler or end it) |
 | `status()` | The scope key, short id, and hash-check progress, for diagnostics |
 | `Termpaper.decode_drop(data)` | The name and bytes of a dropped file |
 

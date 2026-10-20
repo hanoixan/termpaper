@@ -1,9 +1,14 @@
 import base64
 import io
 import json
+import os
 import queue
+import re
 import secrets
+import sys
 import threading
+import time
+from pathlib import Path
 
 import pytest
 from fake_terminal import FakeTerminal
@@ -503,76 +508,193 @@ def test_a_failed_rebuild_keeps_reading_keys():
     tp.close()
 
 
+def test_on_input_starts_the_reader_under_the_lock_close_takes():
+    # close() stops the reader under _lock: on_input must check _closed and start it under _lock too,
+    # or a close() between the two leaves a raw reader running.
+    keys = Typing()
+    term = FakeTerminal("n")
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(out=term, stdin=keys, heartbeat=None)
+    with tp._lock:
+        setter = threading.Thread(target=tp.on_input, args=(lambda ch: None,))
+        setter.start()
+        setter.join(0.2)
+        assert tp._reader is None  # waiting for the lock
+    setter.join(2)
+    assert tp._reader is not None
+    tp.close()
+    keys.chars.put("")
+
+
+EXIT_SIGNALS = ("SIGTERM", "SIGHUP", "SIGQUIT")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_the_exit_signal_handlers_are_given_back_at_close_except_ones_set_since():
+    import signal
+
+    sigs = [getattr(signal, name) for name in EXIT_SIGNALS]
+    saved = {sig: signal.getsignal(sig) for sig in sigs}
+    try:
+        def program(*_):
+            pass
+
+        def later(*_):
+            pass
+        signal.signal(signal.SIGHUP, program)
+        signal.signal(signal.SIGQUIT, signal.SIG_IGN)  # nohup-style: left ignored
+        term, tp = connect()
+        tp._take_exit_signals()
+        assert signal.getsignal(signal.SIGTERM) == tp._on_exit_signal
+        assert signal.getsignal(signal.SIGHUP) == tp._on_exit_signal
+        assert signal.getsignal(signal.SIGQUIT) is signal.SIG_IGN
+        signal.signal(signal.SIGTERM, later)  # the program's own, set after open: kept
+        tp.close()
+        assert signal.getsignal(signal.SIGTERM) is later
+        assert signal.getsignal(signal.SIGHUP) is program
+        assert signal.getsignal(signal.SIGQUIT) is signal.SIG_IGN
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
+
+
 RAW_WITHOUT_A_SCOPE = r"""
-import atexit, sys, termios, threading
+import atexit, os, signal, sys, termios, threading
 sys.path.insert(0, sys.argv[1])
 
 def mode():
     lflag = termios.tcgetattr(0)[3]
     return "COOKED" if lflag & termios.ICANON and lflag & termios.ECHO else "RAW"
+if sys.argv[2] != "-":  # the program's own handler for that signal, set before the client opens
+    def program(signum, frame):
+        print("PROGRAM HANDLER", mode(), flush=True)
+    signal.signal(getattr(signal, sys.argv[2]), program)
 atexit.register(lambda: print("AT EXIT", mode(), flush=True))  # registered first: runs after the client's
 from termpaper import Termpaper
 tp = Termpaper(heartbeat=None)  # nothing answers the handshake: no scope
 quit = threading.Event()
-tp.on_input(lambda ch: ch == "q" and quit.set())
-print("READY", tp.available, mode(), flush=True)
+tp.on_input(lambda ch: quit.set() if ch == "q" else print("KEY", mode(), flush=True))
+print("READY", tp.available, mode(), os.ttyname(0), flush=True)
 while not quit.wait(0.05):
     pass
 """
 
 
-@pytest.mark.parametrize("key", ["\x03", "q"], ids=["ctrl_c", "exit_without_close"])
-def test_raw_mode_without_a_scope_is_given_back_on_ctrl_c_and_on_an_exit_without_close(key):
-    import os
-    import re
-    import select
-    import signal
-    import sys
-    import time
-    from pathlib import Path
+class RawChild:
+    """RAW_WITHOUT_A_SCOPE on a pty: its output, and its terminal's mode as seen from outside."""
 
-    if sys.platform == "win32":
-        pytest.skip("a pty")
-    import pty
+    def __init__(self, handler="-"):
+        import pty
 
-    src = str(Path(__file__).resolve().parents[1] / "src")
-    pid, fd = pty.fork()
-    if pid == 0:
-        try:
-            os.execv(sys.executable, [sys.executable, "-c", RAW_WITHOUT_A_SCOPE, src])
-        finally:
-            os._exit(127)
-    seen = ""
+        src = str(Path(__file__).resolve().parents[1] / "src")
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            try:
+                os.execv(sys.executable, [sys.executable, "-c", RAW_WITHOUT_A_SCOPE, src, handler])
+            finally:
+                os._exit(127)
+        self.seen = ""
+        self.slave = None
 
-    def read_until(pattern, timeout=10.0):
-        nonlocal seen
+    def read_until(self, pattern, timeout=10.0):
+        import select
+
         deadline = time.monotonic() + timeout
-        while not re.search(pattern, seen):
+        while not re.search(pattern, self.seen):
             left = deadline - time.monotonic()
-            assert left > 0, f"no {pattern!r} in {seen!r}"
-            if select.select([fd], [], [], left)[0]:
+            assert left > 0, f"no {pattern!r} in {self.seen!r}"
+            if select.select([self.fd], [], [], left)[0]:
                 try:
-                    data = os.read(fd, 4096)
+                    data = os.read(self.fd, 4096)
                 except OSError:
                     data = b""
                 if not data:
                     break
-                seen += data.decode("latin-1")
-        return re.search(pattern, seen)
+                self.seen += data.decode("latin-1")
+        return re.search(pattern, self.seen)
 
-    try:
-        assert read_until(r"READY False RAW"), seen
-        os.write(fd, key.encode())
-        assert read_until(r"AT EXIT (\w+)").group(1) == "COOKED", seen
-        _, status = os.waitpid(pid, 0)
-        pid = 0
-        # Ctrl+C: an uncaught KeyboardInterrupt ends Python by SIGINT, after its atexit functions.
-        assert os.WIFEXITED(status) or os.WTERMSIG(status) == signal.SIGINT, status
-    finally:
-        if pid:
+    def ready(self):
+        match = self.read_until(r"READY False RAW (\S+)")
+        assert match, self.seen
+        self.slave = os.open(match.group(1), os.O_RDWR | os.O_NOCTTY)  # kept open: its mode outlives the child
+
+    def mode(self):
+        import termios
+
+        lflag = termios.tcgetattr(self.slave)[3]
+        return "COOKED" if lflag & termios.ICANON and lflag & termios.ECHO else "RAW"
+
+    def wait(self):
+        _, status = os.waitpid(self.pid, 0)
+        self.pid = 0
+        return status
+
+    def close(self):
+        if self.pid:
             try:
-                os.kill(pid, 9)
+                os.kill(self.pid, 9)
             except ProcessLookupError:
                 pass
-            os.waitpid(pid, 0)
-        os.close(fd)
+            os.waitpid(self.pid, 0)
+        for fd in (self.fd, self.slave):
+            if fd is not None:
+                os.close(fd)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a pty")
+@pytest.mark.parametrize("key", ["\x03", "q"], ids=["ctrl_c", "exit_without_close"])
+def test_raw_mode_without_a_scope_is_given_back_on_ctrl_c_and_on_an_exit_without_close(key):
+    import signal
+
+    child = RawChild()
+    try:
+        child.ready()
+        os.write(child.fd, key.encode())
+        assert child.read_until(r"AT EXIT (\w+)").group(1) == "COOKED", child.seen
+        status = child.wait()
+        # Ctrl+C: an uncaught KeyboardInterrupt ends Python by SIGINT, after its atexit functions.
+        assert os.WIFEXITED(status) or os.WTERMSIG(status) == signal.SIGINT, status
+        assert child.mode() == "COOKED"
+    finally:
+        child.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_raw_mode_without_a_scope_is_given_back_on_a_kill_or_a_hangup(name):
+    # These signals end Python without running atexit (a kill %1): the client's handler gives the
+    # terminal back first, then the default action ends the program with the signal's status.
+    import signal
+
+    sig = getattr(signal, name)
+    child = RawChild()
+    try:
+        child.ready()
+        assert child.mode() == "RAW"
+        os.kill(child.pid, sig)
+        status = child.wait()
+        assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == sig, status
+        assert child.mode() == "COOKED"
+    finally:
+        child.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_program_handler_set_before_open_still_runs_with_the_terminal_given_back():
+    import signal
+
+    child = RawChild("SIGTERM")
+    try:
+        child.ready()
+        os.kill(child.pid, signal.SIGTERM)
+        assert child.read_until(r"PROGRAM HANDLER (\w+)").group(1) == "COOKED", child.seen
+        os.write(child.fd, b"m")  # the handler returned: the program goes on, raw again
+        assert child.read_until(r"KEY (\w+)").group(1) == "RAW", child.seen
+        os.write(child.fd, b"q")
+        assert child.read_until(r"AT EXIT (\w+)").group(1) == "COOKED", child.seen
+        status = child.wait()
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+    finally:
+        child.close()
+

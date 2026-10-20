@@ -9,6 +9,7 @@ otherwise take their input from their pages.
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 import threading
 import time
@@ -110,6 +111,29 @@ class StdinReader:
             except (ImportError, OSError, ValueError):
                 pass
 
+    def restore_now(self) -> bool:
+        """From a signal handler (POSIX): the terminal's mode from before raw mode back at once, if this
+        process is in the terminal's foreground (from the background, tcsetattr would stop it).
+        True if it was given back."""
+        if self._stdin is not None or sys.platform == "win32" or self._old_termios is None:
+            return False
+        try:
+            import termios
+        except ImportError:
+            return False
+        try:
+            fd = sys.stdin.fileno()
+            try:
+                foreground = os.tcgetpgrp(fd) == os.getpgrp()
+            except OSError:
+                foreground = True  # no controlling terminal: nothing to stop the process
+            if not foreground:
+                return False
+            termios.tcsetattr(fd, termios.TCSANOW, self._old_termios)
+            return True
+        except (termios.error, OSError, ValueError):
+            return False
+
     def _read_char(self) -> str | None:
         """One character; "" at end of input; None to try again."""
         if self._stdin is not None:
@@ -130,6 +154,14 @@ class StdinReader:
             return None
 
     def _loop(self) -> None:
+        try:
+            self._read_frames()
+        finally:  # however it ended (an exception too), start() makes a new thread
+            with self._lock:
+                if self._thread is threading.current_thread():  # not one start() made after a stop
+                    self._running = False
+
+    def _read_frames(self) -> None:
         state, header, frame = "text", "", []
         while True:
             with self._lock:  # with start(): a stop either ends this thread, or start() finds it running
@@ -140,8 +172,6 @@ class StdinReader:
             if ch is None:
                 continue
             if ch == "":
-                with self._lock:
-                    self._running = False
                 return
             if state == "frame":
                 if ch == "\x07":
