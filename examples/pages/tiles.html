@@ -1,0 +1,100 @@
+<script>
+// The roguelike's tiles (examples/README.md; rogue.py, rogue.c). The canvas is a grid of 16 x 12 tiles of
+// 16 x 16 art pixels, each art pixel CONFIG.scale canvas pixels. Slot k of the top six rows is the tile for
+// code point 32 + k, so a glyph run with u=32 (RFC 9.4) shows the map's ASCII as tiles; the bottom six rows
+// are the same tiles dimmed, for cells remembered but out of sight (a texture ignores SGR faint unless it is
+// tinted). A press on a tile says which it is (look); keys the page gets once a press has given it the
+// keyboard go to the program (key). Everything is drawn here, by code: there are no image files.
+(() => {
+  const S = (window.CONFIG && window.CONFIG.scale) || 1;
+  const T = 16;
+  const FLOOR = [58, 52, 48];
+  // A small hash for texture, so the same pixels are drawn every time.
+  const noise = (x, y, n) => (((x * 73856093) ^ (y * 19349663) ^ (n * 83492791)) >>> 0) % 7;
+  const shade = (c, k) => c.map((v) => Math.max(0, Math.min(255, Math.round(v * k))));
+  function floor(px) {
+    for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
+      px(x, y, shade(FLOOR, x === 0 || y === 0 ? 0.8 : 0.92 + noise(x, y, 1) * 0.03));
+    }
+  }
+  // An 8 x 8 sprite, doubled, over the floor: '.' shows the floor, other letters name colours.
+  function sprite(rows, colours) {
+    return (px) => {
+      floor(px);
+      rows.forEach((row, y) => [...row].forEach((ch, x) => {
+        if (ch === '.') return;
+        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) px(2 * x + dx, 2 * y + dy, colours[ch]);
+      }));
+    };
+  }
+  const TILES = {
+    '#': (px) => {  // stone bricks, four pixels high, offset every other row
+      for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
+        const row = Math.floor(y / 4);
+        const mortar = y % 4 === 3 || (x + (row % 2) * 4) % 8 === 7;
+        px(x, y, mortar ? [40, 36, 40] : shade([128, 104, 92], 0.85 + noise(x, y, 2) * 0.05));
+      }
+    },
+    '.': floor,
+    '+': (px) => {  // a wooden door in a dark frame
+      for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
+        px(x, y, x < 2 || x > 13 || y < 2 ? [60, 44, 30] : x % 4 === 1 ? [110, 70, 34] : [150, 96, 46]);
+      }
+      px(11, 9, [240, 210, 80]);
+      px(11, 10, [240, 210, 80]);
+    },
+    '>': (px) => {  // steps going down
+      floor(px);
+      for (let i = 0; i < 4; i++) for (let y = 2 + 3 * i; y < 5 + 3 * i; y++) for (let x = 2 + 3 * i; x < 14; x++) {
+        px(x, y, i % 2 ? [120, 120, 132] : [176, 176, 188]);
+      }
+    },
+    '~': (px) => {  // water, with a few highlights
+      for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
+        px(x, y, (x + 2 * (y % 4)) % 8 === 0 ? [120, 170, 240] : shade([32, 72, 168], 0.9 + noise(x, y, 3) * 0.03));
+      }
+    },
+    '@': sprite(['..hhhh..', '.hhhhhh.', '..ssss..', '..ssss..', '.bbbbbb.', 's.bbbb.s', '..b..b..', '.ll..ll.'],
+      { h: [230, 196, 72], s: [240, 200, 170], b: [72, 128, 224], l: [92, 60, 40] }),
+    'g': sprite(['g......g', '.gggggg.', '.geggeg.', '..gggg..', '.cccccc.', 'g.cccc.g', '..g..g..', '.gg..gg.'],
+      { g: [84, 172, 64], e: [250, 230, 60], c: [120, 80, 50] }),
+    'o': sprite(['.oooooo.', 'oeooooeo', 'oooooooo', 'o.t..t.o', 'aaaaaaaa', 'aaaaaaaa', '.oo..oo.', '.oo..oo.'],
+      { o: [156, 72, 60], e: [255, 240, 200], t: [245, 245, 235], a: [92, 92, 104] }),
+    'r': sprite(['........', '........', '...rrr..', '..rrrrr.', 'errrrrr.', '.rrrrrrt', '..r..r.t', '......tt'],
+      { r: [140, 122, 110], e: [220, 40, 40], t: [210, 150, 150] }),
+    '!': sprite(['...kk...', '...cc...', '...cc...', '..cppc..', '.cppppc.', '.cppppc.', '.cppppc.', '..cccc..'],
+      { k: [124, 82, 40], c: [200, 200, 224], p: [204, 60, 204] }),
+    '$': sprite(['........', '...yy...', '..yddy..', '..yyyy..', '.yyddyy.', '.yyyyyy.', 'yyddyyyy', 'yyyyyyyy'],
+      { y: [240, 200, 40], d: [180, 140, 20] }),
+    '?': sprite(['dddddddd', '.wwwwww.', '.wiiiiw.', '.wwwwww.', '.wiiwww.', '.wwwwww.', '.wiiiiw.', 'dddddddd'],
+      { d: [150, 120, 80], w: [236, 226, 190], i: [64, 64, 144] }),
+  };
+  window.addEventListener('pointerdown', (e) => {
+    const col = Math.floor(e.offsetX / (T * S)), row = Math.floor(e.offsetY / (T * S));
+    const k = (row % 6) * 16 + col;
+    if (col < 0 || col > 15 || row < 0 || row > 11 || k > 94) return;
+    termpaper.send('look', { ch: String.fromCharCode(32 + k), dim: row >= 6 });
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') return;  // the runtime gives the keyboard back to the terminal
+    e.preventDefault();
+    termpaper.send('key', { key: e.key });
+  });
+  termpaper.canvas.then((c) => {
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, c.width, c.height);
+    for (const [ch, paint] of Object.entries(TILES)) {
+      const slot = ch.charCodeAt(0) - 32;
+      for (const [rows, k] of [[0, 1], [6, 0.45]]) {
+        const ox = (slot % 16) * T * S, oy = (Math.floor(slot / 16) + rows) * T * S;
+        paint((x, y, colour) => {
+          const [r, gr, b] = shade(colour, k);
+          g.fillStyle = 'rgb(' + r + ',' + gr + ',' + b + ')';
+          g.fillRect(ox + x * S, oy + y * S, S, S);
+        });
+      }
+    }
+    termpaper.invalidate();
+  });
+})();
+</script>
