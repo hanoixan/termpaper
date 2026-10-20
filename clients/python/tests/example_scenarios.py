@@ -30,6 +30,11 @@ SCENARIOS.update({
     "viewer-strange-option": {"program": "viewer", "args": ["--z\x1b[2J\u009b", "{png}"], "steps": []},
     "viewer-strange-message": {"program": "viewer", "args": ["{png}"], "steps": [
         VIEWER_SIZE[0], ("event", 2, "error", {"message": "bad\x1b]0;owned\x07 café \u009b\b\f\r\n\t\\/\"\U0001F600"})]},
+    # A page's message is cut at 200 characters (MESSAGE_MOST), however it was escaped, in both.
+    "viewer-long-message": {"program": "viewer", "args": ["{png}"], "steps": [
+        VIEWER_SIZE[0], ("event", 2, "error", {"message": "a" * 190 + "é😀" * 30})]},
+    "viewer-longer-message": {"program": "viewer", "args": ["{png}"], "steps": [
+        VIEWER_SIZE[0], ("event", 2, "error", {"message": "😀" * 400})]},
     "viewer-huge-size": {"program": "viewer", "args": ["{png}"],
                          "steps": [VIEWER_SIZE[0], ("event", 2, "size", {"width": 100000.5, "height": float("inf")})]},
     "viewer-huge-width": {"program": "viewer", "args": ["{png}"],
@@ -45,3 +50,13 @@ if os.name != "nt":
     # Bytes that are not UTF-8 (Python reads them as U+DC80..U+DCFF): each prints as one "?".
     SCENARIOS["viewer-not-utf8-name"] = {"program": "viewer", "args": ["a\udcff\udce2\udc82b\udcc2\udc85.png"],
                                          "steps": []}
+    # Ctrl+C while it waits for consent, or for the terminal's sizes: it ends, with no fallback line.
+    VIEWER_INTERRUPT = ("signal", "SIGINT")
+    SCENARIOS.update({
+        "viewer-interrupt-consent": {"program": "viewer", "args": ["{png}"], "consent": "p",
+                                     "steps": [("until", "Waiting for you"), VIEWER_INTERRUPT]},
+        "viewer-interrupt-metadata": {"program": "viewer", "args": ["{png}"], "silent": ["mq"],
+                                      "steps": [("until", "mq;h=q1"), VIEWER_INTERRUPT]},
+        "viewer-text-interrupt-metadata": {"program": "viewer", "args": ["--mode", "text", "{png}"], "silent": ["mq"],
+                                           "steps": [("until", "mq;h=q1"), VIEWER_INTERRUPT]},
+    })

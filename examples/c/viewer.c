@@ -167,11 +167,10 @@ static char *show_text(termpaper_t *tp, const ex_meta *m, const char *name, cons
     return NULL;
 }
 
-/* The message of a page's error event, made printable: "cannot show NAME: MESSAGE". */
+/* A page's error event as the message: "cannot show NAME: MESSAGE". */
 static char *page_error(const char *name, const char *data) {
-    char reason[512];
-    if (!ex_json_string(data, "message", reason, sizeof reason)) reason[0] = '\0';
-    ex_printable(reason);
+    char reason[EX_MESSAGE_MOST * 4 + 1];
+    ex_page_message(data, reason, sizeof reason);
     return ex_strf("cannot show %s: %s", name, reason);
 }
 
@@ -289,7 +288,9 @@ int main(int argc, char **argv) {
     }
     ex_catch_interrupt();
     if (!ex_connect(strcmp(mode, "text") != 0, &tp, &m)) {
-        ex_printf("%s  %lu bytes  (this terminal cannot show pictures)\r\n", name, (unsigned long)len);
+        /* Ctrl+C while it waited ends it there (as KeyboardInterrupt in viewer.py) */
+        if (!ex_interrupted())
+            ex_printf("%s  %llu bytes  (this terminal cannot show pictures)\r\n", name, (unsigned long long)len);
     } else if (!strcmp(mode, "text")) {
         error = show_text(tp, &m, name, data, len, mime, rows_wanted);
     } else {

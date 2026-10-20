@@ -14,6 +14,7 @@ from pipe_terminal import differences, make_media, run_scenario  # noqa: E402
 
 
 def main() -> int:
+    sys.stdout.reconfigure(errors="backslashreplace")  # a difference may hold what the console cannot show
     failed = 0
     with tempfile.TemporaryDirectory() as folder:
         media = Path(folder)

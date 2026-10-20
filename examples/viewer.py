@@ -11,7 +11,7 @@ import base64
 import sys
 
 from _shared import (Inbox, ascii_only, basename, canvas_size, connect, extension, fail, fit, number, page,
-                     parse_rows, printable, setup_output, string, wants_help, write)
+                     page_message, parse_rows, printable, setup_output, wants_help, write)
 
 PROGRAM = "viewer"
 USAGE = (
@@ -129,7 +129,7 @@ def show_canvas(tp, meta, name, data, mime, rows_wanted, masked: bool) -> str | 
     if kind is None:
         return f"the terminal did not decode {name}"
     if kind == "error":
-        return f"cannot show {name}: {printable(string(value, 'message') or '')}"
+        return f"cannot show {name}: {page_message(value)}"
     width, height = number(value, "width"), number(value, "height")
     if not (1 <= width < BIGGEST + 1 and 1 <= height < BIGGEST + 1):  # as sniff: no picture is bigger
         return f"the terminal did not decode {name}"
@@ -154,7 +154,7 @@ def show_canvas(tp, meta, name, data, mime, rows_wanted, masked: bool) -> str | 
         elif kind == "drawn":
             break
         elif kind == "error":
-            return f"cannot show {name}: {printable(string(value, 'message') or '')}"
+            return f"cannot show {name}: {page_message(value)}"
         else:
             return f"the terminal did not draw {name}"
     write(info(name, (width, height), "mask" if masked else "canvas"))

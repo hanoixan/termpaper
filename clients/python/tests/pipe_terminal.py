@@ -10,6 +10,7 @@ import json
 import os
 import queue
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -76,9 +77,10 @@ class PipeTerminal(FakeTerminal):
     Everything for stdin goes through one writer thread, in order, so a reply made while the output is
     being read (under `changed`) never blocks on a full stdin pipe."""
 
-    def __init__(self, proc: subprocess.Popen | None, consent: str = "y"):
+    def __init__(self, proc: subprocess.Popen | None, consent: str = "y", silent=()):
         super().__init__(consent)
         self.proc = proc
+        self.silent = set(silent)  # commands it never answers (a terminal that stopped replying)
         self.raw = ""
         self.changed = threading.Condition()
         self._writes: queue.Queue = queue.Queue()
@@ -92,6 +94,12 @@ class PipeTerminal(FakeTerminal):
                 self.proc.stdin.flush()
             except (OSError, ValueError):
                 pass  # the program has exited
+
+    def _handle(self, body: str) -> None:
+        parsed = parse(body)
+        if parsed is not None and parsed[0] in self.silent:
+            return
+        super()._handle(body)
 
     def _reply(self, body: str) -> None:
         self.type("\x01" + "1338;" + body + "\x07")
@@ -142,13 +150,16 @@ class Result:
         return "".join(item[1] for item in self.items if item[0] == "text")
 
 
-def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = None, timeout: float = 20.0) -> Result:
-    """Run `command` against a PipeTerminal, take `steps`, and wait for it to exit."""
+def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = None, silent=(),
+        timeout: float = 20.0) -> Result:
+    """Run `command` against a PipeTerminal, take `steps`, and wait for it to exit. The terminal never
+    answers the commands in `silent`. A step ("signal", "SIGINT") sends the program that signal (POSIX:
+    Ctrl+C)."""
     env = dict(os.environ, PYTHONPATH=str(ROOT / "clients" / "python" / "src"), PYTHONIOENCODING="utf-8",
                PYTHONUNBUFFERED="1")
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             env=env, cwd=str(ROOT))
-    term = PipeTerminal(proc, consent)
+    term = PipeTerminal(proc, consent, silent)
     if meta is not None:
         term.meta = meta
     errors: list[bytes] = []
@@ -175,6 +186,8 @@ def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = 
                         if left <= 0:
                             raise AssertionError(f"never wrote {step[1]!r}; the end of its output: {term.raw[-1500:]!r}")
                         term.changed.wait(min(left, 0.1))
+            elif step[0] == "signal":
+                proc.send_signal(getattr(signal, step[1]))
             elif step[0] == "pause":
                 time.sleep(step[1])
             elif step[0] in ("keys", "event"):
@@ -342,4 +355,5 @@ def run_scenario(scenario: dict, language: str, media: Path) -> Result:
     files = {"{png}": str(media / "photo.png"), "{webm}": str(media / "clip.webm")}
     command = (python_command if language == "python" else c_command)(scenario["program"])
     args = [files.get(arg, arg) for arg in scenario["args"]]
-    return run(command + args, scenario.get("steps", ()), consent=scenario.get("consent", "y"), meta=scenario.get("meta"))
+    return run(command + args, scenario.get("steps", ()), consent=scenario.get("consent", "y"), meta=scenario.get("meta"),
+               silent=scenario.get("silent", ()))

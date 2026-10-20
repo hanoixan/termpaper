@@ -49,11 +49,6 @@ def test_fit_caps_the_rows_and_narrows():
     assert _shared.fit(640, 360, META, most=16) == (16, 58)
 
 
-def test_pixels_are_capped_at_4096():
-    assert _shared.pixels(80, 8.4, 1.25) == 840
-    assert _shared.pixels(500, 8.4, 1.25) == 4096
-
-
 def test_canvas_size_scales_both_sides_by_one_factor_to_fit_4096():
     meta = {"cw": 8.4, "ch": 17, "dpr": 1.25}
     assert _shared.canvas_size(80, 20, meta) == (840, 425)
@@ -81,6 +76,28 @@ def test_printable_turns_bytes_that_were_not_utf8_into_question_marks():
     name = b"a\xff\xe2\x82b\xc2\x85\xed\xa0\x80.png".decode("utf-8", "surrogateescape")
     assert _shared.printable(name) == "a???b????.png"
     assert _shared.printable("\ud800x\udfff") == "?x?"  # any lone surrogate: it cannot be written as UTF-8
+
+
+def test_a_page_message_is_printable_and_cut_at_200_characters():
+    assert _shared.page_message({"message": "a]0;x" + "😀" * 300}) == "a?]0;x?" + "😀" * 193
+    assert _shared.page_message({"message": 3}) == _shared.page_message(None) == ""
+
+
+def test_setup_output_writes_utf8_on_stdout_and_stderr(monkeypatch):
+    calls = {}
+
+    class Stream:
+        def __init__(self, name):
+            self.name = name
+
+        def reconfigure(self, **kwargs):
+            calls[self.name] = kwargs
+
+    monkeypatch.setattr(sys, "stdout", Stream("out"))
+    monkeypatch.setattr(sys, "stderr", Stream("err"))
+    _shared.setup_output()
+    assert calls == {"out": {"encoding": "utf-8", "newline": ""},
+                     "err": {"encoding": "utf-8", "errors": "backslashreplace"}}
 
 
 def test_fail_prints_its_message_safely(capsys):

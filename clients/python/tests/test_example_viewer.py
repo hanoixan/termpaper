@@ -235,3 +235,14 @@ def test_a_rebuild_draws_again_in_place_and_a_resume_at_the_cursor(monkeypatch, 
     assert "\x1b[20A" not in run_.screen.raw[second:third]
     run_.event(1, "drawn", {})
     assert run_.finish() == 0
+
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+
+
+@posix_only
+@pytest.mark.parametrize("wait, kwargs", [("Waiting for you", {"consent": "p"}), ("mq;h=q1", {"silent": ["mq"]})])
+def test_ctrl_c_while_it_waits_to_start_ends_it_with_no_fallback_line(photo, wait, kwargs):
+    r = viewer(photo, steps=[("until", wait), ("signal", "SIGINT")], **kwargs)
+    assert (r.code, r.err) == (0, "")
+    assert "cannot show pictures" not in r.text and r.heads[-1] == "sc;k=1;x"

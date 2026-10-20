@@ -20,6 +20,7 @@ PAGES = Path(__file__).resolve().parent / "pages"
 FLAGS = ("r", "c", "cw", "ch", "dpr")  # asked of the terminal (mq): the pane in cells, a cell in CSS pixels
 MAX_CANVAS = 4096                      # largest canvas side (RFC 9.2)
 CELL = {"cw": 8.0, "ch": 16.0, "dpr": 1.0}  # a cell's size when the terminal gives none usable (cell)
+MESSAGE_MOST = 200                     # characters of a page's message printed (page_message)
 LOTS = 1e9                             # the most rows or columns fit gives, so C's int holds them
 PAGE_KEYS = {"ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right"}
 ARROWS = {"A": "up", "B": "down", "C": "right", "D": "left"}
@@ -33,10 +34,14 @@ def page(name: str, **config) -> str:
 
 
 def setup_output() -> None:
-    """UTF-8 out, with line ends exactly as written: the programs write CR LF where the column matters."""
+    """UTF-8 out, with line ends exactly as written: the programs write CR LF where the column matters.
+    stderr in UTF-8 too, wherever it goes (as C writes it; what fail prints is always valid UTF-8)."""
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if reconfigure is not None:
         reconfigure(encoding="utf-8", newline="")
+    reconfigure = getattr(sys.stderr, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
 def write(text: str) -> None:
@@ -85,11 +90,6 @@ def printable(text: str) -> str:
 def rnd(x: float) -> int:
     """x >= 0 rounded half up, as (int)(x + 0.5) in C (Python's round() rounds half to even)."""
     return int(x + 0.5)
-
-
-def pixels(cells: int, size: float, dpr: float) -> int:
-    """Canvas pixels for `cells` cells of `size` CSS pixels, at most MAX_CANVAS."""
-    return min(MAX_CANVAS, max(1, rnd(cells * size * dpr)))
 
 
 def cell(meta: dict, key: str) -> float:
@@ -147,6 +147,12 @@ def string(data, key: str) -> str | None:
     """A string in a page event's data (as ex_json_string), or None."""
     value = data.get(key) if isinstance(data, dict) else None
     return value if isinstance(value, str) else None
+
+
+def page_message(data) -> str:
+    """The message of a page's error event ({"message": ...}), printable and cut at MESSAGE_MOST
+    characters (as ex_page_message); "" if none."""
+    return printable(string(data, "message") or "")[:MESSAGE_MOST]
 
 
 def connect(interactive: bool) -> tuple[Termpaper, dict | None]:

@@ -26,6 +26,9 @@
 
 #define EX_MAX_CANVAS 4096  /* largest canvas side (RFC 9.2) */
 #define EX_ITEMS 256        /* the inbox's size; more items than that waiting are dropped */
+#define EX_VALUE 4096       /* an item's value, cut at this less one byte: room for EX_MESSAGE_MOST
+                               characters however escaped (12 bytes for an escaped surrogate pair) */
+#define EX_MESSAGE_MOST 200 /* characters of a page's message printed (MESSAGE_MOST, ex_page_message) */
 #define EX_LOTS 1e9         /* the most rows or columns ex_fit gives, so an int holds them (LOTS) */
 #define EX_CELL_W 8.0       /* a cell's size when the terminal gives none usable (CELL, ex_cell) */
 #define EX_CELL_H 16.0
@@ -233,13 +236,6 @@ static inline void ex_ascii_only(char *text) {
 /* x >= 0 rounded half up (as _shared.rnd). */
 static inline int ex_round(double x) { return (int)(x + 0.5); }
 
-/* Canvas pixels for `cells` cells of `size` CSS pixels, 1 to EX_MAX_CANVAS (as _shared.pixels). */
-static inline int ex_pixels(int cells, double size, double dpr) {
-    double x = (double)cells * size * dpr;
-    int px = x < EX_MAX_CANVAS ? ex_round(x) : EX_MAX_CANVAS;
-    return px < 1 ? 1 : px > EX_MAX_CANVAS ? EX_MAX_CANVAS : px;
-}
-
 /* A cell size or dpr from mq, or `fallback` when the terminal gave none (0) or one no terminal reports
    (not from 0.001 to 10000), so no size below divides by zero (as _shared.cell). */
 static inline double ex_cell(double x, double fallback) { return x >= 0.001 && x <= 10000 ? x : fallback; }
@@ -408,10 +404,10 @@ static inline long ex_json_hex(const char *p) {
     return v;
 }
 
-/* A string (as _shared.string), its escapes undone, \uXXXX (and a surrogate pair) as UTF-8; a lone
-   surrogate, or \u0000, is one byte that is not UTF-8, so ex_printable prints it as '?', as printable
-   does. Cut at
-   cap - 1 bytes, at a character's end. 1, or 0 if absent or not a string. */
+/* A string (as _shared.string), its escapes undone: \uXXXX (and a surrogate pair) as UTF-8, and a lone
+   surrogate or \u0000 as one byte that is not UTF-8, so ex_printable prints it as '?' (as printable
+   does). Cut at cap - 1 bytes, at a character's end. 1, or 0 if absent or not a string; a string cut
+   short by the end of `json` (an ex_item's value ends at EX_VALUE - 1 bytes) counts, as far as it goes. */
 static inline int ex_json_string(const char *json, const char *name, char *out, size_t cap) {
     const char *v = ex_json_value(json, name);
     size_t n = 0;
@@ -450,7 +446,7 @@ static inline int ex_json_string(const char *json, const char *name, char *out, 
         n += (size_t)len;
     }
     out[n] = '\0';
-    return *v == '"';
+    return 1;
 }
 
 /* A key a page passed on ({"key": KeyboardEvent.key}), named as the programs name keys; "" for others (as
@@ -464,11 +460,30 @@ static inline void ex_page_key(const char *data, char *out, size_t cap) {
     if (strlen(key) == 1) snprintf(out, cap, "%s", key);
 }
 
+/* The message of a page's error event ({"message": ...}): printable, cut at EX_MESSAGE_MOST characters
+   (as _shared.page_message); "" if none. A cap of EX_MESSAGE_MOST * 4 + 1 bytes holds any. */
+static inline void ex_page_message(const char *data, char *out, size_t cap) {
+    static char text[EX_VALUE];
+    size_t n = 0;
+    int chars = 0;
+    if (cap == 0) return;
+    if (!ex_json_string(data, "message", text, sizeof text)) text[0] = '\0';
+    ex_printable(text);
+    for (const char *p = text; *p; p++) {
+        if ((*p & 0xC0) != 0x80 && chars++ == EX_MESSAGE_MOST) break;  /* at a character's first byte */
+        if (n + 1 >= cap) break;
+        out[n++] = *p;
+    }
+    out[n] = '\0';
+}
+
 /* ---- start-up ---------------------------------------------------------------------------------------- */
 
 /* Open a scope (a handshake one when interactive) and ask for the pane's size and its cell size (mq): 1 if
    content can show, 0 for the plain text fallback (no Termpaper, or consent denied). *tp stays open either
-   way (termpaper_on_input still reads keys); close it at the end. As _shared.connect. */
+   way (termpaper_on_input still reads keys); close it at the end. As _shared.connect. Ctrl+C while it
+   waits (call ex_catch_interrupt first): 0 with ex_interrupted() 1; then end without the fallback, as
+   KeyboardInterrupt ends the Python one. */
 static inline int ex_connect(int interactive, termpaper_t **tp_out, ex_meta *meta) {
     termpaper_metadata_t m;
     termpaper_t *tp = termpaper_open(interactive);
@@ -480,14 +495,15 @@ static inline int ex_connect(int interactive, termpaper_t **tp_out, ex_meta *met
         if (termpaper_available(tp) && termpaper_consent(tp) == 'p') {
             ex_write("Waiting for you to allow content (click Allow on the bar)...\r\n");
             /* The heartbeat hears the choice; on y the client opens a new scope and replays. */
-            while (termpaper_available(tp) && termpaper_consent(tp) == 'p') {
+            while (termpaper_available(tp) && termpaper_consent(tp) == 'p' && !ex_interrupted()) {
                 termpaper_poll(tp);
                 ex_sleep_ms(50);
             }
         }
-        if (!termpaper_available(tp) || termpaper_consent(tp) != 'y') return 0;
+        if (ex_interrupted() || !termpaper_available(tp) || termpaper_consent(tp) != 'y') return 0;
         if (termpaper_metadata(tp, "r,c,cw,ch,dpr", &m, 2.0) != 0) return 0;
     }
+    if (ex_interrupted()) return 0;  /* during the metadata wait, which ends within 2 s */
     meta->rows = m.rows;
     meta->cols = m.cols;
     meta->cw = m.cell_width;
@@ -499,8 +515,8 @@ static inline int ex_connect(int interactive, termpaper_t **tp_out, ex_meta *met
 /* ---- the inbox: keys, page events and redraws, in the order they came (as _shared.Inbox) ------------- */
 
 /* kind "key" (value: the key's name), "redraw" (flag: 1 when resuming), or a page event's kind (value: its
-   data as JSON, cut at 511 bytes). */
-typedef struct { char kind[16]; char value[512]; int flag; } ex_item;
+   data as JSON, cut at EX_VALUE - 1 bytes). */
+typedef struct { char kind[16]; char value[EX_VALUE]; int flag; } ex_item;
 typedef struct { ex_item items[EX_ITEMS]; int first, count, escape; } ex_inbox;
 
 static inline ex_inbox *ex_box(void) {
