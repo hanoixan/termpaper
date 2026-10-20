@@ -28,7 +28,7 @@ TILE = 16            # art pixels per tile side (tiles.html)
 ATLAS = (16, 12)     # the atlas in tiles: its canvas is ATLAS * TILE * scale pixels, at most MAX_CANVAS a side
 DEPTH = 1            # one level, but the status line shows the depth all the same (spec 3)
 MAX_HP = 12
-NAMES = {"#": "a wall", ".": "the floor", "+": "a door", ">": "stairs down", "~": "water", "@": "you",
+NAMES = {"#": "a wall", ".": "the floor", "+": "a door", ">": "stairs down", "~": "water", "@": "yourself",
          "g": "a goblin", "o": "an orc", "r": "a rat", "!": "a potion", "$": "some gold", "?": "a scroll",
          " ": "nothing"}
 COLOURS = {"#": "37", ".": "90", "+": "33", ">": "97", "~": "34", "@": "97", "g": "32", "o": "31", "r": "33",
@@ -116,14 +116,14 @@ class Game:
                     self.tiles[wy + 1][xx] = "~"
         for _ in range(3 + r.below(3)):
             kind = "gor"[r.below(3)]
-            cell = self.free_cell(away=True)
-            if cell:
-                self.monsters.append([kind, cell[0], cell[1], STRENGTH[kind][0]])
+            spot = self.free_cell(away=True)
+            if spot:
+                self.monsters.append([kind, spot[0], spot[1], STRENGTH[kind][0]])
         for _ in range(2 + r.below(2)):
             kind = "!$?"[r.below(3)]
-            cell = self.free_cell(away=False)
-            if cell:
-                self.items.append([kind, cell[0], cell[1]])
+            spot = self.free_cell(away=False)
+            if spot:
+                self.items.append([kind, spot[0], spot[1]])
 
     def corridor(self, x0: int, y0: int, x1: int, y1: int) -> None:
         if self.rng.below(2):
@@ -307,6 +307,25 @@ class Game:
         self.message = ("You remember: " if flag(data, "dim") is True else "You see: ") + NAMES[ch] + "."
 
 
+def status(game: Game) -> str:
+    """The first status line: in words when it fits the map's width, else short (at most 18 characters:
+    the gold is at most 42, the kills at most 5, so it fits the narrowest map, 20)."""
+    wide = f"HP {game.hp}/{MAX_HP}  Depth {DEPTH}  Gold {game.gold}  Kills {game.kills}"
+    return wide if len(wide) <= game.w else f"HP {game.hp}/{MAX_HP} D{DEPTH} ${game.gold} K{game.kills}"
+
+
+def fit_line(text: str, width: int) -> str:
+    """The message line, at most `width` characters: the whole sentences from its start that fit, else its
+    words that fit and "...", else its first width - 3 characters and "..."."""
+    if len(text) <= width:
+        return text
+    end = text.rfind(". ", 0, width + 1)
+    if end >= 0:
+        return text[:end + 1]
+    cut = text.rfind(" ", 0, width - 2)
+    return (text[:cut] if cut > 0 else text[:width - 3]) + "..."
+
+
 def draw(tp, game: Game, up: bool) -> None:
     """The map, in glyph runs over its ASCII (lit cells from the top half of the atlas, remembered ones
     faint from the bottom half), then two status lines. `up`: over the last drawing; else at the cursor."""
@@ -326,8 +345,7 @@ def draw(tp, game: Game, up: bool) -> None:
             out.write(ch)
         tp.pen_end()
         out.write("\x1b[0m\r\n")
-    status = f"HP {game.hp}/{MAX_HP}  Depth {DEPTH}  Gold {game.gold}  Kills {game.kills}"
-    out.write(f"\x1b[2K{status[:game.w]}\r\n\x1b[2K{game.message[:game.w]}")
+    out.write(f"\x1b[2K{status(game)}\r\n\x1b[2K{fit_line(game.message, game.w)}")
     out.flush()
 
 
@@ -388,11 +406,14 @@ def main(argv: list[str]) -> int:
         try:
             play(tp, game, inbox)
             write(f"\r\n{game.over}\r\n")
-        except KeyboardInterrupt:  # Ctrl+C: the colours back, and the shell's prompt on a line of its own
-            write("\x1b[0m\r\n")
+        except KeyboardInterrupt:  # Ctrl+C: the shell's prompt on a line of its own
+            write("\r\n")
         return 0
     finally:
-        tp.close()
+        try:
+            write("\x1b[0m")  # on every way out, even a crash mid-draw: no colour left on the prompt
+        finally:
+            tp.close()
 
 
 if __name__ == "__main__":
