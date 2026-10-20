@@ -264,7 +264,9 @@ export class SegmentManager {
 
   /** Remove content the user or the terminal took away, and say why. */
   private dropped(id: string, reason: RemovalReason): void {
-    if (!this.iframes.has(id)) return;
+    const entry = this.iframes.get(id);
+    if (!entry) return;
+    this.releaseFocus(entry);
     this.removeIframe(id, false);
     this.onRemoved?.(id, reason);
   }
@@ -367,6 +369,7 @@ export class SegmentManager {
     const entry = this.iframes.get(id);
     if (!entry || !entry.element) return false;
     Object.assign(picture.style, { width: '100%', height: '100%', display: 'block' });
+    this.releaseFocus(entry);
     entry.wrapper.replaceChild(picture, entry.element);
     entry.element = null;
     entry.picture = picture;
@@ -397,6 +400,7 @@ export class SegmentManager {
       return;
     }
     this.iframes.delete(id);
+    this.releaseFocus(entry);
     for (const d of entry.disposables) d.dispose();
     entry.wrapper.remove();
     const { marker, rows, buffer } = entry;
@@ -408,6 +412,16 @@ export class SegmentManager {
       if (lines.length) this.terminal.eraseLines(lines[0], rows);
       done(lines);
     });
+  }
+
+  /**
+   * Content about to leave the document while it has the keyboard gives it
+   * back to the terminal, as a canvas does when its page ends (RFC 9):
+   * otherwise focus falls to the body and the shell hears nothing.
+   */
+  private releaseFocus(entry: TrackedIframe): void {
+    const active = document.activeElement;
+    if (active && entry.wrapper.contains(active)) this.terminal.focus();
   }
 
   focusIframe(id: string): boolean {

@@ -152,6 +152,27 @@ describe('SegmentManager', () => {
     expect(manager.covers(4)).toBe(true);
   });
 
+  it('gives the keyboard back to the terminal when focused content freezes or vacates; unfocused content leaves focus alone', () => {
+    const frozen = document.createElement('iframe');
+    manager.insertIframe('f', frozen, 2);
+    frozen.focus();
+    expect(document.activeElement).toBe(frozen);
+    manager.freezeTo('f', document.createElement('img'));
+    expect(terminal.focus).toHaveBeenCalledTimes(1);
+
+    const vacated = document.createElement('iframe');
+    manager.insertIframe('v', vacated, 2);
+    vacated.focus();
+    manager.vacate('v', () => {});
+    expect(terminal.focus).toHaveBeenCalledTimes(2);
+
+    manager.insertIframe('quiet', document.createElement('iframe'), 2);
+    manager.insertIframe('quiet2', document.createElement('iframe'), 2);
+    manager.freezeTo('quiet', document.createElement('img'));
+    manager.vacate('quiet2', () => {});
+    expect(terminal.focus).toHaveBeenCalledTimes(2);
+  });
+
   it('places a still carried from another window, and an empty box as an empty still', () => {
     manager.insertIframe('s', document.createElement('div'), 2);
     expect(root.querySelector('iframe')).toBeNull();
@@ -464,6 +485,15 @@ describe('SegmentManager removal reasons', () => {
     t.segments.insertIframe('a', document.createElement('iframe'), 2);
     t.term.csi.get('J')!([3]);
     expect(t.removed).toHaveBeenCalledWith('a', 'erased');
+  });
+
+  it('gives the keyboard back to the terminal when focused content is closed', () => {
+    const t = setup();
+    const frame = document.createElement('iframe');
+    t.segments.insertIframe('a', frame, 2);
+    frame.focus();
+    (document.querySelector('.termpaper-kill-toggle') as HTMLButtonElement).click();
+    expect(t.term.focus).toHaveBeenCalled();
   });
 
   it('removeIframe does not report a reason', () => {
