@@ -372,7 +372,7 @@ pending_metadata: map<string, (event, data)> # handle → (threading event, resu
 rows: int = 0
 last_html: string | null = null
 last_rows: int = 0
-last_lifetime: string = "inf"
+last_lifetime: string = "f"
 
 # Reader
 stdin_reader: StdinReader (constructed with on_message = self._handle_incoming)
@@ -384,14 +384,14 @@ Register an atexit/cleanup handler that calls `close()`.
 
 ### 6.2 Public Methods
 
-#### `set_content(html: string, rows: int = 10, lifetime: string = "inf") → string`
+#### `set_content(html: string, rows: int = 10, lifetime: string = "f") → string`
 
 Display HTML content inline in the terminal. Returns a handle/channel ID string.
 
 **Parameters:**
 - `html`: HTML content to render
 - `rows`: terminal rows to reserve (1–65535)
-- `lifetime`: `"inf"` (persists until dismissed) or `"con"` (removed when channel ends)
+- `lifetime`: what happens when the content ends (the program exits or is suspended, its scope or channel ends, or it is replaced): `"f"` (the default) freezes it to a still in place; `"r"` removes it, erasing its rows, which the terminal may delete at the next prompt (RFC 8, 8.1). Any other value is refused. On the wire it is `l=r`; `f` is the default and is never sent
 
 **1338 implementation:**
 1. Ensure stdin reader is started (lazy start)
@@ -400,7 +400,7 @@ Display HTML content inline in the terminal. Returns a handle/channel ID string.
 4. Wait up to 2 seconds for `r` (ready) response via threading event
 5. On timeout: raise error
 6. On success: store as active channel
-7. Send content via `send_chunked_1338("c", {h: rows, i: channel_id, lt: lifetime}, html)`
+7. Send content via `send_chunked_1338("c", {h: rows, i: channel_id} plus {l: "r"} when lifetime is "r", html)`
 8. Write `rows` newlines to stdout (reserves screen space)
 9. Flush stdout
 10. Cache html, rows, lifetime for rebuild
@@ -722,7 +722,7 @@ Application                              Terminal
  │<─ r;i=0;y ─────────────────────────────│
  │                                           │
  │  2. Send content (possibly multipart)     │
- │── c;h=10;i=0;lt=inf;p:<chunk1> ────────>│
+ │── c;h=10;i=0;p:<chunk1> ──────────────>│
  │── c:<chunk2> ──────────────────────────>│  Renders iframe
  │                                           │
  │  3. Bidirectional events                  │

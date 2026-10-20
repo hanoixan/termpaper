@@ -153,7 +153,7 @@ In short:
 - **Line feed content** (`c`) shows an HTML page in a band of rows; with a handshake, the page and the program exchange `x` messages.
 - **Canvas address mode** (`cv`, `td`, `d`, `dr`): a program defines canvases (hidden HTML pages drawing into a pixel canvas) and textures cut from them, then prints ordinary text with a draw pen set; each printed cell shows its piece of the texture, live, and keeps it as the text scrolls or reflows.
 - **Blobs and input** (`bl`): a program sends files and bytes to its canvas pages, cached by hash so a rebuild resends only what the terminal lacks; pointer, wheel and keyboard input on interactive cells (`td … in`) reach the page as its own events.
-- **Lifetimes** (`l=f|r` on `c` and `cv`): when its program ends or is suspended, each page freezes to a still or disappears; a disappearing page's blank rows are deleted at the next prompt. An output-only program's pages end at the next prompt.
+- **Lifetimes** (`l=f|r` on `c` and `cv`): when its program ends or is suspended, each page freezes to a still or disappears; a disappearing page's blank rows are deleted at the next prompt where the shell allows it (WSL and SSH panes, macOS, Linux). An output-only program's pages end at the next prompt.
 - If anything gets out of step (the program was suspended, a message was lost, consent was granted later), the heartbeat reply says so, and the program **rebuilds** its display from its own state.
 
 ## Python Client API
