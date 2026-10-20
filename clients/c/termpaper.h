@@ -33,6 +33,14 @@
  * termpaper_poll(), and keeps stdin in raw mode even when no scope opens, so a program's plain text fallback
  * still reads keys. Escape sequences (arrow keys: ESC [ A) arrive byte by byte.
  *
+ * Raw mode (an interactive scope, or termpaper_on_input) ends at termpaper_close. A program that ends
+ * without it still gets its terminal back as it was: at exit() (atexit); on POSIX, on SIGINT, SIGTERM,
+ * SIGQUIT and SIGHUP, which the first client opened takes over while open and chains to the program's
+ * handler (one set before open runs after the terminal is given back, and raw mode comes back if it
+ * returns; one set after open replaces the client's, and exit() still gives the terminal back); on
+ * Windows, on Ctrl+C, Ctrl+Break or the console closing, through a console control handler. _exit()
+ * and SIGKILL cannot be caught.
+ *
  * Optional: #define TERMPAPER_USE_ZLIB before the implementation to gzip
  * payloads larger than 4 KB (link with -lz).
  */
@@ -82,7 +90,8 @@ void termpaper_on(termpaper_t *tp, unsigned i, const char *name, termpaper_event
 typedef void (*termpaper_input_cb)(char c, void *ctx);
 /** Receive each byte of input outside Termpaper messages, from termpaper_poll. Setting a callback puts stdin in
  *  raw mode, if it is a terminal, and keeps it there with or without a scope (no Termpaper, or consent denied)
- *  until termpaper_close. NULL stops. */
+ *  until termpaper_close. NULL stops. A program that ends without termpaper_close (exit(), Ctrl+C, a kill)
+ *  still gets the terminal back cooked: see the file comment. */
 void termpaper_on_input(termpaper_t *tp, termpaper_input_cb cb, void *ctx);
 /** The pane's consent as the terminal last reported it: 'y' allowed, 'p' not chosen yet (content is held
  *  back), 'n' denied. */
@@ -692,6 +701,29 @@ struct termpaper {
 };
 
 static volatile sig_atomic_t tp__interrupted = 0;
+/* The first client opened (one client per process): it takes over the signals (POSIX) or the console
+   control events (Windows) while open. */
+static termpaper_t *tp__owner = NULL;
+
+/* The terminal as it was before raw mode, for a program that ends without termpaper_close: exit()
+   (atexit), and Ctrl+C or a kill (POSIX: signal handlers; Windows: a console control handler) give it
+   back. */
+static volatile sig_atomic_t tp__raw_saved = 0;  /* tp__raw_client is raw: the modes below are set */
+static termpaper_t *tp__raw_client = NULL;
+#if TP_WINDOWS
+static HANDLE tp__saved_in;
+static DWORD tp__saved_mode;
+static volatile LONG tp__console_given_back = 0;  /* a control handler gave the mode back; if the program
+                                                     lives on, the next poll puts raw mode back */
+#else
+static struct termios tp__saved_termios, tp__raw_termios;
+/* Signals that end a program: the terminal comes back cooked first. */
+#define TP_FATAL 4
+static const int tp__fatal_signals[TP_FATAL] = { SIGINT, SIGTERM, SIGQUIT, SIGHUP };
+static struct sigaction tp__old_fatal[TP_FATAL];  /* the program's, chained to and given back at close */
+static int tp__took_fatal[TP_FATAL];
+#endif
+
 #if TP_WINDOWS
 static BOOL WINAPI tp__ctrl_handler(DWORD type) {
     if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) { tp__interrupted = 1; return TRUE; }
@@ -711,7 +743,6 @@ static volatile sig_atomic_t tp__end_len = 0;
 static volatile sig_atomic_t tp__scoped = 0;     /* a scope is open, opening or being rebuilt: a stop suspends it */
 static volatile sig_atomic_t tp__suspended = 0;  /* the handler ended the scope; tp__take_stop takes it */
 static int tp__out_fd = 1;
-static termpaper_t *tp__owner = NULL;
 static struct sigaction tp__old_tstp, tp__old_cont;  /* the program's, given back at close */
 
 /* Stop the default way, as the shell expects ("Stopped", and never an orphaned process group): SIGTSTP
@@ -846,6 +877,138 @@ static void tp__unhold(termpaper_t *tp) {
 #  endif
 #endif
 
+#if !TP_WINDOWS
+/* Whether this process may set the terminal's modes: its foreground job, or a terminal that is not the
+   controlling one. A background job would be stopped by SIGTTOU, and the shell owns the modes then.
+   Async-signal-safe. */
+static int tp__foreground(void) {
+    pid_t fg = tcgetpgrp(STDIN_FILENO);
+    return fg == -1 || fg == getpgrp();
+}
+#endif
+
+/* At exit() without termpaper_close: the terminal as it was before raw mode. */
+static void tp__at_exit(void) {
+    if (!tp__raw_saved) return;
+#if TP_WINDOWS
+    tp__SetConsoleMode(tp__saved_in, tp__saved_mode);
+#else
+    if (tp__foreground()) tcsetattr(STDIN_FILENO, TCSADRAIN, &tp__saved_termios);
+#endif
+    tp__raw_saved = 0;
+    tp__raw_client = NULL;
+}
+
+#if TP_WINDOWS
+/* Ctrl+C, Ctrl+Break or the console closing, while a client is raw: the console mode back, then the
+   next handler (the program's, or the default, which ends the program). Runs on its own thread. */
+static BOOL WINAPI tp__on_console_ctrl(DWORD type) {
+    (void)type;
+    if (tp__raw_saved) {
+        tp__SetConsoleMode(tp__saved_in, tp__saved_mode);
+        InterlockedExchange(&tp__console_given_back, 1);
+    }
+    return FALSE;
+}
+#else
+/* A signal that ends a program (Ctrl+C, Ctrl+\, a kill, a hangup) while a client is raw: the terminal
+   back as it was, then the program's own handler, or the default action. A handler that returns leaves
+   the program running, so raw mode comes back. All async-signal-safe. */
+static void tp__on_fatal(int sig, siginfo_t *info, void *uc) {
+    int saved = errno, i, given_back = 0;
+    const struct sigaction *old;
+    for (i = 0; i < TP_FATAL && tp__fatal_signals[i] != sig; i++) {}
+    if (i == TP_FATAL) return;
+    old = &tp__old_fatal[i];
+    if (tp__raw_saved && tp__foreground()) given_back = tcsetattr(STDIN_FILENO, TCSANOW, &tp__saved_termios) == 0;
+    if (old->sa_flags & SA_SIGINFO) old->sa_sigaction(sig, info, uc);
+    else if (old->sa_handler == SIG_DFL) {
+        struct sigaction dfl, mine;
+        sigset_t set;
+        memset(&dfl, 0, sizeof dfl);
+        sigemptyset(&dfl.sa_mask);
+        dfl.sa_handler = SIG_DFL;
+        sigaction(sig, &dfl, &mine);
+        sigemptyset(&set);
+        sigaddset(&set, sig);
+        sigprocmask(SIG_UNBLOCK, &set, NULL);
+        raise(sig);  /* ends the program */
+        sigaction(sig, &mine, NULL);
+    }
+    else if (old->sa_handler != SIG_IGN) old->sa_handler(sig);
+    if (given_back && tp__raw_saved && tp__foreground()) tcsetattr(STDIN_FILENO, TCSANOW, &tp__raw_termios);
+    errno = saved;
+}
+
+/* The fatal signals held, so their handler never reads the saved modes half written. */
+static void tp__hold_fatal(sigset_t *old) {
+    sigset_t set;
+    sigemptyset(&set);
+    for (int i = 0; i < TP_FATAL; i++) sigaddset(&set, tp__fatal_signals[i]);
+    sigprocmask(SIG_BLOCK, &set, old);
+}
+
+/* The owner's open: each fatal signal's handler, unless the program ignores it (nohup). */
+static void tp__take_fatal(void) {
+    for (int i = 0; i < TP_FATAL; i++) {
+        struct sigaction old, sa;
+        tp__took_fatal[i] = 0;
+        if (sigaction(tp__fatal_signals[i], NULL, &old) != 0) continue;
+        if (!(old.sa_flags & SA_SIGINFO) && old.sa_handler == SIG_IGN) continue;
+        tp__old_fatal[i] = old;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_mask = old.sa_mask;
+        sa.sa_flags = SA_SIGINFO | (old.sa_flags & SA_RESTART);
+        sa.sa_sigaction = tp__on_fatal;
+        if (sigaction(tp__fatal_signals[i], &sa, NULL) == 0) tp__took_fatal[i] = 1;
+    }
+}
+
+/* The owner's close: the program's handlers back, except where the program set its own since open. */
+static void tp__give_back_fatal(void) {
+    for (int i = 0; i < TP_FATAL; i++) {
+        struct sigaction now;
+        if (!tp__took_fatal[i]) continue;
+        tp__took_fatal[i] = 0;
+        if (sigaction(tp__fatal_signals[i], NULL, &now) == 0 && (now.sa_flags & SA_SIGINFO) && now.sa_sigaction == tp__on_fatal)
+            sigaction(tp__fatal_signals[i], &tp__old_fatal[i], NULL);
+    }
+}
+#endif
+
+/* Note a client's raw mode for an exit without close (raw 1: it went raw, with these modes now; 0: it
+   gave the terminal back). */
+#if TP_WINDOWS
+static void tp__note_raw(termpaper_t *tp, int raw) {
+    if (raw) {
+        if (tp__raw_saved && tp__raw_client != tp) return;  /* another client's modes are kept */
+        tp__saved_in = tp->in;
+        tp__saved_mode = tp->old_mode;
+        tp__raw_client = tp;
+        tp__raw_saved = 1;
+    } else if (tp__raw_client == tp) {
+        tp__raw_saved = 0;
+        tp__raw_client = NULL;
+    }
+}
+#else
+static void tp__note_raw(termpaper_t *tp, int raw, const struct termios *now) {
+    sigset_t old;
+    if (raw ? (tp__raw_saved && tp__raw_client != tp) : tp__raw_client != tp) return;
+    tp__hold_fatal(&old);
+    if (raw) {
+        tp__saved_termios = tp->old_termios;
+        tp__raw_termios = *now;
+        tp__raw_client = tp;
+        tp__raw_saved = 1;
+    } else {
+        tp__raw_saved = 0;
+        tp__raw_client = NULL;
+    }
+    sigprocmask(SIG_SETMASK, &old, NULL);
+}
+#endif
+
 static void tp__enter_raw(termpaper_t *tp) {
 #if TP_WINDOWS
     DWORD mode;
@@ -856,6 +1019,7 @@ static void tp__enter_raw(termpaper_t *tp) {
     mode &= ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
     /* A legacy console refuses VT input: line input and echo still go off. */
     if (!tp__SetConsoleMode(tp->in, mode | TP__ENABLE_VIRTUAL_TERMINAL_INPUT)) tp__SetConsoleMode(tp->in, mode);
+    tp__note_raw(tp, 1);
 #else
     struct termios t;
     if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &t) != 0) return;
@@ -864,6 +1028,7 @@ static void tp__enter_raw(termpaper_t *tp) {
     t.c_cc[VMIN] = 1;
     t.c_cc[VTIME] = 0;
     tcsetattr(STDIN_FILENO, TCSANOW, &t);
+    tp__note_raw(tp, 1, &t);
 #endif
     tp->raw = 1;
 }
@@ -873,8 +1038,10 @@ static void tp__restore(termpaper_t *tp) {
     if (!tp->raw || (tp->input_cb && !tp->closed)) return;
 #if TP_WINDOWS
     tp__SetConsoleMode(tp->in, tp->old_mode);
+    tp__note_raw(tp, 0);
 #else
     tcsetattr(STDIN_FILENO, TCSADRAIN, &tp->old_termios);
+    tp__note_raw(tp, 0, NULL);
 #endif
     tp->raw = 0;
 }
@@ -1687,9 +1854,17 @@ termpaper_t *termpaper_open(int interactive) {
     tp->in = GetStdHandle(STD_INPUT_HANDLE);
 #endif
     tp__new_key(tp->key);
-#if !TP_WINDOWS
-    if (!tp__owner) tp__owner = tp;  /* job control is the first client's: one client per process */
+    if (!tp__owner) {
+        /* job control and the exit handlers are the first client's: one client per process */
+        static int at_exit_set = 0;
+        tp__owner = tp;
+        if (!at_exit_set) at_exit_set = atexit(tp__at_exit) == 0;
+#if TP_WINDOWS
+        SetConsoleCtrlHandler(tp__on_console_ctrl, TRUE);
+#else
+        tp__take_fatal();
 #endif
+    }
     if (interactive) tp__enter_raw(tp);
     tp__open_scope(tp);
     /* No Termpaper, or refused: give the terminal back to the program's fallback. */
@@ -1985,6 +2160,10 @@ int termpaper_poll(termpaper_t *tp) {
     if (!tp || tp->closed) return -1;
     tp__hold(tp);  /* takes a Ctrl+Z that ended the scope: the rebuild below reopens it */
     tp__unhold(tp);
+#if TP_WINDOWS
+    /* a console control handler gave the mode back, and another handler kept the program running */
+    if (tp->raw && InterlockedExchange(&tp__console_given_back, 0)) tp__enter_raw(tp);
+#endif
     tp__read_input(tp);
 #if !TP_WINDOWS
     if (tp__continued) {
@@ -2003,13 +2182,19 @@ int termpaper_poll(termpaper_t *tp) {
 }
 
 void termpaper_run(termpaper_t *tp) {
+#if !TP_WINDOWS
+    struct sigaction sa, old_int;  /* the handler before run (the client's or the program's), back after */
+#endif
     if (!tp) return;
     tp->running = 1;
     tp__interrupted = 0;
 #if TP_WINDOWS
     SetConsoleCtrlHandler(tp__ctrl_handler, TRUE);
 #else
-    signal(SIGINT, tp__on_signal);
+    memset(&sa, 0, sizeof sa);
+    sigemptyset(&sa.sa_mask);
+    sa.sa_handler = tp__on_signal;
+    sigaction(SIGINT, &sa, &old_int);
 #endif
     while (tp->running && !tp__interrupted && !tp->closed) {
         termpaper_poll(tp);
@@ -2018,7 +2203,7 @@ void termpaper_run(termpaper_t *tp) {
 #if TP_WINDOWS
     SetConsoleCtrlHandler(tp__ctrl_handler, FALSE);
 #else
-    signal(SIGINT, SIG_DFL);
+    sigaction(SIGINT, &old_int, NULL);
 #endif
     tp->running = 0;
 }
@@ -2037,17 +2222,25 @@ void termpaper_close(termpaper_t *tp) {
     tp__set_end_frame(tp, NULL);
     tp__set_scoped(tp, 0);
     tp__unhold(tp);
-#if !TP_WINDOWS
     if (tp == tp__owner) {
+#if TP_WINDOWS
+        SetConsoleCtrlHandler(tp__on_console_ctrl, FALSE);
+#else
         /* the program's earlier handlers back */
         sigaction(SIGTSTP, &tp__old_tstp, NULL);
         sigaction(SIGCONT, &tp__old_cont, NULL);
+        tp__give_back_fatal();
         tp__suspended = 0;
+#endif
         tp__owner = NULL;
     }
-#endif
     tp->closed = 1;
     tp__restore(tp);
+#if TP_WINDOWS
+    tp__note_raw(tp, 0);  /* gone: an exit no longer gives back its modes */
+#else
+    tp__note_raw(tp, 0, NULL);
+#endif
     for (size_t i = 0; i < tp->n_cache; i++) { free(tp->cache[i].keys); free(tp->cache[i].routing); free(tp->cache[i].b64); }
     while (tp->n_blobs) tp__blob_remove(tp, tp->n_blobs - 1);
     free(tp->blobs);

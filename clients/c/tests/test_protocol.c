@@ -743,22 +743,41 @@ static void stop_while_opening(termpaper_t *tp, const void *arg) {
 /* Ctrl+Z, then fg, during the handshake wait: the shell left the terminal cooked, so the wait puts raw
    mode back, and the reply (no newline) is read rather than held for a line, echoed. stdin is a
    pseudo-terminal in cooked mode with the reply already in it. */
+/* A pseudo-terminal in cooked mode (ICANON and ECHO on): 0, or -1 (a failure is reported). */
+static int open_cooked_pty(int *master, int *slave, struct termios *t) {
+    char name[128];
+    *master = posix_openpt(O_RDWR | O_NOCTTY);
+    if (*master < 0 || grantpt(*master) != 0 || unlockpt(*master) != 0 || ptsname_r(*master, name, sizeof name) != 0
+        || (*slave = open(name, O_RDWR | O_NOCTTY)) < 0) {
+        CHECK(0, "cannot open a pseudo-terminal");
+        if (*master >= 0) close(*master);
+        return -1;
+    }
+    tcgetattr(*slave, t);
+    t->c_lflag |= ICANON | ECHO;
+    tcsetattr(*slave, TCSANOW, t);
+    return 0;
+}
+
+static int pty_cooked(int slave) {
+    struct termios t;
+    return tcgetattr(slave, &t) == 0 && (t.c_lflag & (ICANON | ECHO)) == (ICANON | ECHO);
+}
+
+static int pty_raw(int slave) {
+    struct termios t;
+    return tcgetattr(slave, &t) == 0 && !(t.c_lflag & (ICANON | ECHO));
+}
+
 static void test_raw_again_in_wait(void) {
     termpaper_t *tp = interactive_scope();
-    char reply[96], name[128], got[512], want[512];
+    char reply[96], got[512], want[512];
     int master, slave, saved, n;
     struct termios t;
-    master = posix_openpt(O_RDWR | O_NOCTTY);
-    if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0 || ptsname_r(master, name, sizeof name) != 0
-        || (slave = open(name, O_RDWR | O_NOCTTY)) < 0) {
-        CHECK(0, "cannot open a pseudo-terminal");
-        if (master >= 0) close(master);
+    if (open_cooked_pty(&master, &slave, &t) != 0) {
         termpaper_close(tp);
         return;
     }
-    tcgetattr(slave, &t);
-    t.c_lflag |= ICANON | ECHO;
-    tcsetattr(slave, TCSANOW, &t);
     tp->old_termios = t;
     tp->raw = 1;  /* the client was raw before the stop */
     tp->k[0] = '\0';
@@ -857,6 +876,32 @@ static void test_close_restores_handlers(void) {
     sigaction(SIGCONT, &before_cont, NULL);
 }
 
+/* The signals that end a program: open takes them over (so a raw terminal comes back cooked) and close
+   gives the program's handler back; a handler the program sets after open is left at close. */
+static void test_close_restores_fatal_handlers(void) {
+    struct sigaction mine, before_int, before_term, now;
+    termpaper_t *tp;
+    memset(&mine, 0, sizeof mine);
+    sigemptyset(&mine.sa_mask);
+    mine.sa_handler = program_handler;
+    sigaction(SIGINT, &mine, &before_int);
+    tp = termpaper_open(0);
+    sigaction(SIGINT, NULL, &now);
+    CHECK((now.sa_flags & SA_SIGINFO) && now.sa_sigaction == tp__on_fatal, "open did not take SIGINT over");
+    termpaper_close(tp);
+    sigaction(SIGINT, NULL, &now);
+    CHECK(!(now.sa_flags & SA_SIGINFO) && now.sa_handler == program_handler, "close did not give SIGINT back");
+    sigaction(SIGINT, &before_int, NULL);
+
+    sigaction(SIGTERM, NULL, &before_term);
+    tp = termpaper_open(0);
+    sigaction(SIGTERM, &mine, NULL);
+    termpaper_close(tp);
+    sigaction(SIGTERM, NULL, &now);
+    CHECK(!(now.sa_flags & SA_SIGINFO) && now.sa_handler == program_handler, "close replaced the handler set after open");
+    sigaction(SIGTERM, &before_term, NULL);
+}
+
 static void test_stop_while_opening(void) {
     termpaper_t *tp = interactive_scope();
     char got[512], want[512];
@@ -908,6 +953,125 @@ static void test_input_keeps_raw_mode(void) {
     CHECK(!(console_mode & ENABLE_LINE_INPUT), "raw mode dropped while keys are read: %#lx", (unsigned long)console_mode);
     termpaper_close(tp);
     CHECK(console_mode == original, "close gives back %#lx, not %#lx", (unsigned long)console_mode, (unsigned long)original);
+}
+
+/* A program that ends without termpaper_close gets its console mode back: at exit(), and on Ctrl+C or the
+   console closing (the control handler gives it back and lets the program end; if another handler keeps
+   the program running, the next poll puts raw mode back). */
+static void test_exit_gives_console_back(void) {
+    const DWORD original = ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT;
+    termpaper_t *tp = termpaper_open(0);
+    HANDLE in = tp->in;
+    console_mode = original;
+    termpaper_on_input(tp, on_typed, NULL);
+    tp__at_exit();
+    CHECK(console_mode == original, "exit gives back %#lx, not %#lx", (unsigned long)console_mode, (unsigned long)original);
+    termpaper_on_input(tp, on_typed, NULL);
+    CHECK(!(console_mode & ENABLE_LINE_INPUT), "on_input after exit's give back: %#lx", (unsigned long)console_mode);
+    CHECK(!tp__on_console_ctrl(CTRL_C_EVENT), "the control handler kept Ctrl+C from ending the program");
+    CHECK(console_mode == original, "Ctrl+C gives back %#lx, not %#lx", (unsigned long)console_mode, (unsigned long)original);
+    tp->in = INVALID_HANDLE_VALUE;  /* poll reads nothing */
+    termpaper_poll(tp);
+    tp->in = in;
+    CHECK(!(console_mode & ENABLE_LINE_INPUT), "raw mode not back after a Ctrl+C the program survived: %#lx", (unsigned long)console_mode);
+    CHECK(!tp__on_console_ctrl(CTRL_CLOSE_EVENT), "the control handler kept the close from ending the program");
+    CHECK(console_mode == original, "closing the console gives back %#lx", (unsigned long)console_mode);
+    termpaper_close(tp);
+    CHECK(console_mode == original, "close gives back %#lx, not %#lx", (unsigned long)console_mode, (unsigned long)original);
+    console_mode = ENABLE_PROCESSED_INPUT;
+    tp__at_exit();
+    CHECK(console_mode == ENABLE_PROCESSED_INPUT, "exit after close set the mode: %#lx", (unsigned long)console_mode);
+}
+#else
+/* A program reading keys with no scope: raw mode survives a rebuild-style restore; on_input(NULL) and
+   close give the terminal back. stdin is a pseudo-terminal. */
+static void test_input_keeps_raw_mode_pty(void) {
+    int master, slave, saved;
+    struct termios t;
+    termpaper_t *tp;
+    if (open_cooked_pty(&master, &slave, &t) != 0) return;
+    saved = dup(STDIN_FILENO);
+    dup2(slave, STDIN_FILENO);
+    tp = termpaper_open(0);
+    termpaper_on_input(tp, on_typed, NULL);
+    CHECK(pty_raw(slave), "on_input left the terminal cooked");
+    tp__restore(tp);
+    CHECK(pty_raw(slave), "raw mode dropped while keys are read");
+    termpaper_on_input(tp, NULL, NULL);
+    CHECK(pty_cooked(slave), "on_input(NULL) left the terminal raw");
+    termpaper_on_input(tp, on_typed, NULL);
+    CHECK(pty_raw(slave), "on_input again left the terminal cooked");
+    termpaper_close(tp);
+    CHECK(pty_cooked(slave), "close left the terminal raw");
+    CHECK(!tp__raw_saved, "close left the exit restore armed");
+    dup2(saved, STDIN_FILENO);
+    close(saved);
+    close(slave);
+    close(master);
+}
+
+/* How a child reading keys (raw, no scope) ends, on a pseudo-terminal: what the terminal is left as. */
+enum { END_SIGINT, END_SIGTERM, END_HANDLER_BEFORE_OPEN, END_HANDLER_AFTER_OPEN, END_EXIT };
+static volatile sig_atomic_t handler_saw_cooked = 0;
+static void handler_returns(int sig) { (void)sig; handler_saw_cooked = pty_cooked(STDIN_FILENO); }
+static void handler_exits(int sig) { (void)sig; exit(0); }
+static void end_child(int how) {
+    struct sigaction mine;
+    termpaper_t *tp;
+    FILE *sink = fopen("/dev/null", "wb");
+    memset(&mine, 0, sizeof mine);
+    sigemptyset(&mine.sa_mask);
+    signal(SIGINT, SIG_DFL);
+    signal(SIGTERM, SIG_DFL);
+    tp__owner = NULL;  /* this process's first client */
+    tp__raw_saved = 0;
+    if (how == END_HANDLER_BEFORE_OPEN) { mine.sa_handler = handler_returns; sigaction(SIGINT, &mine, NULL); }
+    tp = termpaper_open(0);
+    if (sink) termpaper_set_output(tp, sink);
+    termpaper_on_input(tp, on_typed, NULL);
+    if (!pty_raw(STDIN_FILENO)) _exit(4);
+    if (how == END_HANDLER_AFTER_OPEN) { mine.sa_handler = handler_exits; sigaction(SIGINT, &mine, NULL); }
+    if (how == END_SIGTERM) raise(SIGTERM);
+    else if (how != END_EXIT) raise(SIGINT);
+    if (how == END_HANDLER_BEFORE_OPEN) {
+        if (!handler_saw_cooked) _exit(5);    /* the program's handler ran with the terminal raw */
+        if (!pty_raw(STDIN_FILENO)) _exit(6); /* the program lives on, but raw mode did not come back */
+    }
+    if (how == END_SIGINT || how == END_SIGTERM || how == END_HANDLER_AFTER_OPEN) _exit(7);  /* survived */
+    exit(0);  /* without termpaper_close */
+}
+
+static void test_exit_gives_terminal_back(void) {
+    static const struct { int how, sig; const char *what; } cases[] = {
+        { END_SIGINT, SIGINT, "Ctrl+C" },
+        { END_SIGTERM, SIGTERM, "a kill" },
+        { END_HANDLER_BEFORE_OPEN, 0, "the program's SIGINT handler (set before open), then exit()" },
+        { END_HANDLER_AFTER_OPEN, 0, "the program's SIGINT handler (set after open) calling exit()" },
+        { END_EXIT, 0, "exit() without close" },
+    };
+    for (size_t i = 0; i < COUNT(cases); i++) {
+        int master, slave, status = 0, waited;
+        struct termios t;
+        pid_t pid;
+        if (open_cooked_pty(&master, &slave, &t) != 0) return;
+        fflush(NULL);
+        pid = fork();
+        if (pid < 0) { CHECK(0, "cannot fork"); close(slave); close(master); return; }
+        if (pid == 0) {
+            dup2(slave, STDIN_FILENO);
+            end_child(cases[i].how);
+        }
+        for (waited = 0; waited < 500; waited++) {  /* 5 s at most */
+            if (waitpid(pid, &status, WNOHANG) == pid) break;
+            tp__sleep_ms(10);
+        }
+        if (waited == 500) { kill(pid, SIGKILL); waitpid(pid, &status, 0); }
+        if (cases[i].sig) CHECK(WIFSIGNALED(status) && WTERMSIG(status) == cases[i].sig, "%s: the child did not die of it (status %#x)", cases[i].what, status);
+        else CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "%s: status %#x", cases[i].what, status);
+        CHECK(pty_cooked(slave), "%s left the terminal raw", cases[i].what);
+        close(slave);
+        close(master);
+    }
 }
 #endif
 
@@ -1047,6 +1211,11 @@ int main(void) {
     test_input();
 #ifdef _WIN32
     test_input_keeps_raw_mode();
+    test_exit_gives_console_back();
+#else
+    test_input_keeps_raw_mode_pty();
+    test_close_restores_fatal_handlers();
+    test_exit_gives_terminal_back();
 #endif
 #ifndef _WIN32
     test_job_control();
