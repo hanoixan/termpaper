@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FRAME_ALLOW } from '../../src/audio/policy';
-import { LINE_FEED_POLICY, LineFeedHandler, LineFeedOptions } from '../../src/protocol/handlers/line-feed';
+import { LINE_FEED_POLICY, LineFeedHandler, LineFeedOptions, saveContent, type SavedContent } from '../../src/protocol/handlers/line-feed';
 import { DecodedMessage, HandlerContext } from '../../src/protocol/pane-protocol';
 import { Scope } from '../../src/protocol/scopes';
 import { FNV_BASIS } from '../../src/protocol/fnv';
@@ -335,5 +335,46 @@ describe('LineFeedHandler', () => {
     page.disarm();
     expect(post).toHaveBeenLastCalledWith({ name: '_audio_disarm' }, '*');
     handler.dispose();
+  });
+});
+
+describe('saveContent (a tab torn off)', () => {
+  const states: SavedContent[] = [
+    { rows: 3, still: 'data:image/png;base64,QUFB' },
+    { rows: 2, srcdoc: '<p>live</p>', lifetime: 'f' },
+    { rows: 1, still: '' },
+  ];
+
+  it('saves the content as it is when it fits', () => {
+    const setItem = vi.fn();
+    saveContent({ setItem }, 'k', states);
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(setItem.mock.calls[0][1])).toEqual(states);
+  });
+
+  it('keeps the rest, with its stills as empty boxes, when the stills pass the storage quota', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const saved: string[] = [];
+    const setItem = vi.fn((key: string, value: string) => {
+      if (value.includes('data:image')) throw new DOMException('quota', 'QuotaExceededError');
+      saved.push(key, value);
+    });
+    saveContent({ setItem }, 'k', states);
+    expect(saved[0]).toBe('k');
+    expect(JSON.parse(saved[1])).toEqual([
+      { rows: 3, still: '' },
+      { rows: 2, srcdoc: '<p>live</p>', lifetime: 'f' },
+      { rows: 1, still: '' },
+    ]);
+    warn.mockRestore();
+  });
+
+  it('gives up quietly when even that does not fit', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const setItem = vi.fn(() => { throw new DOMException('quota', 'QuotaExceededError'); });
+    expect(() => saveContent({ setItem }, 'k', states)).not.toThrow();
+    expect(setItem).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

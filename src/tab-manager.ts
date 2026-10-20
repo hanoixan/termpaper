@@ -12,6 +12,7 @@ import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-dra
 import { getSettings } from './settings';
 import { listShells } from './shell-picker';
 import { tabLabel, tabTooltipRows } from './titles';
+import { saveContent } from './protocol/handlers/line-feed';
 
 export type NewButtonMode = 'tab' | 'window';
 
@@ -442,13 +443,7 @@ export class TabManager {
     const primaryLeaf = this.sessionMap.get(sessionId);
     if (primaryLeaf) {
       const iframeState = primaryLeaf.lineFeed.exportState();
-      if (iframeState.length > 0) {
-        try {
-          localStorage.setItem(`iframe-state-${sessionId}`, JSON.stringify(iframeState));
-        } catch (e) {
-          console.warn('[TAB] Failed to save iframe state:', e);
-        }
-      }
+      if (iframeState.length > 0) saveContent(localStorage, `iframe-state-${sessionId}`, iframeState);
     }
 
     // Close all split sessions except the primary one
