@@ -13,6 +13,7 @@ import ctypes
 import io
 import os
 import select
+import stat
 import sys
 import threading
 import time
@@ -20,6 +21,7 @@ from typing import Callable
 
 HEADER = "1338;"
 POLL_S = 0.05  # POSIX: how long a read waits before it looks at stop() again
+CHUNK = 65536  # POSIX: the most one read takes
 
 
 class StdinReader:
@@ -34,7 +36,8 @@ class StdinReader:
         self._lock = threading.Lock()  # start() and the thread's own check of _stop
         self._running = False  # a thread is in _loop: it may be waiting for input while stopped
         self._decoder = None  # POSIX: bytes from the descriptor to characters
-        self._decoded = ""  # characters decoded and not yet returned
+        self._fd: int | None = None  # POSIX: the descriptor read (_descriptor)
+        self._own_fd = False  # opened by this reader, so closed by it
 
     def start(self) -> None:
         """Read stdin, in raw mode. Started again after stop(), the same thread carries on if it is still
@@ -141,7 +144,7 @@ class StdinReader:
             return False
 
     def _read_char(self) -> str | None:
-        """One character; "" at end of input; None to try again."""
+        """Some characters (one, or on POSIX what the terminal has); "" at end of input; None to try again."""
         if self._stdin is not None:
             return self._stdin.read(1)
         try:
@@ -160,32 +163,68 @@ class StdinReader:
             return None
 
     def _read_posix(self) -> str | None:
-        """A byte from the descriptor once it has one, a short wait at a time: a stopped reader takes
-        nothing more, so the program's own reads (input(), readline) get the whole line. Bytes are
-        decoded as sys.stdin decodes them. A stdin with no descriptor is read as it is."""
+        """What the descriptor has (up to CHUNK bytes) once it has some, a short wait at a time, decoded
+        as sys.stdin decodes. A stopped reader takes nothing more, so the program's own reads (input(),
+        readline) get every line: after the wait it looks at stop() again, and a terminal is read through
+        a descriptor of its own opened non-blocking, so a line the program read first never leaves this
+        read waiting for (and taking from) the next. A stdin with no descriptor is read as it is."""
+        fd = self._descriptor()
+        if fd is None:
+            return sys.stdin.read(1)
+        if not select.select([fd], [], [], POLL_S)[0]:
+            return None
+        with self._lock:
+            if self._stop.is_set():
+                return None
+        try:
+            data = os.read(fd, CHUNK)
+        except BlockingIOError:
+            return None  # the program read it first
+        if not data:
+            return ""
+        if self._decoder is None:
+            encoding = getattr(sys.stdin, "encoding", None) or "utf-8"
+            errors = getattr(sys.stdin, "errors", None) or "replace"
+            self._decoder = codecs.getincrementaldecoder(encoding)(errors=errors)
+        return self._decoder.decode(data) or None  # None: the middle of a character
+
+    def _descriptor(self) -> int | None:
+        """The descriptor to read: for a terminal, or a pipe on Linux, its own, opened for this reader
+        non-blocking (a new open file description: the program's stdin stays blocking); otherwise stdin's
+        itself. None when stdin has no descriptor."""
+        if self._fd is not None:
+            return self._fd
         try:
             fd = sys.stdin.fileno()
         except (AttributeError, ValueError, io.UnsupportedOperation):
-            return sys.stdin.read(1)
-        if not self._decoded:
-            if not select.select([fd], [], [], POLL_S)[0]:
-                return None
-            data = os.read(fd, 1)
-            if not data:
-                return ""
-            if self._decoder is None:
-                encoding = getattr(sys.stdin, "encoding", None) or "utf-8"
-                self._decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
-            self._decoded = self._decoder.decode(data)
-            if not self._decoded:
-                return None  # the middle of a character
-        ch, self._decoded = self._decoded[0], self._decoded[1:]
-        return ch
+            return None
+        self._fd, self._own_fd = fd, False
+        try:
+            if os.isatty(fd):
+                path = os.ttyname(fd)
+            elif stat.S_ISFIFO(os.fstat(fd).st_mode) and os.path.isdir("/proc/self/fd"):
+                path = f"/proc/self/fd/{fd}"  # Linux: a pipe opened again is a new description too
+            else:
+                return self._fd
+            self._fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+            self._own_fd = True
+        except OSError:
+            pass  # the shared one, without the guard against a program's read
+        return self._fd
+
+    def _close_descriptor(self) -> None:
+        fd, own, self._fd = self._fd, self._own_fd, None
+        if fd is not None and own:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     def _loop(self) -> None:
         try:
             self._read_frames()
         finally:  # however it ended (an exception too), start() makes a new thread
+            self._close_descriptor()
             with self._lock:
                 if self._thread is threading.current_thread():  # not one start() made after a stop
                     self._running = False
@@ -197,30 +236,38 @@ class StdinReader:
                 if self._stop.is_set():
                     self._running = False
                     return
-            ch = self._read_char()
-            if ch is None:
+            text = self._read_char()
+            if text is None:
                 continue
-            if ch == "":
+            if text == "":
                 return
-            if state == "frame":
-                if ch == "\x07":
+            i = 0
+            while i < len(text):
+                if state == "frame":  # a frame's body in one piece: a blob's part can be 64 KiB
+                    end = text.find("\x07", i)
+                    if end < 0:
+                        frame.append(text[i:])
+                        break
+                    frame.append(text[i:end])
+                    i = end + 1
                     self._deliver("".join(frame))
                     state = "text"
-                else:
-                    frame.append(ch)
-            elif state == "header":
-                if ch == "\x01":
-                    header = ""
                     continue
-                header += ch
-                if header == HEADER:
-                    state, frame = "frame", []
-                elif not HEADER.startswith(header):
-                    state = "text"
-            elif ch == "\x01":
-                state, header = "header", ""
-            elif self._on_text is not None:
-                self._text(ch)  # input outside frames, for a program that asked for it
+                ch = text[i]
+                i += 1
+                if state == "header":
+                    if ch == "\x01":
+                        header = ""
+                        continue
+                    header += ch
+                    if header == HEADER:
+                        state, frame = "frame", []
+                    elif not HEADER.startswith(header):
+                        state = "text"
+                elif ch == "\x01":
+                    state, header = "header", ""
+                elif self._on_text is not None:
+                    self._text(ch)  # input outside frames, for a program that asked for it
 
     def _text(self, ch: str) -> None:
         try:

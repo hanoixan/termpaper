@@ -564,6 +564,38 @@ def test_on_input_none_without_a_scope_stops_the_reader_and_on_input_starts_it_a
     keys.chars.put("")
 
 
+@pytest.mark.parametrize("reading_keys", [False, True], ids=["parked_again", "keys_kept"])
+def test_metadata_without_a_scope_parks_the_reader_again_unless_keys_are_read(reading_keys):
+    # metadata() starts the reader for its reply; with no scope and no on_input, the terminal goes back.
+    keys = Typing()
+    term = FakeTerminal("n")
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(out=term, stdin=keys, heartbeat=None)
+    tp.on_input(lambda ch: None)
+    reader = tp._reader
+    if not reading_keys:
+        tp.on_input(None)
+    tp.metadata("r", timeout=0.2)
+    if reading_keys:
+        assert tp._reader is reader and not reader._stop.is_set()
+    else:
+        assert tp._reader is None and tp._idle_reader is reader and reader._stop.is_set()
+    tp.close()
+    keys.chars.put("")
+
+
+def test_metadata_in_an_output_only_scope_gives_the_terminal_back():
+    term = FakeTerminal("y")
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(False, out=term, stdin=Typing(), heartbeat=None)
+    assert tp.metadata("r", timeout=0.2) is not None
+    assert tp._reader is None and tp._idle_reader is not None and tp._idle_reader._stop.is_set()
+    tp.close()
+    tp._idle_reader._stdin.chars.put("")
+
+
 def test_on_input_none_in_a_scope_keeps_the_reader():
     term, tp = connect()
     tp.on_input(lambda ch: None)
@@ -823,5 +855,46 @@ def test_on_input_none_without_a_scope_gives_the_terminal_back_for_a_line():
         status = child.wait()
         assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
         assert child.mode() == "COOKED"
+    finally:
+        child.close()
+
+
+ROUNDS_THEN_TWO_LINES = r"""
+import sys, threading
+sys.path.insert(0, sys.argv[1])
+from termpaper import Termpaper
+tp = Termpaper(heartbeat=None)  # nothing answers the handshake: no scope
+print("READY", tp.available, "RAW", __import__("os").ttyname(0), flush=True)  # what RawChild.ready waits for
+for n in range(int(sys.argv[2])):
+    key = threading.Event()
+    tp.on_input(lambda ch: key.set())
+    print("ASK", n, flush=True)
+    key.wait()
+    tp.on_input(None)  # the reader may be waiting for input right now: it must take nothing more
+    print("STOPPED", n, flush=True)
+    first = sys.stdin.readline()
+    second = sys.stdin.readline()
+    print("LINES", n, repr(first), repr(second), flush=True)
+tp.close()
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a pty")
+def test_a_stopped_reader_never_takes_a_byte_of_the_lines_that_follow():
+    rounds = 50
+    child = RawChild(str(rounds), script=ROUNDS_THEN_TWO_LINES)
+    try:
+        child.ready()
+        for n in range(rounds):
+            child.read_until(rf"ASK {n}\r\n")
+            os.write(child.fd, b"m")
+            child.read_until(rf"STOPPED {n}\r\n")
+            os.write(child.fd, b"first\n")
+            time.sleep(0.01)  # the line alone first: the stopped reader wakes on it
+            os.write(child.fd, b"second\n")
+            match = child.read_until(rf"LINES {n} '(\w*)\\n' '(\w*)\\n'")
+            assert match.groups() == ("first", "second"), (n, child.seen[-300:])
+        status = child.wait()
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
     finally:
         child.close()

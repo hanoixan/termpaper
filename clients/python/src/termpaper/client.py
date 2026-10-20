@@ -135,6 +135,7 @@ class Termpaper:
         self._stop_deferred: list[bool] = []  # popped (atomically) by whoever stops the job
         self._reader: StdinReader | None = None
         self._idle_reader: StdinReader | None = None  # stopped when no scope opened; started again for on_input
+        self._asking = 0  # metadata() calls awaiting a reply: the reader must run for them
         self._blobs: dict[tuple[int, str], BlobSource] = {}
         self._held: set[str] = set()  # hashes the terminal holds under our token (bh, and what we sent since)
         # (name, hash) pairs whose last bl was the answer to a be, in this scope
@@ -318,11 +319,18 @@ class Termpaper:
 
     def metadata(self, *flags: str, timeout: float = REPLY_TIMEOUT_S) -> dict | None:
         """Ask the terminal for sizes and consent (mq). None if it does not answer."""
-        self._ensure_reader()
-        h = self._handle()
-        event, slot = self._expect(f"mr:{h}")
-        self._write(message_bodies("mq", [("h", h), *[(f, True) for f in flags]]), hashed=False)
-        keys = self._await(f"mr:{h}", event, slot, timeout)
+        with self._lock:
+            self._asking += 1
+            self._ensure_reader()
+        try:
+            h = self._handle()
+            event, slot = self._expect(f"mr:{h}")
+            self._write(message_bodies("mq", [("h", h), *[(f, True) for f in flags]]), hashed=False)
+            keys = self._await(f"mr:{h}", event, slot, timeout)
+        finally:
+            with self._lock:  # read for the reply only: with no scope, the terminal goes back
+                self._asking -= 1
+                self._park_idle_reader()
         return None if keys is None else _values(keys)
 
     def subscribe(self, callback: Callable[[dict], None], *flags: str) -> str | None:
@@ -934,11 +942,17 @@ class Termpaper:
         with self._lock:  # with close(): it either finds this reader to stop, or this finds it closed
             if fn is not None and not self._closed:
                 self._ensure_reader()
-            elif (fn is None and (not self.interactive or self._k is None) and self._reader is not None
-                  and self._opening is None and not self._rebuilding):  # not while a reopen waits for its reply
-                # As a failed handshake does: parked, its thread may still be waiting for input.
-                self._reader.stop()
-                self._idle_reader, self._reader = self._reader, None
+            elif fn is None:
+                self._park_idle_reader()
+
+    def _park_idle_reader(self) -> None:
+        """Under _lock. With no handshake scope, no on_input and no reply awaited (a reopen, metadata),
+        stop the reader and give the terminal back, as a failed handshake does: parked, its thread may
+        still be waiting for input, and starts again for the next reader."""
+        if (self._reader is not None and self._input_cb is None and (not self.interactive or self._k is None)
+                and self._opening is None and not self._rebuilding and not self._asking):
+            self._reader.stop()
+            self._idle_reader, self._reader = self._reader, None
 
     def _text(self, ch: str) -> None:
         fn = self._input_cb

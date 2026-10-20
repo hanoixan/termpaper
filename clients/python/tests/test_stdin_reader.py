@@ -215,3 +215,63 @@ def test_a_stopped_reader_takes_nothing_more_and_characters_decode_whole(monkeyp
     assert stdin.readline() == "line\n"  # nothing taken by the stopped reader
     stdin.close()
     os.close(w)
+
+
+def piped_stdin(monkeypatch, **kwargs):
+    r, w = os.pipe()
+    stdin = open(r, **kwargs)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(StdinReader, "reapply_raw_mode", lambda self: None)
+    monkeypatch.setattr(StdinReader, "_restore", lambda self: None)
+    return stdin, w
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the POSIX branch reads the descriptor")
+def test_bytes_decode_with_the_error_handler_stdin_has(monkeypatch):
+    import threading
+    stdin, w = piped_stdin(monkeypatch, encoding="utf-8", errors="surrogateescape")
+    got, done = [], threading.Event()
+
+    def typed(ch):
+        got.append(ch)
+        done.set()
+    reader = StdinReader(lambda body: None, on_text=typed)
+    reader.start()
+    os.write(w, b"\xff")
+    assert done.wait(2) and got == ["\udcff"]  # as sys.stdin.read would give it
+    reader.stop()
+    os.close(w)
+    reader._thread.join(2)
+    stdin.close()
+
+
+FRAME_BYTES = 2 * 1024 * 1024
+
+
+def time_a_frame(reader_for) -> float:
+    """Seconds for one 2 MB frame to come through a reader."""
+    import threading
+    got = threading.Event()
+    reader = reader_for(lambda body: got.set() if len(body) == FRAME_BYTES + 2 else None)
+    start = time.monotonic()
+    reader.start()
+    assert got.wait(60)
+    elapsed = time.monotonic() - start
+    reader.stop()
+    return elapsed
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the POSIX branch reads the descriptor")
+def test_a_large_frame_reads_at_least_about_as_fast_as_a_stream_does(monkeypatch):
+    # Read a character at a time, with a wait on the descriptor for each, a 2 MB frame took ~7x longer.
+    import threading
+    frame = "\x011338;" + "x;" + "a" * FRAME_BYTES + "\x07"
+    stream = time_a_frame(lambda on_frame: StdinReader(on_frame, stdin=io.StringIO(frame)))
+    stdin, w = piped_stdin(monkeypatch, encoding="utf-8")
+    writer = threading.Thread(target=lambda: os.write(w, frame.encode()) and None, daemon=True)
+    writer.start()
+    piped = time_a_frame(StdinReader)
+    writer.join(10)
+    os.close(w)
+    stdin.close()
+    assert piped < 3 * stream + 0.5, (piped, stream)
