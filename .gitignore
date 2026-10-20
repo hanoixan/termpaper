@@ -62,3 +62,6 @@ vendor/xterm/out/
 
 # Vendored ConPTY (src-tauri/conpty/README.md) is committed despite *.exe above
 !src-tauri/conpty/x64/OpenConsole.exe
+
+# question-refiner draft
+.question-refiner/round.md
