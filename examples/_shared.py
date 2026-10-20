@@ -1,0 +1,191 @@
+"""What the four examples (viewer, rogue, player, banner) share: their pages, start-up, waiting for
+input, and sizes.
+
+examples/c/common.h is its C twin: keep the two in step, or the Python and C versions of an example
+stop sending the same bytes (examples/c/parity.py). Run the examples with the client importable:
+pip install -e clients/python, then python examples/viewer.py --help."""
+from __future__ import annotations
+
+import json
+import queue
+import re
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from termpaper import Termpaper
+
+PAGES = Path(__file__).resolve().parent / "pages"
+FLAGS = ("r", "c", "cw", "ch", "dpr")  # asked of the terminal (mq): the pane in cells, a cell in CSS pixels
+MAX_CANVAS = 4096                      # largest canvas side (RFC 9.2)
+PAGE_KEYS = {"ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right"}
+ARROWS = {"A": "up", "B": "down", "C": "right", "D": "left"}
+
+
+def page(name: str, **config) -> str:
+    """examples/pages/<name>.html after a script that sets window.CONFIG: compact JSON, keys in the
+    order given, so a C program (ex_page) sends the same bytes."""
+    text = (PAGES / f"{name}.html").read_text(encoding="utf-8")
+    return "<script>window.CONFIG=" + json.dumps(config, separators=(",", ":")) + ";</script>\n" + text
+
+
+def setup_output() -> None:
+    """UTF-8 out, with line ends exactly as written: the programs write CR LF where the column matters."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(encoding="utf-8", newline="")
+
+
+def write(text: str) -> None:
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def fail(program: str, message: str) -> int:
+    """A usage or file error: one line on stderr; the exit status is 1."""
+    print(f"{program}: {message}", file=sys.stderr)
+    return 1
+
+
+def wants_help(args: list[str]) -> bool:
+    return "--help" in args or "-h" in args
+
+
+def parse_rows(text: str) -> int | None:
+    """--rows N: 1 to 1000, digits only."""
+    return int(text) if re.fullmatch(r"[0-9]{1,4}", text) and 1 <= int(text) <= 1000 else None
+
+
+def basename(path: str) -> str:
+    """The file's name, after the last / or \\, on every platform (as ex_basename)."""
+    return re.split(r"[\\/]", path)[-1]
+
+
+def extension(name: str) -> str:
+    return name.rsplit(".", 1)[1].lower() if "." in name else ""
+
+
+def ascii_only(text: str) -> str:
+    return "".join(ch if " " <= ch <= "~" else "?" for ch in text)
+
+
+def rnd(x: float) -> int:
+    """x >= 0 rounded half up, as (int)(x + 0.5) in C (Python's round() rounds half to even)."""
+    return int(x + 0.5)
+
+
+def pixels(cells: int, size: float, dpr: float) -> int:
+    """Canvas pixels for `cells` cells of `size` CSS pixels, at most MAX_CANVAS."""
+    return min(MAX_CANVAS, max(1, rnd(cells * size * dpr)))
+
+
+def fit(width: int, height: int, meta: dict, rows: int | None = None, most: int | None = None) -> tuple[int, int]:
+    """(rows, cols) for a width x height picture: the pane's width at its aspect ratio, or `rows` tall
+    when given; at most `most` rows, and narrower then. The same expressions, in the same order, as
+    ex_fit in common.h."""
+    cols = meta["c"]
+    if rows is None:
+        rows = max(1, rnd(cols * meta["cw"] * height / (width * meta["ch"])))
+        if most is None or rows <= most:
+            return rows, cols
+        rows = most
+    return rows, max(1, min(cols, rnd(rows * meta["ch"] * width / (height * meta["cw"]))))
+
+
+def page_key(data) -> str:
+    """A key a page passed on ({"key": KeyboardEvent.key}), named as the programs name keys; "" for others."""
+    key = data.get("key") if isinstance(data, dict) else None
+    if not isinstance(key, str):
+        return ""
+    return PAGE_KEYS.get(key, key if len(key) == 1 else "")
+
+
+def number(data, key: str, default: float = 0.0) -> float:
+    """A number in a page event's data (as ex_json_number), or `default`."""
+    value = data.get(key) if isinstance(data, dict) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+
+def flag(data, key: str) -> bool | None:
+    """A boolean in a page event's data (as ex_json_bool), or None."""
+    value = data.get(key) if isinstance(data, dict) else None
+    return value if isinstance(value, bool) else None
+
+
+def string(data, key: str) -> str | None:
+    """A string in a page event's data (as ex_json_string), or None."""
+    value = data.get(key) if isinstance(data, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def connect(interactive: bool) -> tuple[Termpaper, dict | None]:
+    """Open a scope (a handshake one when interactive) and ask the terminal for the pane's size and its
+    cell size (mq). The metadata is None when content cannot show (no Termpaper, or consent denied): the
+    program prints its plain text fallback then. The scope stays open either way, so on_input still reads
+    keys; close it at the end."""
+    tp = Termpaper(interactive)
+    if not interactive:
+        meta = tp.metadata(*FLAGS, "cs")
+        return tp, None if meta is None or meta.get("cs") == "n" else meta
+    if tp.available and tp.consent == "p":
+        write("Waiting for you to allow content (click Allow on the bar)...\r\n")
+        tp.wait_for_consent()
+    if not tp.available or tp.consent != "y":
+        return tp, None
+    return tp, tp.metadata(*FLAGS)
+
+
+class Inbox:
+    """What a program's loop reacts to, in the order it came: keys typed (stdin in raw mode), page events,
+    and redraws after a rebuild. The client calls in on its own threads; the loop waits here, so all
+    drawing happens on the main thread, in the same order as in the C programs (ex_wait)."""
+
+    def __init__(self) -> None:
+        self._items: queue.Queue = queue.Queue()
+        self._escape = ""
+
+    def key(self, ch: str) -> None:
+        """For Termpaper.on_input."""
+        self._items.put(("key", ch))
+
+    def event(self, kind: str) -> Callable[[Any], None]:
+        """For Termpaper.on(..., canvas=True): the event's data, as an item of `kind`."""
+        return lambda data: self._items.put((kind, data))
+
+    def rebuild(self, tp: Termpaper) -> Callable[[], None]:
+        """For Termpaper.on_rebuild: a redraw, True when it is a resume (draw at the cursor)."""
+        return lambda: self._items.put(("redraw", tp.resuming))
+
+    def wait(self, kinds, timeout: float | None = None) -> tuple[str | None, Any]:
+        """The next item whose kind is in `kinds`, as (kind, value); items of other kinds are dropped.
+        (None, None) after `timeout` seconds. Keys come as names: the character, or up, down, left, right."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            left = 0.1 if deadline is None else min(0.1, deadline - time.monotonic())
+            if left <= 0:
+                return None, None
+            try:
+                kind, value = self._items.get(timeout=left)  # short waits: Ctrl+C works on Windows
+            except queue.Empty:
+                continue
+            if kind == "key":
+                value = self._name(value)
+                if value is None:
+                    continue
+            if kind in kinds:
+                return kind, value
+
+    def _name(self, ch: str) -> str | None:
+        """A key's name, or None inside an escape sequence: ESC [ A is up; ESC then another character is
+        that character (a lone Escape is dropped); ESC [ then anything but A-D is dropped."""
+        if self._escape == "":
+            if ch == "\x1b":
+                self._escape = "\x1b"
+                return None
+            return ch
+        if self._escape == "\x1b" and ch == "[":
+            self._escape = "\x1b["
+            return None
+        was, self._escape = self._escape, ""
+        return ch if was == "\x1b" else ARROWS.get(ch)
