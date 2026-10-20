@@ -1,0 +1,98 @@
+# Examples
+
+Four programs that show what Termpaper's protocol can do, each in Python and in C, and each short enough to read in one sitting. Their canvas pages are written once, in `examples/pages/`, and both versions send them. For the same input the two versions send the same bytes: `examples/c/parity.py` checks that.
+
+| Example | What it shows | RFC |
+|---|---|---|
+| [viewer](#viewer) | A picture three ways: line feed content, a blob drawn by a canvas page, a masked draw run | 8, 9.2-9.5, 9.7.1, 9.9 |
+| [rogue](#rogue) | A roguelike drawn from a tile atlas, as ASCII that copies as text | 9.3.2, 9.4, 9.8, 9.11 |
+| [player](#player) | A video player with controls and a status line | 7.2, 9.9-9.11 |
+| [banner](#banner) | Big letters in a tinted font that stay real text | 9.3, 9.4, 9.7.4 |
+
+**Python.** Install the client once (`pip install -e clients/python`), then run `python examples/<name>.py` (in WSL, `python3`).
+
+**C.** `examples\c\build.bat` (Windows, MinGW gcc) or `sh examples/c/build.sh` (WSL or Linux, `cc`) generates the pages header, builds all four into `examples/c/out/` with the pages built in, then runs the parity check (`examples/c/parity.py`), which runs every scenario against both versions and fails if they send different bytes. The programs then run from any folder: `examples/c/out/<name>` (`.exe` on Windows).
+
+Every program takes `--help`, exits 0 when it is done, and exits 1 with one line on stderr (`name: message`) when its arguments or its file are wrong. Outside Termpaper, or when content is denied, each prints plain text instead.
+
+The other examples in this folder (`calc.py`, `cube.py`, `edit.py`, ...) are listed in the main `README.md`; `examples/canvas/` holds the per-feature visual checks.
+
+## viewer
+
+Usage: `viewer [--mode text|canvas|mask] [--rows N] <image>`. Shows a picture three ways, chosen with `--mode` (default `canvas`):
+- **text**: line feed content (RFC 8). One `c` item whose HTML is an `<img>` of the file as a `data:` URL, then its rows. No handshake: an output-only scope.
+- **canvas**: the file goes to a canvas page as a blob (RFC 9.9); the page decodes it and draws it scaled to fit (9.2), and one texture (9.3) and one `dr` (9.5) show it.
+- **mask**: the same canvas and texture with `m=4` (9.7.1), drawn by a `d` run (9.4) over cells printed as blue spaces. The border and the caption box inside the picture are ordinary text on the default background: text and picture share the area.
+
+The page decodes the file, so anything WebView2 shows works: PNG, JPEG, GIF, WebP, SVG, AVIF, BMP. Canvas and mask modes first ask a 1 x 1 canvas whose page only decodes the picture for its size (the blob stays with the terminal, so the real canvas gets it by reference); text mode reads the size from the PNG, GIF or JPEG header and uses 12 rows for other types. The picture takes the pane's width at its aspect ratio; `--rows N` (1 to 1000) sets its height instead. After the picture, one line says `NAME  WIDTHxHEIGHT  MODE`. The canvas freezes when the program ends (`l=f`, 9.8), so the picture stays in the scrollback; after Ctrl+Z and `fg` it is drawn again below the prompt. A file whose type it does not know, or that it cannot read or the terminal cannot decode, ends with one line on stderr and status 1. Without the protocol it prints `NAME  N bytes  (this terminal cannot show pictures)`.
+
+```
+python examples/viewer.py photo.png
+python examples/viewer.py --mode mask --rows 12 photo.jpg
+examples/c/out/viewer --mode text photo.webp
+```
+
+*(GIF to come: the three modes, one after another.)*
+
+## rogue
+
+Usage: `rogue [--seed N]` (`N` up to 9 digits). A small roguelike on one generated level: walk to the stairs (`>`), picking up potions (`!`), gold (`$`) and scrolls (`?`), and fight goblins (`g`), orcs (`o`) and rats (`r`) by walking into them. Arrow keys or `h` `j` `k` `l` move, `.` waits, `q` quits; `--seed N` plays the same level again. The game ends with a line such as `You take the stairs down. Score N.`, `You die. Score N.` or `You leave the dungeon. Score N.`
+
+The tiles are pixel art a canvas page draws (no image files), one grid of textures (`td` with `g`, RFC 9.3.2). The map is printed as ASCII inside glyph runs (`d` with `u=32`, 9.4), which turn each character into its tile: copying the map gives the ASCII, and a terminal without the protocol shows it, in colour, with the keys read from stdin. Cells you remember but cannot see are printed faint and drawn from a dimmed copy of the tiles. Under the map are two lines: a status line (`HP 20/20  Depth 1  Gold 0  Kills 0`; on a narrow map the short form `HP 20/20 D1 $0 K0`) and a message line cut to the map's width. Clicking a tile (an interactive texture, 9.11) says what is there (`You see: a goblin.`, or `You remember: ...` for a faint one); it never moves you. The canvas is `l=r` (9.8): it disappears when the game ends, and on Ctrl+Z; after `fg` the map is drawn again below the prompt.
+
+```
+python examples/rogue.py
+examples/c/out/rogue --seed 42
+```
+
+*(GIF to come: a few moves, a click on a goblin, the stairs.)*
+
+## player
+
+Usage: `player [--rows N] [--loop] <video file>`. Plays an `.mp4`, `.m4v` or `.webm` file: space pauses and plays, left and right seek 5 s, up and down change the volume by 10%, `m` mutes, `q` quits, and a click on the picture pauses and plays. `--loop` plays it again at the end; `--rows N` sets the picture's height (it is at most two thirds of the pane's rows otherwise).
+
+A status line under the picture shows the state, for example `▶ 0:42 / 2:13  vol 80%  muted` (`||` instead of `▶` while paused). It is cut to the pane's width, never wrapping: the last parts go first (`sound blocked`, `muted`, then the volume).
+
+The file goes to the page as a blob (RFC 9.9), streamed in parts with heartbeats between them, and cached by hash: a rebuild sends only a reference. The program sends each control as an `x` message (7.2), and the page reports its time about four times a second. Sound follows Termpaper's window rules: until you click the sound icon on the picture, the video plays muted and the status line says `sound blocked`; a muted window shows no icon. The canvas is `l=f` and freezes on the last frame shown; after Ctrl+Z and `fg` a new copy is drawn at the cursor and plays on from where it was (time, pause, volume and mute are sent back). A file it cannot read or play ends with one line on stderr (`player: cannot read NAME` or `cannot play NAME: ...`) and status 1. Without the protocol it prints `NAME  N bytes  (this terminal cannot play video)`.
+
+```
+python examples/player.py clip.webm
+examples/c/out/player --loop --rows 15 movie.mp4
+```
+
+*(GIF to come: pausing, seeking and the status line.)*
+
+## banner
+
+Usage: `banner [--height 3|4|6] [--style block|outline|shadow] [--color C1[,C2]] [--rainbow] [--] <text>`. Prints text in big letters in a font the page draws. The glyph textures are tinted (`tn`, RFC 9.7.4): their alpha is coverage, painted in each cell's foreground colour, so the banner takes the terminal's colours and theme, bold and inverse, and the program's own SGR colours: `--color red` (or `#rrggbb`; names are red, green, yellow, blue, magenta, cyan, white), two colours for a top-to-bottom gradient (`--color red,#00ff80`), or `--rainbow` for a colour per letter (not together with `--color`). Several words are joined with spaces; after `--` every word is text, even one that starts with `-`.
+
+Each letter's first cell holds the letter itself and the rest of its block holds spaces, drawn by one `d` run (RFC 9.4) from a texture per glyph, defined once and reused. Copying the top row gives the text back, and search finds it. The face covers printable ASCII; Latin (including accented letters such as é), Greek and Cyrillic letters outside it are drawn as `?` but keep their own character in the first cell, so they copy back too; any other character (wide, combining, control) is a plain `?`. Long text wraps at spaces to the pane's width. The scope is output-only and the canvas freezes (`l=f`, 9.8), so banners stay in the scrollback. Without the protocol (or with consent denied) the same letters print in block characters.
+
+```
+python examples/banner.py --rainbow "Hello, world!"
+examples/c/out/banner --height 6 --style shadow --color cyan Termpaper
+python examples/banner.py -- -h
+```
+
+*(GIF to come: the three styles and a gradient.)*
+
+## Live checks
+
+Use a release build of Termpaper. Run each example in Python and in C, in a WSL bash pane (`python3 examples/<name>.py`, `examples/c/out/<name>` after `sh examples/c/build.sh`) and in a PowerShell pane (`python examples\<name>.py`, `examples\c\out\<name>.exe` after `examples\c\build.bat`). Record each result.
+
+| Check | How | Expected |
+|---|---|---|
+| viewer, three modes | `viewer.py <a PNG with transparency>` with `--mode text`, `canvas`, `mask`; then a JPEG, an SVG and a GIF | The picture at the pane's width; transparent parts show the terminal's background; in mask mode the border and caption are text over the picture; each leaves a still in the scrollback |
+| viewer, a bad file | A `.txt` file, a missing file, `--mode x` | One line on stderr, status 1, no leftover picture |
+| rogue controls | Arrow keys and `hjkl`; walk into a monster; pick up each item; click a tile, then press arrow keys without pressing Escape; resize the pane narrow and run again | Moves and fights work; a click says what is there and never moves you; keys keep working after a click; a narrow pane shows the short status line `HP 20/20 D1 $0 K0` |
+| player controls | Space, left, right, up, down, `m`, a click on the picture; click the sound icon; then mute the window (pane menu) and run it again | Each control works and the status line follows; sound starts after the icon is clicked; in a muted window the line says `sound blocked` |
+| player, unlock while paused | With sound blocked, pause the video (space), then click the sound icon | Sound unlocks. Known quirk to record: the click may resume a video you paused while it was blocked; note whether it does |
+| banner | Each style and height, `--color` with one and two colours, `--rainbow`, a long text; select and copy the top row; change the theme | Letters in the cell colours, real text when copied, wrapped at spaces; the theme change recolours them |
+| banner never freezes empty | Run `banner.py` many times in a row, and once with a long text, at the first run after opening a pane | Each banner shows its letters when it ends; no run leaves a blank frozen area where letters should be |
+| banner, copy back | Banner with `Café` (and a Greek or Cyrillic word); select the top row and paste it | The pasted text is the typed text, the é included |
+| Ctrl+Z and `fg` (WSL bash only) | Each example; press Escape first if a page has the keyboard | On Ctrl+Z the viewer, player and banner stay as stills and the map vanishes; after `fg` each is drawn again below the prompt (the player plays on from where it was) |
+| Ending | Quit each one (`q`, the end of the video, Ctrl+C) | Viewer, player and banner freeze and leave stills; the map disappears, and in WSL its rows collapse at the next prompt (in PowerShell they stay) |
+| No protocol | Run each in Windows Terminal | Plain text: the viewer and player print the file's name and size, the map plays in coloured ASCII, the banner prints in block characters |
+| Consent denied | In a new Termpaper pane, run each and click Deny on the consent bar | The same plain text as without the protocol |
+| One normal launch | Start `termpaper.exe` yourself once, normally (not under `--self-test`) | The window opens as before, with a shell, taking the focus as usual |
+| GPU self-test with real input | When away from the keyboard (it takes the focus and clicks): `termpaper.exe --self-test canvas --real-input --report report.json` | Exit 0; the three scenes that need real input (`audioBlocked`, `audioUnlock`, `pointerInput`) pass instead of being reported as skipped |

@@ -113,13 +113,16 @@ cd clients/python && pip install -e .
 | `python examples/echo_test.py` | Keys typed into the page echo back from the program |
 | `python examples/edit.py <file>` | A text editor whose state lives in the program; survives Ctrl+Z and `fg` |
 | `python examples/imgdrop.py` | Drop an image or video on the page to show it |
-| `python examples/imgview.py photo.png` | Output only: shows an image and exits, leaving it in the scrollback |
+| `python examples/viewer.py photo.png` | A picture three ways (`--mode text`, `canvas`, `mask`); it stays in the scrollback |
+| `python examples/rogue.py` | A small roguelike drawn with a tile atlas; the map is ASCII that copies as text |
+| `python examples/player.py clip.webm` | A video player with controls and a status line |
+| `python examples/banner.py "Hello"` | Big letters in a tinted font that stay real text |
 | `python examples/pacman.py` | A Pac-Man game; the program prints the score at game over |
 | `python examples/sysmon.py` | CPU and memory sparklines; the history follows the pane width (`ms`) |
 | `python examples/resume.py` | The scope, the heartbeat's hash check, and a rebuild after Ctrl+Z / `fg` |
 | `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed |
 
-The C client has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
+`viewer`, `rogue`, `player` and `banner` also come in C, and `examples/README.md` explains all four (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
 
 ## Current Directory in Tab Tooltips
 
@@ -236,7 +239,7 @@ Termpaper itself sends the program two events: `loaded` when the page has loaded
 
 The self-test exits 0 when every scene passed, 1 when a scene failed or the suite is unknown, and 2 when the report file can't be written.
 
-The `canvas` suite runs 24 scenes in order, each named in the report; a scene that takes longer than 15 seconds is recorded as failed, so a hung scene cannot stall the run. The sound scenes mute the test window, so the run is silent. The test window never takes the focus: it opens without activation, and the three scenes that send real input (`audioBlocked`, `audioUnlock`, `pointerInput`, which bring the window to the front for a real click or key) are skipped, reported as skipped, unless the run adds `--real-input` (or sets `TERMPAPER_SELFTEST_REAL_INPUT=1`); with it, they fail if another window covers their click point. Set `CARGO_TARGET_DIR` to build into a separate directory (and run the `termpaper.exe` from there) when a running Termpaper locks `src-tauri/target/release`.
+The `canvas` suite runs 37 scenes in order, each named in the report; a scene that takes longer than 15 seconds is recorded as failed, so a hung scene cannot stall the run. The sound scenes mute the test window, so the run is silent. The test window never takes the focus: it opens without activation, and the three scenes that send real input (`audioBlocked`, `audioUnlock`, `pointerInput`, which bring the window to the front for a real click or key) are skipped, reported as skipped, unless the run adds `--real-input` (or sets `TERMPAPER_SELFTEST_REAL_INPUT=1`); with it, they fail if another window covers their click point. Set `CARGO_TARGET_DIR` to build into a separate directory (and run the `termpaper.exe` from there) when a running Termpaper locks `src-tauri/target/release`.
 
 The TypeScript, Python and C suites all load the shared vectors in `fixtures/1338/` (see `fixtures/README.md`), so the three implementations must agree on hashes, keys, the wire format, multipart assembly and scope exchanges.
 
