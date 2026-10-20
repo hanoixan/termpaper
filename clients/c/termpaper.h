@@ -235,8 +235,12 @@ static int tp__pid_bits(void) {
 #endif
 }
 
+/* Random bits for keys; the tests can replace them. */
 static uint32_t tp__random32(void) {
     uint32_t r = 0;
+#ifdef TERMPAPER_TEST_RANDOM
+    if (TERMPAPER_TEST_RANDOM(&r)) return r;
+#endif
 #if TP_WINDOWS
     if (!SystemFunction036(&r, sizeof r)) r = (uint32_t)GetTickCount() ^ ((uint32_t)GetCurrentProcessId() * 2654435761u);
 #else
@@ -254,6 +258,15 @@ static void tp__new_key(char out[7]) {
     unsigned long pid = (unsigned long)getpid();
 #endif
     termpaper_make_key(pid, tp__pid_bits(), tp__random32(), out);
+}
+
+/* A rebuild's key: new random bits, drawn again until the key differs from the old one. With 22 bits of
+   PID only 10 are random, so one rebuild in 1024 would otherwise get its old key back, and a rebuild after a
+   key collision (RFC 6.1) could collide again. */
+static void tp__fresh_key(char key[7]) {
+    char old[7];
+    memcpy(old, key, sizeof old);
+    do tp__new_key(key); while (!memcmp(key, old, sizeof old));
 }
 
 /* ---- time ---------------------------------------------------------------- */
@@ -1811,7 +1824,7 @@ static void tp__rebuild(termpaper_t *tp) {
     tp->k[0] = '\0';
     tp__set_end_frame(tp, NULL);
     tp__unhold(tp);
-    tp__new_key(tp->key);
+    tp__fresh_key(tp->key);
     tp__open_scope(tp);
     tp__hold(tp);
     snprintf(opened, sizeof opened, "%s", tp->k);

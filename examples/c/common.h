@@ -74,19 +74,49 @@ static inline void ex_printf(const char *format, ...) {
     fflush(stdout);
 }
 
+static inline char *ex_vstrf(const char *format, va_list args) {
+    va_list again;
+    char *out;
+    int n;
+    va_copy(again, args);
+    n = vsnprintf(NULL, 0, format, args);
+    if (n < 0 || !(out = (char *)malloc((size_t)n + 1))) { va_end(again); return NULL; }
+    vsnprintf(out, (size_t)n + 1, format, again);
+    va_end(again);
+    return out;
+}
+
 /* printf into a new string, or NULL if out of memory. Free it. */
 static inline char *ex_strf(const char *format, ...) {
     va_list args;
     char *out;
-    int n;
     va_start(args, format);
-    n = vsnprintf(NULL, 0, format, args);
-    va_end(args);
-    if (n < 0 || !(out = (char *)malloc((size_t)n + 1))) return NULL;
-    va_start(args, format);
-    vsnprintf(out, (size_t)n + 1, format, args);
+    out = ex_vstrf(format, args);
     va_end(args);
     return out;
+}
+
+/* ---- errors that end a program --------------------------------------------------------------------- */
+
+/* "out of memory", as an error message that needs no memory: functions that return an error message (NULL
+   meaning none) return this when they cannot make one. Free errors with ex_free_error, which leaves it be. */
+static inline char *ex_out_of_memory(void) {
+    static char text[] = "out of memory";
+    return text;
+}
+
+/* printf into a new error message; ex_out_of_memory() if out of memory, so it is never NULL. */
+static inline char *ex_error(const char *format, ...) {
+    va_list args;
+    char *out;
+    va_start(args, format);
+    out = ex_vstrf(format, args);
+    va_end(args);
+    return out ? out : ex_out_of_memory();
+}
+
+static inline void ex_free_error(char *error) {
+    if (error != ex_out_of_memory()) free(error);
 }
 
 /* The length of the UTF-8 character at p (2 to 4), or 0 if the bytes there are not one: the rules of
@@ -311,9 +341,16 @@ static inline unsigned char *ex_read_file(const char *path, size_t *len) {
 }
 
 /* A page as the examples send it (as _shared.page): a script that sets window.CONFIG, then the page from
-   pages.h. Free it. */
+   pages.h; NULL if out of memory. Free it. Built with -DEX_TEST_NO_PAGE, it is always NULL, so the tests
+   can see how each program ends then (test_examples_out_of_memory.py). */
 static inline char *ex_page(const char *page, const char *config_json) {
+#ifdef EX_TEST_NO_PAGE
+    (void)page;
+    (void)config_json;
+    return NULL;
+#else
     return ex_strf("<script>window.CONFIG=%s;</script>\n%s", config_json, page);
+#endif
 }
 
 /* ---- time and Ctrl+C ----------------------------------------------------------------------------------- */

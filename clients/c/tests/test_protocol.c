@@ -10,6 +10,17 @@ static size_t test_fread(void *buf, size_t n, FILE *f, int *error);
 /* The client's clock: real, or a fake one the blob tests move on as parts are read. */
 static double test_now(void);
 #define TERMPAPER_TEST_NOW test_now
+/* Keys' random bits: real, or the same value for the next `random_repeats` draws, then that value plus one. */
+#include <stdint.h>
+static int random_repeats = -1;
+static uint32_t random_value = 0;
+static int test_random(uint32_t *r) {
+    if (random_repeats < 0) return 0;
+    *r = random_repeats > 0 ? random_value : random_value + 1;
+    if (random_repeats > 0) random_repeats--;
+    return 1;
+}
+#define TERMPAPER_TEST_RANDOM test_random
 #ifdef _WIN32
 /* Raw mode's console calls go through these, so a test can see the modes set. */
 #include <windows.h>
@@ -655,6 +666,24 @@ static void bad_content(termpaper_t *tp, const void *arg) {
     termpaper_canvas_lifetime(tp, 1, "x", 8, 8, "inf");
 }
 
+static void rebuild(termpaper_t *tp, const void *arg) { (void)arg; tp__rebuild(tp); }
+
+/* A rebuild always opens its scope with a new key (design 6, RFC 6.1): when the random bits give the old key
+   back (one rebuild in 1024 with 10 random bits), they are drawn again. */
+static void test_rebuild_gets_a_new_key(void) {
+    termpaper_t *tp;
+    char old[8], got[512];
+    random_value = 12345;
+    random_repeats = 3;  /* the open, then the rebuild's first two draws: the same key each time */
+    tp = termpaper_open(0);
+    snprintf(old, sizeof old, "%s", tp->key);
+    capture(tp, rebuild, NULL, got, sizeof got);
+    CHECK(strcmp(old, tp->key) != 0, "the rebuild kept the key %s", old);
+    CHECK(random_repeats == 0, "the rebuild drew %d times too few", random_repeats);
+    random_repeats = -1;
+    termpaper_close(tp);
+}
+
 static void test_lifetimes(void) {
     termpaper_t *tp = termpaper_open(0);
     char got[512];
@@ -1208,6 +1237,7 @@ int main(void) {
     }
 
     test_lifetimes();
+    test_rebuild_gets_a_new_key();
     test_input();
 #ifdef _WIN32
     test_input_keeps_raw_mode();

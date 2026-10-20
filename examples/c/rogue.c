@@ -460,6 +460,7 @@ int main(int argc, char **argv) {
     int shown, rows = 24, cols = 80, w, h;
     unsigned long seed = 0;
     int have_seed = 0;
+    ex_catch_interrupt();  /* first: Ctrl+C from here on ends it with status 0, as KeyboardInterrupt in rogue.py */
     ex_args(&argc, &argv);
     ex_setup_output();
     if (ex_wants_help(argc, argv)) { ex_write(USAGE); return 0; }
@@ -477,7 +478,7 @@ int main(int argc, char **argv) {
         }
     }
     if (!have_seed) seed = (unsigned long)time(NULL);
-    ex_catch_interrupt();
+    if (ex_interrupted()) return 0;  /* Ctrl+C before the scope opens */
     shown = ex_connect(1, &tp, &m);
     if (!shown && ex_interrupted()) {  /* Ctrl+C while it waited: nothing more (as KeyboardInterrupt there) */
         termpaper_close(tp);
@@ -499,8 +500,11 @@ int main(int argc, char **argv) {
         if (scale > most) scale = most;
         if (scale < 1) scale = 1;
         snprintf(config, sizeof config, "{\"scale\":%d}", scale);
-        html = ex_page(PAGE_TILES, config);
-        if (html) termpaper_canvas_lifetime(tp, 1, html, ATLAS_W * TILE * scale, ATLAS_H * TILE * scale, "r");
+        if (!(html = ex_page(PAGE_TILES, config))) {  /* nothing drawn yet: the scope ends, and so does the game */
+            termpaper_close(tp);
+            return ex_fail(PROGRAM, "out of memory");
+        }
+        termpaper_canvas_lifetime(tp, 1, html, ATLAS_W * TILE * scale, ATLAS_H * TILE * scale, "r");
         free(html);
         termpaper_texture(tp, LIT, 1, "g=16x12;nf;in;a=stretch");
         termpaper_on_canvas(tp, TERMPAPER_ANY, "look", ex_on_event, NULL);

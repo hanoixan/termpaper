@@ -61,6 +61,19 @@ def test_lapse_rebuilds_with_a_new_key_and_replays():
     assert drawn == ["1", "2"]
 
 
+def test_a_rebuild_draws_again_when_the_random_bits_give_the_old_key_back(monkeypatch):
+    # With 22 bits of PID only 10 are random: one rebuild in 1024 would get its old key back (design 6).
+    keys = iter(["AbCdEf", "AbCdEf", "AbCdEf", "XyZ123"])
+    monkeypatch.setattr("termpaper.client.make_key", lambda: next(keys))
+    term, tp = connect()
+    assert tp._key == "AbCdEf"
+    term.lapsed = True
+    tp._beat()
+    tp._service()
+    assert tp._key == "XyZ123"
+    assert "sc;k=XyZ123;h;bc=" + blob_token() in term.bodies
+
+
 def test_lost_message_is_detected_by_the_hash():
     term, tp = connect()
     tp.content(0, "<b>hi</b>", rows=2)

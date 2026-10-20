@@ -354,30 +354,31 @@ int main(int argc, char **argv) {
     char *text = NULL, config[96], *html;
     cp_t *letters = NULL, *buf = NULL;
     span_t *lines = NULL;
-    size_t n, n_lines, nonblank = 0, done = 0;
-    int dashes = 1, code, answered, canvas, cut = 0, width;
+    size_t bytes, n_letters, n_lines, done = 0;
+    int dashes = 1, code = 0, nonblank = 0, answered, canvas, cut = 0, width;
     termpaper_metadata_t m;
+    ex_catch_interrupt();  /* first: Ctrl+C from here on ends it with status 0, as KeyboardInterrupt in banner.py */
     ex_args(&argc, &argv);
     ex_setup_output();
     while (dashes < argc && strcmp(argv[dashes], "--")) dashes++;
     if (ex_wants_help(dashes, argv)) { ex_write(USAGE); return 0; }  /* help only before -- */
     if ((code = parse(argc, argv, &text)) != 0) { free(text); return code; }
-    n = strlen(text);
-    letters = (cp_t *)malloc((n + 1) * sizeof *letters);
-    buf = (cp_t *)malloc((n + 1) * sizeof *buf);
-    lines = (span_t *)malloc((n + 1) * sizeof *lines);
+    bytes = strlen(text);
+    letters = (cp_t *)malloc((bytes + 1) * sizeof *letters);
+    buf = (cp_t *)malloc((bytes + 1) * sizeof *buf);
+    lines = (span_t *)malloc((bytes + 1) * sizeof *lines);
     if (!letters || !buf || !lines) {
         free(text); free(letters); free(buf); free(lines);
         return ex_fail(PROGRAM, "out of memory");
     }
-    n = shown(text, letters);
+    n_letters = shown(text, letters);  /* no more code points than bytes */
     free(text);
-    for (size_t i = 0; i < n; i++) if (letters[i] != ' ') nonblank = 1;
+    for (size_t i = 0; i < n_letters; i++) if (letters[i] != ' ') nonblank = 1;
     if (!nonblank) {
         free(letters); free(buf); free(lines);
         return ex_fail(PROGRAM, "give the text to print (banner --help)");
     }
-    ex_catch_interrupt();  /* Ctrl+C: the run ends, the prompt goes below the letters (as banner.py) */
+    if (ex_interrupted()) { free(letters); free(buf); free(lines); return 0; }  /* before the scope opens */
     tp = termpaper_open(0);  /* an output-only scope: nothing to wait for but the terminal's sizes */
     answered = tp && termpaper_metadata(tp, "r,c,cw,ch,dpr,cs", &m, 2.0) == 0;
     if (!ex_interrupted()) {  /* Ctrl+C during the wait for the sizes: it ends, with no fallback */
@@ -385,7 +386,7 @@ int main(int argc, char **argv) {
         /* Never the last column: a letter's last cell there leaves the cursor waiting to wrap, and the move
            back to the letter's next row would come up one column short. */
         width = pane_width(answered ? &m : NULL) - 1;
-        n_lines = lines_of(letters, n, width < 1 ? 1 : width, buf, lines);
+        n_lines = lines_of(letters, n_letters, width < 1 ? 1 : width, buf, lines);
         if (!canvas) {
             for (; done < n_lines && !ex_interrupted(); done++) {
                 cut = 1;
@@ -396,7 +397,9 @@ int main(int argc, char **argv) {
         } else {
             atlas_cell(&m);
             snprintf(config, sizeof config, "{\"height\":%d,\"style\":\"%s\",\"cell\":[%d,%d]}", height, style, u, v);
-            if ((html = ex_page(PAGE_BANNER, config)) != NULL) {
+            if (!(html = ex_page(PAGE_BANNER, config))) {
+                code = 1;  /* nothing drawn yet: the scope ends, and "out of memory" follows it */
+            } else {
                 termpaper_canvas(tp, 1, html, 64 * u, 6 * height * v);
                 free(html);
                 ex_write("\r");
@@ -413,5 +416,5 @@ int main(int argc, char **argv) {
     free(letters);
     free(buf);
     free(lines);
-    return 0;
+    return code ? ex_fail(PROGRAM, "out of memory") : 0;
 }

@@ -148,18 +148,19 @@ static void draw_mask(termpaper_t *tp, int rows, int cols, const char *label) {
     fflush(stdout);
 }
 
-/* show_text and show_canvas: NULL when shown (or on Ctrl+C), else the error message (free it): main prints
-   it once the scope has ended, so it does not land mid-line before the shell's prompt. */
+/* show_text and show_canvas: NULL when shown (or on Ctrl+C), else the error message, never NULL (ex_error,
+   or ex_out_of_memory(); free it with ex_free_error): main prints it once the scope has ended, so it does not
+   land mid-line before the shell's prompt. */
 static char *show_text(termpaper_t *tp, const ex_meta *m, const char *name, const unsigned char *data, size_t len,
                        const char *mime, int rows_wanted) {
     int w = 0, h = 0, rows = rows_wanted > 0 ? rows_wanted : TEXT_ROWS, cols;
     int known = sniff(data, len, &w, &h);
     char *image = base64(data, len), *html;
-    if (!image) return ex_strf("out of memory");
+    if (!image) return ex_out_of_memory();
     if (known) ex_fit(w, h, m, rows_wanted, MOST_ROWS, &rows, &cols);
     html = ex_strf("%s<img src=\"data:%s;base64,%s\">", TEXT_STYLE, mime, image);
     free(image);
-    if (!html) return ex_strf("out of memory");
+    if (!html) return ex_out_of_memory();
     ex_write("\r");
     termpaper_content(tp, 0, html, rows, NULL);
     info(name, known, w, h, "text");
@@ -171,7 +172,7 @@ static char *show_text(termpaper_t *tp, const ex_meta *m, const char *name, cons
 static char *page_error(const char *name, const char *data) {
     char reason[EX_MESSAGE_MOST * 4 + 1];
     ex_page_message(data, reason, sizeof reason);
-    return ex_strf("cannot show %s: %s", name, reason);
+    return ex_error("cannot show %s: %s", name, reason);
 }
 
 static char *show_canvas(termpaper_t *tp, const ex_meta *m, const char *name, const unsigned char *data, size_t len,
@@ -185,37 +186,37 @@ static char *show_canvas(termpaper_t *tp, const ex_meta *m, const char *name, co
     termpaper_on_canvas(tp, TERMPAPER_ANY, "drawn", ex_on_event, NULL);
     /* The picture's size first, from a 1 x 1 canvas whose page only decodes it. Released, it leaves the blob
        held by the terminal, so the real canvas gets it by reference. */
-    if (!(html = ex_page(PAGE_VIEWER, "{\"probe\":true}"))) return ex_strf("out of memory");
+    if (!(html = ex_page(PAGE_VIEWER, "{\"probe\":true}"))) return ex_out_of_memory();
     termpaper_canvas(tp, 2, html, 1, 1);
     free(html);
     termpaper_blob_bytes(tp, 2, "image", data, len, mime);
     got = ex_wait(tp, "size,error", WAIT_S, &item);
     if (got < 0) return NULL;
     termpaper_release_canvas(tp, 2, 1);
-    if (got == 0) return ex_strf("the terminal did not decode %s", name);
+    if (got == 0) return ex_error("the terminal did not decode %s", name);
     if (!strcmp(item.kind, "error")) return page_error(name, item.value);
     /* as int() in viewer.py, which truncates: whole sizes from 1 to BIGGEST (as sniff: no picture is bigger) */
     width = ex_json_number(item.value, "width", 0);
     height = ex_json_number(item.value, "height", 0);
     if (!(width >= 1 && width < BIGGEST + 1 && height >= 1 && height < BIGGEST + 1))
-        return ex_strf("the terminal did not decode %s", name);
+        return ex_error("the terminal did not decode %s", name);
     w = (int)width;
     h = (int)height;
     ex_fit(w, h, m, rows_wanted, MOST_ROWS, &rows, &cols);
     ex_canvas_size(cols, rows, m, &cw, &ch);
-    if (!(html = ex_page(PAGE_VIEWER, "{\"probe\":false}"))) return ex_strf("out of memory");
+    if (!(html = ex_page(PAGE_VIEWER, "{\"probe\":false}"))) return ex_out_of_memory();
     termpaper_canvas(tp, 1, html, cw, ch);
     free(html);
     termpaper_blob_bytes(tp, 1, "image", data, len, mime);
     snprintf(keys, sizeof keys, "r=%d;c=%d%s", rows, cols, masked ? ";m=4" : "");
     termpaper_texture(tp, 1, 1, keys);
-    if (!(label = ex_strf("%s  %dx%d", name, w, h))) return ex_strf("out of memory");
+    if (!(label = ex_strf("%s  %dx%d", name, w, h))) return ex_out_of_memory();
     ex_ascii_only(label);
     termpaper_on_rebuild(tp, ex_on_rebuild, NULL);
     for (;;) {
         got = ex_wait(tp, "redraw,drawn,error", WAIT_S, &item);
         if (got < 0) { free(label); return NULL; }
-        if (got == 0) { free(label); return ex_strf("the terminal did not draw %s", name); }
+        if (got == 0) { free(label); return ex_error("the terminal did not draw %s", name); }
         if (!strcmp(item.kind, "redraw")) {
             /* In place after a lapse; at the cursor first, and after Ctrl+Z and fg (the old one is gone). */
             if (!drawn || item.flag) ex_write("\r");
@@ -243,6 +244,7 @@ int main(int argc, char **argv) {
     size_t len = 0;
     termpaper_t *tp;
     ex_meta m;
+    ex_catch_interrupt();  /* first: Ctrl+C from here on ends it with status 0, as KeyboardInterrupt in viewer.py */
     ex_args(&argc, &argv);
     ex_setup_output();
     if (ex_wants_help(argc, argv)) { ex_write(USAGE); return 0; }
@@ -286,7 +288,7 @@ int main(int argc, char **argv) {
         free(name);
         return code;
     }
-    ex_catch_interrupt();
+    if (ex_interrupted()) { free(data); free(name); return 0; }  /* Ctrl+C before the scope opens */
     if (!ex_connect(strcmp(mode, "text") != 0, &tp, &m)) {
         /* Ctrl+C while it waited ends it there (as KeyboardInterrupt in viewer.py) */
         if (!ex_interrupted())
@@ -298,7 +300,7 @@ int main(int argc, char **argv) {
     }
     termpaper_close(tp);
     code = error ? ex_fail(PROGRAM, error) : 0;
-    free(error);
+    ex_free_error(error);
     free(data);
     free(name);
     return code;

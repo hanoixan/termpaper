@@ -103,11 +103,12 @@ static void update(state_t *s, const char *json) {
 static char *page_error(const char *name, const char *data) {
     char reason[EX_MESSAGE_MOST * 4 + 1];
     ex_page_message(data, reason, sizeof reason);
-    return ex_strf("cannot play %s: %s", name, reason);
+    return ex_error("cannot play %s: %s", name, reason);
 }
 
-/* NULL when it ended well (q, the end, Ctrl+C), else the error message (free it): main prints it once the
-   scope has ended, so it does not land mid-line before the shell's prompt. */
+/* NULL when it ended well (q, the end, Ctrl+C), else the error message, never NULL (ex_error, or
+   ex_out_of_memory(); free it with ex_free_error): main prints it once the scope has ended, so it does not
+   land mid-line before the shell's prompt. */
 static char *play(termpaper_t *tp, const ex_meta *m, const char *name, const char *path, const char *mime,
                   int rows_wanted, int loop) {
     static const char *const EVENTS[] = { "size", "error", "time", "ended", "blob-error" };
@@ -123,20 +124,20 @@ static char *play(termpaper_t *tp, const ex_meta *m, const char *name, const cha
     termpaper_on_canvas(tp, TERMPAPER_ANY, "key", ex_on_event, "page-key");
     /* The video's size and length first, from a 1 x 1 canvas whose page only opens it. Released, it leaves the
        blob held by the terminal, so the real canvas gets it by reference. */
-    if (!(html = ex_page(PAGE_PLAYER, "{\"probe\":true,\"loop\":false}"))) return ex_strf("out of memory");
+    if (!(html = ex_page(PAGE_PLAYER, "{\"probe\":true,\"loop\":false}"))) return ex_out_of_memory();
     termpaper_canvas(tp, 2, html, 1, 1);
     free(html);
     termpaper_blob_file(tp, 2, "video", path, mime);
     got = ex_wait(tp, "size,error,blob-error", WAIT_S, &item);
     if (got < 0) return NULL;
     termpaper_release_canvas(tp, 2, 1);
-    if (got == 0) return ex_strf("the terminal did not open %s", name);
-    if (!strcmp(item.kind, "blob-error")) return ex_strf("cannot read %s", name);
+    if (got == 0) return ex_error("the terminal did not open %s", name);
+    if (!strcmp(item.kind, "blob-error")) return ex_error("cannot read %s", name);
     if (!strcmp(item.kind, "error")) return page_error(name, item.value);
     width = ex_json_number(item.value, "width", 0);
     height = ex_json_number(item.value, "height", 0);
     if (!(width >= 1 && width < BIGGEST + 1 && height >= 1 && height < BIGGEST + 1))
-        return ex_strf("cannot play %s: the video has no picture", name);
+        return ex_error("cannot play %s: the video has no picture", name);
     w = (int)width;
     h = (int)height;
     s.d = ex_json_number(item.value, "duration", 0);
@@ -144,7 +145,7 @@ static char *play(termpaper_t *tp, const ex_meta *m, const char *name, const cha
     ex_fit(w, h, m, rows_wanted, most < 1 ? 1 : most, &rows, &cols);
     ex_canvas_size(cols, rows, m, &cw, &ch);
     if (!(html = ex_page(PAGE_PLAYER, loop ? "{\"probe\":false,\"loop\":true}" : "{\"probe\":false,\"loop\":false}")))
-        return ex_strf("out of memory");
+        return ex_out_of_memory();
     termpaper_canvas(tp, 1, html, cw, ch);
     free(html);
     termpaper_blob_file(tp, 1, "video", path, mime);
@@ -178,7 +179,7 @@ static char *play(termpaper_t *tp, const ex_meta *m, const char *name, const cha
             if (!strcmp(item.kind, "ended")) break;
         } else if (!strcmp(item.kind, "error") || !strcmp(item.kind, "blob-error")) {
             if (drawn) ex_write("\r\n");
-            return !strcmp(item.kind, "error") ? page_error(name, item.value) : ex_strf("cannot read %s", name);
+            return !strcmp(item.kind, "error") ? page_error(name, item.value) : ex_error("cannot read %s", name);
         } else {
             char key[EX_VALUE];
             if (!strcmp(item.kind, "key")) snprintf(key, sizeof key, "%s", item.value);
@@ -224,6 +225,7 @@ int main(int argc, char **argv) {
     long long size;
     termpaper_t *tp;
     ex_meta m;
+    ex_catch_interrupt();  /* first: Ctrl+C from here on ends it with status 0, as KeyboardInterrupt in player.py */
     ex_args(&argc, &argv);
     ex_setup_output();
     if (ex_wants_help(argc, argv)) { ex_write(USAGE); return 0; }
@@ -260,7 +262,7 @@ int main(int argc, char **argv) {
         free(name);
         return code;
     }
-    ex_catch_interrupt();
+    if (ex_interrupted()) { free(name); return 0; }  /* Ctrl+C before the scope opens */
     if (!ex_connect(1, &tp, &m)) {
         if (ex_interrupted()) {  /* Ctrl+C while it waited: nothing more (as KeyboardInterrupt in player.py) */
             termpaper_close(tp);
@@ -274,7 +276,7 @@ int main(int argc, char **argv) {
     ex_write("\x1b[0m");  /* on every way out: no colour left on the prompt */
     termpaper_close(tp);
     code = error ? ex_fail(PROGRAM, error) : 0;
-    free(error);
+    ex_free_error(error);
     free(name);
     return code;
 }

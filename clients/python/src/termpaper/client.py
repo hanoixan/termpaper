@@ -495,7 +495,12 @@ class Termpaper:
                 if self._resuming:
                     self._suspended = False  # handed over in one frame: content() holds its rows back throughout
             try:
-                self._key = make_key()
+                # New random bits, drawn again until the key differs from the old one: with 22 bits of PID
+                # only 10 are random, so one rebuild in 1024 would otherwise get its old key back, and a
+                # rebuild after a key collision (RFC 6.1) could collide again. As tp__fresh_key in C.
+                old, self._key = self._key, make_key()
+                while self._key == old:
+                    self._key = make_key()
                 self._open()
                 with self._send_lock, self._lock, self._framed():
                     opened = self._k
