@@ -17,14 +17,29 @@ function frame(reply: (id: number) => unknown) {
 }
 
 describe('pageRender (spec 2.3)', () => {
-  afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ''; });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = ''; });
 
   it('asks the frame for its size at the window\'s scale, and takes its bitmap as the still', async () => {
+    vi.stubGlobal('devicePixelRatio', 2);
     const b = bitmap(16, 8);
     const { f, asked } = frame((id) => ({ id, bitmap: b }));
     const still = await pageRender(f, { width: 8, height: 4 });
     expect(still).toEqual({ bitmap: b, width: 16, height: 8 });
-    expect(asked).toEqual([{ name: '_render', data: { id: expect.any(Number), width: 8, height: 4, scale: window.devicePixelRatio || 1 } }]);
+    expect(asked).toEqual([{ name: '_render', data: { id: expect.any(Number), width: 8, height: 4, scale: 2 } }]);
+  });
+
+  it('refuses a bitmap larger than it asked for (beyond a pixel of rounding): it is closed and the policy falls back', async () => {
+    vi.stubGlobal('devicePixelRatio', 1.5);
+    const fits = bitmap(13, 7); // 8.5 x 1.5 = 12.75 and 4.25 x 1.5 = 6.375: rounded up, plus a pixel
+    const { f } = frame((id) => ({ id, bitmap: fits }));
+    expect(await pageRender(f, { width: 8.5, height: 4.25 })).toEqual({ bitmap: fits, width: 13, height: 7 });
+    for (const [w, h] of [[15, 7], [13, 9], [4000, 4000]]) {
+      const big = bitmap(w, h);
+      const { f: g } = frame((id) => ({ id, bitmap: big }));
+      expect(await pageRender(g, { width: 8.5, height: 4.25 })).toBeNull();
+      expect(big.close).toHaveBeenCalledTimes(1);
+    }
+    expect(fits.close).not.toHaveBeenCalled();
   });
 
   it('is null when the runtime cannot draw, and ignores answers to other requests or from other frames', async () => {
