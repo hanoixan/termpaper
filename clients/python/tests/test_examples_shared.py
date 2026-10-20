@@ -54,6 +54,14 @@ def test_pixels_are_capped_at_4096():
     assert _shared.pixels(500, 8.4, 1.25) == 4096
 
 
+def test_canvas_size_scales_both_sides_by_one_factor_to_fit_4096():
+    meta = {"cw": 8.4, "ch": 17, "dpr": 1.25}
+    assert _shared.canvas_size(80, 20, meta) == (840, 425)
+    assert _shared.canvas_size(500, 124, meta) == (4096, 2056)   # 5250 x 2635, times 4096 / 5250
+    assert _shared.canvas_size(1, 1000, meta) == (2, 4096)       # 10.5 x 21250, times 4096 / 21250
+    assert _shared.canvas_size(1, 1, {"cw": 0.1, "ch": 0.1, "dpr": 1}) == (1, 1)
+
+
 @pytest.mark.parametrize("text, rows", [("1", 1), ("1000", 1000), ("0", None), ("1001", None), ("12a", None), ("", None), ("00012", None)])
 def test_parse_rows(text, rows):
     assert _shared.parse_rows(text) == rows
@@ -63,6 +71,7 @@ def test_names_and_text():
     assert _shared.basename("a/b\\c.png") == "c.png"
     assert _shared.extension("Photo.JPEG") == "jpeg" and _shared.extension("noext") == ""
     assert _shared.ascii_only("café\t!") == "caf??!"
+    assert _shared.printable("a\x1b[31m\x07b\x7f\x9bcafé\t") == "a?[31m?b??café?"
     assert _shared.wants_help(["x", "-h"]) and not _shared.wants_help(["x"])
 
 

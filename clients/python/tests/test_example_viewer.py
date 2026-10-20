@@ -83,9 +83,9 @@ def test_rows_sets_the_height_and_the_width_follows_the_picture(photo):
     assert "td;k=1;t=1;v=1;r=10;c=40" in r.heads and "cv;k=1;v=1;w=420;h=213" in r.heads
 
 
-def test_a_wide_pane_caps_the_canvas_at_4096_pixels(photo):
+def test_a_wide_pane_caps_the_canvas_at_4096_pixels_keeping_its_shape(photo):
     r = viewer(photo, steps=CANVAS, meta="r=24;c=500;cw=8.4;ch=17;dpr=1.25")
-    assert "cv;k=1;v=1;w=4096;h=2635" in r.heads and "td;k=1;t=1;v=1;r=124;c=500" in r.heads
+    assert "cv;k=1;v=1;w=4096;h=2056" in r.heads and "td;k=1;t=1;v=1;r=124;c=500" in r.heads
 
 
 @pytest.mark.parametrize("mode", ["text", "canvas"])
@@ -128,6 +128,98 @@ def test_sniff_reads_png_gif_and_jpeg_sizes():
     jpeg = b"\xff\xd8" + b"\xff\xe0\x00\x04ab" + b"\xff\xc0\x00\x11\x08\x00\xa0\x01\x40" + b"\x00" * 12
     assert module.sniff(jpeg) == (320, 160)
     assert module.sniff(b"<svg/>") is None
+
+
+def test_a_tall_picture_takes_at_most_1000_rows(tmp_path):
+    path = tmp_path / "tall.png"
+    path.write_bytes(make_png(1, 100000))
+    r = viewer(path, steps=[("until", "bl;k=1;v=2"), ("event", 2, "size", {"width": 1, "height": 100000}),
+                            ("until", "dr;k=1;t=1"), ("event", 1, "drawn", {})])
+    assert r.code == 0, r.err
+    assert "cv;k=1;v=1;w=2;h=4096" in r.heads and "td;k=1;t=1;v=1;r=1000;c=1" in r.heads
+    t = viewer("--mode", "text", path)
+    assert "c;k=KEY1;i=0;h=1000" in t.heads
+
+
+def test_text_mode_gives_a_picture_of_unknown_size_12_rows(tmp_path):
+    path = tmp_path / "logo.svg"
+    path.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', encoding="utf-8")
+    r = viewer("--mode", "text", path)
+    assert r.code == 0, r.err
+    assert "c;k=KEY1;i=0;h=12" in r.heads
+    assert '<img src="data:image/svg+xml;base64,' in payloads(r, "c")[0]
+    assert r.text.endswith("\n" * 12 + "logo.svg  size unknown  text\r\n")
+
+
+def test_rows_sets_the_height_in_text_mode(photo):
+    r = viewer("--mode", "text", "--rows", "5", photo)
+    assert r.code == 0, r.err
+    assert "c;k=KEY1;i=0;h=5" in r.heads and r.text.endswith("\n" * 5 + "photo.png  320x160  text\r\n")
+
+
+def test_an_error_from_the_real_canvas_exits_1_after_the_scope_ends(photo):
+    r = viewer(photo, steps=[*SIZE, ("until", "dr;k=1;t=1"), ("event", 1, "error", {"message": "no canvas"})])
+    assert (r.code, r.err) == (1, "viewer: cannot show photo.png: no canvas\n")
+    assert r.heads[-1] == "sc;k=1;x" and "canvas\r\n" not in r.text
+
+
+def test_control_characters_in_names_and_messages_print_as_question_marks(photo):
+    r = viewer("miss\x1b[31m\x07ing.png")
+    assert (r.code, r.err) == (1, "viewer: cannot read miss?[31m?ing.png\n")
+    r = viewer(photo, steps=[SIZE[0], ("event", 2, "error", {"message": "bad\x1b]0;owned\x07 data"})])
+    assert r.err == "viewer: cannot show photo.png: bad?]0;owned? data\n"
+
+
+def test_a_name_beyond_ascii_prints_as_it_is(tmp_path):
+    path = tmp_path / "café.png"
+    path.write_bytes(PNG)
+    r = viewer("--mode", "text", path)
+    assert r.code == 0, r.err
+    assert r.text.endswith("café.png  320x160  text\r\n")
+
+
+def short_waits(monkeypatch):
+    import _shared
+    wait = _shared.Inbox.wait
+    monkeypatch.setattr(_shared.Inbox, "wait", lambda self, kinds, timeout=None: wait(self, kinds, timeout and 1.0))
+
+
+class Stderr:
+    """The program's stderr, noting what the screen showed when each line came: an error printed while
+    the scope is open would leave the prompt mid-line once it ends."""
+
+    def __init__(self, run_):
+        self.run, self.lines = run_, []
+
+    def write(self, s):
+        if s.strip():
+            self.lines.append((s, self.run.screen.raw.endswith("\x1b]1338;sc;k=1;x\x07")))
+
+    def flush(self):
+        pass
+
+
+def timed_out(monkeypatch, photo, *steps):
+    short_waits(monkeypatch)
+    run_ = InProcess(monkeypatch, "viewer.py", str(photo))
+    err = Stderr(run_)
+    monkeypatch.setattr(sys, "stderr", err)
+    for step in steps:
+        step(run_)
+    assert run_.finish() == 1
+    return run_, err.lines
+
+
+def test_no_size_from_the_page_in_time_exits_1_after_the_scope_ends(monkeypatch, photo):
+    _, lines = timed_out(monkeypatch, photo)
+    assert lines == [("viewer: the terminal did not decode photo.png", True)]
+
+
+def test_no_drawn_from_the_page_in_time_exits_1_after_the_scope_ends(monkeypatch, photo):
+    run_, lines = timed_out(monkeypatch, photo, lambda run_: run_.wait_for("bl;k=1;v=2"),
+                            lambda run_: run_.event(2, "size", {"width": 320, "height": 160}))
+    assert lines == [("viewer: the terminal did not draw photo.png", True)]
+    assert "dr;k=1;t=1" in run_.screen.raw
 
 
 def test_a_rebuild_draws_again_in_place_and_a_resume_at_the_cursor(monkeypatch, photo):

@@ -10,8 +10,8 @@ from __future__ import annotations
 import base64
 import sys
 
-from _shared import (Inbox, ascii_only, basename, connect, extension, fail, fit, number, page, parse_rows,
-                     pixels, setup_output, string, wants_help, write)
+from _shared import (Inbox, ascii_only, basename, canvas_size, connect, extension, fail, fit, number, page,
+                     parse_rows, printable, setup_output, string, wants_help, write)
 
 PROGRAM = "viewer"
 USAGE = (
@@ -28,6 +28,7 @@ TEXT_STYLE = ("<style>html,body{margin:0;height:100%;overflow:hidden}"
               "img{display:block;width:100%;height:100%;object-fit:contain;object-position:left top}</style>")
 WAIT_S = 10.0   # longest the page may take to decode or to draw the picture
 TEXT_ROWS = 12  # text mode, for a picture whose header gives no size (an output-only scope hears no page)
+MOST_ROWS = 1000  # the most rows a picture takes unasked (as --rows allows): a tall one is narrower then
 BIGGEST = 100000
 
 
@@ -102,17 +103,20 @@ def draw_mask(tp, rows: int, cols: int, label: str) -> None:
     out.flush()
 
 
-def show_text(tp, meta, name, data, mime, rows_wanted) -> int:
+def show_text(tp, meta, name, data, mime, rows_wanted) -> str | None:
+    """None: shown. (Text mode cannot fail once connected.)"""
     size = sniff(data)
-    rows = fit(size[0], size[1], meta, rows_wanted)[0] if size else rows_wanted or TEXT_ROWS
+    rows = fit(size[0], size[1], meta, rows_wanted, MOST_ROWS)[0] if size else rows_wanted or TEXT_ROWS
     image = base64.b64encode(data).decode("ascii")
     write("\r")
     tp.content(0, TEXT_STYLE + f'<img src="data:{mime};base64,{image}">', rows=rows)
     write(info(name, size, "text"))
-    return 0
+    return None
 
 
-def show_canvas(tp, meta, name, data, mime, rows_wanted, masked: bool) -> int:
+def show_canvas(tp, meta, name, data, mime, rows_wanted, masked: bool) -> str | None:
+    """None when shown, else the error message: main prints it once the scope has ended, so it does not
+    land mid-line before the shell's prompt."""
     inbox = Inbox()
     for kind in ("size", "error", "drawn"):
         tp.on(kind, inbox.event(kind), canvas=True)
@@ -122,13 +126,15 @@ def show_canvas(tp, meta, name, data, mime, rows_wanted, masked: bool) -> int:
     tp.blob(2, "image", data, mime)
     kind, value = inbox.wait(("size", "error"), WAIT_S)
     tp.release_canvas(2)
+    if kind is None:
+        return f"the terminal did not decode {name}"
     if kind == "error":
-        return fail(PROGRAM, f"cannot show {name}: {string(value, 'message') or ''}")
+        return f"cannot show {name}: {printable(string(value, 'message') or '')}"
     width, height = int(number(value, "width")), int(number(value, "height"))
-    if kind is None or width < 1 or height < 1:
-        return fail(PROGRAM, f"the terminal did not decode {name}")
-    rows, cols = fit(width, height, meta, rows_wanted)
-    tp.canvas(1, page("viewer", probe=False), pixels(cols, meta["cw"], meta["dpr"]), pixels(rows, meta["ch"], meta["dpr"]))
+    if width < 1 or height < 1:
+        return f"the terminal did not decode {name}"
+    rows, cols = fit(width, height, meta, rows_wanted, MOST_ROWS)
+    tp.canvas(1, page("viewer", probe=False), *canvas_size(cols, rows, meta))
     tp.blob(1, "image", data, mime)
     tp.texture(1, 1, rows=rows, cols=cols, mask=4 if masked else None)
     label = ascii_only(f"{name}  {width}x{height}")
@@ -147,11 +153,11 @@ def show_canvas(tp, meta, name, data, mime, rows_wanted, masked: bool) -> int:
         elif kind == "drawn":
             break
         elif kind == "error":
-            return fail(PROGRAM, f"cannot show {name}: {string(value, 'message') or ''}")
+            return f"cannot show {name}: {printable(string(value, 'message') or '')}"
         else:
-            return fail(PROGRAM, f"the terminal did not draw {name}")
+            return f"the terminal did not draw {name}"
     write(info(name, (width, height), "mask" if masked else "canvas"))
-    return 0
+    return None
 
 
 def main(argv: list[str]) -> int:
@@ -184,7 +190,7 @@ def main(argv: list[str]) -> int:
             i += 1
     if path is None:
         return fail(PROGRAM, "give an image file (viewer --help)")
-    name = basename(path)
+    name = printable(basename(path))  # printed in every line below: no escape sequences from it
     mime = TYPES.get(extension(name))
     if mime is None:
         return fail(PROGRAM, f"{name} is not a picture type it knows (png, jpg, gif, webp, svg, avif, bmp)")
@@ -197,12 +203,14 @@ def main(argv: list[str]) -> int:
     try:
         if meta is None:
             write(f"{name}  {len(data)} bytes  (this terminal cannot show pictures)\r\n")
-            return 0
-        if mode == "text":
-            return show_text(tp, meta, name, data, mime, rows_wanted)
-        return show_canvas(tp, meta, name, data, mime, rows_wanted, mode == "mask")
+            error = None
+        elif mode == "text":
+            error = show_text(tp, meta, name, data, mime, rows_wanted)
+        else:
+            error = show_canvas(tp, meta, name, data, mime, rows_wanted, mode == "mask")
     finally:
         tp.close()
+    return fail(PROGRAM, error) if error else 0
 
 
 if __name__ == "__main__":

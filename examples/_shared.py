@@ -70,6 +70,12 @@ def ascii_only(text: str) -> str:
     return "".join(ch if " " <= ch <= "~" else "?" for ch in text)
 
 
+def printable(text: str) -> str:
+    """Text from outside (a file name, a page's message) made safe to print: each C0 control, DEL and C1
+    control is "?", so it cannot start an escape sequence; other characters are kept."""
+    return "".join("?" if ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F else ch for ch in text)
+
+
 def rnd(x: float) -> int:
     """x >= 0 rounded half up, as (int)(x + 0.5) in C (Python's round() rounds half to even)."""
     return int(x + 0.5)
@@ -78,6 +84,16 @@ def rnd(x: float) -> int:
 def pixels(cells: int, size: float, dpr: float) -> int:
     """Canvas pixels for `cells` cells of `size` CSS pixels, at most MAX_CANVAS."""
     return min(MAX_CANVAS, max(1, rnd(cells * size * dpr)))
+
+
+def canvas_size(cols: int, rows: int, meta: dict) -> tuple[int, int]:
+    """(width, height) in canvas pixels for cols x rows cells: both sides scaled by one factor, so that
+    neither is over MAX_CANVAS and the picture keeps its shape. The same expressions, in the same order,
+    as ex_canvas_size in common.h."""
+    w = cols * meta["cw"] * meta["dpr"]
+    h = rows * meta["ch"] * meta["dpr"]
+    s = min(1.0, MAX_CANVAS / w, MAX_CANVAS / h)
+    return min(MAX_CANVAS, max(1, rnd(w * s))), min(MAX_CANVAS, max(1, rnd(h * s)))
 
 
 def fit(width: int, height: int, meta: dict, rows: int | None = None, most: int | None = None) -> tuple[int, int]:
