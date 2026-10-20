@@ -57,6 +57,11 @@ describe('SUITES', () => {
     for (const file of others) expect(readFileSync(resolve(dir, file), 'utf8')).not.toMatch(/self_test_(click|escape)/);
   });
 
+  it("includes the examples' scenes (canvas examples spec 7.3)", () => {
+    const names = SUITES.canvas.map((s) => s.name);
+    for (const name of ['exampleTiles', 'exampleBanner', 'examplePlayer', 'exampleViewer']) expect(names).toContain(name);
+  });
+
   it('includes the B2 page and input scenes', () => {
     const names = SUITES.canvas.map((s) => s.name);
     for (const name of ['drawHtml', 'blobImage', 'blobVideo', 'pointerInput']) expect(names).toContain(name);

@@ -13,6 +13,7 @@ import { animateLive, imageMaskDry, imageMaskLive, selectCopyLive } from './scri
 import { blobImage, blobVideo, drawHtml } from './pages';
 import { pointerInput } from './pointer';
 import { audioBlocked, audioUnlock } from './audio';
+import { exampleBanner, examplePlayer, exampleTiles, exampleViewer } from './examples';
 import {
   collapseAtPrompt,
   disappearCanvas,
@@ -82,6 +83,10 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'collapseAtPrompt', run: collapseAtPrompt },
     { name: 'freezeScreenOnScreen', run: freezeScreenOnScreen },
     { name: 'freezeScreenOffScreen', run: freezeScreenOffScreen },
+    { name: 'exampleTiles', run: exampleTiles },
+    { name: 'exampleBanner', run: exampleBanner },
+    { name: 'examplePlayer', run: examplePlayer },
+    { name: 'exampleViewer', run: exampleViewer },
   ],
 };
 
