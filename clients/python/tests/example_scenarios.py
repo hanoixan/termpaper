@@ -205,3 +205,76 @@ if os.name != "nt":
         "player-interrupt-play": {"program": "player", "args": ["{webm}"],
                                   "steps": [*PLAYER_START, ("pause", 0.3), ("signal", "SIGINT")]},
     })
+
+NARROW = "r=24;c=20;cw=8.4;ch=17;dpr=1.25"
+SCENARIOS.update({
+    "banner-help": {"program": "banner", "args": ["--help"], "steps": []},
+    "banner-plain": {"program": "banner", "args": ["Hello, world!"], "steps": []},
+    "banner-outline-gradient": {"program": "banner", "args": ["--height", "4", "--style", "outline", "--color",
+                                                              "red,#00ff80", "Hello, world!"], "steps": []},
+    "banner-shadow-rainbow-wrap": {"program": "banner", "args": ["--height", "6", "--style", "shadow", "--rainbow",
+                                                                 "the quick brown fox jumps over the lazy dog"], "steps": []},
+    "banner-narrow-cut": {"program": "banner", "args": ["--color", "cyan", "WWWWWWW tiny {|}~"],
+                          "meta": NARROW, "steps": []},
+    "banner-words": {"program": "banner", "args": ["  two", "", "words  "], "steps": []},
+    "banner-denied": {"program": "banner", "args": ["--color", "#ff8800", "Hi! ~"], "consent": "n", "steps": []},
+    "banner-bad-height": {"program": "banner", "args": ["--height", "5", "x"], "steps": []},
+    "banner-both-colours": {"program": "banner", "args": ["--rainbow", "--color", "red", "x"], "steps": []},
+    "banner-empty": {"program": "banner", "args": ["   "], "steps": []},
+    # Every style at every height, the gradient over 6 rows, and every printable letter of the face.
+    "banner-outline-6-gradient": {"program": "banner", "args": ["--style", "outline", "--height", "6", "--color",
+                                                                "#102030,white", "Ag(j)"], "steps": []},
+    "banner-shadow-3": {"program": "banner", "args": ["--style", "shadow", "--color", "magenta", "Qy,"], "steps": []},
+    "banner-block-4-named": {"program": "banner", "args": ["--height", "4", "--style", "block", "--color", "green,yellow",
+                                                           "Ok"], "steps": []},
+    "banner-every-letter": {"program": "banner", "args": ["--rainbow", "".join(chr(c) for c in range(33, 127))],
+                            "meta": "r=24;c=200;cw=8.4;ch=17;dpr=1.25", "steps": []},
+    "banner-named-colours": {"program": "banner", "args": ["--color", "blue,white", "--color", "#AbCdEf", "hi"], "steps": []},
+    # Wrapping: at spaces, a word longer than the pane cut, and a letter wider than the pane on its own line.
+    "banner-wrap": {"program": "banner", "args": ["aaaa bbbb cccc dddd eeee"], "meta": "r=24;c=41;cw=8.4;ch=17;dpr=1.25",
+                    "steps": []},
+    "banner-long-word": {"program": "banner", "args": ["ab", "supercalifragilistic", "x"], "meta": NARROW, "steps": []},
+    "banner-tiny-pane": {"program": "banner", "args": ["Wi W"], "meta": "r=24;c=4;cw=8.4;ch=17;dpr=1.25", "steps": []},
+    # Letters outside the face: one-column Latin, Greek and Cyrillic keep their character (drawn as ?); wide,
+    # combining and format characters are a plain ?. The same in the fallback.
+    "banner-kept": {"program": "banner", "args": ["café Привет εδ ½ ÿŁƀɏ Ͱ҃Ҋӿ"],
+                    "meta": "r=24;c=120;cw=8.4;ch=17;dpr=1.25", "steps": []},
+    "banner-not-kept": {"program": "banner", "args": ["日本 é  ­ \U0001F600 — ͸"], "steps": []},
+    "banner-kept-denied": {"program": "banner", "args": ["--rainbow", "café Ж 日"], "consent": "n", "steps": []},
+    # Control characters are ?, so none starts an escape sequence, in the banner and in usage errors.
+    "banner-controls": {"program": "banner", "args": ["a\x1b[31mb\x07\x7f\u0085c\t"], "steps": []},
+    "banner-controls-denied": {"program": "banner", "args": ["\x1b]0;x\x07"], "consent": "n", "steps": []},
+    "banner-strange-option": {"program": "banner", "args": ["--z\x1b[2J\u009b", "x"], "steps": []},
+    # -- ends the options: help only before it, and text may start with dashes after it.
+    "banner-double-dash": {"program": "banner", "args": ["--color", "red", "--", "-h", "--help", "--x", "--"],
+                           "meta": "r=24;c=120;cw=8.4;ch=17;dpr=1.25", "steps": []},
+    "banner-help-before-dash": {"program": "banner", "args": ["-h", "--", "x"], "steps": []},
+    "banner-only-dash": {"program": "banner", "args": ["x", "--"], "steps": []},
+    "banner-dash-value": {"program": "banner", "args": ["--color", "--", "x"], "steps": []},
+    "banner-single-dash": {"program": "banner", "args": ["-x", "-", "y"], "steps": []},
+    # Usage errors.
+    "banner-bad-style": {"program": "banner", "args": ["--style", "fancy", "x"], "steps": []},
+    "banner-bad-colour": {"program": "banner", "args": ["--color", "red,green,blue", "x"], "steps": []},
+    "banner-bad-hex": {"program": "banner", "args": ["--color", "#12345g", "x"], "steps": []},
+    "banner-no-value": {"program": "banner", "args": ["x", "--height"], "steps": []},
+    "banner-unknown": {"program": "banner", "args": ["--big", "x"], "steps": []},
+    "banner-no-text": {"program": "banner", "args": ["--rainbow"], "steps": []},
+    # Consent n with the pane's width: the fallback wraps to it. No answer: the fallback at 80 columns.
+    "banner-denied-narrow": {"program": "banner", "args": ["--height", "4", "--color", "red,blue", "WWWWWWW tiny"],
+                             "consent": "n", "meta": NARROW, "steps": []},
+    "banner-no-answer": {"program": "banner", "args": ["--height", "6", "the quick brown fox jumps over the lazy dog"],
+                         "silent": ["mq"], "steps": []},
+    # Sizes: none usable (the defaults, 80 columns), and cells so big the atlas shrinks by one factor.
+    "banner-zero-sizes": {"program": "banner", "args": ["Hi"], "meta": "r=0;c=0;cw=0;ch=0;dpr=0", "steps": []},
+    "banner-huge-cells": {"program": "banner", "args": ["--height", "6", "Hi"], "meta": "r=24;c=80;cw=90;ch=180;dpr=1",
+                          "steps": []},
+    "banner-huge-dpr": {"program": "banner", "args": ["Hi"], "meta": "r=24;c=80;cw=8.4;ch=17;dpr=9999", "steps": []},
+})
+if os.name != "nt":
+    SCENARIOS.update({
+        # Bytes that are not UTF-8: each one ?.
+        "banner-not-utf8": {"program": "banner", "args": ["a\udcff\udce2\udc82b\udcc2\udc85"], "steps": []},
+        # Ctrl+C while it waits for the terminal's sizes: it ends, with no fallback.
+        "banner-interrupt-metadata": {"program": "banner", "args": ["Hi"], "silent": ["mq"],
+                                      "steps": [("until", "mq;h=q1"), ("signal", "SIGINT")]},
+    })
