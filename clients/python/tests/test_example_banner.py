@@ -1,8 +1,10 @@
 """banner.py against a fake terminal (spec 5, 7.1)."""
+import io
 import re
 import sys
 
 import pytest
+from termpaper import Termpaper
 
 from in_process import EXAMPLES
 from pipe_terminal import heads, python_command, run
@@ -154,6 +156,53 @@ def test_the_styles_go_to_the_page():
     r = banner_run("--style", "outline", "x")
     page = [item[3] for item in r.items if item[0] == "msg" and item[1] == "cv"][0]
     assert page.startswith('<script>window.CONFIG={"height":3,"style":"outline","cell":[11,21]};</script>')
+
+
+def test_double_dash_ends_the_options_so_text_can_start_with_dashes():
+    r = banner_run("--", "--x", "-h")
+    assert r.code == 0, r.err
+    letters = [h for h in r.heads if h.startswith("d;k=KEY1;t=")]
+    assert letters == ["d;k=KEY1;t=45", "d;k=KEY1;t=45", "d;k=KEY1;t=120", "d;k=KEY1;t=32", "d;k=KEY1;t=45",
+                       "d;k=KEY1;t=104"]
+    assert banner.parse(["--rainbow", "--", "--height"])[3:] == (True, "--height")
+    assert banner.parse(["--"]) == "give the text to print (banner --help)"
+    assert "[--] <text>" in banner.USAGE.split("\n")[1]
+
+
+class Pen:
+    """A stand-in client that notes the runs, with the client's own drawing()."""
+    drawing = Termpaper.drawing
+
+    def __init__(self):
+        self.calls = []
+
+    def pen(self, t, offset=None):
+        self.calls.append(("pen", t))
+
+    def pen_end(self):
+        self.calls.append(("end",))
+
+
+class Breaks(io.StringIO):
+    """stdout that is Ctrl+C'd at its `n`th write."""
+
+    def __init__(self, n):
+        super().__init__()
+        self.n = n
+
+    def write(self, text):
+        self.n -= 1
+        if self.n == 0:
+            raise KeyboardInterrupt
+        return super().write(text)
+
+
+def test_ctrl_c_mid_letter_still_ends_its_run(monkeypatch):
+    tp = Pen()
+    monkeypatch.setattr(sys, "stdout", Breaks(3))  # the line's rows, the letter's top row, then Ctrl+C
+    with pytest.raises(KeyboardInterrupt):
+        banner.draw_line(tp, banner.load_font(), "Hi", 3, None, False, lambda k: None)
+    assert tp.calls == [("pen", 72), ("end",)]
 
 
 @posix_only

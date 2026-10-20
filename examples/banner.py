@@ -19,11 +19,12 @@ from _shared import FLAGS, MAX_CANVAS, PAGES, cell, fail, page, printable, rnd, 
 PROGRAM = "banner"
 USAGE = (
     "usage: banner [--height 3|4|6] [--style block|outline|shadow]\n"
-    "              [--color C1[,C2]] [--rainbow] <text>\n"
+    "              [--color C1[,C2]] [--rainbow] [--] <text>\n"
     "\n"
     "Prints <text> in big letters that stay text: copy the top row to get it back.\n"
     "A colour is #rrggbb or one of red, green, yellow, blue, magenta, cyan, white;\n"
     "two make a top-to-bottom gradient. --rainbow colours each letter.\n"
+    "After --, every word is text, even one that starts with -.\n"
 )
 FONT_LINE = re.compile(r"const FONT = '([0-7]{570})';")
 NAMED = {"red": (220, 50, 47), "green": (95, 175, 70), "yellow": (230, 190, 40), "blue": (60, 120, 220),
@@ -168,14 +169,11 @@ def draw_line(tp, font: str, line: str, height: int, colours, rainbow: bool, def
         k = glyph(ch)
         w = cells(font, ch)
         define(k)
-        tp.pen(32 + k)
-        try:
+        with tp.drawing(32 + k):  # the run ends even when Ctrl+C cuts the letter short
             for r in range(height):
                 out.write(sgr(colour_of(i, r, height, colours, rainbow)) + (ch if r == 0 else " ") + " " * (w - 1))
                 if r < height - 1:
                     out.write(f"\x1b[1B\x1b[{w}D")
-        finally:  # the run ends even when Ctrl+C cuts the letter short
-            tp.pen_end()
         out.write(f"\x1b[{height - 1}A")
     out.write(f"\x1b[0m\x1b[{height - 1}B\r\n")
     out.flush()
@@ -222,6 +220,9 @@ def parse(args: list[str]):
         elif arg == "--rainbow":
             rainbow = True
             i += 1
+        elif arg == "--":  # the end of the options: the rest is text, dashes and all
+            words += args[i + 1:]
+            break
         elif arg.startswith("--"):
             return f"unknown option {arg}"
         else:
@@ -238,7 +239,7 @@ def parse(args: list[str]):
 def main(argv: list[str]) -> int:
     setup_output()
     args = argv[1:]
-    if wants_help(args):
+    if wants_help(args[:args.index("--")] if "--" in args else args):
         write(USAGE)
         return 0
     parsed = parse(args)

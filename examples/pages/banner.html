@@ -27,6 +27,12 @@ const FONT = '000000444040550000575750767370512450252530440000244420422240052500
         const top = oy + Math.round(q * V / 2);
         return [ox + x * U, top, U, oy + Math.round((q + 1) * V / 2) - top];
       };
+      // Each glyph inside its own slot: a shadow below its bottom row would land at the top of the glyph
+      // below, and show in that glyph's texture.
+      g.save();
+      g.beginPath();
+      g.rect(ox, oy, 4 * U, H * V);
+      g.clip();
       if (STYLE === 'shadow') {
         g.fillStyle = 'rgba(255,255,255,0.4)';
         for (let q = 0; q < ROWS; q++) for (let x = 0; x < 3; x++) {
@@ -48,6 +54,7 @@ const FONT = '000000444040550000575750767370512450252530440000244420422240052500
         if (!on(k, x - 1, q)) g.fillRect(bx, by, t, bh);
         if (!on(k, x + 1, q)) g.fillRect(bx + bw - t, by, t, bh);
       }
+      g.restore();
     }
     termpaper.invalidate();
   });
