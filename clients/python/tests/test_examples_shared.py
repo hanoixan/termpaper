@@ -79,7 +79,7 @@ def test_printable_turns_bytes_that_were_not_utf8_into_question_marks():
 
 
 def test_a_page_message_is_printable_and_cut_at_200_characters():
-    assert _shared.page_message({"message": "a]0;x" + "😀" * 300}) == "a?]0;x?" + "😀" * 193
+    assert _shared.page_message({"message": "a\x1b]0;x\x07" + "\U0001F600" * 300}) == "a?]0;x?" + "\U0001F600" * 193
     assert _shared.page_message({"message": 3}) == _shared.page_message(None) == ""
 
 
