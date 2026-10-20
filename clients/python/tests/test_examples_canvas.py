@@ -433,6 +433,19 @@ def test_disappear_shows_both_pages_with_l_r_and_ends_its_scope(monkeypatch):
     assert term.raw.endswith("done\r\n")
 
 
+def test_disappear_and_the_checklist_say_to_press_escape_before_ctrl_z(monkeypatch):
+    # The progress bar takes the keyboard when it loads: Ctrl+Z would go to the page.
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    monkeypatch.setattr(sys, "argv", ["disappear.py"])
+    term, tp = run_script(monkeypatch, "disappear.py")
+    expect = term.raw
+    assert expect.index("Escape") < expect.index("Ctrl+Z")
+    readme = (CANVAS / "README.md").read_text(encoding="utf-8")
+    checklist = readme[readme.index("## Lifetime checks (B3)"):]
+    step = checklist[checklist.index("disappear.py"):]
+    assert step.index("Escape") < step.index("On Ctrl+Z")
+
+
 def test_the_canvas_readme_and_scripts_have_no_control_characters():
     for name in ("README.md", "disappear.py", "_common.py"):
         text = (CANVAS / name).read_text(encoding="utf-8")
