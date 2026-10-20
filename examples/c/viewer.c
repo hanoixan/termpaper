@@ -239,7 +239,7 @@ static char *show_canvas(termpaper_t *tp, const ex_meta *m, const char *name, co
 int main(int argc, char **argv) {
     const char *mode = "canvas", *path = NULL, *mime = NULL;
     char ext[8], *name, *error = NULL, *message;
-    int rows_wanted = 0, code;
+    int rows_wanted = 0, code, connected = 1;
     unsigned char *data = NULL;
     size_t len = 0;
     termpaper_t *tp;
@@ -290,14 +290,15 @@ int main(int argc, char **argv) {
     }
     if (ex_interrupted()) { free(data); free(name); return 0; }  /* Ctrl+C before the scope opens */
     if (!ex_connect(strcmp(mode, "text") != 0, &tp, &m)) {
-        /* Ctrl+C while it waited ends it there (as KeyboardInterrupt in viewer.py) */
-        if (!ex_interrupted())
-            ex_printf("%s  %llu bytes  (this terminal cannot show pictures)\r\n", name, (unsigned long long)len);
+        /* Ctrl+C while it waited ends it there (as KeyboardInterrupt in viewer.py, before its try) */
+        if (ex_interrupted()) connected = 0;
+        else ex_printf("%s  %llu bytes  (this terminal cannot show pictures)\r\n", name, (unsigned long long)len);
     } else if (!strcmp(mode, "text")) {
         error = show_text(tp, &m, name, data, len, mime, rows_wanted);
     } else {
         error = show_canvas(tp, &m, name, data, len, mime, rows_wanted, !strcmp(mode, "mask"));
     }
+    if (connected) ex_write("\x1b[0m");  /* on every way out from here: no colour left on the prompt */
     termpaper_close(tp);
     code = error ? ex_fail(PROGRAM, error) : 0;
     ex_free_error(error);

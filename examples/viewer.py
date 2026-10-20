@@ -89,17 +89,16 @@ def draw_mask(tp, rows: int, cols: int, label: str) -> None:
     """One d run over the picture's cells: blue spaces bind to the texture (m=4); the border and caption,
     on the default background, stay text, sharing the picture's area (RFC 9.4, 9.7.1)."""
     out = sys.stdout
-    tp.pen(1)
-    for r in range(rows):
-        blue = False
-        for c in range(cols):
-            ch = frame_at(r, c, rows, cols, label)
-            if (ch is None) != blue:
-                blue = ch is None
-                out.write("\x1b[44m" if blue else "\x1b[49m")
-            out.write(" " if ch is None else ch)
-        out.write(("\x1b[49m" if blue else "") + "\r\n")
-    tp.pen_end()
+    with tp.drawing(1):  # the run ends however the draw does (Ctrl+C too); main resets the colour
+        for r in range(rows):
+            blue = False
+            for c in range(cols):
+                ch = frame_at(r, c, rows, cols, label)
+                if (ch is None) != blue:
+                    blue = ch is None
+                    out.write("\x1b[44m" if blue else "\x1b[49m")
+                out.write(" " if ch is None else ch)
+            out.write(("\x1b[49m" if blue else "") + "\r\n")
     out.flush()
 
 
@@ -210,7 +209,10 @@ def main(argv: list[str]) -> int:
         else:
             error = show_canvas(tp, meta, name, data, mime, rows_wanted, mode == "mask")
     finally:
-        tp.close()
+        try:
+            write("\x1b[0m")  # on every way out, even a crash mid-draw: no colour left on the prompt
+        finally:
+            tp.close()
     return fail(PROGRAM, error) if error else 0
 
 

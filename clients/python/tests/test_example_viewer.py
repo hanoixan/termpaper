@@ -36,7 +36,7 @@ def test_text_mode_is_one_content_item_in_an_output_only_scope(photo):
     assert r.heads == ["sc;k=KEY1", "mq;h=q1;r;c;cw;ch;dpr;cs", "c;k=KEY1;i=0;h=20", "sc;k=KEY1;x"]
     content = payloads(r, "c")[0]
     assert content.startswith("<style>html,body{margin:0;") and '<img src="data:image/png;base64,' in content
-    assert r.text.endswith("\n" * 20 + "photo.png  320x160  text\r\n")
+    assert r.text.endswith("\n" * 20 + "photo.png  320x160  text\r\n\x1b[0m")
 
 
 def test_canvas_mode_learns_the_size_then_shows_the_blob_by_reference(photo):
@@ -54,7 +54,7 @@ def test_canvas_mode_learns_the_size_then_shows_the_blob_by_reference(photo):
     pages = payloads(r, "cv")
     assert pages[0].startswith('<script>window.CONFIG={"probe":true};</script>\n<script>')
     assert pages[1].startswith('<script>window.CONFIG={"probe":false};</script>\n<script>')
-    assert r.text.endswith("photo.png  320x160  canvas\r\n")
+    assert r.text.endswith("photo.png  320x160  canvas\r\n\x1b[0m")
 
 
 def test_canvas_mode_keeps_its_scope_until_the_page_has_drawn(photo):
@@ -75,7 +75,7 @@ def test_mask_mode_draws_a_run_over_blue_cells_under_a_border_and_caption(photo)
     assert lines[0] == "┌" + "─" * 78 + "┐"            # the border's top
     assert lines[1] == "│\x1b[44m" + " " * 78 + "\x1b[49m│"  # blue cells inside it
     assert "│ photo.png  320x160 │" in lines[17]            # the caption box, bottom left
-    assert r.text.endswith("photo.png  320x160  mask\r\n")
+    assert r.text.endswith("photo.png  320x160  mask\r\n\x1b[0m")
 
 
 def test_rows_sets_the_height_and_the_width_follows_the_picture(photo):
@@ -93,7 +93,7 @@ def test_without_content_it_prints_a_plain_line(photo, mode):
     r = viewer("--mode", mode, photo, consent="n")
     assert r.code == 0, r.err
     assert not any(h.startswith(("c;", "cv;", "td;")) for h in r.heads)
-    assert r.text.endswith(f"photo.png  {len(PNG)} bytes  (this terminal cannot show pictures)\r\n")
+    assert r.text.endswith(f"photo.png  {len(PNG)} bytes  (this terminal cannot show pictures)\r\n\x1b[0m")
 
 
 def test_a_picture_the_page_cannot_decode_exits_1(photo):
@@ -148,13 +148,13 @@ def test_text_mode_gives_a_picture_of_unknown_size_12_rows(tmp_path):
     assert r.code == 0, r.err
     assert "c;k=KEY1;i=0;h=12" in r.heads
     assert '<img src="data:image/svg+xml;base64,' in payloads(r, "c")[0]
-    assert r.text.endswith("\n" * 12 + "logo.svg  size unknown  text\r\n")
+    assert r.text.endswith("\n" * 12 + "logo.svg  size unknown  text\r\n\x1b[0m")
 
 
 def test_rows_sets_the_height_in_text_mode(photo):
     r = viewer("--mode", "text", "--rows", "5", photo)
     assert r.code == 0, r.err
-    assert "c;k=KEY1;i=0;h=5" in r.heads and r.text.endswith("\n" * 5 + "photo.png  320x160  text\r\n")
+    assert "c;k=KEY1;i=0;h=5" in r.heads and r.text.endswith("\n" * 5 + "photo.png  320x160  text\r\n\x1b[0m")
 
 
 def test_an_error_from_the_real_canvas_exits_1_after_the_scope_ends(photo):
@@ -175,7 +175,7 @@ def test_a_name_beyond_ascii_prints_as_it_is(tmp_path):
     path.write_bytes(PNG)
     r = viewer("--mode", "text", path)
     assert r.code == 0, r.err
-    assert r.text.endswith("café.png  320x160  text\r\n")
+    assert r.text.endswith("café.png  320x160  text\r\n\x1b[0m")
 
 
 def short_waits(monkeypatch):
@@ -246,3 +246,61 @@ def test_ctrl_c_while_it_waits_to_start_ends_it_with_no_fallback_line(photo, wai
     r = viewer(photo, steps=[("until", wait), ("signal", "SIGINT")], **kwargs)
     assert (r.code, r.err) == (0, "")
     assert "cannot show pictures" not in r.text and r.heads[-1] == "sc;k=1;x"
+
+
+END_OF_RUN = "\x1b]1338;d;k=1\x07"
+
+
+def test_ctrl_c_mid_mask_draw_ends_the_run_and_resets_the_colours(monkeypatch, photo):
+    # In process, so it runs on Windows too: the screen raises as Ctrl+C would, just after the blue starts.
+    import in_process
+    write = in_process.Screen.write
+
+    def interrupted(self, s):
+        write(self, s)
+        if s == "\x1b[44m":
+            raise KeyboardInterrupt
+    monkeypatch.setattr(in_process.Screen, "write", interrupted)
+    run_ = InProcess(monkeypatch, "viewer.py", "--mode", "mask", str(photo))
+    run_.wait_for("bl;k=1;v=2")
+    run_.event(2, "size", {"width": 320, "height": 160})
+    assert run_.finish() == 0
+    raw = run_.screen.raw
+    tail = raw[raw.index("\x1b[44m"):]
+    assert tail.endswith(END_OF_RUN + "\x1b[0m\x1b]1338;sc;k=1;x\x07"), repr(tail[-200:])
+
+
+INTERRUPT_MID_DRAW = r"""
+import os, runpy, signal, sys
+
+class Stdout:
+    # The program's stdout: Ctrl+C (a real SIGINT) just after the blue starts.
+    def __init__(self, out):
+        self._out = out
+
+    def write(self, s):
+        n = self._out.write(s)
+        if s == "\x1b[44m":
+            self._out.flush()
+            os.kill(os.getpid(), signal.SIGINT)
+        return n
+
+    def __getattr__(self, name):
+        return getattr(self._out, name)
+
+sys.stdout = Stdout(sys.stdout)
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))  # as running it directly would: _shared beside it
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+@posix_only
+def test_a_sigint_mid_mask_draw_ends_the_run_and_resets_the_colours(photo):
+    command = python_command("viewer")
+    command = [*command[:-1], "-c", INTERRUPT_MID_DRAW, command[-1], "--mode", "mask", str(photo)]
+    r = run(command, [*SIZE])
+    assert (r.code, r.err) == (0, "")
+    raw = r.quiet
+    tail = raw[raw.index("\x1b[44m"):]
+    assert END_OF_RUN in tail and tail.endswith("\x1b[0m\x1b]1338;sc;k=1;x\x07"), repr(tail[-200:])
