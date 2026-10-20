@@ -85,8 +85,16 @@ mod tests {
         Path::new(dir).join(name).to_string_lossy().into_owned()
     }
 
+    // Two folders in this platform's own form: off Windows, join_paths refuses
+    // a drive path (':' separates PATH entries there).
+    #[cfg(windows)]
     const SYSTEM32: &str = r"C:\Windows\System32";
+    #[cfg(windows)]
     const GIT_BIN: &str = r"C:\Program Files\Git\bin";
+    #[cfg(not(windows))]
+    const SYSTEM32: &str = "/usr/bin";
+    #[cfg(not(windows))]
+    const GIT_BIN: &str = "/opt/git/bin";
 
     #[test]
     fn resolves_to_the_first_match_on_path() {
