@@ -29,6 +29,10 @@
  * cannot be read, fires "blob-error" on termpaper_on_canvas listeners, with
  * data {"name":...,"hash":...} or {"name":...,"error":...}.
  *
+ * Keys (and other input outside Termpaper messages): termpaper_on_input() hands each byte to a callback from
+ * termpaper_poll(), and keeps stdin in raw mode even when no scope opens, so a program's plain text fallback
+ * still reads keys. Escape sequences (arrow keys: ESC [ A) arrive byte by byte.
+ *
  * Optional: #define TERMPAPER_USE_ZLIB before the implementation to gzip
  * payloads larger than 4 KB (link with -lz).
  */
@@ -74,6 +78,15 @@ int  termpaper_content(termpaper_t *tp, unsigned i, const char *html, int rows, 
 /** Send an event to item i's page; `data_json` is JSON text, or NULL. */
 void termpaper_send(termpaper_t *tp, unsigned i, const char *name, const char *data_json);
 void termpaper_on(termpaper_t *tp, unsigned i, const char *name, termpaper_event_cb cb, void *ctx);
+/** A byte of input outside Termpaper messages: a key typed, or a report the program turned on. */
+typedef void (*termpaper_input_cb)(char c, void *ctx);
+/** Receive each byte of input outside Termpaper messages, from termpaper_poll. Setting a callback puts stdin in
+ *  raw mode, if it is a terminal, and keeps it there with or without a scope (no Termpaper, or consent denied)
+ *  until termpaper_close. NULL stops. */
+void termpaper_on_input(termpaper_t *tp, termpaper_input_cb cb, void *ctx);
+/** The pane's consent as the terminal last reported it: 'y' allowed, 'p' not chosen yet (content is held
+ *  back), 'n' denied. */
+char termpaper_consent(const termpaper_t *tp);
 /** `flags`: comma-separated, e.g. "r,c,cw,ch,dpr". Returns 0, or -1 on timeout. */
 int  termpaper_metadata(termpaper_t *tp, const char *flags, termpaper_metadata_t *out, double timeout_sec);
 int  termpaper_subscribe(termpaper_t *tp, const char *flags, termpaper_metadata_cb cb, void *ctx);
@@ -650,6 +663,8 @@ struct termpaper {
     int n_listeners;
     termpaper_rebuild_cb rebuild_cb;
     void *rebuild_ctx;
+    termpaper_input_cb input_cb;   /* bytes outside messages (termpaper_on_input) */
+    void *input_ctx;
     tp__sub subs[TP_MAX_SUBS];
     int n_subs;
     tp__entry *cache;
@@ -854,7 +869,8 @@ static void tp__enter_raw(termpaper_t *tp) {
 }
 
 static void tp__restore(termpaper_t *tp) {
-    if (!tp->raw) return;
+    /* A program reading keys keeps raw mode without a scope, until close (termpaper_on_input). */
+    if (!tp->raw || (tp->input_cb && !tp->closed)) return;
 #if TP_WINDOWS
     tp__SetConsoleMode(tp->in, tp->old_mode);
 #else
@@ -1434,6 +1450,7 @@ static void tp__feed(termpaper_t *tp, char c) {
     switch (tp->scan) {
     case 0:
         if (c == '\x01') { tp->scan = 1; tp->hdr = 0; }
+        else if (tp->input_cb) tp->input_cb(c, tp->input_ctx);
         break;
     case 1:
         if (c == '\x01') { tp->hdr = 0; break; }
@@ -1747,6 +1764,16 @@ void termpaper_on(termpaper_t *tp, unsigned i, const char *name, termpaper_event
     l->ctx = ctx;
 }
 
+void termpaper_on_input(termpaper_t *tp, termpaper_input_cb cb, void *ctx) {
+    if (!tp) return;
+    tp->input_cb = cb;
+    tp->input_ctx = ctx;
+    if (cb) tp__enter_raw(tp);
+    else if (!tp->interactive || !tp->k[0]) tp__restore(tp);
+}
+
+char termpaper_consent(const termpaper_t *tp) { return tp ? tp->consent : 'n'; }
+
 void termpaper_set_output(termpaper_t *tp, FILE *out) {
     if (!tp || !out) return;
     tp__hold(tp);
@@ -1963,7 +1990,7 @@ int termpaper_poll(termpaper_t *tp) {
     if (tp__continued) {
         tp__continued = 0;
         /* raw mode for the scope, or for the rebuild's handshake after a Ctrl+Z */
-        if (tp->interactive && (tp->k[0] || tp->resumed)) tp__enter_raw(tp);
+        if ((tp->interactive && (tp->k[0] || tp->resumed)) || tp->input_cb) tp__enter_raw(tp);
         if (tp->interactive && tp->k[0]) tp__beat(tp);  /* a scope that lapsed while stopped is reported at once */
     }
 #endif

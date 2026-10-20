@@ -871,6 +871,46 @@ static void test_stop_while_opening(void) {
 }
 #endif
 
+static char typed[32];
+static size_t n_typed = 0;
+static void on_typed(char c, void *ctx) {
+    (void)ctx;
+    if (n_typed + 1 < sizeof typed) { typed[n_typed++] = c; typed[n_typed] = '\0'; }
+}
+
+/* termpaper_on_input: bytes outside messages reach the callback; messages are still read as replies. */
+static void test_input(void) {
+    termpaper_t *tp = interactive_scope();
+    const char *stream = "a\x01" "1338;hr;k=1;y;cs=p\a" "b\x1b[A";
+    n_typed = 0;
+    typed[0] = '\0';
+    CHECK(termpaper_consent(tp) == 'y', "consent before any reply: %c", termpaper_consent(tp));
+    termpaper_on_input(tp, on_typed, NULL);
+    for (const char *p = stream; *p; p++) tp__feed(tp, *p);
+    CHECK(strcmp(typed, "ab\x1b[A") == 0, "typed \"%s\"", typed);
+    CHECK(termpaper_consent(tp) == 'p', "consent after cs=p: %c", termpaper_consent(tp));
+    termpaper_on_input(tp, NULL, NULL);
+    tp__feed(tp, 'c');
+    CHECK(strcmp(typed, "ab\x1b[A") == 0, "typed after NULL: \"%s\"", typed);
+    termpaper_close(tp);
+}
+
+#ifdef _WIN32
+/* A client reading keys keeps raw mode when no scope can be opened (a rebuild without a terminal restores
+   it), until close. */
+static void test_input_keeps_raw_mode(void) {
+    const DWORD original = ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT;
+    termpaper_t *tp = termpaper_open(0);
+    console_mode = original;
+    termpaper_on_input(tp, on_typed, NULL);
+    CHECK(!(console_mode & (ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)), "on_input left line input or echo on: %#lx", (unsigned long)console_mode);
+    tp__restore(tp);
+    CHECK(!(console_mode & ENABLE_LINE_INPUT), "raw mode dropped while keys are read: %#lx", (unsigned long)console_mode);
+    termpaper_close(tp);
+    CHECK(console_mode == original, "close gives back %#lx, not %#lx", (unsigned long)console_mode, (unsigned long)original);
+}
+#endif
+
 int main(void) {
     char text[512], out[512];
 
@@ -1004,6 +1044,10 @@ int main(void) {
     }
 
     test_lifetimes();
+    test_input();
+#ifdef _WIN32
+    test_input_keeps_raw_mode();
+#endif
 #ifndef _WIN32
     test_job_control();
     test_held_back_content();
