@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from example_scenarios import SCENARIOS
-from pipe_terminal import c_command, differences, make_media, run_scenario
+from pipe_terminal import c_command, differences, make_media, run_scenario, stale_build
 
 
 @pytest.fixture(scope="module")
@@ -19,5 +19,7 @@ def media(tmp_path_factory):
 def test_python_and_c_send_the_same(name, media):
     scenario = SCENARIOS[name]
     if not Path(c_command(scenario["program"])[0]).exists():
-        pytest.skip("build the C examples first: examples/c/build.bat or build.sh")
+        pytest.skip("the C examples are not built: run examples/c/build.bat or build.sh")
+    newer = stale_build(scenario["program"])
+    assert not newer, f"the C build is older than {newer[0]}: run examples/c/build.bat or build.sh"
     assert differences(run_scenario(scenario, "python", media), run_scenario(scenario, "c", media)) == []

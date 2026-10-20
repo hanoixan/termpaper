@@ -8,6 +8,8 @@ import gzip
 import hashlib
 import json
 import os
+import queue
+import re
 import struct
 import subprocess
 import sys
@@ -17,20 +19,37 @@ import zlib
 from pathlib import Path
 
 from fake_terminal import FakeTerminal
-from termpaper.wire import parse
+from termpaper.wire import ROUTING, parse
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = ROOT / "examples"
 C_OUT = EXAMPLES / "c" / "out"
 OSC, BEL = "\x1b]1338;", "\x07"
+JOIN = 5.0  # seconds the output may stay open after the program exits
 
 
 def python_command(program: str) -> list[str]:
     return [sys.executable, "-X", "utf8", str(EXAMPLES / f"{program}.py")]
 
 
+def c_binary(program: str, root: Path = ROOT) -> Path:
+    return root / "examples" / "c" / "out" / (program + (".exe" if os.name == "nt" else ""))
+
+
 def c_command(program: str) -> list[str]:
-    return [str(C_OUT / (program + (".exe" if os.name == "nt" else "")))]
+    return [str(c_binary(program))]
+
+
+def stale_build(program: str, root: Path = ROOT) -> list[Path]:
+    """What the program's C build is older than: its .c, common.h, termpaper.h and the pages (embedded
+    through pages.h); the build itself when it is missing. Empty when the build is current."""
+    binary = c_binary(program, root)
+    if not binary.exists():
+        return [binary]
+    built = binary.stat().st_mtime
+    sources = [root / "examples" / "c" / f"{program}.c", root / "examples" / "c" / "common.h",
+               root / "clients" / "c" / "termpaper.h", *sorted((root / "examples" / "pages").glob("*.html"))]
+    return [source for source in sources if source.exists() and source.stat().st_mtime > built]
 
 
 def make_png(width: int, height: int) -> bytes:
@@ -52,27 +71,40 @@ def make_media(folder: Path) -> None:
 
 
 class PipeTerminal(FakeTerminal):
-    """FakeTerminal for a child process: its replies go to the child's stdin, as SOH 1338;...BEL frames."""
+    """FakeTerminal for a child process: its replies go to the child's stdin, as SOH 1338;...BEL frames.
+    Everything for stdin goes through one writer thread, in order, so a reply made while the output is
+    being read (under `changed`) never blocks on a full stdin pipe."""
 
-    def __init__(self, proc: subprocess.Popen, consent: str = "y"):
+    def __init__(self, proc: subprocess.Popen | None, consent: str = "y"):
         super().__init__(consent)
         self.proc = proc
         self.raw = ""
         self.changed = threading.Condition()
+        self._writes: queue.Queue = queue.Queue()
+        self._writer = threading.Thread(target=self._write_all, daemon=True)
+        self._writer.start()
+
+    def _write_all(self) -> None:
+        while (text := self._writes.get()) is not None:
+            try:
+                self.proc.stdin.write(text.encode("utf-8"))
+                self.proc.stdin.flush()
+            except (OSError, ValueError):
+                pass  # the program has exited
 
     def _reply(self, body: str) -> None:
         self.type("\x01" + "1338;" + body + "\x07")
 
     def type(self, text: str) -> None:
-        try:
-            self.proc.stdin.write(text.encode("utf-8"))
-            self.proc.stdin.flush()
-        except (OSError, ValueError):
-            pass  # the program has exited
+        self._writes.put(text)
 
     def event(self, v: int, name: str, data) -> None:
+        with self.changed:
+            live = self.live
+        if live is None:
+            raise RuntimeError(f"no live scope to send the {name!r} event to")
         payload = base64.b64encode(json.dumps({"name": name, "data": data}).encode("utf-8")).decode("ascii")
-        self.type("\x01" + f"1338;x;k={self.live};v={v}:{payload}" + "\x07")
+        self.type("\x01" + f"1338;x;k={live};v={v}:{payload}" + "\x07")
 
     def read(self, text: str) -> None:
         """What the child wrote: kept, and parsed as the terminal does (which may reply)."""
@@ -80,6 +112,11 @@ class PipeTerminal(FakeTerminal):
             self.raw += text
             self.write(text)
             self.changed.notify_all()
+
+    def stop(self, timeout: float) -> None:
+        """Send what is queued, then stop the writer."""
+        self._writes.put(None)
+        self._writer.join(timeout)
 
 
 class Result:
@@ -134,16 +171,16 @@ def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = 
                         term.changed.wait(min(left, 0.1))
             elif step[0] == "pause":
                 time.sleep(step[1])
-            else:
+            elif step[0] in ("keys", "event"):
                 with term.changed:
                     mark = len(term.raw)
                 marks.append(mark)
                 if step[0] == "keys":
                     term.type(step[1])
-                elif step[0] == "event":
-                    term.event(*step[1:])
                 else:
-                    raise ValueError(f"unknown step {step!r}")
+                    term.event(*step[1:])
+            else:
+                raise ValueError(f"unknown step {step!r}")
         code = proc.wait(max(0.1, deadline - time.monotonic()))
     except BaseException:
         proc.kill()
@@ -151,29 +188,36 @@ def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = 
         raise
     finally:
         for thread in threads:
-            thread.join(5)
+            thread.join(JOIN)
+        term.stop(JOIN)
         try:
             proc.stdin.close()
         except OSError:
             pass
+    if any(thread.is_alive() for thread in threads):
+        raise AssertionError(f"the program's output was still open {JOIN} s after it exited (a process it started?), "
+                             f"so the transcript would be truncated; the end so far: {term.raw[-1500:]!r}")
     err = b"".join(errors).decode("utf-8", "replace").replace("\r\n", "\n")
     return Result(term.raw, code, err, marks)
 
 
 def transcript(raw: str) -> list[tuple]:
-    """What a program wrote, comparable between Python and C (spec 8): ("text", s) runs, with CR LF read as
-    LF (repeatedly: CR CR LF is LF too), and ("msg", cmd, keys, payload) messages, with parts joined, gzip undone, x payloads as sorted JSON,
-    blob data as its length and hash, scope keys as KEY and cache tokens as TOKEN. Heartbeats (hb) are left
-    out, and the text on either side of one joins."""
+    """What a program wrote, comparable between Python and C (spec 8): ("text", s) runs, with each run of
+    CRs before an LF read as one CR LF (a bare LF stays as it is), and ("msg", cmd, fields, payload)
+    messages. The fields are the head's (key, value) pairs in order, repeats kept (True for a flag). Parts
+    are joined, gzip undone, x payloads shown as sorted JSON, blob data as its length and hash; 6-character
+    scope keys read as KEY1, KEY2, ... and cache tokens (bc) as TOKEN1, ... by first appearance. A part
+    after the first must carry only the routing keys (k, and those of termpaper.wire.ROUTING) and p, or a
+    ("bad part", head) item says so; parts never finished end the transcript as ("unfinished", head).
+    Heartbeats (hb) are left out, and the text on either side of one joins."""
     items: list[tuple] = []
     pending: list[str] = []
-    parts: dict[tuple, tuple[dict, list[str]]] = {}
+    parts: dict[tuple, tuple[str, list, list[str]]] = {}
+    names: dict[tuple[str, str], str] = {}
 
     def flush() -> None:
-        text = "".join(pending)
+        text = re.sub(r"\r+\n", "\r\n", "".join(pending))
         pending.clear()
-        while "\r\n" in text:
-            text = text.replace("\r\n", "\n")
         if text:
             items.append(("text", text))
 
@@ -186,41 +230,69 @@ def transcript(raw: str) -> list[tuple]:
             break
         pending.append(raw[pos:start])
         pos = end + 1
-        message = _message(raw[start + len(OSC):end], parts)
-        if message is not None:
+        found = _message(raw[start + len(OSC):end], parts, names)
+        if found:
             flush()
-            items.append(message)
+            items.extend(found)
     flush()
+    for cmd, fields, _ in parts.values():
+        items.append(("unfinished", _head(cmd, _shown_fields(fields, names))))
     return items
 
 
-def _message(body: str, parts: dict) -> tuple | None:
+def _fields(body: str) -> list[tuple[str, str | bool]]:
+    """The head's (key, value) pairs, in order and with repeats (wire.parse keeps the last of each)."""
+    fields = []
+    for field in body.partition(":")[0].split(";")[1:]:
+        key, eq, value = field.partition("=")
+        fields.append((key, value if eq else True))
+    return fields
+
+
+def _message(body: str, parts: dict, names: dict) -> list[tuple]:
     parsed = parse(body)
     if parsed is None:
-        return ("bad", body)
-    cmd, keys, payload = parsed
+        return [("bad", body)]
+    cmd, _, payload = parsed
     if cmd == "hb":
-        return None
-    route = (cmd, keys.get("k"), keys.get("i"), keys.get("v"), keys.get("n"))
-    first, pieces = parts.pop(route, (keys, []))
+        return []
+    fields = _fields(body)
+    routing = [(k, v) for k, v in fields if k == "k" or k in ROUTING.get(cmd, ())]
+    route = (cmd, *routing)
+    out = []
+    if route in parts:
+        _, first, pieces = parts.pop(route)
+        own = [(k, v) for k, v in fields if k != "p"]
+        if own != routing:
+            out.append(("bad part", _head(cmd, _shown_fields(own, names))))
+    else:
+        first, pieces = fields, []
     if payload is not None:
         pieces.append(payload)
-    if keys.get("p") is True:
-        parts[route] = (first, pieces)
-        return None
+    if ("p", True) in fields:
+        parts[route] = (cmd, first, pieces)
+        return out
     data = base64.b64decode("".join(pieces)) if pieces else None
-    if data is not None and first.get("z") is True:
+    if data is not None and ("z", True) in first:
         data = gzip.decompress(data)
-    named = tuple((k, _named(k, v)) for k, v in first.items() if k not in ("p", "z"))
-    return ("msg", cmd, named, _shown(cmd, data))
+    out.append(("msg", cmd, _shown_fields(first, names), _shown(cmd, data)))
+    return out
 
 
-def _named(key: str, value):
+def _shown_fields(fields: list, names: dict) -> tuple:
+    return tuple((k, _named(k, v, names)) for k, v in fields if k not in ("p", "z"))
+
+
+def _named(key: str, value, names: dict):
     if key == "k" and isinstance(value, str) and len(value) == 6:
-        return "KEY"
-    if key == "bc":
-        return "TOKEN"
-    return value
+        kind = "KEY"
+    elif key == "bc" and isinstance(value, str):
+        kind = "TOKEN"
+    else:
+        return value
+    if (kind, value) not in names:
+        names[(kind, value)] = f"{kind}{sum(1 for named in names if named[0] == kind) + 1}"
+    return names[(kind, value)]
 
 
 def _shown(cmd: str, data: bytes | None):
@@ -233,10 +305,13 @@ def _shown(cmd: str, data: bytes | None):
     return data.decode("utf-8", "replace")
 
 
+def _head(cmd: str, fields) -> str:
+    return cmd + "".join(f";{k}" if v is True else f";{k}={v}" for k, v in fields)
+
+
 def heads(items: list[tuple]) -> list[str]:
     """Each message as `cmd;key=value;flag`, without its payload."""
-    return [item[1] + "".join(f";{k}" if v is True else f";{k}={v}" for k, v in item[2])
-            for item in items if item[0] == "msg"]
+    return [_head(item[1], item[2]) for item in items if item[0] == "msg"]
 
 
 def differences(python: Result, c: Result) -> list[str]:

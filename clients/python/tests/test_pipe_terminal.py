@@ -2,10 +2,14 @@
 import base64
 import gzip
 import json
+import os
 import sys
 
+import pytest
+
+import pipe_terminal
 from in_process import InProcess
-from pipe_terminal import Result, differences, heads, run, transcript
+from pipe_terminal import PipeTerminal, Result, differences, heads, run, stale_build, transcript
 
 OSC, BEL = "\x1b]1338;", "\x07"
 
@@ -32,17 +36,46 @@ def test_key_order_and_payloads_still_matter():
     assert transcript(msg("td;k=1;t=1;v=1;r=2;c=4")) != transcript(msg("td;k=1;t=1;v=1;c=4;r=2"))
     assert transcript(msg("c;k=1;i=0;h=1:" + b64(b"<b>a</b>"))) != transcript(msg("c;k=1;i=0;h=1:" + b64(b"<b>b</b>")))
     assert transcript("a" + msg("dr;k=1;t=1")) != transcript("b" + msg("dr;k=1;t=1"))
+    assert transcript("a\n") != transcript("a\r\n")  # a raw-mode staircase shows
+    assert transcript("a\r\r\n") == transcript("a\r\n")
 
 
-def test_heartbeats_go_and_the_text_around_them_joins_with_cr_lf_as_lf():
+def test_repeated_keys_still_matter():
+    assert transcript(msg("td;k=1;r=2;r=3")) != transcript(msg("td;k=1;r=3"))
+    assert heads(transcript(msg("td;k=1;r=2;r=3"))) == ["td;k=1;r=2;r=3"]
+
+
+def test_a_continuation_part_carries_only_the_routing_keys():
+    page = b64(b"<p>" + b"y" * 300 + b"</p>")
+    good = msg(f"cv;k=1;v=1;w=8;h=8;p:{page[:100]}") + msg(f"cv;k=1;v=1:{page[100:]}")
+    bad = msg(f"cv;k=1;v=1;w=8;h=8;p:{page[:100]}") + msg(f"cv;k=1;v=1;w=9:{page[100:]}")
+    assert heads(transcript(good)) == ["cv;k=1;v=1;w=8;h=8"]
+    assert transcript(good) != transcript(bad)
+    assert ("bad part", "cv;k=1;v=1;w=9") in transcript(bad)
+
+
+def test_a_message_whose_parts_never_end_is_named():
+    items = transcript("a" + msg("cv;k=1;v=1;w=8;h=8;p:" + b64(b"<p>")))
+    assert items == [("text", "a"), ("unfinished", "cv;k=1;v=1;w=8;h=8")]
+
+
+def test_heartbeats_go_and_the_text_around_them_joins_with_crs_before_lf_as_one():
     raw = "a\r" + msg("hb;k=1") + "\nb\r\r\n" + msg("dr;k=1;t=1") + "c"
-    assert transcript(raw) == [("text", "a\nb\n"), ("msg", "dr", (("k", "1"), ("t", "1")), None), ("text", "c")]
+    assert transcript(raw) == [("text", "a\r\nb\r\n"), ("msg", "dr", (("k", "1"), ("t", "1")), None), ("text", "c")]
 
 
 def test_scope_keys_and_cache_tokens_are_named_not_compared():
     raw = (msg("sc;k=4fT0bQ;h;bc=AAAABBBBCCCCDDDDEEEEFF") + msg("sc;k=Zz9Yy8") + msg("c;k=Zz9Yy8;i=0;h=1:" + b64(b"x"))
            + msg("sc;k=1;x"))
-    assert heads(transcript(raw)) == ["sc;k=KEY;h;bc=TOKEN", "sc;k=KEY", "c;k=KEY;i=0;h=1", "sc;k=1;x"]
+    assert heads(transcript(raw)) == ["sc;k=KEY1;h;bc=TOKEN1", "sc;k=KEY2", "c;k=KEY2;i=0;h=1", "sc;k=1;x"]
+
+
+def test_a_stale_scope_key_differs_from_the_live_one():
+    live = msg("sc;k=AAAAAA;h") + msg("sc;k=BBBBBB;h") + msg("c;k=BBBBBB;i=0")
+    stale = msg("sc;k=AAAAAA;h") + msg("sc;k=BBBBBB;h") + msg("c;k=AAAAAA;i=0")
+    other = msg("sc;k=CCCCCC;h") + msg("sc;k=DDDDDD;h") + msg("c;k=DDDDDD;i=0")
+    assert transcript(live) != transcript(stale)
+    assert transcript(other) == transcript(live)
 
 
 def test_blob_data_is_its_length_and_hash():
@@ -79,8 +112,8 @@ tp.close()
 def test_a_child_process_talks_to_the_fake_terminal_over_its_pipes():
     r = run([sys.executable, "-c", SMOKE], [("until", "cv;k=1;v=1"), ("event", 1, "ping", 7)])
     assert r.code == 0, r.err
-    assert r.heads == ["sc;k=KEY;h;bc=TOKEN", "mq;h=q1;r;c;cw;ch;dpr;cs", "cv;k=1;v=1;w=8;h=8", "sc;k=1;x"]
-    assert "ping 7 at 80 columns, consent y\n" in r.text
+    assert r.heads == ["sc;k=KEY1;h;bc=TOKEN1", "mq;h=q1;r;c;cw;ch;dpr;cs", "cv;k=1;v=1;w=8;h=8", "sc;k=1;x"]
+    assert "ping 7 at 80 columns, consent y\r\n" in r.text
     assert len(r.marks) == 1 and r.raw[:r.marks[0]].count("cv;k=1;v=1") == 1
 
 
@@ -117,3 +150,43 @@ def test_in_process_runs_a_program_on_a_thread_and_resumes_it(monkeypatch, tmp_p
     run_.keys.type("q")
     assert run_.finish() == 0
     assert "sc;k=2;x" in run_.screen.raw
+
+
+def test_an_event_needs_a_live_scope():
+    with pytest.raises(RuntimeError, match="no live scope"):
+        PipeTerminal(None).event(1, "ping", 0)
+
+
+GRANDCHILD = """
+import subprocess, sys
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(4)"], stdout=sys.stdout)
+"""
+
+
+def test_output_still_open_after_the_program_exits_fails_loudly(monkeypatch):
+    monkeypatch.setattr(pipe_terminal, "JOIN", 0.5)
+    with pytest.raises(AssertionError, match="truncated"):
+        run([sys.executable, "-c", GRANDCHILD])
+
+
+def test_an_exception_in_the_program_reaches_finish(monkeypatch, tmp_path):
+    script = tmp_path / "boom.py"
+    script.write_text("raise ValueError('boom')\n", encoding="utf-8")
+    with pytest.raises(AssertionError, match="ValueError: boom"):
+        InProcess(monkeypatch, script).finish()
+
+
+def test_a_c_build_older_than_its_sources_is_stale(tmp_path):
+    out = tmp_path / "examples" / "c" / "out"
+    out.mkdir(parents=True)
+    (tmp_path / "clients" / "c").mkdir(parents=True)
+    binary = out / ("demo.exe" if os.name == "nt" else "demo")
+    header = tmp_path / "clients" / "c" / "termpaper.h"
+    for path in (tmp_path / "examples" / "c" / "demo.c", header, binary):
+        path.write_text("x", encoding="utf-8")
+        os.utime(path, (1000, 1000))
+    assert stale_build("demo", tmp_path) == []
+    os.utime(header, (2000, 2000))
+    assert stale_build("demo", tmp_path) == [header]
+    binary.unlink()
+    assert stale_build("demo", tmp_path) == [binary]

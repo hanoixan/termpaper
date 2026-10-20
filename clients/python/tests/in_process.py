@@ -9,6 +9,7 @@ import runpy
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 
 import termpaper
@@ -50,6 +51,7 @@ class InProcess:
         monkeypatch.syspath_prepend(str(EXAMPLES))
         import _shared
         self.screen, self.keys, self.tp, self.code = Screen(consent), Keys(), None, None
+        self.error: str | None = None  # the traceback, when the program raised
         run = self
 
         class FakeTermpaper(termpaper.Termpaper):
@@ -71,22 +73,33 @@ class InProcess:
             self.code = 0
         except SystemExit as end:
             self.code = end.code if isinstance(end.code, int) else 0 if end.code is None else 1
+        except BaseException:
+            self.error = traceback.format_exc()
+            self.code = 1
 
     def wait_for(self, text: str, start: int = 0, timeout: float = 5.0) -> int:
         """Where `text` was written, at or after `start`."""
         deadline = time.monotonic() + timeout
         while (at := self.screen.raw.find(text, start)) < 0:
             if time.monotonic() > deadline:
-                raise AssertionError(f"never wrote {text!r}; the end of its output: {self.screen.raw[-1500:]!r}")
+                raise AssertionError(f"never wrote {text!r}; "
+                                     f"the end of its output: {self.screen.raw[-1500:]!r}")
             time.sleep(0.01)
         return at
 
+    # event, resume and lapse reach into termpaper.client.Termpaper's private state (_frame, _k,
+    # _suspended, _resumed, _service, _beat) to play what its reader, signal handlers and heartbeat
+    # thread would: a change to those in client.py must be made here too.
+
     def event(self, v: int, name: str, data) -> None:
+        if self.tp is None or self.tp._k is None:
+            raise RuntimeError(f"no live scope to send the {name!r} event to")
         payload = base64.b64encode(json.dumps({"name": name, "data": data}).encode("utf-8")).decode("ascii")
         self.tp._frame(f"x;k={self.tp._k};v={v}:{payload}")
 
     def resume(self) -> None:
-        """Ctrl+Z, then fg: the scope ended at the stop, and the service thread rebuilds (B3 spec 1.4)."""
+        """Ctrl+Z, then fg: the scope ended at the stop, and the service thread rebuilds
+        (B3 spec 1.4)."""
         tp = self.tp
         tp._k = None
         tp._suspended = True
@@ -101,5 +114,7 @@ class InProcess:
 
     def finish(self, timeout: float = 5.0) -> int:
         self._thread.join(timeout)
-        assert not self._thread.is_alive(), f"still running; the end of its output: {self.screen.raw[-1500:]!r}"
+        end = self.screen.raw[-1500:]
+        assert not self._thread.is_alive(), f"still running; the end of its output: {end!r}"
+        assert self.error is None, f"the program raised:\n{self.error}\nthe end of its output: {end!r}"
         return self.code
