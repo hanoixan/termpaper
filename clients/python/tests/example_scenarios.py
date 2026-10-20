@@ -118,3 +118,9 @@ if os.name != "nt":
         "rogue-interrupt-ascii": {"program": "rogue", "args": ["--seed", "7"], "consent": "n",
                                   "steps": [ROGUE_START, ("signal", "SIGINT")]},
     })
+
+# The player's start (the probe's size, then the picture drawn) and a report of the page's state, shared
+# with test_example_player.py. Its scenarios come with player.c (Task 10).
+PLAYER_START = [("until", "bl;k=1;v=2"), ("event", 2, "size", {"width": 640, "height": 360, "duration": 12.5}),
+                ("until", "dr;k=1;t=1")]
+PLAYER_TIME = {"t": 1.25, "d": 12.5, "paused": False, "volume": 1, "muted": False, "blocked": False}

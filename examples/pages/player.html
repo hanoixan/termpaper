@@ -1,0 +1,108 @@
+<script>
+// The player's page (examples/README.md; player.py, player.c). It plays the blob "video" into the canvas,
+// letterboxed, and reports its state (time) four times a second, after each control, and at the end
+// (ended). The program sends toggle, seek {by}, volume {by}, mute, and after a rebuild restore {t, paused,
+// volume, muted}. A press on the picture pauses and plays; keys the page gets once a press has given it the
+// keyboard go to the program (key). With CONFIG.probe it only reports the video's size and length (size).
+// CONFIG.loop plays it again at the end. Sound waits for a user activation (RFC B.3; the page's speaker
+// icon gives one): until then the video plays muted, and the reports say blocked.
+(() => {
+  const CONFIG = window.CONFIG || {};
+  const video = document.createElement('video');
+  video.playsInline = true;
+  video.loop = !!CONFIG.loop;
+  video.preload = CONFIG.probe ? 'metadata' : 'auto';
+  let muted = false;    // the m key
+  let blocked = false;  // sound refused: no user activation yet
+  let start = null;     // a restore that came before the video had loaded: applied once it has
+  const ERRORS = { 1: 'playback was stopped', 2: 'the video could not be read', 3: 'the video could not be decoded',
+    4: 'this video format is not supported' };
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const length = () => (isFinite(video.duration) ? video.duration : 0);  // NaN before it loads, Infinity for a stream
+  const end = () => (Number.isNaN(video.duration) ? 0 : video.duration);
+  const state = () => ({
+    t: video.currentTime, d: length(), paused: video.paused, volume: video.volume, muted, blocked });
+  // Not while a restore waits: the program would take the 0:00 of a video still loading for where it was.
+  const report = () => { if (!start) termpaper.send('time', state()); };
+  async function play() {
+    video.muted = muted || blocked;
+    try {
+      await video.play();
+    } catch (err) {
+      if (!err || err.name !== 'NotAllowedError') return;
+      blocked = true;  // play without sound until the page is unlocked
+      video.muted = true;
+      try { await video.play(); } catch (e) { /* still refused: space tries again */ }
+    }
+    report();
+  }
+  function toggle() {
+    if (video.paused) play();
+    else { video.pause(); report(); }
+  }
+  function restore(d) {
+    video.currentTime = clamp(typeof d.t === 'number' ? d.t : 0, 0, end());
+    video.volume = clamp(typeof d.volume === 'number' ? d.volume : 1, 0, 1);
+    muted = !!d.muted;
+    video.muted = muted || blocked;
+    if (d.paused) { video.pause(); report(); } else play();
+  }
+  video.addEventListener('error', () => termpaper.send('error', {
+    message: ERRORS[video.error && video.error.code] || 'the video could not be played' }));
+  video.addEventListener('loadedmetadata', () => {
+    if (CONFIG.probe) {
+      termpaper.send('size', { width: video.videoWidth, height: video.videoHeight, duration: length() });
+    } else if (start) {
+      const d = start;
+      start = null;
+      restore(d);
+    }
+  });
+  video.addEventListener('ended', () => termpaper.send('ended', state()));
+  termpaper.on('toggle', toggle);
+  const by = (d) => (d && typeof d.by === 'number' ? d.by : 0);
+  termpaper.on('seek', (d) => { video.currentTime = clamp(video.currentTime + by(d), 0, end()); report(); });
+  termpaper.on('volume', (d) => { video.volume = Math.round(clamp(video.volume + by(d), 0, 1) * 10) / 10; report(); });
+  termpaper.on('mute', () => { muted = !muted; video.muted = muted || blocked; report(); });
+  termpaper.on('restore', (d) => {
+    if (!d || typeof d !== 'object') return;
+    if (video.readyState >= 1) restore(d);
+    else start = d;
+  });
+  window.addEventListener('pointerdown', (e) => { if (e.button === 0 && !CONFIG.probe) toggle(); });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') return;  // the runtime gives the keyboard back to the terminal
+    e.preventDefault();
+    termpaper.send('key', { key: e.key });
+  });
+  termpaper.blob('video').then((blob) => {
+    video.src = URL.createObjectURL(blob);
+    if (CONFIG.probe) return;
+    if (!start) play();
+    setInterval(() => {
+      // A click (the speaker icon's, or one on the picture) is a user activation: sound may play now.
+      if (blocked && navigator.userActivation && navigator.userActivation.hasBeenActive) {
+        blocked = false;
+        video.muted = muted;
+      }
+      report();
+    }, 250);
+    termpaper.canvas.then((c) => {
+      const g = c.getContext('2d');
+      let shown = -1;  // the time of the frame drawn: a paused video is not drawn again
+      const draw = () => {
+        if (video.readyState >= 2 && video.videoWidth && video.currentTime !== shown) {
+          const s = Math.min(c.width / video.videoWidth, c.height / video.videoHeight);
+          const w = video.videoWidth * s, h = video.videoHeight * s;
+          g.fillStyle = '#000';
+          g.fillRect(0, 0, c.width, c.height);
+          g.drawImage(video, (c.width - w) / 2, (c.height - h) / 2, w, h);
+          shown = video.currentTime;
+        }
+        requestAnimationFrame(draw);
+      };
+      requestAnimationFrame(draw);
+    });
+  }).catch(() => { /* the canvas ended before the video came */ });
+})();
+</script>

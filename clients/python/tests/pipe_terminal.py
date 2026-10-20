@@ -28,6 +28,7 @@ C_OUT = EXAMPLES / "c" / "out"
 OSC, BEL = "\x1b]1338;", "\x07"
 HEARTBEAT = re.compile(re.escape(OSC) + r"hb;[^\x07]*\x07")
 JOIN = 5.0  # seconds the output may stay open after the program exits
+CLIP = b"\x1aE\xdf\xa3 not a real video"  # the stand-in video (make_media): a WebM signature, then text
 
 
 def python_command(program: str) -> list[str]:
@@ -69,7 +70,7 @@ def make_png(width: int, height: int) -> bytes:
 def make_media(folder: Path) -> None:
     """The scenarios' files: a picture, and a stand-in video (the scripted page events stand in for playback)."""
     (folder / "photo.png").write_bytes(make_png(320, 160))
-    (folder / "clip.webm").write_bytes(b"\x1aE\xdf\xa3 not a real video")
+    (folder / "clip.webm").write_bytes(CLIP)
 
 
 class PipeTerminal(FakeTerminal):
