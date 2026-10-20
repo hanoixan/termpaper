@@ -116,6 +116,17 @@ class PipeTerminal(FakeTerminal):
         payload = base64.b64encode(json.dumps({"name": name, "data": data}).encode("utf-8")).decode("ascii")
         self.type("\x01" + f"1338;x;k={live};v={v}:{payload}" + "\x07")
 
+    def refuse(self, v: int, name: str) -> None:
+        """Answer canvas v's last blob `name` with be twice (the terminal lacks it, then the data did not
+        match it): the client sends it again after the first, and gives it up (blob-error) after the second."""
+        with self.changed:
+            live, raw = self.live, self.raw
+        found = re.findall(re.escape(OSC) + rf"bl;k=[^;:\x07]+;v={v};n={re.escape(name)};h=([^;:\x07]+)", raw)
+        if live is None or not found:
+            raise RuntimeError(f"no blob {name!r} of canvas {v} in a live scope to refuse")
+        for _ in range(2):
+            self._reply(f"be;k={live};v={v};n={name};h={found[-1]}")
+
     def read(self, text: str) -> None:
         """What the child wrote: kept, and parsed as the terminal does (which may reply)."""
         with self.changed:
@@ -155,7 +166,8 @@ def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = 
         timeout: float = 20.0) -> Result:
     """Run `command` against a PipeTerminal, take `steps`, and wait for it to exit. The terminal never
     answers the commands in `silent`. A step ("signal", "SIGINT") sends the program that signal (POSIX:
-    Ctrl+C)."""
+    Ctrl+C); ("lapse",) lapses the scope, so the program rebuilds at its next heartbeat; ("refuse", v,
+    name) refuses canvas v's blob `name` twice, so the client gives it up (blob-error)."""
     env = dict(os.environ, PYTHONPATH=str(ROOT / "clients" / "python" / "src"), PYTHONIOENCODING="utf-8",
                PYTHONUNBUFFERED="1")
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -191,14 +203,18 @@ def run(command: list[str], steps=(), *, consent: str = "y", meta: str | None = 
                 proc.send_signal(getattr(signal, step[1]))
             elif step[0] == "pause":
                 time.sleep(step[1])
-            elif step[0] in ("keys", "event"):
+            elif step[0] in ("keys", "event", "lapse", "refuse"):
                 with term.changed:
                     mark = len(term.raw)
+                    if step[0] == "lapse":  # the next heartbeat hears it, and the program rebuilds
+                        term.lapsed = True
                 marks.append(mark)
                 if step[0] == "keys":
                     term.type(step[1])
-                else:
+                elif step[0] == "event":
                     term.event(*step[1:])
+                elif step[0] == "refuse":
+                    term.refuse(*step[1:])
             else:
                 raise ValueError(f"unknown step {step!r}")
         code = proc.wait(max(0.1, deadline - time.monotonic()))

@@ -120,7 +120,88 @@ if os.name != "nt":
     })
 
 # The player's start (the probe's size, then the picture drawn) and a report of the page's state, shared
-# with test_example_player.py. Its scenarios come with player.c (Task 10).
+# with test_example_player.py.
 PLAYER_START = [("until", "bl;k=1;v=2"), ("event", 2, "size", {"width": 640, "height": 360, "duration": 12.5}),
                 ("until", "dr;k=1;t=1")]
 PLAYER_TIME = {"t": 1.25, "d": 12.5, "paused": False, "volume": 1, "muted": False, "blocked": False}
+SCENARIOS.update({
+    "player-help": {"program": "player", "args": ["--help"], "steps": []},
+    "player-play": {"program": "player", "args": ["{webm}"], "steps": [
+        *PLAYER_START, ("event", 1, "time", dict(PLAYER_TIME, blocked=True)), ("until", "sound blocked"),
+        ("keys", " \x1b[D\x1b[C\x1b[A\x1b[Bm"), ("event", 1, "key", {"key": "ArrowLeft"}),
+        ("event", 1, "time", dict(PLAYER_TIME, t=61.5, paused=True, volume=0.7, muted=True)),
+        ("event", 1, "ended", dict(PLAYER_TIME, t=12.5, paused=True))]},
+    "player-rows-loop": {"program": "player", "args": ["--rows", "6", "--loop", "{webm}"],
+                         "steps": [*PLAYER_START, ("event", 1, "key", {"key": " "}), ("keys", "q")]},
+    "player-small-pane": {"program": "player", "args": ["{webm}"], "meta": "r=9;c=40;cw=8.4;ch=17;dpr=2",
+                          "steps": [*PLAYER_START, ("keys", "q")]},
+    "player-error": {"program": "player", "args": ["{webm}"],
+                     "steps": [PLAYER_START[0], ("event", 2, "error", {"message": "this video format is not supported"})]},
+    "player-late-error": {"program": "player", "args": ["{webm}"],
+                          "steps": [*PLAYER_START, ("event", 1, "error", {"message": "the video could not be decoded"})]},
+    "player-denied": {"program": "player", "args": ["{webm}"], "consent": "n", "steps": []},
+    "player-bad-type": {"program": "player", "args": ["film.avi"], "steps": []},
+    "player-missing": {"program": "player", "args": ["gone.webm"], "steps": []},
+    # The status line cut to the pane (c - 1 columns): sound blocked, muted, then the volume go, then the
+    # time is cut, by characters (the play sign is one).
+    "player-narrow": {"program": "player", "args": ["{webm}"], "meta": "r=24;c=21;cw=8.4;ch=17;dpr=1.25", "steps": [
+        *PLAYER_START, ("event", 1, "time", dict(PLAYER_TIME, muted=True, blocked=True)),
+        ("event", 1, "time", dict(PLAYER_TIME, t=600, d=3600, paused=True)), ("keys", "q")]},
+    "player-tiny-pane": {"program": "player", "args": ["{webm}"], "meta": "r=4;c=4;cw=8.4;ch=17;dpr=1.25", "steps": [
+        *PLAYER_START, ("event", 1, "time", PLAYER_TIME), ("event", 1, "time", dict(PLAYER_TIME, paused=True)),
+        ("keys", "q")]},
+    # Just wide enough for the whole line (46 characters); then numbers out of range, and values of the
+    # wrong type (kept as they were).
+    "player-wide-status": {"program": "player", "args": ["{webm}"], "meta": "r=24;c=47;cw=8.4;ch=17;dpr=1.25",
+                           "steps": [*PLAYER_START,
+                                     ("event", 1, "time", dict(PLAYER_TIME, t=12, d=12, paused=True, muted=True,
+                                                               blocked=True)),
+                                     ("event", 1, "time", dict(PLAYER_TIME, t=5e12, d=-3, volume=7)),
+                                     ("event", 1, "time", dict(PLAYER_TIME, volume=-2, t="x", paused=1, muted=None)),
+                                     ("keys", "q")]},
+    # A terminal that gives no usable sizes: a pane of 24 x 80, so 16 rows and a status of 79 columns.
+    "player-zero-sizes": {"program": "player", "args": ["{webm}"], "meta": "r=0;c=0;cw=0;ch=0;dpr=0",
+                          "steps": [*PLAYER_START, ("event", 1, "time", dict(PLAYER_TIME, muted=True, blocked=True)),
+                                    ("keys", "q")]},
+    # The file cannot be sent (the terminal refused it twice): for the probe, and for the picture.
+    "player-blob-error-probe": {"program": "player", "args": ["{webm}"],
+                                "steps": [PLAYER_START[0], ("refuse", 2, "video")]},
+    "player-blob-error-play": {"program": "player", "args": ["{webm}"],
+                               "steps": [*PLAYER_START, ("refuse", 1, "video")]},
+    # The page's codec error, printed safely and cut at 200 characters.
+    "player-codec-error": {"program": "player", "args": ["{webm}"], "steps": [
+        PLAYER_START[0], ("event", 2, "error", {"message": "codec \x1b[31mvp9\u009b " + "é" * 300})]},
+    "player-no-picture": {"program": "player", "args": ["{webm}"],
+                          "steps": [PLAYER_START[0], ("event", 2, "size", {"width": 0, "height": 360, "duration": 3})]},
+    "player-huge-picture": {"program": "player", "args": ["{webm}"],
+                            "steps": [PLAYER_START[0], ("event", 2, "size", {"width": 100001, "height": 360})]},
+    "player-biggest-picture": {"program": "player", "args": ["{webm}"],
+                               "steps": [PLAYER_START[0], ("event", 2, "size", {"width": 100000, "height": 1}),
+                                         ("until", "dr;k=1;t=1"), ("keys", "q")]},
+    # Every control, typed and passed on by the page, with --loop; keys it does not use send nothing.
+    "player-loop-keys": {"program": "player", "args": ["--loop", "{webm}"], "steps": [
+        *PLAYER_START, ("keys", "x\x00\x1b[Z\x1b\x1b"),
+        *[("event", 1, "key", {"key": k}) for k in ("ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "m", " ",
+                                                     "Shift", "M")],
+        ("event", 1, "key", {"key": "q"})]},
+    # A lapse: drawn again in place, and the page told where it was (unrounded values).
+    "player-lapse": {"program": "player", "args": ["{webm}"], "steps": [
+        *PLAYER_START, ("event", 1, "time", dict(PLAYER_TIME, t=7.3, paused=True, volume=0.7, muted=True)),
+        ("until", "0:07"), ("lapse",), ("until", "x;k=2;v=1:"), ("keys", "q")]},
+    "player-usage": {"program": "player", "args": ["--rows", "0", "{webm}"], "steps": []},
+    "player-two-files": {"program": "player", "args": ["{webm}", "{webm}"], "steps": []},
+    "player-no-file": {"program": "player", "args": ["--loop"], "steps": []},
+    "player-strange-option": {"program": "player", "args": ["--z\x1b[2J\u009b", "{webm}"], "steps": []},
+    "player-strange-name": {"program": "player", "args": ["café\x1b[31m\x07.mkv"], "steps": []},
+})
+if os.name != "nt":
+    # Ctrl+C while it waits for consent and during the probe (nothing more written), and while it plays
+    # (CR LF); the colours reset and the scope closed but in the consent wait.
+    SCENARIOS.update({
+        "player-interrupt-consent": {"program": "player", "args": ["{webm}"], "consent": "p",
+                                     "steps": [("until", "Waiting for you"), ("signal", "SIGINT")]},
+        "player-interrupt-probe": {"program": "player", "args": ["{webm}"],
+                                   "steps": [PLAYER_START[0], ("pause", 0.3), ("signal", "SIGINT")]},
+        "player-interrupt-play": {"program": "player", "args": ["{webm}"],
+                                  "steps": [*PLAYER_START, ("pause", 0.3), ("signal", "SIGINT")]},
+    })

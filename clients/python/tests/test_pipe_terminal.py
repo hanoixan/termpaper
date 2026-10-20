@@ -157,6 +157,52 @@ def test_in_process_runs_a_program_on_a_thread_and_resumes_it(monkeypatch, tmp_p
     assert "sc;k=2;x" in run_.screen.raw
 
 
+LAPSE = '''
+import sys, threading
+from termpaper import Termpaper
+tp = Termpaper(True)
+done, count = threading.Event(), []
+def drawn():
+    count.append(1)
+    sys.stdout.write(f"drawn {len(count)}\\r\\n")
+    sys.stdout.flush()
+    if len(count) == 2:
+        done.set()
+tp.on_rebuild(drawn)
+done.wait(10)
+tp.close()
+'''
+
+REFUSED = '''
+import sys, threading
+from termpaper import Termpaper
+tp = Termpaper(True)
+got = threading.Event()
+def failed(data):
+    sys.stdout.write(f"blob-error {sorted(data)} {data['name']}\\r\\n")
+    sys.stdout.flush()
+    got.set()
+tp.on("blob-error", failed, canvas=True)
+tp.canvas(1, "<p>", 8, 8)
+tp.blob(1, "pic", b"abc", "image/png")
+got.wait(10)
+tp.close()
+'''
+
+
+def test_a_lapse_step_makes_the_program_rebuild():
+    r = run([sys.executable, "-c", LAPSE], [("until", "drawn 1"), ("lapse",), ("until", "drawn 2")])
+    assert r.code == 0, r.err
+    assert r.heads.count("sc;k=KEY1;h;bc=TOKEN1") == 1 and "sc;k=KEY2;h;bc=TOKEN1" in r.heads
+
+
+def test_a_refuse_step_refuses_a_blob_twice_so_the_client_gives_it_up():
+    r = run([sys.executable, "-c", REFUSED], [("until", "bl;k=1;v=1;n=pic"), ("refuse", 1, "pic")])
+    assert r.code == 0, r.err
+    assert "blob-error ['hash', 'name'] pic\r\n" in r.text
+    assert sum(h.startswith("bl;k=1;v=1;n=pic;") for h in r.heads) == 2  # first, then in answer to the first be
+
+
 def test_an_event_needs_a_live_scope():
     with pytest.raises(RuntimeError, match="no live scope"):
         PipeTerminal(None).event(1, "ping", 0)
