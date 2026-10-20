@@ -271,30 +271,73 @@ export async function freezeScreenOnScreen(): Promise<SceneResult> {
     const frame = await content(pane, HALF_RED, 3);
     const r = frame.getBoundingClientRect();
     const rendered = await pageRender(frame, { width: r.width, height: r.height });
+    // The terminal's visibility (its pixels cannot tell: a line feed pane's renderer draws the
+    // default background transparent): visible before, hidden while Rust captures, visible after.
+    const terminal = rendererCanvas(pane.terminal);
+    const before = getComputedStyle(terminal).visibility;
+    let during: string | null = null;
+    let polling = true;
+    const poll = (async () => {
+      while (polling && during === null) {
+        if (document.documentElement.classList.contains(CAPTURE_CLASS)) during = getComputedStyle(terminal).visibility;
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    })();
     await pane.send(`sc;k=${pane.k};x`);
     const record = await frozen(pane, frame);
+    polling = false;
+    await poll;
     const p = record?.still ? middle(record.still) : new Uint8ClampedArray(4);
     const share = rendered && record?.still ? differing(record.still, rendered) : 1;
     rendered?.bitmap.close();
     const hidden = document.documentElement.classList.contains(CAPTURE_CLASS);
     await pane.settle(200);
-    // Shown again: the capture's rule no longer hides it. (Its pixels cannot tell: a line feed pane's
-    // renderer draws the default background transparent, before the capture as after.)
-    const terminalBack = getComputedStyle(rendererCanvas(pane.terminal)).visibility === 'visible';
-    const passed = record?.made === 'screen' && near(p, [255, 0, 0, 128], 8) && share <= FIDELITY_FRACTION && !hidden && terminalBack;
-    return { name: 'freezeScreenOnScreen', passed, detail: `made by ${record?.made ?? 'nothing'}; middle ${[...p]}; ${percent(share)} differ from a page render; still hidden ${hidden}; terminal back ${terminalBack}` };
+    const after = getComputedStyle(terminal).visibility;
+    const terminalHidden = before === 'visible' && during === 'hidden';
+    const passed = record?.made === 'screen' && near(p, [255, 0, 0, 128], 8) && share <= FIDELITY_FRACTION && terminalHidden && !hidden && after === 'visible';
+    return { name: 'freezeScreenOnScreen', passed, detail: `made by ${record?.made ?? 'nothing'}; middle ${[...p]}; ${percent(share)} differ from a page render; terminal ${before} before, ${during ?? 'never seen'} during the capture, ${after} after; capture class left ${hidden}` };
   } finally {
     pane.dispose();
   }
 }
 
-const TICKING = `<div style="position: fixed; inset: 0; background: rgba(0, 255, 0, 0.5)"></div>
-<script>setInterval(() => window.parent.postMessage({ type: 'termpaper', name: 'tick' }, '*'), 50);</script>`;
+// The video sits in a corner, under the half-transparent green, away from the middle that is checked.
+// Started by play(), not autoplay: a muted autoplay video out of view may be paused by the browser itself.
+const TICKING = `<video id="v" muted loop width="16" height="12" style="position: fixed; left: 0; top: 0" src="data:video/webm;base64,${videoBase64.trim()}"></video>
+<div style="position: fixed; inset: 0; background: rgba(0, 255, 0, 0.5)"></div>
+<script>
+  const v = document.getElementById('v');
+  v.play().catch(() => {});
+  setInterval(() => window.parent.postMessage({ type: 'termpaper', name: 'tick' }, '*'), 50);
+  window.addEventListener('message', (e) => {
+    if (e.data?.name === 'played?') window.parent.postMessage({ type: 'termpaper', name: 'played', t: v.currentTime, paused: v.paused }, '*');
+  });
+</script>`;
+
+/** How far the frame's video has played, asked by message (its own timers may be stopped); null if it does not answer in 1 s. */
+function played(frame: HTMLIFrameElement): Promise<{ t: number; paused: boolean } | null> {
+  return new Promise((resolve) => {
+    const done = (answer: { t: number; paused: boolean } | null) => {
+      window.removeEventListener('message', on);
+      clearTimeout(timer);
+      resolve(answer);
+    };
+    const on = (event: MessageEvent) => {
+      if (event.source === frame.contentWindow && event.data?.name === 'played') done({ t: event.data.t, paused: event.data.paused });
+    };
+    const timer = setTimeout(() => done(null), 1000);
+    window.addEventListener('message', on);
+    frame.contentWindow?.postMessage({ name: 'played?' }, '*');
+  });
+}
+
+/** Quiet windows of 200 ms in a row that count as the timers having stopped. */
+const QUIET_WINDOWS = 3;
 
 /**
  * Spec 2.4 (Windows): content scrolled out of view ends with Screen capture.
- * It cannot be captured, so it is paused: its timers stop. Scrolled back into
- * view, it is captured and destroyed.
+ * It cannot be captured, so it is paused: its timers and its video stop. Scrolled
+ * back into view, it is captured and destroyed.
  */
 export async function freezeScreenOffScreen(): Promise<SceneResult> {
   const pane = await makeTestPane(60, 12, { lineFeed: true, capture: 'screen' });
@@ -307,21 +350,36 @@ export async function freezeScreenOffScreen(): Promise<SceneResult> {
     const frame = await content(pane, TICKING, 3);
     await pane.feed('\r\n'.repeat(30)); // scrolled out: Termpaper hides the frame
     await pane.settle(300);
+    // Live off screen: ticking, and the video playing.
     const ticking = ticks;
+    const t0 = await played(frame);
+    await new Promise((r) => setTimeout(r, 500));
+    const t1 = await played(frame);
+    const playing = !!t0 && !!t1 && t1.t > t0.t;
     await pane.send(`sc;k=${pane.k};x`);
-    // Paused: no more ticks, while the frame is still there.
-    let stopped = false;
-    for (let i = 0; i < 30 && !stopped; i++) {
+    // Paused: no ticks for QUIET_WINDOWS windows in a row, while the frame is still there.
+    let quiet = 0;
+    for (let i = 0; i < 30 && quiet < QUIET_WINDOWS; i++) {
       const seen = ticks;
       await new Promise((r) => setTimeout(r, 200));
-      stopped = ticks === seen;
+      quiet = ticks === seen ? quiet + 1 : 0;
     }
+    const stopped = quiet >= QUIET_WINDOWS;
+    const t2 = await played(frame);
+    await new Promise((r) => setTimeout(r, 600));
+    const t3 = await played(frame);
+    const videoStopped = !!t2 && !!t3 && t2.paused && t3.t === t2.t;
     const waited = frame.isConnected && !pane.freezes[0]?.done;
     pane.terminal.scrollToTop();
     const record = await frozen(pane, frame);
     const p = record?.still ? middle(record.still) : new Uint8ClampedArray(4);
-    const passed = ticking > 0 && stopped && waited && record?.made === 'screen' && near(p, [0, 255, 0, 128], 8) && !frame.isConnected;
-    return { name: 'freezeScreenOffScreen', passed, detail: `ticks before ${ticking}; stopped ${stopped}; waited off screen ${waited}; made by ${record?.made ?? 'nothing'}; middle ${[...p]}; frame gone ${!frame.isConnected}` };
+    const passed = ticking > 0 && playing && stopped && videoStopped && waited && record?.made === 'screen' && near(p, [0, 255, 0, 128], 8) && !frame.isConnected;
+    const at = (t: { t: number; paused: boolean } | null) => (t ? `${t.t.toFixed(3)}${t.paused ? ' paused' : ''}` : 'no answer');
+    return {
+      name: 'freezeScreenOffScreen',
+      passed,
+      detail: `ticks before ${ticking}; video off screen ${at(t0)} → ${at(t1)}; ticks stopped ${stopped} (${quiet} quiet windows); video after the pause ${at(t2)} → ${at(t3)}; waited off screen ${waited}; made by ${record?.made ?? 'nothing'}; middle ${[...p]}; frame gone ${!frame.isConnected}`,
+    };
   } finally {
     window.removeEventListener('message', count);
     pane.dispose();
