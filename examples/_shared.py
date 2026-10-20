@@ -214,14 +214,17 @@ class Inbox:
 
     def _name(self, ch: str) -> str | None:
         """A key's name, or None inside an escape sequence: ESC [ A is up; ESC then another character is
-        that character (a lone Escape is dropped); ESC [ then anything but A-D is dropped."""
+        that character (a lone Escape is dropped); ESC [ then anything but A-D is dropped. A NUL is the key
+        named "", as in ex_on_key (a C string cannot hold it)."""
         if self._escape == "":
             if ch == "\x1b":
                 self._escape = "\x1b"
                 return None
-            return ch
+            return "" if ch == "\x00" else ch
         if self._escape == "\x1b" and ch == "[":
             self._escape = "\x1b["
             return None
         was, self._escape = self._escape, ""
-        return ch if was == "\x1b" else ARROWS.get(ch)
+        if was == "\x1b":
+            return "" if ch == "\x00" else ch
+        return ARROWS.get(ch)

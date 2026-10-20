@@ -141,6 +141,13 @@ def test_the_inbox_joins_escape_sequences_into_key_names():
     assert [inbox.wait(("key",), 1)[1] for _ in range(6)] == ["a", "up", "left", "x", "q", "z"]
 
 
+def test_a_typed_nul_is_the_key_named_empty_as_in_c():
+    inbox = _shared.Inbox()
+    for ch in "\x00\x1b\x00\x1b[\x00\x1b\x1bk":
+        inbox.key(ch)
+    assert [inbox.wait(("key",), 1)[1] for _ in range(4)] == ["", "", "\x1b", "k"]
+
+
 def test_the_inbox_drops_kinds_not_waited_for_and_times_out():
     inbox = _shared.Inbox()
     inbox.event("size")({"width": 3})
