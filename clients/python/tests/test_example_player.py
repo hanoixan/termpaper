@@ -115,6 +115,15 @@ def test_a_small_pane_caps_the_picture_at_two_thirds_of_its_rows(clip):
     assert "td;k=1;t=1;v=1;r=6;c=22;in" in r.heads and "cv;k=1;v=1;w=370;h=204" in r.heads
 
 
+def test_in_a_narrow_pane_the_status_line_never_wraps(clip):
+    # 21 columns: the line takes at most 20, so it never wraps and scrolls the picture up.
+    steps = [*START, ("event", 1, "time", dict(TIME, muted=True, blocked=True)), ("until", "0:01"), ("keys", "q")]
+    r = player(clip, meta="r=24;c=21;cw=8.4;ch=17;dpr=1.25", steps=steps)
+    assert r.code == 0, r.err
+    lines = r.text.split("\r\x1b[2K")[1:]
+    assert lines == ["▶ 0:00 / 0:12", "▶ 0:01 / 0:12\r\n\x1b[0m"]
+
+
 def test_a_terminal_with_no_usable_sizes_gets_the_defaults(clip):
     r = player(clip, meta="r=0;c=0;cw=0;ch=0;dpr=0", steps=[*START, ("keys", "q")])
     # A 24-row pane (16 rows at most), one column wide; cells of 8 x 16 at dpr 1.
@@ -184,6 +193,17 @@ def test_the_status_line(module):
     assert module.clock(3599.99) == "59:59" and module.clock(3600) == "60:00"
 
 
+def test_the_status_line_is_cut_to_fit_the_pane(module):
+    state = {"t": 12, "d": 12.5, "paused": True, "volume": 1, "muted": True, "blocked": True}
+    assert module.status(state, 46) == "|| 0:12 / 0:12  vol 100%  muted  sound blocked"
+    # Too wide: the last parts go first (sound blocked, muted, the volume), then the time is cut.
+    assert module.status(state, 45) == "|| 0:12 / 0:12  vol 100%  muted"
+    assert module.status(state, 30) == "|| 0:12 / 0:12  vol 100%"
+    assert module.status(state, 23) == "|| 0:12 / 0:12"
+    assert module.status(state, 9) == "|| 0:12 /"
+    assert module.status(dict(state, paused=False), 1) == "▶"
+
+
 def test_update_takes_the_numbers_and_booleans_it_has(module):
     state = {"t": 1.0, "d": 2.0, "paused": False, "volume": 1.0, "muted": False, "blocked": True}
     module.update(state, {"t": 5, "d": "x", "paused": True, "volume": True, "muted": 1, "blocked": False})
@@ -198,22 +218,65 @@ def short_waits(monkeypatch):
     monkeypatch.setattr(_shared.Inbox, "wait", lambda self, kinds, timeout=None: wait(self, kinds, timeout and 1.0))
 
 
+class Stderr:
+    """The program's stderr, noting whether the scope had ended when each line came (an error printed while
+    it is open would leave the prompt mid-line once it ends)."""
+
+    def __init__(self, run_):
+        self.run, self.lines = run_, []
+
+    def write(self, s):
+        if s.strip():
+            self.lines.append((s, self.run.screen.raw.endswith(CLOSED)))
+
+    def flush(self):
+        pass
+
+
 def test_no_size_from_the_page_in_time_exits_1_after_the_scope_ends(monkeypatch, clip):
     short_waits(monkeypatch)
-    lines = []
     run_ = InProcess(monkeypatch, "player.py", str(clip))
-
-    class Stderr:
-        def write(self, s):
-            if s.strip():
-                lines.append((s, run_.screen.raw.endswith(CLOSED)))
-
-        def flush(self):
-            pass
-
-    monkeypatch.setattr(sys, "stderr", Stderr())
+    err = Stderr(run_)
+    monkeypatch.setattr(sys, "stderr", err)
     assert run_.finish() == 1
-    assert lines == [("player: the terminal did not open clip.webm", True)]
+    assert err.lines == [("player: the terminal did not open clip.webm", True)]
+
+
+def unreadable_from(monkeypatch, n):
+    """The video cannot be read from the nth time the client looks at it (1: the probe's blob, 2: the real
+    canvas's): the client fires blob-error on that canvas."""
+    from termpaper.blobs import BlobSource
+    calls = []
+    current_hash = BlobSource.current_hash
+
+    def failing(self, force=False):
+        calls.append(1)
+        if len(calls) >= n:
+            raise OSError("gone")
+        return current_hash(self, force)
+
+    monkeypatch.setattr(BlobSource, "current_hash", failing)
+
+
+def test_a_video_it_cannot_read_for_the_probe_exits_1_after_the_scope_ends(monkeypatch, clip):
+    unreadable_from(monkeypatch, 1)
+    run_ = InProcess(monkeypatch, "player.py", str(clip))
+    err = Stderr(run_)
+    monkeypatch.setattr(sys, "stderr", err)
+    assert run_.finish() == 1
+    assert err.lines == [("player: cannot read clip.webm", True)]
+    assert "td;" not in run_.screen.raw
+
+
+def test_a_video_it_cannot_read_for_the_picture_exits_1_after_the_scope_ends(monkeypatch, clip):
+    unreadable_from(monkeypatch, 2)
+    run_ = InProcess(monkeypatch, "player.py", str(clip))
+    err = Stderr(run_)
+    monkeypatch.setattr(sys, "stderr", err)
+    run_.wait_for("bl;k=1;v=2")
+    run_.event(2, "size", {"width": 640, "height": 360, "duration": 12.5})
+    assert run_.finish() == 1
+    assert err.lines == [("player: cannot read clip.webm", True)]
 
 
 def test_a_lapse_draws_again_in_place_and_restores_the_page(monkeypatch, clip):

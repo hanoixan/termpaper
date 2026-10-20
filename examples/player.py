@@ -25,7 +25,7 @@ USAGE = (
 TYPES = {"mp4": "video/mp4", "m4v": "video/mp4", "webm": "video/webm"}
 WAIT_S = 20.0  # longest the page may take to open the video
 BIGGEST = 100000  # pixels a side: no video is bigger
-PANE_ROWS = 24  # the pane's height when the terminal gives none
+PANE_ROWS, PANE_COLS = 24, 80  # the pane's size when the terminal gives none
 CONTROLS = {" ": ("toggle", None), "left": ("seek", {"by": -5}), "right": ("seek", {"by": 5}),
             "up": ("volume", {"by": 0.1}), "down": ("volume", {"by": -0.1}), "m": ("mute", None)}
 
@@ -36,16 +36,22 @@ def clock(seconds: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
-def status(state: dict) -> str:
+def status(state: dict, width: int | None = None) -> str:
     """The line under the picture, for example "▶ 0:42 / 2:13  vol 80%  muted". The volume shows from 0 to
-    100%, whatever the page said."""
+    100%, whatever the page said. At most `width` characters (each one column), so it never wraps: a wrapped
+    line would scroll the picture up at each report. The last parts go first (sound blocked, muted, the
+    volume), then the time is cut."""
     volume = rnd(max(0.0, min(1.0, state["volume"])) * 100)
-    text = ("|| " if state["paused"] else "▶ ") + f"{clock(state['t'])} / {clock(state['d'])}  vol {volume}%"
+    parts = [("|| " if state["paused"] else "▶ ") + f"{clock(state['t'])} / {clock(state['d'])}", f"  vol {volume}%"]
     if state["muted"]:
-        text += "  muted"
+        parts.append("  muted")
     if state["blocked"]:
-        text += "  sound blocked"
-    return text
+        parts.append("  sound blocked")
+    if width is None:
+        return "".join(parts)
+    while len(parts) > 1 and len("".join(parts)) > width:
+        parts.pop()
+    return "".join(parts)[:max(1, width)]
 
 
 def update(state: dict, data) -> None:
@@ -62,7 +68,7 @@ def play(tp, meta, name, path, mime, rows_wanted, loop) -> str | None:
     """None when it ended well (q, the end, Ctrl+C), else the error message: main prints it once the scope
     has ended, so it does not land mid-line before the shell's prompt."""
     inbox = Inbox()
-    for kind in ("size", "error", "time", "ended"):
+    for kind in ("size", "error", "time", "ended", "blob-error"):  # blob-error: the client could not read the file
         tp.on(kind, inbox.event(kind), canvas=True)
     tp.on("key", inbox.event("page-key"), canvas=True)
     drawn = False
@@ -71,10 +77,12 @@ def play(tp, meta, name, path, mime, rows_wanted, loop) -> str | None:
         # leaves the blob held by the terminal, so the real canvas gets it by reference.
         tp.canvas(2, page("player", probe=True, loop=False), 1, 1)
         tp.blob(2, "video", path, mime)
-        kind, value = inbox.wait(("size", "error"), WAIT_S)
+        kind, value = inbox.wait(("size", "error", "blob-error"), WAIT_S)
         tp.release_canvas(2)
         if kind is None:
             return f"the terminal did not open {name}"
+        if kind == "blob-error":
+            return f"cannot read {name}"
         if kind == "error":
             return f"cannot play {name}: {page_message(value)}"
         width, height = number(value, "width"), number(value, "height")
@@ -91,25 +99,28 @@ def play(tp, meta, name, path, mime, rows_wanted, loop) -> str | None:
         tp.texture(1, 1, rows=rows, cols=cols, interactive=True)
         tp.on_rebuild(inbox.rebuild(tp))  # the first drawing is its first item
         tp.on_input(inbox.key)
+        pane = meta.get("c") or 0
+        line = max(1, (pane if pane > 0 else PANE_COLS) - 1)  # the status line's width: never the last column
         while True:
-            kind, value = inbox.wait(("redraw", "time", "ended", "error", "key", "page-key"))
+            kind, value = inbox.wait(("redraw", "time", "ended", "error", "blob-error", "key", "page-key"))
             if kind == "redraw":
                 # In place after a lapse; at the cursor first, and after Ctrl+Z and fg (the old one is gone).
                 write("\r" if not drawn or value else f"\r\x1b[{rows}A")
                 tp.draw_rect(1)
-                write("\r\x1b[2K" + status(state))
+                write("\r\x1b[2K" + status(state, line))
                 if drawn:  # a rebuild started the page again: on from where it was
                     tp.send(1, "restore", {"t": state["t"], "paused": state["paused"], "volume": state["volume"],
                                            "muted": state["muted"]}, canvas=True)
                 drawn = True
             elif kind in ("time", "ended"):
                 update(state, value)
-                write("\r\x1b[2K" + status(state))
+                write("\r\x1b[2K" + status(state, line))
                 if kind == "ended":
                     break
-            elif kind == "error":
-                write("\r\n")
-                return f"cannot play {name}: {page_message(value)}"
+            elif kind in ("error", "blob-error"):
+                if drawn:
+                    write("\r\n")
+                return f"cannot play {name}: {page_message(value)}" if kind == "error" else f"cannot read {name}"
             else:
                 key = value if kind == "key" else page_key(value)
                 if key == "q":

@@ -4,8 +4,10 @@
 // (ended). The program sends toggle, seek {by}, volume {by}, mute, and after a rebuild restore {t, paused,
 // volume, muted}. A press on the picture pauses and plays; keys the page gets once a press has given it the
 // keyboard go to the program (key). With CONFIG.probe it only reports the video's size and length (size).
-// CONFIG.loop plays it again at the end. Sound waits for a user activation (RFC B.3; the page's speaker
-// icon gives one): until then the video plays muted, and the reports say blocked.
+// CONFIG.loop plays it again at the end. Sound waits for the user's click on the page's speaker icon (RFC
+// B.3): until then the video plays muted, and the reports say blocked. A press on the picture does not
+// unblock it: the terminal passes presses to the page as synthetic events, which are no user activation;
+// only the runtime's unlock overlay, under the icon, takes a trusted click.
 (() => {
   const CONFIG = window.CONFIG || {};
   const video = document.createElement('video');
@@ -80,7 +82,7 @@
     if (CONFIG.probe) return;
     if (!start) play();
     setInterval(() => {
-      // A click (the speaker icon's, or one on the picture) is a user activation: sound may play now.
+      // The click on the speaker icon (the runtime's overlay) was a user activation: sound may play now.
       if (blocked && navigator.userActivation && navigator.userActivation.hasBeenActive) {
         blocked = false;
         video.muted = muted;
@@ -89,9 +91,11 @@
     }, 250);
     termpaper.canvas.then((c) => {
       const g = c.getContext('2d');
-      let shown = -1;  // the time of the frame drawn: a paused video is not drawn again
+      // The time of the frame drawn: a paused video is not drawn again. Not while it seeks: currentTime is
+      // the new time already, but the frame is still the old one, and it would stay drawn as the new.
+      let shown = -1;
       const draw = () => {
-        if (video.readyState >= 2 && video.videoWidth && video.currentTime !== shown) {
+        if (video.readyState >= 2 && video.videoWidth && !video.seeking && video.currentTime !== shown) {
           const s = Math.min(c.width / video.videoWidth, c.height / video.videoHeight);
           const w = video.videoWidth * s, h = video.videoHeight * s;
           g.fillStyle = '#000';
