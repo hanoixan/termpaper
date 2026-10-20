@@ -15,6 +15,7 @@ class FakeTerminal:
         self.hash = BASIS
         self.lapsed = False
         self.held: set[str] = set()
+        self.meta = "r=24;c=80;cw=8.4;ch=17;dpr=1.25"  # what mq replies, whatever is asked
 
     # file-like, used as the client's stdout
     def write(self, s: str) -> None:
@@ -60,7 +61,8 @@ class FakeTerminal:
                 self._reply(f"sr;k={k};s={short};cs={self.consent}{bh}")
             return
         if cmd == "mq":
-            self._reply(f"mr;h={keys['h']};r=24;c=80;cw=8.4;ch=17;dpr=1.25")
+            cs = f";cs={self.consent}" if keys.get("cs") is True else ""
+            self._reply(f"mr;h={keys['h']};{self.meta}{cs}")
             return
         if cmd == "hb":
             if self.lapsed or k != self.live:
