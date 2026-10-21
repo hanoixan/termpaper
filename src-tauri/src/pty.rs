@@ -180,6 +180,30 @@ pub fn spawn(
     ))
 }
 
+/// Commands for tests, the same on every platform.
+#[cfg(test)]
+pub(crate) mod test_commands {
+    use portable_pty::CommandBuilder;
+
+    /// `text` run by cmd.exe (Windows) or sh.
+    pub fn script(text: &str) -> CommandBuilder {
+        let (shell, flag) = if cfg!(windows) { ("cmd.exe", "/c") } else { ("sh", "-c") };
+        let mut cmd = CommandBuilder::new(shell);
+        cmd.args([flag, text]);
+        cmd
+    }
+
+    /// `windows` on Windows, `posix` elsewhere.
+    pub fn either(windows: &str, posix: &str) -> CommandBuilder {
+        script(if cfg!(windows) { windows } else { posix })
+    }
+
+    /// A child that runs for 30 s and never reads its input.
+    pub fn long_running() -> CommandBuilder {
+        either("ping -n 30 127.0.0.1 >nul", "sleep 30")
+    }
+}
+
 /// Reads from `reader` in a loop, calling `on_data` for each chunk and `on_exit` when done.
 /// This is the testable core of the read loop — no Tokio runtime required.
 pub fn read_loop(
@@ -188,7 +212,7 @@ pub fn read_loop(
     on_exit: impl FnOnce() + Send + 'static,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        let mut buf = vec![0u8; crate::session::READ_CHUNK];
+        let mut buf = vec![0u8; crate::flow::READ_CHUNK];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
@@ -391,7 +415,7 @@ pub fn channel_message(out: crate::session::Out) -> tauri::ipc::InvokeResponseBo
 /// a new foreground group, and the end of its output before a move, through
 /// the channel of the window showing it, in order.
 pub fn channel_emitter(channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>) -> crate::session::Emit {
-    std::sync::Arc::new(move |_label: Option<&str>, out| {
+    std::sync::Arc::new(move |out| {
         let _ = channel.send(channel_message(out));
     })
 }
@@ -675,11 +699,7 @@ mod spawn_tests {
         let t0 = Instant::now();
         let spawns: Vec<_> = (0..6)
             .map(|_| {
-                std::thread::spawn(|| {
-                    let mut cmd = CommandBuilder::new("cmd.exe");
-                    cmd.args(["/c", "ping -n 30 127.0.0.1 >nul"]);
-                    spawn(cmd, 24, 80).expect("spawn").0
-                })
+                std::thread::spawn(|| spawn(test_commands::long_running(), 24, 80).expect("spawn").0)
             })
             .collect();
         let sessions: Vec<PtySession> = spawns.into_iter().map(|s| s.join().unwrap()).collect();

@@ -8,6 +8,7 @@ mod conpty_host;
 mod crash;
 mod config;
 mod echo_strip;
+mod flow;
 mod image;
 mod input;
 mod pty;

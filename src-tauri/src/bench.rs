@@ -15,6 +15,7 @@
 
 use crate::echo_strip::EchoStripper;
 use crate::pty;
+use crate::pty::test_commands::script;
 use crate::session::{Out, SessionManager, SPAWN_SERIAL};
 use portable_pty::CommandBuilder;
 use std::io::Write as _;
@@ -22,20 +23,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-fn script(text: &str) -> CommandBuilder {
-    let mut cmd;
-    #[cfg(windows)]
-    {
-        cmd = CommandBuilder::new("cmd.exe");
-        cmd.args(["/c", text]);
-    }
-    #[cfg(not(windows))]
-    {
-        cmd = CommandBuilder::new("sh");
-        cmd.args(["-c", text]);
-    }
-    cmd
-}
 
 /// Writes `data` to session `id`'s input as the app does; returns once the call does.
 fn write_input(m: &SessionManager, id: &str, data: &[u8]) {
@@ -104,12 +91,12 @@ fn add(
 }
 
 fn no_emit() -> crate::session::Emit {
-    Arc::new(|_, _| {})
+    Arc::new(|_| {})
 }
 
 /// The bytes the window is sent for `out`, as the app sends them: the body
 /// of its channel message (output raw, the rest JSON).
-fn ipc_size(_session_id: &str, out: &Out) -> usize {
+fn ipc_size(out: &Out) -> usize {
     match pty::channel_message(out.clone()) {
         tauri::ipc::InvokeResponseBody::Raw(d) => d.len(),
         tauri::ipc::InvokeResponseBody::Json(j) => j.len(),
@@ -135,8 +122,8 @@ fn counting_window(
         }
     });
     let acks = Mutex::new(acks);
-    Arc::new(move |_, o: Out| {
-        ipc.fetch_add(ipc_size("", &o), Ordering::Relaxed);
+    Arc::new(move |o: Out| {
+        ipc.fetch_add(ipc_size(&o), Ordering::Relaxed);
         match o {
             Out::Data(d) => {
                 out.fetch_add(d.len(), Ordering::Relaxed);
@@ -269,8 +256,8 @@ fn output_pipeline_throughput() {
     let ipc = Arc::new(AtomicUsize::new(0));
     let (o, i) = (out.clone(), ipc.clone());
     let owner = crate::session::Owner::new("w1");
-    owner.attach(Arc::new(move |_, out: Out| {
-        i.fetch_add(ipc_size("00000000-0000-0000-0000-000000000000", &out), Ordering::Relaxed);
+    owner.attach(Arc::new(move |out: Out| {
+        i.fetch_add(ipc_size(&out), Ordering::Relaxed);
         if let Out::Data(d) = out {
             o.fetch_add(d.len(), Ordering::Relaxed);
         }

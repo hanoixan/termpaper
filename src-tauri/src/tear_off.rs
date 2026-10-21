@@ -112,6 +112,7 @@ pub fn claim_tab(offers: &TearOffs, sessions: &SessionManager, token: &str, labe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pty::test_commands::long_running;
     use std::time::Duration;
 
     const LONG: Duration = Duration::from_secs(60);
@@ -237,20 +238,5 @@ mod tests {
         assert_eq!(claimed, Some(("tab".to_string(), ids(&["a"]))));
         assert!(m.with_session("a", |_| ()).is_ok(), "the claimed tab's session had ended");
         m.kill_all();
-    }
-
-    fn long_running() -> portable_pty::CommandBuilder {
-        #[cfg(windows)]
-        {
-            let mut cmd = portable_pty::CommandBuilder::new("cmd.exe");
-            cmd.args(["/c", "ping -n 30 127.0.0.1 >nul"]);
-            cmd
-        }
-        #[cfg(not(windows))]
-        {
-            let mut cmd = portable_pty::CommandBuilder::new("sh");
-            cmd.args(["-c", "sleep 30"]);
-            cmd
-        }
     }
 }
