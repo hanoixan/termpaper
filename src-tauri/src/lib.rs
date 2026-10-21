@@ -5,6 +5,7 @@ mod cli;
 mod conpty_host;
 mod config;
 mod echo_strip;
+mod image;
 mod pty;
 mod session;
 mod shell;
@@ -17,8 +18,6 @@ use portable_pty::PtySize;
 use session::SessionManager;
 use std::io::Write;
 use tauri::{Emitter, Manager};
-use std::fs;
-use base64::Engine;
 
 struct LaunchArgs(Args);
 
@@ -40,24 +39,10 @@ async fn pick_image_file(app_handle: tauri::AppHandle) -> Result<Option<String>,
     Ok(result.map(|f| f.path().to_string_lossy().to_string()))
 }
 
+/// The background image as a `data:` URL: image files only (see `image::data_url`).
 #[tauri::command]
 fn read_image_base64(path: String) -> Result<String, String> {
-    let data = fs::read(&path).map_err(|e| e.to_string())?;
-    let ext = std::path::Path::new(&path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    let mime = match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "bmp" => "image/bmp",
-        _ => "application/octet-stream",
-    };
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
-    Ok(format!("data:{};base64,{}", mime, b64))
+    image::data_url(std::path::Path::new(&path))
 }
 
 #[tauri::command]
