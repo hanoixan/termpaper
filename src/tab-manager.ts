@@ -14,6 +14,7 @@ import { listShells } from './shell-picker';
 import { tabLabel, tabTooltipRows } from './titles';
 import { saveContent } from './protocol/handlers/line-feed';
 import { carryConsent, takeCarriedConsent } from './consent-prompt';
+import { paneExited } from './process-exit';
 
 export type NewButtonMode = 'tab' | 'window';
 
@@ -937,12 +938,12 @@ export class TabManager {
     this.sessionMap.get(sessionId)?.protocol.foregroundChanged(pgid);
   }
 
-  routeExit(sessionId: string): void {
+  /** A session's process exited with `code` (null if unknown): see `paneExited`. */
+  routeExit(sessionId: string, code: number | null | undefined): void {
     const leaf = this.sessionMap.get(sessionId);
-    if (leaf) {
-      leaf.protocol.processExited();
-      leaf.terminal.write('\r\n[Process exited]\r\n');
-    }
+    if (!leaf) return;
+    const tab = this.tabs.get(this.leafToTabId.get(sessionId) ?? '');
+    paneExited(leaf, code, () => tab?.viewTree.closePane(leaf));
   }
 
   applyTabActivityVisibility(show: boolean): void {

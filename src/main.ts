@@ -90,8 +90,8 @@ async function main() {
     tabManager.routeForeground(event.payload.session_id, event.payload.pgid);
   });
 
-  await listen<{ session_id: string }>('pty-exit', (event) => {
-    tabManager.routeExit(event.payload.session_id);
+  await listen<{ session_id: string; code?: number | null }>('pty-exit', (event) => {
+    tabManager.routeExit(event.payload.session_id, event.payload.code);
   });
 
   // Window controls

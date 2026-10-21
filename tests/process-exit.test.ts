@@ -1,0 +1,91 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const invoke = vi.fn(async (..._args: unknown[]) => undefined);
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
+
+import { paneExited } from '../src/process-exit';
+import { SplitViewTree, writeToPty } from '../src/split-view';
+import type { SplitViewCallbacks, ViewLeaf } from '../src/split-view';
+
+let nextId = 0;
+function pane() {
+  const calls: string[] = [];
+  return {
+    sessionId: `session-${nextId++}`,
+    calls,
+    protocol: { processExited: vi.fn(() => calls.push('processExited')) },
+    terminal: { write: vi.fn((text: string) => calls.push(`write ${text}`)) },
+  };
+}
+
+describe('paneExited', () => {
+  it('closes the pane on exit code 0, after ending its scopes', () => {
+    const p = pane();
+    const close = vi.fn(() => p.calls.push('close'));
+    paneExited(p, 0, close);
+    expect(p.calls).toEqual(['processExited', 'close']);
+  });
+
+  it('keeps the pane with a notice on any other code', () => {
+    const p = pane();
+    const close = vi.fn();
+    paneExited(p, 3, close);
+    expect(close).not.toHaveBeenCalled();
+    expect(p.calls).toEqual(['processExited', 'write \r\n[Process exited with code 3]\r\n']);
+  });
+
+  it('treats an unknown code as nonzero', () => {
+    for (const code of [null, undefined]) {
+      const p = pane();
+      const close = vi.fn();
+      paneExited(p, code, close);
+      expect(close).not.toHaveBeenCalled();
+      expect(p.calls).toEqual(['processExited', 'write \r\n[Process exited]\r\n']);
+    }
+  });
+});
+
+describe('input to an exited pane', () => {
+  beforeEach(() => invoke.mockClear());
+
+  it('goes nowhere, without an error', async () => {
+    const p = pane();
+    writeToPty(p.sessionId, new Uint8Array([97]));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    paneExited(p, 1, () => {});
+    invoke.mockClear();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    writeToPty(p.sessionId, new Uint8Array([97]));
+    await Promise.resolve();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+});
+
+describe('SplitViewTree.closePane', () => {
+  function tree() {
+    const t = new SplitViewTree(document.createElement('div'), {} as SplitViewCallbacks);
+    const removeLeaf = vi.spyOn(t, 'removeLeaf').mockImplementation(() => {});
+    const onCloseLastPane = vi.fn();
+    t.onCloseLastPane = onCloseLastPane;
+    return { t, removeLeaf, onCloseLastPane };
+  }
+
+  it('closes the tab when it is the last pane', () => {
+    const { t, removeLeaf, onCloseLastPane } = tree();
+    const leaf = { kind: 'leaf', parent: null } as unknown as ViewLeaf;
+    (t as unknown as { _root: ViewLeaf })._root = leaf;
+    t.closePane(leaf);
+    expect(onCloseLastPane).toHaveBeenCalledTimes(1);
+    expect(removeLeaf).not.toHaveBeenCalled();
+  });
+
+  it('removes just the pane when there are others', () => {
+    const { t, removeLeaf, onCloseLastPane } = tree();
+    const leaf = { kind: 'leaf', parent: {} } as unknown as ViewLeaf;
+    t.closePane(leaf);
+    expect(removeLeaf).toHaveBeenCalledWith(leaf);
+    expect(onCloseLastPane).not.toHaveBeenCalled();
+  });
+});

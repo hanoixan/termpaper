@@ -30,6 +30,7 @@ import { appendAudioSection } from './audio/menu';
 import { getWindowAudio } from './audio/window-audio';
 import { getAudioPages } from './audio/pages';
 import { focusedFrameOf } from './frame-focus';
+import { hasExited } from './process-exit';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -149,6 +150,13 @@ export type ViewNode = ViewLeaf | SplitNode;
 /** Fractions that divide a split container equally among `n` children. */
 export function equalSizes(n: number): number[] {
   return Array.from({ length: n }, () => 1 / n);
+}
+
+/** Send input to a session's process; nothing once it has exited. */
+export function writeToPty(sid: string, data: Uint8Array): void {
+  if (hasExited(sid)) return;
+  invoke('write_to_pty', { sessionId: sid, data: Array.from(data) })
+    .catch((err) => console.error('[SPLIT] writeToPty FAILED:', err));
 }
 
 export interface SplitViewCallbacks {
@@ -337,11 +345,6 @@ export class SplitViewTree {
       requestAnimationFrame(() => applyViewportBackgrounds());
     }
 
-    const writeToPty = (sid: string, data: Uint8Array) => {
-      invoke('write_to_pty', { sessionId: sid, data: Array.from(data) })
-        .catch((err) => console.error('[SPLIT] writeToPty FAILED:', err));
-    };
-
         const metrics = (): PaneMetrics => {
           const cell = cellMetrics(terminal) ?? { width: 0, height: segmentManager.getRowHeight() };
           const size = segmentManager.getWindowSize();
@@ -396,6 +399,7 @@ export class SplitViewTree {
         });
 
         const resizePty = () => {
+          if (hasExited(sessionId)) return;
           const { pixelWidth, pixelHeight } = ptyPixelSize(metrics());
           invoke('resize_pty', {
             sessionId,
@@ -789,6 +793,15 @@ export class SplitViewTree {
     if (leaf) this._focusedLeaf = leaf;
   }
 
+  /** Close a pane as the user does: remove it, or close the tab if it is the last one. */
+  closePane(leaf: ViewLeaf): void {
+    if (this._root !== leaf || leaf.parent !== null) {
+      this.removeLeaf(leaf);
+    } else if (this.onCloseLastPane) {
+      this.onCloseLastPane();
+    }
+  }
+
   removeLeaf(leaf: ViewLeaf): void {
     this.disposeLeaf(leaf);
 
@@ -919,11 +932,7 @@ export class SplitViewTree {
 
     // Shift+Alt+Delete → remove pane (or close tab if last pane)
     if (event.shiftKey && event.key === 'Delete') {
-      if (this._root !== leaf || leaf.parent !== null) {
-        this.removeLeaf(leaf);
-      } else if (this.onCloseLastPane) {
-        this.onCloseLastPane();
-      }
+      this.closePane(leaf);
       return true;
     }
 
