@@ -6,6 +6,7 @@ import { attachCanvasMode } from '../../src/canvas/attach';
 import { PaneProtocol } from '../../src/protocol/pane-protocol';
 import type { Consent } from '../../src/protocol/scopes';
 import { fakeFactory, fromPage } from './fakes';
+import { countingShortIds } from '../protocol/short-ids';
 
 /**
  * The canvas checks in examples/canvas, end to end on the terminal's side: the
@@ -35,7 +36,7 @@ function pane(consent: Consent) {
     metrics: () => ({ rows: 40, cols: 80, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 640, heightPx: 640 }),
     requestFrame: (fn) => fn(),
     promptConsent,
-  }, undefined, consent);
+  }, undefined, consent, countingShortIds()); // the streams were captured against a test terminal that issued 1
   const { factory, pages } = fakeFactory();
   const mode = attachCanvasMode(terminal, protocol, factory);
   return { terminal, protocol, mode, pages, promptConsent };

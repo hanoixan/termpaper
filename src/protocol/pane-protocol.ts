@@ -2,7 +2,7 @@ import { BLOB_ID, BlobCache } from '../canvas/blob-cache';
 import { fnvHex } from './fnv';
 import { metadataValues, PaneMetrics, requestedFlags, Subscriptions } from './metadata';
 import { MultipartAssembler } from './multipart';
-import { Consent, EndReason, Scope, ScopeRegistry } from './scopes';
+import { Consent, EndReason, Scope, ScopeRegistry, ShortIdSource } from './scopes';
 import { OscParser, ParsedSegment } from './stream';
 import { decodeBase64, encodeInput, gunzip, KeyValue, Message, parseBody, text } from './wire';
 
@@ -98,8 +98,9 @@ export class PaneProtocol implements HandlerContext {
   private allowedByUser = false;
   private disposed = false;
 
-  constructor(private io: PaneIO, private clock: Clock = realClock, consent: Consent = 'y') {
-    this.scopes = new ScopeRegistry(consent, (scope, reason) => this.scopeEnded(scope, reason));
+  /** `shortIds`: random (RFC 6.3) unless a test passes its own. */
+  constructor(private io: PaneIO, private clock: Clock = realClock, consent: Consent = 'y', shortIds?: ShortIdSource) {
+    this.scopes = new ScopeRegistry(consent, (scope, reason) => this.scopeEnded(scope, reason), shortIds);
   }
 
   addHandler(handler: Handler): void {

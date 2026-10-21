@@ -1,13 +1,38 @@
-import { encodeBase62 } from './base62';
 import { FNV_BASIS, Fnv64, fnvUpdate } from './fnv';
+
+const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
 export type Consent = 'y' | 'n' | 'p';
 export type EndReason = 'ended' | 'lapsed' | 'reopened' | 'exited' | 'prompt';
 
 /** A handshake scope lapses this long after it opened or after its last hb (RFC 6.6). */
 export const LAPSE_MS = 6000;
-/** Short ids are 1–5 Base62 characters: 1 … 62^5 − 1. */
-export const MAX_SHORT_IDS = 916_132_831;
+/** Termpaper's short ids are 5 Base62 characters, so there are 62^5 of them. */
+export const SHORT_ID_LENGTH = 5;
+export const MAX_SHORT_IDS = 916_132_832;
+/** Draws from the id source before a handshake is refused rather than an id reused. */
+const MAX_DRAWS = 64;
+
+/** Where a pane's short ids come from: random by default; tests may pass their own. */
+export type ShortIdSource = () => string;
+
+/**
+ * A random short id: 5 Base62 characters from crypto.getRandomValues (RFC 6.3). Bytes of 248 and
+ * up are drawn again, so each character is uniform over the 62.
+ */
+export function randomShortId(): string {
+  let id = '';
+  const bytes = new Uint8Array(16);
+  while (id.length < SHORT_ID_LENGTH) {
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) {
+      if (b >= 248) continue;
+      id += BASE62[b % 62];
+      if (id.length === SHORT_ID_LENGTH) break;
+    }
+  }
+  return id;
+}
 
 const KEY = /^[0-9A-Za-z]{6}$/;
 /** A short id's grammar (RFC 6.3): 1–5 Base62 characters. */
@@ -38,12 +63,28 @@ export class ScopeRegistry {
   private foreground: number | null = null;
   private byKey = new Map<string, Scope>();
   private byShort = new Map<string, Scope>();
-  private nextShort = 1;
-  /** Every short id this pane has issued, live or not: an hb is answered only for one of these. */
+  /**
+   * Every short id this pane has issued, live or not: none is issued twice in the pane's life, and an
+   * hb is answered only for one of these.
+   */
   private issued = new Set<string>();
 
-  constructor(consent: Consent, private onEnd: (scope: Scope, reason: EndReason) => void) {
+  constructor(
+    consent: Consent,
+    private onEnd: (scope: Scope, reason: EndReason) => void,
+    private shortIds: ShortIdSource = randomShortId,
+  ) {
     this.consent = consent;
+  }
+
+  /** A short id never issued in this pane, or undefined if none could be drawn. */
+  private drawShort(): string | undefined {
+    if (this.issued.size >= MAX_SHORT_IDS) return undefined;
+    for (let i = 0; i < MAX_DRAWS; i++) {
+      const id = this.shortIds();
+      if (SHORT_ID.test(id) && !this.issued.has(id)) return id;
+    }
+    return undefined;
   }
 
   open(key: string, handshake: boolean, body: string, now: number, cacheToken?: string): OpenResult {
@@ -55,10 +96,11 @@ export class ScopeRegistry {
       this.byKey.set(key, scope);
       return { kind: 'opened', scope };
     }
-    if (this.consent === 'n' || this.nextShort > MAX_SHORT_IDS) return { kind: 'refused' };
+    const short = this.consent === 'n' ? undefined : this.drawShort();
+    if (short === undefined) return { kind: 'refused' };
     const scope: Scope = {
       key,
-      short: encodeBase62(this.nextShort++),
+      short,
       handshake: true,
       hash: fnvUpdate(FNV_BASIS, body),
       deadline: now + LAPSE_MS,

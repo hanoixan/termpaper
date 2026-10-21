@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Clock, DecodedMessage, Handler, PaneIO, PaneProtocol, scopeK } from '../../src/protocol/pane-protocol';
-import { Consent, Scope } from '../../src/protocol/scopes';
+import { Consent, Scope, ShortIdSource } from '../../src/protocol/scopes';
+import { countingShortIds } from './short-ids';
 import { loadVectors } from './vectors';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -20,7 +21,8 @@ class FakeClock implements Clock {
   }
 }
 
-function pane(consent: Consent = 'y') {
+/** Short ids 1, 2, 3 … unless a test passes the terminal's draws (Termpaper's own are random). */
+function pane(consent: Consent = 'y', shortIds: ShortIdSource = countingShortIds()) {
   const clock = new FakeClock();
   const written: string[] = [];
   const text: string[] = [];
@@ -32,7 +34,7 @@ function pane(consent: Consent = 'y') {
     requestFrame: (fn) => frames.push(fn),
     promptConsent: vi.fn(),
   };
-  const p = new PaneProtocol(io, clock, consent);
+  const p = new PaneProtocol(io, clock, consent, shortIds);
   const replies = () => written.splice(0).map((w) => w.replace(/^\x011338;/, '').replace(/\x07$/, ''));
   return { p, io, clock, written, text, frames, replies };
 }
@@ -53,12 +55,19 @@ function recorder(commands: string[]) {
 interface Script {
   name: string;
   consent: Consent;
+  /** What the terminal's random short id source draws, in order. */
+  draws?: string[];
   steps: ({ at: number; send: string; replies: string[] } | { at: number; consent: Consent })[];
 }
 
 describe('PaneProtocol: scopes.json', () => {
   it.each(loadVectors<Script[]>('scopes'))('$name', (script) => {
-    const t = pane(script.consent);
+    const draws = [...(script.draws ?? [])];
+    const t = pane(script.consent, () => {
+      const id = draws.shift();
+      if (id === undefined) throw new Error('the script drew more short ids than it lists');
+      return id;
+    });
     for (const step of script.steps) {
       t.clock.advance(step.at);
       if ('consent' in step) { t.p.setConsent(step.consent); continue; }

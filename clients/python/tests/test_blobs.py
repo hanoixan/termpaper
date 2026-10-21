@@ -289,7 +289,7 @@ def test_the_fixture_handshake_and_reply_vectors(monkeypatch):
     term.client = tp
     tp.__init__(out=term, stdin=io.StringIO(""), heartbeat=None)
     assert term.bodies[0] == VECTORS["sc"]
-    assert tp._k == "1"
+    assert tp._k == "Xk2Q9"  # the s of the sr vector
     assert tp._held == set(VECTORS["sr"]["held"])
 
 

@@ -32,9 +32,10 @@ describe('the blob cache token (spec 1.1, 1.2)', () => {
     const [sr] = t.replies();
     const expected = parseBody(blobs.sr.body)!;
     expect(sr.cmd).toBe('sr');
-    expect(sr.keys.get('s')).toBe(expected.keys.get('s'));
+    expect(sr.keys.get('s')).toMatch(/^[0-9A-Za-z]{5}$/); // random: the vector's own s is one such draw
+    expect(sr.keys.get('k')).toBe(expected.keys.get('k'));
     expect(new Set(String(sr.keys.get('bh')).split(','))).toEqual(new Set(blobs.sr.held));
-    expect(t.p.scopes.find('1')?.cacheToken).toBe(blobs.token);
+    expect(t.p.scopes.find(String(sr.keys.get('s')))?.cacheToken).toBe(blobs.token);
   });
 
   it('sends no bh when nothing is held under the token, or without bc', () => {
@@ -54,7 +55,7 @@ describe('the blob cache token (spec 1.1, 1.2)', () => {
     const [sr] = t.replies();
     expect(sr.keys.has('s')).toBe(true);
     expect(sr.keys.has('bh')).toBe(false);
-    expect(t.p.scopes.find('1')?.cacheToken).toBeUndefined();
+    expect(t.p.scopes.find(String(sr.keys.get('s')))?.cacheToken).toBeUndefined();
     t.feed(`sc;k=ZyXwVu;bc=${blobs.token}`);
     expect(t.replies()).toEqual([]);
     expect(t.p.scopes.find('ZyXwVu')?.cacheToken).toBeUndefined();

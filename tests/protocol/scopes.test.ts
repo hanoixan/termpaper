@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FNV_BASIS, fnvHex, fnvUpdate } from '../../src/protocol/fnv';
-import { LAPSE_MS, ScopeRegistry } from '../../src/protocol/scopes';
+import { LAPSE_MS, randomShortId, ScopeRegistry, ShortIdSource } from '../../src/protocol/scopes';
+import { countingShortIds } from './short-ids';
 
-function registry(consent: 'y' | 'n' | 'p' = 'y') {
+/** Short ids 1, 2, 3 … unless a test asks for the real, random ones. */
+function registry(consent: 'y' | 'n' | 'p' = 'y', shortIds: ShortIdSource = countingShortIds()) {
   const ended = vi.fn();
-  return { reg: new ScopeRegistry(consent, ended), ended };
+  return { reg: new ScopeRegistry(consent, ended, shortIds), ended };
 }
 
 describe('ScopeRegistry', () => {
@@ -20,12 +22,56 @@ describe('ScopeRegistry', () => {
   });
 
   it('never reuses short ids, even after a scope ends', () => {
-    const { reg } = registry();
+    const { reg } = registry('y', countingShortIds('1', '1'));
     const a = (reg.open('AAAAAA', true, 'sc;k=AAAAAA;h', 0) as any).scope;
     reg.end(a, 'ended');
     const b = (reg.open('AAAAAA', true, 'sc;k=AAAAAA;h', 1) as any).scope;
     expect(b.short).toBe('2');
     expect(reg.find('1')).toBeUndefined();
+  });
+
+  it('issues random short ids of 5 Base62 characters, from crypto.getRandomValues', () => {
+    const spy = vi.spyOn(globalThis.crypto, 'getRandomValues');
+    const { reg } = registry('y', randomShortId);
+    const shorts = new Set<string>();
+    for (let i = 0; i < 2000; i++) {
+      const s = (reg.open('AAAAAA', true, 'sc;k=AAAAAA;h', i) as any).scope.short as string;
+      expect(s).toMatch(/^[0-9A-Za-z]{5}$/);
+      shorts.add(s);
+    }
+    expect(shorts.size).toBe(2000);
+    expect(spy).toHaveBeenCalled();
+    // Not a counter: the first two ids are not 1 and 2, nor next to each other.
+    expect([...shorts].slice(0, 2)).not.toEqual(['1', '2']);
+    spy.mockRestore();
+  });
+
+  it('draws each character without bias: random bytes of 248 and up are drawn again', () => {
+    let call = 0;
+    const spy = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(<T extends ArrayBufferView>(a: T) => {
+      const bytes = new Uint8Array(a.buffer);
+      bytes.fill(call++ === 0 ? 248 : 61);
+      return a;
+    });
+    const { reg } = registry('y', randomShortId);
+    expect((reg.open('AAAAAA', true, 'sc;k=AAAAAA;h', 0) as any).scope.short).toBe('zzzzz');
+    spy.mockRestore();
+  });
+
+  it('never issues a short id twice in the pane\'s life, whatever its source draws', () => {
+    const draws = ['Ab3dE', 'Ab3dE', 'Ab3dE', 'xY9zQ'];
+    const ended = vi.fn();
+    const reg = new ScopeRegistry('y', ended, () => draws.shift()!);
+    const a = (reg.open('AAAAAA', true, 'sc;k=AAAAAA;h', 0) as any).scope;
+    reg.end(a, 'ended');
+    const b = (reg.open('AAAAAA', true, 'sc;k=AAAAAA;h', 1) as any).scope;
+    expect([a.short, b.short]).toEqual(['Ab3dE', 'xY9zQ']);
+  });
+
+  it('refuses a handshake rather than reuse an id when its source keeps drawing issued ones', () => {
+    const reg = new ScopeRegistry('y', vi.fn(), () => 'Ab3dE');
+    expect(reg.open('AAAAAA', true, 'sc;k=AAAAAA;h', 0).kind).toBe('opened');
+    expect(reg.open('BBBBBB', true, 'sc;k=BBBBBB;h', 0).kind).toBe('refused');
   });
 
   it('finds output-only scopes by key, and handshake scopes only by short id', () => {

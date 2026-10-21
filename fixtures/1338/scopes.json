@@ -1,15 +1,16 @@
 [
   {
-    "name": "handshake, heartbeat, hash and lapse",
+    "name": "handshake, heartbeat, hash and lapse; a short id is never issued twice",
     "consent": "y",
+    "draws": ["Xk2Q9", "Xk2Q9", "b7RwM"],
     "steps": [
-      { "at": 0, "send": "sc;k=4fT0bQ;h", "replies": ["sr;k=4fT0bQ;s=1;cs=y"] },
-      { "at": 10, "send": "c;k=1;i=0;h=2:PGI+aGk8L2I+", "replies": [] },
-      { "at": 20, "send": "hb;k=1", "replies": ["hr;k=1;y;f=f6b155093c63e51e;cs=y"] },
-      { "at": 30, "send": "x;k=1;i=0:eyJuYW1lIjoidiIsImRhdGEiOjF9", "replies": [] },
-      { "at": 40, "send": "hb;k=1", "replies": ["hr;k=1;y;f=c325564e00734152;cs=y"] },
-      { "at": 6041, "send": "hb;k=1", "replies": ["hr;k=1"] },
-      { "at": 6050, "send": "sc;k=4fT0bQ;h", "replies": ["sr;k=4fT0bQ;s=2;cs=y"] }
+      { "at": 0, "send": "sc;k=4fT0bQ;h", "replies": ["sr;k=4fT0bQ;s=Xk2Q9;cs=y"] },
+      { "at": 10, "send": "c;k=Xk2Q9;i=0;h=2:PGI+aGk8L2I+", "replies": [] },
+      { "at": 20, "send": "hb;k=Xk2Q9", "replies": ["hr;k=Xk2Q9;y;f=1b1033ab1b15d576;cs=y"] },
+      { "at": 30, "send": "x;k=Xk2Q9;i=0:eyJuYW1lIjoidiIsImRhdGEiOjF9", "replies": [] },
+      { "at": 40, "send": "hb;k=Xk2Q9", "replies": ["hr;k=Xk2Q9;y;f=b97592691fe99e86;cs=y"] },
+      { "at": 6041, "send": "hb;k=Xk2Q9", "replies": ["hr;k=Xk2Q9"] },
+      { "at": 6050, "send": "sc;k=4fT0bQ;h", "replies": ["sr;k=4fT0bQ;s=b7RwM;cs=y"] }
     ]
   },
   {
@@ -17,16 +18,17 @@
     "consent": "n",
     "steps": [
       { "at": 0, "send": "sc;k=AAAAAA;h", "replies": ["sr;k=AAAAAA;cs=n"] },
-      { "at": 1, "send": "hb;k=1", "replies": [] }
+      { "at": 1, "send": "hb;k=Xk2Q9", "replies": [] }
     ]
   },
   {
     "name": "consent pending, then granted",
     "consent": "p",
+    "draws": ["Q0pLm"],
     "steps": [
-      { "at": 0, "send": "sc;k=AAAAAA;h", "replies": ["sr;k=AAAAAA;s=1;cs=p"] },
+      { "at": 0, "send": "sc;k=AAAAAA;h", "replies": ["sr;k=AAAAAA;s=Q0pLm;cs=p"] },
       { "at": 1, "consent": "y" },
-      { "at": 2, "send": "hb;k=1", "replies": ["hr;k=1;y;f=15458933708a82c5;cs=y"] }
+      { "at": 2, "send": "hb;k=Q0pLm", "replies": ["hr;k=Q0pLm;y;f=15458933708a82c5;cs=y"] }
     ]
   },
   {
@@ -45,10 +47,11 @@
   {
     "name": "ending a scope",
     "consent": "y",
+    "draws": ["Xk2Q9"],
     "steps": [
-      { "at": 0, "send": "sc;k=4fT0bQ;h", "replies": ["sr;k=4fT0bQ;s=1;cs=y"] },
-      { "at": 1, "send": "sc;k=1;x", "replies": [] },
-      { "at": 2, "send": "hb;k=1", "replies": ["hr;k=1"] }
+      { "at": 0, "send": "sc;k=4fT0bQ;h", "replies": ["sr;k=4fT0bQ;s=Xk2Q9;cs=y"] },
+      { "at": 1, "send": "sc;k=Xk2Q9;x", "replies": [] },
+      { "at": 2, "send": "hb;k=Xk2Q9", "replies": ["hr;k=Xk2Q9"] }
     ]
   },
   {
@@ -59,14 +62,18 @@
   {
     "name": "nothing program-chosen is echoed beyond the handle, key and short id grammars",
     "consent": "y",
+    "draws": ["Xk2Q9"],
     "steps": [
       { "at": 0, "send": "mq;h=a b;cs", "replies": [] },
       { "at": 1, "send": "mq;h=$(id);cs", "replies": [] },
       { "at": 2, "send": "mq;h=AAAAAAAAAAAAAAAAA;cs", "replies": [] },
       { "at": 3, "send": "mq;h=AAAAAAAAAAAAAAAA;cs", "replies": ["mr;h=AAAAAAAAAAAAAAAA;cs=y"] },
       { "at": 4, "send": "sc;k=rm -rf;h", "replies": [] },
-      { "at": 5, "send": "hb;k=a b", "replies": [] },
-      { "at": 6, "send": "hb;k=Zz9Q", "replies": [] }
+      { "at": 5, "send": "sc;k=AAAAAA;h", "replies": ["sr;k=AAAAAA;s=Xk2Q9;cs=y"] },
+      { "at": 6, "send": "hb;k=a b", "replies": [] },
+      { "at": 7, "send": "hb;k=Xk2Q", "replies": [] },
+      { "at": 8, "send": "hb;k=1", "replies": [] },
+      { "at": 9, "send": "ms;k=Xk2Q9;h=a b;r", "replies": [] }
     ]
   }
 ]

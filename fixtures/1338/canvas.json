@@ -94,7 +94,7 @@
     ],
     "token": "AAAAAAAAAAAAAAAAAAAAAA",
     "sc": "sc;k=AbCdEf;h;bc=AAAAAAAAAAAAAAAAAAAAAA",
-    "sr": { "body": "sr;k=AbCdEf;s=1;cs=y;bh=ungWv48Bz-pBQUDeXa4iIw,2Gfm0BrQJvci0npwfIm4DA", "held": ["ungWv48Bz-pBQUDeXa4iIw", "2Gfm0BrQJvci0npwfIm4DA"] },
+    "sr": { "body": "sr;k=AbCdEf;s=Xk2Q9;cs=y;bh=ungWv48Bz-pBQUDeXa4iIw,2Gfm0BrQJvci0npwfIm4DA", "held": ["ungWv48Bz-pBQUDeXa4iIw", "2Gfm0BrQJvci0npwfIm4DA"] },
     "send": [
       { "name": "with data", "args": { "v": 1, "name": "img", "text": "abc", "mime": "image/png" }, "held": [], "bodies": ["bl;k=1;v=1;n=img;h=ungWv48Bz-pBQUDeXa4iIw;t=image/png:YWJj"] },
       { "name": "by reference", "args": { "v": 1, "name": "img", "text": "abc", "mime": "image/png" }, "held": ["ungWv48Bz-pBQUDeXa4iIw"], "bodies": ["bl;k=1;v=1;n=img;h=ungWv48Bz-pBQUDeXa4iIw;t=image/png"] },
