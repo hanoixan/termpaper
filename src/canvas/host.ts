@@ -1,6 +1,7 @@
 import type { Rect } from '../audio/speaker';
 import type { Lifetime } from '../protocol/pane-protocol';
 import type { CanvasRef } from './registry';
+import { isReserved } from '../protocol/channel';
 
 export type CanvasState = 'live' | 'frozen' | 'discarded';
 /** Why a canvas froze (RFC 9.8). `limit` and `closed` are the terminal's own decisions. */
@@ -292,7 +293,7 @@ export class CanvasHost {
         this.events.frameError?.(record, data.data);
       } else if (data.name === '_focus_release') {
         this.events.focusRelease?.(record);
-      } else if (!data.name.startsWith('_')) {
+      } else if (!isReserved(data.name)) {
         this.events.message(record, data.name, data.data);
       }
       return;

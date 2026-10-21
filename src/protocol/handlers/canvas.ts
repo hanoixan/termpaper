@@ -5,6 +5,7 @@ import { TextureKeys, TextureRegistry } from '../../canvas/registry';
 import type { DrawPen } from '../../canvas/types';
 import { PROMPT_MARKS } from '../../collapse';
 import { DecodedMessage, Handler, HandlerContext, parseLifetime, scopeK } from '../pane-protocol';
+import { fromProgram, isReserved } from '../channel';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
 
@@ -350,15 +351,9 @@ export class CanvasHandler implements Handler {
     const v = decimal(msg.keys.get('v'), 0, 65535);
     const record = v === undefined ? undefined : this.canvas(scope, v);
     if (!record || !msg.data) return;
-    let parsed: { name?: unknown; data?: unknown };
-    try {
-      parsed = JSON.parse(new TextDecoder().decode(msg.data));
-    } catch {
-      return;
-    }
     // Names beginning with _ are the terminal's own and are never relayed (RFC 7.2).
-    if (!parsed || typeof parsed.name !== 'string' || parsed.name.startsWith('_')) return;
-    this.host.post(record, { name: parsed.name, data: parsed.data });
+    const message = fromProgram(msg.data);
+    if (message) this.host.post(record, message);
   }
 
   private channelEnded(msg: DecodedMessage, scope: Scope): void {
@@ -369,7 +364,8 @@ export class CanvasHandler implements Handler {
 
   private pageMessage(record: CanvasRecord, name: string, data: unknown): void {
     const owner = this.owners.get(record);
-    if (!owner) return;
+    // The host keeps reserved names to itself; checked here too, as every x to a program is (RFC 7.2).
+    if (!owner || isReserved(name)) return;
     const payload = encodeBase64Utf8(JSON.stringify({ name, data }));
     this.ctx.send('x', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], payload, owner.scope);
   }

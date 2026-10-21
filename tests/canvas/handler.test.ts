@@ -124,6 +124,15 @@ describe('CanvasHandler', () => {
     expect(t.pages[0].posted).toEqual([{ name: 'update', data: [1] }]);
   });
 
+  it('drops reserved names in either direction (RFC 7.2)', () => {
+    const t = setup();
+    for (const name of ['_x', '_frame_error_', '_input', '_']) fromPage(t.pages[0], name, {});
+    fromPage(t.pages[0], 'click', 1);
+    expect(t.sent.map((s) => s.payload)).toEqual([btoa('{"name":"click","data":1}')]);
+    for (const name of ['_canvas', '_blob', '_x']) t.handler.handle(message('x;k=1;v=1', JSON.stringify({ name, data: 1 })), liveScope);
+    expect(t.pages[0].posted).toEqual([]);
+  });
+
   it('cx freezes and releases canvas ids; tx releases texture ids', () => {
     const t = setup();
     const record = t.handler.canvas(liveScope, 1)!;

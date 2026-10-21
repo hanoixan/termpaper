@@ -6,6 +6,7 @@ import { LOAD_WAIT_MS } from '../../freeze/policy';
 import { savedPicture, type Size, type Still, stillPicture } from '../../freeze/still';
 import { SegmentManager } from '../../segment-manager';
 import { LINE_FEED_RUNTIME } from '../page-runtime';
+import { fromPage, fromProgram } from '../channel';
 import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scopeK } from '../pane-protocol';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
@@ -222,11 +223,12 @@ export class LineFeedHandler implements Handler {
   }
 
   private pageMessage(event: MessageEvent): void {
-    const { type, name, data } = event.data ?? {};
-    if (type !== 'termpaper' || typeof name !== 'string' || name.startsWith('_')) return;
+    // Reserved names never reach the program (RFC 7.2).
+    const message = fromPage(event.data);
+    if (!message) return;
     for (const item of this.items.values()) {
       if (item.element && item.element.contentWindow === event.source) {
-        if (item.scope) this.sendX(item, { name, data });
+        if (item.scope) this.sendX(item, message);
         return;
       }
     }
@@ -238,17 +240,10 @@ export class LineFeedHandler implements Handler {
   }
 
   private transmit(item: ContentItem, data: Uint8Array | null): void {
-    if (!data) return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(new TextDecoder().decode(data));
-    } catch {
-      return;
-    }
-    const message = parsed as { name?: unknown; data?: unknown };
     // Names beginning with _ are the terminal's own and are never relayed (RFC 7.2).
-    if (!message || typeof message.name !== 'string' || message.name.startsWith('_')) return;
-    item.element?.contentWindow?.postMessage({ name: message.name, data: message.data }, '*');
+    const message = data && fromProgram(data);
+    if (!message) return;
+    item.element?.contentWindow?.postMessage(message, '*');
   }
 
   private removedByTerminal(id: string): void {

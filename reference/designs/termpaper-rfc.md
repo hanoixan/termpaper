@@ -487,8 +487,8 @@ SOH 1338;x;k=<short id>;i=<content>|v=<canvas>:<base64> BEL    item to program
 ```
 
 - **Exactly one item.** Every `x` carries exactly one of `i` or `v`.
-- **Payload.** The payload is a UTF-8 JSON object, `{"name": <string>, "data": <any JSON>}`. The terminal relays it unchanged, in each direction.
-- **Reserved names.** Names beginning with `_` are reserved for the terminal and MUST NOT be relayed.
+- **Payload.** The payload is a UTF-8 JSON object, `{"name": <string>, "data": <any JSON>}`. The terminal relays its `name` and `data` unchanged, in each direction.
+- **Reserved names.** Names beginning with `_` are reserved for the terminal. The terminal MUST drop, in either direction, any `x` whose name begins with `_`: one from a program never reaches its page, where it could pose as the terminal's own messages (B.3), and a page's message with such a name never becomes an `x` to its program. It also drops an `x` whose payload is not a JSON object with a string `name`.
 - **Undelivered messages.** An `x` for an item that does not exist is ignored.
 - **Size.** `x` may be multipart (3.6), within the fixed limits of 3.5.
 - **Streaming.** A program that wants to stream data to a page beyond a blob does so with `x`.
