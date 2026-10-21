@@ -327,7 +327,8 @@ A program generates its scope key once, at start-up, from a 32-bit number:
 
 ```
 pidBits  = number of bits needed for the largest PID the system can issue
-           Linux: from /proc/sys/kernel/pid_max (e.g. the default 4194304 -> 22 bits)
+           Linux: from /proc/sys/kernel/pid_max (e.g. 4194304, systemd's setting, -> 22 bits;
+                  32768, the kernel's default, -> 15 bits)
            macOS: 99999 -> 17 bits
            Windows: PIDs are multiples of 4, so use PID / 4, with 22 bits
 pid      = the program's PID (divided by 4 on Windows), modulo 2^pidBits
@@ -340,8 +341,12 @@ key      = n32 in Base62 (alphabet 0-9, A-Z, a-z, most significant digit first),
 Keys are always exactly 6 characters. Short ids (6.3) are at most 5, so the two can never be confused.
 
 - **Collisions** require two keys with the same PID modulo `2^pidBits` and the same random bits.
-  - **Random bits.** A key has `32 - pidBits` of them: 10 on Windows and on Linux with the default `pid_max` (4194304, 22 bits), 15 on macOS, 17 on Linux with a `pid_max` of 32768. With 10, two keys with equal PID bits are equal with probability 1 in 1024.
-  - **In one process.** Each rebuild draws a new key from the same PID, so without care one rebuild in 1024 (on Windows) would get its old key back. Programs SHOULD draw again until the new key differs from the old one, as the clients do (B.4).
+  - **Random bits.** A key has `32 - pidBits` of them, so two keys with equal PID bits are equal with probability 1 in `2^(32 - pidBits)`:
+    - Linux with `pid_max` at 4194304, the value systemd sets (22 PID bits): 10 random bits, 1 in 1024;
+    - Linux with the kernel's default `pid_max` of 32768 (15 PID bits): 17 random bits, 1 in 131,072. The kernel raises its default on machines with more than 32 CPUs (1024 PIDs per CPU), which takes bits from the random part;
+    - Windows (22 PID bits): 10 random bits, 1 in 1024;
+    - macOS (17 PID bits): 15 random bits, 1 in 32,768.
+  - **In one process.** Each rebuild draws a new key from the same PID, so without care one rebuild in `2^(32 - pidBits)` would get its old key back: one in 1024 on Windows, or on Linux under systemd. Programs SHOULD draw again until the new key differs from the old one, as the clients do (B.4).
   - **Across processes.** Two programs collide only when their PIDs are equal modulo `2^pidBits`, which happens across containers and hosts, and then with the probability above.
 - **When one happens,** the second program's opening `sc` restarts the first program's scope (6.2). The first program learns this from its next heartbeat (6.5) and rebuilds with a new key.
 - **The key is not a secret.** It is predictable from the PID, and it travels in the program's own output: on its opening `sc`, and on every message of an output-only scope, so a log or recording of that output holds it.
