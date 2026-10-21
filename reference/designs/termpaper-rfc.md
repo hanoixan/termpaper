@@ -51,7 +51,7 @@ In examples, `E]` is ESC `]` (0x1B 0x5D), `\a` is BEL (0x07), `E[` is ESC `[`, a
 | Input direction | Terminal to application (the application's stdin) |
 | Scope | The namespace of one program's items, canvases and textures |
 | Scope key | The 6-character key a program generates for its scope (6.1) |
-| Short id | The 1–5 character id a terminal assigns to a handshake scope (6.3) |
+| Short id | The id of 1–5 Base62 characters a terminal draws at random for a handshake scope (6.3) |
 | Output-only scope | A scope opened without a handshake. The terminal never writes to it |
 | Handshake scope | A scope opened with a handshake. It has channels and a heartbeat |
 | Item | Something a program displays: line feed content (`i`) or a canvas (`v`) |
@@ -132,11 +132,26 @@ In canonical mode, long messages are cut at the line limit and echoed back to th
 
 ### 2.5 When the terminal writes to stdin
 
-The terminal writes input-direction messages only:
-- in reply to a message the program just sent (`mr`, `sr`, `hr`);
-- or to a live handshake scope (`x`, `e`, `be`, and `mr` for `ms` subscriptions).
+Whatever the terminal writes to stdin is read by whichever process reads the PTY at that moment: the program, or, once it has exited or been stopped, the shell, which takes it as typed input. And any output can carry a message: a file shown with `cat`, a page fetched with `curl`, a commit message in `git log`, a background job. The terminal therefore writes input-direction messages only in the cases below (11.1).
 
-It MUST NOT write to stdin for an output-only scope, a lapsed scope, or no scope. Whatever it writes would otherwise be read by whichever process is in the foreground, such as the shell.
+**With no live scope**, it writes only these three replies, each straight after the message it answers:
+
+| Reply | Answers | What the reply carries |
+|---|---|---|
+| `mr` | an `mq` (5.1) whose handle is 1–16 Base62 characters | that handle, and values of the terminal's own |
+| `sr` | a handshake `sc` (6.2) whose key is 6 Base62 characters | that key, a short id the terminal drew, the consent state, and hashes of blobs it holds |
+| `hr` without `y` | an `hb` (6.5) whose `k` is a short id this pane issued, for a scope since ended or lapsed | that short id |
+
+Any other message gets no reply: an `mq` or `sc` whose handle or key fails its grammar, an `hb` with any other `k`, and every message of an output-only scope.
+
+These three are safe for whatever process reads them:
+- **Nothing to run.** Each is a command word fixed by the terminal, then keys and values. The only text the output chose is a Base62 handle or key, after an `=`. The rest is the terminal's own: short ids, hexadecimal and Base64url hashes, numbers, `y`, `n` and `p`.
+- **No line end.** No reply contains CR, LF or ESC (2.2), so none submits a line or starts a sequence. SOH and BEL are line-editing keys at worst (readline: Ctrl+A, beginning of line; Ctrl+G, abort).
+- **One for one.** Each answers one message, so output that sends none gets none.
+
+**To a live handshake scope** the terminal also writes `x`, `e`, `be`, `hr` with `y`, and `mr` for `ms` subscriptions (5.4). These go only to a short id that output cannot guess (6.3), and what they carry that a program chose is either Base64 (the payload of `x`) or a value of an equally narrow grammar: a subscription's handle (5.4), a blob's name (9.9).
+
+The terminal MUST NOT write anything else to stdin: nothing for an output-only scope, and nothing for a lapsed scope or no scope beyond the three replies above.
 
 ---
 
@@ -244,14 +259,14 @@ E]1338;mq;h=<handle>[;wh][;ww][;r][;c][;cw][;ch][;dpr][;cs] ST
 
 | Key | Req | Value | Meaning |
 |---|---|---|---|
-| `h` | yes | string | Handle chosen by the application, echoed in the reply |
+| `h` | yes | 1–16 Base62 characters | Handle chosen by the application, echoed in the reply |
 | `wh`, `ww` | no | flag | Request the pane's height and width in CSS pixels |
 | `r`, `c` | no | flag | Request the pane's rows and columns |
 | `cw`, `ch` | no | flag | Request the cell width and height in CSS pixels |
 | `dpr` | no | flag | Request the device pixel ratio |
 | `cs` | no | flag | Request the consent state (6.7) |
 
-`mq` needs no scope: it is how a program probes before opening one. The terminal MUST reply with `mr`. It MUST omit from the reply any requested key it does not support.
+`mq` needs no scope: it is how a program probes before opening one. The terminal MUST reply with `mr`, unless `h` is missing or is not 1–16 Base62 characters: then it MUST NOT reply, since the reply would echo whatever text the output chose (2.5, 11.1). It MUST omit from the reply any requested key it does not support.
 
 ### 5.2 `mr`: metadata response
 
@@ -286,6 +301,7 @@ E]1338;ms;k=<short id>;h=<handle>[;<flags as in mq>] ST
 ```
 
 - **Scope.** Subscriptions belong to a handshake scope.
+- **Handle.** 1–16 Base62 characters, as in `mq`. An `ms` with any other handle is ignored.
 - **Updates.** The terminal immediately sends an `mr` with `k`, the handle, and the requested keys. It then sends another whenever any requested value changes. Changes MUST be coalesced to at most one reply per rendered frame.
 - **Cancelling.** `ms;k=<short id>;h=<handle>` with no flags cancels the subscription.
 - **Ending.** Subscriptions end with their scope (6.6).
@@ -311,7 +327,7 @@ A program generates its scope key once, at start-up, from a 32-bit number:
 
 ```
 pidBits  = number of bits needed for the largest PID the system can issue
-           Linux: from /proc/sys/kernel/pid_max (e.g. 32768 -> 15 bits)
+           Linux: from /proc/sys/kernel/pid_max (e.g. the default 4194304 -> 22 bits)
            macOS: 99999 -> 17 bits
            Windows: PIDs are multiples of 4, so use PID / 4, with 22 bits
 pid      = the program's PID (divided by 4 on Windows), modulo 2^pidBits
@@ -323,8 +339,12 @@ key      = n32 in Base62 (alphabet 0-9, A-Z, a-z, most significant digit first),
 
 Keys are always exactly 6 characters. Short ids (6.3) are at most 5, so the two can never be confused.
 
-- **Collisions** require two programs with the same PID modulo `2^pidBits`, which happens across containers and hosts. Even then they also need the same random bits.
+- **Collisions** require two keys with the same PID modulo `2^pidBits` and the same random bits.
+  - **Random bits.** A key has `32 - pidBits` of them: 10 on Windows and on Linux with the default `pid_max` (4194304, 22 bits), 15 on macOS, 17 on Linux with a `pid_max` of 32768. With 10, two keys with equal PID bits are equal with probability 1 in 1024.
+  - **In one process.** Each rebuild draws a new key from the same PID, so without care one rebuild in 1024 (on Windows) would get its old key back. Programs SHOULD draw again until the new key differs from the old one, as the clients do (B.4).
+  - **Across processes.** Two programs collide only when their PIDs are equal modulo `2^pidBits`, which happens across containers and hosts, and then with the probability above.
 - **When one happens,** the second program's opening `sc` restarts the first program's scope (6.2). The first program learns this from its next heartbeat (6.5) and rebuilds with a new key.
+- **The key is not a capability.** It is predictable from the PID. A handshake scope is addressed by its short id (6.3), not its key; an output-only scope by its key, which grants nothing the output could not do by opening a scope of its own.
 
 ### 6.2 `sc`: opening and ending a scope
 
@@ -370,11 +390,13 @@ SOH 1338;sr;k=<key>;cs=<…> BEL                     refused: no s
 | Key | Meaning |
 |---|---|
 | `k` | The key from `sc` |
-| `s` | The short id: 1–5 Base62 characters, chosen by the terminal. A short id is never issued twice while the pane's process runs, so a lapsed one can never reach another program. Absent: refused, and no scope was opened |
+| `s` | The short id: 1–5 Base62 characters, drawn by the terminal at random from a cryptographically secure generator (Termpaper draws 5, so 62^5 = 916,132,832 ids). A short id is never issued twice in the pane's life, so a lapsed one can never reach another program. Absent: refused, and no scope was opened |
 | `cs` | Consent state (6.7) |
 | `bh` | The hashes of the blobs the terminal holds under the `sc`'s `bc` token (9.9): comma-separated, unordered, without duplicates. Present only when the `sc` carried `bc` and at least one is held. A terminal MAY leave hashes out (to keep the reply short, say), but every hash listed MUST be held when the reply is sent |
 
 A terminal MAY refuse a scope, for instance when consent is denied or a pane limit is reached. A refused program shows only its fallback, and MAY try again later.
+
+**The short id is a weak capability.** Holding a live short id is what lets output address a handshake scope: `x` to its items, `cx`, `sc;…;x`, and the replies of 2.5. A terminal MUST draw short ids at random, as above, and MUST NOT issue one twice in a pane, so that output which cannot see a program's id (a file shown with `cat`, a background job of the same shell) cannot guess it but by chance, 1 in 62^5 per try with Termpaper. It is not a secret: it travels on the PTY in clear, can appear on screen (echoed in canonical mode, 2.4, or by ConPTY, B.2), and any process that can read the program's input, its memory or the screen can learn it. Programs MUST NOT rely on it for more than keeping other output out of their scope.
 
 ### 6.4 Items and ids
 
@@ -404,6 +426,8 @@ SOH 1338;hr;k=<short id> BEL                           lapsed: rebuild
 
 `f` is the terminal's current hash, as 16 lowercase hexadecimal digits.
 
+The terminal answers an `hb` only when its `k` is a short id this pane issued (2.5): with `y` while the scope is live, without once it has ended or lapsed. Any other `k`, a scope key among them, gets no reply. A program whose `hb` gets no reply within 2 seconds (5.3), for instance because a multiplexer has carried it to another pane, which never issued its short id, SHOULD treat its scope as lapsed and rebuild.
+
 **The program's check.** After each message it sends, the program appends its own new hash to a list. On each `hr`:
 - **Lapsed (no `y`).** The scope is gone. The program rebuilds (6.2).
 - **`f` in the list.** All is well. The program removes every entry up to and including the matching one. Bytes arrive in order, so entries after the match are messages still on their way.
@@ -418,7 +442,7 @@ A handshake scope **lapses** when:
 
 A lapse ends the scope as `sc;…;x` does, with three differences:
 - the terminal sends nothing;
-- the short id is never issued again (6.3), so the program's next `hb` with it always gets a reply without `y`;
+- the short id is never issued again in the pane (6.3), so the program's next `hb` with it always gets a reply without `y` (6.5);
 - any later message carrying the lapsed short id is ignored.
 
 A suspended program therefore finds its scope lapsed when it resumes, and rebuilds from its current state.
@@ -786,7 +810,7 @@ E]1338;bl;k=<short id>;v=<canvas>;n=<name>;h=<hash>[;t=<mime>] ST               
 SOH 1338;be;k=<short id>;n=<name>;h=<hash> BEL                                          missing or refused
 ```
 
-- **What it does.** `bl` delivers a binary object, such as a video file, to canvas `v`'s page under `name` (1–64 printable characters). It needs a handshake scope.
+- **What it does.** `bl` delivers a binary object, such as a video file, to canvas `v`'s page under `name`: 1–64 characters of `0-9`, `A-Z`, `a-z`, `.`, `_` and `-`, since `be` echoes it into stdin (2.5). A `bl` with any other name is ignored. It needs a handshake scope.
 - **The hash.** `h` is required: the first 16 bytes of the SHA-256 of the blob's bytes (after `z` decompression), in Base64url without padding, 22 characters.
 - **With data.** It is normally multipart. Its parts are matched by `k`, `v` and `n`, so several blobs may stream at once, to one page or several. When the final part arrives, the terminal computes the hash. If it equals `h`, the blob is delivered and kept under the scope's cache token (6.2). If not, it is dropped and the terminal sends `be`.
 - **By reference.** Without a payload, `bl` names a blob the terminal holds under the scope's token. It is delivered under `name`, typed `t` if given or as it was stored. If the terminal does not hold it, it sends `be`.
@@ -862,6 +886,20 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
 
   Messages past a limit are ignored.
 - **Input from the terminal.** Programs MUST discard input-direction messages whose `k` is not their own.
+
+### 11.1 Replies reaching the wrong reader
+
+The terminal writes its replies into the PTY, and the PTY hands them to whichever process reads it next. While a program lives and reads, that is the program. But:
+- output that sends 1338 messages need not come from a program that reads at all: a file shown with `cat`, a page fetched with `curl`, a commit message in `git log`, or a background job can carry any message;
+- a program can exit, crash or be stopped while its scope still looks live, for up to the 6 seconds of a lapse where the terminal cannot see the foreground process group (6.6).
+
+Then the shell reads the reply as typed input. Readline takes SOH as Ctrl+A and BEL as Ctrl+G, so the text between them lands on the command line, where one Enter runs it. This is the echo-back class of terminal vulnerability, known from window title reports: a reply carrying text the output chose. The protocol closes it as follows:
+- **Grammars, not echoes.** The only values chosen by output that a terminal ever writes back are the `mq` and `ms` handle (1–16 Base62 characters, 5.1, 5.4), the scope key (6 Base62 characters, 6.1) and blob names (1–64 of `0-9 A-Z a-z . _ -`, 9.9), plus short ids the terminal issued itself. A message whose value fails its grammar gets no reply. A Base62 handle or key after `=` cannot run anything on a command line.
+- **No reply to strangers.** `hb` is answered only for short ids the pane issued (6.5): an `hb` with an arbitrary `k` would otherwise be an echo with no grammar at all.
+- **No line ends.** No reply contains CR, LF or ESC (2.2), so none submits a command or starts a terminal sequence. At worst a stray reply leaves inert words such as `1338;mr;h=q1;cs=y` on the command line, in plain view before the user presses Enter, and the command words in it are fixed by the terminal.
+- **Unguessable addresses.** Everything else the terminal writes (`x`, `e`, `be`, `hr` with `y`, `mr` for subscriptions) goes only to a live short id, which output cannot guess (6.3), and carries program-chosen text only as Base64 or in the grammars above.
+
+A terminal MUST NOT write any other reply that echoes text the output chose. An extension that adds a key echoed into stdin MUST give it a grammar as narrow as these, and a message that fails it MUST get no reply.
 
 ## 12. IANA considerations
 
@@ -958,6 +996,7 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 | 24 | 9.4 | A run ends at a shell prompt mark | Termpaper adds OSC 9;9 to the prompts of cmd, PowerShell and bash (Git Bash and WSL bash, through `PROMPT_COMMAND` and `WSLENV`; `src-tauri/src/pty.rs`). Other shells (zsh, fish, MSYS2 shells other than bash) must send OSC 133;A or OSC 7 in their prompt themselves, or a drawing program interrupted mid-run leaves its run open over the prompt (`docs/termpaper-usage.md`) |
 | 25 | 9.5 | `dr` draws any texture size | A `dr` whose texture is wider than the screen, or taller than both the screen and 1000 rows, is ignored, since it is drawn at once on the UI thread (`DRAW_RECT_ROWS` in `src/protocol/handlers/canvas.ts`). Programs drawing larger pictures use `d` runs |
 | 26 | 8.1 | A terminal MAY collapse rows where it stays in step with the shell | Termpaper is designed to collapse on macOS and Linux (not yet run there, see row 20), and collapses in Windows panes whose shell is WSL (`wsl.exe`, System32's `bash.exe`) or SSH (`ssh.exe`); never in PowerShell, cmd or Git Bash panes, whose line editors run on ConPTY (`collapseAllowed` in `src/collapse.ts`). An SSH or WSL session started from inside another shell counts as that shell |
+| 27 | 6.5 | A program whose `hb` gets no reply within 2 seconds treats its scope as lapsed | The Python and C clients rebuild only on an `hr` without `y`; an `hb` that gets no reply at all (a short id another pane issued) leaves them waiting |
 
 ### B.2 Transport handling
 
@@ -1022,7 +1061,7 @@ Two client libraries implement the program side: Python (`clients/python/src/ter
 - **Keep the heartbeat**: `hb` every 2.5 seconds, checking each `hr` hash against the list of hashes sent, and dropping the list up to the match.
 - **Rebuild** on a lapse, a hash mismatch, or consent becoming `y`: they open a new scope, replay every content item, and call the program's `on_rebuild` functions, which redraw text only.
 - **Split and compress** payloads: parts of 48,000 Base64 characters, each repeating `k` and the routing keys, and gzip above 4,096 bytes (in C, only when built with `TERMPAPER_USE_ZLIB`).
-- **Send blobs** from a path or bytes (Python `blob`; C `termpaper_blob_file`, `termpaper_blob_bytes`), with a cache token chosen once per process (`bc`). A file is hashed when first sent and read only to send its data. A rebuild sends a reference for each hash the `sr` listed in `bh`, and data for the rest. A `be` is answered once per name and hash; a second refusal fires `blob-error`.
+- **Send blobs** from a path or bytes (Python `blob`; C `termpaper_blob_file`, `termpaper_blob_bytes`), refusing a name outside 9.9's grammar, with a cache token chosen once per process (`bc`). A file is hashed when first sent and read only to send its data. A rebuild sends a reference for each hash the `sr` listed in `bh`, and data for the rest. A `be` is answered once per name and hash; a second refusal fires `blob-error`.
 - **Give items a lifetime** (Python `content(…, lifetime="f"|"r")`, `canvas(…, lifetime=…)`; C `termpaper_content(…, lifetime)`, `termpaper_canvas_lifetime`), sent as `l=r` only; any other value is refused.
 - **End the scope on Ctrl+Z** (POSIX): the SIGTSTP handler writes `sc;…;x`, never inside another message, before the job stops; after SIGCONT a new scope opens and everything is replayed, with `resuming` (Python) or `termpaper_resuming()` (C) true while the program's `on_rebuild` runs, so it draws at the cursor.
 - **Reserve rows** by printing the `h` line feeds after `c` themselves.
