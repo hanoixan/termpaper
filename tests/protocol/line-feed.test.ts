@@ -143,7 +143,8 @@ describe('LineFeedHandler', () => {
     expect(focused).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(outside);
     expect(t.sent.map((s) => s.cmd)).toEqual(['x']); // loaded, all the same
-    // A click lands in the frame, which the webview focuses: the pane hears of it.
+    // A click lands in the frame (the pointer is over it), which the webview focuses: the pane hears of it.
+    frame.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
     frame.dispatchEvent(new FocusEvent('focus'));
     expect(focused).toHaveBeenCalledWith(expect.any(String));
     // A key that moves to the content (Ctrl+Alt+arrows) focuses it.

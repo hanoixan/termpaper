@@ -15,6 +15,7 @@ import { gzipBombScene } from './gzip-bomb';
 import { pointerInput } from './pointer';
 import { audioBlocked, audioUnlock } from './audio';
 import { exampleBanner, examplePlayer, exampleTiles, exampleViewer } from './examples';
+import { pageCannotTakeFocus } from './focus';
 import {
   collapseAtPrompt,
   disappearCanvas,
@@ -76,6 +77,7 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'blobImage', run: blobImage },
     { name: 'blobVideo', run: blobVideo },
     { name: 'gzipBomb', run: gzipBombScene },
+    { name: 'pageCannotTakeFocus', run: pageCannotTakeFocus },
     { name: 'pointerInput', run: pointerInput, realInput: true },
     { name: 'audioBlocked', run: audioBlocked, realInput: true },
     { name: 'audioUnlock', run: audioUnlock, realInput: true },

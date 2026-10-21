@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SegmentManager } from '../src/segment-manager';
+import { expectFrameFocus } from '../src/frame-focus';
 import { createMockTerminal, createRoot } from './protocol/mock-terminal';
 import { Terminal as HeadlessTerminal } from '@xterm/headless';
 import cls from './fixtures/conpty-cmd-cls.json';
@@ -155,6 +156,7 @@ describe('SegmentManager', () => {
   it('gives the keyboard back to the terminal when focused content freezes or vacates; unfocused content leaves focus alone', () => {
     const frozen = document.createElement('iframe');
     manager.insertIframe('f', frozen, 2);
+    expectFrameFocus(frozen); // the user gave it the keyboard (RFC 11.3)
     frozen.focus();
     expect(document.activeElement).toBe(frozen);
     manager.freezeTo('f', document.createElement('img'));
@@ -162,6 +164,7 @@ describe('SegmentManager', () => {
 
     const vacated = document.createElement('iframe');
     manager.insertIframe('v', vacated, 2);
+    expectFrameFocus(vacated);
     vacated.focus();
     manager.vacate('v', () => {});
     expect(terminal.focus).toHaveBeenCalledTimes(2);

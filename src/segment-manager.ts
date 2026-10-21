@@ -1,6 +1,7 @@
 import { Terminal, IMarker, IDisposable } from '@xterm/xterm';
 import { cellMetrics } from './cell-metrics';
 import type { Size } from './freeze/still';
+import { expectFrameFocus, guardFrame } from './frame-focus';
 
 export type RemovalReason = 'closed' | 'erased' | 'trimmed' | 'buffer';
 type BufferType = 'normal' | 'alternate';
@@ -162,6 +163,8 @@ export class SegmentManager {
     iframe.style.display = 'block';
     // A still carried from another window is placed as it is (restoreState).
     const frame = iframe instanceof HTMLIFrameElement ? iframe : null;
+    // Heard only for focus the user gave it (a click, Alt+Up): a page focusing itself is turned back (RFC 11.3).
+    if (frame) guardFrame(frame, () => this.terminal.focus());
     frame?.addEventListener('focus', () => this.onIframeFocused?.(id));
     wrapper.appendChild(iframe);
 
@@ -172,7 +175,9 @@ export class SegmentManager {
     toggleButton.addEventListener('click', (e) => {
       e.stopPropagation();
       this.toggleMaximize(id);
-      this.iframes.get(id)?.element?.contentWindow?.focus();
+      const element = this.iframes.get(id)?.element;
+      if (element) expectFrameFocus(element); // the user's click on the toggle
+      element?.contentWindow?.focus();
     });
     wrapper.appendChild(toggleButton);
 
@@ -427,6 +432,7 @@ export class SegmentManager {
   focusIframe(id: string): boolean {
     const element = this.iframes.get(id)?.element;
     if (!element) return false;
+    expectFrameFocus(element);
     element.contentWindow?.focus();
     return true;
   }
