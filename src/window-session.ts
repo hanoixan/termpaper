@@ -6,11 +6,12 @@
  * windows; templates are single tabs saved in `templates/<name>.json`,
  * opened as a new tab or a new window.
  *
- * Closing a window keeps its files, stamped with the time it closed (a
- * window closed by closing its last tab is discarded). The next start asks
- * which saved windows to reopen and discards the rest. Deciding at start
- * rather than at close means windows closed together all come back: each
- * closing window would otherwise see the others still open.
+ * Closing a window ends its shells. The last window keeps its files,
+ * stamped with the time it closed (a window closed by closing its last tab
+ * is discarded); any other window's are discarded a few seconds after it
+ * closes, unless the app has quit by then, so windows closed together (at
+ * shutdown, say) all come back. The next start asks which saved windows to
+ * reopen and discards the rest.
  */
 
 import { withBrowserArgs } from './audio/policy';
@@ -100,15 +101,26 @@ export class WindowSession {
 
   private closingDone: Promise<void> | null = null;
 
+  /**
+   * Save, then end this window's shells. A window that is not the last is
+   * not kept: its layout is discarded a few seconds later, unless the app
+   * quits first (windows closed together, as at shutdown, all come back).
+   */
   private async closeNow(): Promise<void> {
     this.closing = true;
     if (this.timer) clearInterval(this.timer);
     try {
-      if (this.tabs.tabCount === 0) await this.discard();
-      else await this.write(true);
+      const last = await invoke<boolean>('window_closing').catch(() => true);
+      if (this.tabs.tabCount === 0) {
+        await this.discard();
+      } else {
+        await this.write(true);
+        if (!last) await invoke('discard_window_session_later', { windowId: this.id });
+      }
     } catch (e) {
       console.warn('[SESSION] Save on close failed:', e);
     }
+    this.tabs.endSessions();
   }
 
   private async save(final: boolean): Promise<void> {

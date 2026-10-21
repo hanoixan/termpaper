@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial } from './settings';
@@ -20,6 +21,8 @@ async function main() {
   const tabBar = document.getElementById('titlebar-tabs');
   if (!root || !tabBar) return;
 
+  // First: after a reload, the sessions of the page before this one end (they have no pane now).
+  await invoke('window_ready').catch((e) => console.warn('[STARTUP] window_ready:', e));
   const launch = await invoke<{ selfTest: string | null; realInput?: boolean }>('get_launch_args');
   if (launch.selfTest) {
     const { runSelfTest } = await import('./canvas/self-test/index');
@@ -81,16 +84,17 @@ async function main() {
     if (e.key === 'Escape') settingsPanel.close();
   });
 
-  // Global PTY event listeners — route to correct tab by session_id
-  await listen<{ session_id: string; data: number[] }>('pty-output', (event) => {
+  // PTY events come to the window owning the session; route each to its pane by session_id.
+  const thisWindow = getCurrentWebviewWindow();
+  await thisWindow.listen<{ session_id: string; data: number[] }>('pty-output', (event) => {
     tabManager.routeOutput(event.payload.session_id, event.payload.data);
   });
 
-  await listen<{ session_id: string; pgid: number }>('foreground-changed', (event) => {
+  await thisWindow.listen<{ session_id: string; pgid: number }>('foreground-changed', (event) => {
     tabManager.routeForeground(event.payload.session_id, event.payload.pgid);
   });
 
-  await listen<{ session_id: string; code?: number | null }>('pty-exit', (event) => {
+  await thisWindow.listen<{ session_id: string; code?: number | null }>('pty-exit', (event) => {
     tabManager.routeExit(event.payload.session_id, event.payload.code);
   });
 
@@ -281,7 +285,8 @@ async function main() {
       const dropIndex = tabManager.getExternalDropIndex() ?? undefined;
       tabManager.hideExternalDropPlaceholder();
       dragCache = null;
-      tabManager.adoptSession(sessionId, shellName, dropIndex);
+      tabManager.adoptSession(sessionId, shellName, dropIndex)
+        .catch((e) => console.warn('[TAB] Could not adopt the dropped tab:', e));
       const { emit } = await import('@tauri-apps/api/event');
       await emit('tab-drop-accepted', { sessionId });
     }

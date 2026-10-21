@@ -259,6 +259,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_spawned_shell_has_a_console_host_child() {
+        let _serial = crate::session::SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let before = child_hosts();
         let (session, _reader) = crate::pty::spawn_shell("cmd.exe", 24, 80, None, &[]).expect("spawn");
         let found = new_host(&before, child_hosts());

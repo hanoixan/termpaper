@@ -113,6 +113,8 @@ export class TabManager {
 
   /** Take over a running session from another window, keeping its pane id and configuration. */
   async adoptSession(sessionId: string, shellName: string, insertBeforeIndex?: number): Promise<void> {
+    // Its output comes here from now on, and it ends with this window (fails if it has ended).
+    await invoke('adopt_session', { sessionId });
     let shellPath: string | null = null;
     const opts: LeafOptions = {};
     try {
@@ -511,6 +513,8 @@ export class TabManager {
     const shellName = tab.shellName;
     const wasLastTab = this.tabs.size === 1;
 
+    // On its way to another window: this one closing or reloading leaves it running.
+    await invoke('release_session', { sessionId }).catch(() => {});
     this.detachTab(sessionId);
 
     const sourceLabel = getCurrentWindow().label;
@@ -924,6 +928,13 @@ export class TabManager {
         const { getCurrentWindow } = await import('@tauri-apps/api/window');
         getCurrentWindow().close();
       }
+    }
+  }
+
+  /** The window is closing: end every pane's shell (the panes stay until the window goes). */
+  endSessions(): void {
+    for (const sessionId of this.sessionMap.keys()) {
+      invoke('close_session', { sessionId }).catch(() => {});
     }
   }
 

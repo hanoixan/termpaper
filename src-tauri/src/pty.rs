@@ -24,6 +24,8 @@ pub struct PtySession {
     /// Opaque frontend description of the pane (id, shell, start folder,
     /// command), kept so a window that adopts this session can recover it.
     pub meta: Option<String>,
+    /// The window showing the session.
+    pub owner: crate::session::Owner,
 }
 
 /// PowerShell prompt wrapper that prefixes each prompt with OSC 9;9 and the
@@ -167,6 +169,7 @@ pub fn spawn(
             child: Some(child),
             pending_reader: None,
             meta: None,
+            owner: Default::default(),
         },
         reader,
     ))
@@ -329,8 +332,18 @@ pub fn watch(
     })
 }
 
+/// Where a session's events go: its window, or every window for a session
+/// made outside one.
+pub fn event_target(owner: &crate::session::Owner) -> tauri::EventTarget {
+    match owner.label() {
+        Some(label) => tauri::EventTarget::webview_window(label),
+        None => tauri::EventTarget::Any,
+    }
+}
+
 /// Starts emitting a session's `pty-output`, and `pty-exit` (with the exit
-/// code, null if unknown) when its child exits. False if already started.
+/// code, null if unknown) when its child exits, to the window it belongs to
+/// (which changes when another window adopts it). False if already started.
 pub fn start_session(
     app_handle: tauri::AppHandle,
     manager: &crate::session::SessionManager,
@@ -338,6 +351,8 @@ pub fn start_session(
 ) -> Result<bool, String> {
     let sid = session_id.clone();
     let ah = app_handle.clone();
+    let owner = manager.with_session(&session_id, |s| s.owner.clone())?;
+    let exit_owner = owner.clone();
     // ConPTY echoes what is written to stdin, input messages included: strip them.
     let mut stripper = EchoStripper::new();
     #[cfg(unix)]
@@ -358,7 +373,8 @@ pub fn start_session(
                     .flatten();
                 if pgid.is_some() && pgid != last_pgid {
                     last_pgid = pgid;
-                    let _ = ah.emit(
+                    let _ = ah.emit_to(
+                        event_target(&owner),
                         "foreground-changed",
                         serde_json::json!({ "session_id": sid, "pgid": pgid.unwrap() }),
                     );
@@ -366,7 +382,8 @@ pub fn start_session(
             }
             let clean = stripper.process(data);
             if !clean.is_empty() {
-                let _ = ah.emit(
+                let _ = ah.emit_to(
+                    event_target(&owner),
                     "pty-output",
                     serde_json::json!({
                         "session_id": sid,
@@ -376,7 +393,8 @@ pub fn start_session(
             }
         },
         move |code| {
-            let _ = app_handle.emit(
+            let _ = app_handle.emit_to(
+                event_target(&exit_owner),
                 "pty-exit",
                 serde_json::json!({
                     "session_id": session_id,
@@ -498,6 +516,7 @@ mod cwd_report_tests {
     use std::time::{Duration, Instant};
 
     fn reports_cwd_after_cd(shell: &str, cd: &str) {
+        let _serial = crate::session::SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (mut session, mut reader) = spawn_shell(shell, 24, 80, None, &[]).expect("spawn");
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
         let out_reader = out.clone();

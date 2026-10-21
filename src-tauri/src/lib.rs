@@ -2,6 +2,7 @@ mod applog;
 mod audio;
 pub mod capture;
 mod cli;
+mod closing;
 mod conpty_host;
 mod config;
 mod echo_strip;
@@ -74,6 +75,7 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
 /// `meta` is kept with the session for `get_session_meta`.
 #[tauri::command]
 fn create_session(
+    window: tauri::WebviewWindow,
     state: tauri::State<SessionManager>,
     shell: Option<String>,
     cwd: Option<String>,
@@ -101,6 +103,7 @@ fn create_session(
     // Output starts flowing once the frontend calls start_session_output.
     session.pending_reader = Some(reader);
     session.meta = meta;
+    session.owner = session::Owner::new(window.label());
     state.insert(session_id.clone(), session);
 
     Ok(serde_json::json!({
@@ -174,6 +177,47 @@ fn close_session(
 ) -> Result<(), String> {
     state.close(&session_id);
     Ok(())
+}
+
+/// A tab is being torn off: its session outlives this window closing or
+/// reloading, until a window adopts it.
+#[tauri::command]
+fn release_session(state: tauri::State<SessionManager>, session_id: String) -> Result<(), String> {
+    state.release(&session_id)
+}
+
+/// This window takes over a session (a torn-off tab): its output comes here now.
+#[tauri::command]
+fn adopt_session(
+    window: tauri::WebviewWindow,
+    state: tauri::State<SessionManager>,
+    session_id: String,
+) -> Result<(), String> {
+    state.adopt(&session_id, window.label())
+}
+
+/// A window's page has loaded; its first call. After a reload (F5, Ctrl+R, a
+/// renderer crash) the sessions the page before it owned have no pane: end them.
+#[tauri::command]
+fn window_ready(window: tauri::WebviewWindow, state: tauri::State<SessionManager>) {
+    let ended = state.close_owned_by(window.label());
+    if !ended.is_empty() {
+        applog::log(&format!("window {} reloaded: ended {} session(s)", window.label(), ended.len()));
+    }
+}
+
+/// The window is closing; true if it is the last one (see `closing`).
+#[tauri::command]
+fn window_closing(window: tauri::WebviewWindow, state: tauri::State<closing::ClosingWindows>) -> bool {
+    let open = window.app_handle().webview_windows().into_keys();
+    state.closing(window.label(), open)
+}
+
+/// A window that is not the last has closed: its saved layout goes, after
+/// `closing::DISCARD_DELAY` (kept if the app quits first).
+#[tauri::command]
+fn discard_window_session_later(app_handle: tauri::AppHandle, window_id: String) -> Result<(), String> {
+    closing::discard_later(config::data_dir(&app_handle)?, window_id, closing::DISCARD_DELAY).map(|_| ())
 }
 
 /// Family names of the installed fixed-pitch fonts, sorted and de-duplicated.
@@ -382,6 +426,7 @@ pub fn run() {
         .manage(LaunchArgs(launch_args))
         .manage(audio::Watched::default())
         .manage(capture::Windows::default())
+        .manage(closing::ClosingWindows::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
@@ -391,6 +436,9 @@ pub fn run() {
             if let tauri::WindowEvent::Destroyed = event {
                 use tauri::Manager;
                 window.state::<capture::Windows>().forget(window.label());
+                window.state::<closing::ClosingWindows>().forget(window.label());
+                // Its sessions have no pane left (torn-off ones aside, on their way elsewhere).
+                window.state::<SessionManager>().close_owned_by(window.label());
             }
         })
         .setup(move |app| {
@@ -426,6 +474,11 @@ pub fn run() {
             write_to_pty,
             resize_pty,
             close_session,
+            release_session,
+            adopt_session,
+            window_ready,
+            window_closing,
+            discard_window_session_later,
             list_shells,
             list_monospace_fonts,
             config::read_settings,

@@ -2,6 +2,35 @@ use crate::pty::{self, PtySession};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+/// The window a session belongs to: its output goes there, and closing or
+/// reloading that window ends it, unless it is moving (torn off, not yet
+/// adopted by another window). Shared with the session's output callbacks,
+/// so output follows an adoption.
+#[derive(Clone, Default)]
+pub struct Owner(Arc<Mutex<OwnerState>>);
+
+#[derive(Default)]
+struct OwnerState {
+    label: Option<String>,
+    moving: bool,
+}
+
+impl Owner {
+    pub fn new(label: &str) -> Self {
+        Self(Arc::new(Mutex::new(OwnerState { label: Some(label.to_string()), moving: false })))
+    }
+
+    /// The owning window's label; None for a session made outside a window.
+    pub fn label(&self) -> Option<String> {
+        self.0.lock().unwrap().label.clone()
+    }
+
+    fn ended_with(&self, label: &str) -> bool {
+        let state = self.0.lock().unwrap();
+        !state.moving && state.label.as_deref() == Some(label)
+    }
+}
+
 pub struct SessionManager {
     sessions: Arc<Mutex<HashMap<String, PtySession>>>,
 }
@@ -65,6 +94,43 @@ impl SessionManager {
         }
     }
 
+    /// Marks a session as on its way to another window (torn off): closing
+    /// or reloading its window leaves it running until a window adopts it.
+    pub fn release(&self, id: &str) -> Result<(), String> {
+        self.with_session(id, |s| s.owner.0.lock().unwrap().moving = true)
+    }
+
+    /// Makes `label` the session's window, where its output now goes.
+    pub fn adopt(&self, id: &str, label: &str) -> Result<(), String> {
+        self.with_session(id, |s| {
+            let mut state = s.owner.0.lock().unwrap();
+            state.label = Some(label.to_string());
+            state.moving = false;
+        })
+    }
+
+    /// Ends the sessions of window `label` (closed, or its page reloaded),
+    /// except ones on their way to another window. Their ids.
+    pub fn close_owned_by(&self, label: &str) -> Vec<String> {
+        let ids: Vec<String> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, s)| s.owner.ended_with(label))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            self.close(id);
+        }
+        ids
+    }
+
+    /// The ids of the live sessions.
+    pub fn ids(&self) -> Vec<String> {
+        self.sessions.lock().unwrap().keys().cloned().collect()
+    }
+
     /// Ends every session, waiting for the kills (and their grace periods,
     /// together rather than one after another).
     pub fn kill_all(&self) {
@@ -88,6 +154,11 @@ fn take(sessions: &Mutex<HashMap<String, PtySession>>, id: &str) -> Option<PtySe
     sessions.lock().unwrap().remove(id)
 }
 
+/// Tests that spawn shells run one at a time, so the console host a test
+/// spawned is the one it finds.
+#[cfg(test)]
+pub(crate) static SPAWN_SERIAL: Mutex<()> = Mutex::new(());
+
 /// A child's exit is seen, with its code, soon after it happens; the pseudo
 /// console is closed then, so the reader ends and the console host goes.
 #[cfg(test)]
@@ -99,8 +170,7 @@ mod exit_tests {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    /// One at a time, so the console host a test spawned is the one it finds.
-    static SERIAL: Mutex<()> = Mutex::new(());
+    use super::SPAWN_SERIAL as SERIAL;
 
     fn script(text: &str) -> CommandBuilder {
         let mut cmd;
@@ -272,5 +342,105 @@ mod exit_tests {
         let _ = other.kill();
         let _ = other.wait();
         assert!(alive, "a reaped pid was signalled");
+    }
+}
+
+/// A session belongs to the window showing it: closing or reloading that
+/// window ends it, unless it is on its way to another window (torn off).
+#[cfg(test)]
+mod owner_tests {
+    use super::*;
+    use portable_pty::CommandBuilder;
+
+    fn long_running() -> CommandBuilder {
+        #[cfg(windows)]
+        {
+            let mut cmd = CommandBuilder::new("cmd.exe");
+            cmd.args(["/c", "ping -n 30 127.0.0.1 >nul"]);
+            cmd
+        }
+        #[cfg(not(windows))]
+        {
+            let mut cmd = CommandBuilder::new("sh");
+            cmd.args(["-c", "sleep 30"]);
+            cmd
+        }
+    }
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn add(manager: &SessionManager, id: &str, window: &str) {
+        let (mut session, reader) = pty::spawn(long_running(), 24, 80).expect("spawn");
+        session.pending_reader = Some(reader);
+        session.owner = Owner::new(window);
+        manager.insert(id.to_string(), session);
+    }
+
+    fn has(manager: &SessionManager, id: &str) -> bool {
+        manager.with_session(id, |_| ()).is_ok()
+    }
+
+    fn sorted(mut ids: Vec<String>) -> Vec<String> {
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn a_closed_window_ends_its_sessions_but_not_one_on_its_way_elsewhere() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "a", "w1");
+        add(&m, "b", "w2");
+        add(&m, "c", "w1");
+        m.release("c").unwrap();
+
+        assert_eq!(sorted(m.close_owned_by("w1")), vec!["a"]);
+        assert!(!has(&m, "a"));
+        assert!(has(&m, "b"));
+        assert!(has(&m, "c"), "a torn-off session went with its old window");
+
+        m.adopt("c", "w2").unwrap();
+        assert!(m.close_owned_by("w1").is_empty());
+        assert_eq!(sorted(m.close_owned_by("w2")), vec!["b", "c"]);
+        assert!(m.ids().is_empty());
+        m.kill_all();
+    }
+
+    #[test]
+    fn adopting_or_releasing_a_session_that_is_gone_fails() {
+        let m = SessionManager::new();
+        assert!(m.adopt("gone", "w1").is_err());
+        assert!(m.release("gone").is_err());
+    }
+
+    #[test]
+    fn output_follows_the_session_to_the_window_that_adopts_it() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "a", "w1");
+        // The output callback holds the owner from when output started.
+        let owner = m.with_session("a", |s| s.owner.clone()).unwrap();
+        assert_eq!(owner.label().as_deref(), Some("w1"));
+        m.release("a").unwrap();
+        m.adopt("a", "w2").unwrap();
+        assert_eq!(owner.label().as_deref(), Some("w2"));
+        assert!(pty::event_target(&owner) == tauri::EventTarget::webview_window("w2"));
+        // A session made outside any window (none in the app) is heard by all.
+        assert!(pty::event_target(&Owner::default()) == tauri::EventTarget::Any);
+        m.kill_all();
+    }
+
+    #[test]
+    fn ids_lists_the_live_sessions() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "a", "w1");
+        add(&m, "b", "w1");
+        assert_eq!(sorted(m.ids()), vec!["a", "b"]);
+        m.close("a");
+        assert_eq!(m.ids(), vec!["b"]);
+        m.kill_all();
     }
 }
