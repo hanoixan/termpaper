@@ -2,7 +2,6 @@
  * Asks once per pane whether a program may show content there (RFC 6.7),
  * when "Always allow content from programs" is off.
  */
-import { CARRIED_CONSENT_PREFIX } from './carried';
 
 export function showConsentBar(container: HTMLElement, choose: (consent: 'y' | 'n') => void): () => void {
   const bar = document.createElement('div');
@@ -40,19 +39,4 @@ export function showConsentBar(container: HTMLElement, choose: (consent: 'y' | '
 
   container.appendChild(bar);
   return remove;
-}
-
-const carriedKey = (sessionId: string) => `${CARRIED_CONSENT_PREFIX}${sessionId}`;
-
-/** A pane torn off to another window keeps the user's Allow or Deny (`null`: nothing to carry). */
-export function carryConsent(storage: Pick<Storage, 'setItem' | 'removeItem'>, sessionId: string, consent: 'y' | 'n' | null): void {
-  if (consent) storage.setItem(carriedKey(sessionId), consent);
-  else storage.removeItem(carriedKey(sessionId));
-}
-
-/** The consent a torn-off pane carried, taken once by the window that adopts it. */
-export function takeCarriedConsent(storage: Pick<Storage, 'getItem' | 'removeItem'>, sessionId: string): 'y' | 'n' | null {
-  const value = storage.getItem(carriedKey(sessionId));
-  storage.removeItem(carriedKey(sessionId));
-  return value === 'y' || value === 'n' ? value : null;
 }

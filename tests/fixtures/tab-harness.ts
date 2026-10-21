@@ -7,6 +7,7 @@
 import { vi } from 'vitest';
 import { SplitViewTree } from '../../src/split-view';
 import type { LeafOptions, SplitNode, ViewLeaf, ViewNode } from '../../src/split-view';
+import { normalizeSizes } from '../../src/layout';
 import type { LayoutNode } from '../../src/layout';
 import type { PaneSession } from '../../src/failed-pane';
 import type { SavedContent } from '../../src/protocol/handlers/line-feed';
@@ -134,7 +135,7 @@ export function rowLayout(n: number): LayoutNode {
   const panes: LayoutNode[] = Array.from({ length: n }, (_, i) => ({
     type: 'pane', id: `p${i + 1}`, shell: `sh${i + 1}`, startCwd: null, cwd: `C:\\dir${i + 1}`, command: null,
   }));
-  return n === 1 ? panes[0] : { type: 'split', direction: 'horizontal', sizes: Array(n).fill(1 / n), children: panes };
+  return n === 1 ? panes[0] : { type: 'split', direction: 'horizontal', sizes: normalizeSizes(Array(n).fill(1), n), children: panes };
 }
 
 export function setUpPage(): { root: HTMLElement; bar: HTMLElement } {

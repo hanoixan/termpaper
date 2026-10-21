@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
@@ -15,7 +15,6 @@ import {
   openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, templateExists,
 } from './window-session';
 import { promptPresetName, renderSavedItems } from './preset-ui';
-import { sweepCarried } from './carried';
 
 async function main() {
   const root = document.getElementById('termpaper-root');
@@ -29,13 +28,6 @@ async function main() {
     const { runSelfTest } = await import('./canvas/self-test/index');
     await runSelfTest(launch.selfTest, launch.realInput === true);
     return;
-  }
-
-  // What torn-off tabs carried for sessions that are gone (an adopt that never happened).
-  try {
-    sweepCarried(localStorage, new Set(await invoke<string[]>('list_sessions')));
-  } catch (e) {
-    console.warn('[STARTUP] Could not sweep carried tab state:', e);
   }
 
   // Load settings before creating tabs
@@ -268,13 +260,13 @@ async function main() {
 
   // Listen for tab-drop events from other windows (cross-window tab merging)
   await listen<{
-    sessionId: string;
+    token: string;
     shellName: string;
     screenX: number;
     screenY: number;
     sourceLabel: string;
   }>('tab-drop', async (event) => {
-    const { sessionId, shellName, screenX, screenY, sourceLabel } = event.payload;
+    const { token, screenX, screenY, sourceLabel } = event.payload;
 
     // Don't adopt our own drop
     if (sourceLabel === win.label) return;
@@ -293,10 +285,14 @@ async function main() {
       const dropIndex = tabManager.getExternalDropIndex() ?? undefined;
       tabManager.hideExternalDropPlaceholder();
       dragCache = null;
-      tabManager.adoptSession(sessionId, shellName, dropIndex)
-        .catch((e) => console.warn('[TAB] Could not adopt the dropped tab:', e));
-      const { emit } = await import('@tauri-apps/api/event');
-      await emit('tab-drop-accepted', { sessionId });
+      // Windows overlapping where it was dropped all try: the first to claim it takes it.
+      const payload = await tabManager.claimTab(token).catch((e) => {
+        console.warn('[TAB] Could not claim the dropped tab:', e);
+        return null;
+      });
+      if (!payload) return;
+      await emit('tab-drop-accepted', { token });
+      tabManager.openCarriedTab(payload, dropIndex);
     }
   });
 
@@ -305,11 +301,11 @@ async function main() {
     tabManager.createTab(event.payload.shell, event.payload.shell ?? 'Terminal');
   });
 
-  // What this window opens with: a torn-off tab (adopt), a shell from [+] or
+  // What this window opens with: a torn-off tab (claim), a shell from [+] or
   // a second instance (shell), a saved window at app start (restore), a
   // preset (preset), a tab template (template), or, for the first window, the last session or a new tab.
   const params = new URLSearchParams(window.location.search);
-  const adoptSessionId = params.get('adopt');
+  const claimToken = params.get('claim');
   const shellParam = params.get('shell');
   const restoreId = params.get('restore');
   const presetName = params.get('preset');
@@ -319,10 +315,13 @@ async function main() {
 
   let opened = false;
   try {
-    if (adoptSessionId) {
-      const shellName = params.get('shellName') || 'Terminal';
-      await tabManager.adoptSession(adoptSessionId, shellName);
-      opened = true;
+    if (claimToken) {
+      opened = await tabManager.adoptTab(claimToken);
+      if (!opened) {
+        // Opened for a tab another window took (one it was dropped on, answering late): not needed.
+        await win.destroy();
+        return;
+      }
     } else if (shellParam) {
       await tabManager.createTab(shellParam, params.get('shellName') || shellParam);
       opened = true;

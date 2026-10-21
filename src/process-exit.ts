@@ -6,16 +6,24 @@ export interface ExitingPane {
   terminal: { write(data: string, callback?: () => void): void };
 }
 
-/** Sessions whose process has exited; input and resizes for them go nowhere. */
-const exited = new Set<string>();
+/** Sessions whose process has exited, with its code (null if unknown); input and resizes for them go nowhere. */
+const exited = new Map<string, number | null>();
 
 export function hasExited(sessionId: string): boolean {
   return exited.has(sessionId);
 }
 
-/** A pane with no process (its shell failed to start): input and resizes go nowhere. */
-export function markExited(sessionId: string): void {
-  exited.add(sessionId);
+/** How a session's process exited: its code, null if unknown, undefined if it has not. */
+export function exitCode(sessionId: string): number | null | undefined {
+  return exited.get(sessionId);
+}
+
+/**
+ * A pane with no process: its shell failed to start, or (with `code`) it
+ * exited before the pane was torn off to this window. Input and resizes go nowhere.
+ */
+export function markExited(sessionId: string, code: number | null = null): void {
+  exited.set(sessionId, code);
 }
 
 /** What a kept pane shows: the exit code, or just that it exited if unknown. */
@@ -31,7 +39,7 @@ export function exitNotice(code: number | null | undefined): string {
  * other code keeps it with a notice.
  */
 export function paneExited(pane: ExitingPane, code: number | null | undefined, closePane: () => void): void {
-  exited.add(pane.sessionId);
+  exited.set(pane.sessionId, code ?? null);
   pane.terminal.write('', () => {
     pane.protocol.processExited();
     if (code === 0) {

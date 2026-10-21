@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { carryConsent, showConsentBar, takeCarriedConsent } from '../src/consent-prompt';
+import { showConsentBar } from '../src/consent-prompt';
 import { PaneProtocol } from '../src/protocol/pane-protocol';
 import { parseSettings } from '../src/settings';
 
@@ -88,17 +88,7 @@ describe('consent carried to another window with its pane (a tab torn off)', () 
     expect(new PaneProtocol(io(), undefined, 'y').userConsent()).toBeNull(); // the setting's, not the user's
   });
 
-  it('is taken once by the window that adopts the pane, which then does not ask again', () => {
-    const storage = new Map<string, string>();
-    const store = { setItem: (k: string, v: string) => storage.set(k, v), getItem: (k: string) => storage.get(k) ?? null, removeItem: (k: string) => storage.delete(k) };
-    carryConsent(store, 'sess', 'y');
-    expect(takeCarriedConsent(store, 'sess')).toBe('y');
-    expect(takeCarriedConsent(store, 'sess')).toBeNull();
-    carryConsent(store, 'sess', null);
-    expect(takeCarriedConsent(store, 'sess')).toBeNull();
-    store.setItem('pane-consent-sess', 'maybe');
-    expect(takeCarriedConsent(store, 'sess')).toBeNull();
-
+  it('carried to the window that adopts the pane, is not asked for again', () => {
     const adopted = new PaneProtocol(io(), undefined, 'p');
     adopted.setConsent('y');
     const prompt = vi.fn();

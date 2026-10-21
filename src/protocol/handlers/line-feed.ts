@@ -20,25 +20,6 @@ export type SavedContent =
   | { rows: number; srcdoc: string; lifetime?: Lifetime }
   | { rows: number; still: string };
 
-/**
- * Saves content for a tab torn off. Stills are PNG data: URLs and a few large
- * ones can pass the storage quota: then they go as empty boxes, so the rest of
- * the tab's content still arrives.
- */
-export function saveContent(storage: Pick<Storage, 'setItem'>, key: string, states: SavedContent[]): void {
-  try {
-    storage.setItem(key, JSON.stringify(states));
-    return;
-  } catch (e) {
-    console.warn('[TAB] Content too large to save; trying again with its stills as empty boxes:', e);
-  }
-  try {
-    storage.setItem(key, JSON.stringify(states.map((s) => ('still' in s ? { rows: s.rows, still: '' } : s))));
-  } catch (e) {
-    console.warn('[TAB] Failed to save iframe state:', e);
-  }
-}
-
 export interface LineFeedOptions {
   /** Makes the still of ended l=f content (spec 2.3). Default: page render, then screen capture. */
   freeze?: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;

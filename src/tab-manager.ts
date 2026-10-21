@@ -12,11 +12,10 @@ import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-dra
 import { getSettings } from './settings';
 import { listShells } from './shell-picker';
 import { tabLabel, tabTooltipRows } from './titles';
-import { saveContent } from './protocol/handlers/line-feed';
-import type { SavedContent } from './protocol/handlers/line-feed';
-import { carriedContentKey, takeCarriedContent } from './carried';
-import { carryConsent, takeCarriedConsent } from './consent-prompt';
-import { paneExited } from './process-exit';
+import { exitCode, paneExited } from './process-exit';
+import { carriedOptions, carryTab, liveSessions, parseTearOff } from './tear-off';
+import type { TearOffPayload } from './tear-off';
+import type { PaneSession } from './failed-pane';
 
 export type NewButtonMode = 'tab' | 'window';
 
@@ -30,16 +29,6 @@ export function setNewDropdownMode(mode: NewButtonMode): void {
   if (!dropdown || !button) return;
   dropdown.dataset.mode = mode;
   dropdown.style.left = `${button.offsetLeft}px`;
-}
-
-/**
- * The session a torn-off tab takes to its new window: the one the tab is
- * keyed by, or, once that pane is gone (a split's first pane closed, a
- * restored placeholder replaced by the default shell), its first pane's.
- * Its other panes close. Null for a tab with no pane.
- */
-export function tearOffSession(tabId: string, leafSessionIds: string[]): string | null {
-  return leafSessionIds.includes(tabId) ? tabId : leafSessionIds[0] ?? null;
 }
 
 interface TabSession {
@@ -123,43 +112,63 @@ export class TabManager {
     });
   }
 
-  /** Take over a running session from another window, keeping its pane id and configuration. */
-  async adoptSession(sessionId: string, shellName: string, insertBeforeIndex?: number): Promise<void> {
-    // What the tab carried is taken first, so a failed adopt leaves nothing behind.
-    let content: SavedContent[] | null = null;
-    let consent: 'y' | 'n' | null = null;
+  /**
+   * Take a tab torn off from another window, offered under `token`: every
+   * pane, with its session, history, content and consent. False if another
+   * window took it first (or it was never offered, or has expired).
+   */
+  async adoptTab(token: string, insertBeforeIndex?: number): Promise<boolean> {
+    const payload = await this.claimTab(token);
+    if (!payload) return false;
+    this.openCarriedTab(payload, insertBeforeIndex);
+    return true;
+  }
+
+  /** Claim a torn-off tab: its sessions are this window's from now on. Null if another window has it. */
+  async claimTab(token: string): Promise<TearOffPayload | null> {
+    return parseTearOff(await invoke<string | null>('claim_tab', { token }));
+  }
+
+  /** Open a claimed tab. Each live pane then takes the output its session held while the tab moved. */
+  openCarriedTab(payload: TearOffPayload, insertBeforeIndex?: number): void {
+    const bySession = Object.entries(payload.panes);
+    const sessions = new Map<string, PaneSession>(bySession.map(([sessionId, pane]) => [pane.paneId, { sessionId, ...(pane.failed ? { failed: pane.failed } : {}) }]));
+    const panes = new Map(bySession.map(([, pane]) => [pane.paneId, pane]));
+    let tabId: string;
     try {
-      content = takeCarriedContent(localStorage, sessionId);
-      consent = takeCarriedConsent(localStorage, sessionId);
-    } catch {
-      // No storage: the content is lost, and the pane asks again, as a new one does.
-    }
-    // Its output comes here from now on, and it ends with this window (fails if it has ended).
-    await invoke('adopt_session', { sessionId });
-    let shellPath: string | null = null;
-    const opts: LeafOptions = {};
-    try {
-      const meta = JSON.parse((await invoke<string | null>('get_session_meta', { sessionId })) ?? 'null');
-      if (meta && typeof meta === 'object') {
-        shellPath = typeof meta.shell === 'string' ? meta.shell : null;
-        if (typeof meta.paneId === 'string') opts.paneId = meta.paneId;
-        opts.startCwd = typeof meta.startCwd === 'string' ? meta.startCwd : null;
-        opts.command = typeof meta.command === 'string' ? meta.command : null;
-      }
+      tabId = this._setupTab(payload.tab.shellName, (tree) => {
+        tree.buildLayout(payload.tab.root, sessions, {}, false, (paneId) => carriedOptions(panes.get(paneId)!));
+        if (payload.tab.focusedPane) tree.focusPane(payload.tab.focusedPane);
+      }, insertBeforeIndex);
     } catch (e) {
-      console.warn('[TAB] No pane details for adopted session:', e);
+      // The tab could not be built: its shells would run with no pane.
+      console.warn('[TAB] Could not open a torn-off tab:', e);
+      for (const sessionId of liveSessions(payload)) invoke('close_session', { sessionId }).catch(() => {});
+      return;
     }
-    opts.consent = consent;
-    this._setupTab(shellName, (tree, container) => {
-      tree.createLeaf(sessionId, container, shellPath, opts);
-    }, insertBeforeIndex);
-    if (content) {
-      try {
-        this.sessionMap.get(sessionId)?.lineFeed.restoreState(content);
-      } catch (e) {
-        console.warn('[TAB] Failed to restore iframe state:', e);
+    const tab = this.tabs.get(tabId)!;
+    for (const leaf of tab.viewTree.getAllLeaves()) {
+      const pane = payload.panes[leaf.sessionId];
+      if (!pane) continue;
+      if (pane.content.length > 0) {
+        try {
+          leaf.lineFeed.restoreState(pane.content);
+        } catch (e) {
+          console.warn('[TAB] Failed to restore iframe state:', e);
+        }
       }
     }
+    // Torn off between its process exiting 0 and its pane closing: it closes here, as it would have there.
+    for (const leaf of tab.viewTree.getAllLeaves()) {
+      if (payload.panes[leaf.sessionId]?.exited?.code === 0) tab.viewTree.closePane(leaf);
+    }
+  }
+
+  /** A tab as saved, or null if it has no pane. */
+  private tabLayout(tab: TabSession): TabLayout | null {
+    const root = tab.viewTree.captureLayout();
+    if (!root) return null;
+    return { shellName: tab.shellName, title: tab.tabLabel.textContent || tab.shellName, focusedPane: tab.viewTree.focusedLeaf?.paneId ?? null, root };
   }
 
   /** The tabs, in tab-bar order, as saved in session and preset files. */
@@ -168,10 +177,10 @@ export class TabManager {
     let activeTab = 0;
     for (const el of this.tabBar.querySelectorAll<HTMLElement>('.titlebar-tab')) {
       const tab = this.tabs.get(el.dataset.tabId ?? '');
-      const root = tab?.viewTree.captureLayout();
-      if (!tab || !root) continue;
+      const layout = tab && this.tabLayout(tab);
+      if (!tab || !layout) continue;
       if (tab.id === this.activeTabId) activeTab = tabs.length;
-      tabs.push({ shellName: tab.shellName, title: tab.tabLabel.textContent || tab.shellName, focusedPane: tab.viewTree.focusedLeaf?.paneId ?? null, root });
+      tabs.push(layout);
     }
     return { tabs, activeTab };
   }
@@ -465,37 +474,21 @@ export class TabManager {
     return this.externalDropIndex;
   }
 
-  /** Remove tab `tabId` from this window, keeping the PTY of its pane `sessionId` (see `tearOffSession`). */
-  private detachTab(tabId: string, sessionId: string): void {
+  /** Remove tab `tabId` from this window, keeping every pane's session (they go with the tab). */
+  private detachTab(tabId: string): void {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
 
-    // For detach, export iframe state from the primary leaf
-    const primaryLeaf = this.sessionMap.get(sessionId);
-    if (primaryLeaf) {
-      const iframeState = primaryLeaf.lineFeed.exportState();
-      if (iframeState.length > 0) saveContent(localStorage, carriedContentKey(sessionId), iframeState);
-      // The user's Allow or Deny goes with the pane: the adopting window does not ask again.
-      carryConsent(localStorage, sessionId, primaryLeaf.protocol.userConsent());
+    for (const leaf of tab.viewTree.getAllLeaves()) {
+      disposeLeafParts(leaf);
+      this.sessionMap.delete(leaf.sessionId);
+      this.leafToTabId.delete(leaf.sessionId);
     }
 
-    // Close all split sessions except the primary one
-    this.closeNonPrimaryLeaves(tab, sessionId);
-
-    // Now dispose the primary leaf's frontend resources (but NOT the PTY)
-    if (primaryLeaf) {
-      disposeLeafParts(primaryLeaf);
-      this.sessionMap.delete(sessionId);
-      this.leafToTabId.delete(sessionId);
-    }
-
-    // Remove DOM
     tab.container.remove();
     tab.tabElement.remove();
-
     this.tabs.delete(tabId);
 
-    // Switch to another tab or close window
     if (this.activeTabId === tabId) {
       const remaining = Array.from(this.tabs.keys());
       if (remaining.length > 0) {
@@ -504,85 +497,73 @@ export class TabManager {
     }
   }
 
-  private closeNonPrimaryLeaves(tab: TabSession, primarySessionId: string): void {
-    // Collect all session IDs in this tab's view tree, close non-primary ones
-    const leaves = this.collectLeaves(tab.viewTree.root);
-    for (const leaf of leaves) {
-      if (leaf.sessionId !== primarySessionId) {
-        invoke('close_session', { sessionId: leaf.sessionId }).catch(() => {});
-        disposeLeafParts(leaf);
-        this.sessionMap.delete(leaf.sessionId);
-        this.leafToTabId.delete(leaf.sessionId);
-      }
-    }
-  }
-
-  private collectLeaves(node: import('./split-view').ViewNode | null): ViewLeaf[] {
-    if (!node) return [];
-    if (node.kind === 'leaf') return [node];
-    const leaves: ViewLeaf[] = [];
-    for (const child of node.children) {
-      leaves.push(...this.collectLeaves(child));
-    }
-    return leaves;
-  }
-
+  /**
+   * Tear tab `tabId` off this window, every pane and shell with it: to the
+   * window it is dropped on, or to a new one at (`screenX`, `screenY`). Its
+   * sessions' output waits in Rust until the window that takes it is ready.
+   */
   async tearOffTab(tabId: string, screenX: number, screenY: number, anchor: TearOffAnchor): Promise<void> {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
-    const sessionId = tearOffSession(tabId, this.collectLeaves(tab.viewTree.root).map((leaf) => leaf.sessionId));
-    if (!sessionId) return;
-
+    const layout = this.tabLayout(tab);
+    if (!layout) return;
+    const leaves = tab.viewTree.getAllLeaves();
+    const live = leaves.filter((leaf) => !leaf.failed && exitCode(leaf.sessionId) === undefined).map((leaf) => leaf.sessionId);
     const shellName = tab.shellName;
     const wasLastTab = this.tabs.size === 1;
 
-    // On its way to another window: this one closing or reloading leaves it running.
-    await invoke('release_session', { sessionId }).catch(() => {});
-    this.detachTab(tabId, sessionId);
+    // On their way to another window: this one closing or reloading leaves them
+    // running, and their output is held for the window that takes them.
+    await Promise.all(live.map((sessionId) => invoke('release_session', { sessionId }).catch(() => {})));
+    // Output sent before the hold, still on its way here or not yet parsed, goes into the buffers carried.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await Promise.all(leaves.map((leaf) => new Promise<void>((resolve) => leaf.terminal.write('', resolve))));
+
+    let token: string;
+    try {
+      token = await invoke<string>('offer_tab', { payload: JSON.stringify(carryTab(layout, leaves)), sessionIds: live });
+    } catch (e) {
+      // It stays: its sessions are this window's again, and what they held comes here.
+      console.warn('[TAB] Could not tear off the tab:', e);
+      for (const sessionId of live) {
+        invoke('adopt_session', { sessionId })
+          .then(() => invoke('start_session_output', { sessionId }))
+          .catch(() => {});
+      }
+      return;
+    }
+    this.detachTab(tabId);
 
     const sourceLabel = getCurrentWindow().label;
-    await emit('tab-drop', { sessionId, shellName, screenX, screenY, sourceLabel });
-
-    const accepted = await new Promise<boolean>((resolve) => {
-      let settled = false;
-      const timeout = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          unlisten();
-          resolve(false);
-        }
-      }, 300);
-
-      let unlisten = () => {};
-      listen<{ sessionId: string }>('tab-drop-accepted', (event) => {
-        if (event.payload.sessionId === sessionId && !settled) {
-          settled = true;
-          clearTimeout(timeout);
-          unlisten();
-          resolve(true);
-        }
-      }).then((fn) => {
-        unlisten = fn;
-        if (settled) fn();
-      });
+    // Listening before the drop is announced, so a quick answer is not missed.
+    let answer: (accepted: boolean) => void = () => {};
+    const answered = new Promise<boolean>((resolve) => { answer = resolve; });
+    const unlisten = await listen<{ token: string }>('tab-drop-accepted', (event) => {
+      if (event.payload.token === token) answer(true);
     });
+    const timeout = setTimeout(() => answer(false), 300);
+    await emit('tab-drop', { token, shellName, screenX, screenY, sourceLabel });
+    const accepted = await answered;
+    clearTimeout(timeout);
+    unlisten();
 
     if (!accepted) {
       const label = `termpaper-${Date.now()}`;
-      // That window closing or reloading before it adopts the session ends it.
-      await invoke('release_session', { sessionId, target: label }).catch(() => {});
-      const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shellName=${encodeURIComponent(shellName)}`;
-      const origin = tearOffWindowOrigin(screenX, screenY, anchor);
-
-      new WebviewWindow(label, withBrowserArgs({
-        url: `index.html${adoptParams}`,
-        title: 'Termpaper',
-        width: 800,
-        height: 600,
-        x: origin.x,
-        y: origin.y,
-        decorations: false,
-      }));
+      // That window closing or reloading before it claims the tab ends its sessions.
+      // Not if a window it was dropped on claimed it meanwhile (busy, it answered late).
+      const unclaimed = await invoke<boolean>('retarget_tab', { token, target: label }).catch(() => false);
+      if (unclaimed) {
+        const origin = tearOffWindowOrigin(screenX, screenY, anchor);
+        new WebviewWindow(label, withBrowserArgs({
+          url: `index.html?claim=${encodeURIComponent(token)}`,
+          title: 'Termpaper',
+          width: 800,
+          height: 600,
+          x: origin.x,
+          y: origin.y,
+          decorations: false,
+        }));
+      }
     }
 
     if (wasLastTab) {

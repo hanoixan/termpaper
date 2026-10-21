@@ -78,6 +78,8 @@ export interface ViewLeaf {
   outputSinceSnapshot: boolean;
   /** A placeholder's (its shell failed to start): the history it was restored with, saved as is. */
   keptScrollback?: string | null;
+  /** A placeholder's: what failed to start, and why. */
+  failed?: SpawnFailure;
   header: PaneHeader;
   /** Live strip over the bottom of the pane while it is scrolled back. */
   miniSplit: MiniSplit;
@@ -96,6 +98,10 @@ export interface LeafOptions {
   scrollback?: string | null;
   /** The user's Allow or Deny, carried with a pane torn off from another window: not asked again. */
   consent?: 'y' | 'n' | null;
+  /** A pane torn off from another window: its buffer, written back as it was (no restored marker). */
+  carriedScrollback?: string | null;
+  /** A pane torn off after its process exited: it has no session; `notice` shows if its buffer did not come. */
+  exited?: { code: number | null; notice: string };
   /** The pane's shell failed to start: a placeholder saying so, where Enter starts the default shell. */
   failed?: SpawnFailure;
 }
@@ -126,6 +132,21 @@ export async function spawnSession(shell: string | null, pane: PaneSpawn): Promi
     meta: paneMeta(shell, pane),
   });
   return { sessionId: result.session_id };
+}
+
+/**
+ * What a new leaf writes before anything else, and whether it then starts its
+ * session's output (for a session adopted from another window, the output
+ * held while it moved, then live output). A placeholder or an exited pane
+ * has no session to start.
+ */
+export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrollback' | 'failed' | 'exited'>): { write: string[]; startOutput: boolean } {
+  const write: string[] = [];
+  if (opts.carriedScrollback) write.push(opts.carriedScrollback);
+  else if (opts.scrollback) write.push(restoredScrollback(opts.scrollback));
+  if (opts.failed) write.push(failedPaneNotice(opts.failed.shell, opts.failed.error));
+  else if (opts.exited && !opts.carriedScrollback) write.push(opts.exited.notice);
+  return { write, startOutput: !opts.failed && !opts.exited };
 }
 
 /**
@@ -327,6 +348,7 @@ export class SplitViewTree {
   createLeaf(sessionId: string, parentContainer: HTMLElement, shellPath: string | null = null, opts: LeafOptions = {}): ViewLeaf {
     const self = this;
     if (opts.failed) markExited(sessionId);
+    if (opts.exited) markExited(sessionId, opts.exited.code);
     const container = document.createElement('div');
     container.className = 'split-view-leaf';
     container.style.backgroundColor = getSettings().backgroundColor;
@@ -507,7 +529,7 @@ export class SplitViewTree {
       initialCommand: opts.command ?? null,
       serializer,
       outputSinceSnapshot: false,
-      ...(opts.failed ? { keptScrollback: opts.scrollback ?? null } : {}),
+      ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
       header,
       miniSplit,
     };
@@ -650,11 +672,9 @@ export class SplitViewTree {
     // Send initial resize
     resizePty();
 
-    if (opts.scrollback) terminal.write(restoredScrollback(opts.scrollback));
-    if (opts.failed) {
-      terminal.write(failedPaneNotice(opts.failed.shell, opts.failed.error));
-      return leaf;
-    }
+    const startup = leafStartup(opts);
+    for (const data of startup.write) terminal.write(data);
+    if (!startup.startOutput) return leaf;
 
     // The leaf is registered, so pty-output for this session can be routed now.
     // Starting earlier would drop ConPTY's startup cursor query and hang the shell.
@@ -781,15 +801,17 @@ export class SplitViewTree {
   /**
    * Build an empty tree from a saved layout. Every pane's session must already
    * be spawned, in `sessions` by pane id (a failed one becomes a placeholder);
-   * `scrollback` holds saved history by pane id.
+   * `scrollback` holds saved history by pane id. `carried` adds to a pane's
+   * options (a tab torn off from another window).
    */
-  buildLayout(layout: LayoutNode, sessions: Map<string, PaneSession>, scrollback: Record<string, string>, runCommands: boolean): void {
+  buildLayout(layout: LayoutNode, sessions: Map<string, PaneSession>, scrollback: Record<string, string>, runCommands: boolean, carried?: (paneId: string) => LeafOptions): void {
     const build = (node: LayoutNode, parentEl: HTMLElement, parent: SplitNode | null): ViewNode => {
       if (node.type === 'pane') {
         const session = sessions.get(node.id)!;
         const leaf = this.createLeaf(session.sessionId, parentEl, node.shell, {
           paneId: node.id, startCwd: node.startCwd, command: node.command, runCommand: runCommands,
           cwd: node.cwd, scrollback: scrollback[node.id] ?? null, failed: session.failed,
+          ...(carried?.(node.id) ?? {}),
         });
         leaf.parent = parent;
         return leaf;

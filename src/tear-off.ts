@@ -1,0 +1,139 @@
+/**
+ * What a torn-off tab takes to the window that adopts it: its layout and, for
+ * each pane by session id, its buffer, line feed content (live pages and
+ * PNG stills), the user's Allow or Deny, and whether its process had exited.
+ * It goes through Rust (offer_tab, claim_tab) under a one-time token, so
+ * exactly one window gets it.
+ */
+
+import type { SerializeAddon } from '@xterm/addon-serialize';
+import { parseWindowLayout, paneLayouts } from './layout';
+import type { TabLayout } from './layout';
+import type { LeafOptions } from './split-view';
+import type { SavedContent } from './protocol/handlers/line-feed';
+import type { SpawnFailure } from './failed-pane';
+import { exitCode, exitNotice } from './process-exit';
+import { SCROLLBACK_LINES } from './scrollback';
+
+/** A pane as it goes with its torn-off tab. */
+export interface CarriedPane {
+  paneId: string;
+  /** Its buffer, serialized with colours and modes, written back as it was; null if it could not be. */
+  scrollback: string | null;
+  /** Line feed content: live pages and stills (PNG data: URLs). */
+  content: SavedContent[];
+  /** The user's Allow or Deny: not asked again. */
+  consent: 'y' | 'n' | null;
+  /** Its process exited (a pane kept after a nonzero exit): it has no session. */
+  exited?: { code: number | null; notice: string };
+  /** Its shell failed to start: a placeholder, with no session. */
+  failed?: SpawnFailure;
+}
+
+export interface TearOffPayload {
+  version: 1;
+  tab: TabLayout;
+  /** Every pane of `tab`, by session id. */
+  panes: Record<string, CarriedPane>;
+}
+
+/** The parts of a leaf a tear-off reads. */
+export interface CarriableLeaf {
+  paneId: string;
+  sessionId: string;
+  failed?: SpawnFailure;
+  keptScrollback?: string | null;
+  serializer: Pick<SerializeAddon, 'serialize'>;
+  lineFeed: { exportState(): SavedContent[] };
+  protocol: { userConsent(): 'y' | 'n' | null };
+}
+
+/**
+ * A pane's buffer for its next window: all of it (history, screen, alternate
+ * screen and modes), so a program running full screen carries on there.
+ */
+export function serializeForMove(serializer: Pick<SerializeAddon, 'serialize'>): string | null {
+  try {
+    return serializer.serialize({ scrollback: SCROLLBACK_LINES });
+  } catch (e) {
+    console.warn('[TAB] Could not serialize a torn-off pane:', e);
+    return null;
+  }
+}
+
+export function carryPane(leaf: CarriableLeaf): CarriedPane {
+  let content: SavedContent[] = [];
+  try {
+    content = leaf.lineFeed.exportState();
+  } catch (e) {
+    console.warn('[TAB] Could not carry a pane\'s content:', e);
+  }
+  const pane: CarriedPane = {
+    paneId: leaf.paneId,
+    // A placeholder carries the history it was restored with, as a session file keeps it.
+    scrollback: leaf.failed ? leaf.keptScrollback ?? null : serializeForMove(leaf.serializer),
+    content,
+    consent: leaf.protocol.userConsent(),
+  };
+  if (leaf.failed) return { ...pane, failed: leaf.failed };
+  const code = exitCode(leaf.sessionId);
+  return code === undefined ? pane : { ...pane, exited: { code, notice: exitNotice(code) } };
+}
+
+export function carryTab(tab: TabLayout, leaves: CarriableLeaf[]): TearOffPayload {
+  return { version: 1, tab, panes: Object.fromEntries(leaves.map((leaf) => [leaf.sessionId, carryPane(leaf)])) };
+}
+
+/** The sessions still running: released by the tab's window, adopted by the next. */
+export function liveSessions(payload: TearOffPayload): string[] {
+  return Object.entries(payload.panes).filter(([, p]) => !p.exited && !p.failed).map(([id]) => id);
+}
+
+const isConsent = (v: unknown): v is 'y' | 'n' | null => v === 'y' || v === 'n' || v === null;
+
+function parsePane(raw: unknown): CarriedPane | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.paneId !== 'string' || !(typeof r.scrollback === 'string' || r.scrollback === null)) return null;
+  if (!Array.isArray(r.content) || !isConsent(r.consent)) return null;
+  const pane: CarriedPane = { paneId: r.paneId, scrollback: r.scrollback, content: r.content as SavedContent[], consent: r.consent };
+  const exited = r.exited as Record<string, unknown> | undefined;
+  if (exited && (typeof exited.code === 'number' || exited.code === null) && typeof exited.notice === 'string') {
+    pane.exited = { code: exited.code, notice: exited.notice };
+  }
+  const failed = r.failed as Record<string, unknown> | undefined;
+  if (failed && typeof failed.error === 'string' && (typeof failed.shell === 'string' || failed.shell === null)) {
+    pane.failed = { shell: failed.shell, error: failed.error };
+  }
+  return pane;
+}
+
+/** A payload as claimed, or null if there is none or it cannot be used (every pane of the layout must be carried). */
+export function parseTearOff(raw: string | null): TearOffPayload | null {
+  if (!raw) return null;
+  let r: Record<string, unknown>;
+  try {
+    r = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!r || typeof r !== 'object' || r.version !== 1 || !r.panes || typeof r.panes !== 'object') return null;
+  const tab = parseWindowLayout({ tabs: [r.tab] })?.tabs[0];
+  if (!tab) return null;
+  const panes: Record<string, CarriedPane> = {};
+  for (const [id, p] of Object.entries(r.panes as Record<string, unknown>)) {
+    const pane = parsePane(p);
+    if (!pane) return null;
+    panes[id] = pane;
+  }
+  const carried = Object.values(panes).map((p) => p.paneId).sort();
+  const laidOut = paneLayouts(tab.root).map((p) => p.id).sort();
+  if (carried.length !== laidOut.length || carried.some((id, i) => id !== laidOut[i])) return null;
+  return { version: 1, tab, panes };
+}
+
+/** How a carried pane's leaf is made in its new window. */
+export function carriedOptions(pane: CarriedPane): LeafOptions {
+  if (pane.failed) return { consent: pane.consent, scrollback: pane.scrollback };
+  return { consent: pane.consent, carriedScrollback: pane.scrollback, ...(pane.exited ? { exited: pane.exited } : {}) };
+}

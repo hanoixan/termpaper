@@ -1,0 +1,254 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Call } from './fixtures/tab-harness';
+
+const calls: Call[] = [];
+let nextSession = 0;
+/** What offer_tab was given, by token; claim_tab hands each out once, as Rust does. */
+const offers = new Map<string, string>();
+let offerFails = false;
+let retargetOk = true;
+const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
+  calls.push({ cmd, args });
+  if (cmd === 'create_session') return { session_id: `s${++nextSession}` };
+  if (cmd === 'offer_tab') {
+    if (offerFails) throw 'offer failed';
+    const token = `t${offers.size + 1}`;
+    offers.set(token, args!.payload as string);
+    return token;
+  }
+  if (cmd === 'claim_tab') {
+    const payload = offers.get(args!.token as string) ?? null;
+    offers.delete(args!.token as string);
+    return payload;
+  }
+  if (cmd === 'retarget_tab') return retargetOk;
+  return null;
+});
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
+
+const emitted: { event: string; payload: Record<string, unknown> }[] = [];
+const listeners = new Map<string, (e: { payload: unknown }) => void>();
+vi.mock('@tauri-apps/api/event', () => ({
+  emit: vi.fn(async (event: string, payload: Record<string, unknown>) => { emitted.push({ event, payload }); }),
+  listen: vi.fn(async (event: string, handler: (e: { payload: unknown }) => void) => {
+    listeners.set(event, handler);
+    return () => listeners.delete(event);
+  }),
+}));
+const closeWindow = vi.fn();
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'w1', close: closeWindow }) }));
+const opened: { label: string; url: string }[] = [];
+vi.mock('@tauri-apps/api/webviewWindow', () => ({
+  WebviewWindow: vi.fn(function (label: string, opts: { url: string }) { opened.push({ label, url: opts.url }); }),
+}));
+
+import { Terminal } from '@xterm/headless';
+import { SerializeAddon } from '@xterm/addon-serialize';
+import { TabManager } from '../src/tab-manager';
+import { carryPane, liveSessions, parseTearOff, serializeForMove } from '../src/tear-off';
+import type { TearOffPayload } from '../src/tear-off';
+import { leafStartup } from '../src/split-view';
+import { paneExited, hasExited } from '../src/process-exit';
+import { exitNotice } from '../src/process-exit';
+import { built, installFakeTree, made, rowLayout, setUpPage } from './fixtures/tab-harness';
+import type { FakeLeaf } from './fixtures/tab-harness';
+
+const still = { rows: 3, still: 'data:image/png;base64,iVBORw0KGgo=' };
+const page = { rows: 2, srcdoc: '<p>hi</p>', lifetime: 'f' as const };
+
+function payload(): TearOffPayload {
+  return {
+    version: 1,
+    tab: { shellName: 'pwsh', title: 'work', focusedPane: 'p2', root: rowLayout(3) },
+    panes: {
+      s1: { paneId: 'p1', scrollback: '\x1b[31mred\x1b[0m', content: [still, page], consent: 'y' },
+      s2: { paneId: 'p2', scrollback: 'two', content: [], consent: null },
+      s3: { paneId: 'p3', scrollback: 'three', content: [], consent: 'n', exited: { code: 2, notice: exitNotice(2) } },
+    },
+  };
+}
+
+describe('a torn-off tab\'s payload', () => {
+  it('round-trips its layout, sessions, history, content, consent and exits', () => {
+    const p = payload();
+    expect(parseTearOff(JSON.stringify(p))).toEqual(p);
+  });
+
+  it('names as live only the sessions still running', () => {
+    expect(liveSessions(payload()).sort()).toEqual(['s1', 's2']);
+  });
+
+  it('that cannot be used is refused', () => {
+    expect(parseTearOff(null)).toBeNull();
+    expect(parseTearOff('{not json')).toBeNull();
+    expect(parseTearOff(JSON.stringify({ version: 1, tab: payload().tab }))).toBeNull();
+    // A pane of the layout that nothing was carried for.
+    const p = payload();
+    delete p.panes.s2;
+    expect(parseTearOff(JSON.stringify(p))).toBeNull();
+  });
+
+  it('carries a pane\'s buffer so a fresh terminal shows the same text, colour and cursor', async () => {
+    const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
+    const old = new Terminal({ cols: 30, rows: 4, allowProposedApi: true });
+    const serializer = new SerializeAddon();
+    old.loadAddon(serializer as never);
+    await write(old, 'one\r\ntwo\r\n\x1b[32mgreen\x1b[0m\r\nthree\r\nfour\r\nC:\\> dir\x1b[2D');
+    const fresh = new Terminal({ cols: 30, rows: 4, allowProposedApi: true });
+    await write(fresh, serializeForMove(serializer)!);
+    const text = (t: Terminal) => Array.from({ length: t.buffer.active.length }, (_, i) => t.buffer.active.getLine(i)!.translateToString(true));
+    expect(text(fresh)).toEqual(text(old));
+    const green = text(fresh).indexOf('green');
+    expect(fresh.buffer.active.getLine(green)!.getCell(0)!.getFgColor()).toBe(2);
+    expect([fresh.buffer.active.cursorX, fresh.buffer.active.cursorY]).toEqual([old.buffer.active.cursorX, old.buffer.active.cursorY]);
+  });
+
+  it('marks a pane kept after a nonzero exit as exited, with its code and notice', () => {
+    const leaf = {
+      paneId: 'p9', sessionId: 'exited-session',
+      serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [still] }, protocol: { userConsent: () => 'n' as const },
+    };
+    paneExited({ sessionId: leaf.sessionId, protocol: { processExited: () => {} }, terminal: { write: (_d: string, cb?: () => void) => cb?.() } }, 5, () => {});
+    expect(carryPane(leaf)).toEqual({ paneId: 'p9', scrollback: 'buffer', content: [still], consent: 'n', exited: { code: 5, notice: exitNotice(5) } });
+  });
+});
+
+describe('a carried pane, opened in its new window', () => {
+  it('shows its buffer as it was, then takes its session\'s held and live output', () => {
+    expect(leafStartup({ carriedScrollback: 'buf' })).toEqual({ write: ['buf'], startOutput: true });
+  });
+
+  it('kept after a nonzero exit shows its buffer, notice included, and has no output to take', () => {
+    expect(leafStartup({ carriedScrollback: 'buf\r\n[Process exited with code 2]', exited: { code: 2, notice: exitNotice(2) } }))
+      .toEqual({ write: ['buf\r\n[Process exited with code 2]'], startOutput: false });
+    // Its buffer could not be carried: the notice alone.
+    expect(leafStartup({ exited: { code: 2, notice: exitNotice(2) } })).toEqual({ write: [exitNotice(2)], startOutput: false });
+  });
+});
+
+describe('tearing off a tab', () => {
+  let source: TabManager;
+  let target: TabManager;
+
+  beforeEach(() => {
+    calls.length = 0;
+    emitted.length = 0;
+    opened.length = 0;
+    offers.clear();
+    offerFails = false;
+    retargetOk = true;
+    closeWindow.mockClear();
+    installFakeTree();
+    const { root, bar } = setUpPage();
+    source = new TabManager(root, bar);
+    const root2 = document.createElement('div');
+    const bar2 = document.createElement('div');
+    document.body.append(root2, bar2);
+    target = new TabManager(root2, bar2);
+  });
+
+  async function threePaneTab(): Promise<FakeLeaf[]> {
+    await source.createTab(null, 'cmd');
+    await source.restoreTabs([{ shellName: 'pwsh', focusedPane: 'p2', root: rowLayout(3) }], 0, {}, false);
+    const leaves = made.slice(1);
+    leaves.forEach((leaf, i) => {
+      leaf.history = `history ${i + 1}`;
+      leaf.consent = i === 0 ? 'y' : null;
+    });
+    leaves[0].content = [still];
+    return leaves;
+  }
+
+  const tabIds = (bar: HTMLElement | Document = document) => Array.from(bar.querySelectorAll<HTMLElement>('.titlebar-tab')).map((el) => el.dataset.tabId!);
+
+  /** Tear off the pwsh tab and have it accepted at once by a window it was dropped on. */
+  async function tearOffAccepted(): Promise<string> {
+    const tearing = source.tearOffTab(tabIds()[1], 500, 300, { x: 0, y: 0 });
+    await vi.waitFor(() => expect(emitted.find((e) => e.event === 'tab-drop')).toBeTruthy());
+    const token = emitted.find((e) => e.event === 'tab-drop')!.payload.token as string;
+    listeners.get('tab-drop-accepted')?.({ payload: { token } });
+    await tearing;
+    return token;
+  }
+
+  it('with three panes keeps all three shells, closing none', async () => {
+    const leaves = await threePaneTab();
+    await tearOffAccepted();
+    expect(calls.filter((c) => c.cmd === 'close_session')).toEqual([]);
+    const released = calls.filter((c) => c.cmd === 'release_session').map((c) => c.args!.sessionId);
+    expect(released.sort()).toEqual(leaves.map((l) => l.sessionId).sort());
+    // The offer comes after every session is held: no output falls between.
+    const cmds = calls.map((c) => c.cmd);
+    expect(cmds.lastIndexOf('release_session')).toBeLessThan(cmds.indexOf('offer_tab'));
+    expect(source.tabCount).toBe(1);
+    expect(opened).toEqual([]);
+  });
+
+  it('opens in the window that claims it with every pane: layout, session, history, content and consent', async () => {
+    const leaves = await threePaneTab();
+    const token = await tearOffAccepted();
+    made.length = 0;
+    expect(await target.adoptTab(token)).toBe(true);
+    expect(target.tabCount).toBe(1);
+    expect(built[built.length - 1].layout).toEqual(rowLayout(3));
+    expect(made.map((l) => l.sessionId)).toEqual(leaves.map((l) => l.sessionId));
+    expect(made.map((l) => l.opts.carriedScrollback)).toEqual(['history 1', 'history 2', 'history 3']);
+    expect(made.map((l) => l.opts.consent)).toEqual(['y', null, null]);
+    expect(made[0].restored).toEqual([[still]]);
+    expect(made.map((l) => l.paneId)).toEqual(['p1', 'p2', 'p3']);
+  });
+
+  it('is taken by one window only: a second claim gets nothing and opens no tab', async () => {
+    await threePaneTab();
+    const token = await tearOffAccepted();
+    expect(await target.adoptTab(token)).toBe(true);
+    const other = new TabManager(document.createElement('div'), document.createElement('div'));
+    expect(await other.adoptTab(token)).toBe(false);
+    expect(other.tabCount).toBe(0);
+  });
+
+  it('keeps a pane whose process exited nonzero as exited, without a session to release', async () => {
+    const leaves = await threePaneTab();
+    paneExited(leaves[2], 7, () => {});
+    leaves[2].history = 'history 3\r\n[Process exited with code 7]';
+    const token = await tearOffAccepted();
+    expect(calls.filter((c) => c.cmd === 'release_session').map((c) => c.args!.sessionId)).not.toContain(leaves[2].sessionId);
+    const offered = calls.find((c) => c.cmd === 'offer_tab')!.args!;
+    expect(offered.sessionIds).not.toContain(leaves[2].sessionId);
+    made.length = 0;
+    await target.adoptTab(token);
+    expect(made[2].opts.exited).toEqual({ code: 7, notice: exitNotice(7) });
+    expect(made[2].opts.carriedScrollback).toBe('history 3\r\n[Process exited with code 7]');
+    expect(made[0].opts.exited).toBeUndefined();
+    expect(hasExited(made[2].sessionId)).toBe(true);
+  });
+
+  it('dropped on no window opens one for it, which claims it by its token', async () => {
+    await threePaneTab();
+    await source.tearOffTab(tabIds()[1], 500, 300, { x: 0, y: 0 });
+    const token = emitted.find((e) => e.event === 'tab-drop')!.payload.token as string;
+    const retarget = calls.find((c) => c.cmd === 'retarget_tab')!.args!;
+    expect(retarget.token).toBe(token);
+    expect(opened).toHaveLength(1);
+    expect(opened[0].label).toBe(retarget.target);
+    expect(new URLSearchParams(opened[0].url.split('?')[1]).get('claim')).toBe(token);
+  });
+
+  it('claimed late by a busy window it was dropped on opens no second window', async () => {
+    await threePaneTab();
+    retargetOk = false;
+    await source.tearOffTab(tabIds()[1], 500, 300, { x: 0, y: 0 });
+    expect(calls.some((c) => c.cmd === 'retarget_tab')).toBe(true);
+    expect(opened).toEqual([]);
+  });
+
+  it('that cannot be offered stays in its window, its sessions taken back', async () => {
+    const leaves = await threePaneTab();
+    offerFails = true;
+    await source.tearOffTab(tabIds()[1], 500, 300, { x: 0, y: 0 });
+    expect(source.tabCount).toBe(2);
+    expect(calls.filter((c) => c.cmd === 'adopt_session').map((c) => c.args!.sessionId).sort()).toEqual(leaves.map((l) => l.sessionId).sort());
+    expect(calls.filter((c) => c.cmd === 'close_session')).toEqual([]);
+    expect(emitted.some((e) => e.event === 'tab-drop')).toBe(false);
+  });
+});
