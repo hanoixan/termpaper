@@ -905,6 +905,13 @@ Then the shell reads the reply as typed input. Readline takes SOH as Ctrl+A and 
 - **No line ends.** No reply contains CR, LF or ESC (2.2), so none submits a command or starts a terminal sequence. At worst a stray reply leaves inert words such as `1338;mr;h=q1;cs=y` on the command line, in plain view before the user presses Enter, and the command words in it are fixed by the terminal.
 - **Unguessable addresses.** Everything else the terminal writes (`x`, `e`, `be`, `hr` with `y`, `mr` for subscriptions) goes only to a live short id, which output cannot guess (6.3), and carries program-chosen text only as Base64 or in the grammars above.
 
+**Guessing by volume.** The short id is unguessable per try, not per gigabyte. A guess is a message of about 20 bytes (`E]1338;sc;k=Xk2Q9;x\a`), so output of 1 GB (a large file shown with `cat`, a hostile download) can try about 50 million ids. With Termpaper's 5 characters (62^5 = 916,132,832 ids), that finds a given live short id with probability about 5% per GB, and proportionally more when several handshake scopes are live in the pane. What a hit allows is what the id grants (6.3), and no more:
+- it can end the scope (`sc;…;x`), or release its canvases and textures (`cx`, `tx`) and end its channels (`e`): denial of service;
+- it can send `x` to the scope's items, which their pages receive as the program's own messages, and, with consent, show content and draw in the scope;
+- it reads nothing: every reply still goes to the program's stdin, which the output cannot see.
+
+The program finds out at its next heartbeat, at most 3 seconds later (6.5): every message the output sent under its short id is in the terminal's hash and not in the program's, so the hashes differ, and the program rebuilds under a new random short id, which ends what was shown. A page's reaction to a forged `x` is not undone by the rebuild. Programs whose pages act on `x` in ways that matter SHOULD treat `x` as no more trusted than the PTY's output. A miss changes nothing the user can see, though guesses sent as `hb` rather than `sc;…;x` are each answered with a lapsed `hr` (6.5), filling stdin with inert replies.
+
 A terminal MUST NOT write any other reply that echoes text the output chose. An extension that adds a key echoed into stdin MUST give it a grammar as narrow as these, and a message that fails it MUST get no reply.
 
 ## 12. IANA considerations
