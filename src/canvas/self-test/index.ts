@@ -47,6 +47,8 @@ export interface Scene {
    * takes the focus from the user.
    */
   realInput?: boolean;
+  /** The scene provokes content policy violations on purpose (navigationBlocked): its own do not fail the run. */
+  expectsViolations?: boolean;
 }
 
 /** Suites by the name given to --self-test. Later tasks append scenes. */
@@ -61,7 +63,7 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'noForeground', run: noForeground },
     { name: 'animatedGlyphs', run: animatedGlyphs },
     { name: 'transparentBackground', run: transparentBackground },
-    { name: 'navigationBlocked', run: navigationBlocked },
+    { name: 'navigationBlocked', run: navigationBlocked, expectsViolations: true },
     { name: 'splitKeepsCanvasLive', run: splitKeepsCanvasLive },
     { name: 'texelClamp', run: texelClamp },
     { name: 'textureAlpha', run: textureAlpha },
@@ -153,15 +155,25 @@ export function watchCspViolations(doc: Document): () => CspViolation[] {
   };
 }
 
+/** The violations no scene expects: those of other scenes, and those between scenes. */
+export function unexpectedViolations(violations: CspViolation[], scenes: Scene[]): CspViolation[] {
+  const expecting = new Set(scenes.filter((s) => s.expectsViolations).map((s) => s.name));
+  return violations.filter((v) => !expecting.has(v.scene));
+}
+
 /** Run a suite in this window, write the report and exit (src-tauri finish_self_test). */
 export async function runSelfTest(suite: string, realInput = false): Promise<void> {
   let passed = false;
   let report: string;
   const violations = watchCspViolations(document);
   try {
-    const run = await runScenes(SUITES[suite] ?? [], SCENE_TIMEOUT_MS, realInput);
-    passed = run.passed;
-    report = JSON.stringify({ suite, passed, realInput, results: run.results, cspViolations: violations() }, null, 2);
+    const scenes = SUITES[suite] ?? [];
+    const run = await runScenes(scenes, SCENE_TIMEOUT_MS, realInput);
+    const cspViolations = violations();
+    const unexpectedCspViolations = unexpectedViolations(cspViolations, scenes);
+    // A violation no scene expects is something the app's policy blocked that the app needs.
+    passed = run.passed && unexpectedCspViolations.length === 0;
+    report = JSON.stringify({ suite, passed, realInput, results: run.results, cspViolations, unexpectedCspViolations }, null, 2);
   } catch (err) {
     report = JSON.stringify({ suite, passed: false, error: String(err), results: [] }, null, 2);
   }

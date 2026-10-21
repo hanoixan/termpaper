@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { runScenes, Scene, SUITES, watchCspViolations } from '../../src/canvas/self-test/index';
+import { runScenes, Scene, SUITES, unexpectedViolations, watchCspViolations } from '../../src/canvas/self-test/index';
 
 describe('runScenes', () => {
   it('passes only when every scene passes, and records a throwing scene as failed, by its registered name', async () => {
@@ -136,5 +136,55 @@ describe('the gzipBomb scene', () => {
     const scene = SUITES.canvas.find((s) => s.name === 'gzipBomb');
     expect(scene).toBeDefined();
     expect(scene!.realInput).toBeFalsy();
+  });
+});
+
+describe('unexpectedViolations', () => {
+  const v = (scene: string) => ({ scene, directive: 'frame-src', blocked: '', source: '', disposition: 'enforce' });
+
+  it('keeps every violation except those of a scene that expects them', () => {
+    const scenes: Scene[] = [
+      { name: 'nav', run: async () => ({ name: 'nav', passed: true, detail: '' }), expectsViolations: true },
+      { name: 'draw', run: async () => ({ name: 'draw', passed: true, detail: '' }) },
+    ];
+    expect(unexpectedViolations([v('nav'), v('draw'), v('')], scenes)).toEqual([v('draw'), v('')]);
+  });
+
+  it('expects violations only from navigationBlocked in the canvas suite', () => {
+    expect(SUITES.canvas.filter((s) => s.expectsViolations).map((s) => s.name)).toEqual(['navigationBlocked']);
+  });
+});
+
+describe('runSelfTest and content policy violations', () => {
+  async function run(expectsViolations: boolean) {
+    vi.resetModules();
+    const calls: { report: string; passed: boolean }[] = [];
+    vi.doMock('@tauri-apps/api/core', () => ({
+      invoke: async (_cmd: string, args: { report: string; passed: boolean }) => { calls.push(args); },
+    }));
+    vi.doMock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ destroy: async () => {} }) }));
+    const mod = await import('../../src/canvas/self-test/index');
+    mod.SUITES.cspcheck = [{
+      name: 'violates',
+      expectsViolations,
+      run: async () => {
+        document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), { effectiveDirective: 'img-src', blockedURI: 'x', sourceFile: '', disposition: 'enforce' }));
+        return { name: 'violates', passed: true, detail: '' };
+      },
+    }];
+    await mod.runSelfTest('cspcheck');
+    vi.doUnmock('@tauri-apps/api/core');
+    vi.doUnmock('@tauri-apps/api/window');
+    return calls[0];
+  }
+
+  it('fails a run whose scenes all pass when a scene that expects none caused a violation', async () => {
+    const call = await run(false);
+    expect(call.passed).toBe(false);
+    expect(JSON.parse(call.report).unexpectedCspViolations).toHaveLength(1);
+  });
+
+  it('passes it when the scene expects violations', async () => {
+    expect((await run(true)).passed).toBe(true);
   });
 });
