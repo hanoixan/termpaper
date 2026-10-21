@@ -51,3 +51,31 @@ def test_malformed(case):
 def test_encode_output(case):
     keys = [tuple(k) for k in case["keys"]]
     assert "\x1b]1338;" + body(case["cmd"], keys, case["payload"]) + "\x07" == case["wire"]
+
+
+# ---- the test terminal against the terminal-side scripts ------------------------------------------
+# FakeTerminal plays Termpaper for the client tests, so it must answer as scopes.json says Termpaper
+# does: the same replies, the same hashes, nothing for what the grammars refuse (RFC 2.5, 11.1).
+
+class _Replies:
+    def __init__(self):
+        self.got = []
+
+    def _frame(self, body):
+        self.got.append(body)
+
+
+@pytest.mark.parametrize("script", load("scopes"), ids=lambda s: s["name"])
+def test_fake_terminal_plays_the_scope_scripts(script):
+    from fake_terminal import FakeTerminal
+    term = FakeTerminal(script["consent"], shorts=list(script.get("draws", [])))
+    term.meta = ""  # reply with only what mq asked for
+    term.client = _Replies()
+    for step in script["steps"]:
+        term.now = step["at"]
+        if "consent" in step:
+            term.consent = step["consent"]
+            continue
+        term.write(f"\x1b]1338;{step['send']}\x07")
+        assert term.client.got == step["replies"], step
+        term.client.got.clear()

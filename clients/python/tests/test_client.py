@@ -61,6 +61,36 @@ def test_lapse_rebuilds_with_a_new_key_and_replays():
     assert drawn == ["1", "2"]
 
 
+def test_the_client_uses_whatever_short_ids_the_terminal_draws():
+    # Termpaper's short ids are random (RFC 6.3): nothing may assume 1, 2, 3.
+    term = FakeTerminal("y", shorts=["Xk2Q9", "Xk2Q9", "b7RwM"])
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(out=term, stdin=io.StringIO(""), heartbeat=None)
+    tp.content(0, "<b>hi</b>", rows=2)
+    assert tp._k == "Xk2Q9" and term.bodies[-1] == "c;k=Xk2Q9;i=0;h=2:PGI+aGk8L2I+"
+    term.lapsed = True
+    tp._beat()
+    tp._service()
+    assert tp._k == "b7RwM"  # the repeated draw was skipped: never issued twice
+    assert term.bodies[-3:] == ["sc;k=Xk2Q9;x", f"sc;k={tp._key};h;bc={blob_token()}", "c;k=b7RwM;i=0;h=2:PGI+aGk8L2I+"]
+    tp._beat()
+    assert not tp._rebuild_wanted.is_set()
+
+
+def test_a_late_lapsed_reply_for_an_old_short_id_does_not_rebuild_again():
+    term = FakeTerminal("y", shorts=["Xk2Q9", "b7RwM"])
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(out=term, stdin=io.StringIO(""), heartbeat=None)
+    term.lapsed = True
+    tp._beat()
+    tp._service()
+    assert tp._k == "b7RwM"
+    tp._frame("hr;k=Xk2Q9")  # what the terminal answers an hb for the ended scope (RFC 6.5)
+    assert not tp._rebuild_wanted.is_set()
+
+
 def test_a_rebuild_draws_again_when_the_random_bits_give_the_old_key_back(monkeypatch):
     # With 22 bits of PID only 10 are random: one rebuild in 1024 would get its old key back (design 6).
     keys = iter(["AbCdEf", "AbCdEf", "AbCdEf", "XyZ123"])

@@ -96,5 +96,23 @@ lines.append(f"static const char BLOB_BE[] = {c(blobs['be']['body'])};")
 lines.append(f"static const char BLOB_SR_BODY[] = {c(blobs['sr']['body'])};")
 lines.append(f"static const char BLOB_SR_HELD[] = {c(','.join(blobs['sr']['held']))};")
 
+# scopes.json: the terminal's replies a client must take as Termpaper sends them (random short ids).
+sr_replies, lapsed = [], []
+for script in load("scopes"):
+    for step in script["steps"]:
+        for reply in step.get("replies", []):
+            cmd, *fields = reply.split(";")
+            keys = dict(f.split("=", 1) if "=" in f else (f, True) for f in fields)
+            if cmd == "sr" and "s" in keys:
+                sr_replies.append((keys["k"], reply, keys["s"]))
+            elif cmd == "hr" and "y" not in keys:
+                lapsed.append((reply, keys["k"]))
+lines.append("static const struct { const char *key; const char *body; const char *s; } SCOPE_SR[] = {")
+lines += [f"    {{ {c(k)}, {c(b)}, {c(s)} }}," for k, b, s in sr_replies]
+lines.append("};")
+lines.append("static const struct { const char *body; const char *k; } SCOPE_LAPSED[] = {")
+lines += [f"    {{ {c(b)}, {c(k)} }}," for b, k in lapsed]
+lines.append("};")
+
 (HERE / "vectors.inc").write_text("\n".join(lines) + "\n", encoding="ascii")
 print("wrote", HERE / "vectors.inc")

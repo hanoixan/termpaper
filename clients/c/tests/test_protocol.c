@@ -189,11 +189,11 @@ static termpaper_t *interactive_scope(void) {
     return tp;
 }
 
-/* tp__open_scope against a terminal that answers its sc with short id 1: the reply waits on a pipe
+/* tp__open_scope against a terminal that answers its sc with `body` (an sr): the reply waits on a pipe
    standing in for stdin. */
-static void open_scope_with_reply(termpaper_t *tp) {
-    char reply[96];
-    int n = snprintf(reply, sizeof reply, "\x01" "1338;sr;k=%s;s=1;cs=y\a", tp->key);
+static void open_scope_with_body(termpaper_t *tp, const char *body) {
+    char reply[160];
+    int n = snprintf(reply, sizeof reply, "\x01" "1338;%s\a", body);
 #ifdef _WIN32
     HANDLE r, w, before = tp->in;
     DWORD wrote = 0;
@@ -215,6 +215,40 @@ static void open_scope_with_reply(termpaper_t *tp) {
     close(fds[0]);
     close(fds[1]);
 #endif
+}
+
+/* The same, answered with short id 1. */
+static void open_scope_with_reply(termpaper_t *tp) {
+    char body[96];
+    snprintf(body, sizeof body, "sr;k=%s;s=1;cs=y", tp->key);
+    open_scope_with_body(tp, body);
+}
+
+/* scopes.json's replies, as Termpaper sends them: the client takes the short id an sr gives, whatever
+   it is, and rebuilds on a lapsed hr for its own short id only. */
+static void test_scope_vectors(void) {
+    for (int i = 0; i < (int)COUNT(SCOPE_SR); i++) {
+        termpaper_t *tp = termpaper_open(1);
+        termpaper_set_output(tp, blob_sink);
+        snprintf(tp->key, sizeof tp->key, "%s", SCOPE_SR[i].key);
+        open_scope_with_body(tp, SCOPE_SR[i].body);
+        CHECK(!strcmp(tp->k, SCOPE_SR[i].s) && tp->available, "%s: short id \"%s\"", SCOPE_SR[i].body, tp->k);
+        termpaper_close(tp);
+    }
+    for (int i = 0; i < (int)COUNT(SCOPE_LAPSED); i++) {
+        char body[64];
+        termpaper_t *mine = interactive_scope(), *other = interactive_scope();
+        snprintf(mine->k, sizeof mine->k, "%s", SCOPE_LAPSED[i].k);
+        snprintf(other->k, sizeof other->k, "%s", strcmp(SCOPE_LAPSED[i].k, "zzzzz") ? "zzzzz" : "yyyyy");
+        snprintf(body, sizeof body, "%s", SCOPE_LAPSED[i].body);
+        tp__handle(mine, body);
+        snprintf(body, sizeof body, "%s", SCOPE_LAPSED[i].body);
+        tp__handle(other, body);
+        CHECK(mine->want_rebuild && !other->want_rebuild, "%s: rebuild %d for its scope, %d for another",
+              SCOPE_LAPSED[i].body, mine->want_rebuild, other->want_rebuild);
+        termpaper_close(mine);
+        termpaper_close(other);
+    }
 }
 
 static void write_file(const char *path, const char *text) {
@@ -717,17 +751,63 @@ static void count_draws(termpaper_t *tp, void *ctx) {
 }
 
 static void suspend_and_resume(termpaper_t *tp, const void *arg) {
-    char stale[32];
+    (void)arg;
     termpaper_on_rebuild(tp, count_draws, NULL);
     termpaper_content(tp, 0, "<b>hi</b>", 1, "r");
     raise(SIGTSTP);
     CHECK(test_stops == 1, "Ctrl+Z stopped the job %d times", test_stops);
     raise(SIGCONT);
     termpaper_poll(tp);
-    /* a late reply for the old scope must not cause a second rebuild (review focus 4) */
-    snprintf(stale, sizeof stale, "hr;k=%s", (const char *)arg);
-    tp__handle(tp, stale);
     termpaper_poll(tp);
+}
+
+/* Runs fn with stdin a pipe on which `input` arrives after `delay_ms`, as the terminal's replies would:
+   a reply written before fn starts would be read (and dropped) before the message it answers is sent. */
+static void with_stdin(const char *input, int delay_ms, void (*fn)(termpaper_t *), termpaper_t *tp) {
+    int fds[2], saved = dup(STDIN_FILENO);
+    size_t n = strlen(input);
+    pid_t child;
+    if (pipe(fds) != 0) { CHECK(0, "cannot create a pipe"); return; }
+    if (delay_ms == 0) {  /* there at once */
+        if (write(fds[1], input, n) != (ssize_t)n) CHECK(0, "cannot write the input");
+        child = -1;
+    } else if ((child = fork()) == 0) {
+        struct timespec ts = { delay_ms / 1000, (long)(delay_ms % 1000) * 1000000L };
+        nanosleep(&ts, NULL);
+        _exit(write(fds[1], input, n) == (ssize_t)n ? 0 : 1);
+    }
+    dup2(fds[0], STDIN_FILENO);
+    fn(tp);
+    dup2(saved, STDIN_FILENO);
+    close(saved);
+    close(fds[0]);
+    close(fds[1]);
+    if (child > 0) waitpid(child, NULL, 0);
+}
+
+static void open_handshake(termpaper_t *tp) { tp__open_scope(tp); }
+static void poll_once(termpaper_t *tp) { termpaper_poll(tp); }
+
+/* What the terminal would send: an sr with short id `s` for `key`. */
+static void sr_for(const char *key, const char *s, char *out, size_t cap) {
+    snprintf(out, cap, "\x01" "1338;sr;k=%s;s=%s;cs=y\a", key, s);
+}
+
+static void suspend_and_resume_handshake(termpaper_t *tp, const void *arg) {
+    char reply[96];
+    const char *next_key = (const char *)arg;
+    termpaper_on_rebuild(tp, count_draws, NULL);
+    termpaper_content(tp, 0, "<b>hi</b>", 1, "r");
+    raise(SIGTSTP);
+    CHECK(test_stops == 1, "Ctrl+Z stopped the job %d times", test_stops);
+    raise(SIGCONT);
+    /* fg: the new scope's sr waits on stdin, then the old scope's hb reply arrives late, lapsed
+       (RFC 6.5: the terminal answers an ended short id without y). It must not cause a second rebuild
+       (review focus 4). */
+    sr_for(next_key, "b7RwM", reply, sizeof reply);
+    with_stdin(reply, 200, poll_once, tp);
+    with_stdin("\x01" "1338;hr;k=Xk2Q9\a", 0, poll_once, tp);
+    with_stdin("", 0, poll_once, tp);  /* where a second rebuild would start */
 }
 
 /* Spec 1.4: Ctrl+Z ends the scope before the job stops; after fg, poll reopens it and rebuilds once. */
@@ -742,6 +822,32 @@ static void test_job_control(void) {
     CHECK(strcmp(old, tp->k) != 0, "the resumed scope kept its key");
     CHECK(plain_draws == 1 && resumed_draws == 1, "draws: %d plain, %d after the resume", plain_draws, resumed_draws);
     CHECK(!termpaper_resuming(tp), "still resuming after the rebuild");
+    termpaper_close(tp);
+}
+
+/* The same with a handshake scope and the terminal's real replies: random short ids, the rebuild's sr
+   on stdin, and a late lapsed hr for the old short id that must not rebuild again. */
+static void test_job_control_handshake(void) {
+    termpaper_t *tp;
+    char reply[96], old_key[8], next_key[8], got[4096], want[1024];
+    test_stops = 0;
+    plain_draws = resumed_draws = 0;
+    random_repeats = 1;  /* the first key from random_value, every later one from random_value + 1 */
+    random_value = 5;
+    tp = termpaper_open(1);
+    termpaper_set_output(tp, blob_sink);
+    snprintf(old_key, sizeof old_key, "%s", tp->key);
+    termpaper_make_key((unsigned long)getpid(), tp__pid_bits(), random_value + 1, next_key);
+    sr_for(old_key, "Xk2Q9", reply, sizeof reply);
+    with_stdin(reply, 0, open_handshake, tp);
+    CHECK(!strcmp(tp->k, "Xk2Q9"), "the handshake gave short id \"%s\"", tp->k);
+    capture(tp, suspend_and_resume_handshake, next_key, got, sizeof got);
+    random_repeats = -1;
+    snprintf(want, sizeof want, "c;k=Xk2Q9;i=0;h=1;l=r:PGI+aGk8L2I+\nsc;k=Xk2Q9;x\nsc;k=%s;h;bc=%s\nc;k=b7RwM;i=0;h=1;l=r:PGI+aGk8L2I+",
+             next_key, tp__blob_token());
+    CHECK(strcmp(got, want) == 0, "suspend and resume, handshake: got \"%s\", want \"%s\"", got, want);
+    CHECK(!strcmp(tp->k, "b7RwM"), "the resumed scope's short id is \"%s\"", tp->k);
+    CHECK(plain_draws == 1 && resumed_draws == 1, "handshake draws: %d plain, %d after the resume", plain_draws, resumed_draws);
     termpaper_close(tp);
 }
 
@@ -1254,6 +1360,7 @@ int main(void) {
 
     test_lifetimes();
     test_rebuild_gets_a_new_key();
+    test_scope_vectors();
     test_input();
 #ifdef _WIN32
     test_input_keeps_raw_mode();
@@ -1265,6 +1372,7 @@ int main(void) {
 #endif
 #ifndef _WIN32
     test_job_control();
+    test_job_control_handshake();
     test_held_back_content();
     test_stop_while_opening();
     test_close_restores_handlers();
