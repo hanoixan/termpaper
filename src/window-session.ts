@@ -102,6 +102,9 @@ export class WindowSession {
 
   /** Start saving periodically, and save on close (or discard, with no tab left). */
   start(): void {
+    // The id is settled now (restored or fresh). Should the app destroy this
+    // window itself (its page kept crashing), it drops these files.
+    invoke('set_window_session', { windowId: this.id }).catch(() => {});
     this.lastScrollbackSave = Date.now();
     this.timer = setInterval(() => { void this.save(false); }, LAYOUT_INTERVAL_MS);
     getCurrentWindow().onCloseRequested(() => {

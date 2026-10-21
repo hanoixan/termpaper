@@ -10,6 +10,7 @@ mod image;
 mod pty;
 mod session;
 mod shell;
+mod window_files;
 
 pub use conpty_host::harden_dll_search;
 
@@ -210,6 +211,12 @@ static RUN_ID: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
 #[tauri::command]
 fn run_id() -> u64 {
     *RUN_ID
+}
+
+/// The id this window saves its layout under (see `window_files`).
+#[tauri::command]
+fn set_window_session(window: tauri::WebviewWindow, files: tauri::State<window_files::WindowFiles>, window_id: String) {
+    files.set(window.label(), &window_id);
 }
 
 /// The ids of the running sessions.
@@ -442,6 +449,7 @@ pub fn run() {
         .manage(audio::Watched::default())
         .manage(capture::Windows::default())
         .manage(session::ReadyWindows::default())
+        .manage(window_files::WindowFiles::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
@@ -456,6 +464,7 @@ pub fn run() {
                 // nor do the torn-off ones it was opened for and had not adopted.
                 window.state::<session::ReadyWindows>().forget(window.label());
                 crash::forget(window.label());
+                window.state::<window_files::WindowFiles>().take(window.label());
                 let sessions = window.state::<SessionManager>();
                 sessions.close_owned_by(window.label());
                 sessions.close_moving_to(window.label());
@@ -498,6 +507,7 @@ pub fn run() {
             adopt_session,
             list_sessions,
             run_id,
+            set_window_session,
             window_ready,
             list_shells,
             list_monospace_fonts,

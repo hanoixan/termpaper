@@ -89,6 +89,13 @@ pub fn watch(webview: &tauri::Webview) {
                             }
                         }
                         Action::Close => {
+                            // Its page cannot save it as closed: drop its saved files, which,
+                            // left with no closedAt, would make a later quit look like a crash.
+                            if let Some(id) = app.state::<crate::window_files::WindowFiles>().take(&label) {
+                                if let Ok(dir) = crate::config::data_dir(&app) {
+                                    crate::window_files::delete_session_files(&dir, &id);
+                                }
+                            }
                             // After this handler returns, not inside WebView2's callback.
                             // Destroyed ends its shells; the dead page cannot run a close handler.
                             let (app2, label) = (app.clone(), label.clone());

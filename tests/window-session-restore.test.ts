@@ -177,3 +177,27 @@ describe('which saved windows come back', () => {
     expect(others()).toEqual(['index.html?restore=kept']);
   });
 });
+
+describe('a window the app destroyed after its page kept crashing', () => {
+  beforeEach(() => {
+    for (const k of Object.keys(files)) delete files[k];
+    opened.length = 0;
+  });
+
+  const restore = () => new WindowSession(tabs(async () => {}), 'fresh-id').restoreAll();
+
+  it('left behind unclosed, would make the later quit look like a crash and drop the windows closed at it', async () => {
+    save('crashed', 50);
+    save('quit-a', 200, 5_000_000);
+    save('quit-b', 100, 4_999_000);
+    await restore();
+    expect(files['session/quit-a.json']).toBeUndefined();
+  });
+
+  it('with its files dropped (as the app does), the windows closed at the quit come back', async () => {
+    save('quit-a', 200, 5_000_000);
+    save('quit-b', 100, 4_999_000);
+    expect(await restore()).toBe('restored');
+    expect(opened).toEqual(['index.html?restore=quit-b']);
+  });
+});

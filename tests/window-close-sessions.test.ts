@@ -63,6 +63,12 @@ describe('closing a window', () => {
     expect(cmds.indexOf('(end sessions)')).toBeGreaterThan(cmds.indexOf('write_config'));
   });
 
+  it('tells the app its window id, so a window the app destroys can have its files dropped', async () => {
+    const session = new WindowSession(tabs(1) as unknown as TabManager, 'w1');
+    session.start();
+    await vi.waitFor(() => expect(calls.find((c) => c.cmd === 'set_window_session')?.args).toEqual({ windowId: 'w1' }));
+  });
+
   it('with no tab left discards its layout at once', async () => {
     await closeWindow(tabs(0));
     expect(calls.filter((c) => c.cmd === 'delete_config').map((c) => c.args?.path))
