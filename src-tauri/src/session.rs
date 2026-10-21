@@ -2,7 +2,7 @@ use crate::input::{Input, Progress};
 use crate::pty::{self, PtySession};
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 /// What a session sends the window showing it.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,9 +107,10 @@ struct OwnerState {
     ended: bool,
 }
 
-/// `lock()`, recovering the data from a thread that panicked holding it.
+/// `lock()`, recovering the data from a thread that panicked holding it
+/// (logged once, see `applog::recovered`).
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    mutex.lock().unwrap_or_else(crate::applog::recovered)
 }
 
 impl Owner {
@@ -236,7 +237,7 @@ impl Owner {
             return;
         }
         while state.unacked > OUTPUT_LOW_WATER && !state.ended {
-            state = self.0.room.wait(state).unwrap_or_else(PoisonError::into_inner);
+            state = self.0.room.wait(state).unwrap_or_else(crate::applog::recovered);
         }
     }
 

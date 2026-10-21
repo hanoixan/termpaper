@@ -41,7 +41,7 @@ static KNOWN_HOSTS: std::sync::Mutex<Option<Vec<u32>>> = std::sync::Mutex::new(N
 /// here, so spawns on several threads at once each find their own; the rest
 /// of a spawn (the shell) runs outside.
 pub fn with_new_host<T>(open: impl FnOnce() -> T) -> (T, Option<HostProcess>) {
-    let mut known = KNOWN_HOSTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut known = KNOWN_HOSTS.lock().unwrap_or_else(crate::applog::recovered);
     let before = known.take().unwrap_or_else(|| child_hosts().into_iter().map(|h| h.pid).collect());
     let out = open();
     let after = child_hosts();

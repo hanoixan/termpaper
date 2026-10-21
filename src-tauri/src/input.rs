@@ -45,7 +45,7 @@ struct Shared {
 }
 
 fn lock(shared: &Shared) -> MutexGuard<'_, State> {
-    shared.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    shared.state.lock().unwrap_or_else(crate::applog::recovered)
 }
 
 /// The input of one session (clones share it).
@@ -172,7 +172,7 @@ fn write_queued(shared: &Shared, writer: &mut (dyn Write + Send)) {
         let piece = {
             let mut state = lock(shared);
             while state.queue.is_empty() && !state.closed {
-                state = shared.wake.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
+                state = shared.wake.wait(state).unwrap_or_else(crate::applog::recovered);
             }
             if state.closed {
                 return;

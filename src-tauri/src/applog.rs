@@ -5,6 +5,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,6 +13,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 
 static LOG: Mutex<Option<File>> = Mutex::new(None);
+
+/// Times the run has said it went on after a panic: once at most.
+pub(crate) static RECOVERY_NOTICES: AtomicUsize = AtomicUsize::new(0);
+static RECOVERED: AtomicBool = AtomicBool::new(false);
+const RECOVERY_NOTICE: &str = "a thread panicked holding a lock; going on with its data (said once per run)";
+
+/// The data of a lock a thread panicked holding, to go on with; the first
+/// time in the run, that is logged. For `lock().unwrap_or_else(recovered)`.
+pub fn recovered<G>(poisoned: PoisonError<G>) -> G {
+    let guard = poisoned.into_inner();
+    if !RECOVERED.swap(true, Ordering::SeqCst) {
+        RECOVERY_NOTICES.fetch_add(1, Ordering::SeqCst);
+        log(RECOVERY_NOTICE);
+    }
+    guard
+}
 
 /// Opens `dir/termpaper.log` for appending, after moving it aside if it has
 /// grown past `MAX_LOG_BYTES`. Returns the log's path.
@@ -30,9 +47,25 @@ pub fn init(dir: &Path) -> std::io::Result<PathBuf> {
 pub fn log(message: &str) {
     let line = format!("{} [{}] {}\n", timestamp(SystemTime::now()), std::process::id(), message);
     eprint!("{line}");
-    if let Some(file) = LOG.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+    // The log's own lock: `recovered` would log while holding it.
+    let mut notice = false;
+    let mut file = LOG.lock().unwrap_or_else(|poisoned| {
+        notice = !RECOVERED.swap(true, Ordering::SeqCst);
+        poisoned.into_inner()
+    });
+    if let Some(file) = file.as_mut() {
+        if notice {
+            RECOVERY_NOTICES.fetch_add(1, Ordering::SeqCst);
+            let notice = format!("{} [{}] {RECOVERY_NOTICE}
+", timestamp(SystemTime::now()), std::process::id());
+            eprint!("{notice}");
+            let _ = file.write_all(notice.as_bytes());
+        }
         let _ = file.write_all(line.as_bytes());
         let _ = file.flush();
+    } else if notice {
+        RECOVERY_NOTICES.fetch_add(1, Ordering::SeqCst);
+        eprintln!("{RECOVERY_NOTICE}");
     }
 }
 
@@ -114,5 +147,22 @@ mod poison_tests {
         .join();
         assert!(LOG.is_poisoned());
         log("after a panic");
+    }
+
+    /// Going on after a panic is logged, once for the whole run.
+    #[test]
+    fn recovering_from_a_panic_is_logged_once() {
+        let m = std::sync::Arc::new(Mutex::new(0));
+        let m2 = m.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = m2.lock();
+            panic!("poisoning");
+        })
+        .join();
+        for _ in 0..3 {
+            let _g = m.lock().unwrap_or_else(recovered);
+        }
+        log("after");
+        assert_eq!(RECOVERY_NOTICES.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
