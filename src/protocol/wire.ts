@@ -78,7 +78,28 @@ export function encodeBase64Utf8(textValue: string): string {
   return btoa(bin);
 }
 
-export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
-  const stream = new Response(bytes as BodyInit).body!.pipeThrough(new DecompressionStream('gzip'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+/** Gunzip `bytes`, streaming, and reject once the output passes `limit` bytes: the limits of RFC 3.5
+ * are on decompressed bytes, so a small gzip bomb must never be inflated whole (RFC 11). */
+export async function gunzip(bytes: Uint8Array, limit: number): Promise<Uint8Array> {
+  const reader = new Response(bytes as BodyInit).body!.pipeThrough(new DecompressionStream('gzip')).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > limit) {
+      reader.cancel().catch(() => {});
+      throw new Error(`decompressed payload too large (over ${limit} bytes)`);
+    }
+    chunks.push(value);
+  }
+  if (chunks.length === 1) return chunks[0];
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
 }

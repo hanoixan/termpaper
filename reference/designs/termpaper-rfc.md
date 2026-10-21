@@ -182,7 +182,7 @@ Every numeric value is a decimal integer without sign or leading `+`, unless its
 
 The payload, when present, follows the first `:` and is Base64 (RFC 4648, with padding). The Base64 alphabet contains neither BEL nor ESC, so the terminator is unambiguous without a length.
 
-- **Compression.** The flag `z` on any command with a payload means the payload was gzip-compressed (RFC 1952) before Base64 encoding. The receiver MUST decode, then gunzip. Senders SHOULD compress payloads larger than 4 KB, except media that is already compressed.
+- **Compression.** The flag `z` on any command with a payload means the payload was gzip-compressed (RFC 1952) before Base64 encoding. The receiver MUST decode, then gunzip. Senders SHOULD compress payloads larger than 4 KB, except media that is already compressed. A few kilobytes of gzip can inflate to gigabytes, so the receiver MUST gunzip incrementally and abort once the output passes the limit (3.5); the message is then malformed (3.1) and ignored as a whole.
 
 ### 3.4 String terminator
 
@@ -193,6 +193,7 @@ The payload, when present, follows the first `:` and is Base64 (RFC 4648, with p
 
 - **Per message.** Every implementation MUST accept messages of at least 65,536 bytes, header and terminator included. Each part of a multipart message is a message for this purpose.
 - **Assembled messages.** Every implementation MUST accept a multipart message that assembles to 10 MiB of decoded payload, and a blob (9.9) of 256 MiB.
+- **Decompressed bytes.** The assembled limits count payload bytes after `z` decompression. A receiver MUST NOT inflate past them: it aborts at the limit and treats the message as malformed (3.3). Without `z` the decoded payload is the count.
 - **No negotiation.** These limits are fixed. A program never has to ask for them, and a terminal never advertises different ones.
 
 ### 3.6 Multipart messages
@@ -886,7 +887,7 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
 - **Imitated text.** Canvas address mode lets output imitate other text, for instance a fake prompt drawn in a custom font. Copying from the screen always yields the real text. Terminals SHOULD let the user reveal the plain text of bound cells.
 - **Limits.** Terminals SHOULD enforce:
   - canvas size (4096 × 4096);
-  - assembled payloads (10 MiB) and blobs (256 MiB);
+  - assembled payloads (10 MiB) and blobs (256 MiB), counted after decompression, which MUST stop at the limit (3.3, 3.5);
   - live canvases (8) and textures (4096) per pane;
   - a memory budget for frozen images.
 
@@ -1017,6 +1018,8 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 - again in the output parser (`src/protocol/stream.ts`).
 
 **Output parsing.** The parser is a byte state machine that recognises `ESC ] 1338 ;` and ends a message at BEL or ESC `\` (`src/protocol/stream.ts`). Other OSC sequences pass through to xterm.js, and 1338 sequences are removed before xterm.js sees the stream.
+
+**Decompression.** `z` payloads are gunzipped as a stream (`gunzip` in `src/protocol/wire.ts`), which stops at 10 MiB (256 MiB for `bl`) and drops the message; it is already in the state hash by then, like any other dropped message. The client libraries only compress: nothing they read from the terminal is gzipped.
 
 **Draw pen.** The draw pen is set at its place in the stream through xterm write callbacks (`src/protocol/handlers/canvas.ts`).
 

@@ -313,6 +313,25 @@ describe('PaneProtocol: a failing compressed message', () => {
   });
 });
 
+describe('PaneProtocol: a payload that inflates past the limit (RFC 3.5)', () => {
+  it('is dropped as malformed, and later messages and text go on', async () => {
+    const t = pane();
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    const gzip = async (data: Uint8Array) => new Uint8Array(await new Response(
+      new Response(data as BodyInit).body!.pipeThrough(new CompressionStream('gzip')),
+    ).arrayBuffer());
+    const b64 = (gz: Uint8Array) => btoa(Array.from(gz, (c) => String.fromCharCode(c)).join(''));
+    const big = b64(await gzip(new Uint8Array(10 * 1024 * 1024 + 1)));
+    const small = b64(await gzip(enc('<b>ok</b>')));
+    expect(big.length).toBeLessThan(65536 - 64);
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.feed(enc(`]1338;c;k=AAAAAA;i=0;h=1;z:${big}]1338;c;k=AAAAAA;i=1;h=1;z:${small}after`));
+    await vi.waitFor(() => expect(t.text.join('')).toBe('after'));
+    expect(r.seen.map((m) => [m.keys.i, m.data])).toEqual([['1', '<b>ok</b>']]);
+  });
+});
+
 describe('PaneProtocol: turning "Always allow content" off', () => {
   // A pane created while the setting is on starts at y because of the setting.
   it('sends a pane whose y came only from the setting back to p, and the next sc prompts once', () => {

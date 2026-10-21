@@ -1,7 +1,7 @@
 import { BLOB_ID, BlobCache } from '../canvas/blob-cache';
 import { fnvHex } from './fnv';
 import { metadataValues, PaneMetrics, requestedFlags, Subscriptions } from './metadata';
-import { MultipartAssembler } from './multipart';
+import { LIMITS, MultipartAssembler } from './multipart';
 import { Consent, EndReason, Scope, ScopeRegistry, SHORT_ID, ShortIdSource } from './scopes';
 import { OscParser, ParsedSegment } from './stream';
 import { decodeBase64, encodeInput, gunzip, KeyValue, Message, parseBody, text } from './wire';
@@ -271,7 +271,10 @@ export class PaneProtocol implements HandlerContext {
       handler.handle({ ...complete, data: bytes }, scope);
       return;
     }
-    return gunzip(bytes).then((data) => {
+    // Past the limit (on decompressed bytes, RFC 3.5) the message is malformed: gunzip rejects and the
+    // message is dropped like any other that fails to decode.
+    const limit = complete.cmd === 'bl' ? LIMITS.blob : LIMITS.assembled;
+    return gunzip(bytes, limit).then((data) => {
       if (!this.disposed && this.scopes.find(k) === scope) handler.handle({ ...complete, data }, scope);
     });
   }
