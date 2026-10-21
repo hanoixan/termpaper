@@ -181,10 +181,11 @@ fn close_session(
 
 /// A tab is being torn off: its session outlives this window closing or
 /// reloading, until a window adopts it. `target` is the window opened for
-/// it, if any; unclaimed within `session::CLAIM_WITHIN`, it ends.
+/// it, if any; unclaimed within `session::claim_within`, it ends.
 #[tauri::command]
 fn release_session(state: tauri::State<SessionManager>, session_id: String, target: Option<String>) -> Result<(), String> {
-    state.release(&session_id, target.as_deref(), session::CLAIM_WITHIN)
+    let wait = session::claim_within(target.as_deref());
+    state.release(&session_id, target.as_deref(), wait)
 }
 
 /// This window takes over a session (a torn-off tab): its output comes here now.

@@ -40,8 +40,13 @@ impl Owner {
     }
 }
 
-/// How long a torn-off session waits for a window to adopt it before it ends.
-pub const CLAIM_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a torn-off session waits for a window to adopt it before it ends:
+/// 10 s while it has no target (an existing window adopts at once, or none
+/// will); 2 min once a window was opened for it, which may load slowly (that
+/// window closing or reloading first ends it anyway).
+pub fn claim_within(target: Option<&str>) -> std::time::Duration {
+    std::time::Duration::from_secs(if target.is_some() { 120 } else { 10 })
+}
 
 /// Windows whose page has loaded: a second load of one is a reload.
 #[derive(Default)]
@@ -577,6 +582,14 @@ mod owner_tests {
         m.adopt("b", "w3").unwrap();
         assert!(m.close_moving_to("w3").is_empty(), "adopted: no longer moving");
         m.kill_all();
+    }
+
+    #[test]
+    fn a_session_waits_longer_for_a_window_opened_for_it() {
+        // Dropped on no window yet: a window takes it at once, or none will.
+        assert_eq!(claim_within(None), Duration::from_secs(10));
+        // A new window may load slowly; its closing or reloading ends the session anyway.
+        assert_eq!(claim_within(Some("w2")), Duration::from_secs(120));
     }
 
     #[test]
