@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn a_spawned_shell_has_a_console_host_child() {
         let before = child_hosts();
-        let (mut session, _reader) = crate::pty::spawn_shell("cmd.exe", 24, 80, None, &[]).expect("spawn");
+        let (session, _reader) = crate::pty::spawn_shell("cmd.exe", 24, 80, None, &[]).expect("spawn");
         let found = new_host(&before, child_hosts());
         let _ = session.killer.kill();
         let found = found.expect("no new console host child after spawn");

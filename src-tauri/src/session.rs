@@ -38,11 +38,11 @@ impl SessionManager {
         on_data: impl FnMut(&[u8]) + Send + 'static,
         on_exit: impl FnOnce(Option<u32>) + Send + 'static,
     ) -> Result<bool, String> {
-        let (reader, child) = self.with_session(id, |s| {
+        let (reader, child, killer) = self.with_session(id, |s| {
             if s.pending_reader.is_some() && s.child.is_some() {
-                (s.pending_reader.take(), s.child.take())
+                (s.pending_reader.take(), s.child.take(), s.killer.clone())
             } else {
-                (None, None)
+                (None, None, s.killer.clone())
             }
         })?;
         let (Some(reader), Some(child)) = (reader, child) else {
@@ -51,22 +51,33 @@ impl SessionManager {
         let sessions = self.sessions.clone();
         let id = id.to_string();
         let teardown = move || drop(take(&sessions, &id));
-        pty::watch(child, reader, on_data, teardown, on_exit);
+        pty::watch(child, killer, reader, on_data, teardown, on_exit);
         Ok(true)
     }
 
     /// Ends a session: stops its child if still running, and closes its pseudo
     /// console. Nothing if already gone (closed, or its child exited).
+    /// Returns at once; the kill's grace period (POSIX) runs on its own thread.
     pub fn close(&self, id: &str) {
-        if let Some(mut session) = take(&self.sessions, id) {
-            let _ = session.killer.kill();
+        if let Some(session) = take(&self.sessions, id) {
+            let killer = session.killer.clone();
+            std::thread::spawn(move || killer.kill());
         }
     }
 
+    /// Ends every session, waiting for the kills (and their grace periods,
+    /// together rather than one after another).
     pub fn kill_all(&self) {
         let drained: Vec<PtySession> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
-        for mut session in drained {
-            let _ = session.killer.kill();
+        let kills: Vec<_> = drained
+            .iter()
+            .map(|s| {
+                let killer = s.killer.clone();
+                std::thread::spawn(move || killer.kill())
+            })
+            .collect();
+        for kill in kills {
+            let _ = kill.join();
         }
     }
 }
@@ -224,5 +235,42 @@ mod exit_tests {
         s.manager.close("s");
         assert!(s.exits.recv_timeout(Duration::from_millis(200)).is_err(), "a second exit");
         until("reader end", Duration::from_secs(1), || s.reader_ended.load(Ordering::SeqCst));
+    }
+
+    /// Hangup is ignored, so close falls back to SIGKILL after the grace.
+    #[cfg(unix)]
+    #[test]
+    fn close_ends_a_child_that_ignores_hangup() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let s = start("trap '' HUP; sleep 30");
+        assert!(s.exits.recv_timeout(Duration::from_millis(300)).is_err(), "exited early");
+        s.manager.close("s");
+        s.exits.recv_timeout(Duration::from_secs(1)).expect("no exit within 1 s of close");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_all_ends_a_child_that_ignores_hangup() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let s = start("trap '' HUP; sleep 30");
+        assert!(s.exits.recv_timeout(Duration::from_millis(300)).is_err(), "exited early");
+        s.manager.kill_all();
+        s.exits.recv_timeout(Duration::from_secs(1)).expect("no exit within 1 s of kill_all");
+    }
+
+    /// Once the waiter has reaped the child its pid may be reused: no signal.
+    #[cfg(unix)]
+    #[test]
+    fn a_reaped_child_is_not_signalled() {
+        use portable_pty::ChildKiller;
+        let mut other = std::process::Command::new("sleep").arg("30").spawn().expect("sleep");
+        let killer = pty::Killer::new(other.clone_killer(), Some(other.id()));
+        killer.mark_reaped();
+        killer.kill();
+        std::thread::sleep(Duration::from_millis(400));
+        let alive = other.try_wait().unwrap().is_none();
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(alive, "a reaped pid was signalled");
     }
 }

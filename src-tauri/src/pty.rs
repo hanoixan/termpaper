@@ -11,7 +11,7 @@ pub struct PtySession {
     /// Dropping it closes the pseudo console, which ends the reader.
     pub master: Box<dyn MasterPty + Send>,
     /// Ends the child; usable while the waiter thread holds the child itself.
-    pub killer: Box<dyn ChildKiller + Send + Sync>,
+    pub killer: Killer,
     /// The child, until output starts and the waiter thread takes it.
     pub child: Option<Box<dyn Child + Send + Sync>>,
     /// PTY output reader, held until the frontend has registered the session
@@ -159,7 +159,7 @@ pub fn spawn(
         PtySession {
             writer,
             master: pair.master,
-            killer: child.clone_killer(),
+            killer: Killer::new(child.clone_killer(), child.process_id()),
             child: Some(child),
             pending_reader: None,
             meta: None,
@@ -188,6 +188,112 @@ pub fn read_loop(
     })
 }
 
+/// Ends a session's child; shared by the session and its waiter thread.
+#[derive(Clone)]
+pub struct Killer(std::sync::Arc<std::sync::Mutex<KillState>>);
+
+struct KillState {
+    #[cfg_attr(unix, allow(dead_code))]
+    killer: Box<dyn ChildKiller + Send + Sync>,
+    #[cfg_attr(windows, allow(dead_code))]
+    pid: Option<u32>,
+    /// Set by the waiter as it reaps the child, under the lock signals are sent
+    /// under, so a reaped (and possibly reused) pid is never signalled.
+    reaped: bool,
+}
+
+/// How long a POSIX child gets to act on SIGHUP before SIGKILL (as
+/// portable-pty's own `Child::kill`).
+#[cfg(unix)]
+const HANGUP_GRACE: Duration = Duration::from_millis(200);
+
+impl Killer {
+    pub fn new(killer: Box<dyn ChildKiller + Send + Sync>, pid: Option<u32>) -> Self {
+        Self(std::sync::Arc::new(std::sync::Mutex::new(KillState { killer, pid, reaped: false })))
+    }
+
+    /// Ends the child, unless the waiter has already reaped it. On POSIX it
+    /// gets SIGHUP, then SIGKILL if not reaped within `HANGUP_GRACE`; this
+    /// blocks for up to that long.
+    pub fn kill(&self) {
+        #[cfg(windows)]
+        {
+            let mut state = self.0.lock().unwrap();
+            if !state.reaped {
+                let _ = state.killer.kill();
+            }
+        }
+        #[cfg(unix)]
+        {
+            if !self.signal(libc::SIGHUP) {
+                return;
+            }
+            let deadline = std::time::Instant::now() + HANGUP_GRACE;
+            while std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+                if self.0.lock().unwrap().reaped {
+                    return;
+                }
+            }
+            self.signal(libc::SIGKILL);
+        }
+    }
+
+    /// Sends `signal` to the child's process group (it leads one, from
+    /// `setsid`), or to the child if that fails, unless the child was reaped:
+    /// false then, or with no pid. The group, so a program the shell runs that
+    /// also ignores SIGHUP goes too and stops holding the terminal open.
+    #[cfg(unix)]
+    fn signal(&self, signal: libc::c_int) -> bool {
+        let state = self.0.lock().unwrap();
+        match state.pid {
+            Some(pid) if !state.reaped => {
+                let pid = pid as libc::pid_t;
+                unsafe {
+                    if libc::kill(-pid, signal) != 0 {
+                        libc::kill(pid, signal);
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Waits for the child to exit and reaps it; its exit code, None if unknown.
+    /// On POSIX the exit is awaited without reaping (`WNOWAIT`), and the reap
+    /// and `reaped` happen together under the lock, so `kill` never signals a
+    /// pid that is free for reuse.
+    pub fn reap(&self, child: &mut (dyn Child + Send + Sync)) -> Option<u32> {
+        #[cfg(unix)]
+        if let Some(pid) = child.process_id() {
+            loop {
+                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                let r = unsafe {
+                    libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT)
+                };
+                if r == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                    break;
+                }
+            }
+            let mut state = self.0.lock().unwrap();
+            let code = child.wait().ok().map(|status| status.exit_code());
+            state.reaped = true;
+            return code;
+        }
+        // Windows: the process handle keeps the pid from reuse until dropped.
+        let code = child.wait().ok().map(|status| status.exit_code());
+        self.0.lock().unwrap().reaped = true;
+        code
+    }
+
+    /// Records that the child was reaped elsewhere.
+    #[cfg(all(test, unix))]
+    pub fn mark_reaped(&self) {
+        self.0.lock().unwrap().reaped = true;
+    }
+}
+
 /// How long the exit waits, after the pseudo console closed, for the rest of
 /// the output to be read.
 const DRAIN_LIMIT: Duration = Duration::from_secs(2);
@@ -200,6 +306,7 @@ const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 /// None if it could not be read.
 pub fn watch(
     mut child: Box<dyn Child + Send + Sync>,
+    killer: Killer,
     reader: Box<dyn Read + Send>,
     on_data: impl FnMut(&[u8]) + Send + 'static,
     teardown: impl FnOnce() + Send + 'static,
@@ -210,7 +317,7 @@ pub fn watch(
         let _ = done_tx.send(());
     });
     std::thread::spawn(move || {
-        let code = child.wait().ok().map(|status| status.exit_code());
+        let code = killer.reap(child.as_mut());
         drop(child);
         teardown();
         let _ = done.recv_timeout(DRAIN_LIMIT);
@@ -424,7 +531,7 @@ mod cwd_report_tests {
                 break;
             }
         }
-        let _ = session.killer.kill();
+        session.killer.kill();
         let text = String::from_utf8_lossy(&out.lock().unwrap()).to_string();
         assert!(found, "{shell}: no OSC 9;9 for C:\\Windows in output: {text:?}");
     }
