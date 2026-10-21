@@ -8,13 +8,29 @@ import { SplitViewTree, writeToPty } from '../src/split-view';
 import type { SplitViewCallbacks, ViewLeaf } from '../src/split-view';
 
 let nextId = 0;
+/**
+ * A pane whose terminal, like xterm, parses writes later: a write's callback
+ * runs once `parse()` has handled it and everything queued before it.
+ */
 function pane() {
   const calls: string[] = [];
+  const queue: { text: string; done?: () => void }[] = [];
   return {
     sessionId: `session-${nextId++}`,
     calls,
     protocol: { processExited: vi.fn(() => calls.push('processExited')) },
-    terminal: { write: vi.fn((text: string) => calls.push(`write ${text}`)) },
+    terminal: {
+      write: vi.fn((text: string, done?: () => void) => {
+        queue.push({ text, done });
+      }),
+    },
+    parse() {
+      while (queue.length > 0) {
+        const { text, done } = queue.shift()!;
+        if (text) calls.push(`write ${text}`);
+        done?.();
+      }
+    },
   };
 }
 
@@ -23,6 +39,7 @@ describe('paneExited', () => {
     const p = pane();
     const close = vi.fn(() => p.calls.push('close'));
     paneExited(p, 0, close);
+    p.parse();
     expect(p.calls).toEqual(['processExited', 'close']);
   });
 
@@ -30,6 +47,7 @@ describe('paneExited', () => {
     const p = pane();
     const close = vi.fn();
     paneExited(p, 3, close);
+    p.parse();
     expect(close).not.toHaveBeenCalled();
     expect(p.calls).toEqual(['processExited', 'write \r\n[Process exited with code 3]\r\n']);
   });
@@ -39,9 +57,21 @@ describe('paneExited', () => {
       const p = pane();
       const close = vi.fn();
       paneExited(p, code, close);
+      p.parse();
       expect(close).not.toHaveBeenCalled();
       expect(p.calls).toEqual(['processExited', 'write \r\n[Process exited]\r\n']);
     }
+  });
+
+  it('waits for output already written to be parsed', () => {
+    const p = pane();
+    p.terminal.write('\x1b]0;last title\x07');
+    const close = vi.fn(() => p.calls.push('close'));
+    paneExited(p, 0, close);
+    expect(close).not.toHaveBeenCalled();
+    expect(p.protocol.processExited).not.toHaveBeenCalled();
+    p.parse();
+    expect(p.calls).toEqual(['write \x1b]0;last title\x07', 'processExited', 'close']);
   });
 });
 

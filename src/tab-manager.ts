@@ -943,7 +943,10 @@ export class TabManager {
     const leaf = this.sessionMap.get(sessionId);
     if (!leaf) return;
     const tab = this.tabs.get(this.leafToTabId.get(sessionId) ?? '');
-    paneExited(leaf, code, () => tab?.viewTree.closePane(leaf));
+    // Closed already if the user closed it while its last output was parsed.
+    paneExited(leaf, code, () => {
+      if (this.sessionMap.get(sessionId) === leaf) tab?.viewTree.closePane(leaf);
+    });
   }
 
   applyTabActivityVisibility(show: boolean): void {
