@@ -251,8 +251,7 @@ def main(argv: list[str]) -> int:
     cut = ""  # while a line is printed: what takes the cursor below it, should it end there (Ctrl+C, a crash)
     try:
         answer = tp.metadata(*FLAGS, "cs")
-        # Only under consent y: an output-only scope never hears the answer to p (RFC 6.7), so letters drawn
-        # while the pane asks would stay blank. The plain letters print instead, this once.
+        # Content only under consent y, as in _shared.connect.
         meta = None if answer is None or answer.get("cs") != "y" else answer
         # Never the last column: a letter's last cell there leaves the cursor waiting to wrap, and the move
         # back to the letter's next row would come up one column short.

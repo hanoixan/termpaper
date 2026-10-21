@@ -527,8 +527,7 @@ static inline int ex_connect(int interactive, termpaper_t **tp_out, ex_meta *met
     *tp_out = tp;
     if (!tp) return 0;
     if (!interactive) {
-        /* Only under consent y: an output-only scope never hears the answer to p (RFC 6.7), so content sent
-           while the pane asks would show nothing. The plain text prints instead, this once. */
+        /* Content only under consent y, as in _shared.connect. */
         if (termpaper_metadata(tp, "r,c,cw,ch,dpr,cs", &m, 2.0) != 0 || m.consent != 'y') return 0;
     } else {
         if (termpaper_available(tp) && termpaper_consent(tp) == 'p') {

@@ -52,6 +52,8 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 ## From the security audit
 - **Page attribution UI** (RFC 11.3 SHOULD): nothing on screen says which program or output a page came from, so a page from a `cat`'d file and one from the program the user started look alike. Attribute each line feed item and canvas page to its scope and the process that opened it (pane bar, a tooltip on the content's hover controls, or a frame on focus), and reveal it on demand. Needs a design: what to show for output-only scopes and for output with no reader (the PTY's foreground process at `sc` time is the best guess), and where it fits without covering content.
 
+- **Which input target has the keyboard** (RFC 11.3 SHOULD): line feed content with the keyboard is outlined (`termpaper-iframe-focused`), but a canvas page with it shows nothing, and nothing marks pages apart from printed text. Show both (an outline on the focused canvas's cells; a way to reveal what is a page).
+
 ## Release blockers carried
 - Build and run `clients/c/tests/build.sh` on a POSIX host, and the C header under MSVC (only MinGW was compiled).
 - Replace the vendored xterm.js with a real fork (vendor/xterm/PATCHES.md lists every patch).
