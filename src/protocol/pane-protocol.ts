@@ -2,7 +2,7 @@ import { BLOB_ID, BlobCache } from '../canvas/blob-cache';
 import { fnvHex } from './fnv';
 import { metadataValues, PaneMetrics, requestedFlags, Subscriptions } from './metadata';
 import { MultipartAssembler } from './multipart';
-import { Consent, EndReason, Scope, ScopeRegistry, ShortIdSource } from './scopes';
+import { Consent, EndReason, Scope, ScopeRegistry, SHORT_ID, ShortIdSource } from './scopes';
 import { OscParser, ParsedSegment } from './stream';
 import { decodeBase64, encodeInput, gunzip, KeyValue, Message, parseBody, text } from './wire';
 
@@ -313,9 +313,11 @@ export class PaneProtocol implements HandlerContext {
   }
 
   private heartbeat(k: string, now: number): void {
-    // Only short ids this pane issued are answered: anything else may be text a displayed file chose,
-    // and the reply would carry it to whoever reads stdin (RFC 11).
-    if (!this.scopes.wasIssued(k)) return;
+    // Only a k of the short id grammar is answered: anything else may be text a displayed file chose,
+    // and the reply would carry it to whoever reads stdin (RFC 11.1). A short id this pane never issued
+    // is answered as lapsed: a torn-off or adopted tab has a new pane protocol on the same PTY, and the
+    // running program must hear that it has to rebuild (RFC 6.5).
+    if (!SHORT_ID.test(k)) return;
     const scope = this.scopes.heartbeat(k, now);
     this.schedule();
     if (!scope) {

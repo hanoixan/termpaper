@@ -14,11 +14,11 @@
     ]
   },
   {
-    "name": "consent denied refuses, and a short id never issued gets no heartbeat reply",
+    "name": "consent denied refuses, and a short id never issued is answered as lapsed",
     "consent": "n",
     "steps": [
       { "at": 0, "send": "sc;k=AAAAAA;h", "replies": ["sr;k=AAAAAA;cs=n"] },
-      { "at": 1, "send": "hb;k=Xk2Q9", "replies": [] }
+      { "at": 1, "send": "hb;k=Xk2Q9", "replies": ["hr;k=Xk2Q9"] }
     ]
   },
   {
@@ -71,8 +71,9 @@
       { "at": 4, "send": "sc;k=rm -rf;h", "replies": [] },
       { "at": 5, "send": "sc;k=AAAAAA;h", "replies": ["sr;k=AAAAAA;s=Xk2Q9;cs=y"] },
       { "at": 6, "send": "hb;k=a b", "replies": [] },
-      { "at": 7, "send": "hb;k=Xk2Q", "replies": [] },
-      { "at": 8, "send": "hb;k=1", "replies": [] },
+      { "at": 6, "send": "hb;k=AAAAAA", "replies": [] },
+      { "at": 7, "send": "hb;k=Xk2Q", "replies": ["hr;k=Xk2Q"] },
+      { "at": 8, "send": "hb;k=Ab3dEf7", "replies": [] },
       { "at": 9, "send": "ms;k=Xk2Q9;h=a b;r", "replies": [] }
     ]
   }

@@ -140,12 +140,12 @@ Whatever the terminal writes to stdin is read by whichever process reads the PTY
 |---|---|---|
 | `mr` | an `mq` (5.1) whose handle is 1–16 Base62 characters | that handle, and values of the terminal's own |
 | `sr` | a handshake `sc` (6.2) whose key is 6 Base62 characters | that key, a short id the terminal drew, the consent state, and hashes of blobs it holds |
-| `hr` without `y` | an `hb` (6.5) whose `k` is a short id this pane issued, for a scope since ended or lapsed | that short id |
+| `hr` without `y` | an `hb` (6.5) whose `k` is 1–5 Base62 characters and names no live scope: one ended or lapsed, or one this pane never issued | that `k` |
 
-Any other message gets no reply: an `mq` or `sc` whose handle or key fails its grammar, an `hb` with any other `k`, and every message of an output-only scope.
+Any other message gets no reply: an `mq` or `sc` whose handle or key fails its grammar, an `hb` whose `k` is not 1–5 Base62 characters (a 6-character scope key among them), and every message of an output-only scope.
 
 These three are safe for whatever process reads them:
-- **Nothing to run.** Each is a command word fixed by the terminal, then keys and values. The only text the output chose is a Base62 handle or key, after an `=`. The rest is the terminal's own: short ids, hexadecimal and Base64url hashes, numbers, `y`, `n` and `p`.
+- **Nothing to run.** Each is a command word fixed by the terminal, then keys and values. The only text the output chose is a Base62 handle, key or short id, after an `=`. The rest is the terminal's own: short ids, hexadecimal and Base64url hashes, numbers, `y`, `n` and `p`.
 - **No line end.** No reply contains CR, LF or ESC (2.2), so none submits a line or starts a sequence. SOH and BEL are line-editing keys at worst (readline: Ctrl+A, beginning of line; Ctrl+G, abort).
 - **One for one.** Each answers one message, so output that sends none gets none.
 
@@ -426,7 +426,7 @@ SOH 1338;hr;k=<short id> BEL                           lapsed: rebuild
 
 `f` is the terminal's current hash, as 16 lowercase hexadecimal digits.
 
-The terminal answers an `hb` only when its `k` is a short id this pane issued (2.5): with `y` while the scope is live, without once it has ended or lapsed. Any other `k`, a scope key among them, gets no reply. A program whose `hb` gets no reply within 2 seconds (5.3), for instance because a multiplexer has carried it to another pane, which never issued its short id, SHOULD treat its scope as lapsed and rebuild.
+The terminal answers every `hb` whose `k` has the short id grammar, 1–5 Base62 characters (2.5): with `y` while the scope is live, and without `y` otherwise, whether the scope ended, lapsed, or was never issued by this pane. The last case is a program carried to a new pane on the same PTY, such as a tab torn off into another window, or a multiplexer reattached: it hears that its scope is gone and rebuilds. Any other `k`, a 6-character scope key among them, gets no reply.
 
 **The program's check.** After each message it sends, the program appends its own new hash to a list. On each `hr`:
 - **Lapsed (no `y`).** The scope is gone. The program rebuilds (6.2).
@@ -894,8 +894,8 @@ The terminal writes its replies into the PTY, and the PTY hands them to whicheve
 - a program can exit, crash or be stopped while its scope still looks live, for up to the 6 seconds of a lapse where the terminal cannot see the foreground process group (6.6).
 
 Then the shell reads the reply as typed input. Readline takes SOH as Ctrl+A and BEL as Ctrl+G, so the text between them lands on the command line, where one Enter runs it. This is the echo-back class of terminal vulnerability, known from window title reports: a reply carrying text the output chose. The protocol closes it as follows:
-- **Grammars, not echoes.** The only values chosen by output that a terminal ever writes back are the `mq` and `ms` handle (1–16 Base62 characters, 5.1, 5.4), the scope key (6 Base62 characters, 6.1) and blob names (1–64 of `0-9 A-Z a-z . _ -`, 9.9), plus short ids the terminal issued itself. A message whose value fails its grammar gets no reply. A Base62 handle or key after `=` cannot run anything on a command line.
-- **No reply to strangers.** `hb` is answered only for short ids the pane issued (6.5): an `hb` with an arbitrary `k` would otherwise be an echo with no grammar at all.
+- **Grammars, not echoes.** The only values chosen by output that a terminal ever writes back are the `mq` and `ms` handle (1–16 Base62 characters, 5.1, 5.4), the scope key (6 Base62 characters, 6.1) and blob names (1–64 of `0-9 A-Z a-z . _ -`, 9.9), plus the `k` of an `hb` (1–5 Base62 characters, 6.5). A message whose value fails its grammar gets no reply. A Base62 handle, key or short id after `=` cannot run anything on a command line.
+- **Short ids only.** `hb` is answered only when its `k` has the short id grammar (6.5): an `hb` with an arbitrary `k` would otherwise be an echo with no grammar at all.
 - **No line ends.** No reply contains CR, LF or ESC (2.2), so none submits a command or starts a terminal sequence. At worst a stray reply leaves inert words such as `1338;mr;h=q1;cs=y` on the command line, in plain view before the user presses Enter, and the command words in it are fixed by the terminal.
 - **Unguessable addresses.** Everything else the terminal writes (`x`, `e`, `be`, `hr` with `y`, `mr` for subscriptions) goes only to a live short id, which output cannot guess (6.3), and carries program-chosen text only as Base64 or in the grammars above.
 
@@ -996,7 +996,6 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 | 24 | 9.4 | A run ends at a shell prompt mark | Termpaper adds OSC 9;9 to the prompts of cmd, PowerShell and bash (Git Bash and WSL bash, through `PROMPT_COMMAND` and `WSLENV`; `src-tauri/src/pty.rs`). Other shells (zsh, fish, MSYS2 shells other than bash) must send OSC 133;A or OSC 7 in their prompt themselves, or a drawing program interrupted mid-run leaves its run open over the prompt (`docs/termpaper-usage.md`) |
 | 25 | 9.5 | `dr` draws any texture size | A `dr` whose texture is wider than the screen, or taller than both the screen and 1000 rows, is ignored, since it is drawn at once on the UI thread (`DRAW_RECT_ROWS` in `src/protocol/handlers/canvas.ts`). Programs drawing larger pictures use `d` runs |
 | 26 | 8.1 | A terminal MAY collapse rows where it stays in step with the shell | Termpaper is designed to collapse on macOS and Linux (not yet run there, see row 20), and collapses in Windows panes whose shell is WSL (`wsl.exe`, System32's `bash.exe`) or SSH (`ssh.exe`); never in PowerShell, cmd or Git Bash panes, whose line editors run on ConPTY (`collapseAllowed` in `src/collapse.ts`). An SSH or WSL session started from inside another shell counts as that shell |
-| 27 | 6.5 | A program whose `hb` gets no reply within 2 seconds treats its scope as lapsed | The Python and C clients rebuild only on an `hr` without `y`; an `hb` that gets no reply at all (a short id another pane issued) leaves them waiting |
 
 ### B.2 Transport handling
 

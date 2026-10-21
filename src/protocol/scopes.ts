@@ -64,8 +64,7 @@ export class ScopeRegistry {
   private byKey = new Map<string, Scope>();
   private byShort = new Map<string, Scope>();
   /**
-   * Every short id this pane has issued, live or not: none is issued twice in the pane's life, and an
-   * hb is answered only for one of these.
+   * Every short id this pane has issued, live or not: none is issued twice in the pane's life.
    */
   private issued = new Set<string>();
 
@@ -132,11 +131,6 @@ export class ScopeRegistry {
   hash(k: string, body: string): void {
     const scope = this.byShort.get(k);
     if (scope) scope.hash = fnvUpdate(scope.hash, body);
-  }
-
-  /** Whether this pane has ever issued `k` as a short id (its scope may since have ended or lapsed). */
-  wasIssued(k: string): boolean {
-    return SHORT_ID.test(k) && this.issued.has(k);
   }
 
   heartbeat(k: string, now: number): Scope | undefined {

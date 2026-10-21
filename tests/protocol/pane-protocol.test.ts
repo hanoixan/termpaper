@@ -242,15 +242,21 @@ describe('PaneProtocol: replies reaching the wrong reader (RFC 11)', () => {
     expect(t.written).toEqual([]);
   });
 
-  it('answers no hb whose k is not a short id this pane issued', () => {
+  it('answers no hb whose k is not 1 to 5 Base62 characters', () => {
     const t = pane();
     t.p.feed(out('sc;k=AAAAAA;h'));
-    const [sr] = t.replies();
-    const s = /;s=([0-9A-Za-z]+)/.exec(sr)![1];
-    const unissued = ['zzzzz', 'Q', '00000', '999999', 'AAAAAA', `${s}x`, `${s}${s}`];
-    feedAll(t, [...hostileText, ...unissued].filter((k) => k !== s).map((k) => `hb;k=${k}`));
+    t.replies();
+    feedAll(t, [...hostileText, '999999', 'AAAAAA', 'Ab3dEf7'].map((k) => `hb;k=${k}`));
     feedAll(t, ['hb', 'hb;k', 'hb;k=']);
     expect(t.written).toEqual([]);
+  });
+
+  it('answers a short id it never issued as lapsed, so a program carried here from another pane rebuilds', () => {
+    // A torn-off or adopted tab gets a new PaneProtocol on the same PTY: the running program's
+    // short id was issued by the old one.
+    const t = pane();
+    feedAll(t, ['hb;k=Xk2Q9', 'hb;k=1', 'hb;k=zzzzz']);
+    expect(t.replies()).toEqual(['hr;k=Xk2Q9', 'hr;k=1', 'hr;k=zzzzz']);
   });
 
   it('answers no hb for an output-only scope\'s key', () => {
