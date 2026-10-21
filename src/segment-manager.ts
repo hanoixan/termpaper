@@ -22,6 +22,8 @@ interface TrackedIframe {
   reposition: () => void;
   toggleButton: HTMLButtonElement;
   killButton: HTMLButtonElement;
+  /** Over a live frame while it does not have the keyboard: the page sees no pointer until a press here. */
+  shield: HTMLElement | null;
 }
 
 const CHEVRON_UP = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>';
@@ -163,10 +165,12 @@ export class SegmentManager {
     iframe.style.display = 'block';
     // A still carried from another window is placed as it is (restoreState).
     const frame = iframe instanceof HTMLIFrameElement ? iframe : null;
-    // Heard only for focus the user gave it (a click, Alt+Up): a page focusing itself is turned back (RFC 11.3).
+    // Heard only for focus the user gave it (a press, Alt+Up): a page focusing itself is turned back (RFC 11.3).
     if (frame) guardFrame(frame, () => this.terminal.focus());
     frame?.addEventListener('focus', () => this.onIframeFocused?.(id));
     wrapper.appendChild(iframe);
+    const shield = frame ? this.makeShield(id, frame) : null;
+    if (shield) wrapper.appendChild(shield);
 
     const toggleButton = document.createElement('button');
     toggleButton.className = 'termpaper-maximize-toggle';
@@ -175,9 +179,7 @@ export class SegmentManager {
     toggleButton.addEventListener('click', (e) => {
       e.stopPropagation();
       this.toggleMaximize(id);
-      const element = this.iframes.get(id)?.element;
-      if (element) expectFrameFocus(element); // the user's click on the toggle
-      element?.contentWindow?.focus();
+      this.giveKeyboard(id); // the user's click on the toggle
     });
     wrapper.appendChild(toggleButton);
 
@@ -250,6 +252,7 @@ export class SegmentManager {
       reposition,
       toggleButton,
       killButton,
+      shield,
     });
     reposition();
     this.terminal.scrollToBottom();
@@ -376,6 +379,8 @@ export class SegmentManager {
     Object.assign(picture.style, { width: '100%', height: '100%', display: 'block' });
     this.releaseFocus(entry);
     entry.wrapper.replaceChild(picture, entry.element);
+    entry.shield?.remove(); // a still takes no input: presses on it select text as before
+    entry.shield = null;
     entry.element = null;
     entry.picture = picture;
     return true;
@@ -430,11 +435,76 @@ export class SegmentManager {
   }
 
   focusIframe(id: string): boolean {
-    const element = this.iframes.get(id)?.element;
-    if (!element) return false;
+    return this.giveKeyboard(id);
+  }
+
+  /** Termpaper gives live content the keyboard (a press on it, Alt+Up, the maximize toggle): the only grant (RFC 11.3). */
+  private giveKeyboard(id: string): boolean {
+    const entry = this.iframes.get(id);
+    const element = entry?.element;
+    if (!entry || !element) return false;
     expectFrameFocus(element);
+    if (entry.shield) entry.shield.style.display = 'none';
+    element.focus();
     element.contentWindow?.focus();
     return true;
+  }
+
+  /**
+   * A transparent cover over a live frame. While the frame does not have the
+   * keyboard, the page sees no pointer at all (so it cannot time a focus of
+   * its own to a resting pointer), the wheel scrolls the terminal under it,
+   * and a press here, in the terminal's own document, is what gives the page
+   * the keyboard and then the click itself (`_click`, appendix B.3).
+   */
+  private makeShield(id: string, frame: HTMLIFrameElement): HTMLElement {
+    const shield = document.createElement('div');
+    shield.dataset.termpaperShield = '';
+    Object.assign(shield.style, { position: 'absolute', inset: '0', background: 'transparent', zIndex: '0' });
+    const press = (e: MouseEvent) => {
+      if (e.button !== 0) return; // a right click opens the pane's menu as before
+      // Neither xterm (a selection) nor the pane sees it: it is the content's.
+      e.stopPropagation();
+      e.preventDefault();
+      if (e.type !== 'pointerdown') return;
+      const rect = frame.getBoundingClientRect();
+      if (!this.giveKeyboard(id)) return;
+      frame.contentWindow?.postMessage({ name: '_click', data: { x: e.clientX - rect.left, y: e.clientY - rect.top } }, '*');
+    };
+    shield.addEventListener('pointerdown', press);
+    shield.addEventListener('mousedown', press);
+    // A file dropped on the content still reaches its page (appendix B.3, drop), without the keyboard.
+    shield.addEventListener('dragover', (e) => e.preventDefault());
+    shield.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const files = e.dataTransfer?.files;
+      if (files && files.length) frame.contentWindow?.postMessage({ name: '_drop', data: [...files] }, '*');
+    });
+    // The keyboard went elsewhere: cover the page again. Not when the window
+    // only lost the focus (the frame is still the active element).
+    frame.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (document.activeElement !== frame && this.iframes.get(id)?.element === frame) shield.style.display = '';
+      }, 0);
+    });
+    return shield;
+  }
+
+  /**
+   * While the page's sound icon is armed over it (spec 4.4), the icon's area,
+   * in the frame's own pixels, lets a click through to the page, whose unlock
+   * DIV is there; nothing else does. The click unlocks sound, never focus.
+   */
+  setShieldHole(id: string, hole: { left: number; top: number; width: number; height: number } | null): void {
+    const shield = this.iframes.get(id)?.shield;
+    if (!shield) return;
+    if (!hole) {
+      shield.style.clipPath = '';
+      return;
+    }
+    const l = `${hole.left}px`, t = `${hole.top}px`, r = `${hole.left + hole.width}px`, b = `${hole.top + hole.height}px`;
+    shield.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${l} ${t}, ${r} ${t}, ${r} ${b}, ${l} ${b}, ${l} ${t})`;
   }
 
   setFocusedIframe(id: string | null): void {

@@ -4,13 +4,16 @@
  * its frame in the terminal's document: a line feed item posing as a `sudo`
  * prompt would then catch what the user was typing. So a frame that gains
  * focus keeps it only when:
- * - the pointer is over it (pointerover on the frame), so a click put it there;
- * - the terminal itself just moved focus there (a nav key, a press on a
- *   canvas's interactive cell): `expectFrameFocus`;
- * - it had the keyboard already and nothing else in the document took it
- *   since (the window lost focus and got it back).
- * Otherwise the element that had the keyboard before gets it back, and the
- * frame's own focus listeners never hear of it.
+ * - Termpaper itself just gave it the keyboard (`expectFrameFocus`): a press
+ *   on the content's shield or a canvas page's interactive cell, Alt+Up, the
+ *   maximize toggle. These are the terminal's own events, in its document:
+ *   a page never sees the press that grants it;
+ * - it had the keyboard already and nothing else took it since (the window
+ *   lost focus and got it back).
+ * The pointer being over a frame grants nothing: the page sees its own
+ * pointer, and could focus itself whenever it rests there. A frame turned
+ * back gives the keyboard to whatever had it before, another frame included,
+ * and its own focus listeners never hear of it.
  */
 
 /**
@@ -25,9 +28,8 @@ export const POLL_MS = 250;
 export const EXPECT_MS = 1000;
 
 interface Guard {
-  hovered: HTMLIFrameElement | null;
   granted: HTMLIFrameElement | null;
-  /** The last element other than a frame to have the keyboard: where it goes back to. */
+  /** The last element to have the keyboard rightly (the terminal, or a granted frame): where it goes back to. */
   before: HTMLElement | null;
   expected: WeakMap<HTMLIFrameElement, number>;
   /** Where the keyboard goes when nothing had it before: the frame's pane's terminal. */
@@ -44,25 +46,18 @@ export function setFrameFocusClock(now: () => number): void {
 }
 
 function guardOf(doc: Document): Guard {
-  let guard = guards.get(doc);
-  if (guard) return guard;
-  const g: Guard = { hovered: null, granted: null, before: null, expected: new WeakMap(), fallback: new WeakMap(), blocked: 0 };
-  guard = g;
+  const existing = guards.get(doc);
+  if (existing) return existing;
+  const g: Guard = { granted: null, before: null, expected: new WeakMap(), fallback: new WeakMap(), blocked: 0 };
   guards.set(doc, g);
-  doc.addEventListener('pointerover', (e) => {
-    // Only the parent's own events reach here: a page cannot dispatch events in this document.
-    if (e.target instanceof HTMLIFrameElement) g.hovered = e.target;
-  }, true);
-  doc.addEventListener('pointerout', (e) => {
-    if (e.target === g.hovered) g.hovered = null;
-  }, true);
   /** Whether `frame` may have the keyboard now; granting it if so. */
   const allowed = (frame: HTMLIFrameElement): boolean => {
     const expectedAt = g.expected.get(frame);
     g.expected.delete(frame);
     const expected = expectedAt !== undefined && clock() - expectedAt <= EXPECT_MS;
-    if (g.granted === frame || g.hovered === frame || expected) {
+    if (g.granted === frame || expected) {
       g.granted = frame;
+      g.before = frame;
       return true;
     }
     return false;
@@ -71,7 +66,7 @@ function guardOf(doc: Document): Guard {
     g.blocked++;
     const back = g.before;
     const fallback = g.fallback.get(frame);
-    if (back && back.isConnected) back.focus();
+    if (back && back !== frame && back.isConnected) back.focus();
     else if (fallback) fallback();
     else frame.blur();
   };
@@ -94,9 +89,10 @@ function guardOf(doc: Document): Guard {
       if (!allowed(active)) turnBack(active);
     } else if (active instanceof HTMLElement && active !== doc.body) {
       g.before = active;
+      g.granted = null;
     }
   }, POLL_MS);
-  return guard;
+  return g;
 }
 
 /** Install the guard on a document (once; every frame placed in it is covered). */
@@ -110,7 +106,7 @@ export function guardFrame(frame: HTMLIFrameElement, fallback?: () => void): voi
   if (fallback) g.fallback.set(frame, fallback);
 }
 
-/** The terminal is about to give `frame` the keyboard itself (a nav key, a press on a canvas page). */
+/** Termpaper is about to give `frame` the keyboard itself (a press on it, a nav key): the only grant. */
 export function expectFrameFocus(frame: HTMLIFrameElement): void {
   guardOf(frame.ownerDocument).expected.set(frame, clock());
 }

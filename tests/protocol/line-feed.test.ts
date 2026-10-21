@@ -143,12 +143,14 @@ describe('LineFeedHandler', () => {
     expect(focused).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(outside);
     expect(t.sent.map((s) => s.cmd)).toEqual(['x']); // loaded, all the same
-    // A click lands in the frame (the pointer is over it), which the webview focuses: the pane hears of it.
-    frame.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
-    frame.dispatchEvent(new FocusEvent('focus'));
+    // A press on the content (on its shield, in the terminal's document) gives it the keyboard: the pane hears of it.
+    frameFocus.mockImplementation(() => frame.dispatchEvent(new FocusEvent('focus')));
+    const shield = frame.parentElement!.querySelector('[data-termpaper-shield]')!;
+    shield.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
     expect(focused).toHaveBeenCalledWith(expect.any(String));
     // A key that moves to the content (Alt+Up) focuses it.
     const id = focused.mock.calls[0][0] as string;
+    windowFocus.mockClear();
     expect(t.segments.focusIframe(id)).toBe(true);
     expect(windowFocus).toHaveBeenCalledTimes(1);
   });
@@ -359,8 +361,12 @@ describe('LineFeedHandler', () => {
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     page.arm({ left: 30, top: 40, right: 54, bottom: 64 });
     expect(post).toHaveBeenCalledWith({ name: '_audio_arm', data: { left: 30, top: 40, width: 24, height: 24 } }, '*');
+    // Clicks pass the content's shield at the icon only (RFC 11.3): hovering the page grants it nothing.
+    const shield = frame.parentElement!.querySelector('[data-termpaper-shield]') as HTMLElement;
+    expect(shield.style.clipPath).toContain('30px 40px');
     page.disarm();
     expect(post).toHaveBeenLastCalledWith({ name: '_audio_disarm' }, '*');
+    expect(shield.style.clipPath).toBe('');
     handler.dispose();
   });
 });

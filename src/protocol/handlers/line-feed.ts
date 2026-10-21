@@ -261,20 +261,25 @@ export class LineFeedHandler implements Handler {
 
   private audioPage(source: MessageEventSource): AudioPage | undefined {
     // Ended content is talking to no one: it is never armed or disarmed again.
-    const element = [...this.items.values()].find((i) => i.state === 'live' && i.element && i.element.contentWindow === source)?.element;
-    if (!element) return undefined;
+    const item = [...this.items.values()].find((i) => i.state === 'live' && i.element && i.element.contentWindow === source);
+    const element = item?.element;
+    if (!item || !element) return undefined;
     return {
       area: () => element.getBoundingClientRect(),
       viewport: () => (element.closest('.xterm-screen') as HTMLElement | null)?.getBoundingClientRect() ?? null,
       // The runtime places its DIV in the frame's own coordinates.
+      // The content's shield lets clicks through at the icon only, to the DIV (spec 4.4): hovering there
+      // grants the page nothing, and the click unlocks sound, never the keyboard (RFC 11.3).
       arm: (icon) => {
         const frame = element.getBoundingClientRect();
-        element.contentWindow?.postMessage({
-          name: '_audio_arm',
-          data: { left: icon.left - frame.left, top: icon.top - frame.top, width: icon.right - icon.left, height: icon.bottom - icon.top },
-        }, '*');
+        const hole = { left: icon.left - frame.left, top: icon.top - frame.top, width: icon.right - icon.left, height: icon.bottom - icon.top };
+        element.contentWindow?.postMessage({ name: '_audio_arm', data: hole }, '*');
+        this.segments.setShieldHole(item.id, hole);
       },
-      disarm: () => element.contentWindow?.postMessage({ name: '_audio_disarm' }, '*'),
+      disarm: () => {
+        element.contentWindow?.postMessage({ name: '_audio_disarm' }, '*');
+        this.segments.setShieldHole(item.id, null);
+      },
     };
   }
 }

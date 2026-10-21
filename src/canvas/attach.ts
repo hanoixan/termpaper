@@ -6,6 +6,7 @@ import type { PaneProtocol } from '../protocol/pane-protocol';
 import type { PageFactory } from './host';
 import { InputRouter } from './input';
 import { createIframePage } from './page';
+import { guardFrame } from '../frame-focus';
 import { TextureProvider } from './provider';
 
 export interface CanvasMode {
@@ -37,7 +38,14 @@ export function attachCanvasMode(
   document.body.appendChild(layer);
   let provider: TextureProvider | undefined;
   let router: InputRouter | null = null;
-  const handler = new CanvasHandler(terminal, protocol, factory, layer, {
+  // A page that focuses itself with nothing focused before gives the keyboard back to this pane's terminal (RFC 11.3).
+  const guarded: PageFactory = (html, width, height, into) => {
+    const page = factory(html, width, height, into);
+    const element = page.element;
+    if (element instanceof HTMLIFrameElement) guardFrame(element, () => terminal.focus());
+    return page;
+  };
+  const handler = new CanvasHandler(terminal, protocol, guarded, layer, {
     frame: () => provider?.frame(),
     changed: () => provider?.changed(),
     frozen: (record) => router?.canvasFrozen(record),

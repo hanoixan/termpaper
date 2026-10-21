@@ -32,18 +32,30 @@ describe('frame focus guard (RFC 11.3)', () => {
     expect(blockedFrameFocus()).toBe(before + 1);
   });
 
-  it('lets a click put it there: the pointer is over the frame', () => {
+  it('never takes the pointer being over a frame for a click: a page sees its own pointer and can focus itself then', () => {
     const t = setup();
     t.frame.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    t.frame.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     t.focusFrame();
-    expect(t.heard).toHaveBeenCalledTimes(1);
-    expect(t.terminalFocus).not.toHaveBeenCalled();
-    // The pointer left: a later focus of its own is turned back, once the keyboard went elsewhere.
-    t.frame.dispatchEvent(new MouseEvent('pointerout', { bubbles: true }));
-    t.terminal.dispatchEvent(new FocusEvent('focus')); // the keyboard went to the terminal
-    t.terminalFocus.mockClear();
-    t.focusFrame();
+    expect(t.heard).not.toHaveBeenCalled();
     expect(t.terminalFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the keyboard back to the frame that had it when another frame grabs it', () => {
+    const t = setup();
+    const other = document.createElement('iframe');
+    document.body.appendChild(other);
+    const otherFocus = vi.spyOn(other, 'focus').mockImplementation(() => other.dispatchEvent(new FocusEvent('focus')));
+    const otherHeard = vi.fn();
+    other.addEventListener('focus', otherHeard);
+    expectFrameFocus(other);
+    other.dispatchEvent(new FocusEvent('focus')); // the user pressed on frame A
+    expect(otherHeard).toHaveBeenCalledTimes(1);
+    t.focusFrame(); // frame B focuses itself
+    expect(t.heard).not.toHaveBeenCalled();
+    expect(otherFocus).toHaveBeenCalledTimes(1);
+    expect(otherHeard).toHaveBeenCalledTimes(2); // A is let back in: it had the keyboard
+    expect(t.terminalFocus).not.toHaveBeenCalled();
   });
 
   it('lets the terminal move the keyboard there (a nav key, a press), for a moment only', () => {
@@ -103,6 +115,72 @@ describe('frame focus guard in the panes (RFC 11.3)', () => {
     vi.spyOn(frame.contentWindow!, 'focus').mockImplementation(() => frame.dispatchEvent(new FocusEvent('focus')));
     expect(segments.focusIframe('1')).toBe(true);
     expect(focused).toHaveBeenCalledWith('1');
+  });
+
+  it('line feed content takes no pointer until a press on it: the press focuses it and forwards the click; wheel still scrolls', async () => {
+    const { SegmentManager } = await import('../src/segment-manager');
+    const { createMockTerminal, createRoot } = await import('./protocol/mock-terminal');
+    const term = createMockTerminal();
+    const root = createRoot();
+    const segments = new SegmentManager(root);
+    segments.init(term);
+    const focused = vi.fn();
+    segments.onIframeFocused = focused;
+    const frame = document.createElement('iframe');
+    segments.insertIframe('1', frame, 2);
+    const screen = root.querySelector('.xterm-screen')!;
+    const shield = frame.parentElement!.querySelector('[data-termpaper-shield]') as HTMLElement;
+    expect(shield).not.toBeNull();
+    expect(shield.style.display).not.toBe('none');
+    // The wheel over unfocused content scrolls the terminal: it reaches the terminal's screen.
+    const wheel = vi.fn();
+    screen.addEventListener('wheel', wheel);
+    shield.dispatchEvent(new Event('wheel', { bubbles: true }));
+    expect(wheel).toHaveBeenCalledTimes(1);
+    // The parent-side press is the grant: the frame gets the keyboard and the click, the terminal neither.
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+    vi.spyOn(frame, 'focus').mockImplementation(() => frame.dispatchEvent(new FocusEvent('focus')));
+    const below = vi.fn();
+    screen.addEventListener('mousedown', below);
+    screen.addEventListener('pointerdown', below);
+    shield.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 6 }));
+    shield.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 6 }));
+    expect(focused).toHaveBeenCalledWith('1');
+    expect(shield.style.display).toBe('none');
+    expect(post).toHaveBeenCalledWith({ name: '_click', data: { x: 5, y: 6 } }, '*');
+    expect(below).not.toHaveBeenCalled();
+    // The keyboard went elsewhere: the shield is back.
+    frame.dispatchEvent(new FocusEvent('blur'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(shield.style.display).toBe('');
+    // A file dropped on unfocused content goes to the page, which hands it to its program (drop).
+    const files = [new File(['x'], 'f.txt')];
+    const over = new Event('dragover', { bubbles: true, cancelable: true });
+    shield.dispatchEvent(over);
+    expect(over.defaultPrevented).toBe(true);
+    const drop = Object.assign(new Event('drop', { bubbles: true, cancelable: true }), { dataTransfer: { files } });
+    shield.dispatchEvent(drop);
+    expect(drop.defaultPrevented).toBe(true);
+    expect(post).toHaveBeenLastCalledWith({ name: '_drop', data: files }, '*');
+    // While the page's sound icon is armed, the icon's area lets the click through to the page, and only that.
+    segments.setShieldHole('1', { left: 10, top: 2, width: 20, height: 12 });
+    expect(shield.style.clipPath).toContain('evenodd');
+    segments.setShieldHole('1', null);
+    expect(shield.style.clipPath).toBe('');
+  });
+
+  it('canvas pages: a page focusing itself with nothing focused before gives the keyboard to its pane terminal', async () => {
+    const { attachCanvasMode } = await import('../src/canvas/attach');
+    const { PaneProtocol } = await import('../src/protocol/pane-protocol');
+    const { fakeTerminal } = await import('./canvas/fakes');
+    const terminal = Object.assign(fakeTerminal(), { focus: vi.fn() });
+    const protocol = new PaneProtocol({ writeTerminal: () => {}, writePty: () => {}, metrics: () => ({ rows: 2, cols: 2, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 16, heightPx: 32 }), requestFrame: (fn) => fn(), promptConsent: () => {} });
+    const mode = attachCanvasMode(terminal as never, protocol);
+    const record = mode.handler.host.create('<p>', 8, 8);
+    const frame = record.page!.element as HTMLIFrameElement;
+    frame.dispatchEvent(new FocusEvent('focus'));
+    expect(terminal.focus).toHaveBeenCalledTimes(1);
+    protocol.dispose();
   });
 
   it('canvas pages: the terminal giving a page the keyboard (a press) is let through', async () => {

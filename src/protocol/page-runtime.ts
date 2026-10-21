@@ -44,12 +44,22 @@ window.termpaper = (() => {
 
   document.addEventListener('drop', function(e) {
     e.preventDefault();
-    var files = e.dataTransfer && e.dataTransfer.files;
-    if (!files || files.length === 0) return;
+    deliverDropped(e.dataTransfer && e.dataTransfer.files);
+  });
 
+  // Line feed content without the keyboard is covered by the terminal's shield, which takes the drop
+  // and hands the files on here (RFC 11.3). Only from the terminal: nothing else can post to this.
+  window.addEventListener('message', function(event) {
+    if (event.source !== window.parent) return;
+    var message = event.data || {};
+    if (message.name === '_drop') deliverDropped(message.data);
+  });
+
+  function deliverDropped(files) {
+    if (!files || !files.length) return;
     for (var i = 0; i < files.length; i++) {
       (function(file) {
-        if (file.size > MAX_DROP_SIZE) return;
+        if (!(file instanceof Blob) || file.size > MAX_DROP_SIZE) return;
         var reader = new FileReader();
         reader.onload = function() {
           var result = reader.result;
@@ -66,7 +76,7 @@ window.termpaper = (() => {
         reader.readAsDataURL(file);
       })(files[i]);
     }
-  });
+  }
 
   var api = {
     send(name, data) {
@@ -447,8 +457,36 @@ export const RENDER_RUNTIME = `
 })();
 `;
 
-/** The runtime of line feed content: every page's, plus page render. */
-export const LINE_FEED_RUNTIME = TERMPAPER_RUNTIME + RENDER_RUNTIME;
+/**
+ * Line feed content sees no pointer until a press on it gives it the keyboard
+ * (RFC 11.3): the terminal then sends that press as _click, at the frame's own
+ * pixel, so the first click acts (an input under it takes the focus, a button
+ * is clicked). The events are the page's own, so isTrusted is false: they
+ * unlock no sound. Only from the terminal (the parent window).
+ */
+export const LINE_FEED_CLICK = `
+(function() {
+  window.addEventListener('message', function(event) {
+    if (event.source !== window.parent) return;
+    var message = event.data || {};
+    if (message.name !== '_click' || !message.data) return;
+    var x = Number(message.data.x), y = Number(message.data.y);
+    var target = document.elementFromPoint(x, y);
+    if (!target) return;
+    var init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, view: window };
+    var Pointer = window.PointerEvent || window.MouseEvent;
+    target.dispatchEvent(new Pointer('pointerdown', init));
+    var pressed = target.dispatchEvent(new MouseEvent('mousedown', init));
+    if (pressed && typeof target.focus === 'function') target.focus();
+    target.dispatchEvent(new Pointer('pointerup', init));
+    target.dispatchEvent(new MouseEvent('mouseup', init));
+    target.dispatchEvent(new MouseEvent('click', init));
+  });
+})();
+`;
+
+/** The runtime of line feed content: every page's, plus page render and the forwarded first click. */
+export const LINE_FEED_RUNTIME = TERMPAPER_RUNTIME + RENDER_RUNTIME + LINE_FEED_CLICK;
 
 /**
  * Canvas pages only (RFC 9.10, appendix B.3). termpaper.canvas is a Promise of
