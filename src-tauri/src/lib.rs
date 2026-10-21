@@ -1,5 +1,7 @@
 mod applog;
 mod audio;
+#[cfg(test)]
+mod bench;
 pub mod capture;
 mod cli;
 mod conpty_host;
