@@ -344,7 +344,8 @@ Keys are always exactly 6 characters. Short ids (6.3) are at most 5, so the two 
   - **In one process.** Each rebuild draws a new key from the same PID, so without care one rebuild in 1024 (on Windows) would get its old key back. Programs SHOULD draw again until the new key differs from the old one, as the clients do (B.4).
   - **Across processes.** Two programs collide only when their PIDs are equal modulo `2^pidBits`, which happens across containers and hosts, and then with the probability above.
 - **When one happens,** the second program's opening `sc` restarts the first program's scope (6.2). The first program learns this from its next heartbeat (6.5) and rebuilds with a new key.
-- **The key is not a capability.** It is predictable from the PID. A handshake scope is addressed by its short id (6.3), not its key; an output-only scope by its key, which grants nothing the output could not do by opening a scope of its own.
+- **The key is not a secret.** It is predictable from the PID, and it travels in the program's own output: on its opening `sc`, and on every message of an output-only scope, so a log or recording of that output holds it.
+- **A known key can end a scope.** Output that sends `sc;k=<another program's key>`, with or without `h`, ends that program's scope, live handshake scope included, exactly as the program's own reopening `sc` does (6.2): its items end by their lifetime, and a handshake program hears of it at its next heartbeat (6.5) and rebuilds. The terminal cannot refuse this, since repeating `sc` is how a program rebuilds. It is denial of service only: the new scope's short id goes to stdin, which the output cannot read, so the output gains no access to the program's items. An output-only scope is addressed by its key alone, which grants nothing the output could not do by opening a scope of its own.
 
 ### 6.2 `sc`: opening and ending a scope
 
