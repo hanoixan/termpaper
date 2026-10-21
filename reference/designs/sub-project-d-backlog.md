@@ -49,6 +49,9 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - **Tests**: the real-pages test expects unmapped `PAGE_` names; `Inbox.wait(timeout=0)` never checks the queue (no caller uses 0); the FONT regex hard-codes 570 digits; an un-stopped writer thread in one pipe-terminal test; two lines over 120 characters; the `short_waits` lambda substitutes 1.0 for any timeout; scenario `#` naming looks like a `\u` test but is not.
 - **Self-test**: the main window is built after asset setup (no effect with embedded assets); skipped scenes report `passed: true` (marked `skipped`); the player's `drawn` check is weak (covered by "frames changed").
 
+## From the security audit
+- **Page attribution UI** (RFC 11.3 SHOULD): nothing on screen says which program or output a page came from, so a page from a `cat`'d file and one from the program the user started look alike. Attribute each line feed item and canvas page to its scope and the process that opened it (pane bar, a tooltip on the content's hover controls, or a frame on focus), and reveal it on demand. Needs a design: what to show for output-only scopes and for output with no reader (the PTY's foreground process at `sc` time is the best guess), and where it fits without covering content.
+
 ## Release blockers carried
 - Build and run `clients/c/tests/build.sh` on a POSIX host, and the C header under MSVC (only MinGW was compiled).
 - Replace the vendored xterm.js with a real fork (vendor/xterm/PATCHES.md lists every patch).

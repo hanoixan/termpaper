@@ -882,9 +882,9 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
   - Pages may also use `blob:` URLs for media, and canvas pages for workers.
   - Connections to any host MUST be refused.
 - **What pages can see.** Pages MUST NOT be able to read the terminal's buffer, its other content, or other canvases.
-- **Consent.** Consent is required (6.7). A terminal that grants it always, by default, SHOULD make the setting easy to find.
+- **Consent.** Consent is required (6.7). A terminal SHOULD NOT grant it always by default: by default it SHOULD ask, as Termpaper does (11.2). A terminal that can grant it always SHOULD make the setting easy to find, and SHOULD say what turning it on lets output do.
 - **Sound.** A terminal SHOULD keep every page silent until the user interacts with it (9.10), so output cannot make noise on its own.
-- **Imitated text.** Canvas address mode lets output imitate other text, for instance a fake prompt drawn in a custom font. Copying from the screen always yields the real text. Terminals SHOULD let the user reveal the plain text of bound cells.
+- **Imitated text.** Canvas address mode lets output imitate other text, for instance a fake prompt drawn in a custom font. Copying from the screen always yields the real text. Terminals SHOULD let the user reveal the plain text of bound cells (11.3).
 - **Limits.** Terminals SHOULD enforce:
   - canvas size (4096 × 4096);
   - assembled payloads (10 MiB) and blobs (256 MiB), counted after decompression, which MUST stop at the limit (3.3, 3.5);
@@ -914,6 +914,39 @@ Then the shell reads the reply as typed input. Readline takes SOH as Ctrl+A and 
 The program finds out at its next heartbeat, at most 3 seconds later (6.5): every message the output sent under its short id is in the terminal's hash and not in the program's, so the hashes differ, and the program rebuilds under a new random short id, which ends what was shown. A page's reaction to a forged `x` is not undone by the rebuild. Programs whose pages act on `x` in ways that matter SHOULD treat `x` as no more trusted than the PTY's output. A miss changes nothing the user can see, though guesses sent as `hb` rather than `sc;…;x` are each answered with a lapsed `hr` (6.5), filling stdin with inert replies.
 
 A terminal MUST NOT write any other reply that echoes text the output chose. An extension that adds a key echoed into stdin MUST give it a grammar as narrow as these, and a message that fails it MUST get no reply.
+
+### 11.2 Consent and untrusted output
+
+Termpaper asks by default: the first program to open a scope in a pane shows a consent bar, and nothing displays until the user clicks **Allow** ("Always allow content from programs" is off). The answer holds for the pane until it closes: after **Allow**, later output in that pane displays without asking, and after **Deny** none does. A terminal MAY ask again for each program; it MUST NOT treat silence as consent (6.7).
+
+When consent is granted always, or for a pane, it is granted to the output, not to a program the user chose. Then:
+- **Untrusted output runs scripts.** Output that sends 1338 messages need not come from a program the user trusts: a file shown with `cat`, a page fetched with `curl`, a commit message, a package's build log, or a remote server over SSH can open a scope and show line feed content or canvas pages. Their JavaScript runs, inside the sandbox and content policy above: it reaches no network, no other page and nothing of the terminal's, but it has the CPU, the rows it is given and the user's eye.
+- **Pages keep running when not visible.** A live page runs, though the webview may throttle it, while it is scrolled out of view, in an inactive tab, or in a minimized window, and a canvas page runs while none of its cells is on screen. It costs CPU, memory and battery until it ends (its scope ends or lapses, a prompt mark ends an output-only scope (9.8), the user closes it, or a terminal limit forces it). Output from `cat` therefore runs until the shell's prompt returns; output from a stream that does not end (`tail -f`, a remote session) keeps its pages running. A terminal MAY throttle or pause pages it is not showing; Termpaper limits live canvases (8 per pane, 11) but does not pause live pages.
+- **What is gained by asking.** With the default, a pane that never ran a program the user allowed shows nothing from such output: its messages are ignored (6.7) and the user sees the fallback text.
+
+### 11.3 Spoofing
+
+A page draws whatever it likes inside the rows or cells it is given, and output can put those rows and cells over text the user trusts:
+- **Painting over text.** A canvas drawn in a run, or line feed content placed after a cursor move, can cover a URL, a file name, a command's real output or the shell's prompt with a picture of other text. Copying yields the real text (10), and terminals SHOULD let the user reveal it (11).
+- **Posing as a prompt.** Line feed content can look like a `sudo` password prompt, a login form or the shell's own line. If it took the keyboard when it loaded, the user's next keys, a password among them, would go to the page and from it, by `x`, to whatever program holds the scope. A terminal MUST NOT give a page keyboard focus when it loads, or because a program or page asks: only when the user clicks it, presses on one of its interactive cells (9.11), or moves to it with a key the terminal defines. Termpaper does so (B.3). Terminals SHOULD show which input target has the keyboard, and SHOULD let the user see what is a page and what is text.
+- **No attribution.** Nothing on screen says which program, or which output, a page came from: a page from a `cat`'d file and one from the program the user started look alike. Terminals SHOULD attribute each page to its scope and the process that opened it (for instance in a tooltip, a frame, or the pane's bar), and SHOULD reveal it on demand. Termpaper does not yet.
+
+### 11.4 The blob cache token
+
+The `bc` token (6.2) is the only key to a program's blob cache, and it is written in clear to the program's output, in every handshake `sc`. Anything that records the raw output stream records it: `script`, asciinema, a terminal or multiplexer that logs or replays the raw stream, or a CI log. With the token, a program in the same pane, for as long as the pane holds the cache, can:
+- open a handshake scope with it and read the `sr`'s `bh`, the hashes of the blobs held (6.3), whatever the pane's consent: `sr` is sent under `n` and `p` too. Each hash is the first 16 bytes of the blob's SHA-256 (9.9), so a reader can confirm a guess of what the user viewed (a known picture, a known video), though not recover the bytes from the hash;
+- with consent, send `bl` by reference to a canvas of its own, so that its page receives the blob itself and can send its contents back by `x`.
+
+The token is good only in the pane that holds the cache (9.9), so a token from a recording made elsewhere names nothing. Programs SHOULD choose a fresh token per process, as the clients do (B.4), and SHOULD NOT use `bc` for blobs the user would not want another program in the same pane to see. A terminal MUST NOT list one token's blobs, or deliver them, to a scope opened with another (6.2).
+
+### 11.5 Replayed recordings
+
+A recording of a session (`script`, asciinema, a saved log) holds every 1338 message the session's programs sent: their `sc` keys and `bc` tokens, their pages, their blobs. Replaying it into a terminal with this protocol (`cat typescript`, `asciinema play`) sends those messages again:
+- with consent, the recorded pages show and run their scripts again, as untrusted output does (11.2);
+- each handshake `sc` is answered with an `sr`, written into the PTY for whatever reads it, usually the shell (11.1). A replayed `sc` with `bc`, in a pane that still holds that cache, is answered with the `bh` of its blobs;
+- the replay's scopes have no program, so their heartbeats never come and they lapse in 6 seconds (6.6), and its output-only scopes end at the next prompt mark (9.8).
+
+Tools that replay sessions SHOULD strip or neutralise OSC 1338 unless the user asks for it, and a user replaying a recording SHOULD do so where content is not always allowed.
 
 ## 12. IANA considerations
 
