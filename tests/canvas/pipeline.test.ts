@@ -19,7 +19,7 @@ function pane(placeholder = false) {
     metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 17, dpr: 1, widthPx: 640, heightPx: 408 }),
     requestFrame: (fn) => fn(),
     promptConsent: vi.fn(),
-  });
+  }, undefined, 'y'); // consent granted: content shows
   const { factory, pages } = fakeFactory(placeholder);
   const mode = attachCanvasMode(term, protocol, factory);
   return { term, protocol, mode, pages, container };

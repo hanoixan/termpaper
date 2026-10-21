@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { showConsentBar } from '../src/consent-prompt';
+import { carryConsent, showConsentBar, takeCarriedConsent } from '../src/consent-prompt';
 import { PaneProtocol } from '../src/protocol/pane-protocol';
 import { parseSettings } from '../src/settings';
 
@@ -63,6 +63,49 @@ describe('consent bar on a pane', () => {
     t.protocol.setConsent('y');
     expect(t.bars()).toHaveLength(0);
     t.protocol.dispose();
+  });
+});
+
+describe('a pane protocol made without a consent', () => {
+  it('asks: consent is pending until the user or the setting says otherwise (RFC 6.7)', () => {
+    const protocol = new PaneProtocol({ writeTerminal: () => {}, writePty: () => {}, metrics: () => ({ rows: 1, cols: 1, cellWidth: 1, cellHeight: 1, dpr: 1, widthPx: 1, heightPx: 1 }), requestFrame: (fn) => fn(), promptConsent: () => {} });
+    expect(protocol.scopes.consent).toBe('p');
+    protocol.dispose();
+  });
+});
+
+describe('consent carried to another window with its pane (a tab torn off)', () => {
+  const io = () => ({ writeTerminal: () => {}, writePty: () => {}, metrics: () => ({ rows: 1, cols: 1, cellWidth: 1, cellHeight: 1, dpr: 1, widthPx: 1, heightPx: 1 }), requestFrame: (fn: () => void) => fn(), promptConsent: vi.fn() });
+
+  it('carries the user’s Allow or Deny, never what only the setting gave', () => {
+    const asked = new PaneProtocol(io(), undefined, 'p');
+    expect(asked.userConsent()).toBeNull();
+    asked.setConsent('y');
+    expect(asked.userConsent()).toBe('y');
+    const denied = new PaneProtocol(io(), undefined, 'p');
+    denied.setConsent('n');
+    expect(denied.userConsent()).toBe('n');
+    expect(new PaneProtocol(io(), undefined, 'y').userConsent()).toBeNull(); // the setting's, not the user's
+  });
+
+  it('is taken once by the window that adopts the pane, which then does not ask again', () => {
+    const storage = new Map<string, string>();
+    const store = { setItem: (k: string, v: string) => storage.set(k, v), getItem: (k: string) => storage.get(k) ?? null, removeItem: (k: string) => storage.delete(k) };
+    carryConsent(store, 'sess', 'y');
+    expect(takeCarriedConsent(store, 'sess')).toBe('y');
+    expect(takeCarriedConsent(store, 'sess')).toBeNull();
+    carryConsent(store, 'sess', null);
+    expect(takeCarriedConsent(store, 'sess')).toBeNull();
+    store.setItem('pane-consent-sess', 'maybe');
+    expect(takeCarriedConsent(store, 'sess')).toBeNull();
+
+    const adopted = new PaneProtocol(io(), undefined, 'p');
+    adopted.setConsent('y');
+    const prompt = vi.fn();
+    (adopted as unknown as { io: { promptConsent: () => void } }).io.promptConsent = prompt;
+    adopted.feed(new TextEncoder().encode('\x1b]1338;sc;k=AAAAAA\x07'));
+    expect(prompt).not.toHaveBeenCalled();
+    expect(adopted.scopes.consent).toBe('y');
   });
 });
 

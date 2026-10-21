@@ -21,7 +21,7 @@ describe('examples/hello-world.tans', () => {
       metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 17, dpr: 1, widthPx: 640, heightPx: 408 }),
       requestFrame: (fn) => fn(),
       promptConsent: vi.fn(),
-    });
+    }, undefined, 'y'); // consent granted: content shows
     protocol.addHandler(new LineFeedHandler(segments, protocol));
     protocol.feed(readFileSync(resolve(__dirname, '..', '..', 'examples', 'hello-world.tans')));
     expect(root.querySelectorAll('iframe')).toHaveLength(1);

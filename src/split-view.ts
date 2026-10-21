@@ -89,6 +89,8 @@ export interface LeafOptions {
   cwd?: string | null;
   /** Serialized buffer from the last session, written above the new prompt. */
   scrollback?: string | null;
+  /** The user's Allow or Deny, carried with a pane torn off from another window: not asked again. */
+  consent?: 'y' | 'n' | null;
 }
 
 export interface SpawnedSession {
@@ -371,6 +373,7 @@ export class SplitViewTree {
           realClock,
           getSettings().alwaysAllowContent ? 'y' : 'p',
         );
+        if (opts.consent) protocol.setConsent(opts.consent);
         // Spec 3: rows l=r items leave, deleted at the next prompt mark where the pane's shell allows it.
         const collapse = new RowCollapse(terminal, {
           allowed: () => collapseAllowed(shellKind(leafRef ? leafRef.shellPath : shellPath, ON_WINDOWS)),

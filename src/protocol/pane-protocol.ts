@@ -100,7 +100,7 @@ export class PaneProtocol implements HandlerContext {
   private disposed = false;
 
   /** `shortIds`: random (RFC 6.3) unless a test passes its own. */
-  constructor(private io: PaneIO, private clock: Clock = realClock, consent: Consent = 'y', shortIds?: ShortIdSource) {
+  constructor(private io: PaneIO, private clock: Clock = realClock, consent: Consent = 'p', shortIds?: ShortIdSource) {
     this.scopes = new ScopeRegistry(consent, (scope, reason) => this.scopeEnded(scope, reason), shortIds);
   }
 
@@ -123,6 +123,12 @@ export class PaneProtocol implements HandlerContext {
         if (scope) this.send('mr', [['h', change.h], ['k', change.k], ...change.values], null, scope);
       }
     });
+  }
+
+  /** The user's own Allow or Deny for this pane, to carry with it to another window; null if only the setting decided. */
+  userConsent(): 'y' | 'n' | null {
+    if (this.allowedByUser) return 'y';
+    return this.scopes.consent === 'n' ? 'n' : null;
   }
 
   /** The user's choice in the consent bar (or a test's). */

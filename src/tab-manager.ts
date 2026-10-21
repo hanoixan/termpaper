@@ -13,6 +13,7 @@ import { getSettings } from './settings';
 import { listShells } from './shell-picker';
 import { tabLabel, tabTooltipRows } from './titles';
 import { saveContent } from './protocol/handlers/line-feed';
+import { carryConsent, takeCarriedConsent } from './consent-prompt';
 
 export type NewButtonMode = 'tab' | 'window';
 
@@ -123,6 +124,11 @@ export class TabManager {
       }
     } catch (e) {
       console.warn('[TAB] No pane details for adopted session:', e);
+    }
+    try {
+      opts.consent = takeCarriedConsent(localStorage, sessionId);
+    } catch {
+      // No storage: the pane asks again, as a new one does.
     }
     this._setupTab(sessionId, shellName, (tree, container) => {
       tree.createLeaf(sessionId, container, shellPath, opts);
@@ -444,6 +450,8 @@ export class TabManager {
     if (primaryLeaf) {
       const iframeState = primaryLeaf.lineFeed.exportState();
       if (iframeState.length > 0) saveContent(localStorage, `iframe-state-${sessionId}`, iframeState);
+      // The user's Allow or Deny goes with the pane: the adopting window does not ask again.
+      carryConsent(localStorage, sessionId, primaryLeaf.protocol.userConsent());
     }
 
     // Close all split sessions except the primary one

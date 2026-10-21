@@ -39,3 +39,18 @@ export function showConsentBar(container: HTMLElement, choose: (consent: 'y' | '
   container.appendChild(bar);
   return remove;
 }
+
+const carriedKey = (sessionId: string) => `pane-consent-${sessionId}`;
+
+/** A pane torn off to another window keeps the user's Allow or Deny (`null`: nothing to carry). */
+export function carryConsent(storage: Pick<Storage, 'setItem' | 'removeItem'>, sessionId: string, consent: 'y' | 'n' | null): void {
+  if (consent) storage.setItem(carriedKey(sessionId), consent);
+  else storage.removeItem(carriedKey(sessionId));
+}
+
+/** The consent a torn-off pane carried, taken once by the window that adopts it. */
+export function takeCarriedConsent(storage: Pick<Storage, 'getItem' | 'removeItem'>, sessionId: string): 'y' | 'n' | null {
+  const value = storage.getItem(carriedKey(sessionId));
+  storage.removeItem(carriedKey(sessionId));
+  return value === 'y' || value === 'n' ? value : null;
+}

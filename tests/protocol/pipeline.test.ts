@@ -20,7 +20,7 @@ function pane() {
     metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 17, dpr: 1, widthPx: 640, heightPx: 408 }),
     requestFrame: (fn) => fn(),
     promptConsent: vi.fn(),
-  });
+  }, undefined, 'y'); // consent granted: content shows
   protocol.addHandler(new LineFeedHandler(segments, protocol));
   return { protocol, root, pty, text };
 }
@@ -70,7 +70,7 @@ function queuedPane() {
     metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 17, dpr: 1, widthPx: 640, heightPx: 408 }),
     requestFrame: (fn) => fn(),
     promptConsent: vi.fn(),
-  });
+  }, undefined, 'y'); // consent granted: content shows
   protocol.addHandler(new LineFeedHandler(segments, protocol));
   return { protocol, root, term };
 }
