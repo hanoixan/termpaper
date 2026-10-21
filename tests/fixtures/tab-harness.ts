@@ -6,6 +6,7 @@
  */
 import { vi } from 'vitest';
 import { SplitViewTree } from '../../src/split-view';
+import { markExited } from '../../src/process-exit';
 import type { LeafOptions, SplitNode, ViewLeaf, ViewNode } from '../../src/split-view';
 import { normalizeSizes } from '../../src/layout';
 import type { LayoutNode } from '../../src/layout';
@@ -30,6 +31,9 @@ export interface FakeLeaf extends ViewLeaf {
 export const made: FakeLeaf[] = [];
 
 export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: string | null = null): FakeLeaf {
+  // As createLeaf does: a pane with no process takes no input.
+  if (opts.failed) markExited(sessionId);
+  if (opts.exited) markExited(sessionId, opts.exited.code);
   const container = document.createElement('div');
   const written: string[] = [];
   const leaf = {

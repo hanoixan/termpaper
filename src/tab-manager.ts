@@ -12,7 +12,7 @@ import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-dra
 import { getSettings } from './settings';
 import { listShells } from './shell-picker';
 import { tabLabel, tabTooltipRows } from './titles';
-import { exitCode, paneExited } from './process-exit';
+import { exitCode, markExited, paneExited } from './process-exit';
 import { carriedOptions, carryTab, liveSessions, parseTearOff } from './tear-off';
 import type { TearOffPayload } from './tear-off';
 import type { PaneSession } from './failed-pane';
@@ -21,6 +21,9 @@ export type NewButtonMode = 'tab' | 'window';
 
 /** A pane whose session still runs: not a placeholder, and its process has not exited. */
 const isLive = (leaf: ViewLeaf) => !leaf.failed && exitCode(leaf.sessionId) === undefined;
+
+/** How long a tear-off waits for xterm to parse what a pane already has. */
+const PARSE_WAIT_MS = 500;
 
 /**
  * Point the shared shell dropdown at the + (new tab) or [+] (new window)
@@ -518,13 +521,14 @@ export class TabManager {
   async tearOffTab(tabId: string, screenX: number, screenY: number, anchor: TearOffAnchor): Promise<void> {
     const first = this.tabs.get(tabId);
     if (!first) return;
-    await this.releaseAndDrain(tabId, first.viewTree.getAllLeaves().filter(isLive).map((leaf) => leaf.sessionId));
+    const released = first.viewTree.getAllLeaves().filter(isLive).map((leaf) => leaf.sessionId);
+    await this.releaseAndDrain(tabId, released);
     // An exit that came before the hold has been applied: a pane exited 0 has closed (maybe the tab
     // with it), one exited otherwise goes as exited.
     const tab = this.tabs.get(tabId);
     if (!tab) return;
     const wasLastTab = this.tabs.size === 1;
-    const token = await this.offerTab(tab);
+    const token = await this.offerTab(tab, released);
     if (!token) return;
     this.detachTab(tabId);
 
@@ -537,25 +541,32 @@ export class TabManager {
   }
 
   /**
-   * Offer tab `tab` (its sessions released) for a window to claim; its token.
-   * Null if it cannot be: it stays, its sessions this window's again, and what
-   * they held comes here.
+   * Offer tab `tab` for a window to claim; its token. Null if it cannot be:
+   * it stays, the `released` sessions this window's again, and what they held comes here.
    */
-  private async offerTab(tab: TabSession): Promise<string | null> {
+  private async offerTab(tab: TabSession, released: string[]): Promise<string | null> {
     const layout = this.tabLayout(tab);
-    if (!layout) return null;
+    if (!layout) {
+      this.takeBack(released);
+      return null;
+    }
     const leaves = tab.viewTree.getAllLeaves();
     const live = leaves.filter(isLive).map((leaf) => leaf.sessionId);
     try {
       return await invoke<string>('offer_tab', { payload: JSON.stringify(carryTab(layout, leaves)), sessionIds: live });
     } catch (e) {
       console.warn('[TAB] Could not tear off the tab:', e);
-      for (const sessionId of live) {
-        invoke('adopt_session', { sessionId })
-          .then(() => invoke('start_session_output', { sessionId }))
-          .catch(() => {});
-      }
+      this.takeBack(released);
       return null;
+    }
+  }
+
+  /** Sessions released for a tear-off that did not happen: this window's again, with what they held. */
+  private takeBack(sessions: string[]): void {
+    for (const sessionId of sessions) {
+      invoke('adopt_session', { sessionId })
+        .then(() => invoke('start_session_output', { sessionId }))
+        .catch(() => {});
     }
   }
 
@@ -605,11 +616,16 @@ export class TabManager {
    */
   private async releaseAndDrain(tabId: string, sessions: string[]): Promise<void> {
     const marks = sessions.map((sessionId) => this.untilHeld(sessionId));
-    await Promise.all(sessions.map((sessionId) => invoke('release_session', { sessionId }).catch(() => {})));
+    await Promise.all(sessions.map((sessionId) => invoke('release_session', { sessionId }).catch(() => {
+      // Gone: its child exited just before (its exit, on its way here, may still bring the code).
+      // No mark will come, and it goes as exited.
+      if (exitCode(sessionId) === undefined) markExited(sessionId);
+      this.routeHeld(sessionId);
+    })));
     await Promise.all(marks);
     // Bounded: a pane closing as it exits 0 disposes its terminal, which then never answers.
     const parsed = (leaf: ViewLeaf) => new Promise<void>((resolve) => {
-      setTimeout(resolve, this.heldWaitMs);
+      setTimeout(resolve, PARSE_WAIT_MS);
       leaf.terminal.write('', resolve);
     });
     await Promise.all((this.tabs.get(tabId)?.viewTree.getAllLeaves() ?? []).map(parsed));

@@ -30,7 +30,7 @@ import { appendAudioSection } from './audio/menu';
 import { getWindowAudio } from './audio/window-audio';
 import { getAudioPages } from './audio/pages';
 import { focusedFrameOf } from './frame-focus';
-import { hasExited, markExited } from './process-exit';
+import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 
@@ -1468,4 +1468,5 @@ export function disposeLeafParts(leaf: ViewLeaf): void {
   leaf.segmentManager.dispose();
   leaf.terminal.dispose();
   leaf.container.remove();
+  forgetExited(leaf.sessionId);
 }

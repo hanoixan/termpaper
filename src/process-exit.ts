@@ -13,6 +13,11 @@ export function hasExited(sessionId: string): boolean {
   return exited.has(sessionId);
 }
 
+/** Its pane is gone: nothing more is asked about the session. */
+export function forgetExited(sessionId: string): void {
+  exited.delete(sessionId);
+}
+
 /** How a session's process exited: its code, null if unknown, undefined if it has not. */
 export function exitCode(sessionId: string): number | null | undefined {
   return exited.get(sessionId);

@@ -8,6 +8,8 @@ const offers = new Map<string, { payload: string; sessions: string[] }>();
 let offerFails = false;
 /** What the app does as a session is released: by default, mark its output held at once. */
 let onRelease: (sessionId: string) => void = () => {};
+/** Sessions release_session says are gone (their child exited just before). */
+const releaseFails = new Set<string>();
 let retargetOk = true;
 const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
   calls.push({ cmd, args });
@@ -24,7 +26,10 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promis
     return claim;
   }
   if (cmd === 'retarget_tab') return retargetOk;
-  if (cmd === 'release_session') setTimeout(() => onRelease(args!.sessionId as string), 0);
+  if (cmd === 'release_session') {
+    if (releaseFails.has(args!.sessionId as string)) throw `Session not found: ${args!.sessionId}`;
+    setTimeout(() => onRelease(args!.sessionId as string), 0);
+  }
   return null;
 });
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
@@ -50,10 +55,10 @@ import { SerializeAddon } from '@xterm/addon-serialize';
 import { TabManager } from '../src/tab-manager';
 import { carryPane, liveSessions, parseTearOff, serializeForMove } from '../src/tear-off';
 import type { TearOffPayload } from '../src/tear-off';
-import { leafStartup } from '../src/split-view';
+import { SplitViewTree, disposeLeafParts, leafStartup } from '../src/split-view';
 import { paneExited, hasExited } from '../src/process-exit';
 import { exitNotice } from '../src/process-exit';
-import { built, installFakeTree, made, rowLayout, setUpPage } from './fixtures/tab-harness';
+import { built, fakeLeaf, installFakeTree, made, rowLayout, setUpPage } from './fixtures/tab-harness';
 import type { FakeLeaf } from './fixtures/tab-harness';
 
 const still = { rows: 3, still: 'data:image/png;base64,iVBORw0KGgo=' };
@@ -116,6 +121,16 @@ describe('a torn-off tab\'s payload', () => {
   });
 });
 
+describe('a pane whose process exited', () => {
+  it('is forgotten as exited once the pane is gone', () => {
+    const leaf = fakeLeaf('gone-session');
+    paneExited(leaf, 3, () => {});
+    expect(hasExited('gone-session')).toBe(true);
+    disposeLeafParts(leaf);
+    expect(hasExited('gone-session')).toBe(false);
+  });
+});
+
 describe('a carried pane, opened in its new window', () => {
   it('shows its buffer as it was, then takes its session\'s held and live output', () => {
     expect(leafStartup({ carriedScrollback: 'buf' })).toEqual({ write: ['buf'], startOutput: true });
@@ -149,6 +164,7 @@ describe('tearing off a tab', () => {
     document.body.append(root2, bar2);
     target = new TabManager(root2, bar2);
     onRelease = (id) => source.routeHeld(id);
+    releaseFails.clear();
   });
 
   async function threePaneTab(): Promise<FakeLeaf[]> {
@@ -253,6 +269,15 @@ describe('tearing off a tab', () => {
     expect(opened).toEqual([]);
   });
 
+  it('that has no layout to offer stays in its window, its sessions taken back', async () => {
+    const leaves = await threePaneTab();
+    vi.spyOn(SplitViewTree.prototype, 'captureLayout').mockReturnValueOnce(null);
+    await source.tearOffTab(tabIds()[1], 500, 300, { x: 0, y: 0 });
+    expect(calls.some((c) => c.cmd === 'offer_tab')).toBe(false);
+    expect(calls.filter((c) => c.cmd === 'adopt_session').map((c) => c.args!.sessionId).sort()).toEqual(leaves.map((l) => l.sessionId).sort());
+    expect(source.tabCount).toBe(2);
+  });
+
   it('that cannot be offered stays in its window, its sessions taken back', async () => {
     const leaves = await threePaneTab();
     offerFails = true;
@@ -298,6 +323,18 @@ describe('tearing off a tab', () => {
       expect(offer.sessionIds).not.toContain(leaves[2].sessionId);
       const payload = JSON.parse(offer.payload as string);
       expect(payload.panes[leaves[2].sessionId].exited).toEqual({ code: 4, notice: exitNotice(4) });
+    });
+
+    it('except one whose session is already gone, which goes as exited without waiting', async () => {
+      const leaves = await threePaneTab();
+      releaseFails.add(leaves[1].sessionId);
+      source.heldWaitMs = 5000;
+      const started = performance.now();
+      await tearOffAccepted();
+      expect(performance.now() - started).toBeLessThan(1000);
+      const offer = calls.find((c) => c.cmd === 'offer_tab')!.args!;
+      expect(offer.sessionIds).not.toContain(leaves[1].sessionId);
+      expect(JSON.parse(offer.payload as string).panes[leaves[1].sessionId].exited).toEqual({ code: null, notice: exitNotice(null) });
     });
 
     it('or, if a mark does not come, goes on after a while and says so', async () => {
