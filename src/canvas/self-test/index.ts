@@ -90,6 +90,9 @@ export const SUITES: Record<string, Scene[]> = {
   ],
 };
 
+/** The scene runScenes is running, for the violations a run reports. */
+let running = '';
+
 /** How long one scene may take before it is recorded as failed, so a hung scene cannot stall the run. */
 export const SCENE_TIMEOUT_MS = 15000;
 
@@ -108,25 +111,55 @@ export async function runScenes(
     const timedOut = new Promise<SceneResult>((resolve) => {
       timer = setTimeout(() => resolve({ name: scene.name, passed: false, detail: `timed out after ${timeoutMs} ms` }), timeoutMs);
     });
+    running = scene.name;
     try {
       results.push(await Promise.race([scene.run(), timedOut]));
     } catch (err) {
       results.push({ name: scene.name, passed: false, detail: String(err) });
     } finally {
       clearTimeout(timer);
+      running = '';
     }
   }
   return { passed: results.some((r) => !r.skipped) && results.every((r) => r.passed), results };
+}
+
+export interface CspViolation {
+  /** The scene that was running ('' between scenes). */
+  scene: string;
+  directive: string;
+  blocked: string;
+  source: string;
+  disposition: string;
+}
+
+/**
+ * Record the content policy violations of `doc` (the app's own document; pages' violations stay in
+ * their frames) until the returned function is called, which returns them. A self-test run reports
+ * them, so a policy that blocks something the app needs shows up next to the scenes.
+ */
+export function watchCspViolations(doc: Document): () => CspViolation[] {
+  const seen: CspViolation[] = [];
+  const record = (e: Event) => {
+    const v = e as SecurityPolicyViolationEvent;
+    seen.push({ scene: running, directive: v.effectiveDirective, blocked: v.blockedURI, source: v.sourceFile, disposition: v.disposition });
+  };
+  doc.addEventListener('securitypolicyviolation', record);
+  return () => {
+    doc.removeEventListener('securitypolicyviolation', record);
+    return seen;
+  };
 }
 
 /** Run a suite in this window, write the report and exit (src-tauri finish_self_test). */
 export async function runSelfTest(suite: string, realInput = false): Promise<void> {
   let passed = false;
   let report: string;
+  const violations = watchCspViolations(document);
   try {
     const run = await runScenes(SUITES[suite] ?? [], SCENE_TIMEOUT_MS, realInput);
     passed = run.passed;
-    report = JSON.stringify({ suite, passed, realInput, results: run.results }, null, 2);
+    report = JSON.stringify({ suite, passed, realInput, results: run.results, cspViolations: violations() }, null, 2);
   } catch (err) {
     report = JSON.stringify({ suite, passed: false, error: String(err), results: [] }, null, 2);
   }

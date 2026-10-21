@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { runScenes, Scene, SUITES } from '../../src/canvas/self-test/index';
+import { runScenes, Scene, SUITES, watchCspViolations } from '../../src/canvas/self-test/index';
 
 describe('runScenes', () => {
   it('passes only when every scene passes, and records a throwing scene as failed, by its registered name', async () => {
@@ -115,5 +115,18 @@ describe('runSelfTest', () => {
     await runSelfTest('nosuch');
     expect(calls).toHaveLength(2);
     expect(calls[1][1].passed).toBe(false);
+  });
+});
+
+describe('watchCspViolations', () => {
+  it('records the main document\'s content policy violations until stopped', () => {
+    const stop = watchCspViolations(document);
+    const event = Object.assign(new Event('securitypolicyviolation'), {
+      effectiveDirective: 'img-src', blockedURI: 'https://example.com/x.png', sourceFile: 'app.js', disposition: 'enforce',
+    });
+    document.dispatchEvent(event);
+    const seen = stop();
+    document.dispatchEvent(event);
+    expect(seen).toEqual([{ scene: '', directive: 'img-src', blocked: 'https://example.com/x.png', source: 'app.js', disposition: 'enforce' }]);
   });
 });
