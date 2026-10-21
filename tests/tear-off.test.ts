@@ -286,6 +286,8 @@ describe('tearing off a tab', () => {
     expect(calls.filter((c) => c.cmd === 'adopt_session').map((c) => c.args!.sessionId).sort()).toEqual(leaves.map((l) => l.sessionId).sort());
     expect(calls.filter((c) => c.cmd === 'close_session')).toEqual([]);
     expect(emitted.some((e) => e.event === 'tab-drop')).toBe(false);
+    // Each pane takes its output again, through a channel of its own, what was held first.
+    await vi.waitFor(() => expect(leaves.every((l) => vi.mocked(l.startOutput).mock.calls.length === 1)).toBe(true));
   });
 
   describe("waits until each session's output before the hold has arrived", () => {

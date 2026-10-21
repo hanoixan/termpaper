@@ -2,7 +2,6 @@ use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, Master
 use base64::Engine;
 use std::io::{Read, Write};
 use std::time::Duration;
-use tauri::Emitter;
 
 use crate::echo_strip::EchoStripper;
 
@@ -182,7 +181,7 @@ pub fn read_loop(
     on_exit: impl FnOnce() + Send + 'static,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        let mut buf = [0u8; 8192];
+        let mut buf = vec![0u8; crate::session::READ_CHUNK];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
@@ -367,56 +366,46 @@ pub fn watch(
     })
 }
 
-/// The window labelled `label`, or every window for None.
-pub fn target_of(label: Option<&str>) -> tauri::EventTarget {
-    match label {
-        Some(label) => tauri::EventTarget::webview_window(label),
-        None => tauri::EventTarget::Any,
+/// What the window is sent for `out`, through its channel: output as raw
+/// bytes (one copy, no JSON), the rest as small JSON objects the window tells
+/// apart from them (`{"foreground": pgid}`, `{"held": true}`, `{"exit": code}`).
+pub fn channel_message(out: crate::session::Out) -> tauri::ipc::InvokeResponseBody {
+    use crate::session::Out;
+    use tauri::ipc::InvokeResponseBody::{Json, Raw};
+    match out {
+        Out::Data(data) => Raw(data),
+        Out::Foreground(pgid) => Json(serde_json::json!({ "foreground": pgid }).to_string()),
+        Out::Held => Json(serde_json::json!({ "held": true }).to_string()),
+        Out::Exit(code) => Json(serde_json::json!({ "exit": code }).to_string()),
     }
 }
 
-/// Sends session `session_id`'s output as `pty-output`, its exit as
-/// `pty-exit` (with the exit code, null if unknown), a new foreground group as
-/// `foreground-changed`, and the end of its output before a move as `pty-held`, to a window.
-pub fn emitter(app_handle: tauri::AppHandle, session_id: String) -> crate::session::Emit {
-    use crate::session::Out;
-    std::sync::Arc::new(move |label: Option<&str>, out: Out| {
-        let _ = match out {
-            Out::Data(data) => app_handle.emit_to(
-                target_of(label),
-                "pty-output",
-                serde_json::json!({ "session_id": session_id, "data": data }),
-            ),
-            Out::Foreground(pgid) => app_handle.emit_to(
-                target_of(label),
-                "foreground-changed",
-                serde_json::json!({ "session_id": session_id, "pgid": pgid }),
-            ),
-            Out::Held => app_handle.emit_to(target_of(label), "pty-held", serde_json::json!({ "session_id": session_id })),
-            Out::Exit(code) => app_handle.emit_to(
-                target_of(label),
-                "pty-exit",
-                serde_json::json!({ "session_id": session_id, "code": code }),
-            ),
-        };
+/// Sends a session's output, its exit (with the exit code, null if unknown),
+/// a new foreground group, and the end of its output before a move, through
+/// the channel of the window showing it, in order.
+pub fn channel_emitter(channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>) -> crate::session::Emit {
+    std::sync::Arc::new(move |_label: Option<&str>, out| {
+        let _ = channel.send(channel_message(out));
     })
 }
 
-/// Starts emitting a session's `pty-output`, and `pty-exit` when its child
-/// exits, to the window it belongs to (which changes when another window
-/// adopts it; while it moves they are held, see `SessionManager::flush`).
-/// False if already started.
+/// Starts sending a session's output, and its exit when its child exits,
+/// through `emit` (the window's channel, `epoch`); while it moves to another
+/// window they are held, see `SessionManager::flush`. False if already started.
 pub fn start_session(
     app_handle: tauri::AppHandle,
     manager: &crate::session::SessionManager,
     session_id: String,
+    emit: crate::session::Emit,
+    epoch: u64,
 ) -> Result<bool, String> {
     #[cfg(unix)]
     let (sid, ah) = (session_id.clone(), app_handle.clone());
+    #[cfg(not(unix))]
+    let _ = app_handle;
     // ConPTY echoes what is written to stdin, input messages included: strip them.
     let mut stripper = EchoStripper::new();
     let mut last_pgid: Option<i32> = None;
-    let emit = emitter(app_handle, session_id.clone());
     manager.start(
         &session_id,
         move |data| {
@@ -436,6 +425,7 @@ pub fn start_session(
             read_outputs(pgid, &mut last_pgid, stripper.process(data))
         },
         emit,
+        epoch,
     )
 }
 

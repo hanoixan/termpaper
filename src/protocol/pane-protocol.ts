@@ -112,6 +112,19 @@ export class PaneProtocol implements HandlerContext {
     for (const segment of this.parser.parse(bytes)) this.enqueue(() => this.segment(segment));
   }
 
+  /**
+   * Runs `fn` once everything fed so far has been handled: its text written
+   * to the terminal and parsed by it (`atStream`), its messages handled. Not
+   * after `dispose`.
+   */
+  afterFeed(fn: () => void): void {
+    this.enqueue(() => {
+      if (this.disposed) return;
+      if (this.io.atStream) this.io.atStream(fn);
+      else fn();
+    });
+  }
+
   resized(): void {
     if (this.frameRequested || this.disposed) return;
     this.frameRequested = true;

@@ -81,6 +81,8 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
       foregroundChanged: vi.fn(),
     },
     processOutput: vi.fn(),
+    startOutput: vi.fn(),
+    stopOutput: vi.fn(),
     disposeDprWatch: () => {},
     selectionCursor: { dispose: () => {} },
     miniSplit: { dispose: () => {}, update: () => {} },

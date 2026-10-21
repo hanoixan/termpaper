@@ -1,0 +1,142 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const invoke = vi.fn(async (_cmd: string, _args?: Record<string, unknown>): Promise<unknown> => null);
+/** The channels made, as the page would have them. */
+const channels: { id: number; onmessage: (m: unknown) => void }[] = [];
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args),
+  Channel: class {
+    id = 100 + channels.length;
+    onmessage: (m: unknown) => void = () => {};
+    constructor() {
+      channels.push(this);
+    }
+  },
+}));
+
+import { ACK_BATCH_BYTES, ACK_DELAY_MS, OutputAcks, receive, startOutput } from '../src/output-flow';
+import type { OutputSink } from '../src/output-flow';
+import { PaneProtocol } from '../src/protocol/pane-protocol';
+import type { PaneIO } from '../src/protocol/pane-protocol';
+
+/** A sink whose terminal parses only when the test says (as xterm's write callbacks come later). */
+function sink() {
+  const log: string[] = [];
+  const parsing: (() => void)[] = [];
+  const s: OutputSink = {
+    output: (d) => log.push(`output ${d.length}`),
+    whenParsed: (fn) => parsing.push(fn),
+    foreground: (p) => log.push(`foreground ${p}`),
+    held: () => log.push('held'),
+    exit: (c) => log.push(`exit ${c}`),
+  };
+  return { s, log, parse: () => parsing.splice(0).forEach((fn) => fn()) };
+}
+
+describe('pane output', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    invoke.mockClear();
+    channels.length = 0;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('is acknowledged only once the terminal has parsed it', () => {
+    const t = sink();
+    const sent: number[] = [];
+    const acks = new OutputAcks((n) => sent.push(n));
+    receive(new Uint8Array(ACK_BATCH_BYTES).buffer, t.s, acks);
+    expect(t.log).toEqual([`output ${ACK_BATCH_BYTES}`]);
+    vi.advanceTimersByTime(1000);
+    expect(sent).toEqual([]);
+    t.parse();
+    expect(sent).toEqual([ACK_BATCH_BYTES]);
+  });
+
+  it('acknowledges small output together, soon after it is parsed', () => {
+    const t = sink();
+    const sent: number[] = [];
+    const acks = new OutputAcks((n) => sent.push(n));
+    for (const n of [3, 5, 7]) receive(new Uint8Array(n).buffer, t.s, acks);
+    t.parse();
+    expect(sent).toEqual([]);
+    vi.advanceTimersByTime(ACK_DELAY_MS);
+    expect(sent).toEqual([15]);
+    vi.advanceTimersByTime(1000);
+    expect(sent).toEqual([15]);
+  });
+
+  it('routes the other messages, in order among the output', () => {
+    const t = sink();
+    const acks = new OutputAcks(() => {});
+    receive({ foreground: 42 }, t.s, acks);
+    receive(new Uint8Array(2).buffer, t.s, acks);
+    receive({ held: true }, t.s, acks);
+    receive({ exit: null }, t.s, acks);
+    receive({ exit: 3 }, t.s, acks);
+    expect(t.log).toEqual(['foreground 42', 'output 2', 'held', 'exit null', 'exit 3']);
+  });
+
+  it('starts through a channel of the pane, and acknowledges through it', async () => {
+    const t = sink();
+    startOutput('s1', t.s);
+    const start = invoke.mock.calls.find(([cmd]) => cmd === 'start_session_output')!;
+    expect(start[1]!.sessionId).toBe('s1');
+    expect(start[1]!.output).toBe(channels[0]);
+    channels[0].onmessage(new Uint8Array(ACK_BATCH_BYTES + 1).buffer);
+    t.parse();
+    expect(invoke).toHaveBeenCalledWith('ack_pty_output', { sessionId: 's1', epoch: channels[0].id, bytes: ACK_BATCH_BYTES + 1 });
+  });
+
+  it('a disposed pane takes and acknowledges nothing more', () => {
+    const t = sink();
+    const stream = startOutput('s1', t.s);
+    channels[0].onmessage(new Uint8Array(10).buffer);
+    stream.dispose();
+    t.parse();
+    channels[0].onmessage(new Uint8Array(10).buffer);
+    vi.advanceTimersByTime(1000);
+    expect(t.log).toEqual(['output 10']);
+    expect(invoke.mock.calls.some(([cmd]) => cmd === 'ack_pty_output')).toBe(false);
+  });
+});
+
+describe('PaneProtocol.afterFeed', () => {
+  it('runs after what was fed is written to the terminal and parsed by it', async () => {
+    const log: string[] = [];
+    const parsing: (() => void)[] = [];
+    const io: PaneIO = {
+      writeTerminal: (d) => log.push(`write ${new TextDecoder().decode(d)}`),
+      writePty: () => {},
+      metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 640, heightPx: 384 }),
+      requestFrame: (fn) => fn(),
+      promptConsent: () => {},
+      atStream: (fn) => parsing.push(fn),
+    };
+    const p = new PaneProtocol(io);
+    p.feed(new TextEncoder().encode('abc'));
+    p.afterFeed(() => log.push('parsed'));
+    p.feed(new TextEncoder().encode('def'));
+    await Promise.resolve();
+    expect(log).toEqual(['write abc', 'write def']);
+    parsing.splice(0).forEach((fn) => fn());
+    expect(log).toEqual(['write abc', 'write def', 'parsed']);
+  });
+});
+
+describe('the output watermark', () => {
+  it('keeps what xterm has waiting far below its discard point', async () => {
+    const { readFileSync } = await import('node:fs');
+    const rust = readFileSync('src-tauri/src/session.rs', 'utf8');
+    const xterm = readFileSync('vendor/xterm/src/common/input/WriteBuffer.ts', 'utf8');
+    const size = (name: string) => {
+      const m = rust.match(new RegExp(`pub const ${name}: usize = (\\d+) << (\\d+);`));
+      expect(m, name).not.toBeNull();
+      return Number(m![1]) * 2 ** Number(m![2]);
+    };
+    const discard = Number(xterm.match(/const DISCARD_WATERMARK = (\d+);/)![1]);
+    // Unacknowledged output, at most the high watermark and one read past it, is all xterm can have waiting from the pty.
+    expect(size('OUTPUT_HIGH_WATER') + size('READ_CHUNK')).toBeLessThan(discard / 10);
+    expect(size('OUTPUT_LOW_WATER')).toBeLessThan(size('OUTPUT_HIGH_WATER'));
+  });
+});

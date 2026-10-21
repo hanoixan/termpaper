@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial } from './settings';
@@ -91,24 +90,7 @@ async function main() {
     if (e.key === 'Escape') settingsPanel.close();
   });
 
-  // PTY events come to the window owning the session; route each to its pane by session_id.
-  const thisWindow = getCurrentWebviewWindow();
-  await thisWindow.listen<{ session_id: string; data: number[] }>('pty-output', (event) => {
-    tabManager.routeOutput(event.payload.session_id, event.payload.data);
-  });
-
-  await thisWindow.listen<{ session_id: string; pgid: number }>('foreground-changed', (event) => {
-    tabManager.routeForeground(event.payload.session_id, event.payload.pgid);
-  });
-
-  // A session released for a tear-off: its output to this window ends here.
-  await thisWindow.listen<{ session_id: string }>('pty-held', (event) => {
-    tabManager.routeHeld(event.payload.session_id);
-  });
-
-  await thisWindow.listen<{ session_id: string; code?: number | null }>('pty-exit', (event) => {
-    tabManager.routeExit(event.payload.session_id, event.payload.code);
-  });
+  // Each pane takes its session's output, exit and the rest through a channel of its own (output-flow.ts).
 
   // Window controls
   const win = getCurrentWindow();

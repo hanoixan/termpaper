@@ -301,6 +301,8 @@ export class TabManager {
         tab.activityEl.style.color = 'rgb(255,255,127)';
         this.startActivityColorLoop();
       },
+      onLeafHeld: (leaf) => this.routeHeld(leaf.sessionId),
+      onLeafExit: (leaf, code) => this.routeExit(leaf.sessionId, code),
       onLeafBell: (_leaf) => {
         const tab = this.tabs.get(tabId);
         if (!tab) return;
@@ -564,8 +566,9 @@ export class TabManager {
   /** Sessions released for a tear-off that did not happen: this window's again, with what they held. */
   private takeBack(sessions: string[]): void {
     for (const sessionId of sessions) {
+      // Its pane takes the output again through a new channel, starting with what was held.
       invoke('adopt_session', { sessionId })
-        .then(() => invoke('start_session_output', { sessionId }))
+        .then(() => this.sessionMap.get(sessionId)?.startOutput())
         .catch(() => {});
     }
   }
@@ -1023,17 +1026,6 @@ export class TabManager {
     for (const sessionId of this.sessionMap.keys()) {
       invoke('close_session', { sessionId }).catch(() => {});
     }
-  }
-
-  routeOutput(sessionId: string, data: number[]): void {
-    const leaf = this.sessionMap.get(sessionId);
-    if (leaf) {
-      leaf.processOutput(new Uint8Array(data));
-    }
-  }
-
-  routeForeground(sessionId: string, pgid: number): void {
-    this.sessionMap.get(sessionId)?.protocol.foregroundChanged(pgid);
   }
 
   /** A session's process exited with `code` (null if unknown): see `paneExited`. */

@@ -1,7 +1,8 @@
 use crate::input::{Input, Progress};
 use crate::pty::{self, PtySession};
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::io::Read;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// What a session sends the window showing it.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,12 +18,27 @@ pub enum Out {
     Held,
 }
 
-/// Sends a session's `Out` to a window, by label (None: every window).
+/// Sends a session's `Out` to the window it is attached to (see
+/// `Owner::attach`), given that window's label (None: no window).
 pub type Emit = Arc<dyn Fn(Option<&str>, Out) + Send + Sync>;
 
+/// Output sent to a window and not yet acknowledged (parsed by its terminal)
+/// at which the session stops reading its pty: the program writing it is
+/// slowed to the pace the pane can draw at, and nothing is dropped.
+pub const OUTPUT_HIGH_WATER: usize = 1 << 20;
+
+/// Reading resumes once the window has acknowledged all but this much.
+pub const OUTPUT_LOW_WATER: usize = 256 << 10;
+
+/// The most one read of a session's pty takes, so the most output can pass
+/// `OUTPUT_HIGH_WATER` by.
+pub const READ_CHUNK: usize = 64 << 10;
+
 /// The most output a moving session keeps for the window that takes it; the
-/// oldest goes first, and the window is told how much went.
-pub const HOLD_LIMIT: usize = 1 << 20;
+/// oldest goes first, and the window is told how much went. Above what the
+/// watermark lets through, so in practice none goes.
+pub const HOLD_LIMIT: usize = 2 << 20;
+const _: () = assert!(HOLD_LIMIT >= OUTPUT_HIGH_WATER + READ_CHUNK);
 
 /// Output kept while a session moves to another window.
 #[derive(Default)]
@@ -58,9 +74,17 @@ fn dropped_marker(bytes: usize) -> Out {
 /// The window a session belongs to: its output goes there, and closing or
 /// reloading that window ends it, unless it is moving (torn off, not yet
 /// adopted by another window). Shared with the session's output callbacks,
-/// so output follows an adoption.
+/// so output follows an adoption. It also paces the session's reading of
+/// its pty to what the window has parsed (`wait_for_room`, `ack`).
 #[derive(Clone, Default)]
-pub struct Owner(Arc<Mutex<OwnerState>>);
+pub struct Owner(Arc<OwnerShared>);
+
+#[derive(Default)]
+struct OwnerShared {
+    state: Mutex<OwnerState>,
+    /// Signalled when the window acknowledges output, or the session ends.
+    room: Condvar,
+}
 
 #[derive(Default)]
 struct OwnerState {
@@ -74,33 +98,55 @@ struct OwnerState {
     held: Option<Held>,
     /// How the session's output is sent, once it has started.
     emit: Option<Emit>,
+    /// Which emitter that is (the window's channel): acknowledgements for
+    /// output sent through an earlier one are ignored.
+    epoch: u64,
+    /// Output sent through `emit`, or held, and not yet acknowledged.
+    unacked: usize,
+    /// The session is over: reading never waits again (its last output drains).
+    ended: bool,
+}
+
+/// `lock()`, recovering the data from a thread that panicked holding it.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Owner {
     pub fn new(label: &str) -> Self {
-        Self(Arc::new(Mutex::new(OwnerState { label: Some(label.to_string()), ..Default::default() })))
+        let owner = Self::default();
+        owner.lock().label = Some(label.to_string());
+        owner
+    }
+
+    fn lock(&self) -> MutexGuard<'_, OwnerState> {
+        lock(&self.0.state)
     }
 
     /// The owning window's label; None for a session made outside a window.
     #[cfg(test)]
     pub fn label(&self) -> Option<String> {
-        self.0.lock().unwrap().label.clone()
+        self.lock().label.clone()
     }
 
     fn ended_with(&self, label: &str) -> bool {
-        let state = self.0.lock().unwrap();
+        let state = self.lock();
         !state.moving && state.label.as_deref() == Some(label)
     }
 
     fn moving_to(&self, label: &str) -> bool {
-        let state = self.0.lock().unwrap();
+        let state = self.lock();
         state.moving && state.target.as_deref() == Some(label)
     }
 
     /// Sends `out` to the window (with the emitter attached), or keeps it while
     /// held. True if sent now. Sent under the lock, so nothing overtakes a flush.
+    /// Output counts as unacknowledged either way.
     pub fn send(&self, out: Out) -> bool {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.lock();
+        if let Out::Data(data) = &out {
+            state.unacked += data.len();
+        }
         if let Some(held) = state.held.as_mut() {
             held.push(out);
             return false;
@@ -111,15 +157,20 @@ impl Owner {
         true
     }
 
-    /// The session's output is sent with `emit` (it has started).
-    pub fn attach(&self, emit: Emit) {
-        self.0.lock().unwrap().emit = Some(emit);
+    /// The session's output is sent with `emit` (the window's channel, `epoch`)
+    /// from now on; what an earlier emitter sent no longer counts as unacknowledged.
+    pub fn attach(&self, emit: Emit, epoch: u64) {
+        let mut state = self.lock();
+        state.emit = Some(emit);
+        state.epoch = epoch;
+        state.unacked = state.held.as_ref().map_or(0, |h| h.bytes);
+        self.0.room.notify_all();
     }
 
     /// From now on output is kept, until `flush`. The window it was going to
     /// gets `Out::Held` after the last of it (once, as holding starts).
     pub fn hold(&self) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.lock();
         if state.held.is_some() {
             return;
         }
@@ -131,16 +182,16 @@ impl Owner {
 
     /// Makes `label` the window, no longer moving (output stays held until `flush`).
     pub fn adopt(&self, label: &str) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.lock();
         state.label = Some(label.to_string());
         state.moving = false;
         state.target = None;
     }
 
-    /// Sends what was kept, in order, to the window, and stops keeping: what
-    /// comes next goes straight there. True if the exit was among it.
+    /// Sends what was kept, in order, through the emitter attached, and stops
+    /// keeping: what comes next goes straight there. True if the exit was among it.
     pub fn flush(&self) -> bool {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.lock();
         let Some(held) = state.held.take() else { return false };
         let label = state.label.as_deref();
         let emit = |label: Option<&str>, out: Out| {
@@ -160,8 +211,58 @@ impl Owner {
     }
 
     fn may_flush(&self, label: &str) -> bool {
-        let state = self.0.lock().unwrap();
+        let state = self.lock();
         !state.moving && state.label.as_deref() == Some(label)
+    }
+
+    /// The window has parsed `bytes` more of the output sent through emitter
+    /// `epoch`.
+    pub fn ack(&self, epoch: u64, bytes: usize) {
+        let mut state = self.lock();
+        if state.epoch != epoch {
+            return;
+        }
+        state.unacked = state.unacked.saturating_sub(bytes);
+        if state.unacked <= OUTPUT_LOW_WATER {
+            self.0.room.notify_all();
+        }
+    }
+
+    /// Before each read of the pty: once `OUTPUT_HIGH_WATER` is unacknowledged,
+    /// waits until no more than `OUTPUT_LOW_WATER` is, or the session ends.
+    pub fn wait_for_room(&self) {
+        let mut state = self.lock();
+        if state.unacked < OUTPUT_HIGH_WATER {
+            return;
+        }
+        while state.unacked > OUTPUT_LOW_WATER && !state.ended {
+            state = self.0.room.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// The session is over: reading goes on to the end, unpaced.
+    pub fn end(&self) {
+        self.lock().ended = true;
+        self.0.room.notify_all();
+    }
+
+    /// Output not yet acknowledged.
+    #[cfg(test)]
+    pub fn unacked(&self) -> usize {
+        self.lock().unacked
+    }
+}
+
+/// A session's pty, read only while its window keeps up (`Owner::wait_for_room`).
+struct Paced {
+    reader: Box<dyn Read + Send>,
+    owner: Owner,
+}
+
+impl Read for Paced {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.owner.wait_for_room();
+        self.reader.read(buf)
     }
 }
 
@@ -285,16 +386,17 @@ impl SessionManager {
     }
 
     /// Starts a session's output: `transform` gets each chunk and returns what
-    /// the window gets, in order, and `emit` sends that, and the
-    /// child's exit once after the last output, to the session's window, or
-    /// keeps them while the session is held (see `flush`). When the child
-    /// exits the session is removed, which closes its pseudo console. False if
-    /// already started.
+    /// the window gets, in order, and `emit` (the window's channel, `epoch`)
+    /// sends that, and the child's exit once after the last output, or they
+    /// are kept while the session is held (see `flush`). The pty is read only
+    /// while the window keeps up (see `ack`). When the child exits the session
+    /// is removed, which closes its pseudo console. False if already started.
     pub fn start(
         &self,
         id: &str,
         mut transform: impl FnMut(&[u8]) -> Vec<Out> + Send + 'static,
         emit: Emit,
+        epoch: u64,
     ) -> Result<bool, String> {
         let (reader, child, killer, owner) = self.with_session(id, |s| {
             if s.pending_reader.is_some() && s.child.is_some() {
@@ -306,7 +408,8 @@ impl SessionManager {
         let (Some(reader), Some(child)) = (reader, child) else {
             return Ok(false);
         };
-        owner.attach(emit);
+        owner.attach(emit, epoch);
+        let reader = Box::new(Paced { reader, owner: owner.clone() });
         let data_owner = owner.clone();
         let on_data = move |data: &[u8]| {
             for out in transform(data) {
@@ -316,7 +419,11 @@ impl SessionManager {
         // Its exit may be held: the owner stays reachable (`ended`) until the exit is sent.
         let (sessions, ended) = (self.sessions.clone(), self.ended.clone());
         let teardown_id = id.to_string();
+        let flow = owner.clone();
         let teardown = move || {
+            // The rest of the output is read whatever the window's pace: a
+            // pseudo console can wait, closing, for its output to be read.
+            flow.end();
             let entry = {
                 let mut sessions = sessions.lock().unwrap();
                 let entry = sessions.remove(&teardown_id);
@@ -339,19 +446,29 @@ impl SessionManager {
         Ok(true)
     }
 
-    /// Window `label`, which adopted the session, takes its held output (and
-    /// exit): sent there in order, before any output after it. False (and
-    /// nothing sent) if the session is not that window's, or is still moving.
-    /// An error if there is no such session, or it ended and its exit was sent.
-    pub fn flush(&self, id: &str, label: &str) -> Result<bool, String> {
+    /// Window `label`, which adopted the session, takes its output through
+    /// `emit` (its channel, `epoch`) from now on, starting with what was held
+    /// (and the exit): sent there in order, before any output after it. False
+    /// (and nothing sent) if the session is not that window's, or is still
+    /// moving. An error if there is no such session, or it ended and its exit was sent.
+    pub fn flush(&self, id: &str, label: &str, emit: Emit, epoch: u64) -> Result<bool, String> {
         let owner = self.owner_of(id).ok_or_else(|| format!("Session not found: {id}"))?;
         if !owner.may_flush(label) {
             return Ok(false);
         }
+        owner.attach(emit, epoch);
         if owner.flush() {
             self.ended.lock().unwrap().remove(id);
         }
         Ok(true)
+    }
+
+    /// The window has parsed `bytes` more of the session's output sent
+    /// through its channel `epoch`; reading resumes once it has caught up.
+    pub fn ack(&self, id: &str, epoch: u64, bytes: usize) {
+        if let Some(owner) = self.owner_of(id) {
+            owner.ack(epoch, bytes);
+        }
     }
 
     /// Ends a session: stops its child if still running, and closes its pseudo
@@ -374,7 +491,7 @@ impl SessionManager {
     pub fn release(&self, id: &str, target: Option<&str>, claim_within: std::time::Duration) -> Result<(), String> {
         let owner = self.owner_of(id).ok_or_else(|| format!("Session not found: {id}"))?;
         let release = {
-            let mut state = owner.0.lock().unwrap();
+            let mut state = owner.lock();
             state.moving = true;
             state.target = target.map(str::to_string);
             state.releases += 1;
@@ -386,7 +503,7 @@ impl SessionManager {
         std::thread::spawn(move || {
             std::thread::sleep(claim_within);
             let unclaimed = {
-                let state = owner.0.lock().unwrap();
+                let state = owner.lock();
                 state.moving && state.releases == release
             };
             if unclaimed {
@@ -534,6 +651,8 @@ mod exit_tests {
         host: Option<crate::conpty_host::HostProcess>,
         /// What reached a window, and which.
         sent: Arc<Mutex<Vec<(Option<String>, Out)>>>,
+        /// What sends to `sent`, for a window taking the session.
+        emit: Emit,
     }
 
     fn start(text: &str) -> Started {
@@ -554,6 +673,12 @@ mod exit_tests {
         let tx = Mutex::new(tx);
         let sent = Arc::new(Mutex::new(Vec::new()));
         let sent_to = sent.clone();
+        let emit: Emit = Arc::new(move |label: Option<&str>, out: Out| {
+            if let Out::Exit(code) = out {
+                let _ = tx.lock().unwrap().send(code);
+            }
+            sent_to.lock().unwrap().push((label.map(str::to_string), out));
+        });
         let started = manager
             .start(
                 "s",
@@ -569,16 +694,12 @@ mod exit_tests {
                     out_data.lock().unwrap().extend_from_slice(data);
                     vec![Out::Data(data.to_vec())]
                 },
-                Arc::new(move |label: Option<&str>, out: Out| {
-                    if let Out::Exit(code) = out {
-                        let _ = tx.lock().unwrap().send(code);
-                    }
-                    sent_to.lock().unwrap().push((label.map(str::to_string), out));
-                }),
+                emit.clone(),
+                1,
             )
             .expect("start");
         assert!(started);
-        Started { manager, out, exits, reader_ended, host, sent }
+        Started { manager, out, exits, reader_ended, host, sent, emit }
     }
 
     fn until(what: &str, limit: Duration, mut done: impl FnMut() -> bool) {
@@ -637,9 +758,9 @@ mod exit_tests {
 
         s.manager.adopt("s", "w2").unwrap();
         // Only the window that adopted it takes it.
-        assert_eq!(s.manager.flush("s", "w3"), Ok(false));
+        assert_eq!(s.manager.flush("s", "w3", s.emit.clone(), 2), Ok(false));
         assert_eq!(s.sent.lock().unwrap().len(), before, "flushed to another window");
-        assert_eq!(s.manager.flush("s", "w2"), Ok(true));
+        assert_eq!(s.manager.flush("s", "w2", s.emit.clone(), 2), Ok(true));
         {
             let sent = s.sent.lock().unwrap();
             let flushed = &sent[before..];
@@ -654,7 +775,7 @@ mod exit_tests {
             assert!(flushed.iter().all(|(l, _)| l.as_deref() == Some("w2")));
         }
         // Taken: gone for good, and flushed once.
-        assert!(s.manager.flush("s", "w2").is_err(), "flushed twice");
+        assert!(s.manager.flush("s", "w2", s.emit.clone(), 2).is_err(), "flushed twice");
     }
 
     /// A pane closed (or a tab that failed to open) whose session's exit was
@@ -671,7 +792,7 @@ mod exit_tests {
         std::thread::sleep(Duration::from_millis(300));
         s.manager.adopt("s", "w2").unwrap();
         s.manager.close("s");
-        assert!(s.manager.flush("s", "w2").is_err(), "a closed session flushed");
+        assert!(s.manager.flush("s", "w2", s.emit.clone(), 2).is_err(), "a closed session flushed");
     }
 
     #[test]
@@ -854,9 +975,6 @@ mod owner_tests {
         m.release("a", None, LONG).unwrap();
         m.adopt("a", "w2").unwrap();
         assert_eq!(owner.label().as_deref(), Some("w2"));
-        assert!(pty::target_of(owner.label().as_deref()) == tauri::EventTarget::webview_window("w2"));
-        // A session made outside any window (none in the app) is heard by all.
-        assert!(pty::target_of(Owner::default().label().as_deref()) == tauri::EventTarget::Any);
         m.kill_all();
     }
 
@@ -1008,7 +1126,7 @@ mod hold_tests {
         let got: Got = Arc::new(Mutex::new(Vec::new()));
         let to = got.clone();
         let owner = Owner::new(label);
-        owner.attach(Arc::new(move |l: Option<&str>, o: Out| to.lock().unwrap().push((l.map(str::to_string), o))));
+        owner.attach(Arc::new(move |l: Option<&str>, o: Out| to.lock().unwrap().push((l.map(str::to_string), o))), 1);
         (owner, got)
     }
 
@@ -1110,5 +1228,156 @@ mod hold_tests {
         // The newest output is kept, and the exit is never dropped.
         assert_eq!(got[got.len() - 2], Out::Data(vec![((chunks - 1) % 251) as u8; chunk]));
         assert_eq!(got.last(), Some(&Out::Exit(None)));
+    }
+}
+
+/// A session's pty is read only while its window keeps up: a program writing
+/// faster than the pane draws is slowed, and nothing is dropped.
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    type Got = Arc<Mutex<Vec<Out>>>;
+
+    fn collect() -> (Owner, Got) {
+        let got: Got = Arc::new(Mutex::new(Vec::new()));
+        let to = got.clone();
+        let owner = Owner::new("w1");
+        owner.attach(Arc::new(move |_: Option<&str>, o: Out| to.lock().unwrap().push(o)), 1);
+        (owner, got)
+    }
+
+    fn sent(got: &Got) -> usize {
+        got.lock().unwrap().iter().map(|o| if let Out::Data(d) = o { d.len() } else { 0 }).sum()
+    }
+
+    /// A pty with `left` bytes to give, as fast as asked.
+    struct Fast {
+        left: usize,
+    }
+    impl Read for Fast {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(self.left);
+            buf[..n].fill(b'x');
+            self.left -= n;
+            Ok(n)
+        }
+    }
+
+    /// Reads `total` bytes through `owner`'s pacing, as a session's reader does.
+    fn read_through(owner: &Owner, total: usize) -> std::thread::JoinHandle<()> {
+        let o = owner.clone();
+        pty::read_loop(
+            Box::new(Paced { reader: Box::new(Fast { left: total }), owner: owner.clone() }),
+            move |d| {
+                o.send(Out::Data(d.to_vec()));
+            },
+            || {},
+        )
+    }
+
+    /// What has been sent once it stops growing.
+    fn settled(got: &Got) -> usize {
+        let mut last = sent(got);
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            let now = sent(got);
+            if now == last {
+                return now;
+            }
+            last = now;
+        }
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what} not within 5 s");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn reading_pauses_at_the_high_watermark_and_resumes_on_ack() {
+        let (owner, got) = collect();
+        let total = 8 * OUTPUT_HIGH_WATER;
+        let reader = read_through(&owner, total);
+        let first = settled(&got);
+        assert!(first >= OUTPUT_HIGH_WATER && first < OUTPUT_HIGH_WATER + READ_CHUNK, "paused after {first}");
+        assert_eq!(owner.unacked(), first);
+
+        // Acknowledged down to just above the low watermark: still paused.
+        owner.ack(1, first - OUTPUT_LOW_WATER - 1);
+        assert_eq!(settled(&got), first);
+        // An acknowledgement through an earlier channel counts for nothing.
+        owner.ack(0, first);
+        assert_eq!(settled(&got), first);
+        // Down to the low watermark: reading resumes, up to the high one again.
+        owner.ack(1, 1);
+        let second = settled(&got);
+        let resumed = second - first;
+        assert!(
+            resumed >= OUTPUT_HIGH_WATER - OUTPUT_LOW_WATER && resumed < OUTPUT_HIGH_WATER - OUTPUT_LOW_WATER + READ_CHUNK,
+            "read {resumed} more"
+        );
+
+        // A window that keeps acknowledging takes all of it, none dropped.
+        until("all of it read", || {
+            owner.ack(1, owner.unacked());
+            sent(&got) == total
+        });
+        reader.join().unwrap();
+        assert!(got.lock().unwrap().iter().all(|o| matches!(o, Out::Data(d) if d.iter().all(|&b| b == b'x'))));
+    }
+
+    #[test]
+    fn a_session_that_ends_is_read_to_the_end_unpaced() {
+        let (owner, got) = collect();
+        let total = 4 * OUTPUT_HIGH_WATER;
+        let reader = read_through(&owner, total);
+        settled(&got);
+        owner.end();
+        reader.join().unwrap();
+        assert_eq!(sent(&got), total);
+    }
+
+    /// Output held while a tab moves counts too; the window that takes the
+    /// session starts afresh with its own channel: what the old window never
+    /// acknowledged is forgotten, and its late acknowledgements are ignored.
+    #[test]
+    fn a_new_window_s_channel_starts_with_what_was_held() {
+        let (owner, got) = collect();
+        owner.send(Out::Data(vec![1; 1000]));
+        owner.hold();
+        owner.send(Out::Data(vec![2; 300]));
+        assert_eq!(owner.unacked(), 1300);
+        let got2: Got = Arc::new(Mutex::new(Vec::new()));
+        let to = got2.clone();
+        owner.adopt("w2");
+        owner.attach(Arc::new(move |_: Option<&str>, o: Out| to.lock().unwrap().push(o)), 2);
+        assert_eq!(owner.unacked(), 300, "only what is held counts");
+        owner.flush();
+        assert_eq!(*got2.lock().unwrap(), vec![Out::Data(vec![2; 300])]);
+        owner.ack(1, 1000);
+        assert_eq!(owner.unacked(), 300, "an old window's acknowledgement counted");
+        owner.ack(2, 300);
+        assert_eq!(owner.unacked(), 0);
+        assert_eq!(sent(&got), 1000);
+    }
+
+    /// The bytes a window is sent: output raw, one copy, nothing more.
+    #[test]
+    fn output_goes_to_the_window_as_raw_bytes() {
+        use tauri::ipc::InvokeResponseBody;
+        assert!(matches!(pty::channel_message(Out::Data(b"hi".to_vec())), InvokeResponseBody::Raw(d) if d == b"hi"));
+        let json = |out| match pty::channel_message(out) {
+            InvokeResponseBody::Json(j) => serde_json::from_str::<serde_json::Value>(&j).unwrap(),
+            other => panic!("not JSON: {other:?}"),
+        };
+        assert_eq!(json(Out::Held), serde_json::json!({ "held": true }));
+        assert_eq!(json(Out::Exit(Some(3))), serde_json::json!({ "exit": 3 }));
+        assert_eq!(json(Out::Exit(None)), serde_json::json!({ "exit": null }));
+        assert_eq!(json(Out::Foreground(7)), serde_json::json!({ "foreground": 7 }));
     }
 }

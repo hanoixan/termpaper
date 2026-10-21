@@ -33,6 +33,8 @@ import { focusedFrameOf } from './frame-focus';
 import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
 import { InputProgress, sendInput, sessionInput } from './input-progress';
+import { startOutput } from './output-flow';
+import type { OutputStream } from './output-flow';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 
 // ---------------------------------------------------------------------------
@@ -86,6 +88,13 @@ export interface ViewLeaf {
   miniSplit: MiniSplit;
   /** Shows how far the pane's input has got while a big paste drains. */
   input: InputProgress;
+  /**
+   * Take the session's output into this pane, through a channel of its own
+   * (again, for a session taken back after a tear-off that did not happen).
+   */
+  startOutput(): void;
+  /** Take no more of it. */
+  stopOutput(): void;
 }
 
 /** How a new leaf starts: its id and configuration, and what to restore into it. */
@@ -206,6 +215,10 @@ export interface SplitViewCallbacks {
   onFocusedLeafChanged: (leaf: ViewLeaf | null) => void;
   onLeafActivity: (leaf: ViewLeaf, data: Uint8Array) => void;
   onLeafBell: (leaf: ViewLeaf) => void;
+  /** The leaf's session was released to another window: its output here has all arrived. */
+  onLeafHeld: (leaf: ViewLeaf) => void;
+  /** The leaf's process exited, with its code (null if unknown). */
+  onLeafExit: (leaf: ViewLeaf, code: number | null) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -508,6 +521,19 @@ export class SplitViewTree {
       protocol.resized();
     });
 
+    // The session's output, paced: acknowledged as xterm parses it (see output-flow.ts).
+    let stream: OutputStream | null = null;
+    const startOutputStream = () => {
+      stream?.dispose();
+      stream = startOutput(sessionId, {
+        output: (data) => processOutput(data),
+        whenParsed: (fn) => protocol.afterFeed(fn),
+        foreground: (pgid) => protocol.foregroundChanged(pgid),
+        held: () => { if (leafRef) self.callbacks.onLeafHeld(leafRef); },
+        exit: (code) => { if (leafRef) self.callbacks.onLeafExit(leafRef, code); },
+      });
+    };
+
     const selectionCursor = new SelectionCursor(terminal, container);
     const miniSplit = new MiniSplit(terminal, container, serializer, {
       input: (data) => send(new TextEncoder().encode(data)),
@@ -548,6 +574,8 @@ export class SplitViewTree {
       header,
       miniSplit,
       input,
+      startOutput: startOutputStream,
+      stopOutput: () => stream?.dispose(),
     };
 
     leafRef = leaf;
@@ -692,13 +720,13 @@ export class SplitViewTree {
     for (const data of startup.write) terminal.write(data);
     if (!startup.startOutput) return leaf;
 
-    // The leaf is registered, so pty-output for this session can be routed now.
+    // The leaf is registered and its terminal wired, so its output can start now.
     // Starting earlier would drop ConPTY's startup cursor query and hang the shell.
     // Don't start it later either: the bundled ConPTY opens with ESC[6n and DA1
     // (ESC[c) and holds the shell's output until xterm answers through onData
     // (wired above), giving up after about a second. Answered here, the reply
     // goes back within ~35 ms of the first output.
-    invoke('start_session_output', { sessionId });
+    leaf.startOutput();
 
     return leaf;
   }
@@ -1488,6 +1516,7 @@ export function disposeLeafParts(leaf: ViewLeaf): void {
   leaf.selectionCursor.dispose();
   leaf.miniSplit.dispose();
   leaf.input?.dispose();
+  leaf.stopOutput?.();
   leaf.segmentManager.dispose();
   leaf.terminal.dispose();
   leaf.container.remove();

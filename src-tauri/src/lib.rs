@@ -112,20 +112,35 @@ fn create_session(
     }))
 }
 
-/// Starts emitting a session's output. Called by the frontend once it can route
-/// pty-output for the session. For a session already flowing (one this window
-/// adopted), sends this window what was held while it moved, then live output.
+/// Starts sending a session's output through `output`, a channel of the
+/// pane's own: output as raw bytes, then `{"exit": code}`; also
+/// `{"foreground": pgid}` and `{"held": true}` (see `pty::channel_message`).
+/// Called by the frontend once the pane can take it. For a session already
+/// flowing (one this window adopted, or took back), its output comes through
+/// `output` from now on, starting with what was held while it moved. The pane
+/// acknowledges what it has parsed (`ack_pty_output`), or reading stops.
 #[tauri::command]
 fn start_session_output(
     window: tauri::WebviewWindow,
     app_handle: tauri::AppHandle,
     state: tauri::State<SessionManager>,
     session_id: String,
+    output: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
 ) -> Result<(), String> {
-    if pty::start_session(app_handle.clone(), &state, session_id.clone()) == Ok(true) {
+    let epoch = output.id() as u64;
+    let emit = pty::channel_emitter(output);
+    if pty::start_session(app_handle.clone(), &state, session_id.clone(), emit.clone(), epoch) == Ok(true) {
         return Ok(());
     }
-    state.flush(&session_id, window.label()).map(|_| ())
+    state.flush(&session_id, window.label(), emit, epoch).map(|_| ())
+}
+
+/// The pane has parsed `bytes` more of the output sent through its channel
+/// `epoch` (the channel's id): the session reads on once it has caught up.
+#[tauri::command]
+async fn ack_pty_output(state: tauri::State<'_, SessionManager>, session_id: String, epoch: u64, bytes: usize) -> Result<(), String> {
+    state.ack(&session_id, epoch, bytes);
+    Ok(())
 }
 
 /// Queues input for a session's child: the body is the bytes, raw, and the
@@ -545,6 +560,7 @@ pub fn run() {
             set_window_opacity,
             create_session,
             start_session_output,
+            ack_pty_output,
             write_to_pty,
             pty_input_progress,
             cancel_pty_input,

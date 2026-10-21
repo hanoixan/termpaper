@@ -1,0 +1,108 @@
+/**
+ * A pane's output. Each session sends it through a channel of the pane's
+ * own, as raw bytes (no JSON), with its few other messages in order among
+ * them. The pane acknowledges what its terminal has parsed; Rust stops reading
+ * the session's pty while too much is unacknowledged (src-tauri session.rs,
+ * OUTPUT_HIGH_WATER), so a program writing faster than the pane draws is
+ * slowed, nothing is dropped, and xterm's write buffer stays small.
+ */
+import { Channel, invoke } from '@tauri-apps/api/core';
+
+/** Parsed output is acknowledged once this much has built up... */
+export const ACK_BATCH_BYTES = 64 * 1024;
+/** ...or this long after the first of it. */
+export const ACK_DELAY_MS = 16;
+
+/** What a session's channel carries (Rust `pty::channel_message`). */
+export type SessionMessage = ArrayBuffer | Uint8Array | { foreground: number } | { held: true } | { exit: number | null };
+
+/** Where a pane's session messages go. */
+export interface OutputSink {
+  output(data: Uint8Array): void;
+  /** Runs `fn` once the terminal has parsed all the output given so far. */
+  whenParsed(fn: () => void): void;
+  /** A new foreground process group (POSIX). */
+  foreground(pgid: number): void;
+  /** The session was released to another window: no more output comes here. */
+  held(): void;
+  /** The session's process exited, with its code (null if unknown); nothing follows. */
+  exit(code: number | null): void;
+}
+
+/** Acknowledgements of parsed output, gathered into few calls. */
+export class OutputAcks {
+  private pending = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private disposed = false;
+
+  constructor(private send: (bytes: number) => void) {}
+
+  /** The terminal has parsed `bytes` more. */
+  parsed(bytes: number): void {
+    if (this.disposed) return;
+    this.pending += bytes;
+    if (this.pending >= ACK_BATCH_BYTES) this.flush();
+    else this.timer ??= setTimeout(() => this.flush(), ACK_DELAY_MS);
+  }
+
+  flush(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    if (this.pending === 0) return;
+    const bytes = this.pending;
+    this.pending = 0;
+    this.send(bytes);
+  }
+
+  dispose(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    this.pending = 0;
+    this.disposed = true;
+  }
+}
+
+/** Handles one message from a session's channel. */
+export function receive(message: SessionMessage, sink: OutputSink, acks: OutputAcks): void {
+  if (message instanceof ArrayBuffer || ArrayBuffer.isView(message)) {
+    const data = message instanceof ArrayBuffer ? new Uint8Array(message) : new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+    sink.output(data);
+    sink.whenParsed(() => acks.parsed(data.length));
+  } else if ('foreground' in message) {
+    sink.foreground(message.foreground);
+  } else if ('held' in message) {
+    acks.flush();
+    sink.held();
+  } else if ('exit' in message) {
+    sink.exit(message.exit);
+  }
+}
+
+/** A pane's hold on its session's output. */
+export interface OutputStream {
+  /** The pane is gone: nothing more is acknowledged. */
+  dispose(): void;
+}
+
+/**
+ * Start a session's output into `sink`, or, for a session already flowing
+ * (adopted from another window, or taken back), take it over: it comes
+ * through this pane's new channel from now on, starting with what was held.
+ */
+export function startOutput(sessionId: string, sink: OutputSink): OutputStream {
+  const channel = new Channel<SessionMessage>();
+  const acks = new OutputAcks((bytes) => {
+    invoke('ack_pty_output', { sessionId, epoch: channel.id, bytes }).catch(() => {});
+  });
+  let disposed = false;
+  channel.onmessage = (message) => {
+    if (!disposed) receive(message, sink, acks);
+  };
+  invoke('start_session_output', { sessionId, output: channel }).catch((e) => console.warn('[OUTPUT] start failed:', e));
+  return {
+    dispose: () => {
+      disposed = true;
+      acks.dispose();
+    },
+  };
+}

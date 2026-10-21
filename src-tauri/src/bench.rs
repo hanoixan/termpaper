@@ -97,6 +97,7 @@ fn add(
                 pty::read_outputs(pgid, &mut last_pgid, stripper.process(data))
             },
             emit,
+            1,
         )
         .expect("start");
     assert!(started);
@@ -106,15 +107,45 @@ fn no_emit() -> crate::session::Emit {
     Arc::new(|_, _| {})
 }
 
-/// The bytes the window is sent for `out`, as the app sends them.
-fn ipc_size(session_id: &str, out: &Out) -> usize {
-    let payload = match out {
-        Out::Data(data) => serde_json::json!({ "session_id": session_id, "data": data }),
-        Out::Foreground(pgid) => serde_json::json!({ "session_id": session_id, "pgid": pgid }),
-        Out::Held => serde_json::json!({ "session_id": session_id }),
-        Out::Exit(code) => serde_json::json!({ "session_id": session_id, "code": code }),
-    };
-    serde_json::to_string(&payload).map(|s| s.len()).unwrap_or(0)
+/// The bytes the window is sent for `out`, as the app sends them: the body
+/// of its channel message (output raw, the rest JSON).
+fn ipc_size(_session_id: &str, out: &Out) -> usize {
+    match pty::channel_message(out.clone()) {
+        tauri::ipc::InvokeResponseBody::Raw(d) => d.len(),
+        tauri::ipc::InvokeResponseBody::Json(j) => j.len(),
+    }
+}
+
+/// An emitter that counts what the window is sent, and a window that
+/// acknowledges output as soon as it arrives (on a thread of its own, as
+/// acknowledgements come through a command): `on_exit` runs at the exit.
+fn counting_window(
+    m: &Arc<SessionManager>,
+    id: &str,
+    out: Arc<AtomicUsize>,
+    ipc: Arc<AtomicUsize>,
+    on_exit: impl Fn() + Send + Sync + 'static,
+) -> crate::session::Emit {
+    let (acks, parsed) = std::sync::mpsc::channel::<usize>();
+    let (mm, sid) = (Arc::downgrade(m), id.to_string());
+    std::thread::spawn(move || {
+        while let Ok(n) = parsed.recv() {
+            let Some(m) = mm.upgrade() else { return };
+            m.ack(&sid, 1, n);
+        }
+    });
+    let acks = Mutex::new(acks);
+    Arc::new(move |_, o: Out| {
+        ipc.fetch_add(ipc_size("", &o), Ordering::Relaxed);
+        match o {
+            Out::Data(d) => {
+                out.fetch_add(d.len(), Ordering::Relaxed);
+                let _ = acks.lock().unwrap().send(d.len());
+            }
+            Out::Exit(_) => on_exit(),
+            _ => {}
+        }
+    })
 }
 
 const MIB: usize = 1 << 20;
@@ -207,18 +238,8 @@ fn output_throughput() {
     let ipc = Arc::new(AtomicUsize::new(0));
     let (tx, exited) = std::sync::mpsc::channel::<()>();
     let tx = Mutex::new(tx);
-    let (o, i) = (out.clone(), ipc.clone());
-    let emit: crate::session::Emit = Arc::new(move |_, out: Out| {
-        i.fetch_add(ipc_size("00000000-0000-0000-0000-000000000000", &out), Ordering::Relaxed);
-        match out {
-            Out::Data(d) => {
-                o.fetch_add(d.len(), Ordering::Relaxed);
-            }
-            Out::Exit(_) => {
-                let _ = tx.lock().unwrap().send(());
-            }
-            _ => {}
-        }
+    let emit = counting_window(&m, "printer", out.clone(), ipc.clone(), move || {
+        let _ = tx.lock().unwrap().send(());
     });
     let t0 = Instant::now();
     add(&m, "printer", printer, |_| {}, emit);
@@ -253,7 +274,7 @@ fn output_pipeline_throughput() {
         if let Out::Data(d) = out {
             o.fetch_add(d.len(), Ordering::Relaxed);
         }
-    }));
+    }), 1);
     let mut stripper = EchoStripper::new();
     let mut last = None;
     let t0 = Instant::now();
