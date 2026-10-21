@@ -96,15 +96,17 @@ impl Owner {
         state.moving && state.target.as_deref() == Some(label)
     }
 
-    /// Sends `out` to the window, or keeps it while held. True if sent now.
-    /// Sent under the lock, so nothing overtakes a flush.
-    pub fn send(&self, out: Out, emit: &dyn Fn(Option<&str>, Out)) -> bool {
+    /// Sends `out` to the window (with the emitter attached), or keeps it while
+    /// held. True if sent now. Sent under the lock, so nothing overtakes a flush.
+    pub fn send(&self, out: Out) -> bool {
         let mut state = self.0.lock().unwrap();
         if let Some(held) = state.held.as_mut() {
             held.push(out);
             return false;
         }
-        emit(state.label.as_deref(), out);
+        if let Some(emit) = &state.emit {
+            emit(state.label.as_deref(), out);
+        }
         true
     }
 
@@ -136,10 +138,15 @@ impl Owner {
 
     /// Sends what was kept, in order, to the window, and stops keeping: what
     /// comes next goes straight there. True if the exit was among it.
-    pub fn flush(&self, emit: &dyn Fn(Option<&str>, Out)) -> bool {
+    pub fn flush(&self) -> bool {
         let mut state = self.0.lock().unwrap();
         let Some(held) = state.held.take() else { return false };
         let label = state.label.as_deref();
+        let emit = |label: Option<&str>, out: Out| {
+            if let Some(emit) = &state.emit {
+                emit(label, out);
+            }
+        };
         if held.dropped > 0 {
             emit(label, dropped_marker(held.dropped));
         }
@@ -243,12 +250,11 @@ impl SessionManager {
         let (Some(reader), Some(child)) = (reader, child) else {
             return Ok(false);
         };
-        owner.attach(emit.clone());
+        owner.attach(emit);
         let data_owner = owner.clone();
-        let data_emit = emit.clone();
         let on_data = move |data: &[u8]| {
             for out in transform(data) {
-                data_owner.send(out, &*data_emit);
+                data_owner.send(out);
             }
         };
         // Its exit may be held: the owner stays reachable (`ended`) until the exit is sent.
@@ -267,7 +273,7 @@ impl SessionManager {
         };
         let (ended, exit_id) = (self.ended.clone(), id.to_string());
         let on_exit = move |code: Option<u32>| {
-            if owner.send(Out::Exit(code), &*emit) {
+            if owner.send(Out::Exit(code)) {
                 ended.lock().unwrap().remove(&exit_id);
             }
         };
@@ -279,12 +285,12 @@ impl SessionManager {
     /// exit): sent there in order, before any output after it. False (and
     /// nothing sent) if the session is not that window's, or is still moving.
     /// An error if there is no such session, or it ended and its exit was sent.
-    pub fn flush(&self, id: &str, label: &str, emit: &dyn Fn(Option<&str>, Out)) -> Result<bool, String> {
+    pub fn flush(&self, id: &str, label: &str) -> Result<bool, String> {
         let owner = self.owner_of(id).ok_or_else(|| format!("Session not found: {id}"))?;
         if !owner.may_flush(label) {
             return Ok(false);
         }
-        if owner.flush(emit) {
+        if owner.flush() {
             self.ended.lock().unwrap().remove(id);
         }
         Ok(true)
@@ -570,10 +576,9 @@ mod exit_tests {
 
         s.manager.adopt("s", "w2").unwrap();
         // Only the window that adopted it takes it.
-        assert_eq!(s.manager.flush("s", "w3", &|_, _| panic!("flushed to another window")), Ok(false));
-        let sent = s.sent.clone();
-        let to_w2 = move |l: Option<&str>, o: Out| sent.lock().unwrap().push((l.map(str::to_string), o));
-        assert_eq!(s.manager.flush("s", "w2", &to_w2), Ok(true));
+        assert_eq!(s.manager.flush("s", "w3"), Ok(false));
+        assert_eq!(s.sent.lock().unwrap().len(), before, "flushed to another window");
+        assert_eq!(s.manager.flush("s", "w2"), Ok(true));
         {
             let sent = s.sent.lock().unwrap();
             let flushed = &sent[before..];
@@ -588,7 +593,7 @@ mod exit_tests {
             assert!(flushed.iter().all(|(l, _)| l.as_deref() == Some("w2")));
         }
         // Taken: gone for good, and flushed once.
-        assert!(s.manager.flush("s", "w2", &|_, _| panic!("flushed twice")).is_err());
+        assert!(s.manager.flush("s", "w2").is_err(), "flushed twice");
     }
 
     /// A pane closed (or a tab that failed to open) whose session's exit was
@@ -605,7 +610,7 @@ mod exit_tests {
         std::thread::sleep(Duration::from_millis(300));
         s.manager.adopt("s", "w2").unwrap();
         s.manager.close("s");
-        assert!(s.manager.flush("s", "w2", &|_, _| panic!("a closed session flushed")).is_err());
+        assert!(s.manager.flush("s", "w2").is_err(), "a closed session flushed");
     }
 
     #[test]
@@ -896,40 +901,42 @@ mod hold_tests {
 
     type Got = Arc<Mutex<Vec<(Option<String>, Out)>>>;
 
-    fn collect() -> (Got, impl Fn(Option<&str>, Out)) {
+    /// An owner of window `label` whose output is collected.
+    fn collect(label: &str) -> (Owner, Got) {
         let got: Got = Arc::new(Mutex::new(Vec::new()));
         let to = got.clone();
-        (got, move |l: Option<&str>, o: Out| to.lock().unwrap().push((l.map(str::to_string), o)))
+        let owner = Owner::new(label);
+        owner.attach(Arc::new(move |l: Option<&str>, o: Out| to.lock().unwrap().push((l.map(str::to_string), o))));
+        (owner, got)
     }
 
     fn data(bytes: &[u8]) -> Out {
         Out::Data(bytes.to_vec())
     }
 
+    /// What reached a window, past the hold's mark (see the test of the mark).
     fn outs(got: &Got) -> Vec<Out> {
-        got.lock().unwrap().iter().map(|(_, o)| o.clone()).collect()
+        got.lock().unwrap().iter().map(|(_, o)| o.clone()).filter(|o| *o != Out::Held).collect()
     }
 
     #[test]
     fn output_goes_straight_to_the_window_unless_held() {
-        let owner = Owner::new("w1");
-        let (got, emit) = collect();
-        assert!(owner.send(data(b"a"), &emit));
+        let (owner, got) = collect("w1");
+        assert!(owner.send(data(b"a")));
         assert_eq!(*got.lock().unwrap(), vec![(Some("w1".to_string()), data(b"a"))]);
     }
 
     #[test]
     fn held_output_is_flushed_in_order_before_live_output() {
-        let owner = Owner::new("w1");
-        let (got, emit) = collect();
+        let (owner, got) = collect("w1");
         owner.hold();
-        assert!(!owner.send(data(b"a"), &emit));
-        assert!(!owner.send(data(b"b"), &emit));
-        assert!(got.lock().unwrap().is_empty());
+        assert!(!owner.send(data(b"a")));
+        assert!(!owner.send(data(b"b")));
+        assert!(outs(&got).is_empty());
         owner.adopt("w2");
-        assert!(!owner.flush(&emit), "no exit was held");
-        assert!(owner.send(data(b"c"), &emit));
-        assert!(got.lock().unwrap().iter().all(|(l, _)| l.as_deref() == Some("w2")));
+        assert!(!owner.flush(), "no exit was held");
+        assert!(owner.send(data(b"c")));
+        assert!(got.lock().unwrap().iter().filter(|(_, o)| *o != Out::Held).all(|(l, _)| l.as_deref() == Some("w2")));
         assert_eq!(outs(&got), vec![data(b"a"), data(b"b"), data(b"c")]);
     }
 
@@ -937,14 +944,11 @@ mod hold_tests {
     /// sent before the hold arrives before the mark, everything after is held.
     #[test]
     fn holding_marks_the_end_of_the_old_window_s_output_after_all_sent_before() {
-        let owner = Owner::new("w1");
-        let (got, emit) = collect();
-        let emit: Emit = Arc::new(emit);
-        owner.attach(emit.clone());
-        owner.send(data(b"a"), &*emit);
-        owner.send(data(b"b"), &*emit);
+        let (owner, got) = collect("w1");
+        owner.send(data(b"a"));
+        owner.send(data(b"b"));
         owner.hold();
-        owner.send(data(b"c"), &*emit);
+        owner.send(data(b"c"));
         // Released again (a window opened for the tab): no second mark.
         owner.hold();
         assert_eq!(*got.lock().unwrap(), vec![
@@ -953,7 +957,7 @@ mod hold_tests {
             (Some("w1".to_string()), Out::Held),
         ]);
         owner.adopt("w2");
-        owner.flush(&*emit);
+        owner.flush();
         assert_eq!(got.lock().unwrap().last(), Some(&(Some("w2".to_string()), data(b"c"))));
     }
 
@@ -961,42 +965,39 @@ mod hold_tests {
     /// program's first output, moving or not.
     #[test]
     fn a_foreground_change_is_held_and_flushed_in_its_place() {
-        let owner = Owner::new("w1");
-        let (got, emit) = collect();
+        let (owner, got) = collect("w1");
         owner.hold();
-        owner.send(data(b"$ "), &emit);
-        owner.send(Out::Foreground(42), &emit);
-        owner.send(data(b"]1338;sc"), &emit);
-        assert!(got.lock().unwrap().is_empty(), "a foreground change overtook the hold");
+        owner.send(data(b"$ "));
+        owner.send(Out::Foreground(42));
+        owner.send(data(b"]1338;sc"));
+        assert!(outs(&got).is_empty(), "a foreground change overtook the hold");
         owner.adopt("w2");
-        owner.flush(&emit);
+        owner.flush();
         assert_eq!(outs(&got), vec![data(b"$ "), Out::Foreground(42), data(b"]1338;sc")]);
     }
 
     #[test]
     fn an_exit_while_held_comes_after_the_flushed_output() {
-        let owner = Owner::new("w1");
-        let (got, emit) = collect();
+        let (owner, got) = collect("w1");
         owner.hold();
-        owner.send(data(b"bye"), &emit);
-        assert!(!owner.send(Out::Exit(Some(0)), &emit));
-        assert!(got.lock().unwrap().is_empty());
-        assert!(owner.flush(&emit), "the exit was delivered");
+        owner.send(data(b"bye"));
+        assert!(!owner.send(Out::Exit(Some(0))));
+        assert!(outs(&got).is_empty());
+        assert!(owner.flush(), "the exit was delivered");
         assert_eq!(outs(&got), vec![data(b"bye"), Out::Exit(Some(0))]);
     }
 
     #[test]
     fn held_output_is_bounded_dropping_the_oldest_with_a_marker() {
-        let owner = Owner::new("w1");
-        let (got, emit) = collect();
+        let (owner, got) = collect("w1");
         owner.hold();
         let chunk = 8192;
         let chunks = HOLD_LIMIT / chunk + 50;
         for i in 0..chunks {
-            owner.send(Out::Data(vec![(i % 251) as u8; chunk]), &emit);
+            owner.send(Out::Data(vec![(i % 251) as u8; chunk]));
         }
-        owner.send(Out::Exit(None), &emit);
-        owner.flush(&emit);
+        owner.send(Out::Exit(None));
+        owner.flush();
         let got = outs(&got);
         let Out::Data(marker) = &got[0] else { panic!("no marker first") };
         let marker = String::from_utf8_lossy(marker).to_string();

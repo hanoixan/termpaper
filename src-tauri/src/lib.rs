@@ -123,8 +123,7 @@ fn start_session_output(
     if pty::start_session(app_handle.clone(), &state, session_id.clone()) == Ok(true) {
         return Ok(());
     }
-    let emit = pty::emitter(app_handle, session_id.clone());
-    state.flush(&session_id, window.label(), &*emit).map(|_| ())
+    state.flush(&session_id, window.label()).map(|_| ())
 }
 
 #[tauri::command]
@@ -264,7 +263,6 @@ fn window_ready(
         applog::log(&format!("window {} reloaded: ended {} session(s)", window.label(), ended.len()));
     }
 }
-
 
 /// Family names of the installed fixed-pitch fonts, sorted and de-duplicated.
 /// Async so the font scan runs off the main thread.
