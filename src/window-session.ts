@@ -90,16 +90,25 @@ export class WindowSession {
   start(): void {
     this.lastScrollbackSave = Date.now();
     this.timer = setInterval(() => { void this.save(false); }, LAYOUT_INTERVAL_MS);
-    getCurrentWindow().onCloseRequested(async () => {
-      this.closing = true;
-      if (this.timer) clearInterval(this.timer);
-      try {
-        if (this.tabs.tabCount === 0) await this.discard();
-        else await this.write(true);
-      } catch (e) {
-        console.warn('[SESSION] Save on close failed:', e);
-      }
+    getCurrentWindow().onCloseRequested(() => {
+      // Asked again while closing (its last tab closed meanwhile, say, when a
+      // shell exited 0): finish the first close, and keep what it saved.
+      this.closingDone ??= this.closeNow();
+      return this.closingDone;
     });
+  }
+
+  private closingDone: Promise<void> | null = null;
+
+  private async closeNow(): Promise<void> {
+    this.closing = true;
+    if (this.timer) clearInterval(this.timer);
+    try {
+      if (this.tabs.tabCount === 0) await this.discard();
+      else await this.write(true);
+    } catch (e) {
+      console.warn('[SESSION] Save on close failed:', e);
+    }
   }
 
   private async save(final: boolean): Promise<void> {

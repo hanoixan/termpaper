@@ -1,0 +1,58 @@
+import { describe, it, expect, vi } from 'vitest';
+
+const calls: { cmd: string; path?: string }[] = [];
+/** Each write_config waits until released, as a slow disk would. */
+const pendingWrites: (() => void)[] = [];
+const invoke = vi.fn((cmd: string, args?: { path?: string }) => {
+  calls.push({ cmd, path: args?.path });
+  if (cmd === 'write_config') return new Promise<void>((resolve) => pendingWrites.push(resolve));
+  return Promise.resolve(undefined);
+});
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: { path?: string }) => invoke(cmd, args) }));
+
+const closeHandlers: (() => Promise<void>)[] = [];
+const logical = (a: number, b: number) => ({ toLogical: () => ({ x: a, y: b, width: a, height: b }) });
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({
+    onCloseRequested: (h: () => Promise<void>) => closeHandlers.push(h),
+    scaleFactor: async () => 1,
+    outerPosition: async () => logical(0, 0),
+    outerSize: async () => logical(800, 600),
+    isMaximized: async () => false,
+  }),
+  availableMonitors: async () => [],
+  LogicalPosition: class {},
+  LogicalSize: class {},
+}));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: class {} }));
+
+import { WindowSession } from '../src/window-session';
+import type { TabManager } from '../src/tab-manager';
+
+describe('WindowSession close', () => {
+  it('keeps the saved layout when its last tab closes during the close', async () => {
+    const tabs = {
+      tabCount: 1,
+      captureTabs: () => ({
+        tabs: [{ shellName: 'cmd', focusedPane: null, root: { kind: 'leaf' } }],
+        activeTab: 0,
+      }),
+      collectScrollback: () => null,
+    };
+    const session = new WindowSession(tabs as unknown as TabManager, 'w1');
+    session.start();
+    const [onClose] = closeHandlers;
+
+    // The user closes the window: its layout is being written...
+    const first = onClose();
+    await vi.waitFor(() => expect(pendingWrites.length).toBe(1));
+    // ...when a shell exits 0, its pane, tab and window close (close requested again).
+    tabs.tabCount = 0;
+    const second = onClose();
+    pendingWrites.forEach((release) => release());
+    await Promise.all([first, second]);
+
+    expect(calls.filter((c) => c.cmd === 'delete_config')).toEqual([]);
+    expect(calls.some((c) => c.cmd === 'write_config' && c.path === 'session/w1.json')).toBe(true);
+  });
+});
