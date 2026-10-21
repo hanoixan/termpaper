@@ -33,6 +33,16 @@ export function setNewDropdownMode(mode: NewButtonMode): void {
   dropdown.style.left = `${button.offsetLeft}px`;
 }
 
+/**
+ * The session a torn-off tab takes to its new window: the one the tab is
+ * keyed by, or, once that pane is gone (a split's first pane closed, a
+ * restored placeholder replaced by the default shell), its first pane's.
+ * Its other panes close. Null for a tab with no pane.
+ */
+export function tearOffSession(tabId: string, leafSessionIds: string[]): string | null {
+  return leafSessionIds.includes(tabId) ? tabId : leafSessionIds[0] ?? null;
+}
+
 interface TabSession {
   id: string;
   shellName: string;
@@ -453,9 +463,10 @@ export class TabManager {
     return this.externalDropIndex;
   }
 
-  detachTab(sessionId: string): TabSession | undefined {
-    const tab = this.tabs.get(sessionId);
-    if (!tab) return undefined;
+  /** Remove tab `tabId` from this window, keeping the PTY of its pane `sessionId` (see `tearOffSession`). */
+  private detachTab(tabId: string, sessionId: string): void {
+    const tab = this.tabs.get(tabId);
+    if (!tab) return;
 
     // For detach, export iframe state from the primary leaf
     const primaryLeaf = this.sessionMap.get(sessionId);
@@ -480,17 +491,15 @@ export class TabManager {
     tab.container.remove();
     tab.tabElement.remove();
 
-    this.tabs.delete(sessionId);
+    this.tabs.delete(tabId);
 
     // Switch to another tab or close window
-    if (this.activeTabId === sessionId) {
+    if (this.activeTabId === tabId) {
       const remaining = Array.from(this.tabs.keys());
       if (remaining.length > 0) {
         this.switchTab(remaining[remaining.length - 1]);
       }
     }
-
-    return tab;
   }
 
   private closeNonPrimaryLeaves(tab: TabSession, primarySessionId: string): void {
@@ -501,6 +510,7 @@ export class TabManager {
         invoke('close_session', { sessionId: leaf.sessionId }).catch(() => {});
         disposeLeafParts(leaf);
         this.sessionMap.delete(leaf.sessionId);
+        this.leafToTabId.delete(leaf.sessionId);
       }
     }
   }
@@ -515,16 +525,18 @@ export class TabManager {
     return leaves;
   }
 
-  async tearOffTab(sessionId: string, screenX: number, screenY: number, anchor: TearOffAnchor): Promise<void> {
-    const tab = this.tabs.get(sessionId);
+  async tearOffTab(tabId: string, screenX: number, screenY: number, anchor: TearOffAnchor): Promise<void> {
+    const tab = this.tabs.get(tabId);
     if (!tab) return;
+    const sessionId = tearOffSession(tabId, this.collectLeaves(tab.viewTree.root).map((leaf) => leaf.sessionId));
+    if (!sessionId) return;
 
     const shellName = tab.shellName;
     const wasLastTab = this.tabs.size === 1;
 
     // On its way to another window: this one closing or reloading leaves it running.
     await invoke('release_session', { sessionId }).catch(() => {});
-    this.detachTab(sessionId);
+    this.detachTab(tabId, sessionId);
 
     const sourceLabel = getCurrentWindow().label;
     await emit('tab-drop', { sessionId, shellName, screenX, screenY, sourceLabel });
