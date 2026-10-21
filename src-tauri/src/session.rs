@@ -157,12 +157,16 @@ impl Owner {
     }
 }
 
-/// How long a torn-off session waits for a window to adopt it before it ends:
-/// 10 s while it has no target (an existing window adopts at once, or none
-/// will); 2 min once a window was opened for it, which may load slowly (that
+/// How long a torn-off session waits for a window it was dropped on: one adopts it at once, or none will.
+pub const CLAIM_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long it waits for a window opened for it, which may load slowly (that
 /// window closing or reloading first ends it anyway).
+pub const CLAIM_WAIT_FOR_NEW_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How long a torn-off session waits for a window to adopt it before it ends.
 pub fn claim_within(target: Option<&str>) -> std::time::Duration {
-    std::time::Duration::from_secs(if target.is_some() { 120 } else { 10 })
+    if target.is_some() { CLAIM_WAIT_FOR_NEW_WINDOW } else { CLAIM_WAIT }
 }
 
 /// Windows whose page has loaded: a second load of one is a reload.

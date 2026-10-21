@@ -4,7 +4,7 @@ import type { Call } from './fixtures/tab-harness';
 const calls: Call[] = [];
 let nextSession = 0;
 /** What offer_tab was given, by token; claim_tab hands each out once, as Rust does. */
-const offers = new Map<string, string>();
+const offers = new Map<string, { payload: string; sessions: string[] }>();
 let offerFails = false;
 /** What the app does as a session is released: by default, mark its output held at once. */
 let onRelease: (sessionId: string) => void = () => {};
@@ -15,13 +15,13 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promis
   if (cmd === 'offer_tab') {
     if (offerFails) throw 'offer failed';
     const token = `t${offers.size + 1}`;
-    offers.set(token, args!.payload as string);
+    offers.set(token, { payload: args!.payload as string, sessions: args!.sessionIds as string[] });
     return token;
   }
   if (cmd === 'claim_tab') {
-    const payload = offers.get(args!.token as string) ?? null;
+    const claim = offers.get(args!.token as string) ?? null;
     offers.delete(args!.token as string);
-    return payload;
+    return claim;
   }
   if (cmd === 'retarget_tab') return retargetOk;
   if (cmd === 'release_session') setTimeout(() => onRelease(args!.sessionId as string), 0);
@@ -200,6 +200,13 @@ describe('tearing off a tab', () => {
     expect(made.map((l) => l.opts.consent)).toEqual(['y', null, null]);
     expect(made[0].restored).toEqual([[still]]);
     expect(made.map((l) => l.paneId)).toEqual(['p1', 'p2', 'p3']);
+  });
+
+  it('whose payload the claiming window cannot use ends the sessions it adopted', async () => {
+    offers.set('bad', { payload: '{not json', sessions: ['x1', 'x2'] });
+    expect(await target.adoptTab('bad')).toBe(false);
+    expect(target.tabCount).toBe(0);
+    expect(calls.filter((c) => c.cmd === 'close_session').map((c) => c.args!.sessionId)).toEqual(['x1', 'x2']);
   });
 
   it('is taken by one window only: a second claim gets nothing and opens no tab', async () => {

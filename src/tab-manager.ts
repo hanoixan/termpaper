@@ -133,7 +133,15 @@ export class TabManager {
 
   /** Claim a torn-off tab: its sessions are this window's from now on. Null if another window has it. */
   async claimTab(token: string): Promise<TearOffPayload | null> {
-    return parseTearOff(await invoke<string | null>('claim_tab', { token }));
+    const claim = await invoke<{ payload: string; sessions: string[] } | null>('claim_tab', { token });
+    if (!claim) return null;
+    const payload = parseTearOff(claim.payload);
+    if (!payload) {
+      // Ours now, but there is nothing to show them in: they would run with no pane.
+      console.warn('[TAB] A claimed tab could not be read; ending its sessions');
+      for (const sessionId of claim.sessions) invoke('close_session', { sessionId }).catch(() => {});
+    }
+    return payload;
   }
 
   /** Open a claimed tab. Each live pane then takes the output its session held while the tab moved. */

@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::session::SessionManager;
+
 struct Offer {
     /// The frontend's description of the tab, opaque here.
     payload: String,
@@ -22,9 +24,12 @@ pub struct TearOffs(Mutex<HashMap<String, Offer>>);
 
 impl TearOffs {
     /// Keeps a torn-off tab for a window to claim within `within`; its token.
-    pub fn offer(&self, payload: String, sessions: Vec<String>, within: Duration) -> String {
+    /// `release` (restarting the sessions' own wait, so it ends no sooner than
+    /// the offer) runs before any claim of the token can.
+    pub fn offer(&self, payload: String, sessions: Vec<String>, within: Duration, release: impl FnOnce(&[String])) -> String {
         let token = uuid::Uuid::new_v4().to_string();
         let mut offers = self.locked();
+        release(&sessions);
         offers.insert(token.clone(), Offer { payload, sessions, until: Instant::now() + within, target: None });
         token
     }
@@ -70,6 +75,40 @@ impl TearOffs {
     }
 }
 
+/// A torn-off tab (its sessions released) is offered under the token returned,
+/// for one window to claim within `within`.
+pub fn offer_tab(offers: &TearOffs, sessions: &SessionManager, payload: String, ids: Vec<String>, within: Duration) -> String {
+    offers.offer(payload, ids, within, |ids| {
+        for id in ids {
+            let _ = sessions.release(id, None, within);
+        }
+    })
+}
+
+/// Window `target` is to be opened for the tab offered under `token`: the tab
+/// and its sessions wait `within` for it. False if a window has claimed it
+/// meanwhile (or it expired): open none.
+pub fn retarget_tab(offers: &TearOffs, sessions: &SessionManager, token: &str, target: &str, within: Duration) -> bool {
+    offers
+        .extend(token, target, within, |ids| {
+            for id in ids {
+                let _ = sessions.release(id, Some(target), within);
+            }
+        })
+        .is_some()
+}
+
+/// Window `label` takes the tab offered under `token`: its sessions are adopted
+/// there. The payload and session ids, to the first window only.
+pub fn claim_tab(offers: &TearOffs, sessions: &SessionManager, token: &str, label: &str) -> Option<(String, Vec<String>)> {
+    offers.claim(token, |ids| {
+        for id in ids {
+            // Gone (it ended unclaimed): its pane opens with no session.
+            let _ = sessions.adopt(id, label);
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,7 +123,7 @@ mod tests {
     #[test]
     fn an_offered_tab_is_claimed_once() {
         let offers = TearOffs::default();
-        let token = offers.offer("{tab}".into(), ids(&["s1", "s2"]), LONG);
+        let token = offers.offer("{tab}".into(), ids(&["s1", "s2"]), LONG, |_| {});
         assert_eq!(offers.claim(&token, |_| {}), Some(("{tab}".to_string(), ids(&["s1", "s2"]))));
         // A second window the tab was dropped on, or the one opened for it, gets nothing.
         assert_eq!(offers.claim(&token, |_| {}), None);
@@ -93,8 +132,8 @@ mod tests {
     #[test]
     fn tokens_differ_and_name_only_their_own_tab() {
         let offers = TearOffs::default();
-        let a = offers.offer("a".into(), ids(&["s1"]), LONG);
-        let b = offers.offer("b".into(), ids(&["s2"]), LONG);
+        let a = offers.offer("a".into(), ids(&["s1"]), LONG, |_| {});
+        let b = offers.offer("b".into(), ids(&["s2"]), LONG, |_| {});
         assert_ne!(a, b);
         assert_eq!(offers.claim("no-such-token", |_| {}), None);
         assert_eq!(offers.claim(&b, |_| {}).map(|(p, _)| p), Some("b".to_string()));
@@ -104,7 +143,7 @@ mod tests {
     #[test]
     fn of_windows_claiming_together_one_wins() {
         let offers = std::sync::Arc::new(TearOffs::default());
-        let token = offers.offer("tab".into(), ids(&["s1"]), LONG);
+        let token = offers.offer("tab".into(), ids(&["s1"]), LONG, |_| {});
         let claims: Vec<_> = (0..8)
             .map(|_| {
                 let (offers, token) = (offers.clone(), token.clone());
@@ -118,7 +157,7 @@ mod tests {
     #[test]
     fn an_offer_not_claimed_in_time_expires() {
         let offers = TearOffs::default();
-        let token = offers.offer("tab".into(), ids(&["s1"]), Duration::from_millis(50));
+        let token = offers.offer("tab".into(), ids(&["s1"]), Duration::from_millis(50), |_| {});
         std::thread::sleep(Duration::from_millis(120));
         assert_eq!(offers.claim(&token, |_| {}), None);
         assert_eq!(offers.len(), 0, "expired offers are dropped");
@@ -127,12 +166,12 @@ mod tests {
     #[test]
     fn a_window_opened_for_the_tab_extends_the_wait_if_none_claimed_it() {
         let offers = TearOffs::default();
-        let token = offers.offer("tab".into(), ids(&["s1", "s2"]), Duration::from_millis(50));
+        let token = offers.offer("tab".into(), ids(&["s1", "s2"]), Duration::from_millis(50), |_| {});
         assert_eq!(offers.extend(&token, "w2", LONG, |_| {}), Some(ids(&["s1", "s2"])));
         std::thread::sleep(Duration::from_millis(120));
         assert!(offers.claim(&token, |_| {}).is_some());
         // Claimed (a window the tab was dropped on answered late): no window is opened for it.
-        let token = offers.offer("tab".into(), ids(&["s3"]), LONG);
+        let token = offers.offer("tab".into(), ids(&["s3"]), LONG, |_| {});
         offers.claim(&token, |_| {});
         assert_eq!(offers.extend(&token, "w2", LONG, |_| {}), None);
     }
@@ -140,22 +179,22 @@ mod tests {
     #[test]
     fn expired_offers_are_dropped_as_new_ones_come() {
         let offers = TearOffs::default();
-        offers.offer("old".into(), ids(&["s1"]), Duration::from_millis(10));
+        offers.offer("old".into(), ids(&["s1"]), Duration::from_millis(10), |_| {});
         std::thread::sleep(Duration::from_millis(40));
-        offers.offer("new".into(), ids(&["s2"]), LONG);
+        offers.offer("new".into(), ids(&["s2"]), LONG, |_| {});
         assert_eq!(offers.len(), 1);
     }
 
     #[test]
     fn expired_offers_are_dropped_as_tabs_are_claimed_or_retargeted() {
         let offers = TearOffs::default();
-        offers.offer("old".into(), ids(&["s1"]), Duration::from_millis(10));
-        let kept = offers.offer("kept".into(), ids(&["s2"]), LONG);
-        let other = offers.offer("other".into(), ids(&["s3"]), LONG);
+        offers.offer("old".into(), ids(&["s1"]), Duration::from_millis(10), |_| {});
+        let kept = offers.offer("kept".into(), ids(&["s2"]), LONG, |_| {});
+        let other = offers.offer("other".into(), ids(&["s3"]), LONG, |_| {});
         std::thread::sleep(Duration::from_millis(40));
         offers.extend(&kept, "w2", LONG, |_| {});
         assert_eq!(offers.len(), 2);
-        offers.offer("old".into(), ids(&["s4"]), Duration::from_millis(10));
+        offers.offer("old".into(), ids(&["s4"]), Duration::from_millis(10), |_| {});
         std::thread::sleep(Duration::from_millis(40));
         offers.claim(&other, |_| {});
         assert_eq!(offers.len(), 1);
@@ -164,9 +203,9 @@ mod tests {
     #[test]
     fn an_offer_goes_with_the_window_opened_for_it() {
         let offers = TearOffs::default();
-        let a = offers.offer("a".into(), ids(&["s1"]), LONG);
-        let b = offers.offer("b".into(), ids(&["s2"]), LONG);
-        let c = offers.offer("c".into(), ids(&["s3"]), LONG);
+        let a = offers.offer("a".into(), ids(&["s1"]), LONG, |_| {});
+        let b = offers.offer("b".into(), ids(&["s2"]), LONG, |_| {});
+        let c = offers.offer("c".into(), ids(&["s3"]), LONG, |_| {});
         offers.extend(&a, "w2", LONG, |_| {});
         offers.extend(&b, "w3", LONG, |_| {});
         // w2 closed, crashed or reloaded before claiming its tab.
@@ -174,5 +213,44 @@ mod tests {
         assert_eq!(offers.claim(&a, |_| {}), None);
         assert!(offers.claim(&b, |_| {}).is_some());
         assert!(offers.claim(&c, |_| {}).is_some(), "an offer with no window opened for it stays");
+    }
+
+    /// The sessions' own wait restarts with the offer, so a claim the offer
+    /// still accepts finds them running (they were released a little earlier,
+    /// before the tab was serialized).
+    #[test]
+    fn a_claim_just_before_the_offer_s_deadline_gets_live_sessions() {
+        let _serial = crate::session::SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let m = SessionManager::new();
+        let (mut session, reader) = crate::pty::spawn(long_running(), 24, 80).expect("spawn");
+        session.pending_reader = Some(reader);
+        session.owner = crate::session::Owner::new("w1");
+        m.insert("a".into(), session);
+        let offers = TearOffs::default();
+        let wait = Duration::from_millis(300);
+
+        m.release("a", None, wait).unwrap();
+        std::thread::sleep(Duration::from_millis(150)); // serializing the tab
+        let token = offer_tab(&offers, &m, "tab".into(), ids(&["a"]), wait);
+        std::thread::sleep(Duration::from_millis(250)); // past the first release's wait, within the offer's
+        let claimed = claim_tab(&offers, &m, &token, "w2");
+        assert_eq!(claimed, Some(("tab".to_string(), ids(&["a"]))));
+        assert!(m.with_session("a", |_| ()).is_ok(), "the claimed tab's session had ended");
+        m.kill_all();
+    }
+
+    fn long_running() -> portable_pty::CommandBuilder {
+        #[cfg(windows)]
+        {
+            let mut cmd = portable_pty::CommandBuilder::new("cmd.exe");
+            cmd.args(["/c", "ping -n 30 127.0.0.1 >nul"]);
+            cmd
+        }
+        #[cfg(not(windows))]
+        {
+            let mut cmd = portable_pty::CommandBuilder::new("sh");
+            cmd.args(["-c", "sleep 30"]);
+            cmd
+        }
     }
 }

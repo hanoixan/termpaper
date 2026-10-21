@@ -178,8 +178,13 @@ fn release_session(state: tauri::State<SessionManager>, session_id: String, targ
 /// window it is dropped on: `payload` (the frontend's description of it) is kept
 /// under the token returned, for one window to claim (`claim_tab`).
 #[tauri::command]
-fn offer_tab(offers: tauri::State<tear_off::TearOffs>, payload: String, session_ids: Vec<String>) -> String {
-    offers.offer(payload, session_ids, session::claim_within(None))
+fn offer_tab(
+    offers: tauri::State<tear_off::TearOffs>,
+    state: tauri::State<SessionManager>,
+    payload: String,
+    session_ids: Vec<String>,
+) -> String {
+    tear_off::offer_tab(&offers, &state, payload, session_ids, session::claim_within(None))
 }
 
 /// No window took the tab at once: window `target` is to be opened for it, and
@@ -192,34 +197,22 @@ fn retarget_tab(
     token: String,
     target: String,
 ) -> bool {
-    let wait = session::claim_within(Some(&target));
-    offers
-        .extend(&token, &target, wait, |ids| {
-            for id in ids {
-                let _ = state.release(id, Some(&target), wait);
-            }
-        })
-        .is_some()
+    tear_off::retarget_tab(&offers, &state, &token, &target, session::claim_within(Some(&target)))
 }
 
 /// This window takes the torn-off tab offered under `token`: its sessions are
-/// adopted here, and the payload returned. Only the first window to claim it
-/// gets it; the rest get null.
+/// adopted here, and `{payload, sessions}` returned (the ids, so the page can end
+/// them if it cannot use the payload). Only the first window to claim it gets
+/// it; the rest get null.
 #[tauri::command]
 fn claim_tab(
     window: tauri::WebviewWindow,
     offers: tauri::State<tear_off::TearOffs>,
     state: tauri::State<SessionManager>,
     token: String,
-) -> Option<String> {
-    offers
-        .claim(&token, |ids| {
-            for id in ids {
-                // Gone (it ended unclaimed): its pane opens with no session.
-                let _ = state.adopt(id, window.label());
-            }
-        })
-        .map(|(payload, _)| payload)
+) -> Option<serde_json::Value> {
+    tear_off::claim_tab(&offers, &state, &token, window.label())
+        .map(|(payload, sessions)| serde_json::json!({ "payload": payload, "sessions": sessions }))
 }
 
 /// This window takes over a session (a torn-off tab): its output comes here now.
