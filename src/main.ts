@@ -15,6 +15,7 @@ import {
   openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, templateExists,
 } from './window-session';
 import { promptPresetName, renderSavedItems } from './preset-ui';
+import { dropOldCarries } from './old-carries';
 
 async function main() {
   const root = document.getElementById('termpaper-root');
@@ -28,6 +29,12 @@ async function main() {
     const { runSelfTest } = await import('./canvas/self-test/index');
     await runSelfTest(launch.selfTest, launch.realInput === true);
     return;
+  }
+
+  try {
+    dropOldCarries(localStorage);
+  } catch (e) {
+    console.warn('[STARTUP] Could not drop old torn-off tab state:', e);
   }
 
   // Load settings before creating tabs
