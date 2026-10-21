@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 pub enum Out {
     /// Output, echo stripped.
     Data(Vec<u8>),
+    /// A new foreground process group (POSIX), sent before the output read with it (RFC 6.6).
+    Foreground(i32),
     /// The child exited, with its code (None if it could not be read); last.
     Exit(Option<u32>),
 }
@@ -74,7 +76,7 @@ impl Owner {
     }
 
     /// The owning window's label; None for a session made outside a window.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg(test)]
     pub fn label(&self) -> Option<String> {
         self.0.lock().unwrap().label.clone()
     }
@@ -198,7 +200,7 @@ impl SessionManager {
     }
 
     /// Starts a session's output: `transform` gets each chunk and returns what
-    /// the window gets (nothing: no event), and `emit` sends that, and the
+    /// the window gets, in order, and `emit` sends that, and the
     /// child's exit once after the last output, to the session's window, or
     /// keeps them while the session is held (see `flush`). When the child
     /// exits the session is removed, which closes its pseudo console. False if
@@ -206,7 +208,7 @@ impl SessionManager {
     pub fn start(
         &self,
         id: &str,
-        mut transform: impl FnMut(&[u8]) -> Vec<u8> + Send + 'static,
+        mut transform: impl FnMut(&[u8]) -> Vec<Out> + Send + 'static,
         emit: Emit,
     ) -> Result<bool, String> {
         let (reader, child, killer, owner) = self.with_session(id, |s| {
@@ -222,9 +224,8 @@ impl SessionManager {
         let data_owner = owner.clone();
         let data_emit = emit.clone();
         let on_data = move |data: &[u8]| {
-            let out = transform(data);
-            if !out.is_empty() {
-                data_owner.send(Out::Data(out), &*data_emit);
+            for out in transform(data) {
+                data_owner.send(out, &*data_emit);
             }
         };
         // Its exit may be held: the owner stays reachable (`ended`) until the exit is sent.
@@ -470,7 +471,7 @@ mod exit_tests {
                     }
                     let _ = writer.flush();
                     out_data.lock().unwrap().extend_from_slice(data);
-                    data.to_vec()
+                    vec![Out::Data(data.to_vec())]
                 },
                 Arc::new(move |label: Option<&str>, out: Out| {
                     if let Out::Exit(code) = out {
@@ -726,9 +727,9 @@ mod owner_tests {
         m.release("a", None, LONG).unwrap();
         m.adopt("a", "w2").unwrap();
         assert_eq!(owner.label().as_deref(), Some("w2"));
-        assert!(pty::event_target(&owner) == tauri::EventTarget::webview_window("w2"));
+        assert!(pty::target_of(owner.label().as_deref()) == tauri::EventTarget::webview_window("w2"));
         // A session made outside any window (none in the app) is heard by all.
-        assert!(pty::event_target(&Owner::default()) == tauri::EventTarget::Any);
+        assert!(pty::target_of(Owner::default().label().as_deref()) == tauri::EventTarget::Any);
         m.kill_all();
     }
 
@@ -869,6 +870,22 @@ mod hold_tests {
         assert!(owner.send(data(b"c"), &emit));
         assert!(got.lock().unwrap().iter().all(|(l, _)| l.as_deref() == Some("w2")));
         assert_eq!(outs(&got), vec![data(b"a"), data(b"b"), data(b"c")]);
+    }
+
+    /// RFC 6.6: a new foreground process group reaches the pane before the
+    /// program's first output, moving or not.
+    #[test]
+    fn a_foreground_change_is_held_and_flushed_in_its_place() {
+        let owner = Owner::new("w1");
+        let (got, emit) = collect();
+        owner.hold();
+        owner.send(data(b"$ "), &emit);
+        owner.send(Out::Foreground(42), &emit);
+        owner.send(data(b"]1338;sc"), &emit);
+        assert!(got.lock().unwrap().is_empty(), "a foreground change overtook the hold");
+        owner.adopt("w2");
+        owner.flush(&emit);
+        assert_eq!(outs(&got), vec![data(b"$ "), Out::Foreground(42), data(b"]1338;sc")]);
     }
 
     #[test]

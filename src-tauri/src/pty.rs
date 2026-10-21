@@ -332,13 +332,6 @@ pub fn watch(
     })
 }
 
-/// Where a session's events go: its window, or every window for a session
-/// made outside one.
-#[cfg_attr(not(unix), allow(dead_code))]
-pub fn event_target(owner: &crate::session::Owner) -> tauri::EventTarget {
-    target_of(owner.label().as_deref())
-}
-
 /// The window labelled `label`, or every window for None.
 pub fn target_of(label: Option<&str>) -> tauri::EventTarget {
     match label {
@@ -357,6 +350,11 @@ pub fn emitter(app_handle: tauri::AppHandle, session_id: String) -> crate::sessi
                 target_of(label),
                 "pty-output",
                 serde_json::json!({ "session_id": session_id, "data": data }),
+            ),
+            Out::Foreground(pgid) => app_handle.emit_to(
+                target_of(label),
+                "foreground-changed",
+                serde_json::json!({ "session_id": session_id, "pgid": pgid }),
             ),
             Out::Exit(code) => app_handle.emit_to(
                 target_of(label),
@@ -378,46 +376,62 @@ pub fn start_session(
 ) -> Result<bool, String> {
     #[cfg(unix)]
     let (sid, ah) = (session_id.clone(), app_handle.clone());
-    #[cfg(unix)]
-    let owner = manager.with_session(&session_id, |s| s.owner.clone())?;
     // ConPTY echoes what is written to stdin, input messages included: strip them.
     let mut stripper = EchoStripper::new();
-    #[cfg(unix)]
     let mut last_pgid: Option<i32> = None;
     let emit = emitter(app_handle, session_id.clone());
     manager.start(
         &session_id,
         move |data| {
             // A new foreground process group lapses the pane's handshake scopes (RFC 6.6).
-            // Checked before this read's output is emitted: a program's first output is
+            // Checked before this read's output is sent: a program's first output is
             // usually its sc, and the scope must open under the program's group, not the shell's.
             #[cfg(unix)]
-            {
+            let pgid = {
                 use tauri::Manager;
-                let pgid = ah
-                    .state::<crate::session::SessionManager>()
+                ah.state::<crate::session::SessionManager>()
                     .with_session(&sid, |s| s.master.process_group_leader())
                     .ok()
-                    .flatten();
-                if pgid.is_some() && pgid != last_pgid {
-                    last_pgid = pgid;
-                    let _ = ah.emit_to(
-                        event_target(&owner),
-                        "foreground-changed",
-                        serde_json::json!({ "session_id": sid, "pgid": pgid.unwrap() }),
-                    );
-                }
-            }
-            stripper.process(data)
+                    .flatten()
+            };
+            #[cfg(not(unix))]
+            let pgid = None;
+            read_outputs(pgid, &mut last_pgid, stripper.process(data))
         },
         emit,
     )
 }
 
+/// What one read sends the window: the foreground process group first, if it
+/// changed (`last` is the one sent before), then the output, if any.
+pub fn read_outputs(pgid: Option<i32>, last: &mut Option<i32>, clean: Vec<u8>) -> Vec<crate::session::Out> {
+    use crate::session::Out;
+    let mut outs = Vec::new();
+    if let Some(p) = pgid.filter(|&p| Some(p) != *last) {
+        *last = Some(p);
+        outs.push(Out::Foreground(p));
+    }
+    if !clean.is_empty() {
+        outs.push(Out::Data(clean));
+    }
+    outs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Out;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_new_foreground_group_goes_before_the_output_read_with_it() {
+        let mut last = None;
+        assert_eq!(read_outputs(Some(7), &mut last, b"sc".to_vec()), vec![Out::Foreground(7), Out::Data(b"sc".to_vec())]);
+        assert_eq!(read_outputs(Some(7), &mut last, b"more".to_vec()), vec![Out::Data(b"more".to_vec())]);
+        assert_eq!(read_outputs(Some(9), &mut last, Vec::new()), vec![Out::Foreground(9)]);
+        assert_eq!(read_outputs(None, &mut last, b"x".to_vec()), vec![Out::Data(b"x".to_vec())]);
+        assert_eq!(read_outputs(None, &mut last, Vec::new()), vec![]);
+    }
 
     #[test]
     fn cmd_prompt_gets_cwd_report_prefix() {
