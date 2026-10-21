@@ -71,9 +71,10 @@ impl Input {
         lock(&self.0).stopped
     }
 
-    /// Queues `data` to be written after what is queued already; how much
-    /// input has been accepted with it (`Progress::accepted`).
-    pub fn write(&self, data: &[u8]) -> Result<u64, String> {
+    /// Queues `data` to be written after what is queued already; how far
+    /// the input has got, this accepted (the window holds back more while
+    /// much is waiting).
+    pub fn write(&self, data: &[u8]) -> Result<Progress, String> {
         let mut state = lock(&self.0);
         if let Some(e) = &state.failed {
             return Err(e.clone());
@@ -84,13 +85,13 @@ impl Input {
         if state.queued + data.len() > INPUT_QUEUE_LIMIT {
             return Err(format!("input queue full ({} bytes waiting)", state.queued));
         }
-        for piece in data.chunks(PIECE) {
+        for piece in pieces(data) {
             state.queue.push_back(piece.to_vec());
         }
         state.queued += data.len();
         state.progress.accepted += data.len() as u64;
         self.0.wake.notify_all();
-        Ok(state.progress.accepted)
+        Ok(state.progress)
     }
 
     pub fn progress(&self) -> Progress {
@@ -110,6 +111,57 @@ impl Input {
         state.closed = true;
         drop_queue(&mut state);
         self.0.wake.notify_all();
+    }
+}
+
+/// How far back from a cut an escape sequence is looked for.
+const ESCAPE_LOOKBACK: usize = 64;
+
+/// `data` in pieces of at most PIECE bytes, cut where they split no UTF-8
+/// character and no escape sequence (one started in the last
+/// ESCAPE_LOOKBACK bytes and not ended): a cancel drops whole pieces, and
+/// the shell must not see half of either. src/input-progress.ts cuts the
+/// same way.
+fn pieces(data: &[u8]) -> Vec<&[u8]> {
+    let mut out = Vec::new();
+    let mut rest = data;
+    while rest.len() > PIECE {
+        let cut = safe_cut(rest, PIECE);
+        out.push(&rest[..cut]);
+        rest = &rest[cut..];
+    }
+    if !rest.is_empty() {
+        out.push(rest);
+    }
+    out
+}
+
+/// A cut of `data` at most `max`, moved back off a UTF-8 continuation byte
+/// and before an escape sequence not ended by then. Never 0.
+fn safe_cut(data: &[u8], max: usize) -> usize {
+    let mut cut = max.min(data.len());
+    while cut > 1 && cut < data.len() && data[cut] & 0xc0 == 0x80 {
+        cut -= 1;
+    }
+    let from = cut.saturating_sub(ESCAPE_LOOKBACK);
+    if let Some(e) = data[from..cut].iter().rposition(|&b| b == 0x1b).map(|e| from + e) {
+        if e > 0 && !escape_ended(&data[e..cut]) {
+            cut = e;
+        }
+    }
+    cut
+}
+
+/// Whether `seq` (starting with ESC) holds a whole escape sequence: CSI to
+/// its final byte, OSC, DCS, APC and PM to BEL or ST, any other two bytes.
+fn escape_ended(seq: &[u8]) -> bool {
+    if seq.len() < 2 {
+        return false;
+    }
+    match seq[1] {
+        b'[' => seq[2..].iter().any(|&b| !(0x20..=0x3f).contains(&b)),
+        b']' | b'P' | b'_' | b'^' => seq[2..].iter().enumerate().any(|(i, &b)| b == 0x07 || (b == 0x1b && seq.get(i + 3) == Some(&b'\\'))),
+        _ => true,
     }
 }
 
@@ -190,9 +242,37 @@ mod tests {
     fn a_write_returns_at_once_though_the_child_reads_nothing() {
         let (input, _permit, _) = gated();
         let t = Instant::now();
-        assert_eq!(input.write(&vec![b'x'; 8 << 20]), Ok(8 << 20));
+        assert_eq!(input.write(&vec![b'x'; 8 << 20]).map(|p| p.accepted), Ok(8 << 20));
         assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
         assert_eq!(input.progress(), Progress { accepted: 8 << 20, done: 0 });
+    }
+
+    /// A cancel drops whole pieces, so a cut between pieces must split no
+    /// character and no escape sequence (the shell would see half of one).
+    #[test]
+    fn pieces_split_no_character_and_no_escape_sequence() {
+        let unit = "a\u{e9}\u{20ac}\u{1f600}\x1b[201~\x1b]0;title\x07".as_bytes();
+        for shift in 0..unit.len() {
+            let data: Vec<u8> = b"x".repeat(shift).into_iter().chain(unit.iter().copied().cycle().take(PIECE * 3 / unit.len() * unit.len())).collect();
+            let pieces = pieces(&data);
+            assert_eq!(pieces.concat(), data);
+            // The last piece ends where the data does; the cuts are before it.
+            for p in &pieces[..pieces.len() - 1] {
+                assert!(p.len() <= PIECE);
+                assert!(std::str::from_utf8(p).is_ok(), "a piece splits a character (shift {shift})");
+                let tail = &p[p.len().saturating_sub(64)..];
+                if let Some(e) = tail.iter().rposition(|&b| b == 0x1b) {
+                    let rest = &tail[e..];
+                    let ended = rest.len() >= 2
+                        && match rest[1] {
+                            b'[' => rest[2..].iter().any(|&b| (0x40..=0x7e).contains(&b)),
+                            b']' => rest.contains(&0x07),
+                            _ => true,
+                        };
+                    assert!(ended, "a piece ends inside an escape sequence (shift {shift}): {:?}", String::from_utf8_lossy(rest));
+                }
+            }
+        }
     }
 
     #[test]
@@ -200,7 +280,7 @@ mod tests {
         let (input, permit, got) = gated();
         let paste: Vec<u8> = (0..PIECE * 3 + 5).map(|i| (i % 251) as u8).collect();
         input.write(&paste).unwrap();
-        assert_eq!(input.write(b"typed").unwrap(), paste.len() as u64 + 5);
+        assert_eq!(input.write(b"typed").unwrap().accepted, paste.len() as u64 + 5);
         for _ in 0..4 {
             permit.send(()).unwrap();
         }

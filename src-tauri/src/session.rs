@@ -358,7 +358,7 @@ impl SessionManager {
 
     /// Queues `data` for the session's child, after what is queued already
     /// (see `Input::write`); returns at once.
-    pub fn write(&self, id: &str, data: &[u8]) -> Result<u64, String> {
+    pub fn write(&self, id: &str, data: &[u8]) -> Result<Progress, String> {
         self.entry(id)?.input.write(data)
     }
 
@@ -984,11 +984,11 @@ mod owner_tests {
         add(&m, "stuck", "w1");
         add(&m, "b", "w1");
         let t = Instant::now();
-        assert_eq!(m.write("stuck", &vec![b'x'; 8 << 20]), Ok(8 << 20));
+        assert_eq!(m.write("stuck", &vec![b'x'; 8 << 20]).map(|p| p.accepted), Ok(8 << 20));
         assert!(t.elapsed() < Duration::from_millis(500), "the paste took {:?}", t.elapsed());
         std::thread::sleep(Duration::from_millis(100));
         let t = Instant::now();
-        assert_eq!(m.write("b", b" "), Ok(1));
+        assert_eq!(m.write("b", b" ").map(|p| p.accepted), Ok(1));
         m.resize("b", 1, portable_pty::PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).unwrap();
         m.resize("stuck", 1, portable_pty::PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).unwrap();
         assert!(t.elapsed() < Duration::from_millis(200), "other input waited {:?}", t.elapsed());
@@ -1503,7 +1503,7 @@ mod poison_tests {
         assert!(m.sessions.is_poisoned() && m.ended.is_poisoned() && owner.0.state.is_poisoned());
 
         assert_eq!(m.ids(), vec!["a".to_string()]);
-        assert_eq!(m.write("a", b"x"), Ok(1));
+        assert_eq!(m.write("a", b"x").map(|p| p.accepted), Ok(1));
         assert!(m.resize("a", 1, portable_pty::PtySize { rows: 30, cols: 90, pixel_width: 0, pixel_height: 0 }).is_ok());
         m.release("a", None, Duration::from_secs(60)).unwrap();
         m.adopt("a", "w2").unwrap();

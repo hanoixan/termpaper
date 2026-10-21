@@ -32,7 +32,8 @@ import { getAudioPages } from './audio/pages';
 import { focusedFrameOf } from './frame-focus';
 import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
-import { InputProgress, sendInput, sessionInput } from './input-progress';
+import { PaneInput, sendInput, sessionInput } from './input-progress';
+import type { Progress } from './input-progress';
 import { startOutput } from './output-flow';
 import { paneResizer } from './pane-resize';
 import type { OutputStream } from './output-flow';
@@ -87,8 +88,8 @@ export interface ViewLeaf {
   header: PaneHeader;
   /** Live strip over the bottom of the pane while it is scrolled back. */
   miniSplit: MiniSplit;
-  /** Shows how far the pane's input has got while a big paste drains. */
-  input: InputProgress;
+  /** The pane's input: in order, a big paste in chunks, its progress shown, Esc and Ctrl+C dropping its rest. */
+  input: PaneInput;
   /**
    * Take the session's output into this pane, through a channel of its own
    * (again, for a session taken back after a tear-off that did not happen).
@@ -198,10 +199,11 @@ export function equalSizes(n: number): number[] {
 
 /**
  * Send input to a session's process (queued in Rust, see input-progress.ts);
- * nothing once it has exited. Resolves to how much input the session has
- * accepted, this included; null if it was not sent.
+ * nothing once it has exited. Resolves to how far the session's input has
+ * got, this accepted; null if it was not sent. A pane's own input goes
+ * through its PaneInput instead.
  */
-export function writeToPty(sid: string, data: Uint8Array): Promise<number | null> {
+export function writeToPty(sid: string, data: Uint8Array): Promise<Progress | null> {
   if (hasExited(sid)) return Promise.resolve(null);
   return sendInput(sid, data).catch((err) => {
     console.error('[SPLIT] writeToPty FAILED:', err);
@@ -372,14 +374,12 @@ export class SplitViewTree {
     parentContainer.appendChild(container);
 
     const segmentManager = new SegmentManager(container);
-    const input = new InputProgress(container, sessionInput(sessionId));
+    const input = new PaneInput(container, sessionInput(sessionId));
     // Esc while a paste drains stops it, and goes no further (capture: before xterm has it).
     container.addEventListener('keydown', (e) => input.handleKey(e), true);
-    /** Input to the pane's process, its progress shown should it take a while. */
-    const send = (data: Uint8Array) => {
-      void writeToPty(sessionId, data).then((accepted) => {
-        if (accepted !== null) input.wrote(accepted, data.length);
-      });
+    /** Input to the pane's process (nothing once it has exited). */
+    const send = (data: string | Uint8Array) => {
+      if (!hasExited(sessionId)) input.send(data);
     };
     const header = createPaneHeader();
     applyPaneHeaderSettings(header, getSettings());
@@ -491,7 +491,7 @@ export class SplitViewTree {
       if (pendingCommand !== null) {
         if (commandTimer) clearTimeout(commandTimer);
         commandTimer = setTimeout(() => {
-          if (pendingCommand !== null) send(new TextEncoder().encode(pendingCommand + '\r'));
+          if (pendingCommand !== null) send(pendingCommand + '\r');
           pendingCommand = null;
         }, 300);
       }
@@ -503,7 +503,7 @@ export class SplitViewTree {
         if (isEnter(data) && leafRef) void this.startDefaultShell(leafRef);
         return;
       }
-      send(new TextEncoder().encode(data));
+      send(data);
     });
 
     terminal.onResize(() => {
@@ -526,7 +526,7 @@ export class SplitViewTree {
 
     const selectionCursor = new SelectionCursor(terminal, container);
     const miniSplit = new MiniSplit(terminal, container, serializer, {
-      input: (data) => send(new TextEncoder().encode(data)),
+      input: (data) => send(data),
       onKey: (e) => (leafRef ? this.handleMiniSplitKey(e, leafRef) : false),
       onFocus: () => {
         this._focusedIframeId = null;

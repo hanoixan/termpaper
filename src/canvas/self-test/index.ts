@@ -16,7 +16,7 @@ import { pointerInput } from './pointer';
 import { audioBlocked, audioUnlock } from './audio';
 import { exampleBanner, examplePlayer, exampleTiles, exampleViewer } from './examples';
 import { pageCannotTakeFocus } from './focus';
-import { sessionIo } from './session-io';
+import { minimizedKeepsPace, sessionIo } from './session-io';
 import {
   collapseAtPrompt,
   disappearCanvas,
@@ -95,6 +95,8 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'examplePlayer', run: examplePlayer },
     { name: 'exampleViewer', run: exampleViewer },
     { name: 'sessionIo', run: sessionIo },
+    // Last: it leaves the window minimized.
+    { name: 'minimizedKeepsPace', run: minimizedKeepsPace },
   ],
 };
 

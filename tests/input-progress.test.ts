@@ -1,25 +1,70 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const invoke = vi.fn(async (_cmd: string, _args?: unknown, _opts?: unknown): Promise<unknown> => 5);
+const invoke = vi.fn(async (_cmd: string, _args?: unknown, _opts?: unknown): Promise<unknown> => ({ accepted: 5, done: 0 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown, opts?: unknown) => invoke(cmd, args, opts) }));
 
-import { InputProgress, PROGRESS_AFTER_MS, PROGRESS_POLL_MS, sendInput } from '../src/input-progress';
+import {
+  PaneInput, PASTE_BYTES, PASTE_END, PROGRESS_AFTER_MS, PROGRESS_POLL_MS, RUST_BACKLOG, SEND_CHUNK, safeCut, sendInput, utf8Length,
+} from '../src/input-progress';
 import type { Progress } from '../src/input-progress';
 
-/** A session whose input drains as the test says. */
-function backend() {
+const decode = (b: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(b);
+
+/**
+ * Rust's side of a session's input: it accepts every write at once; the
+ * child takes it as the test says (`take`). `hold` keeps writes from
+ * returning until `release`.
+ */
+function rust() {
   const state: Progress = { accepted: 0, done: 0 };
-  const cancel = vi.fn(async () => {
-    const dropped = state.accepted - state.done;
-    state.done = state.accepted;
-    return dropped;
-  });
-  return { state, cancel, progress: vi.fn(async () => ({ ...state })) };
+  const writes: Uint8Array[] = [];
+  /** What reached the child, in order. */
+  let child = new Uint8Array(0);
+  const waiting: (() => void)[] = [];
+  let holding = false;
+  const take = (n: number) => {
+    state.done = Math.min(state.accepted, state.done + n);
+    child = all().subarray(0, state.done - dropped);
+  };
+  let dropped = 0;
+  const all = () => {
+    const out = new Uint8Array(writes.reduce((n, w) => n + w.length, 0));
+    let at = 0;
+    for (const w of writes) {
+      out.set(w, at);
+      at += w.length;
+    }
+    return out;
+  };
+  const backend = {
+    write: vi.fn(async (data: Uint8Array) => {
+      writes.push(data.slice());
+      state.accepted += data.length;
+      const result = { ...state };
+      if (holding) await new Promise<void>((r) => waiting.push(r));
+      return result;
+    }),
+    progress: vi.fn(async () => ({ ...state })),
+    cancel: vi.fn(async () => {
+      const n = state.accepted - state.done;
+      dropped += n;
+      state.done = state.accepted;
+      return n;
+    }),
+  };
+  return {
+    state, writes, backend, take, all,
+    text: () => decode(all()),
+    hold: () => { holding = true; },
+    release: () => { holding = false; waiting.splice(0).forEach((r) => r()); },
+  };
 }
 
 function esc(): KeyboardEvent {
   return new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
 }
+
+const settle = () => vi.advanceTimersByTimeAsync(0);
 
 describe('pane input', () => {
   beforeEach(() => {
@@ -30,77 +75,192 @@ describe('pane input', () => {
 
   it('is sent as raw bytes, the session in a header', async () => {
     const data = new TextEncoder().encode('ls\r');
-    expect(await sendInput('s1', data)).toBe(5);
+    expect(await sendInput('s1', data)).toEqual({ accepted: 5, done: 0 });
     expect(invoke).toHaveBeenCalledWith('write_to_pty', data, { headers: { 'session-id': 's1' } });
     expect(ArrayBuffer.isView(invoke.mock.calls[0][1])).toBe(true);
   });
 
-  it('shows nothing when the input drains within a second', async () => {
+  it('has one write in flight at a time, what comes meanwhile going together after it, in order', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    r.hold();
+    input.send('a');
+    input.send('b');
+    input.send(new TextEncoder().encode('c'));
+    input.send('d');
+    await settle();
+    expect(r.backend.write).toHaveBeenCalledTimes(1);
+    r.release();
+    await settle();
+    expect(r.writes.map(decode)).toEqual(['a', 'bcd']);
+  });
+
+  it('sends a big paste in chunks, cut between characters and escape sequences, at most RUST_BACKLOG ahead of the child', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    // Characters of 1 to 4 bytes, and escape sequences, everywhere.
+    const unit = 'aé€\u{1f600}\x1b[201~\x1b]0;title\x07';
+    const paste = unit.repeat(Math.ceil((RUST_BACKLOG + 2 * SEND_CHUNK) / utf8Length(unit)));
+    input.send(paste);
+    await settle();
+    // The child reads nothing: the pane holds the rest back.
+    const ahead = r.state.accepted;
+    expect(ahead).toBeGreaterThan(RUST_BACKLOG);
+    expect(ahead).toBeLessThanOrEqual(RUST_BACKLOG + SEND_CHUNK);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(r.state.accepted).toBe(ahead);
+    // It reads: the rest goes.
+    for (let i = 0; i < 20 && r.state.accepted < utf8Length(paste); i++) {
+      r.take(SEND_CHUNK * 2);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(r.state.accepted).toBe(utf8Length(paste));
+    for (const w of r.writes) {
+      expect(w.length).toBeLessThanOrEqual(SEND_CHUNK);
+      const text = decode(w); // throws on a split character
+      expect(text).not.toMatch(/\x1b(\[[\x20-\x3f]*|\][^\x07]*)?$/); // no escape sequence left open at a cut
+    }
+    expect(r.text()).toBe(paste);
+  });
+
+  it('cuts raw bytes between UTF-8 characters and escape sequences', () => {
+    const bytes = new TextEncoder().encode('xx€\x1b[201~yy');
+    const at = (i: number) => bytes[i];
+    const inside = (i: number) => (bytes[i] & 0xc0) === 0x80;
+    expect(safeCut(at, bytes.length, 3, inside)).toBe(2); // not inside the euro sign
+    expect(safeCut(at, bytes.length, 8, inside)).toBe(5); // not inside ESC[201~
+    expect(safeCut(at, bytes.length, 11, inside)).toBe(11); // after it
+  });
+
+  it('shows a failed write in the strip, and drops what was waiting', async () => {
     const container = document.createElement('div');
-    const b = backend();
-    const input = new InputProgress(container, b);
-    b.state.accepted = 1000;
-    input.wrote(1000, 1000);
-    b.state.done = 1000;
+    const r = rust();
+    r.backend.write.mockRejectedValueOnce('input queue full (67108864 bytes waiting)');
+    const input = new PaneInput(container, r.backend);
+    input.send('x'.repeat(10));
+    input.send('y');
+    await settle();
+    expect(container.querySelector('.input-progress-error')?.textContent).toBe('Input not sent: input queue full (67108864 bytes waiting)');
+    expect(r.backend.write).toHaveBeenCalledTimes(1);
+    input.send('z');
+    await settle();
+    expect(r.writes.map(decode)).toEqual(['z']);
+  });
+
+  it('shows nothing when a paste drains within a second', async () => {
+    const container = document.createElement('div');
+    const r = rust();
+    const input = new PaneInput(container, r.backend);
+    input.send('p'.repeat(PASTE_BYTES));
+    await settle();
+    r.take(PASTE_BYTES);
     await vi.advanceTimersByTimeAsync(PROGRESS_AFTER_MS + 10);
     expect(input.visible).toBe(false);
-    expect(container.querySelector('.input-progress')).toBeNull();
-    expect(b.progress).toHaveBeenCalledTimes(1);
-    // And reads nothing more until the next write.
     await vi.advanceTimersByTimeAsync(5000);
-    expect(b.progress).toHaveBeenCalledTimes(1);
+    expect(r.backend.progress).toHaveBeenCalledTimes(1);
   });
 
   it('shows how far a paste has got while it drains past a second, then goes', async () => {
     const container = document.createElement('div');
-    const b = backend();
-    const input = new InputProgress(container, b);
-    b.state.accepted = 10;
-    input.wrote(10, 10); // typed before
-    b.state.done = 10;
+    const r = rust();
+    const input = new PaneInput(container, r.backend);
+    input.send('typed');
     const MB = 1024 * 1024;
-    b.state.accepted = 10 + 8 * MB;
-    input.wrote(10 + 8 * MB, 8 * MB);
-    b.state.done = 10 + 2 * MB;
-    await vi.advanceTimersByTimeAsync(PROGRESS_AFTER_MS - 50);
-    expect(input.visible).toBe(false);
-    await vi.advanceTimersByTimeAsync(60);
-    expect(input.visible).toBe(true);
-    expect(container.querySelector('.input-progress')!.textContent).toContain('2.0 MB of 8.0 MB');
-    b.state.done = 10 + 6 * MB;
+    input.send('p'.repeat(3 * MB));
+    await settle();
+    r.take(5 + MB);
+    await vi.advanceTimersByTimeAsync(PROGRESS_AFTER_MS + 10);
+    expect(container.querySelector('.input-progress')!.textContent).toBe('Sending input: 1.0 MB of 3.0 MB. Esc stops the rest.');
+    r.take(MB);
     await vi.advanceTimersByTimeAsync(PROGRESS_POLL_MS);
-    expect(container.querySelector('.input-progress')!.textContent).toContain('6.0 MB of 8.0 MB');
-    b.state.done = b.state.accepted;
+    expect(container.querySelector('.input-progress')!.textContent).toContain('2.0 MB of 3.0 MB');
+    r.take(MB);
     await vi.advanceTimersByTimeAsync(PROGRESS_POLL_MS);
     expect(input.visible).toBe(false);
-    expect(container.querySelector('.input-progress')).toBeNull();
   });
 
-  it('Esc while it shows drops the rest, and reaches nothing else', async () => {
-    const container = document.createElement('div');
-    const b = backend();
-    const input = new InputProgress(container, b);
-    b.state.accepted = 1 << 20;
-    input.wrote(1 << 20, 1 << 20);
-    await vi.advanceTimersByTimeAsync(PROGRESS_AFTER_MS + 10);
-    expect(input.visible).toBe(true);
+  it('Esc drops the rest of a paste as soon as it is sent, before the strip shows, and reaches nothing else', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    input.send('p'.repeat(PASTE_BYTES * 4));
+    await settle();
+    r.take(PASTE_BYTES);
     const e = esc();
     expect(input.handleKey(e)).toBe(true);
     expect(e.defaultPrevented).toBe(true);
-    expect(b.cancel).toHaveBeenCalledTimes(1);
-    expect(input.visible).toBe(false);
-    // Without the strip, Esc is the program's.
-    expect(input.handleKey(esc())).toBe(false);
-    expect(b.cancel).toHaveBeenCalledTimes(1);
+    await settle();
+    expect(r.backend.cancel).toHaveBeenCalledTimes(1);
+    expect(r.writes.map(decode).join('')).not.toContain('\x1b');
   });
 
-  it('goes when its session has', async () => {
-    const container = document.createElement('div');
-    const b = backend();
-    b.progress.mockRejectedValue('Session not found');
-    const input = new InputProgress(container, b);
-    input.wrote(100, 100);
-    await vi.advanceTimersByTimeAsync(PROGRESS_AFTER_MS + 10);
-    expect(input.visible).toBe(false);
+  it('Esc after a paste that turns out done goes to the shell; with no paste it is the terminal\'s', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    expect(input.handleKey(esc())).toBe(false);
+    input.send('p'.repeat(PASTE_BYTES));
+    await settle();
+    r.take(PASTE_BYTES);
+    expect(input.handleKey(esc())).toBe(true);
+    await settle();
+    expect(r.backend.cancel).not.toHaveBeenCalled();
+    expect(decode(r.writes[r.writes.length - 1])).toBe('\x1b');
+    expect(input.handleKey(esc())).toBe(false);
+  });
+
+  it('ends a bracketed paste that a cancel cut, so the shell leaves paste mode', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    input.send(`\x1b[200~${'p'.repeat(PASTE_BYTES * 4)}\x1b[201~`);
+    await settle();
+    r.take(PASTE_BYTES); // its start reached the shell, its end did not
+    input.cancel();
+    await settle();
+    expect(decode(r.writes[r.writes.length - 1])).toBe(PASTE_END);
+  });
+
+  it('does not end a bracketed paste that was written whole, or one that never started', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    input.send(`\x1b[200~${'p'.repeat(PASTE_BYTES)}\x1b[201~`);
+    await settle();
+    input.send('q'.repeat(PASTE_BYTES)); // another paste, not bracketed
+    await settle();
+    r.take(PASTE_BYTES + 12 + 10);
+    input.cancel();
+    await settle();
+    expect(r.writes.length).toBe(2);
+
+    const r2 = rust();
+    const input2 = new PaneInput(document.createElement('div'), r2.backend);
+    input2.send('q'.repeat(PASTE_BYTES)); // the child reads none of it
+    await settle();
+    input2.send(`\x1b[200~${'p'.repeat(PASTE_BYTES)}\x1b[201~`);
+    await settle();
+    input2.cancel();
+    await settle();
+    expect(r2.writes.map(decode).some((w) => w === PASTE_END)).toBe(false);
+  });
+
+  it('a lone Ctrl+C during a paste drops its rest, ends it, then goes, and later keys follow it', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    input.send(`\x1b[200~${'p'.repeat(PASTE_BYTES * 4)}\x1b[201~`);
+    await settle();
+    r.take(PASTE_BYTES);
+    input.send('\x03');
+    input.send('x');
+    await settle();
+    expect(r.backend.cancel).toHaveBeenCalledTimes(1);
+    expect(r.writes.slice(1).map(decode).join('')).toBe(`${PASTE_END}\x03x`);
+  });
+
+  it('a Ctrl+C with no paste draining just goes, in order', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    input.send('ls');
+    input.send('\x03');
+    await settle();
+    expect(r.backend.cancel).not.toHaveBeenCalled();
+    expect(r.writes.map(decode).join('')).toBe('ls\x03');
   });
 });

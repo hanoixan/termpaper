@@ -149,12 +149,12 @@ async fn ack_pty_output(state: tauri::State<'_, SessionManager>, session_id: Str
 }
 
 /// Queues input for a session's child: the body is the bytes, raw, and the
-/// session id is the `session-id` header. Returns how much input the session
-/// has accepted, this included (`input::Progress::accepted`). It only queues
+/// session id is the `session-id` header. Returns how far the session's
+/// input has got, this accepted (`input::Progress`). It only queues
 /// (the session's own thread writes), so it never waits on the child; it stays
 /// a sync command so that writes keep the order they were sent in.
 #[tauri::command]
-fn write_to_pty(request: tauri::ipc::Request<'_>, state: tauri::State<SessionManager>) -> Result<u64, String> {
+fn write_to_pty(request: tauri::ipc::Request<'_>, state: tauri::State<SessionManager>) -> Result<input::Progress, String> {
     let session_id = request
         .headers()
         .get("session-id")
@@ -406,6 +406,33 @@ fn self_test_input_only(args: &Args, env: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// Commands that exist only in a --self-test run (with or without real input).
+fn self_test_only(args: &Args) -> Result<(), String> {
+    args.self_test.as_ref().map(|_| ()).ok_or_else(|| "only in a --self-test run".into())
+}
+
+/// Self-test only: minimizes this window without activating any window
+/// (SW_SHOWMINNOACTIVE), so the run never moves the focus; for the scene
+/// that checks a minimized window keeps its programs' pace.
+#[tauri::command]
+fn self_test_minimize(window: tauri::WebviewWindow, state: tauri::State<LaunchArgs>) -> Result<(), String> {
+    self_test_only(&state.0)?;
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+        }
+        const SW_SHOWMINNOACTIVE: i32 = 7;
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        unsafe {
+            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+        }
+    }
+    #[cfg(not(windows))]
+    window.minimize().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn self_test_input_allowed(args: &Args) -> Result<(), String> {
     self_test_input_only(args, std::env::var(REAL_INPUT_ENV).ok().as_deref())
 }
@@ -589,6 +616,7 @@ pub fn run() {
             finish_self_test,
             self_test_click,
             self_test_escape,
+            self_test_minimize,
             audio::window_audio_state,
             audio::set_window_muted,
             audio::watch_window_audio,
@@ -652,6 +680,12 @@ mod tests {
         assert!(self_test_input_only(&run, None).is_err());
         assert!(self_test_input_only(&Args { real_input: true, ..run.clone() }, None).is_ok());
         assert!(self_test_input_only(&run, Some("1")).is_ok());
+    }
+
+    #[test]
+    fn self_test_minimize_works_only_in_a_self_test_run() {
+        assert!(self_test_only(&Args::default()).is_err());
+        assert!(self_test_only(&Args { self_test: Some("canvas".into()), ..Args::default() }).is_ok());
     }
 
     #[test]
