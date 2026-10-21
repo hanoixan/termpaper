@@ -34,6 +34,7 @@ import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
 import { InputProgress, sendInput, sessionInput } from './input-progress';
 import { startOutput } from './output-flow';
+import { paneResizer } from './pane-resize';
 import type { OutputStream } from './output-flow';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 
@@ -462,20 +463,9 @@ export class SplitViewTree {
           terminal.write('', () => collapse.promptMark());
         });
 
-        // Counts the pane's resizes: Rust applies the latest, whatever order they arrive in.
-        let resizeSeq = 0;
-        const resizePty = () => {
-          if (hasExited(sessionId)) return;
-          const { pixelWidth, pixelHeight } = ptyPixelSize(metrics());
-          invoke('resize_pty', {
-            sessionId,
-            seq: ++resizeSeq,
-            rows: terminal.rows,
-            cols: terminal.cols,
-            pixelWidth: Math.min(pixelWidth, 65535),
-            pixelHeight: Math.min(pixelHeight, 65535),
-          });
-        };
+        // A burst of resizes (a divider or the window dragged) sends the pty its last size only.
+        const resizer = paneResizer(sessionId, () => ({ rows: terminal.rows, cols: terminal.cols, ...ptyPixelSize(metrics()) }));
+        const resizePty = () => resizer.request();
 
         // Device pixel ratio changes (moving to another monitor, OS zoom).
         const dprQuery = () => matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
@@ -561,7 +551,7 @@ export class SplitViewTree {
       tabTitle: null,
       windowTitle: null,
       selectionCursor,
-      titleDisposables: [promptMarks, collapse],
+      titleDisposables: [promptMarks, collapse, resizer],
       webglAddon,
       fit,
       fontOffset: 0,
@@ -713,8 +703,8 @@ export class SplitViewTree {
     this._focusedLeaf = leaf;
     this.callbacks.onLeafCreated(leaf);
 
-    // Send initial resize
-    resizePty();
+    // The pane's first size goes at once: the shell starts at 80x24 until then.
+    resizer.now();
 
     const startup = leafStartup(opts);
     for (const data of startup.write) terminal.write(data);
