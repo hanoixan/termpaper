@@ -13,6 +13,14 @@ export const ACK_BATCH_BYTES = 64 * 1024;
 /** ...or this long after the first of it. */
 export const ACK_DELAY_MS = 16;
 
+/**
+ * While the window is hidden, output is acknowledged as it arrives, up to
+ * this much not yet parsed: a hidden page's timers (and so xterm's parsing)
+ * may be throttled, which would stall the pane's programs. Far below
+ * xterm's own 50 MB discard point.
+ */
+export const HIDDEN_ACK_LIMIT = 8 * 1024 * 1024;
+
 /** What a session's channel carries (Rust `pty::channel_message`). */
 export type SessionMessage = ArrayBuffer | Uint8Array | { foreground: number } | { held: true } | { exit: number | null };
 
@@ -34,8 +42,18 @@ export class OutputAcks {
   private pending = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  /** Acknowledged on arrival (window hidden) and not yet parsed. */
+  unparsedAcked = 0;
 
   constructor(private send: (bytes: number) => void) {}
+
+  /** Acknowledge `bytes` now, unparsed (the window is hidden). */
+  early(bytes: number): void {
+    if (this.disposed) return;
+    this.unparsedAcked += bytes;
+    this.pending += bytes;
+    this.flush();
+  }
 
   /** The terminal has parsed `bytes` more. */
   parsed(bytes: number): void {
@@ -62,12 +80,25 @@ export class OutputAcks {
   }
 }
 
-/** Handles one message from a session's channel. */
-export function receive(message: SessionMessage, sink: OutputSink, acks: OutputAcks): void {
+const pageHidden = () => typeof document !== 'undefined' && document.hidden;
+
+/**
+ * Handles one message from a session's channel. Output is acknowledged once
+ * parsed, or, while `hidden()`, as it arrives (up to HIDDEN_ACK_LIMIT unparsed).
+ */
+export function receive(message: SessionMessage, sink: OutputSink, acks: OutputAcks, hidden: () => boolean = pageHidden): void {
   if (message instanceof ArrayBuffer || ArrayBuffer.isView(message)) {
     const data = message instanceof ArrayBuffer ? new Uint8Array(message) : new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+    const n = data.length;
     sink.output(data);
-    sink.whenParsed(() => acks.parsed(data.length));
+    if (hidden() && acks.unparsedAcked + n <= HIDDEN_ACK_LIMIT) {
+      acks.early(n);
+      sink.whenParsed(() => {
+        acks.unparsedAcked -= n;
+      });
+    } else {
+      sink.whenParsed(() => acks.parsed(n));
+    }
   } else if ('foreground' in message) {
     sink.foreground(message.foreground);
   } else if ('held' in message) {

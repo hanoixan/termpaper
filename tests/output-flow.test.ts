@@ -14,7 +14,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
-import { ACK_BATCH_BYTES, ACK_DELAY_MS, OutputAcks, receive, startOutput } from '../src/output-flow';
+import { ACK_BATCH_BYTES, ACK_DELAY_MS, HIDDEN_ACK_LIMIT, OutputAcks, receive, startOutput } from '../src/output-flow';
 import type { OutputSink } from '../src/output-flow';
 import { PaneProtocol } from '../src/protocol/pane-protocol';
 import type { PaneIO } from '../src/protocol/pane-protocol';
@@ -98,6 +98,47 @@ describe('pane output', () => {
     vi.advanceTimersByTime(1000);
     expect(t.log).toEqual(['output 10']);
     expect(invoke.mock.calls.some(([cmd]) => cmd === 'ack_pty_output')).toBe(false);
+  });
+});
+
+describe('pane output while the window is hidden', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('is acknowledged as it arrives, not when a throttled page gets round to parsing it', () => {
+    const t = sink();
+    const sent: number[] = [];
+    const acks = new OutputAcks((n) => sent.push(n));
+    receive(new Uint8Array(100).buffer, t.s, acks, () => true);
+    expect(sent).toEqual([100]);
+    // Parsed later: not acknowledged twice.
+    t.parse();
+    vi.advanceTimersByTime(1000);
+    expect(sent).toEqual([100]);
+  });
+
+  it('up to HIDDEN_ACK_LIMIT unparsed, then once parsed as when shown', () => {
+    const t = sink();
+    const sent: number[] = [];
+    const acks = new OutputAcks((n) => sent.push(n));
+    const chunk = 1 << 20;
+    for (let i = 0; i < HIDDEN_ACK_LIMIT / chunk + 2; i++) receive(new Uint8Array(chunk).buffer, t.s, acks, () => true);
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(HIDDEN_ACK_LIMIT);
+    // Parsing frees room: the two over the limit are acknowledged as they are parsed, and more arriving goes early again.
+    t.parse();
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(HIDDEN_ACK_LIMIT + 2 * chunk);
+    receive(new Uint8Array(chunk).buffer, t.s, acks, () => true);
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(HIDDEN_ACK_LIMIT + 3 * chunk);
+  });
+
+  it('is acknowledged after parsing once the window shows again', () => {
+    const t = sink();
+    const sent: number[] = [];
+    const acks = new OutputAcks((n) => sent.push(n));
+    receive(new Uint8Array(ACK_BATCH_BYTES).buffer, t.s, acks, () => false);
+    expect(sent).toEqual([]);
+    t.parse();
+    expect(sent).toEqual([ACK_BATCH_BYTES]);
   });
 });
 
