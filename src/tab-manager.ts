@@ -3,8 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { SplitViewTree, ViewLeaf, disposeLeafParts, spawnSession } from './split-view';
-import { SCROLLBACK_LINES } from './scrollback';
+import { SplitViewTree, ViewLeaf, disposeLeafParts, paneHistory, spawnSession } from './split-view';
 import type { LeafOptions } from './split-view';
 import { spawnPanes } from './failed-pane';
 import { paneLayouts, spawnCwd } from './layout';
@@ -219,7 +218,8 @@ export class TabManager {
     const scrollback: Record<string, string> = {};
     for (const leaf of leaves) {
       try {
-        scrollback[leaf.paneId] = leaf.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
+        const history = paneHistory(leaf);
+        if (history !== null) scrollback[leaf.paneId] = history;
         leaf.outputSinceSnapshot = false;
       } catch (e) {
         console.warn('[TAB] Could not serialize pane:', e);

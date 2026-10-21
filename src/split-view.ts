@@ -76,6 +76,8 @@ export interface ViewLeaf {
   serializer: SerializeAddon;
   /** True when output arrived since the scrollback was last saved. */
   outputSinceSnapshot: boolean;
+  /** A placeholder's (its shell failed to start): the history it was restored with, saved as is. */
+  keptScrollback?: string | null;
   header: PaneHeader;
   /** Live strip over the bottom of the pane while it is scrolled back. */
   miniSplit: MiniSplit;
@@ -124,6 +126,16 @@ export async function spawnSession(shell: string | null, pane: PaneSpawn): Promi
     meta: paneMeta(shell, pane),
   });
   return { sessionId: result.session_id };
+}
+
+/**
+ * A pane's history as saved: its buffer, with colours; for a placeholder,
+ * the history it was restored with, without the notice of what failed (its
+ * shell is retried at each start, and the notices would pile up).
+ */
+export function paneHistory(leaf: Pick<ViewLeaf, 'keptScrollback'> & { serializer: Pick<SerializeAddon, 'serialize'> }): string | null {
+  if (leaf.keptScrollback !== undefined) return leaf.keptScrollback;
+  return leaf.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
 }
 
 /** Display name of a shell program: `C:\x\pwsh.exe` gives `pwsh`. */
@@ -495,6 +507,7 @@ export class SplitViewTree {
       initialCommand: opts.command ?? null,
       serializer,
       outputSinceSnapshot: false,
+      ...(opts.failed ? { keptScrollback: opts.scrollback ?? null } : {}),
       header,
       miniSplit,
     };
@@ -825,7 +838,7 @@ export class SplitViewTree {
         invoke('close_session', { sessionId }).catch(() => {});
         return;
       }
-      const history = placeholder.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
+      const history = paneHistory(placeholder);
       const leaf = this.createLeaf(sessionId, placeholder.container.parentElement!, null, {
         paneId: placeholder.paneId, startCwd: placeholder.startCwd, cwd: placeholder.cwd, scrollback: history,
       });
