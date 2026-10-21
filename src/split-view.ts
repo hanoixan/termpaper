@@ -32,6 +32,7 @@ import { getAudioPages } from './audio/pages';
 import { focusedFrameOf } from './frame-focus';
 import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
+import { InputProgress, sendInput, sessionInput } from './input-progress';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 
 // ---------------------------------------------------------------------------
@@ -83,6 +84,8 @@ export interface ViewLeaf {
   header: PaneHeader;
   /** Live strip over the bottom of the pane while it is scrolled back. */
   miniSplit: MiniSplit;
+  /** Shows how far the pane's input has got while a big paste drains. */
+  input: InputProgress;
 }
 
 /** How a new leaf starts: its id and configuration, and what to restore into it. */
@@ -183,11 +186,17 @@ export function equalSizes(n: number): number[] {
   return Array.from({ length: n }, () => 1 / n);
 }
 
-/** Send input to a session's process; nothing once it has exited. */
-export function writeToPty(sid: string, data: Uint8Array): void {
-  if (hasExited(sid)) return;
-  invoke('write_to_pty', { sessionId: sid, data: Array.from(data) })
-    .catch((err) => console.error('[SPLIT] writeToPty FAILED:', err));
+/**
+ * Send input to a session's process (queued in Rust, see input-progress.ts);
+ * nothing once it has exited. Resolves to how much input the session has
+ * accepted, this included; null if it was not sent.
+ */
+export function writeToPty(sid: string, data: Uint8Array): Promise<number | null> {
+  if (hasExited(sid)) return Promise.resolve(null);
+  return sendInput(sid, data).catch((err) => {
+    console.error('[SPLIT] writeToPty FAILED:', err);
+    return null;
+  });
 }
 
 export interface SplitViewCallbacks {
@@ -349,6 +358,15 @@ export class SplitViewTree {
     parentContainer.appendChild(container);
 
     const segmentManager = new SegmentManager(container);
+    const input = new InputProgress(container, sessionInput(sessionId));
+    // Esc while a paste drains stops it, and goes no further (capture: before xterm has it).
+    container.addEventListener('keydown', (e) => input.handleKey(e), true);
+    /** Input to the pane's process, its progress shown should it take a while. */
+    const send = (data: Uint8Array) => {
+      void writeToPty(sessionId, data).then((accepted) => {
+        if (accepted !== null) input.wrote(accepted, data.length);
+      });
+    };
     const header = createPaneHeader();
     applyPaneHeaderSettings(header, getSettings());
     container.prepend(header.el);
@@ -400,7 +418,7 @@ export class SplitViewTree {
               terminal.write(data);
               leafRef?.miniSplit.write(data);
             },
-            writePty: (data) => writeToPty(sessionId, data),
+            writePty: (data) => send(data),
             metrics,
             requestFrame: (fn) => requestAnimationFrame(fn),
             promptConsent: () => showConsentBar(container, (consent) => protocol.setConsent(consent)),
@@ -431,11 +449,14 @@ export class SplitViewTree {
           terminal.write('', () => collapse.promptMark());
         });
 
+        // Counts the pane's resizes: Rust applies the latest, whatever order they arrive in.
+        let resizeSeq = 0;
         const resizePty = () => {
           if (hasExited(sessionId)) return;
           const { pixelWidth, pixelHeight } = ptyPixelSize(metrics());
           invoke('resize_pty', {
             sessionId,
+            seq: ++resizeSeq,
             rows: terminal.rows,
             cols: terminal.cols,
             pixelWidth: Math.min(pixelWidth, 65535),
@@ -467,7 +488,7 @@ export class SplitViewTree {
       if (pendingCommand !== null) {
         if (commandTimer) clearTimeout(commandTimer);
         commandTimer = setTimeout(() => {
-          if (pendingCommand !== null) writeToPty(sessionId, new TextEncoder().encode(pendingCommand + '\r'));
+          if (pendingCommand !== null) send(new TextEncoder().encode(pendingCommand + '\r'));
           pendingCommand = null;
         }, 300);
       }
@@ -479,7 +500,7 @@ export class SplitViewTree {
         if (isEnter(data) && leafRef) void this.startDefaultShell(leafRef);
         return;
       }
-      writeToPty(sessionId, new TextEncoder().encode(data));
+      send(new TextEncoder().encode(data));
     });
 
     terminal.onResize(() => {
@@ -489,7 +510,7 @@ export class SplitViewTree {
 
     const selectionCursor = new SelectionCursor(terminal, container);
     const miniSplit = new MiniSplit(terminal, container, serializer, {
-      input: (data) => writeToPty(sessionId, new TextEncoder().encode(data)),
+      input: (data) => send(new TextEncoder().encode(data)),
       onKey: (e) => (leafRef ? this.handleMiniSplitKey(e, leafRef) : false),
       onFocus: () => {
         this._focusedIframeId = null;
@@ -526,6 +547,7 @@ export class SplitViewTree {
       ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
       header,
       miniSplit,
+      input,
     };
 
     leafRef = leaf;
@@ -1465,6 +1487,7 @@ export function disposeLeafParts(leaf: ViewLeaf): void {
   leaf.disposeDprWatch();
   leaf.selectionCursor.dispose();
   leaf.miniSplit.dispose();
+  leaf.input?.dispose();
   leaf.segmentManager.dispose();
   leaf.terminal.dispose();
   leaf.container.remove();

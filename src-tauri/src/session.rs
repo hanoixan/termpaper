@@ -1,3 +1,4 @@
+use crate::input::{Input, Progress};
 use crate::pty::{self, PtySession};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -192,8 +193,28 @@ impl ReadyWindows {
     }
 }
 
+/// A live session, shared: the map's lock is held only to find it, never
+/// while it is used, so one session's slow pty holds up no other.
+struct Entry {
+    /// Fixed for the session's life (what it points at changes, see `Owner`).
+    owner: Owner,
+    /// Written on a thread of its own (see `input`).
+    input: Input,
+    pty: Mutex<PtySession>,
+}
+
+impl Drop for Entry {
+    /// The last user of the session is done: its input thread stops, then
+    /// (as `pty` drops) its pseudo console closes.
+    fn drop(&mut self) {
+        self.input.close();
+    }
+}
+
+type Entries = Mutex<HashMap<String, Arc<Entry>>>;
+
 pub struct SessionManager {
-    sessions: Arc<Mutex<HashMap<String, PtySession>>>,
+    sessions: Arc<Entries>,
     /// Sessions whose child exited and whose exit has not reached a window
     /// (held while moving): kept, by id, until a window takes it.
     ended: Arc<Mutex<HashMap<String, Owner>>>,
@@ -207,25 +228,60 @@ impl SessionManager {
         }
     }
 
+    fn entry(&self, id: &str) -> Result<Arc<Entry>, String> {
+        self.sessions.lock().unwrap().get(id).cloned().ok_or_else(|| format!("Session not found: {id}"))
+    }
+
     /// A live session's owner, or an ended one's whose exit is still held.
     fn owner_of(&self, id: &str) -> Option<Owner> {
-        let sessions = self.sessions.lock().unwrap();
-        sessions.get(id).map(|s| s.owner.clone()).or_else(|| self.ended.lock().unwrap().get(id).cloned())
+        let live = self.sessions.lock().unwrap().get(id).map(|e| e.owner.clone());
+        live.or_else(|| self.ended.lock().unwrap().get(id).cloned())
     }
 
-    pub fn insert(&self, id: String, session: PtySession) {
-        self.sessions.lock().unwrap().insert(id, session);
+    /// Adds a session; its input is written from now on (see `write`).
+    pub fn insert(&self, id: String, mut session: PtySession) {
+        let input = Input::start(std::mem::replace(&mut session.writer, Box::new(std::io::sink())));
+        let entry = Entry { owner: session.owner.clone(), input, pty: Mutex::new(session) };
+        self.sessions.lock().unwrap().insert(id, Arc::new(entry));
     }
 
+    /// Runs `f` on the session, holding its own lock only.
     pub fn with_session<F, R>(&self, id: &str, f: F) -> Result<R, String>
     where
         F: FnOnce(&mut PtySession) -> R,
     {
-        let mut sessions = self.sessions.lock().unwrap();
-        match sessions.get_mut(id) {
-            Some(session) => Ok(f(session)),
-            None => Err(format!("Session not found: {}", id)),
-        }
+        let entry = self.entry(id)?;
+        let mut session = entry.pty.lock().unwrap();
+        Ok(f(&mut session))
+    }
+
+    /// Queues `data` for the session's child, after what is queued already
+    /// (see `Input::write`); returns at once.
+    pub fn write(&self, id: &str, data: &[u8]) -> Result<u64, String> {
+        self.entry(id)?.input.write(data)
+    }
+
+    /// How far the session's input has got.
+    pub fn input_progress(&self, id: &str) -> Result<Progress, String> {
+        Ok(self.entry(id)?.input.progress())
+    }
+
+    /// Drops the session's input not yet written; how many bytes.
+    pub fn cancel_input(&self, id: &str) -> Result<u64, String> {
+        Ok(self.entry(id)?.input.cancel())
+    }
+
+    /// Resizes the session's pseudo terminal, unless a later resize (a
+    /// higher `seq`, counted by the window) has been applied: resizes may
+    /// arrive out of order, and the last one asked for must win.
+    pub fn resize(&self, id: &str, seq: u64, size: portable_pty::PtySize) -> Result<(), String> {
+        self.with_session(id, |s| {
+            if seq <= s.resized {
+                return Ok(());
+            }
+            s.resized = seq;
+            s.master.resize(size).map_err(|e| e.to_string())
+        })?
     }
 
     /// Starts a session's output: `transform` gets each chunk and returns what
@@ -261,15 +317,17 @@ impl SessionManager {
         let (sessions, ended) = (self.sessions.clone(), self.ended.clone());
         let teardown_id = id.to_string();
         let teardown = move || {
-            let session = {
+            let entry = {
                 let mut sessions = sessions.lock().unwrap();
-                let session = sessions.remove(&teardown_id);
-                if let Some(s) = &session {
-                    ended.lock().unwrap().insert(teardown_id.clone(), s.owner.clone());
+                let entry = sessions.remove(&teardown_id);
+                if let Some(e) = &entry {
+                    ended.lock().unwrap().insert(teardown_id.clone(), e.owner.clone());
                 }
-                session
+                entry
             };
-            drop(session);
+            // Closes the pseudo console, unless a command still uses the
+            // session: then as that command is done with it.
+            drop(entry);
         };
         let (ended, exit_id) = (self.ended.clone(), id.to_string());
         let on_exit = move |code: Option<u32>| {
@@ -366,7 +424,7 @@ impl SessionManager {
             .lock()
             .unwrap()
             .iter()
-            .filter(|(_, s)| ends(&s.owner))
+            .filter(|(_, e)| ends(&e.owner))
             .map(|(id, _)| id.clone())
             .collect();
         for id in &ids {
@@ -386,8 +444,8 @@ impl SessionManager {
     /// Ends every session, waiting for the kills (and their grace periods,
     /// together rather than one after another).
     pub fn kill_all(&self) {
-        let drained: Vec<PtySession> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
-        let kills: Vec<_> = drained.into_iter().map(|s| std::thread::spawn(move || end(s))).collect();
+        let drained: Vec<Arc<Entry>> = self.sessions.lock().unwrap().drain().map(|(_, e)| e).collect();
+        let kills: Vec<_> = drained.into_iter().map(|e| std::thread::spawn(move || end(e))).collect();
         for kill in kills {
             let _ = kill.join();
         }
@@ -396,27 +454,30 @@ impl SessionManager {
 
 /// Removes a session from the map; the caller drops it after the lock is
 /// released, since closing a pseudo console can wait on its host.
-fn take(sessions: &Mutex<HashMap<String, PtySession>>, id: &str) -> Option<PtySession> {
+fn take(sessions: &Entries, id: &str) -> Option<Arc<Entry>> {
     sessions.lock().unwrap().remove(id)
 }
 
 /// `SessionManager::close` on the map itself. The session ends on its own
 /// thread (see `end`), so this returns at once.
-fn close_in(sessions: &Mutex<HashMap<String, PtySession>>, id: &str) {
-    if let Some(session) = take(sessions, id) {
-        std::thread::spawn(move || end(session));
+fn close_in(sessions: &Entries, id: &str) {
+    if let Some(entry) = take(sessions, id) {
+        std::thread::spawn(move || end(entry));
     }
 }
 
 /// Ends a session taken from the map: its child first (reaped here if no
 /// waiter thread owns it), then its pseudo console, as the session drops.
-fn end(mut session: PtySession) {
-    let killer = session.killer.clone();
-    match session.child.take() {
+fn end(entry: Arc<Entry>) {
+    let (child, killer) = {
+        let mut session = entry.pty.lock().unwrap();
+        (session.child.take(), session.killer.clone())
+    };
+    match child {
         Some(child) => killer.kill_unwatched(child),
         None => killer.kill(),
     }
-    drop(session);
+    drop(entry);
 }
 
 /// Tests that spawn shells run one at a time, so the console host a test
@@ -796,6 +857,47 @@ mod owner_tests {
         assert!(pty::target_of(owner.label().as_deref()) == tauri::EventTarget::webview_window("w2"));
         // A session made outside any window (none in the app) is heard by all.
         assert!(pty::target_of(Owner::default().label().as_deref()) == tauri::EventTarget::Any);
+        m.kill_all();
+    }
+
+    /// A big paste to a child that never reads its input (audit: 8 MiB took
+    /// 9.9 s, and every other session's input and resizes waited for it).
+    #[test]
+    fn input_to_a_child_that_does_not_read_holds_up_nothing_else() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "stuck", "w1");
+        add(&m, "b", "w1");
+        let t = Instant::now();
+        assert_eq!(m.write("stuck", &vec![b'x'; 8 << 20]), Ok(8 << 20));
+        assert!(t.elapsed() < Duration::from_millis(500), "the paste took {:?}", t.elapsed());
+        std::thread::sleep(Duration::from_millis(100));
+        let t = Instant::now();
+        assert_eq!(m.write("b", b" "), Ok(1));
+        m.resize("b", 1, portable_pty::PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).unwrap();
+        m.resize("stuck", 1, portable_pty::PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).unwrap();
+        assert!(t.elapsed() < Duration::from_millis(200), "other input waited {:?}", t.elapsed());
+        let p = m.input_progress("stuck").unwrap();
+        assert!(p.done < p.accepted, "all of it written at once: {p:?}");
+        // Esc in the pane's progress strip: the rest goes.
+        assert!(m.cancel_input("stuck").unwrap() > 0);
+        assert!(m.input_progress("stuck").unwrap().done + (64 << 10) >= 8 << 20);
+        m.kill_all();
+        assert!(m.write("stuck", b"x").is_err(), "a write to an ended session");
+    }
+
+    /// Resizes may arrive out of order (async commands): an older one is ignored.
+    #[test]
+    fn a_resize_older_than_the_last_applied_is_ignored() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "a", "w1");
+        let size = |cols| portable_pty::PtySize { rows: 24, cols, pixel_width: 0, pixel_height: 0 };
+        m.resize("a", 2, size(100)).unwrap();
+        m.resize("a", 1, size(90)).unwrap();
+        assert_eq!(m.with_session("a", |s| s.master.get_size().unwrap().cols).unwrap(), 100);
+        m.resize("a", 3, size(110)).unwrap();
+        assert_eq!(m.with_session("a", |s| s.master.get_size().unwrap().cols).unwrap(), 110);
         m.kill_all();
     }
 

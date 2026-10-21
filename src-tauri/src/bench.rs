@@ -17,7 +17,7 @@ use crate::echo_strip::EchoStripper;
 use crate::pty;
 use crate::session::{Out, SessionManager, SPAWN_SERIAL};
 use portable_pty::CommandBuilder;
-use std::io::Write;
+use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -39,16 +39,21 @@ fn script(text: &str) -> CommandBuilder {
 
 /// Writes `data` to session `id`'s input as the app does; returns once the call does.
 fn write_input(m: &SessionManager, id: &str, data: &[u8]) {
-    let _ = m.with_session(id, |s| {
-        let _ = s.writer.write_all(data);
-        let _ = s.writer.flush();
-    });
+    let _ = m.write(id, data);
 }
 
 /// Waits until what was written to session `id` has gone to its child (or
-/// `limit` passes); how long that took. The write above returns only then.
-fn wait_drained(_m: &SessionManager, _id: &str, _limit: Duration) -> Duration {
-    Duration::ZERO
+/// `limit` passes, when the rest is dropped); how long that took.
+fn wait_drained(m: &SessionManager, id: &str, limit: Duration) -> Duration {
+    let t0 = Instant::now();
+    while t0.elapsed() < limit {
+        match m.input_progress(id) {
+            Ok(p) if p.done < p.accepted => std::thread::sleep(Duration::from_millis(10)),
+            _ => return t0.elapsed(),
+        }
+    }
+    let _ = m.cancel_input(id);
+    t0.elapsed()
 }
 
 /// ConPTY asks for the cursor position and device attributes at start, and
@@ -158,7 +163,7 @@ fn input_to_a_child_that_does_not_read() {
     let t0 = Instant::now();
     write_input(&m, "stuck", &paste);
     let returned = t0.elapsed();
-    let drained = wait_drained(&m, "stuck", Duration::from_secs(30)).max(returned);
+    let drained = returned + wait_drained(&m, "stuck", Duration::from_secs(30));
     let window = t0 + drained;
     std::thread::sleep(Duration::from_millis(200));
     stop.store(true, Ordering::SeqCst);

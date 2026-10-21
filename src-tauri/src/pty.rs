@@ -23,6 +23,8 @@ pub struct PtySession {
     pub child: Option<Box<dyn Child + Send + Sync>>,
     /// The window showing the session.
     pub owner: crate::session::Owner,
+    /// The latest resize applied, by the window's count (see `SessionManager::resize`).
+    pub resized: u64,
 }
 
 /// PowerShell prompt wrapper that prefixes each prompt with OSC 9;9 and the
@@ -166,6 +168,7 @@ pub fn spawn(
             child: Some(child),
             pending_reader: None,
             owner: Default::default(),
+            resized: 0,
         },
         reader,
     ))

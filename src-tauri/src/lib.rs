@@ -9,6 +9,7 @@ mod crash;
 mod config;
 mod echo_strip;
 mod image;
+mod input;
 mod pty;
 mod session;
 mod shell;
@@ -21,7 +22,6 @@ use clap::Parser;
 use cli::Args;
 use portable_pty::PtySize;
 use session::SessionManager;
-use std::io::Write;
 use tauri::{Emitter, Manager};
 
 struct LaunchArgs(Args);
@@ -128,33 +128,50 @@ fn start_session_output(
     state.flush(&session_id, window.label()).map(|_| ())
 }
 
+/// Queues input for a session's child: the body is the bytes, raw, and the
+/// session id is the `session-id` header. Returns how much input the session
+/// has accepted, this included (`input::Progress::accepted`). It only queues
+/// (the session's own thread writes), so it never waits on the child; it stays
+/// a sync command so that writes keep the order they were sent in.
 #[tauri::command]
-fn write_to_pty(
-    state: tauri::State<SessionManager>,
-    session_id: String,
-    data: Vec<u8>,
-) -> Result<(), String> {
-    state.with_session(&session_id, |session| {
-        session.writer.write_all(&data).map_err(|e| e.to_string())?;
-        session.writer.flush().map_err(|e| e.to_string())
-    })?
+fn write_to_pty(request: tauri::ipc::Request<'_>, state: tauri::State<SessionManager>) -> Result<u64, String> {
+    let session_id = request
+        .headers()
+        .get("session-id")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("write_to_pty: no session-id header")?;
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("write_to_pty: the body must be raw bytes".into());
+    };
+    state.write(session_id, data)
 }
 
+/// How far a session's input has got (a paste the window shows the progress of).
 #[tauri::command]
-fn resize_pty(
-    state: tauri::State<SessionManager>,
+async fn pty_input_progress(state: tauri::State<'_, SessionManager>, session_id: String) -> Result<input::Progress, String> {
+    state.input_progress(&session_id)
+}
+
+/// Drops a session's input not yet written (Esc while a paste drains); how
+/// many bytes. Sync, like `write_to_pty`, so it drops only what came before it.
+#[tauri::command]
+fn cancel_pty_input(state: tauri::State<SessionManager>, session_id: String) -> Result<u64, String> {
+    state.cancel_input(&session_id)
+}
+
+/// Resizes a session's pseudo terminal. `seq` counts the pane's resizes:
+/// async commands may arrive out of order, and an older one is ignored.
+#[tauri::command]
+async fn resize_pty(
+    state: tauri::State<'_, SessionManager>,
     session_id: String,
+    seq: u64,
     rows: u16,
     cols: u16,
     pixel_width: u16,
     pixel_height: u16,
 ) -> Result<(), String> {
-    state.with_session(&session_id, |session| {
-        session
-            .master
-            .resize(PtySize { rows, cols, pixel_width, pixel_height })
-            .map_err(|e| e.to_string())
-    })?
+    state.resize(&session_id, seq, PtySize { rows, cols, pixel_width, pixel_height })
 }
 
 #[tauri::command]
@@ -529,6 +546,8 @@ pub fn run() {
             create_session,
             start_session_output,
             write_to_pty,
+            pty_input_progress,
+            cancel_pty_input,
             resize_pty,
             close_session,
             release_session,
