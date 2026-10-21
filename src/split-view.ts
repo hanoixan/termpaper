@@ -512,9 +512,16 @@ export class SplitViewTree {
 
     // The session's output, paced: acknowledged as xterm parses it (see output-flow.ts).
     let stream: OutputStream | null = null;
+    /** Streams replaced by a newer one, still delivering what was on its way. */
+    const retired = new Set<OutputStream>();
     const startOutputStream = () => {
       // Taken back before its held mark came: what was on its way still arrives.
-      stream?.retire();
+      const previous = stream;
+      if (previous) {
+        previous.retire();
+        retired.add(previous);
+        void previous.ended.then(() => retired.delete(previous));
+      }
       stream = startOutput(sessionId, markingParsed({
         output: (data) => processOutput(data),
         whenParsed: (fn) => protocol.afterFeed(fn),
@@ -524,7 +531,7 @@ export class SplitViewTree {
       }, () => {
         // Its saved history changes once xterm has the output in its buffer.
         if (leafRef) leafRef.outputSinceSnapshot = true;
-      }));
+      }), previous?.ended);
     };
 
     const selectionCursor = new SelectionCursor(terminal, container);
@@ -568,7 +575,10 @@ export class SplitViewTree {
       miniSplit,
       input,
       startOutput: startOutputStream,
-      stopOutput: () => stream?.dispose(),
+      stopOutput: () => {
+        stream?.dispose();
+        for (const s of retired) s.dispose();
+      },
     };
 
     leafRef = leaf;

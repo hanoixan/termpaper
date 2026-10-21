@@ -125,21 +125,29 @@ export function receive(message: SessionMessage, sink: OutputSink, acks: OutputA
 
 /** A pane's hold on its session's output. */
 export interface OutputStream {
-  /** The pane is gone: nothing more is acknowledged. */
+  /** The pane is gone: nothing more is delivered or acknowledged. */
   dispose(): void;
   /**
    * The pane takes its output through a new channel: this one still
    * delivers what was on its way (before the session's held mark), then stops.
    */
   retire(): void;
+  /** Settles once nothing more comes through this channel: its held mark or exit came, or it was disposed. */
+  readonly ended: Promise<void>;
 }
+
+/** How long a new channel holds its output for a retired one to end (see `startOutput`). */
+export const RETIRED_WAIT_MS = 2000;
 
 /**
  * Start a session's output into `sink`, or, for a session already flowing
  * (adopted from another window, or taken back), take it over: it comes
  * through this pane's new channel from now on, starting with what was held.
+ * `after`: the retired stream this one replaces has ended; until then (at
+ * most RETIRED_WAIT_MS) this one holds what it gets, so output still on its
+ * way through the old channel comes first.
  */
-export function startOutput(sessionId: string, sink: OutputSink): OutputStream {
+export function startOutput(sessionId: string, sink: OutputSink, after?: Promise<void>): OutputStream {
   const channel = new Channel<SessionMessage>();
   const acks = new OutputAcks((bytes) => {
     invoke('ack_pty_output', { sessionId, epoch: channel.id, bytes }).catch(() => {});
@@ -148,15 +156,38 @@ export function startOutput(sessionId: string, sink: OutputSink): OutputStream {
   let retired = false;
   /** A held mark or the exit came: nothing follows on this channel. */
   let ended = false;
+  let markEnded: () => void = () => {};
+  const endedPromise = new Promise<void>((resolve) => { markEnded = resolve; });
   const stop = () => {
     disposed = true;
     acks.dispose();
+    markEnded();
   };
-  channel.onmessage = (message) => {
+  const deliver = (message: SessionMessage) => {
     if (disposed) return;
     receive(message, sink, acks);
-    if (!(message instanceof ArrayBuffer || ArrayBuffer.isView(message)) && ('held' in message || 'exit' in message)) ended = true;
+    if (!(message instanceof ArrayBuffer || ArrayBuffer.isView(message)) && ('held' in message || 'exit' in message)) {
+      ended = true;
+      markEnded();
+    }
     if (retired && ended) stop();
+  };
+  /** What came before the retired stream ended; null once it has (or never was one). */
+  let waiting: SessionMessage[] | null = after ? [] : null;
+  if (after) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const go = () => {
+      clearTimeout(timer);
+      const held = waiting;
+      waiting = null;
+      held?.forEach(deliver);
+    };
+    timer = setTimeout(go, RETIRED_WAIT_MS);
+    void after.then(go, go);
+  }
+  channel.onmessage = (message) => {
+    if (waiting) waiting.push(message);
+    else deliver(message);
   };
   invoke('start_session_output', { sessionId, output: channel }).catch((e) => console.warn('[OUTPUT] start failed:', e));
   return {
@@ -165,5 +196,6 @@ export function startOutput(sessionId: string, sink: OutputSink): OutputStream {
       retired = true;
       if (ended) stop();
     },
+    ended: endedPromise,
   };
 }

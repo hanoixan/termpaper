@@ -14,7 +14,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
-import { ACK_BATCH_BYTES, ACK_DELAY_MS, HIDDEN_ACK_LIMIT, OutputAcks, receive, startOutput } from '../src/output-flow';
+import { ACK_BATCH_BYTES, ACK_DELAY_MS, HIDDEN_ACK_LIMIT, OutputAcks, RETIRED_WAIT_MS, receive, startOutput } from '../src/output-flow';
 import type { OutputSink } from '../src/output-flow';
 import { PaneProtocol } from '../src/protocol/pane-protocol';
 import type { PaneIO } from '../src/protocol/pane-protocol';
@@ -99,6 +99,39 @@ describe('pane output', () => {
     channels[0].onmessage(new Uint8Array(9).buffer);
     channels[1].onmessage(new Uint8Array(5).buffer);
     expect(t.log).toEqual(['output 7', 'held', 'output 5']);
+  });
+
+  it('a new channel holds its output until the retired one has ended, so late output keeps its place', async () => {
+    const t = sink();
+    const first = startOutput('s1', t.s);
+    first.retire();
+    startOutput('s1', t.s, first.ended);
+    channels[1].onmessage(new Uint8Array(5).buffer); // the new channel's first (what was held), arriving early
+    channels[0].onmessage(new Uint8Array(7).buffer); // the old channel's last, arriving late
+    expect(t.log).toEqual(['output 7']);
+    channels[0].onmessage({ held: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.log).toEqual(['output 7', 'held', 'output 5']);
+  });
+
+  it('holds it at most RETIRED_WAIT_MS', async () => {
+    const t = sink();
+    startOutput('s1', t.s, new Promise<void>(() => {}));
+    channels[0].onmessage(new Uint8Array(5).buffer);
+    await vi.advanceTimersByTimeAsync(RETIRED_WAIT_MS - 1);
+    expect(t.log).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.log).toEqual(['output 5']);
+  });
+
+  it('a disposed stream has ended', async () => {
+    const t = sink();
+    const first = startOutput('s1', t.s);
+    let ended = false;
+    void first.ended.then(() => { ended = true; });
+    first.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended).toBe(true);
   });
 
   it('a disposed pane takes and acknowledges nothing more', () => {
