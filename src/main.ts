@@ -225,7 +225,7 @@ async function main() {
   let dragCache: { scaleFactor: number; posX: number; posY: number } | null = null;
 
   await listen<{
-    sessionId: string;
+    tabId: string;
     shellName: string;
     screenX: number;
     screenY: number;

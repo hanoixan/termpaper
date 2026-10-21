@@ -96,13 +96,13 @@ export class TabManager {
 
     this.dragController = new TabDragController(tabBar, {
       onReorder: (from, to) => this.reorderTab(from, to),
-      onTearOff: (sessionId, screenX, screenY, anchor) => this.tearOffTab(sessionId, screenX, screenY, anchor),
+      onTearOff: (tabId, screenX, screenY, anchor) => this.tearOffTab(tabId, screenX, screenY, anchor),
       canTearOff: () => true,
-      onDragMove: (sessionId, screenX, screenY) => {
-        const tab = this.tabs.get(sessionId);
+      onDragMove: (tabId, screenX, screenY) => {
+        const tab = this.tabs.get(tabId);
         if (!tab) return;
         emit('tab-drag-hover', {
-          sessionId,
+          tabId,
           shellName: tab.shellName,
           screenX,
           screenY,
@@ -118,7 +118,7 @@ export class TabManager {
   async createTab(shellPath: string | null, shellName: string): Promise<void> {
     const paneId = crypto.randomUUID();
     const { sessionId } = await spawnSession(shellPath, { paneId });
-    this._setupTab(sessionId, shellName, (tree, container) => {
+    this._setupTab(shellName, (tree, container) => {
       tree.createLeaf(sessionId, container, shellPath, { paneId });
     });
   }
@@ -150,7 +150,7 @@ export class TabManager {
       console.warn('[TAB] No pane details for adopted session:', e);
     }
     opts.consent = consent;
-    this._setupTab(sessionId, shellName, (tree, container) => {
+    this._setupTab(shellName, (tree, container) => {
       tree.createLeaf(sessionId, container, shellPath, opts);
     }, insertBeforeIndex);
     if (content) {
@@ -167,7 +167,7 @@ export class TabManager {
     const tabs: TabLayout[] = [];
     let activeTab = 0;
     for (const el of this.tabBar.querySelectorAll<HTMLElement>('.titlebar-tab')) {
-      const tab = this.tabs.get(el.dataset.sessionId ?? '');
+      const tab = this.tabs.get(el.dataset.tabId ?? '');
       const root = tab?.viewTree.captureLayout();
       if (!tab || !root) continue;
       if (tab.id === this.activeTabId) activeTab = tabs.length;
@@ -188,10 +188,9 @@ export class TabManager {
       // A pane whose shell fails to start is a placeholder that says so; the rest restore.
       const sessions = await spawnPanes(panes, (pane) =>
         spawnSession(pane.shell, { paneId: pane.id, cwd: spawnCwd(pane), startCwd: pane.startCwd, command: pane.command }));
-      // A tab is keyed by its first pane's session, as for a new tab.
-      const { sessionId } = sessions.get(panes[0].id)!;
+      let tabId: string;
       try {
-        this._setupTab(sessionId, tab.shellName, (tree) => {
+        tabId = this._setupTab(tab.shellName, (tree) => {
           tree.buildLayout(tab.root, sessions, scrollback, runCommands);
           if (tab.focusedPane) tree.focusPane(tab.focusedPane);
         });
@@ -203,7 +202,7 @@ export class TabManager {
         }
         continue;
       }
-      ids.push(sessionId);
+      ids.push(tabId);
     }
     if (ids[activeTab]) this.switchTab(ids[activeTab]);
   }
@@ -232,7 +231,9 @@ export class TabManager {
     return this.tabs.size;
   }
 
-  private _setupTab(sessionId: string, shellName: string, init: (tree: SplitViewTree, container: HTMLElement) => void, insertBeforeIndex?: number): void {
+  private _setupTab(shellName: string, init: (tree: SplitViewTree, container: HTMLElement) => void, insertBeforeIndex?: number): string {
+    // Its own id: its panes, and their sessions, come and go.
+    const tabId = `tab-${crypto.randomUUID()}`;
     // Create container div (hidden initially)
     const container = document.createElement('div');
     container.style.display = 'none';
@@ -244,7 +245,7 @@ export class TabManager {
     const viewTree = new SplitViewTree(container, {
       onLeafCreated: (leaf) => {
         this.sessionMap.set(leaf.sessionId, leaf);
-        this.leafToTabId.set(leaf.sessionId, sessionId);
+        this.leafToTabId.set(leaf.sessionId, tabId);
         // Exit tab focus mode when any terminal receives focus
         const textarea = leaf.terminal.textarea;
         if (textarea) {
@@ -256,16 +257,16 @@ export class TabManager {
       onLeafRemoved: (leaf) => {
         this.sessionMap.delete(leaf.sessionId);
         this.leafToTabId.delete(leaf.sessionId);
-        this.updateTabTitle(sessionId);
+        this.updateTabTitle(tabId);
       },
       onLeafTitleChanged: () => {
-        this.updateTabTitle(sessionId);
+        this.updateTabTitle(tabId);
       },
       onFocusedLeafChanged: () => {
-        this.updateTabTitle(sessionId);
+        this.updateTabTitle(tabId);
       },
       onLeafActivity: (_leaf, data) => {
-        const tab = this.tabs.get(sessionId);
+        const tab = this.tabs.get(tabId);
         if (!tab) return;
         for (let i = 0; i < data.length; i++) {
           tab.activityXor ^= data[i];
@@ -276,7 +277,7 @@ export class TabManager {
         this.startActivityColorLoop();
       },
       onLeafBell: (_leaf) => {
-        const tab = this.tabs.get(sessionId);
+        const tab = this.tabs.get(tabId);
         if (!tab) return;
         tab.bellEl.textContent = '\u{1F514}';
         tab.bellEl.classList.remove('tab-bell-fade');
@@ -297,14 +298,14 @@ export class TabManager {
     };
 
     viewTree.onCloseLastPane = () => {
-      this.closeTab(sessionId);
+      this.closeTab(tabId);
     };
 
     viewTree.onSavePreset = (x, y) => this.onSavePresetRequested?.(x, y);
     viewTree.onSaveTemplate = (x, y) => {
       const root = viewTree.captureLayout();
       if (!root) return;
-      const shellName = this.tabs.get(sessionId)?.shellName ?? 'Terminal';
+      const shellName = this.tabs.get(tabId)?.shellName ?? 'Terminal';
       this.onSaveTemplateRequested?.(x, y, { shellName, focusedPane: viewTree.focusedLeaf?.paneId ?? null, root });
     };
 
@@ -313,7 +314,7 @@ export class TabManager {
     // Build tab DOM element
     const tabEl = document.createElement('div');
     tabEl.className = 'titlebar-tab';
-    tabEl.dataset.sessionId = sessionId;
+    tabEl.dataset.tabId = tabId;
 
     const tabTextWrap = document.createElement('div');
     tabTextWrap.style.cssText = 'flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: center; line-height: 1.2;';
@@ -358,16 +359,16 @@ export class TabManager {
     closeBtn.textContent = '\u00d7';
     closeBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.closeTab(sessionId);
+      this.closeTab(tabId);
     });
     tabEl.appendChild(closeBtn);
 
     tabEl.addEventListener('click', () => {
-      this.switchTab(sessionId);
+      this.switchTab(tabId);
     });
 
     tabEl.addEventListener('mouseenter', (e) => {
-      if (e.buttons === 0) this.scheduleTabTooltip(sessionId, tabEl);
+      if (e.buttons === 0) this.scheduleTabTooltip(tabId, tabEl);
     });
     tabEl.addEventListener('mouseleave', () => this.hideTabTooltip());
     tabEl.addEventListener('mousedown', () => this.hideTabTooltip());
@@ -386,7 +387,7 @@ export class TabManager {
     this.dragController.attachTab(tabEl);
 
     const tab: TabSession = {
-      id: sessionId,
+      id: tabId,
       shellName,
       tabShellLabel,
       container,
@@ -400,8 +401,9 @@ export class TabManager {
       bellPending: false,
     };
 
-    this.tabs.set(sessionId, tab);
-    this.switchTab(sessionId);
+    this.tabs.set(tabId, tab);
+    this.switchTab(tabId);
+    return tabId;
   }
 
   reorderTab(fromIndex: number, toIndex: number): void {
@@ -672,10 +674,10 @@ export class TabManager {
             const tabEls = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
             const lastTab = tabEls[tabEls.length - 1];
             if (lastTab) {
-              const sid = lastTab.dataset.sessionId;
-              if (sid) {
-                this.switchTab(sid);
-                const tab = this.tabs.get(sid);
+              const lastId = lastTab.dataset.tabId;
+              if (lastId) {
+                this.switchTab(lastId);
+                const tab = this.tabs.get(lastId);
                 if (tab) tab.tabElement.classList.add('tab-focused');
               }
             }
@@ -683,7 +685,7 @@ export class TabManager {
         } else if (e.key === 'ArrowRight') {
           // Check if on last tab → move to + button
           const tabEls = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
-          const currentIdx = tabEls.findIndex((el) => el.dataset.sessionId === this.activeTabId);
+          const currentIdx = tabEls.findIndex((el) => el.dataset.tabId === this.activeTabId);
           if (currentIdx === tabEls.length - 1) {
             // Focus + button
             this.tabBar.querySelectorAll('.tab-focused').forEach((el) => el.classList.remove('tab-focused'));
@@ -731,17 +733,17 @@ export class TabManager {
 
   private switchToAdjacentTab(delta: number): void {
     const tabEls = Array.from(this.tabBar.querySelectorAll('.titlebar-tab')) as HTMLElement[];
-    const currentIdx = tabEls.findIndex((el) => el.dataset.sessionId === this.activeTabId);
+    const currentIdx = tabEls.findIndex((el) => el.dataset.tabId === this.activeTabId);
     const newIdx = currentIdx + delta;
     if (newIdx < 0 || newIdx >= tabEls.length) return;
 
-    const newSessionId = tabEls[newIdx].dataset.sessionId;
-    if (!newSessionId) return;
+    const newTabId = tabEls[newIdx].dataset.tabId;
+    if (!newTabId) return;
 
     // Remove focus class from old tab, switch, add to new
     this.tabBar.querySelectorAll('.tab-focused').forEach((el) => el.classList.remove('tab-focused'));
-    this.switchTab(newSessionId);
-    const newTab = this.tabs.get(newSessionId);
+    this.switchTab(newTabId);
+    const newTab = this.tabs.get(newTabId);
     if (newTab) newTab.tabElement.classList.add('tab-focused');
   }
 
@@ -901,8 +903,8 @@ export class TabManager {
     tab.tabShellLabel.textContent = tab.shellName;
   }
 
-  switchTab(sessionId: string): void {
-    const tab = this.tabs.get(sessionId);
+  switchTab(tabId: string): void {
+    const tab = this.tabs.get(tabId);
     if (!tab) return;
 
     for (const [, t] of this.tabs) {
@@ -912,7 +914,7 @@ export class TabManager {
 
     tab.container.style.display = 'flex';
     tab.tabElement.classList.add('active');
-    this.activeTabId = sessionId;
+    this.activeTabId = tabId;
 
     // If switching to a tab with a pending bell, start the fade
     if (tab.bellPending) {
@@ -930,8 +932,8 @@ export class TabManager {
     }
   }
 
-  async closeTab(sessionId: string): Promise<void> {
-    const tab = this.tabs.get(sessionId);
+  async closeTab(tabId: string): Promise<void> {
+    const tab = this.tabs.get(tabId);
     if (!tab) return;
 
     // Dispose the entire view tree (closes all PTY sessions)
@@ -941,9 +943,9 @@ export class TabManager {
     tab.container.remove();
     tab.tabElement.remove();
 
-    this.tabs.delete(sessionId);
+    this.tabs.delete(tabId);
 
-    if (this.activeTabId === sessionId) {
+    if (this.activeTabId === tabId) {
       const remaining = Array.from(this.tabs.keys());
       if (remaining.length > 0) {
         this.switchTab(remaining[remaining.length - 1]);

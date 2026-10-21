@@ -20,7 +20,7 @@ function setup() {
   const tabs = [0, 1].map((i) => {
     const tab = document.createElement('div');
     tab.className = 'titlebar-tab';
-    tab.dataset.sessionId = `s${i}`;
+    tab.dataset.tabId = `s${i}`;
     tab.getBoundingClientRect = () => rect(110 + i * 120, 4, 120, 28);
     tabBar.appendChild(tab);
     return tab;
@@ -62,8 +62,8 @@ describe('TabDragController tear-off', () => {
     mouse(document, 'mouseup', 260, 300);
 
     expect(ctx.callbacks.onTearOff).toHaveBeenCalledTimes(1);
-    const [sessionId, screenX, screenY, anchor] = ctx.callbacks.onTearOff.mock.calls[0];
-    expect(sessionId).toBe('s1');
+    const [tabId, screenX, screenY, anchor] = ctx.callbacks.onTearOff.mock.calls[0];
+    expect(tabId).toBe('s1');
     expect([screenX, screenY]).toEqual([1260, 800]);
     // First slot starts at x=110; grab was 30px into the tab.
     expect(anchor).toEqual({ x: 140, y: 18 });

@@ -19,9 +19,9 @@ export function tearOffWindowOrigin(
 
 export interface TabDragCallbacks {
   onReorder(fromIndex: number, toIndex: number): void;
-  onTearOff(sessionId: string, screenX: number, screenY: number, anchor: TearOffAnchor): void;
+  onTearOff(tabId: string, screenX: number, screenY: number, anchor: TearOffAnchor): void;
   canTearOff(): boolean;
-  onDragMove?(sessionId: string, screenX: number, screenY: number): void;
+  onDragMove?(tabId: string, screenX: number, screenY: number): void;
   onDragEnd?(): void;
 }
 
@@ -127,8 +127,8 @@ export class TabDragController {
         const now = Date.now();
         if (now - this.lastDragMoveTime >= 50) {
           this.lastDragMoveTime = now;
-          const sessionId = this.dragTab!.dataset.sessionId!;
-          this.callbacks.onDragMove(sessionId, e.screenX, e.screenY);
+          const tabId = this.dragTab!.dataset.tabId!;
+          this.callbacks.onDragMove(tabId, e.screenX, e.screenY);
         }
       }
     }
@@ -146,12 +146,12 @@ export class TabDragController {
     }
 
     const inTabBar = this.isInTabBar(e.clientX, e.clientY);
-    const sessionId = this.dragTab!.dataset.sessionId!;
+    const tabId = this.dragTab!.dataset.tabId!;
 
     if (!inTabBar && this.callbacks.canTearOff()) {
       // Tear off — don't fire onDragEnd; target window needs placeholder until tab-drop
       this.cleanup();
-      this.callbacks.onTearOff(sessionId, e.screenX, e.screenY, this.anchor);
+      this.callbacks.onTearOff(tabId, e.screenX, e.screenY, this.anchor);
     } else if (inTabBar && this.placeholder) {
       // Reorder
       const toIndex = this.getInsertionIndex(e.clientX);
