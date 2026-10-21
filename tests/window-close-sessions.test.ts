@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const calls: { cmd: string; args?: Record<string, unknown> }[] = [];
 const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
   calls.push({ cmd, args });
+  if (cmd === 'run_id') return 42;
   return undefined;
 });
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
@@ -52,7 +53,10 @@ describe('closing a window', () => {
     await closeWindow(t);
     const write = calls.find((c) => c.cmd === 'write_config' && c.args?.path === 'session/w1.json');
     // The next start keeps the windows closed last, together, and drops the rest (restoreAll).
-    expect(JSON.parse(write!.args!.data as string).closedAt).toBeGreaterThan(0);
+    const saved = JSON.parse(write!.args!.data as string);
+    expect(saved.closedAt).toBeGreaterThan(0);
+    // Which run (app start) saved it: the next start's rule applies to the newest run only.
+    expect(saved.runId).toBe(42);
     expect(calls.some((c) => c.cmd === 'delete_config' || c.cmd.startsWith('discard'))).toBe(false);
     expect(t.endSessions).toHaveBeenCalledOnce();
     const cmds = calls.map((c) => c.cmd);

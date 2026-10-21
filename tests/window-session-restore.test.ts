@@ -37,10 +37,13 @@ vi.mock('../src/restore-dialog', () => ({
 import { WindowSession } from '../src/window-session';
 import type { TabManager } from '../src/tab-manager';
 
-/** A saved window; `closedAt` unset for one still open when the app ended (a crash, say). */
-function save(id: string, activeAt: number, closedAt?: number): void {
+/**
+ * A saved window, last saved by the run (app start) `runId`; `closedAt`
+ * unset for one still open when that run ended (a crash, say).
+ */
+function save(id: string, activeAt: number, closedAt?: number, runId = 2): void {
   files[`session/${id}.json`] = JSON.stringify({
-    version: 1, id, savedAt: activeAt, ...(closedAt ? { closedAt } : {}), activeTab: 0, bounds: null,
+    version: 1, id, runId, savedAt: activeAt, ...(closedAt ? { closedAt } : {}), activeTab: 0, bounds: null,
     tabs: [{ shellName: 'cmd', focusedPane: null, root: { type: 'pane', id: `p-${id}`, shell: 'cmd.exe', startCwd: null, cwd: null, command: null } }],
   });
 }
@@ -111,19 +114,21 @@ describe('a restore in which no tab could be built', () => {
   });
 });
 
-describe('which closed windows come back', () => {
+
+describe('which saved windows come back', () => {
   beforeEach(() => {
     for (const k of Object.keys(files)) delete files[k];
     opened.length = 0;
   });
 
   const restore = () => new WindowSession(tabs(async () => {}), 'fresh-id').restoreAll();
+  const others = () => [...opened].sort();
 
   it('windows closed together as the app quit all come back', async () => {
     save('last', 200, 1_000_000);
     save('second', 100, 999_000);
     expect(await restore()).toBe('restored');
-    expect(opened).toEqual(['index.html?restore=second']);
+    expect(others()).toEqual(['index.html?restore=second']);
   });
 
   it('a window closed well before the last one is dropped', async () => {
@@ -141,15 +146,34 @@ describe('which closed windows come back', () => {
     save('a', 200);
     save('b', 100);
     expect(await restore()).toBe('restored');
-    expect(opened).toEqual(['index.html?restore=b']);
+    expect(others()).toEqual(['index.html?restore=b']);
   });
 
-  it('a window still open when the app ended comes back with those closed last', async () => {
-    save('open', 50);
-    save('last', 200, 1_000_000);
-    save('early', 100, 900_000);
+  it('after a crash, a window closed while the app ran on is dropped, and the open ones come back', async () => {
+    save('closed-a', 300, 1_000_000);
+    save('open-b', 200);
+    save('open-c', 100);
     expect(await restore()).toBe('restored');
-    expect(opened).toEqual(['index.html?restore=open']);
-    expect(files['session/early.json']).toBeUndefined();
+    expect(files['session/closed-a.json']).toBeUndefined();
+    expect(others()).toEqual(['index.html?restore=open-c']);
+  });
+
+  it('windows an earlier run kept ("New" at the start dialog) come back untouched', async () => {
+    // Run 1 quit; at run 2's start the user chose "New" (without clearing), and run 2 quit later.
+    save('old-1', 50, 500_000, 1);
+    save('old-2', 40, 100_000, 1);
+    save('new', 300, 5_000_000, 2);
+    expect(await restore()).toBe('restored');
+    expect(others()).toEqual(['index.html?restore=old-1', 'index.html?restore=old-2']);
+  });
+
+  it('a layout kept when none of its tabs could be built survives the next run\'s closes', async () => {
+    save('kept', 50, 1_000, 1);
+    save('closed-early', 100, 4_000_000, 2);
+    save('closed-last', 200, 5_000_000, 2);
+    expect(await restore()).toBe('restored');
+    expect(files['session/kept.json']).toBeDefined();
+    expect(files['session/closed-early.json']).toBeUndefined();
+    expect(others()).toEqual(['index.html?restore=kept']);
   });
 });

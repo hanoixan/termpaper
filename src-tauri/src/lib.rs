@@ -197,6 +197,20 @@ fn adopt_session(
     state.adopt(&session_id, window.label())
 }
 
+/// This run of the app: when it started (ms since the epoch), the same for all its windows.
+static RUN_ID: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(1)
+});
+
+/// Stamped on every saved window, so the next start can tell this run's windows from earlier ones'.
+#[tauri::command]
+fn run_id() -> u64 {
+    *RUN_ID
+}
+
 /// The ids of the running sessions.
 #[tauri::command]
 fn list_sessions(state: tauri::State<SessionManager>) -> Vec<String> {
@@ -411,6 +425,8 @@ pub fn run() {
     // Before anything loads conpty.dll (portable-pty, by bare name).
     let dll_search = harden_dll_search();
     let launch_args = Args::try_parse().unwrap_or_default();
+    // Fixed at start, not at the first window's first save.
+    std::sync::LazyLock::force(&RUN_ID);
 
     let mut builder = tauri::Builder::default();
     if launch_args.self_test.is_none() {
@@ -480,6 +496,7 @@ pub fn run() {
             release_session,
             adopt_session,
             list_sessions,
+            run_id,
             window_ready,
             list_shells,
             list_monospace_fonts,

@@ -6,20 +6,22 @@
  * windows; templates are single tabs saved in `templates/<name>.json`,
  * opened as a new tab or a new window.
  *
- * Closing a window ends its shells and keeps its files, stamped with the
- * time it closed (a window closed by closing its last tab is discarded).
- * The next start keeps the windows closed last, within CLOSED_TOGETHER_MS of
- * each other (as the app quit: one by one, or all at once at shutdown), and
- * any still open when the app ended (a crash); it silently discards those
- * closed earlier, while the app ran on. Then it asks which saved windows to
- * reopen and discards the rest.
+ * Every save is stamped with the run (app start) that made it. Closing a
+ * window ends its shells and keeps its files, stamped with the time it
+ * closed (a window closed by closing its last tab is discarded). The next
+ * start judges the last run's windows only: if all closed, those closed
+ * within CLOSED_TOGETHER_MS of the last (the app quitting: one by one, or all
+ * at once at shutdown) come back; after a crash, the ones still open do. The
+ * others, closed while the app ran on, are discarded silently; windows of
+ * earlier runs, which the user kept, stay. Then it asks which saved windows
+ * to reopen and discards the rest.
  */
 
 import { withBrowserArgs } from './audio/policy';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, availableMonitors, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { asPreset, closedAt, closedLast, isValidPresetName, lastActive, parseTemplate, parseWindowLayout, stableStringify, withFreshIds } from './layout';
+import { asPreset, closedAt, isValidPresetName, keptAtStart, lastActive, parseTemplate, runIdOf, parseWindowLayout, stableStringify, withFreshIds } from './layout';
 import { chooseStart, chooseWindowsToRestore } from './restore-dialog';
 import type { SavedWindow } from './restore-dialog';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
@@ -46,6 +48,16 @@ async function readJson(path: string): Promise<unknown> {
 
 const writeConfig = (path: string, data: string) => invoke('write_config', { path, data });
 const deleteConfig = (path: string): Promise<void> => invoke<void>('delete_config', { path }).catch(() => {});
+
+let runPromise: Promise<{ runId?: number }> | null = null;
+
+/** `{ runId }`: this run of the app (its start time, the same for all its windows); {} if unknown. */
+function currentRun(): Promise<{ runId?: number }> {
+  runPromise ??= invoke<number>('run_id')
+    .then((runId) => (typeof runId === 'number' && runId > 0 ? { runId } : {}))
+    .catch(() => ({}));
+  return runPromise;
+}
 
 async function currentBounds(): Promise<WindowBounds> {
   const win = getCurrentWindow();
@@ -104,8 +116,8 @@ export class WindowSession {
 
   /**
    * Save (stamped with closedAt), then end this window's shells. Nothing is
-   * deleted here: the next start keeps only the windows closed last (see
-   * `closedLast`).
+   * deleted here: the next start decides which windows come back (see
+   * `keptAtStart`).
    */
   private async closeNow(): Promise<void> {
     this.closing = true;
@@ -136,13 +148,15 @@ export class WindowSession {
     if (tabs.length === 0) return;
     const layout: WindowLayout = { version: 1, id: this.id, bounds: await currentBounds(), activeTab, tabs };
     const text = stableStringify(layout);
+    // Which run saved it, and when it closed, decide whether it comes back (`keptAtStart`).
+    const run = await currentRun();
     if (final) {
-      // closedAt tells the restore dialog when the window was last in use.
+      // closedAt also tells the restore dialog when the window was last in use.
       const now = Date.now();
-      await writeConfig(layoutPath(this.id), stableStringify({ ...layout, savedAt: now, closedAt: now }));
+      await writeConfig(layoutPath(this.id), stableStringify({ ...layout, ...run, savedAt: now, closedAt: now }));
       this.lastLayout = text;
     } else if (text !== this.lastLayout) {
-      await writeConfig(layoutPath(this.id), stableStringify({ ...layout, savedAt: Date.now() }));
+      await writeConfig(layoutPath(this.id), stableStringify({ ...layout, ...run, savedAt: Date.now() }));
       this.lastLayout = text;
     }
     if (final || Date.now() - this.lastScrollbackSave >= SCROLLBACK_INTERVAL_MS) {
@@ -187,7 +201,7 @@ export class WindowSession {
    */
   async restoreAll(): Promise<'restored' | 'fresh' | 'cancelled'> {
     const names = await invoke<string[]>('list_config', { dir: 'session' }).catch((): string[] => []);
-    const saved: (SavedWindow & { closedAt: number | null })[] = [];
+    const saved: (SavedWindow & { runId: number; closedAt: number | null })[] = [];
     for (const name of names) {
       if (name.endsWith('.scrollback')) {
         // History whose layout is gone.
@@ -201,10 +215,10 @@ export class WindowSession {
         await deleteConfig(scrollbackPath(name));
         continue;
       }
-      saved.push({ layout, activeAt: lastActive(raw), closedAt: closedAt(raw) });
+      saved.push({ layout, activeAt: lastActive(raw), runId: runIdOf(raw), closedAt: closedAt(raw) });
     }
-    // Windows closed while the app ran on are not kept.
-    const recent = closedLast(saved, (w) => w.closedAt);
+    // Windows the last run closed while it ran on are not kept.
+    const recent = keptAtStart(saved, (w) => w);
     for (const { layout } of recent.drop) {
       await deleteConfig(layoutPath(layout.id));
       await deleteConfig(scrollbackPath(layout.id));

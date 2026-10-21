@@ -207,20 +207,35 @@ export function closedAt(raw: unknown): number | null {
 /** Windows closed within this long of the last one closed went as the app quit. */
 export const CLOSED_TOGETHER_MS = 10_000;
 
+/** The run (app start time, ms) that last saved a window; 0 if unknown (saved before runs were). */
+export function runIdOf(raw: unknown): number {
+  if (!raw || typeof raw !== 'object') return 0;
+  const v = (raw as Record<string, unknown>).runId;
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
+}
+
 /**
- * The saved windows to keep at start: those closed within CLOSED_TOGETHER_MS
- * of the last one closed (as the app quit), and those still open when it
- * ended (`closedAt` null: a crash, or killed). The rest were closed while the
- * app ran on, and are dropped.
+ * The saved windows to keep at start. Only the windows of the newest run (the
+ * last time the app ran) are judged: if they all closed, the app quit, and
+ * those closed within CLOSED_TOGETHER_MS of the last one went with it; if any
+ * did not (a crash, or killed), the ones still open come back and the ones
+ * closed while the app ran on do not. Windows of earlier runs were kept by
+ * the user (the start dialog's "New", or a restore that built no tab) and
+ * stay as they are.
  */
-export function closedLast<T>(saved: T[], closedAtOf: (w: T) => number | null): { keep: T[]; drop: T[] } {
-  const times = saved.map(closedAtOf).filter((t): t is number => t !== null);
-  const newest = times.length > 0 ? Math.max(...times) : 0;
+export function keptAtStart<T>(saved: T[], of: (w: T) => { runId: number; closedAt: number | null }): { keep: T[]; drop: T[] } {
+  const newestRun = Math.max(0, ...saved.map((w) => of(w).runId));
+  const run = saved.filter((w) => of(w).runId === newestRun);
+  const times = run.map((w) => of(w).closedAt);
+  const crashed = times.some((t) => t === null);
+  const lastClosed = Math.max(0, ...times.map((t) => t ?? 0));
   const keep: T[] = [];
   const drop: T[] = [];
   for (const w of saved) {
-    const t = closedAtOf(w);
-    (t === null || t >= newest - CLOSED_TOGETHER_MS ? keep : drop).push(w);
+    const { runId, closedAt } = of(w);
+    const kept = runId !== newestRun
+      || (crashed ? closedAt === null : closedAt !== null && closedAt >= lastClosed - CLOSED_TOGETHER_MS);
+    (kept ? keep : drop).push(w);
   }
   return { keep, drop };
 }
