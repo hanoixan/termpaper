@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FNV_BASIS, fnvHex, fnvUpdate } from '../../src/protocol/fnv';
 import { LAPSE_MS, randomShortId, ScopeRegistry, ShortIdSource } from '../../src/protocol/scopes';
-import { countingShortIds } from './short-ids';
+import { countingShortIds } from '../../src/protocol/scopes';
 
 /** Short ids 1, 2, 3 … unless a test asks for the real, random ones. */
 function registry(consent: 'y' | 'n' | 'p' = 'y', shortIds: ShortIdSource = countingShortIds()) {

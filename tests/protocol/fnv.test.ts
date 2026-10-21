@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FNV_BASIS, fnvHex, fnvUpdate } from '../../src/protocol/fnv';
-import { encodeBase62, isBase62 } from '../../src/protocol/base62';
+import { BASE62_DIGITS, base62Pattern, encodeBase62, isBase62 } from '../../src/protocol/base62';
 import { loadVectors } from './vectors';
 
 interface FnvVectors {
@@ -40,5 +40,15 @@ describe('base62', () => {
     expect(isBase62('4fT0bQ')).toBe(true);
     expect(isBase62('4f-0bQ')).toBe(false);
     expect(isBase62('')).toBe(false);
+  });
+
+  it('matches Base62 text of a given length, as handles, keys and short ids are', () => {
+    const short = base62Pattern(1, 5);
+    expect(['A', 'zZ09y'].map((t) => short.test(t))).toEqual([true, true]);
+    expect(['', 'abcdef', 'a-b', 'é'].map((t) => short.test(t))).toEqual([false, false, false, false]);
+    expect(base62Pattern(6).test('Xk2Q9a')).toBe(true);
+    expect(base62Pattern(6).test('Xk2Q9')).toBe(false);
+    expect(BASE62_DIGITS).toHaveLength(62);
+    expect(new Set(BASE62_DIGITS).size).toBe(62);
   });
 });

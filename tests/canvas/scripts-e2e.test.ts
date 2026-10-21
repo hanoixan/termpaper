@@ -6,7 +6,7 @@ import { attachCanvasMode } from '../../src/canvas/attach';
 import { PaneProtocol } from '../../src/protocol/pane-protocol';
 import type { Consent } from '../../src/protocol/scopes';
 import { fakeFactory, fromPage } from './fakes';
-import { countingShortIds } from '../protocol/short-ids';
+import { countingShortIds } from '../../src/protocol/scopes';
 
 /**
  * The canvas checks in examples/canvas, end to end on the terminal's side: the

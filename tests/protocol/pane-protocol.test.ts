@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Clock, DecodedMessage, Handler, PaneIO, PaneProtocol, scopeK } from '../../src/protocol/pane-protocol';
 import { Consent, Scope, ShortIdSource } from '../../src/protocol/scopes';
-import { countingShortIds } from './short-ids';
+import { countingShortIds } from '../../src/protocol/scopes';
 import { loadVectors } from './vectors';
 
 const enc = (s: string) => new TextEncoder().encode(s);

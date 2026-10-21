@@ -1,7 +1,7 @@
 import type { SceneResult } from './index';
 import { makeTestPane, TestPane } from './pane';
 import { nextFrames } from './pixels';
-import { encodeBase62 } from '../../protocol/base62';
+import { countingShortIds } from '../../protocol/scopes';
 import maskLiveStream from '../../../tests/fixtures/canvas-scripts/image_mask.live.txt?raw';
 import maskDryStream from '../../../tests/fixtures/canvas-scripts/image_mask.dry.txt?raw';
 import animateStream from '../../../tests/fixtures/canvas-scripts/animate.live.txt?raw';
@@ -37,8 +37,7 @@ const centre = (pane: TestPane, col: number, row: number) =>
 async function streamScene(name: string, stream: string, wait: number, minDiffer = 0.8): Promise<SceneResult> {
   // The streams were captured against a test terminal that issued short id 1 (as scripts-e2e.test.ts
   // does): Termpaper's own ids are random, and a live stream's messages under 1 would match no scope.
-  let issued = 0;
-  const pane = await makeTestPane(60, 24, { shortIds: () => encodeBase62(++issued) });
+  const pane = await makeTestPane(60, 24, { shortIds: countingShortIds() });
   try {
     await pane.feed(crlf(stream));
     await pane.settle(wait);

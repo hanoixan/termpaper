@@ -1,6 +1,5 @@
+import { BASE62_DIGITS, base62Pattern, encodeBase62 } from './base62';
 import { FNV_BASIS, Fnv64, fnvUpdate } from './fnv';
-
-const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 
 export type Consent = 'y' | 'n' | 'p';
 export type EndReason = 'ended' | 'lapsed' | 'reopened' | 'exited' | 'prompt';
@@ -17,6 +16,15 @@ const MAX_DRAWS = 64;
 export type ShortIdSource = () => string;
 
 /**
+ * A short id source for tests and the self-test, which name scopes by fixed ids: the given ids in
+ * order, then 1, 2, 3 … in Base62. Termpaper itself issues random ids (randomShortId).
+ */
+export function countingShortIds(...ids: string[]): ShortIdSource {
+  let n = 0;
+  return () => ids.shift() ?? encodeBase62(++n);
+}
+
+/**
  * A random short id: 5 Base62 characters from crypto.getRandomValues (RFC 6.3). Bytes of 248 and
  * up are drawn again, so each character is uniform over the 62.
  */
@@ -27,16 +35,16 @@ export function randomShortId(): string {
     crypto.getRandomValues(bytes);
     for (const b of bytes) {
       if (b >= 248) continue;
-      id += BASE62[b % 62];
+      id += BASE62_DIGITS[b % 62];
       if (id.length === SHORT_ID_LENGTH) break;
     }
   }
   return id;
 }
 
-const KEY = /^[0-9A-Za-z]{6}$/;
+const KEY = base62Pattern(6);
 /** A short id's grammar (RFC 6.3): 1–5 Base62 characters. */
-export const SHORT_ID = /^[0-9A-Za-z]{1,5}$/;
+export const SHORT_ID = base62Pattern(1, SHORT_ID_LENGTH);
 
 export interface Scope {
   readonly key: string;

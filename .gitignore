@@ -10,7 +10,6 @@ src-tauri/target/
 src-tauri/target-b2/
 src-tauri/target-b3/
 src-tauri/target-c/
-src-tauri/target-sec/
 src-tauri/gen/
 
 # Python
