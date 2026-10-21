@@ -34,6 +34,8 @@ struct State {
     closed: bool,
     /// Why writing failed; later writes fail with it.
     failed: Option<String>,
+    /// The thread has ended (its writer dropped).
+    stopped: bool,
 }
 
 struct Shared {
@@ -55,30 +57,18 @@ impl Input {
     pub fn start(mut writer: Box<dyn Write + Send>) -> Self {
         let input = Self(Arc::new(Shared { state: Mutex::new(State::default()), wake: Condvar::new() }));
         let shared = input.0.clone();
-        std::thread::spawn(move || loop {
-            let piece = {
-                let mut state = lock(&shared);
-                while state.queue.is_empty() && !state.closed {
-                    state = shared.wake.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
-                }
-                if state.closed {
-                    return;
-                }
-                let piece = state.queue.pop_front().unwrap_or_default();
-                state.queued -= piece.len();
-                piece
-            };
-            let result = writer.write_all(&piece).and_then(|_| writer.flush());
-            let mut state = lock(&shared);
-            state.progress.done += piece.len() as u64;
-            if let Err(e) = result {
-                // The child (or its console) is gone: nothing more reaches it.
-                state.failed = Some(e.to_string());
-                drop_queue(&mut state);
-                return;
-            }
+        std::thread::spawn(move || {
+            write_queued(&shared, writer.as_mut());
+            drop(writer);
+            lock(&shared).stopped = true;
         });
         input
+    }
+
+    /// The thread has ended: what it wrote to is closed.
+    #[cfg(test)]
+    pub fn stopped(&self) -> bool {
+        lock(&self.0).stopped
     }
 
     /// Queues `data` to be written after what is queued already; how much
@@ -120,6 +110,34 @@ impl Input {
         state.closed = true;
         drop_queue(&mut state);
         self.0.wake.notify_all();
+    }
+}
+
+/// The input thread: writes what is queued, in order, until the session
+/// closes or the child is gone.
+fn write_queued(shared: &Shared, writer: &mut (dyn Write + Send)) {
+    loop {
+        let piece = {
+            let mut state = lock(shared);
+            while state.queue.is_empty() && !state.closed {
+                state = shared.wake.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+            if state.closed {
+                return;
+            }
+            let piece = state.queue.pop_front().unwrap_or_default();
+            state.queued -= piece.len();
+            piece
+        };
+        let result = writer.write_all(&piece).and_then(|_| writer.flush());
+        let mut state = lock(shared);
+        state.progress.done += piece.len() as u64;
+        if let Err(e) = result {
+            // The child (or its console) is gone: nothing more reaches it.
+            state.failed = Some(e.to_string());
+            drop_queue(&mut state);
+            return;
+        }
     }
 }
 

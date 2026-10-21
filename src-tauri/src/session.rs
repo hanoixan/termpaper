@@ -1001,6 +1001,71 @@ mod owner_tests {
         assert!(m.write("stuck", b"x").is_err(), "a write to an ended session");
     }
 
+    /// A child that never read its input and is gone: the session's input
+    /// thread, blocked writing to it, goes with the session.
+    #[test]
+    fn the_input_thread_goes_with_its_session_though_its_child_read_nothing() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "a", "w1");
+        let input = m.entry("a").unwrap().input.clone();
+        m.write("a", &vec![b'x'; 1 << 20]).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!input.stopped(), "the child read it all");
+        m.close("a");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !input.stopped() {
+            assert!(Instant::now() < deadline, "the input thread stayed, blocked on a gone child");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The same when the child exits by itself, its output read (the session
+    /// ends with it): before, the write held the sessions' lock and the
+    /// session's end waited for it, for ever.
+    #[test]
+    fn the_input_thread_goes_with_a_child_that_exits_without_reading() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        let (mut session, reader) = pty::spawn(
+            {
+                #[cfg(windows)]
+                {
+                    let mut c = portable_pty::CommandBuilder::new("cmd.exe");
+                    c.args(["/c", "ping -n 2 127.0.0.1 >nul"]);
+                    c
+                }
+                #[cfg(not(windows))]
+                {
+                    let mut c = portable_pty::CommandBuilder::new("sh");
+                    c.args(["-c", "sleep 1"]);
+                    c
+                }
+            },
+            24,
+            80,
+        )
+        .expect("spawn");
+        session.pending_reader = Some(reader);
+        m.insert("a".into(), session);
+        let input = m.entry("a").unwrap().input.clone();
+        let (tx, exited) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        m.start("a", |d| vec![Out::Data(d.to_vec())], Arc::new(move |_: Option<&str>, o: Out| {
+            if matches!(o, Out::Exit(_)) {
+                let _ = tx.lock().unwrap().send(());
+            }
+        }), 1)
+        .unwrap();
+        m.write("a", &vec![b'x'; 8 << 20]).unwrap();
+        exited.recv_timeout(Duration::from_secs(10)).expect("no exit");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !input.stopped() {
+            assert!(Instant::now() < deadline, "the input thread stayed, blocked on a gone child");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Resizes may arrive out of order (async commands): an older one is ignored.
     #[test]
     fn a_resize_older_than_the_last_applied_is_ignored() {

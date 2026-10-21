@@ -302,6 +302,7 @@ fn output_pipeline_throughput() {
 
 /// Where a pane's spawn spends its time: the pseudo console (and its host),
 /// the shell, and finding the host for the log.
+#[cfg(windows)]
 #[test]
 #[ignore]
 fn spawn_timings() {
