@@ -223,7 +223,7 @@ impl Killer {
     pub fn kill(&self) {
         #[cfg(windows)]
         {
-            let mut state = self.0.lock().unwrap();
+            let mut state = crate::session::lock(&self.0);
             if !state.reaped {
                 let _ = state.killer.kill();
             }
@@ -236,7 +236,7 @@ impl Killer {
             let deadline = std::time::Instant::now() + HANGUP_GRACE;
             while std::time::Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(20));
-                if self.0.lock().unwrap().reaped {
+                if crate::session::lock(&self.0).reaped {
                     return;
                 }
             }
@@ -251,13 +251,13 @@ impl Killer {
         {
             self.kill();
             let _ = child.wait();
-            self.0.lock().unwrap().reaped = true;
+            crate::session::lock(&self.0).reaped = true;
         }
         #[cfg(unix)]
         {
             // Reaped under the lock signals are sent under, as `reap` does.
             let gone = |child: &mut Box<dyn Child + Send + Sync>| {
-                let mut state = self.0.lock().unwrap();
+                let mut state = crate::session::lock(&self.0);
                 if !state.reaped && matches!(child.try_wait(), Ok(Some(_))) {
                     state.reaped = true;
                 }
@@ -274,7 +274,7 @@ impl Killer {
                 std::thread::sleep(Duration::from_millis(5));
             }
             self.signal(libc::SIGKILL);
-            let mut state = self.0.lock().unwrap();
+            let mut state = crate::session::lock(&self.0);
             let _ = child.wait();
             state.reaped = true;
         }
@@ -286,7 +286,7 @@ impl Killer {
     /// also ignores SIGHUP goes too and stops holding the terminal open.
     #[cfg(unix)]
     fn signal(&self, signal: libc::c_int) -> bool {
-        let state = self.0.lock().unwrap();
+        let state = crate::session::lock(&self.0);
         match state.pid {
             Some(pid) if !state.reaped => {
                 let pid = pid as libc::pid_t;
@@ -317,21 +317,21 @@ impl Killer {
                     break;
                 }
             }
-            let mut state = self.0.lock().unwrap();
+            let mut state = crate::session::lock(&self.0);
             let code = child.wait().ok().map(|status| status.exit_code());
             state.reaped = true;
             return code;
         }
         // Windows: the process handle keeps the pid from reuse until dropped.
         let code = child.wait().ok().map(|status| status.exit_code());
-        self.0.lock().unwrap().reaped = true;
+        crate::session::lock(&self.0).reaped = true;
         code
     }
 
     /// Records that the child was reaped elsewhere.
     #[cfg(all(test, unix))]
     pub fn mark_reaped(&self) {
-        self.0.lock().unwrap().reaped = true;
+        crate::session::lock(&self.0).reaped = true;
     }
 }
 

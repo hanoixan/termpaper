@@ -5,7 +5,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A log larger than this at startup is moved to `termpaper.log.old`.
@@ -22,7 +22,7 @@ pub fn init(dir: &Path) -> std::io::Result<PathBuf> {
         let _ = fs::rename(&path, dir.join("termpaper.log.old"));
     }
     let file = OpenOptions::new().create(true).append(true).open(&path)?;
-    *LOG.lock().unwrap() = Some(file);
+    *LOG.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
     Ok(path)
 }
 
@@ -30,7 +30,7 @@ pub fn init(dir: &Path) -> std::io::Result<PathBuf> {
 pub fn log(message: &str) {
     let line = format!("{} [{}] {}\n", timestamp(SystemTime::now()), std::process::id(), message);
     eprint!("{line}");
-    if let Some(file) = LOG.lock().unwrap().as_mut() {
+    if let Some(file) = LOG.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
         let _ = file.write_all(line.as_bytes());
         let _ = file.flush();
     }
@@ -94,8 +94,25 @@ mod tests {
         let second = text.find("second line").expect("second line written");
         assert!(first < second);
         assert!(text.lines().all(|l| l.contains(&format!("[{}]", std::process::id()))));
-        *LOG.lock().unwrap() = None;
+        *LOG.lock().unwrap_or_else(PoisonError::into_inner) = None;
         let _ = fs::remove_file(&path);
         let _ = fs::remove_dir(&dir);
+    }
+}
+
+#[cfg(test)]
+mod poison_tests {
+    use super::*;
+
+    /// A thread that panicked while logging does not stop the log.
+    #[test]
+    fn logging_goes_on_after_a_panic_holding_the_log() {
+        let _ = std::thread::spawn(|| {
+            let _log = LOG.lock();
+            panic!("poisoning the log");
+        })
+        .join();
+        assert!(LOG.is_poisoned());
+        log("after a panic");
     }
 }

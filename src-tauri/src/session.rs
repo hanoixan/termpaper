@@ -108,7 +108,7 @@ struct OwnerState {
 }
 
 /// `lock()`, recovering the data from a thread that panicked holding it.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -285,12 +285,12 @@ pub struct ReadyWindows(Mutex<std::collections::HashSet<String>>);
 impl ReadyWindows {
     /// Window `label`'s page has loaded; true if it had loaded before (a reload).
     pub fn reloaded(&self, label: &str) -> bool {
-        !self.0.lock().unwrap().insert(label.to_string())
+        !lock(&self.0).insert(label.to_string())
     }
 
     /// Window `label` is gone.
     pub fn forget(&self, label: &str) {
-        self.0.lock().unwrap().remove(label);
+        lock(&self.0).remove(label);
     }
 }
 
@@ -330,20 +330,20 @@ impl SessionManager {
     }
 
     fn entry(&self, id: &str) -> Result<Arc<Entry>, String> {
-        self.sessions.lock().unwrap().get(id).cloned().ok_or_else(|| format!("Session not found: {id}"))
+        lock(&self.sessions).get(id).cloned().ok_or_else(|| format!("Session not found: {id}"))
     }
 
     /// A live session's owner, or an ended one's whose exit is still held.
     fn owner_of(&self, id: &str) -> Option<Owner> {
-        let live = self.sessions.lock().unwrap().get(id).map(|e| e.owner.clone());
-        live.or_else(|| self.ended.lock().unwrap().get(id).cloned())
+        let live = lock(&self.sessions).get(id).map(|e| e.owner.clone());
+        live.or_else(|| lock(&self.ended).get(id).cloned())
     }
 
     /// Adds a session; its input is written from now on (see `write`).
     pub fn insert(&self, id: String, mut session: PtySession) {
         let input = Input::start(std::mem::replace(&mut session.writer, Box::new(std::io::sink())));
         let entry = Entry { owner: session.owner.clone(), input, pty: Mutex::new(session) };
-        self.sessions.lock().unwrap().insert(id, Arc::new(entry));
+        lock(&self.sessions).insert(id, Arc::new(entry));
     }
 
     /// Runs `f` on the session, holding its own lock only.
@@ -352,7 +352,7 @@ impl SessionManager {
         F: FnOnce(&mut PtySession) -> R,
     {
         let entry = self.entry(id)?;
-        let mut session = entry.pty.lock().unwrap();
+        let mut session = lock(&entry.pty);
         Ok(f(&mut session))
     }
 
@@ -425,10 +425,10 @@ impl SessionManager {
             // pseudo console can wait, closing, for its output to be read.
             flow.end();
             let entry = {
-                let mut sessions = sessions.lock().unwrap();
+                let mut sessions = lock(&sessions);
                 let entry = sessions.remove(&teardown_id);
                 if let Some(e) = &entry {
-                    ended.lock().unwrap().insert(teardown_id.clone(), e.owner.clone());
+                    lock(&ended).insert(teardown_id.clone(), e.owner.clone());
                 }
                 entry
             };
@@ -439,7 +439,7 @@ impl SessionManager {
         let (ended, exit_id) = (self.ended.clone(), id.to_string());
         let on_exit = move |code: Option<u32>| {
             if owner.send(Out::Exit(code)) {
-                ended.lock().unwrap().remove(&exit_id);
+                lock(&ended).remove(&exit_id);
             }
         };
         pty::watch(child, killer, reader, on_data, teardown, on_exit);
@@ -458,7 +458,7 @@ impl SessionManager {
         }
         owner.attach(emit, epoch);
         if owner.flush() {
-            self.ended.lock().unwrap().remove(id);
+            lock(&self.ended).remove(id);
         }
         Ok(true)
     }
@@ -478,7 +478,7 @@ impl SessionManager {
     pub fn close(&self, id: &str) {
         close_in(&self.sessions, id);
         // Ended with its exit held: nothing is left to take.
-        self.ended.lock().unwrap().remove(id);
+        lock(&self.ended).remove(id);
     }
 
     /// Marks a session as on its way to another window (torn off): closing
@@ -509,7 +509,7 @@ impl SessionManager {
             if unclaimed {
                 crate::applog::log(&format!("session {id}: torn off and not adopted within {claim_within:?}; ended"));
                 close_in(&sessions, &id);
-                ended.lock().unwrap().remove(&id);
+                lock(&ended).remove(&id);
             }
         });
         Ok(())
@@ -536,10 +536,7 @@ impl SessionManager {
     }
 
     fn close_where(&self, ends: impl Fn(&Owner) -> bool) -> Vec<String> {
-        let ids: Vec<String> = self
-            .sessions
-            .lock()
-            .unwrap()
+        let ids: Vec<String> = lock(&self.sessions)
             .iter()
             .filter(|(_, e)| ends(&e.owner))
             .map(|(id, _)| id.clone())
@@ -548,20 +545,20 @@ impl SessionManager {
             self.close(id);
         }
         // Ended ones whose exit was held for the same window go too.
-        self.ended.lock().unwrap().retain(|_, owner| !ends(owner));
+        lock(&self.ended).retain(|_, owner| !ends(owner));
         ids
     }
 
     /// The ids of the live sessions.
     #[cfg(test)]
     pub fn ids(&self) -> Vec<String> {
-        self.sessions.lock().unwrap().keys().cloned().collect()
+        lock(&self.sessions).keys().cloned().collect()
     }
 
     /// Ends every session, waiting for the kills (and their grace periods,
     /// together rather than one after another).
     pub fn kill_all(&self) {
-        let drained: Vec<Arc<Entry>> = self.sessions.lock().unwrap().drain().map(|(_, e)| e).collect();
+        let drained: Vec<Arc<Entry>> = lock(&self.sessions).drain().map(|(_, e)| e).collect();
         let kills: Vec<_> = drained.into_iter().map(|e| std::thread::spawn(move || end(e))).collect();
         for kill in kills {
             let _ = kill.join();
@@ -572,7 +569,7 @@ impl SessionManager {
 /// Removes a session from the map; the caller drops it after the lock is
 /// released, since closing a pseudo console can wait on its host.
 fn take(sessions: &Entries, id: &str) -> Option<Arc<Entry>> {
-    sessions.lock().unwrap().remove(id)
+    lock(&sessions).remove(id)
 }
 
 /// `SessionManager::close` on the map itself. The session ends on its own
@@ -587,7 +584,7 @@ fn close_in(sessions: &Entries, id: &str) {
 /// waiter thread owns it), then its pseudo console, as the session drops.
 fn end(entry: Arc<Entry>) {
     let (child, killer) = {
-        let mut session = entry.pty.lock().unwrap();
+        let mut session = lock(&entry.pty);
         (session.child.take(), session.killer.clone())
     };
     match child {
@@ -1379,5 +1376,77 @@ mod flow_tests {
         assert_eq!(json(Out::Exit(Some(3))), serde_json::json!({ "exit": 3 }));
         assert_eq!(json(Out::Exit(None)), serde_json::json!({ "exit": null }));
         assert_eq!(json(Out::Foreground(7)), serde_json::json!({ "foreground": 7 }));
+    }
+}
+
+/// A thread that panics holding one of the sessions' locks (poisoning it)
+/// does not take every later command down with it.
+#[cfg(test)]
+mod poison_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn poison<T: Send + Sync + 'static>(what: Arc<T>, lock: impl FnOnce(&T) + Send + 'static) {
+        let _ = std::thread::spawn(move || {
+            lock(&what);
+        })
+        .join();
+    }
+
+    #[test]
+    fn the_sessions_go_on_after_a_panic_holding_their_locks() {
+        let _serial = SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let m = Arc::new(SessionManager::new());
+        let (mut session, reader) = pty::spawn(
+            {
+                #[cfg(windows)]
+                {
+                    let mut c = portable_pty::CommandBuilder::new("cmd.exe");
+                    c.args(["/c", "ping -n 30 127.0.0.1 >nul"]);
+                    c
+                }
+                #[cfg(not(windows))]
+                {
+                    let mut c = portable_pty::CommandBuilder::new("sh");
+                    c.args(["-c", "sleep 30"]);
+                    c
+                }
+            },
+            24,
+            80,
+        )
+        .expect("spawn");
+        session.pending_reader = Some(reader);
+        session.owner = Owner::new("w1");
+        m.insert("a".into(), session);
+        let owner = m.with_session("a", |s| s.owner.clone()).unwrap();
+
+        poison(m.clone(), |m| {
+            let _sessions = m.sessions.lock();
+            let _ended = m.ended.lock();
+            panic!("poisoning the session maps");
+        });
+        poison(m.clone(), |m| {
+            let entry = m.sessions.lock().unwrap_or_else(|e| e.into_inner()).get("a").cloned().unwrap();
+            let _pty = entry.pty.lock();
+            panic!("poisoning a session");
+        });
+        poison(Arc::new(owner.clone()), |o| {
+            let _state = o.0.state.lock();
+            panic!("poisoning an owner");
+        });
+        assert!(m.sessions.is_poisoned() && m.ended.is_poisoned() && owner.0.state.is_poisoned());
+
+        assert_eq!(m.ids(), vec!["a".to_string()]);
+        assert_eq!(m.write("a", b"x"), Ok(1));
+        assert!(m.resize("a", 1, portable_pty::PtySize { rows: 30, cols: 90, pixel_width: 0, pixel_height: 0 }).is_ok());
+        m.release("a", None, Duration::from_secs(60)).unwrap();
+        m.adopt("a", "w2").unwrap();
+        assert!(owner.send(Out::Data(b"held".to_vec())) == false);
+        m.ack("a", 0, 1);
+        assert!(m.close_owned_by("w1").is_empty());
+        assert_eq!(m.close_owned_by("w2"), vec!["a".to_string()]);
+        assert!(m.ids().is_empty());
+        m.kill_all();
     }
 }
