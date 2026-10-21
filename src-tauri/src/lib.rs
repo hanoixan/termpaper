@@ -179,10 +179,11 @@ fn close_session(
 }
 
 /// A tab is being torn off: its session outlives this window closing or
-/// reloading, until a window adopts it.
+/// reloading, until a window adopts it. `target` is the window opened for
+/// it, if any; unclaimed within `session::CLAIM_WITHIN`, it ends.
 #[tauri::command]
-fn release_session(state: tauri::State<SessionManager>, session_id: String) -> Result<(), String> {
-    state.release(&session_id)
+fn release_session(state: tauri::State<SessionManager>, session_id: String, target: Option<String>) -> Result<(), String> {
+    state.release(&session_id, target.as_deref(), session::CLAIM_WITHIN)
 }
 
 /// This window takes over a session (a torn-off tab): its output comes here now.
@@ -202,10 +203,14 @@ fn list_sessions(state: tauri::State<SessionManager>) -> Vec<String> {
 }
 
 /// A window's page has loaded; its first call. After a reload (F5, Ctrl+R, a
-/// renderer crash) the sessions the page before it owned have no pane: end them.
+/// renderer crash) the sessions the page before it owned have no pane: end
+/// them, and the torn-off ones the page before was opened to adopt.
 #[tauri::command]
-fn window_ready(window: tauri::WebviewWindow, state: tauri::State<SessionManager>) {
-    let ended = state.close_owned_by(window.label());
+fn window_ready(window: tauri::WebviewWindow, state: tauri::State<SessionManager>, ready: tauri::State<session::ReadyWindows>) {
+    let mut ended = state.close_owned_by(window.label());
+    if ready.reloaded(window.label()) {
+        ended.extend(state.close_moving_to(window.label()));
+    }
     if !ended.is_empty() {
         applog::log(&format!("window {} reloaded: ended {} session(s)", window.label(), ended.len()));
     }
@@ -418,6 +423,7 @@ pub fn run() {
         .manage(LaunchArgs(launch_args))
         .manage(audio::Watched::default())
         .manage(capture::Windows::default())
+        .manage(session::ReadyWindows::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
@@ -427,8 +433,12 @@ pub fn run() {
             if let tauri::WindowEvent::Destroyed = event {
                 use tauri::Manager;
                 window.state::<capture::Windows>().forget(window.label());
-                // Its sessions have no pane left (torn-off ones aside, on their way elsewhere).
-                window.state::<SessionManager>().close_owned_by(window.label());
+                // Its sessions have no pane left (torn-off ones aside, on their way elsewhere),
+                // nor do the torn-off ones it was opened for and had not adopted.
+                window.state::<session::ReadyWindows>().forget(window.label());
+                let sessions = window.state::<SessionManager>();
+                sessions.close_owned_by(window.label());
+                sessions.close_moving_to(window.label());
             }
         })
         .setup(move |app| {

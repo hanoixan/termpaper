@@ -567,6 +567,8 @@ export class TabManager {
 
     if (!accepted) {
       const label = `termpaper-${Date.now()}`;
+      // That window closing or reloading before it adopts the session ends it.
+      await invoke('release_session', { sessionId, target: label }).catch(() => {});
       const adoptParams = `?adopt=${encodeURIComponent(sessionId)}&shellName=${encodeURIComponent(shellName)}`;
       const origin = tearOffWindowOrigin(screenX, screenY, anchor);
 

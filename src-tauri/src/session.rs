@@ -13,11 +13,15 @@ pub struct Owner(Arc<Mutex<OwnerState>>);
 struct OwnerState {
     label: Option<String>,
     moving: bool,
+    /// The window opened to adopt it, once known.
+    target: Option<String>,
+    /// Counts releases, so a wait for a claim ends only the release it began with.
+    releases: u64,
 }
 
 impl Owner {
     pub fn new(label: &str) -> Self {
-        Self(Arc::new(Mutex::new(OwnerState { label: Some(label.to_string()), moving: false })))
+        Self(Arc::new(Mutex::new(OwnerState { label: Some(label.to_string()), ..Default::default() })))
     }
 
     /// The owning window's label; None for a session made outside a window.
@@ -28,6 +32,30 @@ impl Owner {
     fn ended_with(&self, label: &str) -> bool {
         let state = self.0.lock().unwrap();
         !state.moving && state.label.as_deref() == Some(label)
+    }
+
+    fn moving_to(&self, label: &str) -> bool {
+        let state = self.0.lock().unwrap();
+        state.moving && state.target.as_deref() == Some(label)
+    }
+}
+
+/// How long a torn-off session waits for a window to adopt it before it ends.
+pub const CLAIM_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Windows whose page has loaded: a second load of one is a reload.
+#[derive(Default)]
+pub struct ReadyWindows(Mutex<std::collections::HashSet<String>>);
+
+impl ReadyWindows {
+    /// Window `label`'s page has loaded; true if it had loaded before (a reload).
+    pub fn reloaded(&self, label: &str) -> bool {
+        !self.0.lock().unwrap().insert(label.to_string())
+    }
+
+    /// Window `label` is gone.
+    pub fn forget(&self, label: &str) {
+        self.0.lock().unwrap().remove(label);
     }
 }
 
@@ -88,16 +116,42 @@ impl SessionManager {
     /// console. Nothing if already gone (closed, or its child exited).
     /// Returns at once; the kill's grace period (POSIX) runs on its own thread.
     pub fn close(&self, id: &str) {
-        if let Some(session) = take(&self.sessions, id) {
-            let killer = session.killer.clone();
-            std::thread::spawn(move || killer.kill());
-        }
+        close_in(&self.sessions, id);
     }
 
     /// Marks a session as on its way to another window (torn off): closing
     /// or reloading its window leaves it running until a window adopts it.
-    pub fn release(&self, id: &str) -> Result<(), String> {
-        self.with_session(id, |s| s.owner.0.lock().unwrap().moving = true)
+    /// `target` is the window opened for it, when known: that window closing
+    /// or reloading before it adopts the session ends it. So does no window
+    /// adopting it within `claim_within` (counted from the latest release).
+    pub fn release(&self, id: &str, target: Option<&str>, claim_within: std::time::Duration) -> Result<(), String> {
+        let (owner, release) = self.with_session(id, |s| {
+            let mut state = s.owner.0.lock().unwrap();
+            state.moving = true;
+            state.target = target.map(str::to_string);
+            state.releases += 1;
+            (s.owner.clone(), state.releases)
+        })?;
+        let sessions = self.sessions.clone();
+        let id = id.to_string();
+        std::thread::spawn(move || {
+            std::thread::sleep(claim_within);
+            let unclaimed = {
+                let state = owner.0.lock().unwrap();
+                state.moving && state.releases == release
+            };
+            if unclaimed {
+                crate::applog::log(&format!("session {id}: torn off and not adopted within {claim_within:?}; ended"));
+                close_in(&sessions, &id);
+            }
+        });
+        Ok(())
+    }
+
+    /// Ends the sessions on their way to window `label`, which closed or
+    /// reloaded before adopting them. Their ids.
+    pub fn close_moving_to(&self, label: &str) -> Vec<String> {
+        self.close_where(|owner| owner.moving_to(label))
     }
 
     /// Makes `label` the session's window, where its output now goes.
@@ -106,18 +160,23 @@ impl SessionManager {
             let mut state = s.owner.0.lock().unwrap();
             state.label = Some(label.to_string());
             state.moving = false;
+            state.target = None;
         })
     }
 
     /// Ends the sessions of window `label` (closed, or its page reloaded),
     /// except ones on their way to another window. Their ids.
     pub fn close_owned_by(&self, label: &str) -> Vec<String> {
+        self.close_where(|owner| owner.ended_with(label))
+    }
+
+    fn close_where(&self, ends: impl Fn(&Owner) -> bool) -> Vec<String> {
         let ids: Vec<String> = self
             .sessions
             .lock()
             .unwrap()
             .iter()
-            .filter(|(_, s)| s.owner.ended_with(label))
+            .filter(|(_, s)| ends(&s.owner))
             .map(|(id, _)| id.clone())
             .collect();
         for id in &ids {
@@ -152,6 +211,14 @@ impl SessionManager {
 /// released, since closing a pseudo console can wait on its host.
 fn take(sessions: &Mutex<HashMap<String, PtySession>>, id: &str) -> Option<PtySession> {
     sessions.lock().unwrap().remove(id)
+}
+
+/// `SessionManager::close` on the map itself.
+fn close_in(sessions: &Mutex<HashMap<String, PtySession>>, id: &str) {
+    if let Some(session) = take(sessions, id) {
+        let killer = session.killer.clone();
+        std::thread::spawn(move || killer.kill());
+    }
 }
 
 /// Tests that spawn shells run one at a time, so the console host a test
@@ -351,6 +418,10 @@ mod exit_tests {
 mod owner_tests {
     use super::*;
     use portable_pty::CommandBuilder;
+    use std::time::{Duration, Instant};
+
+    /// Longer than any test: no unclaimed session ends meanwhile.
+    const LONG: Duration = Duration::from_secs(60);
 
     fn long_running() -> CommandBuilder {
         #[cfg(windows)]
@@ -394,7 +465,7 @@ mod owner_tests {
         add(&m, "a", "w1");
         add(&m, "b", "w2");
         add(&m, "c", "w1");
-        m.release("c").unwrap();
+        m.release("c", None, LONG).unwrap();
 
         assert_eq!(sorted(m.close_owned_by("w1")), vec!["a"]);
         assert!(!has(&m, "a"));
@@ -412,7 +483,7 @@ mod owner_tests {
     fn adopting_or_releasing_a_session_that_is_gone_fails() {
         let m = SessionManager::new();
         assert!(m.adopt("gone", "w1").is_err());
-        assert!(m.release("gone").is_err());
+        assert!(m.release("gone", None, LONG).is_err());
     }
 
     #[test]
@@ -423,7 +494,7 @@ mod owner_tests {
         // The output callback holds the owner from when output started.
         let owner = m.with_session("a", |s| s.owner.clone()).unwrap();
         assert_eq!(owner.label().as_deref(), Some("w1"));
-        m.release("a").unwrap();
+        m.release("a", None, LONG).unwrap();
         m.adopt("a", "w2").unwrap();
         assert_eq!(owner.label().as_deref(), Some("w2"));
         assert!(pty::event_target(&owner) == tauri::EventTarget::webview_window("w2"));
@@ -442,5 +513,79 @@ mod owner_tests {
         m.close("a");
         assert_eq!(m.ids(), vec!["b"]);
         m.kill_all();
+    }
+
+    fn until_gone(m: &SessionManager, id: &str, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline {
+            if !has(m, id) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[test]
+    fn a_torn_off_session_no_window_claims_ends() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "a", "w1");
+        m.release("a", None, Duration::from_millis(100)).unwrap();
+        assert!(until_gone(&m, "a", Duration::from_secs(2)), "an unclaimed session still runs");
+        m.kill_all();
+    }
+
+    #[test]
+    fn a_torn_off_session_claimed_in_time_stays() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "a", "w1");
+        m.release("a", None, Duration::from_millis(100)).unwrap();
+        m.adopt("a", "w2").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(has(&m, "a"));
+        m.kill_all();
+    }
+
+    #[test]
+    fn releasing_again_restarts_the_wait() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "a", "w1");
+        m.release("a", None, Duration::from_millis(100)).unwrap();
+        // The tab was not dropped on a window: a new one opens for it.
+        m.release("a", Some("w2"), LONG).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(has(&m, "a"));
+        m.kill_all();
+    }
+
+    #[test]
+    fn a_torn_off_session_ends_with_the_window_it_was_going_to() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "a", "w1");
+        add(&m, "b", "w1");
+        add(&m, "c", "w2");
+        m.release("a", Some("w2"), LONG).unwrap();
+        m.release("b", Some("w3"), LONG).unwrap();
+        // The new window closed, crashed or reloaded before adopting it.
+        assert_eq!(m.close_moving_to("w2"), vec!["a"]);
+        assert!(has(&m, "b"));
+        assert!(has(&m, "c"), "w2's own sessions are close_owned_by's");
+        m.adopt("b", "w3").unwrap();
+        assert!(m.close_moving_to("w3").is_empty(), "adopted: no longer moving");
+        m.kill_all();
+    }
+
+    #[test]
+    fn a_window_reloads_from_its_second_ready_on() {
+        let ready = ReadyWindows::default();
+        assert!(!ready.reloaded("w1"));
+        assert!(ready.reloaded("w1"));
+        assert!(!ready.reloaded("w2"));
+        ready.forget("w1");
+        assert!(!ready.reloaded("w1"));
     }
 }
