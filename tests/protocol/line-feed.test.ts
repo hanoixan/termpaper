@@ -147,7 +147,7 @@ describe('LineFeedHandler', () => {
     frame.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
     frame.dispatchEvent(new FocusEvent('focus'));
     expect(focused).toHaveBeenCalledWith(expect.any(String));
-    // A key that moves to the content (Ctrl+Alt+arrows) focuses it.
+    // A key that moves to the content (Alt+Up) focuses it.
     const id = focused.mock.calls[0][0] as string;
     expect(t.segments.focusIframe(id)).toBe(true);
     expect(windowFocus).toHaveBeenCalledTimes(1);

@@ -55,6 +55,8 @@ export class SettingsPanel {
     this.addCheckbox(body, 'windowAudioStartsMuted', 'Window Audio Starts Muted', false);
     this.addCheckbox(body, 'restoreSession', 'Restore windows and panes on start', false);
     this.addCheckbox(body, 'alwaysAllowContent', 'Always allow content from programs', false);
+    // RFC 11: say what turning it on lets output do.
+    this.addHint(body, 'Off: each pane asks first. On: any output shows content without asking, a file shown with cat or a remote server over SSH included, and its pages run scripts (sandboxed, no network).');
 
     this.addSeparator(body);
 
@@ -182,6 +184,14 @@ export class SettingsPanel {
     const sep = document.createElement('div');
     sep.style.cssText = 'height: 1px; background: #313244; margin: 8px 0;';
     parent.appendChild(sep);
+  }
+
+  /** A line of small text under the control before it. */
+  private addHint(parent: HTMLElement, text: string): void {
+    const hint = document.createElement('div');
+    hint.textContent = text;
+    hint.style.cssText = 'font-size: 11px; line-height: 1.35; color: #6c7086; padding: 0 0 6px 24px;';
+    parent.appendChild(hint);
   }
 
   private addCheckbox(parent: HTMLElement, key: string, label: string, disabled: boolean): void {

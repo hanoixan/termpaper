@@ -267,7 +267,7 @@ E]1338;mq;h=<handle>[;wh][;ww][;r][;c][;cw][;ch][;dpr][;cs] ST
 | `dpr` | no | flag | Request the device pixel ratio |
 | `cs` | no | flag | Request the consent state (6.7) |
 
-`mq` needs no scope: it is how a program probes before opening one. The terminal MUST reply with `mr`, unless `h` is missing or is not 1–16 Base62 characters: then it MUST NOT reply, since the reply would echo whatever text the output chose (2.5, 11.1). It MUST omit from the reply any requested key it does not support.
+`mq` needs no scope: it is how a program probes before opening one. The terminal MUST reply with `mr`, unless `h` is missing or is not 1–16 Base62 characters: then it MUST NOT reply, since the reply would echo whatever text the output chose (2.5, 11.1). It MUST omit from the reply any requested key it does not support. It MAY also withhold the pixel keys for the user's privacy (12).
 
 ### 5.2 `mr`: metadata response
 
@@ -953,7 +953,7 @@ Tools that replay sessions SHOULD strip or neutralise OSC 1338 unless the user a
 The protocol works through SSH, so whatever the terminal tells a program, or lets a page send it, may leave the user's machine.
 
 **Geometry and DPR (`mr`).** `mq` needs no scope (5.1), so any output, and whatever program reads the reply, learns the pane's size in pixels (`wh`, `ww`), its cell size (`cw`, `ch`, which follow the font and its size) and the device pixel ratio (`dpr`, the display's scaling), as well as the consent state (`cs`). Over SSH that goes to the remote host. Together with the PTY's pixel size (5.5) and what else a terminal reports, it narrows down the user's display and settings: it can help fingerprint a user across hosts and sessions.
-- A terminal MAY omit `wh`, `ww`, `cw`, `ch` and `dpr` from replies (5.1: a key it does not support), round them, or give them only once consent is `y`; programs MUST then lay out without them.
+- **Privacy exception.** A terminal supports every key (5.3), but to protect the user's privacy it MAY leave `wh`, `ww`, `cw`, `ch` and `dpr` out of `mr`, round them, or give them only once consent is `y`. This is the one exception to 5.1 and 5.3: an `mr` without them still means the whole protocol is supported, not that those keys are. Programs MUST lay out without them (from `r` and `c`, or with defaults) when they are missing.
 - Termpaper answers every valid `mq` with every key asked for, whatever the consent, so that programs can lay out their fallback text; `ms` updates go only to a live handshake scope (5.4).
 
 **Dropped files (`drop`).** A file the user drags onto a page is read by the page and sent to its program as `x` (`drop` in B.3, Base64, up to 10 MB per file). The program may run on another machine, so dropping a file on its page uploads the file there.
