@@ -513,7 +513,8 @@ export class SplitViewTree {
     // The session's output, paced: acknowledged as xterm parses it (see output-flow.ts).
     let stream: OutputStream | null = null;
     const startOutputStream = () => {
-      stream?.dispose();
+      // Taken back before its held mark came: what was on its way still arrives.
+      stream?.retire();
       stream = startOutput(sessionId, markingParsed({
         output: (data) => processOutput(data),
         whenParsed: (fn) => protocol.afterFeed(fn),

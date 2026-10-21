@@ -127,6 +127,11 @@ export function receive(message: SessionMessage, sink: OutputSink, acks: OutputA
 export interface OutputStream {
   /** The pane is gone: nothing more is acknowledged. */
   dispose(): void;
+  /**
+   * The pane takes its output through a new channel: this one still
+   * delivers what was on its way (before the session's held mark), then stops.
+   */
+  retire(): void;
 }
 
 /**
@@ -140,14 +145,25 @@ export function startOutput(sessionId: string, sink: OutputSink): OutputStream {
     invoke('ack_pty_output', { sessionId, epoch: channel.id, bytes }).catch(() => {});
   });
   let disposed = false;
+  let retired = false;
+  /** A held mark or the exit came: nothing follows on this channel. */
+  let ended = false;
+  const stop = () => {
+    disposed = true;
+    acks.dispose();
+  };
   channel.onmessage = (message) => {
-    if (!disposed) receive(message, sink, acks);
+    if (disposed) return;
+    receive(message, sink, acks);
+    if (!(message instanceof ArrayBuffer || ArrayBuffer.isView(message)) && ('held' in message || 'exit' in message)) ended = true;
+    if (retired && ended) stop();
   };
   invoke('start_session_output', { sessionId, output: channel }).catch((e) => console.warn('[OUTPUT] start failed:', e));
   return {
-    dispose: () => {
-      disposed = true;
-      acks.dispose();
+    dispose: stop,
+    retire: () => {
+      retired = true;
+      if (ended) stop();
     },
   };
 }

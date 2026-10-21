@@ -88,6 +88,19 @@ describe('pane output', () => {
     expect(invoke).toHaveBeenCalledWith('ack_pty_output', { sessionId: 's1', epoch: channels[0].id, bytes: ACK_BATCH_BYTES + 1 });
   });
 
+  it('a stream replaced by a new channel still delivers what was on its way, up to its held mark', () => {
+    const t = sink();
+    const first = startOutput('s1', t.s);
+    // The pane takes its session back (a tear-off that did not happen) before the held mark came.
+    first.retire();
+    startOutput('s1', t.s);
+    channels[0].onmessage(new Uint8Array(7).buffer);
+    channels[0].onmessage({ held: true });
+    channels[0].onmessage(new Uint8Array(9).buffer);
+    channels[1].onmessage(new Uint8Array(5).buffer);
+    expect(t.log).toEqual(['output 7', 'held', 'output 5']);
+  });
+
   it('a disposed pane takes and acknowledges nothing more', () => {
     const t = sink();
     const stream = startOutput('s1', t.s);
