@@ -29,6 +29,7 @@ import { MiniSplit } from './mini-split';
 import { appendAudioSection } from './audio/menu';
 import { getWindowAudio } from './audio/window-audio';
 import { getAudioPages } from './audio/pages';
+import { focusedFrameOf } from './frame-focus';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -289,8 +290,10 @@ export class SplitViewTree {
 
     window.addEventListener('message', (event) => {
       const { type, name, data } = event.data ?? {};
-      if (type === 'termpaper' && name === '_nav_key') {
-        this.handleIframeNavKey(event.source as Window, data.key, data.shiftKey);
+      // Only from the page the user is typing into: any page can post this, at load or from a timer,
+      // to move the keyboard to another item (its own fake prompt), resize panes or go full screen (RFC 11.3).
+      if (type === 'termpaper' && name === '_nav_key' && focusedFrameOf(event.source)) {
+        this.handleIframeNavKey(event.source as Window, data?.key, data?.shiftKey);
       }
     });
   }
