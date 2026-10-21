@@ -7,6 +7,7 @@ import type { CaptureMethod } from '../../freeze/policy';
 import type { Size, Still } from '../../freeze/still';
 import { LineFeedHandler } from '../../protocol/handlers/line-feed';
 import { PaneProtocol } from '../../protocol/pane-protocol';
+import type { ShortIdSource } from '../../protocol/scopes';
 import { encodeBase64Utf8 } from '../../protocol/wire';
 import { SegmentManager } from '../../segment-manager';
 import { attachCanvasMode, CanvasMode } from '../attach';
@@ -29,6 +30,8 @@ export interface PaneOptions {
   audio?: AudioPages;
   /** Also take line feed content (RFC 8), as a real pane does. */
   lineFeed?: boolean;
+  /** Where the pane's short ids come from (default: random, as in Termpaper). */
+  shortIds?: ShortIdSource;
   /** How ended line feed content is frozen (the "Frozen Content Capture" setting); default page render. */
   capture?: CaptureMethod;
 }
@@ -87,7 +90,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     requestFrame: (fn) => requestAnimationFrame(fn),
     promptConsent: () => {},
     atStream: (fn) => terminal.write('', fn),
-  });
+  }, undefined, undefined, options.shortIds);
   let segments: SegmentManager | null = null;
   const collapse = new RowCollapse(terminal, { allowed: () => true, occupied: (line) => segments?.covers(line) ?? false });
   const canvas = attachCanvasMode(terminal, protocol, undefined, options.audio, collapse);
