@@ -2,7 +2,7 @@
  * A pane's output. Each session sends it through a channel of the pane's
  * own, as raw bytes (no JSON), with its few other messages in order among
  * them. The pane acknowledges what its terminal has parsed; Rust stops reading
- * the session's pty while too much is unacknowledged (src-tauri session.rs,
+ * the session's pty while too much is unacknowledged (src-tauri flow.rs,
  * OUTPUT_HIGH_WATER), so a program writing faster than the pane draws is
  * slowed, nothing is dropped, and xterm's write buffer stays small.
  */

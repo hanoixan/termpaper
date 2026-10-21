@@ -181,7 +181,7 @@ describe('PaneProtocol.afterFeed', () => {
 describe('the output watermark', () => {
   it('keeps what xterm has waiting far below its discard point', async () => {
     const { readFileSync } = await import('node:fs');
-    const rust = readFileSync('src-tauri/src/session.rs', 'utf8');
+    const rust = readFileSync('src-tauri/src/flow.rs', 'utf8');
     const xterm = readFileSync('vendor/xterm/src/common/input/WriteBuffer.ts', 'utf8');
     const size = (name: string) => {
       const m = rust.match(new RegExp(`pub const ${name}: usize = (\\d+) << (\\d+);`));
