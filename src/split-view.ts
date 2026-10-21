@@ -19,7 +19,7 @@ import { parseOsc7, parseOsc9Cwd } from './cwd';
 import { normalizeSizes } from './layout';
 import { focusSizes } from './focus-size';
 import type { PathStep } from './focus-size';
-import { restoredScrollback } from './scrollback';
+import { restoredScrollback, SCROLLBACK_LINES } from './scrollback';
 import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneActivity } from './pane-header';
@@ -30,7 +30,9 @@ import { appendAudioSection } from './audio/menu';
 import { getWindowAudio } from './audio/window-audio';
 import { getAudioPages } from './audio/pages';
 import { focusedFrameOf } from './frame-focus';
-import { hasExited } from './process-exit';
+import { hasExited, markExited } from './process-exit';
+import { failedPaneNotice, isEnter } from './failed-pane';
+import type { PaneSession, SpawnFailure } from './failed-pane';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -92,6 +94,8 @@ export interface LeafOptions {
   scrollback?: string | null;
   /** The user's Allow or Deny, carried with a pane torn off from another window: not asked again. */
   consent?: 'y' | 'n' | null;
+  /** The pane's shell failed to start: a placeholder saying so, where Enter starts the default shell. */
+  failed?: SpawnFailure;
 }
 
 export interface SpawnedSession {
@@ -310,6 +314,7 @@ export class SplitViewTree {
 
   createLeaf(sessionId: string, parentContainer: HTMLElement, shellPath: string | null = null, opts: LeafOptions = {}): ViewLeaf {
     const self = this;
+    if (opts.failed) markExited(sessionId);
     const container = document.createElement('div');
     container.className = 'split-view-leaf';
     container.style.backgroundColor = getSettings().backgroundColor;
@@ -442,6 +447,10 @@ export class SplitViewTree {
 
     // Wire terminal input/resize
     terminal.onData((data) => {
+      if (opts.failed) {
+        if (isEnter(data) && leafRef) void this.startDefaultShell(leafRef);
+        return;
+      }
       writeToPty(sessionId, new TextEncoder().encode(data));
     });
 
@@ -629,6 +638,10 @@ export class SplitViewTree {
     resizePty();
 
     if (opts.scrollback) terminal.write(restoredScrollback(opts.scrollback));
+    if (opts.failed) {
+      terminal.write(failedPaneNotice(opts.failed.shell, opts.failed.error));
+      return leaf;
+    }
 
     // The leaf is registered, so pty-output for this session can be routed now.
     // Starting earlier would drop ConPTY's startup cursor query and hang the shell.
@@ -754,15 +767,16 @@ export class SplitViewTree {
 
   /**
    * Build an empty tree from a saved layout. Every pane's session must already
-   * be spawned, in `sessions` by pane id; `scrollback` holds saved history by pane id.
+   * be spawned, in `sessions` by pane id (a failed one becomes a placeholder);
+   * `scrollback` holds saved history by pane id.
    */
-  buildLayout(layout: LayoutNode, sessions: Map<string, SpawnedSession>, scrollback: Record<string, string>, runCommands: boolean): void {
+  buildLayout(layout: LayoutNode, sessions: Map<string, PaneSession>, scrollback: Record<string, string>, runCommands: boolean): void {
     const build = (node: LayoutNode, parentEl: HTMLElement, parent: SplitNode | null): ViewNode => {
       if (node.type === 'pane') {
         const session = sessions.get(node.id)!;
         const leaf = this.createLeaf(session.sessionId, parentEl, node.shell, {
           paneId: node.id, startCwd: node.startCwd, command: node.command, runCommand: runCommands,
-          cwd: node.cwd, scrollback: scrollback[node.id] ?? null,
+          cwd: node.cwd, scrollback: scrollback[node.id] ?? null, failed: session.failed,
         });
         leaf.parent = parent;
         return leaf;
@@ -785,6 +799,48 @@ export class SplitViewTree {
       return split;
     };
     this._root = build(layout, this.rootContainer, null);
+  }
+
+  private _startingDefault = new Set<ViewLeaf>();
+
+  /**
+   * Enter in a placeholder pane (its shell failed to start): start the
+   * default shell in its place, keeping the pane's id, folder and history.
+   * If that fails too, the placeholder says so and Enter tries again.
+   */
+  private async startDefaultShell(placeholder: ViewLeaf): Promise<void> {
+    if (this._startingDefault.has(placeholder)) return;
+    this._startingDefault.add(placeholder);
+    try {
+      const cwd = placeholder.cwd ?? placeholder.startCwd;
+      let sessionId: string;
+      try {
+        ({ sessionId } = await spawnSession(null, { paneId: placeholder.paneId, cwd, startCwd: placeholder.startCwd }));
+      } catch (e) {
+        placeholder.terminal.write(failedPaneNotice(null, e instanceof Error ? e.message : String(e)));
+        return;
+      }
+      // Closed while the shell started: it has no pane.
+      if (!this.getAllLeaves().includes(placeholder)) {
+        invoke('close_session', { sessionId }).catch(() => {});
+        return;
+      }
+      const history = placeholder.serializer.serialize({ scrollback: SCROLLBACK_LINES, excludeModes: true, excludeAltBuffer: true });
+      const leaf = this.createLeaf(sessionId, placeholder.container.parentElement!, null, {
+        paneId: placeholder.paneId, startCwd: placeholder.startCwd, cwd: placeholder.cwd, scrollback: history,
+      });
+      placeholder.container.before(leaf.container);
+      leaf.parent = placeholder.parent;
+      if (this._root === placeholder) this._root = leaf;
+      else if (placeholder.parent) this.replaceChild(placeholder.parent, placeholder, leaf);
+      disposeLeafParts(placeholder);
+      this.callbacks.onLeafRemoved(placeholder);
+      if (leaf.parent) this.applyLayout(leaf.parent);
+      this._focusedLeaf = leaf;
+      requestAnimationFrame(() => leaf.terminal.focus());
+    } finally {
+      this._startingDefault.delete(placeholder);
+    }
   }
 
   /** Make the pane with this id the focused one, if it is in this tree. */

@@ -5,7 +5,8 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { SplitViewTree, ViewLeaf, disposeLeafParts, spawnSession } from './split-view';
 import { SCROLLBACK_LINES } from './scrollback';
-import type { LeafOptions, SpawnedSession } from './split-view';
+import type { LeafOptions } from './split-view';
+import { spawnPanes } from './failed-pane';
 import { paneLayouts, spawnCwd } from './layout';
 import type { TabLayout } from './layout';
 import { TabDragController, TearOffAnchor, tearOffWindowOrigin } from './tab-drag';
@@ -161,15 +162,24 @@ export class TabManager {
     const ids: string[] = [];
     for (const tab of tabs) {
       const panes = paneLayouts(tab.root);
-      const spawned = await Promise.all(panes.map((pane) =>
-        spawnSession(pane.shell, { paneId: pane.id, cwd: spawnCwd(pane), startCwd: pane.startCwd, command: pane.command })));
-      const sessions = new Map<string, SpawnedSession>(panes.map((pane, i) => [pane.id, spawned[i]]));
+      // A pane whose shell fails to start is a placeholder that says so; the rest restore.
+      const sessions = await spawnPanes(panes, (pane) =>
+        spawnSession(pane.shell, { paneId: pane.id, cwd: spawnCwd(pane), startCwd: pane.startCwd, command: pane.command }));
       // A tab is keyed by its first pane's session, as for a new tab.
-      const { sessionId } = spawned[0];
-      this._setupTab(sessionId, tab.shellName, (tree) => {
-        tree.buildLayout(tab.root, sessions, scrollback, runCommands);
-        if (tab.focusedPane) tree.focusPane(tab.focusedPane);
-      });
+      const { sessionId } = sessions.get(panes[0].id)!;
+      try {
+        this._setupTab(sessionId, tab.shellName, (tree) => {
+          tree.buildLayout(tab.root, sessions, scrollback, runCommands);
+          if (tab.focusedPane) tree.focusPane(tab.focusedPane);
+        });
+      } catch (e) {
+        // The tab could not be built: its shells would run with no pane.
+        console.warn('[TAB] Could not restore a tab:', e);
+        for (const s of sessions.values()) {
+          if (!s.failed) invoke('close_session', { sessionId: s.sessionId }).catch(() => {});
+        }
+        continue;
+      }
       ids.push(sessionId);
     }
     if (ids[activeTab]) this.switchTab(ids[activeTab]);

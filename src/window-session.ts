@@ -162,11 +162,13 @@ export class WindowSession {
   }
 
   /** Rebuild this window from its saved files. False if there is nothing usable. */
-  async restoreOwn(): Promise<boolean> {
-    const layout = parseWindowLayout(await readJson(layoutPath(this.id)));
+  async restoreOwn(id: string): Promise<boolean> {
+    const layout = parseWindowLayout(await readJson(layoutPath(id)));
     if (!layout) return false;
     await applyBounds(layout.bounds);
     await this.restoreTabs(layout);
+    // Only now: had the restore failed, saving under its id would overwrite the saved window.
+    this.id = id;
     return true;
   }
 
@@ -222,18 +224,23 @@ export class WindowSession {
     if (chosen.length === 0) return 'fresh';
 
     const [first, ...rest] = chosen;
-    this.id = first.layout.id;
-    await applyBounds(first.layout.bounds);
-    await this.restoreTabs(first.layout);
-    rest.forEach(({ layout }, i) => {
-      const b = layout.bounds;
-      new WebviewWindow(`termpaper-${Date.now()}-${i}`, withBrowserArgs({
-        url: `index.html?${new URLSearchParams({ restore: layout.id })}`,
-        title: 'Termpaper',
-        decorations: false,
-        ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}),
-      }));
-    });
+    try {
+      await applyBounds(first.layout.bounds);
+      await this.restoreTabs(first.layout);
+      // Only now: had the restore failed, saving under its id would overwrite the saved window.
+      this.id = first.layout.id;
+    } finally {
+      // The other windows open whatever became of this one.
+      rest.forEach(({ layout }, i) => {
+        const b = layout.bounds;
+        new WebviewWindow(`termpaper-${Date.now()}-${i}`, withBrowserArgs({
+          url: `index.html?${new URLSearchParams({ restore: layout.id })}`,
+          title: 'Termpaper',
+          decorations: false,
+          ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}),
+        }));
+      });
+    }
     return 'restored';
   }
 

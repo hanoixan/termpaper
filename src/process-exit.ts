@@ -13,6 +13,11 @@ export function hasExited(sessionId: string): boolean {
   return exited.has(sessionId);
 }
 
+/** A pane with no process (its shell failed to start): input and resizes go nowhere. */
+export function markExited(sessionId: string): void {
+  exited.add(sessionId);
+}
+
 /** What a kept pane shows: the exit code, or just that it exited if unknown. */
 export function exitNotice(code: number | null | undefined): string {
   return code == null ? '\r\n[Process exited]\r\n' : `\r\n[Process exited with code ${code}]\r\n`;

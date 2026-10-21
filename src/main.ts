@@ -306,7 +306,8 @@ async function main() {
   const restoreId = params.get('restore');
   const presetName = params.get('preset');
   const templateName = params.get('template');
-  const session = new WindowSession(tabManager, restoreId ?? undefined);
+  // A fresh id until a saved window is restored into this one.
+  const session = new WindowSession(tabManager);
 
   let opened = false;
   try {
@@ -318,7 +319,7 @@ async function main() {
       await tabManager.createTab(shellParam, params.get('shellName') || shellParam);
       opened = true;
     } else if (restoreId) {
-      opened = await session.restoreOwn();
+      opened = await session.restoreOwn(restoreId);
     } else if (presetName) {
       opened = await restorePreset(presetName, tabManager);
     } else if (templateName) {
