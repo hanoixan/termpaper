@@ -59,8 +59,9 @@ export const scenarios = [
   {
     name: 'Process exit shows message',
     steps: [
-      'Type "exit" in the terminal',
-      'Verify "[Process exited]" message appears',
+      'Type "exit 3" in the terminal',
+      'Verify "[Process exited with code 3]" message appears and the pane stays',
+      'In another pane, type "exit": verify the pane closes',
     ],
   },
 ];
