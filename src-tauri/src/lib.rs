@@ -216,7 +216,7 @@ fn retarget_tab(
 ) -> bool {
     let wait = session::claim_within(Some(&target));
     offers
-        .extend(&token, wait, |ids| {
+        .extend(&token, &target, wait, |ids| {
             for id in ids {
                 let _ = state.release(id, Some(&target), wait);
             }
@@ -284,10 +284,16 @@ fn list_sessions(state: tauri::State<SessionManager>) -> Vec<String> {
 /// renderer crash) the sessions the page before it owned have no pane: end
 /// them, and the torn-off ones the page before was opened to adopt.
 #[tauri::command]
-fn window_ready(window: tauri::WebviewWindow, state: tauri::State<SessionManager>, ready: tauri::State<session::ReadyWindows>) {
+fn window_ready(
+    window: tauri::WebviewWindow,
+    state: tauri::State<SessionManager>,
+    ready: tauri::State<session::ReadyWindows>,
+    offers: tauri::State<tear_off::TearOffs>,
+) {
     let mut ended = state.close_owned_by(window.label());
     if ready.reloaded(window.label()) {
         ended.extend(state.close_moving_to(window.label()));
+        offers.forget_target(window.label());
     }
     if !ended.is_empty() {
         applog::log(&format!("window {} reloaded: ended {} session(s)", window.label(), ended.len()));
@@ -524,6 +530,7 @@ pub fn run() {
                 let sessions = window.state::<SessionManager>();
                 sessions.close_owned_by(window.label());
                 sessions.close_moving_to(window.label());
+                window.state::<tear_off::TearOffs>().forget_target(window.label());
             }
         })
         .setup(move |app| {
