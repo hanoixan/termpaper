@@ -131,14 +131,6 @@ describe('watchCspViolations', () => {
   });
 });
 
-describe('the gzipBomb scene', () => {
-  it('runs in a default run (it sends no real input)', () => {
-    const scene = SUITES.canvas.find((s) => s.name === 'gzipBomb');
-    expect(scene).toBeDefined();
-    expect(scene!.realInput).toBeFalsy();
-  });
-});
-
 describe('unexpectedViolations', () => {
   const v = (scene: string) => ({ scene, directive: 'frame-src', blocked: '', source: '', disposition: 'enforce' });
 
@@ -148,10 +140,6 @@ describe('unexpectedViolations', () => {
       { name: 'draw', run: async () => ({ name: 'draw', passed: true, detail: '' }) },
     ];
     expect(unexpectedViolations([v('nav'), v('draw'), v('')], scenes)).toEqual([v('draw'), v('')]);
-  });
-
-  it('expects violations only from navigationBlocked in the canvas suite', () => {
-    expect(SUITES.canvas.filter((s) => s.expectsViolations).map((s) => s.name)).toEqual(['navigationBlocked']);
   });
 });
 

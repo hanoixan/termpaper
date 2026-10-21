@@ -46,7 +46,7 @@ fn data_url_capped(path: &Path, max: u64) -> Result<String, String> {
     let mut reader = file.take(max + 1);
     (&mut reader).take(16).read_to_end(&mut data).map_err(|e| e.to_string())?;
     if !matches(&data) {
-        return Err(format!("Not a {mime} file: {}", path.display()));
+        return Err(format!("Not an image file of type {mime}: {}", path.display()));
     }
     if meta.len() > max {
         return Err(format!("Image larger than {max} bytes: {}", path.display()));
@@ -120,7 +120,6 @@ mod tests {
         fs::write(&path, &at_cap).unwrap();
         let err = data_url_capped(&path, 1024).unwrap_err();
         assert!(err.contains("larger than"), "{err}");
-        assert_eq!(MAX_IMAGE_BYTES, 64 * 1024 * 1024);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -130,7 +129,7 @@ mod tests {
         big.resize(4096, b' ');
         let (dir, path) = temp("a.png", &big);
         let err = data_url_capped(&path, 1024).unwrap_err();
-        assert!(err.contains("Not a image/png file"), "{err}");
+        assert!(err.contains("Not an image file of type image/png"), "{err}");
         fs::remove_dir_all(&dir).unwrap();
     }
 

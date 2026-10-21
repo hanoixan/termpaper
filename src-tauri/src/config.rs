@@ -59,10 +59,6 @@ fn read_settings_in(dir: &Path) -> Result<String, String> {
     Ok(read_in(dir, SETTINGS_FILE)?.unwrap_or_else(|| "{}".to_string()))
 }
 
-fn write_settings_in(dir: &Path, data: &str) -> Result<(), String> {
-    write_in(dir, SETTINGS_FILE, data)
-}
-
 #[tauri::command]
 pub fn read_settings(app_handle: tauri::AppHandle) -> Result<String, String> {
     read_settings_in(&data_dir(&app_handle)?)
@@ -70,7 +66,7 @@ pub fn read_settings(app_handle: tauri::AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 pub fn write_settings(app_handle: tauri::AppHandle, data: String) -> Result<(), String> {
-    write_settings_in(&data_dir(&app_handle)?, &data)
+    write_in(&data_dir(&app_handle)?, SETTINGS_FILE, &data)
 }
 
 /// Write `data` to `path` through a temporary file and a rename, so a crash
@@ -190,7 +186,7 @@ mod tests {
     fn settings_live_at_settings_json_through_the_safe_path() {
         let dir = std::env::temp_dir().join(format!("termpaper-settings-test-{}", uuid::Uuid::new_v4()));
         assert_eq!(read_settings_in(&dir).unwrap(), "{}");
-        write_settings_in(&dir, "{\"a\":1}").unwrap();
+        write_in(&dir, SETTINGS_FILE, "{\"a\":1}").unwrap();
         assert_eq!(fs::read_to_string(dir.join("settings.json")).unwrap(), "{\"a\":1}");
         assert_eq!(read_settings_in(&dir).unwrap(), "{\"a\":1}");
         assert!(is_safe_relative(SETTINGS_FILE));

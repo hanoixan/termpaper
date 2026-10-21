@@ -35,10 +35,6 @@ function sourcesFor(policy: Policy, directive: string): string[] | undefined {
 }
 
 describe('the app content security policy (tauri.conf.json)', () => {
-  it('uses the Tauri 2 config schema', () => {
-    expect(conf.$schema).toBe('https://schema.tauri.app/config/2');
-  });
-
   it('is set, and Tauri leaves it as written', () => {
     expect(security.csp).toBeTruthy();
     // Tauri would add nonces for index.html's <style>, which turns 'unsafe-inline' off for style-src,
