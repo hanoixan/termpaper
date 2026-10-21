@@ -1,7 +1,7 @@
 import { FRAME_ALLOW } from '../audio/policy';
 import { CANVAS_RUNTIME, TERMPAPER_RUNTIME } from '../protocol/page-runtime';
 import type { PageHandle } from './host';
-import { expectFrameFocus, guardFrame } from '../frame-focus';
+import { expectFrameFocus } from '../frame-focus';
 
 /** The content policy of line feed content, plus media and workers from data: and blob: (RFC 9.10, 11). */
 export const CANVAS_POLICY =
@@ -50,8 +50,6 @@ export function createIframePage(html: string, width: number, height: number, la
   // Pointer input reaches the page through the terminal's screen (input.ts), never the frame itself.
   Object.assign(iframe.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', border: '0', pointerEvents: 'none' });
   iframe.srcdoc = canvasDocument(html);
-  // The page takes the keyboard only when the terminal gives it (a press, 9.11), never by its own script (RFC 11.3).
-  guardFrame(iframe);
   layer.appendChild(iframe);
 
   // Never attached to the document; null until the page's first frame.

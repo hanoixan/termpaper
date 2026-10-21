@@ -1,4 +1,5 @@
 import { createIframePage } from '../page';
+import { guardFrame } from '../../frame-focus';
 import { nextFrames } from './pixels';
 import type { SceneResult } from './index';
 
@@ -24,6 +25,8 @@ async function measure(): Promise<Measure> {
   Object.assign(layer.style, { position: 'fixed', inset: '0', opacity: '0', pointerEvents: 'none' });
   document.body.appendChild(layer);
   const page = createIframePage(PAGE, 64, 64, layer);
+  // Outside canvas mode (attach.ts guards its pages): guarded here, as every frame is (RFC 11.3).
+  guardFrame(page.element as HTMLIFrameElement);
   let frames = 0;
   const onMessage = (e: MessageEvent) => {
     if (e.source !== page.window || e.data?.name !== '_frame') return;

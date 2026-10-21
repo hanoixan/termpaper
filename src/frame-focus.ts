@@ -87,17 +87,16 @@ function guardOf(doc: Document): Guard {
     const active = doc.activeElement;
     if (active instanceof HTMLIFrameElement) {
       if (!allowed(active)) turnBack(active);
-    } else if (active instanceof HTMLElement && active !== doc.body) {
+    } else if (active === doc.body || !active) {
+      // Something else took the keyboard (a press on chrome that cannot take focus leaves it on the body):
+      // the frame that had it must be given it again, not take it back by itself.
+      g.granted = null;
+    } else if (active instanceof HTMLElement) {
       g.before = active;
       g.granted = null;
     }
   }, POLL_MS);
   return g;
-}
-
-/** Install the guard on a document (once; every frame placed in it is covered). */
-export function guardFrameFocus(doc: Document = document): void {
-  guardOf(doc);
 }
 
 /** Guard `frame`'s document; `fallback` takes the keyboard back when nothing had it before (its pane's terminal). */

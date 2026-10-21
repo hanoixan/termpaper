@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { blockedFrameFocus, EXPECT_MS, POLL_MS, expectFrameFocus, guardFrameFocus, setFrameFocusClock } from '../src/frame-focus';
+import { blockedFrameFocus, EXPECT_MS, POLL_MS, expectFrameFocus, guardFrame, setFrameFocusClock } from '../src/frame-focus';
 
 let now = 0;
 
 function setup() {
-  guardFrameFocus(document);
   const terminal = document.createElement('textarea');
   const frame = document.createElement('iframe');
   document.body.append(terminal, frame);
+  guardFrame(frame);
   terminal.focus();
   const heard = vi.fn();
   frame.addEventListener('focus', heard);
@@ -83,6 +83,21 @@ describe('frame focus guard (RFC 11.3)', () => {
     expect(t.terminalFocus).toHaveBeenCalledTimes(1);
     expect(blockedFrameFocus()).toBe(before + 1);
     expect(document.activeElement).toBe(t.terminal);
+  });
+
+  it('takes the grant back once the keyboard went to the body (a press on chrome that cannot take focus)', async () => {
+    const t = setup();
+    expectFrameFocus(t.frame);
+    t.focusFrame(); // granted: the user pressed on it
+    // A press on something that cannot take focus: the frame lost it to the body, with no focus event.
+    Object.defineProperty(document, 'activeElement', { value: document.body, configurable: true });
+    await new Promise((r) => setTimeout(r, POLL_MS * 2 + 50));
+    delete (document as { activeElement?: unknown }).activeElement;
+    // The page's own timer focuses it again, with no press: turned back.
+    const blocked = blockedFrameFocus();
+    t.focusFrame();
+    expect(t.heard).toHaveBeenCalledTimes(1);
+    expect(blockedFrameFocus()).toBe(blocked + 1);
   });
 
   it('keeps a frame that had the keyboard when the window comes back to it', () => {
@@ -189,6 +204,7 @@ describe('frame focus guard in the panes (RFC 11.3)', () => {
     document.body.appendChild(layer);
     const page = createIframePage('<p>', 8, 8, layer);
     const frame = page.element as HTMLIFrameElement;
+    guardFrame(frame); // as attachCanvasMode does for every page
     const heard = vi.fn();
     frame.addEventListener('focus', heard);
     frame.dispatchEvent(new FocusEvent('focus'));

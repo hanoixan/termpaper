@@ -38,7 +38,8 @@ export function attachCanvasMode(
   document.body.appendChild(layer);
   let provider: TextureProvider | undefined;
   let router: InputRouter | null = null;
-  // A page that focuses itself with nothing focused before gives the keyboard back to this pane's terminal (RFC 11.3).
+  // Every page takes the keyboard only when the terminal gives it (a press, 9.11), never by its own script; one
+  // turned back with nothing focused before gives it to this pane's terminal (RFC 11.3).
   const guarded: PageFactory = (html, width, height, into) => {
     const page = factory(html, width, height, into);
     const element = page.element;
