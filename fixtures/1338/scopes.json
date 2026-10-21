@@ -13,11 +13,11 @@
     ]
   },
   {
-    "name": "consent denied refuses",
+    "name": "consent denied refuses, and a short id never issued gets no heartbeat reply",
     "consent": "n",
     "steps": [
       { "at": 0, "send": "sc;k=AAAAAA;h", "replies": ["sr;k=AAAAAA;cs=n"] },
-      { "at": 1, "send": "hb;k=1", "replies": ["hr;k=1"] }
+      { "at": 1, "send": "hb;k=1", "replies": [] }
     ]
   },
   {
@@ -34,7 +34,7 @@
     "consent": "y",
     "steps": [
       { "at": 0, "send": "sc;k=BBBBBB", "replies": [] },
-      { "at": 1, "send": "hb;k=BBBBBB", "replies": ["hr;k=BBBBBB"] }
+      { "at": 1, "send": "hb;k=BBBBBB", "replies": [] }
     ]
   },
   {
@@ -55,5 +55,18 @@
     "name": "metadata needs no scope",
     "consent": "y",
     "steps": [{ "at": 0, "send": "mq;h=7;cs", "replies": ["mr;h=7;cs=y"] }]
+  },
+  {
+    "name": "nothing program-chosen is echoed beyond the handle, key and short id grammars",
+    "consent": "y",
+    "steps": [
+      { "at": 0, "send": "mq;h=a b;cs", "replies": [] },
+      { "at": 1, "send": "mq;h=$(id);cs", "replies": [] },
+      { "at": 2, "send": "mq;h=AAAAAAAAAAAAAAAAA;cs", "replies": [] },
+      { "at": 3, "send": "mq;h=AAAAAAAAAAAAAAAA;cs", "replies": ["mr;h=AAAAAAAAAAAAAAAA;cs=y"] },
+      { "at": 4, "send": "sc;k=rm -rf;h", "replies": [] },
+      { "at": 5, "send": "hb;k=a b", "replies": [] },
+      { "at": 6, "send": "hb;k=Zz9Q", "replies": [] }
+    ]
   }
 ]

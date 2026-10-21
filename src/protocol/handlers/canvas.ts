@@ -52,8 +52,11 @@ export const DRAW_RECT_ROWS = 1000;
 const TERMINAL_FREEZES = new Set<FreezeReason>(['limit', 'closed']);
 /** Distinct frame errors relayed per canvas at most. */
 const MAX_FRAME_ERRORS = 16;
-/** A blob name: 1 to 64 printable ASCII characters (spec 1.3). */
-const BLOB_NAME = /^[\x20-\x7e]{1,64}$/;
+/**
+ * A blob name: 1 to 64 of 0-9 A-Z a-z . _ - (RFC 9.9). be echoes it into stdin, so it may hold no
+ * text a shell would act on (RFC 11, "Replies reaching the wrong reader").
+ */
+const BLOB_NAME = /^[0-9A-Za-z._-]{1,64}$/;
 
 /** Canvas address mode (RFC 9): canvases, textures, draw runs. */
 export class CanvasHandler implements Handler {

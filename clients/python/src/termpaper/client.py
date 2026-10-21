@@ -33,6 +33,11 @@ def _value_ok(text, longest: int) -> bool:
             and all(" " <= ch <= "~" for ch in text) and not any(ch in ";=:" for ch in text))
 
 
+def _blob_name_ok(name) -> bool:
+    """A blob name: 1-64 of 0-9 A-Z a-z . _ - (RFC 9.9). The terminal echoes it in be, into stdin."""
+    return isinstance(name, str) and 1 <= len(name) <= 64 and all(ch.isascii() and (ch.isalnum() or ch in "._-") for ch in name)
+
+
 def _merge(old: Keys, new: Keys) -> Keys:
     merged = dict(old)
     merged.update(new)
@@ -302,11 +307,11 @@ class Termpaper:
         A file is hashed when first sent and read only to send its data; a rebuild sends a
         reference for each blob the terminal still holds. Needs a handshake scope. A blob the
         terminal refuses twice, or a file that cannot be read, fires 'blob-error' on the canvas
-        (listen with on('blob-error', cb, canvas=True)). name: 1-64 printable ASCII characters
-        without ; = or :, mime 1-127 of them (so the first part stays under 64 KiB); otherwise
-        ValueError."""
-        if not _value_ok(name, 64):
-            raise ValueError(f"blob name must be 1-64 printable characters without ; = or : (got {name!r})")
+        (listen with on('blob-error', cb, canvas=True)). name: 1-64 of 0-9 A-Z a-z . _ -
+        (the terminal echoes it in be); mime 1-127 printable ASCII characters without ; = or : (so
+        the first part stays under 64 KiB); otherwise ValueError."""
+        if not _blob_name_ok(name):
+            raise ValueError(f"blob name must be 1-64 of 0-9 A-Z a-z . _ - (got {name!r})")
         if mime is not None and not _value_ok(mime, 127):
             raise ValueError(f"blob mime type must be 1-127 printable characters without ; = or : (got {mime!r})")
         if not self.interactive:

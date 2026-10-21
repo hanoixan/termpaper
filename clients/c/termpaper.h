@@ -120,7 +120,7 @@ void termpaper_pen_end(termpaper_t *tp);
 void termpaper_draw_rect(termpaper_t *tp, int t, const char *keys);
 void termpaper_send_canvas(termpaper_t *tp, unsigned v, const char *name, const char *data_json);
 void termpaper_on_canvas(termpaper_t *tp, unsigned v, const char *name, termpaper_event_cb cb, void *ctx);
-/* Blobs (RFC 9.9). name: 1-64 printable characters, no ';', '=' or ':'. mime may be NULL.
+/* Blobs (RFC 9.9). name: 1-64 of 0-9 A-Z a-z . _ - (the terminal echoes it in be). mime may be NULL.
  * path is UTF-8. termpaper_blob_bytes copies the bytes. Handshake scopes only; while there is no scope the
  * blob is only kept, and sent when one opens. Sending a name again replaces its blob. */
 void termpaper_blob_file(termpaper_t *tp, int v, const char *name, const char *path, const char *mime);
@@ -1482,8 +1482,14 @@ static int tp__value_ok(const char *s, size_t max) {
     return strpbrk(s, ";=:") == NULL;
 }
 
+/* A blob name: 1-64 of 0-9 A-Z a-z . _ - (RFC 9.9). The terminal echoes it in be, into stdin. */
+static int tp__blob_name_ok(const char *s) {
+    size_t n = strlen(s);
+    return n >= 1 && n <= 64 && strspn(s, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._-") == n;
+}
+
 static int tp__blob_args_ok(const termpaper_t *tp, int v, const char *name, const char *mime) {
-    return tp && tp->interactive && name && tp__value_ok(name, 64) && (!mime || tp__value_ok(mime, 127)) && v >= 0 && v <= 65535;
+    return tp && tp->interactive && name && tp__blob_name_ok(name) && (!mime || tp__value_ok(mime, 127)) && v >= 0 && v <= 65535;
 }
 
 void termpaper_blob_file(termpaper_t *tp, int v, const char *name, const char *path, const char *mime) {

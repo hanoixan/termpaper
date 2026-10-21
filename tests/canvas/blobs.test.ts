@@ -119,6 +119,19 @@ describe('bl (spec 1.3, 1.4)', () => {
     expect([t.delivered(), t.refused()]).toEqual([[], []]);
   });
 
+  it('ignores a name outside 0-9 A-Z a-z . _ -, so be never echoes other text (RFC 11)', async () => {
+    const t = setup();
+    for (const name of ['a b', ' img', '$(reboot)', '`id`', 'a&b', 'a/b', 'a\\b', '"q"', 'a,b', 'a~b']) {
+      t.handler.handle(message(`bl;k=1;v=1;n=${name};h=${ABC}`, 'not abc'), t.scope);
+      t.handler.handle(message(`bl;k=1;v=1;n=${name};h=${HELLO}`), t.scope);
+    }
+    await t.handler.blobsIdle();
+    expect([t.delivered(), t.refused()]).toEqual([[], []]);
+    t.handler.handle(message(`bl;k=1;v=1;n=My_clip-2.webm;h=${ABC}`, 'abc'), t.scope);
+    await t.handler.blobsIdle();
+    expect(t.delivered().map((d) => d.name)).toEqual(['My_clip-2.webm']);
+  });
+
   it('needs a handshake scope, a live canvas, a name of 1 to 64 characters and a well-formed h', async () => {
     const t = setup();
     const o = setup(outputScope);

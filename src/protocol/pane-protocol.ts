@@ -60,6 +60,12 @@ export interface HandlerContext {
  */
 const DISPLAY = new Set(['c', 'cv', 'td', 'd', 'dr', 'bl', 'x']);
 
+/**
+ * A metadata handle (`h` of mq and ms, RFC 5.1): 1–16 Base62 characters. The terminal echoes it into
+ * stdin, so any other value gets no reply (RFC 11, "Replies reaching the wrong reader").
+ */
+export const HANDLE = /^[0-9A-Za-z]{1,16}$/;
+
 /** The k that a scope's messages carry: its short id, or (output-only) its key. */
 export function scopeK(scope: Scope): string {
   return scope.short ?? scope.key;
@@ -306,6 +312,9 @@ export class PaneProtocol implements HandlerContext {
   }
 
   private heartbeat(k: string, now: number): void {
+    // Only short ids this pane issued are answered: anything else may be text a displayed file chose,
+    // and the reply would carry it to whoever reads stdin (RFC 11).
+    if (!this.scopes.wasIssued(k)) return;
     const scope = this.scopes.heartbeat(k, now);
     this.schedule();
     if (!scope) {
@@ -317,14 +326,14 @@ export class PaneProtocol implements HandlerContext {
 
   private metadataQuery(msg: Message): void {
     const h = text(msg.keys.get('h'));
-    if (h === undefined) return;
+    if (h === undefined || !HANDLE.test(h)) return;
     const values = metadataValues(requestedFlags(msg.keys), this.io.metrics(), this.scopes.consent);
     this.send('mr', [['h', h], ...values], null, 'reply');
   }
 
   private subscribe(msg: Message, scope: Scope): void {
     const h = text(msg.keys.get('h'));
-    if (h === undefined || !scope.handshake) return;
+    if (h === undefined || !HANDLE.test(h) || !scope.handshake) return;
     const values = this.subs.set(scope.short!, h, requestedFlags(msg.keys), this.io.metrics(), this.scopes.consent);
     if (values) this.send('mr', [['h', h], ['k', scope.short!], ...values], null, scope);
   }

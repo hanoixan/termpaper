@@ -10,6 +10,8 @@ export const LAPSE_MS = 6000;
 export const MAX_SHORT_IDS = 916_132_831;
 
 const KEY = /^[0-9A-Za-z]{6}$/;
+/** A short id's grammar (RFC 6.3): 1–5 Base62 characters. */
+export const SHORT_ID = /^[0-9A-Za-z]{1,5}$/;
 
 export interface Scope {
   readonly key: string;
@@ -37,6 +39,8 @@ export class ScopeRegistry {
   private byKey = new Map<string, Scope>();
   private byShort = new Map<string, Scope>();
   private nextShort = 1;
+  /** Every short id this pane has issued, live or not: an hb is answered only for one of these. */
+  private issued = new Set<string>();
 
   constructor(consent: Consent, private onEnd: (scope: Scope, reason: EndReason) => void) {
     this.consent = consent;
@@ -63,6 +67,7 @@ export class ScopeRegistry {
     };
     this.byKey.set(key, scope);
     this.byShort.set(scope.short!, scope);
+    this.issued.add(scope.short!);
     return { kind: 'opened', scope };
   }
 
@@ -85,6 +90,11 @@ export class ScopeRegistry {
   hash(k: string, body: string): void {
     const scope = this.byShort.get(k);
     if (scope) scope.hash = fnvUpdate(scope.hash, body);
+  }
+
+  /** Whether this pane has ever issued `k` as a short id (its scope may since have ended or lapsed). */
+  wasIssued(k: string): boolean {
+    return SHORT_ID.test(k) && this.issued.has(k);
   }
 
   heartbeat(k: string, now: number): Scope | undefined {

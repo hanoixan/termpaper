@@ -201,6 +201,87 @@ describe('PaneProtocol', () => {
   });
 });
 
+/**
+ * Any displayed byte stream (a cat'd file, curl, git log) can carry 1338 messages. A reply to one
+ * goes to stdin, where whoever reads it (the shell) takes it as typed input: the terminal must never
+ * echo text the stream chose, beyond the narrow grammars of handles, keys and short ids (RFC 11).
+ */
+describe('PaneProtocol: replies reaching the wrong reader (RFC 11)', () => {
+  const hostileText = [
+    'a b', ' x', '$(reboot)', '`id`', 'a&b|c>d', 'rm -rf ~', '"q"', "'q'", 'x\\y', '..', 'a-b', 'a_b', 'a.b', 'a/b',
+    'x\x01y', '\x01', 'x\x1bz', 'tab\there', 'del\x7f', 'café', ' ', 'q'.repeat(17), 'q'.repeat(300),
+  ];
+  const feedAll = (t: ReturnType<typeof pane>, bodies: string[]) => { for (const b of bodies) t.p.feed(out(b)); };
+
+  it('answers no mq whose handle is not 1 to 16 Base62 characters', () => {
+    const t = pane();
+    feedAll(t, hostileText.map((h) => `mq;h=${h};cs`));
+    feedAll(t, ['mq;h;cs', 'mq;h=;cs', 'mq;cs']);
+    expect(t.written).toEqual([]);
+  });
+
+  it('still answers mq with handles of 1 to 16 Base62 characters', () => {
+    const t = pane();
+    feedAll(t, ['mq;h=q;cs', `mq;h=${'Az09'.repeat(4)};cs`]);
+    expect(t.replies()).toEqual(['mr;h=q;cs=y', `mr;h=${'Az09'.repeat(4)};cs=y`]);
+  });
+
+  it('ends an mq at a BEL or SOH in its handle, so nothing after it is echoed', () => {
+    const t = pane();
+    t.p.feed(enc('\x1b]1338;mq;h=evil\x01;rm -rf ~\x07'));
+    t.p.feed(enc('\x1b]1338;mq;h=\x07rm -rf ~\x07'));
+    expect(t.written).toEqual([]);
+  });
+
+  it('answers no hb whose k is not a short id this pane issued', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    const [sr] = t.replies();
+    const s = /;s=([0-9A-Za-z]+)/.exec(sr)![1];
+    const unissued = ['zzzzz', 'Q', '00000', '999999', 'AAAAAA', `${s}x`, `${s}${s}`];
+    feedAll(t, [...hostileText, ...unissued].filter((k) => k !== s).map((k) => `hb;k=${k}`));
+    feedAll(t, ['hb', 'hb;k', 'hb;k=']);
+    expect(t.written).toEqual([]);
+  });
+
+  it('answers no hb for an output-only scope\'s key', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=BBBBBB'));
+    t.p.feed(out('hb;k=BBBBBB'));
+    expect(t.written).toEqual([]);
+  });
+
+  it('still answers hb for a live short id, and for one that lapsed or ended', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.feed(out('sc;k=BBBBBB;h'));
+    const [a, b] = t.replies().map((sr) => /;s=([0-9A-Za-z]+)/.exec(sr)![1]);
+    t.p.feed(out(`hb;k=${a}`));
+    expect(t.replies()).toEqual([expect.stringMatching(new RegExp(`^hr;k=${a};y;f=[0-9a-f]{16};cs=y$`))]);
+    t.p.feed(out(`sc;k=${b};x`));
+    t.clock.advance(6001);
+    feedAll(t, [`hb;k=${a}`, `hb;k=${b}`]);
+    expect(t.replies()).toEqual([`hr;k=${a}`, `hr;k=${b}`]);
+  });
+
+  it('answers no sc whose key is not 6 Base62 characters, open or end', () => {
+    const t = pane('n');
+    feedAll(t, hostileText.flatMap((k) => [`sc;k=${k};h`, `sc;k=${k};x`, `sc;k=${k}`]));
+    feedAll(t, ['sc;h', 'sc;k;h', 'sc;k=;h', 'sc;k=AAAAA;h', 'sc;k=AAAAAAA;h', 'sc;k=AAAA-A;h']);
+    expect(t.written).toEqual([]);
+  });
+
+  it('sends no subscription reply for a handle that is not 1 to 16 Base62 characters', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    const s = /;s=([0-9A-Za-z]+)/.exec(t.replies()[0])![1];
+    feedAll(t, hostileText.map((h) => `ms;k=${s};h=${h};r`));
+    expect(t.written).toEqual([]);
+    t.p.feed(out(`ms;k=${s};h=s1;r`));
+    expect(t.replies()).toEqual([`mr;h=s1;k=${s};r=24`]);
+  });
+});
+
 describe('PaneProtocol: a failing compressed message', () => {
   it('does not stop later text from being written', async () => {
     const t = pane();

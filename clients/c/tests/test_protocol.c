@@ -166,6 +166,7 @@ static void send_vector(termpaper_t *tp, const void *arg) {
 static void replay_canvas_1(termpaper_t *tp, const void *arg) { (void)arg; tp__blob_replay(tp, 1); }
 static void replay_all(termpaper_t *tp, const void *arg) { (void)arg; tp__replay(tp, tp->k); }
 static void blob_file(termpaper_t *tp, const void *arg) { termpaper_blob_file(tp, 1, "f", (const char *)arg, NULL); }
+static void blob_named(termpaper_t *tp, const void *arg) { termpaper_blob_bytes(tp, 1, (const char *)arg, "abc", 3, NULL); }
 static void refuse(termpaper_t *tp, const void *arg) {
     char body[128];
     snprintf(body, sizeof body, "%s", (const char *)arg);
@@ -317,6 +318,21 @@ static void blob_tests(void) {
         tp__held_parse(tp, BLOB_SEND[i].held);
         capture(tp, send_vector, &i, got, sizeof got);
         CHECK(!strcmp(got, BLOB_SEND[i].bodies), "blob vector %d: got \"%s\", want \"%s\"", i, got, BLOB_SEND[i].bodies);
+        termpaper_close(tp);
+    }
+
+    {
+        /* Names outside 0-9 A-Z a-z . _ - are refused: be echoes a name into stdin (RFC 11). */
+        static const char *bad[] = { "a b", " img", "$(reboot)", "`id`", "a&b", "a/b", "a\\b", "\"q\"", "a,b", "a~b" };
+        for (int i = 0; i < (int)COUNT(bad); i++) {
+            termpaper_t *tp = interactive_scope();
+            capture(tp, blob_named, bad[i], got, sizeof got);
+            CHECK(got[0] == '\0' && tp->n_blobs == 0, "blob name \"%s\" refused: got \"%s\"", bad[i], got);
+            termpaper_close(tp);
+        }
+        termpaper_t *tp = interactive_scope();
+        capture(tp, blob_named, "My_clip-2.webm", got, sizeof got);
+        CHECK(!strncmp(got, "bl;k=1;v=1;n=My_clip-2.webm;", 28), "blob name My_clip-2.webm sent: got \"%s\"", got);
         termpaper_close(tp);
     }
 

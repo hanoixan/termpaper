@@ -464,6 +464,9 @@ def test_blob_error_from_a_be_answer_fires_after_the_blob_lock_is_released(tmp_p
 
 @pytest.mark.parametrize("name, mime", [
     ("", None), ("x" * 65, None), ("a;b", None), ("a=b", None), ("a:b", None), ("caf\u00e9", None), ("tab\t", None),
+    # be echoes the name into stdin, so only 0-9 A-Z a-z . _ - (RFC 9.9, 11)
+    ("a b", None), (" img", None), ("$(reboot)", None), ("`id`", None), ("a&b", None), ("a/b", None), ("a\\b", None),
+    ('"q"', None), ("a,b", None), ("a~b", None),
     ("ok", ""), ("ok", "image/png;x"), ("ok", "t" * 128), ("ok", "a=b"),
 ])
 def test_blob_rejects_names_and_mime_types_the_message_grammar_cannot_carry(name, mime):
@@ -479,3 +482,9 @@ def test_blob_accepts_the_longest_name_and_mime_type_and_the_first_part_fits_64_
     tp.blob(1, "n" * 64, bytes(100000), "t" * 127)
     first = sent_blob_bodies(term)[0]
     assert len(first) + 8 <= 65536
+
+
+def test_blob_accepts_names_of_letters_digits_dots_underscores_and_dashes():
+    term, tp = connect()
+    tp.blob(1, "My_clip-2.webm", b"abc")
+    assert sent_blob_bodies(term)[0].startswith("bl;k=1;v=1;n=My_clip-2.webm;")
