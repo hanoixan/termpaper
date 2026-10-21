@@ -948,11 +948,30 @@ A recording of a session (`script`, asciinema, a saved log) holds every 1338 mes
 
 Tools that replay sessions SHOULD strip or neutralise OSC 1338 unless the user asks for it, and a user replaying a recording SHOULD do so where content is not always allowed.
 
-## 12. IANA considerations
+## 12. Privacy considerations
+
+The protocol works through SSH, so whatever the terminal tells a program, or lets a page send it, may leave the user's machine.
+
+**Geometry and DPR (`mr`).** `mq` needs no scope (5.1), so any output, and whatever program reads the reply, learns the pane's size in pixels (`wh`, `ww`), its cell size (`cw`, `ch`, which follow the font and its size) and the device pixel ratio (`dpr`, the display's scaling), as well as the consent state (`cs`). Over SSH that goes to the remote host. Together with the PTY's pixel size (5.5) and what else a terminal reports, it narrows down the user's display and settings: it can help fingerprint a user across hosts and sessions.
+- A terminal MAY omit `wh`, `ww`, `cw`, `ch` and `dpr` from replies (5.1: a key it does not support), round them, or give them only once consent is `y`; programs MUST then lay out without them.
+- Termpaper answers every valid `mq` with every key asked for, whatever the consent, so that programs can lay out their fallback text; `ms` updates go only to a live handshake scope (5.4).
+
+**Dropped files (`drop`).** A file the user drags onto a page is read by the page and sent to its program as `x` (`drop` in B.3, Base64, up to 10 MB per file). The program may run on another machine, so dropping a file on its page uploads the file there.
+- A terminal MUST NOT give a page any local file except one the user dropped on it, and MUST NOT let a page read files any other way. Termpaper relies on the sandbox and content policy (11) and the webview's drag and drop for both.
+- A dropped file reaches a program only through a live handshake scope (7.1). In an output-only scope the page reads the file but has nowhere to send it (no channel, no network).
+- Terminals SHOULD make clear, before or on the drop, that the file goes to the program, and where the program runs when they know it.
+
+**The blob cache (`bc`, `bh`).** Blobs are the pictures and videos a program showed. A program holding a pane's `bc` token can list the hashes of what the cache holds (`bh`) and have it delivered again (11.4). A hash confirms a guess of what the user viewed.
+- A terminal MUST keep a pane's blobs only for that pane, and MUST NOT list or deliver them to a scope opened with another token (6.2, 9.9).
+- Termpaper keeps blobs as webview `Blob` objects, never in its own files, and drops them when the pane closes. Its session restore saves the panes' text and colours only (10): no content, blobs or tokens. Stills of line feed content carried to another window (a tab torn off) pass through the webview's local storage, which is on disk, until that window takes them.
+
+**Recordings.** A recording of the output stream (`script`, asciinema, a CI or multiplexer log) holds every page and every blob a program sent, in Base64, and every `bc` token (11.4). A recording that also logs input (`script --log-in`, `asciinema rec --stdin`) holds every `x` from the pages: what the user typed into them, and the full contents of every file dropped on them. Sharing such a recording shares all of that. Programs SHOULD NOT send what the user would not want kept with the output, and users SHOULD treat a recording of a session that used this protocol as holding everything it showed. Replaying one is covered in 11.5.
+
+## 13. IANA considerations
 
 This document uses OSC number 1338, from the private-use range. No registration is required.
 
-## 13. References
+## 14. References
 
 - RFC 2119: Key words for use in RFCs to Indicate Requirement Levels
 - RFC 4648: The Base16, Base32, and Base64 Data Encodings
