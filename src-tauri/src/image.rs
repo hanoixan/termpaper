@@ -22,20 +22,39 @@ fn format_of(ext: &str) -> Option<(&'static str, fn(&[u8]) -> bool)> {
     })
 }
 
-/// The image at `path` as a `data:` URL. Refused, without reading the file, unless its extension is
-/// one of the dialog's image formats; then refused unless it is a regular file whose content starts
-/// as that format does.
+/// The largest background image read: far above any wallpaper, and small enough that its Base64 IPC
+/// reply cannot exhaust memory.
+pub const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The image at `path` as a `data:` URL, up to `MAX_IMAGE_BYTES`. See `data_url_capped`.
 pub fn data_url(path: &Path) -> Result<String, String> {
+    data_url_capped(path, MAX_IMAGE_BYTES)
+}
+
+/// The image at `path` as a `data:` URL. Refused, without opening the file, unless its extension is
+/// one of the dialog's image formats; then refused, after reading only its first bytes, unless it is
+/// a regular file that starts as that format does; then refused if it is larger than `max` bytes.
+fn data_url_capped(path: &Path, max: u64) -> Result<String, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let (mime, matches) = format_of(&ext).ok_or_else(|| format!("Not an image file: {}", path.display()))?;
-    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
         return Err(format!("Not a file: {}", path.display()));
     }
     let mut data = Vec::new();
-    file.read_to_end(&mut data).map_err(|e| e.to_string())?;
-    if !matches(&data[..data.len().min(16)]) {
+    let mut reader = file.take(max + 1);
+    (&mut reader).take(16).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    if !matches(&data) {
         return Err(format!("Not a {mime} file: {}", path.display()));
+    }
+    if meta.len() > max {
+        return Err(format!("Image larger than {max} bytes: {}", path.display()));
+    }
+    reader.read_to_end(&mut data).map_err(|e| e.to_string())?;
+    // The file may have grown since its size was read: the reader stops one byte past the cap.
+    if data.len() as u64 > max {
+        return Err(format!("Image larger than {max} bytes: {}", path.display()));
     }
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&data)))
 }
@@ -89,6 +108,30 @@ mod tests {
             assert!(data_url(&path).is_err(), "{name} with {bytes:?} should be refused");
             fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    #[test]
+    fn refuses_an_image_larger_than_the_cap() {
+        let mut at_cap = PNG.to_vec();
+        at_cap.resize(1024, 0);
+        let (dir, path) = temp("a.png", &at_cap);
+        assert!(data_url_capped(&path, 1024).is_ok());
+        at_cap.push(0);
+        fs::write(&path, &at_cap).unwrap();
+        let err = data_url_capped(&path, 1024).unwrap_err();
+        assert!(err.contains("larger than"), "{err}");
+        assert_eq!(MAX_IMAGE_BYTES, 64 * 1024 * 1024);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn checks_the_format_from_the_first_bytes_before_the_size() {
+        let mut big = b"{\"secret\": 1}".to_vec();
+        big.resize(4096, b' ');
+        let (dir, path) = temp("a.png", &big);
+        let err = data_url_capped(&path, 1024).unwrap_err();
+        assert!(err.contains("Not a image/png file"), "{err}");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
