@@ -15,6 +15,7 @@ import {
   openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, templateExists,
 } from './window-session';
 import { promptPresetName, renderSavedItems } from './preset-ui';
+import { sweepCarried } from './carried';
 
 async function main() {
   const root = document.getElementById('termpaper-root');
@@ -28,6 +29,13 @@ async function main() {
     const { runSelfTest } = await import('./canvas/self-test/index');
     await runSelfTest(launch.selfTest, launch.realInput === true);
     return;
+  }
+
+  // What torn-off tabs carried for sessions that are gone (an adopt that never happened).
+  try {
+    sweepCarried(localStorage, new Set(await invoke<string[]>('list_sessions')));
+  } catch (e) {
+    console.warn('[STARTUP] Could not sweep carried tab state:', e);
   }
 
   // Load settings before creating tabs

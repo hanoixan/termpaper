@@ -14,6 +14,8 @@ import { getSettings } from './settings';
 import { listShells } from './shell-picker';
 import { tabLabel, tabTooltipRows } from './titles';
 import { saveContent } from './protocol/handlers/line-feed';
+import type { SavedContent } from './protocol/handlers/line-feed';
+import { carriedContentKey, takeCarriedContent } from './carried';
 import { carryConsent, takeCarriedConsent } from './consent-prompt';
 import { paneExited } from './process-exit';
 
@@ -114,6 +116,15 @@ export class TabManager {
 
   /** Take over a running session from another window, keeping its pane id and configuration. */
   async adoptSession(sessionId: string, shellName: string, insertBeforeIndex?: number): Promise<void> {
+    // What the tab carried is taken first, so a failed adopt leaves nothing behind.
+    let content: SavedContent[] | null = null;
+    let consent: 'y' | 'n' | null = null;
+    try {
+      content = takeCarriedContent(localStorage, sessionId);
+      consent = takeCarriedConsent(localStorage, sessionId);
+    } catch {
+      // No storage: the content is lost, and the pane asks again, as a new one does.
+    }
     // Its output comes here from now on, and it ends with this window (fails if it has ended).
     await invoke('adopt_session', { sessionId });
     let shellPath: string | null = null;
@@ -129,14 +140,17 @@ export class TabManager {
     } catch (e) {
       console.warn('[TAB] No pane details for adopted session:', e);
     }
-    try {
-      opts.consent = takeCarriedConsent(localStorage, sessionId);
-    } catch {
-      // No storage: the pane asks again, as a new one does.
-    }
+    opts.consent = consent;
     this._setupTab(sessionId, shellName, (tree, container) => {
       tree.createLeaf(sessionId, container, shellPath, opts);
     }, insertBeforeIndex);
+    if (content) {
+      try {
+        this.sessionMap.get(sessionId)?.lineFeed.restoreState(content);
+      } catch (e) {
+        console.warn('[TAB] Failed to restore iframe state:', e);
+      }
+    }
   }
 
   /** The tabs, in tab-bar order, as saved in session and preset files. */
@@ -378,21 +392,6 @@ export class TabManager {
 
     this.tabs.set(sessionId, tab);
     this.switchTab(sessionId);
-
-    // Restore iframe state if available (from a cross-window tab transfer)
-    try {
-      const savedState = localStorage.getItem(`iframe-state-${sessionId}`);
-      if (savedState) {
-        localStorage.removeItem(`iframe-state-${sessionId}`);
-        const states = JSON.parse(savedState);
-        const leaf = this.sessionMap.get(sessionId);
-        if (leaf) {
-          leaf.lineFeed.restoreState(states);
-        }
-      }
-    } catch (e) {
-      console.warn('[TAB] Failed to restore iframe state:', e);
-    }
   }
 
   reorderTab(fromIndex: number, toIndex: number): void {
@@ -462,7 +461,7 @@ export class TabManager {
     const primaryLeaf = this.sessionMap.get(sessionId);
     if (primaryLeaf) {
       const iframeState = primaryLeaf.lineFeed.exportState();
-      if (iframeState.length > 0) saveContent(localStorage, `iframe-state-${sessionId}`, iframeState);
+      if (iframeState.length > 0) saveContent(localStorage, carriedContentKey(sessionId), iframeState);
       // The user's Allow or Deny goes with the pane: the adopting window does not ask again.
       carryConsent(localStorage, sessionId, primaryLeaf.protocol.userConsent());
     }

@@ -196,6 +196,12 @@ fn adopt_session(
     state.adopt(&session_id, window.label())
 }
 
+/// The ids of the running sessions.
+#[tauri::command]
+fn list_sessions(state: tauri::State<SessionManager>) -> Vec<String> {
+    state.ids()
+}
+
 /// A window's page has loaded; its first call. After a reload (F5, Ctrl+R, a
 /// renderer crash) the sessions the page before it owned have no pane: end them.
 #[tauri::command]
@@ -476,6 +482,7 @@ pub fn run() {
             close_session,
             release_session,
             adopt_session,
+            list_sessions,
             window_ready,
             window_closing,
             discard_window_session_later,
