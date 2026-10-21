@@ -377,13 +377,7 @@ impl SessionManager {
     /// together rather than one after another).
     pub fn kill_all(&self) {
         let drained: Vec<PtySession> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
-        let kills: Vec<_> = drained
-            .iter()
-            .map(|s| {
-                let killer = s.killer.clone();
-                std::thread::spawn(move || killer.kill())
-            })
-            .collect();
+        let kills: Vec<_> = drained.into_iter().map(|s| std::thread::spawn(move || end(s))).collect();
         for kill in kills {
             let _ = kill.join();
         }
@@ -396,12 +390,23 @@ fn take(sessions: &Mutex<HashMap<String, PtySession>>, id: &str) -> Option<PtySe
     sessions.lock().unwrap().remove(id)
 }
 
-/// `SessionManager::close` on the map itself.
+/// `SessionManager::close` on the map itself. The session ends on its own
+/// thread (see `end`), so this returns at once.
 fn close_in(sessions: &Mutex<HashMap<String, PtySession>>, id: &str) {
     if let Some(session) = take(sessions, id) {
-        let killer = session.killer.clone();
-        std::thread::spawn(move || killer.kill());
+        std::thread::spawn(move || end(session));
     }
+}
+
+/// Ends a session taken from the map: its child first (reaped here if no
+/// waiter thread owns it), then its pseudo console, as the session drops.
+fn end(mut session: PtySession) {
+    let killer = session.killer.clone();
+    match session.child.take() {
+        Some(child) => killer.kill_unwatched(child),
+        None => killer.kill(),
+    }
+    drop(session);
 }
 
 /// Tests that spawn shells run one at a time, so the console host a test
@@ -624,6 +629,20 @@ mod exit_tests {
         until("reader end", Duration::from_secs(1), || s.reader_ended.load(Ordering::SeqCst));
     }
 
+    /// The child is ended before its pseudo console closes, every time: its
+    /// exit is the kill's (TerminateProcess, code 1), not the console's going.
+    #[cfg(windows)]
+    #[test]
+    fn close_ends_the_child_before_its_console() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for _ in 0..3 {
+            let s = start("ping -n 30 127.0.0.1 >nul");
+            std::thread::sleep(Duration::from_millis(200));
+            s.manager.close("s");
+            assert_eq!(s.exits.recv_timeout(Duration::from_secs(2)).expect("no exit"), Some(1));
+        }
+    }
+
     /// Hangup is ignored, so close falls back to SIGKILL after the grace.
     #[cfg(unix)]
     #[test]
@@ -727,6 +746,24 @@ mod owner_tests {
         assert_eq!(sorted(m.close_owned_by("w2")), vec!["b", "c"]);
         assert!(m.ids().is_empty());
         m.kill_all();
+    }
+
+    /// No waiter owns a child whose output never started: closing it reaps it
+    /// at once (no zombie, no full grace for one that went on SIGHUP).
+    #[cfg(unix)]
+    #[test]
+    fn a_never_started_child_is_reaped_when_closed() {
+        let _serial = serial();
+        let m = SessionManager::new();
+        add(&m, "a", "w1");
+        let pid = m.with_session("a", |s| s.child.as_ref().unwrap().process_id().unwrap()).unwrap() as libc::pid_t;
+        m.close("a");
+        let deadline = Instant::now() + Duration::from_millis(150);
+        // A zombie still answers signal 0; a reaped pid does not.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < deadline, "child {pid} not reaped within 150 ms of close");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

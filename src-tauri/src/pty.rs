@@ -242,6 +242,42 @@ impl Killer {
         }
     }
 
+    /// Ends a child no waiter thread owns (its output never started), and reaps
+    /// it: no zombie is left, and the grace ends as soon as it has gone.
+    pub fn kill_unwatched(&self, mut child: Box<dyn Child + Send + Sync>) {
+        #[cfg(windows)]
+        {
+            self.kill();
+            let _ = child.wait();
+            self.0.lock().unwrap().reaped = true;
+        }
+        #[cfg(unix)]
+        {
+            // Reaped under the lock signals are sent under, as `reap` does.
+            let gone = |child: &mut Box<dyn Child + Send + Sync>| {
+                let mut state = self.0.lock().unwrap();
+                if !state.reaped && matches!(child.try_wait(), Ok(Some(_))) {
+                    state.reaped = true;
+                }
+                state.reaped
+            };
+            if !self.signal(libc::SIGHUP) {
+                return;
+            }
+            let deadline = std::time::Instant::now() + HANGUP_GRACE;
+            while std::time::Instant::now() < deadline {
+                if gone(&mut child) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            self.signal(libc::SIGKILL);
+            let mut state = self.0.lock().unwrap();
+            let _ = child.wait();
+            state.reaped = true;
+        }
+    }
+
     /// Sends `signal` to the child's process group (it leads one, from
     /// `setsid`), or to the child if that fails, unless the child was reaped:
     /// false then, or with no pid. The group, so a program the shell runs that
