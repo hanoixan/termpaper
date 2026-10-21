@@ -89,10 +89,14 @@ pub fn watch(webview: &tauri::Webview) {
                             }
                         }
                         Action::Close => {
+                            // After this handler returns, not inside WebView2's callback.
                             // Destroyed ends its shells; the dead page cannot run a close handler.
-                            if let Some(window) = app.get_webview_window(&label) {
-                                let _ = window.destroy();
-                            }
+                            let (app2, label) = (app.clone(), label.clone());
+                            let _ = app.run_on_main_thread(move || {
+                                if let Some(window) = app2.get_webview_window(&label) {
+                                    let _ = window.destroy();
+                                }
+                            });
                         }
                         Action::Nothing => {}
                     }
