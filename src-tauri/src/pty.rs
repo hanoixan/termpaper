@@ -1,14 +1,19 @@
-use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize, Child};
+use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use base64::Engine;
 use std::io::{Read, Write};
+use std::time::Duration;
 use tauri::Emitter;
 
 use crate::echo_strip::EchoStripper;
 
 pub struct PtySession {
     pub writer: Box<dyn Write + Send>,
+    /// Dropping it closes the pseudo console, which ends the reader.
     pub master: Box<dyn MasterPty + Send>,
-    pub child: Box<dyn Child + Send + Sync>,
+    /// Ends the child; usable while the waiter thread holds the child itself.
+    pub killer: Box<dyn ChildKiller + Send + Sync>,
+    /// The child, until output starts and the waiter thread takes it.
+    pub child: Option<Box<dyn Child + Send + Sync>>,
     /// PTY output reader, held until the frontend has registered the session
     /// and calls `start_session_output`; anything emitted earlier would be dropped.
     pub pending_reader: Option<Box<dyn Read + Send>>,
@@ -105,14 +110,6 @@ pub fn spawn_shell(
     cwd: Option<&str>,
     extra_env: &[(String, String)],
 ) -> Result<(PtySession, Box<dyn Read + Send>), Box<dyn std::error::Error>> {
-    let pty_system = native_pty_system();
-    let pair = pty_system.openpty(PtySize {
-        rows,
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
-    })?;
-
     let mut cmd = CommandBuilder::new(shell);
     let (args, env) = cwd_report_setup(shell, std::env::var("PROMPT").ok().as_deref());
     cmd.args(&args);
@@ -123,6 +120,22 @@ pub fn spawn_shell(
     if let Some(dir) = cwd.filter(|d| std::path::Path::new(d).is_dir()) {
         cmd.cwd(dir);
     }
+    spawn(cmd, rows, cols)
+}
+
+/// Runs `cmd` in a new pseudo terminal of `rows` by `cols`.
+pub fn spawn(
+    cmd: CommandBuilder,
+    rows: u16,
+    cols: u16,
+) -> Result<(PtySession, Box<dyn Read + Send>), Box<dyn std::error::Error>> {
+    let pty_system = native_pty_system();
+    let pair = pty_system.openpty(PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    })?;
 
     // Children inherit our "ignore Ctrl+C" flag. If whatever launched us set it,
     // ConPTY's Ctrl+C would never interrupt programs run from the shell, so clear it.
@@ -146,7 +159,8 @@ pub fn spawn_shell(
         PtySession {
             writer,
             master: pair.master,
-            child,
+            killer: child.clone_killer(),
+            child: Some(child),
             pending_reader: None,
             meta: None,
         },
@@ -174,15 +188,51 @@ pub fn read_loop(
     })
 }
 
-pub fn start_read_loop(app_handle: tauri::AppHandle, session_id: String, reader: Box<dyn Read + Send>) {
+/// How long the exit waits, after the pseudo console closed, for the rest of
+/// the output to be read.
+const DRAIN_LIMIT: Duration = Duration::from_secs(2);
+
+/// Reads a session's output on one thread and waits for its child on another.
+/// ConPTY gives the reader no end of file while the pseudo console is open, so
+/// when the child exits the waiter calls `teardown`, which must drop the
+/// session's master; it then waits for the reader to end (at most
+/// `DRAIN_LIMIT`) so all output comes before `on_exit` gets the exit code,
+/// None if it could not be read.
+pub fn watch(
+    mut child: Box<dyn Child + Send + Sync>,
+    reader: Box<dyn Read + Send>,
+    on_data: impl FnMut(&[u8]) + Send + 'static,
+    teardown: impl FnOnce() + Send + 'static,
+    on_exit: impl FnOnce(Option<u32>) + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    let (done_tx, done) = std::sync::mpsc::channel::<()>();
+    read_loop(reader, on_data, move || {
+        let _ = done_tx.send(());
+    });
+    std::thread::spawn(move || {
+        let code = child.wait().ok().map(|status| status.exit_code());
+        drop(child);
+        teardown();
+        let _ = done.recv_timeout(DRAIN_LIMIT);
+        on_exit(code);
+    })
+}
+
+/// Starts emitting a session's `pty-output`, and `pty-exit` (with the exit
+/// code, null if unknown) when its child exits. False if already started.
+pub fn start_session(
+    app_handle: tauri::AppHandle,
+    manager: &crate::session::SessionManager,
+    session_id: String,
+) -> Result<bool, String> {
     let sid = session_id.clone();
     let ah = app_handle.clone();
     // ConPTY echoes what is written to stdin, input messages included: strip them.
     let mut stripper = EchoStripper::new();
     #[cfg(unix)]
     let mut last_pgid: Option<i32> = None;
-    read_loop(
-        reader,
+    manager.start(
+        &session_id.clone(),
         move |data| {
             // A new foreground process group lapses the pane's handshake scopes (RFC 6.6).
             // Checked before this read's output is emitted: a program's first output is
@@ -214,15 +264,16 @@ pub fn start_read_loop(app_handle: tauri::AppHandle, session_id: String, reader:
                 );
             }
         },
-        move || {
+        move |code| {
             let _ = app_handle.emit(
                 "pty-exit",
                 serde_json::json!({
                     "session_id": session_id,
+                    "code": code,
                 }),
             );
         },
-    );
+    )
 }
 
 #[cfg(test)]
@@ -373,7 +424,7 @@ mod cwd_report_tests {
                 break;
             }
         }
-        let _ = session.child.kill();
+        let _ = session.killer.kill();
         let text = String::from_utf8_lossy(&out.lock().unwrap()).to_string();
         assert!(found, "{shell}: no OSC 9;9 for C:\\Windows in output: {text:?}");
     }

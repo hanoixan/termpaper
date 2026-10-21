@@ -135,13 +135,7 @@ fn start_session_output(
     state: tauri::State<SessionManager>,
     session_id: String,
 ) -> Result<(), String> {
-    let pending = state.with_session(&session_id, |session| {
-        session.pending_reader.take()
-    })?;
-    if let Some(reader) = pending {
-        pty::start_read_loop(app_handle, session_id, reader);
-    }
-    Ok(())
+    pty::start_session(app_handle, &state, session_id).map(|_| ())
 }
 
 #[tauri::command]
@@ -178,9 +172,7 @@ fn close_session(
     state: tauri::State<SessionManager>,
     session_id: String,
 ) -> Result<(), String> {
-    if let Some(mut session) = state.remove(&session_id) {
-        let _ = session.child.kill();
-    }
+    state.close(&session_id);
     Ok(())
 }
 
