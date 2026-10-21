@@ -144,6 +144,48 @@ interface Paste {
   bracketed: boolean;
 }
 
+/** The strip over a pane's bottom: how far its paste has got, or why input was not sent. */
+export class InputStrip {
+  private el: HTMLElement | null = null;
+  private errorTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(private container: HTMLElement) {}
+
+  get visible(): boolean {
+    return this.el !== null;
+  }
+
+  /** How far a paste has got. */
+  progress(done: number, total: number): void {
+    this.show(`Sending input: ${formatBytes(done)} of ${formatBytes(total)}. Esc stops the rest.`, false);
+  }
+
+  /** Input was not sent: says why for ERROR_SHOWS_MS. */
+  error(e: unknown): void {
+    this.show(`Input not sent: ${e instanceof Error ? e.message : String(e)}`, true);
+    this.errorTimer = setTimeout(() => this.hide(), ERROR_SHOWS_MS);
+  }
+
+  private show(text: string, error: boolean): void {
+    if (this.errorTimer !== null) clearTimeout(this.errorTimer);
+    this.errorTimer = null;
+    if (!this.el) {
+      this.el = document.createElement('div');
+      this.el.className = 'input-progress';
+      this.container.appendChild(this.el);
+    }
+    this.el.classList.toggle('input-progress-error', error);
+    this.el.textContent = text;
+  }
+
+  hide(): void {
+    if (this.errorTimer !== null) clearTimeout(this.errorTimer);
+    this.errorTimer = null;
+    this.el?.remove();
+    this.el = null;
+  }
+}
+
 /** The input of one pane. */
 export class PaneInput {
   /** Waiting to go to Rust; strings are encoded as they go. */
@@ -156,20 +198,24 @@ export class PaneInput {
   private base: number | null = null;
   private progress: Progress = { accepted: 0, done: 0 };
   private pumping = false;
-  /** A cancel under way: nothing is sent until it has settled. */
+  /** The write in flight, if any. */
+  private inflight: Promise<unknown> | null = null;
+  /** A cancel, or an Esc's check, under way: nothing is sent until it has settled. */
   private gate: Promise<void> | null = null;
   /** Pastes not known to be done. */
   private pastes: Paste[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private strip: HTMLElement | null = null;
-  private errorTimer: ReturnType<typeof setTimeout> | null = null;
+  private strip: InputStrip;
   private disposed = false;
 
-  constructor(private container: HTMLElement, private backend: InputBackend) {}
+  /** `alive()`: the session's process still runs (input for an exited one goes nowhere). */
+  constructor(container: HTMLElement, private backend: InputBackend, private alive: () => boolean = () => true) {
+    this.strip = new InputStrip(container);
+  }
 
   /** The strip shows. */
   get visible(): boolean {
-    return this.strip !== null;
+    return this.strip.visible;
   }
 
   /** What Rust has written (or dropped), in our count. */
@@ -186,9 +232,10 @@ export class PaneInput {
 
   /** Send `data` to the shell, after everything sent before. */
   send(data: string | Uint8Array): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.alive()) return;
     if (data === '\x03' && this.pasteDraining()) {
-      this.dropRest('\x03');
+      this.dropRest();
+      this.enqueue(data);
       return;
     }
     const length = typeof data === 'string' ? utf8Length(data) : data.length;
@@ -197,9 +244,26 @@ export class PaneInput {
       this.pastes.push({ start: this.enqueued, end: this.enqueued + length, bracketed });
       if (this.timer === null && !this.visible) this.timer = setTimeout(() => void this.check(), PROGRESS_AFTER_MS);
     }
+    this.enqueue(data);
+  }
+
+  private enqueue(data: string | Uint8Array): void {
     this.queue.push(data);
-    this.enqueued += length;
+    this.enqueued += typeof data === 'string' ? utf8Length(data) : data.length;
     void this.pump();
+  }
+
+  /** Puts `text` ahead of everything waiting (sent meanwhile, behind a gate). */
+  private sendFirst(text: string): void {
+    const n = utf8Length(text);
+    for (const p of this.pastes) {
+      if (p.start >= this.sent) {
+        p.start += n;
+        p.end += n;
+      }
+    }
+    this.queue.unshift(text);
+    this.enqueued += n;
   }
 
   /** Up to SEND_CHUNK bytes off the queue, cut where it splits nothing. */
@@ -211,33 +275,34 @@ export class PaneInput {
       const room = SEND_CHUNK - size;
       // Too little room left for a whole character: the rest goes next time.
       if (size > 0 && room < 4) break;
-      let part: Uint8Array;
       if (typeof item === 'string') {
         // At most 3 bytes a UTF-16 unit: `room / 3` units fit.
         const units = Math.max(1, Math.floor(room / 3));
         if (item.length <= units) {
-          part = encoder.encode(item);
+          const part = encoder.encode(item);
+          parts.push(part);
+          size += part.length;
           this.queue.shift();
-        } else {
-          const cut = safeCut((i) => item.charCodeAt(i), item.length, units, (i) => {
-            const c = item.charCodeAt(i);
-            return c >= 0xdc00 && c <= 0xdfff;
-          });
-          parts.push(encoder.encode(item.slice(0, cut)));
-          this.queue[0] = item.slice(cut);
-          break; // full: the rest goes next time, from where it was cut
+          continue;
         }
-      } else if (item.length <= room) {
-        part = item;
-        this.queue.shift();
-      } else {
-        const cut = safeCut((i) => item[i], item.length, room, (i) => (item[i] & 0xc0) === 0x80);
-        parts.push(item.subarray(0, cut));
-        this.queue[0] = item.subarray(cut);
+        const cut = safeCut((i) => item.charCodeAt(i), item.length, units, (i) => {
+          const c = item.charCodeAt(i);
+          return c >= 0xdc00 && c <= 0xdfff;
+        });
+        parts.push(encoder.encode(item.slice(0, cut)));
+        this.queue[0] = item.slice(cut);
         break; // full: the rest goes next time, from where it was cut
       }
-      parts.push(part);
-      size += part.length;
+      if (item.length <= room) {
+        parts.push(item);
+        size += item.length;
+        this.queue.shift();
+        continue;
+      }
+      const cut = safeCut((i) => item[i], item.length, room, (i) => (item[i] & 0xc0) === 0x80);
+      parts.push(item.subarray(0, cut));
+      this.queue[0] = item.subarray(cut);
+      break; // full: the rest goes next time, from where it was cut
     }
     if (parts.length === 1) return parts[0];
     const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -260,20 +325,22 @@ export class PaneInput {
         }
         if (this.base !== null && this.progress.accepted - this.progress.done > RUST_BACKLOG) {
           await new Promise((r) => setTimeout(r, BACKLOG_POLL_MS));
-          await this.refresh();
+          if (!(await this.refresh())) this.failed('the session has ended');
           continue;
         }
         const chunk = this.take();
         this.sent += chunk.length;
         const sentThrough = this.sent;
+        const write = this.backend.write(chunk);
+        this.inflight = write;
         try {
-          const p = await this.backend.write(chunk);
+          const p = await write;
           this.progress = p;
           this.base = p.accepted - sentThrough;
         } catch (e) {
           this.failed(e);
-          this.queue = [];
-          this.sent = this.enqueued;
+        } finally {
+          if (this.inflight === write) this.inflight = null;
         }
       }
     } finally {
@@ -290,35 +357,12 @@ export class PaneInput {
     }
   }
 
-  /**
-   * Drops what is not yet written (here and in Rust), ends a bracketed paste
-   * that was cut, then sends `then` (the Ctrl+C that asked for it). Input sent
-   * meanwhile goes after.
-   */
-  private dropRest(then?: string): void {
-    const sentBefore = this.sent;
-    this.queue = [];
-    this.sent = this.enqueued;
-    const pastes = this.pastes;
-    this.pastes = [];
-    this.finish();
-    if (then !== undefined) {
-      this.queue.push(then);
-      this.enqueued += utf8Length(then);
-    }
+  /** Holds sending until `step` has run, after the write in flight. */
+  private behindGate(step: () => Promise<void>): void {
+    const inflight = this.inflight;
     const gate = (async () => {
-      let dropped = 0;
-      try {
-        dropped = await this.backend.cancel();
-      } catch (e) {
-        console.warn('[INPUT] cancel failed:', e);
-      }
-      const written = sentBefore - dropped;
-      if (pastes.some((p) => p.bracketed && p.start < written && p.end > written)) {
-        // Ahead of what was sent meanwhile (the Ctrl+C, keys typed since).
-        this.queue.unshift(PASTE_END);
-        this.enqueued += PASTE_END.length;
-      }
+      await inflight?.catch(() => {});
+      await step();
     })();
     this.gate = gate;
     void gate.finally(() => {
@@ -327,15 +371,40 @@ export class PaneInput {
     void this.pump();
   }
 
-  /** Esc while the strip shows: drop the rest of the paste. */
-  cancel(): void {
-    this.dropRest();
+  /**
+   * Cancels what Rust has not written; `sentBefore`: what had gone to Rust.
+   * A bracketed paste among `pastes` that this cut is ended (ESC[201~),
+   * ahead of what was sent meanwhile.
+   */
+  private async cancelInRust(sentBefore: number, pastes: Paste[]): Promise<void> {
+    let dropped = 0;
+    try {
+      dropped = await this.backend.cancel();
+    } catch (e) {
+      console.warn('[INPUT] cancel failed:', e);
+    }
+    const written = sentBefore - dropped;
+    if (pastes.some((p) => p.bracketed && p.start < written && p.end > written)) this.sendFirst(PASTE_END);
+  }
+
+  /**
+   * Drops what is not yet written, here and (once the write in flight has
+   * landed) in Rust. Input sent meanwhile goes after.
+   */
+  private dropRest(): void {
+    const sentBefore = this.sent;
+    this.queue = [];
+    this.sent = this.enqueued;
+    const pastes = this.pastes;
+    this.pastes = [];
+    this.finish();
+    this.behindGate(() => this.cancelInRust(sentBefore, pastes));
   }
 
   /**
    * For the pane's keydown, in capture: true if it was Esc for a paste that
-   * may be draining (then nothing else gets it). Once the paste turns out to
-   * be done, the Esc goes to the shell as usual.
+   * may be draining (then nothing else gets it). If the paste turns out to be
+   * done, the Esc goes to the shell ahead of keys typed after it.
    */
   handleKey(e: KeyboardEvent): boolean {
     if (e.type !== 'keydown' || e.key !== 'Escape' || e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return false;
@@ -346,9 +415,17 @@ export class PaneInput {
       this.dropRest();
       return true;
     }
-    void this.refresh().then(() => {
-      if (this.pasteDraining()) this.dropRest();
-      else this.send('\x1b');
+    // Keys typed while Rust is asked wait behind the gate, after the Esc's outcome.
+    this.behindGate(async () => {
+      await this.refresh();
+      if (this.pasteDraining()) {
+        const pastes = this.pastes;
+        this.pastes = [];
+        this.finish();
+        await this.cancelInRust(this.sent, pastes);
+      } else {
+        this.sendFirst('\x1b');
+      }
     });
     return true;
   }
@@ -366,40 +443,25 @@ export class PaneInput {
     }
     const start = this.pastes[0].start;
     const done = Math.max(0, this.done() - start);
-    const total = Math.max(done, this.enqueued - start);
-    this.show(`Sending input: ${formatBytes(done)} of ${formatBytes(total)}. Esc stops the rest.`, false);
+    this.strip.progress(done, Math.max(done, this.enqueued - start));
     this.timer = setTimeout(() => void this.check(), PROGRESS_POLL_MS);
   }
 
-  private show(text: string, error: boolean): void {
-    if (!this.strip) {
-      this.strip = document.createElement('div');
-      this.strip.className = 'input-progress';
-      this.container.appendChild(this.strip);
-    }
-    this.strip.classList.toggle('input-progress-error', error);
-    this.strip.textContent = text;
-  }
-
-  /** A write failed: what was waiting is dropped, and the strip says why. */
+  /** A write failed (or the session went): what was waiting is dropped, and the strip says why. */
   private failed(e: unknown): void {
     console.warn('[INPUT] write failed:', e);
-    if (this.disposed) return;
+    this.queue = [];
+    this.sent = this.enqueued;
     this.pastes = [];
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
-    this.show(`Input not sent: ${e instanceof Error ? e.message : String(e)}`, true);
-    if (this.errorTimer !== null) clearTimeout(this.errorTimer);
-    this.errorTimer = setTimeout(() => this.finish(), ERROR_SHOWS_MS);
+    if (!this.disposed) this.strip.error(e);
   }
 
   private finish(): void {
     if (this.timer !== null) clearTimeout(this.timer);
-    if (this.errorTimer !== null) clearTimeout(this.errorTimer);
     this.timer = null;
-    this.errorTimer = null;
-    this.strip?.remove();
-    this.strip = null;
+    this.strip.hide();
   }
 
   dispose(): void {

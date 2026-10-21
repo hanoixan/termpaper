@@ -4,7 +4,7 @@ const invoke = vi.fn(async (..._args: unknown[]) => undefined);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
 import { paneExited } from '../src/process-exit';
-import { SplitViewTree, writeToPty } from '../src/split-view';
+import { SplitViewTree } from '../src/split-view';
 import type { SplitViewCallbacks, ViewLeaf } from '../src/split-view';
 
 let nextId = 0;
@@ -72,24 +72,6 @@ describe('paneExited', () => {
     expect(p.protocol.processExited).not.toHaveBeenCalled();
     p.parse();
     expect(p.calls).toEqual(['write \x1b]0;last title\x07', 'processExited', 'close']);
-  });
-});
-
-describe('input to an exited pane', () => {
-  beforeEach(() => invoke.mockClear());
-
-  it('goes nowhere, without an error', async () => {
-    const p = pane();
-    writeToPty(p.sessionId, new Uint8Array([97]));
-    expect(invoke).toHaveBeenCalledTimes(1);
-    paneExited(p, 1, () => {});
-    invoke.mockClear();
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    writeToPty(p.sessionId, new Uint8Array([97]));
-    await Promise.resolve();
-    expect(invoke).not.toHaveBeenCalled();
-    expect(error).not.toHaveBeenCalled();
-    error.mockRestore();
   });
 });
 

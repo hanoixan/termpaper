@@ -3,12 +3,12 @@ import { Terminal } from '@xterm/xterm';
 import type { SceneResult } from './index';
 import { PaneInput, sessionInput } from '../../input-progress';
 import type { Progress } from '../../input-progress';
-import { startOutput } from '../../output-flow';
+import { ACK_BATCH_BYTES, OUTPUT_HIGH_WATER, READ_CHUNK, startOutput } from '../../output-flow';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** What the pane may have received and not yet parsed: the Rust watermark and one read past it, with the acks' batching. */
-const MAX_UNPARSED = (1 << 20) + (64 << 10) + (64 << 10);
+const MAX_UNPARSED = OUTPUT_HIGH_WATER + READ_CHUNK + ACK_BATCH_BYTES;
 
 /** A real cmd.exe session in an unseen pane, through the app's own input and output paths. */
 async function openSession() {

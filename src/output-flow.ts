@@ -8,6 +8,15 @@
  */
 import { Channel, invoke } from '@tauri-apps/api/core';
 
+/**
+ * Rust's output watermarks (src-tauri flow.rs; tests/output-flow.test.ts
+ * keeps these equal): the most a pane can have received and not yet
+ * acknowledged is OUTPUT_HIGH_WATER and one READ_CHUNK past it.
+ */
+export const OUTPUT_HIGH_WATER = 1 << 20;
+export const OUTPUT_LOW_WATER = 256 << 10;
+export const READ_CHUNK = 64 << 10;
+
 /** Parsed output is acknowledged once this much has built up... */
 export const ACK_BATCH_BYTES = 64 * 1024;
 /** ...or this long after the first of it. */

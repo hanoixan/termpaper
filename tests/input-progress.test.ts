@@ -213,7 +213,7 @@ describe('pane input', () => {
     input.send(`\x1b[200~${'p'.repeat(PASTE_BYTES * 4)}\x1b[201~`);
     await settle();
     r.take(PASTE_BYTES); // its start reached the shell, its end did not
-    input.cancel();
+    input.handleKey(esc());
     await settle();
     expect(decode(r.writes[r.writes.length - 1])).toBe(PASTE_END);
   });
@@ -226,7 +226,7 @@ describe('pane input', () => {
     input.send('q'.repeat(PASTE_BYTES)); // another paste, not bracketed
     await settle();
     r.take(PASTE_BYTES + 12 + 10);
-    input.cancel();
+    input.handleKey(esc());
     await settle();
     expect(r.writes.length).toBe(2);
 
@@ -236,7 +236,7 @@ describe('pane input', () => {
     await settle();
     input2.send(`\x1b[200~${'p'.repeat(PASTE_BYTES)}\x1b[201~`);
     await settle();
-    input2.cancel();
+    input2.handleKey(esc());
     await settle();
     expect(r2.writes.map(decode).some((w) => w === PASTE_END)).toBe(false);
   });
@@ -252,6 +252,75 @@ describe('pane input', () => {
     await settle();
     expect(r.backend.cancel).toHaveBeenCalledTimes(1);
     expect(r.writes.slice(1).map(decode).join('')).toBe(`${PASTE_END}\x03x`);
+  });
+
+  it('Esc typed right after a paste that is done goes ahead of the keys typed after it', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    input.send('p'.repeat(PASTE_BYTES));
+    await settle();
+    r.take(PASTE_BYTES);
+    // vim: Esc, then :w, typed while the pane asks whether the paste is done.
+    expect(input.handleKey(esc())).toBe(true);
+    input.send(':');
+    input.send('w');
+    await settle();
+    expect(r.backend.cancel).not.toHaveBeenCalled();
+    expect(r.text().slice(PASTE_BYTES)).toBe('\x1b:w');
+  });
+
+  it('Esc typed right after a paste still draining drops its rest, and the keys after it go', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    input.send('p'.repeat(PASTE_BYTES * 4));
+    await settle();
+    r.take(PASTE_BYTES);
+    expect(input.handleKey(esc())).toBe(true);
+    input.send(':');
+    input.send('w');
+    await settle();
+    expect(r.backend.cancel).toHaveBeenCalledTimes(1);
+    expect(r.writes.slice(1).map(decode).join('')).toBe(':w');
+  });
+
+  it('a cancel waits for the write in flight, then drops what Rust has not written', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    r.hold();
+    input.send('p'.repeat(PASTE_BYTES * 4));
+    await settle();
+    input.send('\x03');
+    await settle();
+    expect(r.backend.cancel).not.toHaveBeenCalled();
+    r.release();
+    await settle();
+    expect(r.backend.cancel).toHaveBeenCalledTimes(1);
+    expect(r.backend.cancel.mock.invocationCallOrder[0]).toBeGreaterThan(r.backend.write.mock.invocationCallOrder[0]);
+    expect(decode(r.writes[r.writes.length - 1])).toBe('\x03');
+  });
+
+  it('stops holding a paste back once its session has gone, and says so', async () => {
+    const container = document.createElement('div');
+    const r = rust();
+    const input = new PaneInput(container, r.backend);
+    input.send('p'.repeat(RUST_BACKLOG + 3 * SEND_CHUNK));
+    await settle();
+    r.backend.progress.mockRejectedValue('Session not found: s1');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(r.backend.progress.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(container.querySelector('.input-progress-error')?.textContent).toContain('the session has ended');
+  });
+
+  it('sends nothing for a pane whose process has exited', async () => {
+    const r = rust();
+    let alive = true;
+    const input = new PaneInput(document.createElement('div'), r.backend, () => alive);
+    input.send('a');
+    await settle();
+    alive = false;
+    input.send('b');
+    await settle();
+    expect(r.writes.map(decode)).toEqual(['a']);
   });
 
   it('a Ctrl+C with no paste draining just goes, in order', async () => {

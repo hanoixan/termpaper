@@ -32,8 +32,7 @@ import { getAudioPages } from './audio/pages';
 import { focusedFrameOf } from './frame-focus';
 import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
-import { PaneInput, sendInput, sessionInput } from './input-progress';
-import type { Progress } from './input-progress';
+import { PaneInput, sessionInput } from './input-progress';
 import { markingParsed, startOutput } from './output-flow';
 import { paneResizer } from './pane-resize';
 import type { OutputStream } from './output-flow';
@@ -195,20 +194,6 @@ export type ViewNode = ViewLeaf | SplitNode;
 /** Fractions that divide a split container equally among `n` children. */
 export function equalSizes(n: number): number[] {
   return Array.from({ length: n }, () => 1 / n);
-}
-
-/**
- * Send input to a session's process (queued in Rust, see input-progress.ts);
- * nothing once it has exited. Resolves to how far the session's input has
- * got, this accepted; null if it was not sent. A pane's own input goes
- * through its PaneInput instead.
- */
-export function writeToPty(sid: string, data: Uint8Array): Promise<Progress | null> {
-  if (hasExited(sid)) return Promise.resolve(null);
-  return sendInput(sid, data).catch((err) => {
-    console.error('[SPLIT] writeToPty FAILED:', err);
-    return null;
-  });
 }
 
 export interface SplitViewCallbacks {
@@ -374,13 +359,11 @@ export class SplitViewTree {
     parentContainer.appendChild(container);
 
     const segmentManager = new SegmentManager(container);
-    const input = new PaneInput(container, sessionInput(sessionId));
+    const input = new PaneInput(container, sessionInput(sessionId), () => !hasExited(sessionId));
     // Esc while a paste drains stops it, and goes no further (capture: before xterm has it).
     container.addEventListener('keydown', (e) => input.handleKey(e), true);
     /** Input to the pane's process (nothing once it has exited). */
-    const send = (data: string | Uint8Array) => {
-      if (!hasExited(sessionId)) input.send(data);
-    };
+    const send = (data: string | Uint8Array) => input.send(data);
     const header = createPaneHeader();
     applyPaneHeaderSettings(header, getSettings());
     container.prepend(header.el);

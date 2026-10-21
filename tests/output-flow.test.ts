@@ -226,4 +226,14 @@ describe('the output watermark', () => {
     expect(size('OUTPUT_HIGH_WATER') + size('READ_CHUNK')).toBeLessThan(discard / 10);
     expect(size('OUTPUT_LOW_WATER')).toBeLessThan(size('OUTPUT_HIGH_WATER'));
   });
+
+  it('are the ones the frontend knows', async () => {
+    const flow = await import('../src/output-flow');
+    const { readFileSync } = await import('node:fs');
+    const rust = readFileSync('src-tauri/src/flow.rs', 'utf8');
+    for (const name of ['OUTPUT_HIGH_WATER', 'OUTPUT_LOW_WATER', 'READ_CHUNK'] as const) {
+      const m = rust.match(new RegExp(`pub const ${name}: usize = (\\d+) << (\\d+);`))!;
+      expect([name, flow[name]]).toEqual([name, Number(m[1]) * 2 ** Number(m[2])]);
+    }
+  });
 });
