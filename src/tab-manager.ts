@@ -164,10 +164,8 @@ export class TabManager {
           console.warn('[TAB] Failed to restore iframe state:', e);
         }
       }
-    }
-    // Torn off between its process exiting 0 and its pane closing: it closes here, as it would have there.
-    for (const leaf of tab.viewTree.getAllLeaves()) {
-      if (payload.panes[leaf.sessionId]?.exited?.code === 0) tab.viewTree.closePane(leaf);
+      // Torn off between its process exiting 0 and its pane closing: it closes here, as it would have there.
+      if (pane.exited?.code === 0) tab.viewTree.closePane(leaf);
     }
   }
 
@@ -516,63 +514,79 @@ export class TabManager {
     // An exit that came before the hold has been applied: a pane exited 0 has closed (maybe the tab
     // with it), one exited otherwise goes as exited.
     const tab = this.tabs.get(tabId);
-    const layout = tab && this.tabLayout(tab);
-    if (!tab || !layout) return;
+    if (!tab) return;
+    const wasLastTab = this.tabs.size === 1;
+    const token = await this.offerTab(tab);
+    if (!token) return;
+    this.detachTab(tabId);
+
+    if (!(await this.announceDrop(token, tab.shellName, screenX, screenY))) {
+      await this.openWindowFor(token, tearOffWindowOrigin(screenX, screenY, anchor));
+    }
+    if (wasLastTab) {
+      getCurrentWindow().close();
+    }
+  }
+
+  /**
+   * Offer tab `tab` (its sessions released) for a window to claim; its token.
+   * Null if it cannot be: it stays, its sessions this window's again, and what
+   * they held comes here.
+   */
+  private async offerTab(tab: TabSession): Promise<string | null> {
+    const layout = this.tabLayout(tab);
+    if (!layout) return null;
     const leaves = tab.viewTree.getAllLeaves();
     const live = leaves.filter(isLive).map((leaf) => leaf.sessionId);
-    const shellName = tab.shellName;
-    const wasLastTab = this.tabs.size === 1;
-
-    let token: string;
     try {
-      token = await invoke<string>('offer_tab', { payload: JSON.stringify(carryTab(layout, leaves)), sessionIds: live });
+      return await invoke<string>('offer_tab', { payload: JSON.stringify(carryTab(layout, leaves)), sessionIds: live });
     } catch (e) {
-      // It stays: its sessions are this window's again, and what they held comes here.
       console.warn('[TAB] Could not tear off the tab:', e);
       for (const sessionId of live) {
         invoke('adopt_session', { sessionId })
           .then(() => invoke('start_session_output', { sessionId }))
           .catch(() => {});
       }
-      return;
+      return null;
     }
-    this.detachTab(tabId);
+  }
 
-    const sourceLabel = getCurrentWindow().label;
-    // Listening before the drop is announced, so a quick answer is not missed.
+  /**
+   * Tell the windows where the tab was dropped; true if one under that point
+   * claimed it within 300 ms. Listening starts first, so a quick answer is not missed.
+   */
+  private async announceDrop(token: string, shellName: string, screenX: number, screenY: number): Promise<boolean> {
     let answer: (accepted: boolean) => void = () => {};
     const answered = new Promise<boolean>((resolve) => { answer = resolve; });
     const unlisten = await listen<{ token: string }>('tab-drop-accepted', (event) => {
       if (event.payload.token === token) answer(true);
     });
     const timeout = setTimeout(() => answer(false), 300);
-    await emit('tab-drop', { token, shellName, screenX, screenY, sourceLabel });
+    await emit('tab-drop', { token, shellName, screenX, screenY, sourceLabel: getCurrentWindow().label });
     const accepted = await answered;
     clearTimeout(timeout);
     unlisten();
+    return accepted;
+  }
 
-    if (!accepted) {
-      const label = `termpaper-${Date.now()}`;
-      // That window closing or reloading before it claims the tab ends its sessions.
-      // Not if a window it was dropped on claimed it meanwhile (busy, it answered late).
-      const unclaimed = await invoke<boolean>('retarget_tab', { token, target: label }).catch(() => false);
-      if (unclaimed) {
-        const origin = tearOffWindowOrigin(screenX, screenY, anchor);
-        new WebviewWindow(label, withBrowserArgs({
-          url: `index.html?claim=${encodeURIComponent(token)}`,
-          title: 'Termpaper',
-          width: 800,
-          height: 600,
-          x: origin.x,
-          y: origin.y,
-          decorations: false,
-        }));
-      }
-    }
-
-    if (wasLastTab) {
-      getCurrentWindow().close();
-    }
+  /**
+   * Open a window at `origin` to claim the tab offered under `token`. Its
+   * sessions wait for that window (its closing or reloading first ends them);
+   * none opens if a window the tab was dropped on claimed it meanwhile (busy, it answered late).
+   */
+  private async openWindowFor(token: string, origin: { x: number; y: number }): Promise<void> {
+    const label = `termpaper-${Date.now()}`;
+    const unclaimed = await invoke<boolean>('retarget_tab', { token, target: label }).catch(() => false);
+    if (!unclaimed) return;
+    new WebviewWindow(label, withBrowserArgs({
+      url: `index.html?claim=${encodeURIComponent(token)}`,
+      title: 'Termpaper',
+      width: 800,
+      height: 600,
+      x: origin.x,
+      y: origin.y,
+      decorations: false,
+    }));
   }
 
   /**
