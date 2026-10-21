@@ -54,6 +54,12 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 
 - **Which input target has the keyboard** (RFC 11.3 SHOULD): line feed content with the keyboard is outlined (`termpaper-iframe-focused`), but a canvas page with it shows nothing, and nothing marks pages apart from printed text. Show both (an outline on the focused canvas's cells; a way to reveal what is a page).
 
+## From the sessions audit
+- If `openCarriedTab` throws after a claimed payload parsed, nothing ends the claimed sessions (they run without a pane until the window closes).
+- POSIX `kill_unwatched`: when the SIGHUP signal can't be sent (no pid), the child is never waited on and may stay a zombie.
+- The WebView2 renderer-exit reload, and the window close after 3 exits in 60 s, have not been tried against a real renderer crash.
+- Live checks for the user: tear off a 3-pane tab onto the desktop and onto another window; drop where two windows overlap; tear off during `ping -t`; tear off panes that then exit 0 or 2; close a non-last window and check its shells end; restore with a preset whose shell path is gone.
+
 ## Release blockers carried
 - Build and run `clients/c/tests/build.sh` on a POSIX host, and the C header under MSVC (only MinGW was compiled).
 - Replace the vendored xterm.js with a real fork (vendor/xterm/PATCHES.md lists every patch).
