@@ -60,6 +60,12 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - The WebView2 renderer-exit reload, and the window close after 3 exits in 60 s, have not been tried against a real renderer crash.
 - Live checks for the user: tear off a 3-pane tab onto the desktop and onto another window; drop where two windows overlap; tear off during `ping -t`; tear off panes that then exit 0 or 2; close a non-last window and check its shells end; restore with a preset whose shell path is gone.
 
+## From the freezes audit
+- Two Esc or cancel gates in quick succession run their steps concurrently, so Rust can get two cancel calls (harmless today).
+- No test covers the log's poisoned-lock path.
+- WebView2 never reported `document.hidden` while minimized, so the hidden-window early ack is covered only by unit tests.
+- Live checks for the user: paste a multi-MB file into a program that doesn't read (the strip appears after 1 s; Esc and Ctrl+C cut it); type "Esc :w" in vim right after a paste; `yes` or a large `cat` in one pane while typing in another; minimize a window during a long build; drag a pane divider during heavy output.
+
 ## Release blockers carried
 - Build and run `clients/c/tests/build.sh` on a POSIX host, and the C header under MSVC (only MinGW was compiled).
 - Replace the vendored xterm.js with a real fork (vendor/xterm/PATCHES.md lists every patch).
