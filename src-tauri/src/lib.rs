@@ -3,6 +3,7 @@ mod audio;
 pub mod capture;
 mod cli;
 mod conpty_host;
+mod crash;
 mod config;
 mod echo_strip;
 mod image;
@@ -427,6 +428,7 @@ pub fn run() {
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
+                crash::watch(webview);
             }
         })
         .on_window_event(|window, event| {
@@ -436,6 +438,7 @@ pub fn run() {
                 // Its sessions have no pane left (torn-off ones aside, on their way elsewhere),
                 // nor do the torn-off ones it was opened for and had not adopted.
                 window.state::<session::ReadyWindows>().forget(window.label());
+                crash::forget(window.label());
                 let sessions = window.state::<SessionManager>();
                 sessions.close_owned_by(window.label());
                 sessions.close_moving_to(window.label());
