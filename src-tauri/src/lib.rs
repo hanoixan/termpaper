@@ -10,6 +10,7 @@ mod image;
 mod pty;
 mod session;
 mod shell;
+mod tear_off;
 mod window_files;
 
 pub use conpty_host::harden_dll_search;
@@ -193,6 +194,54 @@ fn close_session(
 fn release_session(state: tauri::State<SessionManager>, session_id: String, target: Option<String>) -> Result<(), String> {
     let wait = session::claim_within(target.as_deref());
     state.release(&session_id, target.as_deref(), wait)
+}
+
+/// A torn-off tab, its sessions released (`release_session`), is offered to the
+/// window it is dropped on: `payload` (the frontend's description of it) is kept
+/// under the token returned, for one window to claim (`claim_tab`).
+#[tauri::command]
+fn offer_tab(offers: tauri::State<tear_off::TearOffs>, payload: String, session_ids: Vec<String>) -> String {
+    offers.offer(payload, session_ids, session::claim_within(None))
+}
+
+/// No window took the tab at once: window `target` is to be opened for it, and
+/// its sessions wait for that one (see `release_session`). False if a window
+/// has claimed it meanwhile (or it expired): open none.
+#[tauri::command]
+fn retarget_tab(
+    offers: tauri::State<tear_off::TearOffs>,
+    state: tauri::State<SessionManager>,
+    token: String,
+    target: String,
+) -> bool {
+    let wait = session::claim_within(Some(&target));
+    offers
+        .extend(&token, wait, |ids| {
+            for id in ids {
+                let _ = state.release(id, Some(&target), wait);
+            }
+        })
+        .is_some()
+}
+
+/// This window takes the torn-off tab offered under `token`: its sessions are
+/// adopted here, and the payload returned. Only the first window to claim it
+/// gets it; the rest get null.
+#[tauri::command]
+fn claim_tab(
+    window: tauri::WebviewWindow,
+    offers: tauri::State<tear_off::TearOffs>,
+    state: tauri::State<SessionManager>,
+    token: String,
+) -> Option<String> {
+    offers
+        .claim(&token, |ids| {
+            for id in ids {
+                // Gone (it ended unclaimed): its pane opens with no session.
+                let _ = state.adopt(id, window.label());
+            }
+        })
+        .map(|(payload, _)| payload)
 }
 
 /// This window takes over a session (a torn-off tab): its output comes here now.
@@ -456,6 +505,7 @@ pub fn run() {
         .manage(capture::Windows::default())
         .manage(session::ReadyWindows::default())
         .manage(window_files::WindowFiles::default())
+        .manage(tear_off::TearOffs::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
@@ -511,6 +561,9 @@ pub fn run() {
             close_session,
             release_session,
             adopt_session,
+            offer_tab,
+            retarget_tab,
+            claim_tab,
             list_sessions,
             run_id,
             set_window_session,
