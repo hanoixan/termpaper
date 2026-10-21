@@ -1,6 +1,53 @@
 use crate::pty::{self, PtySession};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+
+/// What a session sends the window showing it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Out {
+    /// Output, echo stripped.
+    Data(Vec<u8>),
+    /// The child exited, with its code (None if it could not be read); last.
+    Exit(Option<u32>),
+}
+
+/// Sends a session's `Out` to a window, by label (None: every window).
+pub type Emit = Arc<dyn Fn(Option<&str>, Out) + Send + Sync>;
+
+/// The most output a moving session keeps for the window that takes it; the
+/// oldest goes first, and the window is told how much went.
+pub const HOLD_LIMIT: usize = 1 << 20;
+
+/// Output kept while a session moves to another window.
+#[derive(Default)]
+struct Held {
+    queue: VecDeque<Out>,
+    /// Bytes of `Data` in `queue`.
+    bytes: usize,
+    /// Bytes dropped to keep within `HOLD_LIMIT`.
+    dropped: usize,
+}
+
+impl Held {
+    fn push(&mut self, out: Out) {
+        if let Out::Data(data) = &out {
+            self.bytes += data.len();
+        }
+        self.queue.push_back(out);
+        while self.bytes > HOLD_LIMIT {
+            let Some(pos) = self.queue.iter().position(|o| matches!(o, Out::Data(_))) else { break };
+            if let Some(Out::Data(data)) = self.queue.remove(pos) {
+                self.bytes -= data.len();
+                self.dropped += data.len();
+            }
+        }
+    }
+}
+
+/// Written first when output was dropped while the tab moved.
+fn dropped_marker(bytes: usize) -> Out {
+    Out::Data(format!("\r\n\x1b[2m[{bytes} bytes of output dropped while the tab moved]\x1b[0m\r\n").into_bytes())
+}
 
 /// The window a session belongs to: its output goes there, and closing or
 /// reloading that window ends it, unless it is moving (torn off, not yet
@@ -17,6 +64,8 @@ struct OwnerState {
     target: Option<String>,
     /// Counts releases, so a wait for a claim ends only the release it began with.
     releases: u64,
+    /// Output (and the exit) kept from release until the adopting window takes it.
+    held: Option<Held>,
 }
 
 impl Owner {
@@ -25,6 +74,7 @@ impl Owner {
     }
 
     /// The owning window's label; None for a session made outside a window.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn label(&self) -> Option<String> {
         self.0.lock().unwrap().label.clone()
     }
@@ -37,6 +87,53 @@ impl Owner {
     fn moving_to(&self, label: &str) -> bool {
         let state = self.0.lock().unwrap();
         state.moving && state.target.as_deref() == Some(label)
+    }
+
+    /// Sends `out` to the window, or keeps it while held. True if sent now.
+    /// Sent under the lock, so nothing overtakes a flush.
+    pub fn send(&self, out: Out, emit: &dyn Fn(Option<&str>, Out)) -> bool {
+        let mut state = self.0.lock().unwrap();
+        if let Some(held) = state.held.as_mut() {
+            held.push(out);
+            return false;
+        }
+        emit(state.label.as_deref(), out);
+        true
+    }
+
+    /// From now on output is kept, until `flush`.
+    pub fn hold(&self) {
+        self.0.lock().unwrap().held.get_or_insert_with(Held::default);
+    }
+
+    /// Makes `label` the window, no longer moving (output stays held until `flush`).
+    pub fn adopt(&self, label: &str) {
+        let mut state = self.0.lock().unwrap();
+        state.label = Some(label.to_string());
+        state.moving = false;
+        state.target = None;
+    }
+
+    /// Sends what was kept, in order, to the window, and stops keeping: what
+    /// comes next goes straight there. True if the exit was among it.
+    pub fn flush(&self, emit: &dyn Fn(Option<&str>, Out)) -> bool {
+        let mut state = self.0.lock().unwrap();
+        let Some(held) = state.held.take() else { return false };
+        let label = state.label.as_deref();
+        if held.dropped > 0 {
+            emit(label, dropped_marker(held.dropped));
+        }
+        let mut exited = false;
+        for out in held.queue {
+            exited |= matches!(out, Out::Exit(_));
+            emit(label, out);
+        }
+        exited
+    }
+
+    fn may_flush(&self, label: &str) -> bool {
+        let state = self.0.lock().unwrap();
+        !state.moving && state.label.as_deref() == Some(label)
     }
 }
 
@@ -66,13 +163,23 @@ impl ReadyWindows {
 
 pub struct SessionManager {
     sessions: Arc<Mutex<HashMap<String, PtySession>>>,
+    /// Sessions whose child exited and whose exit has not reached a window
+    /// (held while moving): kept, by id, until a window takes it.
+    ended: Arc<Mutex<HashMap<String, Owner>>>,
 }
 
 impl SessionManager {
     pub fn new() -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            ended: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// A live session's owner, or an ended one's whose exit is still held.
+    fn owner_of(&self, id: &str) -> Option<Owner> {
+        let sessions = self.sessions.lock().unwrap();
+        sessions.get(id).map(|s| s.owner.clone()).or_else(|| self.ended.lock().unwrap().get(id).cloned())
     }
 
     pub fn insert(&self, id: String, session: PtySession) {
@@ -90,30 +197,72 @@ impl SessionManager {
         }
     }
 
-    /// Starts a session's output: `on_data` gets each chunk, and `on_exit` the
-    /// child's exit code (None if it could not be read), once, after the last
-    /// output. When the child exits the session is removed, which closes its
-    /// pseudo console. False if already started.
+    /// Starts a session's output: `transform` gets each chunk and returns what
+    /// the window gets (nothing: no event), and `emit` sends that, and the
+    /// child's exit once after the last output, to the session's window, or
+    /// keeps them while the session is held (see `flush`). When the child
+    /// exits the session is removed, which closes its pseudo console. False if
+    /// already started.
     pub fn start(
         &self,
         id: &str,
-        on_data: impl FnMut(&[u8]) + Send + 'static,
-        on_exit: impl FnOnce(Option<u32>) + Send + 'static,
+        mut transform: impl FnMut(&[u8]) -> Vec<u8> + Send + 'static,
+        emit: Emit,
     ) -> Result<bool, String> {
-        let (reader, child, killer) = self.with_session(id, |s| {
+        let (reader, child, killer, owner) = self.with_session(id, |s| {
             if s.pending_reader.is_some() && s.child.is_some() {
-                (s.pending_reader.take(), s.child.take(), s.killer.clone())
+                (s.pending_reader.take(), s.child.take(), s.killer.clone(), s.owner.clone())
             } else {
-                (None, None, s.killer.clone())
+                (None, None, s.killer.clone(), s.owner.clone())
             }
         })?;
         let (Some(reader), Some(child)) = (reader, child) else {
             return Ok(false);
         };
-        let sessions = self.sessions.clone();
-        let id = id.to_string();
-        let teardown = move || drop(take(&sessions, &id));
+        let data_owner = owner.clone();
+        let data_emit = emit.clone();
+        let on_data = move |data: &[u8]| {
+            let out = transform(data);
+            if !out.is_empty() {
+                data_owner.send(Out::Data(out), &*data_emit);
+            }
+        };
+        // Its exit may be held: the owner stays reachable (`ended`) until the exit is sent.
+        let (sessions, ended) = (self.sessions.clone(), self.ended.clone());
+        let teardown_id = id.to_string();
+        let teardown = move || {
+            let session = {
+                let mut sessions = sessions.lock().unwrap();
+                let session = sessions.remove(&teardown_id);
+                if let Some(s) = &session {
+                    ended.lock().unwrap().insert(teardown_id.clone(), s.owner.clone());
+                }
+                session
+            };
+            drop(session);
+        };
+        let (ended, exit_id) = (self.ended.clone(), id.to_string());
+        let on_exit = move |code: Option<u32>| {
+            if owner.send(Out::Exit(code), &*emit) {
+                ended.lock().unwrap().remove(&exit_id);
+            }
+        };
         pty::watch(child, killer, reader, on_data, teardown, on_exit);
+        Ok(true)
+    }
+
+    /// Window `label`, which adopted the session, takes its held output (and
+    /// exit): sent there in order, before any output after it. False (and
+    /// nothing sent) if the session is not that window's, or is still moving.
+    /// An error if there is no such session, or it ended and its exit was sent.
+    pub fn flush(&self, id: &str, label: &str, emit: &dyn Fn(Option<&str>, Out)) -> Result<bool, String> {
+        let owner = self.owner_of(id).ok_or_else(|| format!("Session not found: {id}"))?;
+        if !owner.may_flush(label) {
+            return Ok(false);
+        }
+        if owner.flush(emit) {
+            self.ended.lock().unwrap().remove(id);
+        }
         Ok(true)
     }
 
@@ -129,15 +278,19 @@ impl SessionManager {
     /// `target` is the window opened for it, when known: that window closing
     /// or reloading before it adopts the session ends it. So does no window
     /// adopting it within `claim_within` (counted from the latest release).
+    /// Its output (and exit) is held from now until the adopting window takes
+    /// it (`flush`).
     pub fn release(&self, id: &str, target: Option<&str>, claim_within: std::time::Duration) -> Result<(), String> {
-        let (owner, release) = self.with_session(id, |s| {
-            let mut state = s.owner.0.lock().unwrap();
+        let owner = self.owner_of(id).ok_or_else(|| format!("Session not found: {id}"))?;
+        let release = {
+            let mut state = owner.0.lock().unwrap();
             state.moving = true;
             state.target = target.map(str::to_string);
             state.releases += 1;
-            (s.owner.clone(), state.releases)
-        })?;
-        let sessions = self.sessions.clone();
+            state.releases
+        };
+        owner.hold();
+        let (sessions, ended) = (self.sessions.clone(), self.ended.clone());
         let id = id.to_string();
         std::thread::spawn(move || {
             std::thread::sleep(claim_within);
@@ -148,6 +301,7 @@ impl SessionManager {
             if unclaimed {
                 crate::applog::log(&format!("session {id}: torn off and not adopted within {claim_within:?}; ended"));
                 close_in(&sessions, &id);
+                ended.lock().unwrap().remove(&id);
             }
         });
         Ok(())
@@ -159,14 +313,12 @@ impl SessionManager {
         self.close_where(|owner| owner.moving_to(label))
     }
 
-    /// Makes `label` the session's window, where its output now goes.
+    /// Makes `label` the session's window, where its output now goes (what
+    /// was held while it moved, once that window takes it: `flush`).
     pub fn adopt(&self, id: &str, label: &str) -> Result<(), String> {
-        self.with_session(id, |s| {
-            let mut state = s.owner.0.lock().unwrap();
-            state.label = Some(label.to_string());
-            state.moving = false;
-            state.target = None;
-        })
+        let owner = self.owner_of(id).ok_or_else(|| format!("Session not found: {id}"))?;
+        owner.adopt(label);
+        Ok(())
     }
 
     /// Ends the sessions of window `label` (closed, or its page reloaded),
@@ -187,6 +339,8 @@ impl SessionManager {
         for id in &ids {
             self.close(id);
         }
+        // Ended ones whose exit was held for the same window go too.
+        self.ended.lock().unwrap().retain(|_, owner| !ends(owner));
         ids
     }
 
@@ -278,6 +432,8 @@ mod exit_tests {
         exits: mpsc::Receiver<Option<u32>>,
         reader_ended: Arc<AtomicBool>,
         host: Option<crate::conpty_host::HostProcess>,
+        /// What reached a window, and which.
+        sent: Arc<Mutex<Vec<(Option<String>, Out)>>>,
     }
 
     fn start(text: &str) -> Started {
@@ -295,6 +451,9 @@ mod exit_tests {
         let out = Arc::new(Mutex::new(Vec::new()));
         let out_data = out.clone();
         let (tx, exits) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let sent_to = sent.clone();
         let started = manager
             .start(
                 "s",
@@ -308,14 +467,18 @@ mod exit_tests {
                     }
                     let _ = writer.flush();
                     out_data.lock().unwrap().extend_from_slice(data);
+                    data.to_vec()
                 },
-                move |code| {
-                    let _ = tx.send(code);
-                },
+                Arc::new(move |label: Option<&str>, out: Out| {
+                    if let Out::Exit(code) = out {
+                        let _ = tx.lock().unwrap().send(code);
+                    }
+                    sent_to.lock().unwrap().push((label.map(str::to_string), out));
+                }),
             )
             .expect("start");
         assert!(started);
-        Started { manager, out, exits, reader_ended, host }
+        Started { manager, out, exits, reader_ended, host, sent }
     }
 
     fn until(what: &str, limit: Duration, mut done: impl FnMut() -> bool) {
@@ -352,6 +515,47 @@ mod exit_tests {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let s = start("exit 3");
         assert_eq!(s.exits.recv_timeout(Duration::from_secs(1)).expect("no exit within 1 s"), Some(3));
+    }
+
+    /// A tab torn off: its output, and its child's exit, wait for the window
+    /// that takes it, and reach it in order, the exit last.
+    #[test]
+    fn an_exit_while_moving_reaches_the_window_that_takes_it_after_the_output() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(windows)]
+        let s = start("ping -n 2 127.0.0.1 >nul & echo moved & exit 3");
+        #[cfg(not(windows))]
+        let s = start("sleep 1; echo moved; exit 3");
+        s.manager.release("s", None, Duration::from_secs(60)).unwrap();
+        until("child exit", Duration::from_secs(5), || s.manager.with_session("s", |_| ()).is_err());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            !s.sent.lock().unwrap().iter().any(|(_, o)| matches!(o, Out::Exit(_))),
+            "the exit reached a window while the tab moved"
+        );
+        let before = s.sent.lock().unwrap().len();
+
+        s.manager.adopt("s", "w2").unwrap();
+        // Only the window that adopted it takes it.
+        assert_eq!(s.manager.flush("s", "w3", &|_, _| panic!("flushed to another window")), Ok(false));
+        let sent = s.sent.clone();
+        let to_w2 = move |l: Option<&str>, o: Out| sent.lock().unwrap().push((l.map(str::to_string), o));
+        assert_eq!(s.manager.flush("s", "w2", &to_w2), Ok(true));
+        {
+            let sent = s.sent.lock().unwrap();
+            let flushed = &sent[before..];
+            let text: Vec<u8> = flushed
+                .iter()
+                .filter_map(|(_, o)| if let Out::Data(d) = o { Some(d.clone()) } else { None })
+                .flatten()
+                .collect();
+            let text = String::from_utf8_lossy(&text).to_string();
+            assert!(text.contains("moved"), "output while moving: {text:?}");
+            assert_eq!(flushed.last().map(|(_, o)| o.clone()), Some(Out::Exit(Some(3))));
+            assert!(flushed.iter().all(|(l, _)| l.as_deref() == Some("w2")));
+        }
+        // Taken: gone for good, and flushed once.
+        assert!(s.manager.flush("s", "w2", &|_, _| panic!("flushed twice")).is_err());
     }
 
     #[test]
@@ -600,5 +804,86 @@ mod owner_tests {
         assert!(!ready.reloaded("w2"));
         ready.forget("w1");
         assert!(!ready.reloaded("w1"));
+    }
+}
+
+/// A moving session's output waits, bounded, for the window that takes it.
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    type Got = Arc<Mutex<Vec<(Option<String>, Out)>>>;
+
+    fn collect() -> (Got, impl Fn(Option<&str>, Out)) {
+        let got: Got = Arc::new(Mutex::new(Vec::new()));
+        let to = got.clone();
+        (got, move |l: Option<&str>, o: Out| to.lock().unwrap().push((l.map(str::to_string), o)))
+    }
+
+    fn data(bytes: &[u8]) -> Out {
+        Out::Data(bytes.to_vec())
+    }
+
+    fn outs(got: &Got) -> Vec<Out> {
+        got.lock().unwrap().iter().map(|(_, o)| o.clone()).collect()
+    }
+
+    #[test]
+    fn output_goes_straight_to_the_window_unless_held() {
+        let owner = Owner::new("w1");
+        let (got, emit) = collect();
+        assert!(owner.send(data(b"a"), &emit));
+        assert_eq!(*got.lock().unwrap(), vec![(Some("w1".to_string()), data(b"a"))]);
+    }
+
+    #[test]
+    fn held_output_is_flushed_in_order_before_live_output() {
+        let owner = Owner::new("w1");
+        let (got, emit) = collect();
+        owner.hold();
+        assert!(!owner.send(data(b"a"), &emit));
+        assert!(!owner.send(data(b"b"), &emit));
+        assert!(got.lock().unwrap().is_empty());
+        owner.adopt("w2");
+        assert!(!owner.flush(&emit), "no exit was held");
+        assert!(owner.send(data(b"c"), &emit));
+        assert!(got.lock().unwrap().iter().all(|(l, _)| l.as_deref() == Some("w2")));
+        assert_eq!(outs(&got), vec![data(b"a"), data(b"b"), data(b"c")]);
+    }
+
+    #[test]
+    fn an_exit_while_held_comes_after_the_flushed_output() {
+        let owner = Owner::new("w1");
+        let (got, emit) = collect();
+        owner.hold();
+        owner.send(data(b"bye"), &emit);
+        assert!(!owner.send(Out::Exit(Some(0)), &emit));
+        assert!(got.lock().unwrap().is_empty());
+        assert!(owner.flush(&emit), "the exit was delivered");
+        assert_eq!(outs(&got), vec![data(b"bye"), Out::Exit(Some(0))]);
+    }
+
+    #[test]
+    fn held_output_is_bounded_dropping_the_oldest_with_a_marker() {
+        let owner = Owner::new("w1");
+        let (got, emit) = collect();
+        owner.hold();
+        let chunk = 8192;
+        let chunks = HOLD_LIMIT / chunk + 50;
+        for i in 0..chunks {
+            owner.send(Out::Data(vec![(i % 251) as u8; chunk]), &emit);
+        }
+        owner.send(Out::Exit(None), &emit);
+        owner.flush(&emit);
+        let got = outs(&got);
+        let Out::Data(marker) = &got[0] else { panic!("no marker first") };
+        let marker = String::from_utf8_lossy(marker).to_string();
+        assert!(marker.contains(&format!("{} bytes", 50 * chunk)), "{marker}");
+        let kept: usize = got[1..].iter().map(|o| if let Out::Data(d) = o { d.len() } else { 0 }).sum();
+        assert!(kept <= HOLD_LIMIT, "{kept} bytes kept");
+        assert_eq!(kept, (chunks - 50) * chunk);
+        // The newest output is kept, and the exit is never dropped.
+        assert_eq!(got[got.len() - 2], Out::Data(vec![((chunks - 1) % 251) as u8; chunk]));
+        assert_eq!(got.last(), Some(&Out::Exit(None)));
     }
 }

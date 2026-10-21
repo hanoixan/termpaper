@@ -132,14 +132,20 @@ fn set_session_meta(
 }
 
 /// Starts emitting a session's output. Called by the frontend once it can route
-/// pty-output for the session; a no-op if output is already flowing.
+/// pty-output for the session. For a session already flowing (one this window
+/// adopted), sends this window what was held while it moved, then live output.
 #[tauri::command]
 fn start_session_output(
+    window: tauri::WebviewWindow,
     app_handle: tauri::AppHandle,
     state: tauri::State<SessionManager>,
     session_id: String,
 ) -> Result<(), String> {
-    pty::start_session(app_handle, &state, session_id).map(|_| ())
+    if pty::start_session(app_handle.clone(), &state, session_id.clone()) == Ok(true) {
+        return Ok(());
+    }
+    let emit = pty::emitter(app_handle, session_id.clone());
+    state.flush(&session_id, window.label(), &*emit).map(|_| ())
 }
 
 #[tauri::command]

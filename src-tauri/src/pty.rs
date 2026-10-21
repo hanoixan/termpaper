@@ -334,31 +334,59 @@ pub fn watch(
 
 /// Where a session's events go: its window, or every window for a session
 /// made outside one.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub fn event_target(owner: &crate::session::Owner) -> tauri::EventTarget {
-    match owner.label() {
+    target_of(owner.label().as_deref())
+}
+
+/// The window labelled `label`, or every window for None.
+pub fn target_of(label: Option<&str>) -> tauri::EventTarget {
+    match label {
         Some(label) => tauri::EventTarget::webview_window(label),
         None => tauri::EventTarget::Any,
     }
 }
 
-/// Starts emitting a session's `pty-output`, and `pty-exit` (with the exit
-/// code, null if unknown) when its child exits, to the window it belongs to
-/// (which changes when another window adopts it). False if already started.
+/// Sends session `session_id`'s output as `pty-output`, and its exit as
+/// `pty-exit` (with the exit code, null if unknown), to a window.
+pub fn emitter(app_handle: tauri::AppHandle, session_id: String) -> crate::session::Emit {
+    use crate::session::Out;
+    std::sync::Arc::new(move |label: Option<&str>, out: Out| {
+        let _ = match out {
+            Out::Data(data) => app_handle.emit_to(
+                target_of(label),
+                "pty-output",
+                serde_json::json!({ "session_id": session_id, "data": data }),
+            ),
+            Out::Exit(code) => app_handle.emit_to(
+                target_of(label),
+                "pty-exit",
+                serde_json::json!({ "session_id": session_id, "code": code }),
+            ),
+        };
+    })
+}
+
+/// Starts emitting a session's `pty-output`, and `pty-exit` when its child
+/// exits, to the window it belongs to (which changes when another window
+/// adopts it; while it moves they are held, see `SessionManager::flush`).
+/// False if already started.
 pub fn start_session(
     app_handle: tauri::AppHandle,
     manager: &crate::session::SessionManager,
     session_id: String,
 ) -> Result<bool, String> {
-    let sid = session_id.clone();
-    let ah = app_handle.clone();
+    #[cfg(unix)]
+    let (sid, ah) = (session_id.clone(), app_handle.clone());
+    #[cfg(unix)]
     let owner = manager.with_session(&session_id, |s| s.owner.clone())?;
-    let exit_owner = owner.clone();
     // ConPTY echoes what is written to stdin, input messages included: strip them.
     let mut stripper = EchoStripper::new();
     #[cfg(unix)]
     let mut last_pgid: Option<i32> = None;
+    let emit = emitter(app_handle, session_id.clone());
     manager.start(
-        &session_id.clone(),
+        &session_id,
         move |data| {
             // A new foreground process group lapses the pane's handshake scopes (RFC 6.6).
             // Checked before this read's output is emitted: a program's first output is
@@ -380,28 +408,9 @@ pub fn start_session(
                     );
                 }
             }
-            let clean = stripper.process(data);
-            if !clean.is_empty() {
-                let _ = ah.emit_to(
-                    event_target(&owner),
-                    "pty-output",
-                    serde_json::json!({
-                        "session_id": sid,
-                        "data": clean,
-                    }),
-                );
-            }
+            stripper.process(data)
         },
-        move |code| {
-            let _ = app_handle.emit_to(
-                event_target(&exit_owner),
-                "pty-exit",
-                serde_json::json!({
-                    "session_id": session_id,
-                    "code": code,
-                }),
-            );
-        },
+        emit,
     )
 }
 
