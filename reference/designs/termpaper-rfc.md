@@ -459,7 +459,7 @@ A program that can tell it is being suspended (SIGTSTP on POSIX) SHOULD end its 
 ### 6.7 Consent
 
 A terminal MUST NOT show content or canvases from a program without the user's consent. It MAY obtain consent in any of these ways:
-- **always**, by a setting. Termpaper's setting defaults to on;
+- **always**, by a setting. Termpaper's setting defaults to off (11);
 - **per profile**;
 - **by asking the user** the first time a program in a pane opens a scope.
 

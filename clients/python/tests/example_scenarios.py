@@ -218,6 +218,7 @@ SCENARIOS.update({
                           "meta": NARROW, "steps": []},
     "banner-words": {"program": "banner", "args": ["  two", "", "words  "], "steps": []},
     "banner-denied": {"program": "banner", "args": ["--color", "#ff8800", "Hi! ~"], "consent": "n", "steps": []},
+    "banner-pending": {"program": "banner", "args": ["--color", "#ff8800", "Hi! ~"], "consent": "p", "steps": []},
     "banner-bad-height": {"program": "banner", "args": ["--height", "5", "x"], "steps": []},
     "banner-both-colours": {"program": "banner", "args": ["--rainbow", "--color", "red", "x"], "steps": []},
     "banner-empty": {"program": "banner", "args": ["   "], "steps": []},

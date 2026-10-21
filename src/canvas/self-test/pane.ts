@@ -90,7 +90,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     requestFrame: (fn) => requestAnimationFrame(fn),
     promptConsent: () => {},
     atStream: (fn) => terminal.write('', fn),
-  }, undefined, undefined, options.shortIds);
+  }, undefined, 'y', options.shortIds); // consent granted: the self-test is its own program, never the setting's
   let segments: SegmentManager | null = null;
   const collapse = new RowCollapse(terminal, { allowed: () => true, occupied: (line) => segments?.covers(line) ?? false });
   const canvas = attachCanvasMode(terminal, protocol, undefined, options.audio, collapse);

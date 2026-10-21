@@ -15,6 +15,8 @@ Four programs that show what Termpaper's protocol can do, each in Python and in 
 
 Every program takes `--help`, exits 0 when it is done, and exits 1 with one line on stderr (`name: message`) when its arguments or its file are wrong. Outside Termpaper, or when content is denied, each prints plain text instead.
 
+**Consent.** Termpaper asks before a pane shows content (Settings, *Always allow content from programs*, is off by default). The first example run in a new pane shows the consent bar: the viewer, rogue and the player wait for you to click **Allow** (Deny prints the plain text), and the banner, which cannot wait, prints its plain block letters that once. After **Allow**, every later run in that pane shows its content.
+
 The other examples in this folder (`calc.py`, `cube.py`, `edit.py`, ...) are listed in the main `README.md`; `examples/canvas/` holds the per-feature visual checks.
 
 ## viewer
@@ -93,6 +95,7 @@ Use a release build of Termpaper. Run each example in Python and in C, in a WSL 
 | Ctrl+Z and `fg` (WSL bash only) | Player and rogue only (the viewer and banner finish in under a second); press Escape first if a page has the keyboard | On Ctrl+Z the player stays as a still of its last frame and the map vanishes; after `fg` each is drawn again below the prompt (the player plays on from where it was) |
 | Ending | Quit the player and rogue (`q`, the end of the video, Ctrl+C); let the viewer and banner finish | The player freezes on its last frame; the map disappears, and in WSL or SSH its rows collapse at the next prompt (in PowerShell they stay); the viewer and banner leave stills when they finish |
 | No protocol | Run each in Windows Terminal | Plain text: the viewer and player print the file's name and size, the map plays in coloured ASCII, the banner prints in block characters |
-| Consent denied | Turn off Settings, Always allow content from programs, and open a new pane; run each and click Deny on the consent bar | The same plain text as without the protocol |
+| Consent asked | With Settings, Always allow content from programs, off (the default), open a new pane and run each; click Allow on the consent bar | The viewer, rogue and the player wait at the bar and then run as usual; the banner prints its block letters this once; run again in the same pane, each shows its content without the bar |
+| Consent denied | In a new pane, run each and click Deny on the consent bar | The same plain text as without the protocol |
 | One normal launch | Start the release exe (`src-tauri/target/release/termpaper.exe`, or the one in your `CARGO_TARGET_DIR`) yourself once, normally (not under `--self-test`) | The window opens as before, with a shell, taking the focus as usual |
 | GPU self-test with real input | When away from the keyboard (it takes the focus and clicks): `src-tauri/target/release/termpaper.exe --self-test canvas --real-input --report report.json` (or the exe in your `CARGO_TARGET_DIR`) | Exit 0; the three scenes that need real input (`audioBlocked`, `audioUnlock`, `pointerInput`) pass instead of being reported as skipped |

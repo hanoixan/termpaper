@@ -90,6 +90,14 @@ def test_without_the_protocol_it_prints_the_font_in_block_characters():
     assert r.text.endswith("▀█▀ \x1b[0m\r\n █  \x1b[0m\r\n▀▀▀ \x1b[0m\r\n")
 
 
+def test_while_the_pane_asks_for_consent_it_prints_the_block_characters():
+    # An output-only scope cannot hear the answer (RFC 6.7): drawn under cs=p, the letters would be blank.
+    r = banner_run("I", consent="p")
+    assert r.code == 0, r.err
+    assert r.heads == ["sc;k=KEY1", "mq;h=q1;r;c;cw;ch;dpr;cs", "sc;k=KEY1;x"]
+    assert r.text.endswith("▀█▀ \x1b[0m\r\n █  \x1b[0m\r\n▀▀▀ \x1b[0m\r\n")
+
+
 def test_the_fallback_wraps_to_the_pane_width_too():
     r = banner_run("aaaa bbbb cccc", consent="n", meta="r=24;c=21;cw=8.4;ch=17;dpr=1.25")
     rows = r.text.split("\r\n")

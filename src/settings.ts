@@ -32,7 +32,7 @@ export interface Settings {
   focusMinHeight: number;
   /** Rows in the live strip shown while a pane is scrolled back; 0 is off. */
   miniSplitRows: number;
-  /** Show content from programs without asking (RFC 6.7). */
+  /** Show content from programs without asking (RFC 6.7). Off by default: each pane's consent bar asks first (RFC 11). */
   alwaysAllowContent: boolean;
   /** How ended line feed content is frozen to a still: page render (default) or screen capture (spec 2.6). */
   frozenContentCapture: CaptureMethod;
@@ -60,7 +60,7 @@ const DEFAULTS: Settings = {
   focusMinWidth: 0,
   focusMinHeight: 0,
   miniSplitRows: 6,
-  alwaysAllowContent: true,
+  alwaysAllowContent: false,
   frozenContentCapture: 'page',
 };
 

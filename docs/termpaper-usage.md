@@ -158,7 +158,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 |---------|------|-------|---------|
 | Window Audio Starts Muted | Checkbox | On / Off | On |
 | Restore windows and panes on start | Checkbox | On / Off | On |
-| Always allow content from programs | Checkbox | On / Off | On |
+| Always allow content from programs | Checkbox | On / Off | Off |
 | Window opacity | Slider | 10% -- 100% | 100% |
 | Background color | Color picker | Any color | #1e1e2e |
 | Background image | File picker | Image file (png, jpg, gif, webp, bmp) | None |
@@ -175,7 +175,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 | Frozen Content Capture | Dropdown | Page render / Screen capture | Page render |
 
 - **Window Audio Starts Muted**: each new window starts with its sound muted; use **Mute Window Audio** in the pane menu to unmute it.
-- **Always allow content from programs**: when off, the first program to show content in a pane asks first, with **Allow** or **Deny**.
+- **Always allow content from programs**: off by default, so the first program to show content in a pane asks first, with **Allow** or **Deny**; after **Allow**, later programs in that pane show content without asking. When on, every program's content shows without asking, including content in output you did not write (a file shown with `cat`, a remote server over SSH), which then runs scripts in sandboxed pages. A settings file saved before this default changed keeps its value.
 - **Window opacity** controls the overall window transparency (see through to the desktop).
 - **Background image** is displayed behind the terminal text. The **Background image opacity** slider controls how visible the image is; it is disabled when no image is set.
 - **Temperature** shifts the hue of all ANSI colors and the default text color.

@@ -15,7 +15,7 @@ Programs write OSC 1338 messages to stdout; Termpaper intercepts them and displa
 - **Rich content from programs**: HTML pages inline in the terminal, over the PTY alone (works through SSH and ConPTY). See [the protocol](reference/designs/termpaper-rfc.md).
 - **Sandbox security** via CSP and `sandbox="allow-scripts"` on every iframe
 - **Session restore, presets and templates**: windows, tabs, splits, folders and pane history come back on restart; windows can be saved as presets and tabs as templates, opened from the + and [+] menus (see [docs/termpaper-usage.md](docs/termpaper-usage.md#sessions-presets-templates-and-config-files))
-- **Consent**: content shows without asking by default; turn off *Always allow content from programs* to be asked once per pane
+- **Consent**: the first program to show content in a pane asks first, with **Allow** or **Deny** on a bar over the pane; turn on *Always allow content from programs* to show content without asking (see the RFC's security considerations for what that lets output do)
 - **Cross-language conformance tests**: TypeScript, Python and C all check the shared vectors in `fixtures/1338/`
 
 ## Prerequisites
@@ -256,6 +256,6 @@ npx tauri build
 
 - Content frames use `sandbox="allow-scripts"` (no forms, popups, navigation, or same-origin access)
 - CSP restricts frames to inline scripts/styles and `data:` images/fonts; all network access is blocked
-- Content is shown only inside a scope, and only with consent (on by default; see *Always allow content from programs*)
+- Content is shown only inside a scope, and only with consent: each pane asks first (off by default; see *Always allow content from programs*)
 - The terminal writes to a program's stdin only to reply, or to a live handshake scope, so stray output can't make it type into the shell
 - The freeze-to-snapshot mechanism ensures terminated processes cannot continue running JS in the background

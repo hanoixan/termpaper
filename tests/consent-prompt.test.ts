@@ -67,8 +67,9 @@ describe('consent bar on a pane', () => {
 });
 
 describe('alwaysAllowContent setting', () => {
-  it('defaults to on, and reads a saved value', () => {
-    expect(parseSettings('{}').alwaysAllowContent).toBe(true);
+  it('defaults to off, so the consent bar asks; a saved value is kept', () => {
+    expect(parseSettings('{}').alwaysAllowContent).toBe(false);
+    expect(parseSettings('{"alwaysAllowContent":true}').alwaysAllowContent).toBe(true);
     expect(parseSettings('{"alwaysAllowContent":false}').alwaysAllowContent).toBe(false);
   });
 });

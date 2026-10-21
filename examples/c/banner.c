@@ -382,7 +382,9 @@ int main(int argc, char **argv) {
     tp = termpaper_open(0);  /* an output-only scope: nothing to wait for but the terminal's sizes */
     answered = tp && termpaper_metadata(tp, "r,c,cw,ch,dpr,cs", &m, 2.0) == 0;
     if (!ex_interrupted()) {  /* Ctrl+C during the wait for the sizes: it ends, with no fallback */
-        canvas = answered && m.consent != 'n';
+        /* Only under consent y: an output-only scope never hears the answer to p (RFC 6.7), so letters drawn
+           while the pane asks would stay blank. The plain letters print instead, this once. */
+        canvas = answered && m.consent == 'y';
         /* Never the last column: a letter's last cell there leaves the cursor waiting to wrap, and the move
            back to the letter's next row would come up one column short. */
         width = pane_width(answered ? &m : NULL) - 1;
