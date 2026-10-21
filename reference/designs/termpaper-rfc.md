@@ -1032,6 +1032,8 @@ Content runs in an `<iframe sandbox="allow-scripts">` whose `srcdoc` is:
 
 The frame's `csp` attribute carries the same policy, so the webview enforces it on every document the frame loads: a page cannot navigate itself to a document without the policy. The runtime takes messages only from the terminal (the parent window), never from another page.
 
+Termpaper never gives content the keyboard when it loads: line feed content gets it when the user clicks it, or moves to it with Alt+Up, and a canvas page when the user presses on one of its interactive cells (9.11). Until then keys go to the PTY.
+
 Every frame, line feed content and canvas page alike, also has `allow="autoplay 'none'"`.
 
 The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:

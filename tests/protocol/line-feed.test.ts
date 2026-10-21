@@ -126,6 +126,32 @@ describe('LineFeedHandler', () => {
     expect(t.sent).toEqual([{ cmd: 'x', keys: [['k', '1'], ['i', '0']], payload: btoa('{"name":"click","data":1}') }]);
   });
 
+  it('never takes the keyboard when content loads; a click or a key moving to it does (RFC 11)', () => {
+    const t = setup();
+    const focused = vi.fn();
+    t.segments.onIframeFocused = focused;
+    const outside = document.createElement('input');
+    document.body.appendChild(outside);
+    outside.focus();
+    t.handler.handle(message('c;k=1;i=0;h=2', '<input>'), live);
+    const [frame] = t.frames();
+    const windowFocus = vi.spyOn(frame.contentWindow!, 'focus');
+    const frameFocus = vi.spyOn(frame, 'focus');
+    load(frame);
+    expect(windowFocus).not.toHaveBeenCalled();
+    expect(frameFocus).not.toHaveBeenCalled();
+    expect(focused).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(outside);
+    expect(t.sent.map((s) => s.cmd)).toEqual(['x']); // loaded, all the same
+    // A click lands in the frame, which the webview focuses: the pane hears of it.
+    frame.dispatchEvent(new FocusEvent('focus'));
+    expect(focused).toHaveBeenCalledWith(expect.any(String));
+    // A key that moves to the content (Ctrl+Alt+arrows) focuses it.
+    const id = focused.mock.calls[0][0] as string;
+    expect(t.segments.focusIframe(id)).toBe(true);
+    expect(windowFocus).toHaveBeenCalledTimes(1);
+  });
+
   it('posts program x to the page', () => {
     const t = setup();
     t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);

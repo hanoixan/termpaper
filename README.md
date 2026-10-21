@@ -107,17 +107,17 @@ cd clients/python && pip install -e .
 
 | Example | What it shows |
 |---|---|
-| `python examples/calc.py -l 12` | A scientific calculator with keyboard support and a recursive-descent parser (no `eval`) |
+| `python examples/calc.py -l 12` | A scientific calculator with keyboard support and a recursive-descent parser (no `eval`); click it before typing |
 | `python examples/cube.py -l 15` | A WebGL cube spinning in real time; Ctrl+C freezes it as a snapshot |
 | `python examples/drop_demo.py` | Drop a file on the page; the program reports its name, size and type |
-| `python examples/echo_test.py` | Keys typed into the page echo back from the program |
-| `python examples/edit.py <file>` | A text editor whose state lives in the program; survives Ctrl+Z and `fg` |
+| `python examples/echo_test.py` | Keys typed into the page echo back from the program; click the page first |
+| `python examples/edit.py <file>` | A text editor whose state lives in the program; survives Ctrl+Z and `fg`; click it before typing |
 | `python examples/imgdrop.py` | Drop an image or video on the page to show it |
 | `python examples/viewer.py photo.png` | A picture three ways (`--mode text`, `canvas`, `mask`); it stays in the scrollback |
 | `python examples/rogue.py` | A small roguelike drawn with a tile atlas; the map is ASCII that copies as text |
 | `python examples/player.py clip.webm` | A video player with controls and a status line |
 | `python examples/banner.py "Hello"` | Big letters in a tinted font that stay real text |
-| `python examples/pacman.py` | A Pac-Man game; the program prints the score at game over |
+| `python examples/pacman.py` | A Pac-Man game; click it to play; the program prints the score at game over |
 | `python examples/sysmon.py` | CPU and memory sparklines; the history follows the pane width (`ms`) |
 | `python examples/resume.py` | The scope, the heartbeat's hash check, and a rebuild after Ctrl+Z / `fg` |
 | `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed |
@@ -257,5 +257,6 @@ npx tauri build
 - Content frames use `sandbox="allow-scripts"` (no forms, popups, navigation, or same-origin access)
 - CSP restricts frames to inline scripts/styles and `data:` images/fonts; all network access is blocked
 - Content is shown only inside a scope, and only with consent: each pane asks first (off by default; see *Always allow content from programs*)
+- Content takes the keyboard only when you click it (or move to it with Alt+Up), never when it loads, so a page cannot pose as a prompt and catch what you were typing
 - The terminal writes to a program's stdin only to reply, or to a live handshake scope, so stray output can't make it type into the shell
 - The freeze-to-snapshot mechanism ensures terminated processes cannot continue running JS in the background

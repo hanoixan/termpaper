@@ -160,8 +160,8 @@ export class LineFeedHandler implements Handler {
       if (!item.scope) return;
       // Termpaper's own event (RFC appendix B.3): the page has loaded.
       this.sendX(item, { name: 'loaded', data: {} });
-      element.contentWindow?.focus();
-      this.segments.onIframeFocused?.(id);
+      // No focus here: content takes the keyboard only when the user clicks it or a key moves to it, so a
+      // page cannot pose as a prompt (a sudo password) and catch what the user was typing (RFC 11).
     }, { once: true });
     return item;
   }
