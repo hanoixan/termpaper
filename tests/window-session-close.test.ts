@@ -6,8 +6,6 @@ const pendingWrites: (() => void)[] = [];
 const invoke = vi.fn((cmd: string, args?: { path?: string }) => {
   calls.push({ cmd, path: args?.path });
   if (cmd === 'write_config') return new Promise<void>((resolve) => pendingWrites.push(resolve));
-  // The app's last window.
-  if (cmd === 'window_closing') return Promise.resolve(true);
   return Promise.resolve(undefined);
 });
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: { path?: string }) => invoke(cmd, args) }));

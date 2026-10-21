@@ -2,7 +2,6 @@ mod applog;
 mod audio;
 pub mod capture;
 mod cli;
-mod closing;
 mod conpty_host;
 mod config;
 mod echo_strip;
@@ -212,19 +211,6 @@ fn window_ready(window: tauri::WebviewWindow, state: tauri::State<SessionManager
     }
 }
 
-/// The window is closing; true if it is the last one (see `closing`).
-#[tauri::command]
-fn window_closing(window: tauri::WebviewWindow, state: tauri::State<closing::ClosingWindows>) -> bool {
-    let open = window.app_handle().webview_windows().into_keys();
-    state.closing(window.label(), open)
-}
-
-/// A window that is not the last has closed: its saved layout goes, after
-/// `closing::DISCARD_DELAY` (kept if the app quits first).
-#[tauri::command]
-fn discard_window_session_later(app_handle: tauri::AppHandle, window_id: String) -> Result<(), String> {
-    closing::discard_later(config::data_dir(&app_handle)?, window_id, closing::DISCARD_DELAY).map(|_| ())
-}
 
 /// Family names of the installed fixed-pitch fonts, sorted and de-duplicated.
 /// Async so the font scan runs off the main thread.
@@ -432,7 +418,6 @@ pub fn run() {
         .manage(LaunchArgs(launch_args))
         .manage(audio::Watched::default())
         .manage(capture::Windows::default())
-        .manage(closing::ClosingWindows::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
@@ -442,7 +427,6 @@ pub fn run() {
             if let tauri::WindowEvent::Destroyed = event {
                 use tauri::Manager;
                 window.state::<capture::Windows>().forget(window.label());
-                window.state::<closing::ClosingWindows>().forget(window.label());
                 // Its sessions have no pane left (torn-off ones aside, on their way elsewhere).
                 window.state::<SessionManager>().close_owned_by(window.label());
             }
@@ -484,8 +468,6 @@ pub fn run() {
             adopt_session,
             list_sessions,
             window_ready,
-            window_closing,
-            discard_window_session_later,
             list_shells,
             list_monospace_fonts,
             config::read_settings,

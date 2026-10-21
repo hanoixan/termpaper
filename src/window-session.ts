@@ -6,11 +6,12 @@
  * windows; templates are single tabs saved in `templates/<name>.json`,
  * opened as a new tab or a new window.
  *
- * Closing a window ends its shells. The last window keeps its files,
- * stamped with the time it closed (a window closed by closing its last tab
- * is discarded); any other window's are discarded a few seconds after it
- * closes, unless the app has quit by then, so windows closed together (at
- * shutdown, say) all come back. The next start asks which saved windows to
+ * Closing a window ends its shells and keeps its files, stamped with the
+ * time it closed (a window closed by closing its last tab is discarded).
+ * The next start keeps the windows closed last, within CLOSED_TOGETHER_MS of
+ * each other (as the app quit: one by one, or all at once at shutdown), and
+ * any still open when the app ended (a crash); it silently discards those
+ * closed earlier, while the app ran on. Then it asks which saved windows to
  * reopen and discards the rest.
  */
 
@@ -18,7 +19,7 @@ import { withBrowserArgs } from './audio/policy';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, availableMonitors, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { asPreset, isValidPresetName, lastActive, parseTemplate, parseWindowLayout, stableStringify, withFreshIds } from './layout';
+import { asPreset, closedAt, closedLast, isValidPresetName, lastActive, parseTemplate, parseWindowLayout, stableStringify, withFreshIds } from './layout';
 import { chooseStart, chooseWindowsToRestore } from './restore-dialog';
 import type { SavedWindow } from './restore-dialog';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
@@ -102,21 +103,16 @@ export class WindowSession {
   private closingDone: Promise<void> | null = null;
 
   /**
-   * Save, then end this window's shells. A window that is not the last is
-   * not kept: its layout is discarded a few seconds later, unless the app
-   * quits first (windows closed together, as at shutdown, all come back).
+   * Save (stamped with closedAt), then end this window's shells. Nothing is
+   * deleted here: the next start keeps only the windows closed last (see
+   * `closedLast`).
    */
   private async closeNow(): Promise<void> {
     this.closing = true;
     if (this.timer) clearInterval(this.timer);
     try {
-      const last = await invoke<boolean>('window_closing').catch(() => true);
-      if (this.tabs.tabCount === 0) {
-        await this.discard();
-      } else {
-        await this.write(true);
-        if (!last) await invoke('discard_window_session_later', { windowId: this.id });
-      }
+      if (this.tabs.tabCount === 0) await this.discard();
+      else await this.write(true);
     } catch (e) {
       console.warn('[SESSION] Save on close failed:', e);
     }
@@ -189,7 +185,7 @@ export class WindowSession {
    */
   async restoreAll(): Promise<'restored' | 'fresh' | 'cancelled'> {
     const names = await invoke<string[]>('list_config', { dir: 'session' }).catch((): string[] => []);
-    const saved: SavedWindow[] = [];
+    const saved: (SavedWindow & { closedAt: number | null })[] = [];
     for (const name of names) {
       if (name.endsWith('.scrollback')) {
         // History whose layout is gone.
@@ -203,8 +199,15 @@ export class WindowSession {
         await deleteConfig(scrollbackPath(name));
         continue;
       }
-      saved.push({ layout, activeAt: lastActive(raw) });
+      saved.push({ layout, activeAt: lastActive(raw), closedAt: closedAt(raw) });
     }
+    // Windows closed while the app ran on are not kept.
+    const recent = closedLast(saved, (w) => w.closedAt);
+    for (const { layout } of recent.drop) {
+      await deleteConfig(layoutPath(layout.id));
+      await deleteConfig(scrollbackPath(layout.id));
+    }
+    saved.splice(0, saved.length, ...recent.keep);
     if (saved.length === 0) return 'fresh';
     saved.sort((a, b) => b.activeAt - a.activeAt);
 

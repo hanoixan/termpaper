@@ -4,6 +4,7 @@ const files: Record<string, string> = {};
 const invoke = vi.fn(async (cmd: string, args?: { path?: string; dir?: string }) => {
   if (cmd === 'list_config') return Object.keys(files).map((p) => p.replace(/^session\//, '').replace(/\.json$/, ''));
   if (cmd === 'read_config') return files[args!.path!] ?? null;
+  if (cmd === 'delete_config') delete files[args!.path!];
   return undefined;
 });
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: { path?: string }) => invoke(cmd, args) }));
@@ -36,9 +37,10 @@ vi.mock('../src/restore-dialog', () => ({
 import { WindowSession } from '../src/window-session';
 import type { TabManager } from '../src/tab-manager';
 
-function save(id: string, activeAt: number): void {
+/** A saved window; `closedAt` unset for one still open when the app ended (a crash, say). */
+function save(id: string, activeAt: number, closedAt?: number): void {
   files[`session/${id}.json`] = JSON.stringify({
-    version: 1, id, savedAt: activeAt, activeTab: 0, bounds: null,
+    version: 1, id, savedAt: activeAt, ...(closedAt ? { closedAt } : {}), activeTab: 0, bounds: null,
     tabs: [{ shellName: 'cmd', focusedPane: null, root: { type: 'pane', id: `p-${id}`, shell: 'cmd.exe', startCwd: null, cwd: null, command: null } }],
   });
 }
@@ -81,5 +83,48 @@ describe('restoring saved windows', () => {
     const ok = new WindowSession(tabs(async () => {}), 'fresh-id');
     expect(await ok.restoreOwn('older')).toBe(true);
     expect(ok.id).toBe('older');
+  });
+});
+
+describe('which closed windows come back', () => {
+  beforeEach(() => {
+    for (const k of Object.keys(files)) delete files[k];
+    opened.length = 0;
+  });
+
+  const restore = () => new WindowSession(tabs(async () => {}), 'fresh-id').restoreAll();
+
+  it('windows closed together as the app quit all come back', async () => {
+    save('last', 200, 1_000_000);
+    save('second', 100, 999_000);
+    expect(await restore()).toBe('restored');
+    expect(opened).toEqual(['index.html?restore=second']);
+  });
+
+  it('a window closed well before the last one is dropped', async () => {
+    save('last', 200, 1_000_000);
+    save('early', 100, 940_000);
+    files['session/early.scrollback.json'] = '{}';
+    expect(await restore()).toBe('restored');
+    expect(opened).toEqual([]);
+    expect(files['session/early.json']).toBeUndefined();
+    expect(files['session/early.scrollback.json']).toBeUndefined();
+    expect(files['session/last.json']).toBeDefined();
+  });
+
+  it('after a crash, with no window closed, all come back', async () => {
+    save('a', 200);
+    save('b', 100);
+    expect(await restore()).toBe('restored');
+    expect(opened).toEqual(['index.html?restore=b']);
+  });
+
+  it('a window still open when the app ended comes back with those closed last', async () => {
+    save('open', 50);
+    save('last', 200, 1_000_000);
+    save('early', 100, 900_000);
+    expect(await restore()).toBe('restored');
+    expect(opened).toEqual(['index.html?restore=open']);
+    expect(files['session/early.json']).toBeUndefined();
   });
 });

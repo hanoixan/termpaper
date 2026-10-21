@@ -197,6 +197,34 @@ export function lastActive(raw: unknown): number {
   return Math.max(time(r.savedAt), time(r.closedAt));
 }
 
+/** When a saved window was closed (ms since the epoch); null if it was open when the app ended. */
+export function closedAt(raw: unknown): number | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const v = (raw as Record<string, unknown>).closedAt;
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+/** Windows closed within this long of the last one closed went as the app quit. */
+export const CLOSED_TOGETHER_MS = 10_000;
+
+/**
+ * The saved windows to keep at start: those closed within CLOSED_TOGETHER_MS
+ * of the last one closed (as the app quit), and those still open when it
+ * ended (`closedAt` null: a crash, or killed). The rest were closed while the
+ * app ran on, and are dropped.
+ */
+export function closedLast<T>(saved: T[], closedAtOf: (w: T) => number | null): { keep: T[]; drop: T[] } {
+  const times = saved.map(closedAtOf).filter((t): t is number => t !== null);
+  const newest = times.length > 0 ? Math.max(...times) : 0;
+  const keep: T[] = [];
+  const drop: T[] = [];
+  for (const w of saved) {
+    const t = closedAtOf(w);
+    (t === null || t >= newest - CLOSED_TOGETHER_MS ? keep : drop).push(w);
+  }
+  return { keep, drop };
+}
+
 /** "just now", "5 minutes ago", "2 days ago": how long before `now` a time was. */
 export function timeAgo(then: number, now: number): string {
   if (then <= 0) return 'some time ago';
