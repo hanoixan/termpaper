@@ -64,39 +64,97 @@ pub fn read_settings(app_handle: tauri::AppHandle) -> Result<String, String> {
     read_settings_in(&data_dir(&app_handle)?)
 }
 
-#[tauri::command]
-pub fn write_settings(app_handle: tauri::AppHandle, data: String) -> Result<(), String> {
-    write_in(&data_dir(&app_handle)?, SETTINGS_FILE, &data)
+/// Runs `io` (file work) on a blocking thread: commands that touch the disk
+/// are async, so the window's main thread never waits on it.
+async fn off_main_thread<T: Send + 'static>(io: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(io).await.map_err(|e| e.to_string())?
 }
 
-/// Write `data` to `path` through a temporary file and a rename, so a crash
-/// mid-write never leaves a truncated file.
+#[tauri::command]
+pub async fn write_settings(app_handle: tauri::AppHandle, data: String) -> Result<(), String> {
+    let dir = data_dir(&app_handle)?;
+    off_main_thread(move || write_in(&dir, SETTINGS_FILE, &data)).await
+}
+
+/// How many times a rename refused because another program has the file
+/// open (Windows) is tried; the waits between grow by `RENAME_BACKOFF` each
+/// time (about a second in all).
+const RENAME_ATTEMPTS: u32 = 10;
+const RENAME_BACKOFF: Duration = Duration::from_millis(25);
+
+/// Write `data` to `path` through a temporary file of its own, flushed to
+/// disk, and a rename, so neither a crash nor a power cut mid-write leaves a
+/// truncated or empty file, and writes at once never mix. A rename refused
+/// while another program has the file open is tried again for a moment; if
+/// it never goes, the file is left as it was and the temporary file removed.
 pub fn write_atomic(path: &Path, data: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
+    use std::io::Write;
+    let parent = path.parent();
+    if let Some(parent) = parent {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, data)?;
-    fs::rename(&tmp, path)
+    let tmp = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let written = (|| {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(data.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        rename_retrying(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+        return written;
+    }
+    // The rename itself, on disk (POSIX: the folder's entry).
+    #[cfg(unix)]
+    if let Some(parent) = parent {
+        let _ = fs::File::open(parent).and_then(|dir| dir.sync_all());
+    }
+    Ok(())
+}
+
+fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut attempt = 1;
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if attempt < RENAME_ATTEMPTS && held_by_another_program(&e) => {
+                std::thread::sleep(RENAME_BACKOFF * attempt);
+                attempt += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Windows refuses to replace a file another program has open without
+/// delete sharing: access denied, or a sharing or lock violation.
+fn held_by_another_program(e: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
 }
 
 /// The file's contents, or None if it does not exist.
 #[tauri::command]
-pub fn read_config(app_handle: tauri::AppHandle, path: String) -> Result<Option<String>, String> {
-    read_in(&data_dir(&app_handle)?, &path)
+pub async fn read_config(app_handle: tauri::AppHandle, path: String) -> Result<Option<String>, String> {
+    let dir = data_dir(&app_handle)?;
+    off_main_thread(move || read_in(&dir, &path)).await
+}
+
+/// Writes a config file (see `write_atomic`): a window's history can be
+/// megabytes, written and flushed to disk on a blocking thread.
+#[tauri::command]
+pub async fn write_config(app_handle: tauri::AppHandle, path: String, data: String) -> Result<(), String> {
+    let dir = data_dir(&app_handle)?;
+    off_main_thread(move || write_in(&dir, &path, &data)).await
 }
 
 #[tauri::command]
-pub fn write_config(app_handle: tauri::AppHandle, path: String, data: String) -> Result<(), String> {
-    write_in(&data_dir(&app_handle)?, &path, &data)
-}
-
-#[tauri::command]
-pub fn delete_config(app_handle: tauri::AppHandle, path: String) -> Result<(), String> {
-    match fs::remove_file(resolve(&app_handle, &path)?) {
+pub async fn delete_config(app_handle: tauri::AppHandle, path: String) -> Result<(), String> {
+    let path = resolve(&app_handle, &path)?;
+    off_main_thread(move || match fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
-    }
+    })
+    .await
 }
 
 /// Names (without `.json`) of the JSON files in a config folder, sorted.
@@ -191,6 +249,75 @@ mod tests {
         assert_eq!(read_settings_in(&dir).unwrap(), "{\"a\":1}");
         assert!(is_safe_relative(SETTINGS_FILE));
         assert!(resolve_in(&dir, "../settings.json").is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Another program holding the file open without delete sharing (an
+    /// editor, a virus scanner, the indexer) refuses the rename for a moment.
+    #[cfg(windows)]
+    fn hold_open(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path).unwrap()
+    }
+
+    fn temp_dir() -> PathBuf {
+        std::env::temp_dir().join(format!("termpaper-config-test-{}", uuid::Uuid::new_v4()))
+    }
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_write_waits_out_another_program_holding_the_file_for_a_moment() {
+        let dir = temp_dir();
+        let path = dir.join("a.json");
+        write_atomic(&path, "one").unwrap();
+        let held = hold_open(&path);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(held);
+        });
+        write_atomic(&path, "two").unwrap();
+        release.join().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two");
+        assert!(leftovers(&dir).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_write_that_cannot_replace_the_file_fails_and_leaves_it_as_it_was() {
+        let dir = temp_dir();
+        let path = dir.join("a.json");
+        write_atomic(&path, "one").unwrap();
+        let held = hold_open(&path);
+        assert!(write_atomic(&path, "two").is_err());
+        drop(held);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "one");
+        assert!(leftovers(&dir).is_empty(), "{:?}", leftovers(&dir));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn writes_from_many_threads_at_once_leave_one_of_them_whole() {
+        let dir = temp_dir();
+        let path = dir.join("a.json");
+        let writers: Vec<_> = (0..8)
+            .map(|i| {
+                let path = path.clone();
+                std::thread::spawn(move || write_atomic(&path, &i.to_string().repeat(100_000)))
+            })
+            .collect();
+        for w in writers {
+            let _ = w.join().unwrap();
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text.len(), 100_000);
+        assert!(text.chars().all(|c| c == text.chars().next().unwrap()), "a mix of writes");
+        assert!(leftovers(&dir).is_empty(), "{:?}", leftovers(&dir));
         fs::remove_dir_all(&dir).unwrap();
     }
 

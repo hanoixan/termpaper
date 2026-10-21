@@ -232,22 +232,33 @@ export class TabManager {
     if (ids[activeTab]) this.switchTab(ids[activeTab]);
   }
 
+  /** Each pane's buffer as last collected, by pane id (see `collectScrollback`). */
+  private collected = new Map<string, string | null>();
+
   /**
-   * Each pane's buffer, serialized with colours, by pane id. With
-   * `changedOnly`, null unless some pane had output since the last collection.
+   * Each pane's buffer, serialized with colours, by pane id. Only the panes
+   * with output since the last collection (or not collected yet) are
+   * serialized again: the rest are as collected then. With `changedOnly`,
+   * null unless some pane is.
    */
   collectScrollback(changedOnly: boolean): Record<string, string> | null {
     const leaves = Array.from(this.tabs.values()).flatMap((tab) => tab.viewTree.getAllLeaves());
-    if (changedOnly && !leaves.some((leaf) => leaf.outputSinceSnapshot)) return null;
-    const scrollback: Record<string, string> = {};
-    for (const leaf of leaves) {
+    const live = new Set(leaves.map((leaf) => leaf.paneId));
+    for (const paneId of this.collected.keys()) if (!live.has(paneId)) this.collected.delete(paneId);
+    const changed = leaves.filter((leaf) => leaf.outputSinceSnapshot || !this.collected.has(leaf.paneId));
+    if (changedOnly && changed.length === 0) return null;
+    for (const leaf of changed) {
       try {
-        const history = paneHistory(leaf);
-        if (history !== null) scrollback[leaf.paneId] = history;
+        this.collected.set(leaf.paneId, paneHistory(leaf));
         leaf.outputSinceSnapshot = false;
       } catch (e) {
         console.warn('[TAB] Could not serialize pane:', e);
       }
+    }
+    const scrollback: Record<string, string> = {};
+    for (const leaf of leaves) {
+      const history = this.collected.get(leaf.paneId);
+      if (history != null) scrollback[leaf.paneId] = history;
     }
     return scrollback;
   }

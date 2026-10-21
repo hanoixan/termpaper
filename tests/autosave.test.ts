@@ -1,0 +1,109 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const calls: { cmd: string; args?: Record<string, unknown> }[] = [];
+/** write_config calls waiting for the disk, in order. */
+const pendingWrites: { path: string; done: () => void }[] = [];
+let nextSession = 0;
+const invoke = vi.fn((cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
+  calls.push({ cmd, args });
+  if (cmd === 'create_session') return Promise.resolve({ session_id: `s${++nextSession}` });
+  if (cmd === 'write_config') return new Promise<void>((done) => pendingWrites.push({ path: args!.path as string, done }));
+  return Promise.resolve(null);
+});
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
+vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(async () => {}), listen: vi.fn(async () => () => {}) }));
+const closeHandlers: (() => Promise<void>)[] = [];
+const logical = (a: number, b: number) => ({ toLogical: () => ({ x: a, y: b, width: a, height: b }) });
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({
+    label: 'w1',
+    close: vi.fn(),
+    onCloseRequested: (h: () => Promise<void>) => closeHandlers.push(h),
+    scaleFactor: async () => 1,
+    outerPosition: async () => logical(0, 0),
+    outerSize: async () => logical(800, 600),
+    isMaximized: async () => false,
+  }),
+  availableMonitors: async () => [],
+  LogicalPosition: class {},
+  LogicalSize: class {},
+}));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn() }));
+
+import { TabManager } from '../src/tab-manager';
+import { WindowSession } from '../src/window-session';
+import { installFakeTree, made, rowLayout, setUpPage } from './fixtures/tab-harness';
+
+async function threePanes(): Promise<TabManager> {
+  const { root, bar } = setUpPage();
+  const tabs = new TabManager(root, bar);
+  await tabs.restoreTabs([{ shellName: 'cmd', focusedPane: null, root: rowLayout(3) }], 0, {}, false);
+  return tabs;
+}
+
+describe('saving history', () => {
+  beforeEach(() => {
+    calls.length = 0;
+    pendingWrites.length = 0;
+    installFakeTree();
+  });
+
+  it('serializes again only the panes with output since the last save', async () => {
+    const tabs = await threePanes();
+    const serialize = made.map((leaf) => vi.spyOn(leaf.serializer, 'serialize'));
+    expect(tabs.collectScrollback(true)).toEqual({ p1: 'history of s1', p2: 'history of s2', p3: 'history of s3' });
+    expect(serialize.map((s) => s.mock.calls.length)).toEqual([1, 1, 1]);
+
+    expect(tabs.collectScrollback(true)).toBeNull();
+    made[1].outputSinceSnapshot = true;
+    made[1].history = 'more';
+    expect(tabs.collectScrollback(true)).toEqual({ p1: 'history of s1', p2: 'more', p3: 'history of s3' });
+    expect(serialize.map((s) => s.mock.calls.length)).toEqual([1, 2, 1]);
+
+    // The final save on close takes every pane, still serializing only the changed ones.
+    expect(tabs.collectScrollback(false)).toEqual({ p1: 'history of s1', p2: 'more', p3: 'history of s3' });
+    expect(serialize.map((s) => s.mock.calls.length)).toEqual([1, 2, 1]);
+  });
+
+  it('forgets a closed pane', async () => {
+    const tabs = await threePanes();
+    await tabs.restoreTabs([{ shellName: 'cmd', focusedPane: null, root: { type: 'pane', id: 'q1', shell: null, startCwd: null, cwd: null, command: null } }], 0, {}, false);
+    expect(Object.keys(tabs.collectScrollback(true)!)).toEqual(['p1', 'p2', 'p3', 'q1']);
+    const ids = Array.from(document.querySelectorAll<HTMLElement>('.titlebar-tab')).map((el) => el.dataset.tabId!);
+    await tabs.closeTab(ids[1]);
+    expect(Object.keys(tabs.collectScrollback(false)!)).toEqual(['p1', 'p2', 'p3']);
+  });
+});
+
+describe('saving a window', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    calls.length = 0;
+    pendingWrites.length = 0;
+    closeHandlers.length = 0;
+    installFakeTree();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('writes the save on close after one under way, so the last written is the last made', async () => {
+    const tabs = await threePanes();
+    const session = new WindowSession(tabs, 'w-id');
+    session.start();
+    await vi.advanceTimersByTimeAsync(2000);
+    // A periodic save is writing the layout, slowly.
+    expect(pendingWrites.map((w) => w.path)).toEqual(['session/w-id.json']);
+    const closing = closeHandlers[0]();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(pendingWrites.length).toBe(1);
+    pendingWrites[0].done();
+    await vi.advanceTimersByTimeAsync(0);
+    // Then the close's own: the layout (stamped closed), then the history.
+    await vi.waitFor(() => expect(pendingWrites.length).toBe(2));
+    expect(JSON.parse(calls.filter((c) => c.cmd === 'write_config')[1].args!.data as string).closedAt).toBeTypeOf('number');
+    pendingWrites[1].done();
+    await vi.waitFor(() => expect(pendingWrites.length).toBe(3));
+    expect(pendingWrites[2].path).toBe('session/w-id.scrollback.json');
+    pendingWrites[2].done();
+    await closing;
+  });
+});

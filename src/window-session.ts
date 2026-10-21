@@ -97,6 +97,8 @@ export class WindowSession {
   private timer: ReturnType<typeof setInterval> | null = null;
   private closing = false;
   private saving = false;
+  /** The save being written: the next one waits for it, so the last made is the last written. */
+  private writing: Promise<void> = Promise.resolve();
 
   constructor(private tabs: TabManager, public id: string = crypto.randomUUID()) {}
 
@@ -126,8 +128,8 @@ export class WindowSession {
     this.closing = true;
     if (this.timer) clearInterval(this.timer);
     try {
-      if (this.tabs.tabCount === 0) await this.discard();
-      else await this.write(true);
+      if (this.tabs.tabCount === 0) await this.after(() => this.discard());
+      else await this.after(() => this.write(true));
     } catch (e) {
       console.warn('[SESSION] Save on close failed:', e);
     }
@@ -138,12 +140,19 @@ export class WindowSession {
     if (this.closing || this.saving) return;
     this.saving = true;
     try {
-      await this.write(final);
+      await this.after(() => this.write(final));
     } catch (e) {
       console.warn('[SESSION] Save failed:', e);
     } finally {
       this.saving = false;
     }
+  }
+
+  /** Runs `step` once the save under way, if any, has been written. */
+  private after(step: () => Promise<void>): Promise<void> {
+    const next = this.writing.then(step);
+    this.writing = next.catch(() => {});
+    return next;
   }
 
   private async write(final: boolean): Promise<void> {

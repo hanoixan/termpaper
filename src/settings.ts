@@ -104,8 +104,13 @@ export async function reloadSettings(): Promise<void> {
   applyAll();
 }
 
-export async function saveSettings(): Promise<void> {
-  await invoke('write_settings', { data: stableStringify(current) });
+/** The save being written: writes are async in Rust, so each waits for the one before, and the file ends with the latest. */
+let saving: Promise<void> = Promise.resolve();
+
+export function saveSettings(): Promise<void> {
+  const next = saving.then(() => invoke<void>('write_settings', { data: stableStringify(current) }));
+  saving = next.catch((e) => console.warn('[SETTINGS] Save failed:', e));
+  return next;
 }
 
 export function getSettings(): Settings {
@@ -114,7 +119,7 @@ export function getSettings(): Settings {
 
 export function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
   current[key] = value;
-  saveSettings();
+  saveSettings().catch(() => {}); // logged by saveSettings
   applyAll();
 }
 
