@@ -6,6 +6,8 @@ let nextSession = 0;
 /** What offer_tab was given, by token; claim_tab hands each out once, as Rust does. */
 const offers = new Map<string, string>();
 let offerFails = false;
+/** What the app does as a session is released: by default, mark its output held at once. */
+let onRelease: (sessionId: string) => void = () => {};
 let retargetOk = true;
 const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
   calls.push({ cmd, args });
@@ -22,6 +24,7 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promis
     return payload;
   }
   if (cmd === 'retarget_tab') return retargetOk;
+  if (cmd === 'release_session') setTimeout(() => onRelease(args!.sessionId as string), 0);
   return null;
 });
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
@@ -145,6 +148,7 @@ describe('tearing off a tab', () => {
     const bar2 = document.createElement('div');
     document.body.append(root2, bar2);
     target = new TabManager(root2, bar2);
+    onRelease = (id) => source.routeHeld(id);
   });
 
   async function threePaneTab(): Promise<FakeLeaf[]> {
@@ -250,5 +254,54 @@ describe('tearing off a tab', () => {
     expect(calls.filter((c) => c.cmd === 'adopt_session').map((c) => c.args!.sessionId).sort()).toEqual(leaves.map((l) => l.sessionId).sort());
     expect(calls.filter((c) => c.cmd === 'close_session')).toEqual([]);
     expect(emitted.some((e) => e.event === 'tab-drop')).toBe(false);
+  });
+
+  describe("waits until each session's output before the hold has arrived", () => {
+    const offered = () => calls.some((c) => c.cmd === 'offer_tab');
+
+    it("before taking the panes' buffers", async () => {
+      const leaves = await threePaneTab();
+      onRelease = () => {};
+      const tearing = source.tearOffTab(tabIds()[1], 500, 300, { x: 0, y: 0 });
+      await vi.waitFor(() => expect(calls.filter((c) => c.cmd === 'release_session')).toHaveLength(3));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(offered()).toBe(false);
+      // Output that was on its way arrives, then each session's mark.
+      source.routeHeld(leaves[0].sessionId);
+      source.routeHeld(leaves[1].sessionId);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(offered()).toBe(false);
+      source.routeHeld(leaves[2].sessionId);
+      await vi.waitFor(() => expect(offered()).toBe(true));
+      listeners.get('tab-drop-accepted')?.({ payload: { token: emitted.find((e) => e.event === 'tab-drop')?.payload.token } });
+      await tearing;
+    });
+
+    it('so an exit that came before the mark goes as an exit', async () => {
+      const leaves = await threePaneTab();
+      onRelease = (id) => {
+        if (id === leaves[2].sessionId) {
+          leaves[2].history = 'history 3\r\n[Process exited with code 4]';
+          source.routeExit(id, 4);
+        }
+        source.routeHeld(id);
+      };
+      await tearOffAccepted();
+      const offer = calls.find((c) => c.cmd === 'offer_tab')!.args!;
+      expect(offer.sessionIds).not.toContain(leaves[2].sessionId);
+      const payload = JSON.parse(offer.payload as string);
+      expect(payload.panes[leaves[2].sessionId].exited).toEqual({ code: 4, notice: exitNotice(4) });
+    });
+
+    it('or, if a mark does not come, goes on after a while and says so', async () => {
+      await threePaneTab();
+      onRelease = () => {};
+      source.heldWaitMs = 30;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await tearOffAccepted();
+      expect(offered()).toBe(true);
+      expect(warn).toHaveBeenCalled();
+      warn.mockRestore();
+    });
   });
 });

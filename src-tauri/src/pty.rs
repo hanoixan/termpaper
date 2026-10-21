@@ -340,8 +340,9 @@ pub fn target_of(label: Option<&str>) -> tauri::EventTarget {
     }
 }
 
-/// Sends session `session_id`'s output as `pty-output`, and its exit as
-/// `pty-exit` (with the exit code, null if unknown), to a window.
+/// Sends session `session_id`'s output as `pty-output`, its exit as
+/// `pty-exit` (with the exit code, null if unknown), a new foreground group as
+/// `foreground-changed`, and the end of its output before a move as `pty-held`, to a window.
 pub fn emitter(app_handle: tauri::AppHandle, session_id: String) -> crate::session::Emit {
     use crate::session::Out;
     std::sync::Arc::new(move |label: Option<&str>, out: Out| {
@@ -356,6 +357,7 @@ pub fn emitter(app_handle: tauri::AppHandle, session_id: String) -> crate::sessi
                 "foreground-changed",
                 serde_json::json!({ "session_id": session_id, "pgid": pgid }),
             ),
+            Out::Held => app_handle.emit_to(target_of(label), "pty-held", serde_json::json!({ "session_id": session_id })),
             Out::Exit(code) => app_handle.emit_to(
                 target_of(label),
                 "pty-exit",

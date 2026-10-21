@@ -19,6 +19,9 @@ import type { PaneSession } from './failed-pane';
 
 export type NewButtonMode = 'tab' | 'window';
 
+/** A pane whose session still runs: not a placeholder, and its process has not exited. */
+const isLive = (leaf: ViewLeaf) => !leaf.failed && exitCode(leaf.sessionId) === undefined;
+
 /**
  * Point the shared shell dropdown at the + (new tab) or [+] (new window)
  * button: it opens under that button, and its items act on `data-mode`.
@@ -69,6 +72,10 @@ export class TabManager {
   private tooltipEl: HTMLElement | null = null;
   private tooltipTimer: ReturnType<typeof setTimeout> | null = null;
   private tooltipTabId: string | null = null;
+  /** Sessions being released, waiting for the mark that their output before the hold has all arrived. */
+  private heldWaits = new Map<string, () => void>();
+  /** How long a tear-off waits for that mark before going on without it. */
+  heldWaitMs = 2000;
   /** "Save Window as Preset…" was chosen in a pane menu at (x, y). */
   onSavePresetRequested: ((x: number, y: number) => void) | null = null;
   /** "Save Tab as Template…" was chosen in a pane menu at (x, y), for the tab `layout`. */
@@ -503,21 +510,18 @@ export class TabManager {
    * sessions' output waits in Rust until the window that takes it is ready.
    */
   async tearOffTab(tabId: string, screenX: number, screenY: number, anchor: TearOffAnchor): Promise<void> {
+    const first = this.tabs.get(tabId);
+    if (!first) return;
+    await this.releaseAndDrain(tabId, first.viewTree.getAllLeaves().filter(isLive).map((leaf) => leaf.sessionId));
+    // An exit that came before the hold has been applied: a pane exited 0 has closed (maybe the tab
+    // with it), one exited otherwise goes as exited.
     const tab = this.tabs.get(tabId);
-    if (!tab) return;
-    const layout = this.tabLayout(tab);
-    if (!layout) return;
+    const layout = tab && this.tabLayout(tab);
+    if (!tab || !layout) return;
     const leaves = tab.viewTree.getAllLeaves();
-    const live = leaves.filter((leaf) => !leaf.failed && exitCode(leaf.sessionId) === undefined).map((leaf) => leaf.sessionId);
+    const live = leaves.filter(isLive).map((leaf) => leaf.sessionId);
     const shellName = tab.shellName;
     const wasLastTab = this.tabs.size === 1;
-
-    // On their way to another window: this one closing or reloading leaves them
-    // running, and their output is held for the window that takes them.
-    await Promise.all(live.map((sessionId) => invoke('release_session', { sessionId }).catch(() => {})));
-    // Output sent before the hold, still on its way here or not yet parsed, goes into the buffers carried.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await Promise.all(leaves.map((leaf) => new Promise<void>((resolve) => leaf.terminal.write('', resolve))));
 
     let token: string;
     try {
@@ -569,6 +573,45 @@ export class TabManager {
     if (wasLastTab) {
       getCurrentWindow().close();
     }
+  }
+
+  /**
+   * Release `sessions` (on their way to another window: this one closing or
+   * reloading leaves them running, and their output is held for the window
+   * that takes them), then wait until the output each sent before its hold
+   * has arrived (its `pty-held` mark, see `routeHeld`) and has been parsed.
+   */
+  private async releaseAndDrain(tabId: string, sessions: string[]): Promise<void> {
+    const marks = sessions.map((sessionId) => this.untilHeld(sessionId));
+    await Promise.all(sessions.map((sessionId) => invoke('release_session', { sessionId }).catch(() => {})));
+    await Promise.all(marks);
+    // Bounded: a pane closing as it exits 0 disposes its terminal, which then never answers.
+    const parsed = (leaf: ViewLeaf) => new Promise<void>((resolve) => {
+      setTimeout(resolve, this.heldWaitMs);
+      leaf.terminal.write('', resolve);
+    });
+    await Promise.all((this.tabs.get(tabId)?.viewTree.getAllLeaves() ?? []).map(parsed));
+  }
+
+  private untilHeld(sessionId: string): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.heldWaits.delete(sessionId);
+        console.warn(`[TAB] No held mark from session ${sessionId} within ${this.heldWaitMs} ms; carrying its buffer as it is`);
+        resolve();
+      }, this.heldWaitMs);
+      this.heldWaits.set(sessionId, () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+
+  /** A released session's output before its hold has all arrived (`pty-held`). */
+  routeHeld(sessionId: string): void {
+    const done = this.heldWaits.get(sessionId);
+    this.heldWaits.delete(sessionId);
+    done?.();
   }
 
   /** Open a new window, offset from this one, whose first tab runs `shellPath`. */

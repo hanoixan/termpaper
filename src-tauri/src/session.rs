@@ -11,6 +11,9 @@ pub enum Out {
     Foreground(i32),
     /// The child exited, with its code (None if it could not be read); last.
     Exit(Option<u32>),
+    /// To the window releasing the session: what came before this is all it
+    /// gets; what follows is held for the window that takes the session.
+    Held,
 }
 
 /// Sends a session's `Out` to a window, by label (None: every window).
@@ -68,6 +71,8 @@ struct OwnerState {
     releases: u64,
     /// Output (and the exit) kept from release until the adopting window takes it.
     held: Option<Held>,
+    /// How the session's output is sent, once it has started.
+    emit: Option<Emit>,
 }
 
 impl Owner {
@@ -103,9 +108,22 @@ impl Owner {
         true
     }
 
-    /// From now on output is kept, until `flush`.
+    /// The session's output is sent with `emit` (it has started).
+    pub fn attach(&self, emit: Emit) {
+        self.0.lock().unwrap().emit = Some(emit);
+    }
+
+    /// From now on output is kept, until `flush`. The window it was going to
+    /// gets `Out::Held` after the last of it (once, as holding starts).
     pub fn hold(&self) {
-        self.0.lock().unwrap().held.get_or_insert_with(Held::default);
+        let mut state = self.0.lock().unwrap();
+        if state.held.is_some() {
+            return;
+        }
+        state.held = Some(Held::default());
+        if let Some(emit) = state.emit.clone() {
+            emit(state.label.as_deref(), Out::Held);
+        }
     }
 
     /// Makes `label` the window, no longer moving (output stays held until `flush`).
@@ -221,6 +239,7 @@ impl SessionManager {
         let (Some(reader), Some(child)) = (reader, child) else {
             return Ok(false);
         };
+        owner.attach(emit.clone());
         let data_owner = owner.clone();
         let data_emit = emit.clone();
         let on_data = move |data: &[u8]| {
@@ -870,6 +889,30 @@ mod hold_tests {
         assert!(owner.send(data(b"c"), &emit));
         assert!(got.lock().unwrap().iter().all(|(l, _)| l.as_deref() == Some("w2")));
         assert_eq!(outs(&got), vec![data(b"a"), data(b"b"), data(b"c")]);
+    }
+
+    /// The old window learns, in order, where its output stops: everything
+    /// sent before the hold arrives before the mark, everything after is held.
+    #[test]
+    fn holding_marks_the_end_of_the_old_window_s_output_after_all_sent_before() {
+        let owner = Owner::new("w1");
+        let (got, emit) = collect();
+        let emit: Emit = Arc::new(emit);
+        owner.attach(emit.clone());
+        owner.send(data(b"a"), &*emit);
+        owner.send(data(b"b"), &*emit);
+        owner.hold();
+        owner.send(data(b"c"), &*emit);
+        // Released again (a window opened for the tab): no second mark.
+        owner.hold();
+        assert_eq!(*got.lock().unwrap(), vec![
+            (Some("w1".to_string()), data(b"a")),
+            (Some("w1".to_string()), data(b"b")),
+            (Some("w1".to_string()), Out::Held),
+        ]);
+        owner.adopt("w2");
+        owner.flush(&*emit);
+        assert_eq!(got.lock().unwrap().last(), Some(&(Some("w2".to_string()), data(b"c"))));
     }
 
     /// RFC 6.6: a new foreground process group reaches the pane before the

@@ -94,6 +94,11 @@ async function main() {
     tabManager.routeForeground(event.payload.session_id, event.payload.pgid);
   });
 
+  // A session released for a tear-off: its output to this window ends here.
+  await thisWindow.listen<{ session_id: string }>('pty-held', (event) => {
+    tabManager.routeHeld(event.payload.session_id);
+  });
+
   await thisWindow.listen<{ session_id: string; code?: number | null }>('pty-exit', (event) => {
     tabManager.routeExit(event.payload.session_id, event.payload.code);
   });
