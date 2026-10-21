@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as zlib from 'node:zlib';
 import { decimal, gunzip, inputWire, parseBody } from '../../src/protocol/wire';
+import { gzipBomb } from '../../src/canvas/self-test/gzip-bomb';
 import { loadVectors } from './vectors';
 
 interface WireVectors {
@@ -82,5 +83,50 @@ describe('gunzip: decompressed size limit (RFC 3.5)', () => {
     const started = performance.now();
     await expect(gunzip(data, 10 * MiB)).rejects.toThrow(/too large/);
     expect(performance.now() - started).toBeLessThan(1500);
+  });
+
+  it('feeds the inflater in small slices and stops feeding it at the limit', async () => {
+    // A transform may inflate a whole input chunk before the reader sees any output, so the cap only
+    // bounds what is inflated if the input goes in small pieces, each only when the inflater asks.
+    const Real = globalThis.DecompressionStream;
+    const written: number[] = [];
+    class Recording {
+      readonly readable: ReadableStream<Uint8Array>;
+      readonly writable: WritableStream<Uint8Array>;
+      constructor(format: CompressionFormat) {
+        const real = new Real(format);
+        const writer = real.writable.getWriter();
+        this.readable = real.readable as ReadableStream<Uint8Array>;
+        this.writable = new WritableStream<Uint8Array>({
+          write: async (chunk) => { written.push(chunk.length); await writer.ready; return writer.write(chunk as BufferSource); },
+          close: () => writer.close(),
+          abort: (r) => writer.abort(r),
+        }, { highWaterMark: 1 });
+      }
+    }
+    globalThis.DecompressionStream = Recording as unknown as typeof DecompressionStream;
+    try {
+      const data = bomb(512);
+      await expect(gunzip(data, 10 * MiB)).rejects.toThrow(/too large/);
+      expect(Math.max(...written)).toBeLessThanOrEqual(64 * 1024);
+      // 10 MiB of output is about 10 KB of this input: what went in stays near that, not the 0.5 MB.
+      expect(written.reduce((a, b) => a + b, 0)).toBeLessThan(200 * 1024);
+    } finally {
+      globalThis.DecompressionStream = Real;
+    }
+  });
+
+  it('returns exactly the inflated bytes, across many slices', async () => {
+    const text = Buffer.from(Array.from({ length: 200_000 }, (_, i) => String.fromCharCode(32 + (i * 7919) % 95)).join(''));
+    const out = await gunzip(new Uint8Array(zlib.gzipSync(text, { level: 1 })), 10 * MiB);
+    expect(Buffer.from(out).equals(text)).toBe(true);
+  });
+});
+
+describe('gzipBomb, the bomb of the GPU self-test', () => {
+  it('is a gzip member whose deflate data inflates to the asked size', () => {
+    const b = gzipBomb(3);
+    expect([b[0], b[1], b[2]]).toEqual([0x1f, 0x8b, 8]);
+    expect(zlib.inflateRawSync(b.subarray(10, b.length - 8)).length).toBe(3 * 1024 * 1024);
   });
 });

@@ -78,28 +78,43 @@ export function encodeBase64Utf8(textValue: string): string {
   return btoa(bin);
 }
 
+/** How much compressed input the inflater gets at a time: at most ~1032x this (deflate's best ratio)
+ * comes out of one slice, so the cap is checked at least every ~16 MiB of output. */
+const GUNZIP_SLICE = 16 * 1024;
+
 /** Gunzip `bytes`, streaming, and reject once the output passes `limit` bytes: the limits of RFC 3.5
- * are on decompressed bytes, so a small gzip bomb must never be inflated whole (RFC 11). */
+ * are on decompressed bytes, so a small gzip bomb must never be inflated whole (RFC 11). The input is
+ * pulled in slices, one only when the inflater asks for more, because a transform may inflate a whole
+ * input chunk before its reader sees anything; the output goes into one buffer, grown up to the cap. */
 export async function gunzip(bytes: Uint8Array, limit: number): Promise<Uint8Array> {
-  const reader = new Response(bytes as BodyInit).body!.pipeThrough(new DecompressionStream('gzip')).getReader();
-  const chunks: Uint8Array[] = [];
+  let at = 0;
+  const input = new ReadableStream<BufferSource>({
+    pull(controller) {
+      if (at >= bytes.length) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(bytes.slice(at, at + GUNZIP_SLICE));
+      at += GUNZIP_SLICE;
+    },
+  }, { highWaterMark: 0 });
+  const reader = input.pipeThrough(new DecompressionStream('gzip')).getReader();
+  let out = new Uint8Array(Math.min(limit, Math.max(64 * 1024, bytes.length * 4)));
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    total += value.length;
-    if (total > limit) {
+    if (total + value.length > limit) {
       reader.cancel().catch(() => {});
       throw new Error(`decompressed payload too large (over ${limit} bytes)`);
     }
-    chunks.push(value);
+    if (total + value.length > out.length) {
+      const grown = new Uint8Array(Math.min(limit, Math.max(total + value.length, out.length * 2)));
+      grown.set(out.subarray(0, total));
+      out = grown;
+    }
+    out.set(value, total);
+    total += value.length;
   }
-  if (chunks.length === 1) return chunks[0];
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.length;
-  }
-  return out;
+  return out.subarray(0, total);
 }

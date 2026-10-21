@@ -21,7 +21,7 @@ export const HANDSHAKE_KEY = 'SLFTSH';
 export const TOKEN = 'SELFTESTSELFTESTSELFTE';
 
 /** Base64 parts, as the clients send them. */
-const PART = 48000;
+export const PART = 48000;
 
 export interface PaneOptions {
   /** Open a handshake scope with TOKEN as its cache token, instead of an output-only one. */
@@ -73,7 +73,7 @@ export interface TestPane {
   dispose(): void;
 }
 
-function base64(bytes: Uint8Array): string {
+export function base64(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);

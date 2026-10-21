@@ -130,3 +130,11 @@ describe('watchCspViolations', () => {
     expect(seen).toEqual([{ scene: '', directive: 'img-src', blocked: 'https://example.com/x.png', source: 'app.js', disposition: 'enforce' }]);
   });
 });
+
+describe('the gzipBomb scene', () => {
+  it('runs in a default run (it sends no real input)', () => {
+    const scene = SUITES.canvas.find((s) => s.name === 'gzipBomb');
+    expect(scene).toBeDefined();
+    expect(scene!.realInput).toBeFalsy();
+  });
+});

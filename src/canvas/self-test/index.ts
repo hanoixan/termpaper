@@ -11,6 +11,7 @@ import { transparentBackground } from './background';
 import { tint, glyphBleed, noForeground, animatedGlyphs } from './tint';
 import { animateLive, imageMaskDry, imageMaskLive, selectCopyLive } from './scripts';
 import { blobImage, blobVideo, drawHtml } from './pages';
+import { gzipBombScene } from './gzip-bomb';
 import { pointerInput } from './pointer';
 import { audioBlocked, audioUnlock } from './audio';
 import { exampleBanner, examplePlayer, exampleTiles, exampleViewer } from './examples';
@@ -72,6 +73,7 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'drawHtml', run: drawHtml },
     { name: 'blobImage', run: blobImage },
     { name: 'blobVideo', run: blobVideo },
+    { name: 'gzipBomb', run: gzipBombScene },
     { name: 'pointerInput', run: pointerInput, realInput: true },
     { name: 'audioBlocked', run: audioBlocked, realInput: true },
     { name: 'audioUnlock', run: audioUnlock, realInput: true },
