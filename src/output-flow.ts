@@ -37,6 +37,20 @@ export interface OutputSink {
   exit(code: number | null): void;
 }
 
+/**
+ * `sink`, with `changed` run as its output is parsed (the pane's history,
+ * as saved, changes only then: see TabManager.collectScrollback).
+ */
+export function markingParsed(sink: OutputSink, changed: () => void): OutputSink {
+  return {
+    ...sink,
+    whenParsed: (fn) => sink.whenParsed(() => {
+      changed();
+      fn();
+    }),
+  };
+}
+
 /** Acknowledgements of parsed output, gathered into few calls. */
 export class OutputAcks {
   private pending = 0;

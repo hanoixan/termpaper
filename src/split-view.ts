@@ -34,7 +34,7 @@ import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
 import { PaneInput, sendInput, sessionInput } from './input-progress';
 import type { Progress } from './input-progress';
-import { startOutput } from './output-flow';
+import { markingParsed, startOutput } from './output-flow';
 import { paneResizer } from './pane-resize';
 import type { OutputStream } from './output-flow';
 import type { PaneSession, SpawnFailure } from './failed-pane';
@@ -486,7 +486,6 @@ export class SplitViewTree {
     let commandTimer: ReturnType<typeof setTimeout> | null = null;
 
     const processOutput = (data: Uint8Array) => {
-      if (leafRef) leafRef.outputSinceSnapshot = true;
       protocol.feed(data);
       if (pendingCommand !== null) {
         if (commandTimer) clearTimeout(commandTimer);
@@ -515,13 +514,16 @@ export class SplitViewTree {
     let stream: OutputStream | null = null;
     const startOutputStream = () => {
       stream?.dispose();
-      stream = startOutput(sessionId, {
+      stream = startOutput(sessionId, markingParsed({
         output: (data) => processOutput(data),
         whenParsed: (fn) => protocol.afterFeed(fn),
         foreground: (pgid) => protocol.foregroundChanged(pgid),
         held: () => { if (leafRef) self.callbacks.onLeafHeld(leafRef); },
         exit: (code) => { if (leafRef) self.callbacks.onLeafExit(leafRef, code); },
-      });
+      }, () => {
+        // Its saved history changes once xterm has the output in its buffer.
+        if (leafRef) leafRef.outputSinceSnapshot = true;
+      }));
     };
 
     const selectionCursor = new SelectionCursor(terminal, container);

@@ -107,3 +107,42 @@ describe('saving a window', () => {
     await closing;
   });
 });
+
+describe('what counts as changed for the next save', () => {
+  beforeEach(() => {
+    calls.length = 0;
+    installFakeTree();
+  });
+
+  it('a pane whose serialization fails stops counting as changed, and says so once', async () => {
+    const tabs = await threePanes();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(made[0].serializer, 'serialize').mockImplementation(() => { throw new Error('broken buffer'); });
+    expect(Object.keys(tabs.collectScrollback(true)!)).toEqual(['p2', 'p3']);
+    expect(tabs.collectScrollback(true)).toBeNull();
+    made[0].outputSinceSnapshot = true;
+    tabs.collectScrollback(true);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('serialize')).length).toBe(1);
+    warn.mockRestore();
+  });
+
+  it('output counts once xterm has parsed it, not as it arrives', async () => {
+    const { markingParsed } = await import('../src/output-flow');
+    const changed = vi.fn();
+    const parsing: (() => void)[] = [];
+    const sink = markingParsed({
+      output: () => {},
+      whenParsed: (fn) => parsing.push(fn),
+      foreground: () => {},
+      held: () => {},
+      exit: () => {},
+    }, changed);
+    const acked = vi.fn();
+    sink.output(new Uint8Array(3));
+    sink.whenParsed(acked);
+    expect(changed).not.toHaveBeenCalled();
+    parsing.splice(0).forEach((fn) => fn());
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(acked).toHaveBeenCalledTimes(1);
+  });
+});

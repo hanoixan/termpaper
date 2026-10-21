@@ -234,6 +234,8 @@ export class TabManager {
 
   /** Each pane's buffer as last collected, by pane id (see `collectScrollback`). */
   private collected = new Map<string, string | null>();
+  /** Panes whose serialization failed, so that is logged once. */
+  private unserializable = new Set<string>();
 
   /**
    * Each pane's buffer, serialized with colours, by pane id. Only the panes
@@ -250,10 +252,15 @@ export class TabManager {
     for (const leaf of changed) {
       try {
         this.collected.set(leaf.paneId, paneHistory(leaf));
-        leaf.outputSinceSnapshot = false;
       } catch (e) {
-        console.warn('[TAB] Could not serialize pane:', e);
+        // Kept as last collected (none if never): it is not tried again until it has new output.
+        if (!this.collected.has(leaf.paneId)) this.collected.set(leaf.paneId, null);
+        if (!this.unserializable.has(leaf.paneId)) {
+          this.unserializable.add(leaf.paneId);
+          console.warn('[TAB] Could not serialize pane:', e);
+        }
       }
+      leaf.outputSinceSnapshot = false;
     }
     const scrollback: Record<string, string> = {};
     for (const leaf of leaves) {
