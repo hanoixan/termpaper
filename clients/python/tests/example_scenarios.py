@@ -21,6 +21,7 @@ SCENARIOS.update({
                             "steps": [VIEWER_SIZE[0], ("event", 2, "error", {"message": "bad data"})]},
     "viewer-denied": {"program": "viewer", "args": ["{png}"], "consent": "n", "steps": []},
     "viewer-text-denied": {"program": "viewer", "args": ["--mode", "text", "{png}"], "consent": "n", "steps": []},
+    "viewer-text-pending": {"program": "viewer", "args": ["--mode", "text", "{png}"], "consent": "p", "steps": []},
     "viewer-bad-mode": {"program": "viewer", "args": ["--mode", "film", "{png}"], "steps": []},
     "viewer-missing": {"program": "viewer", "args": ["missing.png"], "steps": []},
     "viewer-not-a-picture": {"program": "viewer", "args": ["notes.txt"], "steps": []},

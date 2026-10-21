@@ -157,13 +157,15 @@ def page_message(data) -> str:
 
 def connect(interactive: bool) -> tuple[Termpaper, dict | None]:
     """Open a scope (a handshake one when interactive) and ask the terminal for the pane's size and its
-    cell size (mq). The metadata is None when content cannot show (no Termpaper, or consent denied): the
+    cell size (mq). The metadata is None when content cannot show (no Termpaper, consent denied, or not yet given to an output-only scope): the
     program prints its plain text fallback then. The scope stays open either way, so on_input still reads
     keys; close it at the end."""
     tp = Termpaper(interactive)
     if not interactive:
         meta = tp.metadata(*FLAGS, "cs")
-        return tp, None if meta is None or meta.get("cs") == "n" else meta
+        # Only under consent y: an output-only scope never hears the answer to p (RFC 6.7), so content sent
+        # while the pane asks would show nothing. The plain text prints instead, this once.
+        return tp, None if meta is None or meta.get("cs") != "y" else meta
     if tp.available and tp.consent == "p":
         write("Waiting for you to allow content (click Allow on the bar)...\r\n")
         tp.wait_for_consent()

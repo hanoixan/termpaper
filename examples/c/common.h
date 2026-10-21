@@ -517,7 +517,7 @@ static inline void ex_page_message(const char *data, char *out, size_t cap) {
 /* ---- start-up ---------------------------------------------------------------------------------------- */
 
 /* Open a scope (a handshake one when interactive) and ask for the pane's size and its cell size (mq): 1 if
-   content can show, 0 for the plain text fallback (no Termpaper, or consent denied). *tp stays open either
+   content can show, 0 for the plain text fallback (no Termpaper, consent denied, or for output-only, not yet given). *tp stays open either
    way (termpaper_on_input still reads keys); close it at the end. As _shared.connect. Ctrl+C while it
    waits (call ex_catch_interrupt first): 0 with ex_interrupted() 1; then end without the fallback, as
    KeyboardInterrupt ends the Python one. */
@@ -527,7 +527,9 @@ static inline int ex_connect(int interactive, termpaper_t **tp_out, ex_meta *met
     *tp_out = tp;
     if (!tp) return 0;
     if (!interactive) {
-        if (termpaper_metadata(tp, "r,c,cw,ch,dpr,cs", &m, 2.0) != 0 || m.consent == 'n') return 0;
+        /* Only under consent y: an output-only scope never hears the answer to p (RFC 6.7), so content sent
+           while the pane asks would show nothing. The plain text prints instead, this once. */
+        if (termpaper_metadata(tp, "r,c,cw,ch,dpr,cs", &m, 2.0) != 0 || m.consent != 'y') return 0;
     } else {
         if (termpaper_available(tp) && termpaper_consent(tp) == 'p') {
             ex_write("Waiting for you to allow content (click Allow on the bar)...\r\n");

@@ -120,7 +120,7 @@ cd clients/python && pip install -e .
 | `python examples/pacman.py` | A Pac-Man game; click it to play; the program prints the score at game over |
 | `python examples/sysmon.py` | CPU and memory sparklines; the history follows the pane width (`ms`) |
 | `python examples/resume.py` | The scope, the heartbeat's hash check, and a rebuild after Ctrl+Z / `fg` |
-| `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed |
+| `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed. In a pane that has not allowed content yet it leaves five blank lines and the consent bar: click **Allow** and show it again |
 
 `viewer`, `rogue`, `player` and `banner` also come in C, and `examples/README.md` explains all four (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
 

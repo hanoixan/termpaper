@@ -96,6 +96,14 @@ def test_without_content_it_prints_a_plain_line(photo, mode):
     assert r.text.endswith(f"photo.png  {len(PNG)} bytes  (this terminal cannot show pictures)\r\n\x1b[0m")
 
 
+def test_text_mode_while_the_pane_asks_for_consent_prints_the_plain_line(photo):
+    # Output-only, it cannot hear the answer (RFC 6.7): content sent under cs=p would show nothing.
+    r = viewer("--mode", "text", photo, consent="p")
+    assert r.code == 0, r.err
+    assert not any(h.startswith(("c;", "cv;", "td;")) for h in r.heads)
+    assert r.text.endswith(f"photo.png  {len(PNG)} bytes  (this terminal cannot show pictures)\r\n\x1b[0m")
+
+
 def test_a_picture_the_page_cannot_decode_exits_1(photo):
     r = viewer(photo, steps=[SIZE[0], ("event", 2, "error", {"message": "bad data"})])
     assert (r.code, r.err) == (1, "viewer: cannot show photo.png: bad data\n")
