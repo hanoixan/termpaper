@@ -118,18 +118,12 @@ export interface PaneSpawn {
   command?: string | null;
 }
 
-/** What a session keeps about its pane, so a window adopting it can recover it. */
-export function paneMeta(shell: string | null, pane: PaneSpawn): string {
-  return JSON.stringify({ paneId: pane.paneId, shell, startCwd: pane.startCwd ?? null, command: pane.command ?? null });
-}
-
 /** Start a shell for a pane. */
 export async function spawnSession(shell: string | null, pane: PaneSpawn): Promise<SpawnedSession> {
   const result = await invoke<{ session_id: string }>('create_session', {
     shell,
     cwd: pane.cwd ?? null,
     paneId: pane.paneId,
-    meta: paneMeta(shell, pane),
   });
   return { sessionId: result.session_id };
 }

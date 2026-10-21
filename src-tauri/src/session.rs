@@ -368,6 +368,7 @@ impl SessionManager {
     }
 
     /// The ids of the live sessions.
+    #[cfg(test)]
     pub fn ids(&self) -> Vec<String> {
         self.sessions.lock().unwrap().keys().cloned().collect()
     }

@@ -5,10 +5,8 @@
  * (a restore, or a preset); the running shell is never restarted.
  */
 
-import { invoke } from '@tauri-apps/api/core';
 import { getSettings, updateSetting } from './settings';
 import { listShells, pickerEntries } from './shell-picker';
-import { paneMeta } from './split-view';
 import type { ViewLeaf } from './split-view';
 
 let open: HTMLElement | null = null;
@@ -38,11 +36,6 @@ export async function openPaneConfig(leaf: ViewLeaf): Promise<void> {
     panel.appendChild(el);
   };
 
-  const saveMeta = () => {
-    const meta = paneMeta(leaf.shellPath, { paneId: leaf.paneId, startCwd: leaf.startCwd, command: leaf.initialCommand });
-    invoke('set_session_meta', { sessionId: leaf.sessionId, meta }).catch(() => {});
-  };
-
   const shell = document.createElement('select');
   const { entries, selected } = pickerEntries(await listShells(), leaf.shellPath);
   for (const entry of entries) {
@@ -54,7 +47,6 @@ export async function openPaneConfig(leaf: ViewLeaf): Promise<void> {
   shell.selectedIndex = selected;
   shell.addEventListener('change', () => {
     leaf.shellPath = shell.value;
-    saveMeta();
   });
   row('Shell', shell);
 
@@ -66,7 +58,6 @@ export async function openPaneConfig(leaf: ViewLeaf): Promise<void> {
     input.placeholder = placeholder;
     input.addEventListener('change', () => {
       set(input.value.trim() || null);
-      saveMeta();
     });
     return input;
   };

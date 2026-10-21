@@ -21,9 +21,6 @@ pub struct PtySession {
     pub killer: Killer,
     /// The child, until output starts and the waiter thread takes it.
     pub child: Option<Box<dyn Child + Send + Sync>>,
-    /// Opaque frontend description of the pane (id, shell, start folder,
-    /// command), kept so a window that adopts this session can recover it.
-    pub meta: Option<String>,
     /// The window showing the session.
     pub owner: crate::session::Owner,
 }
@@ -168,7 +165,6 @@ pub fn spawn(
             killer: Killer::new(child.clone_killer(), child.process_id()),
             child: Some(child),
             pending_reader: None,
-            meta: None,
             owner: Default::default(),
         },
         reader,

@@ -73,8 +73,7 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
 }
 
 /// Spawn a shell. `cwd` is the folder to start in (ignored if it no longer
-/// exists), `pane_id` is passed to the shell as `TERMPAPER_PANE_ID`, and
-/// `meta` is kept with the session for `get_session_meta`.
+/// exists), and `pane_id` is passed to the shell as `TERMPAPER_PANE_ID`.
 #[tauri::command]
 fn create_session(
     window: tauri::WebviewWindow,
@@ -82,7 +81,6 @@ fn create_session(
     shell: Option<String>,
     cwd: Option<String>,
     pane_id: Option<String>,
-    meta: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let shell_path = shell.unwrap_or_else(|| shell::detect_shell());
     let session_id = uuid::Uuid::new_v4().to_string();
@@ -104,32 +102,12 @@ fn create_session(
 
     // Output starts flowing once the frontend calls start_session_output.
     session.pending_reader = Some(reader);
-    session.meta = meta;
     session.owner = session::Owner::new(window.label());
     state.insert(session_id.clone(), session);
 
     Ok(serde_json::json!({
         "session_id": session_id,
     }))
-}
-
-/// The `meta` a session was created with, for a window adopting it.
-#[tauri::command]
-fn get_session_meta(
-    state: tauri::State<SessionManager>,
-    session_id: String,
-) -> Result<Option<String>, String> {
-    state.with_session(&session_id, |session| session.meta.clone())
-}
-
-/// Replace a session's `meta` after its pane's configuration changed.
-#[tauri::command]
-fn set_session_meta(
-    state: tauri::State<SessionManager>,
-    session_id: String,
-    meta: String,
-) -> Result<(), String> {
-    state.with_session(&session_id, |session| session.meta = Some(meta))
 }
 
 /// Starts emitting a session's output. Called by the frontend once it can route
@@ -272,12 +250,6 @@ fn run_id() -> u64 {
 #[tauri::command]
 fn set_window_session(window: tauri::WebviewWindow, files: tauri::State<window_files::WindowFiles>, window_id: String) {
     files.set(window.label(), &window_id);
-}
-
-/// The ids of the running sessions.
-#[tauri::command]
-fn list_sessions(state: tauri::State<SessionManager>) -> Vec<String> {
-    state.ids()
 }
 
 /// A window's page has loaded; its first call. After a reload (F5, Ctrl+R, a
@@ -571,7 +543,6 @@ pub fn run() {
             offer_tab,
             retarget_tab,
             claim_tab,
-            list_sessions,
             run_id,
             set_window_session,
             window_ready,
@@ -591,8 +562,6 @@ pub fn run() {
             capture::capture_info,
             capture::capture_region,
             capture::pause_frame,
-            get_session_meta,
-            set_session_meta,
             config::read_config,
             config::write_config,
             config::delete_config,
