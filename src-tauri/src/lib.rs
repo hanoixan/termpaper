@@ -586,6 +586,15 @@ pub fn run() {
                 #[cfg(windows)]
                 apply_rounded_corners(&_window);
             }
+            // Temporary files of writes the last run never finished.
+            if let Ok(dir) = config::data_dir(app.handle()) {
+                std::thread::spawn(move || {
+                    let swept = config::sweep_temporary_files(&dir);
+                    if swept > 0 {
+                        applog::log(&format!("removed {swept} temporary file(s) left by unfinished writes"));
+                    }
+                });
+            }
             config::start_watcher(app.handle().clone());
             Ok(())
         })

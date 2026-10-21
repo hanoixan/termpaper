@@ -7,11 +7,11 @@
 /// src/audio/policy.ts and tauri.conf.json repeat it, and the tests keep
 /// them equal. IsolateSandboxedIframes is set explicitly so every sandboxed
 /// frame runs out of process on every launch, and pausing one (capture.rs)
-/// cannot stall the terminal (spec 2.4). The background flags keep a
+/// cannot stall the terminal (spec 2.4). The background timer flag keeps a
 /// hidden or minimized window's timers at full speed: its panes acknowledge
 /// output as xterm parses it, and a throttled page would stall its programs.
 pub const BROWSER_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=IsolateSandboxedIframes --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=document-user-activation-required";
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=IsolateSandboxedIframes --disable-background-timer-throttling --autoplay-policy=document-user-activation-required";
 
 /// A window's audio, as the frontend sees it (src/audio/window-audio.ts).
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
@@ -262,7 +262,7 @@ mod tests {
     /// its programs.
     #[test]
     fn a_hidden_window_is_not_throttled() {
-        for flag in ["--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"] {
+        for flag in ["--disable-background-timer-throttling"] {
             assert!(BROWSER_ARGS.split(' ').any(|a| a == flag), "{flag}");
         }
     }

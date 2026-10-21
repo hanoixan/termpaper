@@ -132,6 +132,42 @@ fn held_by_another_program(e: &std::io::Error) -> bool {
     cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
 }
 
+/// A temporary file of `write_atomic` older than this was left by a write
+/// that never finished (the app ended mid-write); a younger one may be
+/// another instance's write under way (a self-test run beside the app).
+const STALE_TEMPORARY: Duration = Duration::from_secs(60);
+
+/// Whether `name` is one of `write_atomic`'s temporary files: `<name>.json.<32 hex>.tmp`.
+fn is_temporary(name: &str) -> bool {
+    let Some(rest) = name.strip_suffix(".tmp") else { return false };
+    let Some((stem, id)) = rest.rsplit_once('.') else { return false };
+    stem.ends_with(".json") && id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Removes the temporary files writes left behind in `dir` and its folders
+/// (one level, as config files live); how many. Run at start.
+pub fn sweep_temporary_files(dir: &Path) -> usize {
+    let mut swept = 0;
+    let mut folders = vec![dir.to_path_buf()];
+    if let Ok(entries) = fs::read_dir(dir) {
+        folders.extend(entries.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()));
+    }
+    for folder in folders {
+        let Ok(entries) = fs::read_dir(&folder) else { continue };
+        for entry in entries.filter_map(|e| e.ok()) {
+            let stale = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .map(|t| t.elapsed().unwrap_or_default() > STALE_TEMPORARY)
+                .unwrap_or(false);
+            if stale && is_temporary(&entry.file_name().to_string_lossy()) && fs::remove_file(entry.path()).is_ok() {
+                swept += 1;
+            }
+        }
+    }
+    swept
+}
+
 /// The file's contents, or None if it does not exist.
 #[tauri::command]
 pub async fn read_config(app_handle: tauri::AppHandle, path: String) -> Result<Option<String>, String> {
@@ -318,6 +354,29 @@ mod tests {
         assert_eq!(text.len(), 100_000);
         assert!(text.chars().all(|c| c == text.chars().next().unwrap()), "a mix of writes");
         assert!(leftovers(&dir).is_empty(), "{:?}", leftovers(&dir));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Temporary files a write left behind (the app ended mid-write) go at
+    /// the next start; ones still being written (fresh) and real files stay.
+    #[test]
+    fn stale_temporary_files_are_swept_at_start() {
+        let dir = temp_dir();
+        let session = dir.join("session");
+        fs::create_dir_all(&session).unwrap();
+        let stale = session.join(format!("w.json.{}.tmp", uuid::Uuid::new_v4().simple()));
+        let fresh = dir.join(format!("settings.json.{}.tmp", uuid::Uuid::new_v4().simple()));
+        let other = session.join("notes.tmp");
+        for f in [&stale, &fresh, &other] {
+            fs::write(f, "x").unwrap();
+        }
+        write_atomic(&session.join("w.json"), "kept").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        fs::File::options().write(true).open(&stale).unwrap().set_modified(old).unwrap();
+        assert_eq!(sweep_temporary_files(&dir), 1);
+        assert!(!stale.exists());
+        assert!(fresh.exists() && other.exists());
+        assert_eq!(fs::read_to_string(session.join("w.json")).unwrap(), "kept");
         fs::remove_dir_all(&dir).unwrap();
     }
 

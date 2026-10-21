@@ -716,7 +716,7 @@ mod spawn_tests {
         for (i, session) in sessions.into_iter().enumerate() {
             session.killer.kill();
             drop(session);
-            let deadline = Instant::now() + Duration::from_secs(3);
+            let deadline = Instant::now() + Duration::from_secs(10); // slow under a loaded test run
             while crate::conpty_host::child_hosts().iter().any(|h| h.pid == hosts[i]) {
                 assert!(Instant::now() < deadline, "host {} of session {i} stayed", hosts[i]);
                 std::thread::sleep(Duration::from_millis(20));

@@ -19,12 +19,21 @@ pub(crate) static RECOVERY_NOTICES: AtomicUsize = AtomicUsize::new(0);
 static RECOVERED: AtomicBool = AtomicBool::new(false);
 const RECOVERY_NOTICE: &str = "a thread panicked holding a lock; going on with its data (said once per run)";
 
+/// True the first time in the run a lock is recovered from poisoning (and
+/// counts it): the notice is then due.
+fn first_recovery() -> bool {
+    let first = !RECOVERED.swap(true, Ordering::SeqCst);
+    if first {
+        RECOVERY_NOTICES.fetch_add(1, Ordering::SeqCst);
+    }
+    first
+}
+
 /// The data of a lock a thread panicked holding, to go on with; the first
 /// time in the run, that is logged. For `lock().unwrap_or_else(recovered)`.
 pub fn recovered<G>(poisoned: PoisonError<G>) -> G {
     let guard = poisoned.into_inner();
-    if !RECOVERED.swap(true, Ordering::SeqCst) {
-        RECOVERY_NOTICES.fetch_add(1, Ordering::SeqCst);
+    if first_recovery() {
         log(RECOVERY_NOTICE);
     }
     guard
@@ -39,33 +48,36 @@ pub fn init(dir: &Path) -> std::io::Result<PathBuf> {
         let _ = fs::rename(&path, dir.join("termpaper.log.old"));
     }
     let file = OpenOptions::new().create(true).append(true).open(&path)?;
-    *LOG.lock().unwrap_or_else(PoisonError::into_inner) = Some(file);
+    *lock_log() = Some(file);
     Ok(path)
 }
 
 /// Writes one line, prefixed with the UTC time and the process id.
 pub fn log(message: &str) {
-    let line = format!("{} [{}] {}\n", timestamp(SystemTime::now()), std::process::id(), message);
-    eprint!("{line}");
-    // The log's own lock: `recovered` would log while holding it.
+    write_line(&mut lock_log(), message);
+}
+
+/// The log's own lock. Not through `recovered`, which would log while
+/// holding it: the notice is written here instead.
+fn lock_log() -> std::sync::MutexGuard<'static, Option<File>> {
     let mut notice = false;
     let mut file = LOG.lock().unwrap_or_else(|poisoned| {
-        notice = !RECOVERED.swap(true, Ordering::SeqCst);
+        notice = first_recovery();
         poisoned.into_inner()
     });
+    if notice {
+        write_line(&mut file, RECOVERY_NOTICE);
+    }
+    file
+}
+
+/// `message` as a line of the log, to stderr and the file (if open).
+fn write_line(file: &mut Option<File>, message: &str) {
+    let line = format!("{} [{}] {}\n", timestamp(SystemTime::now()), std::process::id(), message);
+    eprint!("{line}");
     if let Some(file) = file.as_mut() {
-        if notice {
-            RECOVERY_NOTICES.fetch_add(1, Ordering::SeqCst);
-            let notice = format!("{} [{}] {RECOVERY_NOTICE}
-", timestamp(SystemTime::now()), std::process::id());
-            eprint!("{notice}");
-            let _ = file.write_all(notice.as_bytes());
-        }
         let _ = file.write_all(line.as_bytes());
         let _ = file.flush();
-    } else if notice {
-        RECOVERY_NOTICES.fetch_add(1, Ordering::SeqCst);
-        eprintln!("{RECOVERY_NOTICE}");
     }
 }
 
