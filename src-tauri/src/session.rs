@@ -267,10 +267,13 @@ impl SessionManager {
     }
 
     /// Ends a session: stops its child if still running, and closes its pseudo
-    /// console. Nothing if already gone (closed, or its child exited).
+    /// console. If its child already exited with its exit held (moving), that
+    /// is forgotten too.
     /// Returns at once; the kill's grace period (POSIX) runs on its own thread.
     pub fn close(&self, id: &str) {
         close_in(&self.sessions, id);
+        // Ended with its exit held: nothing is left to take.
+        self.ended.lock().unwrap().remove(id);
     }
 
     /// Marks a session as on its way to another window (torn off): closing
@@ -556,6 +559,23 @@ mod exit_tests {
         }
         // Taken: gone for good, and flushed once.
         assert!(s.manager.flush("s", "w2", &|_, _| panic!("flushed twice")).is_err());
+    }
+
+    /// A pane closed (or a tab that failed to open) whose session's exit was
+    /// held: nothing of it is kept.
+    #[test]
+    fn closing_a_session_whose_exit_is_held_forgets_it() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(windows)]
+        let s = start("ping -n 2 127.0.0.1 >nul & exit 3");
+        #[cfg(not(windows))]
+        let s = start("sleep 1; exit 3");
+        s.manager.release("s", None, Duration::from_secs(60)).unwrap();
+        until("child exit", Duration::from_secs(5), || s.manager.with_session("s", |_| ()).is_err());
+        std::thread::sleep(Duration::from_millis(300));
+        s.manager.adopt("s", "w2").unwrap();
+        s.manager.close("s");
+        assert!(s.manager.flush("s", "w2", &|_, _| panic!("a closed session flushed")).is_err());
     }
 
     #[test]
