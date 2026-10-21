@@ -18,29 +18,9 @@ use session::SessionManager;
 use std::io::Write;
 use tauri::{Emitter, Manager};
 use std::fs;
-use std::path::PathBuf;
 use base64::Engine;
 
 struct LaunchArgs(Args);
-
-fn settings_path(app_handle: &tauri::AppHandle) -> Result<PathBuf, String> {
-    Ok(config::data_dir(app_handle)?.join("settings.json"))
-}
-
-#[tauri::command]
-fn read_settings(app_handle: tauri::AppHandle) -> Result<String, String> {
-    let path = settings_path(&app_handle)?;
-    match fs::read_to_string(&path) {
-        Ok(contents) => Ok(contents),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("{}".to_string()),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-#[tauri::command]
-fn write_settings(app_handle: tauri::AppHandle, data: String) -> Result<(), String> {
-    config::write_atomic(&settings_path(&app_handle)?, &data).map_err(|e| e.to_string())
-}
 
 #[tauri::command]
 async fn pick_image_file(app_handle: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -357,12 +337,10 @@ fn self_test_exit(args: &Args, report: &str, passed: bool) -> Option<i32> {
 }
 
 fn read_spawn_behavior(app: &tauri::AppHandle) -> String {
-    if let Ok(path) = settings_path(app) {
-        if let Ok(contents) = std::fs::read_to_string(&path) {
-            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&contents) {
-                if let Some(val) = json.get("spawnBehavior").and_then(|v| v.as_str()) {
-                    return val.to_string();
-                }
+    if let Ok(contents) = config::read_settings(app.clone()) {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&contents) {
+            if let Some(val) = json.get("spawnBehavior").and_then(|v| v.as_str()) {
+                return val.to_string();
             }
         }
     }
@@ -473,8 +451,8 @@ pub fn run() {
             close_session,
             list_shells,
             list_monospace_fonts,
-            read_settings,
-            write_settings,
+            config::read_settings,
+            config::write_settings,
             pick_image_file,
             read_image_base64,
             get_launch_args,

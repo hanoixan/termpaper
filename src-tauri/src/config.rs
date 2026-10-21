@@ -29,10 +29,48 @@ pub fn is_safe_relative(rel: &str) -> bool {
 }
 
 fn resolve(app: &tauri::AppHandle, rel: &str) -> Result<PathBuf, String> {
+    resolve_in(&data_dir(app)?, rel)
+}
+
+fn resolve_in(dir: &Path, rel: &str) -> Result<PathBuf, String> {
     if !is_safe_relative(rel) {
         return Err(format!("Invalid config path: {rel}"));
     }
-    Ok(data_dir(app)?.join(rel))
+    Ok(dir.join(rel))
+}
+
+fn read_in(dir: &Path, rel: &str) -> Result<Option<String>, String> {
+    match fs::read_to_string(resolve_in(dir, rel)?) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn write_in(dir: &Path, rel: &str, data: &str) -> Result<(), String> {
+    write_atomic(&resolve_in(dir, rel)?, data).map_err(|e| e.to_string())
+}
+
+/// The settings file, read and written through the same checked path as every other config file.
+pub const SETTINGS_FILE: &str = "settings.json";
+
+/// `settings.json`, or `{}` when there is none yet.
+fn read_settings_in(dir: &Path) -> Result<String, String> {
+    Ok(read_in(dir, SETTINGS_FILE)?.unwrap_or_else(|| "{}".to_string()))
+}
+
+fn write_settings_in(dir: &Path, data: &str) -> Result<(), String> {
+    write_in(dir, SETTINGS_FILE, data)
+}
+
+#[tauri::command]
+pub fn read_settings(app_handle: tauri::AppHandle) -> Result<String, String> {
+    read_settings_in(&data_dir(&app_handle)?)
+}
+
+#[tauri::command]
+pub fn write_settings(app_handle: tauri::AppHandle, data: String) -> Result<(), String> {
+    write_settings_in(&data_dir(&app_handle)?, &data)
 }
 
 /// Write `data` to `path` through a temporary file and a rename, so a crash
@@ -49,16 +87,12 @@ pub fn write_atomic(path: &Path, data: &str) -> std::io::Result<()> {
 /// The file's contents, or None if it does not exist.
 #[tauri::command]
 pub fn read_config(app_handle: tauri::AppHandle, path: String) -> Result<Option<String>, String> {
-    match fs::read_to_string(resolve(&app_handle, &path)?) {
-        Ok(contents) => Ok(Some(contents)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+    read_in(&data_dir(&app_handle)?, &path)
 }
 
 #[tauri::command]
 pub fn write_config(app_handle: tauri::AppHandle, path: String, data: String) -> Result<(), String> {
-    write_atomic(&resolve(&app_handle, &path)?, &data).map_err(|e| e.to_string())
+    write_in(&data_dir(&app_handle)?, &path, &data)
 }
 
 #[tauri::command]
@@ -116,7 +150,7 @@ pub fn start_watcher(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let Ok(dir) = data_dir(&app) else { return };
         let watched = [
-            ("settings", dir.join("settings.json")),
+            ("settings", dir.join(SETTINGS_FILE)),
             ("presets", dir.join("presets")),
             ("templates", dir.join("templates")),
         ];
@@ -150,6 +184,18 @@ mod tests {
         for bad in ["", "../settings.json", "presets/../x.json", "a/b/c.json", ".hidden", "presets/", "C:\\x.json", "presets/a\\b.json", "/abs.json", "presets/x .json "] {
             assert!(!is_safe_relative(bad), "{bad:?} should be refused");
         }
+    }
+
+    #[test]
+    fn settings_live_at_settings_json_through_the_safe_path() {
+        let dir = std::env::temp_dir().join(format!("termpaper-settings-test-{}", uuid::Uuid::new_v4()));
+        assert_eq!(read_settings_in(&dir).unwrap(), "{}");
+        write_settings_in(&dir, "{\"a\":1}").unwrap();
+        assert_eq!(fs::read_to_string(dir.join("settings.json")).unwrap(), "{\"a\":1}");
+        assert_eq!(read_settings_in(&dir).unwrap(), "{\"a\":1}");
+        assert!(is_safe_relative(SETTINGS_FILE));
+        assert!(resolve_in(&dir, "../settings.json").is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
