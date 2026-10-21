@@ -24,6 +24,8 @@ pub struct PtySession {
     pub owner: crate::session::Owner,
     /// The latest resize applied, by the window's count (see `SessionManager::resize`).
     pub resized: u64,
+    /// The console host its pseudo console runs under (Windows), for the log.
+    pub host: Option<crate::conpty_host::HostProcess>,
 }
 
 /// PowerShell prompt wrapper that prefixes each prompt with OSC 9;9 and the
@@ -134,12 +136,16 @@ pub fn spawn(
     cols: u16,
 ) -> Result<(PtySession, Box<dyn Read + Send>), Box<dyn std::error::Error>> {
     let pty_system = native_pty_system();
-    let pair = pty_system.openpty(PtySize {
-        rows,
-        cols,
-        pixel_width: 0,
-        pixel_height: 0,
-    })?;
+    // The pseudo console starts its host: found here, for the log, even with other spawns under way.
+    let (pair, host) = crate::conpty_host::with_new_host(|| {
+        pty_system.openpty(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+    });
+    let pair = pair?;
 
     // Children inherit our "ignore Ctrl+C" flag. If whatever launched us set it,
     // ConPTY's Ctrl+C would never interrupt programs run from the shell, so clear it.
@@ -168,6 +174,7 @@ pub fn spawn(
             pending_reader: None,
             owner: Default::default(),
             resized: 0,
+            host,
         },
         reader,
     ))
@@ -653,5 +660,49 @@ mod cwd_report_tests {
             return;
         }
         reports_cwd_after_cd(&shell, "cd /mnt/c/Windows\r");
+    }
+}
+
+/// Panes spawned at once (a restored window) each log their own console host.
+#[cfg(all(test, windows))]
+mod spawn_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn concurrent_spawns_each_find_their_own_console_host() {
+        let _serial = crate::session::SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let t0 = Instant::now();
+        let spawns: Vec<_> = (0..6)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    let mut cmd = CommandBuilder::new("cmd.exe");
+                    cmd.args(["/c", "ping -n 30 127.0.0.1 >nul"]);
+                    spawn(cmd, 24, 80).expect("spawn").0
+                })
+            })
+            .collect();
+        let sessions: Vec<PtySession> = spawns.into_iter().map(|s| s.join().unwrap()).collect();
+        let took = t0.elapsed();
+        let hosts: Vec<u32> = sessions.iter().map(|s| s.host.as_ref().expect("no console host found").pid).collect();
+        let mut distinct = hosts.clone();
+        distinct.sort();
+        distinct.dedup();
+        assert_eq!(distinct.len(), hosts.len(), "two spawns found the same host: {hosts:?}");
+        // Well within ConPTY's ~1 s wait for its first query to be answered.
+        assert!(took < Duration::from_millis(800), "6 spawns took {took:?}");
+
+        // Each found its own: the host goes when its session does, and the others stay.
+        for (i, session) in sessions.into_iter().enumerate() {
+            session.killer.kill();
+            drop(session);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while crate::conpty_host::child_hosts().iter().any(|h| h.pid == hosts[i]) {
+                assert!(Instant::now() < deadline, "host {} of session {i} stayed", hosts[i]);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let running: Vec<u32> = crate::conpty_host::child_hosts().iter().map(|h| h.pid).collect();
+            assert!(hosts[i + 1..].iter().all(|h| running.contains(h)), "another session's host went with session {i}");
+        }
     }
 }

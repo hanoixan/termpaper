@@ -299,3 +299,28 @@ fn output_pipeline_throughput() {
         ipc as f64 / out.max(1) as f64,
     );
 }
+
+/// Where a pane's spawn spends its time: the pseudo console (and its host),
+/// the shell, and finding the host for the log.
+#[test]
+#[ignore]
+fn spawn_timings() {
+    use portable_pty::{native_pty_system, PtySize};
+    let _serial = SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    for _ in 0..5 {
+        let t = Instant::now();
+        let before = crate::conpty_host::child_hosts();
+        let snap = t.elapsed();
+        let t = Instant::now();
+        let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let open = t.elapsed();
+        let t = Instant::now();
+        let host = crate::conpty_host::new_host(&before, crate::conpty_host::child_hosts());
+        let snap2 = t.elapsed();
+        let t = Instant::now();
+        let mut child = pair.slave.spawn_command(CommandBuilder::new("cmd.exe")).unwrap();
+        let spawn = t.elapsed();
+        println!("BENCH spawn: snapshot {snap:.1?}, openpty {open:.1?}, host found {:?} in {snap2:.1?}, shell {spawn:.1?}", host.map(|h| h.name));
+        let _ = child.kill();
+    }
+}

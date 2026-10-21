@@ -25,9 +25,28 @@ pub fn is_console_host(name: &str) -> bool {
 }
 
 /// The host in `after` that was not running in `before`: the one a spawn
-/// between the two snapshots created.
+/// between the two snapshots created (with no other spawn under way).
+#[cfg(test)]
 pub fn new_host(before: &[HostProcess], after: Vec<HostProcess>) -> Option<HostProcess> {
     after.into_iter().find(|h| !before.iter().any(|b| b.pid == h.pid))
+}
+
+/// The console hosts running as of the last `with_new_host`: the next one's
+/// new host is the one not among them. The lock is what keeps spawns from
+/// taking each other's host.
+static KNOWN_HOSTS: std::sync::Mutex<Option<Vec<u32>>> = std::sync::Mutex::new(None);
+
+/// Runs `open` (which creates one pseudo console, starting its host) and
+/// finds the host it started. Pseudo consoles are created one at a time
+/// here, so spawns on several threads at once each find their own; the rest
+/// of a spawn (the shell) runs outside.
+pub fn with_new_host<T>(open: impl FnOnce() -> T) -> (T, Option<HostProcess>) {
+    let mut known = KNOWN_HOSTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let before = known.take().unwrap_or_else(|| child_hosts().into_iter().map(|h| h.pid).collect());
+    let out = open();
+    let after = child_hosts();
+    *known = Some(after.iter().map(|h| h.pid).collect());
+    (out, after.into_iter().find(|h| !before.contains(&h.pid)))
 }
 
 /// Startup line: whether the bundled ConPTY files sit beside the exe.

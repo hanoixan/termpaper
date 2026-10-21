@@ -76,29 +76,34 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
 
 /// Spawn a shell. `cwd` is the folder to start in (ignored if it no longer
 /// exists), and `pane_id` is passed to the shell as `TERMPAPER_PANE_ID`.
+/// Async, and the spawn on a blocking thread: the window's main thread never
+/// waits for it, and the panes of a restored window spawn at once (each
+/// still finds its own console host, see `conpty_host::with_new_host`), so
+/// each pane's output starts within ConPTY's wait for its first query.
 #[tauri::command]
-fn create_session(
+async fn create_session(
     window: tauri::WebviewWindow,
-    state: tauri::State<SessionManager>,
+    state: tauri::State<'_, SessionManager>,
     shell: Option<String>,
     cwd: Option<String>,
     pane_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let shell_path = shell.unwrap_or_else(|| shell::detect_shell());
     let session_id = uuid::Uuid::new_v4().to_string();
     let env: Vec<(String, String)> = pane_id
         .map(|id| vec![("TERMPAPER_PANE_ID".to_string(), id)])
         .unwrap_or_default();
 
-    let hosts_before = conpty_host::child_hosts();
-    let (mut session, reader) =
-        pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())?;
+    let (mut session, reader) = tauri::async_runtime::spawn_blocking(move || {
+        let shell_path = shell.unwrap_or_else(|| shell::detect_shell());
+        pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     // A missing OpenConsole.exe or conpty.dll falls back to the inbox conhost
     // without an error; say which host this pane got.
-    let host = conpty_host::new_host(&hosts_before, conpty_host::child_hosts());
     applog::log(&conpty_host::pane_report(
         &session_id,
-        host.as_ref(),
+        session.host.as_ref(),
         conpty_host::loaded_conpty_dll().as_deref(),
     ));
 
