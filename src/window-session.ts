@@ -163,7 +163,9 @@ export class WindowSession {
     if (!layout) return false;
     await applyBounds(layout.bounds);
     await this.restoreTabs(layout);
-    // Only now: had the restore failed, saving under its id would overwrite the saved window.
+    // Only now, and only with a tab built: had the restore failed, saving
+    // under its id would overwrite the saved window.
+    if (this.tabs.tabCount === 0) return false;
     this.id = id;
     return true;
   }
@@ -230,7 +232,9 @@ export class WindowSession {
     try {
       await applyBounds(first.layout.bounds);
       await this.restoreTabs(first.layout);
-      // Only now: had the restore failed, saving under its id would overwrite the saved window.
+      // Only now, and only with a tab built: had the restore failed, saving
+      // under its id would overwrite the saved window (kept for the next start).
+      if (this.tabs.tabCount === 0) return 'fresh';
       this.id = first.layout.id;
     } finally {
       // The other windows open whatever became of this one.

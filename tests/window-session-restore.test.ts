@@ -45,8 +45,10 @@ function save(id: string, activeAt: number, closedAt?: number): void {
   });
 }
 
-function tabs(restore: () => Promise<void>) {
-  return { restoreTabs: vi.fn(restore), tabCount: 0 } as unknown as TabManager;
+/** A tab manager whose restore runs `restore`, then has `built` tabs (0: every tab failed to build). */
+function tabs(restore: () => Promise<void>, built = 1) {
+  const t = { tabCount: 0, restoreTabs: vi.fn(async () => { await restore(); t.tabCount = built; }) };
+  return t as unknown as TabManager;
 }
 
 describe('restoring saved windows', () => {
@@ -83,6 +85,29 @@ describe('restoring saved windows', () => {
     const ok = new WindowSession(tabs(async () => {}), 'fresh-id');
     expect(await ok.restoreOwn('older')).toBe(true);
     expect(ok.id).toBe('older');
+  });
+});
+
+describe('a restore in which no tab could be built', () => {
+  beforeEach(() => {
+    for (const k of Object.keys(files)) delete files[k];
+    opened.length = 0;
+    save('newest', 200);
+    save('older', 100);
+  });
+
+  it('does not take the saved id, so the new tab opened instead does not save over the layout', async () => {
+    const session = new WindowSession(tabs(async () => {}, 0), 'fresh-id');
+    expect(await session.restoreAll()).toBe('fresh');
+    expect(session.id).toBe('fresh-id');
+    expect(files['session/newest.json']).toBeDefined();
+    expect(opened).toEqual(['index.html?restore=older']);
+  });
+
+  it('in a window opened to restore one, reports nothing restored', async () => {
+    const session = new WindowSession(tabs(async () => {}, 0), 'fresh-id');
+    expect(await session.restoreOwn('older')).toBe(false);
+    expect(session.id).toBe('fresh-id');
   });
 });
 
