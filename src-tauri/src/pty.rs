@@ -6,17 +6,21 @@ use tauri::Emitter;
 
 use crate::echo_strip::EchoStripper;
 
+/// Fields drop in order: `pending_reader` before `master`.
 pub struct PtySession {
     pub writer: Box<dyn Write + Send>,
+    /// PTY output reader, held until the frontend has registered the session
+    /// and calls `start_session_output`; anything emitted earlier would be dropped.
+    /// Declared before `master` so it drops first: on older Windows,
+    /// ClosePseudoConsole waits for its output to be read, and an unread
+    /// pipe whose read end is still open would hang it.
+    pub pending_reader: Option<Box<dyn Read + Send>>,
     /// Dropping it closes the pseudo console, which ends the reader.
     pub master: Box<dyn MasterPty + Send>,
     /// Ends the child; usable while the waiter thread holds the child itself.
     pub killer: Killer,
     /// The child, until output starts and the waiter thread takes it.
     pub child: Option<Box<dyn Child + Send + Sync>>,
-    /// PTY output reader, held until the frontend has registered the session
-    /// and calls `start_session_output`; anything emitted earlier would be dropped.
-    pub pending_reader: Option<Box<dyn Read + Send>>,
     /// Opaque frontend description of the pane (id, shell, start folder,
     /// command), kept so a window that adopts this session can recover it.
     pub meta: Option<String>,
