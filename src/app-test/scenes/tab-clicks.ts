@@ -4,7 +4,7 @@
  * reload), and no browser menu opens (it would activate the window, and offers
  * Reload). The check after the scene fails it if the app tried to take the focus.
  */
-import type { SceneResult } from '../../canvas/self-test/index';
+import type { SceneResult } from '../../harness/runner';
 import { evalIn } from '../../harness/input';
 import { Checks, Ctx, newTab, openWindow, SETTLE, sleep, Win, windowLabels } from '../app';
 import { SIDE } from './windows';

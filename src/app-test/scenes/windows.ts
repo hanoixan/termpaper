@@ -4,7 +4,7 @@
  * saved window whose shell is gone restores with a placeholder.
  */
 import { invoke } from '@tauri-apps/api/core';
-import type { SceneResult } from '../../canvas/self-test/index';
+import type { SceneResult } from '../../harness/runner';
 import { crashRenderer, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { Checks, closeWindow, Ctx, logMark, openWindow, waitForLog, Win, windowLabels } from '../app';

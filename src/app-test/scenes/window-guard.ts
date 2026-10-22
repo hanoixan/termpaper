@@ -5,7 +5,7 @@
  * cost that window only.
  */
 import { invoke } from '@tauri-apps/api/core';
-import type { SceneResult } from '../../canvas/self-test/index';
+import type { SceneResult } from '../../harness/runner';
 import { evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, openWindow, SETTLE, sleep, windowLabels, writeFile } from '../app';

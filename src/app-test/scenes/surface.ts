@@ -5,11 +5,11 @@
  * browser-like and still reach a pane's program as terminal keys.
  */
 import { invoke } from '@tauri-apps/api/core';
-import type { SceneResult } from '../../canvas/self-test/index';
+import type { SceneResult } from '../../harness/runner';
 import { cellMetrics } from '../../cell-metrics';
 import { cdp, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, EXAMPLES, newTab, openWindow, SETTLE, sleep, split } from '../app';
+import { Checks, Ctx, examples, newTab, openWindow, SETTLE, sleep, split } from '../app';
 import { frameEvalAll } from '../frames';
 import { SIDE } from './windows';
 import { promptPresetName } from '../../preset-ui';
@@ -66,9 +66,9 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     await asked;
     // Line feed content (calc) and a canvas page (paint): the page's runtime keeps the engine's menu off.
     await split(ctx, 0, 'vertical');
-    await w.run(0, `python ${EXAMPLES}\\calc.py`);
+    await w.run(0, `python ${examples()}\\calc.py`);
     const frame = await until(() => leaf.container.querySelector('iframe'), 'the calculator', 20000, 50);
-    await w.run(1, `python ${EXAMPLES}\\canvas\\paint.py`);
+    await w.run(1, `python ${examples()}\\canvas\\paint.py`);
     const paintLeaf = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[1];
     await w.waitForBuffer(1, /^\.{60}$/m, 20000);
     await until(() => paintLeaf.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50);

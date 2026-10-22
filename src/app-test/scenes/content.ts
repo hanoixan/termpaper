@@ -3,12 +3,12 @@
  * and into a canvas page (paint), and files dropped on content (drop_demo).
  */
 import { invoke } from '@tauri-apps/api/core';
-import type { SceneResult } from '../../canvas/self-test/index';
+import type { SceneResult } from '../../harness/runner';
 import type { ViewLeaf } from '../../split-view';
 import { cellMetrics } from '../../cell-metrics';
 import { chordEvents, textEvents } from '../../harness/events';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, EXAMPLES, newTab, split, writeFile } from '../app';
+import { Checks, Ctx, examples, newTab, split, writeFile } from '../app';
 import { elementInFrame, frameEval, frameEvalAll, frameKeys } from '../frames';
 
 const leafOf = (ctx: Ctx, pane = 0): ViewLeaf => ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[pane];
@@ -29,7 +29,7 @@ export async function clickCalc(ctx: Ctx): Promise<SceneResult> {
   await newTab(ctx);
   const w = ctx.main;
   const leaf = leafOf(ctx);
-  await w.run(0, `python ${EXAMPLES}\\calc.py`);
+  await w.run(0, `python ${examples()}\\calc.py`);
   const frame = await c.step('the calculator shows', () => contentFrame(leaf, '.calc'));
   if (!frame) return c.result();
   const button = async (key: string) => {
@@ -55,7 +55,7 @@ export async function clickEdit(ctx: Ctx): Promise<SceneResult> {
   await newTab(ctx);
   const w = ctx.main;
   const leaf = leafOf(ctx);
-  await w.run(0, `python ${EXAMPLES}\\edit.py "${file}"`);
+  await w.run(0, `python ${examples()}\\edit.py "${file}"`);
   const frame = await c.step('the editor shows', () => contentFrame(leaf, '#content'));
   if (!frame) return c.result();
   const content = await elementInFrame(null, frame.getBoundingClientRect(), '#content');
@@ -79,7 +79,7 @@ export async function clickPaint(ctx: Ctx): Promise<SceneResult> {
   await newTab(ctx);
   const w = ctx.main;
   const leaf = leafOf(ctx);
-  await w.run(0, `python ${EXAMPLES}\\canvas\\paint.py --mouse`);
+  await w.run(0, `python ${examples()}\\canvas\\paint.py --mouse`);
   await c.step('the picture shows', () => w.waitForBuffer(0, /^\.{60}$/m, 20000));
   await until(() => leaf.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50).catch(() => null);
   const t = leaf.terminal;
@@ -127,7 +127,7 @@ export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
   await newTab(ctx);
   const w = ctx.main;
   const leaf = leafOf(ctx);
-  await w.run(0, `python ${EXAMPLES}\\drop_demo.py`);
+  await w.run(0, `python ${examples()}\\drop_demo.py`);
   const frame = await c.step('the drop area shows', () => contentFrame(leaf, '#out'));
   if (!frame) return c.result();
   const r = frame.getBoundingClientRect();
@@ -185,7 +185,7 @@ export async function canvasDrop(ctx: Ctx): Promise<SceneResult> {
   await newTab(ctx);
   const w = ctx.main;
   const leaf = leafOf(ctx);
-  await w.run(0, `python "${program}" "${EXAMPLES}\\canvas"`);
+  await w.run(0, `python "${program}" "${examples()}\\canvas"`);
   await c.step('the picture shows', () => w.waitForBuffer(0, /^#{30}$/m, 20000));
   await until(() => leaf.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50).catch(() => null);
   const t = leaf.terminal;

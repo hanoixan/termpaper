@@ -4,7 +4,7 @@
  * output, a minimized window keeping pace with a build, a file holding an
  * unterminated protocol message, and many tabs against the WebGL budget.
  */
-import type { SceneResult } from '../../canvas/self-test/index';
+import type { SceneResult } from '../../harness/runner';
 import type { ViewLeaf } from '../../split-view';
 import { MAX_LIVE_CONTEXTS } from '../../pane-renderer';
 import { centerOf } from '../../harness/events';

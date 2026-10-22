@@ -3,7 +3,7 @@
  * into a program that doesn't read shows the progress strip after 1 s, and
  * Esc or Ctrl+C cuts it; Esc :w in vim right after a paste saves the file.
  */
-import type { SceneResult } from '../../canvas/self-test/index';
+import type { SceneResult } from '../../harness/runner';
 import type { ViewLeaf } from '../../split-view';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, newTab } from '../app';

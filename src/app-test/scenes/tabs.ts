@@ -6,7 +6,7 @@
  * the main window; points outside it carry their screen coordinates.
  */
 import { invoke } from '@tauri-apps/api/core';
-import type { SceneResult } from '../../canvas/self-test/index';
+import type { SceneResult } from '../../harness/runner';
 import { centerOf, toClient } from '../../harness/events';
 import type { Point } from '../../harness/events';
 import { evalIn } from '../../harness/input';

@@ -4,7 +4,7 @@
  * looked for afterwards.
  */
 import { invoke } from '@tauri-apps/api/core';
-import type { SceneResult } from '../../canvas/self-test/index';
+import type { SceneResult } from '../../harness/runner';
 import { Checks, Ctx, openWindow, writeFile } from '../app';
 import { evalIn } from '../../harness/input';
 import { sessions, SIDE } from './windows';

@@ -2,8 +2,8 @@
  * Typing: keys reach a shell and the example programs, and Ctrl+A alone
  * reaches a program as a key (sub-project D backlog: the lone SOH rule).
  */
-import type { SceneResult } from '../../canvas/self-test/index';
-import { Checks, Ctx, EXAMPLES, newTab, SETTLE, sleep } from '../app';
+import type { SceneResult } from '../../harness/runner';
+import { Checks, Ctx, examples, newTab, SETTLE, sleep } from '../app';
 import { until } from '../../harness/wait';
 
 /** Keys typed one by one, and Ctrl+A alone, in cmd.exe. */
@@ -61,5 +61,5 @@ async function ctrlAIn(ctx: Ctx, name: string, command: string): Promise<SceneRe
   return c.result();
 }
 
-export const ctrlAPython = (ctx: Ctx) => ctrlAIn(ctx, 'ctrlAPython', `python ${EXAMPLES}\\rogue.py`);
-export const ctrlAC = (ctx: Ctx) => ctrlAIn(ctx, 'ctrlAC', `${EXAMPLES}\\c\\out\\rogue.exe`);
+export const ctrlAPython = (ctx: Ctx) => ctrlAIn(ctx, 'ctrlAPython', `python ${examples()}\\rogue.py`);
+export const ctrlAC = (ctx: Ctx) => ctrlAIn(ctx, 'ctrlAC', `${examples()}\\c\\out\\rogue.exe`);

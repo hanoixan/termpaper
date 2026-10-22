@@ -15,19 +15,26 @@ import type { TabManager } from '../tab-manager';
 import { newWindowOptions } from '../window-options';
 import { evalIn, Input } from '../harness/input';
 import { until } from '../harness/wait';
-import type { SceneResult } from '../canvas/self-test/index';
+import type { SceneResult } from '../harness/runner';
 import type { PaneInfo, Probe, TabInfo } from './probe';
 
 export const CMD = 'C:\\Windows\\System32\\cmd.exe';
 
-/**
- * The examples folder (the repository's, TERMPAPER_SELFTEST_ROOT, which scripts/self-test.ps1 sets); set at
- * the run's start. Shells do not get the run's own variables, so scenes name the folder themselves.
- */
-export let EXAMPLES = 'examples';
+let repositoryRoot: string | null = null;
 
+/** The repository the run tests (TERMPAPER_SELFTEST_ROOT, which scripts/self-test.ps1 sets); set at the run's start. */
 export function setRepositoryRoot(root: string | null): void {
-  if (root) EXAMPLES = `${root}\\examples`;
+  repositoryRoot = root && root.trim() ? root.trim() : null;
+}
+
+/**
+ * The examples folder, as an absolute path: shells do not get the run's own variables, and start in the
+ * home folder, so scenes name it themselves. Without the repository's root a scene that needs it fails,
+ * saying why, rather than look for the examples wherever its shell happens to be.
+ */
+export function examples(): string {
+  if (!repositoryRoot) throw new Error('TERMPAPER_SELFTEST_ROOT is not set: run the app suite through scripts/self-test.ps1');
+  return `${repositoryRoot}\\examples`;
 }
 
 /** Where the main window sits for the run (logical pixels): clear of the windows scenes open to its right. */
