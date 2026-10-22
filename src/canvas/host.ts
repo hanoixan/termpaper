@@ -2,6 +2,7 @@ import type { Rect } from '../audio/speaker';
 import type { Lifetime } from '../protocol/pane-protocol';
 import type { CanvasRef } from './registry';
 import { isReserved } from '../protocol/channel';
+import { FROZEN_BYTES } from '../protocol/limits';
 
 export type CanvasState = 'live' | 'frozen' | 'discarded';
 /** Why a canvas froze (RFC 9.8). `limit` and `closed` are the terminal's own decisions. */
@@ -51,10 +52,10 @@ export interface HostEvents {
   vanished?(record: CanvasRecord): void;
 }
 
-/** RFC 9.8: at least 8 live canvases per pane. */
+/** RFC 3.8: live canvases per pane, until the live-page ledger (live-pages.ts) takes over. */
 export const LIVE_CANVASES = 8;
-/** Frozen images per pane, counted as w × h × 4 (spec 4.4). */
-export const FROZEN_BYTES = 256 * 1024 * 1024;
+/** Frozen images per pane, counted as w × h × 4 (spec 4.4, RFC 3.8). */
+export { FROZEN_BYTES } from '../protocol/limits';
 /**
  * How long a canvas frozen before its first frame waits for one. A program
  * that draws once and exits ends its scope before the page has loaded and

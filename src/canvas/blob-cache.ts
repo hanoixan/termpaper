@@ -4,9 +4,10 @@
  * A blob delivered to a live page under a name is pinned and never evicted;
  * past the budget, unpinned blobs go least recently used first.
  */
+import { BLOB_BUDGET } from '../protocol/limits';
 
-/** Per pane (spec 1.5). */
-export const BLOB_BUDGET = 512 * 1024 * 1024;
+/** Per pane (spec 1.5, RFC 3.8). */
+export { BLOB_BUDGET } from '../protocol/limits';
 /** Hashes listed in an sr's bh at most: a terminal MAY leave some out (spec 1.2). 2048 × 23 characters
     keeps the sr inside the 65,536 bytes a client must accept (RFC 3.5). */
 export const MAX_LISTED = 2048;

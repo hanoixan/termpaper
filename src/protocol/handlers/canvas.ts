@@ -6,6 +6,7 @@ import type { DrawPen } from '../../canvas/types';
 import { PROMPT_MARKS } from '../../collapse';
 import { DecodedMessage, Handler, HandlerContext, parseLifetime, scopeK } from '../pane-protocol';
 import { fromProgram, isReserved, sendError } from '../channel';
+import { DRAW_RECT_ROWS, MAX_CANVAS_SIZE } from '../limits';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
 
@@ -41,13 +42,8 @@ interface Owner {
   v: number;
 }
 
-/**
- * The tallest `dr` drawn, when the screen is shorter (RFC appendix B.1). A `dr`
- * prints rows × cols cells at once on the UI thread, so its size is bounded:
- * no wider than the screen, and no taller than the screen or this, whichever
- * is more, so a picture taller than the screen can still scroll through it.
- */
-export const DRAW_RECT_ROWS = 1000;
+/** The tallest `dr` drawn when the screen is shorter (RFC 9.5, 3.8). */
+export { DRAW_RECT_ROWS } from '../limits';
 
 /** Freezes the terminal decides on, which it reports to the program with e (RFC 7.3). */
 const TERMINAL_FREEZES = new Set<FreezeReason>(['limit', 'closed']);
@@ -193,8 +189,8 @@ export class CanvasHandler implements Handler {
 
   private define(msg: DecodedMessage, scope: Scope, id: number): void {
     const v = decimal(msg.keys.get('v'), 0, 65535);
-    const w = msg.keys.has('w') ? decimal(msg.keys.get('w'), 1, 4096) : undefined;
-    const h = msg.keys.has('h') ? decimal(msg.keys.get('h'), 1, 4096) : undefined;
+    const w = msg.keys.has('w') ? decimal(msg.keys.get('w'), 1, MAX_CANVAS_SIZE) : undefined;
+    const h = msg.keys.has('h') ? decimal(msg.keys.get('h'), 1, MAX_CANVAS_SIZE) : undefined;
     if (v === undefined || msg.data === null) return;
     if ((msg.keys.has('w') && w === undefined) || (msg.keys.has('h') && h === undefined)) return;
     const html = new TextDecoder().decode(msg.data);
@@ -258,7 +254,7 @@ export class CanvasHandler implements Handler {
     // RFC 9.5: a dr whose t is undefined is ignored; there is no size to draw.
     if (!def || !offset) return;
     const { rows, cols } = def;
-    // Too big to draw at once: ignored as a whole, like a malformed message (RFC appendix B.1).
+    // Too big to draw at once: ignored as a whole, like a malformed message (RFC 9.5).
     if (rows > Math.max(this.terminal.rows, DRAW_RECT_ROWS) || cols > this.terminal.cols) return;
     const pen = this.registry.pen(id, def.id, offset as [number, number])!;
     this.atStream(() => {

@@ -1,11 +1,12 @@
-import { inputWire, KeyValue, MAX_MESSAGE, Message, OUTPUT_FRAME_BYTES } from './wire';
+import { ASSEMBLED_BYTES, BLOB_BYTES, MAX_MESSAGE, PART_TIMEOUT_MS } from './limits';
+import { inputWire, KeyValue, Message, OUTPUT_FRAME_BYTES } from './wire';
 
-/** Fixed limits (RFC 3.5) and the multipart timeout (RFC 3.6). */
+/** Fixed limits (RFC 3.5, 3.8) and the multipart timeout (RFC 3.6), from limits.ts. */
 export const LIMITS = {
   part: MAX_MESSAGE,
-  assembled: 10 * 1024 * 1024,
-  blob: 256 * 1024 * 1024,
-  timeoutMs: 10_000,
+  assembled: ASSEMBLED_BYTES,
+  blob: BLOB_BYTES,
+  timeoutMs: PART_TIMEOUT_MS,
 } as const;
 
 export { INPUT_FRAME_BYTES, OUTPUT_FRAME_BYTES } from './wire';

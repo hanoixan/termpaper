@@ -1,4 +1,5 @@
 import type { DrawMask, DrawPen, Scale } from './types';
+import { MAX_TEXTURES } from '../protocol/limits';
 
 /** What the registry needs of a canvas. The canvas host's records satisfy it. */
 export interface CanvasRef {
@@ -62,8 +63,8 @@ export interface TextureDef<C extends CanvasRef> {
   grid: Grid;
 }
 
-/** RFC 9.8: at least 4096 texture definitions per pane. */
-export const MAX_TEXTURES = 4096;
+/** RFC 3.8: texture definitions per pane, across scopes. */
+export { MAX_TEXTURES } from '../protocol/limits';
 
 const key = (scope: number, t: number) => `${scope}:${t}`;
 const ANY: DrawMask = { kind: 'any' };

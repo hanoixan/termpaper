@@ -14,7 +14,7 @@ export interface Message {
 }
 
 /** The longest message, framing included (RFC 3.5), and the framing around a body in each direction. */
-export const MAX_MESSAGE = 65536;
+export { MAX_MESSAGE } from './limits';
 /** ESC ] 1338 ; ... BEL (ESC \ is a byte longer: the output parser drops a full body so ended). */
 export const OUTPUT_FRAME_BYTES = '\x1b]1338;'.length + 1;
 /** SOH 1338; ... BEL. */
