@@ -6,7 +6,7 @@ import { LOAD_WAIT_MS } from '../../freeze/policy';
 import { savedPicture, type Size, type Still, stillPicture } from '../../freeze/still';
 import { SegmentManager } from '../../segment-manager';
 import { LINE_FEED_RUNTIME } from '../page-runtime';
-import { fromPage, fromProgram } from '../channel';
+import { fromPage, fromProgram, sendError } from '../channel';
 import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scopeK } from '../pane-protocol';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
@@ -217,7 +217,8 @@ export class LineFeedHandler implements Handler {
 
   private sendX(item: ContentItem, message: { name: string; data: unknown }): void {
     if (!item.scope) return;
-    this.ctx.send('x', [['k', scopeK(item.scope)], ['i', String(item.index)]], encodeBase64Utf8(JSON.stringify(message)), item.scope);
+    const sent = this.ctx.send('x', [['k', scopeK(item.scope)], ['i', String(item.index)]], encodeBase64Utf8(JSON.stringify(message)), item.scope);
+    if (!sent) item.element?.contentWindow?.postMessage(sendError(message.name, this.ctx.isLive(item.scope)), '*');
   }
 
   private transmit(item: ContentItem, data: Uint8Array | null): void {

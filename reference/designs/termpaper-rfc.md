@@ -1031,7 +1031,7 @@ The protocol works through SSH, so whatever the terminal tells a program, or let
 - **Privacy exception.** A terminal supports every key (5.3), but to protect the user's privacy it MAY leave `wh`, `ww`, `cw`, `ch` and `dpr` out of `mr`, round them, or give them only once consent is `y`. This is the one exception to 5.1 and 5.3: an `mr` without them still means the whole protocol is supported, not that those keys are. Programs MUST lay out without them (from `r` and `c`, or with defaults) when they are missing.
 - Termpaper answers every valid `mq` with every key asked for, whatever the consent, so that programs can lay out their fallback text; `ms` updates go only to a live handshake scope (5.4).
 
-**Dropped files (`drop`).** A file the user drags onto a page is read by the page and sent to its program as `x` (`drop` in B.3, Base64, up to 10 MB per file). The program may run on another machine, so dropping a file on its page uploads the file there.
+**Dropped files (`drop`).** A file the user drags onto a page is read by the page and sent to its program as `x` (`drop` in B.3, Base64, up to 7.5 MiB less 4 KiB per file, so that the `x` carrying it fits the 10 MiB of 3.5). The program may run on another machine, so dropping a file on its page uploads the file there.
 - A terminal MUST NOT give a page any local file except one the user dropped on it, and MUST NOT let a page read files any other way. Termpaper relies on the sandbox and content policy (11) and the webview's drag and drop for both.
 - A dropped file reaches a program only through a live handshake scope (7.1). In an output-only scope the page reads the file but has nowhere to send it (no channel, no network).
 - Terminals SHOULD make clear, before or on the drop, that the file goes to the program, and where the program runs when they know it.
@@ -1170,19 +1170,20 @@ The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
 | Member | Behaviour |
 |---|---|
 | `send(name, data)` | Posts `{name, data}` to the terminal, which relays it as `x` while the item's scope is live (`src/protocol/handlers/line-feed.ts`) |
-| `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name. `blob` is reserved for the runtime's own event (canvas pages, below), kept in a separate listener list: a program's `x` named `blob` reaches no listener, in any page |
+| `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name. `blob` and `send-error` are reserved for the runtime's own events, kept in a separate listener list: a program's `x` of either name reaches no listener, in any page. `send-error` hears `{name, error}` when a message the page sent could not go to its program: too large for an `x` (over 10 MiB decoded), or its scope has ended (the terminal posts `_send_error`, and logs it) |
 | `trapEscape(enabled)` | When on (the default), Escape returns keyboard focus to the terminal |
 
 Events the terminal itself sends to the program:
 - `loaded`, when the frame has loaded (`src/protocol/handlers/line-feed.ts`);
-- `drop`, with `{name, size, type, data}` (Base64, up to 10 MB per file), when a file is dropped on the content.
+- `drop`, with `{name, size, type, data}` (Base64), when a file is dropped on the content. A file is sent if it is at most 7.5 MiB less 4 KiB (`MAX_DROP_BYTES`): Base64 inside JSON inside an `x`, it then decodes to under the 10 MiB an `x` may carry (3.5). A larger file is not sent.
 
 Internal messages, all with names beginning with `_`, are never relayed:
 - `_focus_release`;
 - `_nav_key` (Alt+arrows, Alt+F11);
 - `_render` and `_render_result` (line feed content, below);
 - `_click`, the press that gave line feed content the keyboard (above);
-- `_drop`, files dropped on the shield over line feed content, which the runtime reads and sends as `drop`, as it does a drop on the page itself.
+- `_drop`, files dropped on the shield over line feed content, which the runtime reads and sends as `drop`, as it does a drop on the page itself;
+- `_send_error`, to the page, heard as `send-error` (above).
 
 **Freezing line feed content.** When `l=f` content ends, Termpaper makes its still by the method the "Frozen Content Capture" setting picks (the last item in Settings), and falls back to the other. Content that has not loaded yet is given 2 seconds to load first.
 - **Page render**, the default on every platform. The frame's runtime copies its document as it looks (canvases and videos as images, form values, the properties animations are moving), lays it out at the content's size in an SVG `<foreignObject>`, rasterizes it with alpha at the window's device pixel ratio, and answers `_render_result` with an `ImageBitmap`. Every WebGL context in line feed content keeps its drawing buffer (`preserveDrawingBuffer`), so an idle one is copied too. It misses external or cross-origin images and fonts, shadow DOM, nested frames, inner scroll positions and `:hover`/`:focus` state. An upscaled video can differ by about 1% from the screen, since the compositor scales video from YUV. A runtime that does not answer within 2 seconds has failed.

@@ -38,3 +38,13 @@ function named(value: unknown): ChannelMessage | null {
   if (typeof name !== 'string' || isReserved(name)) return null;
   return { name, data };
 }
+
+/**
+ * What a page is told (`_send_error`, heard as termpaper.on('send-error')) when a message it sent could not
+ * go to its program: too large for an x (RFC 3.5, 7.2), or its scope has ended. Logged too.
+ */
+export function sendError(name: string, live: boolean): { name: '_send_error'; data: { name: string; error: string } } {
+  const error = live ? 'too large: an x carries at most 10 MiB (RFC 3.5)' : 'the program is no longer listening';
+  console.warn(`[1338] page message ${JSON.stringify(name)} not sent: ${error}`);
+  return { name: '_send_error', data: { name, error } };
+}

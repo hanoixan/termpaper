@@ -62,3 +62,18 @@ describe('messages from canvas pages (spec 3.3, 4.3)', () => {
     expect(t.relayed()).toEqual([]);
   });
 });
+
+describe('a page message that cannot be sent (RFC 7.2)', () => {
+  it('is reported to the page as _send_error, and logged', () => {
+    const { ctx } = fakeContext([]); // the scope is gone: every send fails
+    const { factory, pages } = fakeFactory();
+    const notify = { frame: vi.fn(), changed: vi.fn(), frozen: vi.fn(), focusRelease: vi.fn() };
+    const handler = new CanvasHandler(fakeTerminal(), ctx, factory, document.createElement('div'), notify);
+    handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fromPage(pages[0], 'click', 1);
+    expect(pages[0].posted).toContainEqual({ name: '_send_error', data: expect.objectContaining({ name: 'click' }) });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});

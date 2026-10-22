@@ -44,7 +44,7 @@ function setup(options: LineFeedOptions = {}) {
   const collapse = { mark: vi.fn() };
   const handler = new LineFeedHandler(segments, ctx, undefined, { freeze, picture, collapse, ...options });
   const frames = () => [...root.querySelectorAll('iframe')] as HTMLIFrameElement[];
-  return { term, root, segments, handler, sent, frames, freeze, picture, collapse };
+  return { term, root, segments, handler, sent, frames, freeze, picture, collapse, ctx };
 }
 
 const load = (frame: HTMLIFrameElement) => frame.dispatchEvent(new Event('load'));
@@ -124,6 +124,19 @@ describe('LineFeedHandler', () => {
     }
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_nav_key' }, source: a.contentWindow }));
     expect(t.sent).toEqual([{ cmd: 'x', keys: [['k', '1'], ['i', '0']], payload: btoa('{"name":"click","data":1}') }]);
+  });
+
+  it('tells the page, and logs, when its message cannot be sent (too large, RFC 3.5, 7.2)', () => {
+    const t = setup();
+    t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
+    const [frame] = t.frames();
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(t.ctx.send).mockReturnValueOnce(false);
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: 'drop', data: {} }, source: frame.contentWindow }));
+    expect(post).toHaveBeenCalledWith({ name: '_send_error', data: expect.objectContaining({ name: 'drop' }) }, '*');
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('never takes the keyboard when content loads; a click or a key moving to it does (RFC 11)', () => {

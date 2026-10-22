@@ -3,6 +3,9 @@ import { Clock, DecodedMessage, Handler, PaneIO, PaneProtocol, scopeK } from '..
 import { Consent, Scope, ShortIdSource } from '../../src/protocol/scopes';
 import { countingShortIds } from '../../src/protocol/scopes';
 import { OscParser } from '../../src/protocol/stream';
+import { inputParts } from '../../src/protocol/multipart';
+import { MAX_DROP_BYTES } from '../../src/protocol/page-runtime';
+import { encodeBase64Utf8 } from '../../src/protocol/wire';
 import { loadVectors } from './vectors';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -497,5 +500,17 @@ describe('PaneProtocol: input messages over 64 KiB go in parts (RFC 3.6)', () =>
     t.replies();
     t.p.send('x', [['k', '1'], ['i', '0']], 'e30=', t.p.scopes.find('1')!);
     expect(t.replies()).toEqual(['x;k=1;i=0:e30=']);
+  });
+});
+
+describe('a dropped file fits an x (RFC 3.5, B.3)', () => {
+  const dropX = (bytes: number) => encodeBase64Utf8(JSON.stringify({
+    name: 'drop',
+    data: { name: '\u00e9'.repeat(255), size: bytes, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', data: 'A'.repeat(4 * Math.ceil(bytes / 3)) },
+  }));
+
+  it('sends the largest file a page takes, and would refuse one the old 10 MB limit let through', () => {
+    expect(inputParts('x', [['k', '1'], ['i', '0']], dropX(MAX_DROP_BYTES))).not.toBeNull();
+    expect(inputParts('x', [['k', '1'], ['i', '0']], dropX(10 * 1024 * 1024))).toBeNull();
   });
 });

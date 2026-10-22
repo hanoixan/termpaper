@@ -1,9 +1,15 @@
+/**
+ * The largest file a page sends as a drop: its x (the file Base64 in JSON, 4/3 of it) must fit the 10 MiB an
+ * x may carry (RFC 3.5), with 4 KiB to spare for the name, type and size.
+ */
+export const MAX_DROP_BYTES = 7.5 * 1024 * 1024 - 4096;
+
 const BASE_RUNTIME = `
 window.termpaper = (() => {
   // Messages from the terminal (the program's x, and internal ones), by name.
   const listeners = {};
-  // The runtime's own events (blob): kept apart, so a program's x of the same name never reaches them.
-  const RUNTIME_EVENTS = ['blob'];
+  // The runtime's own events (blob, send-error): kept apart, so a program's x of the same name never reaches them.
+  const RUNTIME_EVENTS = ['blob', 'send-error'];
   const runtime = {};
   const mapFor = (name) => (RUNTIME_EVENTS.includes(name) ? runtime : listeners);
   let escapeTrapped = true;
@@ -12,6 +18,11 @@ window.termpaper = (() => {
     // Only the terminal speaks to the page; another page could post here too.
     if (event.source !== window.parent) return;
     const { name, data } = event.data || {};
+    if (name === '_send_error') {
+      // A message this page sent did not reach its program (too large, or the program has ended).
+      (runtime['send-error'] || []).slice().forEach((cb) => cb(data));
+      return;
+    }
     if (name && listeners[name]) {
       listeners[name].forEach(cb => cb(data));
     }
@@ -36,7 +47,8 @@ window.termpaper = (() => {
   });
 
   // Drag-and-drop file support
-  var MAX_DROP_SIZE = 10 * 1024 * 1024; // 10 MB
+  // Base64 in JSON in an x, which is Base64 again: 4/3 of the file must fit an x's 10 MiB (RFC 3.5).
+  var MAX_DROP_SIZE = ${MAX_DROP_BYTES};
 
   document.addEventListener('dragover', function(e) {
     e.preventDefault();

@@ -154,3 +154,17 @@ describe('frame errors (spec 4.3)', () => {
     }
   });
 });
+
+describe('termpaper.on("send-error") (RFC 7.2)', () => {
+  let r: RuntimeFrame;
+  afterEach(() => r.dispose());
+
+  it('tells the page a message it sent could not reach its program; a program cannot forge it', () => {
+    r = runtimeFrame();
+    const heard: unknown[] = [];
+    r.api.on('send-error', (d: unknown) => heard.push(d));
+    r.send('send-error', { name: 'forged' }); // an x of that name from the program
+    r.send('_send_error', { name: 'drop', error: 'too large' });
+    expect(heard).toEqual([{ name: 'drop', error: 'too large' }]);
+  });
+});

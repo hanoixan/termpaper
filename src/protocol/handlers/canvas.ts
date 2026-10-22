@@ -5,7 +5,7 @@ import { TextureKeys, TextureRegistry } from '../../canvas/registry';
 import type { DrawPen } from '../../canvas/types';
 import { PROMPT_MARKS } from '../../collapse';
 import { DecodedMessage, Handler, HandlerContext, parseLifetime, scopeK } from '../pane-protocol';
-import { fromProgram, isReserved } from '../channel';
+import { fromProgram, isReserved, sendError } from '../channel';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
 
@@ -367,7 +367,9 @@ export class CanvasHandler implements Handler {
     // The host keeps reserved names to itself; checked here too, as every x to a program is (RFC 7.2).
     if (!owner || isReserved(name)) return;
     const payload = encodeBase64Utf8(JSON.stringify({ name, data }));
-    this.ctx.send('x', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], payload, owner.scope);
+    if (!this.ctx.send('x', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], payload, owner.scope)) {
+      this.host.post(record, sendError(name, this.ctx.isLive(owner.scope)));
+    }
   }
 
   /** frame-error (spec 4.3): once per distinct error per canvas, for at most MAX_FRAME_ERRORS distinct errors,
