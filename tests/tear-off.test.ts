@@ -53,7 +53,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 import { Terminal } from '@xterm/headless';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { TabManager } from '../src/tab-manager';
-import { carryPane, liveSessions, parseTearOff, serializeForMove } from '../src/tear-off';
+import { carriedOptions, carryPane, liveSessions, parseTearOff, serializeForMove } from '../src/tear-off';
 import type { TearOffPayload } from '../src/tear-off';
 import { SplitViewTree, disposeLeafParts, leafStartup } from '../src/split-view';
 import { paneExited, hasExited } from '../src/process-exit';
@@ -111,6 +111,23 @@ describe('a torn-off tab\'s payload', () => {
     expect([fresh.buffer.active.cursorX, fresh.buffer.active.cursorY]).toEqual([old.buffer.active.cursorX, old.buffer.active.cursorY]);
   });
 
+  it('carries a pane\'s size, so its new window parses its buffer at the size its shell had', () => {
+    const leaf = {
+      paneId: 'p8', sessionId: 'sized-session', terminal: { cols: 64, rows: 40 },
+      serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [] }, protocol: { userConsent: () => null },
+    };
+    const pane = carryPane(leaf);
+    expect(pane.size).toEqual({ cols: 64, rows: 40 });
+    const p = payload();
+    p.panes.s1.size = { cols: 64, rows: 40 };
+    expect(parseTearOff(JSON.stringify(p))!.panes.s1.size).toEqual({ cols: 64, rows: 40 });
+    // A size that is not one is dropped, not used.
+    const bad = JSON.parse(JSON.stringify(p));
+    bad.panes.s1.size = { cols: -3, rows: 'x' };
+    expect(parseTearOff(JSON.stringify(bad))!.panes.s1.size).toBeUndefined();
+    expect(carriedOptions({ ...pane })).toMatchObject({ carriedScrollback: 'buffer', carriedSize: { cols: 64, rows: 40 } });
+  });
+
   it('marks a pane kept after a nonzero exit as exited, with its code and notice', () => {
     const leaf = {
       paneId: 'p9', sessionId: 'exited-session',
@@ -134,6 +151,29 @@ describe('a pane whose process exited', () => {
 describe('a carried pane, opened in its new window', () => {
   it('shows its buffer as it was, then takes its session\'s held and live output', () => {
     expect(leafStartup({ carriedScrollback: 'buf' })).toEqual({ write: ['buf'], startOutput: true });
+  });
+
+  it('is parsed at its old size first, when that came with it', () => {
+    expect(leafStartup({ carriedScrollback: 'buf', carriedSize: { cols: 64, rows: 40 } })).toEqual({ write: ['buf'], startOutput: true, size: { cols: 64, rows: 40 } });
+  });
+
+  it('shows the same text, at the new size, as the pane it was would have after the same resize', async () => {
+    const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
+    const text = (t: Terminal) => Array.from({ length: t.buffer.active.length }, (_, i) => t.buffer.active.getLine(i)!.translateToString(true)).join('\n').trimEnd();
+    const lines = Array.from({ length: 12 }, (_, i) => `line ${i} ${'x'.repeat(50)}`).join('\r\n') + '\r\nC:\\Users\\Sean>';
+    const old = new Terminal({ cols: 64, rows: 10, allowProposedApi: true });
+    const serializer = new SerializeAddon();
+    old.loadAddon(serializer as never);
+    await write(old, lines);
+    const carried = serializeForMove(serializer)!;
+    old.resize(45, 8);
+    // Its new window: the old size, the buffer, then the new size, as a live pane resizes.
+    const fresh = new Terminal({ cols: 80, rows: 24, allowProposedApi: true });
+    fresh.resize(64, 10);
+    await write(fresh, carried);
+    fresh.resize(45, 8);
+    expect(text(fresh)).toEqual(text(old));
+    expect([fresh.buffer.active.cursorX, fresh.buffer.active.cursorY]).toEqual([old.buffer.active.cursorX, old.buffer.active.cursorY]);
   });
 
   it('kept after a nonzero exit shows its buffer, notice included, and has no output to take', () => {

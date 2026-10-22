@@ -115,6 +115,8 @@ export interface LeafOptions {
   consent?: 'y' | 'n' | null;
   /** A pane torn off from another window: its buffer, written back as it was (no restored marker). */
   carriedScrollback?: string | null;
+  /** The torn-off pane's size, which its buffer is parsed at before the pane takes its new size. */
+  carriedSize?: { cols: number; rows: number };
   /** A pane torn off after its process exited: it has no session; `notice` shows if its buffer did not come. */
   exited?: { code: number | null; notice: string };
   /** The pane's shell failed to start: a placeholder saying so, where Enter starts the default shell. */
@@ -149,13 +151,19 @@ export async function spawnSession(shell: string | null, pane: PaneSpawn): Promi
  * held while it moved, then live output). A placeholder or an exited pane
  * has no session to start.
  */
-export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrollback' | 'failed' | 'exited'>): { write: string[]; startOutput: boolean } {
+export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrollback' | 'carriedSize' | 'failed' | 'exited'>): {
+  write: string[];
+  startOutput: boolean;
+  /** The size to parse `write` at first (a carried buffer's), then the pane fits its place. */
+  size?: { cols: number; rows: number };
+} {
   const write: string[] = [];
   if (opts.carriedScrollback) write.push(opts.carriedScrollback);
   else if (opts.scrollback) write.push(restoredScrollback(opts.scrollback));
   if (opts.failed) write.push(failedPaneNotice(opts.failed.shell, opts.failed.error));
   else if (opts.exited && !opts.carriedScrollback) write.push(opts.exited.notice);
-  return { write, startOutput: !opts.failed && !opts.exited };
+  const startOutput = !opts.failed && !opts.exited;
+  return opts.carriedScrollback && opts.carriedSize ? { write, startOutput, size: opts.carriedSize } : { write, startOutput };
 }
 
 /**
@@ -374,7 +382,7 @@ export class SplitViewTree {
     // leafRef is assigned after the leaf object is constructed below.
     let leafRef: ViewLeaf | null = null;
     const hasBackgroundImage = !!getSettings().backgroundImagePath;
-    const { terminal, renderer, fit } = createTerminal(
+    const { terminal, renderer, fit, holdFit } = createTerminal(
       xtermContainer,
       (e) => {
         if (leafRef) return this.handleKeyAccelerator(e, leafRef);
@@ -701,11 +709,18 @@ export class SplitViewTree {
     this._focusedLeaf = leaf;
     this.callbacks.onLeafCreated(leaf);
 
+    const startup = leafStartup(opts);
+    if (startup.size) {
+      // A torn-off pane: its buffer is parsed at the size its pseudo console has, then the pane fits
+      // its new place, so both reflow alike, as for a live resize.
+      terminal.resize(startup.size.cols, startup.size.rows);
+    }
     // The pane's first size goes at once: the shell starts at 80x24 until then.
     resizer.now();
 
-    const startup = leafStartup(opts);
     for (const data of startup.write) terminal.write(data);
+    // No fit before the carried buffer is parsed (fits come from a resize observer, never this synchronous code).
+    if (startup.size) holdFit(new Promise<void>((parsed) => terminal.write('', parsed)));
     if (!startup.startOutput) return leaf;
 
     // The leaf is registered and its terminal wired, so its output can start now.

@@ -31,6 +31,22 @@ describe('a pane resizing', () => {
     expect(resizes()).toEqual([{ sessionId: 's1', seq: 1, rows: 24, cols: 99, pixelWidth: 65535, pixelHeight: 400 }]);
   });
 
+  it('sends a change of both width and height as two: the width first, at the old height, then the height', () => {
+    let rows = 24;
+    const r = paneResizer('s1', () => ({ rows, cols, pixelWidth: 800, pixelHeight: 400 }));
+    r.now();
+    cols = 45;
+    rows = 15;
+    r.request();
+    vi.advanceTimersByTime(RESIZE_DEBOUNCE_MS);
+    expect(resizes().map((a) => [a.seq, a.cols, a.rows])).toEqual([[1, 80, 24], [2, 45, 24], [3, 45, 15]]);
+    // One dimension: one resize.
+    cols = 50;
+    r.request();
+    vi.advanceTimersByTime(RESIZE_DEBOUNCE_MS);
+    expect(resizes().map((a) => [a.cols, a.rows]).slice(3)).toEqual([[50, 15]]);
+  });
+
   it('sends the first size at once, each with a higher count', () => {
     const r = paneResizer('s1', size);
     r.now();

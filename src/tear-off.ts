@@ -28,6 +28,13 @@ export interface CarriedPane {
   exited?: { code: number | null; notice: string };
   /** Its shell failed to start: a placeholder, with no session. */
   failed?: SpawnFailure;
+  /**
+   * Its terminal's size, which its shell's pseudo console has too: the new
+   * window parses the buffer at this size, then resizes the pane to its new
+   * place, as a live pane resizes, so the terminal and the pseudo console agree
+   * on what is where (written at the new size, later output lands on the wrong rows).
+   */
+  size?: { cols: number; rows: number };
 }
 
 export interface TearOffPayload {
@@ -44,6 +51,8 @@ export interface CarriableLeaf {
   failed?: SpawnFailure;
   keptScrollback?: string | null;
   serializer: Pick<SerializeAddon, 'serialize'>;
+  /** Its size (absent for a leaf without a terminal). */
+  terminal?: { cols: number; rows: number };
   lineFeed: { exportState(): SavedContent[] };
   protocol: { userConsent(): 'y' | 'n' | null };
 }
@@ -74,6 +83,7 @@ export function carryPane(leaf: CarriableLeaf): CarriedPane {
     scrollback: leaf.failed ? leaf.keptScrollback ?? null : serializeForMove(leaf.serializer),
     content,
     consent: leaf.protocol.userConsent(),
+    ...(leaf.terminal ? { size: { cols: leaf.terminal.cols, rows: leaf.terminal.rows } } : {}),
   };
   if (leaf.failed) return { ...pane, failed: leaf.failed };
   const code = exitCode(leaf.sessionId);
@@ -89,6 +99,8 @@ export function liveSessions(payload: TearOffPayload): string[] {
   return Object.entries(payload.panes).filter(([, p]) => !p.exited && !p.failed).map(([id]) => id);
 }
 
+const isDimension = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 4096;
+
 const isConsent = (v: unknown): v is 'y' | 'n' | null => v === 'y' || v === 'n' || v === null;
 
 function parsePane(raw: unknown): CarriedPane | null {
@@ -101,6 +113,8 @@ function parsePane(raw: unknown): CarriedPane | null {
   if (exited && (typeof exited.code === 'number' || exited.code === null) && typeof exited.notice === 'string') {
     pane.exited = { code: exited.code, notice: exited.notice };
   }
+  const size = r.size as Record<string, unknown> | undefined;
+  if (size && isDimension(size.cols) && isDimension(size.rows)) pane.size = { cols: size.cols, rows: size.rows };
   const failed = r.failed as Record<string, unknown> | undefined;
   if (failed && typeof failed.error === 'string' && (typeof failed.shell === 'string' || failed.shell === null)) {
     pane.failed = { shell: failed.shell, error: failed.error };
@@ -135,5 +149,10 @@ export function parseTearOff(raw: string | null): TearOffPayload | null {
 /** How a carried pane's leaf is made in its new window. */
 export function carriedOptions(pane: CarriedPane): LeafOptions {
   if (pane.failed) return { consent: pane.consent, scrollback: pane.scrollback };
-  return { consent: pane.consent, carriedScrollback: pane.scrollback, ...(pane.exited ? { exited: pane.exited } : {}) };
+  return {
+    consent: pane.consent,
+    carriedScrollback: pane.scrollback,
+    ...(pane.size ? { carriedSize: pane.size } : {}),
+    ...(pane.exited ? { exited: pane.exited } : {}),
+  };
 }

@@ -81,6 +81,17 @@ describe('fitting a pane to its container', () => {
     expect(fit).toHaveBeenCalledTimes(1);
   });
 
+  it('holds every fit while held (a carried buffer is parsed at its old size), then fits once released', async () => {
+    const guarded = observe(container, fit);
+    let release!: () => void;
+    guarded.hold(new Promise<void>((r) => { release = r; }));
+    FakeObserver.last!.fire();
+    guarded.fit();
+    expect(fit).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(fit).toHaveBeenCalledTimes(1));
+  });
+
   it('stops observing when disposed', () => {
     const guarded = observe(container, fit);
     guarded.dispose();

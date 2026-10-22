@@ -39,6 +39,7 @@ export function createTerminal(
   /** The pane's renderer: WebGL, recreated after a lost context, released while its tab is hidden. */
   renderer: PaneRenderer<ITextureProvider>;
   fit: () => void;
+  holdFit: (until: Promise<unknown>) => void;
 } {
   const terminal = new Terminal({
     fontFamily: fontStack(font.family),
@@ -83,7 +84,7 @@ export function createTerminal(
   terminal.loadAddon({ activate: () => {}, dispose: fitting.dispose });
   fitting.fit();
 
-  return { terminal, renderer, fit: fitting.fit };
+  return { terminal, renderer, fit: fitting.fit, holdFit: fitting.hold };
 }
 
 /** This window's WebGL contexts, shared by its panes (pane-renderer.ts). */
@@ -122,9 +123,10 @@ export function attachRenderer(
  * make the shell reflow. Fits again when the document is shown. `fit` is the
  * guarded fit, for callers' own refits; `dispose` stops watching.
  */
-export function observeFit(container: HTMLElement, fit: () => void): { fit: () => void; dispose: () => void } {
+export function observeFit(container: HTMLElement, fit: () => void): { fit: () => void; dispose: () => void; hold: (until: Promise<unknown>) => void } {
+  let held = 0;
   const guarded = () => {
-    if (document.hidden || container.clientWidth === 0 || container.clientHeight === 0) return;
+    if (held > 0 || document.hidden || container.clientWidth === 0 || container.clientHeight === 0) return;
     fit();
   };
   const resizeObserver = new ResizeObserver(guarded);
@@ -133,6 +135,14 @@ export function observeFit(container: HTMLElement, fit: () => void): { fit: () =
   document.addEventListener('visibilitychange', onVisibility);
   return {
     fit: guarded,
+    // No fit until `until` settles (a carried buffer parsed at its old size), then one.
+    hold: (until) => {
+      held++;
+      void until.finally(() => {
+        held--;
+        guarded();
+      });
+    },
     dispose: () => {
       resizeObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
