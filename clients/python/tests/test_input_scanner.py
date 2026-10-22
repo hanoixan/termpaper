@@ -68,7 +68,7 @@ def test_the_reader_passes_a_lone_soh_on_while_waiting_for_input(monkeypatch):
     reader = StdinReader(lambda body: None, on_text=typed.append)
     reads = iter(["\x01", None, None, None, ""])
     ticks = iter(range(1000))
-    monkeypatch.setattr(reader, "_read_char", lambda holding=False: next(reads))
+    monkeypatch.setattr(reader, "_read_char", lambda: next(reads))
     import termpaper.stdin_reader as sr
     monkeypatch.setattr(sr.time, "monotonic", lambda: next(ticks) * 0.05)  # 50 ms on at each look
     reader._read_frames()

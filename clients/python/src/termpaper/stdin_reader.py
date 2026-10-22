@@ -151,6 +151,7 @@ class StdinReader:
         self._decoder = None  # POSIX: bytes from the descriptor to characters
         self._fd: int | None = None  # POSIX: the descriptor read (_descriptor)
         self._own_fd = False  # opened by this reader, so closed by it
+        self._holding = False  # the scanner holds a SOH: reads must not block for long
 
     def start(self) -> None:
         """Read stdin, in raw mode. Started again after stop(), the same thread carries on if it is still
@@ -256,10 +257,10 @@ class StdinReader:
         except (termios.error, OSError, ValueError):
             return False
 
-    def _read_char(self, holding: bool = False) -> str | None:
+    def _read_char(self) -> str | None:
         """Some characters (one, or on POSIX what the terminal has); "" at end of input; None to try again.
-        `holding`: the scanner holds a SOH, so a read must come back (None) after POLL_S with nothing, to
-        let it pass the SOH on (POSIX reads always do)."""
+        While the scanner holds a SOH (_holding), a read comes back (None) after POLL_S with nothing, so the
+        SOH can be passed on (POSIX reads always do)."""
         if self._stdin is not None:
             return self._stdin.read(1)
         try:
@@ -270,7 +271,7 @@ class StdinReader:
                 stream = getattr(buffer, "raw", buffer)  # a replaced stdin may have no raw stream
                 if stream is None:
                     return sys.stdin.read(1)
-                if holding and not _win_readable(stream, POLL_S):
+                if self._holding and not _win_readable(stream, POLL_S):
                     return None
                 data = stream.read(1)
                 return data.decode("latin-1") if data else ""
@@ -359,7 +360,8 @@ class StdinReader:
                 if self._stop.is_set():
                     self._running = False
                     return
-            text = self._read_char(scanner.holding())
+            self._holding = scanner.holding()
+            text = self._read_char()
             if text is None:
                 continue
             if text == "":
