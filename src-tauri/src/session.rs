@@ -332,7 +332,22 @@ impl SessionManager {
     pub fn start(
         &self,
         id: &str,
-        mut transform: impl FnMut(&[u8]) -> Vec<Out> + Send + 'static,
+        transform: impl FnMut(&[u8]) -> Vec<Out> + Send + 'static,
+        emit: Emit,
+        epoch: u64,
+    ) -> Result<bool, String> {
+        self.start_with_idle(id, transform, None, emit, epoch)
+    }
+
+    /// `start`, and with `idle` the transform also gets an empty read every
+    /// `idle` while the session's output is being read, its result sent like
+    /// output, in order with it: the echo stripper shows bytes it held once
+    /// output has gone quiet (see `echo_strip::IDLE_FLUSH`).
+    pub fn start_with_idle(
+        &self,
+        id: &str,
+        transform: impl FnMut(&[u8]) -> Vec<Out> + Send + 'static,
+        idle: Option<std::time::Duration>,
         emit: Emit,
         epoch: u64,
     ) -> Result<bool, String> {
@@ -348,9 +363,35 @@ impl SessionManager {
         };
         owner.attach(emit, epoch);
         let reader = Box::new(Paced { reader, flow: owner.flow().clone() });
+        // Read and idle ticks take turns at the transform, each sending what it gives before the other
+        // runs, so the output stays in order.
+        let transform = Arc::new(Mutex::new(transform));
+        let reading = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        /// Clears `reading` when the read loop ends (and drops its closure).
+        struct Reading(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Reading {
+            fn drop(&mut self) {
+                self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        if let Some(every) = idle {
+            let (transform, reading, owner) = (transform.clone(), reading.clone(), owner.clone());
+            std::thread::spawn(move || {
+                while reading.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(every);
+                    let mut transform = lock(&transform);
+                    for out in (*transform)(&[]) {
+                        owner.send(out);
+                    }
+                }
+            });
+        }
         let data_owner = owner.clone();
+        let guard = Reading(reading);
         let on_data = move |data: &[u8]| {
-            for out in transform(data) {
+            let _reading = &guard;
+            let mut transform = lock(&transform);
+            for out in (*transform)(data) {
                 data_owner.send(out);
             }
         };
@@ -1349,6 +1390,43 @@ mod poison_tests {
         assert!(m.close_owned_by("w1").is_empty());
         assert_eq!(m.close_owned_by("w2"), vec!["a".to_string()]);
         assert!(m.ids().is_empty());
+        m.kill_all();
+    }
+
+    /// With an idle period, the transform also gets an empty read that often while output is quiet
+    /// (the echo stripper's flush of held bytes), and what it gives goes out like output.
+    #[test]
+    fn a_quiet_session_gets_idle_ticks() {
+        let _serial = SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let m = SessionManager::new();
+        let (mut session, reader) = pty::spawn(crate::pty::test_commands::long_running(), 24, 80).expect("spawn");
+        session.pending_reader = Some(reader);
+        m.insert("t".into(), session);
+        let got = Arc::new(Mutex::new(Vec::<Out>::new()));
+        let sink = got.clone();
+        let emit: Emit = Arc::new(move |out: Out| sink.lock().unwrap().push(out));
+        let mut ticks = 0;
+        let started = m
+            .start_with_idle(
+                "t",
+                move |data: &[u8]| {
+                    if !data.is_empty() {
+                        return Vec::new();
+                    }
+                    ticks += 1;
+                    if ticks == 3 { vec![Out::Data(b"tick".to_vec())] } else { Vec::new() }
+                },
+                Some(Duration::from_millis(50)),
+                emit,
+                1,
+            )
+            .unwrap();
+        assert!(started);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !got.lock().unwrap().contains(&Out::Data(b"tick".to_vec())) {
+            assert!(std::time::Instant::now() < deadline, "no idle tick within 5 s");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         m.kill_all();
     }
 }

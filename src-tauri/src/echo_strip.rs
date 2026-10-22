@@ -44,6 +44,9 @@ pub const MAX_HELD: usize = 2 * MAX_FRAME;
 /// The longest control sequence taken inside an echo.
 const MAX_CSI: usize = 32;
 
+/// How long output must be quiet before bytes held as the start of an echo are shown anyway.
+pub const IDLE_FLUSH: Duration = Duration::from_millis(50);
+
 /// The most frames a session remembers, and their bytes in all.
 pub const MAX_RECENT: usize = 32;
 pub const MAX_RECENT_BYTES: usize = 256 << 10;
@@ -211,6 +214,8 @@ pub struct EchoStripper {
     /// Bytes of a control sequence inside the echo read so far (0: none).
     csi: usize,
     matching: Vec<(u64, Form)>,
+    /// When output last came: held bytes are shown once it has been quiet for IDLE_FLUSH.
+    last_output: Option<Instant>,
 }
 
 impl Default for EchoStripper {
@@ -227,7 +232,7 @@ impl EchoStripper {
 
     /// Strips echoes of what is recorded in `log`.
     pub fn with_log(log: SharedEchoLog) -> Self {
-        Self { log, pending: Vec::new(), matched: 0, csi: 0, matching: Vec::new() }
+        Self { log, pending: Vec::new(), matched: 0, csi: 0, matching: Vec::new(), last_output: None }
     }
 
     /// Process output bytes, returning all but the echoes.
@@ -235,7 +240,20 @@ impl EchoStripper {
         self.process_at(input, Instant::now())
     }
 
+    /// Output `input`, read at `now`, less the echoes. Empty `input` is an idle tick (the reader calls
+    /// it every IDLE_FLUSH): what is held is shown once no output has come for IDLE_FLUSH, so a `^` or
+    /// SOH that ends the output never waits for more.
     pub fn process_at(&mut self, input: &[u8], now: Instant) -> Vec<u8> {
+        if input.is_empty() {
+            let quiet = self.last_output.is_none_or(|t| now.saturating_duration_since(t) >= IDLE_FLUSH);
+            if self.pending.is_empty() || !quiet {
+                return Vec::new();
+            }
+            let held = std::mem::take(&mut self.pending);
+            self.reset();
+            return held;
+        }
+        self.last_output = Some(now);
         let log = self.log.clone();
         let mut log = lock(&log);
         log.expire(now);
@@ -446,6 +464,19 @@ mod tests {
         let (mut s, _, now) = written(&[b"\x011338;hr;k=1\x07"]);
         let later = now + ECHO_WINDOW + Duration::from_millis(1);
         assert_eq!(s.process_at(b"^A1338;hr;k=1^G", later), b"^A1338;hr;k=1^G");
+    }
+
+    #[test]
+    fn a_held_caret_shows_after_50_ms_with_no_more_output() {
+        // A reply was written and never echoed (a raw-mode reader), and the output ends in ^ or SOH.
+        let (mut s, _, now) = written(&[b"\x011338;hr;k=1\x07"]);
+        assert_eq!(s.process_at(b"$ ^", now), b"$ ");
+        assert_eq!(s.process_at(b"", now + Duration::from_millis(20)), b"", "not idle long enough yet");
+        assert_eq!(s.process_at(b"", now + IDLE_FLUSH), b"^");
+        assert_eq!(s.process_at(b"x\x01", now + Duration::from_millis(60)), b"x");
+        assert_eq!(s.process_at(b"", now + Duration::from_millis(60) + IDLE_FLUSH), b"\x01");
+        // An idle tick with nothing held gives nothing.
+        assert_eq!(s.process_at(b"", now + Duration::from_secs(1)), b"");
     }
 
     #[test]

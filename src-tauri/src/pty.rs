@@ -438,9 +438,13 @@ pub fn start_session(
     // echoes of the frames this session was sent, and nothing else.
     let mut stripper = EchoStripper::with_log(manager.echo_log(&session_id)?);
     let mut last_pgid: Option<i32> = None;
-    manager.start(
+    manager.start_with_idle(
         &session_id,
         move |data| {
+            if data.is_empty() {
+                // An idle tick: what the stripper held as the start of an echo, once output is quiet.
+                return read_outputs(None, &mut last_pgid, stripper.process(data));
+            }
             // A new foreground process group lapses the pane's handshake scopes (RFC 6.6).
             // Checked before this read's output is sent: a program's first output is
             // usually its sc, and the scope must open under the program's group, not the shell's.
@@ -456,6 +460,7 @@ pub fn start_session(
             let pgid = None;
             read_outputs(pgid, &mut last_pgid, stripper.process(data))
         },
+        Some(crate::echo_strip::IDLE_FLUSH),
         emit,
         epoch,
     )
