@@ -444,6 +444,7 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
             .decorations(false)
             .transparent(true)
             .shadow(false)
+            .disable_drag_drop_handler()
             .additional_browser_args(audio::BROWSER_ARGS)
             .build() {
                 #[cfg(windows)]

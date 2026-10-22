@@ -1,4 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { BROWSER_ARGS } from '../src/audio/policy';
 import { configureWindows, newWindowOptions } from '../src/window-options';
 
@@ -7,7 +9,7 @@ describe('newWindowOptions', () => {
 
   it('adds the shared browser arguments and nothing else in a normal run', () => {
     const o = newWindowOptions({ url: 'index.html', width: 800 });
-    expect(o).toEqual({ url: 'index.html', width: 800, additionalBrowserArgs: BROWSER_ARGS });
+    expect(o).toEqual({ url: 'index.html', width: 800, additionalBrowserArgs: BROWSER_ARGS, dragDropEnabled: false });
   });
 
   it('makes every window of a self-test run unfocused, in the run profile', () => {
@@ -21,5 +23,15 @@ describe('newWindowOptions', () => {
     const o = newWindowOptions({ url: 'index.html' }) as Record<string, unknown>;
     expect(o.dataDirectory).toBe('C:/p/webview2');
     expect('focus' in o).toBe(false);
+  });
+
+  it('turns off Tauri\'s own drop handler in every window, so a file dropped from the desktop reaches the page', () => {
+    for (const launch of [{ selfTest: null, webviewDataDir: null }, { selfTest: 'app', webviewDataDir: 'C:/p/webview2' }]) {
+      configureWindows(launch);
+      expect(newWindowOptions({ url: 'index.html' })).toMatchObject({ dragDropEnabled: false });
+    }
+    const conf = JSON.parse(readFileSync(resolve(__dirname, '../src-tauri/tauri.conf.json'), 'utf8'));
+    for (const window of conf.app.windows) expect(window.dragDropEnabled).toBe(false);
+    expect(readFileSync(resolve(__dirname, '../src-tauri/src/lib.rs'), 'utf8')).toContain('.disable_drag_drop_handler()');
   });
 });

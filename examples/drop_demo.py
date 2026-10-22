@@ -13,6 +13,10 @@ Drop a file here...
     termpaper.on('info', function(data) {
         out.textContent = data.msg;
     });
+    // A file too large to send (over 7.5 MB), or the program gone: say so here, where it was dropped.
+    termpaper.on('send-error', function(data) {
+        out.textContent = 'Not sent: ' + data.error;
+    });
 </script>
 """
 

@@ -28,7 +28,9 @@ export function isSelfTestRun(): boolean {
 
 /** `options` for a new window, as this run makes them. */
 export function newWindowOptions<T extends object>(options: T): T {
-  const out = { ...withBrowserArgs(options) } as Record<string, unknown>;
+  // Tauri's drop handler takes every drop from the desktop for an event the app does not use, and keeps
+  // it from the page: off, the drop reaches the content it is dropped on (drop_demo, imgdrop).
+  const out = { ...withBrowserArgs(options), dragDropEnabled: false } as Record<string, unknown>;
   if (launch.webviewDataDir) out.dataDirectory = launch.webviewDataDir;
   if (launch.selfTest !== null) out.focus = false;
   return out as T;
