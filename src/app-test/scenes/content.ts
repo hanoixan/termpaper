@@ -6,10 +6,10 @@ import { invoke } from '@tauri-apps/api/core';
 import type { SceneResult } from '../../canvas/self-test/index';
 import type { ViewLeaf } from '../../split-view';
 import { cellMetrics } from '../../cell-metrics';
-import { osDrop } from '../../harness/input';
+import { chordEvents, textEvents } from '../../harness/events';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, EXAMPLES, newTab, split, writeFile } from '../app';
-import { elementInFrame, frameEval, frameEvalAll } from '../frames';
+import { elementInFrame, frameEval, frameEvalAll, frameKeys } from '../frames';
 
 const leafOf = (ctx: Ctx, pane = 0): ViewLeaf => ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[pane];
 
@@ -92,20 +92,20 @@ export async function clickPaint(ctx: Ctx): Promise<SceneResult> {
   const reports = async () => ((await w.text(0)).match(/program got mouse press at/g) ?? []).length;
   const before = await reports();
   await w.input.click(at(first + 5, 30));
-  await c.step('a press on the picture gives its page the keyboard', () => until(() => document.activeElement instanceof HTMLIFrameElement, 'a page frame focused', 3000, 20));
+  // Termpaper gave the page the keyboard: its frame is the focused element, and the router holds the page.
+  const pageFocused = () => until(() => document.activeElement instanceof HTMLIFrameElement && !!leaf.canvas.router?.focusedCanvas,
+    'the page to have the keyboard', 3000, 20);
+  await c.step('a press on the picture gives its page the keyboard', pageFocused);
   c.ok((await reports()) === before, 'the press on the picture was reported to the program');
-  // Escape, pressed in the page, gives the keyboard back (the page's runtime traps it).
-  await w.input.key('Escape');
-  await c.step('Escape gives the keyboard back', () => until(() => document.activeElement === t.textarea, 'the terminal focused', 3000, 20));
-  // Typing into the page: what it hears is noted, not asserted. Through DevTools input only the first key
-  // reaches the canvas page's frame and the rest go nowhere; with a real keyboard this needs a person.
-  await w.input.click(at(first + 5, 30));
-  await until(() => document.activeElement instanceof HTMLIFrameElement, 'a page frame focused', 3000, 20).catch(() => null);
+  // Keys go to the page's own frame (see frameKeys): typed letters reach the page, not the terminal.
   await frameEvalAll(null, "(window.__keys = [], addEventListener('keydown', (e) => window.__keys.push(e.key)), true)");
-  await w.input.type('xyz');
-  const heard = (await frameEvalAll<string[] | null>(null, 'window.__keys || null')).map((f) => JSON.stringify(f.value));
-  c.note(`typed xyz into the page: it heard ${heard.join(', ')}`);
+  await frameKeys(null, textEvents('xyz'));
+  const heard = await until(() => frameEval<string[]>(null, 'window.__keys && window.__keys.length >= 3 ? window.__keys : null'), 'the page to hear xyz', 3000, 50).catch(() => null);
+  c.ok(JSON.stringify(heard) === '["x","y","z"]', `the page heard ${JSON.stringify(heard)}`);
   c.ok(!/xyz/.test(await w.text(0)), 'keys typed into the page reached the terminal');
+  // Escape, pressed in the page, gives the keyboard back (the page's runtime traps it).
+  await frameKeys(null, chordEvents('Escape'));
+  await c.step('Escape gives the keyboard back', () => until(() => document.activeElement === t.textarea, 'the terminal focused', 3000, 20));
   t.focus();
   await w.input.click(at(first + 11, 5));
   await c.step('a press beside it goes to the program', () => until(async () => (await reports()) > before, 'a reported press', 5000, 50));
@@ -114,9 +114,10 @@ export async function clickPaint(ctx: Ctx): Promise<SceneResult> {
 }
 
 /**
- * drop_demo.py: a file dropped on the content reaches the program. Tauri's
- * drop event is what an OS drop becomes while Tauri's drop handler is on;
- * the DevTools drop is a drag at the renderer, as WebView2's own drop is.
+ * drop_demo.py: files dropped on the content reach the program (twice
+ * running, and one of 7 MB), and one of 8 MB is refused with the page saying
+ * so. A DevTools drop is a drag at the renderer, as WebView2's own drop from
+ * the desktop is now that Tauri's drop handler is off.
  */
 export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('fileDrop');
@@ -132,11 +133,9 @@ export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
   const r = frame.getBoundingClientRect();
   const centre = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   const shown = () => frameEval<string>(null, "(document.getElementById('out') || {}).textContent || null");
-  const dpr = window.devicePixelRatio;
-  await osDrop(null, [tiny], { x: centre.x * dpr, y: centre.y * dpr });
+  // With Tauri's drop handler off (every window), a drop from the desktop is WebView2's own: a drag at the
+  // renderer, as this one is. A real Explorer drag is still a person's check.
   const received = async () => ((await w.text(0)).match(/Received: drop-tiny\.txt/g) ?? []).length;
-  await c.step('an OS drop (Tauri\'s drop event, what an Explorer drop becomes) reaches the program',
-    () => until(async () => (await received()) >= 1, 'the program to get the file', 5000, 100));
   const before = await received();
   await w.input.dropFiles(centre, [tiny]);
   await c.step('a file dropped on the content (a drag at the renderer) reaches the program',

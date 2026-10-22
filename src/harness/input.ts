@@ -64,7 +64,9 @@ function pasteInto(doc: Document, text: string): string {
  */
 export async function emulateFocus(label: string | null): Promise<void> {
   await cdp('Emulation.setFocusEmulationEnabled', { enabled: true }, label);
-  const focused = label === null ? document.hasFocus() : await evalIn<boolean>(label, 'document.hasFocus()');
+  // A page whose focused element is an out-of-process frame reports no focus of its own: the frame has it.
+  const expression = 'document.hasFocus() || document.activeElement instanceof HTMLIFrameElement';
+  const focused = label === null ? document.hasFocus() || document.activeElement instanceof HTMLIFrameElement : await evalIn<boolean>(label, expression);
   if (!focused) throw new Error(`the page of ${label ?? 'this window'} does not report focus: no trusted mouse input is sent to it`);
 }
 

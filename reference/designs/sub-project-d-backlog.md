@@ -21,9 +21,8 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 ## Code quality
 - `BlobCache.put` copies and filters the entry map on every put (O(n)).
 - `Terminal.cellAt` returns NaN fields for NaN input (unreachable from pointer events).
-- `click` and `press_escape` (real-input self-test commands) live in `src-tauri/src/audio.rs`; a `self_test_input` module would read better.
 - The Rust browser-arguments check in `audio.rs` tests is literal text only.
-- Tests: no shadow-DOM audio test; the trusted-click audio tests use jsdom internals; no break run for the real-Escape check.
+- Tests: no shadow-DOM audio test; the trusted-click audio tests use jsdom internals.
 - Test output noise: jsdom "getContext not implemented" traces from `@xterm/addon-serialize` (pre-existing).
 
 ## From B3
@@ -57,24 +56,31 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 ## From the sessions audit
 - If `openCarriedTab` throws after a claimed payload parsed, nothing ends the claimed sessions (they run without a pane until the window closes).
 - POSIX `kill_unwatched`: when the SIGHUP signal can't be sent (no pid), the child is never waited on and may stay a zombie.
-- The WebView2 renderer-exit reload, and the window close after 3 exits in 60 s, have not been tried against a real renderer crash.
-- Live checks for the user: tear off a 3-pane tab onto the desktop and onto another window; drop where two windows overlap; tear off during `ping -t`; tear off panes that then exit 0 or 2; close a non-last window and check its shells end; restore with a preset whose shell path is gone.
+- The window close after 3 renderer exits in 60 s has not been tried against real crashes (one crash and its reload are: the app suite's rendererCrash).
+- Live check for the user: tear off panes that then exit 0 or 2. (The rest of this list is the app suite's now: tearOff3Pane, tabOntoWindow, tabOntoOverlap, tearOffDuringOutput, closeNonLastWindow, restoreMissingShell.)
 
 ## From the freezes audit
 - Two Esc or cancel gates in quick succession run their steps concurrently, so Rust can get two cancel calls (harmless today).
 - No test covers the log's poisoned-lock path.
 - WebView2 never reported `document.hidden` while minimized, so the hidden-window early ack is covered only by unit tests.
-- Live checks for the user: paste a multi-MB file into a program that doesn't read (the strip appears after 1 s; Esc and Ctrl+C cut it); type "Esc :w" in vim right after a paste; `yes` or a large `cat` in one pane while typing in another; minimize a window during a long build; drag a pane divider during heavy output.
 
 ## From the rendering and hostile-output audits
 - Python on a Windows console: while a lone SOH is held (up to 100 ms), a key-down with no character (arrows, Home/End, PgUp/PgDn, Ins/Del, F1–F12) is consumed and lost where the console turns it into an escape sequence only at read time (classic conhost, win32-input-mode). Count those key codes as readable instead of draining them.
 - "Nothing after the exit" holds only within the 2 s drain limit (pty.rs DRAIN_LIMIT); RFC 2.6 says held bytes are shown before the exit without that bound.
 - `clients/python/tests/conpty.py` never calls `DeleteProcThreadAttributeList`, and leaks handles if its constructor fails partway.
 - A pane on the DOM renderer shows canvas fallback text, not the canvas's last still. Focusing a waiting pane when more than 12 are visible evicts another visible pane to DOM. Canvas pages using WebGL themselves are not counted against the window's 12.
-- Live checks for the user: sleep/resume and docking with panes and canvas pages open; switching through 20+ tabs; a title-bar minimize; `cat` a file holding `^A1338;` with no `^G`; Ctrl+A alone in a Python and a C example; drop a 7 MB and an 8 MB file on drop_demo (the 8 MB one should report it is too large).
+- Live checks for the user: sleep/resume and docking with panes and canvas pages open; a GPU reset or driver update; a title-bar minimize (the app suite minimizes without activation only); a 7 MB and an 8 MB file dragged from Explorer onto drop_demo (the app suite drops them at the renderer, as WebView2 does now that Tauri's drop handler is off; the real drag is untested).
 
 ## Release blockers carried
 - Build and run `clients/c/tests/build.sh` on a POSIX host, and the C header under MSVC (only MinGW was compiled).
 - Replace the vendored xterm.js with a real fork (vendor/xterm/PATCHES.md lists every patch).
 - Replace the 16x16 placeholder `src-tauri/icons/icon.png` (made from `icon.ico` so the crate compiles on macOS).
 - macOS capture uses private WebKit selectors (`macos-private-api`): the Mac App Store is excluded.
+
+## From the app self-test (sub-project D harness)
+- **Narrowing a pane past long lines in one step** (a window made narrower) puts later output a row or two off from ConPTY: the shell's line editing lands on the wrong row, and a prompt is repeated. xterm rewraps the long lines; ConPTY does not in this case, though it does when a divider narrows a pane past a 47-character line, and a torn-off pane's resize (both dimensions) agrees once sent as two steps. Needs a decision on reflow against ConPTY (xterm's `windowsPty` turns its reflow off but then the divider case is off by one the other way). The app suite's `windowShrinkThenType` shows it; it runs only with `TERMPAPER_SELFTEST_KNOWN_BUGS=1`.
+- **Frames carry Tauri's IPC script.** On Windows wry adds every initialization script to every frame, so a program's page has `__TAURI_INTERNALS__`, the invoke key with it. Its calls go nowhere today (the frame's policy blocks the IPC protocol, and WebView2 delivers no message from a frame), as `frameCannotInvoke` checks; an app ACL manifest with local-only capabilities would refuse them in Rust as well.
+- **Typing while another pane floods**: about 150-300 ms a key at the median and up to about 0.9 s at worst (nothing running: under 10 ms); the scene's bound is 500 / 1000 ms.
+- **What DevTools input cannot show**: it enters inside the renderer, past WebView2's own shortcut handling, so the app suite proves the engine's settings are off and that keys reach the terminal, but not that a real F5, Ctrl+F, Ctrl+P or Ctrl+wheel does nothing: one pass with a real keyboard. Keys sent to the window go to the frame Chromium counts as focused, which in an inactive window is not always the frame the app focused, so the scenes type into a page through the frame's own session.
+- **No browser surface on macOS and Linux**: Tauri and wry expose none of WKWebView's or WebKitGTK's equivalents of the WebView2 settings (`src-tauri/src/engine.rs`). The app's documents prevent the engine's menu, shortcuts outside the terminal, autoscroll, history buttons and drags. Still to check by hand there: the engine's menu inside a page (the page runtime prevents it), Cmd+R / Cmd+F / Cmd+P / zoom keys and pinch, the link status bubble, autofill, error pages, the web inspector in release builds, swipe navigation.
+- **DPI**: tear-off and cross-window drops ran at 100% scaling only (one 3840x2160 monitor at scale 1).
