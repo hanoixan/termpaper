@@ -37,8 +37,8 @@ def _win_readable(stream, timeout_s: float) -> bool:
         kernel32 = ctypes.windll.kernel32
         handle = msvcrt.get_osfhandle(stream.fileno())
         kind = kernel32.GetFileType(ctypes.c_void_p(handle))
-        if kind == 2:  # FILE_TYPE_CHAR: a console, signalled while its input buffer has events
-            return kernel32.WaitForSingleObject(ctypes.c_void_p(handle), int(timeout_s * 1000)) == 0
+        if kind == 2:  # FILE_TYPE_CHAR: a console
+            return _console_has_char(kernel32, handle, timeout_s)
         if kind == 3:  # FILE_TYPE_PIPE
             avail = ctypes.c_ulong(0)
             if not kernel32.PeekNamedPipe(ctypes.c_void_p(handle), None, 0, None, ctypes.byref(avail), None):
@@ -50,6 +50,44 @@ def _win_readable(stream, timeout_s: float) -> bool:
     except (OSError, ValueError, AttributeError, io.UnsupportedOperation):
         pass
     return True
+
+
+def _console_has_char(kernel32, handle: int, timeout_s: float) -> bool:
+    """Whether the console input buffer holds a character to read within `timeout_s`. The buffer is
+    signalled by any record (a key's release, focus, the mouse, a resize), and a read blocks until a key
+    press with a character, so only that counts: records before it are taken out of the way."""
+    from ctypes import wintypes
+
+    class KEY_EVENT_RECORD(ctypes.Structure):
+        _fields_ = [("bKeyDown", wintypes.BOOL), ("wRepeatCount", wintypes.WORD), ("wVirtualKeyCode", wintypes.WORD),
+                    ("wVirtualScanCode", wintypes.WORD), ("UnicodeChar", wintypes.WCHAR), ("dwControlKeyState", wintypes.DWORD)]
+
+    class EVENT(ctypes.Union):
+        _fields_ = [("KeyEvent", KEY_EVENT_RECORD), ("padding", ctypes.c_byte * 16)]
+
+    class INPUT_RECORD(ctypes.Structure):
+        _fields_ = [("EventType", wintypes.WORD), ("Event", EVENT)]
+
+    h = ctypes.c_void_p(handle)
+    records = (INPUT_RECORD * 64)()
+    count = wintypes.DWORD()
+    end = time.monotonic() + timeout_s
+    while True:
+        if not kernel32.PeekConsoleInputW(h, records, 64, ctypes.byref(count)):
+            return True  # cannot tell: read
+        skip = 0
+        for rec in records[:count.value]:
+            if rec.EventType == 1 and rec.Event.KeyEvent.bKeyDown and rec.Event.KeyEvent.UnicodeChar != "\0":
+                break
+            skip += 1
+        if skip < count.value:
+            return True
+        if skip:
+            kernel32.ReadConsoleInputW(h, records, skip, ctypes.byref(count))  # out of the way, in order
+        left = end - time.monotonic()
+        if left <= 0:
+            return False
+        kernel32.WaitForSingleObject(h, max(1, int(left * 1000)))
 
 
 class InputScanner:

@@ -1,0 +1,52 @@
+"""StdinReader on a real Windows console: a headless pseudo console (ConPTY), as Termpaper gives a program.
+Nothing is replaced: the reader reads the console as it would in Termpaper."""
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows console input")
+
+SRC = str(Path(__file__).resolve().parents[1] / "src")
+
+CHILD = r"""
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from termpaper.stdin_reader import StdinReader
+log = sys.argv[2]
+def note(text):
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(text + "\n")
+r = StdinReader(lambda body: note("F" + body), on_text=lambda ch: note("K%02x" % ord(ch)))
+r.start()
+note("ready")
+time.sleep(20)
+"""
+
+
+def wait_for(path: Path, line: str, seconds: float) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if path.exists() and line in path.read_text(encoding="utf-8").splitlines():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_a_lone_ctrl_a_reaches_the_program_on_a_real_console(tmp_path):
+    import subprocess
+    from conpty import ConPty
+    log = tmp_path / "events.txt"
+    pty = ConPty(subprocess.list2cmdline([sys.executable, "-c", CHILD, SRC, str(log)]))
+    try:
+        assert wait_for(log, "ready", 15), pty.output
+        time.sleep(0.3)  # raw mode set
+        pty.write(b"\x01")
+        assert wait_for(log, "K01", 2), f"a lone Ctrl+A was held: {log.read_text(encoding='utf-8')!r}"
+        pty.write(b"\x011338;hr;k=1\x07")
+        assert wait_for(log, "Fhr;k=1", 2), log.read_text(encoding="utf-8")
+        pty.write(b"x")
+        assert wait_for(log, "K78", 2), log.read_text(encoding="utf-8")
+    finally:
+        pty.close()
