@@ -50,3 +50,25 @@ def test_a_lone_ctrl_a_reaches_the_program_on_a_real_console(tmp_path):
         assert wait_for(log, "K78", 2), log.read_text(encoding="utf-8")
     finally:
         pty.close()
+
+
+def test_messages_arrive_at_a_pace_a_dropped_file_needs(tmp_path):
+    """A 7 MB file dropped on a page reaches its program as ~200 messages of 64 KiB. Read a byte at a time
+    from the console that took minutes (about 32 KB/s); 3 messages of 64 KiB must take well under 3 s."""
+    import subprocess
+    from conpty import ConPty
+    log = tmp_path / "events.txt"
+    pty = ConPty(subprocess.list2cmdline([sys.executable, "-c", CHILD, SRC, str(log)]))
+    try:
+        assert wait_for(log, "ready", 15), pty.output
+        time.sleep(0.3)  # raw mode set
+        body = "x;k=1;i=0:" + "QUFB" * 16000
+        frames = [f"\x011338;{body}{n}\x07".encode() for n in range(3)]
+        start = time.monotonic()
+        for frame in frames:
+            pty.write(frame)
+        assert wait_for(log, "F" + body + "2", 3), f"3 messages of 64 KiB took over 3 s ({time.monotonic() - start:.1f} s so far)"
+        lines = log.read_text(encoding="utf-8").splitlines()
+        assert [l for l in lines if l.startswith("F")] == ["F" + body + str(n) for n in range(3)]
+    finally:
+        pty.close()

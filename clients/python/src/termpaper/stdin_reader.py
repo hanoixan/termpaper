@@ -27,6 +27,7 @@ MAX_BODY = MAX_FRAME - IN_FRAMING  # RFC 3.5: the longest input body
 HEADER = "1338;"
 POLL_S = 0.05  # POSIX: how long a read waits before it looks at stop() again
 CHUNK = 65536  # POSIX: the most one read takes
+RUN = 4096  # Windows: the most one read takes inside a message's body (a byte at a time outside one)
 HEADER_WAIT_MS = 100  # RFC 2.7: a lone SOH is a key once this passes with no byte after it
 _NOT_BODY = re.compile(r"[^\x20-\x7e]")  # what ends a body: BEL, or any byte that cancels it
 
@@ -115,6 +116,10 @@ class InputScanner:
         """A SOH (and part of the header) is held, waiting for the next byte or HEADER_WAIT_MS."""
         return self._state == "header"
 
+    def in_body(self) -> bool:
+        """Inside a message's body (or one being dropped): what comes next is the message's, up to its BEL."""
+        return self._state in ("body", "discard")
+
     def idle(self, now_ms: float) -> None:
         """No input at `now_ms`: a SOH, and the header after it, held HEADER_WAIT_MS since its last byte are
         keys (RFC 2.7: Ctrl+A alone must not wait for the next key). A message's body never times out."""
@@ -192,6 +197,7 @@ class StdinReader:
         self._fd: int | None = None  # POSIX: the descriptor read (_descriptor)
         self._own_fd = False  # opened by this reader, so closed by it
         self._holding = False  # the scanner holds a SOH: reads must not block for long
+        self._in_body = False  # the scanner is inside a message's body: a Windows read may take a run
 
     def start(self) -> None:
         """Read stdin, in raw mode. Started again after stop(), the same thread carries on if it is still
@@ -300,7 +306,8 @@ class StdinReader:
     def _read_char(self) -> str | None:
         """Some characters (one, or on POSIX what the terminal has); "" at end of input; None to try again.
         While the scanner holds a SOH (_holding), a read comes back (None) after POLL_S with nothing, so the
-        SOH can be passed on (POSIX reads always do)."""
+        SOH can be passed on (POSIX reads always do). Inside a message's body (_in_body) a Windows read
+        takes what the input has, up to RUN bytes: a byte a read, a 7 MB dropped file took minutes."""
         if self._stdin is not None:
             return self._stdin.read(1)
         try:
@@ -313,7 +320,7 @@ class StdinReader:
                     return sys.stdin.read(1)
                 if self._holding and not _win_readable(stream, POLL_S):
                     return None
-                data = stream.read(1)
+                data = stream.read(RUN if self._in_body else 1)
                 return data.decode("latin-1") if data else ""
             return self._read_posix()
         except (IOError, OSError):
@@ -401,6 +408,7 @@ class StdinReader:
                     self._running = False
                     return
             self._holding = scanner.holding()
+            self._in_body = scanner.in_body()
             text = self._read_char()
             if text is None:
                 continue
