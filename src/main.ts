@@ -59,7 +59,7 @@ async function main() {
     prevHadImage = hasImage;
 
     tabManager.forEachTerminal((terminal, leaf) => {
-      if (imageToggled) leaf.webglAddon?.setTransparentBackground(hasImage);
+      if (imageToggled) leaf.renderer.setTransparentBackground(hasImage);
       terminal.options.theme = theme;
       applyTerminalPadding(terminal, settings.terminalPadding);
       const family = fontStack(settings.fontFamily);

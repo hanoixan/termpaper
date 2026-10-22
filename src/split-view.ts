@@ -1,7 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
 import { createTerminal, paneFontSize } from './terminal';
-import type { WebglAddon } from '@xterm/addon-webgl';
+import type { PaneRenderer } from './pane-renderer';
+import type { ITextureProvider } from './canvas/provider';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { SegmentManager } from './segment-manager';
 import { PaneProtocol, realClock } from './protocol/pane-protocol';
@@ -65,7 +66,8 @@ export interface ViewLeaf {
   windowTitle: string | null;
   selectionCursor: SelectionCursor;
   titleDisposables: { dispose(): void }[];
-  webglAddon: WebglAddon | null;
+  /** The pane's renderer (terminal.ts): WebGL kept alive across lost contexts, released in hidden tabs. */
+  renderer: PaneRenderer<ITextureProvider>;
   /** Re-fit rows and columns after padding or font changes. */
   fit: () => void;
   /** Ctrl+wheel zoom for this pane, in points relative to the Settings font size. */
@@ -372,7 +374,7 @@ export class SplitViewTree {
     // leafRef is assigned after the leaf object is constructed below.
     let leafRef: ViewLeaf | null = null;
     const hasBackgroundImage = !!getSettings().backgroundImagePath;
-    const { terminal, webglAddon, fit } = createTerminal(
+    const { terminal, renderer, fit } = createTerminal(
       xtermContainer,
       (e) => {
         if (leafRef) return this.handleKeyAccelerator(e, leafRef);
@@ -437,7 +439,7 @@ export class SplitViewTree {
         });
         protocol.addHandler(lineFeed);
         const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages(), collapse);
-        webglAddon?.setTextureProvider(canvas.provider);
+        renderer.setTextureProvider(canvas.provider);
         // Spec 1.3: a prompt mark ends the output-only scopes whose sc xterm has already parsed; then,
         // after what those ends erase at the mark's place in the stream, the marked rows collapse (spec 3.2).
         // If a draw run is open by then (one opened after the mark), RowCollapse deletes nothing and drops the marks.
@@ -545,7 +547,7 @@ export class SplitViewTree {
       windowTitle: null,
       selectionCursor,
       titleDisposables: [promptMarks, collapse, resizer],
-      webglAddon,
+      renderer,
       fit,
       fontOffset: 0,
       cwd: opts.cwd ?? null,

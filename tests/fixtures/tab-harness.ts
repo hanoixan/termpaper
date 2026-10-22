@@ -51,7 +51,7 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
     fontOffset: 0,
     outputSinceSnapshot: false,
     titleDisposables: [],
-    webglAddon: null,
+    renderer: { release: vi.fn(), restore: vi.fn(), setTransparentBackground: vi.fn(), setTextureProvider: vi.fn(), dispose: vi.fn() },
     written,
     opts,
     restored: [] as SavedContent[][],

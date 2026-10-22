@@ -2,6 +2,8 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import type { ITextureProvider } from './canvas/provider';
+import { PaneRenderer } from './pane-renderer';
 
 export const DEFAULT_FONT_FAMILY = 'Cascadia Code';
 export const DEFAULT_FONT_SIZE = 14;
@@ -34,7 +36,8 @@ export function createTerminal(
   font: { family: string; size: number } = { family: DEFAULT_FONT_FAMILY, size: DEFAULT_FONT_SIZE },
 ): {
   terminal: Terminal;
-  webglAddon: WebglAddon | null;
+  /** The pane's renderer: WebGL, recreated after a lost context, released while its tab is hidden. */
+  renderer: PaneRenderer<ITextureProvider>;
   fit: () => void;
 } {
   const terminal = new Terminal({
@@ -73,21 +76,24 @@ export function createTerminal(
     return true;
   });
 
-  let webglAddon: WebglAddon | null = null;
-  try {
-    webglAddon = new WebglAddon();
-    terminal.loadAddon(webglAddon);
-    webglAddon.setTransparentBackground(transparentBackground);
-  } catch {
-    webglAddon = null;
-  }
+  const renderer = new PaneRenderer<ITextureProvider>({
+    create: () => {
+      const addon = new WebglAddon();
+      terminal.loadAddon(addon);
+      return addon;
+    },
+    // A new addon starts with no canvas textures: draw every row, which uploads each canvas again.
+    reupload: () => terminal.refresh(0, terminal.rows - 1),
+    changed: (mode, why) => console.warn(`[RENDER] ${mode}: ${why}`),
+  }, { transparent: transparentBackground });
+  terminal.loadAddon({ activate: () => {}, dispose: () => renderer.dispose() });
 
   // Disconnected with the terminal: addons are disposed with it.
   const fitting = observeFit(container, () => fitAddon.fit());
   terminal.loadAddon({ activate: () => {}, dispose: fitting.dispose });
   fitting.fit();
 
-  return { terminal, webglAddon, fit: fitting.fit };
+  return { terminal, renderer, fit: fitting.fit };
 }
 
 /**
