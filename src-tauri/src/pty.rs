@@ -121,8 +121,10 @@ pub fn spawn_shell(
     cmd.args(&args);
     // A run's own variables (its WebView2 data folder, the self-test's) are not the shell's.
     for (key, _) in std::env::vars_os() {
-        if crate::self_test::hidden_from_shells(&key.to_string_lossy()) {
-            cmd.env_remove(key);
+        match crate::self_test::shell_env_now(&key.to_string_lossy()) {
+            crate::self_test::ShellEnv::Keep => {}
+            crate::self_test::ShellEnv::Remove => cmd.env_remove(key),
+            crate::self_test::ShellEnv::Set(value) => cmd.env(key, value),
         }
     }
     for (key, value) in env.iter().chain(extra_env) {

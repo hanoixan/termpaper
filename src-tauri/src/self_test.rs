@@ -47,10 +47,38 @@ pub fn choose_profile(args: &Args, temp: &Path, stamp: u64) -> Option<PathBuf> {
     args.self_test.as_ref().map(|_| temp.join(format!("termpaper-selftest-{}-{stamp}", std::process::id())))
 }
 
-/// The run's own environment variables, which a pane's shell must not inherit: the WebView2 data folder
-/// a profile sets, and the self-test's TERMPAPER_SELFTEST_* (scenes read those through `selftest_env`).
-pub fn hidden_from_shells(name: &str) -> bool {
-    name == "WEBVIEW2_USER_DATA_FOLDER" || name.starts_with("TERMPAPER_SELFTEST_")
+const WEBVIEW_FOLDER: &str = "WEBVIEW2_USER_DATA_FOLDER";
+
+/// What a pane's shell gets of an environment variable of the app's.
+#[derive(Debug, PartialEq)]
+pub enum ShellEnv {
+    Keep,
+    Remove,
+    /// The value the user had, before the run set its own.
+    Set(String),
+}
+
+/// A pane's shell gets none of the run's own variables: the self-test's TERMPAPER_SELFTEST_* (scenes read
+/// those through `selftest_env`), and the WebView2 data folder when the run set it (`run_set`), in which case
+/// the shell gets the user's own value back, if the user had one (`original`). A folder the user set
+/// themselves, in a run that set none, is theirs and stays.
+pub fn shell_env(name: &str, run_set: bool, original: Option<&str>) -> ShellEnv {
+    if name.starts_with("TERMPAPER_SELFTEST_") {
+        return ShellEnv::Remove;
+    }
+    if name == WEBVIEW_FOLDER && run_set {
+        return original.map_or(ShellEnv::Remove, |v| ShellEnv::Set(v.to_string()));
+    }
+    ShellEnv::Keep
+}
+
+/// The user's own WEBVIEW2_USER_DATA_FOLDER, if any, kept when the run set its own (`set_profile`).
+static ORIGINAL_WEBVIEW_FOLDER: OnceLock<Option<String>> = OnceLock::new();
+
+/// `shell_env` for this run.
+pub fn shell_env_now(name: &str) -> ShellEnv {
+    let original = ORIGINAL_WEBVIEW_FOLDER.get();
+    shell_env(name, original.is_some(), original.and_then(|o| o.as_deref()))
 }
 
 /// Settings, sessions, presets and templates (`config::data_dir`).
@@ -74,8 +102,10 @@ static PROFILE: OnceLock<PathBuf> = OnceLock::new();
 /// process makes at its data folder, including ones built without one.
 pub fn set_profile(profile: PathBuf) {
     let _ = std::fs::create_dir_all(webview_dir(&profile));
-    // Before any webview exists. WebView2 takes this over the folder a window asks for.
-    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", webview_dir(&profile));
+    // Before any webview exists. WebView2 takes this over the folder a window asks for. The user's own value,
+    // if any, is kept for the shells (`shell_env_now`).
+    let _ = ORIGINAL_WEBVIEW_FOLDER.set(std::env::var(WEBVIEW_FOLDER).ok());
+    std::env::set_var(WEBVIEW_FOLDER, webview_dir(&profile));
     let _ = PROFILE.set(profile);
 }
 
@@ -468,12 +498,16 @@ mod tests {
 
     #[test]
     fn shells_get_none_of_the_runs_own_variables() {
-        assert!(hidden_from_shells("WEBVIEW2_USER_DATA_FOLDER"));
-        assert!(hidden_from_shells("TERMPAPER_SELFTEST_ROOT"));
-        assert!(hidden_from_shells("TERMPAPER_SELFTEST_SCENES"));
-        assert!(!hidden_from_shells("PATH"));
-        assert!(!hidden_from_shells("PYTHONPATH"));
-        assert!(!hidden_from_shells("TERMPAPER_PANE_ID"));
+        // The self-test's own: never.
+        assert_eq!(shell_env("TERMPAPER_SELFTEST_ROOT", false, None), ShellEnv::Remove);
+        assert_eq!(shell_env("TERMPAPER_SELFTEST_SCENES", true, None), ShellEnv::Remove);
+        // The WebView2 folder: only when the run set it, and then the user's own value comes back.
+        assert_eq!(shell_env("WEBVIEW2_USER_DATA_FOLDER", false, None), ShellEnv::Keep);
+        assert_eq!(shell_env("WEBVIEW2_USER_DATA_FOLDER", true, None), ShellEnv::Remove);
+        assert_eq!(shell_env("WEBVIEW2_USER_DATA_FOLDER", true, Some("D:/mine")), ShellEnv::Set("D:/mine".into()));
+        for name in ["PATH", "PYTHONPATH", "TERMPAPER_PANE_ID"] {
+            assert_eq!(shell_env(name, true, None), ShellEnv::Keep, "{name}");
+        }
     }
 
     #[test]
