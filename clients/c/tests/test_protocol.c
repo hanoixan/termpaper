@@ -1093,6 +1093,22 @@ static void test_long_keys(void) {
 
 /* ---- multipart input (RFC 3.6) against fixtures/1338/multipart.json ---- */
 
+/* `body` as one message: each key once, with its last value, where it first appeared (as a JSON object of the
+   keys has it); malloc'd. */
+static char *canonical(const char *body) {
+    termpaper_kv_t kv[TP_MAX_KVS];
+    const char *cmd, *payload;
+    char *copy = tp__strdup(body), *out = (char *)malloc(strlen(body) + 2);
+    size_t o = 0;
+    int n = copy ? termpaper_parse(copy, &cmd, kv, TP_MAX_KVS, &payload) : -1;
+    if (!out || n < 0) { free(copy); free(out); return tp__strdup(body); }
+    o += (size_t)sprintf(out, "%s", cmd);
+    for (int i = 0; i < n; i++) o += (size_t)(kv[i].value ? sprintf(out + o, ";%s=%s", kv[i].key, kv[i].value) : sprintf(out + o, ";%s", kv[i].key));
+    if (payload) sprintf(out + o, ":%s", payload);
+    free(copy);
+    return out;
+}
+
 static void test_multipart_vectors(void) {
     for (size_t i = 0; i < COUNT(MULTIPART); i++) {
         tp__parts parts;
@@ -1100,8 +1116,10 @@ static void test_multipart_vectors(void) {
         size_t len = 0;
         memset(&parts, 0, sizeof parts);
         for (int s = 0; got && s < MULTIPART[i].n; s++) {
-            char *whole = tp__assemble(&parts, MULTIPART[i].bodies[s], MULTIPART[i].at[s]);
+            char *raw = tp__assemble(&parts, MULTIPART[i].bodies[s], MULTIPART[i].at[s]);
+            char *whole = raw ? canonical(raw) : NULL;
             char *grown;
+            free(raw);
             if (!whole) continue;
             grown = (char *)realloc(got, len + strlen(whole) + 2);
             if (grown) {

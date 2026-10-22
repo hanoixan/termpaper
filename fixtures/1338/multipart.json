@@ -137,6 +137,21 @@
     "complete": []
   },
   {
+    "name": "a key given twice takes its last value: the transfer is routed by k=1",
+    "steps": [
+      {"at": 0, "body": "c;k=2;k=1;i=0;h=2;p:PGI+"},
+      {"at": 1, "body": "c;k=1;i=0;q:aGk8L2I+"}
+    ],
+    "complete": [{"cmd": "c", "keys": {"k": "1", "i": "0", "h": "2"}, "payload": "PGI+aGk8L2I+"}]
+  },
+  {
+    "name": "p then p=0: the last is a value, not the flag, so this is a message in one part",
+    "steps": [
+      {"at": 0, "body": "c;k=1;i=0;h=2;p;p=0:PGI+"}
+    ],
+    "complete": [{"cmd": "c", "keys": {"k": "1", "i": "0", "h": "2", "p": "0"}, "payload": "PGI+"}]
+  },
+  {
     "name": "commands without routing keys pass through",
     "steps": [
       {"at": 0, "body": "hb;k=1"}

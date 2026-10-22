@@ -591,13 +591,15 @@ int termpaper_encode(char *out, size_t cap, const char *cmd, const char *keys, c
     return n < 0 || (size_t)n >= cap ? -1 : n;
 }
 
+/* A key's value (NULL for a flag or no such key), and whether it is a flag. A key given twice takes its last
+   value (RFC 3.1): termpaper_parse keeps one entry per key, and these read from the end regardless. */
 static const char *tp__kv(const termpaper_kv_t *kv, int n, const char *key) {
-    for (int i = 0; i < n; i++) if (strcmp(kv[i].key, key) == 0) return kv[i].value;
+    for (int i = n - 1; i >= 0; i--) if (strcmp(kv[i].key, key) == 0) return kv[i].value;
     return NULL;
 }
 
 static int tp__has_flag(const termpaper_kv_t *kv, int n, const char *key) {
-    for (int i = 0; i < n; i++) if (strcmp(kv[i].key, key) == 0 && kv[i].value == NULL) return 1;
+    for (int i = n - 1; i >= 0; i--) if (strcmp(kv[i].key, key) == 0) return kv[i].value == NULL;
     return 0;
 }
 
