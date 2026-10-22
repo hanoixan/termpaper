@@ -2,7 +2,12 @@
 
 ## Status of this document
 
-Pre-RFC draft, 2026-10-15. Not yet released.
+Pre-RFC draft, 2026-10-22. Not yet released.
+
+**Changes since 2026-10-15.**
+- **Wire change, multipart (3.6):** every part but the first now carries the flag `q`, every part but the last only whole Base64 quads, and a part without `q` discards an incomplete message of the same route. A sender of the earlier draft (only `p`) has its later parts taken as messages of their own, or ignored; update both ends together.
+- **Parsing (2.7, new):** both directions' scanners as state machines, with cancel bytes, an exact 65,536-byte maximum (3.5) and the lone-SOH rule.
+- **Windows considerations (2.6, new):** the bounds a terminal keeps when it removes the echo of its own replies.
 
 - **What it covers.** This document specifies the complete protocol:
   - line feed mode;

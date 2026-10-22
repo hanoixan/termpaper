@@ -330,7 +330,7 @@ describe('PaneProtocol: a payload that inflates past the limit (RFC 3.5)', () =>
     const small = b64(await gzip(enc('<b>ok</b>')));
     expect(big.length).toBeLessThan(65536 - 64);
     t.p.feed(out('sc;k=AAAAAA'));
-    t.p.feed(enc(`]1338;c;k=AAAAAA;i=0;h=1;z:${big}]1338;c;k=AAAAAA;i=1;h=1;z:${small}after`));
+    t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${big}\x07\x1b]1338;c;k=AAAAAA;i=1;h=1;z:${small}\x07after`));
     await vi.waitFor(() => expect(t.text.join('')).toBe('after'));
     expect(r.seen.map((m) => [m.keys.i, m.data])).toEqual([['1', '<b>ok</b>']]);
   });

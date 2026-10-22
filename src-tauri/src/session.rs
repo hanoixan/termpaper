@@ -1238,11 +1238,11 @@ mod hold_tests {
         owner.hold();
         owner.send(data(b"$ "));
         owner.send(Out::Foreground(42));
-        owner.send(data(b"]1338;sc"));
+        owner.send(data(b"\x1b]1338;sc\x07"));
         assert!(outs(&got).is_empty(), "a foreground change overtook the hold");
         owner.adopt("w2");
         owner.flush();
-        assert_eq!(outs(&got), vec![data(b"$ "), Out::Foreground(42), data(b"]1338;sc")]);
+        assert_eq!(outs(&got), vec![data(b"$ "), Out::Foreground(42), data(b"\x1b]1338;sc\x07")]);
     }
 
     #[test]
