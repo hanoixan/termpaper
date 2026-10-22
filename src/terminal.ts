@@ -138,10 +138,12 @@ export function observeFit(container: HTMLElement, fit: () => void): { fit: () =
     // No fit until `until` settles (a carried buffer parsed at its old size), then one.
     hold: (until) => {
       held++;
-      void until.finally(() => {
+      const release = () => {
         held--;
         guarded();
-      });
+      };
+      // Settled either way: a rejection releases the hold too, and is not left unhandled.
+      until.then(release, release);
     },
     dispose: () => {
       resizeObserver.disconnect();

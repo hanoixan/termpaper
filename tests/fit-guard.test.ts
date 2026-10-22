@@ -92,6 +92,21 @@ describe('fitting a pane to its container', () => {
     await vi.waitFor(() => expect(fit).toHaveBeenCalledTimes(1));
   });
 
+  it('fits once released by a promise that rejects, and leaves no rejection unhandled', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const guarded = observe(container, fit);
+      guarded.hold(Promise.reject(new Error('the terminal went away')));
+      await vi.waitFor(() => expect(fit).toHaveBeenCalledTimes(1));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('stops observing when disposed', () => {
     const guarded = observe(container, fit);
     guarded.dispose();
