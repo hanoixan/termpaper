@@ -1,5 +1,7 @@
 import type { Terminal } from '@xterm/xterm';
-import type { WebglAddon } from '@xterm/addon-webgl';
+import { WebglAddon } from '@xterm/addon-webgl';
+import { PaneRenderer } from '../../pane-renderer';
+import type { ITextureProvider } from '../provider';
 import type { AudioPages } from '../../audio/pages';
 import { onPromptMark, RowCollapse } from '../../collapse';
 import { defaultCapturers, freezeContent } from '../../freeze';
@@ -34,6 +36,8 @@ export interface PaneOptions {
   shortIds?: ShortIdSource;
   /** How ended line feed content is frozen (the "Frozen Content Capture" setting); default page render. */
   capture?: CaptureMethod;
+  /** Render through a PaneRenderer, as the app's panes do (recreated after a lost context, released and restored). */
+  controlled?: boolean;
 }
 
 /** One freeze of line feed content: the methods tried, the one that made the still, and a copy of it. */
@@ -46,7 +50,12 @@ export interface FreezeRecord {
 
 export interface TestPane {
   terminal: Terminal;
-  webgl: WebglAddon;
+  /** The WebGL addon it has now (with `controlled`, the renderer's current one). */
+  readonly webgl: WebglAddon;
+  /** With `controlled`: the pane's renderer. */
+  readonly renderer: PaneRenderer<ITextureProvider> | null;
+  /** Renderer changes (with `controlled`), as `mode: why`. */
+  readonly rendererLog: string[];
   canvas: CanvasMode;
   /** The pane's collapse (spec 3), always allowed: the self-test has no shell. */
   readonly collapse: RowCollapse;
@@ -81,7 +90,22 @@ export function base64(bytes: Uint8Array): string {
 
 /** A real terminal, renderer and canvas mode, fed directly (no PTY). */
 export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = {}): Promise<TestPane> {
-  const { terminal, webgl, host } = makeTestTerminal(cols, rows);
+  const { terminal, webgl: firstAddon, host } = makeTestTerminal(cols, rows);
+  const rendererLog: string[] = [];
+  let renderer: PaneRenderer<ITextureProvider> | null = null;
+  if (options.controlled) {
+    firstAddon.dispose();
+    renderer = new PaneRenderer<ITextureProvider>({
+      create: () => {
+        const addon = new WebglAddon(true);
+        terminal.loadAddon(addon);
+        return addon;
+      },
+      reupload: () => terminal.refresh(0, terminal.rows - 1),
+      changed: (mode, why) => rendererLog.push(`${mode}: ${why}`),
+    }, { transparent: false });
+  }
+  const current = () => (renderer ? (renderer.current as WebglAddon | null) : firstAddon);
   const replies: string[] = [];
   const protocol = new PaneProtocol({
     writeTerminal: (data) => terminal.write(data),
@@ -94,7 +118,8 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
   let segments: SegmentManager | null = null;
   const collapse = new RowCollapse(terminal, { allowed: () => true, occupied: (line) => segments?.covers(line) ?? false });
   const canvas = attachCanvasMode(terminal, protocol, undefined, options.audio, collapse);
-  webgl.setTextureProvider(canvas.provider);
+  if (renderer) renderer.setTextureProvider(canvas.provider);
+  else firstAddon.setTextureProvider(canvas.provider);
   const promptMarks = onPromptMark(terminal.parser, () => {
     protocol.promptMark();
     terminal.write('', () => collapse.promptMark());
@@ -139,7 +164,13 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
   };
   const pane: TestPane = {
     terminal,
-    webgl,
+    get webgl() {
+      const addon = current();
+      if (!addon) throw new Error('no WebGL addon now');
+      return addon;
+    },
+    renderer,
+    rendererLog,
     canvas,
     collapse,
     get segments() {
@@ -187,6 +218,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
       collapse.dispose();
       protocol.dispose();
       segments?.dispose();
+      renderer?.dispose();
       terminal.dispose();
       host.remove();
     },

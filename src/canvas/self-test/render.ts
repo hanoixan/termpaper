@@ -2,8 +2,167 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { SceneResult } from './index';
 import { createTerminal } from '../../terminal';
+import { KEY, makeTestPane, TestPane } from './pane';
+import { rendererCanvas } from './pixels';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A page that draws one green frame and never another: what shows after a new context was uploaded again. */
+const SOLID = `<script>termpaper.canvas.then((c) => {
+  const g = c.getContext('2d'); g.fillStyle = 'rgb(0,200,0)'; g.fillRect(0, 0, c.width, c.height); termpaper.invalidate();
+});</script>`;
+
+/** A pane on a PaneRenderer, as the app's: a canvas texture over rows 0-1, cols 0-3, and red cells on row 4. */
+async function drawnPane(): Promise<TestPane> {
+  const pane = await makeTestPane(40, 8, { controlled: true });
+  await pane.send(`cv;k=${KEY};v=1;w=16;h=16`, SOLID);
+  await pane.send(`td;k=${KEY};t=1;v=1;r=2;c=4;a=stretch`);
+  await pane.send(`dr;k=${KEY};t=1`);
+  await pane.feed('\x1b[5;1H\x1b[48;2;255;0;0m    \x1b[0m');
+  await pane.settle();
+  return pane;
+}
+
+const centre = (pane: TestPane, col: number, row: number) =>
+  pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
+const isGreen = (p: number[]) => p[1] > 150 && p[0] < 80 && p[2] < 80;
+const isRed = (p: number[]) => p[0] > 200 && p[1] < 60 && p[2] < 60;
+
+/** What the renderer shows now: the texture cell and a red cell, or why it cannot be read. */
+function look(pane: TestPane): { ok: boolean; detail: string } {
+  try {
+    const texture = centre(pane, 1, 0);
+    const text = centre(pane, 1, 4);
+    return { ok: isGreen(texture) && isRed(text), detail: `texture ${texture}, text ${text}` };
+  } catch (e) {
+    return { ok: false, detail: String(e) };
+  }
+}
+
+async function until(ms: number, done: () => boolean): Promise<boolean> {
+  const t0 = performance.now();
+  while (!done()) {
+    if (performance.now() - t0 > ms) return false;
+    await sleep(50);
+  }
+  return true;
+}
+
+function loseContext(pane: TestPane): { canvas: HTMLCanvasElement; ext: WEBGL_lose_context } {
+  const canvas = rendererCanvas(pane.terminal);
+  const ext = canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context');
+  if (!ext) throw new Error('no WEBGL_lose_context');
+  ext.loseContext();
+  return { canvas, ext };
+}
+
+/**
+ * A context lost and given back by the browser within the addon's 3 s wait
+ * (WEBGL_lose_context, then restoreContext): the addon recovers by itself,
+ * text and the canvas texture with it, and the pane's renderer is not remade.
+ */
+export async function contextLossRestored(): Promise<SceneResult> {
+  const pane = await drawnPane();
+  const failures: string[] = [];
+  const notes: string[] = [];
+  try {
+    const before = look(pane);
+    notes.push(`before: ${before.detail}`);
+    if (!before.ok) failures.push('the pane did not draw before the loss');
+    const { canvas, ext } = loseContext(pane);
+    await sleep(300);
+    notes.push(`lost: ${look(pane).detail}`);
+    ext.restoreContext();
+    await sleep(500);
+    await pane.settle();
+    const after = look(pane);
+    notes.push(`restored: ${after.detail}`);
+    if (!after.ok) failures.push('text or texture missing after the context came back');
+    if (rendererCanvas(pane.terminal) !== canvas) failures.push('the addon was remade');
+    notes.push(`renderer ${pane.renderer!.mode}; log [${pane.rendererLog.join('; ')}]`);
+  } catch (e) {
+    failures.push(String(e));
+  } finally {
+    pane.dispose();
+  }
+  return { name: 'contextLossRestored', passed: failures.length === 0, detail: [...failures, ...notes].join('; ') };
+}
+
+/**
+ * A context lost for good (WEBGL_lose_context, never restored in time): after
+ * the addon's 3 s wait the pane's renderer makes a new addon, and the text and
+ * the canvas texture, whose page draws no new frame, show again. Restoring the
+ * old context afterwards changes nothing.
+ */
+export async function contextLossRecreated(): Promise<SceneResult> {
+  const pane = await drawnPane();
+  const failures: string[] = [];
+  const notes: string[] = [];
+  try {
+    const before = look(pane);
+    if (!before.ok) failures.push(`the pane did not draw before the loss (${before.detail})`);
+    const t0 = performance.now();
+    const { canvas, ext } = loseContext(pane);
+    const remade = await until(8000, () => pane.rendererLog.some((l) => l.startsWith('webgl: recreated')));
+    notes.push(remade ? `remade after ${(performance.now() - t0).toFixed(0)} ms` : 'not remade within 8 s');
+    if (!remade) failures.push('the renderer was not remade');
+    await pane.settle();
+    const after = look(pane);
+    notes.push(`after: ${after.detail}`);
+    if (!after.ok) failures.push('text or texture missing on the new addon');
+    if (remade && rendererCanvas(pane.terminal) === canvas) failures.push('still the lost canvas');
+    ext.restoreContext();
+    await sleep(300);
+    await pane.settle();
+    const later = look(pane);
+    if (!later.ok) failures.push(`restoring the old context broke the new one (${later.detail})`);
+    notes.push(`renderer ${pane.renderer!.mode}, ${pane.renderer!.failures} failures; log [${pane.rendererLog.join('; ')}]`);
+  } catch (e) {
+    failures.push(String(e));
+  } finally {
+    pane.dispose();
+  }
+  return { name: 'contextLossRecreated', passed: failures.length === 0, detail: [...failures, ...notes].join('; ') };
+}
+
+/**
+ * A pane in a hidden tab gives its context back (no WebGL canvas while hidden)
+ * and, shown again, draws on a new one: its text, and the canvas texture
+ * uploaded again from the page's last frame.
+ */
+export async function hiddenTabReleases(): Promise<SceneResult> {
+  const pane = await drawnPane();
+  const failures: string[] = [];
+  const notes: string[] = [];
+  const host = pane.terminal.element!.parentElement!;
+  try {
+    const before = look(pane);
+    if (!before.ok) failures.push(`the pane did not draw before hiding (${before.detail})`);
+    // As TabManager.switchTab does: the tab's container is hidden, then its panes released.
+    host.style.display = 'none';
+    pane.renderer!.release();
+    let canvasWhileHidden = true;
+    try {
+      rendererCanvas(pane.terminal);
+    } catch {
+      canvasWhileHidden = false;
+    }
+    if (canvasWhileHidden) failures.push('a WebGL canvas stayed while hidden');
+    notes.push(`hidden: renderer ${pane.renderer!.mode}`);
+    await sleep(200);
+    host.style.display = '';
+    pane.renderer!.restore();
+    await pane.settle();
+    const after = look(pane);
+    notes.push(`shown: ${after.detail}, renderer ${pane.renderer!.mode}`);
+    if (!after.ok) failures.push('text or texture missing once shown');
+  } catch (e) {
+    failures.push(String(e));
+  } finally {
+    pane.dispose();
+  }
+  return { name: 'hiddenTabReleases', passed: failures.length === 0, detail: [...failures, ...notes].join('; ') };
+}
 
 /**
  * Minimizing the window leaves every pane's size alone: a pane made as the
