@@ -60,6 +60,15 @@ describe('OscParser (1338 only)', () => {
   });
 });
 
+describe('OscParser: the 65,536-byte limit is exact (RFC 3.5)', () => {
+  const body = (n: number) => 'hb;k=1;' + 'a'.repeat(n - 7);
+  it('takes 65,536 bytes with either terminator, and drops 65,537', () => {
+    expect(collect(new OscParser(), [`\x1b]1338;${body(65528)}\x07`])).toBe(`[${body(65528)}]`);
+    expect(collect(new OscParser(), [`\x1b]1338;${body(65527)}\x1b\\`])).toBe(`[${body(65527)}]`);
+    expect(collect(new OscParser(), [`\x1b]1338;${body(65528)}\x1b\\after`])).toBe('after');
+  });
+});
+
 describe('OscParser: cancelling a message (ECMA-48 / DEC parser model)', () => {
   it('CAN or SUB inside a message drops it; what follows is text', () => {
     expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x18after\x07'])).toBe('after\x07');

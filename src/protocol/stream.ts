@@ -131,8 +131,11 @@ export class OscParser {
           break;
 
         case State.BodyEscape:
-          if (byte === BACKSLASH) {
+          if (byte === BACKSLASH && this.bodyLength < MAX_BODY) {
             dispatch();
+          } else if (byte === BACKSLASH) {
+            // ESC \ is a byte longer than BEL: a full body ended so passes 65,536 bytes (RFC 3.5).
+            this.cancel();
           } else {
             // ESC and anything but \ cancels the message and starts a new escape sequence.
             this.cancel();

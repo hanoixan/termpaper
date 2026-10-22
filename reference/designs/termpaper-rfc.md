@@ -190,7 +190,8 @@ Each direction is parsed by a byte state machine with a bounded buffer, in the m
 | body | CAN (0x18), SUB (0x1A) | the message is cancelled (dropped), the byte consumed; ground |
 | body | any other, the body under `MAX` − 8 | keep it; body |
 | body | any other, the body at `MAX` − 8 | the message is dropped; discard |
-| body-escape | `\` | the body is a message; ground |
+| body-escape | `\`, the body under `MAX` − 8 | the body is a message; ground |
+| body-escape | `\`, the body at `MAX` − 8 | the message is dropped (with ESC `\` it is `MAX` + 1 bytes); ground |
 | body-escape | any other | the message is cancelled; the ESC starts a new sequence: the byte is parsed again in escape |
 | discard | BEL, CAN, SUB | ground |
 | discard | ESC | discard-escape |
