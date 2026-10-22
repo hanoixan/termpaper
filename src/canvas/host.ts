@@ -2,7 +2,7 @@ import type { Rect } from '../audio/speaker';
 import type { Lifetime } from '../protocol/pane-protocol';
 import type { CanvasRef } from './registry';
 import { isReserved } from '../protocol/channel';
-import { FROZEN_BYTES, LIVE_PAGES_PER_SCOPE, PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAGE_QUEUE_MESSAGES } from '../protocol/limits';
+import { FROZEN_BYTES, LIVE_PAGES_PER_SCOPE, PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAGE_QUEUE_MESSAGES, WINDOW_FROZEN_BYTES } from '../protocol/limits';
 import { type LivePage, PaneLivePages } from '../protocol/live-pages';
 
 export type CanvasState = 'live' | 'frozen' | 'discarded';
@@ -88,6 +88,8 @@ const blobMessage = (name: string, blob: Blob, type: string) => ({ name: '_blob'
 export interface HostLimits {
   live?: number;
   frozenBytes?: number;
+  /** The window's frozen images, shared with its other panes (this window's by default); null for none. */
+  frozenWindow?: WindowFrozen | null;
   pages?: PaneLivePages;
   /** Texture definitions per pane (the handler's registry); MAX_TEXTURES by default. */
   textures?: number;
@@ -96,7 +98,11 @@ export interface HostLimits {
 /** The scope of a canvas made without one (a host used on its own). */
 const NO_SCOPE = {};
 
+/** Order of making across the window's panes: the window discards its oldest frozen image first. */
+let made = 0;
+
 export class CanvasRecord implements CanvasRef {
+  readonly seq = ++made;
   frame = 0;
   state: CanvasState = 'live';
   /** What happens when the canvas ends (spec 1.1): f freezes, r removes. Set by its cv. */
@@ -134,6 +140,7 @@ export class CanvasHost {
   private readonly livePages = new Map<CanvasRecord, LivePage>();
   readonly pages: PaneLivePages;
   private readonly frozenLimit: number;
+  private readonly frozenWindow: WindowFrozen | null;
   /** What runs when a live canvas ends: its load timer cleared, waits for room ended. */
   private readonly onEnd = new Map<CanvasRecord, (() => void)[]>();
 
@@ -146,6 +153,7 @@ export class CanvasHost {
     const live = limits.live ?? LIVE_CANVASES;
     this.pages = limits.pages ?? new PaneLivePages({ window: null, perScope: live, perPane: live });
     this.frozenLimit = limits.frozenBytes ?? FROZEN_BYTES;
+    this.frozenWindow = limits.frozenWindow === undefined ? windowFrozen : limits.frozenWindow;
     window.addEventListener('message', this.onMessage);
   }
 
@@ -292,6 +300,8 @@ export class CanvasHost {
       record.page = null;
       this.events.changed();
       if (this.frozenBytes() > this.frozenLimit) this.events.overBudget();
+      this.frozenWindow?.join(this);
+      this.frozenWindow?.enforce();
     });
   }
 
@@ -342,6 +352,17 @@ export class CanvasHost {
     return total;
   }
 
+  /** The window is past its frozen budget: drop what no texture uses (the handler's collect). */
+  collectUnused(): void {
+    this.events.overBudget();
+  }
+
+  /** The oldest frozen canvas, for the window to discard. */
+  oldestFrozen(): CanvasRecord | undefined {
+    for (const r of this.records) if (r.state === 'frozen') return r;
+    return undefined;
+  }
+
   /** Past the budget: discard frozen canvases no texture uses, then the oldest frozen ones (spec 4.4). */
   enforceBudget(inUse: ReadonlySet<CanvasRecord>): void {
     for (const r of [...this.records]) if (r.state === 'frozen' && !inUse.has(r)) this.discard(r);
@@ -354,6 +375,7 @@ export class CanvasHost {
   dispose(): void {
     window.removeEventListener('message', this.onMessage);
     for (const r of [...this.records]) this.discard(r);
+    this.frozenWindow?.leave(this);
   }
 
   private message(event: MessageEvent): void {
@@ -440,6 +462,45 @@ export class CanvasHost {
     this.events.changed();
   }
 }
+
+/** The frozen images of one window's panes, under one total (RFC 3.8). */
+export class WindowFrozen {
+  private readonly hosts = new Set<CanvasHost>();
+
+  constructor(readonly budget = WINDOW_FROZEN_BYTES) {}
+
+  get bytes(): number {
+    let n = 0;
+    for (const host of this.hosts) n += host.frozenBytes();
+    return n;
+  }
+
+  join(host: CanvasHost): void {
+    this.hosts.add(host);
+  }
+
+  leave(host: CanvasHost): void {
+    this.hosts.delete(host);
+  }
+
+  /** Past the budget: every pane drops the frozen images no texture uses, then the oldest of any pane go. */
+  enforce(): void {
+    if (this.bytes <= this.budget) return;
+    for (const host of [...this.hosts]) host.collectUnused();
+    while (this.bytes > this.budget) {
+      let oldest: { host: CanvasHost; record: CanvasRecord } | undefined;
+      for (const host of this.hosts) {
+        const record = host.oldestFrozen();
+        if (record && (!oldest || record.seq < oldest.record.seq)) oldest = { host, record };
+      }
+      if (!oldest) return;
+      oldest.host.discard(oldest.record);
+    }
+  }
+}
+
+/** This window's (each window has its own webview, and so its own module instance). */
+export const windowFrozen = new WindowFrozen();
 
 function closeFrame(data: unknown): void {
   if (typeof ImageBitmap !== 'undefined' && data instanceof ImageBitmap) data.close();

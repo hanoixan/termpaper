@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CanvasHost, FIRST_FRAME_MS, HostEvents } from '../../src/canvas/host';
+import { CanvasHost, FIRST_FRAME_MS, HostEvents, WindowFrozen } from '../../src/canvas/host';
 import { PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAGE_QUEUE_MESSAGES } from '../../src/protocol/limits';
 import { PaneLivePages } from '../../src/protocol/live-pages';
 import { fakeFactory, fromPage, tick } from './fakes';
@@ -114,6 +114,33 @@ describe('CanvasHost', () => {
     expect(records.map((r) => r.state)).toEqual(['discarded', 'discarded', 'frozen']);
     expect(records[2].source).toEqual({ still: 'c' });
     expect(records[0].source).toBeNull();
+  });
+
+  it("past the window's frozen budget, has each pane drop what no texture uses, then discards the oldest of any pane (RFC 3.8)", async () => {
+    const win = new WindowFrozen(1000);
+    const made = () => {
+      const events: HostEvents = {
+        message: vi.fn(), frozen: vi.fn(), frame: vi.fn(), resized: vi.fn(), changed: vi.fn(), overBudget: vi.fn(),
+      };
+      const { factory, pages } = fakeFactory();
+      return { events, pages, host: new CanvasHost(factory, document.createElement('div'), events, { frozenBytes: 1 << 28, frozenWindow: win }) };
+    };
+    const a = made();
+    const b = made();
+    const still = async (t: ReturnType<typeof made>, name: string) => {
+      const record = t.host.create(name, 10, 10);
+      fromPage(t.pages[t.pages.length - 1], '_frame');
+      t.host.freeze(record, 'released');
+      await tick();
+      return record;
+    };
+    const a1 = await still(a, 'a1');
+    const b1 = await still(b, 'b1');
+    const a2 = await still(a, 'a2');
+    expect(a.events.overBudget).toHaveBeenCalled();
+    expect(b.events.overBudget).toHaveBeenCalled();
+    expect([a1.state, b1.state, a2.state]).toEqual(['discarded', 'frozen', 'frozen']);
+    expect(win.bytes).toBe(800);
   });
 
   it('tells that a live canvas was discarded before its page is destroyed, so its focus ends first', () => {

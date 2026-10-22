@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BLOB_ID, BlobCache, MAX_LISTED, blobHash } from '../../src/canvas/blob-cache';
+import { BLOB_ID, BlobCache, MAX_LISTED, WindowBlobs, blobHash } from '../../src/canvas/blob-cache';
+import { BLOB_BUDGET, WINDOW_BLOB_BUDGET } from '../../src/protocol/limits';
 import { loadVectors } from '../protocol/vectors';
 
 interface Vectors { blobs: { hashes: { text: string; h: string }[] } }
@@ -133,5 +134,72 @@ describe('BlobCache (spec 1.5)', () => {
     const c = new BlobCache(100);
     for (let i = 0; i < 5; i++) c.put(T, `h${i}`, blob(1), 'x');
     expect(c.held(T, 2)).toEqual(['h4', 'h3']);
+  });
+});
+
+describe('WindowBlobs (RFC 3.8): the window\'s panes share a blob budget', () => {
+  it('is 512 MiB per pane and 1 GiB per window', () => {
+    expect([BLOB_BUDGET, WINDOW_BLOB_BUDGET]).toEqual([512 * 1024 * 1024, 1024 * 1024 * 1024]);
+  });
+
+  it('past the window budget, evicts the least recently used unpinned blob of any pane', () => {
+    const win = new WindowBlobs(100);
+    const a = new BlobCache(80, win);
+    const b = new BlobCache(80, win);
+    a.put(T, 'a1', blob(30), '');
+    b.put(T, 'b1', blob(30), '');
+    a.put(T, 'a2', blob(30), '');
+    a.get(T, 'a1'); // b1 is now the least recently used
+    b.put(T, 'b2', blob(30), '');
+    expect(b.get(T, 'b1')).toBeUndefined();
+    expect(a.held(T).sort()).toEqual(['a1', 'a2']);
+    expect(win.bytes).toBe(90);
+  });
+
+  it('never evicts another pane\'s pinned blob, and stores nothing it cannot make room for', () => {
+    const win = new WindowBlobs(100);
+    const a = new BlobCache(100, win);
+    const b = new BlobCache(100, win);
+    const holder = {};
+    a.put(T, 'a1', blob(70), '');
+    a.pin(holder, 'n', T, 'a1');
+    expect(b.put(T, 'b1', blob(40), '')).toBe(false);
+    expect(a.get(T, 'a1')).toBeDefined();
+    expect(b.put(T, 'b2', blob(30), '')).toBe(true);
+  });
+
+  it('forgets a pane whose cache is cleared', () => {
+    const win = new WindowBlobs(100);
+    const a = new BlobCache(100, win);
+    a.put(T, 'a1', blob(70), '');
+    a.clear();
+    expect(win.bytes).toBe(0);
+    expect(new BlobCache(100, win).put(T, 'b1', blob(90), '')).toBe(true);
+  });
+});
+
+describe('BlobCache: blobs still arriving (RFC 3.8)', () => {
+  it('counts their bytes against the budget, evicting unpinned blobs to make room', () => {
+    const c = new BlobCache(100, null);
+    c.put(T, 'h1', blob(60), '');
+    expect(c.reserve(30)).toBe(true);
+    expect(c.reserve(30)).toBe(true); // h1 goes for it
+    expect(c.get(T, 'h1')).toBeUndefined();
+    expect(c.reserve(50)).toBe(false);
+    expect(c.put(T, 'h2', blob(50), '')).toBe(false);
+    c.unreserve(60);
+    expect(c.put(T, 'h2', blob(100), '')).toBe(true);
+  });
+
+  it('counts them against the window too', () => {
+    const win = new WindowBlobs(100);
+    const a = new BlobCache(100, win);
+    const b = new BlobCache(100, win);
+    a.put(T, 'a1', blob(50), '');
+    a.pin({}, 'n', T, 'a1');
+    expect(b.reserve(60)).toBe(false);
+    expect(b.reserve(50)).toBe(true);
+    expect(win.bytes).toBe(100);
+    expect(b.put(T, 'b1', blob(10), '')).toBe(false);
   });
 });
