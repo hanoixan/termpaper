@@ -434,8 +434,9 @@ pub fn start_session(
     let (sid, ah) = (session_id.clone(), app_handle.clone());
     #[cfg(not(unix))]
     let _ = app_handle;
-    // ConPTY echoes what is written to stdin, input messages included: strip them.
-    let mut stripper = EchoStripper::new();
+    // ConPTY echoes what is written to stdin, input messages included: strip the
+    // echoes of the frames this session was sent, and nothing else.
+    let mut stripper = EchoStripper::with_log(manager.echo_log(&session_id)?);
     let mut last_pgid: Option<i32> = None;
     manager.start(
         &session_id,

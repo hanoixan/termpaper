@@ -35,8 +35,13 @@ describe('OscParser (1338 only)', () => {
     expect(collect(new OscParser(), ['\x1b]7770;Ta=set\x07'])).toBe('\x1b]7770;Ta=set\x07');
   });
 
-  it('strips ConPTY echoes of input frames, raw and caret form', () => {
-    expect(collect(new OscParser(), ['a\x011338;hr;k=1\x07b^A1338;sr;k=x^Gc'])).toBe('abc');
+  it('leaves SOH and caret text to the terminal: echoes are stripped in Rust, which sees the writes', () => {
+    const p = new OscParser();
+    expect(collect(p, ['a\x011338;hr;k=1\x07b^A1338;sr;k=x^Gc'])).toBe('a\x011338;hr;k=1\x07b^A1338;sr;k=x^Gc');
+    // An unterminated header hides nothing, and a ^ or SOH at the end of a read is shown at once.
+    expect(collect(p, ['^A1338;never ended', ' more'])).toBe('^A1338;never ended more');
+    expect(collect(p, ['x^'])).toBe('x^');
+    expect(collect(p, ['y\x01'])).toBe('y\x01');
   });
 
   it('drops a message that runs past the 64 KiB limit, and shows what follows', () => {

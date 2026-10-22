@@ -230,6 +230,8 @@ struct Entry {
     owner: Owner,
     /// Written on a thread of its own (see `input`).
     input: Input,
+    /// The input-direction frames recently written, whose echo the output drops (see `echo_strip`).
+    echo: crate::echo_strip::SharedEchoLog,
     pty: Mutex<PtySession>,
 }
 
@@ -270,8 +272,10 @@ impl SessionManager {
 
     /// Adds a session; its input is written from now on (see `write`).
     pub fn insert(&self, id: String, mut session: PtySession) {
-        let input = Input::start(std::mem::replace(&mut session.writer, Box::new(std::io::sink())));
-        let entry = Entry { owner: session.owner.clone(), input, pty: Mutex::new(session) };
+        let echo = crate::echo_strip::EchoLog::shared();
+        let writer = std::mem::replace(&mut session.writer, Box::new(std::io::sink()));
+        let input = Input::start(Box::new(crate::echo_strip::EchoRecorder::new(writer, echo.clone())));
+        let entry = Entry { owner: session.owner.clone(), input, echo, pty: Mutex::new(session) };
         lock(&self.sessions).insert(id, Arc::new(entry));
     }
 
@@ -289,6 +293,11 @@ impl SessionManager {
     /// (see `Input::write`); returns at once.
     pub fn write(&self, id: &str, data: &[u8]) -> Result<Progress, String> {
         self.entry(id)?.input.write(data)
+    }
+
+    /// The frames recently written to the session, for its output's echo stripper.
+    pub fn echo_log(&self, id: &str) -> Result<crate::echo_strip::SharedEchoLog, String> {
+        Ok(self.entry(id)?.echo.clone())
     }
 
     /// How far the session's input has got.
@@ -562,6 +571,8 @@ mod exit_tests {
         host: Option<crate::conpty_host::HostProcess>,
         /// What reached a window, and which.
         sent: Arc<Mutex<Vec<(Option<String>, Out)>>>,
+        /// The child's input, written straight (not through the manager).
+        input: Arc<Mutex<Box<dyn Write + Send>>>,
     }
 
     fn start(text: &str) -> Started {
@@ -574,7 +585,8 @@ mod exit_tests {
         // ConPTY's host asks for the cursor position (DSR) and the device
         // attributes (DA1), and holds the child back for up to a second
         // until they are answered: answer them, as xterm does in the app.
-        let mut writer = std::mem::replace(&mut session.writer, Box::new(std::io::sink()));
+        let input = Arc::new(Mutex::new(std::mem::replace(&mut session.writer, Box::new(std::io::sink()))));
+        let writer = input.clone();
         manager.insert("s".to_string(), session);
         let out = Arc::new(Mutex::new(Vec::new()));
         let out_data = out.clone();
@@ -593,6 +605,7 @@ mod exit_tests {
                 "s",
                 move |data| {
                     let asks = |q: &[u8]| data.windows(q.len()).any(|w| w == q);
+                    let mut writer = writer.lock().unwrap();
                     if asks(b"\x1b[6n") {
                         let _ = writer.write_all(b"\x1b[1;1R");
                     }
@@ -608,7 +621,7 @@ mod exit_tests {
             )
             .expect("start");
         assert!(started);
-        Started { manager, out, exits, reader_ended, host, sent }
+        Started { manager, out, exits, reader_ended, host, sent, input }
     }
 
     /// The channel of window `label`: what it gets goes to `sent`, marked with it.
@@ -644,6 +657,46 @@ mod exit_tests {
                 !crate::conpty_host::child_hosts().iter().any(|h| h.pid == host.pid)
             });
         }
+    }
+
+    /// A reply written to a reader in line mode comes back in the output (ConPTY renders cmd's
+    /// echo of it as ^A1338;…^G, with cursor moves inside): the echo of exactly what was written
+    /// is stripped, and the rest of the output stays.
+    fn echo_round_trip(frame: &[u8]) {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(windows)]
+        let s = start("set /p X=& echo got-it");
+        #[cfg(not(windows))]
+        let s = start("read X; echo got-it");
+        let log = crate::echo_strip::EchoLog::shared();
+        std::thread::sleep(Duration::from_millis(300));
+        log.lock().unwrap().record_at(frame, Instant::now());
+        let mut input = s.input.lock().unwrap();
+        input.write_all(frame).unwrap();
+        input.write_all(b"\r").unwrap();
+        input.flush().unwrap();
+        drop(input);
+        let exited = s.exits.recv_timeout(Duration::from_secs(5));
+        let raw = s.out.lock().unwrap().clone();
+        assert!(exited.is_ok(), "no exit within 5 s: {:?}", String::from_utf8_lossy(&raw));
+        let shown = crate::echo_strip::EchoStripper::with_log(log).process(&raw);
+        let raw_text = String::from_utf8_lossy(&raw).to_string();
+        let shown_text = String::from_utf8_lossy(&shown).to_string();
+        assert!(shown_text.contains("got-it"), "{shown_text:?}");
+        assert!(!shown_text.contains("1338;"), "echo left in the output: {shown_text:?} (raw {raw_text:?})");
+    }
+
+    #[test]
+    fn the_echo_of_a_reply_written_to_a_line_mode_reader_is_stripped() {
+        echo_round_trip(b"\x011338;mr;h=Ab1;r=24\x07");
+    }
+
+    #[test]
+    fn the_echo_of_a_reply_longer_than_a_line_is_stripped() {
+        let mut frame = b"\x011338;x;k=Ab1;i=0:".to_vec();
+        frame.extend(std::iter::repeat_n(b'Q', 200));
+        frame.push(0x07);
+        echo_round_trip(&frame);
     }
 
     #[test]

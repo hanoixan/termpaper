@@ -69,7 +69,7 @@ fn add(
     session.pending_reader = Some(reader);
     m.insert(id.to_string(), session);
     let (mm, sid) = (m.clone(), id.to_string());
-    let mut stripper = EchoStripper::new();
+    let mut stripper = EchoStripper::with_log(m.echo_log(id).expect("session"));
     let mut last_pgid = None;
     let started = m
         .start(

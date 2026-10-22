@@ -153,6 +153,17 @@ These three are safe for whatever process reads them:
 
 The terminal MUST NOT write anything else to stdin: nothing for an output-only scope, and nothing for a lapsed scope or no scope beyond the three replies above.
 
+### 2.6 Windows considerations
+
+**Echo.** Whatever the terminal writes to stdin is echoed onto the output by a reader that has echo on: on Windows, a console reader with line input and echo input on (cmd.exe and PowerShell at their prompts, or a program that has not turned them off, 2.4), which ConPTY renders; on Unix, a tty in canonical mode with echo. Input-direction messages are echoed with the rest, either raw (`SOH 1338;…BEL`) or in caret notation (`^A1338;…^G`, as ConPTY and a Unix tty with `ECHOCTL` show control characters). A reader echoes when it reads: at once at a prompt, or later, when a program that did not read a reply exits and the shell reads it as type-ahead.
+
+A terminal MAY remove these echoes from the output it shows. A terminal that does MUST keep to these bounds, so that output it did not cause is never hidden:
+- **Exact copies only.** It removes only an exact copy, raw or in caret notation, of a whole message it wrote to that PTY, and each message's copy at most once. Output that merely contains `^A1338;` or SOH `1338;` (a file quoting this document, a log of a session) is shown as it is.
+- **Recent messages only.** A message is looked for during 10 seconds after it was written, and the terminal remembers at most 32 messages, and 256 KiB of them, per PTY; older ones are forgotten.
+- **Hold little, and only when an echo is due.** It holds output back only while the bytes held are the start of the echo of a message it remembers, so never more than one message (3.5). Held bytes that stop matching, or whose message is forgotten, are shown in their place. While it remembers no message it holds nothing: a `^` or SOH at the end of a read is shown at once.
+
+Removing the echo from the screen does not remove the message from the reader's line buffer: a shell that reads a reply as type-ahead still has it on its command line. Programs avoid both by reading in raw mode while they have a handshake scope (2.4), and by waiting for the replies they ask for (5.1, 6.3).
+
 ---
 
 ## 3. Message format
@@ -1069,9 +1080,7 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 
 ### B.2 Transport handling
 
-**ConPTY echo.** Input-direction messages written to the PTY's stdin are echoed by ConPTY onto stdout, either raw (`SOH 1338;…BEL`) or in caret notation (`^A1338;…^G`). Termpaper removes both forms twice:
-- in Rust (`src-tauri/src/echo_strip.rs`, used from `src-tauri/src/pty.rs`);
-- again in the output parser (`src/protocol/stream.ts`).
+**ConPTY echo.** Termpaper removes echoes as 2.6 allows, in Rust (`src-tauri/src/echo_strip.rs`): each session's writer records every whole `SOH 1338;…BEL` frame just before writing it (`EchoRecorder`, from `src-tauri/src/session.rs`), and the session's output drops an exact raw or caret copy of a recorded frame (`EchoStripper`, from `src-tauri/src/pty.rs`), with the bounds of 2.6. The output parser (`src/protocol/stream.ts`) does not strip echoes: SOH and `^` are text to it.
 
 **Output parsing.** The parser is a byte state machine that recognises `ESC ] 1338 ;` and ends a message at BEL or ESC `\` (`src/protocol/stream.ts`). Other OSC sequences pass through to xterm.js, and 1338 sequences are removed before xterm.js sees the stream.
 
