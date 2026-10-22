@@ -160,7 +160,9 @@ export class Input {
   async dropFiles(target: Target, paths: string[]): Promise<void> {
     const p = await this.point(target);
     await this.mouseReady();
-    const data = { items: [], files: paths, dragOperationsMask: 1 };
+    // As a drag from Explorer carries them: the files, and their file: URLs (what the engine would open).
+    const urls = paths.map((path) => `file:///${path.split('\\').join('/')}`).join('\r\n');
+    const data = { items: [{ mimeType: 'text/uri-list', data: urls }], files: paths, dragOperationsMask: 1 };
     for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp('Input.dispatchDragEvent', { type, x: p.x, y: p.y, data }, this.label);
   }
 }
