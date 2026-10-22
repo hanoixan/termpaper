@@ -108,8 +108,23 @@ foreach ($p in $left) {
 $changed = @(Compare-Object $before @(Snapshot) | Where-Object { $_.SideIndicator -eq '=>' } | ForEach-Object { ($_.InputObject -split '\|')[0] })
 Write-Watch "end polls=$($script:polls) alerts=$($script:alerts) leftover=$($left.Count) userFilesChanged=$($changed.Count) userTermpaperRunning=$($userApps.Count)"
 foreach ($f in $changed) { Write-Watch "USER FILE CHANGED $f" }
+# The scratch profile goes after a run that passed (its WebView2 processes may hold files a moment); it
+# stays, for a look, after one that did not.
+$passed = ($code -eq 0) -and -not $stopped -and ($script:alerts -eq 0)
+$resolvedProfile = if (Test-Path $profileDir) { (Resolve-Path $profileDir).Path } else { '' }
+$resolvedScratch = (Resolve-Path $Scratch).Path
+if ($passed -and $resolvedProfile -and $resolvedProfile.StartsWith($resolvedScratch) -and $resolvedProfile -ne $resolvedScratch) {
+  for ($i = 0; $i -lt 20 -and (Test-Path $resolvedProfile); $i++) {
+    Remove-Item -LiteralPath $resolvedProfile -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $resolvedProfile) { Start-Sleep -Milliseconds 500 }
+  }
+  Write-Watch "profile removed: $(-not (Test-Path $resolvedProfile))"
+} elseif ($resolvedProfile) {
+  Write-Watch "profile kept: $resolvedProfile"
+}
 Get-Content $watchLog | Select-Object -Last 12
 if (Test-Path $report) { "report: $report" }
+if (-not $passed -and $resolvedProfile) { "profile kept: $resolvedProfile" }
 if ($stopped -eq 'foreground') { exit 3 }
 if ($stopped -eq 'timeout') { exit 4 }
 exit $code
