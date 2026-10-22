@@ -16,11 +16,15 @@ import {
 import { promptPresetName, renderSavedItems } from './preset-ui';
 import { dropOldCarries } from './old-carries';
 import { configureWindows } from './window-options';
+import { suppressBrowserMenus } from './context-menu';
 
 async function main() {
   const root = document.getElementById('termpaper-root');
   const tabBar = document.getElementById('titlebar-tabs');
   if (!root || !tabBar) return;
+
+  // No browser menu (Reload, Inspect) or autoscroll in the app's own document.
+  suppressBrowserMenus(document);
 
   // First: after a reload, the sessions of the page before this one end (they have no pane now).
   await invoke('window_ready').catch((e) => console.warn('[STARTUP] window_ready:', e));
@@ -359,7 +363,7 @@ async function main() {
   if (appSuite) {
     // Every window of the run can be read by the suite; the main window runs it.
     const { installProbe, runAppSuite } = await import('./app-test/index');
-    installProbe(tabManager);
+    await installProbe(tabManager);
     if (win.label === 'main') void runAppSuite(tabManager);
   }
 }
