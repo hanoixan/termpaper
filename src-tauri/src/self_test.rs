@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 /// Every self-test command's name starts with this.
 pub const COMMAND_PREFIX: &str = "selftest_";
@@ -226,20 +226,6 @@ pub fn selftest_foreground(app: tauri::AppHandle) -> Result<Value, String> {
     }
 }
 
-/// Raises Tauri's own drop events on a window's webview, as wry's drop
-/// target does after an OS drop: enter, over, then the drop, of `paths` at
-/// (`x`, `y`) in physical pixels of the webview.
-#[tauri::command]
-pub fn selftest_native_drop(app: tauri::AppHandle, window: tauri::WebviewWindow, label: Option<String>, paths: Vec<String>, x: f64, y: f64) -> Result<(), String> {
-    require(&launch(&app))?;
-    let target = window_of(&app, &window, label.as_deref())?;
-    let to = tauri::EventTarget::webview(target.label());
-    let position = json!({ "x": x, "y": y });
-    target.emit_to(to.clone(), "tauri://drag-enter", json!({ "paths": paths, "position": position })).map_err(|e| e.to_string())?;
-    target.emit_to(to.clone(), "tauri://drag-over", json!({ "position": position })).map_err(|e| e.to_string())?;
-    target.emit_to(to, "tauri://drag-drop", json!({ "paths": paths, "position": position })).map_err(|e| e.to_string())
-}
-
 /// Window activations refused so far (`refuse_activation`).
 static REFUSED_ACTIVATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -423,7 +409,7 @@ mod tests {
     #[test]
     fn every_self_test_command_is_named_with_the_prefix() {
         let (names, _) = crate::harness_commands();
-        assert!(names.len() >= 14, "{names:?}");
+        assert!(names.len() >= 13, "{names:?}");
         assert!(names.iter().all(|n| command(n).starts_with(COMMAND_PREFIX)), "{names:?}");
     }
 

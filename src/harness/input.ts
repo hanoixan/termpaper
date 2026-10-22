@@ -165,11 +165,6 @@ export class Input {
   }
 }
 
-/** Tauri's own drop events, as an OS drop raises them, on window `label`'s webview at a physical point. */
-export function osDrop(label: string | null, paths: string[], at: Point): Promise<void> {
-  return invoke('selftest_native_drop', { label, paths, x: at.x, y: at.y });
-}
-
 /** ShowWindow commands that never activate a window. */
 export const SW = { SHOWNOACTIVATE: 4, SHOWMINNOACTIVE: 7, SHOWNA: 8 } as const;
 

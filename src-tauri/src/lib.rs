@@ -474,7 +474,6 @@ fn harness_commands() -> (&'static [&'static str], impl Fn(tauri::ipc::Invoke<ta
         self_test::selftest_show,
         self_test::selftest_place,
         self_test::selftest_foreground,
-        self_test::selftest_native_drop,
         self_test::selftest_store,
         self_test::selftest_sessions,
         self_test::selftest_process_alive,
