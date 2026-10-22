@@ -7,7 +7,7 @@ Pre-RFC draft, 2026-10-22. Not yet released.
 **Changes since 2026-10-15.**
 - **Wire change, multipart (3.6):** every part but the first now carries the flag `q`, every part but the last only whole Base64 quads, and a part without `q` discards an incomplete message of the same route. A sender of the earlier draft (only `p`) has its later parts taken as messages of their own, or ignored; update both ends together.
 - **Parsing (2.7, new):** both directions' scanners as state machines, with cancel bytes, an exact 65,536-byte maximum (3.5) and the lone-SOH rule.
-- **Echo of input messages (2.6, new):** the bounds a terminal keeps when it removes the echo of its own replies.
+- **Echo of input messages (2.6, new):** the bounds a terminal keeps when it removes the echo of its own replies, and a known limit on Windows: text the terminal hides still takes rows in ConPTY.
 
 The rest of this section describes the document as a whole.
 
@@ -173,6 +173,8 @@ A terminal MAY remove these echoes from the output it shows. A terminal that doe
 - **Hold little, and only when an echo is due.** It holds output back only while the bytes held are the start of the echo of a message it remembers: never more than twice the longest message (3.5), CSI sequences included. Held bytes that stop matching, or whose message is forgotten, are shown in their place, and so are held bytes after which no output has come for 50 ms: a `^` or SOH that ends the output (a prompt, a typed `^`) waits at most that long, even while a reply's echo is due. When the output ends, whatever is held is shown before the program's exit is reported. While it remembers no message it holds nothing: a `^` or SOH at the end of a read is shown at once.
 
 Removing the echo from the screen does not remove the message from the reader's line buffer: a shell that reads a reply as type-ahead still has it on its command line. Programs avoid both by reading in raw mode while they have a handshake scope (2.4), and by waiting for the replies they ask for (5.1, 6.3).
+
+**Known limit on Windows: hidden text still takes rows in ConPTY.** ConPTY keeps its own copy of the screen and lays out everything it renders there, an echo included, before the terminal sees it. Text the terminal then does not show (an echo it removes, or protocol text such as `SOH 1338;…` with no BEL that it hides) takes rows in ConPTY's screen that the terminal's does not have, once it wraps or ends a line. ConPTY places some later output by absolute row (a shell's line editing at its prompt does), so that output can land a row or more off: a prompt overwritten, a command's echo on the line above. It comes right once the output reaches the bottom of the pane (from then on both screens scroll together), or when the screen is cleared. Termpaper accepts this (it does not have ConPTY redraw after hidden text: the bundled ConPTY has no way to be asked to redraw); programs keep it rare by reading in raw mode while they have a handshake scope (2.4), so that no reply is echoed.
 
 ### 2.7 Parsing
 

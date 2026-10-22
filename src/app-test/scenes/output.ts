@@ -209,9 +209,10 @@ export async function catUnterminated(ctx: Ctx): Promise<SceneResult> {
   await c.step('output after the file shows', () => w.waitForBuffer(0, /^LATER-OUTPUT$/m, 10000));
   await w.run(0, 'echo NEXT-COMMAND');
   // Its output shows. Where: the hidden message's text still takes rows in ConPTY's own buffer, so ConPTY's
-  // line editing can land a row off from the terminal's (backlog); the row is noted, not checked.
+  // line editing can land a row off from the terminal's, a known limit (RFC 2.6, "Known limit on Windows");
+  // the row is noted, not checked.
   const next = await c.step('a later command\'s output shows', () => w.waitForBuffer(0, /^NEXT-COMMAND.*$/m, 10000));
-  if (next && next[0] !== 'NEXT-COMMAND') c.note(`the output landed a row off: ${JSON.stringify(next[0])}`);
+  if (next && next[0] !== 'NEXT-COMMAND') c.note(`the output landed a row off (known limit, RFC 2.6): ${JSON.stringify(next[0])}`);
   const text = await w.text(0);
   c.note(`"after-in-the-file" ${/after-in-the-file/.test(text) ? 'shown' : 'not shown (taken as part of the message)'}`);
   c.ok(/^before-the-message$/m.test(text), 'the text before the message did not show');
