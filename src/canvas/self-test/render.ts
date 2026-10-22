@@ -1,7 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { SceneResult } from './index';
-import { createTerminal } from '../../terminal';
+import { createTerminal, windowContexts } from '../../terminal';
+import { LOSS_WAIT_MS, MAX_LIVE_CONTEXTS } from '../../pane-renderer';
 import { KEY, makeTestPane, TestPane } from './pane';
 import { rendererCanvas } from './pixels';
 
@@ -212,4 +213,36 @@ export async function minimizeKeepsPtySize(): Promise<SceneResult> {
     host.remove();
   }
   return { name: 'minimizeKeepsPtySize', passed: failures.length === 0, detail: [...failures, ...notes].join('; ') };
+}
+
+/**
+ * More panes than the window's budget (MAX_LIVE_CONTEXTS + 4): the least
+ * recently used wait on DOM instead of taking each other's contexts, so none
+ * is lost; focusing a waiting one gives it a context back.
+ */
+export async function contextCap(): Promise<SceneResult> {
+  const failures: string[] = [];
+  const notes: string[] = [];
+  const panes: TestPane[] = [];
+  try {
+    for (let i = 0; i < MAX_LIVE_CONTEXTS + 4; i++) panes.push(await makeTestPane(20, 4, { controlled: true }));
+    // Long enough for a lost context to be told (the addon's wait).
+    await sleep(LOSS_WAIT_MS + 1000);
+    const modes = panes.map((p) => p.renderer!.mode);
+    notes.push(`modes ${modes.join(',')}; live ${windowContexts.live}`);
+    if (windowContexts.live > MAX_LIVE_CONTEXTS) failures.push(`${windowContexts.live} contexts live`);
+    if (modes.filter((m) => m === 'webgl').length !== MAX_LIVE_CONTEXTS) failures.push('not every context in use');
+    if (modes.slice(0, 4).some((m) => m !== 'waiting')) failures.push('the oldest panes did not wait');
+    const lost = panes.flatMap((p) => p.rendererLog.filter((l) => /lost|taken/.test(l)));
+    if (lost.length) failures.push(`contexts lost: ${lost.join('; ')}`);
+    panes[0].renderer!.touch();
+    notes.push(`first pane focused: ${panes[0].renderer!.mode}, fifth ${panes[4].renderer!.mode}`);
+    if (panes[0].renderer!.mode !== 'webgl' || panes[4].renderer!.mode !== 'waiting') failures.push('focusing a waiting pane did not move a context to it');
+  } catch (e) {
+    failures.push(String(e));
+  } finally {
+    for (const p of panes) p.dispose();
+  }
+  if (windowContexts.live !== 0) failures.push(`${windowContexts.live} contexts left after disposal`);
+  return { name: 'contextCap', passed: failures.length === 0, detail: [...failures, ...notes].join('; ') };
 }

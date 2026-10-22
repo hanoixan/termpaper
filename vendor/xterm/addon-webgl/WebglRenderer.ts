@@ -158,6 +158,12 @@ export class WebglRenderer extends Disposable implements IRenderer {
       }
       this._canvas.parentElement?.removeChild(this._canvas);
       removeTerminalFromCache(this._terminal);
+      // Termpaper: give the context back now. A dropped context counts against the webview's
+      // limit (about 16) until garbage collected, and the oldest live one is lost past it.
+      // The context listeners are already gone: no restoration wait, no onContextLoss.
+      clearTimeout(this._contextRestorationTimeout);
+      this._contextRestorationTimeout = undefined;
+      this._gl.getExtension('WEBGL_lose_context')?.loseContext();
     }));
   }
 
