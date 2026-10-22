@@ -37,7 +37,8 @@
         "media-src": "'self' data: blob:",
         "worker-src": "'self' blob:",
         "connect-src": "ipc: http://ipc.localhost",
-        "frame-src": "'self'",
+        "frame-src": "'none'",
+        "frame-ancestors": "'none'",
         "object-src": "'none'",
         "base-uri": "'self'",
         "form-action": "'none'"
@@ -51,7 +52,8 @@
         "media-src": "'self' data: blob:",
         "worker-src": "'self' blob:",
         "connect-src": "ipc: http://ipc.localhost 'self' ws://localhost:5173",
-        "frame-src": "'self'",
+        "frame-src": "'none'",
+        "frame-ancestors": "'none'",
         "object-src": "'none'",
         "base-uri": "'self'",
         "form-action": "'none'"

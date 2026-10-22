@@ -5,8 +5,10 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import type { SceneResult } from '../../canvas/self-test/index';
-import { Checks, Ctx, newTab, writeFile } from '../app';
-import { frameEval } from '../frames';
+import { Checks, Ctx, openWindow, writeFile } from '../app';
+import { evalIn } from '../../harness/input';
+import { sessions, SIDE } from './windows';
+import { frameEval, frameEvalAll } from '../frames';
 import { until } from '../../harness/wait';
 
 /** The frame's attempts: Tauri's globals, the top window's, WebView2's message port, the IPC protocol. */
@@ -31,7 +33,12 @@ const tryInvoke = (cmd, args) => new Promise((resolve) => {
     .then(() => 'answered', (e) => 'refused: ' + e.name);
   out.runId = await tryInvoke('run_id', {});
   out.store = await tryInvoke('selftest_store', { key: 'frame-reached', value: 'yes' });
+  try { out.popup = window.open('http://tauri.localhost/index.html?shell=cmd.exe') ? 'opened' : 'refused'; } catch (e) { out.popup = 'threw ' + e.name; }
+  try { window.top.location.href = 'http://tauri.localhost/index.html?shell=cmd.exe'; out.topNav = 'tried'; } catch (e) { out.topNav = 'threw ' + e.name; }
   document.body.dataset.result = JSON.stringify(out);
+  // Last: the frame takes itself to the app's page with a shell to start (if it loaded, its script would end the
+  // window's shells and start the program).
+  setTimeout(() => { location.href = 'http://tauri.localhost/index.html?shell=cmd.exe'; }, 1500);
 })();
 </script>`;
 
@@ -43,26 +50,42 @@ print("FRAME-PROBE-UP", flush=True)
 time.sleep(20)
 `;
 
-export async function frameCannotInvoke(ctx: Ctx): Promise<SceneResult> {
+/** How long after a frame's self-navigation the app's page would have run its start (window_ready, a tab). */
+export const ESCAPE_WOULD_RUN_MS = 4000;
+
+export async function frameCannotInvoke(_ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('frameCannotInvoke');
   const program = await writeFile('frame_probe.py', PROGRAM);
   await invoke('selftest_store', { key: 'frame-reached', value: 'no' });
-  await newTab(ctx);
-  const w = ctx.main;
+  // In a window of its own: if the frame got out, the page it became would act on its window.
+  const w = await openWindow('frame-probe', SIDE);
   await w.run(0, `python "${program}"`);
   await c.step('the content shows', () => w.waitForBuffer(0, /^FRAME-PROBE-UP$/m, 20000));
+  const before = (await sessions()).map((x) => x.id).sort();
   const result = await c.step('the frame reports its attempts', () =>
-    until(() => frameEval<string>(null, 'document.body && document.body.dataset.result || null'), 'the frame\'s report', 10000, 200));
+    until(() => frameEval<string>('frame-probe', 'document.body && document.body.dataset.result || null'), 'the report of the frame', 15000, 200));
   if (result) {
     const r = JSON.parse(result) as Record<string, string>;
     c.note(`frame saw ${result}`);
-    c.ok(r.top.startsWith('blocked'), 'the frame can read the app window\'s globals');
+    c.ok(r.top.startsWith('blocked'), 'the frame can read the globals of the app window');
     c.ok(r.fetch.startsWith('refused'), 'the frame reached the IPC protocol');
     c.ok(!r.runId.startsWith('answered'), `an app command answered the frame (${r.runId})`);
     c.ok(!r.store.startsWith('answered'), `a self-test command answered the frame (${r.store})`);
+    c.ok(r.popup !== 'opened', 'the frame opened a window');
   }
   const reached = await invoke<string | null>('selftest_store', { key: 'frame-reached' });
   c.ok(reached === 'no', `a self-test command ran from the frame (store says ${reached})`);
+  // The frame's own navigation to the app's page, with ?shell=: refused, and no program starts.
+  await new Promise((r) => setTimeout(r, ESCAPE_WOULD_RUN_MS));
+  // What each frame's document is now (a target's URL can name a navigation that was refused).
+  const docs = (await frameEvalAll<string>('frame-probe', 'location.href')).map((f) => f.value);
+  // Refused, the frame shows the engine's blank error document (its error page is off), never the app's page.
+  c.ok(docs.length > 0 && docs.every((u) => !/tauri\.localhost|^tauri:/.test(u)), `a frame became the app's page: ${JSON.stringify(docs)}`);
+  c.note(`the frame after its navigation: ${JSON.stringify(docs)}`);
+  const top = await evalIn<string>('frame-probe', 'location.href');
+  c.ok(top.startsWith('http://tauri.localhost/'), `the window left the app: ${top}`);
+  const after = (await sessions()).map((x) => x.id).sort();
+  c.ok(JSON.stringify(after) === JSON.stringify(before), `sessions changed: ${before.length} before, ${after.length} after (a program started, or shells ended)`);
   await w.input.key('Ctrl+C');
   return c.result();
 }

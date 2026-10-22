@@ -8,10 +8,16 @@
 //!
 //! The commands exist only in a `--self-test` run: lib.rs registers them in a
 //! second handler that a command reaches only then (`routes_to_self_test`),
-//! and each one checks again (`require`). Pages never reach them either way:
-//! Tauri's IPC script, and the invoke key every call must carry, are given to
-//! the app's own top frame only, and content frames are sandboxed with
-//! `connect-src 'none'`.
+//! and each one checks again (`require`). Pages do not reach them, though on
+//! Windows they do get Tauri's IPC script and the invoke key (wry adds every
+//! initialization script to every frame there, whatever a script asks, and
+//! neither Tauri nor wry offers a way out). What keeps a page from calling:
+//! its frame is sandboxed with `connect-src 'none'`, so the IPC protocol is
+//! refused, and WebView2 delivers no `postMessage` from a frame to the IPC
+//! handler; a frame cannot leave its document for the app's own page (the
+//! frame navigation guard in `engine.rs`, the app's `frame-src 'none'` and
+//! `frame-ancestors 'none'`, and main.ts doing nothing in a frame). The app
+//! suite's `frameCannotInvoke` tries all of these.
 
 use crate::cli::Args;
 use serde_json::{json, Value};

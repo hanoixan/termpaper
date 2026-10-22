@@ -19,6 +19,8 @@ import { configureWindows } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
 
 async function main() {
+  // The app's page loaded inside a frame (a page navigating itself here) does nothing at all.
+  if (window !== window.top) return;
   const root = document.getElementById('termpaper-root');
   const tabBar = document.getElementById('titlebar-tabs');
   if (!root || !tabBar) return;

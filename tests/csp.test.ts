@@ -75,3 +75,20 @@ describe('the app content security policy (tauri.conf.json)', () => {
     expect(fromConfig(security.csp)['connect-src']).not.toContain('ws://localhost:5173');
   });
 });
+
+describe('the app page is never a frame (a page cannot become the app inside its own frame)', () => {
+  for (const key of ['csp', 'devCsp'] as const) {
+    it(`${key}: frames load nothing by URL, and nothing may frame the app`, () => {
+      const policy = fromConfig(security[key]);
+      // The app's frames are srcdoc documents, which frame-src does not govern.
+      expect(policy['frame-src']).toEqual(["'none'"]);
+      expect(policy['frame-ancestors']).toEqual(["'none'"]);
+    });
+  }
+
+  it('main.ts does nothing in a frame', () => {
+    const main = readFileSync(resolve(__dirname, '../src/main.ts'), 'utf8');
+    const body = main.slice(main.indexOf('async function main()'));
+    expect(body.slice(0, 400)).toContain('if (window !== window.top) return;');
+  });
+});
