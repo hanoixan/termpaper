@@ -407,24 +407,24 @@ mod tests {
         assert!(!routes_to_self_test("write_to_pty", false));
     }
 
+    /// A listed command's own name (its last path segment).
+    fn command(listed: &str) -> &str {
+        listed.rsplit("::").next().unwrap().trim()
+    }
+
     #[test]
     fn the_app_handler_lists_no_self_test_command() {
         // Outside a self-test run every command goes to the app's handler: none there may be a self-test one.
-        let lib = include_str!("lib.rs");
-        let start = lib.find("let app_handler").expect("lib.rs names its app handler");
-        let end = start + lib[start..].find("]);").expect("the handler list ends");
-        assert!(!lib[start..end].contains(COMMAND_PREFIX), "a self-test command is in the app's handler");
-        assert!(!lib[start..end].contains("self_test_"), "a self-test command is in the app's handler");
+        let (names, _) = crate::app_commands();
+        assert!(names.len() > 20, "{names:?}");
+        assert!(names.iter().all(|n| !command(n).starts_with(COMMAND_PREFIX) && !command(n).starts_with("self_test_")), "{names:?}");
     }
 
     #[test]
     fn every_self_test_command_is_named_with_the_prefix() {
-        let lib = include_str!("lib.rs");
-        let start = lib.find("let harness_handler").expect("lib.rs names its self-test handler");
-        let end = start + lib[start..].find("]);").expect("the handler list ends");
-        let names: Vec<&str> = lib[start..end].split("self_test::").skip(1).map(|s| s.split(',').next().unwrap().trim()).collect();
-        assert!(names.len() >= 8, "{names:?}");
-        assert!(names.iter().all(|n| n.starts_with(COMMAND_PREFIX)), "{names:?}");
+        let (names, _) = crate::harness_commands();
+        assert!(names.len() >= 14, "{names:?}");
+        assert!(names.iter().all(|n| command(n).starts_with(COMMAND_PREFIX)), "{names:?}");
     }
 
     #[test]

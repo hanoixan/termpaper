@@ -456,6 +456,78 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
     }
 }
 
+/// A handler made by `tauri::generate_handler!` and the names of its commands, from one list.
+macro_rules! handler_and_names {
+    ($($($segment:ident)::+),* $(,)?) => {
+        (
+            &[$(stringify!($($segment)::+)),*] as &'static [&'static str],
+            typed(tauri::generate_handler![$($($segment)::+),*]),
+        )
+    };
+}
+
+/// The self-test's commands: a handler a command reaches only in a --self-test run
+/// (self_test::routes_to_self_test), and their names.
+fn harness_commands() -> (&'static [&'static str], impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool) {
+    handler_and_names![
+        self_test::selftest_cdp,
+        self_test::selftest_show,
+        self_test::selftest_place,
+        self_test::selftest_foreground,
+        self_test::selftest_native_drop,
+        self_test::selftest_store,
+        self_test::selftest_sessions,
+        self_test::selftest_process_alive,
+        self_test::selftest_log,
+        self_test::selftest_profile,
+        self_test::selftest_write_file,
+        self_test::selftest_env,
+        self_test::selftest_activations,
+        self_test::selftest_engine,
+    ]
+}
+
+/// The app's commands, none of them a self-test one, and their names.
+fn app_commands() -> (&'static [&'static str], impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool) {
+    handler_and_names![
+        set_window_opacity,
+        create_session,
+        start_session_output,
+        ack_pty_output,
+        write_to_pty,
+        pty_input_progress,
+        cancel_pty_input,
+        resize_pty,
+        close_session,
+        release_session,
+        adopt_session,
+        offer_tab,
+        retarget_tab,
+        claim_tab,
+        run_id,
+        set_window_session,
+        window_ready,
+        list_shells,
+        list_monospace_fonts,
+        config::read_settings,
+        config::write_settings,
+        pick_image_file,
+        read_image_base64,
+        get_launch_args,
+        finish_self_test,
+        audio::window_audio_state,
+        audio::set_window_muted,
+        audio::watch_window_audio,
+        capture::capture_info,
+        capture::capture_region,
+        capture::pause_frame,
+        config::read_config,
+        config::write_config,
+        config::delete_config,
+        config::list_config,
+    ]
+}
+
 /// Pins a generated handler's type, so two can be combined in one closure.
 fn typed<F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool>(f: F) -> F {
     f
@@ -573,59 +645,8 @@ pub fn run() {
         .invoke_handler({
             // The self-test's commands are in a handler of their own, which a command reaches only in a
             // --self-test run (self_test::routes_to_self_test); the app's handler has none of them.
-            let harness_handler = typed(tauri::generate_handler![
-                self_test::selftest_cdp,
-                self_test::selftest_show,
-                self_test::selftest_place,
-                self_test::selftest_foreground,
-                self_test::selftest_native_drop,
-                self_test::selftest_store,
-                self_test::selftest_sessions,
-                self_test::selftest_process_alive,
-                self_test::selftest_log,
-                self_test::selftest_profile,
-                self_test::selftest_write_file,
-                self_test::selftest_env,
-                self_test::selftest_activations,
-                self_test::selftest_engine,
-            ]);
-            let app_handler = typed(tauri::generate_handler![
-            set_window_opacity,
-            create_session,
-            start_session_output,
-            ack_pty_output,
-            write_to_pty,
-            pty_input_progress,
-            cancel_pty_input,
-            resize_pty,
-            close_session,
-            release_session,
-            adopt_session,
-            offer_tab,
-            retarget_tab,
-            claim_tab,
-            run_id,
-            set_window_session,
-            window_ready,
-            list_shells,
-            list_monospace_fonts,
-            config::read_settings,
-            config::write_settings,
-            pick_image_file,
-            read_image_base64,
-            get_launch_args,
-            finish_self_test,
-            audio::window_audio_state,
-            audio::set_window_muted,
-            audio::watch_window_audio,
-            capture::capture_info,
-            capture::capture_region,
-            capture::pause_frame,
-            config::read_config,
-            config::write_config,
-            config::delete_config,
-            config::list_config,
-            ]);
+            let (_, harness_handler) = harness_commands();
+            let (_, app_handler) = app_commands();
             move |invoke| {
                 if self_test::routes_to_self_test(invoke.message.command(), self_test_run) {
                     harness_handler(invoke)

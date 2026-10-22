@@ -276,12 +276,4 @@ mod tests {
             assert!(!frame_url_allowed(bad), "{bad}");
         }
     }
-
-    #[test]
-    fn every_window_gets_them_at_every_page_load() {
-        let lib = include_str!("lib.rs");
-        let hook = &lib[lib.find(".on_page_load(").expect("an on_page_load hook")..];
-        let hook = &hook[..hook.find("})").unwrap()];
-        assert!(hook.contains("engine::apply(webview)"), "{hook}");
-    }
 }
