@@ -130,7 +130,7 @@ impl EchoLog {
         caret.extend_from_slice(b"^A");
         caret.extend_from_slice(&raw[1..raw.len() - 1]);
         caret.extend_from_slice(b"^G");
-        self.bytes += raw.len() + caret.len();
+        self.bytes += raw.len();
         self.recent.push_back(Recent { id: self.next_id, raw, caret, at: now });
         self.next_id += 1;
         while self.recent.len() > MAX_RECENT || self.bytes > MAX_RECENT_BYTES {
@@ -140,7 +140,7 @@ impl EchoLog {
 
     fn pop_front(&mut self) {
         if let Some(r) = self.recent.pop_front() {
-            self.bytes -= r.raw.len() + r.caret.len();
+            self.bytes -= r.raw.len();
         }
     }
 
@@ -158,7 +158,7 @@ impl EchoLog {
     fn remove(&mut self, id: u64) {
         if let Some(i) = self.recent.iter().position(|r| r.id == id) {
             if let Some(r) = self.recent.remove(i) {
-                self.bytes -= r.raw.len() + r.caret.len();
+                self.bytes -= r.raw.len();
             }
         }
     }
@@ -187,13 +187,15 @@ impl<W: Write> EchoRecorder<W> {
 }
 
 impl<W: Write> Write for EchoRecorder<W> {
+    /// Records only what the inner writer took, so after it is written: a child could read and echo it
+    /// first, and that echo would show. The session's input writes with `write_all`, which records first.
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let n = self.inner.write(buf)?;
-        // Recorded as it is handed on, before the child can read it, so the echo is never read first.
         lock(&self.log).record_at(&buf[..n], Instant::now());
         Ok(n)
     }
 
+    /// Records all of `buf` before writing it, so the echo is never read before the frame is known.
     fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
         lock(&self.log).record_at(buf, Instant::now());
         self.inner.write_all(buf)
@@ -264,7 +266,12 @@ impl EchoStripper {
             out.append(&mut self.pending);
             self.reset();
         }
-        for &b in input {
+        // Bytes to parse again before the rest of `input`: after a failed match, all but the first held
+        // byte, since an echo may begin inside them (a frame may hold `^`). Each failure shows a byte, so
+        // this ends.
+        let mut again: std::collections::VecDeque<u8> = std::collections::VecDeque::new();
+        let mut rest = input.iter();
+        while let Some(b) = again.pop_front().or_else(|| rest.next().copied()) {
             if !self.pending.is_empty() {
                 if self.inside_csi(b) {
                     continue;
@@ -286,10 +293,16 @@ impl EchoStripper {
                         continue;
                     }
                 }
-                // No longer an echo: the held bytes are output, and this byte starts afresh.
-                // (A frame holds no SOH or ^ after its first byte, so no echo starts inside them.)
-                out.append(&mut self.pending);
+                // No longer an echo: the first held byte is output, and the rest, with this byte, are
+                // parsed again.
+                let held = std::mem::take(&mut self.pending);
                 self.reset();
+                out.push(held[0]);
+                again.push_front(b);
+                for &h in held[1..].iter().rev() {
+                    again.push_front(h);
+                }
+                continue;
             }
             let starts = log.starting_with(b);
             if starts.is_empty() {
@@ -439,6 +452,27 @@ mod tests {
         frame.push(BEL);
         lock(&log).record_at(&frame, Instant::now());
         assert!(lock(&log).recent.is_empty());
+    }
+
+    #[test]
+    fn the_log_holds_256_kib_of_messages() {
+        // RFC 2.6 counts the messages written, not their two echo forms.
+        let log = EchoLog::shared();
+        let now = Instant::now();
+        for n in 0..4 {
+            let mut frame = format!("\x011338;x;k={n}:").into_bytes();
+            frame.resize(60000, b'A');
+            frame.push(BEL);
+            lock(&log).record_at(&frame, now);
+        }
+        assert_eq!(lock(&log).recent.len(), 4, "240,000 bytes of messages are within 256 KiB");
+    }
+
+    #[test]
+    fn an_echo_that_starts_inside_held_bytes_is_found() {
+        // A frame may hold ^ (printable): its echo can begin inside bytes held for a match that failed.
+        let (mut s, _, now) = written(&[b"\x011338;x;k=^A1\x07"]);
+        assert_eq!(s.process_at(b"^A1338;x;k=^A1338;x;k=^A1^G.", now), b"^A1338;x;k=.");
     }
 
     #[test]
