@@ -120,6 +120,8 @@ Protocol messages and normal data share the same streams. Normal data may appear
 - **Output.** The terminal scans the output stream for `ESC ] 1338 ;` and consumes everything up to the string terminator as one message. Bytes outside messages are rendered as usual. OSC sequences with other numbers are not affected.
 - **Input.** The application scans stdin for `SOH 1338 ;` and consumes everything up to BEL as one message. Bytes outside messages are keyboard or paste data.
 
+Section 2.7 gives both scanners exactly, with what cancels a message and what bounds it.
+
 ### 2.4 Ordering and raw input
 
 The protocol relies on the PTY delivering bytes in order, in each direction. The chained hash (6.5) depends on it.
@@ -160,9 +162,63 @@ The terminal MUST NOT write anything else to stdin: nothing for an output-only s
 A terminal MAY remove these echoes from the output it shows. A terminal that does MUST keep to these bounds, so that output it did not cause is never hidden:
 - **Exact copies only.** It removes only an exact copy, raw or in caret notation, of a whole message it wrote to that PTY, and each message's copy at most once. Output that merely contains `^A1338;` or SOH `1338;` (a file quoting this document, a log of a session) is shown as it is.
 - **Recent messages only.** A message is looked for during 10 seconds after it was written, and the terminal remembers at most 32 messages, and 256 KiB of them, per PTY; older ones are forgotten.
-- **Hold little, and only when an echo is due.** It holds output back only while the bytes held are the start of the echo of a message it remembers, so never more than one message (3.5). Held bytes that stop matching, or whose message is forgotten, are shown in their place. While it remembers no message it holds nothing: a `^` or SOH at the end of a read is shown at once.
+- **Control sequences inside.** ConPTY draws an echo with cursor moves inside it (`^A ESC[1;3H 1338;… ESC[1;21H ^G`). Inside a match, a CSI sequence (ESC `[`, parameter and intermediate bytes, a final byte) of at most 32 bytes is held with the echo and removed with it; it does not count towards the match. Any other byte that does not match ends the match.
+- **Hold little, and only when an echo is due.** It holds output back only while the bytes held are the start of the echo of a message it remembers: never more than twice the longest message (3.5), CSI sequences included. Held bytes that stop matching, or whose message is forgotten, are shown in their place. While it remembers no message it holds nothing: a `^` or SOH at the end of a read is shown at once.
 
 Removing the echo from the screen does not remove the message from the reader's line buffer: a shell that reads a reply as type-ahead still has it on its command line. Programs avoid both by reading in raw mode while they have a handshake scope (2.4), and by waiting for the replies they ask for (5.1, 6.3).
+
+### 2.7 Parsing
+
+Each direction is parsed by a byte state machine with a bounded buffer, in the model of ECMA-48 and the DEC VT parser: a message can be cancelled, and a message too long is dropped whole, so that no input, however malformed, makes a receiver hold more than one message or lose the text after it for good. `MAX` is 65,536 bytes, header and terminator included (3.5): no sender sends a longer message in either direction, and a longer payload is sent in parts (3.6).
+
+**Output direction (the terminal).**
+
+| State | Byte | Action, next state |
+|---|---|---|
+| ground | ESC | escape |
+| ground | any other | text; ground |
+| escape | `]` | osc-number, with no digits |
+| escape | ESC | the first ESC is text; escape |
+| escape | any other | ESC and the byte are text; ground |
+| osc-number | a digit, up to 5 | keep it; osc-number |
+| osc-number | a sixth digit | ESC `]`, the digits and this one are text; ground |
+| osc-number | `;` after exactly `1338` | body, empty |
+| osc-number | `;` after other digits | ESC `]`, the digits and `;` are text (another OSC, for the rest of the terminal); ground |
+| osc-number | any other | ESC `]` and the digits are text; the byte is parsed again in ground |
+| body | BEL | the body is a message; ground |
+| body | ESC | body-escape |
+| body | CAN (0x18), SUB (0x1A) | the message is cancelled (dropped), the byte consumed; ground |
+| body | any other, the body under `MAX` − 8 | keep it; body |
+| body | any other, the body at `MAX` − 8 | the message is dropped; discard |
+| body-escape | `\` | the body is a message; ground |
+| body-escape | any other | the message is cancelled; the ESC starts a new sequence: the byte is parsed again in escape |
+| discard | BEL, CAN, SUB | ground |
+| discard | ESC | discard-escape |
+| discard | any other | dropped; discard |
+| discard-escape | `\` | ground |
+| discard-escape | any other | the byte is parsed again in escape |
+
+A message whose body breaks the grammar of 3.1 (a control character in it, say) is malformed and ignored. A dropped or cancelled message is gone whole: none of it is shown as text, and none of it is a message.
+
+**Input direction (the application).**
+
+| State | Byte | Action, next state |
+|---|---|---|
+| ground | SOH | header, holding the SOH |
+| ground | any other | a key |
+| header | the next byte of `1338;` | hold it; header, or body (empty) after the `;` |
+| header | any other | the SOH and the bytes held are keys; the byte is parsed again in ground |
+| body | BEL | the body is a message; ground |
+| body | 0x20–0x7E, the body under `MAX` − 7 | keep it; body |
+| body | 0x20–0x7E, the body at `MAX` − 7 | the message is dropped; discard |
+| body | any other (a control character, DEL, a byte over 0x7E) | the message is cancelled; the byte is parsed again in ground |
+| discard | BEL | ground |
+| discard | 0x20–0x7E | dropped; discard |
+| discard | any other | the byte is parsed again in ground |
+
+- **A lone SOH.** SOH is also a key: Ctrl+A (readline and Emacs: beginning of line; tmux's default prefix). A SOH not followed by `1338;` is a key, and so are the bytes after it: an application that reads keys gets them all, in order. An application MAY hold a SOH, and the part of `1338;` after it, until the next byte shows which it is.
+- **A stray header.** Keys typed after a stray `SOH 1338;` (pasted text, say) are swallowed only until the first control character (Enter, Escape, an arrow key, Backspace): that cancels the message and is itself a key.
+- **Text.** An application decodes the keys it reads with a decoder that replaces bytes it cannot decode, never one that fails: one bad byte must not stop it reading.
 
 ---
 
@@ -202,7 +258,7 @@ The payload, when present, follows the first `:` and is Base64 (RFC 4648, with p
 
 ### 3.5 Message size
 
-- **Per message.** Every implementation MUST accept messages of at least 65,536 bytes, header and terminator included. Each part of a multipart message is a message for this purpose.
+- **Per message.** Every implementation MUST accept messages of 65,536 bytes, header and terminator included, and MUST NOT send longer ones, in either direction; a longer payload is sent in parts (3.6). Each part of a multipart message is a message for this purpose. A receiver drops a longer message whole (2.7).
 - **Assembled messages.** Every implementation MUST accept a multipart message that assembles to 10 MiB of decoded payload, and a blob (9.9) of 256 MiB.
 - **Decompressed bytes.** The assembled limits count payload bytes after `z` decompression. A receiver MUST NOT inflate past them: it aborts at the limit and treats the message as malformed (3.3). Without `z` the decoded payload is the count.
 - **No negotiation.** These limits are fixed. A program never has to ask for them, and a terminal never advertises different ones.
@@ -1082,7 +1138,7 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 
 **ConPTY echo.** Termpaper removes echoes as 2.6 allows, in Rust (`src-tauri/src/echo_strip.rs`): each session's writer records every whole `SOH 1338;…BEL` frame just before writing it (`EchoRecorder`, from `src-tauri/src/session.rs`), and the session's output drops an exact raw or caret copy of a recorded frame (`EchoStripper`, from `src-tauri/src/pty.rs`), with the bounds of 2.6. The output parser (`src/protocol/stream.ts`) does not strip echoes: SOH and `^` are text to it.
 
-**Output parsing.** The parser is a byte state machine that recognises `ESC ] 1338 ;` and ends a message at BEL or ESC `\` (`src/protocol/stream.ts`). Other OSC sequences pass through to xterm.js, and 1338 sequences are removed before xterm.js sees the stream.
+**Output parsing.** The parser is the output state machine of 2.7 (`src/protocol/stream.ts`), with a fixed 64 KiB body buffer. Other OSC sequences pass through to xterm.js, and 1338 sequences are removed before xterm.js sees the stream. If the parser ever throws, the pane shows that read as text and starts the parser afresh (`PaneProtocol.feed`).
 
 **Decompression.** `z` payloads are gunzipped as a stream (`gunzip` in `src/protocol/wire.ts`), which stops at 10 MiB (256 MiB for `bl`) and drops the message; it is already in the state hash by then, like any other dropped message. The client libraries only compress: nothing they read from the terminal is gzipped.
 

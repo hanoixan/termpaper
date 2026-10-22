@@ -1,8 +1,17 @@
 /**
  * Pre-parser that intercepts Termpaper OSC sequences from the PTY byte
- * stream before they reach xterm.js.
+ * stream before they reach xterm.js: the output parser of RFC 2.7.
  *
- * It recognises ESC ] 1338 ; <body> BEL (or ESC \) and nothing else.
+ * It recognises ESC ] 1338 ; <body> BEL (or ESC \) and nothing else. It is
+ * a state machine in the ECMA-48 / DEC parser model:
+ * - CAN or SUB inside a message cancels it (the byte is consumed);
+ * - ESC followed by anything but `\` cancels it, and starts a new escape
+ *   sequence;
+ * - a body longer than MAX_BODY is dropped, with everything after it up to
+ *   its terminator (or a cancel), never shown as text;
+ * - an OSC number of more than MAX_OSC_ID digits is not ours: its bytes go
+ *   to the terminal as text.
+ * It holds at most MAX_BODY + 7 bytes between reads.
  *
  * Echoes of the input-direction messages the terminal wrote (ConPTY's
  * `^A1338;…^G`) are not handled here: they are stripped in Rust
@@ -16,12 +25,14 @@
 
 const ESC = 0x1b;
 const BEL = 0x07;
+const CAN = 0x18;
+const SUB = 0x1a;
 const BACKSLASH = 0x5c; // '\'
 const RIGHT_BRACKET = 0x5d; // ']'
 const SEMICOLON = 0x3b; // ';'
 
 /** Longest body: 65,536 bytes per message (RFC 3.5) less "ESC ] 1338 ;" and the terminator. */
-const MAX_BODY = 65536 - 8;
+export const MAX_BODY = 65536 - 8;
 
 /** The longest OSC number held while it is read: longer ones are not 1338 and go to the terminal as text. */
 const MAX_OSC_ID = 5;
@@ -29,11 +40,20 @@ const MAX_OSC_ID = 5;
 const OSC_ID_1338 = [0x31, 0x33, 0x33, 0x38]; // "1338"
 
 const enum State {
-  Normal,
-  EscapeSeen,
-  ReadingOscId,
-  InTermpaperOsc,
-  TermpaperEscapeSeen,
+  /** Text. */
+  Ground,
+  /** ESC seen. */
+  Escape,
+  /** ESC ] and up to MAX_OSC_ID digits seen. */
+  OscNumber,
+  /** In a 1338 body. */
+  Body,
+  /** ESC seen in a 1338 body. */
+  BodyEscape,
+  /** A body too long: dropped up to its terminator or a cancel. */
+  Discard,
+  /** ESC seen while discarding. */
+  DiscardEscape,
 }
 
 export type ParsedSegment =
@@ -41,12 +61,11 @@ export type ParsedSegment =
   | { kind: 'osc'; content: string };
 
 export class OscParser {
-  private state = State.Normal;
-  private oscIdBuffer: number[] = [];
+  private state = State.Ground;
+  private oscId: number[] = [];
   /** The body of the 1338 message being read: never more than MAX_BODY bytes. */
   private body = new Uint8Array(MAX_BODY);
   private bodyLength = 0;
-  private oscIdTarget = OSC_ID_1338;
 
   parse(data: Uint8Array): ParsedSegment[] {
     const segments: ParsedSegment[] = [];
@@ -56,94 +75,83 @@ export class OscParser {
     const flushData = () => {
       if (terminal.length > 0) segments.push({ kind: 'data', data: terminal.take() });
     };
+    const dispatch = () => {
+      flushData();
+      segments.push({ kind: 'osc', content: this.takeBody() });
+      this.state = State.Ground;
+    };
 
     for (let i = 0; i < data.length; i++) {
       const byte = data[i];
 
       switch (this.state) {
-        case State.Normal:
-          if (byte === ESC) {
-            this.state = State.EscapeSeen;
-          } else {
-            terminal.push(byte);
-          }
+        case State.Ground:
+          if (byte === ESC) this.state = State.Escape;
+          else terminal.push(byte);
           break;
 
-        case State.EscapeSeen:
+        case State.Escape:
           if (byte === RIGHT_BRACKET) {
-            this.state = State.ReadingOscId;
-            this.oscIdBuffer = [];
+            this.state = State.OscNumber;
+            this.oscId = [];
+          } else if (byte === ESC) {
+            terminal.push(ESC); // the first ESC was alone; this one may start a sequence
           } else {
             terminal.push(ESC, byte);
-            this.state = State.Normal;
+            this.state = State.Ground;
           }
           break;
 
-        case State.ReadingOscId:
-          if (byte >= 0x30 && byte <= 0x39) {
-            if (this.oscIdBuffer.length < MAX_OSC_ID) {
-              this.oscIdBuffer.push(byte);
-            } else {
-              // No OSC number has more digits: not ours, so the bytes go to the terminal as they came.
-              terminal.push(ESC, RIGHT_BRACKET);
-              terminal.pushAll(this.oscIdBuffer);
-              terminal.push(byte);
-              this.oscIdBuffer = [];
-              this.state = State.Normal;
-            }
+        case State.OscNumber:
+          if (byte >= 0x30 && byte <= 0x39 && this.oscId.length < MAX_OSC_ID) {
+            this.oscId.push(byte);
+          } else if (byte >= 0x30 && byte <= 0x39) {
+            // No OSC number has more digits: not ours, so the bytes go to the terminal as they came.
+            this.flushOscNumber(terminal);
+            terminal.push(byte);
+          } else if (byte === SEMICOLON && isTarget(this.oscId)) {
+            this.state = State.Body;
+            this.bodyLength = 0;
           } else if (byte === SEMICOLON) {
-            // Check if the accumulated ID matches our target
-            if (
-              this.oscIdBuffer.length === this.oscIdTarget.length &&
-              this.oscIdBuffer.every((b, idx) => b === this.oscIdTarget[idx])
-            ) {
-              this.state = State.InTermpaperOsc;
-              this.bodyLength = 0;
-            } else {
-              // Not our OSC — flush ESC ] <id> ; to terminal
-              terminal.push(ESC, RIGHT_BRACKET);
-              terminal.pushAll(this.oscIdBuffer);
-              terminal.push(SEMICOLON);
-              this.state = State.Normal;
-            }
+            // Another OSC: the terminal parses it.
+            this.flushOscNumber(terminal);
+            terminal.push(SEMICOLON);
           } else {
-            // Not a valid OSC number, flush everything
-            terminal.push(ESC, RIGHT_BRACKET);
-            terminal.pushAll(this.oscIdBuffer);
-            terminal.push(byte);
-            this.oscIdBuffer = [];
-            this.state = State.Normal;
+            // Not an OSC number: what came so far is text, and this byte is parsed afresh.
+            this.flushOscNumber(terminal);
+            i--;
           }
           break;
 
-        case State.InTermpaperOsc:
-          if (byte === BEL) {
-            // BEL terminates the OSC — flush preceding data, then emit OSC
-            flushData();
-            segments.push({ kind: 'osc', content: this.takeBody() });
-            this.state = State.Normal;
-          } else if (byte === ESC) {
-            this.state = State.TermpaperEscapeSeen;
-          } else if (!this.addToBody(byte)) {
-            // Too long to be a message (or never terminated): drop it, so the
-            // pane does not swallow everything after it, and show what follows.
-            this.state = State.Normal;
-            terminal.push(byte);
-          }
+        case State.Body:
+          if (byte === BEL) dispatch();
+          else if (byte === ESC) this.state = State.BodyEscape;
+          else if (byte === CAN || byte === SUB) this.cancel();
+          else if (!this.addToBody(byte)) this.state = State.Discard;
           break;
 
-        case State.TermpaperEscapeSeen:
+        case State.BodyEscape:
           if (byte === BACKSLASH) {
-            // ST (ESC \) also terminates the OSC — flush preceding data, then emit OSC
-            flushData();
-            segments.push({ kind: 'osc', content: this.takeBody() });
-            this.state = State.Normal;
-          } else if (this.addToBody(ESC) && this.addToBody(byte)) {
-            // Not ST: both bytes are body, within the same limit as any other.
-            this.state = State.InTermpaperOsc;
+            dispatch();
           } else {
-            this.state = State.Normal;
-            terminal.push(byte);
+            // ESC and anything but \ cancels the message and starts a new escape sequence.
+            this.cancel();
+            this.state = State.Escape;
+            i--;
+          }
+          break;
+
+        case State.Discard:
+          if (byte === BEL || byte === CAN || byte === SUB) this.state = State.Ground;
+          else if (byte === ESC) this.state = State.DiscardEscape;
+          break;
+
+        case State.DiscardEscape:
+          if (byte === BACKSLASH) {
+            this.state = State.Ground;
+          } else {
+            this.state = State.Escape;
+            i--;
           }
           break;
       }
@@ -151,13 +159,25 @@ export class OscParser {
 
     // Flush any trailing terminal data
     flushData();
-
     return segments;
   }
 
   /** How many bytes the parser holds between reads (for tests: it must stay bounded). */
   held(): number {
-    return this.oscIdBuffer.length + this.bodyLength + 2;
+    return this.oscId.length + this.bodyLength + 2;
+  }
+
+  /** ESC ] and the digits held go to the terminal; back to ground. */
+  private flushOscNumber(terminal: ByteWriter): void {
+    terminal.push(ESC, RIGHT_BRACKET);
+    terminal.pushAll(this.oscId);
+    this.oscId = [];
+    this.state = State.Ground;
+  }
+
+  private cancel(): void {
+    this.bodyLength = 0;
+    this.state = State.Ground;
   }
 
   /** Adds a byte to the body; false (and the body dropped) once it would pass MAX_BODY. */
@@ -177,10 +197,14 @@ export class OscParser {
   }
 
   reset(): void {
-    this.state = State.Normal;
-    this.oscIdBuffer = [];
+    this.state = State.Ground;
+    this.oscId = [];
     this.bodyLength = 0;
   }
+}
+
+function isTarget(id: number[]): boolean {
+  return id.length === OSC_ID_1338.length && id.every((b, idx) => b === OSC_ID_1338[idx]);
 }
 
 /** Bytes appended one or a few at a time into a buffer that grows by doubling; never spread. */

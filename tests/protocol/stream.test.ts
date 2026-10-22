@@ -44,12 +44,40 @@ describe('OscParser (1338 only)', () => {
     expect(collect(p, ['y\x01'])).toBe('y\x01');
   });
 
-  it('drops a message that runs past the 64 KiB limit, and shows what follows', () => {
+  it('drops a message that runs past the 64 KiB limit, and what follows up to its terminator', () => {
     const p = new OscParser();
-    const text = collect(p, ['\x1b]1338;c;k=AAAAAA;i=0:' + 'A'.repeat(70000), '$ prompt']);
-    expect(text.endsWith('$ prompt')).toBe(true);
-    expect(text).not.toContain('[');
+    expect(collect(p, ['\x1b]1338;c;k=AAAAAA;i=0:' + 'A'.repeat(70000), 'AAAA\x07$ prompt'])).toBe('$ prompt');
     expect(collect(p, ['\x1b]1338;hb;k=1\x07'])).toBe('[hb;k=1]');
+  });
+
+  it('after an overflow, ESC \\ ends the discarding too, and CAN, SUB or another ESC sequence cancel it', () => {
+    const big = '\x1b]1338;c;k=1;i=0:' + 'A'.repeat(70000);
+    expect(collect(new OscParser(), [big, 'AA\x1b\\after'])).toBe('after');
+    expect(collect(new OscParser(), [big, 'AA\x18after'])).toBe('after');
+    expect(collect(new OscParser(), [big, 'AA\x1aafter'])).toBe('after');
+    expect(collect(new OscParser(), [big, 'AA\x1b[0m$ '])).toBe('\x1b[0m$ ');
+    expect(collect(new OscParser(), [big, 'AA\x1b]1338;hb;k=1\x07'])).toBe('[hb;k=1]');
+  });
+});
+
+describe('OscParser: cancelling a message (ECMA-48 / DEC parser model)', () => {
+  it('CAN or SUB inside a message drops it; what follows is text', () => {
+    expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x18after\x07'])).toBe('after\x07');
+    expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x1aafter'])).toBe('after');
+  });
+
+  it('ESC followed by anything but \\ drops the message and starts a new sequence', () => {
+    expect(collect(new OscParser(), ['\x1b]1338;hb;k=1\x1b[31mred'])).toBe('\x1b[31mred');
+    expect(collect(new OscParser(), ['\x1b]1338;junk\x1b]1338;hb;k=1\x07'])).toBe('[hb;k=1]');
+    expect(collect(new OscParser(), ['\x1b]1338;junk\x1b', '\x1b]1338;hb;k=2\x07'])).toBe('\x1b[hb;k=2]');
+  });
+
+  it('ESC ESC ] 1338 ; still opens a message', () => {
+    expect(collect(new OscParser(), ['\x1b\x1b]1338;hb;k=1\x07'])).toBe('\x1b[hb;k=1]');
+  });
+
+  it('a byte that ends an OSC number early is parsed afresh', () => {
+    expect(collect(new OscParser(), ['\x1b]12\x1b]1338;hb;k=1\x07'])).toBe('\x1b]12[hb;k=1]');
   });
 });
 
@@ -106,6 +134,18 @@ describe('OscParser: hostile OSC numbers', () => {
       const p = new OscParser();
       expect(latin(p, chop(r, input))).toBe(whole);
       expect(p.held()).toBeLessThanOrEqual(65536);
+    }
+  });
+
+  it('fuzz: text without ESC passes untouched, and no message holds a terminator or a cancel', () => {
+    for (let seed = 1; seed <= fuzzCases(300); seed++) {
+      const r = rng(seed + 1_000_000);
+      const raw = noise(r, 1 + int(r, 400));
+      const plain = bytesOf(raw.replace(/\x1b/g, ''));
+      expect(latin(new OscParser(), chop(r, plain))).toBe(String.fromCharCode(...plain));
+      for (const seg of new OscParser().parse(bytesOf(raw))) {
+        if (seg.kind === 'osc') expect(seg.content).not.toMatch(/[\x07\x18\x1a\x1b]/);
+      }
     }
   });
 });
