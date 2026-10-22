@@ -139,5 +139,21 @@ for case in inputs["cases"]:
     lines.append(f"    {{ {c(case['name'])}, {spread(case['input'])}, {len(case['events'])}, {{ {events} }} }},")
 lines.append("};")
 
+# multipart.json: each case's parts, and the whole messages they give, as bodies, one per line.
+def whole_body(m):
+    head = m["cmd"] + "".join(f";{k}" if v is True else f";{k}={v}" for k, v in m["keys"].items())
+    return head if m["payload"] is None else f"{head}:{m['payload']}"
+
+
+lines.append("static const struct { const char *name; int n; double at[8]; const char *bodies[8]; const char *complete; } MULTIPART[] = {")
+for case in load("multipart"):
+    steps = case["steps"]
+    assert len(steps) <= 8
+    at = ", ".join(str(s["at"]) for s in steps)
+    bodies = ", ".join(c(s["body"]) for s in steps)
+    complete = chr(10).join(whole_body(m) for m in case["complete"])
+    lines.append(f"    {{ {c(case['name'])}, {len(steps)}, {{ {at} }}, {{ {bodies} }}, {c(complete)} }},")
+lines.append("};")
+
 (HERE / "vectors.inc").write_text("\n".join(lines) + "\n", encoding="ascii")
 print("wrote", HERE / "vectors.inc")

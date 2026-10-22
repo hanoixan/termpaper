@@ -17,7 +17,7 @@ from .blobs import BlobSource, blob_token
 from .fnv import BASIS, fnv_hex, fnv_update
 from .key import make_key
 from .stdin_reader import StdinReader
-from .wire import BEL, OUT_START, PART_BUDGET, Keys, body, message_bodies, parse, stream_bodies
+from .wire import BEL, OUT_START, PART_BUDGET, ROUTING, Keys, PartAssembler, body, message_bodies, parse, stream_bodies
 
 # td keys in the order the clients send them (fixtures/1338/canvas.json).
 TD_ORDER = ("t", "v", "x", "y", "w", "h", "r", "c", "g", "m", "nf", "tn", "in", "a", "j", "ed")
@@ -103,6 +103,7 @@ class Termpaper:
         self._last_beat = _now()
         self._beat_every = heartbeat or HEARTBEAT_S  # a long blob stream beats itself this often
         self._input_cb: Callable[[str], None] | None = None  # on_input
+        self._parts = PartAssembler()  # input messages in parts (RFC 3.6); read on the reader thread
         self._rebuild_lock = threading.Lock()
         self._key = make_key()
         self._k: str | None = None
@@ -807,7 +808,7 @@ class Termpaper:
                 if sent:
                     with self._lock, self._framed():
                         if self._k == k:
-                            self._emit([body("bl", routing, "")], hashed=self.interactive)
+                            self._emit([body("bl", [*routing, ("q", True)], "")], hashed=self.interactive)
                 raise
         return True
 
@@ -989,6 +990,11 @@ class Termpaper:
             self._refusals.append((self._k, keys))
             self._wake.set()
             return
+        if cmd in ROUTING:  # an x may come in parts (RFC 3.6)
+            whole = self._parts.add(cmd, keys, payload, time.monotonic() * 1000, len(body))
+            if whole is None:
+                return
+            cmd, keys, payload = whole
         kind = "i" if "i" in keys else "v"
         item = keys.get(kind)
         if not isinstance(item, str) or not item.isdigit():

@@ -141,6 +141,24 @@ def test_events_are_dispatched_by_item_and_name():
     assert got == [("zero", 5), ("any", 5), ("any", 5), ("closed", None)]
 
 
+def test_an_x_in_parts_is_assembled_before_it_is_dispatched():
+    term, tp = connect()
+    got = []
+    tp.on("big", got.append, item=0)
+    payload = base64.b64encode(json.dumps({"name": "big", "data": "y" * 100}).encode()).decode()
+    tp._frame(f"x;k=1;i=0;p:{payload[:40]}")
+    tp._frame(f"x;k=1;i=0;q;p:{payload[40:80]}")
+    assert got == []
+    tp._frame(f"x;k=1;i=0;q:{payload[80:]}")
+    assert got == ["y" * 100]
+    # A continuation with nothing to continue, and a new first part cutting one short, give nothing.
+    tp._frame(f"x;k=1;i=0;q:{payload[80:]}")
+    tp._frame(f"x;k=1;i=0;p:{payload[:40]}")
+    tp._frame(f"x;k=1;i=0;p:{payload[:40]}")
+    tp._frame(f"x;k=1;i=0;q:{payload[40:]}")
+    assert got == ["y" * 100, "y" * 100]
+
+
 def test_metadata_and_subscriptions():
     term, tp = connect()
     assert tp.metadata("r", "cw", "dpr") == {"r": 24, "c": 80, "cw": 8.4, "ch": 17.0, "dpr": 1.25}
@@ -166,8 +184,8 @@ def test_large_content_is_split_with_routing_keys_on_later_parts():
     assert len(parts) >= 2
     assert parts[0].startswith("c;k=1;i=3;h=1;z;p:")
     for later in parts[1:-1]:
-        assert later.startswith("c;k=1;i=3;p:")
-    assert parts[-1].startswith("c;k=1;i=3:")
+        assert later.startswith("c;k=1;i=3;q;p:")
+    assert parts[-1].startswith("c;k=1;i=3;q:")
 
 
 def test_status_reports_scope_and_hash_progress():

@@ -65,7 +65,7 @@ export async function gzipBombScene(): Promise<SceneResult> {
     for (let at = 0; at < b64.length; at += PART) {
       const last = at + PART >= b64.length;
       const keys = at === 0 ? `cv;k=${pane.k};v=1;w=16;h=16;z` : `cv;k=${pane.k};v=1`;
-      await pane.feed(`\x1b]1338;${keys}${last ? '' : ';p'}:${b64.slice(at, at + PART)}\x07`);
+      await pane.feed(`\x1b]1338;${keys}${at === 0 ? '' : ';q'}${last ? '' : ';p'}:${b64.slice(at, at + PART)}\x07`);
     }
     // Queued behind the bomb's gunzip: it draws only once the bomb has been dealt with.
     await pane.send(`cv;k=${pane.k};v=2;w=16;h=16`,

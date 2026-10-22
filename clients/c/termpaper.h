@@ -662,6 +662,11 @@ typedef struct { char h[16]; termpaper_metadata_cb cb; void *ctx; } tp__sub;
 /* The input-direction scanner (RFC 2.7): state 0 keys, 1 header (hdr bytes of "1338;" after a SOH),
    2 a message's body, 3 a body too long, dropped up to its BEL. */
 typedef struct { int state, hdr; char *frame; size_t len, cap; } tp__scanner;
+/* Input messages arriving in parts (RFC 3.6): each incomplete one by its route (command, k, routing
+   keys), with its first part's head and the Base64 so far. */
+#define TP_MAX_TRANSFERS 8
+typedef struct { char *route, *head, *b64; size_t len, cap; double deadline; int blob; } tp__transfer;
+typedef struct { tp__transfer t[TP_MAX_TRANSFERS]; int n; } tp__parts;
 /* A blob to replay: a file (path) or a copy of the bytes (data). answered: in this scope, the hash the
    last answered be refused (the data sent may hash differently); empty once the blob is sent any other way. */
 typedef struct {
@@ -699,6 +704,7 @@ struct termpaper {
     int got;
     char *reply;
     tp__scanner scanner;           /* stdin's messages and keys */
+    tp__parts parts;               /* input messages in parts */
     double last_beat;
     unsigned handles;
     tp__blob *blobs;               /* blobs to replay, by canvas and name */
@@ -1115,7 +1121,7 @@ static int tp__send_parts(termpaper_t *tp, const char *cmd, const char *keys, co
         do {
             size_t n = total - off > TP_PART_BUDGET ? TP_PART_BUDGET : total - off;
             int more = off + n < total;
-            int len = snprintf(body, head, "%s;k=%s%s%s:", cmd, tp->k, first ? keys : routing, more ? ";p" : "");
+            int len = snprintf(body, head, "%s;k=%s%s%s%s:", cmd, tp->k, first ? keys : routing, first ? "" : ";q", more ? ";p" : "");
             memcpy(body + len, b64 + off, n);
             body[len + n] = '\0';
             tp__write_body(tp, body, tp->interactive);
@@ -1320,13 +1326,13 @@ static int tp__blob_rehash(tp__blob *b, int force) {
 
 static void tp__beat(termpaper_t *tp);
 
-/* One bl part in scope k: `keys` (all of them on the first part, k, v and n on later ones), p when more
-   follow. 0, and nothing sent, if a Ctrl+Z ended that scope. */
-static int tp__blob_part(termpaper_t *tp, const char *k, char *body, size_t cap, const char *keys, const unsigned char *data, size_t len, int more) {
+/* One bl part in scope k: `keys` (all of them on the first part, k, v and n on later ones), q on every part
+   but the first (`cont`), p when more follow. 0, and nothing sent, if a Ctrl+Z ended that scope. */
+static int tp__blob_part(termpaper_t *tp, const char *k, char *body, size_t cap, const char *keys, const unsigned char *data, size_t len, int cont, int more) {
     int n;
     tp__hold(tp);
     if (strcmp(tp->k, k) != 0) { tp__unhold(tp); return 0; }
-    n = snprintf(body, cap, "bl;k=%s%s%s:", k, keys, more ? ";p" : "");
+    n = snprintf(body, cap, "bl;k=%s%s%s%s:", k, keys, cont ? ";q" : "", more ? ";p" : "");
     tp__b64_put(data, len, body + n);
     tp__write_body(tp, body, tp->interactive);
     tp__unhold(tp);
@@ -1337,7 +1343,7 @@ static int tp__blob_part(termpaper_t *tp, const char *k, char *body, size_t cap,
    not be read; a transfer already begun is then ended with an empty final part, which the terminal
    drops. -1 if a Ctrl+Z ended the scope part way: the resume's replay sends the blob again. */
 static int tp__blob_stream(termpaper_t *tp, const char *k, const tp__blob *b, const char *keys, const char *routing) {
-    size_t cap = strlen(k) + strlen(keys) + 16 + TP_PART_BUDGET + 1;
+    size_t cap = strlen(k) + strlen(keys) + 20 + TP_PART_BUDGET + 1;
     char *body = (char *)malloc(cap);
     unsigned char *buf[2] = { NULL, NULL };
     const unsigned char *cur = b->data;
@@ -1373,13 +1379,13 @@ static int tp__blob_stream(termpaper_t *tp, const char *k, const tp__blob *b, co
         /* A long stream beats between its parts on the poll loop's schedule, so the scope does not
            lapse mid-transfer (parts are matched by k, v and n, RFC 3.6). */
         if (sent && tp->interactive && tp__now_ms() - tp->last_beat >= TP_HEARTBEAT_MS) tp__beat(tp);
-        if (!tp__blob_part(tp, k, body, cap, sent ? routing : keys, cur, ncur, nnext > 0)) { cut = 1; break; }
+        if (!tp__blob_part(tp, k, body, cap, sent ? routing : keys, cur, ncur, sent, nnext > 0)) { cut = 1; break; }
         sent = 1;
         if (nnext == 0) break;
         cur = next;
         ncur = nnext;
     }
-    if (!ok && sent) tp__blob_part(tp, k, body, cap, routing, NULL, 0, 0);
+    if (!ok && sent) tp__blob_part(tp, k, body, cap, routing, NULL, 0, 1, 0);
     fflush(tp->out);
     if (f) fclose(f);
     free(buf[0]);
@@ -1689,7 +1695,128 @@ static void tp__feed_key(char c, void *ctx) {
     if (tp->input_cb) tp->input_cb(c, tp->input_ctx);
 }
 
-static void tp__feed_frame(char *body, void *ctx) { tp__handle((termpaper_t *)ctx, body); }
+/* ---- multipart input (RFC 3.6) ---------------------------------------------------- */
+
+#define TP_PART_TIMEOUT_MS 10000.0
+#define TP_ASSEMBLED_LIMIT (10u << 20)
+#define TP_BLOB_LIMIT      (256u << 20)
+
+static void tp__transfer_drop(tp__parts *a, int i) {
+    free(a->t[i].route); free(a->t[i].head); free(a->t[i].b64);
+    memmove(&a->t[i], &a->t[i + 1], (size_t)(a->n - i - 1) * sizeof a->t[0]);
+    a->n--;
+}
+
+static void tp__parts_clear(tp__parts *a) {
+    while (a->n > 0) tp__transfer_drop(a, a->n - 1);
+}
+
+static int tp__whole_quads(const char *b64) {
+    return strlen(b64) % 4 == 0 && !strchr(b64, '=');
+}
+
+static int tp__b64_append(tp__transfer *t, const char *b64) {
+    size_t n = strlen(b64);
+    if (t->len + n + 1 > t->cap) {
+        size_t cap = (t->len + n + 1) * 2;
+        char *grown = (char *)realloc(t->b64, cap);
+        if (!grown) return 0;
+        t->b64 = grown;
+        t->cap = cap;
+    }
+    memcpy(t->b64 + t->len, b64, n + 1);
+    t->len += n;
+    return 1;
+}
+
+/* One input message `body`, at `now` (ms): the whole message (malloc'd, the caller frees it) once it is
+   complete, a message in one part as it is, or NULL while parts are awaited or when it is dropped. RFC 3.6:
+   p on every part but the last, q on every part but the first; a part without q drops an incomplete message
+   of the same route, a part with q and nothing to continue is ignored, a part before the last that is not
+   whole Base64 quads (unpadded) drops the message, and the first part's keys are the message's. */
+static char *tp__assemble(tp__parts *a, const char *body, double now) {
+    static const char *routing[][3] = { { "c", "i", NULL }, { "cv", "v", NULL }, { "x", "i", "v" }, { "bl", "v", "n" } };
+    termpaper_kv_t kv[TP_MAX_KVS];
+    const char *cmd, *payload, *const *keys = NULL;
+    char *copy = tp__strdup(body), route[192], *whole = NULL;
+    size_t r;
+    int n, more, cont, found = -1;
+    if (!copy) return NULL;
+    n = termpaper_parse(copy, &cmd, kv, TP_MAX_KVS, &payload);
+    if (n < 0) { free(copy); return tp__strdup(body); }
+    for (r = 0; r < sizeof routing / sizeof routing[0]; r++) if (strcmp(cmd, routing[r][0]) == 0) keys = routing[r] + 1;
+    if (!keys) { free(copy); return tp__strdup(body); }
+    {
+        const char *k = tp__kv(kv, n, "k"), *r1 = keys[0] ? tp__kv(kv, n, keys[0]) : NULL, *r2 = keys[1] ? tp__kv(kv, n, keys[1]) : NULL;
+        snprintf(route, sizeof route, "%s\x1f%s\x1f%s\x1f%s", cmd, k ? k : "", r1 ? r1 : "", r2 ? r2 : "");
+    }
+    more = tp__has_flag(kv, n, "p");
+    cont = tp__has_flag(kv, n, "q");
+    if (!payload) payload = "";
+    for (int i = a->n - 1; i >= 0; i--) {
+        if (a->t[i].deadline > 0 && a->t[i].deadline <= now) tp__transfer_drop(a, i);
+    }
+    for (int i = 0; i < a->n; i++) if (strcmp(a->t[i].route, route) == 0) found = i;
+    if (!cont) {
+        tp__transfer t;
+        size_t hn = 0, cap = strlen(body) + 1;
+        if (found >= 0) tp__transfer_drop(a, found);  /* a first part, or one alone: the incomplete one is gone */
+        if (!more) { free(copy); return tp__strdup(body); }
+        if (!tp__whole_quads(payload)) { free(copy); return NULL; }
+        memset(&t, 0, sizeof t);
+        t.route = tp__strdup(route);
+        t.head = (char *)malloc(cap);
+        if (t.head) {
+            hn += (size_t)snprintf(t.head, cap, "%s", cmd);
+            for (int i = 0; i < n; i++) {
+                if (strcmp(kv[i].key, "p") == 0) continue;
+                hn += (size_t)snprintf(t.head + hn, cap - hn, kv[i].value ? ";%s=%s" : ";%s", kv[i].key, kv[i].value);
+            }
+        }
+        t.blob = strcmp(cmd, "bl") == 0;
+        t.deadline = t.blob ? 0 : now + TP_PART_TIMEOUT_MS;
+        if (!t.route || !t.head || !tp__b64_append(&t, payload)) {
+            free(t.route); free(t.head); free(t.b64);
+        } else {
+            if (a->n == TP_MAX_TRANSFERS) tp__transfer_drop(a, 0);  /* the oldest goes */
+            a->t[a->n++] = t;
+        }
+        free(copy);
+        return NULL;
+    }
+    if (found < 0 || (more && !tp__whole_quads(payload))) {
+        if (found >= 0) tp__transfer_drop(a, found);
+        free(copy);
+        return NULL;
+    }
+    {
+        tp__transfer *t = &a->t[found];
+        if (!tp__b64_append(t, payload) || t->len / 4 * 3 > (t->blob ? TP_BLOB_LIMIT : TP_ASSEMBLED_LIMIT)) {
+            tp__transfer_drop(a, found);
+        } else if (more) {
+            if (!t->blob) t->deadline = now + TP_PART_TIMEOUT_MS;
+        } else {
+            size_t hl = strlen(t->head);
+            whole = (char *)malloc(hl + 1 + t->len + 1);
+            if (whole) {
+                memcpy(whole, t->head, hl);
+                whole[hl] = ':';
+                memcpy(whole + hl + 1, t->b64, t->len + 1);
+            }
+            tp__transfer_drop(a, found);
+        }
+    }
+    free(copy);
+    return whole;
+}
+
+static void tp__feed_frame(char *body, void *ctx) {
+    termpaper_t *tp = (termpaper_t *)ctx;
+    char *whole = tp__assemble(&tp->parts, body, tp__now_ms());
+    if (!whole) return;
+    tp__handle(tp, whole);
+    free(whole);
+}
 
 static void tp__feed(termpaper_t *tp, char c) {
     tp__scan(&tp->scanner, c, tp__feed_key, tp__feed_frame, tp);
@@ -2306,6 +2433,7 @@ void termpaper_close(termpaper_t *tp) {
     free(tp->cache);
     free(tp->sent);
     free(tp->scanner.frame);
+    tp__parts_clear(&tp->parts);
     free(tp->reply);
     free(tp);
 }

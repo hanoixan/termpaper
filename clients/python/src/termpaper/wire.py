@@ -46,9 +46,13 @@ def message_bodies(cmd: str, keys: Keys, data: bytes | None = None, compress: bo
     out = []
     for n, chunk in enumerate(chunks):
         head = keys if n == 0 else routing
-        more = [("p", True)] if n < len(chunks) - 1 else []
-        out.append(body(cmd, [*head, *more], chunk))
+        out.append(body(cmd, [*head, *_part_flags(n > 0, n < len(chunks) - 1)], chunk))
     return out
+
+
+def _part_flags(continued: bool, more: bool) -> Keys:
+    """RFC 3.6: q on every part but the first, p on every part but the last."""
+    return [*([("q", True)] if continued else []), *([("p", True)] if more else [])]
 
 
 def stream_bodies(cmd: str, keys: Keys, chunks):
@@ -61,8 +65,7 @@ def stream_bodies(cmd: str, keys: Keys, chunks):
     while True:
         following = next(it, None)
         head = keys if first else routing
-        more = [("p", True)] if following is not None else []
-        yield body(cmd, [*head, *more], base64.b64encode(current).decode("ascii"))
+        yield body(cmd, [*head, *_part_flags(not first, following is not None)], base64.b64encode(current).decode("ascii"))
         if following is None:
             return
         current, first = following, False
@@ -84,3 +87,70 @@ def parse(text: str) -> tuple[str, dict[str, str | bool], str | None] | None:
             return None
         keys[key] = value if eq else True
     return fields[0], keys, (payload if colon else None)
+
+
+MAX_FRAME = 65536  # RFC 3.5: the longest message, header and terminator included
+ASSEMBLED_LIMIT = 10 * 1024 * 1024  # RFC 3.5: decoded bytes of an assembled message (a blob's is larger)
+BLOB_LIMIT = 256 * 1024 * 1024
+PART_TIMEOUT_MS = 10_000
+MAX_TRANSFERS = 64  # incomplete messages held at once; past it the oldest is dropped
+
+
+class PartAssembler:
+    """Joins the parts of a multipart message (RFC 3.6): p on every part but the last, q on every part
+    but the first. A part without q drops an incomplete message of the same command, k and routing keys;
+    a part with q and nothing to continue is ignored; a part before the last that is not whole Base64
+    quads, unpadded, drops the message; the first part's keys are the message's. An incomplete message
+    is dropped 10 s after its last part (a blob's never), or past the assembled limit."""
+
+    def __init__(self):
+        self._transfers: dict[tuple, list] = {}  # route -> [cmd, keys, chunks, length, deadline]
+
+    def add(self, cmd: str, keys: dict, payload: str | None, now_ms: float, body_length: int = 0):
+        """(cmd, keys, payload) once a message is whole, else None."""
+        if body_length + 8 > MAX_FRAME:
+            return None
+        self._expire(now_ms)
+        routing = ROUTING.get(cmd)
+        if routing is None:
+            return cmd, keys, payload
+        route = (cmd, keys.get("k"), *(keys.get(r) for r in routing))
+        more, continued = keys.get("p") is True, keys.get("q") is True
+        chunk = payload or ""
+        transfer = self._transfers.get(route)
+        if not continued:
+            self._transfers.pop(route, None)  # a first part, or one alone: the incomplete one is gone
+            if not more:
+                return cmd, keys, payload
+            if not _whole_quads(chunk):
+                return None
+            if len(self._transfers) >= MAX_TRANSFERS:
+                self._transfers.pop(next(iter(self._transfers)))
+            first = {k: v for k, v in keys.items() if k != "p"}
+            deadline = None if cmd == "bl" else now_ms + PART_TIMEOUT_MS
+            self._transfers[route] = [cmd, first, [chunk], len(chunk), deadline]
+            return None
+        if transfer is None:
+            return None
+        if more and not _whole_quads(chunk):
+            del self._transfers[route]
+            return None
+        transfer[2].append(chunk)
+        transfer[3] += len(chunk)
+        if transfer[3] * 3 // 4 > (BLOB_LIMIT if cmd == "bl" else ASSEMBLED_LIMIT):
+            del self._transfers[route]
+            return None
+        if more:
+            if transfer[4] is not None:
+                transfer[4] = now_ms + PART_TIMEOUT_MS
+            return None
+        del self._transfers[route]
+        return transfer[0], transfer[1], "".join(transfer[2])
+
+    def _expire(self, now_ms: float) -> None:
+        for route in [r for r, t in self._transfers.items() if t[4] is not None and t[4] <= now_ms]:
+            del self._transfers[route]
+
+
+def _whole_quads(chunk: str) -> bool:
+    return len(chunk) % 4 == 0 and "=" not in chunk

@@ -414,7 +414,7 @@ def test_a_read_error_mid_stream_ends_the_open_transfer_with_an_empty_final_part
     parts = sent_blob_bodies(term)
     assert len(parts) == 2 and parts[0].endswith(tuple("=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"))
     assert ";p:" in parts[0]
-    assert parts[1] == "bl;k=1;v=1;n=big:"
+    assert parts[1] == "bl;k=1;v=1;n=big;q:"
     assert errors == [{"name": "big", "error": "disk gone"}]
     assert tp.status()["blobs"] == {"data": 0, "refs": 0}  # counted only once a stream completes
     assert blob_hash(data) not in tp._held

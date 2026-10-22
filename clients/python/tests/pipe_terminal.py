@@ -298,16 +298,24 @@ def _message(body: str, parts: dict, names: dict) -> list[tuple]:
     routing = [(k, v) for k, v in fields if k == "k" or k in ROUTING.get(cmd, ())]
     route = (cmd, *routing)
     out = []
-    if route in parts:
+    more, continued = ("p", True) in fields, ("q", True) in fields
+    if continued:  # RFC 3.6: q on every part but the first
+        if route not in parts:
+            return [("bad part", "continues nothing: " + _head(cmd, _shown_fields(fields, names)))]
         _, first, pieces = parts.pop(route)
-        own = [(k, v) for k, v in fields if k != "p"]
+        own = [(k, v) for k, v in fields if k not in ("p", "q")]
         if own != routing:
             out.append(("bad part", _head(cmd, _shown_fields(own, names))))
     else:
+        if route in parts:  # a new first part (or a single one) drops the incomplete message
+            _, old, _ = parts.pop(route)
+            out.append(("unfinished", _head(cmd, _shown_fields(old, names))))
         first, pieces = fields, []
+    if more and payload is not None and (len(payload) % 4 or "=" in payload):
+        out.append(("bad part", "not whole Base64 quads: " + _head(cmd, _shown_fields(fields, names))))
     if payload is not None:
         pieces.append(payload)
-    if ("p", True) in fields:
+    if more:
         parts[route] = (cmd, first, pieces)
         return out
     data = base64.b64decode("".join(pieces)) if pieces else None
@@ -318,7 +326,7 @@ def _message(body: str, parts: dict, names: dict) -> list[tuple]:
 
 
 def _shown_fields(fields: list, names: dict) -> tuple:
-    return tuple((k, _named(k, v, names)) for k, v in fields if k not in ("p", "z"))
+    return tuple((k, _named(k, v, names)) for k, v in fields if k not in ("p", "q", "z"))
 
 
 def _named(key: str, value, names: dict):

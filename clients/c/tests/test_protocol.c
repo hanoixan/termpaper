@@ -269,7 +269,7 @@ static void expected_parts(const unsigned char *data, size_t len, const char *ke
     do {
         size_t n = total - off > 48000 ? 48000 : total - off;
         int more = off + n < total;
-        o += snprintf(out + o, o < cap ? cap - o : 0, "%sbl;k=1%s%s:%.*s", first ? "" : "\n", first ? keys : routing, more ? ";p" : "", (int)n, b64 + off);
+        o += snprintf(out + o, o < cap ? cap - o : 0, "%sbl;k=1%s%s%s:%.*s", first ? "" : "\n", first ? keys : routing, first ? "" : ";q", more ? ";p" : "", (int)n, b64 + off);
         off += n;
         first = 0;
     } while (off < total);
@@ -598,7 +598,7 @@ static void blob_tests(void) {
             termpaper_blob_hash(data, 100000, h);
             expected_parts(data, 36000, "", "", big_want, cap);  /* "bl;k=1:" and the first part's 48000 characters */
             colon = strchr(big_want, ':');
-            snprintf(expect, cap, "bl;k=1;v=1;n=big;h=%s;t=image/png;p:%s\nbl;k=1;v=1;n=big:", h, colon ? colon + 1 : "");
+            snprintf(expect, cap, "bl;k=1;v=1;n=big;h=%s;t=image/png;p:%s\nbl;k=1;v=1;n=big;q:", h, colon ? colon + 1 : "");
             stream_reads = 0;
             fail_read_at = 3;
             capture(tp, blob_big_file, "out/big.bin", big_got, cap);
@@ -1091,6 +1091,51 @@ static void test_long_keys(void) {
     termpaper_close(tp);
 }
 
+/* ---- multipart input (RFC 3.6) against fixtures/1338/multipart.json ---- */
+
+static void test_multipart_vectors(void) {
+    for (size_t i = 0; i < COUNT(MULTIPART); i++) {
+        tp__parts parts;
+        char got[1024] = "";
+        memset(&parts, 0, sizeof parts);
+        for (int s = 0; s < MULTIPART[i].n; s++) {
+            char *whole = tp__assemble(&parts, MULTIPART[i].bodies[s], MULTIPART[i].at[s]);
+            if (!whole) continue;
+            if (got[0]) strncat(got, "\n", sizeof got - strlen(got) - 1);
+            strncat(got, whole, sizeof got - strlen(got) - 1);
+            free(whole);
+        }
+        CHECK(strcmp(got, MULTIPART[i].complete) == 0, "multipart: %s: got \"%s\", want \"%s\"", MULTIPART[i].name, got, MULTIPART[i].complete);
+        tp__parts_clear(&parts);
+    }
+}
+
+static int x_seen = 0;
+static char x_data[256];
+static void on_x(unsigned item, const char *name, const char *data, void *ctx) {
+    (void)item; (void)name; (void)ctx;
+    x_seen++;
+    snprintf(x_data, sizeof x_data, "%s", data);
+}
+
+/* An x the terminal sent in parts reaches the program once, whole. */
+static void test_x_in_parts(void) {
+    termpaper_t *tp = interactive_scope();
+    const char *frames[] = {
+        "\x01" "1338;x;k=1;i=0;p:eyJuYW1l\a",
+        "\x01" "1338;x;k=1;i=0;q;p:Ijoi\a",
+        "\x01" "1338;x;k=1;i=0;q:YmlnIiwiZGF0YSI6NDJ9\a",
+    };
+    x_seen = 0;
+    termpaper_on(tp, 0, "big", on_x, NULL);
+    for (size_t f = 0; f < COUNT(frames); f++) {
+        for (const char *p = frames[f]; *p; p++) tp__feed(tp, *p);
+        CHECK(x_seen == (f + 1 == COUNT(frames)), "x in parts: %d calls after part %lu", x_seen, (unsigned long)f);
+    }
+    CHECK(strcmp(x_data, "42") == 0, "x in parts: data \"%s\"", x_data);
+    termpaper_close(tp);
+}
+
 /* ---- the input scanner (RFC 2.7) against fixtures/1338/input.json ---- */
 
 typedef struct { char *buf; size_t len, cap; char last; } scan_log;
@@ -1482,6 +1527,8 @@ int main(void) {
     test_input();
     test_input_vectors();
     test_long_keys();
+    test_multipart_vectors();
+    test_x_in_parts();
     test_input_fuzz();
 #ifdef _WIN32
     test_input_keeps_raw_mode();

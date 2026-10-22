@@ -26,7 +26,7 @@ def test_parts_gzip_and_json_spacing_do_not_matter():
     page = ("<p>" + "x" * 5000 + "</p>").encode()
     python = (msg(f"cv;k=1;v=1;w=8;h=8;z:{b64(gzip.compress(page))}")
               + msg("x;k=1;v=1:" + b64(json.dumps({"name": "seek", "data": {"by": -5}}).encode())))
-    c = (msg(f"cv;k=1;v=1;w=8;h=8;p:{b64(page)[:4000]}") + msg(f"cv;k=1;v=1:{b64(page)[4000:]}")
+    c = (msg(f"cv;k=1;v=1;w=8;h=8;p:{b64(page)[:4000]}") + msg(f"cv;k=1;v=1;q:{b64(page)[4000:]}")
          + msg("x;k=1;v=1:" + b64(b'{"name":"seek","data":{"by":-5}}')))
     assert transcript(python) == transcript(c)
     assert heads(transcript(c)) == ["cv;k=1;v=1;w=8;h=8", "x;k=1;v=1"]
@@ -47,8 +47,8 @@ def test_repeated_keys_still_matter():
 
 def test_a_continuation_part_carries_only_the_routing_keys():
     page = b64(b"<p>" + b"y" * 300 + b"</p>")
-    good = msg(f"cv;k=1;v=1;w=8;h=8;p:{page[:100]}") + msg(f"cv;k=1;v=1:{page[100:]}")
-    bad = msg(f"cv;k=1;v=1;w=8;h=8;p:{page[:100]}") + msg(f"cv;k=1;v=1;w=9:{page[100:]}")
+    good = msg(f"cv;k=1;v=1;w=8;h=8;p:{page[:100]}") + msg(f"cv;k=1;v=1;q:{page[100:]}")
+    bad = msg(f"cv;k=1;v=1;w=8;h=8;p:{page[:100]}") + msg(f"cv;k=1;v=1;w=9;q:{page[100:]}")
     assert heads(transcript(good)) == ["cv;k=1;v=1;w=8;h=8"]
     assert transcript(good) != transcript(bad)
     assert ("bad part", "cv;k=1;v=1;w=9") in transcript(bad)

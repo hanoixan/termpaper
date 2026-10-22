@@ -186,7 +186,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
       for (let at = 0; at === 0 || at < b64.length; at += part) {
         const last = at + part >= b64.length;
         const keys = at === 0 ? `bl;k=${k};v=${v};n=${name};h=${hash};t=${type}` : `bl;k=${k};v=${v};n=${name}`;
-        await feed(`\x1b]1338;${keys}${last ? '' : ';p'}:${b64.slice(at, at + part)}\x07`);
+        await feed(`\x1b]1338;${keys}${at === 0 ? '' : ';q'}${last ? '' : ';p'}:${b64.slice(at, at + part)}\x07`);
         parts++;
       }
       await canvas.handler.blobsIdle();

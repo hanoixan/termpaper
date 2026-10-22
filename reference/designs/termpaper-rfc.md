@@ -265,10 +265,13 @@ The payload, when present, follows the first `:` and is Base64 (RFC 4648, with p
 
 ### 3.6 Multipart messages
 
-Any command with a payload MAY be sent in parts:
-- **Marking parts.** The flag `p` marks every part except the last.
-- **Keys.** The first part carries all of the message's keys. Every later part MUST repeat the scope key `k` and the command's **routing keys**, and SHOULD carry nothing else. Other keys on later parts MUST be ignored.
+Any command with a payload MAY be sent in parts, in either direction; one whose message would be longer than 65,536 bytes (3.5) MUST be. The terminal sends `x` in parts that way, and applications assemble them.
+- **Marking parts.** The flag `p` marks every part except the last; the flag `q` marks every part except the first. So a first part carries `p`, a middle part `q` and `p`, and the last part `q`. A message in one part carries neither.
+- **Keys.** The first part carries all of the message's keys. Every later part MUST repeat the scope key `k` and the command's **routing keys**, and `q` (and `p`), and SHOULD carry nothing else. Other keys on later parts MUST be ignored: the assembled message has the first part's keys, whatever a later part says.
+- **Base64 across parts.** Every part but the last MUST carry whole Base64 quads: a multiple of 4 characters, with no `=` padding. Only the last part may end in padding. A part before the last that breaks this makes its message malformed: the receiver discards what it has of it, and ignores its later parts.
 - **Matching.** The receiver matches each part to its message by command, `k` and routing keys.
+- **A new first part.** A part without `q` (a first part, or a message in one part) whose command, `k` and routing keys match an incomplete message discards that incomplete message; the part is then handled as usual. A single-part message in the middle of a transfer is therefore a message of its own, never taken as the transfer's last part.
+- **Nothing to continue.** A part with `q` that matches no incomplete message (its first part was discarded, timed out or never came) is ignored.
 - **Assembly.** The receiver concatenates the Base64 text of the parts in order, then decodes it, gunzipping when the first part had `z`.
 
 | Command | Routing keys |
@@ -561,7 +564,7 @@ SOH 1338;x;k=<short id>;i=<content>|v=<canvas>:<base64> BEL    item to program
 - **Payload.** The payload is a UTF-8 JSON object, `{"name": <string>, "data": <any JSON>}`. The terminal relays its `name` and `data` unchanged, in each direction.
 - **Reserved names.** Names beginning with `_` are reserved for the terminal. The terminal MUST drop, in either direction, any `x` whose name begins with `_`: one from a program never reaches its page, where it could pose as the terminal's own messages (B.3), and a page's message with such a name never becomes an `x` to its program. It also drops an `x` whose payload is not a JSON object with a string `name`.
 - **Undelivered messages.** An `x` for an item that does not exist is ignored.
-- **Size.** `x` may be multipart (3.6), within the fixed limits of 3.5.
+- **Size.** `x` may be multipart (3.6), within the fixed limits of 3.5, in either direction: the terminal sends an `x` longer than 65,536 bytes in parts, and does not send one whose payload decodes past 10 MiB.
 - **Streaming.** A program that wants to stream data to a page beyond a blob does so with `x`.
 
 ### 7.3 `e`: end an item's channel
@@ -588,7 +591,7 @@ E]1338;c;k=<scope>;i=<content>;h=<rows>[;l=<f|r>][;z][;p]:<base64 html> ST
 | `i` | yes | 0–65535 | Content id |
 | `h` | yes | 1–65535 | Rows the content occupies |
 | `l` | no | `f` or `r` | Lifetime: what happens when the item ends (below). `f`: it freezes to a still. `r`: it is removed. Default `f`; any other value is `f` |
-| `z`, `p` | no | flags | Compression and multipart |
+| `z`, `p`, `q` | no | flags | Compression and multipart (3.6) |
 
 **Placing content.**
 1. **Column 1.** The program MUST send `c` with the cursor in column 1. If the cursor may be elsewhere, it prints CR LF first.
@@ -651,7 +654,7 @@ E]1338;cv;k=<scope>;v=<id>[;w=<px>;h=<px>][;l=<f|r>][;z][;p]:<base64 html> ST
 | `v` | yes | 0–65535 | Canvas id |
 | `w`, `h` | for a new id | 1–4096 | Canvas size in pixels |
 | `l` | no | `f` or `r` | Lifetime (9.8): `f` freezes the canvas when it ends, `r` removes it. Default `f`; any other value is `f`. Each `cv` for the id states it, so a `cv` that replaces the page may change it |
-| `z`, `p` | no | flags | Compression and multipart |
+| `z`, `p`, `q` | no | flags | Compression and multipart (3.6) |
 
 - **The page.** The payload is the body of an HTML document, shown in a sandboxed frame that is never displayed (11). The terminal gives the page a canvas of `w × h` pixels to draw into, by 2D or WebGL rendering, including video frames. The page's pixels reach the screen only through textures.
 - **A new id** requires both `w` and `h`. A `cv` for a new id without them MUST be ignored.
@@ -1072,7 +1075,7 @@ Two messages plus the rows, and no reply to wait for.
 ```
 app:  E]1338;mq;h=1;cs\a                    term: SOH 1338;mr;h=1;cs=y\a
 app:  E]1338;sc;k=4fT0bQ;h\a                term: SOH 1338;sr;k=4fT0bQ;s=3;cs=y\a
-app:  E]1338;c;k=3;i=0;h=10;p:<part 1>\a  E]1338;c;k=3;i=0:<part 2>\a  then 10 line feeds
+app:  E]1338;c;k=3;i=0;h=10;p:<part 1>\a  E]1338;c;k=3;i=0;q:<part 2>\a  then 10 line feeds
 term: SOH 1338;x;k=3;i=0:<{"name":"loaded","data":{}}>\a
 app:  E]1338;x;k=3;i=0:<{"name":"update","data":…}>\a
 app:  E]1338;hb;k=3\a                       term: SOH 1338;hr;k=3;y;f=8d1c…;cs=y\a   (every 3 s)
@@ -1104,7 +1107,7 @@ E]1338;d;k=3;t=100;u=65;n=26\aSCORE E]1338;d;k=3;t=126;u=48;n=10\a042 E]1338;d;k
 
 ```
 E]1338;cv;k=3;v=3;w=1280;h=720:<page that plays blob "movie" into the canvas>\a
-E]1338;bl;k=3;v=3;n=movie;h=<hash>;t=video/webm;p:<part 1>\a  …  E]1338;bl;k=3;v=3;n=movie:<last part>\a
+E]1338;bl;k=3;v=3;n=movie;h=<hash>;t=video/webm;p:<part 1>\a  …  E]1338;bl;k=3;v=3;n=movie;q:<last part>\a
 E]1338;td;k=3;t=7;v=3;r=18;c=64\a
 E]1338;dr;k=3;t=7\a
 ```
@@ -1137,6 +1140,8 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 ### B.2 Transport handling
 
 **ConPTY echo.** Termpaper removes echoes as 2.6 allows, in Rust (`src-tauri/src/echo_strip.rs`): each session's writer records every whole `SOH 1338;…BEL` frame just before writing it (`EchoRecorder`, from `src-tauri/src/session.rs`), and the session's output drops an exact raw or caret copy of a recorded frame (`EchoStripper`, from `src-tauri/src/pty.rs`), with the bounds of 2.6. The output parser (`src/protocol/stream.ts`) does not strip echoes: SOH and `^` are text to it.
+
+**Multipart.** Output parts are assembled by `MultipartAssembler` (`src/protocol/multipart.ts`), with the rules of 3.6. Every input message the terminal writes goes through `inputParts` there (from `PaneProtocol.send`): an `x` longer than 65,536 bytes goes in parts; one whose payload decodes past 10 MiB is not sent.
 
 **Output parsing.** The parser is the output state machine of 2.7 (`src/protocol/stream.ts`), with a fixed 64 KiB body buffer. Other OSC sequences pass through to xterm.js, and 1338 sequences are removed before xterm.js sees the stream. If the parser ever throws, the pane shows that read as text and starts the parser afresh (`PaneProtocol.feed`).
 
@@ -1202,7 +1207,7 @@ Two client libraries implement the program side: Python (`clients/python/src/ter
 - **Open a scope** with a key from the PID and random bits (6.1), with or without a handshake, and put `k` on every message.
 - **Keep the heartbeat**: `hb` every 2.5 seconds, checking each `hr` hash against the list of hashes sent, and dropping the list up to the match.
 - **Rebuild** on a lapse, a hash mismatch, or consent becoming `y`: they open a new scope, replay every content item, and call the program's `on_rebuild` functions, which redraw text only.
-- **Split and compress** payloads: parts of 48,000 Base64 characters, each repeating `k` and the routing keys, and gzip above 4,096 bytes (in C, only when built with `TERMPAPER_USE_ZLIB`).
+- **Split and compress** payloads: parts of 48,000 Base64 characters (whole quads), each later one repeating `k` and the routing keys with `q`, and gzip above 4,096 bytes (in C, only when built with `TERMPAPER_USE_ZLIB`). They assemble an `x` the terminal sent in parts (Python `PartAssembler`, C `tp__assemble`).
 - **Send blobs** from a path or bytes (Python `blob`; C `termpaper_blob_file`, `termpaper_blob_bytes`), refusing a name outside 9.9's grammar, with a cache token chosen once per process (`bc`). A file is hashed when first sent and read only to send its data. A rebuild sends a reference for each hash the `sr` listed in `bh`, and data for the rest. A `be` is answered once per name and hash; a second refusal fires `blob-error`.
 - **Give items a lifetime** (Python `content(…, lifetime="f"|"r")`, `canvas(…, lifetime=…)`; C `termpaper_content(…, lifetime)`, `termpaper_canvas_lifetime`), sent as `l=r` only; any other value is refused.
 - **End the scope on Ctrl+Z** (POSIX): the SIGTSTP handler writes `sc;…;x`, never inside another message, before the job stops; after SIGCONT a new scope opens and everything is replayed, with `resuming` (Python) or `termpaper_resuming()` (C) true while the program's `on_rebuild` runs, so it draws at the cursor.

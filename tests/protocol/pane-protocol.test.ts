@@ -138,8 +138,8 @@ describe('PaneProtocol', () => {
     t.p.feed(out('sc;k=BBBBBB'));
     t.p.feed(out('c;k=AAAAAA;i=0;h=2;p:PGI+'));
     t.p.feed(out('c;k=BBBBBB;i=0;h=3;p:PGk+'));
-    t.p.feed(out('c;k=BBBBBB;i=0:aGk8L2k+'));
-    t.p.feed(out('c;k=AAAAAA;i=0:aGk8L2I+'));
+    t.p.feed(out('c;k=BBBBBB;i=0;q:aGk8L2k+'));
+    t.p.feed(out('c;k=AAAAAA;i=0;q:aGk8L2I+'));
     expect(r.seen.map((s) => [s.k, s.data])).toEqual([['BBBBBB', '<i>hi</i>'], ['AAAAAA', '<b>hi</b>']]);
   });
 
@@ -460,5 +460,42 @@ describe('PaneProtocol: a parser that throws', () => {
     warn.mockRestore();
     t.p.feed(enc(';k=1\x07z'));
     expect(t.text.join('')).toBe('abad;k=1\x07z');
+  });
+});
+
+describe('PaneProtocol: input messages over 64 KiB go in parts (RFC 3.6)', () => {
+  it('splits an x into frames of at most 65,536 bytes that assemble to it', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    const scope = t.p.scopes.find('1')!;
+    const payload = 'QUJD'.repeat(50_000) + 'QQ==';
+    expect(t.p.send('x', [['k', '1'], ['i', '7']], payload, scope)).toBe(true);
+    const frames = t.written.splice(0);
+    expect(frames.length).toBeGreaterThan(1);
+    for (const f of frames) expect(new TextEncoder().encode(f).length).toBeLessThanOrEqual(65536);
+    const bodies = frames.map((f) => f.replace(/^\x011338;/, '').replace(/\x07$/, ''));
+    expect(bodies[0].startsWith('x;k=1;i=7;p:')).toBe(true);
+    for (const b of bodies.slice(1, -1)) expect(b.startsWith('x;k=1;i=7;q;p:')).toBe(true);
+    expect(bodies[bodies.length - 1].startsWith('x;k=1;i=7;q:')).toBe(true);
+    const chunks = bodies.map((b) => b.slice(b.indexOf(':') + 1));
+    for (const c of chunks.slice(0, -1)) expect(c.length % 4 === 0 && !c.includes('=')).toBe(true);
+    expect(chunks.join('')).toBe(payload);
+  });
+
+  it('does not send an x whose payload decodes past the 10 MiB assembled limit', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    expect(t.p.send('x', [['k', '1'], ['i', '7']], 'QUJD'.repeat(3_500_000), t.p.scopes.find('1')!)).toBe(false);
+    expect(t.written).toEqual([]);
+  });
+
+  it('sends a small x in one frame, as before', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.send('x', [['k', '1'], ['i', '0']], 'e30=', t.p.scopes.find('1')!);
+    expect(t.replies()).toEqual(['x;k=1;i=0:e30=']);
   });
 });

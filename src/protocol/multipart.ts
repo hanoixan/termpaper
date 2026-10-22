@@ -1,4 +1,4 @@
-import { Message } from './wire';
+import { inputWire, KeyValue, Message } from './wire';
 
 /** Fixed limits (RFC 3.5) and the multipart timeout (RFC 3.6). */
 export const LIMITS = {
@@ -33,16 +33,26 @@ export type AddResult =
 export class MultipartAssembler {
   private transfers = new Map<string, Transfer>();
 
+  /**
+   * One part (RFC 3.6): `p` on every part but the last, `q` on every part but the first. A part
+   * without `q` discards an incomplete message of the same command, `k` and routing keys; a part with
+   * `q` and nothing to continue is ignored; every part but the last must be whole Base64 quads,
+   * unpadded, or the message is dropped. The first part's keys are the message's.
+   */
   add(msg: Message, now: number): AddResult {
     if (msg.body.length + FRAME_BYTES > LIMITS.part) return { kind: 'dropped', reason: 'message too large' };
     const routing = ROUTING[msg.cmd];
     if (!routing) return { kind: 'complete', message: msg };
     const id = transferId(msg, routing);
-    const partial = msg.keys.get('p') === true;
+    const more = msg.keys.get('p') === true;
+    const continued = msg.keys.get('q') === true;
     const chunk = msg.payload ?? '';
     const transfer = this.transfers.get(id);
-    if (!transfer) {
-      if (!partial) return { kind: 'complete', message: msg };
+    if (!continued) {
+      // A first part, or a message in one part: whatever was incomplete is gone.
+      if (transfer) this.transfers.delete(id);
+      if (!more) return { kind: 'complete', message: msg };
+      if (!wholeQuads(chunk)) return { kind: 'dropped', reason: 'a part before the last is not whole Base64 quads' };
       const keys = new Map(msg.keys);
       keys.delete('p');
       this.transfers.set(id, {
@@ -53,6 +63,11 @@ export class MultipartAssembler {
       });
       return { kind: 'pending' };
     }
+    if (!transfer) return { kind: 'dropped', reason: 'a continuation with no message to continue' };
+    if (more && !wholeQuads(chunk)) {
+      this.transfers.delete(id);
+      return { kind: 'dropped', reason: 'a part before the last is not whole Base64 quads' };
+    }
     transfer.chunks.push(chunk);
     transfer.length += chunk.length;
     const limit = transfer.first.cmd === 'bl' ? LIMITS.blob : LIMITS.assembled;
@@ -60,7 +75,7 @@ export class MultipartAssembler {
       this.transfers.delete(id);
       return { kind: 'dropped', reason: 'assembled message too large' };
     }
-    if (partial) {
+    if (more) {
       if (transfer.deadline !== null) transfer.deadline = now + LIMITS.timeoutMs;
       return { kind: 'pending' };
     }
@@ -92,4 +107,37 @@ function transferId(msg: Message, routing: readonly string[]): string {
   const parts = [msg.cmd, String(msg.keys.get('k') ?? '')];
   for (const key of routing) parts.push(String(msg.keys.get(key) ?? ''));
   return parts.join('\u0000');
+}
+
+/** Base64 that splits nowhere inside a quad: a multiple of 4 characters, without padding. */
+function wholeQuads(chunk: string): boolean {
+  return chunk.length % 4 === 0 && !chunk.includes('=');
+}
+
+/**
+ * An input-direction message as the parts of RFC 3.6, each a frame (SOH 1338; … BEL) of at most
+ * LIMITS.part bytes: one part when it fits, else parts with `p` and `q`, later ones carrying only `k`
+ * and the routing keys. Null when it cannot be sent: it has no routing keys or payload to split by, or
+ * its payload decodes past the assembled limit.
+ */
+export function inputParts(
+  cmd: string,
+  keys: ReadonlyArray<readonly [string, KeyValue]>,
+  payload: string | null,
+): { keys: (readonly [string, KeyValue])[]; payload: string | null }[] | null {
+  const whole = inputWire(cmd, keys, payload);
+  if (whole.length <= LIMITS.part) return [{ keys: [...keys], payload }];
+  const routing = ROUTING[cmd];
+  if (!routing || payload === null || (payload.length * 3) / 4 > LIMITS.assembled) return null;
+  const later = keys.filter(([key]) => key === 'k' || routing.includes(key));
+  // Room for the longest head (the first part's keys or the later parts' with q), p, and the frame.
+  const head = Math.max(inputWire(cmd, [...keys, ['p', true]], '').length, inputWire(cmd, [...later, ['q', true], ['p', true]], '').length);
+  const budget = Math.floor((LIMITS.part - head) / 4) * 4;
+  const parts: { keys: (readonly [string, KeyValue])[]; payload: string | null }[] = [];
+  for (let at = 0; at < payload.length; at += budget) {
+    const last = at + budget >= payload.length;
+    const flags: [string, KeyValue][] = [...(at > 0 ? [['q', true] as [string, KeyValue]] : []), ...(last ? [] : [['p', true] as [string, KeyValue]])];
+    parts.push({ keys: [...(at === 0 ? keys : later), ...flags], payload: payload.slice(at, at + budget) });
+  }
+  return parts;
 }

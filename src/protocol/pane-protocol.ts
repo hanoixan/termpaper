@@ -2,7 +2,7 @@ import { BLOB_ID, BlobCache } from '../canvas/blob-cache';
 import { base62Pattern } from './base62';
 import { fnvHex } from './fnv';
 import { metadataValues, PaneMetrics, requestedFlags, Subscriptions } from './metadata';
-import { LIMITS, MultipartAssembler } from './multipart';
+import { inputParts, LIMITS, MultipartAssembler } from './multipart';
 import { Consent, EndReason, Scope, ScopeRegistry, SHORT_ID, ShortIdSource } from './scopes';
 import { OscParser, ParsedSegment } from './stream';
 import { decodeBase64, encodeInput, gunzip, KeyValue, Message, parseBody, text } from './wire';
@@ -230,7 +230,10 @@ export class PaneProtocol implements HandlerContext {
   send(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, payload: string | null, route: Route): boolean {
     if (this.disposed) return false;
     if (route !== 'reply' && !this.scopes.isLive(route)) return false;
-    this.io.writePty(encodeInput(cmd, keys, payload));
+    // Over 64 KiB, in parts (RFC 3.5, 3.6): no frame the terminal writes is longer.
+    const parts = inputParts(cmd, keys, payload);
+    if (!parts) return false;
+    for (const part of parts) this.io.writePty(encodeInput(cmd, part.keys, part.payload));
     return true;
   }
 
