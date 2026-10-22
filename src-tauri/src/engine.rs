@@ -139,8 +139,40 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .on_webview_ready(|webview| {
             apply(&webview);
             keep_frames(&webview);
+            refuse_new_windows(&webview);
         })
         .build()
+}
+
+/// New windows the engine itself would open (window.open, a link with a target), refused so far.
+pub static REFUSED_NEW_WINDOWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The engine opens no window of its own (window.open from any document, a link's target): every request
+/// is handled with no window, so the opener gets null. The app opens its windows itself, through Tauri.
+fn refuse_new_windows(webview: &tauri::Webview) {
+    #[cfg(windows)]
+    {
+        use webview2_com::NewWindowRequestedEventHandler;
+        let label = webview.label().to_string();
+        let _ = webview.with_webview(move |platform| {
+            let result = unsafe { platform.controller().CoreWebView2() }.and_then(|core| {
+                let handler = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    unsafe { args.SetHandled(true)? };
+                    REFUSED_NEW_WINDOWS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    crate::applog::log(&format!("window {label}: a new window the engine would open was refused"));
+                    Ok(())
+                }));
+                let mut token = 0i64;
+                unsafe { core.add_NewWindowRequested(&handler, &mut token) }
+            });
+            if let Err(e) = result {
+                crate::applog::log(&format!("new windows are not refused: {e}"));
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = webview;
 }
 
 /// Refuses every frame navigation but to a frame's own document (`frame_url_allowed`).
@@ -220,6 +252,8 @@ pub async fn read(window: &tauri::WebviewWindow) -> Result<serde_json::Value, St
             .await
             .map_err(|e| e.to_string())?
             .map_err(|_| "the webview did not answer".to_string())??;
+        let mut map = map;
+        map.insert("refusedNewWindows".into(), serde_json::json!(REFUSED_NEW_WINDOWS.load(std::sync::atomic::Ordering::SeqCst)));
         Ok(serde_json::Value::Object(map))
     }
     #[cfg(not(windows))]
