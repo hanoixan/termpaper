@@ -52,6 +52,14 @@ window.termpaper = (() => {
     if (!event.defaultPrevented) event.preventDefault();
   });
 
+  // Nothing is dragged out of a page by the engine (an image, a link, selected text): only an element the page
+  // made draggable itself starts a drag. In capture, before the page's own listeners.
+  window.addEventListener('dragstart', (event) => {
+    let el = event.target;
+    while (el && el.nodeType !== 1) el = el.parentNode;
+    if (!el || el.closest('[draggable="true"]') === null) event.preventDefault();
+  }, true);
+
   // Drag-and-drop file support
   // Base64 in JSON in an x, which is Base64 again: 4/3 of the file must fit an x's 10 MiB (RFC 3.5).
   var MAX_DROP_SIZE = ${MAX_DROP_BYTES};

@@ -57,3 +57,29 @@ describe('the page runtime: no browser surface in a program\'s page', () => {
     expect(drew).toBe(true);
   });
 });
+
+describe('the page runtime: nothing dragged out of a program\'s page', () => {
+  let rf: RuntimeFrame | null = null;
+  afterEach(() => { rf?.dispose(); rf = null; });
+
+  it('starts no drag of an image, a link or selected text; an element the page made draggable still drags', () => {
+    rf = runtimeFrame({ code: LINE_FEED_RUNTIME });
+    const doc = rf.win.document;
+    const drag = (target: EventTarget) => {
+      const e = new rf!.win.Event('dragstart', { bubbles: true, cancelable: true });
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const img = doc.createElement('img');
+    const link = doc.createElement('a');
+    link.href = 'https://example.com/';
+    const text = doc.createTextNode('selected');
+    const own = doc.createElement('div');
+    own.setAttribute('draggable', 'true');
+    doc.body.append(img, link, text, own);
+    expect(drag(img)).toBe(true);
+    expect(drag(link)).toBe(true);
+    expect(drag(text)).toBe(true);
+    expect(drag(own)).toBe(false);
+  });
+});
