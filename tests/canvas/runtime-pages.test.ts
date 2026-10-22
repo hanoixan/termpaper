@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { MAX_DROP_BYTES } from '../../src/protocol/page-runtime';
 import { flush, runtimeFrame, RuntimeFrame } from './runtime-frame';
 
 describe('termpaper.blob (spec 4.1)', () => {
@@ -166,5 +167,15 @@ describe('termpaper.on("send-error") (RFC 7.2)', () => {
     r.send('send-error', { name: 'forged' }); // an x of that name from the program
     r.send('_send_error', { name: 'drop', error: 'too large' });
     expect(heard).toEqual([{ name: 'drop', error: 'too large' }]);
+  });
+
+  it('tells the page at once when a dropped file is too large to send, and sends nothing', () => {
+    r = runtimeFrame();
+    const heard: any[] = [];
+    r.api.on('send-error', (d: unknown) => heard.push(d));
+    const big = new r.win.Blob([new Uint8Array(MAX_DROP_BYTES + 1)]);
+    r.send('_drop', [big]);
+    expect(heard).toEqual([{ name: 'drop', error: expect.stringContaining('too large') }]);
+    expect(r.named('drop')).toEqual([]);
   });
 });

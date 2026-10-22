@@ -362,13 +362,14 @@ export class CanvasHandler implements Handler {
     if (record && scope.handshake) this.host.freeze(record, 'channel');
   }
 
-  private pageMessage(record: CanvasRecord, name: string, data: unknown): void {
+  /** `fromPage`: the page sent it (else the terminal's own, frame-error), so the page hears if it cannot go. */
+  private pageMessage(record: CanvasRecord, name: string, data: unknown, fromPage = true): void {
     const owner = this.owners.get(record);
     // The host keeps reserved names to itself; checked here too, as every x to a program is (RFC 7.2).
     if (!owner || isReserved(name)) return;
     const payload = encodeBase64Utf8(JSON.stringify({ name, data }));
-    if (!this.ctx.send('x', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], payload, owner.scope)) {
-      this.host.post(record, sendError(name, this.ctx.isLive(owner.scope)));
+    if (!this.ctx.send('x', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], payload, owner.scope) && fromPage) {
+      this.host.post(record, sendError(name, payload));
     }
   }
 
@@ -383,7 +384,7 @@ export class CanvasHandler implements Handler {
     const key = `${name}: ${detail}`;
     if (seen.has(key) || seen.size >= MAX_FRAME_ERRORS) return;
     seen.add(key);
-    this.pageMessage(record, 'frame-error', { name, message: detail });
+    this.pageMessage(record, 'frame-error', { name, message: detail }, false);
   }
 
   private frozen(record: CanvasRecord, reason: FreezeReason): void {

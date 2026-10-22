@@ -1,3 +1,4 @@
+import { LIMITS } from './multipart';
 /**
  * The `x` channel's one rule both ways (RFC 7.2): names beginning with `_`
  * are the terminal's own. A program cannot send one to a page (it would act
@@ -43,8 +44,20 @@ function named(value: unknown): ChannelMessage | null {
  * What a page is told (`_send_error`, heard as termpaper.on('send-error')) when a message it sent could not
  * go to its program: too large for an x (RFC 3.5, 7.2), or its scope has ended. Logged too.
  */
-export function sendError(name: string, live: boolean): { name: '_send_error'; data: { name: string; error: string } } {
-  const error = live ? 'too large: an x carries at most 10 MiB (RFC 3.5)' : 'the program is no longer listening';
-  console.warn(`[1338] page message ${JSON.stringify(name)} not sent: ${error}`);
+export function sendError(name: string, payload: string): { name: '_send_error'; data: { name: string; error: string } } {
+  const error = (payload.length * 3) / 4 > LIMITS.assembled
+    ? 'too large: an x carries at most 10 MiB (RFC 3.5)'
+    : 'the program is no longer listening';
+  warnOnce(name, error);
   return { name: '_send_error', data: { name, error } };
+}
+
+/** Names already warned about, so a page that keeps sending does not flood the log (bounded). */
+const warned = new Set<string>();
+
+function warnOnce(name: string, error: string): void {
+  const key = `${name}\u0000${error}`;
+  if (warned.has(key) || warned.size >= 64) return;
+  warned.add(key);
+  console.warn(`[1338] page message ${JSON.stringify(name)} not sent: ${error}`);
 }

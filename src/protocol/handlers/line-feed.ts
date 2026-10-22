@@ -217,8 +217,10 @@ export class LineFeedHandler implements Handler {
 
   private sendX(item: ContentItem, message: { name: string; data: unknown }): void {
     if (!item.scope) return;
-    const sent = this.ctx.send('x', [['k', scopeK(item.scope)], ['i', String(item.index)]], encodeBase64Utf8(JSON.stringify(message)), item.scope);
-    if (!sent) item.element?.contentWindow?.postMessage(sendError(message.name, this.ctx.isLive(item.scope)), '*');
+    const payload = encodeBase64Utf8(JSON.stringify(message));
+    if (!this.ctx.send('x', [['k', scopeK(item.scope)], ['i', String(item.index)]], payload, item.scope)) {
+      item.element?.contentWindow?.postMessage(sendError(message.name, payload), '*');
+    }
   }
 
   private transmit(item: ContentItem, data: Uint8Array | null): void {

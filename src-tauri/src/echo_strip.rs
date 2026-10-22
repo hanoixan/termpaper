@@ -1,5 +1,5 @@
 //! Removes echoes of the input-direction messages Termpaper wrote (RFC
-//! "Windows considerations": the ConPTY echo).
+//! 2.6, "Echo of input messages": the ConPTY echo).
 //!
 //! What the window writes to a session goes through an [`EchoRecorder`],
 //! which notes every whole `SOH 1338; … BEL` frame in it, just before the

@@ -7,7 +7,9 @@ Pre-RFC draft, 2026-10-22. Not yet released.
 **Changes since 2026-10-15.**
 - **Wire change, multipart (3.6):** every part but the first now carries the flag `q`, every part but the last only whole Base64 quads, and a part without `q` discards an incomplete message of the same route. A sender of the earlier draft (only `p`) has its later parts taken as messages of their own, or ignored; update both ends together.
 - **Parsing (2.7, new):** both directions' scanners as state machines, with cancel bytes, an exact 65,536-byte maximum (3.5) and the lone-SOH rule.
-- **Windows considerations (2.6, new):** the bounds a terminal keeps when it removes the echo of its own replies.
+- **Echo of input messages (2.6, new):** the bounds a terminal keeps when it removes the echo of its own replies.
+
+The rest of this section describes the document as a whole.
 
 - **What it covers.** This document specifies the complete protocol:
   - line feed mode;
@@ -160,7 +162,7 @@ These three are safe for whatever process reads them:
 
 The terminal MUST NOT write anything else to stdin: nothing for an output-only scope, and nothing for a lapsed scope or no scope beyond the three replies above.
 
-### 2.6 Windows considerations
+### 2.6 Echo of input messages
 
 **Echo.** Whatever the terminal writes to stdin is echoed onto the output by a reader that has echo on: on Windows, a console reader with line input and echo input on (cmd.exe and PowerShell at their prompts, or a program that has not turned them off, 2.4), which ConPTY renders; on Unix, a tty in canonical mode with echo. Input-direction messages are echoed with the rest, either raw (`SOH 1338;…BEL`) or in caret notation (`^A1338;…^G`, as ConPTY and a Unix tty with `ECHOCTL` show control characters). A reader echoes when it reads: at once at a prompt, or later, when a program that did not read a reply exits and the shell reads it as type-ahead.
 
@@ -168,7 +170,7 @@ A terminal MAY remove these echoes from the output it shows. A terminal that doe
 - **Exact copies only.** It removes only an exact copy, raw or in caret notation, of a whole message it wrote to that PTY, and each message's copy at most once. Output that merely contains `^A1338;` or SOH `1338;` (a file quoting this document, a log of a session) is shown as it is.
 - **Recent messages only.** A message is looked for during 10 seconds after it was written, and the terminal remembers at most 32 messages, and 256 KiB of them (counted as written, not twice for the two echo forms), per PTY; older ones are forgotten. So the type-ahead case above is covered only for a short program: the echo of a reply that a program running longer than 10 seconds left unread is shown when the shell reads it.
 - **Control sequences inside.** ConPTY draws an echo with cursor moves inside it (`^A ESC[1;3H 1338;… ESC[1;21H ^G`). Inside a match, a CSI sequence (ESC `[`, parameter and intermediate bytes, a final byte) of at most 32 bytes is held with the echo and removed with it; it does not count towards the match. Any other byte that does not match ends the match; the bytes held are then looked at again from the second on, since an echo may begin inside them.
-- **Hold little, and only when an echo is due.** It holds output back only while the bytes held are the start of the echo of a message it remembers: never more than twice the longest message (3.5), CSI sequences included. Held bytes that stop matching, or whose message is forgotten, are shown in their place, and so are held bytes after which no output has come for 50 ms: a `^` or SOH that ends the output (a prompt, a typed `^`) waits at most that long, even while a reply's echo is due. While it remembers no message it holds nothing: a `^` or SOH at the end of a read is shown at once.
+- **Hold little, and only when an echo is due.** It holds output back only while the bytes held are the start of the echo of a message it remembers: never more than twice the longest message (3.5), CSI sequences included. Held bytes that stop matching, or whose message is forgotten, are shown in their place, and so are held bytes after which no output has come for 50 ms: a `^` or SOH that ends the output (a prompt, a typed `^`) waits at most that long, even while a reply's echo is due. When the output ends, whatever is held is shown before the program's exit is reported. While it remembers no message it holds nothing: a `^` or SOH at the end of a read is shown at once.
 
 Removing the echo from the screen does not remove the message from the reader's line buffer: a shell that reads a reply as type-ahead still has it on its command line. Programs avoid both by reading in raw mode while they have a handshake scope (2.4), and by waiting for the replies they ask for (5.1, 6.3).
 
@@ -1175,12 +1177,12 @@ The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
 | Member | Behaviour |
 |---|---|
 | `send(name, data)` | Posts `{name, data}` to the terminal, which relays it as `x` while the item's scope is live (`src/protocol/handlers/line-feed.ts`) |
-| `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name. `blob` and `send-error` are reserved for the runtime's own events, kept in a separate listener list: a program's `x` of either name reaches no listener, in any page. `send-error` hears `{name, error}` when a message the page sent could not go to its program: too large for an `x` (over 10 MiB decoded), or its scope has ended (the terminal posts `_send_error`, and logs it) |
+| `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name. `blob` and `send-error` are reserved for the runtime's own events, kept in a separate listener list: a program's `x` of either name reaches no listener, in any page. `send-error` hears `{name, error}` when a message the page sent could not go to its program: too large for an `x` (over 10 MiB decoded), or its scope has ended (the terminal posts `_send_error`, and logs it once per name). Messages the terminal relays on the page's behalf, such as `frame-error`, raise none |
 | `trapEscape(enabled)` | When on (the default), Escape returns keyboard focus to the terminal |
 
 Events the terminal itself sends to the program:
 - `loaded`, when the frame has loaded (`src/protocol/handlers/line-feed.ts`);
-- `drop`, with `{name, size, type, data}` (Base64), when a file is dropped on the content. A file is sent if it is at most 7.5 MiB less 4 KiB (`MAX_DROP_BYTES`): Base64 inside JSON inside an `x`, it then decodes to under the 10 MiB an `x` may carry (3.5). A larger file is not sent.
+- `drop`, with `{name, size, type, data}` (Base64), when a file is dropped on the content. A file is sent if it is at most 7.5 MiB less 4 KiB (`MAX_DROP_BYTES`): Base64 inside JSON inside an `x`, it then decodes to under the 10 MiB an `x` may carry (3.5). A larger file is not sent, and the page hears `send-error` with `{name: 'drop', error}`.
 
 Internal messages, all with names beginning with `_`, are never relayed:
 - `_focus_release`;

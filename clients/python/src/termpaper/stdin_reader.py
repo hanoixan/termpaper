@@ -20,12 +20,14 @@ import threading
 import time
 from typing import Callable
 
+from .wire import IN_FRAMING, MAX_FRAME
+
+MAX_BODY = MAX_FRAME - IN_FRAMING  # RFC 3.5: the longest input body
+
 HEADER = "1338;"
 POLL_S = 0.05  # POSIX: how long a read waits before it looks at stop() again
 CHUNK = 65536  # POSIX: the most one read takes
 HEADER_WAIT_MS = 100  # RFC 2.7: a lone SOH is a key once this passes with no byte after it
-MAX_FRAME = 65536  # RFC 3.5: the longest message, SOH 1338; and BEL included
-MAX_BODY = MAX_FRAME - len("\x01" + HEADER) - 1
 _NOT_BODY = re.compile(r"[^\x20-\x7e]")  # what ends a body: BEL, or any byte that cancels it
 
 

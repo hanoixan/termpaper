@@ -1,17 +1,14 @@
-import { inputWire, KeyValue, Message } from './wire';
+import { inputWire, KeyValue, MAX_MESSAGE, Message, OUTPUT_FRAME_BYTES } from './wire';
 
 /** Fixed limits (RFC 3.5) and the multipart timeout (RFC 3.6). */
 export const LIMITS = {
-  part: 65536,
+  part: MAX_MESSAGE,
   assembled: 10 * 1024 * 1024,
   blob: 256 * 1024 * 1024,
   timeoutMs: 10_000,
 } as const;
 
-/** What frames a body (RFC 2.7, 3.5): header and terminator. Output: ESC ] 1338 ; ... BEL (a message
- * ended by ESC \ is one byte longer, and the output parser drops it at the limit). Input: SOH 1338; ... BEL. */
-export const OUTPUT_FRAME_BYTES = '\x1b]1338;'.length + 1;
-export const INPUT_FRAME_BYTES = '\x011338;'.length + 1;
+export { INPUT_FRAME_BYTES, OUTPUT_FRAME_BYTES } from './wire';
 
 const ROUTING: Record<string, readonly string[]> = {
   c: ['i'],

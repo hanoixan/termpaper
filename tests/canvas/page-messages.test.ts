@@ -74,6 +74,23 @@ describe('a page message that cannot be sent (RFC 7.2)', () => {
     fromPage(pages[0], 'click', 1);
     expect(pages[0].posted).toContainEqual({ name: '_send_error', data: expect.objectContaining({ name: 'click' }) });
     expect(warn).toHaveBeenCalled();
+    // The reason is the real one: a small message to a scope that is gone was not "too large".
+    const sent = pages[0].posted.find((m: any) => m.name === '_send_error') as any;
+    expect(sent.data.error).toBe('the program is no longer listening');
+    // Warned once per name, however often the page tries.
+    warn.mockClear();
+    fromPage(pages[0], 'click', 2);
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('says nothing to the page about a frame-error it never sent', () => {
+    const { ctx } = fakeContext([]);
+    const { factory, pages } = fakeFactory();
+    const notify = { frame: vi.fn(), changed: vi.fn(), frozen: vi.fn(), focusRelease: vi.fn() };
+    const handler = new CanvasHandler(fakeTerminal(), ctx, factory, document.createElement('div'), notify);
+    handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
+    fromPage(pages[0], '_frame_error', { name: 'SecurityError', message: 'tainted' });
+    expect(pages[0].posted.filter((m: any) => m.name === '_send_error')).toEqual([]);
   });
 });

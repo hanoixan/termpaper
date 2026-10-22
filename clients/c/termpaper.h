@@ -6,8 +6,9 @@
  *     #define TERMPAPER_IMPLEMENTATION
  *     #include "termpaper.h"
  *
- * There are no threads: call termpaper_poll() regularly from your loop
- * (termpaper_run() does it for you). It reads replies, sends the heartbeat
+ * There are no threads: call termpaper_poll() at least every 100 ms from your loop
+ * (termpaper_run() does it for you); a lone Ctrl+A reaches your input callback
+ * only at a poll 100 ms after it (RFC 2.7). It reads replies, sends the heartbeat
  * every 2.5 s, and rebuilds when the terminal's state no longer matches:
  * it replays the content it sent, then calls your on_rebuild callback,
  * which redraws text. Do not call termpaper_content() from that callback.

@@ -13,6 +13,13 @@ export interface Message {
   body: string;
 }
 
+/** The longest message, framing included (RFC 3.5), and the framing around a body in each direction. */
+export const MAX_MESSAGE = 65536;
+/** ESC ] 1338 ; ... BEL (ESC \ is a byte longer: the output parser drops a full body so ended). */
+export const OUTPUT_FRAME_BYTES = '\x1b]1338;'.length + 1;
+/** SOH 1338; ... BEL. */
+export const INPUT_FRAME_BYTES = '\x011338;'.length + 1;
+
 const COMMAND = /^[a-z]{1,2}$/;
 const TOKEN = /^[\x20-\x7e]+$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;

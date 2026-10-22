@@ -23,6 +23,8 @@
  * xterm.js before processing each OSC.
  */
 
+import { MAX_MESSAGE, OUTPUT_FRAME_BYTES } from './wire';
+
 const ESC = 0x1b;
 const BEL = 0x07;
 const CAN = 0x18;
@@ -32,7 +34,7 @@ const RIGHT_BRACKET = 0x5d; // ']'
 const SEMICOLON = 0x3b; // ';'
 
 /** Longest body: 65,536 bytes per message (RFC 3.5) less "ESC ] 1338 ;" and the terminator. */
-export const MAX_BODY = 65536 - 8;
+export const MAX_BODY = MAX_MESSAGE - OUTPUT_FRAME_BYTES;
 
 /** The longest OSC number held while it is read: longer ones are not 1338 and go to the terminal as text. */
 const MAX_OSC_ID = 5;
