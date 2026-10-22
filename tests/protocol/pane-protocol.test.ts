@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Clock, DecodedMessage, Handler, PaneIO, PaneProtocol, scopeK } from '../../src/protocol/pane-protocol';
 import { Consent, Scope, ShortIdSource } from '../../src/protocol/scopes';
 import { countingShortIds } from '../../src/protocol/scopes';
+import { OscParser } from '../../src/protocol/stream';
 import { loadVectors } from './vectors';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -445,5 +446,19 @@ describe('PaneProtocol: prompt marks (spec 1.3)', () => {
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.promptMark();
     expect(r.ended).toEqual(['AAAAAA:prompt']);
+  });
+});
+
+describe('PaneProtocol: a parser that throws', () => {
+  it('shows the chunk as text, starts the parser afresh, and parses later chunks', () => {
+    const t = pane();
+    t.p.feed(enc('a]1338;hb')); // the parser now holds part of a message
+    const spy = vi.spyOn(OscParser.prototype, 'parse').mockImplementationOnce(() => { throw new RangeError('boom'); });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    t.p.feed(enc('bad'));
+    spy.mockRestore();
+    warn.mockRestore();
+    t.p.feed(enc(';k=1z'));
+    expect(t.text.join('')).toBe('abad;k=1z');
   });
 });

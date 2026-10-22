@@ -27,6 +27,9 @@ const UPPER_G = 0x47; // 'G'
 /** Longest body: 65,536 bytes per message (RFC 3.5) less "ESC ] 1338 ;" and the terminator. */
 const MAX_BODY = 65536 - 8;
 
+/** The longest OSC number held while it is read: longer ones are not 1338 and go to the terminal as text. */
+const MAX_OSC_ID = 5;
+
 const OSC_ID_1338 = [0x31, 0x33, 0x33, 0x38]; // "1338"
 const SOH_HEADER = [0x31, 0x33, 0x33, 0x38, 0x3b]; // "1338;"
 const CARET_A_HEADER = [0x31, 0x33, 0x33, 0x38, 0x3b]; // "1338;" (after ^A)
@@ -70,13 +73,11 @@ export class OscParser {
 
   parse(data: Uint8Array): ParsedSegment[] {
     const segments: ParsedSegment[] = [];
-    let terminalBytes: number[] = [];
+    // Text for the terminal: at most this read and the few bytes held from the last one.
+    const terminal = new ByteWriter(data.length + 16);
 
     const flushData = () => {
-      if (terminalBytes.length > 0) {
-        segments.push({ kind: 'data', data: new Uint8Array(terminalBytes) });
-        terminalBytes = [];
-      }
+      if (terminal.length > 0) segments.push({ kind: 'data', data: terminal.take() });
     };
 
     for (let i = 0; i < data.length; i++) {
@@ -94,7 +95,7 @@ export class OscParser {
             this.state = State.CaretSeen;
             this.pendingBytes = [CARET];
           } else {
-            terminalBytes.push(byte);
+            terminal.push(byte);
           }
           break;
 
@@ -103,15 +104,23 @@ export class OscParser {
             this.state = State.ReadingOscId;
             this.oscIdBuffer = [];
           } else {
-            terminalBytes.push(ESC, byte);
+            terminal.push(ESC, byte);
             this.state = State.Normal;
           }
           break;
 
         case State.ReadingOscId:
           if (byte >= 0x30 && byte <= 0x39) {
-            // Digit 0-9
-            this.oscIdBuffer.push(byte);
+            if (this.oscIdBuffer.length < MAX_OSC_ID) {
+              this.oscIdBuffer.push(byte);
+            } else {
+              // No OSC number has more digits: not ours, so the bytes go to the terminal as they came.
+              terminal.push(ESC, RIGHT_BRACKET);
+              terminal.pushAll(this.oscIdBuffer);
+              terminal.push(byte);
+              this.oscIdBuffer = [];
+              this.state = State.Normal;
+            }
           } else if (byte === SEMICOLON) {
             // Check if the accumulated ID matches our target
             if (
@@ -122,12 +131,16 @@ export class OscParser {
               this.oscContentBuffer = [];
             } else {
               // Not our OSC — flush ESC ] <id> ; to terminal
-              terminalBytes.push(ESC, RIGHT_BRACKET, ...this.oscIdBuffer, SEMICOLON);
+              terminal.push(ESC, RIGHT_BRACKET);
+              terminal.pushAll(this.oscIdBuffer);
+              terminal.push(SEMICOLON);
               this.state = State.Normal;
             }
           } else {
             // Not a valid OSC number, flush everything
-            terminalBytes.push(ESC, RIGHT_BRACKET, ...this.oscIdBuffer, byte);
+            terminal.push(ESC, RIGHT_BRACKET);
+            terminal.pushAll(this.oscIdBuffer);
+            terminal.push(byte);
             this.oscIdBuffer = [];
             this.state = State.Normal;
           }
@@ -150,7 +163,7 @@ export class OscParser {
             // pane does not swallow everything after it, and show what follows.
             this.oscContentBuffer = [];
             this.state = State.Normal;
-            terminalBytes.push(byte);
+            terminal.push(byte);
           } else {
             this.oscContentBuffer.push(byte);
           }
@@ -187,7 +200,8 @@ export class OscParser {
             }
           } else {
             // Mismatch — flush pending bytes as data
-            terminalBytes.push(...this.pendingBytes, byte);
+            terminal.pushAll(this.pendingBytes);
+            terminal.push(byte);
             this.pendingBytes = [];
             this.state = State.Normal;
           }
@@ -211,7 +225,8 @@ export class OscParser {
             this.pendingBytes.push(byte);
           } else {
             // Not ^A — flush ^ and this byte
-            terminalBytes.push(...this.pendingBytes, byte);
+            terminal.pushAll(this.pendingBytes);
+            terminal.push(byte);
             this.pendingBytes = [];
             this.state = State.Normal;
           }
@@ -229,7 +244,8 @@ export class OscParser {
             }
           } else {
             // Mismatch — flush pending bytes as data
-            terminalBytes.push(...this.pendingBytes, byte);
+            terminal.pushAll(this.pendingBytes);
+            terminal.push(byte);
             this.pendingBytes = [];
             this.state = State.Normal;
           }
@@ -266,6 +282,11 @@ export class OscParser {
     return segments;
   }
 
+  /** How many bytes the parser holds between reads (for tests: it must stay bounded). */
+  held(): number {
+    return this.oscIdBuffer.length + this.oscContentBuffer.length + this.pendingBytes.length + 2;
+  }
+
   reset(): void {
     this.state = State.Normal;
     this.oscIdBuffer = [];
@@ -273,5 +294,39 @@ export class OscParser {
     this.pendingBytes = [];
     this.sohHeaderIdx = 0;
     this.caretHeaderIdx = 0;
+  }
+}
+
+/** Bytes appended one or a few at a time into a buffer that grows by doubling; never spread. */
+class ByteWriter {
+  private buf: Uint8Array;
+  length = 0;
+
+  constructor(capacity: number) {
+    this.buf = new Uint8Array(Math.max(16, capacity));
+  }
+
+  push(...bytes: number[]): void {
+    for (const b of bytes) this.put(b);
+  }
+
+  pushAll(bytes: ArrayLike<number>): void {
+    for (let i = 0; i < bytes.length; i++) this.put(bytes[i]);
+  }
+
+  private put(b: number): void {
+    if (this.length === this.buf.length) {
+      const grown = new Uint8Array(this.buf.length * 2);
+      grown.set(this.buf);
+      this.buf = grown;
+    }
+    this.buf[this.length++] = b;
+  }
+
+  /** What was written since the last take, as its own copy. */
+  take(): Uint8Array {
+    const out = this.buf.slice(0, this.length);
+    this.length = 0;
+    return out;
   }
 }

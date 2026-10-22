@@ -109,7 +109,17 @@ export class PaneProtocol implements HandlerContext {
   }
 
   feed(bytes: Uint8Array): void {
-    for (const segment of this.parser.parse(bytes)) this.enqueue(() => this.segment(segment));
+    let segments: ParsedSegment[];
+    try {
+      segments = this.parser.parse(bytes);
+    } catch (err) {
+      // A parser fault must never wedge the pane: show this read as text and start afresh, so the
+      // next read is parsed from a clean state.
+      console.warn('[1338] output parser reset', err);
+      this.parser.reset();
+      segments = [{ kind: 'data', data: bytes.slice() }];
+    }
+    for (const segment of segments) this.enqueue(() => this.segment(segment));
   }
 
   /**
