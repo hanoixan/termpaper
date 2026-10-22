@@ -66,6 +66,13 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - WebView2 never reported `document.hidden` while minimized, so the hidden-window early ack is covered only by unit tests.
 - Live checks for the user: paste a multi-MB file into a program that doesn't read (the strip appears after 1 s; Esc and Ctrl+C cut it); type "Esc :w" in vim right after a paste; `yes` or a large `cat` in one pane while typing in another; minimize a window during a long build; drag a pane divider during heavy output.
 
+## From the rendering and hostile-output audits
+- Python on a Windows console: while a lone SOH is held (up to 100 ms), a key-down with no character (arrows, Home/End, PgUp/PgDn, Ins/Del, F1–F12) is consumed and lost where the console turns it into an escape sequence only at read time (classic conhost, win32-input-mode). Count those key codes as readable instead of draining them.
+- "Nothing after the exit" holds only within the 2 s drain limit (pty.rs DRAIN_LIMIT); RFC 2.6 says held bytes are shown before the exit without that bound.
+- `clients/python/tests/conpty.py` never calls `DeleteProcThreadAttributeList`, and leaks handles if its constructor fails partway.
+- A pane on the DOM renderer shows canvas fallback text, not the canvas's last still. Focusing a waiting pane when more than 12 are visible evicts another visible pane to DOM. Canvas pages using WebGL themselves are not counted against the window's 12.
+- Live checks for the user: sleep/resume and docking with panes and canvas pages open; switching through 20+ tabs; a title-bar minimize; `cat` a file holding `^A1338;` with no `^G`; Ctrl+A alone in a Python and a C example; drop a 7 MB and an 8 MB file on drop_demo (the 8 MB one should report it is too large).
+
 ## Release blockers carried
 - Build and run `clients/c/tests/build.sh` on a POSIX host, and the C header under MSVC (only MinGW was compiled).
 - Replace the vendored xterm.js with a real fork (vendor/xterm/PATCHES.md lists every patch).
