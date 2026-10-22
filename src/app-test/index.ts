@@ -24,7 +24,7 @@ import { dropOnChrome } from './scenes/drop-chrome';
 import { noBrowserSurface } from './scenes/surface';
 import { bigPaste, vimAfterPaste } from './scenes/paste';
 import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
-import { clickCalc, clickEdit, clickPaint, fileDrop } from './scenes/content';
+import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop } from './scenes/content';
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
 import { consentCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
 
@@ -58,6 +58,7 @@ export const APP_SCENES: AppScene[] = [
   { name: 'clickEdit', run: clickEdit, timeoutMs: 60000 },
   { name: 'clickPaint', run: clickPaint, timeoutMs: 60000 },
   { name: 'fileDrop', run: fileDrop, timeoutMs: 300000 },
+  { name: 'canvasDrop', run: canvasDrop, timeoutMs: 60000 },
   { name: 'manyTabs', run: manyTabs, timeoutMs: 180000 },
   { name: 'minimizedBuild', run: minimizedBuild, timeoutMs: 240000 },
   { name: 'rendererCrash', run: rendererCrash, timeoutMs: 90000 },

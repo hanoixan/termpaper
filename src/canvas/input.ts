@@ -121,6 +121,24 @@ export class InputRouter {
   private readonly onMouse = (event: Event) => {
     if (this.routes(event as MouseEvent)) this.consume(event);
   };
+  /**
+   * A file dragged over, or dropped on, a live page's interactive cells is the page's: dropped, its files go
+   * to the page (`_drop`), which hands each to its program as the shield's drop does for line feed content
+   * (the size limit and send-error are the page runtime's). The page's frame takes no pointer itself.
+   */
+  private readonly onDrag = (event: Event) => {
+    const e = event as DragEvent;
+    const target = this.target(e);
+    if (!target?.point) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'dragover') {
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      return;
+    }
+    const files = e.dataTransfer?.files;
+    if (files && files.length) this.host.post(target.record, { name: '_drop', data: [...files] });
+  };
 
   constructor(
     private readonly terminal: InputTerminal,
@@ -130,6 +148,7 @@ export class InputRouter {
   ) {
     for (const type of ROUTED) screen.addEventListener(type, this.onEvent, { capture: true, passive: false });
     for (const type of COMPAT) screen.addEventListener(type, this.onMouse, { capture: true });
+    for (const type of ['dragover', 'drop']) screen.addEventListener(type, this.onDrag, { capture: true });
   }
 
   /** The canvas whose page has the keyboard, if any. */
@@ -199,6 +218,7 @@ export class InputRouter {
     this.endFocus();
     for (const type of ROUTED) this.screen.removeEventListener(type, this.onEvent, { capture: true });
     for (const type of COMPAT) this.screen.removeEventListener(type, this.onMouse, { capture: true });
+    for (const type of ['dragover', 'drop']) this.screen.removeEventListener(type, this.onDrag, { capture: true });
     this.endCapture();
     this.hover = null;
   }

@@ -160,3 +160,42 @@ export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
   await w.input.key('Ctrl+C');
   return c.result();
 }
+
+/** A canvas page that hands each dropped file to its program, which prints its name and size. */
+const CANVAS_DROP = `import sys
+sys.path.insert(0, sys.argv[1])
+from _common import draw_in_place, page, start, wait, write
+tp = start()
+tp.canvas(1, page("g.fillStyle = '#246'; g.fillRect(0, 0, c.width, c.height); termpaper.invalidate();"), 320, 160)
+tp.texture(1, 1, rows=6, cols=30, scale="stretch", interactive=True)
+def draw():
+    with tp.drawing(1):
+        write("\\n".join("#" * 30 for _ in range(6)) + "\\n")
+draw_in_place(tp, draw, rows=6, lines_under=0)
+tp.on("drop", lambda d: print("CANVAS-DROP", d["name"], d["size"], flush=True), canvas=True)
+print("CANVAS-DROP-UP", flush=True)
+wait(tp)
+`;
+
+/** A file dropped on a canvas page's picture reaches the page, and through it the program. */
+export async function canvasDrop(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('canvasDrop');
+  const program = await writeFile('canvas_drop.py', CANVAS_DROP);
+  const file = await writeFile('drop-canvas.txt', 'dropped on a canvas page');
+  await newTab(ctx);
+  const w = ctx.main;
+  const leaf = leafOf(ctx);
+  await w.run(0, `python "${program}" "${EXAMPLES}\\canvas"`);
+  await c.step('the picture shows', () => w.waitForBuffer(0, /^#{30}$/m, 20000));
+  await until(() => leaf.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50).catch(() => null);
+  const t = leaf.terminal;
+  const b = t.buffer.active;
+  let first = -1;
+  for (let i = 0; i < b.length; i++) if (/^#{30}$/.test(b.getLine(i)?.translateToString(true) ?? '')) { first = i; break; }
+  const cell = cellMetrics(t)!;
+  const screen = t.element!.querySelector('.xterm-screen')!.getBoundingClientRect();
+  await w.input.dropFiles({ x: screen.left + 10.5 * cell.width, y: screen.top + (first - b.viewportY + 2.5) * cell.height }, [file]);
+  await c.step('the program hears the drop', () => w.waitForBuffer(0, /^CANVAS-DROP drop-canvas\.txt 24$/m, 15000));
+  await w.input.key('Ctrl+C');
+  return c.result();
+}

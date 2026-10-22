@@ -671,3 +671,45 @@ describe('attachCanvasMode', () => {
     expect(frame.style.pointerEvents).toBe('none');
   });
 });
+
+describe('InputRouter: a file dropped on a canvas page (RFC appendix B.3, drop)', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  const dragEvent = (type: string, x: number, y: number, files: File[]) => {
+    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y }) as MouseEvent & { dataTransfer: unknown };
+    Object.defineProperty(e, 'dataTransfer', { value: { files, dropEffect: 'none' } });
+    return e;
+  };
+
+  it('goes to the page whose interactive cells it lands on, as the shield hands one to line feed content', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    const file = new File(['hi'], 'a.txt', { type: 'text/plain' });
+    const over = dragEvent('dragover', 33, 45, [file]);
+    t.screen.dispatchEvent(over);
+    expect(over.defaultPrevented).toBe(true);
+    const drop = dragEvent('drop', 33, 45, [file]);
+    t.screen.dispatchEvent(drop);
+    expect(drop.defaultPrevented).toBe(true);
+    const sent = t.posted.filter((p) => Array.isArray(p.data));
+    expect(sent).toHaveLength(1);
+    expect(sent[0].record).toBe(a);
+    expect(sent[0].data).toEqual([file]);
+  });
+
+  it('is left alone on plain cells (the document refuses it) and on a page that takes no input', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4 });
+    t.draw(1, 1, 2);
+    const file = new File(['hi'], 'a.txt');
+    for (const [x, y] of [[33, 45], [400, 300]]) {
+      const drop = dragEvent('drop', x, y, [file]);
+      t.screen.dispatchEvent(drop);
+      expect(drop.defaultPrevented).toBe(false);
+    }
+    expect(t.posted).toEqual([]);
+  });
+});
