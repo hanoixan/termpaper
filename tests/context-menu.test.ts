@@ -1,57 +1,139 @@
-import { describe, expect, it } from 'vitest';
-import { suppressBrowserMenus } from '../src/context-menu';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { isBrowserKey, suppressBrowserMenus } from '../src/context-menu';
 
-const menuOn = (target: Element) => {
-  const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+const fire = (target: Element, type: string, init: MouseEventInit = {}) => {
+  const e = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
   target.dispatchEvent(e);
   return e.defaultPrevented;
 };
-const middleDownOn = (target: Element) => {
-  const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 });
-  target.dispatchEvent(e);
-  return e.defaultPrevented;
-};
+const menu = () => document.querySelector<HTMLElement>('.termpaper-field-menu');
+const items = () => [...(menu()?.querySelectorAll<HTMLElement>('.split-menu-item') ?? [])].map((i) => i.textContent);
 
 describe('suppressBrowserMenus', () => {
-  it('keeps WebView2\'s own menu (Reload, Save as, Inspect) off the app\'s chrome, such as a tab', () => {
-    const stop = suppressBrowserMenus(document);
+  let stop: () => void;
+  beforeEach(() => { stop = suppressBrowserMenus(document); });
+  afterEach(() => { stop(); document.body.innerHTML = ''; });
+
+  it('keeps the engine\'s own menu (Reload, Share, Inspect) off the app\'s chrome, such as a tab', () => {
     const tab = document.createElement('div');
     tab.className = 'titlebar-tab';
     document.body.appendChild(tab);
-    try {
-      expect(menuOn(tab)).toBe(true);
-      // A middle press starts no autoscroll.
-      expect(middleDownOn(tab)).toBe(true);
-    } finally {
-      tab.remove();
-      stop();
+    expect(fire(tab, 'contextmenu', { button: 2 })).toBe(true);
+    expect(menu()?.style.display ?? 'none').toBe('none');
+  });
+
+  it('starts no autoscroll on a middle press, and no history step on the mouse\'s back and forward buttons', () => {
+    const tab = document.createElement('div');
+    document.body.appendChild(tab);
+    expect(fire(tab, 'mousedown', { button: 1 })).toBe(true);
+    for (const button of [3, 4]) {
+      expect(fire(tab, 'mousedown', { button })).toBe(true);
+      expect(fire(tab, 'mouseup', { button })).toBe(true);
+      expect(fire(tab, 'auxclick', { button })).toBe(true);
     }
   });
 
-  it('leaves the menu of a text field the user types in (cut, copy, paste)', () => {
-    const stop = suppressBrowserMenus(document);
+  it('gives a text field Termpaper\'s own menu: Cut, Copy, Paste, Select All', () => {
     const field = document.createElement('input');
+    field.value = 'hello';
     document.body.appendChild(field);
-    try {
-      expect(menuOn(field)).toBe(false);
-    } finally {
-      field.remove();
-      stop();
-    }
+    expect(fire(field, 'contextmenu', { button: 2, clientX: 10, clientY: 20 })).toBe(true);
+    expect(menu()?.style.display).not.toBe('none');
+    expect(items()).toEqual(['Cut', 'Copy', 'Paste', 'Select All']);
+    [...menu()!.querySelectorAll<HTMLElement>('.split-menu-item')].find((i) => i.textContent === 'Select All')!.click();
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 5]);
+    expect(menu()!.style.display).toBe('none');
   });
 
   it('leaves a menu the app shows itself to the app (it prevents the default already)', () => {
-    const stop = suppressBrowserMenus(document);
     const pane = document.createElement('div');
     let opened = false;
     pane.addEventListener('contextmenu', (e) => { e.preventDefault(); opened = true; });
     document.body.appendChild(pane);
+    expect(fire(pane, 'contextmenu', { button: 2 })).toBe(true);
+    expect(opened).toBe(true);
+    expect(menu()?.style.display ?? 'none').toBe('none');
+  });
+
+  it('lets nothing in the app\'s chrome be dragged out (an image, a link, selected text)', () => {
+    const img = document.createElement('img');
+    document.body.appendChild(img);
+    const e = new Event('dragstart', { bubbles: true, cancelable: true });
+    img.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+  });
+});
+
+describe('isBrowserKey', () => {
+  const key = (key: string, mods: Partial<KeyboardEventInit> = {}) => new KeyboardEvent('keydown', { key, ...mods });
+  it('names the engine\'s own shortcuts: reload, find, print, save, source, devtools, zoom, caret browsing, history, new window', () => {
+    const browser = [
+      key('F5'), key('r', { ctrlKey: true }), key('R', { ctrlKey: true, shiftKey: true }), key('f', { ctrlKey: true }), key('F3'),
+      key('p', { ctrlKey: true }), key('s', { ctrlKey: true }), key('u', { ctrlKey: true }), key('F12'),
+      key('I', { ctrlKey: true, shiftKey: true }), key('J', { ctrlKey: true, shiftKey: true }), key('C', { ctrlKey: true, shiftKey: true }),
+      key('=', { ctrlKey: true }), key('+', { ctrlKey: true }), key('-', { ctrlKey: true }), key('0', { ctrlKey: true }), key('F7'),
+      key('ArrowLeft', { altKey: true }), key('ArrowRight', { altKey: true }), key('BrowserBack'), key('BrowserForward'),
+      key('n', { ctrlKey: true }), key('t', { ctrlKey: true }), key('j', { ctrlKey: true }), key('h', { ctrlKey: true }), key('d', { ctrlKey: true }),
+    ];
+    for (const e of browser) expect([e.key, e.ctrlKey, e.shiftKey, e.altKey, isBrowserKey(e)]).toEqual([e.key, e.ctrlKey, e.shiftKey, e.altKey, true]);
+  });
+  it('leaves typing and editing keys alone', () => {
+    for (const e of [key('a'), key('c', { ctrlKey: true }), key('v', { ctrlKey: true }), key('a', { ctrlKey: true }), key('Enter'), key('F1'), key('ArrowLeft')]) {
+      expect([e.key, isBrowserKey(e)]).toEqual([e.key, false]);
+    }
+  });
+});
+
+describe('the app-level key guard', () => {
+  it('keeps an engine shortcut from the engine in the chrome and in text fields, never from the terminal', () => {
+    const stop = suppressBrowserMenus(document);
+    const field = document.createElement('input');
+    const terminal = document.createElement('textarea');
+    terminal.className = 'xterm-helper-textarea';
+    document.body.append(field, terminal);
+    const press = (target: Element, init: KeyboardEventInit) => {
+      const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
     try {
-      expect(menuOn(pane)).toBe(true);
-      expect(opened).toBe(true);
+      expect(press(field, { key: 'f', ctrlKey: true })).toBe(true);
+      expect(press(document.body, { key: 'F5' })).toBe(true);
+      // The terminal decides for itself (xterm sends F5 and Ctrl+R to the program, and prevents the default).
+      expect(press(terminal, { key: 'F5' })).toBe(false);
+      expect(press(field, { key: 'a', ctrlKey: true })).toBe(false);
     } finally {
-      pane.remove();
+      stop();
+      document.body.innerHTML = '';
+    }
+  });
+});
+
+describe('the app\'s chrome looks like the app, not a web page', () => {
+  it('turns off spellcheck, autocorrect and autofill in a text field as it takes the keyboard', () => {
+    const stop = suppressBrowserMenus(document);
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    try {
+      field.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      expect(field.spellcheck).toBe(false);
+      expect(field.getAttribute('autocomplete')).toBe('off');
+      expect(field.getAttribute('autocorrect')).toBe('off');
+      expect(field.getAttribute('autocapitalize')).toBe('off');
+    } finally {
+      stop();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('styles out selection, drag images, focus rings and scrollbars of the engine', () => {
+    const stop = suppressBrowserMenus(document);
+    try {
+      const css = document.getElementById('termpaper-no-browser-surface')?.textContent ?? '';
+      for (const rule of ['user-select: none', '-webkit-user-drag: none', ':focus-visible', '::-webkit-scrollbar']) expect(css).toContain(rule);
+    } finally {
       stop();
     }
+    expect(document.getElementById('termpaper-no-browser-surface')).toBeNull();
   });
 });

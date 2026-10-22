@@ -46,6 +46,12 @@ window.termpaper = (() => {
     }
   });
 
+  // No engine menu in a page (no browser surface): a right click shows only a menu the page draws itself.
+  // On the window, bubbling: it runs after the page's own listeners.
+  window.addEventListener('contextmenu', (event) => {
+    if (!event.defaultPrevented) event.preventDefault();
+  });
+
   // Drag-and-drop file support
   // Base64 in JSON in an x, which is Base64 again: 4/3 of the file must fit an x's 10 MiB (RFC 3.5).
   var MAX_DROP_SIZE = ${MAX_DROP_BYTES};

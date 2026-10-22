@@ -8,6 +8,7 @@ mod conpty_host;
 mod crash;
 mod config;
 mod echo_strip;
+mod engine;
 mod flow;
 mod image;
 mod input;
@@ -492,6 +493,7 @@ pub fn run() {
         .manage(self_test::Store::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
+                engine::apply(webview);
                 capture::watch(webview);
                 crash::watch(webview);
             }
@@ -584,6 +586,7 @@ pub fn run() {
                 self_test::selftest_write_file,
                 self_test::selftest_env,
                 self_test::selftest_activations,
+                self_test::selftest_engine,
             ]);
             let app_handler = typed(tauri::generate_handler![
             set_window_opacity,

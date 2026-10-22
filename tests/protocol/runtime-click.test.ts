@@ -39,3 +39,21 @@ describe('line feed runtime: a file dropped on the shield (appendix B.3)', () =>
     expect(rf.named('drop').map((m) => m.data)).toEqual([{ name: 'a.txt', size: 2, type: 'text/plain', data: btoa('hi') }]);
   });
 });
+
+describe('the page runtime: no browser surface in a program\'s page', () => {
+  let rf: RuntimeFrame | null = null;
+  afterEach(() => { rf?.dispose(); rf = null; });
+
+  it('shows no engine menu on a right click: the page has only the menu it draws itself', () => {
+    rf = runtimeFrame({ code: LINE_FEED_RUNTIME });
+    const plain = new rf.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    rf.win.document.body.dispatchEvent(plain);
+    expect(plain.defaultPrevented).toBe(true);
+    // A page that draws its own menu still hears the event.
+    let drew = false;
+    rf.win.document.body.addEventListener('contextmenu', (e: Event) => { drew = true; e.preventDefault(); });
+    const own = new rf.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    rf.win.document.body.dispatchEvent(own);
+    expect(drew).toBe(true);
+  });
+});

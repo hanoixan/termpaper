@@ -368,6 +368,14 @@ pub fn selftest_env(app: tauri::AppHandle, name: String) -> Result<Option<String
     Ok(std::env::var(&name).ok())
 }
 
+/// The web engine's settings of a window (the caller's by default): its own menus, keys and surfaces, all off.
+#[tauri::command]
+pub async fn selftest_engine(app: tauri::AppHandle, window: tauri::WebviewWindow, label: Option<String>) -> Result<Value, String> {
+    require(&launch(&app))?;
+    let target = window_of(&app, &window, label.as_deref())?;
+    crate::engine::read(&target).await
+}
+
 /// The run's profile folder.
 #[tauri::command]
 pub fn selftest_profile(app: tauri::AppHandle) -> Result<String, String> {

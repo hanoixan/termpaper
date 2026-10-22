@@ -285,7 +285,7 @@ pub async fn pause_frame(window: tauri::WebviewWindow, selector: String) -> Resu
     #[cfg(not(windows))]
     {
         let _ = (window, selector);
-        Err("pausing a frame needs WebView2's DevTools".into())
+        Err("pausing a frame is not supported on this platform".into())
     }
 }
 

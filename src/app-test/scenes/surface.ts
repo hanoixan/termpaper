@@ -1,0 +1,147 @@
+/**
+ * No browser surface (reference/designs/no-browser-surface.md): the web
+ * engine's own settings are off in every window; a right click anywhere
+ * shows only Termpaper's menus or none; the engine's shortcuts do nothing
+ * browser-like and still reach a pane's program as terminal keys.
+ */
+import { invoke } from '@tauri-apps/api/core';
+import type { SceneResult } from '../../canvas/self-test/index';
+import { cellMetrics } from '../../cell-metrics';
+import { cdp, evalIn } from '../../harness/input';
+import { until } from '../../harness/wait';
+import { Checks, Ctx, EXAMPLES, newTab, openWindow, sleep, split } from '../app';
+import { frameEvalAll } from '../frames';
+import { SIDE } from './windows';
+import { promptPresetName } from '../../preset-ui';
+
+/** What each engine setting must be (src-tauri/src/engine.rs): all off; devtools only in a debug build. */
+async function settingsOff(c: Checks, label: string | null, name: string): Promise<void> {
+  const s = await invoke<Record<string, boolean | null>>('selftest_engine', { label });
+  const on = Object.entries(s).filter(([k, v]) => v === true && k !== 'AreDevToolsEnabled');
+  c.ok(on.length === 0, `${name}: the engine still has ${on.map(([k]) => k).join(', ')}`);
+  c.ok(s.AreBrowserAcceleratorKeysEnabled === false && s.AreDefaultContextMenusEnabled === false, `${name}: ${JSON.stringify(s)}`);
+}
+
+const visible = (sel: string) => {
+  const el = document.querySelector<HTMLElement>(sel);
+  return !!el && el.style.display !== 'none' && el.isConnected;
+};
+
+export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('noBrowserSurface');
+  const w = ctx.main;
+  await settingsOff(c, null, 'the main window');
+  const other = await openWindow('surface-2', SIDE);
+  await settingsOff(c, 'surface-2', 'a second window');
+  void other;
+
+  // Every right click in the app's document: was the engine's menu prevented, and which Termpaper menu shows?
+  const prevented: boolean[] = [];
+  const record = (e: Event) => prevented.push(e.defaultPrevented);
+  window.addEventListener('contextmenu', record);
+  const rightClick = async (where: string, target: Element | { x: number; y: number }, expect: 'none' | 'pane' | 'field') => {
+    prevented.length = 0;
+    await w.input.click(target instanceof Element ? target : target, { button: 'right' });
+    await sleep(200); // a menu shows at once, or not at all: nothing to wait for
+    const pane = visible('.split-context-menu:not(.termpaper-field-menu)');
+    const field = visible('.termpaper-field-menu');
+    const shown = pane ? 'pane' : field ? 'field' : 'none';
+    c.ok(prevented.every(Boolean), `${where}: the engine's menu was not prevented`);
+    c.ok(shown === expect, `${where}: showed ${shown}'s menu, not ${expect}`);
+    await w.input.key('Escape');
+    document.body.click();
+  };
+  try {
+    await newTab(ctx);
+    await rightClick('a tab', document.querySelector('.titlebar-tab')!, 'none');
+    const bar = document.getElementById('titlebar-tabs')!.getBoundingClientRect();
+    await rightClick('the tab bar', { x: bar.right - 4, y: bar.top + bar.height / 2 }, 'none');
+    await rightClick('empty chrome', document.getElementById('titlebar-spacer')!, 'none');
+    const leaf = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+    await rightClick('a pane', leaf.container.querySelector('.xterm-screen')!, 'pane');
+    // A text field of the app's (the preset name box; the Settings panel has no text field).
+    const asked = promptPresetName(200, 200, async () => false);
+    const input = document.querySelector<HTMLInputElement>('.preset-name-box input');
+    if (c.ok(!!input, 'no text field to right-click')) await rightClick('a text field', input!, 'field');
+    await asked;
+    // Line feed content (calc) and a canvas page (paint): the page's runtime keeps the engine's menu off.
+    await split(ctx, 0, 'vertical');
+    await w.run(0, `python ${EXAMPLES}\\calc.py`);
+    const frame = await until(() => leaf.container.querySelector('iframe'), 'the calculator', 20000, 50);
+    await w.run(1, `python ${EXAMPLES}\\canvas\\paint.py`);
+    const paintLeaf = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[1];
+    await w.waitForBuffer(1, /^\.{60}$/m, 20000);
+    await until(() => paintLeaf.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50);
+    await frameEvalAll(null, "(window.__menus = [], window.addEventListener('contextmenu', (e) => window.__menus.push(e.defaultPrevented)), true)");
+    // Line feed content: a right click on it opens the pane's menu, as on the rest of the pane.
+    await rightClick('line feed content', frame, 'pane');
+    // Give the content the keyboard (a left click), then right-click inside the page itself.
+    await w.input.click(frame);
+    await w.input.click(frame, { button: 'right' });
+    await w.input.key('Escape');
+    // The canvas page: a right click on its picture goes to the page.
+    const t = paintLeaf.terminal;
+    const b = t.buffer.active;
+    let first = 0;
+    for (let i = 0; i < b.length; i++) if (/^\.{60}$/.test(b.getLine(i)?.translateToString(true) ?? '')) { first = i; break; }
+    const cell = cellMetrics(t)!;
+    const screen = t.element!.querySelector('.xterm-screen')!.getBoundingClientRect();
+    await w.input.click({ x: screen.left + 30.5 * cell.width, y: screen.top + (first - b.viewportY + 5.5) * cell.height }, { button: 'right' });
+    await sleep(300);
+    const heard = (await frameEvalAll<boolean[] | null>(null, 'window.__menus || null')).map((f) => f.value ?? []).flat();
+    c.note(`right clicks the pages heard: ${heard.length}, every one prevented ${heard.every(Boolean)}`);
+    c.ok(heard.length > 0 && heard.every(Boolean), `a page left the engine's menu on (${JSON.stringify(heard)})`);
+    for (const p of [0, 1]) { await w.focus(p); await w.input.key('Ctrl+C'); }
+  } finally {
+    window.removeEventListener('contextmenu', record);
+  }
+
+  // Keys: the engine's shortcuts reach a pane's program as terminal keys, and do nothing browser-like.
+  await newTab(ctx);
+  const leaf = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+  await w.run(0, 'python -c "import time; print(\'KEYS-SINK\', flush=True); time.sleep(120)"');
+  await w.waitForBuffer(0, /^KEYS-SINK$/m, 15000);
+  const mark = await evalIn<number>('main', '(window.__loadMark = window.__loadMark || Math.random())');
+  const zoom = () => evalIn<number>('main', 'window.devicePixelRatio * (window.visualViewport ? window.visualViewport.scale : 1)');
+  const zoom0 = await zoom();
+  const expected: [string, string][] = [
+    ['F5', '\x1b[15~'], ['Ctrl+R', '\x12'],['Ctrl+F', '\x06'], ['F3', '\x1bOR'], ['Ctrl+P', '\x10'],
+    ['Ctrl+S', '\x13'], ['Ctrl+U', '\x15'], ['F12', '\x1b[24~'], ['F7', '\x1b[18~'], ['Ctrl+N', '\x0e'], ['Ctrl+T', '\x14'],
+    ['Ctrl+J', '\n'], ['Ctrl+H', '\x08'], ['Ctrl+D', '\x04'],
+  ];
+  const others = ['Ctrl+Shift+R', 'Ctrl+Shift+I', 'Ctrl+Shift+J', 'Ctrl+Shift+C', 'Ctrl+=', 'Ctrl+-', 'Ctrl+0', 'Alt+ArrowLeft', 'Alt+ArrowRight'];
+  const sent: string[] = [];
+  const sub = leaf.terminal.onData((d) => sent.push(d));
+  const missing: string[] = [];
+  const got: string[] = [];
+  try {
+    await w.focus(0);
+    for (const [chord, data] of expected) {
+      sent.length = 0;
+      await w.input.key(chord);
+      await until(() => sent.length > 0, chord, 1000, 10).catch(() => null);
+      if (!sent.includes(data)) missing.push(`${chord} sent ${JSON.stringify(sent)}`);
+    }
+    for (const chord of others) {
+      sent.length = 0;
+      await w.input.key(chord);
+      await sleep(100);
+      got.push(`${chord} ${sent.length ? JSON.stringify(sent.join('')) : 'nothing (Termpaper\'s or none)'}`);
+    }
+  } finally {
+    sub.dispose();
+  }
+  c.ok(missing.length === 0, `keys that did not reach the program as terminal keys: ${missing.join('; ')}`);
+  c.note(`other keys in the pane: ${got.join('; ')}`);
+  // The same keys in the chrome (nothing focused in a pane), and Ctrl+wheel over the tab bar.
+  (document.activeElement as HTMLElement | null)?.blur();
+  for (const chord of ['F5', 'Ctrl+R', 'Ctrl+=', 'Ctrl+-', 'Ctrl+0', 'Ctrl+F', 'Ctrl+P']) await w.input.key(chord);
+  const bar = document.getElementById('titlebar-tabs')!.getBoundingClientRect();
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: bar.left + 20, y: bar.top + 10, deltaX: 0, deltaY: -240, modifiers: 2 });
+  await sleep(500);
+  c.ok((await evalIn<number>('main', 'window.__loadMark')) === mark, 'a key reloaded the window');
+  c.ok(Math.abs((await zoom()) - zoom0) < 1e-6, `the window zoomed (${zoom0} → ${await zoom()})`);
+  await w.focus(0);
+  await w.input.key('Ctrl+C');
+  return c.result();
+}

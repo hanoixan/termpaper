@@ -20,6 +20,7 @@ import { selectScenes } from './select';
 import { frameCannotInvoke } from './scenes/gating';
 import { ctrlAC, ctrlAPython, typingInShell } from './scenes/typing';
 import { tabClicks } from './scenes/tab-clicks';
+import { noBrowserSurface } from './scenes/surface';
 import { bigPaste, vimAfterPaste } from './scenes/paste';
 import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
 import { clickCalc, clickEdit, clickPaint, fileDrop } from './scenes/content';
@@ -41,6 +42,7 @@ export const APP_SCENES: AppScene[] = [
   { name: 'frameCannotInvoke', run: frameCannotInvoke },
   { name: 'typingInShell', run: typingInShell },
   { name: 'tabClicks', run: tabClicks, timeoutMs: 60000 },
+  { name: 'noBrowserSurface', run: noBrowserSurface, timeoutMs: 120000 },
   { name: 'ctrlAPython', run: ctrlAPython, timeoutMs: 60000 },
   { name: 'ctrlAC', run: ctrlAC, timeoutMs: 60000 },
   { name: 'bigPaste', run: bigPaste, timeoutMs: 120000 },

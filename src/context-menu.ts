@@ -1,33 +1,146 @@
 /**
- * WebView2's own context menu (Back, Reload, Save as, Print, Inspect) has no
- * place in the app's window: Reload would end every shell of the window, and
- * the menu, a window of its own, activates Termpaper's window. A right click
- * anywhere in the app's document shows the app's menu (a pane's) or nothing;
- * only a text field keeps the browser's (cut, copy, paste). A middle press
- * starts no autoscroll. Content frames are documents of their own and keep
- * their behaviour.
+ * No browser surface (reference/designs/no-browser-surface.md): the app's
+ * document shows no menu, gesture or drag of the web engine under it. A
+ * right click shows the app's own menu (a pane's, or Termpaper's Cut / Copy /
+ * Paste / Select All in a text field) or nothing; a middle press starts no
+ * autoscroll; the mouse's back and forward buttons step no history; nothing
+ * in the chrome can be dragged out (an image, a link, selected text). Content
+ * frames are documents of their own: their page runtime does the same there.
+ * On Windows the engine's menus and keys are also off at the source
+ * (src-tauri/src/engine.rs).
  */
 
-function editable(target: EventTarget | null): boolean {
+function editable(target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement | HTMLElement {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
-  if (target instanceof HTMLInputElement) return true;
+  if (target instanceof HTMLInputElement) return !['button', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'reset'].includes(target.type);
   // xterm's helper textarea is the terminal, not a text field.
   return target instanceof HTMLTextAreaElement && !target.classList.contains('xterm-helper-textarea');
 }
 
-/** Keeps the browser's menu and autoscroll off `doc`; the returned function stops it. */
+/**
+ * The web engine's own shortcuts: reload, find, print, save page, view source,
+ * devtools, zoom, caret browsing, back and forward, new window or tab,
+ * downloads, history and favourites. The terminal sends most of these keys to
+ * its program (xterm prevents their default itself); anywhere else in the
+ * app's document they do nothing (`suppressBrowserMenus`).
+ */
+export function isBrowserKey(e: KeyboardEvent): boolean {
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (['F3', 'F5', 'F7', 'F12', 'BrowserBack', 'BrowserForward', 'BrowserRefresh', 'BrowserSearch', 'BrowserHome'].includes(k)) return true;
+  if (e.altKey && !e.ctrlKey && (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Home')) return true;
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return false;
+  if (e.shiftKey) return ['r', 'i', 'j', 'c', 'n', 't', 'delete', '+', '='].includes(k);
+  return ['r', 'f', 'g', 'p', 's', 'u', 'n', 't', 'j', 'h', 'd', 'o', '=', '+', '-', '_', '0', 'w'].includes(k);
+}
+
+const isTerminal = (target: EventTarget | null) => target instanceof HTMLTextAreaElement && target.classList.contains('xterm-helper-textarea');
+
+/** The engine's look, styled out of the app's chrome: selection, drag images, focus rings, scrollbars. */
+const CHROME_CSS = `
+body { user-select: none; -webkit-user-select: none; }
+input, textarea, [contenteditable="true"] { user-select: text; -webkit-user-select: text; }
+img, a { -webkit-user-drag: none; }
+button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: none; }
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 4px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+`;
+
+let fieldMenu: HTMLElement | null = null;
+
+function hideFieldMenu(): void {
+  if (fieldMenu) fieldMenu.style.display = 'none';
+}
+
+/** Termpaper's menu for a text field, at (x, y). */
+function showFieldMenu(doc: Document, field: HTMLElement, x: number, y: number): void {
+  if (!fieldMenu || !fieldMenu.isConnected) {
+    fieldMenu = doc.createElement('div');
+    fieldMenu.className = 'split-context-menu termpaper-field-menu';
+    doc.body.appendChild(fieldMenu);
+  }
+  const menu = fieldMenu;
+  menu.replaceChildren();
+  const input = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
+  const selected = () => (input ? input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0) : doc.getSelection()?.toString() ?? '');
+  const insert = (text: string) => {
+    field.focus();
+    if (input) input.setRangeText(text, input.selectionStart ?? 0, input.selectionEnd ?? 0, 'end');
+    else doc.execCommand('insertText', false, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const actions: [string, () => void][] = [
+    ['Cut', () => { const t = selected(); if (t) { void navigator.clipboard?.writeText(t).catch(() => {}); insert(''); } }],
+    ['Copy', () => { const t = selected(); if (t) void navigator.clipboard?.writeText(t).catch(() => {}); }],
+    ['Paste', () => { void navigator.clipboard?.readText().then(insert).catch(() => {}); }],
+    ['Select All', () => { field.focus(); if (input) input.select(); else doc.execCommand('selectAll'); }],
+  ];
+  for (const [label, act] of actions) {
+    const item = doc.createElement('div');
+    item.className = 'split-menu-item';
+    item.textContent = label;
+    item.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps its selection
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideFieldMenu();
+      act();
+    });
+    menu.appendChild(item);
+  }
+  Object.assign(menu.style, { display: 'block', left: `${x}px`, top: `${y}px` });
+}
+
+/** Keeps the engine's menus, autoscroll, history buttons and drags off `doc`; the returned function stops it. */
 export function suppressBrowserMenus(doc: Document): () => void {
   const onMenu = (e: MouseEvent) => {
-    if (!editable(e.target)) e.preventDefault();
+    if (e.defaultPrevented) return; // the app's own menu (a pane's) is showing
+    e.preventDefault();
+    if (editable(e.target)) showFieldMenu(doc, e.target, e.clientX, e.clientY);
+    else hideFieldMenu();
   };
-  const onMiddle = (e: MouseEvent) => {
-    if (e.button === 1) e.preventDefault();
+  const onButton = (e: MouseEvent) => {
+    // Middle: autoscroll. Back and forward (3, 4): a step in the page's history.
+    if (e.button === 1 || e.button === 3 || e.button === 4) e.preventDefault();
   };
+  const onDrag = (e: DragEvent) => e.preventDefault();
+  const onClick = () => hideFieldMenu();
+  // A text field takes the keyboard: no spellcheck squiggles, autocorrect or autofill of the engine.
+  const onFocusIn = (e: FocusEvent) => {
+    const t = e.target;
+    if (!(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) || isTerminal(t)) return;
+    t.spellcheck = false;
+    for (const name of ['autocomplete', 'autocorrect', 'autocapitalize']) t.setAttribute(name, 'off');
+  };
+  const style = doc.createElement('style');
+  style.id = 'termpaper-no-browser-surface';
+  style.textContent = CHROME_CSS;
+  doc.head.appendChild(style);
+  doc.addEventListener('focusin', onFocusIn);
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') hideFieldMenu();
+    // The terminal's keys are its program's: xterm takes them (and prevents their default) itself.
+    if (!isTerminal(e.target) && isBrowserKey(e)) e.preventDefault();
+  };
+  // Bubbling, so a menu the app shows itself (it prevents the default) is seen as such.
   doc.addEventListener('contextmenu', onMenu);
-  doc.addEventListener('mousedown', onMiddle);
+  doc.addEventListener('mousedown', onButton);
+  doc.addEventListener('mouseup', onButton);
+  doc.addEventListener('auxclick', onButton);
+  doc.addEventListener('dragstart', onDrag);
+  doc.addEventListener('click', onClick);
+  doc.addEventListener('keydown', onKey);
   return () => {
     doc.removeEventListener('contextmenu', onMenu);
-    doc.removeEventListener('mousedown', onMiddle);
+    doc.removeEventListener('mousedown', onButton);
+    doc.removeEventListener('mouseup', onButton);
+    doc.removeEventListener('auxclick', onButton);
+    doc.removeEventListener('dragstart', onDrag);
+    doc.removeEventListener('click', onClick);
+    doc.removeEventListener('keydown', onKey);
+    doc.removeEventListener('focusin', onFocusIn);
+    style.remove();
+    fieldMenu?.remove();
+    fieldMenu = null;
   };
 }
