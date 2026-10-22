@@ -371,7 +371,10 @@ export class PaneInput {
   /**
    * Sends nothing more until `until` has settled (either way), and until every
    * earlier hold has; but for no more than `atMostMs` from the first of holds
-   * that follow one another. What is sent meanwhile waits, in order.
+   * that follow one another. Once that limit ends a hold, the next call starts
+   * a new one: holds re-armed without pause (a pane resized all through a
+   * long drag) let input through every `atMostMs`. What is sent meanwhile
+   * waits, in order.
    */
   holdUntil(until: Promise<unknown>, atMostMs = Infinity): void {
     const now = Date.now();

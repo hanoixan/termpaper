@@ -503,7 +503,8 @@ export class SplitViewTree {
       // ConPTY lays out what it echoes at the size it has: input it got before the new size would be
       // drawn for the old one, on rows xterm has already rewrapped (a command typed just after a window
       // narrowed landed a row or two off). So the pane's input waits until the size has reached ConPTY
-      // (for INPUT_HOLD_MAX_MS at most: a long drag sends no size until it stops).
+      // (for INPUT_HOLD_MAX_MS at most: a long drag sends no size until it stops, so during one the hold
+      // re-arms every INPUT_HOLD_MAX_MS and input goes in between, laid out for whatever size ConPTY has).
       if (ON_WINDOWS) input.holdUntil(resizer.settled(), INPUT_HOLD_MAX_MS);
       protocol.resized();
     });

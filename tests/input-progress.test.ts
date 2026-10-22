@@ -353,6 +353,22 @@ describe('pane input', () => {
     expect(r.writes.map(decode)).toEqual(['a']);
   });
 
+  it('disposed while holding, sends nothing when the hold ends, and stops', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    let resized!: () => void;
+    input.holdUntil(new Promise<void>((done) => { resized = done; }));
+    input.send('held');
+    await settle();
+    input.dispose();
+    resized();
+    await settle();
+    input.send('after');
+    await settle();
+    expect(r.backend.write).not.toHaveBeenCalled();
+    expect((input as unknown as { pumping: boolean }).pumping).toBe(false);
+  });
+
   it('holds no longer than its limit from the first hold, however many come after it', async () => {
     const r = rust();
     const input = new PaneInput(document.createElement('div'), r.backend);
