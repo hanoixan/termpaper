@@ -426,6 +426,21 @@ static void blob_tests(void) {
     }
 
     {
+        /* le (RFC 3.8): ignored, sends nothing and spends no be retry. */
+        termpaper_t *tp = interactive_scope();
+        int img = 0;
+        blob_errors = 0;
+        termpaper_on_canvas(tp, 1, "blob-error", on_blob_error, NULL);
+        capture(tp, send_vector, &img, got, sizeof got);
+        capture(tp, refuse, BLOB_LE, got, sizeof got);
+        CHECK(got[0] == '\0' && blob_errors == 0, "le ignored: got \"%s\", %d errors", got, blob_errors);
+        capture(tp, refuse, BLOB_BE, got, sizeof got);
+        snprintf(want, sizeof want, "bl;k=1;v=1;n=img;h=%s;t=image/png:YWJj", abc);
+        CHECK(!strcmp(got, want), "be after le answered: got \"%s\"", got);
+        termpaper_close(tp);
+    }
+
+    {
         /* be: answered once with data; refused again, the blob is given up and blob-error fires. */
         termpaper_t *tp = interactive_scope();
         int img = 0;

@@ -100,6 +100,7 @@
       { "name": "by reference", "args": { "v": 1, "name": "img", "text": "abc", "mime": "image/png" }, "held": ["ungWv48Bz-pBQUDeXa4iIw"], "bodies": ["bl;k=1;v=1;n=img;h=ungWv48Bz-pBQUDeXa4iIw;t=image/png"] },
       { "name": "no type", "args": { "v": 2, "name": "data", "text": "hello, blob" }, "held": [], "bodies": ["bl;k=1;v=2;n=data;h=2Gfm0BrQJvci0npwfIm4DA:aGVsbG8sIGJsb2I="] }
     ],
-    "be": { "body": "be;k=1;n=img;h=ungWv48Bz-pBQUDeXa4iIw", "name": "img", "h": "ungWv48Bz-pBQUDeXa4iIw" }
+    "be": { "body": "be;k=1;n=img;h=ungWv48Bz-pBQUDeXa4iIw", "name": "img", "h": "ungWv48Bz-pBQUDeXa4iIw" },
+    "le": { "body": "le;k=1;c=bl;v=1;n=img;h=ungWv48Bz-pBQUDeXa4iIw", "note": "A blob refused for a limit (RFC 3.8): a client that does not act on le ignores it, and it spends no be retry" }
   }
 }

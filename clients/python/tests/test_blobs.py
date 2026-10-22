@@ -118,6 +118,22 @@ def test_be_is_answered_once_with_data_then_the_blob_is_given_up():
     assert not any(b.startswith("bl;") for b in rebuild(term, tp))
 
 
+def test_le_is_ignored_and_spends_no_be_retry():
+    term, tp = connect()
+    tp.canvas(1, "<p>", w=8, h=8)
+    errors = []
+    tp.on("blob-error", errors.append, canvas=True)
+    tp.blob(1, "img", b"abc", "image/png")
+    count = len(term.bodies)
+    tp._frame(VECTORS["le"]["body"])
+    tp._service()
+    assert len(term.bodies) == count
+    assert errors == []
+    tp._frame(VECTORS["be"]["body"])
+    tp._service()
+    assert term.bodies[-1] == f"bl;k=1;v=1;n=img;h={ABC};t=image/png:YWJj"
+
+
 def test_be_for_a_reference_resends_with_data():
     term, tp = connect()
     tp.canvas(1, "<p>", w=8, h=8)
