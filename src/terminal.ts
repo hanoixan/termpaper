@@ -3,7 +3,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import type { ITextureProvider } from './canvas/provider';
-import { PaneRenderer } from './pane-renderer';
+import { ContextBudget, loadOrDispose, PaneRenderer } from './pane-renderer';
 
 export const DEFAULT_FONT_FAMILY = 'Cascadia Code';
 export const DEFAULT_FONT_SIZE = 14;
@@ -76,17 +76,7 @@ export function createTerminal(
     return true;
   });
 
-  const renderer = new PaneRenderer<ITextureProvider>({
-    create: () => {
-      const addon = new WebglAddon();
-      terminal.loadAddon(addon);
-      return addon;
-    },
-    // A new addon starts with no canvas textures: draw every row, which uploads each canvas again.
-    reupload: () => terminal.refresh(0, terminal.rows - 1),
-    changed: (mode, why) => console.warn(`[RENDER] ${mode}: ${why}`),
-  }, { transparent: transparentBackground });
-  terminal.loadAddon({ activate: () => {}, dispose: () => renderer.dispose() });
+  const renderer = attachRenderer(terminal, { transparent: transparentBackground });
 
   // Disconnected with the terminal: addons are disposed with it.
   const fitting = observeFit(container, () => fitAddon.fit());
@@ -94,6 +84,35 @@ export function createTerminal(
   fitting.fit();
 
   return { terminal, renderer, fit: fitting.fit };
+}
+
+/** This window's WebGL contexts, shared by its panes (pane-renderer.ts). */
+export const windowContexts = new ContextBudget();
+
+/**
+ * A pane's renderer (pane-renderer.ts) for an opened terminal: WebGL addons made
+ * and loaded into it, the window's budget, used when the pane is focused, and
+ * disposed with the terminal (as an addon, so in xterm's own disposal order).
+ */
+export function attachRenderer(
+  terminal: Terminal,
+  options: { transparent: boolean; preserveDrawingBuffer?: boolean; budget?: ContextBudget; log?: (line: string) => void },
+): PaneRenderer<ITextureProvider> {
+  const renderer = new PaneRenderer<ITextureProvider>({
+    create: () => loadOrDispose((a) => terminal.loadAddon(a), new WebglAddon(options.preserveDrawingBuffer)),
+    // A new addon starts with no canvas textures: draw every row, which uploads each canvas again.
+    reupload: () => terminal.refresh(0, terminal.rows - 1),
+    changed: (mode, why, notable) => {
+      const line = `${mode}: ${why}`;
+      options.log?.(line);
+      if (notable) console.warn(`[RENDER] ${line}`);
+      else console.debug(`[RENDER] ${line}`);
+    },
+    budget: options.budget ?? windowContexts,
+  }, { transparent: options.transparent });
+  terminal.textarea?.addEventListener('focus', () => renderer.touch());
+  terminal.loadAddon({ activate: () => {}, dispose: () => renderer.dispose() });
+  return renderer;
 }
 
 /**

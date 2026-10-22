@@ -15,7 +15,8 @@
     "baseUrl": ".",
     "paths": {
       "xterm-webgl/canvas/Geometry": ["vendor/xterm/addon-webgl/canvas/Geometry"],
-      "browser/canvas/CellAt": ["vendor/xterm/src/browser/canvas/CellAt"]
+      "browser/canvas/CellAt": ["vendor/xterm/src/browser/canvas/CellAt"],
+      "common/public/AddonManager": ["vendor/xterm/src/common/public/AddonManager"]
     }
   },
   "include": ["src/**/*.ts", "tests/**/*.ts"]

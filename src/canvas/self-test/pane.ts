@@ -1,6 +1,7 @@
 import type { Terminal } from '@xterm/xterm';
-import { WebglAddon } from '@xterm/addon-webgl';
-import { PaneRenderer } from '../../pane-renderer';
+import type { WebglAddon } from '@xterm/addon-webgl';
+import type { PaneRenderer } from '../../pane-renderer';
+import { attachRenderer } from '../../terminal';
 import type { ITextureProvider } from '../provider';
 import type { AudioPages } from '../../audio/pages';
 import { onPromptMark, RowCollapse } from '../../collapse';
@@ -95,15 +96,8 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
   let renderer: PaneRenderer<ITextureProvider> | null = null;
   if (options.controlled) {
     firstAddon.dispose();
-    renderer = new PaneRenderer<ITextureProvider>({
-      create: () => {
-        const addon = new WebglAddon(true);
-        terminal.loadAddon(addon);
-        return addon;
-      },
-      reupload: () => terminal.refresh(0, terminal.rows - 1),
-      changed: (mode, why) => rendererLog.push(`${mode}: ${why}`),
-    }, { transparent: false });
+    // As the app's panes: the same renderer, budget and disposal (with the terminal).
+    renderer = attachRenderer(terminal, { transparent: false, preserveDrawingBuffer: true, log: (line) => rendererLog.push(line) });
   }
   const current = () => (renderer ? (renderer.current as WebglAddon | null) : firstAddon);
   const replies: string[] = [];
@@ -218,7 +212,6 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
       collapse.dispose();
       protocol.dispose();
       segments?.dispose();
-      renderer?.dispose();
       terminal.dispose();
       host.remove();
     },
