@@ -137,3 +137,22 @@ describe('the app\'s chrome looks like the app, not a web page', () => {
     expect(document.getElementById('termpaper-no-browser-surface')).toBeNull();
   });
 });
+
+describe('a file dropped where no content takes it', () => {
+  it('is refused by the app\'s document, so the engine never opens it in the window', () => {
+    const stop = suppressBrowserMenus(document);
+    const screen = document.createElement('div');
+    screen.className = 'xterm-screen';
+    document.body.appendChild(screen);
+    try {
+      for (const type of ['dragenter', 'dragover', 'drop']) {
+        const e = new Event(type, { bubbles: true, cancelable: true });
+        screen.dispatchEvent(e);
+        expect([type, e.defaultPrevented]).toEqual([type, true]);
+      }
+    } finally {
+      stop();
+      document.body.innerHTML = '';
+    }
+  });
+});

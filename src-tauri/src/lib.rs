@@ -483,6 +483,7 @@ pub fn run() {
     }
 
     let app = builder
+        .plugin(engine::guard())
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
         .manage(audio::Watched::default())

@@ -102,6 +102,78 @@ mod win {
     }
 }
 
+/// Whether a window may go to `url`: only the app's own pages (and the blank page a webview starts on), and in
+/// a debug build its dev server. A file dropped where nothing takes it, a link, or a page's script can send a
+/// window anywhere else, which would end its shells and run whatever was there as the app.
+pub fn window_url_allowed(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    let host = url.host_str();
+    let app = match url.scheme() {
+        "tauri" => host == Some("localhost"),
+        "http" | "https" => host == Some("tauri.localhost"),
+        _ => false,
+    };
+    app || dev.is_some_and(|d| url.origin() == d.origin())
+}
+
+/// Whether a frame in a window may load `url`: only the document it was given (a program's page is a
+/// srcdoc, frames start blank). A page navigating itself elsewhere, the app's own pages included, is refused.
+pub fn frame_url_allowed(url: &str) -> bool {
+    url == "about:srcdoc" || url == "about:blank"
+}
+
+/// The guard every window gets as it is made: its engine settings (as early as Tauri allows: the first
+/// navigation has begun by then), frames kept to their documents, and windows kept to the app's pages.
+pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("termpaper-guard")
+        .on_navigation(|webview, url| {
+            let dev = if cfg!(debug_assertions) { tauri::Manager::config(webview).build.dev_url.clone() } else { None };
+            let allowed = window_url_allowed(url, dev.as_ref());
+            if !allowed {
+                crate::applog::log(&format!("window {}: a navigation away from the app was refused", webview.label()));
+            }
+            allowed
+        })
+        .on_webview_ready(|webview| {
+            apply(&webview);
+            keep_frames(&webview);
+        })
+        .build()
+}
+
+/// Refuses every frame navigation but to a frame's own document (`frame_url_allowed`).
+fn keep_frames(webview: &tauri::Webview) {
+    #[cfg(windows)]
+    {
+        use webview2_com::NavigationStartingEventHandler;
+        let label = webview.label().to_string();
+        let _ = webview.with_webview(move |platform| {
+            let result = unsafe { platform.controller().CoreWebView2() }.and_then(|core| {
+                let handler = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut uri = windows::core::PWSTR::null();
+                    unsafe { args.Uri(&mut uri)? };
+                    let uri = webview2_com::take_pwstr(uri);
+                    if !frame_url_allowed(&uri) {
+                        unsafe { args.SetCancel(true)? };
+                        crate::applog::log(&format!("window {label}: a frame's navigation away from its page was refused"));
+                    }
+                    Ok(())
+                }));
+                let mut token = 0i64;
+                unsafe { core.add_FrameNavigationStarting(&handler, &mut token) }
+            });
+            if let Err(e) = result {
+                crate::applog::log(&format!("frames are not kept to their pages: {e}"));
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = webview;
+}
+
 /// Turns the engine's own surface off for `webview` (every setting of SETTINGS).
 pub fn apply(webview: &tauri::Webview) {
     #[cfg(windows)]
@@ -177,6 +249,32 @@ mod tests {
             assert_eq!(SETTINGS.iter().find(|(n, _)| *n == name).map(|(_, v)| *v), Some(false), "{name}");
         }
         assert_eq!(SETTINGS.iter().find(|(n, _)| *n == "AreDevToolsEnabled").map(|(_, v)| *v), Some(cfg!(debug_assertions)));
+    }
+
+    fn url(s: &str) -> tauri::Url {
+        tauri::Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_window_goes_only_to_the_apps_own_pages() {
+        for ok in ["http://tauri.localhost/index.html", "http://tauri.localhost/index.html?shell=cmd.exe", "https://tauri.localhost/", "tauri://localhost/index.html", "about:blank"] {
+            assert!(window_url_allowed(&url(ok), None), "{ok}");
+        }
+        for bad in ["file:///C:/Users/x/dropped.html", "https://example.com/", "http://localhost:5173/", "data:text/html,hi", "http://tauri.localhost.evil.com/", "javascript:alert(1)"] {
+            assert!(!window_url_allowed(&url(bad), None), "{bad}");
+        }
+        // A debug build's dev server, when there is one.
+        assert!(window_url_allowed(&url("http://localhost:5173/index.html"), Some(&url("http://localhost:5173"))));
+        assert!(!window_url_allowed(&url("http://localhost:5174/"), Some(&url("http://localhost:5173"))));
+    }
+
+    #[test]
+    fn a_frame_stays_the_document_it_was_given() {
+        assert!(frame_url_allowed("about:srcdoc"));
+        assert!(frame_url_allowed("about:blank"));
+        for bad in ["http://tauri.localhost/index.html?shell=cmd.exe", "data:text/html,x", "file:///C:/x", "https://example.com/", "blob:http://tauri.localhost/1"] {
+            assert!(!frame_url_allowed(bad), "{bad}");
+        }
     }
 
     #[test]

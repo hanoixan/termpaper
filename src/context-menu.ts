@@ -104,6 +104,14 @@ export function suppressBrowserMenus(doc: Document): () => void {
     if (e.button === 1 || e.button === 3 || e.button === 4) e.preventDefault();
   };
   const onDrag = (e: DragEvent) => e.preventDefault();
+  // A file dragged over the app where no content takes it: no drop (the engine would open the file in the
+  // window, ending its shells). Content takes its drops first, and prevents the default itself.
+  const onDragOver = (e: DragEvent) => {
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+  };
+  const onDrop = (e: DragEvent) => e.preventDefault();
   const onClick = () => hideFieldMenu();
   // A text field takes the keyboard: no spellcheck squiggles, autocorrect or autofill of the engine.
   const onFocusIn = (e: FocusEvent) => {
@@ -128,6 +136,9 @@ export function suppressBrowserMenus(doc: Document): () => void {
   doc.addEventListener('mouseup', onButton);
   doc.addEventListener('auxclick', onButton);
   doc.addEventListener('dragstart', onDrag);
+  doc.addEventListener('dragenter', onDragOver);
+  doc.addEventListener('dragover', onDragOver);
+  doc.addEventListener('drop', onDrop);
   doc.addEventListener('click', onClick);
   doc.addEventListener('keydown', onKey);
   return () => {
@@ -136,6 +147,9 @@ export function suppressBrowserMenus(doc: Document): () => void {
     doc.removeEventListener('mouseup', onButton);
     doc.removeEventListener('auxclick', onButton);
     doc.removeEventListener('dragstart', onDrag);
+    doc.removeEventListener('dragenter', onDragOver);
+    doc.removeEventListener('dragover', onDragOver);
+    doc.removeEventListener('drop', onDrop);
     doc.removeEventListener('click', onClick);
     doc.removeEventListener('keydown', onKey);
     doc.removeEventListener('focusin', onFocusIn);
