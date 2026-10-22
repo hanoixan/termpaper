@@ -82,12 +82,37 @@ export function createTerminal(
     webglAddon = null;
   }
 
-  fitAddon.fit();
+  // Disconnected with the terminal: addons are disposed with it.
+  const fitting = observeFit(container, () => fitAddon.fit());
+  terminal.loadAddon({ activate: () => {}, dispose: fitting.dispose });
+  fitting.fit();
 
-  const resizeObserver = new ResizeObserver(() => fitAddon.fit());
+  return { terminal, webglAddon, fit: fitting.fit };
+}
+
+/**
+ * Fit the pane to `container` whenever it resizes. Never while the container
+ * has no size or the document is hidden: a minimized window lays its panes out
+ * at 0 px, and FitAddon makes a 0-px pane 2x1, which would go to the pty and
+ * make the shell reflow. Fits again when the document is shown. `fit` is the
+ * guarded fit, for callers' own refits; `dispose` stops watching.
+ */
+export function observeFit(container: HTMLElement, fit: () => void): { fit: () => void; dispose: () => void } {
+  const guarded = () => {
+    if (document.hidden || container.clientWidth === 0 || container.clientHeight === 0) return;
+    fit();
+  };
+  const resizeObserver = new ResizeObserver(guarded);
   resizeObserver.observe(container);
-
-  return { terminal, webglAddon, fit: () => fitAddon.fit() };
+  const onVisibility = () => guarded();
+  document.addEventListener('visibilitychange', onVisibility);
+  return {
+    fit: guarded,
+    dispose: () => {
+      resizeObserver.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+    },
+  };
 }
 
 /**

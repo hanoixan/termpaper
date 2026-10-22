@@ -17,6 +17,7 @@ import { audioBlocked, audioUnlock } from './audio';
 import { exampleBanner, examplePlayer, exampleTiles, exampleViewer } from './examples';
 import { pageCannotTakeFocus } from './focus';
 import { minimizedKeepsPace, sessionIo } from './session-io';
+import { minimizeKeepsPtySize } from './render';
 import {
   collapseAtPrompt,
   disappearCanvas,
@@ -97,6 +98,11 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'sessionIo', run: sessionIo },
     // Last: it leaves the window minimized.
     { name: 'minimizedKeepsPace', run: minimizedKeepsPace },
+  ],
+  /** Rendering resilience: context loss, hidden tabs, minimizing. */
+  render: [
+    // Last: it leaves the window minimized.
+    { name: 'minimizeKeepsPtySize', run: minimizeKeepsPtySize },
   ],
 };
 
