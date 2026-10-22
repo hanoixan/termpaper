@@ -289,6 +289,8 @@ export class TabManager {
       onLeafCreated: (leaf) => {
         this.sessionMap.set(leaf.sessionId, leaf);
         this.leafToTabId.set(leaf.sessionId, tabId);
+        // Made in a tab not shown (restoring, or a new tab before it is switched to): no context until shown.
+        if (tabId !== this.activeTabId) leaf.renderer.release();
         // Exit tab focus mode when any terminal receives focus
         const textarea = leaf.terminal.textarea;
         if (textarea) {
@@ -993,11 +995,15 @@ export class TabManager {
     for (const [, t] of this.tabs) {
       t.container.style.display = 'none';
       t.tabElement.classList.remove('active');
+      // A hidden tab's panes give their WebGL contexts back (the webview keeps about 16).
+      if (t !== tab) for (const leaf of t.viewTree.getAllLeaves()) leaf.renderer.release();
     }
 
     tab.container.style.display = 'flex';
     tab.tabElement.classList.add('active');
     this.activeTabId = tabId;
+    // Shown again: new contexts, their canvas textures uploaded again.
+    for (const leaf of tab.viewTree.getAllLeaves()) leaf.renderer.restore();
 
     // If switching to a tab with a pending bell, start the fade
     if (tab.bellPending) {
