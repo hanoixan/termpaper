@@ -56,6 +56,54 @@ describe('a pane resizing', () => {
     expect(resizes().map((a) => [a.seq, a.cols])).toEqual([[1, 80], [2, 100]]);
   });
 
+  it('says when the size asked for has reached the pty: after the burst is sent and each resize answered', async () => {
+    let rows = 24;
+    const answers: (() => void)[] = [];
+    invoke.mockImplementation(() => new Promise((done) => answers.push(() => done(null))));
+    const r = paneResizer('s1', () => ({ rows, cols, pixelWidth: 800, pixelHeight: 400 }));
+    let reached = false;
+    await r.settled();
+    r.now();
+    answers.splice(0).forEach((a) => a());
+    cols = 45;
+    rows = 15;
+    r.request();
+    void r.settled().then(() => { reached = true; });
+    r.request();
+    await vi.advanceTimersByTimeAsync(RESIZE_DEBOUNCE_MS);
+    expect(resizes()).toHaveLength(3);
+    expect(reached).toBe(false);
+    answers.shift()!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reached).toBe(false);
+    answers.shift()!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reached).toBe(true);
+  });
+
+  it('settles a failed resize, an exited pane\'s and a disposed one\'s', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    invoke.mockRejectedValue('Session not found: s1');
+    const failing = paneResizer('s1', size);
+    failing.request();
+    const failed = failing.settled();
+    await vi.advanceTimersByTimeAsync(RESIZE_DEBOUNCE_MS);
+    await expect(failed).resolves.toBeUndefined();
+    markExited('s4');
+    const exited = paneResizer('s4', size);
+    exited.request();
+    const gone = exited.settled();
+    await vi.advanceTimersByTimeAsync(RESIZE_DEBOUNCE_MS);
+    await expect(gone).resolves.toBeUndefined();
+    forgetExited('s4');
+    const disposed = paneResizer('s5', size);
+    disposed.request();
+    const closed = disposed.settled();
+    disposed.dispose();
+    await expect(closed).resolves.toBeUndefined();
+    vi.mocked(console.warn).mockRestore();
+  });
+
   it('logs a failure rather than leaving it unhandled', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     invoke.mockRejectedValue('Session not found: s1');

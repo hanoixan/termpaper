@@ -323,6 +323,76 @@ describe('pane input', () => {
     expect(r.writes.map(decode)).toEqual(['a']);
   });
 
+  it('holds what is typed until a resize has reached the pty, then sends it in order', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    let resized!: () => void;
+    input.holdUntil(new Promise<void>((done) => { resized = done; }));
+    input.send('echo ');
+    input.send('x\r');
+    await settle();
+    expect(r.backend.write).not.toHaveBeenCalled();
+    resized();
+    await settle();
+    expect(r.writes.map(decode).join('')).toBe('echo x\r');
+  });
+
+  it('holds until every resize asked for has settled, a failed one too', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    let first!: () => void;
+    let second!: (e: unknown) => void;
+    input.holdUntil(new Promise<void>((done) => { first = done; }));
+    input.holdUntil(new Promise<void>((_, fail) => { second = fail; }));
+    input.send('a');
+    first();
+    await settle();
+    expect(r.backend.write).not.toHaveBeenCalled();
+    second(new Error('Session not found'));
+    await settle();
+    expect(r.writes.map(decode)).toEqual(['a']);
+  });
+
+  it('holds no longer than its limit from the first hold, however many come after it', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    const never = new Promise<void>(() => {});
+    input.holdUntil(never, 500);
+    input.send('a');
+    for (let i = 0; i < 9; i++) {
+      await vi.advanceTimersByTimeAsync(50);
+      input.holdUntil(never, 500);
+    }
+    await vi.advanceTimersByTimeAsync(49);
+    expect(r.backend.write).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(r.writes.map(decode)).toEqual(['a']);
+    // A hold after that one ended has its own limit.
+    input.holdUntil(never, 500);
+    input.send('b');
+    await vi.advanceTimersByTimeAsync(499);
+    expect(r.writes).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(r.writes.map(decode)).toEqual(['a', 'b']);
+  });
+
+  it('a Ctrl+C during a paste still cancels Rust\'s backlog while a resize holds the rest', async () => {
+    const r = rust();
+    const input = new PaneInput(document.createElement('div'), r.backend);
+    input.send(`\x1b[200~${'p'.repeat(PASTE_BYTES * 4)}\x1b[201~`);
+    await settle();
+    r.take(PASTE_BYTES);
+    let resized!: () => void;
+    input.holdUntil(new Promise<void>((done) => { resized = done; }));
+    input.send('\x03');
+    await settle();
+    expect(r.backend.cancel).toHaveBeenCalledTimes(1);
+    expect(r.writes).toHaveLength(1);
+    resized();
+    await settle();
+    expect(r.writes.slice(1).map(decode).join('')).toBe(`${PASTE_END}\x03`);
+  });
+
   it('a Ctrl+C with no paste draining just goes, in order', async () => {
     const r = rust();
     const input = new PaneInput(document.createElement('div'), r.backend);

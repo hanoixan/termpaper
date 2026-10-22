@@ -101,14 +101,14 @@ export async function dividerDuringOutput(ctx: Ctx): Promise<SceneResult> {
   return c.result();
 }
 
-/** The window made smaller (both dimensions at once) past a long line: a command's output still lands on its own line. */
+/**
+ * The window made smaller (both dimensions at once) past a long line: a command typed at once still lands on
+ * its own line. It is typed as soon as the pane has its new size, before the pty has it (the pty's comes
+ * RESIZE_DEBOUNCE_MS later): ConPTY would echo it laid out for the old size, on rows the terminal has already
+ * rewrapped, so the pane holds its input until the pty has the size.
+ */
 export async function windowShrinkThenType(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('windowShrinkThenType');
-  // An open bug (sub-project D backlog): a pane narrowed past long lines in one step is a row or two off from
-  // ConPTY. Run only when asked, so the default run reports it as known instead of failing on it every time.
-  if ((await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_KNOWN_BUGS' })) !== '1') {
-    return c.skip('known open bug: narrowing a pane past long lines puts later output a row off (backlog); TERMPAPER_SELFTEST_KNOWN_BUGS=1 runs it');
-  }
   await newTab(ctx);
   const w = ctx.main;
   const leaf = leavesOf(ctx)[0];

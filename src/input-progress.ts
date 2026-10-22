@@ -15,6 +15,9 @@
  * mode. What cannot be recalled still reaches the shell: the 16 KiB piece
  * Rust is writing, and what the console host (ConPTY's pipe and input
  * buffer) has already taken.
+ *
+ * `holdUntil` holds what is sent until a promise settles: on Windows a pane
+ * holds its input while a resize is on its way to ConPTY (see split-view).
  */
 import { invoke } from '@tauri-apps/api/core';
 
@@ -202,6 +205,10 @@ export class PaneInput {
   private inflight: Promise<unknown> | null = null;
   /** A cancel, or an Esc's check, under way: nothing is sent until it has settled. */
   private gate: Promise<void> | null = null;
+  /** What `holdUntil` waits on: nothing is sent until it has settled (cancels still run meanwhile). */
+  private hold: Promise<void> | null = null;
+  /** When the holds under way end at the latest (Date.now() time). */
+  private holdEnds = 0;
   /** Pastes not known to be done. */
   private pastes: Paste[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -323,6 +330,10 @@ export class PaneInput {
           await this.gate;
           continue;
         }
+        if (this.hold) {
+          await this.hold;
+          continue;
+        }
         if (this.base !== null && this.progress.accepted - this.progress.done > RUST_BACKLOG) {
           await new Promise((r) => setTimeout(r, BACKLOG_POLL_MS));
           if (!(await this.refresh())) this.failed('the session has ended');
@@ -355,6 +366,23 @@ export class PaneInput {
     } catch {
       return false; // the session has gone
     }
+  }
+
+  /**
+   * Sends nothing more until `until` has settled (either way), and until every
+   * earlier hold has; but for no more than `atMostMs` from the first of holds
+   * that follow one another. What is sent meanwhile waits, in order.
+   */
+  holdUntil(until: Promise<unknown>, atMostMs = Infinity): void {
+    const now = Date.now();
+    if (this.hold === null) this.holdEnds = now + atMostMs;
+    const left = this.holdEnds - now;
+    const limit = Number.isFinite(left) ? new Promise<void>((r) => setTimeout(r, Math.max(0, left))) : null;
+    const settled = until.then(() => {}, () => {});
+    const hold: Promise<void> = Promise.all([this.hold, limit ? Promise.race([settled, limit]) : settled]).then(() => {
+      if (this.hold === hold) this.hold = null;
+    });
+    this.hold = hold;
   }
 
   /** Holds sending until `step` has run, after the write in flight. */
