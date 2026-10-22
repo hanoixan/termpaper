@@ -5,6 +5,10 @@
 Pre-RFC draft, 2026-10-22. Not yet released.
 
 **Changes since 2026-10-15.**
+- **Limits (3.8, new):** one table of every limit, with what a terminal must support, what a program may rely on, and what happens past each; it replaces the wordings of 3.5, 9.8 and 11. Live canvases and line feed content now share one limit of live pages, 8 per scope and 32 per pane. A program past its own limit ends only its own pages, and a page ends by how far back it is and how long it has been off screen, no longer by age alone.
+- **New reply `le` (3.8):** a `td` past the texture limit, a transfer past the transfers limit and an `ms` past the subscriptions limit are refused, and a handshake program is told. Programs that do not know `le` ignore it (3.1).
+- **Wire change, blobs (3.6, 9.9):** a blob still has no overall timeout, but its parts may now be at most 60 seconds apart. A blob with no room left in the terminal's budget, or past the transfers limit, is refused with `be`.
+- **`dr` (9.5):** the size a terminal must draw is now normative (the screen's width, and the screen's height or 1000 rows, whichever is more); larger ones may be ignored. Appendix B no longer lists it as a difference.
 - **Wire change, multipart (3.6):** every part but the first now carries the flag `q`, every part but the last only whole Base64 quads, and a part without `q` discards an incomplete message of the same route. A sender of the earlier draft (only `p`) has its later parts taken as messages of their own, or ignored; update both ends together.
 - **Parsing (2.7, new):** both directions' scanners as state machines, with cancel bytes, an exact 65,536-byte maximum (3.5) and the lone-SOH rule.
 - **Echo of input messages (2.6, new):** the bounds a terminal keeps when it removes the echo of its own replies, and a known limit on Windows: text the terminal hides still takes rows in ConPTY.
@@ -158,7 +162,7 @@ These three are safe for whatever process reads them:
 - **No line end.** No reply contains CR, LF or ESC (2.2), so none submits a line or starts a sequence. SOH and BEL are line-editing keys at worst (readline: Ctrl+A, beginning of line; Ctrl+G, abort).
 - **One for one.** Each answers one message, so output that sends none gets none.
 
-**To a live handshake scope** the terminal also writes `x`, `e`, `be`, `hr` with `y`, and `mr` for `ms` subscriptions (5.4). These go only to a short id that output cannot guess (6.3), and what they carry that a program chose is either Base64 (the payload of `x`) or a value of an equally narrow grammar: a subscription's handle (5.4), a blob's name (9.9).
+**To a live handshake scope** the terminal also writes `x`, `e`, `be`, `le`, `hr` with `y`, and `mr` for `ms` subscriptions (5.4). These go only to a short id that output cannot guess (6.3), and what they carry that a program chose is either Base64 (the payload of `x`), a number, or a value of an equally narrow grammar: a subscription's handle (5.4), a blob's name (9.9).
 
 The terminal MUST NOT write anything else to stdin: nothing for an output-only scope, and nothing for a lapsed scope or no scope beyond the three replies above.
 
@@ -270,10 +274,10 @@ The payload, when present, follows the first `:` and is Base64 (RFC 4648, with p
 
 ### 3.5 Message size
 
-- **Per message.** Every implementation MUST accept messages of 65,536 bytes, header and terminator included, and MUST NOT send longer ones, in either direction; a longer payload is sent in parts (3.6). Each part of a multipart message is a message for this purpose. A receiver drops a longer message whole (2.7).
-- **Assembled messages.** Every implementation MUST accept a multipart message that assembles to 10 MiB of decoded payload, and a blob (9.9) of 256 MiB.
+- **Per message.** A message is at most 65,536 bytes, header and terminator included, in either direction (3.8). No implementation sends a longer one: a longer payload is sent in parts (3.6). Each part of a multipart message is a message for this purpose. A receiver drops a longer message whole (2.7).
+- **Assembled messages.** A multipart message assembles to at most 10 MiB of decoded payload, and a blob (9.9) to at most 256 MiB (3.8).
 - **Decompressed bytes.** The assembled limits count payload bytes after `z` decompression. A receiver MUST NOT inflate past them: it aborts at the limit and treats the message as malformed (3.3). Without `z` the decoded payload is the count.
-- **No negotiation.** These limits are fixed. A program never has to ask for them, and a terminal never advertises different ones.
+- **No negotiation.** These limits, like every limit of 3.8, are fixed. A program never has to ask for them, and a terminal never advertises different ones.
 
 ### 3.6 Multipart messages
 
@@ -295,7 +299,7 @@ Any command with a payload MAY be sent in parts, in either direction; one whose 
 
 **Interleaving.** Multipart messages with different routing may interleave freely, with each other and with single-part messages. Two multipart messages with the same command, `k` and routing keys MUST NOT interleave.
 
-**Timeouts.** An incomplete message is discarded if its next part does not arrive within 10 seconds. A blob (9.9) has no timeout while its scope is alive.
+**Timeouts.** An incomplete message is discarded if its next part does not arrive within 10 seconds; an incomplete blob (9.9), within 60 seconds. A blob has no overall timeout: it may take as long as it needs, while its parts keep coming.
 
 ### 3.7 The scope key on messages
 
@@ -304,6 +308,52 @@ Every message about a scope's items, canvases, textures or draw runs MUST carry 
 - otherwise, the scope's full **key**.
 
 There is no "current scope". Messages without a required `k` are malformed. Section 4 lists which commands require `k`. Input-direction messages for a scope always carry its `k`, so a program discards any message whose `k` is not its own.
+
+### 3.8 Limits
+
+Output can make a terminal hold pages, images, blobs and messages. Every resource that output can grow has a limit, and this table lists them all; the rest of this document refers to it.
+- **The minimum.** A terminal MUST support at least the minimum in each row, and MAY support more.
+- **What a program may rely on.** A program MUST NOT rely on more than that column. Totals are shared: what a program may rely on assumes that the other programs in the pane, and in the terminal's other panes, leave it room.
+- **Past a limit.** The terminal does what the last column says. It never drops output text for a limit.
+
+| Resource | A terminal MUST support at least | A program may rely on | Past the limit |
+|---|---|---|---|
+| Message, either direction | 65,536 bytes, header and terminator included | 65,536 bytes | Dropped whole (2.7). A longer payload is sent in parts (3.6) |
+| Assembled message, after `z` | 10 MiB of decoded payload | 10 MiB | Malformed, and ignored as a whole (3.3) |
+| Blob, after `z` | 256 MiB | 256 MiB | Malformed, and ignored as a whole (3.3) |
+| Time between parts | 10 s; for a blob, 60 s | The same | The incomplete message is discarded (3.6) |
+| Transfers at once (multipart messages, blobs included) | 4 per scope, 16 per pane | 4 | The new transfer is refused: `le`, or `be` for a blob (9.9) |
+| Open scopes, handshake and output-only | 64 per pane | 1, its own | A handshake `sc` gets an `sr` without `s` (6.3); an output-only `sc` is ignored |
+| `ms` subscriptions | 64 per scope | 64 | The `ms` with a new handle is refused: `le` |
+| Live pages: canvases and line feed content together | 8 per scope; 32 per pane | 8 | A page ends, as below. Its program hears `e` (7.3), and the page follows its `l` (8, 9.8) |
+| A canvas page that has not loaded | Holds 1024 messages or 16 MiB for it (blobs not counted), and loads within 10 s | The same | Past what it holds, the terminal reads the PTY more slowly until the page loads; nothing is dropped. A page not loaded within 10 s ends, as by a live-page limit |
+| Textures | 4096 per pane, across scopes | 4096, less what the pane's other scopes hold | The `td` is refused: `le` |
+| Canvas size | 4096 × 4096 pixels | 4096 × 4096 | Malformed, and ignored (9.2) |
+| `dr` size | The screen's width; the screen's height or 1000 rows, whichever is more | The same | The `dr` MAY be ignored as a whole (9.5) |
+| `x` from programs | 1000 messages and 8 MiB a second, per pane | The same | The terminal reads the PTY more slowly until the rate falls back; nothing is dropped |
+| Frozen images | A memory budget of the terminal's choosing | None | Images no cell, texture or id uses are discarded first, then the oldest (9.8) |
+| Blob cache | None: a terminal MAY keep no cache (9.9) | None: any blob may be evicted before the program refers to it | Blobs no live page holds are evicted, least recently used first. A blob still arriving takes room too: with none left, it is refused with `be` |
+
+**Ending live pages.** A canvas, or line feed content, is a live page from its `cv` or `c` until it ends (8, 9.8). A page that has ended but still runs, such as a canvas waiting for its first frame to freeze, still counts.
+- **A program's own limit.** A scope past its own limit ends one of its own pages. A terminal MUST NOT end another scope's page for it.
+- **Shared totals.** Past the pane's total, the terminal ends a page of any scope in the pane. A terminal MAY also keep a total across panes (Termpaper: per window, B.2), no lower than one pane's; past it, it ends a page of any pane.
+- **Which page.** The terminal SHOULD end the page with the highest score: (rows from the bottom of the buffer + 1) × the time since the page was last on screen. A page's rows are its content's last row, or its canvas's lowest bound cell. A page on screen scores 0, so pages on screen end last. A page with no row or bound cell in the buffer shown counts as farther back than the buffer's first line. Among equal scores, the oldest page ends. A page that has ended and still runs ends before any other.
+
+**Output-only scopes have no timeout.** They have no heartbeat to lapse (6.6). One ends only by a prompt mark (9.8), by `sc;…;x` or its key opening a scope again (6.2), or with the pane's process. Until then, only the live-page limits end its pages.
+
+**Rates slow a program down.** Past a rate, or past what a page that has not loaded holds, the terminal reads the program's output more slowly until it has caught up, as it does with any output faster than it can draw. It drops nothing.
+
+**`le`: limit exceeded.**
+
+```
+SOH 1338;le;k=<short id>;c=<command>[;i=<id>|v=<id>|t=<id>|h=<handle>] BEL
+```
+
+The terminal sends `le` when it refuses a message for a limit of this table, other than a blob's (which hears `be`) or a scope's (which gets an `sr` without `s`).
+- **`c`** is the refused message's command: `td`, `ms`, or the command of a refused transfer (`c`, `cv`, `x`).
+- **The id** names what was refused: `t` for a `td`, `h` for an `ms`, and the routing key of a transfer (3.6).
+- **Who hears it.** It goes only to a live handshake scope (2.5). An output-only program hears nothing, and sees only that the item is missing.
+- **What to do.** A program that hears `le` MAY free what it holds (`tx`, `cx`, an `ms` with no flags, or waiting for a transfer to finish) and send the message again.
 
 ---
 
@@ -329,6 +379,7 @@ There is no "current scope". Messages without a required `k` are malformed. Sect
 | `tx` | out | yes | Texture release | 9.6 |
 | `bl` | out | short id | Blob stream to a canvas page | 9.9 |
 | `be` | in | short id | Blob missing or refused | 9.9 |
+| `le` | in | short id | A message refused for a limit | 3.8 |
 
 ---
 
@@ -388,6 +439,7 @@ E]1338;ms;k=<short id>;h=<handle>[;<flags as in mq>] ST
 - **Updates.** The terminal immediately sends an `mr` with `k`, the handle, and the requested keys. It then sends another whenever any requested value changes. Changes MUST be coalesced to at most one reply per rendered frame.
 - **Cancelling.** `ms;k=<short id>;h=<handle>` with no flags cancels the subscription.
 - **Ending.** Subscriptions end with their scope (6.6).
+- **Limit.** A scope holds up to 64 subscriptions (3.8). An `ms` with a new handle past them is refused with `le`.
 
 ### 5.5 The PTY's pixel size
 
@@ -459,6 +511,7 @@ E]1338;sc;k=<key>;h;bc=<token> ST
 - The terminal sends no reply, and never writes to stdin for it.
 - The program uses its full key as `k` on every message.
 - Output-only scopes have no channels, subscriptions, blobs or heartbeat.
+- An output-only scope has no timeout: it ends only as 3.8 says.
 
 **With `h`: a handshake scope.** The terminal replies with `sr` (6.3), and the program waits for that reply before sending anything else for the scope. It then uses the short id as `k`.
 
@@ -483,7 +536,7 @@ SOH 1338;sr;k=<key>;cs=<…> BEL                     refused: no s
 | `cs` | Consent state (6.7) |
 | `bh` | The hashes of the blobs the terminal holds under the `sc`'s `bc` token (9.9): comma-separated, unordered, without duplicates. Present only when the `sc` carried `bc` and at least one is held. A terminal MAY leave hashes out (to keep the reply short, say), but every hash listed MUST be held when the reply is sent |
 
-A terminal MAY refuse a scope, for instance when consent is denied or a pane limit is reached. A refused program shows only its fallback, and MAY try again later.
+A terminal MAY refuse a scope, for instance when consent is denied or the pane's open scopes are at their limit (3.8). A refused program shows only its fallback, and MAY try again later.
 
 **The short id is a weak capability.** Holding a live short id is what lets output address a handshake scope: `x` to its items, `cx`, `sc;…;x`, and the replies of 2.5. A terminal MUST draw short ids at random, as above, and MUST NOT issue one twice in a pane.
 
@@ -576,7 +629,7 @@ SOH 1338;x;k=<short id>;i=<content>|v=<canvas>:<base64> BEL    item to program
 - **Payload.** The payload is a UTF-8 JSON object, `{"name": <string>, "data": <any JSON>}`. The terminal relays its `name` and `data` unchanged, in each direction.
 - **Reserved names.** Names beginning with `_` are reserved for the terminal. The terminal MUST drop, in either direction, any `x` whose name begins with `_`: one from a program never reaches its page, where it could pose as the terminal's own messages (B.3), and a page's message with such a name never becomes an `x` to its program. It also drops an `x` whose payload is not a JSON object with a string `name`.
 - **Undelivered messages.** An `x` for an item that does not exist is ignored.
-- **Size.** `x` may be multipart (3.6), within the fixed limits of 3.5, in either direction: the terminal sends an `x` longer than 65,536 bytes in parts, and does not send one whose payload decodes past 10 MiB.
+- **Size.** `x` may be multipart (3.6), within the fixed limits of 3.5 and 3.8, in either direction: the terminal sends an `x` longer than 65,536 bytes in parts, and does not send one whose payload decodes past 10 MiB.
 - **Streaming.** A program that wants to stream data to a page beyond a blob does so with `x`.
 
 ### 7.3 `e`: end an item's channel
@@ -779,6 +832,8 @@ This has three consequences:
 - **Undefined texture.** A `dr` whose `t` is not defined in the scope MUST be ignored: nothing is written and the cursor does not move, as in a terminal without this protocol. An undefined texture has no size to draw.
 - **Other terminals.** A terminal without the protocol ignores `dr` entirely. Programs that need a visible fallback print the equivalent text themselves.
 
+**Size.** A `dr` prints its whole rectangle at once, so its size is bounded (3.8). A terminal MUST draw a `dr` whose texture is at most the screen's columns wide, and at most the screen's rows or 1000 rows tall, whichever is more. It MAY ignore a larger one as a whole, as a malformed message: nothing is written and the cursor does not move. A program draws a larger picture with `d` runs.
+
 ### 9.6 `cx` and `tx`: releasing ids
 
 ```
@@ -889,9 +944,9 @@ A shell prompt mark (OSC 133;A, OSC 7 or OSC 9;9) means the foreground program i
 - the user closes them;
 - or a limit forces them to end.
 
-**Limits.** Terminals MUST support at least 8 live canvases and 4096 textures per pane, across all scopes:
-- Past the live-canvas limit, the oldest live canvas ends.
-- Past a memory limit, the oldest frozen images are discarded.
+Output-only scopes have no timeout (3.8).
+
+**Limits.** Live canvases count against the live-page limits of 3.8, together with line feed content, and a page ends past them as 3.8 says. Past a memory limit, frozen images that no cell, texture or id uses are discarded first, then the oldest (3.8).
 
 **Frames.** The terminal shows a canvas's new frames as the page produces them, while any cell drawn from it is visible. A canvas with no visible cell need not be composited, but its page keeps running.
 
@@ -908,9 +963,9 @@ SOH 1338;be;k=<short id>;n=<name>;h=<hash> BEL                                  
 - **With data.** It is normally multipart. Its parts are matched by `k`, `v` and `n`, so several blobs may stream at once, to one page or several. When the final part arrives, the terminal computes the hash. If it equals `h`, the blob is delivered and kept under the scope's cache token (6.2). If not, it is dropped and the terminal sends `be`.
 - **By reference.** Without a payload, `bl` names a blob the terminal holds under the scope's token. It is delivered under `name`, typed `t` if given or as it was stored. If the terminal does not hold it, it sends `be`.
 - **Delivery.** The page receives the blob as a `Blob` object, typed `t` (default `application/octet-stream`). Sending the same name again replaces it.
-- **`be`.** Sent when a reference names a hash the terminal does not hold (for instance, evicted after the `sr`), or when data does not match its `h`. The program answers by sending the blob with data, after hashing its source again. It answers at most one `be` for a given name and hash: if the data it sent with that hash is refused again, it gives up on that blob and reports the failure, so a program and a terminal that disagree about a hash cannot loop. `be` is an input-direction reply: it is written only to a live handshake scope (2.5).
+- **`be`.** Sent when a reference names a hash the terminal does not hold (for instance, evicted after the `sr`), when data does not match its `h`, or when a limit refuses the blob (3.8). The program answers by sending the blob with data, after hashing its source again. It answers at most one `be` for a given name and hash: if the data it sent with that hash is refused again, it gives up on that blob and reports the failure, so a program and a terminal that disagree about a hash cannot loop. `be` is an input-direction reply: it is written only to a live handshake scope (2.5).
 - **The cache.** The terminal keeps blobs per pane, by token and then by hash, across the program's scopes, and loses them when the pane closes. A scope opened without a token (6.2) has its blobs delivered but not kept, and gets `be` for every reference. A blob delivered to a live page is kept while its name holds it and its canvas is live; past the terminal's budget, other blobs are evicted least recently used first, and a blob larger than the budget can make room for is delivered but not kept. A terminal without a cache still conforms: it lists nothing in `bh` and answers every reference with `be`.
-- **Limits.** A blob may be up to 256 MiB (3.5). It has no timeout while its scope is alive.
+- **Limits.** A blob may be up to 256 MiB (3.8). It has no overall timeout, but its parts may be at most 60 seconds apart (3.6). Its bytes take room in the terminal's budget as they arrive: a blob with no room left, or past the transfers limit, is refused with `be`, and the program may send it again later.
 - **Rebuilds.** Blobs are part of the scope's state, so a rebuild sends them again: by reference for each hash the `sr` listed in `bh`, and with data for the rest. Data that changes continuously is better streamed with `x` (7.2).
 
 ### 9.10 Canvas pages
@@ -971,13 +1026,7 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
 - **Consent.** Consent is required (6.7). A terminal SHOULD NOT grant it always by default: by default it SHOULD ask, as Termpaper does (11.2). A terminal that can grant it always SHOULD make the setting easy to find, and SHOULD say what turning it on lets output do.
 - **Sound.** A terminal SHOULD keep every page silent until the user interacts with it (9.10), so output cannot make noise on its own.
 - **Imitated text.** Output can show other text than it printed: see 11.3.
-- **Limits.** Terminals SHOULD enforce:
-  - canvas size (4096 × 4096);
-  - assembled payloads (10 MiB) and blobs (256 MiB), counted after decompression, which MUST stop at the limit (3.3, 3.5);
-  - live canvases (8) and textures (4096) per pane;
-  - a memory budget for frozen images.
-
-  Messages past a limit are ignored.
+- **Limits.** Output can make a terminal hold pages, images, blobs and messages. A terminal MUST bound each of them as 3.8 lists, decompression included (3.3), and MUST NOT end one program's items for another program's own limit.
 - **Input from the terminal.** Programs MUST discard input-direction messages whose `k` is not their own.
 
 ### 11.1 Replies reaching the wrong reader
@@ -990,7 +1039,7 @@ Then the shell reads the reply as typed input. Readline takes SOH as Ctrl+A and 
 - **Grammars, not echoes.** The only values chosen by output that a terminal ever writes back are the `mq` and `ms` handle (1–16 Base62 characters, 5.1, 5.4), the scope key (6 Base62 characters, 6.1) and blob names (1–64 of `0-9 A-Z a-z . _ -`, 9.9), plus the `k` of an `hb` (1–5 Base62 characters, 6.5). A message whose value fails its grammar gets no reply. A Base62 handle, key or short id after `=` cannot run anything on a command line.
 - **Short ids only.** `hb` is answered only when its `k` has the short id grammar (6.5): an `hb` with an arbitrary `k` would otherwise be an echo with no grammar at all.
 - **No line ends.** No reply contains CR, LF or ESC (2.2), so none submits a command or starts a terminal sequence. At worst a stray reply leaves inert words such as `1338;mr;h=q1;cs=y` on the command line, in plain view before the user presses Enter, and the command words in it are fixed by the terminal.
-- **Unguessable addresses.** Everything else the terminal writes (`x`, `e`, `be`, `hr` with `y`, `mr` for subscriptions) goes only to a live short id, which output cannot guess (6.3), and carries program-chosen text only as Base64 or in the grammars above. What closes the echo-back class is the grammars and the missing line ends; random short ids add little to it, since a reply to a short id still goes to stdin, which the output cannot read. Their main value is keeping replayed output out of live scopes (6.3).
+- **Unguessable addresses.** Everything else the terminal writes (`x`, `e`, `be`, `le`, `hr` with `y`, `mr` for subscriptions) goes only to a live short id, which output cannot guess (6.3), and carries program-chosen text only as Base64 or in the grammars above. What closes the echo-back class is the grammars and the missing line ends; random short ids add little to it, since a reply to a short id still goes to stdin, which the output cannot read. Their main value is keeping replayed output out of live scopes (6.3).
 
 **Guessing by volume.** The short id is unguessable per try, not per gigabyte. A guess is a message of about 20 bytes (`E]1338;sc;k=Xk2Q9;x\a`), so output of 1 GB (a large file shown with `cat`, a hostile download) can try about 50 million ids. With Termpaper's 5 characters (62^5 = 916,132,832 ids), that finds a given live short id with probability about 5% per GB, and proportionally more when several handshake scopes are live in the pane. What a hit allows is what the id grants (6.3), and no more:
 - it can end the scope (`sc;…;x`), or release its canvases and textures (`cx`, `tx`) and end its channels (`e`): denial of service;
@@ -1007,7 +1056,7 @@ Termpaper asks by default: the first program to open a scope in a pane shows a c
 
 When consent is granted always, or for a pane, it is granted to the output, not to a program the user chose. Then:
 - **Untrusted output runs scripts.** Output that sends 1338 messages need not come from a program the user trusts: a file shown with `cat`, a page fetched with `curl`, a commit message, a package's build log, or a remote server over SSH can open a scope and show line feed content or canvas pages. Their JavaScript runs, inside the sandbox and content policy above: it reaches no network, no other page and nothing of the terminal's, but it has the CPU, the rows it is given and the user's eye.
-- **Pages keep running when not visible.** A live page runs, though the webview may throttle it, while it is scrolled out of view, in an inactive tab, or in a minimized window, and a canvas page runs while none of its cells is on screen. It costs CPU, memory and battery until it ends (its scope ends or lapses, a prompt mark ends an output-only scope (9.8), the user closes it, or a terminal limit forces it). Output from `cat` therefore runs until the shell's prompt returns; output from a stream that does not end (`tail -f`, a remote session) keeps its pages running. A terminal MAY throttle or pause pages it is not showing; Termpaper limits live canvases (8 per pane, 11) but does not pause live pages.
+- **Pages keep running when not visible.** A live page runs, though the webview may throttle it, while it is scrolled out of view, in an inactive tab, or in a minimized window, and a canvas page runs while none of its cells is on screen. It costs CPU, memory and battery until it ends (its scope ends or lapses, a prompt mark ends an output-only scope (9.8), the user closes it, or a terminal limit forces it). Output from `cat` therefore runs until the shell's prompt returns; output from a stream that does not end (`tail -f`, a remote session) keeps its pages running. A terminal MAY throttle or pause pages it is not showing; Termpaper limits live pages (3.8), ending first those longest off screen, but does not pause them.
 - **What is gained by asking.** With the default, a pane that never ran a program the user allowed shows nothing from such output: its messages are ignored (6.7) and the user sees the fallback text.
 
 ### 11.3 Spoofing
@@ -1146,7 +1195,6 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 |---|---|---|---|
 | 20 | 6.6 | Lapse when the foreground process group changes | Written for Unix (`src-tauri/src/pty.rs`, a `{"foreground": pgid}` message on the pane's output channel) but not yet run: Termpaper runs only on Windows so far |
 | 24 | 9.4 | A run ends at a shell prompt mark | Termpaper adds OSC 9;9 to the prompts of cmd, PowerShell and bash (Git Bash and WSL bash, through `PROMPT_COMMAND` and `WSLENV`; `src-tauri/src/pty.rs`). Other shells (zsh, fish, MSYS2 shells other than bash) must send OSC 133;A or OSC 7 in their prompt themselves, or a drawing program interrupted mid-run leaves its run open over the prompt (`docs/termpaper-usage.md`) |
-| 25 | 9.5 | `dr` draws any texture size | A `dr` whose texture is wider than the screen, or taller than both the screen and 1000 rows, is ignored, since it is drawn at once on the UI thread (`DRAW_RECT_ROWS` in `src/protocol/handlers/canvas.ts`). Programs drawing larger pictures use `d` runs |
 | 26 | 8.1 | A terminal MAY collapse rows where it stays in step with the shell | Termpaper is designed to collapse on macOS and Linux (not yet run there, see row 20), and collapses in Windows panes whose shell is WSL (`wsl.exe`, System32's `bash.exe`) or SSH (`ssh.exe`); never in PowerShell, cmd or Git Bash panes, whose line editors run on ConPTY (`collapseAllowed` in `src/collapse.ts`). An SSH or WSL session started from inside another shell counts as that shell |
 
 ### B.2 Transport handling
@@ -1160,6 +1208,10 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 **Decompression.** `z` payloads are gunzipped as a stream (`gunzip` in `src/protocol/wire.ts`), which stops at 10 MiB (256 MiB for `bl`) and drops the message; it is already in the state hash by then, like any other dropped message. The client libraries only compress: nothing they read from the terminal is gzipped.
 
 **Draw pen.** The draw pen is set at its place in the stream through xterm write callbacks (`src/protocol/handlers/canvas.ts`).
+
+**Limits.** Every limit of 3.8 is in `src/protocol/limits.ts`, at the minimums of the table. Termpaper adds totals across a window's panes: 48 live pages, 1 GiB of blobs and 512 MiB of frozen images; each pane keeps 512 MiB of blobs and 256 MiB of frozen images of its own.
+- **Live pages** are kept by `PaneLivePages` (`src/protocol/live-pages.ts`), one per pane, which the window's panes join while they have live pages. What is on screen is read as the pane renders, scrolls and resizes, at most every 250 ms; a canvas is found by its bound cells (`boundLines`, vendor patch 18), content by its rows. A pane in a hidden tab or a minimized window shows none of its pages. Content leaves the ledger when it ends, before its still is ready; a canvas waiting for its first frame stays in it until the frame comes or the wait ends.
+- **Backpressure.** The `x` rate is a token bucket per pane holding two seconds' worth (`src/protocol/x-rate.ts`). While it is empty, and while a canvas page that has not loaded holds 1024 messages or 16 MiB, the pane's stream waits: its output is not acknowledged, and Rust stops reading the PTY (`src/output-flow.ts`).
 
 ### B.3 Page interface
 

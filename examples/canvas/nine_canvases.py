@@ -37,9 +37,10 @@ def draw_bars() -> None:
         tp.draw_rect(i)
         if first:
             created.add(i)
-            # Let it show a first frame before the next canvas is made: past the
-            # limit of 8 live canvases the oldest freezes, and one frozen before it
-            # has drawn has nothing to show (RFC 9.8).
+            # Let it show a first frame before the next canvas is made: past a
+            # program's 8 live pages one of its own freezes (the oldest, while all
+            # are on screen), and one frozen before it has drawn has nothing to
+            # show (RFC 3.8, 9.8).
             time.sleep(FIRST_FRAME_S)
 
 

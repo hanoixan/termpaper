@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { encodeBase62 } from '../../src/protocol/base62';
 import {
-  BLOB_PART_TIMEOUT_MS, SCOPES_PER_PANE, SUBSCRIPTIONS_PER_SCOPE, TRANSFERS_PER_PANE, TRANSFERS_PER_SCOPE,
+  ASSEMBLED_BYTES, BLOB_BYTES, BLOB_PART_TIMEOUT_MS, DRAW_RECT_ROWS, LIVE_PAGES_PER_PANE, LIVE_PAGES_PER_SCOPE,
+  MAX_CANVAS_SIZE, MAX_MESSAGE, MAX_TEXTURES, PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAGE_QUEUE_MESSAGES, PART_TIMEOUT_MS,
+  SCOPES_PER_PANE, SUBSCRIPTIONS_PER_SCOPE, TRANSFERS_PER_PANE, TRANSFERS_PER_SCOPE,
   X_BURST_SECONDS, X_BYTES_PER_SECOND, X_MESSAGES_PER_SECOND,
 } from '../../src/protocol/limits';
 import { WindowLivePages } from '../../src/protocol/live-pages';
@@ -219,5 +223,36 @@ describe('the pane\'s live pages (RFC 3.8)', () => {
     expect(win.size).toBe(1);
     t.p.dispose();
     expect(win.size).toBe(0);
+  });
+});
+
+describe('the RFC states the same limits (3.8)', () => {
+  const rfc = readFileSync(resolve(__dirname, '..', '..', 'reference', 'designs', 'termpaper-rfc.md'), 'utf8');
+  const table = rfc.slice(rfc.indexOf('### 3.8 Limits'), rfc.indexOf('## 4. Command summary'));
+  const row = (resource: string) => table.split('\n').find((line) => line.startsWith(`| ${resource}`)) ?? '';
+  const MiB = 1024 * 1024;
+
+  it('in one table, with each number limits.ts keeps', () => {
+    expect(row('Message, either direction')).toContain(`${MAX_MESSAGE.toLocaleString('en')} bytes`);
+    expect(row('Assembled message')).toContain(`${ASSEMBLED_BYTES / MiB} MiB`);
+    expect(row('Blob, after')).toContain(`${BLOB_BYTES / MiB} MiB`);
+    expect(row('Time between parts')).toContain(`${PART_TIMEOUT_MS / 1000} s; for a blob, ${BLOB_PART_TIMEOUT_MS / 1000} s`);
+    expect(row('Transfers at once')).toContain(`${TRANSFERS_PER_SCOPE} per scope, ${TRANSFERS_PER_PANE} per pane`);
+    expect(row('Open scopes')).toContain(`${SCOPES_PER_PANE} per pane`);
+    expect(row('`ms` subscriptions')).toContain(`${SUBSCRIPTIONS_PER_SCOPE} per scope`);
+    expect(row('Live pages')).toContain(`${LIVE_PAGES_PER_SCOPE} per scope; ${LIVE_PAGES_PER_PANE} per pane`);
+    expect(row('A canvas page that has not loaded')).toContain(`${PAGE_QUEUE_MESSAGES} messages or ${PAGE_QUEUE_BYTES / MiB} MiB`);
+    expect(row('A canvas page that has not loaded')).toContain(`within ${PAGE_LOAD_MS / 1000} s`);
+    expect(row('Textures')).toContain(`${MAX_TEXTURES} per pane`);
+    expect(row('Canvas size')).toContain(`${MAX_CANVAS_SIZE} × ${MAX_CANVAS_SIZE} pixels`);
+    expect(row('`dr` size')).toContain(`${DRAW_RECT_ROWS} rows`);
+    expect(row('`x` from programs')).toContain(`${X_MESSAGES_PER_SECOND} messages and ${X_BYTES_PER_SECOND / MiB} MiB a second`);
+  });
+
+  it('and no longer states them three ways', () => {
+    expect(rfc).not.toContain('Terminals MUST support at least 8 live canvases');
+    expect(rfc).not.toContain('Terminals SHOULD enforce');
+    expect(rfc).not.toContain('Every implementation MUST accept a multipart message');
+    expect(rfc).not.toMatch(/^\| 25 \| 9\.5 \|/m);
   });
 });
