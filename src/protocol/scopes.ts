@@ -1,5 +1,6 @@
 import { BASE62_DIGITS, base62Pattern, encodeBase62 } from './base62';
 import { FNV_BASIS, Fnv64, fnvUpdate } from './fnv';
+import { SCOPES_PER_PANE } from './limits';
 
 export type Consent = 'y' | 'n' | 'p';
 export type EndReason = 'ended' | 'lapsed' | 'reopened' | 'exited' | 'prompt';
@@ -98,6 +99,8 @@ export class ScopeRegistry {
     if (!KEY.test(key)) return { kind: 'malformed' };
     const old = this.byKey.get(key);
     if (old) this.end(old, 'reopened');
+    // Past the pane's open scopes, a new one is refused (RFC 3.8): a handshake hears an sr without s.
+    if (this.byKey.size >= SCOPES_PER_PANE) return { kind: 'refused' };
     if (!handshake) {
       const scope: Scope = { key, short: null, handshake: false, hash: FNV_BASIS, deadline: Infinity, foreground: null };
       this.byKey.set(key, scope);

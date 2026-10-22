@@ -81,6 +81,16 @@ export class Subscriptions {
     return out;
   }
 
+  /** Whether scope `k` has a subscription under handle `h`. */
+  has(k: string, h: string): boolean {
+    return this.byScope.get(k)?.has(h) ?? false;
+  }
+
+  /** Scope `k`'s subscriptions. */
+  count(k: string): number {
+    return this.byScope.get(k)?.size ?? 0;
+  }
+
   dropScope(k: string): void {
     this.byScope.delete(k);
   }

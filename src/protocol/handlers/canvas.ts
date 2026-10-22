@@ -9,7 +9,7 @@ import { fromProgram, isReserved, sendError } from '../channel';
 import { DRAW_RECT_ROWS, MAX_CANVAS_SIZE } from '../limits';
 import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
-import { decimal, encodeBase64Utf8, text } from '../wire';
+import { decimal, encodeBase64Utf8, Message, text } from '../wire';
 
 /** What the handler needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
 export interface CanvasTerminal {
@@ -155,6 +155,15 @@ export class CanvasHandler implements Handler {
       case 'x': return this.transmit(msg, scope);
       case 'e': return this.channelEnded(msg, scope);
     }
+  }
+
+  /** A blob turned away by a limit (RFC 3.8) is answered as a refused blob, with be (RFC 9.9); the rest hear le. */
+  refused(msg: Message, scope: Scope): boolean {
+    if (msg.cmd !== 'bl') return false;
+    const name = text(msg.keys.get('n'));
+    const hash = text(msg.keys.get('h'));
+    if (scope.handshake && name && BLOB_NAME.test(name) && hash && BLOB_ID.test(hash)) this.refuseBlob(scope, name, hash);
+    return true;
   }
 
   scopeEnded(scope: Scope, _reason: EndReason): void {

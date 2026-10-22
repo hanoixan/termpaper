@@ -49,12 +49,11 @@ describe('MultipartAssembler', () => {
     expect(last.kind).toBe('dropped');
   });
 
-  it('gives blobs no timeout, and forgets an ended scope', () => {
+  it("forgets an ended scope's transfers, blobs included", () => {
     const m = new MultipartAssembler();
     m.add(parseBody('bl;k=1;v=0;n=a;p:AAAA')!, 0);
-    expect(m.nextDeadline()).toBeUndefined();
-    m.expire(1e9);
     m.dropScope('1');
+    expect(m.nextDeadline()).toBeUndefined();
     expect(m.add(parseBody('bl;k=1;v=0;n=a;h=1:BBBB')!, 1e9)).toEqual(
       expect.objectContaining({ kind: 'complete', message: expect.objectContaining({ payload: 'BBBB' }) }),
     );

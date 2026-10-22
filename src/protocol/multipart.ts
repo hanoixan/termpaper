@@ -1,4 +1,4 @@
-import { ASSEMBLED_BYTES, BLOB_BYTES, MAX_MESSAGE, PART_TIMEOUT_MS } from './limits';
+import { ASSEMBLED_BYTES, BLOB_BYTES, BLOB_PART_TIMEOUT_MS, MAX_MESSAGE, PART_TIMEOUT_MS, TRANSFERS_PER_PANE, TRANSFERS_PER_SCOPE } from './limits';
 import { inputWire, KeyValue, Message, OUTPUT_FRAME_BYTES } from './wire';
 
 /** Fixed limits (RFC 3.5, 3.8) and the multipart timeout (RFC 3.6), from limits.ts. */
@@ -22,19 +22,35 @@ interface Transfer {
   first: Message;
   chunks: string[];
   length: number;
-  deadline: number | null;
+  deadline: number;
+  /** A blob's decoded bytes so far, kept room for in the blob budget. */
+  reserved: number;
 }
 
+/** Room for blobs still arriving (RFC 3.8): the pane's blob cache. */
+export interface BlobRoom {
+  reserve(bytes: number): boolean;
+  unreserve(bytes: number): void;
+}
+
+/**
+ * `refused`: a limit of RFC 3.8 turned it away (too many transfers at once, or
+ * no room for a blob); `message` is its first part, whose keys say whom to tell.
+ */
 export type AddResult =
   | { kind: 'complete'; message: Message }
   | { kind: 'pending' }
-  | { kind: 'dropped'; reason: string };
+  | { kind: 'dropped'; reason: string }
+  | { kind: 'refused'; message: Message };
 
 export class MultipartAssembler {
   private transfers = new Map<string, Transfer>();
 
-  /** `frameBytes`: the framing around each part's body in the direction assembled (the terminal: output). */
-  constructor(private frameBytes = OUTPUT_FRAME_BYTES) {}
+  /**
+   * `frameBytes`: the framing around each part's body in the direction assembled (the terminal: output).
+   * `blobRoom`: where a blob's bytes are counted as they arrive; absent, they are not.
+   */
+  constructor(private frameBytes = OUTPUT_FRAME_BYTES, private blobRoom?: BlobRoom) {}
 
   /**
    * One part (RFC 3.6): `p` on every part but the last, `q` on every part but the first. A part
@@ -53,57 +69,90 @@ export class MultipartAssembler {
     const transfer = this.transfers.get(id);
     if (!continued) {
       // A first part, or a message in one part: whatever was incomplete is gone.
-      if (transfer) this.transfers.delete(id);
+      if (transfer) this.forget(id);
       if (!more) return { kind: 'complete', message: msg };
       if (!wholeQuads(chunk)) return { kind: 'dropped', reason: 'a part before the last is not whole Base64 quads' };
+      // Too many transfers at once, of the scope or of the pane: the new one is turned away (RFC 3.8).
+      if (this.transfers.size >= TRANSFERS_PER_PANE || this.count(msg.keys.get('k')) >= TRANSFERS_PER_SCOPE) {
+        return { kind: 'refused', message: msg };
+      }
       const keys = new Map(msg.keys);
       keys.delete('p');
-      this.transfers.set(id, {
-        first: { ...msg, keys },
-        chunks: [chunk],
-        length: chunk.length,
-        deadline: msg.cmd === 'bl' ? null : now + LIMITS.timeoutMs,
-      });
+      const started: Transfer = { first: { ...msg, keys }, chunks: [chunk], length: chunk.length, deadline: now + timeout(msg.cmd), reserved: 0 };
+      if (!this.reserve(started, chunk)) return { kind: 'refused', message: msg };
+      this.transfers.set(id, started);
       return { kind: 'pending' };
     }
     if (!transfer) return { kind: 'dropped', reason: 'a continuation with no message to continue' };
     if (more && !wholeQuads(chunk)) {
-      this.transfers.delete(id);
+      this.forget(id);
       return { kind: 'dropped', reason: 'a part before the last is not whole Base64 quads' };
     }
     transfer.chunks.push(chunk);
     transfer.length += chunk.length;
     const limit = transfer.first.cmd === 'bl' ? LIMITS.blob : LIMITS.assembled;
     if ((transfer.length * 3) / 4 > limit) {
-      this.transfers.delete(id);
+      this.forget(id);
       return { kind: 'dropped', reason: 'assembled message too large' };
     }
     if (more) {
-      if (transfer.deadline !== null) transfer.deadline = now + LIMITS.timeoutMs;
+      // A blob's bytes take room in the blob budget as they arrive (RFC 3.8): none left, it is turned away.
+      if (!this.reserve(transfer, chunk)) {
+        this.forget(id);
+        return { kind: 'refused', message: transfer.first };
+      }
+      transfer.deadline = now + timeout(transfer.first.cmd);
       return { kind: 'pending' };
     }
-    this.transfers.delete(id);
+    this.forget(id);
     return { kind: 'complete', message: { ...transfer.first, payload: transfer.chunks.join('') } };
   }
 
   expire(now: number): void {
-    for (const [id, t] of this.transfers) if (t.deadline !== null && t.deadline <= now) this.transfers.delete(id);
+    for (const [id, t] of this.transfers) if (t.deadline <= now) this.forget(id);
   }
 
   nextDeadline(): number | undefined {
     let next: number | undefined;
-    for (const t of this.transfers.values()) if (t.deadline !== null && (next === undefined || t.deadline < next)) next = t.deadline;
+    for (const t of this.transfers.values()) if (next === undefined || t.deadline < next) next = t.deadline;
     return next;
   }
 
   /** Forget every transfer of scope `k` (its blobs included). */
   dropScope(k: string): void {
-    for (const [id, t] of this.transfers) if (t.first.keys.get('k') === k) this.transfers.delete(id);
+    for (const [id, t] of this.transfers) if (t.first.keys.get('k') === k) this.forget(id);
   }
 
   clear(): void {
-    this.transfers.clear();
+    for (const id of [...this.transfers.keys()]) this.forget(id);
   }
+
+  private count(k: unknown): number {
+    let n = 0;
+    for (const t of this.transfers.values()) if (t.first.keys.get('k') === k) n++;
+    return n;
+  }
+
+  /** A blob's part: room for its decoded bytes. Other commands need none. */
+  private reserve(transfer: Transfer, chunk: string): boolean {
+    if (transfer.first.cmd !== 'bl' || !this.blobRoom) return true;
+    const bytes = Math.floor((chunk.length * 3) / 4);
+    if (!this.blobRoom.reserve(bytes)) return false;
+    transfer.reserved += bytes;
+    return true;
+  }
+
+  private forget(id: string): void {
+    const t = this.transfers.get(id);
+    if (!t) return;
+    this.transfers.delete(id);
+    if (t.reserved) this.blobRoom?.unreserve(t.reserved);
+  }
+}
+
+/** How long a transfer waits for its next part (RFC 3.6): a blob has no overall timeout, only a longer gap. */
+function timeout(cmd: string): number {
+  return cmd === 'bl' ? BLOB_PART_TIMEOUT_MS : LIMITS.timeoutMs;
 }
 
 function transferId(msg: Message, routing: readonly string[]): string {

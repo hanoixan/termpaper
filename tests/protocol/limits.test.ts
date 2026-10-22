@@ -1,0 +1,223 @@
+import { describe, expect, it, vi } from 'vitest';
+import { encodeBase62 } from '../../src/protocol/base62';
+import {
+  BLOB_PART_TIMEOUT_MS, SCOPES_PER_PANE, SUBSCRIPTIONS_PER_SCOPE, TRANSFERS_PER_PANE, TRANSFERS_PER_SCOPE,
+  X_BURST_SECONDS, X_BYTES_PER_SECOND, X_MESSAGES_PER_SECOND,
+} from '../../src/protocol/limits';
+import { WindowLivePages } from '../../src/protocol/live-pages';
+import { MultipartAssembler } from '../../src/protocol/multipart';
+import { Clock, DecodedMessage, Handler, PaneIO, PaneProtocol, scopeK } from '../../src/protocol/pane-protocol';
+import { countingShortIds, Scope } from '../../src/protocol/scopes';
+import { TokenBucket } from '../../src/protocol/x-rate';
+import { parseBody } from '../../src/protocol/wire';
+
+const enc = (s: string) => new TextEncoder().encode(s);
+const dec = (b: Uint8Array) => new TextDecoder().decode(b);
+const out = (body: string) => enc(`\x1b]1338;${body}\x07`);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+class FakeClock implements Clock {
+  t = 0;
+  private timers: { at: number; fn: () => void; id: number }[] = [];
+  private next = 1;
+  now() { return this.t; }
+  setTimer(fn: () => void, ms: number) { const id = this.next++; this.timers.push({ at: this.t + ms, fn, id }); return id; }
+  clearTimer(id: unknown) { this.timers = this.timers.filter((x) => x.id !== id); }
+  advance(to: number) {
+    this.t = to;
+    for (const due of this.timers.filter((x) => x.at <= to)) { this.clearTimer(due.id); due.fn(); }
+  }
+}
+
+function pane(window: WindowLivePages | null = null) {
+  const clock = new FakeClock();
+  const written: string[] = [];
+  const io: PaneIO = {
+    writeTerminal: () => {},
+    writePty: (d) => written.push(dec(d)),
+    metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 640, heightPx: 384 }),
+    requestFrame: () => {},
+    promptConsent: vi.fn(),
+  };
+  const p = new PaneProtocol(io, clock, 'y', countingShortIds(), window);
+  const replies = () => written.splice(0).map((w) => w.replace(/^\x011338;/, '').replace(/\x07$/, ''));
+  return { p, clock, replies };
+}
+
+function recorder(commands: string[], refused?: Handler['refused']) {
+  const seen: { cmd: string; k: string; data: string | null }[] = [];
+  const h: Handler = {
+    commands,
+    handle: (m: DecodedMessage, s: Scope) => { seen.push({ cmd: m.cmd, k: scopeK(s), data: m.data && dec(m.data) }); },
+    scopeEnded: () => {},
+    dispose: () => {},
+    refused,
+  };
+  return { h, seen };
+}
+
+/** A 6-character scope key, n in Base62. */
+const key = (n: number) => encodeBase62(n).padStart(6, '0');
+
+describe('scopes per pane (RFC 3.8)', () => {
+  it(`opens ${SCOPES_PER_PANE}, refuses a handshake past them with an sr without s, and ignores an output-only one`, () => {
+    const t = pane();
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    for (let n = 1; n <= SCOPES_PER_PANE; n++) t.p.feed(out(`sc;k=${key(n)}`));
+    t.p.feed(out(`sc;k=${key(100)};h`));
+    expect(t.replies()).toEqual([`sr;k=${key(100)};cs=y`]);
+    t.p.feed(out(`sc;k=${key(101)}`));
+    t.p.feed(out(`c;k=${key(101)};i=0;h=1:PGI+`));
+    expect(r.seen).toEqual([]);
+    // Opening a key again ends its scope first: it is not one more.
+    t.p.feed(out(`sc;k=${key(1)};h`));
+    expect(t.replies()).toEqual([`sr;k=${key(1)};s=1;cs=y`]);
+    // A scope that ends makes room.
+    t.p.feed(out(`sc;k=${key(2)};x`));
+    t.p.feed(out(`sc;k=${key(102)};h`));
+    expect(t.replies()).toEqual([`sr;k=${key(102)};s=2;cs=y`]);
+  });
+});
+
+describe('ms subscriptions per scope (RFC 3.8)', () => {
+  it(`keeps ${SUBSCRIPTIONS_PER_SCOPE}, and refuses a new handle past them with le`, () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    for (let n = 0; n < SUBSCRIPTIONS_PER_SCOPE; n++) t.p.feed(out(`ms;k=1;h=h${n};r`));
+    expect(t.replies()).toHaveLength(SUBSCRIPTIONS_PER_SCOPE);
+    t.p.feed(out('ms;k=1;h=extra;r'));
+    expect(t.replies()).toEqual(['le;k=1;c=ms;h=extra']);
+    // A handle already held changes its flags; a cancelled one makes room.
+    t.p.feed(out('ms;k=1;h=h0;c'));
+    expect(t.replies()).toEqual(['mr;h=h0;k=1;c=80']);
+    t.p.feed(out('ms;k=1;h=h1'));
+    t.p.feed(out('ms;k=1;h=extra;r'));
+    expect(t.replies()).toEqual(['mr;h=extra;k=1;r=24']);
+  });
+});
+
+describe('multipart transfers at once (RFC 3.8)', () => {
+  const first = (m: MultipartAssembler, body: string) => m.add(parseBody(body)!, 0);
+
+  it(`refuses a new transfer past ${TRANSFERS_PER_SCOPE} of one scope or ${TRANSFERS_PER_PANE} of the pane`, () => {
+    const m = new MultipartAssembler();
+    for (let i = 0; i < TRANSFERS_PER_SCOPE; i++) expect(first(m, `c;k=1;i=${i};h=1;p:AAAA`).kind).toBe('pending');
+    expect(first(m, 'c;k=1;i=9;h=1;p:AAAA')).toMatchObject({ kind: 'refused', message: { cmd: 'c' } });
+    // A message in one part is never refused, nor a first part that replaces its own transfer.
+    expect(first(m, 'c;k=1;i=9;h=1:AAAA').kind).toBe('complete');
+    expect(first(m, 'c;k=1;i=0;h=1;p:AAAA').kind).toBe('pending');
+    for (let k = 2; k <= 4; k++) for (let i = 0; i < TRANSFERS_PER_SCOPE; i++) first(m, `c;k=${k};i=${i};h=1;p:AAAA`);
+    expect(first(m, 'cv;k=5;v=0;w=1;h=1;p:AAAA').kind).toBe('refused');
+    m.dropScope('1');
+    expect(first(m, 'cv;k=5;v=0;w=1;h=1;p:AAAA').kind).toBe('pending');
+  });
+
+  it(`gives a blob no overall timeout, only ${BLOB_PART_TIMEOUT_MS / 1000} s between parts`, () => {
+    const m = new MultipartAssembler();
+    m.add(parseBody('bl;k=1;v=0;n=a;p:AAAA')!, 0);
+    expect(m.nextDeadline()).toBe(BLOB_PART_TIMEOUT_MS);
+    m.add(parseBody('bl;k=1;v=0;n=a;q;p:AAAA')!, 50_000);
+    m.expire(BLOB_PART_TIMEOUT_MS + 1);
+    expect(m.nextDeadline()).toBe(50_000 + BLOB_PART_TIMEOUT_MS);
+    m.expire(50_000 + BLOB_PART_TIMEOUT_MS);
+    expect(m.add(parseBody('bl;k=1;v=0;n=a;q:BBBB')!, 200_000).kind).toBe('dropped');
+  });
+
+  it('counts a blob\'s bytes against the blob budget as they arrive, and lets them go however it ends', () => {
+    let reserved = 0;
+    const room = { reserve: (n: number) => (reserved + n <= 6 ? ((reserved += n), true) : false), unreserve: (n: number) => { reserved -= n; } };
+    const m = new MultipartAssembler(undefined, room);
+    expect(m.add(parseBody('bl;k=1;v=0;n=a;p:AAAA')!, 0).kind).toBe('pending');
+    expect(reserved).toBe(3);
+    expect(m.add(parseBody('bl;k=1;v=0;n=b;p:AAAA')!, 0).kind).toBe('pending');
+    expect(m.add(parseBody('bl;k=1;v=0;n=b;q;p:AAAA')!, 0)).toMatchObject({ kind: 'refused', message: { cmd: 'bl' } });
+    expect(reserved).toBe(3);
+    expect(m.add(parseBody('bl;k=1;v=0;n=a;q:AAAA')!, 0).kind).toBe('complete');
+    expect(reserved).toBe(0);
+    m.add(parseBody('bl;k=1;v=0;n=c;p:AAAA')!, 0);
+    m.dropScope('1');
+    expect(reserved).toBe(0);
+    m.add(parseBody('bl;k=1;v=0;n=c;p:AAAA')!, 0);
+    m.expire(BLOB_PART_TIMEOUT_MS);
+    expect(reserved).toBe(0);
+    // Other commands are not blobs.
+    m.add(parseBody('c;k=1;i=0;h=1;p:AAAAAAAAAAAA')!, 0);
+    expect(reserved).toBe(0);
+  });
+
+  it('tells a handshake program its refused transfer with le, and a refused blob with its handler\'s be', () => {
+    const t = pane();
+    const blobs = vi.fn(() => true);
+    t.p.addHandler(recorder(['c']).h);
+    t.p.addHandler(recorder(['bl'], blobs).h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    for (let i = 0; i < TRANSFERS_PER_SCOPE; i++) t.p.feed(out(`c;k=1;i=${i};h=1;p:AAAA`));
+    t.p.feed(out('c;k=1;i=7;h=1;p:AAAA'));
+    expect(t.replies()).toEqual(['le;k=1;c=c;i=7']);
+    t.p.feed(out('bl;k=1;v=0;n=a;h=AAAAAAAAAAAAAAAAAAAAAA;p:AAAA'));
+    expect(t.replies()).toEqual([]);
+    expect(blobs).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'bl' }), t.p.scopes.find('1'));
+  });
+});
+
+describe('x from programs, per pane (RFC 3.8)', () => {
+  it('is 1000 messages and 8 MiB a second, in bursts of twice that', () => {
+    expect([X_MESSAGES_PER_SECOND, X_BYTES_PER_SECOND, X_BURST_SECONDS]).toEqual([1000, 8 * 1024 * 1024, 2]);
+  });
+
+  it('a token bucket: what it holds goes at once, then the wait until it refills', () => {
+    const b = new TokenBucket(1000, 2000, 0);
+    expect(b.take(2000, 0)).toBe(0);
+    expect(b.take(1, 0)).toBe(1);
+    expect(b.take(1, 1)).toBe(1);
+    expect(b.take(1, 10)).toBe(0);
+    expect(b.take(5000, 10_000)).toBe(3000);
+  });
+
+  it('past the burst, holds the pane\'s stream (its acknowledgements with it) until the bucket refills; nothing is dropped', async () => {
+    const t = pane();
+    const r = recorder(['x:v']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    const burst = X_MESSAGES_PER_SECOND * X_BURST_SECONDS;
+    for (let n = 0; n <= burst; n++) t.p.feed(out('x;k=1;v=0:e30='));
+    const parsed = vi.fn();
+    t.p.afterFeed(parsed);
+    await tick();
+    expect(r.seen).toHaveLength(burst);
+    expect(parsed).not.toHaveBeenCalled();
+    t.clock.advance(1);
+    await tick();
+    expect(r.seen).toHaveLength(burst + 1);
+    expect(parsed).toHaveBeenCalled();
+  });
+
+  it('a handler that returns a promise holds the stream until it settles', async () => {
+    const t = pane();
+    let release!: () => void;
+    t.p.addHandler({ commands: ['c'], handle: () => new Promise<void>((r) => { release = r; }), scopeEnded: () => {}, dispose: () => {} });
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.feed(out('c;k=AAAAAA;i=0;h=1:PGI+'));
+    const parsed = vi.fn();
+    t.p.afterFeed(parsed);
+    await tick();
+    expect(parsed).not.toHaveBeenCalled();
+    release();
+    await tick();
+    expect(parsed).toHaveBeenCalled();
+  });
+});
+
+describe('the pane\'s live pages (RFC 3.8)', () => {
+  it('are one ledger for every handler, in the window\'s total until the pane is disposed', () => {
+    const win = new WindowLivePages();
+    const t = pane(win);
+    t.p.pages.add({ scope: {}, end: () => {} });
+    expect(win.size).toBe(1);
+    t.p.dispose();
+    expect(win.size).toBe(0);
+  });
+});

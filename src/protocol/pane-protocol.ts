@@ -2,11 +2,13 @@ import { BLOB_ID, BlobCache } from '../canvas/blob-cache';
 import { base62Pattern } from './base62';
 import { fnvHex } from './fnv';
 import { metadataValues, PaneMetrics, requestedFlags, Subscriptions } from './metadata';
+import { SUBSCRIPTIONS_PER_SCOPE, X_BURST_SECONDS, X_BYTES_PER_SECOND, X_MESSAGES_PER_SECOND } from './limits';
 import { PaneLivePages, Viewport, WindowLivePages, windowLivePages } from './live-pages';
 import { inputParts, LIMITS, MultipartAssembler } from './multipart';
 import { Consent, EndReason, Scope, ScopeRegistry, SHORT_ID, ShortIdSource } from './scopes';
 import { OscParser, ParsedSegment } from './stream';
-import { decodeBase64, encodeInput, gunzip, KeyValue, Message, parseBody, text } from './wire';
+import { decimal, decodeBase64, encodeInput, gunzip, KeyValue, Message, parseBody, text } from './wire';
+import { TokenBucket } from './x-rate';
 
 export interface Clock {
   now(): number;
@@ -47,6 +49,8 @@ export interface Handler {
   readonly commands: readonly string[];
   /** A promise holds the pane's stream (its output and later messages) until it settles: backpressure (RFC 3.8). */
   handle(msg: DecodedMessage, scope: Scope): Promise<void> | void;
+  /** A multipart message of the handler's turned away by a limit (RFC 3.8): true when it answered; else the program hears le. */
+  refused?(msg: Message, scope: Scope): boolean;
   scopeEnded(scope: Scope, reason: EndReason): void;
   dispose(): void;
 }
@@ -94,7 +98,8 @@ export class PaneProtocol implements HandlerContext {
   /** Live canvases and content, under the limits of RFC 3.8; the window's panes share a total. */
   readonly pages: PaneLivePages;
   private parser = new OscParser();
-  private multipart = new MultipartAssembler();
+  /** Blobs still arriving take room in the blob cache (RFC 3.8). */
+  private multipart = new MultipartAssembler(undefined, this.blobs);
   private subs = new Subscriptions();
   private handlers = new Map<string, Handler>();
   private chain: Promise<void> | null = null;
@@ -106,6 +111,9 @@ export class PaneProtocol implements HandlerContext {
   /** The pane is y because the user pressed Allow, not only because of the setting. */
   private allowedByUser = false;
   private disposed = false;
+  /** `x` from programs, by messages and by bytes (RFC 3.8). */
+  private readonly xMessages: TokenBucket;
+  private readonly xBytes: TokenBucket;
 
   /** `shortIds`: random (RFC 6.3) unless a test passes its own. `window`: the window's live pages (this window's by default). */
   constructor(
@@ -117,6 +125,9 @@ export class PaneProtocol implements HandlerContext {
   ) {
     this.scopes = new ScopeRegistry(consent, (scope, reason) => this.scopeEnded(scope, reason), shortIds);
     this.pages = new PaneLivePages({ clock, window, viewport: () => this.io.viewport?.() ?? null });
+    const now = clock.now();
+    this.xMessages = new TokenBucket(X_MESSAGES_PER_SECOND, X_MESSAGES_PER_SECOND * X_BURST_SECONDS, now);
+    this.xBytes = new TokenBucket(X_BYTES_PER_SECOND, X_BYTES_PER_SECOND * X_BURST_SECONDS, now);
   }
 
   addHandler(handler: Handler): void {
@@ -307,8 +318,23 @@ export class PaneProtocol implements HandlerContext {
     if (DISPLAY.has(msg.cmd) && this.scopes.consent !== 'y') return;
     const handler = this.handlers.get(dispatchKey(msg));
     if (!handler) return;
-    const result = this.multipart.add(msg, now);
+    if (msg.cmd === 'x') {
+      // Past the x rate, the stream waits (and with it the pane's acknowledgements, so the PTY is read
+      // more slowly) until the buckets refill: the program is slowed, and nothing is dropped (RFC 3.8).
+      const wait = Math.max(this.xMessages.take(1, now), this.xBytes.take(msg.body.length, now));
+      if (wait > 0) {
+        return new Promise<void>((resolve) => this.clock.setTimer(resolve, wait)).then(() => {
+          if (!this.disposed && this.scopes.find(k) === scope) return this.assemble(msg, scope, handler, k);
+        });
+      }
+    }
+    return this.assemble(msg, scope, handler, k);
+  }
+
+  private assemble(msg: Message, scope: Scope, handler: Handler, k: string): Promise<void> | void {
+    const result = this.multipart.add(msg, this.clock.now());
     this.schedule();
+    if (result.kind === 'refused') return this.refuse(result.message, scope, handler);
     if (result.kind !== 'complete') return;
     const complete = result.message;
     if (complete.payload === null) return handler.handle({ ...complete, data: null }, scope);
@@ -320,6 +346,20 @@ export class PaneProtocol implements HandlerContext {
     return gunzip(bytes, limit).then((data) => {
       if (!this.disposed && this.scopes.find(k) === scope) return handler.handle({ ...complete, data }, scope);
     });
+  }
+
+  /**
+   * A transfer turned away by a limit (RFC 3.8): a blob's handler answers (be), anything else hears le with the
+   * command and its id. Only a live handshake scope is told (send).
+   */
+  private refuse(msg: Message, scope: Scope, handler: Handler): void {
+    if (handler.refused?.(msg, scope)) return;
+    const keys: [string, KeyValue][] = [['k', scopeK(scope)], ['c', msg.cmd]];
+    for (const key of ['i', 'v']) {
+      const id = decimal(msg.keys.get(key), 0, 65535);
+      if (id !== undefined) keys.push([key, String(id)]);
+    }
+    this.send('le', keys, null, scope);
   }
 
   private scopeCommand(msg: Message, now: number): void {
@@ -383,7 +423,13 @@ export class PaneProtocol implements HandlerContext {
   private subscribe(msg: Message, scope: Scope): void {
     const h = text(msg.keys.get('h'));
     if (h === undefined || !HANDLE.test(h) || !scope.handshake) return;
-    const values = this.subs.set(scope.short!, h, requestedFlags(msg.keys), this.io.metrics(), this.scopes.consent);
+    const flags = requestedFlags(msg.keys);
+    // A new handle past the scope's subscriptions is refused (RFC 3.8).
+    if (flags.length && !this.subs.has(scope.short!, h) && this.subs.count(scope.short!) >= SUBSCRIPTIONS_PER_SCOPE) {
+      this.send('le', [['k', scope.short!], ['c', 'ms'], ['h', h]], null, scope);
+      return;
+    }
+    const values = this.subs.set(scope.short!, h, flags, this.io.metrics(), this.scopes.consent);
     if (values) this.send('mr', [['h', h], ['k', scope.short!], ...values], null, scope);
   }
 
