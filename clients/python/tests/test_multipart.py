@@ -15,17 +15,27 @@ CASES = json.loads((FIXTURES / "multipart.json").read_text(encoding="utf-8"))
 HEAVY = os.environ.get("TERMPAPER_FUZZ") == "heavy"
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda c: c["name"])
+def expand(pieces):
+    """Text, or a list of text and {repeat, count} runs."""
+    if pieces is None or isinstance(pieces, str):
+        return pieces
+    return "".join(p if isinstance(p, str) else p["repeat"] * p["count"] for p in pieces)
+
+
+# The client assembles input: every case but those bounded by the output direction's framing.
+@pytest.mark.parametrize("case", [c for c in CASES if c.get("direction") != "output"], ids=lambda c: c["name"])
 def test_multipart_vectors(case):
     a = PartAssembler()
     done = []
     for step in case["steps"]:
-        cmd, keys, payload = parse(step["body"])
-        whole = a.add(cmd, keys, payload, step["at"], len(step["body"]))
+        text = expand(step["body"])
+        cmd, keys, payload = parse(text)
+        whole = a.add(cmd, keys, payload, step["at"], len(text))
         if whole is not None:
             done.append({"cmd": whole[0], "keys": whole[1], "payload": whole[2]})
-    assert done == case["complete"]
-    assert all(list(d["keys"]) == list(c["keys"]) for d, c in zip(done, case["complete"]))
+    want = [{**m, "payload": expand(m["payload"])} for m in case["complete"]]
+    assert done == want
+    assert all(list(d["keys"]) == list(c["keys"]) for d, c in zip(done, want))
 
 
 def test_bodies_mark_first_middle_and_last_parts():

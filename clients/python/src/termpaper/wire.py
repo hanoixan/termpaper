@@ -90,6 +90,8 @@ def parse(text: str) -> tuple[str, dict[str, str | bool], str | None] | None:
 
 
 MAX_FRAME = 65536  # RFC 3.5: the longest message, header and terminator included
+IN_START = "\x011338;"
+IN_FRAMING = len(IN_START) + len(BEL)  # what frames an input body (SOH 1338; ... BEL): 7 bytes
 ASSEMBLED_LIMIT = 10 * 1024 * 1024  # RFC 3.5: decoded bytes of an assembled message (a blob's is larger)
 BLOB_LIMIT = 256 * 1024 * 1024
 PART_TIMEOUT_MS = 10_000
@@ -108,7 +110,7 @@ class PartAssembler:
 
     def add(self, cmd: str, keys: dict, payload: str | None, now_ms: float, body_length: int = 0):
         """(cmd, keys, payload) once a message is whole, else None."""
-        if body_length + 8 > MAX_FRAME:
+        if body_length + IN_FRAMING > MAX_FRAME:
             return None
         self._expire(now_ms)
         routing = ROUTING.get(cmd)

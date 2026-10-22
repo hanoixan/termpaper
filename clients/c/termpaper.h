@@ -1742,6 +1742,7 @@ static char *tp__assemble(tp__parts *a, const char *body, double now) {
     size_t r;
     int n, more, cont, found = -1;
     if (!copy) return NULL;
+    if (strlen(body) > TP_MAX_BODY) { free(copy); return NULL; }  /* longer than a message (RFC 3.5) */
     n = termpaper_parse(copy, &cmd, kv, TP_MAX_KVS, &payload);
     if (n < 0) { free(copy); return tp__strdup(body); }
     for (r = 0; r < sizeof routing / sizeof routing[0]; r++) if (strcmp(cmd, routing[r][0]) == 0) keys = routing[r] + 1;

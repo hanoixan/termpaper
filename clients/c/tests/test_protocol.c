@@ -1096,16 +1096,23 @@ static void test_long_keys(void) {
 static void test_multipart_vectors(void) {
     for (size_t i = 0; i < COUNT(MULTIPART); i++) {
         tp__parts parts;
-        char got[1024] = "";
+        char *got = (char *)calloc(1, 1);
+        size_t len = 0;
         memset(&parts, 0, sizeof parts);
-        for (int s = 0; s < MULTIPART[i].n; s++) {
+        for (int s = 0; got && s < MULTIPART[i].n; s++) {
             char *whole = tp__assemble(&parts, MULTIPART[i].bodies[s], MULTIPART[i].at[s]);
+            char *grown;
             if (!whole) continue;
-            if (got[0]) strncat(got, "\n", sizeof got - strlen(got) - 1);
-            strncat(got, whole, sizeof got - strlen(got) - 1);
+            grown = (char *)realloc(got, len + strlen(whole) + 2);
+            if (grown) {
+                got = grown;
+                len += (size_t)sprintf(got + len, "%s%s", len ? "\n" : "", whole);
+            }
             free(whole);
         }
-        CHECK(strcmp(got, MULTIPART[i].complete) == 0, "multipart: %s: got \"%s\", want \"%s\"", MULTIPART[i].name, got, MULTIPART[i].complete);
+        CHECK(got && strcmp(got, MULTIPART[i].complete) == 0, "multipart: %s: got %lu bytes \"%.200s\", want %lu bytes \"%.200s\"",
+              MULTIPART[i].name, (unsigned long)len, got ? got : "", (unsigned long)strlen(MULTIPART[i].complete), MULTIPART[i].complete);
+        free(got);
         tp__parts_clear(&parts);
     }
 }

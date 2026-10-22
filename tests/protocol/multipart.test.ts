@@ -1,23 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { LIMITS, MultipartAssembler } from '../../src/protocol/multipart';
+import { INPUT_FRAME_BYTES, LIMITS, MultipartAssembler } from '../../src/protocol/multipart';
 import { Message, parseBody } from '../../src/protocol/wire';
 import { fuzzCases, int, rng } from './fuzz';
 import { loadVectors } from './vectors';
 
+/** Text, or a list of text and {repeat, count} runs (a long body). */
+type Pieces = string | (string | { repeat: string; count: number })[];
+
 interface Case {
   name: string;
-  steps: { at: number; body: string }[];
-  complete: { cmd: string; keys: Record<string, string | true>; payload: string | null }[];
+  /** Which direction's framing bounds the parts; absent, either. */
+  direction?: 'input' | 'output';
+  steps: { at: number; body: Pieces }[];
+  complete: { cmd: string; keys: Record<string, string | true>; payload: Pieces | null }[];
 }
+
+const expand = (p: Pieces): string => (typeof p === 'string' ? p : p.map((x) => (typeof x === 'string' ? x : x.repeat.repeat(x.count))).join(''));
 
 const cases = loadVectors<Case[]>('multipart');
 
 function run(c: Case) {
-  const m = new MultipartAssembler();
+  const m = c.direction === 'input' ? new MultipartAssembler(INPUT_FRAME_BYTES) : new MultipartAssembler();
   const done: Message[] = [];
   for (const step of c.steps) {
     m.expire(step.at);
-    const r = m.add(parseBody(step.body)!, step.at);
+    const r = m.add(parseBody(expand(step.body))!, step.at);
     if (r.kind === 'complete') done.push(r.message);
   }
   return done.map((d) => ({ cmd: d.cmd, keys: Object.fromEntries(d.keys), payload: d.payload }));
@@ -25,7 +32,7 @@ function run(c: Case) {
 
 describe('MultipartAssembler', () => {
   it.each(cases)('$name', (c) => {
-    expect(run(c)).toEqual(c.complete);
+    expect(run(c)).toEqual(c.complete.map((m) => ({ ...m, payload: m.payload === null ? null : expand(m.payload) })));
   });
 
   it('drops a part larger than the per-message limit', () => {

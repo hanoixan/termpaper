@@ -8,8 +8,10 @@ export const LIMITS = {
   timeoutMs: 10_000,
 } as const;
 
-/** Header ("ESC ] 1338 ;", 7 bytes) and terminator (1 byte) around a body. */
-const FRAME_BYTES = 8;
+/** What frames a body (RFC 2.7, 3.5): header and terminator. Output: ESC ] 1338 ; ... BEL (a message
+ * ended by ESC \ is one byte longer, and the output parser drops it at the limit). Input: SOH 1338; ... BEL. */
+export const OUTPUT_FRAME_BYTES = '\x1b]1338;'.length + 1;
+export const INPUT_FRAME_BYTES = '\x011338;'.length + 1;
 
 const ROUTING: Record<string, readonly string[]> = {
   c: ['i'],
@@ -33,6 +35,9 @@ export type AddResult =
 export class MultipartAssembler {
   private transfers = new Map<string, Transfer>();
 
+  /** `frameBytes`: the framing around each part's body in the direction assembled (the terminal: output). */
+  constructor(private frameBytes = OUTPUT_FRAME_BYTES) {}
+
   /**
    * One part (RFC 3.6): `p` on every part but the last, `q` on every part but the first. A part
    * without `q` discards an incomplete message of the same command, `k` and routing keys; a part with
@@ -40,7 +45,7 @@ export class MultipartAssembler {
    * unpadded, or the message is dropped. The first part's keys are the message's.
    */
   add(msg: Message, now: number): AddResult {
-    if (msg.body.length + FRAME_BYTES > LIMITS.part) return { kind: 'dropped', reason: 'message too large' };
+    if (msg.body.length + this.frameBytes > LIMITS.part) return { kind: 'dropped', reason: 'message too large' };
     const routing = ROUTING[msg.cmd];
     if (!routing) return { kind: 'complete', message: msg };
     const id = transferId(msg, routing);

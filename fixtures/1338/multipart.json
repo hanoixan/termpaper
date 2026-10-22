@@ -2,107 +2,145 @@
   {
     "name": "two parts",
     "steps": [
-      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
-      { "at": 5, "body": "c;k=1;i=0;q:aGk8L2I+" }
+      {"at": 0, "body": "c;k=1;i=0;h=2;p:PGI+"},
+      {"at": 5, "body": "c;k=1;i=0;q:aGk8L2I+"}
     ],
-    "complete": [{ "cmd": "c", "keys": { "k": "1", "i": "0", "h": "2" }, "payload": "PGI+aGk8L2I+" }]
+    "complete": [{"cmd": "c", "keys": {"k": "1", "i": "0", "h": "2"}, "payload": "PGI+aGk8L2I+"}]
   },
   {
     "name": "three parts, padding in the last",
     "steps": [
-      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
-      { "at": 1, "body": "c;k=1;i=0;q;p:aGk8" },
-      { "at": 2, "body": "c;k=1;i=0;q:L2I+IQ==" }
+      {"at": 0, "body": "c;k=1;i=0;h=2;p:PGI+"},
+      {"at": 1, "body": "c;k=1;i=0;q;p:aGk8"},
+      {"at": 2, "body": "c;k=1;i=0;q:L2I+IQ=="}
     ],
-    "complete": [{ "cmd": "c", "keys": { "k": "1", "i": "0", "h": "2" }, "payload": "PGI+aGk8L2I+IQ==" }]
+    "complete": [{"cmd": "c", "keys": {"k": "1", "i": "0", "h": "2"}, "payload": "PGI+aGk8L2I+IQ=="}]
   },
   {
     "name": "interleaved by k",
     "steps": [
-      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
-      { "at": 1, "body": "c;k=2;i=0;h=3;p:PGk+" },
-      { "at": 2, "body": "c;k=2;i=0;q:aGk8L2k+" },
-      { "at": 3, "body": "c;k=1;i=0;q:aGk8L2I+" }
+      {"at": 0, "body": "c;k=1;i=0;h=2;p:PGI+"},
+      {"at": 1, "body": "c;k=2;i=0;h=3;p:PGk+"},
+      {"at": 2, "body": "c;k=2;i=0;q:aGk8L2k+"},
+      {"at": 3, "body": "c;k=1;i=0;q:aGk8L2I+"}
     ],
     "complete": [
-      { "cmd": "c", "keys": { "k": "2", "i": "0", "h": "3" }, "payload": "PGk+aGk8L2k+" },
-      { "cmd": "c", "keys": { "k": "1", "i": "0", "h": "2" }, "payload": "PGI+aGk8L2I+" }
+      {"cmd": "c", "keys": {"k": "2", "i": "0", "h": "3"}, "payload": "PGk+aGk8L2k+"},
+      {"cmd": "c", "keys": {"k": "1", "i": "0", "h": "2"}, "payload": "PGI+aGk8L2I+"}
     ]
   },
   {
     "name": "keys on later parts are ignored: the first part's keys win",
     "steps": [
-      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
-      { "at": 1, "body": "c;k=1;i=0;h=9;z;q:aGk8L2I+" }
+      {"at": 0, "body": "c;k=1;i=0;h=2;p:PGI+"},
+      {"at": 1, "body": "c;k=1;i=0;h=9;z;q:aGk8L2I+"}
     ],
-    "complete": [{ "cmd": "c", "keys": { "k": "1", "i": "0", "h": "2" }, "payload": "PGI+aGk8L2I+" }]
+    "complete": [{"cmd": "c", "keys": {"k": "1", "i": "0", "h": "2"}, "payload": "PGI+aGk8L2I+"}]
   },
   {
     "name": "a message in one part, in the middle of a transfer, is a message of its own and discards the transfer",
     "steps": [
-      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
-      { "at": 1, "body": "c;k=1;i=0;h=3:aGk8L2k+" },
-      { "at": 2, "body": "c;k=1;i=0;q:aGk8L2I+" }
+      {"at": 0, "body": "c;k=1;i=0;h=2;p:PGI+"},
+      {"at": 1, "body": "c;k=1;i=0;h=3:aGk8L2k+"},
+      {"at": 2, "body": "c;k=1;i=0;q:aGk8L2I+"}
     ],
-    "complete": [{ "cmd": "c", "keys": { "k": "1", "i": "0", "h": "3" }, "payload": "aGk8L2k+" }]
+    "complete": [{"cmd": "c", "keys": {"k": "1", "i": "0", "h": "3"}, "payload": "aGk8L2k+"}]
   },
   {
     "name": "a new first part discards the incomplete message",
     "steps": [
-      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
-      { "at": 1, "body": "c;k=1;i=0;h=3;p:PGk+" },
-      { "at": 2, "body": "c;k=1;i=0;q:aGk8L2k+" }
+      {"at": 0, "body": "c;k=1;i=0;h=2;p:PGI+"},
+      {"at": 1, "body": "c;k=1;i=0;h=3;p:PGk+"},
+      {"at": 2, "body": "c;k=1;i=0;q:aGk8L2k+"}
     ],
-    "complete": [{ "cmd": "c", "keys": { "k": "1", "i": "0", "h": "3" }, "payload": "PGk+aGk8L2k+" }]
+    "complete": [{"cmd": "c", "keys": {"k": "1", "i": "0", "h": "3"}, "payload": "PGk+aGk8L2k+"}]
   },
   {
     "name": "a continuation with nothing to continue is ignored",
     "steps": [
-      { "at": 0, "body": "c;k=1;i=0;q:aGk8L2I+" },
-      { "at": 1, "body": "c;k=1;i=0;q;p:aGk8" }
+      {"at": 0, "body": "c;k=1;i=0;q:aGk8L2I+"},
+      {"at": 1, "body": "c;k=1;i=0;q;p:aGk8"}
     ],
     "complete": []
   },
   {
     "name": "padding before the last part: the message is dropped, and its later parts ignored",
     "steps": [
-      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI=" },
-      { "at": 1, "body": "c;k=1;i=0;q:aGk8L2I+" }
+      {"at": 0, "body": "c;k=1;i=0;h=2;p:PGI="},
+      {"at": 1, "body": "c;k=1;i=0;q:aGk8L2I+"}
     ],
     "complete": []
   },
   {
     "name": "a part before the last that is not a multiple of 4 characters drops the message",
     "steps": [
-      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
-      { "at": 1, "body": "c;k=1;i=0;q;p:aGk" },
-      { "at": 2, "body": "c;k=1;i=0;q:8L2I+" }
+      {"at": 0, "body": "c;k=1;i=0;h=2;p:PGI+"},
+      {"at": 1, "body": "c;k=1;i=0;q;p:aGk"},
+      {"at": 2, "body": "c;k=1;i=0;q:8L2I+"}
     ],
     "complete": []
   },
   {
     "name": "timeout discards the incomplete message, and its last part is ignored",
     "steps": [
-      { "at": 0, "body": "c;k=1;i=0;h=2;p:PGI+" },
-      { "at": 10001, "body": "c;k=1;i=0;q:aGk8L2I+" }
+      {"at": 0, "body": "c;k=1;i=0;h=2;p:PGI+"},
+      {"at": 10001, "body": "c;k=1;i=0;q:aGk8L2I+"}
     ],
     "complete": []
   },
   {
     "name": "input direction: x in parts, routed by i",
     "steps": [
-      { "at": 0, "body": "x;k=Ab1;i=3;p:eyJu" },
-      { "at": 0, "body": "x;k=Ab1;v=3:e30=" },
-      { "at": 0, "body": "x;k=Ab1;i=3;q:YW1lIjoiYSJ9" }
+      {"at": 0, "body": "x;k=Ab1;i=3;p:eyJu"},
+      {"at": 0, "body": "x;k=Ab1;v=3:e30="},
+      {"at": 0, "body": "x;k=Ab1;i=3;q:YW1lIjoiYSJ9"}
     ],
     "complete": [
-      { "cmd": "x", "keys": { "k": "Ab1", "v": "3" }, "payload": "e30=" },
-      { "cmd": "x", "keys": { "k": "Ab1", "i": "3" }, "payload": "eyJuYW1lIjoiYSJ9" }
+      {"cmd": "x", "keys": {"k": "Ab1", "v": "3"}, "payload": "e30="},
+      {"cmd": "x", "keys": {"k": "Ab1", "i": "3"}, "payload": "eyJuYW1lIjoiYSJ9"}
     ]
   },
   {
+    "name": "input direction: a part of exactly 65,536 bytes (SOH 1338; and BEL are 7) is accepted",
+    "direction": "input",
+    "steps": [
+      {"at": 0, "body": ["x;k=Ab;i=3;p:", {"repeat": "A", "count": 65516}]},
+      {"at": 0, "body": "x;k=Ab;i=3;q:QQ=="}
+    ],
+    "complete": [{"cmd": "x", "keys": {"k": "Ab", "i": "3"}, "payload": [{"repeat": "A", "count": 65516}, "QQ=="]}]
+  },
+  {
+    "name": "input direction: a part of 65,540 bytes is dropped, and the transfer with it",
+    "direction": "input",
+    "steps": [
+      {"at": 0, "body": ["x;k=Ab;i=3;p:", {"repeat": "A", "count": 65520}]},
+      {"at": 0, "body": "x;k=Ab;i=3;q:QQ=="}
+    ],
+    "complete": []
+  },
+  {
+    "name": "output direction: a part of exactly 65,536 bytes (ESC ] 1338; and BEL are 8) is accepted",
+    "direction": "output",
+    "steps": [
+      {"at": 0, "body": ["c;k=1;i=0;h=2;p:", {"repeat": "A", "count": 65512}]},
+      {"at": 0, "body": "c;k=1;i=0;q:QQ=="}
+    ],
+    "complete": [{"cmd": "c", "keys": {"k": "1", "i": "0", "h": "2"}, "payload": [{"repeat": "A", "count": 65512}, "QQ=="]}]
+  },
+  {
+    "name": "output direction: a part of 65,540 bytes is dropped, and the transfer with it",
+    "direction": "output",
+    "steps": [
+      {"at": 0, "body": ["c;k=1;i=0;h=2;p:", {"repeat": "A", "count": 65516}]},
+      {"at": 0, "body": "c;k=1;i=0;q:QQ=="}
+    ],
+    "complete": []
+  },
+  {
     "name": "commands without routing keys pass through",
-    "steps": [{ "at": 0, "body": "hb;k=1" }],
-    "complete": [{ "cmd": "hb", "keys": { "k": "1" }, "payload": null }]
+    "steps": [
+      {"at": 0, "body": "hb;k=1"}
+    ],
+    "complete": [{"cmd": "hb", "keys": {"k": "1"}, "payload": null}]
   }
 ]
