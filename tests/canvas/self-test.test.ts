@@ -29,32 +29,41 @@ describe('runScenes', () => {
     expect((await runScenes([])).passed).toBe(false);
   });
 
-  it('skips the scenes that send real input unless asked, reporting them as skipped, not failed', async () => {
-    const ran: string[] = [];
-    const scene = (name: string, realInput?: boolean): Scene =>
-      ({ name, realInput, run: async () => { ran.push(name); return { name, passed: true, detail: '' }; } });
-    const r = await runScenes([scene('ok'), scene('clicks', true)]);
-    expect(ran).toEqual(['ok']);
-    expect(r.passed).toBe(true);
-    expect(r.results[1]).toEqual({ name: 'clicks', passed: true, skipped: true, detail: 'skipped: it sends real input and takes the focus (--real-input runs it)' });
-    ran.length = 0;
-    expect((await runScenes([scene('ok'), scene('clicks', true)], 1000, true)).results[1]).toEqual({ name: 'clicks', passed: true, detail: '' });
-    expect(ran).toEqual(['ok', 'clicks']);
-    // Nothing run is no pass.
-    expect((await runScenes([scene('clicks', true)])).passed).toBe(false);
+  it('gives a scene its own time limit when it names one', async () => {
+    const slow: Scene = { name: 'slow', timeoutMs: 200, run: () => new Promise((r) => setTimeout(() => r({ name: 'slow', passed: true, detail: '' }), 60)) };
+    const r = await runScenes([slow], 20);
+    expect(r.results).toEqual([{ name: 'slow', passed: true, detail: '' }]);
+  });
+
+  it('fails a passing scene when the check after it finds something wrong (the foreground moved)', async () => {
+    const ok = (name: string): Scene => ({ name, run: async () => ({ name, passed: true, detail: 'fine' }) });
+    const checked: string[] = [];
+    const r = await runScenes([ok('a'), ok('b')], 1000, async (name) => {
+      checked.push(name);
+      return name === 'b' ? 'the foreground became Termpaper' : null;
+    });
+    expect(checked).toEqual(['a', 'b']);
+    expect(r.passed).toBe(false);
+    expect(r.results[0]).toEqual({ name: 'a', passed: true, detail: 'fine' });
+    expect(r.results[1]).toEqual({ name: 'b', passed: false, detail: 'fine; the foreground became Termpaper' });
+  });
+
+  it('reports a scene that skips itself as skipped, and a run of nothing but skips as no pass', async () => {
+    const skip: Scene = { name: 'wsl', run: async () => ({ name: 'wsl', passed: true, skipped: true, detail: 'skipped: no WSL' }) };
+    const ok: Scene = { name: 'ok', run: async () => ({ name: 'ok', passed: true, detail: '' }) };
+    expect((await runScenes([ok, skip])).passed).toBe(true);
+    expect((await runScenes([skip])).passed).toBe(false);
   });
 });
 
 describe('SUITES', () => {
-  it('marks every scene that sends real input (it takes the focus) as needing it', async () => {
-    const real = SUITES.canvas.filter((s) => s.realInput).map((s) => s.name).sort();
-    expect(real).toEqual(['audioBlocked', 'audioUnlock', 'pointerInput']);
-    // And no other scene's file calls the commands that send it.
+  it('sends no OS input: the input scenes use trusted DevTools input, and no scene needs --real-input', async () => {
     const dir = resolve(__dirname, '../../src/canvas/self-test');
-    for (const file of ['audio.ts', 'pointer.ts']) expect(readFileSync(resolve(dir, file), 'utf8')).toMatch(/self_test_(click|escape)/);
     const { readdirSync } = await import('node:fs');
-    const others = readdirSync(dir).filter((f) => f.endsWith('.ts') && !['audio.ts', 'pointer.ts', 'index.ts'].includes(f));
-    for (const file of others) expect(readFileSync(resolve(dir, file), 'utf8')).not.toMatch(/self_test_(click|escape)/);
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
+      expect([file, /self_test_(click|escape)|realInput/.test(readFileSync(resolve(dir, file), 'utf8'))]).toEqual([file, false]);
+    }
+    for (const file of ['audio.ts', 'pointer.ts']) expect(readFileSync(resolve(dir, file), 'utf8')).toMatch(/harness\/input/);
   });
 
   it("includes the examples' scenes (canvas examples spec 7.3)", () => {
@@ -148,7 +157,10 @@ describe('runSelfTest and content policy violations', () => {
     vi.resetModules();
     const calls: { report: string; passed: boolean }[] = [];
     vi.doMock('@tauri-apps/api/core', () => ({
-      invoke: async (_cmd: string, args: { report: string; passed: boolean }) => { calls.push(args); },
+      invoke: async (cmd: string, args: { report: string; passed: boolean }) => {
+        if (cmd === 'finish_self_test') calls.push(args);
+        else return { hwnd: 1, pid: 1, title: 'another app', ours: false };
+      },
     }));
     vi.doMock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ destroy: async () => {} }) }));
     const mod = await import('../../src/canvas/self-test/index');

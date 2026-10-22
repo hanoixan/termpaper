@@ -1,0 +1,411 @@
+//! The self-test harness (`--self-test`): the scratch profile a run keeps all
+//! its state in, and the commands that drive the app the way a user would.
+//!
+//! Input goes through WebView2's DevTools protocol (`selftest_cdp`): trusted
+//! keys, clicks, drags and drops delivered inside the renderer, with no OS
+//! input, so the run never moves the user's mouse, keyboard or focus. Windows
+//! are shown, minimized and moved only with the non-activating calls.
+//!
+//! The commands exist only in a `--self-test` run: lib.rs registers them in a
+//! second handler that a command reaches only then (`routes_to_self_test`),
+//! and each one checks again (`require`). Pages never reach them either way:
+//! Tauri's IPC script, and the invoke key every call must carry, are given to
+//! the app's own top frame only, and content frames are sandboxed with
+//! `connect-src 'none'`.
+
+use crate::cli::Args;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use tauri::{Emitter, Manager};
+
+/// Every self-test command's name starts with this.
+pub const COMMAND_PREFIX: &str = "selftest_";
+
+/// Whether an invoked command goes to the self-test handler: a self-test
+/// command, in a self-test run. Otherwise it goes to the app's own handler,
+/// which has no self-test commands, so outside a self-test run one is unknown.
+pub fn routes_to_self_test(command: &str, self_test: bool) -> bool {
+    self_test && command.starts_with(COMMAND_PREFIX)
+}
+
+/// The run's profile: the one given (`--profile`), or for a self-test run a
+/// new folder under `temp`, so a test run never reads or writes the user's
+/// own settings, sessions, log or WebView2 data. None for a normal launch
+/// without `--profile` (the user's own profile).
+pub fn choose_profile(args: &Args, temp: &Path, stamp: u64) -> Option<PathBuf> {
+    if let Some(dir) = &args.profile {
+        return Some(PathBuf::from(dir));
+    }
+    args.self_test.as_ref().map(|_| temp.join(format!("termpaper-selftest-{}-{stamp}", std::process::id())))
+}
+
+/// Settings, sessions, presets and templates (`config::data_dir`).
+pub fn data_dir(profile: &Path) -> PathBuf {
+    profile.join("data")
+}
+
+/// The log (`applog`).
+pub fn log_dir(profile: &Path) -> PathBuf {
+    profile.join("logs")
+}
+
+/// Every window's WebView2 user data (cookies, local storage, caches).
+pub fn webview_dir(profile: &Path) -> PathBuf {
+    profile.join("webview2")
+}
+
+static PROFILE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Fixes the run's profile (once, at start), and points every WebView2 the
+/// process makes at its data folder, including ones built without one.
+pub fn set_profile(profile: PathBuf) {
+    let _ = std::fs::create_dir_all(webview_dir(&profile));
+    // Before any webview exists. WebView2 takes this over the folder a window asks for.
+    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", webview_dir(&profile));
+    let _ = PROFILE.set(profile);
+}
+
+/// The run's profile, if it has one (a self-test run always does).
+pub fn profile() -> Option<&'static Path> {
+    PROFILE.get().map(PathBuf::as_path)
+}
+
+/// The ShowWindow commands a self-test may use: those that never activate a
+/// window (SW_SHOWNOACTIVATE 4, SW_SHOWMINNOACTIVE 7, SW_SHOWNA 8).
+pub fn show_allowed(cmd: i32) -> bool {
+    matches!(cmd, 4 | 7 | 8)
+}
+
+/// DevTools methods refused: those that could bring a window to the front or
+/// act on the browser as a whole.
+pub fn cdp_allowed(method: &str) -> bool {
+    !(method.starts_with("Browser.")
+        || matches!(method, "Page.bringToFront" | "Target.activateTarget" | "Target.createTarget" | "Target.closeTarget"))
+}
+
+/// A second check in every command, after the registration: only in a --self-test run.
+fn require(args: &Args) -> Result<(), String> {
+    args.self_test.as_ref().map(|_| ()).ok_or_else(|| "only in a --self-test run".into())
+}
+
+fn launch(app: &tauri::AppHandle) -> Args {
+    app.state::<crate::LaunchArgs>().0.clone()
+}
+
+fn window_of(app: &tauri::AppHandle, caller: &tauri::WebviewWindow, label: Option<&str>) -> Result<tauri::WebviewWindow, String> {
+    match label {
+        None => Ok(caller.clone()),
+        Some(label) => app.get_webview_window(label).ok_or_else(|| format!("no window {label}")),
+    }
+}
+
+/// One DevTools method on a window's page (the caller's by default), or on an
+/// attached session (an out-of-process frame); its result.
+#[tauri::command]
+pub async fn selftest_cdp(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    label: Option<String>,
+    method: String,
+    params: Option<Value>,
+    session: Option<String>,
+) -> Result<Value, String> {
+    require(&launch(&app))?;
+    if !cdp_allowed(&method) {
+        return Err(format!("{method} is not allowed in a self-test"));
+    }
+    let target = window_of(&app, &window, label.as_deref())?;
+    #[cfg(windows)]
+    {
+        crate::capture::devtools::call(&target, session.as_deref(), &method, params.unwrap_or_else(|| json!({}))).await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (target, params, session);
+        Err("the self-test's input needs WebView2 (Windows)".into())
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    extern "system" {
+        pub fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+        pub fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        pub fn GetForegroundWindow() -> isize;
+        pub fn GetWindowTextW(hwnd: isize, text: *mut u16, max: i32) -> i32;
+        pub fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+        pub fn IsIconic(hwnd: isize) -> i32;
+        pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        pub fn GetExitCodeProcess(process: isize, code: *mut u32) -> i32;
+        pub fn CloseHandle(handle: isize) -> i32;
+    }
+    pub const SWP_NOZORDER: u32 = 0x0004;
+    pub const SWP_NOACTIVATE: u32 = 0x0010;
+    pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    pub const STILL_ACTIVE: u32 = 259;
+}
+
+/// ShowWindow with a non-activating command (`show_allowed`) on a window (the
+/// caller's by default); whether it is minimized after.
+#[tauri::command]
+pub fn selftest_show(app: tauri::AppHandle, window: tauri::WebviewWindow, label: Option<String>, cmd: i32) -> Result<bool, String> {
+    require(&launch(&app))?;
+    if !show_allowed(cmd) {
+        return Err(format!("ShowWindow {cmd} may activate the window: refused"));
+    }
+    let target = window_of(&app, &window, label.as_deref())?;
+    #[cfg(windows)]
+    {
+        let hwnd = target.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        unsafe {
+            win::ShowWindow(hwnd, cmd);
+            Ok(win::IsIconic(hwnd) != 0)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if cmd == 7 {
+            target.minimize().map_err(|e| e.to_string())?;
+        }
+        target.is_minimized().map_err(|e| e.to_string())
+    }
+}
+
+/// Moves and sizes a window (physical pixels) without activating it or changing its place in the z-order.
+#[tauri::command]
+pub fn selftest_place(app: tauri::AppHandle, window: tauri::WebviewWindow, label: Option<String>, x: i32, y: i32, width: i32, height: i32) -> Result<(), String> {
+    require(&launch(&app))?;
+    let target = window_of(&app, &window, label.as_deref())?;
+    #[cfg(windows)]
+    {
+        let hwnd = target.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        unsafe {
+            win::SetWindowPos(hwnd, 0, x, y, width, height, win::SWP_NOZORDER | win::SWP_NOACTIVATE);
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (target, x, y, width, height);
+        Err("windows only".into())
+    }
+}
+
+/// The foreground window: its handle, title and process, and whether it is one of this app's.
+#[tauri::command]
+pub fn selftest_foreground(app: tauri::AppHandle) -> Result<Value, String> {
+    require(&launch(&app))?;
+    #[cfg(windows)]
+    unsafe {
+        let fg = win::GetForegroundWindow();
+        let mut buf = [0u16; 256];
+        let n = win::GetWindowTextW(fg, buf.as_mut_ptr(), buf.len() as i32);
+        let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        let mut pid = 0u32;
+        win::GetWindowThreadProcessId(fg, &mut pid);
+        let window = app.webview_windows().values().any(|w| w.hwnd().map(|h| h.0 as isize == fg).unwrap_or(false));
+        Ok(json!({ "hwnd": fg, "pid": pid, "title": title, "ours": window || pid == std::process::id() }))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(json!({ "ours": false }))
+    }
+}
+
+/// Raises Tauri's own drop events on a window's webview, as wry's drop
+/// target does after an OS drop: enter, over, then the drop, of `paths` at
+/// (`x`, `y`) in physical pixels of the webview.
+#[tauri::command]
+pub fn selftest_native_drop(app: tauri::AppHandle, window: tauri::WebviewWindow, label: Option<String>, paths: Vec<String>, x: f64, y: f64) -> Result<(), String> {
+    require(&launch(&app))?;
+    let target = window_of(&app, &window, label.as_deref())?;
+    let to = tauri::EventTarget::webview(target.label());
+    let position = json!({ "x": x, "y": y });
+    target.emit_to(to.clone(), "tauri://drag-enter", json!({ "paths": paths, "position": position })).map_err(|e| e.to_string())?;
+    target.emit_to(to.clone(), "tauri://drag-over", json!({ "position": position })).map_err(|e| e.to_string())?;
+    target.emit_to(to, "tauri://drag-drop", json!({ "paths": paths, "position": position })).map_err(|e| e.to_string())
+}
+
+/// Values kept across page loads (a window whose renderer the run crashed reloads).
+#[derive(Default)]
+pub struct Store(Mutex<HashMap<String, String>>);
+
+#[tauri::command]
+pub fn selftest_store(app: tauri::AppHandle, store: tauri::State<Store>, key: String, value: Option<String>) -> Result<Option<String>, String> {
+    require(&launch(&app))?;
+    let mut map = store.0.lock().unwrap_or_else(crate::applog::recovered);
+    Ok(match value {
+        Some(v) => map.insert(key, v),
+        None => map.get(&key).cloned(),
+    })
+}
+
+/// Every live session: its id, its window, and whether it is moving to another.
+#[tauri::command]
+pub fn selftest_sessions(app: tauri::AppHandle, sessions: tauri::State<crate::session::SessionManager>) -> Result<Value, String> {
+    require(&launch(&app))?;
+    Ok(Value::Array(
+        sessions
+            .owners()
+            .into_iter()
+            .map(|(id, owner, moving)| json!({ "id": id, "owner": owner, "moving": moving }))
+            .collect(),
+    ))
+}
+
+/// Whether process `pid` is still running.
+#[tauri::command]
+pub fn selftest_process_alive(app: tauri::AppHandle, pid: u32) -> Result<bool, String> {
+    require(&launch(&app))?;
+    #[cfg(windows)]
+    unsafe {
+        let handle = win::OpenProcess(win::PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle == 0 {
+            return Ok(false);
+        }
+        let mut code = 0u32;
+        let ok = win::GetExitCodeProcess(handle, &mut code) != 0;
+        win::CloseHandle(handle);
+        Ok(ok && code == win::STILL_ACTIVE)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(unsafe { libc::kill(pid as i32, 0) } == 0)
+    }
+}
+
+/// The app log from byte `from` on, and where it ends now (the next call's `from`).
+#[tauri::command]
+pub fn selftest_log(app: tauri::AppHandle, from: u64) -> Result<Value, String> {
+    require(&launch(&app))?;
+    let path = log_dir(profile().ok_or("no profile")?).join("termpaper.log");
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let start = (from as usize).min(bytes.len());
+    Ok(json!({ "text": String::from_utf8_lossy(&bytes[start..]), "next": bytes.len() }))
+}
+
+/// Whether `name` is a plain file name a scene may write in the profile's `files` folder.
+pub fn plain_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Writes `base64` (decoded) to `name` in the profile's `files` folder, for a scene's program to read; its path.
+#[tauri::command]
+pub fn selftest_write_file(app: tauri::AppHandle, name: String, base64: String) -> Result<String, String> {
+    use base64::Engine;
+    require(&launch(&app))?;
+    if !plain_file_name(&name) {
+        return Err(format!("not a plain file name: {name}"));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(base64.as_bytes()).map_err(|e| e.to_string())?;
+    let dir = profile().ok_or("no profile")?.join("files");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(&name);
+    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// The run's profile folder.
+#[tauri::command]
+pub fn selftest_profile(app: tauri::AppHandle) -> Result<String, String> {
+    require(&launch(&app))?;
+    Ok(profile().ok_or("no profile")?.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_test_commands_reach_their_handler_only_in_a_self_test_run() {
+        assert!(routes_to_self_test("selftest_cdp", true));
+        assert!(!routes_to_self_test("selftest_cdp", false));
+        assert!(!routes_to_self_test("write_to_pty", true));
+        assert!(!routes_to_self_test("write_to_pty", false));
+    }
+
+    #[test]
+    fn the_app_handler_lists_no_self_test_command() {
+        // Outside a self-test run every command goes to the app's handler: none there may be a self-test one.
+        let lib = include_str!("lib.rs");
+        let start = lib.find("let app_handler").expect("lib.rs names its app handler");
+        let end = start + lib[start..].find("]);").expect("the handler list ends");
+        assert!(!lib[start..end].contains(COMMAND_PREFIX), "a self-test command is in the app's handler");
+        assert!(!lib[start..end].contains("self_test_"), "a self-test command is in the app's handler");
+    }
+
+    #[test]
+    fn every_self_test_command_is_named_with_the_prefix() {
+        let lib = include_str!("lib.rs");
+        let start = lib.find("let harness_handler").expect("lib.rs names its self-test handler");
+        let end = start + lib[start..].find("]);").expect("the handler list ends");
+        let names: Vec<&str> = lib[start..end].split("self_test::").skip(1).map(|s| s.split(',').next().unwrap().trim()).collect();
+        assert!(names.len() >= 8, "{names:?}");
+        assert!(names.iter().all(|n| n.starts_with(COMMAND_PREFIX)), "{names:?}");
+    }
+
+    #[test]
+    fn a_self_test_run_always_has_a_profile_of_its_own() {
+        let temp = Path::new("T");
+        let run = Args { self_test: Some("app".into()), ..Args::default() };
+        let chosen = choose_profile(&run, temp, 7).unwrap();
+        assert!(chosen.starts_with(temp));
+        assert!(chosen.to_string_lossy().ends_with("-7"));
+        let given = Args { profile: Some("P".into()), ..run };
+        assert_eq!(choose_profile(&given, temp, 7), Some(PathBuf::from("P")));
+        assert_eq!(choose_profile(&Args::default(), temp, 7), None);
+        assert_eq!(choose_profile(&Args { profile: Some("Q".into()), ..Args::default() }, temp, 7), Some(PathBuf::from("Q")));
+    }
+
+    #[test]
+    fn the_profile_holds_data_log_and_webview_folders() {
+        let p = Path::new("prof");
+        assert_eq!(data_dir(p), p.join("data"));
+        assert_eq!(log_dir(p), p.join("logs"));
+        assert_eq!(webview_dir(p), p.join("webview2"));
+    }
+
+    #[test]
+    fn only_non_activating_show_commands_are_allowed() {
+        for cmd in [4, 7, 8] {
+            assert!(show_allowed(cmd), "{cmd}");
+        }
+        // SW_SHOWNORMAL, SW_SHOWMINIMIZED, SW_SHOWMAXIMIZED, SW_SHOW, SW_RESTORE, SW_SHOWDEFAULT activate.
+        for cmd in [0, 1, 2, 3, 5, 6, 9, 10, 11] {
+            assert!(!show_allowed(cmd), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn devtools_methods_that_could_activate_a_window_are_refused() {
+        assert!(cdp_allowed("Input.dispatchKeyEvent"));
+        assert!(cdp_allowed("Runtime.evaluate"));
+        assert!(cdp_allowed("Page.crash"));
+        assert!(!cdp_allowed("Page.bringToFront"));
+        assert!(!cdp_allowed("Target.activateTarget"));
+        assert!(!cdp_allowed("Target.createTarget"));
+        assert!(!cdp_allowed("Browser.close"));
+    }
+
+    #[test]
+    fn scenes_write_only_plain_file_names_in_the_profile() {
+        for ok in ["paste.txt", "soh-1338.bin", "big_8MB.dat"] {
+            assert!(plain_file_name(ok), "{ok}");
+        }
+        for bad in ["", "..", ".hidden", "a/b", "a\\b", "C:x", "x y", &"n".repeat(65)] {
+            assert!(!plain_file_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn commands_refuse_outside_a_self_test_run() {
+        assert!(require(&Args::default()).is_err());
+        assert!(require(&Args { profile: Some("P".into()), ..Args::default() }).is_err());
+        assert!(require(&Args { self_test: Some("app".into()), ..Args::default() }).is_ok());
+    }
+}

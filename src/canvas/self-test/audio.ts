@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { foreground, Input } from '../../harness/input';
 import { listen } from '@tauri-apps/api/event';
 import { AudioPages, followMute } from '../../audio/pages';
 import type { Rect } from '../../audio/speaker';
@@ -217,13 +218,14 @@ const rect = (r: Rect) => `${Math.round(r.left)},${Math.round(r.top)}-${Math.rou
  * part's vertical midpoint; for a canvas page and for line feed content.
  */
 export async function audioBlocked(): Promise<SceneResult> {
-  // A real click on Termpaper itself first: its own document then has the
-  // user's activation, which must unlock no page (spec 4.4). Without it, a
-  // frame is refused sound with the shipped policy or WebView2's default
-  // (frames play only under a permissive policy, e.g. no-user-gesture-required).
-  await invoke('self_test_click', { x: innerWidth - 40, y: innerHeight - 40 });
+  // A trusted click on Termpaper itself first (DevTools input, as the user's
+  // own click): its document then has the user's activation, which must
+  // unlock no page (spec 4.4). Without it, a frame is refused sound with the
+  // shipped policy or WebView2's default (frames play only under a permissive
+  // policy, e.g. no-user-gesture-required).
+  await new Input().click({ x: innerWidth - 40, y: innerHeight - 40 });
   const activated = await until(() => navigator.userActivation?.hasBeenActive === true, 1000);
-  const details: string[] = [`Termpaper activated by a real click ${activated}`];
+  const details: string[] = [`Termpaper activated by a trusted click ${activated}`];
   let passed = activated;
   for (const kind of KINDS) {
     const scene = await sceneAudio();
@@ -284,7 +286,8 @@ export async function audioUnlock(): Promise<SceneResult> {
         const r = icon.getBoundingClientRect();
         const focused = document.activeElement;
         const heard = states.length;
-        const foreground = await invoke<boolean>('self_test_click', { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+        await new Input().click({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+        const ours = (await foreground()).ours;
         const isHidden = () => !audio.iconOf(source);
         const isPlaying = () => states.slice(heard).some((s) => s.playingAudio);
         // Both waited for together, so a failing run reports before the scene's timeout.
@@ -306,7 +309,7 @@ export async function audioUnlock(): Promise<SceneResult> {
         // A canvas page's click must leave the keyboard where it was; line feed content takes it when it loads, as before.
         const ok = unmute.ok && quiet && hidden && playing && loads === 0 && flowing && (page.record ? keyboard : true);
         passed &&= ok;
-        details.push(`${kind}: ${unmute.detail}; silent before ${quiet}; foreground ${foreground}; icon hidden ${hidden}; window playing ${playing}; reloads ${loads}`
+        details.push(`${kind}: ${unmute.detail}; silent before ${quiet}; Termpaper in the foreground ${ours}; icon hidden ${hidden}; window playing ${playing}; reloads ${loads}`
           + (page.record ? `; frames flowing ${flowing}${rate}; keyboard kept ${keyboard}` : ''));
       } finally {
         page?.pane.dispose();

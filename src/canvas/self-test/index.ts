@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { foregroundProblem } from '../../harness/input';
 import { probeFrameTransport } from './probe';
 import { webglSmoke } from './smoke';
 import { seams } from './seams';
@@ -33,7 +34,7 @@ export interface SceneResult {
   name: string;
   passed: boolean;
   detail: string;
-  /** Not run: it sends real input, and the run did not ask for that (--real-input). */
+  /** Not run, and why in `detail` (what it needs is missing here, say WSL). Counts neither way. */
   skipped?: boolean;
 }
 
@@ -44,12 +45,8 @@ export interface SceneResult {
 export interface Scene {
   name: string;
   run: () => Promise<SceneResult>;
-  /**
-   * The scene sends real input (self_test_click, self_test_escape), which takes the foreground: it runs
-   * only when the run asks for that (--real-input), and is otherwise skipped, so a default run never
-   * takes the focus from the user.
-   */
-  realInput?: boolean;
+  /** Its own time limit, for a scene that needs longer than the suite's. */
+  timeoutMs?: number;
   /** The scene provokes content policy violations on purpose (navigationBlocked): its own do not fail the run. */
   expectsViolations?: boolean;
 }
@@ -80,9 +77,9 @@ export const SUITES: Record<string, Scene[]> = {
     { name: 'blobVideo', run: blobVideo },
     { name: 'gzipBomb', run: gzipBombScene },
     { name: 'pageCannotTakeFocus', run: pageCannotTakeFocus },
-    { name: 'pointerInput', run: pointerInput, realInput: true },
-    { name: 'audioBlocked', run: audioBlocked, realInput: true },
-    { name: 'audioUnlock', run: audioUnlock, realInput: true },
+    { name: 'pointerInput', run: pointerInput },
+    { name: 'audioBlocked', run: audioBlocked },
+    { name: 'audioUnlock', run: audioUnlock },
     { name: 'freezePageSmall', run: freezePageSmall },
     { name: 'freezePageHeavy', run: freezePageHeavy },
     { name: 'freezeFallbackWedged', run: freezeFallbackWedged },
@@ -116,32 +113,53 @@ let running = '';
 /** How long one scene may take before it is recorded as failed, so a hung scene cannot stall the run. */
 export const SCENE_TIMEOUT_MS = 15000;
 
+/**
+ * Run `scenes` in order, each within its time limit. `after`, called after each scene, may fail it
+ * (the run checks the foreground window there): its answer is added to the scene's detail.
+ */
 export async function runScenes(
   scenes: Scene[],
   timeoutMs = SCENE_TIMEOUT_MS,
-  realInput = false,
+  after?: (name: string) => Promise<string | null>,
 ): Promise<{ passed: boolean; results: SceneResult[] }> {
   const results: SceneResult[] = [];
   for (const scene of scenes) {
-    if (scene.realInput && !realInput) {
-      results.push({ name: scene.name, passed: true, skipped: true, detail: 'skipped: it sends real input and takes the focus (--real-input runs it)' });
-      continue;
-    }
+    const limit = scene.timeoutMs ?? timeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<SceneResult>((resolve) => {
-      timer = setTimeout(() => resolve({ name: scene.name, passed: false, detail: `timed out after ${timeoutMs} ms` }), timeoutMs);
+      timer = setTimeout(() => resolve({ name: scene.name, passed: false, detail: `timed out after ${limit} ms` }), limit);
     });
     running = scene.name;
+    let result: SceneResult;
     try {
-      results.push(await Promise.race([scene.run(), timedOut]));
+      result = await Promise.race([scene.run(), timedOut]);
     } catch (err) {
-      results.push({ name: scene.name, passed: false, detail: String(err) });
+      result = { name: scene.name, passed: false, detail: String(err) };
     } finally {
       clearTimeout(timer);
       running = '';
     }
+    const problem = after ? await after(scene.name) : null;
+    if (problem) result = { ...result, passed: false, skipped: undefined, detail: result.detail ? `${result.detail}; ${problem}` : problem };
+    if (result.skipped === undefined) delete result.skipped;
+    results.push(result);
   }
   return { passed: results.some((r) => !r.skipped) && results.every((r) => r.passed), results };
+}
+
+/** After each scene: the foreground window, checked; how many checks, and the problems found. */
+export function foregroundWatch(): { after: (name: string) => Promise<string | null>; summary: () => { checks: number; problems: string[] } } {
+  let checks = 0;
+  const problems: string[] = [];
+  return {
+    after: async (name) => {
+      checks++;
+      const problem = await foregroundProblem();
+      if (problem) problems.push(`${name}: ${problem}`);
+      return problem;
+    },
+    summary: () => ({ checks, problems }),
+  };
 }
 
 export interface CspViolation {
@@ -178,18 +196,19 @@ export function unexpectedViolations(violations: CspViolation[], scenes: Scene[]
 }
 
 /** Run a suite in this window, write the report and exit (src-tauri finish_self_test). */
-export async function runSelfTest(suite: string, realInput = false): Promise<void> {
+export async function runSelfTest(suite: string): Promise<void> {
   let passed = false;
   let report: string;
   const violations = watchCspViolations(document);
   try {
     const scenes = SUITES[suite] ?? [];
-    const run = await runScenes(scenes, SCENE_TIMEOUT_MS, realInput);
+    const watch = foregroundWatch();
+    const run = await runScenes(scenes, SCENE_TIMEOUT_MS, watch.after);
     const cspViolations = violations();
     const unexpectedCspViolations = unexpectedViolations(cspViolations, scenes);
     // A violation no scene expects is something the app's policy blocked that the app needs.
     passed = run.passed && unexpectedCspViolations.length === 0;
-    report = JSON.stringify({ suite, passed, realInput, results: run.results, cspViolations, unexpectedCspViolations }, null, 2);
+    report = JSON.stringify({ suite, passed, foreground: watch.summary(), results: run.results, cspViolations, unexpectedCspViolations }, null, 2);
   } catch (err) {
     report = JSON.stringify({ suite, passed: false, error: String(err), results: [] }, null, 2);
   }

@@ -1,0 +1,178 @@
+/**
+ * Tabs between windows (sub-project D backlog, from the sessions audit):
+ * tearing off a 3-pane tab, dropping a tab on another window and where two
+ * windows overlap, tearing off while a program writes (nothing lost), and a
+ * pane's Allow carried with its tab. Every drag is trusted DevTools input in
+ * the main window; points outside it carry their screen coordinates.
+ */
+import { invoke } from '@tauri-apps/api/core';
+import type { SceneResult } from '../../canvas/self-test/index';
+import { centerOf, toClient } from '../../harness/events';
+import type { Point } from '../../harness/events';
+import { evalIn } from '../../harness/input';
+import { until } from '../../harness/wait';
+import { updateSetting } from '../../settings';
+import { Checks, Ctx, MAIN_BOUNDS, newTab, openWindow, split, Win, windowLabels, writeFile } from '../app';
+import { sessions, SIDE } from './windows';
+
+/** Drags main-window tab `index` to `screen` (logical screen pixels), as a hand would: moves 60 ms apart. */
+async function dragTab(ctx: Ctx, index: number, screen: Point): Promise<void> {
+  const origin = await ctx.main.call<{ x: number; y: number }>('origin');
+  const rect = await ctx.main.call<{ left: number; top: number; width: number; height: number }>('tabRect', index);
+  await ctx.main.input.drag(centerOf(rect), toClient(screen, origin), { steps: 12, stepMs: 60 });
+}
+
+async function sessionIdsOfActiveTab(ctx: Ctx): Promise<string[]> {
+  return ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves().map((l) => l.sessionId);
+}
+
+async function waitNewWindow(before: string[]): Promise<Win> {
+  const label = await until(async () => (await windowLabels()).find((l) => !before.includes(l)) ?? null, 'a new window', 15000, 100);
+  await until(() => evalIn<boolean>(label, '!!window.__termpaperTest').catch(() => false), `window ${label} to load`, 20000, 100);
+  return new Win(label);
+}
+
+/** A tab of 3 panes torn off onto the desktop: a new window (unfocused) with all 3, their shells and their output. */
+export async function tearOff3Pane(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('tearOff3Pane');
+  const index = await newTab(ctx);
+  await split(ctx, 0, 'vertical');
+  await split(ctx, 1, 'horizontal');
+  for (let i = 0; i < 3; i++) {
+    await ctx.main.run(i, `echo PANE-${i}`);
+    await ctx.main.waitForBuffer(i, new RegExp(`^PANE-${i}$`, 'm'), 10000);
+  }
+  const ids = await sessionIdsOfActiveTab(ctx);
+  const before = await windowLabels();
+  await dragTab(ctx, index, { x: MAIN_BOUNDS.x + 400, y: MAIN_BOUNDS.y + MAIN_BOUNDS.height + 150 });
+  const w = await c.step('a new window opens for the tab', () => waitNewWindow(before));
+  if (!w) return c.result();
+  await c.step('it has the tab\'s 3 panes', () => until(async () => (await w.panes()).length === 3, '3 panes', 15000, 100));
+  for (let i = 0; i < 3; i++) {
+    const texts = await Promise.all([0, 1, 2].map((p) => w.text(p)));
+    c.ok(texts.some((t) => new RegExp(`^PANE-${i}$`, 'm').test(t)), `pane ${i}'s output did not come`);
+  }
+  const owners = await sessions();
+  c.ok(ids.every((id) => owners.some((s) => s.id === id && s.owner === w.label && !s.moving)), `the shells are not the new window's: ${JSON.stringify(owners)}`);
+  c.ok(ctx.tm.tabCount === 1, `the main window has ${ctx.tm.tabCount} tabs`);
+  await w.run(1, 'echo ALIVE-THERE');
+  await c.step('a carried shell takes commands', () => w.waitForBuffer(1, /^ALIVE-THERE$/m, 10000));
+  return c.result();
+}
+
+/** A tab dropped on another window's tab bar joins it, with its shell. */
+export async function tabOntoWindow(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('tabOntoWindow');
+  const w = await openWindow('target', SIDE);
+  const index = await newTab(ctx);
+  await ctx.main.run(0, 'echo CARRIED-TAB');
+  await ctx.main.waitForBuffer(0, /^CARRIED-TAB$/m, 10000);
+  const [id] = await sessionIdsOfActiveTab(ctx);
+  const before = await windowLabels();
+  await dragTab(ctx, index, { x: SIDE.x + 250, y: SIDE.y + 15 });
+  await c.step('the target window takes the tab', () => until(async () => (await w.tabs()).length === 2, 'two tabs there', 10000, 100));
+  const active = (await w.tabs()).findIndex((t) => t.active);
+  c.ok(/^CARRIED-TAB$/m.test(await w.text(0, active)), 'the carried pane\'s output is not there');
+  c.ok((await sessions()).some((s) => s.id === id && s.owner === 'target'), 'the shell is not the target\'s');
+  c.ok(ctx.tm.tabCount === 1, `the main window has ${ctx.tm.tabCount} tabs`);
+  c.ok((await windowLabels()).length === before.length, 'a window was opened for it as well');
+  return c.result();
+}
+
+/** A tab dropped where two windows overlap goes to exactly one of them. */
+export async function tabOntoOverlap(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('tabOntoOverlap');
+  const a = await openWindow('under', SIDE);
+  const b = await openWindow('over', { ...SIDE, x: SIDE.x + 220, y: SIDE.y + 60 });
+  const index = await newTab(ctx);
+  const [id] = await sessionIdsOfActiveTab(ctx);
+  const before = await windowLabels();
+  await dragTab(ctx, index, { x: SIDE.x + 320, y: SIDE.y + 75 });
+  await c.step('one window takes it', () => until(async () => (await a.tabs()).length + (await b.tabs()).length === 3, 'the tab in one of them', 10000, 100));
+  const counts = [(await a.tabs()).length, (await b.tabs()).length];
+  c.note(`tabs: under ${counts[0]}, over ${counts[1]}`);
+  c.ok(counts.includes(2) && counts.includes(1), `tabs: under ${counts[0]}, over ${counts[1]}`);
+  const owner = (await sessions()).find((s) => s.id === id)?.owner;
+  c.ok(owner === (counts[0] === 2 ? 'under' : 'over'), `the shell went to ${owner}`);
+  c.ok(ctx.tm.tabCount === 1, `the main window has ${ctx.tm.tabCount} tabs`);
+  c.ok((await windowLabels()).length === before.length, 'a window was opened for it as well');
+  return c.result();
+}
+
+const last = (xs: number[]): number | undefined => xs[xs.length - 1];
+
+const TICKS = `import itertools, sys, time
+for i in itertools.count():
+    print("tick", i, flush=True)
+    time.sleep(0.02)
+`;
+
+/** Torn off while one pane counts and another pings: every count arrives once, in order, and both go on. */
+export async function tearOffDuringOutput(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('tearOffDuringOutput');
+  const ticks = await writeFile('ticks.py', TICKS);
+  const w = await openWindow('receiver', SIDE);
+  const index = await newTab(ctx);
+  await split(ctx, 0, 'vertical');
+  await ctx.main.run(0, `python "${ticks}"`);
+  await ctx.main.run(1, 'ping -t 127.0.0.1');
+  await ctx.main.waitForBuffer(0, /^tick 20$/m, 10000);
+  await ctx.main.waitForBuffer(1, /Reply from 127\.0\.0\.1/, 10000);
+  await dragTab(ctx, index, { x: SIDE.x + 250, y: SIDE.y + 15 });
+  await c.step('the receiver takes the tab', () => until(async () => (await w.tabs()).length === 2, 'two tabs there', 10000, 100));
+  const tab = (await w.tabs()).findIndex((t) => t.active);
+  const counted = async () => [...(await w.text(0, tab)).matchAll(/^tick (\d+)$/gm)].map((m) => Number(m[1]));
+  const atMove = last(await counted()) ?? 0;
+  await c.step('the count goes on there', () => until(async () => (last(await counted()) ?? 0) > atMove + 50, 'more ticks', 10000, 100));
+  const seen = await counted();
+  const gaps = seen.filter((n, i) => i > 0 && n !== seen[i - 1] + 1).length;
+  c.ok(seen[0] === 0 && gaps === 0, `the count has ${gaps} gap(s) or repeat(s) from ${seen[0]} to ${last(seen)}`);
+  c.note(`ticks 0..${last(seen)} in order, moved at about ${atMove}`);
+  const replies = async () => ((await w.text(1, tab)).match(/Reply from 127\.0\.0\.1/g) ?? []).length;
+  const r0 = await replies();
+  await c.step('ping goes on there', () => until(async () => (await replies()) >= r0 + 2, 'more replies', 10000, 200));
+  await w.focus(0);
+  await w.input.key('Ctrl+C');
+  await w.focus(1);
+  await w.input.key('Ctrl+C');
+  return c.result();
+}
+
+const CONTENT = `import sys, time
+from termpaper import Termpaper
+tp = Termpaper()
+tp.content(0, '<div style="color:#cdd6f4;font:14px monospace">consent probe %s</div>' % sys.argv[1], rows=2)
+print("CONTENT-SENT", sys.argv[1], flush=True)
+time.sleep(1)
+`;
+
+/** Allow, given in one window, goes with the tab: the next content in the other window shows without asking. */
+export async function consentCarried(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('consentCarried');
+  updateSetting('alwaysAllowContent', false);
+  const program = await writeFile('consent_probe.py', CONTENT);
+  const w = await openWindow('allowed', SIDE);
+  const index = await newTab(ctx);
+  const leaf = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+  await ctx.main.run(0, `python "${program}" 1`);
+  const bar = await c.step('the pane asks', () => until(() => leaf.container.querySelector<HTMLElement>('.consent-bar'), 'the consent bar', 15000, 50));
+  if (!bar) return c.result();
+  const allow = [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Allow')!;
+  await ctx.main.input.click(allow);
+  await c.step('Allow takes the bar away', () => until(() => !leaf.container.querySelector('.consent-bar'), 'the bar to go', 5000, 50));
+  c.ok(leaf.protocol.userConsent() === 'y', `the pane's consent is ${leaf.protocol.userConsent()}`);
+  await ctx.main.prompt(0, 15000);
+  await ctx.main.run(0, `python "${program}" 2`);
+  await c.step('content shows in this window', () => until(() => leaf.container.querySelectorAll('iframe').length > 0, 'a frame', 15000, 50));
+  await dragTab(ctx, index, { x: SIDE.x + 250, y: SIDE.y + 15 });
+  await c.step('the other window takes the tab', () => until(async () => (await w.tabs()).length === 2, 'two tabs there', 10000, 100));
+  const tab = (await w.tabs()).findIndex((t) => t.active);
+  const framesBefore = (await w.panes(tab))[0].frames;
+  await w.prompt(0, 10000);
+  await w.run(0, `python "${program}" 3`);
+  await c.step('the program runs there', () => w.waitForBuffer(0, /^CONTENT-SENT 3$/m, 15000));
+  await c.step('its content shows there, not asked again', () => until(async () => (await w.panes(tab))[0].frames > framesBefore, 'a new frame', 10000, 100));
+  c.ok(!(await w.panes(tab))[0].consentBar, 'the other window asked again');
+  void invoke;
+  return c.result();
+}

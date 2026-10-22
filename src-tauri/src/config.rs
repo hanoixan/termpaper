@@ -8,7 +8,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tauri::{Emitter, Manager};
 
+/// Settings, sessions, presets and templates: the run's profile's (a self-test run, or --profile), else the user's.
 pub fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Some(profile) = crate::self_test::profile() {
+        return Ok(crate::self_test::data_dir(profile));
+    }
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
 

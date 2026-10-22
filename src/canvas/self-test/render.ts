@@ -5,6 +5,7 @@ import { createTerminal, windowContexts } from '../../terminal';
 import { LOSS_WAIT_MS, MAX_LIVE_CONTEXTS } from '../../pane-renderer';
 import { KEY, makeTestPane, TestPane } from './pane';
 import { rendererCanvas } from './pixels';
+import { show, SW } from '../../harness/input';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -196,7 +197,7 @@ export async function minimizeKeepsPtySize(): Promise<SceneResult> {
     let windowResizes = 0;
     const onWindowResize = () => windowResizes++;
     addEventListener('resize', onWindowResize);
-    await invoke('self_test_minimize');
+    await show(null, SW.SHOWMINNOACTIVE);
     await sleep(3000);
     removeEventListener('resize', onWindowResize);
     const minimized = await getCurrentWindow().isMinimized().catch((e) => `unknown (${e})`);

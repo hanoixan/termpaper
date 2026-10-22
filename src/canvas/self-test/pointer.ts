@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Input } from '../../harness/input';
 import { cellMetrics } from '../../cell-metrics';
 import type { SceneResult } from './index';
 import { KEY, makeTestPane, TestPane } from './pane';
@@ -50,8 +50,8 @@ const describe = (el: Element | null) => (el ? `${el.tagName.toLowerCase()}${el.
  * mouse events of those presses never reach xterm, whose mouse reporting is
  * on (a program gets no reports for them, but does for a plain cell); and a
  * press gives the page's frame the keyboard (xterm does not take it back on
- * the consumed mousedown), which a real Escape key press in the page (trusted
- * input, sent by the OS) returns to the terminal.
+ * the consumed mousedown), which a trusted Escape key press in the page
+ * (DevTools input: no OS input, no focus change) returns to the terminal.
  */
 export async function pointerInput(): Promise<SceneResult> {
   const pane = await makeTestPane(60, 12);
@@ -92,8 +92,8 @@ export async function pointerInput(): Promise<SceneResult> {
     const frame = document.activeElement;
     const focusIn = frame instanceof HTMLIFrameElement && frame.contentWindow !== null
       && pane.canvas.handler.host.recordFor(frame.contentWindow)?.page?.element === frame;
-    // A real Escape, pressed in the page, gives the keyboard back to the terminal.
-    await invoke('self_test_escape');
+    // A trusted Escape (DevTools input, as the user's own key reaches the page) gives the keyboard back.
+    await new Input().key('Escape');
     await pane.settle(200);
     const back = document.activeElement;
     const focusBack = back === pane.terminal.textarea;

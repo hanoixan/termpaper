@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import type { SceneResult } from './index';
 import { PaneInput, sessionInput } from '../../input-progress';
 import type { Progress } from '../../input-progress';
+import { show, SW } from '../../harness/input';
 import { ACK_BATCH_BYTES, OUTPUT_HIGH_WATER, READ_CHUNK, startOutput } from '../../output-flow';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -141,7 +142,7 @@ export async function minimizedKeepsPace(): Promise<SceneResult> {
   try {
     await t.until('the prompt', 6000, () => t.s.tail.includes('>'));
     const shown = await t.flood(8000, 9000);
-    await invoke('self_test_minimize');
+    await show(null, SW.SHOWMINNOACTIVE);
     await sleep(500);
     notes.push(`minimized: document.hidden ${document.hidden} (${document.visibilityState})`);
     const hidden = await t.flood(8000, 12000);

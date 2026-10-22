@@ -290,7 +290,7 @@ pub async fn pause_frame(window: tauri::WebviewWindow, selector: String) -> Resu
 }
 
 #[cfg(windows)]
-mod devtools {
+pub(crate) mod devtools {
     use super::{CaptureArea, Rect, Windows, WindowDevtools, CAPTURE_TIMEOUT, FRAME_EVENTS};
     use serde_json::{json, Value};
     use std::sync::Arc;

@@ -116,6 +116,12 @@ impl Owner {
         self.lock().label.clone()
     }
 
+    /// The owning window's label, and whether the session is moving to another window (the self-test reads it).
+    pub fn describe(&self) -> (Option<String>, bool) {
+        let state = self.lock();
+        (state.label.clone(), state.moving)
+    }
+
     fn ended_with(&self, label: &str) -> bool {
         let state = self.lock();
         !state.moving && state.label.as_deref() == Some(label)
@@ -617,6 +623,17 @@ impl SessionManager {
         // Ended ones whose exit was held for the same window go too.
         lock(&self.ended).retain(|_, owner| !ends(owner));
         ids
+    }
+
+    /// Each live session's id, its window and whether it is moving (the self-test reads it).
+    pub fn owners(&self) -> Vec<(String, Option<String>, bool)> {
+        lock(&self.sessions)
+            .iter()
+            .map(|(id, e)| {
+                let (label, moving) = e.owner.describe();
+                (id.clone(), label, moving)
+            })
+            .collect()
     }
 
     /// The ids of the live sessions.

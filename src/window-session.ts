@@ -17,7 +17,7 @@
  * to reopen and discards the rest.
  */
 
-import { withBrowserArgs } from './audio/policy';
+import { newWindowOptions } from './window-options';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, availableMonitors, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -266,7 +266,7 @@ export class WindowSession {
       // The other windows open whatever became of this one.
       rest.forEach(({ layout }, i) => {
         const b = layout.bounds;
-        new WebviewWindow(`termpaper-${Date.now()}-${i}`, withBrowserArgs({
+        new WebviewWindow(`termpaper-${Date.now()}-${i}`, newWindowOptions({
           url: `index.html?${new URLSearchParams({ restore: layout.id })}`,
           title: 'Termpaper',
           decorations: false,
@@ -316,7 +316,7 @@ export async function openPresetWindow(name: string): Promise<void> {
   const pos = (await win.outerPosition()).toLogical(scale);
   const current = (await win.outerSize()).toLogical(scale);
   const dim = (v: unknown, fallback: number) => (typeof v === 'number' && v >= 100 ? v : fallback);
-  new WebviewWindow(`termpaper-${Date.now()}`, withBrowserArgs({
+  new WebviewWindow(`termpaper-${Date.now()}`, newWindowOptions({
     url: `index.html?${new URLSearchParams({ preset: name })}`,
     title: 'Termpaper',
     width: dim(raw?.size?.width, current.width),
@@ -371,7 +371,7 @@ export async function openTemplateWindow(name: string): Promise<void> {
   const scale = await win.scaleFactor();
   const pos = (await win.outerPosition()).toLogical(scale);
   const size = (await win.outerSize()).toLogical(scale);
-  new WebviewWindow(`termpaper-${Date.now()}`, withBrowserArgs({
+  new WebviewWindow(`termpaper-${Date.now()}`, newWindowOptions({
     url: `index.html?${new URLSearchParams({ template: name })}`,
     title: 'Termpaper',
     width: size.width,

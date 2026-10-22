@@ -15,6 +15,7 @@ import {
 } from './window-session';
 import { promptPresetName, renderSavedItems } from './preset-ui';
 import { dropOldCarries } from './old-carries';
+import { configureWindows } from './window-options';
 
 async function main() {
   const root = document.getElementById('termpaper-root');
@@ -23,10 +24,14 @@ async function main() {
 
   // First: after a reload, the sessions of the page before this one end (they have no pane now).
   await invoke('window_ready').catch((e) => console.warn('[STARTUP] window_ready:', e));
-  const launch = await invoke<{ selfTest: string | null; realInput?: boolean }>('get_launch_args');
-  if (launch.selfTest) {
+  const launch = await invoke<{ selfTest: string | null; webviewDataDir: string | null }>('get_launch_args');
+  // Every window this one opens: in the run's profile, and in a self-test run unfocused.
+  configureWindows(launch);
+  // The app suite runs the app as launched; the other suites run in this window alone.
+  const appSuite = launch.selfTest === 'app';
+  if (launch.selfTest && !appSuite) {
     const { runSelfTest } = await import('./canvas/self-test/index');
-    await runSelfTest(launch.selfTest, launch.realInput === true);
+    await runSelfTest(launch.selfTest);
     return;
   }
 
@@ -351,6 +356,12 @@ async function main() {
     await tabManager.createTab(launchArgs.shell, launchArgs.shell ?? 'Terminal');
   }
   session.start();
+  if (appSuite) {
+    // Every window of the run can be read by the suite; the main window runs it.
+    const { installProbe, runAppSuite } = await import('./app-test/index');
+    installProbe(tabManager);
+    if (win.label === 'main') void runAppSuite(tabManager);
+  }
 }
 
 main();

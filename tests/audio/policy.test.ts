@@ -27,7 +27,7 @@ describe('the browser arguments (spec 4.4)', () => {
     expect(read('src-tauri/src/lib.rs')).toContain('.additional_browser_args(audio::BROWSER_ARGS)');
   });
 
-  it('are given to every window the frontend opens, in any source file', () => {
+  it('are given to every window the frontend opens, in any source file (through newWindowOptions, which also keeps a self-test run\'s windows unfocused)', () => {
     const files = (readdirSync(resolve(__dirname, '../../src'), { recursive: true }) as string[])
       .filter((f) => f.endsWith('.ts'))
       .map((f) => `src/${f.split(sep).join('/')}`);
@@ -37,7 +37,7 @@ describe('the browser arguments (spec 4.4)', () => {
       const opened = text.match(/new WebviewWindow\(/g)?.length ?? 0;
       if (opened === 0) continue;
       opening.push(file);
-      const withArgs = text.match(/new WebviewWindow\([^,]+,\s*withBrowserArgs\(\{/g)?.length ?? 0;
+      const withArgs = text.match(/new WebviewWindow\([^,]+,\s*newWindowOptions\(\{/g)?.length ?? 0;
       expect([file, withArgs]).toEqual([file, opened]);
     }
     expect(opening).toEqual(expect.arrayContaining(['src/tab-manager.ts', 'src/window-session.ts']));

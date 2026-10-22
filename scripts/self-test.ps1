@@ -1,0 +1,105 @@
+# Runs a Termpaper self-test suite (--self-test canvas | render | app) under a foreground-window watch.
+#
+# The run gets a new scratch profile (settings, sessions, the log and the WebView2 data), so it never
+# reads or writes the user's own. The watch polls the foreground window every 100 ms, from 2 s before
+# the launch to 3 s after the exit: if a window of the run's process ever becomes the foreground window,
+# it says so and stops that process (by its PID; nothing else is ever stopped). After the run it reports
+# any file under the user's own Termpaper folders that changed meanwhile, and any process the run left.
+#
+#   powershell -File scripts\self-test.ps1 -Suite app -Exe <termpaper.exe>
+#
+# Exit status: the run's (0 passed, 1 failed, 2 no report), or 3 when the watch stopped it, or 4 on a timeout.
+param(
+  [ValidateSet('canvas', 'render', 'app')][string]$Suite = 'app',
+  [Parameter(Mandatory = $true)][string]$Exe,
+  # The scratch folder: the profile, report and watch log go under it. A new one under %TEMP% by default.
+  [string]$Scratch = (Join-Path $env:TEMP ("termpaper-selftest-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+  [int]$TimeoutSec = 1200,
+  [string]$Shell = 'C:\Windows\System32\cmd.exe'
+)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+New-Item -ItemType Directory -Force $Scratch | Out-Null
+$profileDir = Join-Path $Scratch 'profile'
+$report = Join-Path $Scratch "report-$Suite.json"
+$watchLog = Join-Path $Scratch "foreground-$Suite.txt"
+
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class TermpaperFg {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+}
+'@
+
+$script:last = ''
+$script:polls = 0
+$script:alerts = 0
+function Write-Watch([string]$line) { "$(Get-Date -Format HH:mm:ss.fff) $line" | Out-File -Append -Encoding utf8 $watchLog }
+function Poll([int]$runPid) {
+  $h = [TermpaperFg]::GetForegroundWindow()
+  $sb = New-Object System.Text.StringBuilder 256
+  [void][TermpaperFg]::GetWindowText($h, $sb, 256)
+  $p = [uint32]0
+  [void][TermpaperFg]::GetWindowThreadProcessId($h, [ref]$p)
+  $script:polls++
+  $key = "$h/$p"
+  if ($key -ne $script:last) {
+    Write-Watch "foreground hwnd=$h pid=$p title=$($sb.ToString())"
+    $script:last = $key
+  }
+  if ($runPid -and $p -eq $runPid) {
+    $script:alerts++
+    Write-Watch "ALERT the run's own window is the foreground window: hwnd=$h title=$($sb.ToString())"
+    return $true
+  }
+  return $false
+}
+
+# The user's own Termpaper folders, to show the run changed nothing there.
+$userDirs = @("$env:APPDATA\com.termpaper.app", "$env:LOCALAPPDATA\com.termpaper.app") | Where-Object { Test-Path $_ }
+function Snapshot { $userDirs | ForEach-Object { Get-ChildItem $_ -Recurse -File -Force -ErrorAction SilentlyContinue } | ForEach-Object { "$($_.FullName)|$($_.LastWriteTimeUtc.Ticks)|$($_.Length)" } }
+$before = @(Snapshot)
+$userApps = @(Get-Process termpaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -ne (Resolve-Path $Exe).Path } | ForEach-Object { $_.Id })
+
+"start $(Get-Date -Format o) suite=$Suite exe=$Exe profile=$profileDir" | Out-File -Encoding utf8 $watchLog
+for ($i = 0; $i -lt 20; $i++) { [void](Poll 0); Start-Sleep -Milliseconds 100 }
+
+$env:PYTHONPATH = Join-Path $repo 'clients\python\src'
+$argList = @('--self-test', $Suite, '--profile', "`"$profileDir`"", '--report', "`"$report`"", '--shell', "`"$Shell`"")
+$launchedAt = Get-Date
+$proc = Start-Process -FilePath $Exe -ArgumentList $argList -WorkingDirectory $repo -PassThru
+Write-Watch "launched pid=$($proc.Id)"
+$deadline = (Get-Date).AddSeconds($TimeoutSec)
+$stopped = ''
+while (-not $proc.HasExited) {
+  if (Poll $proc.Id) { Stop-Process -Id $proc.Id -Force; $stopped = 'foreground'; break }
+  if ((Get-Date) -gt $deadline) { Stop-Process -Id $proc.Id -Force; $stopped = 'timeout'; break }
+  Start-Sleep -Milliseconds 100
+}
+$proc.WaitForExit(10000) | Out-Null
+$code = $proc.ExitCode
+Write-Watch "exited code=$code stopped=$stopped"
+for ($i = 0; $i -lt 30; $i++) { [void](Poll 0); Start-Sleep -Milliseconds 100 }
+
+# Processes the run started that outlived it (its shells and their programs), stopped by PID.
+function Descendants([int]$id) {
+  # Started after the launch: a process whose parent id merely matches a reused one is not the run's.
+  foreach ($c in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" -ErrorAction SilentlyContinue | Where-Object { $_.CreationDate -ge $launchedAt })) { $c; Descendants $c.ProcessId }
+}
+$left = @(Descendants $proc.Id)
+foreach ($p in $left) {
+  Write-Watch "LEFT pid=$($p.ProcessId) $($p.Name): stopped"
+  Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+}
+$changed = @(Compare-Object $before @(Snapshot) | Where-Object { $_.SideIndicator -eq '=>' } | ForEach-Object { ($_.InputObject -split '\|')[0] })
+Write-Watch "end polls=$($script:polls) alerts=$($script:alerts) leftover=$($left.Count) userFilesChanged=$($changed.Count) userTermpaperRunning=$($userApps.Count)"
+foreach ($f in $changed) { Write-Watch "USER FILE CHANGED $f" }
+Get-Content $watchLog | Select-Object -Last 12
+if (Test-Path $report) { "report: $report" }
+if ($stopped -eq 'foreground') { exit 3 }
+if ($stopped -eq 'timeout') { exit 4 }
+exit $code

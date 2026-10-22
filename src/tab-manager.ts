@@ -1,4 +1,4 @@
-import { withBrowserArgs } from './audio/policy';
+import { newWindowOptions } from './window-options';
 import { invoke } from '@tauri-apps/api/core';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
@@ -272,6 +272,27 @@ export class TabManager {
 
   get tabCount(): number {
     return this.tabs.size;
+  }
+
+  /** The tabs' ids, in tab-bar order (the self-test reads them). */
+  tabIds(): string[] {
+    return Array.from(this.tabBar.querySelectorAll<HTMLElement>('.titlebar-tab'))
+      .map((el) => el.dataset.tabId ?? '')
+      .filter((id) => this.tabs.has(id));
+  }
+
+  get activeTab(): string | null {
+    return this.activeTabId;
+  }
+
+  /** A tab's split tree (the self-test drives it), or null. */
+  treeOf(tabId: string): SplitViewTree | null {
+    return this.tabs.get(tabId)?.viewTree ?? null;
+  }
+
+  /** A tab's tab-bar element, or null. */
+  tabElementOf(tabId: string): HTMLElement | null {
+    return this.tabs.get(tabId)?.tabElement ?? null;
   }
 
   private _setupTab(shellName: string, init: (tree: SplitViewTree, container: HTMLElement) => void, insertBeforeIndex?: number): string {
@@ -620,7 +641,7 @@ export class TabManager {
     const label = `termpaper-${Date.now()}`;
     const unclaimed = await invoke<boolean>('retarget_tab', { token, target: label }).catch(() => false);
     if (!unclaimed) return;
-    new WebviewWindow(label, withBrowserArgs({
+    new WebviewWindow(label, newWindowOptions({
       url: `index.html?claim=${encodeURIComponent(token)}`,
       title: 'Termpaper',
       width: 800,
@@ -682,7 +703,7 @@ export class TabManager {
     const pos = await win.outerPosition();
     const size = await win.outerSize();
     const params = new URLSearchParams({ shell: shellPath, shellName });
-    new WebviewWindow(`termpaper-${Date.now()}`, withBrowserArgs({
+    new WebviewWindow(`termpaper-${Date.now()}`, newWindowOptions({
       url: `index.html?${params}`,
       title: 'Termpaper',
       width: size.width / scale,

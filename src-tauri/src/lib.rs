@@ -12,6 +12,7 @@ mod flow;
 mod image;
 mod input;
 mod pty;
+mod self_test;
 mod session;
 mod shell;
 mod tear_off;
@@ -25,14 +26,11 @@ use portable_pty::PtySize;
 use session::SessionManager;
 use tauri::{Emitter, Manager};
 
-struct LaunchArgs(Args);
+pub(crate) struct LaunchArgs(pub(crate) Args);
 
 #[tauri::command]
 async fn pick_image_file(app_handle: tauri::AppHandle) -> Result<Option<String>, String> {
-    let default_dir = app_handle
-        .path()
-        .app_data_dir()
-        .ok();
+    let default_dir = config::data_dir(&app_handle).ok();
 
     let mut dialog = rfd::AsyncFileDialog::new()
         .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
@@ -359,24 +357,18 @@ fn apply_rounded_corners(window: &tauri::WebviewWindow) {
     }
 }
 
+/// What the frontend starts with. `webviewDataDir` is the profile's WebView2 folder, which windows the
+/// frontend opens use too (none without a profile: WebView2's default).
 #[tauri::command]
 fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
-    let real = real_input(&state.0, std::env::var(REAL_INPUT_ENV).ok().as_deref());
-    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "realInput": real })
+    let webview = self_test::profile().map(|p| self_test::webview_dir(p).to_string_lossy().into_owned());
+    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "webviewDataDir": webview })
 }
 
-/// Set to 1, as --real-input: the self-test may take the focus and send real input.
-const REAL_INPUT_ENV: &str = "TERMPAPER_SELFTEST_REAL_INPUT";
-
-/// Whether a --self-test run asked for real input (--real-input, or REAL_INPUT_ENV=1, its value given).
-fn real_input(args: &Args, env: Option<&str>) -> bool {
-    args.real_input || env == Some("1")
-}
-
-/// Whether the main window is shown activated, with the focus: always, except in a --self-test run
-/// without real input, which must never take the focus from the user's own work.
-fn window_takes_focus(args: &Args, env: Option<&str>) -> bool {
-    args.self_test.is_none() || real_input(args, env)
+/// Whether the main window is shown activated, with the focus: always, except in a --self-test run,
+/// which must never take the focus from the user's own work (its input goes through DevTools).
+fn window_takes_focus(args: &Args) -> bool {
+    args.self_test.is_none()
 }
 
 /// Ends a --self-test run: writes the report and exits, with status 0 when it passed.
@@ -393,64 +385,6 @@ fn finish_self_test(
         std::process::exit(status);
     }
     Ok(())
-}
-
-/// Commands that act as the user (they take the foreground) exist only in a --self-test run that
-/// asked for real input (REAL_INPUT_ENV's value given).
-fn self_test_input_only(args: &Args, env: Option<&str>) -> Result<(), String> {
-    if args.self_test.is_none() {
-        Err("only in a --self-test run".into())
-    } else if !real_input(args, env) {
-        Err("only with --real-input".into())
-    } else {
-        Ok(())
-    }
-}
-
-/// Commands that exist only in a --self-test run (with or without real input).
-fn self_test_only(args: &Args) -> Result<(), String> {
-    args.self_test.as_ref().map(|_| ()).ok_or_else(|| "only in a --self-test run".into())
-}
-
-/// Self-test only: minimizes this window without activating any window
-/// (SW_SHOWMINNOACTIVE), so the run never moves the focus; for the scene
-/// that checks a minimized window keeps its programs' pace.
-#[tauri::command]
-fn self_test_minimize(window: tauri::WebviewWindow, state: tauri::State<LaunchArgs>) -> Result<(), String> {
-    self_test_only(&state.0)?;
-    #[cfg(windows)]
-    {
-        extern "system" {
-            fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
-        }
-        const SW_SHOWMINNOACTIVE: i32 = 7;
-        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
-        unsafe {
-            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
-        }
-    }
-    #[cfg(not(windows))]
-    window.minimize().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-fn self_test_input_allowed(args: &Args) -> Result<(), String> {
-    self_test_input_only(args, std::env::var(REAL_INPUT_ENV).ok().as_deref())
-}
-
-/// Self-test only: a real (trusted) click at a point of this window, in CSS pixels (spec 6.2, audioUnlock);
-/// whether the window was in the foreground for it. Off the main thread: it sleeps while the click lands.
-#[tauri::command]
-async fn self_test_click(window: tauri::WebviewWindow, state: tauri::State<'_, LaunchArgs>, x: f64, y: f64) -> Result<bool, String> {
-    self_test_input_allowed(&state.0)?;
-    tauri::async_runtime::spawn_blocking(move || audio::click(&window, x, y)).await.map_err(|e| e.to_string())?
-}
-
-/// Self-test only: a real (trusted) Escape key press in this window (pointerInput). Off the main thread.
-#[tauri::command]
-async fn self_test_escape(window: tauri::WebviewWindow, state: tauri::State<'_, LaunchArgs>) -> Result<(), String> {
-    self_test_input_allowed(&state.0)?;
-    tauri::async_runtime::spawn_blocking(move || audio::press_escape(&window)).await.map_err(|e| e.to_string())?
 }
 
 /// For a --self-test run, write the report and return the status to exit with:
@@ -520,15 +454,27 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
     }
 }
 
+/// Pins a generated handler's type, so two can be combined in one closure.
+fn typed<F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool>(f: F) -> F {
+    f
+}
+
 pub fn run() {
     // Before anything loads conpty.dll (portable-pty, by bare name).
     let dll_search = harden_dll_search();
     let launch_args = Args::try_parse().unwrap_or_default();
     // Fixed at start, not at the first window's first save.
     std::sync::LazyLock::force(&RUN_ID);
+    // A self-test run, or a run given --profile, keeps everything in its profile, never the user's.
+    if let Some(profile) = self_test::choose_profile(&launch_args, &std::env::temp_dir(), *RUN_ID) {
+        self_test::set_profile(profile);
+    }
+    let self_test_run = launch_args.self_test.is_some();
 
     let mut builder = tauri::Builder::default();
-    if launch_args.self_test.is_none() {
+    // A run with a profile of its own neither forwards to the user's running Termpaper (which would
+    // open a window there, focused) nor hears from later launches.
+    if self_test::profile().is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             handle_new_instance(app, args, cwd);
         }));
@@ -542,6 +488,7 @@ pub fn run() {
         .manage(session::ReadyWindows::default())
         .manage(window_files::WindowFiles::default())
         .manage(tear_off::TearOffs::default())
+        .manage(self_test::Store::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
@@ -564,9 +511,21 @@ pub fn run() {
             }
         })
         .setup(move |app| {
-            match app.path().app_log_dir().map_err(|e| e.to_string()).and_then(|dir| applog::init(&dir).map_err(|e| e.to_string())) {
+            let log_dir = match self_test::profile() {
+                Some(profile) => Ok(self_test::log_dir(profile)),
+                None => app.path().app_log_dir(),
+            };
+            match log_dir.map_err(|e| e.to_string()).and_then(|dir| applog::init(&dir).map_err(|e| e.to_string())) {
                 Ok(path) => applog::log(&format!("Termpaper {} started; log {}", app.package_info().version, path.display())),
                 Err(e) => eprintln!("cannot open the log: {e}"),
+            }
+            if let Some(profile) = self_test::profile() {
+                applog::log(&format!(
+                    "profile {}: settings and sessions in {}, WebView2 data in {}",
+                    profile.display(),
+                    self_test::data_dir(profile).display(),
+                    self_test::webview_dir(profile).display()
+                ));
             }
             if let Some(exe_dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.to_path_buf())) {
                 applog::log(&conpty_host::startup_report(&exe_dir));
@@ -575,14 +534,18 @@ pub fn run() {
                 Ok(()) => applog::log("DLL search: current directory excluded"),
                 Err(e) => applog::log(&format!("DLL search: current directory not excluded: {e}")),
             }
-            // The main window (tauri.conf.json, create: false), built here so a --self-test run without
-            // real input shows it without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
+            // The main window (tauri.conf.json, create: false), built here so a --self-test run shows it
+            // without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
             {
                 let args = &app.state::<LaunchArgs>().0;
-                let focus = window_takes_focus(args, std::env::var(REAL_INPUT_ENV).ok().as_deref());
+                let focus = window_takes_focus(args);
                 let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned()
                     .ok_or("tauri.conf.json has no main window")?;
-                let _window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.focused(focus).build()?;
+                let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.focused(focus);
+                if let Some(profile) = self_test::profile() {
+                    main = main.data_directory(self_test::webview_dir(profile));
+                }
+                let _window = main.build()?;
                 #[cfg(windows)]
                 apply_rounded_corners(&_window);
             }
@@ -598,7 +561,23 @@ pub fn run() {
             config::start_watcher(app.handle().clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            // The self-test's commands are in a handler of their own, which a command reaches only in a
+            // --self-test run (self_test::routes_to_self_test); the app's handler has none of them.
+            let harness_handler = typed(tauri::generate_handler![
+                self_test::selftest_cdp,
+                self_test::selftest_show,
+                self_test::selftest_place,
+                self_test::selftest_foreground,
+                self_test::selftest_native_drop,
+                self_test::selftest_store,
+                self_test::selftest_sessions,
+                self_test::selftest_process_alive,
+                self_test::selftest_log,
+                self_test::selftest_profile,
+                self_test::selftest_write_file,
+            ]);
+            let app_handler = typed(tauri::generate_handler![
             set_window_opacity,
             create_session,
             start_session_output,
@@ -624,9 +603,6 @@ pub fn run() {
             read_image_base64,
             get_launch_args,
             finish_self_test,
-            self_test_click,
-            self_test_escape,
-            self_test_minimize,
             audio::window_audio_state,
             audio::set_window_muted,
             audio::watch_window_audio,
@@ -637,7 +613,15 @@ pub fn run() {
             config::write_config,
             config::delete_config,
             config::list_config,
-        ])
+            ]);
+            move |invoke| {
+                if self_test::routes_to_self_test(invoke.message.command(), self_test_run) {
+                    harness_handler(invoke)
+                } else {
+                    app_handler(invoke)
+                }
+            }
+        })
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
@@ -683,38 +667,10 @@ mod tests {
     }
 
     #[test]
-    fn self_test_click_works_only_in_a_self_test_run_that_asked_for_real_input() {
-        let run = Args { self_test: Some("canvas".into()), ..Args::default() };
-        assert!(self_test_input_only(&Args::default(), None).is_err());
-        assert!(self_test_input_only(&Args { real_input: true, ..Args::default() }, Some("1")).is_err());
-        assert!(self_test_input_only(&run, None).is_err());
-        assert!(self_test_input_only(&Args { real_input: true, ..run.clone() }, None).is_ok());
-        assert!(self_test_input_only(&run, Some("1")).is_ok());
-    }
-
-    #[test]
-    fn self_test_minimize_works_only_in_a_self_test_run() {
-        assert!(self_test_only(&Args::default()).is_err());
-        assert!(self_test_only(&Args { self_test: Some("canvas".into()), ..Args::default() }).is_ok());
-    }
-
-    #[test]
-    fn real_input_is_opt_in_by_flag_or_environment() {
-        let run = Args { self_test: Some("canvas".into()), ..Args::default() };
-        assert!(!real_input(&run, None));
-        assert!(!real_input(&run, Some("0")));
-        assert!(!real_input(&run, Some("")));
-        assert!(real_input(&run, Some("1")));
-        assert!(real_input(&Args { real_input: true, ..run }, None));
-    }
-
-    #[test]
-    fn a_self_test_window_takes_the_focus_only_with_real_input() {
-        let run = Args { self_test: Some("canvas".into()), ..Args::default() };
-        assert!(window_takes_focus(&Args::default(), None));
-        assert!(!window_takes_focus(&run, None));
-        assert!(window_takes_focus(&run, Some("1")));
-        assert!(window_takes_focus(&Args { real_input: true, ..run }, None));
+    fn a_self_test_window_never_takes_the_focus() {
+        assert!(window_takes_focus(&Args::default()));
+        assert!(!window_takes_focus(&Args { self_test: Some("canvas".into()), ..Args::default() }));
+        assert!(!window_takes_focus(&Args { self_test: Some("app".into()), ..Args::default() }));
     }
 
     #[test]
@@ -726,10 +682,10 @@ mod tests {
     }
 
     #[test]
-    fn the_real_input_flag_parses() {
-        let args = Args::try_parse_from(["termpaper", "--self-test", "canvas", "--real-input"]).unwrap();
-        assert!(args.real_input);
-        assert!(!Args::try_parse_from(["termpaper", "--self-test", "canvas"]).unwrap().real_input);
+    fn the_profile_flag_parses() {
+        let args = Args::try_parse_from(["termpaper", "--self-test", "app", "--profile", "D:/p"]).unwrap();
+        assert_eq!(args.profile.as_deref(), Some("D:/p"));
+        assert!(Args::try_parse_from(["termpaper", "--self-test", "canvas", "--real-input"]).is_err());
     }
 
     #[test]

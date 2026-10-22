@@ -1,0 +1,222 @@
+/**
+ * The app suite's scene API, used from the main window: windows (this one or
+ * others, read through their probe), panes, commands typed into shells, and
+ * checks that make a scene's result.
+ *
+ *   const w = ctx.main;                 // or await openWindow('w2', ...)
+ *   await w.input.key('Ctrl+A');        // trusted DevTools input (src/harness/input.ts)
+ *   await w.run(0, 'echo hi');          // types a command into pane 0 and presses Enter
+ *   await w.waitForBuffer(0, /^hi$/m);  // waits for the pane's buffer to match
+ *   await waitForLog(/reloaded/);       // waits for an app log line
+ */
+import { invoke } from '@tauri-apps/api/core';
+import { WebviewWindow, getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
+import type { TabManager } from '../tab-manager';
+import { newWindowOptions } from '../window-options';
+import { evalIn, Input } from '../harness/input';
+import { until } from '../harness/wait';
+import type { SceneResult } from '../canvas/self-test/index';
+import type { PaneInfo, Probe, TabInfo } from './probe';
+
+export const CMD = 'C:\\Windows\\System32\\cmd.exe';
+
+/** Where the main window sits for the run (logical pixels): clear of the windows scenes open to its right. */
+export const MAIN_BOUNDS = { x: 40, y: 40, width: 1100, height: 720 };
+
+/** The end of a cmd.exe buffer at its prompt ("C:\some\folder>"). */
+export const AT_PROMPT = /[A-Za-z]:\\[^\n]*>\s*$/;
+
+/** A window of the app: this one (label null) or another, read and driven through its probe. */
+export class Win {
+  readonly input: Input;
+
+  constructor(readonly label: string | null, private local: Probe | null = null) {
+    this.input = new Input(label);
+  }
+
+  /** A probe method's result, in this window or over DevTools in another. */
+  async call<T>(method: keyof Probe, ...args: unknown[]): Promise<T> {
+    if (this.local) return await (this.local[method] as (...a: unknown[]) => T)(...args);
+    const list = args.map((a) => JSON.stringify(a)).join(', ');
+    return evalIn<T>(this.label, `window.__termpaperTest.${String(method)}(${list})`);
+  }
+
+  tabs(): Promise<TabInfo[]> {
+    return this.call('tabs');
+  }
+
+  panes(tab?: number): Promise<PaneInfo[]> {
+    return tab === undefined ? this.call('panes') : this.call('panes', tab);
+  }
+
+  text(pane = 0, tab?: number): Promise<string> {
+    return tab === undefined ? this.call('text', pane) : this.call('text', pane, tab);
+  }
+
+  async focus(pane = 0): Promise<void> {
+    if (!(await this.call<boolean>('focus', pane))) throw new Error(`pane ${pane} of ${this.name} did not take the keyboard`);
+  }
+
+  get name(): string {
+    return this.label ?? 'main';
+  }
+
+  /** Waits for pane `pane`'s buffer (wrapped rows joined) to match; the match. */
+  waitForBuffer(pane: number, re: RegExp, ms = 15000, what = `${re} in ${this.name} pane ${pane}`): Promise<RegExpMatchArray> {
+    return this.withTail(pane, until(async () => (await this.text(pane)).match(re), what, ms, 50));
+  }
+
+  /** Like waitForBuffer, but only in what follows the last line that is exactly `marker`. */
+  waitForBufferAfter(pane: number, marker: string, re: RegExp, ms = 15000): Promise<RegExpMatchArray> {
+    return this.withTail(pane, until(async () => {
+      const text = await this.text(pane);
+      const at = text.lastIndexOf(`\n${marker}\n`);
+      return at < 0 ? null : text.slice(at + marker.length + 2).match(re);
+    }, `${re} after ${marker} in ${this.name} pane ${pane}`, ms, 50));
+  }
+
+  /** Waits for pane `pane`'s shell to be at its prompt. */
+  prompt(pane = 0, ms = 15000): Promise<RegExpMatchArray> {
+    return this.withTail(pane, until(async () => (await this.text(pane)).trimEnd().match(AT_PROMPT), `the prompt in ${this.name} pane ${pane}`, ms, 50));
+  }
+
+  /** A wait on a pane that, timed out, says what the pane showed last. */
+  private async withTail<T>(pane: number, wait: Promise<T>): Promise<T> {
+    try {
+      return await wait;
+    } catch (e) {
+      const lines = (await this.text(pane).catch(() => '')).split('\n').filter((l) => l.trim());
+      const tail = lines.slice(-4).join(' | ').slice(-400);
+      throw new Error(`${e instanceof Error ? e.message : String(e)}; the pane ends: ${JSON.stringify(tail)}`);
+    }
+  }
+
+  /** Types `command` into pane `pane` of the active tab and presses Enter. */
+  async run(pane: number, command: string): Promise<void> {
+    await this.focus(pane);
+    await this.input.text(command);
+    await this.input.key('Enter');
+  }
+}
+
+/** Waits for the app log to have a line matching `re` after byte `from` (`logMark()` gives the end now). */
+export async function waitForLog(re: RegExp, from = 0, ms = 15000): Promise<string> {
+  return until(async () => {
+    const { text } = await invoke<{ text: string; next: number }>('selftest_log', { from });
+    return text.split('\n').find((line) => re.test(line)) ?? null;
+  }, `a log line ${re}`, ms, 100);
+}
+
+/** Where the app log ends now. */
+export async function logMark(): Promise<number> {
+  return (await invoke<{ next: number }>('selftest_log', { from: 1e15 })).next;
+}
+
+export interface Ctx {
+  tm: TabManager;
+  main: Win;
+  /** The profile's files folder, where `writeFile` puts files for programs to read. */
+  files: string;
+}
+
+/** Writes a file for a scene's program to read (into the profile); its path. */
+export function writeFile(name: string, data: string | Uint8Array): Promise<string> {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return invoke<string>('selftest_write_file', { name, base64: btoa(bin) });
+}
+
+/** Opens a tab in the main window with `shell` (cmd.exe), at its prompt; its index in the tab bar. */
+export async function newTab(ctx: Ctx, shell = CMD): Promise<number> {
+  await ctx.tm.createTab(shell, 'cmd');
+  await ctx.main.prompt(0);
+  return ctx.tm.tabIds().indexOf(ctx.tm.activeTab!);
+}
+
+/** Splits pane `pane` of the main window's active tab; the new pane's index, once at its prompt. */
+export async function split(ctx: Ctx, pane: number, direction: 'horizontal' | 'vertical', shell = CMD): Promise<number> {
+  const tree = ctx.tm.treeOf(ctx.tm.activeTab!)!;
+  const leaf = tree.getAllLeaves()[pane];
+  const made = await tree.split(leaf, direction, shell);
+  const index = tree.getAllLeaves().indexOf(made);
+  await ctx.main.prompt(index);
+  return index;
+}
+
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Opens a window (unfocused, as every window of a self-test run), and waits for its probe and its first prompt. */
+export async function openWindow(label: string, bounds: Bounds, query = ''): Promise<Win> {
+  new WebviewWindow(label, newWindowOptions({ url: `index.html${query}`, title: 'Termpaper', decorations: false, ...bounds }));
+  const w = new Win(label);
+  await until(() => evalIn<boolean>(label, '!!window.__termpaperTest').catch(() => false), `window ${label} to load`, 20000, 100);
+  if (!query) await w.prompt(0, 20000);
+  return w;
+}
+
+export async function windowLabels(): Promise<string[]> {
+  return (await getAllWebviewWindows()).map((w) => w.label);
+}
+
+/** Closes window `label` as its close button would (its sessions end), and waits for it to go. */
+export async function closeWindow(label: string): Promise<void> {
+  const w = await WebviewWindow.getByLabel(label);
+  if (!w) return;
+  await w.close();
+  await until(async () => !(await windowLabels()).includes(label), `window ${label} to close`, 10000, 100);
+}
+
+/** Back to one tab, one fresh pane, one window, between scenes. */
+export async function resetApp(ctx: Ctx): Promise<void> {
+  for (const w of await getAllWebviewWindows()) if (w.label !== 'main') await w.destroy().catch(() => {});
+  const keep = ctx.tm.tabIds();
+  await ctx.tm.createTab(CMD, 'cmd');
+  for (const id of keep) await ctx.tm.closeTab(id);
+  await ctx.main.prompt(0).catch(() => {});
+}
+
+/** Collects a scene's checks and notes into its result. */
+export class Checks {
+  private failures: string[] = [];
+  private notes: string[] = [];
+
+  constructor(private name: string) {}
+
+  /** Records `what` as failed unless `ok`. */
+  ok(ok: boolean, what: string): boolean {
+    if (!ok) this.failures.push(what);
+    return ok;
+  }
+
+  note(text: string): void {
+    this.notes.push(text);
+  }
+
+  /** Runs a step; a throw is a failure, and the scene goes on. */
+  async step<T>(what: string, fn: () => Promise<T>): Promise<T | undefined> {
+    try {
+      return await fn();
+    } catch (e) {
+      this.failures.push(`${what}: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    }
+  }
+
+  result(): SceneResult {
+    const parts = [...this.notes];
+    if (this.failures.length) parts.unshift(`FAILED: ${this.failures.join('; ')}`);
+    return { name: this.name, passed: this.failures.length === 0, detail: parts.join('; ') };
+  }
+
+  skip(why: string): SceneResult {
+    return { name: this.name, passed: true, skipped: true, detail: `skipped: ${why}` };
+  }
+}
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
