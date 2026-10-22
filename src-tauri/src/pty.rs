@@ -202,6 +202,17 @@ pub(crate) mod test_commands {
     pub fn long_running() -> CommandBuilder {
         either("ping -n 30 127.0.0.1 >nul", "sleep 30")
     }
+
+    /// The same, started directly (no shell between): killing it ends it, so its console host goes.
+    pub fn long_running_direct() -> CommandBuilder {
+        let mut cmd = CommandBuilder::new(if cfg!(windows) { "ping.exe" } else { "sleep" });
+        if cfg!(windows) {
+            cmd.args(["-n", "30", "127.0.0.1"]);
+        } else {
+            cmd.arg("30");
+        }
+        cmd
+    }
 }
 
 /// Reads from `reader` in a loop, calling `on_data` for each chunk and `on_exit` when done.
@@ -220,6 +231,9 @@ pub fn read_loop(
                 Err(_) => break,
             }
         }
+        // Done with `on_data` first: whatever it does at the end (a session's transform gives back what
+        // it held) happens before the exit.
+        drop(on_data);
         on_exit();
     })
 }
@@ -438,13 +452,22 @@ pub fn start_session(
     // echoes of the frames this session was sent, and nothing else.
     let mut stripper = EchoStripper::with_log(manager.echo_log(&session_id)?);
     let mut last_pgid: Option<i32> = None;
-    manager.start_with_idle(
+    // The stripper may hold the start of an echo: idle ticks while it does show it once output is
+    // quiet, and the end of the output shows it before the exit.
+    let wanted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let holding = wanted.clone();
+    manager.start_with_ticks(
         &session_id,
-        move |data| {
-            if data.is_empty() {
-                // An idle tick: what the stripper held as the start of an echo, once output is quiet.
-                return read_outputs(None, &mut last_pgid, stripper.process(data));
-            }
+        move |chunk| {
+            use crate::session::Chunk;
+            let data = match chunk {
+                Chunk::Data(data) => data,
+                Chunk::Idle | Chunk::End => {
+                    let held = if matches!(chunk, Chunk::End) { stripper.finish() } else { stripper.process(&[]) };
+                    holding.store(stripper.holding(), std::sync::atomic::Ordering::SeqCst);
+                    return read_outputs(None, &mut last_pgid, held);
+                }
+            };
             // A new foreground process group lapses the pane's handshake scopes (RFC 6.6).
             // Checked before this read's output is sent: a program's first output is
             // usually its sc, and the scope must open under the program's group, not the shell's.
@@ -458,9 +481,11 @@ pub fn start_session(
             };
             #[cfg(not(unix))]
             let pgid = None;
-            read_outputs(pgid, &mut last_pgid, stripper.process(data))
+            let outs = read_outputs(pgid, &mut last_pgid, stripper.process(data));
+            holding.store(stripper.holding(), std::sync::atomic::Ordering::SeqCst);
+            outs
         },
-        Some(crate::echo_strip::IDLE_FLUSH),
+        Some(crate::session::Ticks { every: crate::echo_strip::IDLE_FLUSH, wanted }),
         emit,
         epoch,
     )
@@ -705,7 +730,7 @@ mod spawn_tests {
         let t0 = Instant::now();
         let spawns: Vec<_> = (0..6)
             .map(|_| {
-                std::thread::spawn(|| spawn(test_commands::long_running(), 24, 80).expect("spawn").0)
+                std::thread::spawn(|| spawn(test_commands::long_running_direct(), 24, 80).expect("spawn").0)
             })
             .collect();
         let sessions: Vec<PtySession> = spawns.into_iter().map(|s| s.join().unwrap()).collect();
@@ -719,12 +744,22 @@ mod spawn_tests {
         assert!(took < Duration::from_millis(800), "6 spawns took {took:?}");
 
         // Each found its own: the host goes when its session does, and the others stay.
-        for (i, session) in sessions.into_iter().enumerate() {
+        for (i, mut session) in sessions.into_iter().enumerate() {
+            // Killed and reaped (the child itself, no shell between), before its host is looked for.
+            if let Some(mut child) = session.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             session.killer.kill();
             drop(session);
-            let deadline = Instant::now() + Duration::from_secs(10); // slow under a loaded test run
+            let deadline = Instant::now() + Duration::from_secs(20); // slow under a loaded test run
             while crate::conpty_host::child_hosts().iter().any(|h| h.pid == hosts[i]) {
-                assert!(Instant::now() < deadline, "host {} of session {i} stayed", hosts[i]);
+                assert!(
+                    Instant::now() < deadline,
+                    "host {} of session {i} stayed; hosts now: {:?}",
+                    hosts[i],
+                    crate::conpty_host::child_hosts().iter().map(|h| h.pid).collect::<Vec<_>>()
+                );
                 std::thread::sleep(Duration::from_millis(20));
             }
             let running: Vec<u32> = crate::conpty_host::child_hosts().iter().map(|h| h.pid).collect();

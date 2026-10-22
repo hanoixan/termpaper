@@ -82,6 +82,12 @@ impl Flow {
         }
     }
 
+    /// Reading is paused (or about to be) until the window catches up: more output may be waiting.
+    pub fn behind(&self) -> bool {
+        let state = self.lock();
+        state.unacked >= OUTPUT_HIGH_WATER && !state.ended
+    }
+
     /// The session is over: reading goes on to the end, unpaced.
     pub fn end(&self) {
         self.lock().ended = true;

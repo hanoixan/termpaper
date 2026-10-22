@@ -237,6 +237,18 @@ impl EchoStripper {
         Self { log, pending: Vec::new(), matched: 0, csi: 0, matching: Vec::new(), last_output: None }
     }
 
+    /// Bytes are held as the start of an echo: an idle tick, or the end, may show them.
+    pub fn holding(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// The output has ended: what is held is shown, whatever is still remembered.
+    pub fn finish(&mut self) -> Vec<u8> {
+        let held = std::mem::take(&mut self.pending);
+        self.reset();
+        held
+    }
+
     /// Process output bytes, returning all but the echoes.
     pub fn process(&mut self, input: &[u8]) -> Vec<u8> {
         self.process_at(input, Instant::now())

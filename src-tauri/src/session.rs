@@ -2,7 +2,8 @@ use crate::flow::{Flow, Paced, OUTPUT_HIGH_WATER, READ_CHUNK};
 use crate::input::{Input, Progress};
 use crate::pty::{self, PtySession};
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 /// What a session sends the window showing it.
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +165,11 @@ impl Owner {
         }
     }
 
+    /// Output is being kept (the session is moving between windows).
+    pub fn holding(&self) -> bool {
+        self.lock().held.is_some()
+    }
+
     /// Makes `label` the window, no longer moving (output stays held until `flush`).
     pub fn adopt(&self, label: &str) {
         let mut state = self.lock();
@@ -244,6 +250,104 @@ impl Drop for Entry {
 }
 
 type Entries = Mutex<HashMap<String, Arc<Entry>>>;
+
+/// What a session's transform is given (see `SessionManager::start_with_ticks`).
+pub enum Chunk<'a> {
+    /// A read of the session's output.
+    Data(&'a [u8]),
+    /// Output has been quiet for a tick, and the transform said it holds something.
+    Idle,
+    /// The output has ended (the exit follows).
+    End,
+}
+
+/// Idle ticks for a transform that holds output back (the echo stripper): every `every`, while it sets
+/// `wanted`.
+pub struct Ticks {
+    pub every: std::time::Duration,
+    pub wanted: Arc<AtomicBool>,
+}
+
+type Transform = Box<dyn FnMut(Chunk) -> Vec<Out> + Send>;
+
+/// A started session's transform, shared by its read loop and its ticker.
+struct TickState {
+    transform: Mutex<Transform>,
+    /// Cleared, under the transform's lock, once the end has been given.
+    reading: AtomicBool,
+    /// The ticker parks on this while nothing is wanted.
+    wake: Mutex<()>,
+    woken: Condvar,
+    wanted: Option<Arc<AtomicBool>>,
+}
+
+impl TickState {
+    fn wanted(&self) -> bool {
+        self.wanted.as_ref().is_some_and(|w| w.load(Ordering::SeqCst))
+    }
+
+    /// Wakes the ticker to look again (taken under its lock, so no wake is lost).
+    fn nudge(&self) {
+        let _wake = lock(&self.wake);
+        self.woken.notify_all();
+    }
+}
+
+/// The read loop's handle on the transform: each read goes through it, and when the loop ends (dropping
+/// it, before the exit is sent) the transform gets `Chunk::End` and the ticker stops.
+struct Ended {
+    state: Arc<TickState>,
+    owner: Owner,
+}
+
+impl Ended {
+    fn read(&self, data: &[u8]) {
+        let mut transform = lock(&self.state.transform);
+        for out in transform(Chunk::Data(data)) {
+            self.owner.send(out);
+        }
+        drop(transform);
+        if self.state.wanted() {
+            self.state.nudge();
+        }
+    }
+}
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let mut transform = lock(&self.state.transform);
+        for out in transform(Chunk::End) {
+            self.owner.send(out);
+        }
+        self.state.reading.store(false, Ordering::SeqCst);
+        drop(transform);
+        self.state.nudge();
+    }
+}
+
+/// The ticker: parked while the transform holds nothing; otherwise an idle tick every `every`, skipped
+/// while the window is behind or the session held. Ends with the output.
+fn tick_loop(state: &TickState, owner: &Owner, every: std::time::Duration) {
+    loop {
+        {
+            let mut wake = lock(&state.wake);
+            while state.reading.load(Ordering::SeqCst) && !state.wanted() {
+                wake = state.woken.wait(wake).unwrap_or_else(crate::applog::recovered);
+            }
+        }
+        std::thread::sleep(every);
+        let mut transform = lock(&state.transform);
+        if !state.reading.load(Ordering::SeqCst) {
+            return; // the end has been given: nothing after it
+        }
+        if owner.flow().behind() || owner.holding() {
+            continue;
+        }
+        for out in transform(Chunk::Idle) {
+            owner.send(out);
+        }
+    }
+}
 
 pub struct SessionManager {
     sessions: Arc<Entries>,
@@ -329,25 +433,31 @@ impl SessionManager {
     /// are kept while the session is held (see `flush`). The pty is read only
     /// while the window keeps up (see `ack`). When the child exits the session
     /// is removed, which closes its pseudo console. False if already started.
+    #[cfg(test)] // the app starts sessions with ticks (`start_with_ticks`)
     pub fn start(
         &self,
         id: &str,
-        transform: impl FnMut(&[u8]) -> Vec<Out> + Send + 'static,
+        mut transform: impl FnMut(&[u8]) -> Vec<Out> + Send + 'static,
         emit: Emit,
         epoch: u64,
     ) -> Result<bool, String> {
-        self.start_with_idle(id, transform, None, emit, epoch)
+        let transform = move |chunk: Chunk| match chunk {
+            Chunk::Data(data) => transform(data),
+            Chunk::Idle | Chunk::End => Vec::new(),
+        };
+        self.start_with_ticks(id, transform, None, emit, epoch)
     }
 
-    /// `start`, and with `idle` the transform also gets an empty read every
-    /// `idle` while the session's output is being read, its result sent like
-    /// output, in order with it: the echo stripper shows bytes it held once
-    /// output has gone quiet (see `echo_strip::IDLE_FLUSH`).
-    pub fn start_with_idle(
+    /// `start`, with a transform that also hears when output is quiet and when it ends (`Chunk`). With
+    /// `ticks`, while the transform says it holds something (`Ticks::wanted`), it gets `Chunk::Idle`
+    /// every `Ticks::every`, except while the window is behind or the session is held (more output may
+    /// be on its way). At the end of the output it gets `Chunk::End`, before the exit is sent. What it
+    /// gives goes out like output, in order with it: reads, ticks and the end take turns.
+    pub fn start_with_ticks(
         &self,
         id: &str,
-        transform: impl FnMut(&[u8]) -> Vec<Out> + Send + 'static,
-        idle: Option<std::time::Duration>,
+        transform: impl FnMut(Chunk) -> Vec<Out> + Send + 'static,
+        ticks: Option<Ticks>,
         emit: Emit,
         epoch: u64,
     ) -> Result<bool, String> {
@@ -363,38 +473,19 @@ impl SessionManager {
         };
         owner.attach(emit, epoch);
         let reader = Box::new(Paced { reader, flow: owner.flow().clone() });
-        // Read and idle ticks take turns at the transform, each sending what it gives before the other
-        // runs, so the output stays in order.
-        let transform = Arc::new(Mutex::new(transform));
-        let reading = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        /// Clears `reading` when the read loop ends (and drops its closure).
-        struct Reading(Arc<std::sync::atomic::AtomicBool>);
-        impl Drop for Reading {
-            fn drop(&mut self) {
-                self.0.store(false, std::sync::atomic::Ordering::SeqCst);
-            }
+        let state = Arc::new(TickState {
+            transform: Mutex::new(Box::new(transform)),
+            reading: AtomicBool::new(true),
+            wake: Mutex::new(()),
+            woken: Condvar::new(),
+            wanted: ticks.as_ref().map(|t| t.wanted.clone()),
+        });
+        if let Some(ticks) = ticks {
+            let (state, owner) = (state.clone(), owner.clone());
+            std::thread::spawn(move || tick_loop(&state, &owner, ticks.every));
         }
-        if let Some(every) = idle {
-            let (transform, reading, owner) = (transform.clone(), reading.clone(), owner.clone());
-            std::thread::spawn(move || {
-                while reading.load(std::sync::atomic::Ordering::SeqCst) {
-                    std::thread::sleep(every);
-                    let mut transform = lock(&transform);
-                    for out in (*transform)(&[]) {
-                        owner.send(out);
-                    }
-                }
-            });
-        }
-        let data_owner = owner.clone();
-        let guard = Reading(reading);
-        let on_data = move |data: &[u8]| {
-            let _reading = &guard;
-            let mut transform = lock(&transform);
-            for out in (*transform)(data) {
-                data_owner.send(out);
-            }
-        };
+        let reads = Ended { state: state.clone(), owner: owner.clone() };
+        let on_data = move |data: &[u8]| reads.read(data);
         // Its exit may be held: the owner stays reachable (`ended`) until the exit is sent.
         let (sessions, ended) = (self.sessions.clone(), self.ended.clone());
         let teardown_id = id.to_string();
@@ -1393,40 +1484,97 @@ mod poison_tests {
         m.kill_all();
     }
 
-    /// With an idle period, the transform also gets an empty read that often while output is quiet
-    /// (the echo stripper's flush of held bytes), and what it gives goes out like output.
-    #[test]
-    fn a_quiet_session_gets_idle_ticks() {
-        let _serial = SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    /// A transform for the tick tests: holds a trailing `^` of each read (as the echo stripper does with a
+    /// reply remembered), says so through `wanted`, and gives it back at an idle tick only after `ticks`
+    /// of them, and always at the end of the output.
+    fn holding_caret(wanted: Arc<std::sync::atomic::AtomicBool>, ticks: usize, log: Arc<Mutex<Vec<&'static str>>>)
+        -> impl FnMut(Chunk) -> Vec<Out> + Send + 'static {
+        let mut held: Vec<u8> = Vec::new();
+        let mut seen = 0;
+        move |chunk| {
+            let out = match chunk {
+                Chunk::Data(d) => {
+                    // What is held goes out with more output; a read with ^ keeps the rest from its last ^.
+                    let mut d = [std::mem::take(&mut held).as_slice(), d].concat();
+                    if let Some(at) = d.iter().rposition(|&b| b == b'^') {
+                        held = d.split_off(at);
+                    }
+                    vec![Out::Data(d)]
+                }
+                Chunk::Idle => {
+                    log.lock().unwrap().push("idle");
+                    seen += 1;
+                    if !held.is_empty() && seen >= ticks { vec![Out::Data(std::mem::take(&mut held))] } else { Vec::new() }
+                }
+                Chunk::End => {
+                    log.lock().unwrap().push("end");
+                    if held.is_empty() { Vec::new() } else { vec![Out::Data(std::mem::take(&mut held))] }
+                }
+            };
+            wanted.store(!held.is_empty(), std::sync::atomic::Ordering::SeqCst);
+            out
+        }
+    }
+
+    fn tick_session(cmd: portable_pty::CommandBuilder, ticks: usize) -> (SessionManager, Arc<Mutex<Vec<Out>>>, Arc<Mutex<Vec<&'static str>>>) {
         let m = SessionManager::new();
-        let (mut session, reader) = pty::spawn(crate::pty::test_commands::long_running(), 24, 80).expect("spawn");
+        let (mut session, reader) = pty::spawn(cmd, 24, 80).expect("spawn");
         session.pending_reader = Some(reader);
         m.insert("t".into(), session);
         let got = Arc::new(Mutex::new(Vec::<Out>::new()));
         let sink = got.clone();
         let emit: Emit = Arc::new(move |out: Out| sink.lock().unwrap().push(out));
-        let mut ticks = 0;
-        let started = m
-            .start_with_idle(
-                "t",
-                move |data: &[u8]| {
-                    if !data.is_empty() {
-                        return Vec::new();
-                    }
-                    ticks += 1;
-                    if ticks == 3 { vec![Out::Data(b"tick".to_vec())] } else { Vec::new() }
-                },
-                Some(Duration::from_millis(50)),
-                emit,
-                1,
-            )
-            .unwrap();
-        assert!(started);
+        let wanted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let transform = holding_caret(wanted.clone(), ticks, log.clone());
+        let ticks = Ticks { every: Duration::from_millis(20), wanted };
+        assert!(m.start_with_ticks("t", transform, Some(ticks), emit, 1).unwrap());
+        (m, got, log)
+    }
+
+    fn data_of(outs: &[Out]) -> String {
+        outs.iter().filter_map(|o| if let Out::Data(d) = o { Some(String::from_utf8_lossy(d).to_string()) } else { None }).collect()
+    }
+
+    /// While the transform holds something, it gets idle ticks, and what it gives goes out like output;
+    /// while it holds nothing, it gets none.
+    #[test]
+    fn a_held_byte_gets_idle_ticks_and_nothing_else_does() {
+        let _serial = SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(windows)]
+        let (m, got, log) = tick_session(crate::pty::test_commands::script("<nul set /p \"=hi ^\"& ping -n 30 127.0.0.1 >nul"), 3);
+        #[cfg(not(windows))]
+        let (m, got, log) = tick_session(crate::pty::test_commands::script("printf 'hi ^'; sleep 30"), 3);
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !got.lock().unwrap().contains(&Out::Data(b"tick".to_vec())) {
-            assert!(std::time::Instant::now() < deadline, "no idle tick within 5 s");
+        while !data_of(&got.lock().unwrap()).contains('^') {
+            assert!(std::time::Instant::now() < deadline, "the held ^ never came: {:?}", data_of(&got.lock().unwrap()));
             std::thread::sleep(Duration::from_millis(10));
         }
+        let ticks = log.lock().unwrap().len();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(log.lock().unwrap().len(), ticks, "idle ticks went on with nothing held");
         m.kill_all();
+    }
+
+    /// Output that ends while a byte is held: the end gives it back, before the exit, and no idle tick
+    /// sends anything after the exit.
+    #[test]
+    fn a_held_byte_goes_out_before_the_exit_and_nothing_after() {
+        let _serial = SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(windows)]
+        let (_m, got, log) = tick_session(crate::pty::test_commands::script("<nul set /p \"=hi ^\""), usize::MAX);
+        #[cfg(not(windows))]
+        let (_m, got, log) = tick_session(crate::pty::test_commands::script("printf 'hi ^'"), usize::MAX);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !got.lock().unwrap().iter().any(|o| matches!(o, Out::Exit(_))) {
+            assert!(std::time::Instant::now() < deadline, "no exit within 5 s");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let outs = got.lock().unwrap().clone();
+        let exit = outs.iter().position(|o| matches!(o, Out::Exit(_))).unwrap();
+        assert_eq!(exit, outs.len() - 1, "output after the exit: {:?}", &outs[exit..]);
+        assert!(data_of(&outs).contains('^'), "the held ^ was lost: {:?}", data_of(&outs));
+        assert_eq!(log.lock().unwrap().last(), Some(&"end"));
     }
 }
