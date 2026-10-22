@@ -85,6 +85,9 @@ export class PaneLivePages {
   private readonly perPane: number;
   private lastRefresh = -Infinity;
   private timer: unknown = null;
+  /** Each page's lowest line, kept until the buffer changes (cachePlaces); null to look again. */
+  private bottomsCache: Map<LivePage, number> | null = null;
+  private caching = false;
 
   constructor(private readonly options: LivePagesOptions = {}) {
     this.clock = options.clock ?? realLedgerClock;
@@ -103,7 +106,19 @@ export class PaneLivePages {
 
   addPlaces(places: PagePlaces): { dispose(): void } {
     this.places.add(places);
-    return { dispose: () => this.places.delete(places) };
+    this.bottomsCache = null;
+    return { dispose: () => { this.places.delete(places); this.bottomsCache = null; } };
+  }
+
+  /**
+   * Keep where pages are between buffer changes: looking means scanning the
+   * whole buffer, which a program making pages past its limit would otherwise
+   * cost once a page. The returned function says the buffer changed (call it
+   * on every write parsed, scroll, resize and buffer switch).
+   */
+  cachePlaces(): () => void {
+    this.caching = true;
+    return () => { this.bottomsCache = null; };
   }
 
   /** A new live page: past a limit, the lowest-priority page it competes with ends. */
@@ -157,8 +172,7 @@ export class PaneLivePages {
   /** Every page with its score now (refresh first): the highest ends first. */
   scored(filter: (entry: Entry) => boolean = () => true): { page: LivePage; score: number; seq: number }[] {
     const view = this.options.viewport?.() ?? null;
-    const bottoms = new Map<LivePage, number>();
-    if (view) for (const places of this.places) for (const [page, line] of places.bottoms()) bottoms.set(page, line);
+    const bottoms = view ? this.bottoms() : new Map<LivePage, number>();
     const now = this.clock.now();
     const out: { page: LivePage; score: number; seq: number }[] = [];
     for (const entry of this.entries.values()) {
@@ -179,6 +193,14 @@ export class PaneLivePages {
     this.timer = null;
     this.entries.clear();
     this.window?.leave(this);
+  }
+
+  private bottoms(): Map<LivePage, number> {
+    if (this.caching && this.bottomsCache) return this.bottomsCache;
+    const bottoms = new Map<LivePage, number>();
+    for (const places of this.places) for (const [page, line] of places.bottoms()) bottoms.set(page, line);
+    if (this.caching) this.bottomsCache = bottoms;
+    return bottoms;
   }
 
   private count(scope: object): number {

@@ -78,6 +78,7 @@ export function createMockTerminal() {
     onScroll: vi.fn((cb: (y: number) => void) => (scrollCallbacks.push(cb), { dispose: vi.fn() })),
     onRender: vi.fn(() => ({ dispose: vi.fn() })),
     onResize: vi.fn(() => ({ dispose: vi.fn() })),
+    onWriteParsed: vi.fn(() => ({ dispose: vi.fn() })),
     onLineFeed: vi.fn((cb: () => void) => (lineFeedCallbacks.add(cb), { dispose: () => lineFeedCallbacks.delete(cb) })),
     pen: null as unknown,
     setDrawPen: vi.fn((pen: unknown) => { term.pen = pen; }),

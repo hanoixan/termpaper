@@ -1,4 +1,4 @@
-import { BLOB_ID, blobHash } from '../../canvas/blob-cache';
+import { BLOB_ID, BLOB_NAME, blobHash } from '../../canvas/blob-cache';
 import { CanvasHost, CanvasRecord, FreezeReason, HostLimits, PageFactory } from '../../canvas/host';
 import { parseOffset, parseTexture } from '../../canvas/keys';
 import { TextureKeys, TextureRegistry } from '../../canvas/registry';
@@ -9,7 +9,7 @@ import { fromProgram, isReserved, sendError } from '../channel';
 import { DRAW_RECT_ROWS, MAX_CANVAS_SIZE } from '../limits';
 import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
-import { decimal, encodeBase64Utf8, Message, text } from '../wire';
+import { decimal, encodeBase64Utf8, text } from '../wire';
 
 /** What the handler needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
 export interface CanvasTerminal {
@@ -52,11 +52,6 @@ export { DRAW_RECT_ROWS } from '../limits';
 const TERMINAL_FREEZES = new Set<FreezeReason>(['limit', 'closed']);
 /** Distinct frame errors relayed per canvas at most. */
 const MAX_FRAME_ERRORS = 16;
-/**
- * A blob name: 1 to 64 of 0-9 A-Z a-z . _ - (RFC 9.9). be echoes it into stdin, so it may hold no
- * text a shell would act on (RFC 11, "Replies reaching the wrong reader").
- */
-const BLOB_NAME = /^[0-9A-Za-z._-]{1,64}$/;
 
 /** Canvas address mode (RFC 9): canvases, textures, draw runs. */
 export class CanvasHandler implements Handler {
@@ -105,7 +100,7 @@ export class CanvasHandler implements Handler {
       resized: (record) => this.registry.clip(record),
       changed: () => this.notify.changed(),
       overBudget: () => this.collect(),
-    }, { ...limits, pages: limits.pages ?? ctx.pages });
+    }, { ...limits, pages: limits.pages ?? ctx.pages, frozenPane: limits.frozenPane ?? ctx.frozen });
     // Where the canvases' cells are, to rank their pages (RFC 3.8).
     this.own(this.host.pages.addPlaces({
       within: (from, to) => this.pagesAt(terminal.boundLines?.(from, to)),
@@ -155,15 +150,6 @@ export class CanvasHandler implements Handler {
       case 'x': return this.transmit(msg, scope);
       case 'e': return this.channelEnded(msg, scope);
     }
-  }
-
-  /** A blob turned away by a limit (RFC 3.8) is answered as a refused blob, with be (RFC 9.9); the rest hear le. */
-  refused(msg: Message, scope: Scope): boolean {
-    if (msg.cmd !== 'bl') return false;
-    const name = text(msg.keys.get('n'));
-    const hash = text(msg.keys.get('h'));
-    if (scope.handshake && name && BLOB_NAME.test(name) && hash && BLOB_ID.test(hash)) this.refuseBlob(scope, name, hash);
-    return true;
   }
 
   scopeEnded(scope: Scope, _reason: EndReason): void {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CanvasHost, FIRST_FRAME_MS, HostEvents, WindowFrozen } from '../../src/canvas/host';
+import { CanvasHost, FIRST_FRAME_MS, HostEvents } from '../../src/canvas/host';
+import { FrozenBudget } from '../../src/canvas/frozen-budget';
 import { PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAGE_QUEUE_MESSAGES } from '../../src/protocol/limits';
 import { PaneLivePages } from '../../src/protocol/live-pages';
 import { fakeFactory, fromPage, tick } from './fakes';
@@ -117,7 +118,7 @@ describe('CanvasHost', () => {
   });
 
   it("past the window's frozen budget, has each pane drop what no texture uses, then discards the oldest of any pane (RFC 3.8)", async () => {
-    const win = new WindowFrozen(1000);
+    const win = new FrozenBudget(1000);
     const made = () => {
       const events: HostEvents = {
         message: vi.fn(), frozen: vi.fn(), frame: vi.fn(), resized: vi.fn(), changed: vi.fn(), overBudget: vi.fn(),

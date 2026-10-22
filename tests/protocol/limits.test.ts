@@ -48,14 +48,13 @@ function pane(window: WindowLivePages | null = null) {
   return { p, clock, replies };
 }
 
-function recorder(commands: string[], refused?: Handler['refused']) {
+function recorder(commands: string[]) {
   const seen: { cmd: string; k: string; data: string | null }[] = [];
   const h: Handler = {
     commands,
     handle: (m: DecodedMessage, s: Scope) => { seen.push({ cmd: m.cmd, k: scopeK(s), data: m.data && dec(m.data) }); },
     scopeEnded: () => {},
     dispose: () => {},
-    refused,
   };
   return { h, seen };
 }
@@ -64,11 +63,27 @@ function recorder(commands: string[], refused?: Handler['refused']) {
 const key = (n: number) => encodeBase62(n).padStart(6, '0');
 
 describe('scopes per pane (RFC 3.8)', () => {
-  it(`opens ${SCOPES_PER_PANE}, refuses a handshake past them with an sr without s, and ignores an output-only one`, () => {
+  it(`past ${SCOPES_PER_PANE}, ends the oldest output-only scope to make room`, () => {
     const t = pane();
     const r = recorder(['c']);
     t.p.addHandler(r.h);
     for (let n = 1; n <= SCOPES_PER_PANE; n++) t.p.feed(out(`sc;k=${key(n)}`));
+    t.p.feed(out(`sc;k=${key(100)};h`));
+    expect(t.replies()).toEqual([`sr;k=${key(100)};s=1;cs=y`]);
+    t.p.feed(out(`sc;k=${key(101)}`));
+    t.p.feed(out(`c;k=${key(1)};i=0;h=1:PGI+`)); // key 1 was the oldest: ended
+    t.p.feed(out(`c;k=${key(2)};i=0;h=1:PGI+`)); // key 2 made room for 101
+    t.p.feed(out(`c;k=${key(3)};i=0;h=1:PGI+`));
+    t.p.feed(out(`c;k=${key(101)};i=0;h=1:PGI+`));
+    expect(r.seen.map((s) => s.k)).toEqual([key(3), key(101)]);
+  });
+
+  it(`refuses a scope only when all ${SCOPES_PER_PANE} are handshake scopes: an sr without s, or an output-only sc ignored`, () => {
+    const t = pane();
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    for (let n = 1; n <= SCOPES_PER_PANE; n++) t.p.feed(out(`sc;k=${key(n)};h`));
+    t.replies();
     t.p.feed(out(`sc;k=${key(100)};h`));
     expect(t.replies()).toEqual([`sr;k=${key(100)};cs=y`]);
     t.p.feed(out(`sc;k=${key(101)}`));
@@ -76,11 +91,7 @@ describe('scopes per pane (RFC 3.8)', () => {
     expect(r.seen).toEqual([]);
     // Opening a key again ends its scope first: it is not one more.
     t.p.feed(out(`sc;k=${key(1)};h`));
-    expect(t.replies()).toEqual([`sr;k=${key(1)};s=1;cs=y`]);
-    // A scope that ends makes room.
-    t.p.feed(out(`sc;k=${key(2)};x`));
-    t.p.feed(out(`sc;k=${key(102)};h`));
-    expect(t.replies()).toEqual([`sr;k=${key(102)};s=2;cs=y`]);
+    expect(t.replies()).toEqual([`sr;k=${key(1)};s=${encodeBase62(SCOPES_PER_PANE + 1)};cs=y`]);
   });
 });
 
@@ -151,19 +162,20 @@ describe('multipart transfers at once (RFC 3.8)', () => {
     expect(reserved).toBe(0);
   });
 
-  it('tells a handshake program its refused transfer with le, and a refused blob with its handler\'s be', () => {
+  it('tells a handshake program its refused transfer, a blob\'s included, with le', () => {
     const t = pane();
-    const blobs = vi.fn(() => true);
     t.p.addHandler(recorder(['c']).h);
-    t.p.addHandler(recorder(['bl'], blobs).h);
+    t.p.addHandler(recorder(['bl']).h);
     t.p.feed(out('sc;k=AAAAAA;h'));
     t.replies();
     for (let i = 0; i < TRANSFERS_PER_SCOPE; i++) t.p.feed(out(`c;k=1;i=${i};h=1;p:AAAA`));
     t.p.feed(out('c;k=1;i=7;h=1;p:AAAA'));
     expect(t.replies()).toEqual(['le;k=1;c=c;i=7']);
     t.p.feed(out('bl;k=1;v=0;n=a;h=AAAAAAAAAAAAAAAAAAAAAA;p:AAAA'));
-    expect(t.replies()).toEqual([]);
-    expect(blobs).toHaveBeenCalledWith(expect.objectContaining({ cmd: 'bl' }), t.p.scopes.find('1'));
+    // Not be: a program answers be at most once per name and hash (RFC 9.9), and this refusal may pass.
+    expect(t.replies()).toEqual(['le;k=1;c=bl;v=0;n=a;h=AAAAAAAAAAAAAAAAAAAAAA']);
+    t.p.feed(out('bl;k=1;v=0;n=a!;h=AAAAAAAAAAAAAAAAAAAAAA;p:AAAA'));
+    expect(t.replies()).toEqual(['le;k=1;c=bl;v=0;h=AAAAAAAAAAAAAAAAAAAAAA']); // a name outside 9.9's grammar is never echoed
   });
 });
 
@@ -242,7 +254,7 @@ describe('the RFC states the same limits (3.8)', () => {
     expect(row('`ms` subscriptions')).toContain(`${SUBSCRIPTIONS_PER_SCOPE} per scope`);
     expect(row('Live pages')).toContain(`${LIVE_PAGES_PER_SCOPE} per scope; ${LIVE_PAGES_PER_PANE} per pane`);
     expect(row('A canvas page that has not loaded')).toContain(`${PAGE_QUEUE_MESSAGES} messages or ${PAGE_QUEUE_BYTES / MiB} MiB`);
-    expect(row('A canvas page that has not loaded')).toContain(`within ${PAGE_LOAD_MS / 1000} s`);
+    expect(row('A canvas page that has not loaded')).toContain(`waits ${PAGE_LOAD_MS / 1000} s for it to load`);
     expect(row('Textures')).toContain(`${MAX_TEXTURES} per pane`);
     expect(row('Canvas size')).toContain(`${MAX_CANVAS_SIZE} × ${MAX_CANVAS_SIZE} pixels`);
     expect(row('`dr` size')).toContain(`${DRAW_RECT_ROWS} rows`);
@@ -254,5 +266,39 @@ describe('the RFC states the same limits (3.8)', () => {
     expect(rfc).not.toContain('Terminals SHOULD enforce');
     expect(rfc).not.toContain('Every implementation MUST accept a multipart message');
     expect(rfc).not.toMatch(/^\| 25 \| 9\.5 \|/m);
+  });
+});
+
+describe('holding the stream for backpressure (RFC 3.8, 6.6)', () => {
+  it('does not count toward a lapse or a part timeout', async () => {
+    const t = pane();
+    const seen: string[] = [];
+    let release!: () => void;
+    t.p.addHandler({
+      commands: ['c'],
+      handle: (m) => {
+        seen.push(String(m.keys.get('i')));
+        if (m.keys.get('i') === '1') return new Promise<void>((r) => { release = r; });
+      },
+      scopeEnded: () => {},
+      dispose: () => {},
+    });
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.feed(out('c;k=1;i=0;h=1;p:AAAA')); // a transfer in progress
+    t.p.feed(out('c;k=1;i=1;h=1:PGI+')); // held, as by a page that has not loaded or the x rate
+    t.p.feed(out('hb;k=1'));
+    t.clock.advance(12_000); // past a lapse (6 s) and a part timeout (10 s), all of it held
+    await tick();
+    expect(t.replies()).toEqual([]);
+    release();
+    await tick();
+    expect(t.replies()[0]).toMatch(/^hr;k=1;y;/);
+    t.p.feed(out('c;k=1;i=0;q:AAAA'));
+    expect(seen).toEqual(['1', '0']);
+    // Unheld, the clocks run again.
+    t.clock.advance(12_000 + 6001);
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual(['hr;k=1']);
   });
 });

@@ -108,6 +108,11 @@ export class MultipartAssembler {
     return { kind: 'complete', message: { ...transfer.first, payload: transfer.chunks.join('') } };
   }
 
+  /** The stream was held for `ms`: no transfer waited for its next part meanwhile (RFC 3.8). */
+  postpone(ms: number): void {
+    for (const t of this.transfers.values()) t.deadline += ms;
+  }
+
   expire(now: number): void {
     for (const [id, t] of this.transfers) if (t.deadline <= now) this.forget(id);
   }

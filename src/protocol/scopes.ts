@@ -99,8 +99,14 @@ export class ScopeRegistry {
     if (!KEY.test(key)) return { kind: 'malformed' };
     const old = this.byKey.get(key);
     if (old) this.end(old, 'reopened');
-    // Past the pane's open scopes, a new one is refused (RFC 3.8): a handshake hears an sr without s.
-    if (this.byKey.size >= SCOPES_PER_PANE) return { kind: 'refused' };
+    // Past the pane's open scopes, the oldest output-only one ends to make room: it may linger forever
+    // where no prompt mark comes (RFC 3.8). Only when all are handshake scopes, which lapse, is the new one
+    // refused: a handshake hears an sr without s.
+    if (this.byKey.size >= SCOPES_PER_PANE) {
+      const oldest = [...this.byKey.values()].find((s) => !s.handshake);
+      if (!oldest) return { kind: 'refused' };
+      this.end(oldest, 'ended');
+    }
     if (!handshake) {
       const scope: Scope = { key, short: null, handshake: false, hash: FNV_BASIS, deadline: Infinity, foreground: null };
       this.byKey.set(key, scope);
@@ -164,6 +170,11 @@ export class ScopeRegistry {
     if (this.byKey.get(scope.key) === scope) this.byKey.delete(scope.key);
     if (scope.short !== null && this.byShort.get(scope.short) === scope) this.byShort.delete(scope.short);
     this.onEnd(scope, reason);
+  }
+
+  /** The stream was held for `ms` (RFC 3.8): no heartbeat could arrive meanwhile, so no scope lapses for it. */
+  postpone(ms: number): void {
+    for (const scope of this.byShort.values()) scope.deadline += ms;
   }
 
   expire(now: number): void {

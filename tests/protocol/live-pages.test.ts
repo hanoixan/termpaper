@@ -163,3 +163,28 @@ describe('WindowLivePages (RFC 3.8)', () => {
     expect(win.size).toBe(0);
   });
 });
+
+describe('PaneLivePages: where pages are, cached (RFC 3.8)', () => {
+  it('looks for every page\'s lines once until the buffer changes', () => {
+    let t = 0;
+    let scans = 0;
+    const view: Viewport = { top: 76, rows: 24, length: 100, shown: true };
+    const clock = { now: () => t, setTimer: () => 0, clearTimer: () => {} };
+    const ledger = new PaneLivePages({ clock, viewport: () => view, window: null, perPane: 1 });
+    const changed = ledger.cachePlaces();
+    const placed: TestPage[] = [];
+    ledger.addPlaces({
+      within: () => [],
+      bottoms: () => { scans++; return new Map(placed.map((p) => [p, p.at!])); },
+    });
+    const add = (p: TestPage) => { placed.push(p); ledger.add(p); return p; };
+    add(page({}, 'a', 10));
+    t = 1000;
+    add(page({}, 'b', 20));
+    add(page({}, 'c', 30));
+    expect(scans).toBe(1);
+    changed();
+    add(page({}, 'd', 40));
+    expect(scans).toBe(2);
+  });
+});

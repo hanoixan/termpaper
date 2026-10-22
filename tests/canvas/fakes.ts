@@ -145,6 +145,8 @@ export function fakeTerminal() {
     onRender: () => ({ dispose() {} }),
     onScroll: () => ({ dispose() {} }),
     onResize: () => ({ dispose() {} }),
+    onWriteParsed: () => ({ dispose() {} }),
+    buffer: { onBufferChange: () => ({ dispose() {} }) },
     parser: {
       registerOscHandler(ident: number, callback: (data: string) => boolean) {
         osc.set(ident, [...(osc.get(ident) ?? []), callback]);

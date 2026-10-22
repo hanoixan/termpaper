@@ -1,8 +1,9 @@
-import { BLOB_ID, BlobCache } from '../canvas/blob-cache';
+import { BLOB_ID, BLOB_NAME, BlobCache } from '../canvas/blob-cache';
+import { FrozenBudget } from '../canvas/frozen-budget';
 import { base62Pattern } from './base62';
 import { fnvHex } from './fnv';
 import { metadataValues, PaneMetrics, requestedFlags, Subscriptions } from './metadata';
-import { SUBSCRIPTIONS_PER_SCOPE, X_BURST_SECONDS, X_BYTES_PER_SECOND, X_MESSAGES_PER_SECOND } from './limits';
+import { FROZEN_BYTES, SUBSCRIPTIONS_PER_SCOPE, X_BURST_SECONDS, X_BYTES_PER_SECOND, X_MESSAGES_PER_SECOND } from './limits';
 import { PaneLivePages, Viewport, WindowLivePages, windowLivePages } from './live-pages';
 import { inputParts, LIMITS, MultipartAssembler } from './multipart';
 import { Consent, EndReason, Scope, ScopeRegistry, SHORT_ID, ShortIdSource } from './scopes';
@@ -49,8 +50,6 @@ export interface Handler {
   readonly commands: readonly string[];
   /** A promise holds the pane's stream (its output and later messages) until it settles: backpressure (RFC 3.8). */
   handle(msg: DecodedMessage, scope: Scope): Promise<void> | void;
-  /** A multipart message of the handler's turned away by a limit (RFC 3.8): true when it answered; else the program hears le. */
-  refused?(msg: Message, scope: Scope): boolean;
   scopeEnded(scope: Scope, reason: EndReason): void;
   dispose(): void;
 }
@@ -62,6 +61,8 @@ export interface HandlerContext {
   readonly blobs: BlobCache;
   /** The pane's live pages, canvases and content together (RFC 3.8); absent, a handler keeps its own. */
   readonly pages?: PaneLivePages;
+  /** The pane's frozen images, canvas and content stills together (RFC 3.8). */
+  readonly frozen?: FrozenBudget;
 }
 
 /**
@@ -97,6 +98,8 @@ export class PaneProtocol implements HandlerContext {
   readonly blobs = new BlobCache();
   /** Live canvases and content, under the limits of RFC 3.8; the window's panes share a total. */
   readonly pages: PaneLivePages;
+  /** Frozen images, canvas and content stills together, under the pane's budget (RFC 3.8). */
+  readonly frozen = new FrozenBudget(FROZEN_BYTES);
   private parser = new OscParser();
   /** Blobs still arriving take room in the blob cache (RFC 3.8). */
   private multipart = new MultipartAssembler(undefined, this.blobs);
@@ -111,6 +114,8 @@ export class PaneProtocol implements HandlerContext {
   /** The pane is y because the user pressed Allow, not only because of the setting. */
   private allowedByUser = false;
   private disposed = false;
+  /** When the stream was held (held), or null while it runs. */
+  private heldSince: number | null = null;
   /** `x` from programs, by messages and by bytes (RFC 3.8). */
   private readonly xMessages: TokenBucket;
   private readonly xBytes: TokenBucket;
@@ -295,7 +300,29 @@ export class PaneProtocol implements HandlerContext {
       this.io.writeTerminal(segment.data);
       return;
     }
-    return this.message(segment.content);
+    const pending = this.message(segment.content);
+    return pending && this.held(pending);
+  }
+
+  /**
+   * A message still being handled holds the stream (backpressure: the x rate, a page that has not loaded;
+   * or a gunzip). The program's later messages, its heartbeats among them, wait behind it, so the time held
+   * does not count toward a lapse or a part timeout (RFC 3.8, 6.6): their deadlines move on by it.
+   */
+  private held(pending: Promise<void>): Promise<void> {
+    const since = this.clock.now();
+    this.heldSince = since;
+    const resume = () => {
+      this.heldSince = null;
+      const held = this.clock.now() - since;
+      this.scopes.postpone(held);
+      this.multipart.postpone(held);
+      this.schedule();
+    };
+    return pending.then(resume, (err) => {
+      resume();
+      throw err;
+    });
   }
 
   // ---- messages -----------------------------------------------------------
@@ -334,7 +361,7 @@ export class PaneProtocol implements HandlerContext {
   private assemble(msg: Message, scope: Scope, handler: Handler, k: string): Promise<void> | void {
     const result = this.multipart.add(msg, this.clock.now());
     this.schedule();
-    if (result.kind === 'refused') return this.refuse(result.message, scope, handler);
+    if (result.kind === 'refused') return this.refuse(result.message, scope);
     if (result.kind !== 'complete') return;
     const complete = result.message;
     if (complete.payload === null) return handler.handle({ ...complete, data: null }, scope);
@@ -349,16 +376,20 @@ export class PaneProtocol implements HandlerContext {
   }
 
   /**
-   * A transfer turned away by a limit (RFC 3.8): a blob's handler answers (be), anything else hears le with the
-   * command and its id. Only a live handshake scope is told (send).
+   * A transfer turned away by a limit (RFC 3.8): le with the command and its routing keys, those of a blob
+   * only when they pass their grammar (9.9). Not be: a program answers be once per blob, and a limit may pass.
+   * Only a live handshake scope is told (send).
    */
-  private refuse(msg: Message, scope: Scope, handler: Handler): void {
-    if (handler.refused?.(msg, scope)) return;
+  private refuse(msg: Message, scope: Scope): void {
     const keys: [string, KeyValue][] = [['k', scopeK(scope)], ['c', msg.cmd]];
     for (const key of ['i', 'v']) {
       const id = decimal(msg.keys.get(key), 0, 65535);
       if (id !== undefined) keys.push([key, String(id)]);
     }
+    const name = text(msg.keys.get('n'));
+    const hash = text(msg.keys.get('h'));
+    if (msg.cmd === 'bl' && name !== undefined && BLOB_NAME.test(name)) keys.push(['n', name]);
+    if (msg.cmd === 'bl' && hash !== undefined && BLOB_ID.test(hash)) keys.push(['h', hash]);
     this.send('le', keys, null, scope);
   }
 
@@ -454,6 +485,8 @@ export class PaneProtocol implements HandlerContext {
     const at = Math.min(...deadlines);
     this.timer = this.clock.setTimer(() => {
       this.timer = null;
+      // While the stream is held, deadlines wait: they are moved on when it resumes (held).
+      if (this.heldSince !== null) return;
       const now = this.clock.now();
       this.multipart.expire(now);
       this.scopes.expire(now);
