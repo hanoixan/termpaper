@@ -3,7 +3,8 @@
  * reaches a program as a key (sub-project D backlog: the lone SOH rule).
  */
 import type { SceneResult } from '../../canvas/self-test/index';
-import { Checks, Ctx, EXAMPLES, newTab, sleep } from '../app';
+import { Checks, Ctx, EXAMPLES, newTab, SETTLE, sleep } from '../app';
+import { until } from '../../harness/wait';
 
 /** Keys typed one by one, and Ctrl+A alone, in cmd.exe. */
 export async function typingInShell(ctx: Ctx): Promise<SceneResult> {
@@ -20,11 +21,7 @@ export async function typingInShell(ctx: Ctx): Promise<SceneResult> {
     await c.step('typed keys reach the shell', () => w.waitForBuffer(0, /^typed-by-keys$/m, 5000));
     sent.length = 0;
     await w.input.key('Ctrl+A');
-    await c.step('Ctrl+A alone goes to the shell as 0x01', async () => {
-      const deadline = performance.now() + 2000;
-      while (!sent.includes('\x01') && performance.now() < deadline) await sleep(20);
-      if (!sent.includes('\x01')) throw new Error(`sent ${JSON.stringify(sent)}`);
-    });
+    await c.step('Ctrl+A alone goes to the shell as 0x01', () => until(() => sent.includes('\x01'), 'the shell to be sent 0x01', 2000, 20));
     // cmd.exe's line editor takes ^A as a character of the line: Escape clears the line, then it types on.
     await w.input.key('Escape');
     await w.input.type('echo after-ctrl-a');
@@ -46,7 +43,7 @@ async function ctrlAIn(ctx: Ctx, name: string, command: string): Promise<SceneRe
   const c = new Checks(name);
   await newTab(ctx);
   const w = ctx.main;
-  for (const [how, pauseMs] of [['after a pause', 400], ['at once', 0]] as const) {
+  for (const [how, pauseMs] of [['after a pause', SETTLE.loneSoh], ['at once', 0]] as const) {
     const marker = `ROGUE-${pauseMs}`;
     await w.run(0, `echo ${marker}& ${command} --seed 7`);
     const up = await c.step(`${how}: the game starts`, () => w.waitForBufferAfter(0, marker, /HP \d+\/\d+/, 20000));

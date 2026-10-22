@@ -251,3 +251,20 @@ export class Checks {
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The fixed waits a scene may use: only for something that must NOT happen, where no event says it did not,
+ * and for a user's pause. Every other wait is on a condition (`until`).
+ */
+export const SETTLE = {
+  /** A context menu shows at once, or not at all. */
+  menu: 200,
+  /** A right click routed to a page has reached it. */
+  pageEvent: 300,
+  /** A key the terminal would send for a chord has been sent. */
+  key: 100,
+  /** A reload, a zoom, a window or a tab change would have begun. */
+  nothingHappens: 500,
+  /** A user's pause after Ctrl+A: past the 100 ms after which a lone SOH is a key (RFC 2.7). */
+  loneSoh: 400,
+} as const;

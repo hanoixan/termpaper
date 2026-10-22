@@ -6,7 +6,7 @@
  */
 import type { SceneResult } from '../../canvas/self-test/index';
 import { evalIn } from '../../harness/input';
-import { Checks, Ctx, newTab, openWindow, sleep, Win, windowLabels } from '../app';
+import { Checks, Ctx, newTab, openWindow, SETTLE, sleep, Win, windowLabels } from '../app';
 import { SIDE } from './windows';
 
 /** Records, in the window's page, whether each context menu event was prevented (the browser's menu kept off). */
@@ -23,8 +23,8 @@ async function clickTabs(c: Checks, w: Win, label: string): Promise<void> {
   const labels = await windowLabels();
   for (const button of ['right', 'middle'] as const) {
     await w.input.click('.titlebar-tab', { button });
-    // Nothing to wait for if nothing happens: a short settle, then the state is read.
-    await sleep(500);
+    // Nothing to wait for if nothing happens: a settle, then the state is read.
+    await sleep(SETTLE.nothingHappens);
     c.ok((await windowLabels()).length === labels.length, `${label}: a ${button} click on a tab closed or opened a window`);
     c.ok((await w.tabs()).length === before, `${label}: a ${button} click changed the tabs`);
     c.ok((await evalIn<number>(w.label, 'window.__loadMark')) === mark, `${label}: a ${button} click reloaded the page`);

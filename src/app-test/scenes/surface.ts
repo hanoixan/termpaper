@@ -9,7 +9,7 @@ import type { SceneResult } from '../../canvas/self-test/index';
 import { cellMetrics } from '../../cell-metrics';
 import { cdp, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, EXAMPLES, newTab, openWindow, sleep, split } from '../app';
+import { Checks, Ctx, EXAMPLES, newTab, openWindow, SETTLE, sleep, split } from '../app';
 import { frameEvalAll } from '../frames';
 import { SIDE } from './windows';
 import { promptPresetName } from '../../preset-ui';
@@ -42,7 +42,7 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   const rightClick = async (where: string, target: Element | { x: number; y: number }, expect: 'none' | 'pane' | 'field') => {
     prevented.length = 0;
     await w.input.click(target instanceof Element ? target : target, { button: 'right' });
-    await sleep(200); // a menu shows at once, or not at all: nothing to wait for
+    await sleep(SETTLE.menu);
     const pane = visible('.split-context-menu:not(.termpaper-field-menu)');
     const field = visible('.termpaper-field-menu');
     const shown = pane ? 'pane' : field ? 'field' : 'none';
@@ -87,7 +87,7 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     const cell = cellMetrics(t)!;
     const screen = t.element!.querySelector('.xterm-screen')!.getBoundingClientRect();
     await w.input.click({ x: screen.left + 30.5 * cell.width, y: screen.top + (first - b.viewportY + 5.5) * cell.height }, { button: 'right' });
-    await sleep(300);
+    await sleep(SETTLE.pageEvent);
     const heard = (await frameEvalAll<boolean[] | null>(null, 'window.__menus || null')).map((f) => f.value ?? []).flat();
     c.note(`right clicks the pages heard: ${heard.length}, every one prevented ${heard.every(Boolean)}`);
     c.ok(heard.length > 0 && heard.every(Boolean), `a page left the engine's menu on (${JSON.stringify(heard)})`);
@@ -125,7 +125,7 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     for (const chord of others) {
       sent.length = 0;
       await w.input.key(chord);
-      await sleep(100);
+      await sleep(SETTLE.key);
       got.push(`${chord} ${sent.length ? JSON.stringify(sent.join('')) : 'nothing (Termpaper\'s or none)'}`);
     }
   } finally {
@@ -138,7 +138,7 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   for (const chord of ['F5', 'Ctrl+R', 'Ctrl+=', 'Ctrl+-', 'Ctrl+0', 'Ctrl+F', 'Ctrl+P']) await w.input.key(chord);
   const bar = document.getElementById('titlebar-tabs')!.getBoundingClientRect();
   await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: bar.left + 20, y: bar.top + 10, deltaX: 0, deltaY: -240, modifiers: 2 });
-  await sleep(500);
+  await sleep(SETTLE.nothingHappens);
   c.ok((await evalIn<number>('main', 'window.__loadMark')) === mark, 'a key reloaded the window');
   c.ok(Math.abs((await zoom()) - zoom0) < 1e-6, `the window zoomed (${zoom0} → ${await zoom()})`);
   await w.focus(0);
