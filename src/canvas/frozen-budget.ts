@@ -37,6 +37,10 @@ export class FrozenBudget {
     this.holders.add(holder);
   }
 
+  has(holder: FrozenHolder): boolean {
+    return this.holders.has(holder);
+  }
+
   leave(holder: FrozenHolder): void {
     this.holders.delete(holder);
   }

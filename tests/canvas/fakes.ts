@@ -123,6 +123,11 @@ export function fakeTerminal() {
     boundLines(from = 0, to = Infinity) {
       return new Map([...terminal.boundAt].filter(([, line]) => line >= from && line < to));
     },
+    /** The buffer's length, for boundRowsBack. */
+    bufferLength: 24,
+    boundRowsBack() {
+      return new Map([...terminal.boundAt].map(([handle, line]) => [handle, terminal.bufferLength - 1 - line]));
+    },
     /** Lines eraseBound reports, as the vendored terminal would. */
     erasedLines: [] as number[],
     erased: [] as number[][],

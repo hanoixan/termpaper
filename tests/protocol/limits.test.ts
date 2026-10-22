@@ -129,6 +129,17 @@ describe('multipart transfers at once (RFC 3.8)', () => {
     expect(first(m, 'cv;k=5;v=0;w=1;h=1;p:AAAA').kind).toBe('pending');
   });
 
+  it('gives back held time once: only to a transfer whose last part came before the hold', () => {
+    const m = new MultipartAssembler();
+    m.add(parseBody('c;k=1;i=0;h=1;p:AAAA')!, 0);
+    m.add(parseBody('c;k=1;i=1;h=1;p:AAAA')!, 0);
+    m.add(parseBody('c;k=1;i=1;q;p:AAAA')!, 500); // came during a hold from 100 to 700: due at 10,500 already
+    m.postpone(600, 100);
+    m.expire(10_550);
+    expect(m.add(parseBody('c;k=1;i=1;q:AAAA')!, 10_550).kind).toBe('dropped');
+    expect(m.add(parseBody('c;k=1;i=0;q:AAAA')!, 10_550).kind).toBe('complete'); // due at 10,600
+  });
+
   it(`gives a blob no overall timeout, only ${BLOB_PART_TIMEOUT_MS / 1000} s between parts`, () => {
     const m = new MultipartAssembler();
     m.add(parseBody('bl;k=1;v=0;n=a;p:AAAA')!, 0);
@@ -300,5 +311,66 @@ describe('holding the stream for backpressure (RFC 3.8, 6.6)', () => {
     t.clock.advance(12_000 + 6001);
     t.p.feed(out('hb;k=1'));
     expect(t.replies()).toEqual(['hr;k=1']);
+  });
+});
+
+describe('holding the stream, end to end (RFC 3.8, 6.6)', () => {
+  it('an x flood past the burst, paced for more than a lapse, with an hb behind it: the scope stays live', async () => {
+    const t = pane();
+    const r = recorder(['x:v']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    const burst = X_MESSAGES_PER_SECOND * X_BURST_SECONDS;
+    const paced = 7000; // 7 s at 1000 a second
+    for (let n = 0; n < burst + paced; n++) t.p.feed(out('x;k=1;v=0:e30='));
+    t.p.feed(out('hb;k=1'));
+    for (let ms = 1; r.seen.length < burst + paced && ms < 2 * paced; ms++) {
+      t.clock.advance(ms);
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    }
+    await tick();
+    expect(r.seen).toHaveLength(burst + paced);
+    expect(t.clock.now()).toBeGreaterThan(6000);
+    expect(t.replies()[0]).toMatch(/^hr;k=1;y;/);
+  });
+
+  it('a page that never loads holds the stream until it ends at 10 s; then a silent program lapses 6 s later', async () => {
+    vi.useFakeTimers();
+    try {
+      const { CanvasHandler } = await import('../../src/protocol/handlers/canvas');
+      const { fakeFactory, fakeTerminal } = await import('../canvas/fakes');
+      const written: string[] = [];
+      const io: PaneIO = {
+        writeTerminal: () => {},
+        writePty: (d) => written.push(dec(d).replace(/^\x011338;/, '').replace(/\x07$/, '')),
+        metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 16, dpr: 1, widthPx: 640, heightPx: 384 }),
+        requestFrame: () => {},
+        promptConsent: vi.fn(),
+      };
+      const p = new PaneProtocol(io, { now: () => Date.now(), setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (x) => clearTimeout(x as never) }, 'y', countingShortIds(), null);
+      const { factory, pages } = fakeFactory(false, true);
+      p.addHandler(new CanvasHandler(fakeTerminal(), p, factory, document.createElement('div')));
+      p.feed(out('sc;k=AAAAAA;h'));
+      p.feed(out(`cv;k=1;v=0;w=8;h=8:${btoa('<p>')}`));
+      await vi.advanceTimersByTimeAsync(0);
+      pages[0].backlog!.bytes = 16 * 1024 * 1024; // it holds all it may
+      p.feed(out(`x;k=1;v=0:${btoa('{"name":"m","data":1}')}`));
+      p.feed(out('hb;k=1'));
+      written.splice(0);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(written).toEqual([]); // held: the hb waits, and nothing lapses
+      await vi.advanceTimersByTimeAsync(1000); // the page's 10 s are up: it ends, and the stream goes on
+      expect(written).toContain('e;k=1;v=0');
+      expect(written.some((w) => /^hr;k=1;y;/.test(w))).toBe(true);
+      written.splice(0);
+      await vi.advanceTimersByTimeAsync(6001); // silent since: it lapses
+      p.feed(out('hb;k=1'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(written).toEqual(['hr;k=1']);
+      p.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

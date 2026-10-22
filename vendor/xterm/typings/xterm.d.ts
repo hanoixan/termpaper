@@ -787,6 +787,7 @@ declare module '@xterm/xterm' {
     boundHandles(): Set<number>;
     // Termpaper (RFC 3.8)
     boundLines(start?: number, end?: number): Map<number, number>;
+    boundRowsBack(): Map<number, number>;
     cellAt(clientX: number, clientY: number): { line: number; col: number; x: number; y: number; width: number; height: number } | undefined;
     // Termpaper (RFC 8.1)
     deleteLines(start: number, count: number): boolean;

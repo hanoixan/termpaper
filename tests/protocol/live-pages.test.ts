@@ -22,7 +22,7 @@ function setup(options: { window?: WindowLivePages | null; perScope?: number; pe
   const placed = new Set<TestPage>();
   const places: PagePlaces = {
     within: (from, to) => [...placed].filter((p) => p.at !== undefined && p.at >= from && p.at - p.rows + 1 < to),
-    bottoms: () => new Map([...placed].filter((p) => p.at !== undefined).map((p) => [p, p.at!])),
+    rowsBack: () => new Map([...placed].filter((p) => p.at !== undefined).map((p) => [p, view.length - 1 - p.at!])),
   };
   const clock = { now: () => t, setTimer: (fn: () => void) => { fn(); return 0; }, clearTimer: () => {} };
   const ledger = new PaneLivePages({ clock, viewport: () => view, window: options.window ?? null, perScope: options.perScope, perPane: options.perPane });
@@ -175,7 +175,7 @@ describe('PaneLivePages: where pages are, cached (RFC 3.8)', () => {
     const placed: TestPage[] = [];
     ledger.addPlaces({
       within: () => [],
-      bottoms: () => { scans++; return new Map(placed.map((p) => [p, p.at!])); },
+      rowsBack: () => { scans++; return new Map(placed.map((p) => [p, view.length - 1 - p.at!])); },
     });
     const add = (p: TestPage) => { placed.push(p); ledger.add(p); return p; };
     add(page({}, 'a', 10));

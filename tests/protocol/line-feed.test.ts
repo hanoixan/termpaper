@@ -406,4 +406,36 @@ describe('LineFeedHandler: content stills in the frozen-image budgets (RFC 3.8)'
     expect(handler.frozenBytes()).toBe(64);
     expect(handler.exportState()).toHaveLength(2);
   });
+
+  it('counts nothing for a still that failed (an empty box)', async () => {
+    const t = setup();
+    const budget = new FrozenBudget(1e9);
+    const handler = new LineFeedHandler(t.segments, { ...t.ctx, frozen: budget }, undefined, {
+      freeze: async () => null, picture: t.picture, frozenWindow: null,
+    });
+    handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    load(t.frames()[0]);
+    handler.handle(message('e;k=1;i=0'), live);
+    await vi.waitFor(() => expect(t.root.querySelector('img[data-still="empty"]')).not.toBeNull());
+    expect(handler.frozenBytes()).toBe(0);
+  });
+
+  it("a carried still that loads after the handler is disposed counts nowhere, and holds nothing in the window's budget", () => {
+    const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false);
+    try {
+      const t = setup();
+      const win = new FrozenBudget(1e9);
+      const handler = new LineFeedHandler(t.segments, t.ctx, undefined, { frozenWindow: win });
+      handler.restoreState([{ rows: 2, still: 'data:image/png;base64,QQ==' }]);
+      const img = t.root.querySelector('img')!;
+      Object.defineProperty(img, 'naturalWidth', { value: 4 });
+      Object.defineProperty(img, 'naturalHeight', { value: 2 });
+      handler.dispose();
+      img.dispatchEvent(new Event('load'));
+      expect(win.has(handler)).toBe(false);
+      expect(win.bytes).toBe(0);
+    } finally {
+      complete.mockRestore();
+    }
+  });
 });

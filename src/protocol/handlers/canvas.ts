@@ -21,6 +21,8 @@ export interface CanvasTerminal {
   boundHandles(): Set<number>;
   /** Each handle bound in lines [start, end) of the buffer shown, and the last line holding it (vendor patch 18). */
   boundLines?(start?: number, end?: number): Map<number, number>;
+  /** Each handle's rows back from the bottom of the buffer holding it: the normal one, and the alternate one while shown (patch 18). */
+  boundRowsBack?(): Map<number, number>;
   /** Blank every cell bound to `handles`; the normal-buffer lines changed (vendor patch 16). */
   eraseBound(handles: ReadonlySet<number>): number[];
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
@@ -104,13 +106,13 @@ export class CanvasHandler implements Handler {
     // Where the canvases' cells are, to rank their pages (RFC 3.8).
     this.own(this.host.pages.addPlaces({
       within: (from, to) => this.pagesAt(terminal.boundLines?.(from, to)),
-      bottoms: () => {
-        const bottoms = new Map<LivePage, number>();
-        for (const [handle, line] of terminal.boundLines?.() ?? []) {
+      rowsBack: () => {
+        const back = new Map<LivePage, number>();
+        for (const [handle, rows] of terminal.boundRowsBack?.() ?? []) {
           const page = this.pageOf(handle);
-          if (page && line > (bottoms.get(page) ?? -1)) bottoms.set(page, line);
+          if (page && rows < (back.get(page) ?? Infinity)) back.set(page, rows);
         }
-        return bottoms;
+        return back;
       },
     }));
     this.registry.onChange(() => this.notify.changed());
@@ -322,7 +324,12 @@ export class CanvasHandler implements Handler {
   }
 
   /** bl (spec 1.3): with data, verified against h; by reference, from the scope's cache. */
-  private blob(msg: DecodedMessage, scope: Scope): void {
+  /**
+   * The stream waits while the blob is checked and stored (RFC 3.8), so a program sending `bl;z` that
+   * inflates fast cannot queue blob after blob to hash: one is in hand at a time. Its decoded bytes keep
+   * room in the blob budget until it is stored or dropped; with no room, it is refused with le.
+   */
+  private blob(msg: DecodedMessage, scope: Scope): Promise<void> | void {
     if (!scope.handshake) return;
     const v = decimal(msg.keys.get('v'), 0, 65535);
     const name = text(msg.keys.get('n'));
@@ -333,12 +340,26 @@ export class CanvasHandler implements Handler {
     const record = this.canvas(scope, v);
     if (!record || record.state !== 'live') return;
     const data = msg.data;
+    const size = data?.length ?? 0;
+    // A blob with data replaces the name's old one: let the old one go first, so near the budget it can make room.
+    if (size) this.ctx.blobs.unpin(record, name);
+    if (size && !this.ctx.blobs.reserve(size)) {
+      this.ctx.send('le', [['k', scopeK(scope)], ['c', 'bl'], ['v', String(v)], ['n', name], ['h', hash]], null, scope);
+      return;
+    }
+    const room = { size };
     this.blobQueue = this.blobQueue
-      .then(() => this.receiveBlob(scope, record, name, hash, type, data))
-      .catch((err) => console.warn('[1338] bl', err));
+      .then(() => this.receiveBlob(scope, record, name, hash, type, data, room))
+      .catch((err) => console.warn('[1338] bl', err))
+      .finally(() => this.ctx.blobs.unreserve(room.size));
+    return this.blobQueue;
   }
 
-  private async receiveBlob(scope: Scope, record: CanvasRecord, name: string, hash: string, type: string | undefined, data: Uint8Array | null): Promise<void> {
+  /** `room`: the bytes still reserved for it; handed over to the cache as it is stored. */
+  private async receiveBlob(
+    scope: Scope, record: CanvasRecord, name: string, hash: string, type: string | undefined, data: Uint8Array | null,
+    room: { size: number },
+  ): Promise<void> {
     const token = scope.cacheToken;
     const cache = this.ctx.blobs;
     if (data === null) {
@@ -351,11 +372,11 @@ export class CanvasHandler implements Handler {
     if ((await blobHash(data)) !== hash) return this.refuseBlob(scope, name, hash);
     const blobType = type ?? 'application/octet-stream';
     const blob = new Blob([data as BlobPart], { type: blobType });
-    // This blob replaces the name's old one: let the old one go first, so near the budget it can make room.
-    cache.unpin(record, name);
-    // A blob larger than the cache can make room for is delivered but not stored (spec 1.5). A blob
-    // queued before its canvas froze is still hashed and stored, though not delivered: a rebuild can
-    // send it by reference.
+    // Its room passes to the stored blob.
+    cache.unreserve(room.size);
+    room.size = 0;
+    // A blob queued before its canvas froze is still hashed and stored, though not delivered: a rebuild
+    // can send it by reference. (One larger than the cache can make room for was refused before.)
     const stored = token !== undefined && cache.put(token, hash, blob, blobType);
     this.deliverBlob(record, name, blob, blobType, stored ? token : undefined, hash);
   }

@@ -86,11 +86,12 @@ describe('bl (spec 1.3, 1.4)', () => {
     expect(t.cache.bytes).toBe(0);
   });
 
-  it('delivers a blob larger than the cache can make room for without storing it; a reference to it then gets be', async () => {
+  it('refuses a blob larger than the cache can make room for with le (RFC 3.8); a reference to it then gets be', async () => {
     const t = setup(cached, [cached], 5);
     t.handler.handle(message(`bl;k=1;v=1;n=data;h=${HELLO}`, 'hello, blob'), t.scope);
     await t.handler.blobsIdle();
-    expect(t.delivered().map((d) => [d.name, d.blob.size])).toEqual([['data', 11]]);
+    expect(t.delivered()).toEqual([]);
+    expect(t.sent.map((s) => s.cmd)).toEqual(['le']);
     expect([t.cache.bytes, t.cache.held(TOKEN)]).toEqual([0, []]);
     t.handler.handle(message(`bl;k=1;v=1;n=again;h=${HELLO}`), t.scope);
     await t.handler.blobsIdle();
@@ -101,7 +102,8 @@ describe('bl (spec 1.3, 1.4)', () => {
     const t = setup(cached, [cached], 15);
     const other = 'hello, blub';
     const otherHash = await blobHash(new TextEncoder().encode(other));
-    t.handler.handle(message(`bl;k=1;v=1;n=img;h=${HELLO}`, 'hello, blob'), t.scope);
+    // The stream waits for each (RFC 3.8): the second comes once the first is stored.
+    await t.handler.handle(message(`bl;k=1;v=1;n=img;h=${HELLO}`, 'hello, blob'), t.scope);
     t.handler.handle(message(`bl;k=1;v=1;n=img;h=${otherHash}`, other), t.scope);
     await t.handler.blobsIdle();
     expect(t.cache.held(TOKEN)).toEqual([otherHash]); // the old one, pinned only by this name, made room
@@ -200,5 +202,26 @@ describe('reserved names (RFC 7.2; review focus 1)', () => {
     }
     t.handler.handle(message('x;k=1;v=1', JSON.stringify({ name: 'hello', data: 1 })), t.scope);
     expect(t.pages[0].posted).toEqual([{ name: 'hello', data: 1 }]);
+  });
+
+  it('holds the stream while a blob is checked, its bytes kept room for until it is stored (RFC 3.8)', async () => {
+    const t = setup();
+    const held = t.handler.handle(message(`bl;k=1;v=1;n=img;h=${ABC}`, 'abc'), t.scope);
+    expect(held).toBeInstanceOf(Promise);
+    expect(t.cache.reservedBytes).toBe(3);
+    await held;
+    expect(t.cache.reservedBytes).toBe(0);
+    expect(t.cache.bytes).toBe(3);
+    // A mismatch is dropped, and its room goes with it.
+    await t.handler.handle(message(`bl;k=1;v=1;n=img;h=${HELLO}`, 'abc'), t.scope);
+    expect(t.cache.reservedBytes).toBe(0);
+  });
+
+  it('refuses a blob with le when its decoded bytes find no room, and checks nothing (RFC 3.8)', async () => {
+    const t = setup(cached, [cached], 2);
+    expect(t.handler.handle(message(`bl;k=1;v=1;n=img;h=${ABC}`, 'abc'), t.scope)).toBeUndefined();
+    await t.handler.blobsIdle();
+    expect(t.delivered()).toEqual([]);
+    expect(t.sent).toEqual([{ cmd: 'le', keys: [['k', '1'], ['c', 'bl'], ['v', '1'], ['n', 'img'], ['h', ABC]], payload: null }]);
   });
 });

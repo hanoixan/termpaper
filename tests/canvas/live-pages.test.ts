@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CanvasHandler } from '../../src/protocol/handlers/canvas';
 import { LineFeedHandler } from '../../src/protocol/handlers/line-feed';
 import { PaneLivePages, Viewport } from '../../src/protocol/live-pages';
@@ -51,6 +51,7 @@ describe('live pages of a pane (RFC 3.8)', () => {
   it('a canvas off screen ends before one on screen, though it is no older', () => {
     const t = setup(2);
     Object.assign(t.view, { top: 76, length: 100 });
+    t.terminal.bufferLength = 100;
     const far = t.drawn(1, 5);
     const shown = t.drawn(2, 90);
     t.ledger.refresh();
@@ -71,17 +72,49 @@ describe('live pages of a pane (RFC 3.8)', () => {
     expect(t.root.querySelectorAll('iframe').length).toBe(1);
   });
 
-  it('forgets content that ended or was removed, and canvases that froze', () => {
+  it('keeps ended content while its still is made, as ending, then forgets it; forgets removed content and frozen canvases', async () => {
     const t = setup(8);
     t.lineFeed.handle(message('c;k=1;i=0;h=2', '<p>'), liveScope);
-    t.lineFeed.handle(message('c;k=1;i=1;h=2', '<p>'), liveScope);
+    t.lineFeed.handle(message('c;k=1;i=1;h=2;l=r', '<p>'), liveScope);
     t.drawn(1, 0);
     fromPage(t.pages[0], '_frame'); // else it would wait for its first frame, still running
     expect(t.ledger.size).toBe(3);
-    t.lineFeed.handle(message('e;k=1;i=0'), liveScope);
+    t.lineFeed.handle(message('e;k=1;i=1'), liveScope); // l=r: gone at once
     t.canvas.handle(message('cx;k=1;v=1'), liveScope);
     expect(t.ledger.size).toBe(1);
-    t.lineFeed.scopeEnded(liveScope, 'ended');
-    expect(t.ledger.size).toBe(0);
+    t.root.querySelector('iframe')!.dispatchEvent(new Event('load'));
+    t.lineFeed.handle(message('e;k=1;i=0'), liveScope);
+    expect(t.ledger.size).toBe(1); // its frame runs until the still is ready
+    await vi.waitFor(() => expect(t.ledger.size).toBe(0));
+  });
+
+  it('a limit ends content that is waiting for its still first, and it goes without one', () => {
+    const t = setup(2);
+    t.lineFeed.handle(message('c;k=1;i=0;h=2', '<p>'), liveScope);
+    t.lineFeed.handle(message('e;k=1;i=0'), liveScope); // not loaded: it waits up to LOAD_WAIT_MS
+    expect(t.root.querySelectorAll('iframe')).toHaveLength(1);
+    t.drawn(1, 0);
+    t.drawn(2, 0);
+    expect(t.root.querySelectorAll('iframe')).toHaveLength(0);
+    expect(t.ledger.size).toBe(2);
+    expect(t.canvas.canvas(liveScope, 1)!.state).toBe('live');
   });
 });
+
+describe('where content is, for ranking (RFC 3.8)', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  it('counts content rows back in its own buffer, the normal one even while the alternate one is shown', () => {
+    const term = createMockTerminal();
+    term.buffer.active.baseY = 100;
+    const segments = new SegmentManager(createRoot());
+    segments.init(term);
+    segments.insertIframe('a', document.createElement('iframe'), 2);
+    // Placed at the cursor's line, 100; the normal buffer is 124 lines long.
+    expect(segments.rowsBack('a')).toBe(124 - 102);
+    term.switchBuffer('alternate');
+    expect(segments.linesOf('a')).toBeNull(); // not on screen
+    expect(segments.rowsBack('a')).toBe(124 - 102);
+  });
+});
+

@@ -17,6 +17,8 @@ declare module '@xterm/xterm' {
     boundHandles(): Set<number>;
     /** RFC 3.8: each handle bound in lines [start, end) of the active buffer, and the last line holding it (patch 18). */
     boundLines(start?: number, end?: number): Map<number, number>;
+    /** RFC 3.8: each handle's rows back from the bottom of its buffer, the normal one even while the alternate is shown (patch 18). */
+    boundRowsBack(): Map<number, number>;
     /** RFC 9.11: the buffer cell under a viewport point, or undefined (vendor/xterm/PATCHES.md, patch 14). */
     cellAt(clientX: number, clientY: number): CellHit | undefined;
     /** RFC 8.1: delete normal-buffer lines above the cursor; false when refused (vendor/xterm/PATCHES.md, patch 15). */

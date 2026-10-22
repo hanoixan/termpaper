@@ -23,6 +23,8 @@ interface Transfer {
   chunks: string[];
   length: number;
   deadline: number;
+  /** When its last part came. */
+  at: number;
   /** A blob's decoded bytes so far, kept room for in the blob budget. */
   reserved: number;
 }
@@ -78,7 +80,7 @@ export class MultipartAssembler {
       }
       const keys = new Map(msg.keys);
       keys.delete('p');
-      const started: Transfer = { first: { ...msg, keys }, chunks: [chunk], length: chunk.length, deadline: now + timeout(msg.cmd), reserved: 0 };
+      const started: Transfer = { first: { ...msg, keys }, chunks: [chunk], length: chunk.length, deadline: now + timeout(msg.cmd), at: now, reserved: 0 };
       if (!this.reserve(started, chunk)) return { kind: 'refused', message: msg };
       this.transfers.set(id, started);
       return { kind: 'pending' };
@@ -102,15 +104,19 @@ export class MultipartAssembler {
         return { kind: 'refused', message: transfer.first };
       }
       transfer.deadline = now + timeout(transfer.first.cmd);
+      transfer.at = now;
       return { kind: 'pending' };
     }
     this.forget(id);
     return { kind: 'complete', message: { ...transfer.first, payload: transfer.chunks.join('') } };
   }
 
-  /** The stream was held for `ms`: no transfer waited for its next part meanwhile (RFC 3.8). */
-  postpone(ms: number): void {
-    for (const t of this.transfers.values()) t.deadline += ms;
+  /**
+   * The stream was held for `ms` from `since` (RFC 3.8): a transfer waiting for its next part since before
+   * then gets that time back. One whose part came during the hold already has its deadline from then.
+   */
+  postpone(ms: number, since: number): void {
+    for (const t of this.transfers.values()) if (t.at <= since) t.deadline += ms;
   }
 
   expire(now: number): void {

@@ -37,7 +37,7 @@ export function createMockTerminal() {
     cols: 80,
     options: {},
     pendingScroll: 0,
-    buffer: { active, onBufferChange: (cb: any) => (bufferListeners.push(cb), { dispose: vi.fn() }) },
+    buffer: { active, normal: { get length() { return active.baseY + term.rows; } }, alternate: { get length() { return term.rows; } }, onBufferChange: (cb: any) => (bufferListeners.push(cb), { dispose: vi.fn() }) },
     parser: {
       registerCsiHandler: (id: { final: string }, cb: any) => (csi.set(id.final, cb), { dispose: vi.fn() }),
       registerOscHandler: (ident: number, cb: (data: string) => boolean) => {

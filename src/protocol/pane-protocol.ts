@@ -316,7 +316,7 @@ export class PaneProtocol implements HandlerContext {
       this.heldSince = null;
       const held = this.clock.now() - since;
       this.scopes.postpone(held);
-      this.multipart.postpone(held);
+      this.multipart.postpone(held, since);
       this.schedule();
     };
     return pending.then(resume, (err) => {

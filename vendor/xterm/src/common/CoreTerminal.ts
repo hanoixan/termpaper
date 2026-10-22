@@ -156,6 +156,34 @@ export abstract class CoreTerminal extends Disposable implements ICoreTerminal {
     return lines;
   }
 
+  /**
+   * Termpaper (RFC 3.8, live pages): for each texture handle bound in the
+   * normal buffer, and in the alternate buffer while it is active, the rows
+   * from its lowest bound line to the bottom of that buffer (the fewest, when
+   * both hold it). The normal buffer counts while the alternate one is shown,
+   * so a full-screen program does not make the scrollback's pages look near.
+   */
+  public boundRowsBack(): Map<number, number> {
+    const back = new Map<number, number>();
+    const cell = new CellData();
+    const { normal, alt, active } = this._bufferService.buffers;
+    for (const buffer of active === alt ? [normal, alt] : [normal]) {
+      for (let y = 0; y < buffer.lines.length; y++) {
+        const line = buffer.lines.get(y);
+        if (!line) continue;
+        for (let x = 0; x < line.length; x++) {
+          if (!(line.getBg(x) & BgFlags.HAS_EXTENDED)) continue;
+          line.loadCell(x, cell);
+          const handle = cell.extended.texHandle;
+          if (!handle) continue;
+          const rows = buffer.lines.length - 1 - y;
+          if (rows < (back.get(handle) ?? Infinity)) back.set(handle, rows);
+        }
+      }
+    }
+    return back;
+  }
+
   // Termpaper (RFC 8.1)
   /**
    * Termpaper (RFC 8.1, collapsing rows): delete `count` lines of the normal

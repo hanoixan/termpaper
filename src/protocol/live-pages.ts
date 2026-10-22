@@ -24,15 +24,21 @@ export interface LivePage {
   readonly ending?: boolean;
 }
 
-/** Where a pane's pages of one kind are in its buffer, in absolute lines of the buffer shown. */
+/** Where a pane's pages of one kind are in its buffers. */
 export interface PagePlaces {
-  /** The pages with a cell or a row in lines [from, to). */
+  /** The pages with a cell or a row in lines [from, to) of the buffer shown. */
   within(from: number, to: number): Iterable<LivePage>;
-  /** Each page's lowest line; a page nothing shows is left out. */
-  bottoms(): Map<LivePage, number>;
+  /**
+   * Each page's rows back: from its lowest line to the bottom of the buffer that holds it, the normal
+   * buffer even while the alternate one is shown. A page nothing shows is left out.
+   */
+  rowsBack(): Map<LivePage, number>;
 }
 
-/** The buffer shown: its first line on screen, the rows on screen, its length, and whether the pane is on screen at all. */
+/**
+ * The buffer shown: its first line on screen and the rows on screen; `length`, the normal buffer's
+ * (scrollback included), the farthest back a page can be; and whether the pane is on screen at all.
+ */
 export interface Viewport {
   top: number;
   rows: number;
@@ -85,7 +91,7 @@ export class PaneLivePages {
   private readonly perPane: number;
   private lastRefresh = -Infinity;
   private timer: unknown = null;
-  /** Each page's lowest line, kept until the buffer changes (cachePlaces); null to look again. */
+  /** Each page's rows back, kept until the buffer changes (cachePlaces); null to look again. */
   private bottomsCache: Map<LivePage, number> | null = null;
   private caching = false;
 
@@ -172,12 +178,12 @@ export class PaneLivePages {
   /** Every page with its score now (refresh first): the highest ends first. */
   scored(filter: (entry: Entry) => boolean = () => true): { page: LivePage; score: number; seq: number }[] {
     const view = this.options.viewport?.() ?? null;
-    const bottoms = view ? this.bottoms() : new Map<LivePage, number>();
+    const back = view ? this.rowsBack() : new Map<LivePage, number>();
     const now = this.clock.now();
     const out: { page: LivePage; score: number; seq: number }[] = [];
     for (const entry of this.entries.values()) {
       if (!filter(entry)) continue;
-      out.push({ page: entry.page, score: this.score(entry, view, bottoms.get(entry.page), now), seq: entry.seq });
+      out.push({ page: entry.page, score: this.score(entry, view, back.get(entry.page), now), seq: entry.seq });
     }
     return out;
   }
@@ -195,12 +201,12 @@ export class PaneLivePages {
     this.window?.leave(this);
   }
 
-  private bottoms(): Map<LivePage, number> {
+  private rowsBack(): Map<LivePage, number> {
     if (this.caching && this.bottomsCache) return this.bottomsCache;
-    const bottoms = new Map<LivePage, number>();
-    for (const places of this.places) for (const [page, line] of places.bottoms()) bottoms.set(page, line);
-    if (this.caching) this.bottomsCache = bottoms;
-    return bottoms;
+    const back = new Map<LivePage, number>();
+    for (const places of this.places) for (const [page, rows] of places.rowsBack()) back.set(page, rows);
+    if (this.caching) this.bottomsCache = back;
+    return back;
   }
 
   private count(scope: object): number {
@@ -215,10 +221,10 @@ export class PaneLivePages {
     if (lowest) this.endPage(lowest.page);
   }
 
-  private score(entry: Entry, view: Viewport | null, bottom: number | undefined, now: number): number {
+  private score(entry: Entry, view: Viewport | null, rowsBack: number | undefined, now: number): number {
     if (entry.page.ending) return Infinity;
     if (entry.onScreen) return 0;
-    const back = !view ? 0 : bottom === undefined ? view.length : Math.max(0, view.length - 1 - bottom);
+    const back = !view ? 0 : rowsBack === undefined ? view.length : Math.max(0, rowsBack);
     return (back + 1) * Math.max(0, now - entry.lastOnScreen);
   }
 }
@@ -275,11 +281,14 @@ export const windowLivePages = new WindowLivePages();
 /** What terminalViewport needs of xterm's Terminal. */
 export interface ViewportTerminal {
   readonly rows: number;
-  readonly buffer: { readonly active: { readonly viewportY: number; readonly length: number } };
+  readonly buffer: {
+    readonly active: { readonly viewportY: number; readonly length: number };
+    readonly normal: { readonly length: number };
+  };
 }
 
 /** A terminal's buffer shown, for a pane's ledger; `shown`: whether the pane is on screen at all. */
 export function terminalViewport(terminal: ViewportTerminal, shown: () => boolean): Viewport {
-  const active = terminal.buffer.active;
-  return { top: active.viewportY, rows: terminal.rows, length: active.length, shown: shown() };
+  const { active, normal } = terminal.buffer;
+  return { top: active.viewportY, rows: terminal.rows, length: Math.max(normal.length, active.length), shown: shown() };
 }

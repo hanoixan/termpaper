@@ -17,6 +17,7 @@ declare module 'common/CoreTerminal' {
     getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
     boundHandles(): Set<number>;
     boundLines(start?: number, end?: number): Map<number, number>;
+    boundRowsBack(): Map<number, number>;
     dispose(): void;
   }
 }
