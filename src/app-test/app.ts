@@ -20,8 +20,15 @@ import type { PaneInfo, Probe, TabInfo } from './probe';
 
 export const CMD = 'C:\\Windows\\System32\\cmd.exe';
 
-/** The examples folder, as a shell of the run names it (scripts/self-test.ps1 sets the variable). */
-export const EXAMPLES = '%TERMPAPER_SELFTEST_ROOT%\\examples';
+/**
+ * The examples folder (the repository's, TERMPAPER_SELFTEST_ROOT, which scripts/self-test.ps1 sets); set at
+ * the run's start. Shells do not get the run's own variables, so scenes name the folder themselves.
+ */
+export let EXAMPLES = 'examples';
+
+export function setRepositoryRoot(root: string | null): void {
+  if (root) EXAMPLES = `${root}\\examples`;
+}
 
 /** Where the main window sits for the run (logical pixels): clear of the windows scenes open to its right. */
 export const MAIN_BOUNDS = { x: 40, y: 40, width: 1100, height: 720 };

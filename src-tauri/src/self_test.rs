@@ -41,6 +41,12 @@ pub fn choose_profile(args: &Args, temp: &Path, stamp: u64) -> Option<PathBuf> {
     args.self_test.as_ref().map(|_| temp.join(format!("termpaper-selftest-{}-{stamp}", std::process::id())))
 }
 
+/// The run's own environment variables, which a pane's shell must not inherit: the WebView2 data folder
+/// a profile sets, and the self-test's TERMPAPER_SELFTEST_* (scenes read those through `selftest_env`).
+pub fn hidden_from_shells(name: &str) -> bool {
+    name == "WEBVIEW2_USER_DATA_FOLDER" || name.starts_with("TERMPAPER_SELFTEST_")
+}
+
 /// Settings, sessions, presets and templates (`config::data_dir`).
 pub fn data_dir(profile: &Path) -> PathBuf {
     profile.join("data")
@@ -466,6 +472,16 @@ mod tests {
         for bad in ["", "..", ".hidden", "a/b", "a\\b", "C:x", "x y", &"n".repeat(65)] {
             assert!(!plain_file_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn shells_get_none_of_the_runs_own_variables() {
+        assert!(hidden_from_shells("WEBVIEW2_USER_DATA_FOLDER"));
+        assert!(hidden_from_shells("TERMPAPER_SELFTEST_ROOT"));
+        assert!(hidden_from_shells("TERMPAPER_SELFTEST_SCENES"));
+        assert!(!hidden_from_shells("PATH"));
+        assert!(!hidden_from_shells("PYTHONPATH"));
+        assert!(!hidden_from_shells("TERMPAPER_PANE_ID"));
     }
 
     #[test]

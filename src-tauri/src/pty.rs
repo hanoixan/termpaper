@@ -119,6 +119,12 @@ pub fn spawn_shell(
     let mut cmd = CommandBuilder::new(shell);
     let (args, env) = cwd_report_setup(shell, std::env::var("PROMPT").ok().as_deref());
     cmd.args(&args);
+    // A run's own variables (its WebView2 data folder, the self-test's) are not the shell's.
+    for (key, _) in std::env::vars_os() {
+        if crate::self_test::hidden_from_shells(&key.to_string_lossy()) {
+            cmd.env_remove(key);
+        }
+    }
     for (key, value) in env.iter().chain(extra_env) {
         cmd.env(key, value);
     }

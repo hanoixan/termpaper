@@ -14,12 +14,13 @@ import type { TabManager } from '../tab-manager';
 import { foregroundWatch, runScenes, unexpectedViolations, watchCspViolations } from '../canvas/self-test/index';
 import type { Scene, SceneResult } from '../canvas/self-test/index';
 import { updateSetting } from '../settings';
-import { Ctx, MAIN_BOUNDS, resetApp, Win } from './app';
+import { Ctx, MAIN_BOUNDS, resetApp, setRepositoryRoot, Win } from './app';
 import { installProbe } from './probe';
 import { selectScenes } from './select';
 import { frameCannotInvoke } from './scenes/gating';
 import { ctrlAC, ctrlAPython, typingInShell } from './scenes/typing';
 import { tabClicks } from './scenes/tab-clicks';
+import { dropOnChrome } from './scenes/drop-chrome';
 import { noBrowserSurface } from './scenes/surface';
 import { bigPaste, vimAfterPaste } from './scenes/paste';
 import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
@@ -42,6 +43,7 @@ export const APP_SCENES: AppScene[] = [
   { name: 'frameCannotInvoke', run: frameCannotInvoke },
   { name: 'typingInShell', run: typingInShell },
   { name: 'tabClicks', run: tabClicks, timeoutMs: 60000 },
+  { name: 'dropOnChrome', run: dropOnChrome, timeoutMs: 60000 },
   { name: 'noBrowserSurface', run: noBrowserSurface, timeoutMs: 120000 },
   { name: 'ctrlAPython', run: ctrlAPython, timeoutMs: 60000 },
   { name: 'ctrlAC', run: ctrlAC, timeoutMs: 60000 },
@@ -87,6 +89,7 @@ export async function runAppSuite(tm: TabManager): Promise<void> {
     // Content shows without the consent bar, except in the scenes about it.
     updateSetting('alwaysAllowContent', true);
     const profile = await invoke<string>('selftest_profile');
+    setRepositoryRoot(await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_ROOT' }));
     const ctx: Ctx = { tm, main: new Win(null, probe), files: `${profile}\\files` };
     await resetApp(ctx);
     const monitors = (await availableMonitors().catch(() => [])).map((m) => `${m.size.width}x${m.size.height}@${m.scaleFactor}`);
