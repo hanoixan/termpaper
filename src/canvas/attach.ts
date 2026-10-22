@@ -76,6 +76,11 @@ export function attachCanvasMode(
       }));
     }
   }
+  // What is on screen, for ranking live pages (RFC 3.8): looked at as the pane renders, scrolls and resizes.
+  const seen = () => protocol.pages.seen();
+  handler.own(terminal.onRender(seen));
+  handler.own(terminal.onScroll(seen));
+  handler.own(terminal.onResize(seen));
   protocol.addHandler(handler);
   return { handler, provider, router };
 }

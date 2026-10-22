@@ -4,7 +4,7 @@ import { fakeContext, fakeFactory, fakeTerminal, fromPage, liveScope, message, t
 
 function setup(l = 'r', limits?: { live: number; frozenBytes: number }) {
   const terminal = fakeTerminal();
-  terminal.boundLines = [3, 4];
+  terminal.erasedLines = [3, 4];
   const { ctx, sent } = fakeContext();
   const { factory, pages } = fakeFactory();
   const notify = { frame: vi.fn(), changed: vi.fn(), frozen: vi.fn(), vacated: vi.fn() };
@@ -55,7 +55,7 @@ describe('l=r canvases (spec 2.1)', () => {
 
   it('marks nothing when no normal-buffer cell was bound', () => {
     const t = setup();
-    t.terminal.boundLines = [];
+    t.terminal.erasedLines = [];
     t.handler.scopeEnded(liveScope, 'ended');
     t.terminal.flush();
     expect(t.notify.vacated).not.toHaveBeenCalled();

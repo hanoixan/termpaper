@@ -17,8 +17,23 @@ export class FakePage implements PageHandle {
   destroyed = false;
   focused = 0;
 
-  constructor(readonly html: string, readonly width: number, readonly height: number, placeholder = false) {
+  /** Set for a page made `unloaded`: settles at markLoaded(). */
+  loaded?: Promise<void>;
+  /** What an unloaded page holds, counted as page.ts counts it. */
+  backlog?: { messages: number; bytes: number };
+  markLoaded: () => void = () => {};
+
+  constructor(readonly html: string, readonly width: number, readonly height: number, placeholder = false, unloaded = false) {
     if (placeholder) this.source = { placeholder: 'loaded' } as unknown as TexImageSource;
+    if (unloaded) {
+      this.backlog = { messages: 0, bytes: 0 };
+      this.loaded = new Promise((resolve) => {
+        this.markLoaded = () => {
+          this.backlog = { messages: 0, bytes: 0 };
+          resolve();
+        };
+      });
+    }
     this.iframe = document.createElement('iframe');
     document.body.appendChild(this.iframe);
     this.window = this.iframe.contentWindow!;
@@ -28,8 +43,13 @@ export class FakePage implements PageHandle {
     return this.iframe;
   }
 
-  post(message: unknown): void {
+  post(message: unknown, bytes = 0): void {
     this.posted.push(message);
+    const name = (message as { name?: unknown } | null)?.name;
+    if (this.backlog && name !== '_blob') {
+      this.backlog.messages++;
+      this.backlog.bytes += bytes;
+    }
   }
 
   frame(data: unknown): void {
@@ -58,11 +78,14 @@ export class FakePage implements PageHandle {
   }
 }
 
-/** `placeholder`: pages have a source before their first frame, which the provider must not take for one. */
-export function fakeFactory(placeholder = false): { factory: PageFactory; pages: FakePage[] } {
+/**
+ * `placeholder`: pages have a source before their first frame, which the provider must not take for one.
+ * `unloaded`: pages wait for markLoaded(), counting what they hold until then.
+ */
+export function fakeFactory(placeholder = false, unloaded = false): { factory: PageFactory; pages: FakePage[] } {
   const pages: FakePage[] = [];
   const factory: PageFactory = (html, width, height) => {
-    const page = new FakePage(html, width, height, placeholder);
+    const page = new FakePage(html, width, height, placeholder, unloaded);
     pages.push(page);
     return page;
   };
@@ -95,13 +118,18 @@ export function fakeTerminal() {
     calls,
     bound: new Set<number>(),
     boundHandles() { return terminal.bound; },
+    /** Each handle's lowest bound line, as boundLines reports it. */
+    boundAt: new Map<number, number>(),
+    boundLines(from = 0, to = Infinity) {
+      return new Map([...terminal.boundAt].filter(([, line]) => line >= from && line < to));
+    },
     /** Lines eraseBound reports, as the vendored terminal would. */
-    boundLines: [] as number[],
+    erasedLines: [] as number[],
     erased: [] as number[][],
     eraseBound(handles: ReadonlySet<number>) {
       terminal.erased.push([...handles]);
       calls.push(`erase:${[...handles].join(',')}`);
-      return terminal.boundLines;
+      return terminal.erasedLines;
     },
     write(data: string, callback?: () => void) {
       if (data) calls.push(`text:${data}`);
@@ -114,6 +142,9 @@ export function fakeTerminal() {
     drawRect(rows: number, cols: number) {
       calls.push(`rect:${rows}x${cols}`);
     },
+    onRender: () => ({ dispose() {} }),
+    onScroll: () => ({ dispose() {} }),
+    onResize: () => ({ dispose() {} }),
     parser: {
       registerOscHandler(ident: number, callback: (data: string) => boolean) {
         osc.set(ident, [...(osc.get(ident) ?? []), callback]);

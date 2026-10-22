@@ -1,5 +1,5 @@
 import { BLOB_ID, blobHash } from '../../canvas/blob-cache';
-import { CanvasHost, CanvasRecord, FreezeReason, LIVE_CANVASES, FROZEN_BYTES, PageFactory } from '../../canvas/host';
+import { CanvasHost, CanvasRecord, FreezeReason, HostLimits, PageFactory } from '../../canvas/host';
 import { parseOffset, parseTexture } from '../../canvas/keys';
 import { TextureKeys, TextureRegistry } from '../../canvas/registry';
 import type { DrawPen } from '../../canvas/types';
@@ -7,6 +7,7 @@ import { PROMPT_MARKS } from '../../collapse';
 import { DecodedMessage, Handler, HandlerContext, parseLifetime, scopeK } from '../pane-protocol';
 import { fromProgram, isReserved, sendError } from '../channel';
 import { DRAW_RECT_ROWS, MAX_CANVAS_SIZE } from '../limits';
+import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
 
@@ -18,6 +19,8 @@ export interface CanvasTerminal {
   setDrawPen(pen: DrawPen | null): void;
   drawRect(rows: number, cols: number): void;
   boundHandles(): Set<number>;
+  /** Each handle bound in lines [start, end) of the buffer shown, and the last line holding it (vendor patch 18). */
+  boundLines?(start?: number, end?: number): Map<number, number>;
   /** Blank every cell bound to `handles`; the normal-buffer lines changed (vendor patch 16). */
   eraseBound(handles: ReadonlySet<number>): number[];
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
@@ -58,7 +61,7 @@ const BLOB_NAME = /^[0-9A-Za-z._-]{1,64}$/;
 /** Canvas address mode (RFC 9): canvases, textures, draw runs. */
 export class CanvasHandler implements Handler {
   readonly commands = ['cv', 'td', 'd', 'dr', 'cx', 'tx', 'bl', 'x:v', 'e:v'] as const;
-  readonly registry = new TextureRegistry<CanvasRecord>();
+  readonly registry: TextureRegistry<CanvasRecord>;
   readonly host: CanvasHost;
   private readonly scopeIds = new WeakMap<Scope, number>();
   private nextScope = 1;
@@ -80,8 +83,9 @@ export class CanvasHandler implements Handler {
     factory: PageFactory,
     private readonly layer: HTMLElement,
     private readonly notify: CanvasNotify = { frame() {}, changed() {} },
-    limits = { live: LIVE_CANVASES, frozenBytes: FROZEN_BYTES },
+    limits: HostLimits = {},
   ) {
+    this.registry = new TextureRegistry<CanvasRecord>(limits.textures);
     this.host = new CanvasHost(factory, layer, {
       message: (record, name, data) => this.pageMessage(record, name, data),
       frozen: (record, reason) => {
@@ -101,7 +105,19 @@ export class CanvasHandler implements Handler {
       resized: (record) => this.registry.clip(record),
       changed: () => this.notify.changed(),
       overBudget: () => this.collect(),
-    }, limits);
+    }, { ...limits, pages: limits.pages ?? ctx.pages });
+    // Where the canvases' cells are, to rank their pages (RFC 3.8).
+    this.own(this.host.pages.addPlaces({
+      within: (from, to) => this.pagesAt(terminal.boundLines?.(from, to)),
+      bottoms: () => {
+        const bottoms = new Map<LivePage, number>();
+        for (const [handle, line] of terminal.boundLines?.() ?? []) {
+          const page = this.pageOf(handle);
+          if (page && line > (bottoms.get(page) ?? -1)) bottoms.set(page, line);
+        }
+        return bottoms;
+      },
+    }));
     this.registry.onChange(() => this.notify.changed());
     // RFC 9.4: a shell prompt mark ends any run, so a program that died in the middle of one
     // never binds the prompt. Returning false lets the pane's own handlers see the mark too.
@@ -126,11 +142,11 @@ export class CanvasHandler implements Handler {
     return this.canvases.get(this.scopeId(scope))?.get(v);
   }
 
-  handle(msg: DecodedMessage, scope: Scope): void {
+  handle(msg: DecodedMessage, scope: Scope): Promise<void> | void {
     const id = this.scopeId(scope);
     switch (msg.cmd) {
       case 'cv': return this.define(msg, scope, id);
-      case 'td': return this.texture(msg, id);
+      case 'td': return this.texture(msg, scope, id);
       case 'd': return this.draw(msg, scope, id);
       case 'dr': return this.rect(msg, id);
       case 'cx': return this.releaseCanvases(msg, id);
@@ -176,6 +192,21 @@ export class CanvasHandler implements Handler {
     this.layer.remove();
   }
 
+  /** The live pages whose canvases `lines` (handle → line) draw. */
+  private pagesAt(lines: Map<number, number> | undefined): Set<LivePage> {
+    const pages = new Set<LivePage>();
+    for (const handle of lines?.keys() ?? []) {
+      const page = this.pageOf(handle);
+      if (page) pages.add(page);
+    }
+    return pages;
+  }
+
+  private pageOf(handle: number): LivePage | undefined {
+    const canvas = this.registry.get(handle)?.canvas;
+    return canvas && this.host.livePage(canvas);
+  }
+
   /** Run `fn` at this message's place in the stream (D3). */
   private atStream(fn: () => void): void {
     this.terminal.write('', fn);
@@ -204,13 +235,13 @@ export class CanvasHandler implements Handler {
     const width = w ?? existing?.width;
     const height = h ?? existing?.height;
     if (width === undefined || height === undefined) return;
-    const record = this.host.create(html, width, height, lifetime);
+    const record = this.host.create(html, width, height, lifetime, scope);
     if (!this.canvases.has(id)) this.canvases.set(id, new Map());
     this.canvases.get(id)!.set(v, record);
     this.owners.set(record, { scope, v });
   }
 
-  private texture(msg: DecodedMessage, id: number): void {
+  private texture(msg: DecodedMessage, scope: Scope, id: number): void {
     const parsed = parseTexture(msg.keys);
     if (!parsed) return;
     const keys: TextureKeys<CanvasRecord> = { ...parsed.keys };
@@ -219,7 +250,10 @@ export class CanvasHandler implements Handler {
       if (!canvas) return;
       keys.canvas = canvas;
     }
-    this.registry.define(id, parsed.t, keys);
+    // Past the pane's texture limit the td is refused, and a handshake program told (RFC 3.8).
+    if (this.registry.define(id, parsed.t, keys) === 'full') {
+      this.ctx.send('le', [['k', scopeK(scope)], ['c', 'td'], ['t', String(parsed.t)]], null, scope);
+    }
   }
 
   private draw(msg: DecodedMessage, scope: Scope, id: number): void {
@@ -343,13 +377,18 @@ export class CanvasHandler implements Handler {
     this.ctx.send('be', [['k', scopeK(scope)], ['n', name], ['h', hash]], null, scope);
   }
 
-  private transmit(msg: DecodedMessage, scope: Scope): void {
+  private transmit(msg: DecodedMessage, scope: Scope): Promise<void> | void {
     const v = decimal(msg.keys.get('v'), 0, 65535);
     const record = v === undefined ? undefined : this.canvas(scope, v);
     if (!record || !msg.data) return;
     // Names beginning with _ are the terminal's own and are never relayed (RFC 7.2).
     const message = fromProgram(msg.data);
-    if (message) this.host.post(record, message);
+    if (!message) return;
+    const bytes = msg.data.length;
+    // A page that has not loaded and holds too much: the pane reads nothing more until it can take this (RFC 3.8).
+    const room = this.host.room(record);
+    if (!room) return this.host.post(record, message, bytes);
+    return room.then(() => this.host.post(record, message, bytes));
   }
 
   private channelEnded(msg: DecodedMessage, scope: Scope): void {

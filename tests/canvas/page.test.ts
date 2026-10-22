@@ -91,6 +91,32 @@ describe('canvas pages', () => {
     expect(post).toHaveBeenLastCalledWith({ name: 'c' }, '*');
   });
 
+  it('counts what it holds before loading, blobs left out, and settles loaded at the load (RFC 3.8)', async () => {
+    const layer = document.createElement('div');
+    document.body.appendChild(layer);
+    const page = newPage('<p>', 8, 8, layer);
+    const frame = layer.querySelector('iframe')!;
+    let loaded = false;
+    void page.loaded!.then(() => { loaded = true; });
+    page.post({ name: 'a' }, 10);
+    page.post({ name: 'b' }, 5);
+    page.post({ name: '_blob', data: { name: 'v', blob: new Blob(['x']), type: '' } });
+    expect(page.backlog).toEqual({ messages: 2, bytes: 15 });
+    frame.dispatchEvent(new Event('load'));
+    await Promise.resolve();
+    expect(loaded).toBe(true);
+    expect(page.backlog).toEqual({ messages: 0, bytes: 0 });
+  });
+
+  it('lets go of what it held when destroyed before loading', () => {
+    const layer = document.createElement('div');
+    document.body.appendChild(layer);
+    const page = newPage('<p>', 8, 8, layer);
+    page.post({ name: 'a' }, 10);
+    page.destroy();
+    expect(page.backlog).toEqual({ messages: 0, bytes: 0 });
+  });
+
   /** 2D contexts that record what was drawn (jsdom has no canvas). */
   function recordingContexts() {
     const drawn = new Map<HTMLCanvasElement, unknown[][]>();

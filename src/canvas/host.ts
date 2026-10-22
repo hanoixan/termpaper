@@ -2,7 +2,8 @@ import type { Rect } from '../audio/speaker';
 import type { Lifetime } from '../protocol/pane-protocol';
 import type { CanvasRef } from './registry';
 import { isReserved } from '../protocol/channel';
-import { FROZEN_BYTES } from '../protocol/limits';
+import { FROZEN_BYTES, LIVE_PAGES_PER_SCOPE, PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAGE_QUEUE_MESSAGES } from '../protocol/limits';
+import { type LivePage, PaneLivePages } from '../protocol/live-pages';
 
 export type CanvasState = 'live' | 'frozen' | 'discarded';
 /** Why a canvas froze (RFC 9.8). `limit` and `closed` are the terminal's own decisions. */
@@ -13,7 +14,12 @@ export interface PageHandle {
   readonly window: Window | null;
   /** What the compositor samples: a canvas holding the latest frame, null until the first. */
   readonly source: TexImageSource | null;
-  post(message: unknown): void;
+  /** `bytes`: the message's size as the program sent it, counted while the page has not loaded (RFC 3.8). */
+  post(message: unknown, bytes?: number): void;
+  /** Settles when the page has loaded; absent for a page that is loaded from the start (a test double). */
+  readonly loaded?: Promise<void>;
+  /** What the page holds until it loads, `_blob` left out; zero once loaded. Absent: it holds nothing. */
+  readonly backlog?: { readonly messages: number; readonly bytes: number };
   /** A `_frame` from the page; `data` is the frame's ImageBitmap. */
   frame(data: unknown): void;
   /** A still copy of the current frame, for freezing. */
@@ -52,8 +58,8 @@ export interface HostEvents {
   vanished?(record: CanvasRecord): void;
 }
 
-/** RFC 3.8: live canvases per pane, until the live-page ledger (live-pages.ts) takes over. */
-export const LIVE_CANVASES = 8;
+/** RFC 3.8: live canvases per pane, for a host with no pane ledger of its own (tests, the self-test). */
+export const LIVE_CANVASES = LIVE_PAGES_PER_SCOPE;
 /** Frozen images per pane, counted as w × h × 4 (spec 4.4, RFC 3.8). */
 export { FROZEN_BYTES } from '../protocol/limits';
 /**
@@ -73,6 +79,22 @@ const WAITS_FOR_FIRST_FRAME = new Set<FreezeReason>(['scope', 'released', 'chann
 
 /** The page message that delivers a blob (`_blob`, RFC B.3). */
 const blobMessage = (name: string, blob: Blob, type: string) => ({ name: '_blob', data: { name, blob, type } });
+
+/**
+ * A host's limits. `pages`: the pane's live-page ledger, which canvases share
+ * with line feed content (RFC 3.8); absent, the host keeps its own, of `live`
+ * pages per scope and per pane, outside any window's total.
+ */
+export interface HostLimits {
+  live?: number;
+  frozenBytes?: number;
+  pages?: PaneLivePages;
+  /** Texture definitions per pane (the handler's registry); MAX_TEXTURES by default. */
+  textures?: number;
+}
+
+/** The scope of a canvas made without one (a host used on its own). */
+const NO_SCOPE = {};
 
 export class CanvasRecord implements CanvasRef {
   frame = 0;
@@ -108,30 +130,77 @@ export class CanvasHost {
   /** Canvases frozen before their first frame, until it arrives: ends the wait. */
   private readonly awaitingFirst = new Map<CanvasRecord, () => void>();
   private readonly onMessage = (event: MessageEvent) => this.message(event);
+  /** Each canvas's entry in the live-page ledger, while its page runs. */
+  private readonly livePages = new Map<CanvasRecord, LivePage>();
+  readonly pages: PaneLivePages;
+  private readonly frozenLimit: number;
+  /** What runs when a live canvas ends: its load timer cleared, waits for room ended. */
+  private readonly onEnd = new Map<CanvasRecord, (() => void)[]>();
 
   constructor(
     private readonly factory: PageFactory,
     private readonly layer: HTMLElement,
     private readonly events: HostEvents,
-    private readonly limits = { live: LIVE_CANVASES, frozenBytes: FROZEN_BYTES },
+    limits: HostLimits = {},
   ) {
+    const live = limits.live ?? LIVE_CANVASES;
+    this.pages = limits.pages ?? new PaneLivePages({ window: null, perScope: live, perPane: live });
+    this.frozenLimit = limits.frozenBytes ?? FROZEN_BYTES;
     window.addEventListener('message', this.onMessage);
   }
 
-  create(html: string, width: number, height: number, lifetime: Lifetime = 'f'): CanvasRecord {
+  /**
+   * A new live canvas of `scope`. Past a live-page limit the lowest-priority
+   * page ends (RFC 3.8): a page still waiting for a first frame counts, and
+   * goes first.
+   */
+  create(html: string, width: number, height: number, lifetime: Lifetime = 'f', scope: object = NO_SCOPE): CanvasRecord {
     const record = new CanvasRecord(this.nextId++, width, height, this.factory(html, width, height, this.layer));
     record.lifetime = lifetime;
     this.records.add(record);
-    // Pages still waiting for a first frame count against the live limit;
-    // the oldest wait gives up first.
-    const live = [...this.records].filter((r) => r.state === 'live');
-    if (live.length + this.awaitingFirst.size > this.limits.live) {
-      const waiting = this.awaitingFirst.keys().next();
-      if (!waiting.done) this.giveUp(waiting.value);
-      else this.freeze(live[0], 'limit');
-    }
+    const page: LivePage = {
+      scope,
+      end: () => (record.state === 'live' ? this.freeze(record, 'limit') : this.giveUp(record)),
+      get ending() { return record.state !== 'live'; },
+    };
+    this.livePages.set(record, page);
+    this.watchLoad(record);
+    this.pages.add(page);
     this.events.changed();
     return record;
+  }
+
+  /** A page not loaded PAGE_LOAD_MS after its cv ends, and what it held goes with it (RFC 3.8). */
+  private watchLoad(record: CanvasRecord): void {
+    const page = record.page;
+    if (!page?.loaded) return;
+    let loaded = false;
+    const timer = setTimeout(() => {
+      if (!loaded && record.state === 'live' && record.page === page) this.freeze(record, 'limit');
+    }, PAGE_LOAD_MS);
+    void page.loaded.then(() => {
+      loaded = true;
+      clearTimeout(timer);
+    });
+    this.whenEnded(record, () => clearTimeout(timer));
+  }
+
+  private whenEnded(record: CanvasRecord, fn: () => void): void {
+    const list = this.onEnd.get(record);
+    if (list) list.push(fn);
+    else this.onEnd.set(record, [fn]);
+  }
+
+  /** The canvas is no longer live. */
+  private ended(record: CanvasRecord): void {
+    const list = this.onEnd.get(record);
+    this.onEnd.delete(record);
+    for (const fn of list ?? []) fn();
+  }
+
+  /** The canvas's entry in the live-page ledger, while its page runs (or waits for its first frame). */
+  livePage(record: CanvasRecord): LivePage | undefined {
+    return this.livePages.get(record);
   }
 
   /** cv on an existing id: the new page takes over at its first frame (RFC 9.2). */
@@ -145,8 +214,22 @@ export class CanvasHost {
     for (const [name, { blob, type }] of record.blobs) record.next.page.post(blobMessage(name, blob, type));
   }
 
-  post(record: CanvasRecord, message: unknown): void {
-    if (record.state === 'live') record.page?.post(message);
+  /** `bytes`: the size the program sent, counted while the page has not loaded. */
+  post(record: CanvasRecord, message: unknown, bytes?: number): void {
+    if (record.state === 'live') record.page?.post(message, bytes);
+  }
+
+  /**
+   * Null while the canvas's page can take more. A page that has not loaded
+   * holds what it is sent; past PAGE_QUEUE_MESSAGES or PAGE_QUEUE_BYTES (blobs
+   * never counted), what settles when it has loaded or the canvas has ended.
+   * The pane reads no more output until then (RFC 3.8).
+   */
+  room(record: CanvasRecord): Promise<void> | null {
+    const page = record.page;
+    if (record.state !== 'live' || !page?.loaded || !page.backlog) return null;
+    if (page.backlog.messages < PAGE_QUEUE_MESSAGES && page.backlog.bytes < PAGE_QUEUE_BYTES) return null;
+    return Promise.race([page.loaded, new Promise<void>((resolve) => this.whenEnded(record, resolve))]);
   }
 
   /** bl (RFC 9.9): the page receives the blob as a Blob under `name`, replacing any earlier one. */
@@ -185,6 +268,7 @@ export class CanvasHost {
     // First, so a page waiting for a blob stops waiting (spec 4.1).
     record.page?.post({ name: '_frozen' });
     record.state = 'frozen';
+    this.ended(record);
     record.blobs.clear();
     record.next?.page.destroy();
     record.next = null;
@@ -196,6 +280,8 @@ export class CanvasHost {
       return;
     }
     const ready = page && record.frame === 0 ? this.firstFrame(record) : Promise.resolve();
+    // A page waiting for its first frame still runs, and still counts against the live limits.
+    if (!this.awaitingFirst.has(record)) this.leave(record);
     void ready.then(() => {
       if (record.state !== 'frozen' || !page || record.frame === 0) return null;
       return page.snapshot();
@@ -205,7 +291,7 @@ export class CanvasHost {
       page?.destroy();
       record.page = null;
       this.events.changed();
-      if (this.frozenBytes() > this.limits.frozenBytes) this.events.overBudget();
+      if (this.frozenBytes() > this.frozenLimit) this.events.overBudget();
     });
   }
 
@@ -213,6 +299,7 @@ export class CanvasHost {
     if (record.state === 'discarded') return;
     const live = record.state === 'live';
     record.state = 'discarded';
+    this.ended(record);
     this.awaitingFirst.get(record)?.();
     const still = record.still;
     if (typeof ImageBitmap !== 'undefined' && still instanceof ImageBitmap) still.close();
@@ -226,13 +313,23 @@ export class CanvasHost {
     record.next?.page.destroy();
     record.next = null;
     this.records.delete(record);
+    this.leave(record);
     this.events.changed();
+  }
+
+  /** The canvas's page no longer runs: out of the live-page ledger. */
+  private leave(record: CanvasRecord): void {
+    const page = this.livePages.get(record);
+    if (!page) return;
+    this.livePages.delete(record);
+    this.pages.remove(page);
   }
 
   /** An l=r canvas ends (spec 2.1): told as a freeze (input, blobs, e), then removed; discard sees it is no longer live. */
   private vanish(record: CanvasRecord, reason: FreezeReason): void {
     record.page?.post({ name: '_frozen' });
     record.state = 'frozen';
+    this.ended(record);
     record.blobs.clear();
     this.events.frozen(record, reason);
     this.events.vanished?.(record);
@@ -249,7 +346,7 @@ export class CanvasHost {
   enforceBudget(inUse: ReadonlySet<CanvasRecord>): void {
     for (const r of [...this.records]) if (r.state === 'frozen' && !inUse.has(r)) this.discard(r);
     for (const r of [...this.records]) {
-      if (this.frozenBytes() <= this.limits.frozenBytes) break;
+      if (this.frozenBytes() <= this.frozenLimit) break;
       if (r.state === 'frozen') this.discard(r);
     }
   }
@@ -304,6 +401,7 @@ export class CanvasHost {
   /** A frozen canvas with no frame to keep: no still, its page destroyed now. */
   private giveUp(record: CanvasRecord): void {
     this.awaitingFirst.get(record)?.();
+    this.leave(record);
     record.page?.destroy();
     record.page = null;
     record.still = null;
@@ -317,6 +415,7 @@ export class CanvasHost {
       const end = () => {
         clearTimeout(timer);
         this.awaitingFirst.delete(record);
+        this.leave(record);
         resolve();
       };
       this.awaitingFirst.set(record, end);

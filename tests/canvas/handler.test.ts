@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CanvasHandler } from '../../src/protocol/handlers/canvas';
+import { PAGE_QUEUE_BYTES } from '../../src/protocol/limits';
 import { fakeContext, fakeFactory, fakeTerminal, fromPage, liveScope, message, outputScope } from './fakes';
 
 const html = '<script></script>';
@@ -220,5 +221,40 @@ describe('CanvasHandler', () => {
     t.handler.handle(message('d;k=1;t=500'), liveScope);
     t.terminal.flush();
     expect(t.terminal.pen).toBeNull();
+  });
+
+  it('refuses a td past the texture limit with le, to a handshake program only (RFC 3.8)', () => {
+    const terminal = fakeTerminal();
+    const { ctx, sent } = fakeContext();
+    const handler = new CanvasHandler(terminal, ctx, fakeFactory().factory, document.createElement('div'), undefined, { textures: 2 });
+    handler.handle(message('cv;k=1;v=1;w=8;h=8', html), liveScope);
+    handler.handle(message('td;k=1;t=1;v=1'), liveScope);
+    handler.handle(message('td;k=1;t=2;v=1'), liveScope);
+    expect(sent).toEqual([]);
+    handler.handle(message('td;k=1;t=3;v=1'), liveScope);
+    handler.handle(message('td;k=1;t=10;v=1;g=2x1'), liveScope);
+    expect(sent).toEqual([
+      { cmd: 'le', keys: [['k', '1'], ['c', 'td'], ['t', '3']], payload: null },
+      { cmd: 'le', keys: [['k', '1'], ['c', 'td'], ['t', '10']], payload: null },
+    ]);
+    handler.handle(message('cv;k=BBBBBB;v=1;w=8;h=8', html), outputScope);
+    handler.handle(message('td;k=BBBBBB;t=1;v=1'), outputScope);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('holds an x for a page that holds too much until the page loads (RFC 3.8)', async () => {
+    const terminal = fakeTerminal();
+    const { ctx } = fakeContext();
+    const { factory, pages } = fakeFactory(false, true);
+    const handler = new CanvasHandler(terminal, ctx, factory, document.createElement('div'));
+    handler.handle(message('cv;k=1;v=1;w=8;h=8', html), liveScope);
+    const big = JSON.stringify({ name: 'big', data: 'x'.repeat(100) });
+    pages[0].backlog!.bytes = PAGE_QUEUE_BYTES;
+    const held = handler.handle(message('x;k=1;v=1', big), liveScope);
+    expect(held).toBeInstanceOf(Promise);
+    expect(pages[0].posted).toEqual([]);
+    pages[0].markLoaded();
+    await held;
+    expect(pages[0].posted).toEqual([{ name: 'big', data: 'x'.repeat(100) }]);
   });
 });

@@ -48,8 +48,9 @@ function recorder(commands: string[]) {
   const ended: string[] = [];
   const h: Handler = {
     commands,
-    handle: (m: DecodedMessage, s: Scope) =>
-      seen.push({ cmd: m.cmd, keys: Object.fromEntries(m.keys), data: m.data && dec(m.data), k: scopeK(s) }),
+    handle: (m: DecodedMessage, s: Scope) => {
+      seen.push({ cmd: m.cmd, keys: Object.fromEntries(m.keys), data: m.data && dec(m.data), k: scopeK(s) });
+    },
     scopeEnded: (s: Scope, r) => ended.push(`${scopeK(s)}:${r}`),
     dispose: vi.fn(),
   };
@@ -151,7 +152,7 @@ describe('PaneProtocol', () => {
     const order: string[] = [];
     t.p.addHandler({
       commands: ['c'],
-      handle: (m) => order.push(`c:${dec(m.data!)}`),
+      handle: (m) => { order.push(`c:${dec(m.data!)}`); },
       scopeEnded: () => {},
       dispose: () => {},
     });

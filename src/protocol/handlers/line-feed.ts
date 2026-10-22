@@ -8,6 +8,7 @@ import { SegmentManager } from '../../segment-manager';
 import { LINE_FEED_RUNTIME } from '../page-runtime';
 import { fromPage, fromProgram, sendError } from '../channel';
 import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scopeK } from '../pane-protocol';
+import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
 
@@ -42,6 +43,8 @@ interface ContentItem {
   state: 'live' | 'freezing' | 'frozen';
   /** Resolves at the frame's load. */
   loaded: Promise<void>;
+  /** Its entry in the pane's live-page ledger while it is live (RFC 3.8). */
+  page?: LivePage;
 }
 
 /** Line feed mode (RFC 8): content items, their channels, and how they end. */
@@ -53,6 +56,7 @@ export class LineFeedHandler implements Handler {
   private readonly audioResolver: { dispose(): void } | undefined;
   private readonly freeze: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   private readonly picture: (still: Still | null) => Promise<HTMLElement>;
+  private readonly places: { dispose(): void } | undefined;
 
   constructor(
     private segments: SegmentManager,
@@ -66,6 +70,21 @@ export class LineFeedHandler implements Handler {
     this.audioResolver = audio?.addResolver((source) => this.audioPage(source));
     this.freeze = options.freeze ?? ((frame, size) => freezeContent(frame, size, 'page'));
     this.picture = options.picture ?? stillPicture;
+    // Where live content is, to rank its page against the pane's others (RFC 3.8).
+    this.places = ctx.pages?.addPlaces({
+      within: (from, to) => this.liveItems().filter((item) => {
+        const lines = this.segments.linesOf(item.id);
+        return lines !== null && lines[1] >= from && lines[0] < to;
+      }).map((item) => item.page!),
+      bottoms: () => {
+        const bottoms = new Map<LivePage, number>();
+        for (const item of this.liveItems()) {
+          const lines = this.segments.linesOf(item.id);
+          if (lines) bottoms.set(item.page!, lines[1]);
+        }
+        return bottoms;
+      },
+    });
   }
 
   handle(msg: DecodedMessage, scope: Scope): void {
@@ -102,6 +121,8 @@ export class LineFeedHandler implements Handler {
   }
 
   dispose(): void {
+    this.places?.dispose();
+    for (const item of this.items.values()) this.leave(item);
     this.audioResolver?.dispose();
     window.removeEventListener('message', this.onMessage);
     for (const id of [...this.items.keys()]) this.segments.removeIframe(id, false);
@@ -137,6 +158,10 @@ export class LineFeedHandler implements Handler {
     };
     this.items.set(id, item);
     this.segments.insertIframe(id, element, rows);
+    if (scope && this.ctx.pages) {
+      item.page = { scope, end: () => this.endForLimit(item) };
+      this.ctx.pages.add(item.page);
+    }
     element.addEventListener('load', () => {
       loaded();
       if (!item.scope) return;
@@ -157,6 +182,7 @@ export class LineFeedHandler implements Handler {
   /** The item ended (spec 1.2): l=r goes at once, its rows erased and marked; l=f freezes to a still. */
   private ended(item: ContentItem): void {
     if (item.state !== 'live') return;
+    this.leave(item);
     item.scope = null;
     if (item.lifetime === 'r') {
       this.items.delete(item.id);
@@ -230,9 +256,26 @@ export class LineFeedHandler implements Handler {
     item.element?.contentWindow?.postMessage(message, '*');
   }
 
+  /** A live-page limit ends the item (RFC 3.8): its program hears e, and it follows its l. */
+  private endForLimit(item: ContentItem): void {
+    if (item.scope) this.ctx.send('e', [['k', scopeK(item.scope)], ['i', String(item.index)]], null, item.scope);
+    this.ended(item);
+  }
+
+  /** Out of the live-page ledger. */
+  private leave(item: ContentItem): void {
+    if (item.page) this.ctx.pages?.remove(item.page);
+    item.page = undefined;
+  }
+
+  private liveItems(): ContentItem[] {
+    return [...this.items.values()].filter((item) => item.state === 'live' && item.page);
+  }
+
   private removedByTerminal(id: string): void {
     const item = this.items.get(id);
     if (!item) return;
+    this.leave(item);
     this.items.delete(id);
     if (item.scope) this.ctx.send('e', [['k', scopeK(item.scope)], ['i', String(item.index)]], null, item.scope);
   }

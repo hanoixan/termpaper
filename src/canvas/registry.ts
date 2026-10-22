@@ -66,6 +66,9 @@ export interface TextureDef<C extends CanvasRef> {
 /** RFC 3.8: texture definitions per pane, across scopes. */
 export { MAX_TEXTURES } from '../protocol/limits';
 
+/** What a td did (RFC 9.3): defined (or updated, or cut), ignored as malformed, or refused because the pane holds MAX_TEXTURES (RFC 3.8). */
+export type DefineResult = 'defined' | 'ignored' | 'full';
+
 const key = (scope: number, t: number) => `${scope}:${t}`;
 const ANY: DrawMask = { kind: 'any' };
 
@@ -100,11 +103,11 @@ export class TextureRegistry<C extends CanvasRef> {
     return { dispose: () => this.listeners.delete(listener) };
   }
 
-  /** td (RFC 9.3): define, update or cut. False when it must be ignored. */
-  define(scope: number, t: number, keys: TextureKeys<C>): boolean {
-    const ok = keys.grid ? this.cut(scope, t, keys) : this.single(scope, t, keys);
-    if (ok) this.changed();
-    return ok;
+  /** td (RFC 9.3): define, update or cut. */
+  define(scope: number, t: number, keys: TextureKeys<C>): DefineResult {
+    const result = keys.grid ? this.cut(scope, t, keys) : this.single(scope, t, keys);
+    if (result === 'defined') this.changed();
+    return result;
   }
 
   release(scope: number, t: number, n = 1): void {
@@ -162,33 +165,34 @@ export class TextureRegistry<C extends CanvasRef> {
     return handles;
   }
 
-  private single(scope: number, t: number, keys: TextureKeys<C>): boolean {
+  private single(scope: number, t: number, keys: TextureKeys<C>): DefineResult {
     const existing = this.lookup(scope, t);
     if (existing) {
       this.apply(existing, keys);
-      return true;
+      return 'defined';
     }
-    if (!keys.canvas || this.ids.size >= this.max) return false;
+    if (!keys.canvas) return 'ignored';
+    if (this.ids.size >= this.max) return 'full';
     const grid: Grid = { scope, first: t, cols: 1, rows: 1, rect: [0, 0, 0, 0], ids: [t] };
     const def = this.create(scope, t, keys.canvas, grid);
     this.apply(def, keys);
     grid.rect = [def.x, def.y, def.w, def.h];
-    return true;
+    return 'defined';
   }
 
   /** g on t: a new grid at t, or a re-cut when t is its grid's first id (RFC 9.3.2). */
-  private cut(scope: number, t: number, keys: TextureKeys<C>): boolean {
+  private cut(scope: number, t: number, keys: TextureKeys<C>): DefineResult {
     const [cols, rows] = keys.grid!;
     const n = cols * rows;
-    if (t + n - 1 > 65535) return false;
+    if (t + n - 1 > 65535) return 'ignored';
     const existing = this.lookup(scope, t);
     const old = existing && existing.grid.first === t ? existing.grid : undefined;
     const canvas = keys.canvas ?? existing?.canvas;
-    if (!canvas) return false;
+    if (!canvas) return 'ignored';
     const ids = Array.from({ length: n }, (_, i) => t + i);
     const leaving = old ? old.ids.filter((id) => (id < t || id >= t + n) && this.lookup(scope, id)?.grid === old) : existing ? [t] : [];
     const joining = ids.filter((id) => !this.lookup(scope, id) || (!old && id === t));
-    if (this.size - leaving.length + joining.length > this.max) return false;
+    if (this.size - leaving.length + joining.length > this.max) return 'full';
 
     // A grid of one has no cut rectangle of its own: its texture's current one is the kept source.
     const base: [number, number, number, number] = old
@@ -218,7 +222,7 @@ export class TextureRegistry<C extends CanvasRef> {
       def.w = rect[0] + Math.round(((cx + 1) * rect[2]) / cols) - def.x;
       def.h = rect[1] + Math.round(((cy + 1) * rect[3]) / rows) - def.y;
     });
-    return true;
+    return 'defined';
   }
 
   private create(scope: number, t: number, canvas: C, grid: Grid): TextureDef<C> {

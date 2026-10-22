@@ -109,6 +109,10 @@ export class Terminal extends Disposable implements ITerminalApi {
   public boundHandles(): Set<number> {
     return this._core.boundHandles();
   }
+  // Termpaper (RFC 3.8)
+  public boundLines(start?: number, end?: number): Map<number, number> {
+    return this._core.boundLines(start, end);
+  }
   // Termpaper canvas mode (RFC 9.11)
   public cellAt(clientX: number, clientY: number): ICellHit | undefined {
     return this._core.cellAt(clientX, clientY);

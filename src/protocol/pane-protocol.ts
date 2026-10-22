@@ -2,6 +2,7 @@ import { BLOB_ID, BlobCache } from '../canvas/blob-cache';
 import { base62Pattern } from './base62';
 import { fnvHex } from './fnv';
 import { metadataValues, PaneMetrics, requestedFlags, Subscriptions } from './metadata';
+import { PaneLivePages, Viewport, WindowLivePages, windowLivePages } from './live-pages';
 import { inputParts, LIMITS, MultipartAssembler } from './multipart';
 import { Consent, EndReason, Scope, ScopeRegistry, SHORT_ID, ShortIdSource } from './scopes';
 import { OscParser, ParsedSegment } from './stream';
@@ -31,6 +32,8 @@ export interface PaneIO {
    * (xterm: write('', fn)). Absent, `fn` runs at once.
    */
   atStream?(fn: () => void): void;
+  /** The buffer shown, for ranking live pages (RFC 3.8); absent, no page is on screen. */
+  viewport?(): Viewport | null;
 }
 
 export type Route = 'reply' | Scope;
@@ -42,7 +45,8 @@ export interface DecodedMessage extends Message {
 
 export interface Handler {
   readonly commands: readonly string[];
-  handle(msg: DecodedMessage, scope: Scope): void;
+  /** A promise holds the pane's stream (its output and later messages) until it settles: backpressure (RFC 3.8). */
+  handle(msg: DecodedMessage, scope: Scope): Promise<void> | void;
   scopeEnded(scope: Scope, reason: EndReason): void;
   dispose(): void;
 }
@@ -52,6 +56,8 @@ export interface HandlerContext {
   isLive(scope: Scope): boolean;
   /** The pane's blob cache (spec 1.5). */
   readonly blobs: BlobCache;
+  /** The pane's live pages, canvases and content together (RFC 3.8); absent, a handler keeps its own. */
+  readonly pages?: PaneLivePages;
 }
 
 /**
@@ -85,6 +91,8 @@ export class PaneProtocol implements HandlerContext {
   readonly scopes: ScopeRegistry;
   /** Blobs programs sent to this pane's canvases, by token and hash; lost when the pane closes (spec 1.5). */
   readonly blobs = new BlobCache();
+  /** Live canvases and content, under the limits of RFC 3.8; the window's panes share a total. */
+  readonly pages: PaneLivePages;
   private parser = new OscParser();
   private multipart = new MultipartAssembler();
   private subs = new Subscriptions();
@@ -99,9 +107,16 @@ export class PaneProtocol implements HandlerContext {
   private allowedByUser = false;
   private disposed = false;
 
-  /** `shortIds`: random (RFC 6.3) unless a test passes its own. */
-  constructor(private io: PaneIO, private clock: Clock = realClock, consent: Consent = 'p', shortIds?: ShortIdSource) {
+  /** `shortIds`: random (RFC 6.3) unless a test passes its own. `window`: the window's live pages (this window's by default). */
+  constructor(
+    private io: PaneIO,
+    private clock: Clock = realClock,
+    consent: Consent = 'p',
+    shortIds?: ShortIdSource,
+    window: WindowLivePages | null = windowLivePages,
+  ) {
     this.scopes = new ScopeRegistry(consent, (scope, reason) => this.scopeEnded(scope, reason), shortIds);
+    this.pages = new PaneLivePages({ clock, window, viewport: () => this.io.viewport?.() ?? null });
   }
 
   addHandler(handler: Handler): void {
@@ -225,6 +240,7 @@ export class PaneProtocol implements HandlerContext {
     this.multipart.clear();
     this.blobs.clear();
     for (const handler of new Set(this.handlers.values())) handler.dispose();
+    this.pages.dispose();
   }
 
   send(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, payload: string | null, route: Route): boolean {
@@ -295,20 +311,14 @@ export class PaneProtocol implements HandlerContext {
     this.schedule();
     if (result.kind !== 'complete') return;
     const complete = result.message;
-    if (complete.payload === null) {
-      handler.handle({ ...complete, data: null }, scope);
-      return;
-    }
+    if (complete.payload === null) return handler.handle({ ...complete, data: null }, scope);
     const bytes = decodeBase64(complete.payload);
-    if (complete.keys.get('z') !== true) {
-      handler.handle({ ...complete, data: bytes }, scope);
-      return;
-    }
+    if (complete.keys.get('z') !== true) return handler.handle({ ...complete, data: bytes }, scope);
     // Past the limit (on decompressed bytes, RFC 3.5) the message is malformed: gunzip rejects and the
     // message is dropped like any other that fails to decode.
     const limit = complete.cmd === 'bl' ? LIMITS.blob : LIMITS.assembled;
     return gunzip(bytes, limit).then((data) => {
-      if (!this.disposed && this.scopes.find(k) === scope) handler.handle({ ...complete, data }, scope);
+      if (!this.disposed && this.scopes.find(k) === scope) return handler.handle({ ...complete, data }, scope);
     });
   }
 
