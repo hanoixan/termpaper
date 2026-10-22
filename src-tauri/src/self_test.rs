@@ -228,6 +228,49 @@ pub fn selftest_native_drop(app: tauri::AppHandle, window: tauri::WebviewWindow,
     target.emit_to(to, "tauri://drag-drop", json!({ "paths": paths, "position": position })).map_err(|e| e.to_string())
 }
 
+/// Window activations refused so far (`refuse_activation`).
+static REFUSED_ACTIVATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A CBT hook code that is a window about to be activated (HCBT_ACTIVATE): refused in a self-test run.
+pub fn refuses(code: i32) -> bool {
+    const HCBT_ACTIVATE: i32 = 5;
+    code == HCBT_ACTIVATE
+}
+
+/// In a self-test run, no window of the app's UI thread may be activated, by anyone: not WebView2 acting on a
+/// page's `window.focus()`, not a window shown or focused by mistake. A thread CBT hook refuses each
+/// activation (so the foreground never moves) and counts it (`selftest_activations`), so the scene that
+/// caused it fails. Called once, on the UI thread, where every window and webview of the app lives.
+#[cfg(windows)]
+pub fn refuse_activation() {
+    extern "system" {
+        fn SetWindowsHookExW(id: i32, proc_: unsafe extern "system" fn(i32, usize, isize) -> isize, module: isize, thread: u32) -> isize;
+        fn CallNextHookEx(hook: isize, code: i32, wparam: usize, lparam: isize) -> isize;
+        fn GetCurrentThreadId() -> u32;
+    }
+    const WH_CBT: i32 = 5;
+    unsafe extern "system" fn hook(code: i32, wparam: usize, lparam: isize) -> isize {
+        if code >= 0 && refuses(code) {
+            REFUSED_ACTIVATIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return 1;
+        }
+        CallNextHookEx(0, code, wparam, lparam)
+    }
+    let installed = unsafe { SetWindowsHookExW(WH_CBT, hook, 0, GetCurrentThreadId()) };
+    crate::applog::log(if installed != 0 {
+        "self-test: window activation refused on the UI thread"
+    } else {
+        "self-test: could not install the hook that refuses window activation"
+    });
+}
+
+/// How many window activations the run has refused (`refuse_activation`).
+#[tauri::command]
+pub fn selftest_activations(app: tauri::AppHandle) -> Result<u64, String> {
+    require(&launch(&app))?;
+    Ok(REFUSED_ACTIVATIONS.load(std::sync::atomic::Ordering::SeqCst))
+}
+
 /// Values kept across page loads (a window whose renderer the run crashed reloads).
 #[derive(Default)]
 pub struct Store(Mutex<HashMap<String, String>>);
@@ -308,6 +351,21 @@ pub fn selftest_write_file(app: tauri::AppHandle, name: String, base64: String) 
     let path = dir.join(&name);
     std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Whether a scene may read environment variable `name`: only the self-test's own (TERMPAPER_SELFTEST_*).
+pub fn env_allowed(name: &str) -> bool {
+    name.starts_with("TERMPAPER_SELFTEST_") && name.len() > "TERMPAPER_SELFTEST_".len()
+}
+
+/// One of the self-test's own environment variables (`env_allowed`), as the run was started with.
+#[tauri::command]
+pub fn selftest_env(app: tauri::AppHandle, name: String) -> Result<Option<String>, String> {
+    require(&launch(&app))?;
+    if !env_allowed(&name) {
+        return Err(format!("{name} is not a self-test variable"));
+    }
+    Ok(std::env::var(&name).ok())
 }
 
 /// The run's profile folder.
@@ -400,6 +458,23 @@ mod tests {
         for bad in ["", "..", ".hidden", "a/b", "a\\b", "C:x", "x y", &"n".repeat(65)] {
             assert!(!plain_file_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_hook_refuses_activation_and_nothing_else() {
+        assert!(refuses(5)); // HCBT_ACTIVATE
+        for code in [0, 1, 2, 3, 4, 6, 7, 8, 9] {
+            assert!(!refuses(code), "{code}");
+        }
+    }
+
+    #[test]
+    fn scenes_read_only_the_self_tests_own_variables() {
+        assert!(env_allowed("TERMPAPER_SELFTEST_SCENES"));
+        assert!(env_allowed("TERMPAPER_SELFTEST_ROOT"));
+        assert!(!env_allowed("TERMPAPER_SELFTEST_"));
+        assert!(!env_allowed("PATH"));
+        assert!(!env_allowed("USERPROFILE"));
     }
 
     #[test]

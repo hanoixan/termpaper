@@ -20,6 +20,9 @@ import type { PaneInfo, Probe, TabInfo } from './probe';
 
 export const CMD = 'C:\\Windows\\System32\\cmd.exe';
 
+/** The examples folder, as a shell of the run names it (scripts/self-test.ps1 sets the variable). */
+export const EXAMPLES = '%TERMPAPER_SELFTEST_ROOT%\\examples';
+
 /** Where the main window sits for the run (logical pixels): clear of the windows scenes open to its right. */
 export const MAIN_BOUNDS = { x: 40, y: 40, width: 1100, height: 720 };
 
@@ -88,6 +91,27 @@ export class Win {
       const lines = (await this.text(pane).catch(() => '')).split('\n').filter((l) => l.trim());
       const tail = lines.slice(-4).join(' | ').slice(-400);
       throw new Error(`${e instanceof Error ? e.message : String(e)}; the pane ends: ${JSON.stringify(tail)}`);
+    }
+  }
+
+  /**
+   * Runs `echo <word>` in cmd.exe and checks the screen shows it as a shell
+   * draws it: the prompt and the command on one row, the word alone on the
+   * next, one prompt after. Throws, with the screen, if not (the terminal and
+   * the pseudo console disagree about what is on which row).
+   */
+  async echoLandsCleanly(pane: number, word: string): Promise<void> {
+    const before = await this.call<{ rows: string[]; cursor: [number, number] }>('screen', pane);
+    await this.run(pane, `echo ${word}`);
+    await this.waitForBuffer(pane, new RegExp(`^${word}$`, 'm'), 10000);
+    await this.prompt(pane, 10000);
+    const { rows } = await this.call<{ rows: string[] }>('screen', pane);
+    const at = rows.lastIndexOf(word);
+    const prompts = rows.slice(at + 1).filter((r) => /^[A-Za-z]:\\[^\n]*>$/.test(r)).length;
+    const clean = at > 0 && new RegExp(`^[A-Za-z]:\\\\[^>]*>echo ${word}$`).test(rows[at - 1]) && prompts === 1;
+    if (!clean) {
+      const shown = (r: string[]) => JSON.stringify(r.slice(0, Math.max(...r.map((x, i) => (x ? i + 1 : 0)))));
+      throw new Error(`the screen is not as the shell drew it: ${shown(rows)}; before the command ${shown(before.rows)}, cursor ${before.cursor}`);
     }
   }
 

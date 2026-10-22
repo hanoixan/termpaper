@@ -30,6 +30,8 @@ const page = { area: () => rect, viewport: () => rect, arm: () => {}, disarm: ()
 
 beforeEach(() => {
   vi.resetModules(); // a fresh window audio, started or not, per test
+  // The scenes' trusted clicks go only to a page that reports focus (src/harness/input.ts).
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   failing.clear();
   muted = false;
 });

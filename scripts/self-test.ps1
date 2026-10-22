@@ -15,7 +15,9 @@ param(
   # The scratch folder: the profile, report and watch log go under it. A new one under %TEMP% by default.
   [string]$Scratch = (Join-Path $env:TEMP ("termpaper-selftest-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
   [int]$TimeoutSec = 1200,
-  [string]$Shell = 'C:\Windows\System32\cmd.exe'
+  [string]$Shell = 'C:\Windows\System32\cmd.exe',
+  # The app suite's scenes to run, comma-separated (all by default).
+  [string]$Scenes = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -38,6 +40,7 @@ public static class TermpaperFg {
 $script:last = ''
 $script:polls = 0
 $script:alerts = 0
+$script:runPids = @()
 function Write-Watch([string]$line) { "$(Get-Date -Format HH:mm:ss.fff) $line" | Out-File -Append -Encoding utf8 $watchLog }
 function Poll([int]$runPid) {
   $h = [TermpaperFg]::GetForegroundWindow()
@@ -51,9 +54,10 @@ function Poll([int]$runPid) {
     Write-Watch "foreground hwnd=$h pid=$p title=$($sb.ToString())"
     $script:last = $key
   }
-  if ($runPid -and $p -eq $runPid) {
+  # The run's own windows, and those of the processes it started (WebView2's, its shells').
+  if ($runPid -and ($p -eq $runPid -or $script:runPids -contains [int]$p)) {
     $script:alerts++
-    Write-Watch "ALERT the run's own window is the foreground window: hwnd=$h title=$($sb.ToString())"
+    Write-Watch "ALERT a window of the run is the foreground window: hwnd=$h pid=$p title=$($sb.ToString())"
     return $true
   }
   return $false
@@ -69,13 +73,23 @@ $userApps = @(Get-Process termpaper -ErrorAction SilentlyContinue | Where-Object
 for ($i = 0; $i -lt 20; $i++) { [void](Poll 0); Start-Sleep -Milliseconds 100 }
 
 $env:PYTHONPATH = Join-Path $repo 'clients\python\src'
+# The app suite's shells find the examples here (they start in the home folder).
+$env:TERMPAPER_SELFTEST_ROOT = $repo
+$env:TERMPAPER_SELFTEST_SCENES = $Scenes
 $argList = @('--self-test', $Suite, '--profile', "`"$profileDir`"", '--report', "`"$report`"", '--shell', "`"$Shell`"")
+function Descendants([int]$id) {
+  # Started after the launch: a process whose parent id merely matches a reused one is not the run's.
+  foreach ($c in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" -ErrorAction SilentlyContinue | Where-Object { $_.CreationDate -ge $launchedAt })) { $c; Descendants $c.ProcessId }
+}
 $launchedAt = Get-Date
 $proc = Start-Process -FilePath $Exe -ArgumentList $argList -WorkingDirectory $repo -PassThru
 Write-Watch "launched pid=$($proc.Id)"
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
 $stopped = ''
+$polled = 0
 while (-not $proc.HasExited) {
+  # Every 2 s: the processes the run has started (WebView2's browser and renderers, shells, programs).
+  if ($polled++ % 20 -eq 0) { $script:runPids = @(Descendants $proc.Id | ForEach-Object { [int]$_.ProcessId }) }
   if (Poll $proc.Id) { Stop-Process -Id $proc.Id -Force; $stopped = 'foreground'; break }
   if ((Get-Date) -gt $deadline) { Stop-Process -Id $proc.Id -Force; $stopped = 'timeout'; break }
   Start-Sleep -Milliseconds 100
@@ -86,10 +100,6 @@ Write-Watch "exited code=$code stopped=$stopped"
 for ($i = 0; $i -lt 30; $i++) { [void](Poll 0); Start-Sleep -Milliseconds 100 }
 
 # Processes the run started that outlived it (its shells and their programs), stopped by PID.
-function Descendants([int]$id) {
-  # Started after the launch: a process whose parent id merely matches a reused one is not the run's.
-  foreach ($c in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" -ErrorAction SilentlyContinue | Where-Object { $_.CreationDate -ge $launchedAt })) { $c; Descendants $c.ProcessId }
-}
 $left = @(Descendants $proc.Id)
 foreach ($p in $left) {
   Write-Watch "LEFT pid=$($p.ProcessId) $($p.Name): stopped"

@@ -16,8 +16,15 @@ import type { Scene, SceneResult } from '../canvas/self-test/index';
 import { updateSetting } from '../settings';
 import { Ctx, MAIN_BOUNDS, resetApp, Win } from './app';
 import { installProbe } from './probe';
+import { selectScenes } from './select';
 import { frameCannotInvoke } from './scenes/gating';
 import { ctrlAC, ctrlAPython, typingInShell } from './scenes/typing';
+import { tabClicks } from './scenes/tab-clicks';
+import { bigPaste, vimAfterPaste } from './scenes/paste';
+import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
+import { clickCalc, clickEdit, clickPaint, fileDrop } from './scenes/content';
+import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
+import { consentCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
 
 export { installProbe } from './probe';
 
@@ -33,8 +40,30 @@ interface AppScene {
 export const APP_SCENES: AppScene[] = [
   { name: 'frameCannotInvoke', run: frameCannotInvoke },
   { name: 'typingInShell', run: typingInShell },
+  { name: 'tabClicks', run: tabClicks, timeoutMs: 60000 },
   { name: 'ctrlAPython', run: ctrlAPython, timeoutMs: 60000 },
   { name: 'ctrlAC', run: ctrlAC, timeoutMs: 60000 },
+  { name: 'bigPaste', run: bigPaste, timeoutMs: 120000 },
+  { name: 'vimAfterPaste', run: vimAfterPaste, timeoutMs: 90000 },
+  { name: 'typingDuringFlood', run: typingDuringFlood, timeoutMs: 60000 },
+  { name: 'dividerDuringOutput', run: dividerDuringOutput, timeoutMs: 60000 },
+  { name: 'shorterThenType', run: shorterThenType, timeoutMs: 60000 },
+  { name: 'windowShrinkThenType', run: windowShrinkThenType, timeoutMs: 60000 },
+  { name: 'catUnterminated', run: catUnterminated },
+  { name: 'clickCalc', run: clickCalc, timeoutMs: 60000 },
+  { name: 'clickEdit', run: clickEdit, timeoutMs: 60000 },
+  { name: 'clickPaint', run: clickPaint, timeoutMs: 60000 },
+  { name: 'fileDrop', run: fileDrop, timeoutMs: 300000 },
+  { name: 'manyTabs', run: manyTabs, timeoutMs: 180000 },
+  { name: 'minimizedBuild', run: minimizedBuild, timeoutMs: 240000 },
+  { name: 'rendererCrash', run: rendererCrash, timeoutMs: 90000 },
+  { name: 'closeNonLastWindow', run: closeNonLastWindow, timeoutMs: 60000 },
+  { name: 'restoreMissingShell', run: restoreMissingShell, timeoutMs: 60000 },
+  { name: 'tearOff3Pane', run: tearOff3Pane, timeoutMs: 90000 },
+  { name: 'tabOntoWindow', run: tabOntoWindow, timeoutMs: 60000 },
+  { name: 'tabOntoOverlap', run: tabOntoOverlap, timeoutMs: 60000 },
+  { name: 'tearOffDuringOutput', run: tearOffDuringOutput, timeoutMs: 90000 },
+  { name: 'consentCarried', run: consentCarried, timeoutMs: 90000 },
 ];
 
 
@@ -46,7 +75,7 @@ export async function runAppSuite(tm: TabManager): Promise<void> {
   let report: string;
   let passed = false;
   try {
-    const probe = installProbe(tm);
+    const probe = await installProbe(tm);
     const win = getCurrentWindow();
     const scale = await win.scaleFactor();
     await invoke('selftest_place', {
@@ -60,7 +89,27 @@ export async function runAppSuite(tm: TabManager): Promise<void> {
     await resetApp(ctx);
     const monitors = (await availableMonitors().catch(() => [])).map((m) => `${m.size.width}x${m.size.height}@${m.scaleFactor}`);
     const watch = foregroundWatch();
-    const scenes: Scene[] = APP_SCENES.map((s) => ({ name: s.name, timeoutMs: s.timeoutMs, run: () => s.run(ctx) }));
+    const chosen = selectScenes(APP_SCENES, await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_SCENES' }));
+    // The window's warnings and errors, so a failed scene's report says what the app said meanwhile.
+    const said: string[] = [];
+    for (const level of ['warn', 'error'] as const) {
+      const original = console[level].bind(console);
+      console[level] = (...args: unknown[]) => {
+        said.push(args.map((a) => (a instanceof Error ? a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' ').slice(0, 300));
+        if (said.length > 200) said.shift();
+        original(...args);
+      };
+    }
+    const scenes: Scene[] = chosen.map((s) => ({
+      name: s.name,
+      timeoutMs: s.timeoutMs,
+      run: async () => {
+        said.length = 0;
+        const result = await s.run(ctx);
+        if (!result.passed && said.length) result.detail += `; the window said: ${said.slice(-6).join(' | ')}`;
+        return result;
+      },
+    }));
     const run = await runScenes(scenes, APP_SCENE_TIMEOUT_MS, async (name) => {
       const problem = await watch.after(name);
       await resetApp(ctx).catch((e) => console.warn(`[self-test] reset after ${name}: ${e}`));

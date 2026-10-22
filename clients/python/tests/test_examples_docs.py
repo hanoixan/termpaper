@@ -21,7 +21,7 @@ def test_each_example_has_a_section_with_both_languages_its_rfc_sections_and_a_g
 def test_the_readme_has_the_live_checklist():
     checks = readme().split("\n## Live checks\n")[1]
     for word in ("WSL", "PowerShell", "Ctrl+Z", "fg", "Deny", "Windows Terminal", "never freezes empty",
-                 "--real-input", "normal launch", "é", "paused"):
+                 "normal launch", "é", "paused"):
         assert word in checks
 
 

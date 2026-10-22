@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { foregroundProblem } from '../../harness/input';
+import { emulateFocus, foregroundProblem } from '../../harness/input';
 import { probeFrameTransport } from './probe';
 import { webglSmoke } from './smoke';
 import { seams } from './seams';
@@ -148,17 +148,25 @@ export async function runScenes(
 }
 
 /** After each scene: the foreground window, checked; how many checks, and the problems found. */
-export function foregroundWatch(): { after: (name: string) => Promise<string | null>; summary: () => { checks: number; problems: string[] } } {
+export function foregroundWatch(): { after: (name: string) => Promise<string | null>; summary: () => { checks: number; refusedActivations: number; problems: string[] } } {
   let checks = 0;
+  let refused = 0;
   const problems: string[] = [];
   return {
     after: async (name) => {
       checks++;
-      const problem = await foregroundProblem();
+      const found: string[] = [];
+      const moved = await foregroundProblem();
+      if (moved) found.push(moved);
+      // Activations the run refused (src-tauri/src/self_test.rs): the scene made the app try to take the focus.
+      const now = await invoke<number>('selftest_activations').catch(() => refused);
+      if (now > refused) found.push(`the app tried to activate its window ${now - refused} time(s) (refused)`);
+      refused = Math.max(refused, now);
+      const problem = found.length ? found.join('; ') : null;
       if (problem) problems.push(`${name}: ${problem}`);
       return problem;
     },
-    summary: () => ({ checks, problems }),
+    summary: () => ({ checks, refusedActivations: refused, problems }),
   };
 }
 
@@ -202,6 +210,8 @@ export async function runSelfTest(suite: string): Promise<void> {
   const violations = watchCspViolations(document);
   try {
     const scenes = SUITES[suite] ?? [];
+    // Before any input: the page counts as focused, so no frame's focus call can activate the window.
+    if (scenes.length) await emulateFocus(null).catch((e) => console.warn(`[self-test] ${e}`));
     const watch = foregroundWatch();
     const run = await runScenes(scenes, SCENE_TIMEOUT_MS, watch.after);
     const cspViolations = violations();

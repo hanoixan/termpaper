@@ -32,6 +32,25 @@ export async function frameEval<T>(label: string | null, expression: string): Pr
   return null;
 }
 
+/** `expression` evaluated in every out-of-process frame of window `label`; each frame's value (by its URL). */
+export async function frameEvalAll<T>(label: string | null, expression: string): Promise<{ url: string; value: T }[]> {
+  const { targetInfos } = await cdp<{ targetInfos: TargetInfo[] }>('Target.getTargets', {}, label);
+  const out: { url: string; value: T }[] = [];
+  for (const t of targetInfos.filter((x) => x.type === 'iframe')) {
+    let sessionId: string | null = null;
+    try {
+      ({ sessionId } = await cdp<{ sessionId: string }>('Target.attachToTarget', { targetId: t.targetId, flatten: true }, label));
+      const reply = await cdp<{ result?: { value?: T } }>('Runtime.evaluate', { expression, returnByValue: true }, label, sessionId);
+      out.push({ url: t.url, value: reply.result?.value as T });
+    } catch {
+      // Gone meanwhile.
+    } finally {
+      if (sessionId) await cdp('Target.detachFromTarget', { sessionId }, label).catch(() => {});
+    }
+  }
+  return out;
+}
+
 /** The client rectangle (in the window) of the element `selector` inside the frame element `frame`. */
 export async function elementInFrame(label: string | null, frameRect: { left: number; top: number }, selector: string): Promise<{ x: number; y: number } | null> {
   const r = await frameEval<{ x: number; y: number }>(label,

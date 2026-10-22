@@ -54,9 +54,28 @@ function pasteInto(doc: Document, text: string): string {
   return target.tagName;
 }
 
+/**
+ * Makes window `label`'s page count as focused (DevTools focus emulation), as
+ * every window of a self-test run is from its start. A trusted click on a page
+ * that is not focused gives it a user activation with which a frame's
+ * `window.focus()` activates the OS window: the foreground moves. Focused, the
+ * page's own focus calls stay inside it. Throws if the page still does not
+ * report focus, so no trusted click is ever sent to it.
+ */
+export async function emulateFocus(label: string | null): Promise<void> {
+  await cdp('Emulation.setFocusEmulationEnabled', { enabled: true }, label);
+  const focused = label === null ? document.hasFocus() : await evalIn<boolean>(label, 'document.hasFocus()');
+  if (!focused) throw new Error(`the page of ${label ?? 'this window'} does not report focus: no trusted mouse input is sent to it`);
+}
+
 /** Input to one window: `label`, or this window when null. */
 export class Input {
   constructor(readonly label: string | null = null) {}
+
+  /** Before any mouse input or drop: the page counts as focused (`emulateFocus`), or nothing is sent. */
+  private mouseReady(): Promise<void> {
+    return emulateFocus(this.label);
+  }
 
   /** A chord: "Ctrl+A", "Alt+Shift+ArrowLeft", "Escape", "Enter". */
   async key(chord: string): Promise<void> {
@@ -104,12 +123,14 @@ export class Input {
 
   async click(target: Target, opts: ClickOptions = {}): Promise<void> {
     const p = await this.point(target);
+    await this.mouseReady();
     for (const e of clickEvents(p, opts)) await cdp('Input.dispatchMouseEvent', { ...e }, this.label);
   }
 
   async drag(from: Target, to: Target, opts: DragOptions = {}): Promise<void> {
     const a = await this.point(from);
     const b = await this.point(to);
+    await this.mouseReady();
     for (const e of dragEvents(a, b, opts.steps ?? 8)) {
       await cdp('Input.dispatchMouseEvent', { ...e }, this.label);
       if (opts.stepMs && e.type === 'mouseMoved' && e.buttons) await pause(opts.stepMs);
@@ -119,6 +140,7 @@ export class Input {
   /** Mouse button down at `target` (the start of a drag the scene goes on with `moveTo` and `release`). */
   async press(target: Target): Promise<Point> {
     const p = await this.point(target);
+    await this.mouseReady();
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, button: 'none', buttons: 0, clickCount: 0 }, this.label);
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 }, this.label);
     return p;
@@ -135,6 +157,7 @@ export class Input {
   /** Files dragged from outside and dropped at `target`, at the renderer (Input.dispatchDragEvent). */
   async dropFiles(target: Target, paths: string[]): Promise<void> {
     const p = await this.point(target);
+    await this.mouseReady();
     const data = { items: [], files: paths, dragOperationsMask: 1 };
     for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp('Input.dispatchDragEvent', { type, x: p.x, y: p.y, data }, this.label);
   }

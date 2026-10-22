@@ -8,6 +8,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { TabManager } from '../tab-manager';
 import type { ViewLeaf } from '../split-view';
 import { bufferText } from '../harness/wait';
+import { emulateFocus } from '../harness/input';
 
 export interface PaneInfo {
   sessionId: string;
@@ -73,6 +74,15 @@ export class Probe {
     return leaf ? bufferText(leaf.terminal) : '';
   }
 
+  /** Pane `pane`'s screen as shown: each viewport row (blank ones too), and the cursor. */
+  screen(pane = 0): { rows: string[]; cursor: [number, number] } {
+    const t = this.leaves()[pane]?.terminal;
+    if (!t) return { rows: [], cursor: [0, 0] };
+    const b = t.buffer.active;
+    const rows = Array.from({ length: t.rows }, (_, i) => b.getLine(b.viewportY + i)?.translateToString(true) ?? '');
+    return { rows, cursor: [b.cursorX, b.cursorY] };
+  }
+
   /** Gives pane `pane` of the active tab the keyboard (an element focus inside the page: no OS activation). */
   focus(pane = 0): boolean {
     const leaf = this.leaves()[pane];
@@ -104,7 +114,12 @@ declare global {
   }
 }
 
-export function installProbe(tm: TabManager): Probe {
+/**
+ * Installs the probe, after making the page count as focused (`emulateFocus`): every window of the run is,
+ * before any input reaches it. Resolves once both are done.
+ */
+export async function installProbe(tm: TabManager): Promise<Probe> {
+  await emulateFocus(null).catch((e) => console.warn(`[self-test] ${e}`));
   const probe = new Probe(tm);
   window.__termpaperTest = probe;
   return probe;

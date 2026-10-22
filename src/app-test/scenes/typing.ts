@@ -3,7 +3,7 @@
  * reaches a program as a key (sub-project D backlog: the lone SOH rule).
  */
 import type { SceneResult } from '../../canvas/self-test/index';
-import { Checks, Ctx, newTab, sleep } from '../app';
+import { Checks, Ctx, EXAMPLES, newTab, sleep } from '../app';
 
 /** Keys typed one by one, and Ctrl+A alone, in cmd.exe. */
 export async function typingInShell(ctx: Ctx): Promise<SceneResult> {
@@ -64,5 +64,5 @@ async function ctrlAIn(ctx: Ctx, name: string, command: string): Promise<SceneRe
   return c.result();
 }
 
-export const ctrlAPython = (ctx: Ctx) => ctrlAIn(ctx, 'ctrlAPython', 'python examples\\rogue.py');
-export const ctrlAC = (ctx: Ctx) => ctrlAIn(ctx, 'ctrlAC', 'examples\\c\\out\\rogue.exe');
+export const ctrlAPython = (ctx: Ctx) => ctrlAIn(ctx, 'ctrlAPython', `python ${EXAMPLES}\\rogue.py`);
+export const ctrlAC = (ctx: Ctx) => ctrlAIn(ctx, 'ctrlAC', `${EXAMPLES}\\c\\out\\rogue.exe`);

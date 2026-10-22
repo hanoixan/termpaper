@@ -1,0 +1,163 @@
+/**
+ * Pages (sub-project D backlog): clicks into line feed content (calc, edit)
+ * and into a canvas page (paint), and files dropped on content (drop_demo).
+ */
+import { invoke } from '@tauri-apps/api/core';
+import type { SceneResult } from '../../canvas/self-test/index';
+import type { ViewLeaf } from '../../split-view';
+import { cellMetrics } from '../../cell-metrics';
+import { osDrop } from '../../harness/input';
+import { until } from '../../harness/wait';
+import { Checks, Ctx, EXAMPLES, newTab, split, writeFile } from '../app';
+import { elementInFrame, frameEval, frameEvalAll } from '../frames';
+
+const leafOf = (ctx: Ctx, pane = 0): ViewLeaf => ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[pane];
+
+/** The pane's (last) line feed frame, once its page has `selector`. */
+async function contentFrame(leaf: ViewLeaf, selector: string): Promise<HTMLIFrameElement> {
+  const frame = await until(() => {
+    const frames = leaf.container.querySelectorAll('iframe');
+    return frames[frames.length - 1] ?? null;
+  }, 'a content frame', 20000, 50);
+  await until(() => frameEval<boolean>(null, `!!document.querySelector(${JSON.stringify(selector)}) || null`), `${selector} in the frame`, 10000, 100);
+  return frame;
+}
+
+/** calc.py: a click gives the content the keyboard, clicks on its buttons work out 7+8, and the program prints it. */
+export async function clickCalc(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('clickCalc');
+  await newTab(ctx);
+  const w = ctx.main;
+  const leaf = leafOf(ctx);
+  await w.run(0, `python ${EXAMPLES}\\calc.py`);
+  const frame = await c.step('the calculator shows', () => contentFrame(leaf, '.calc'));
+  if (!frame) return c.result();
+  const button = async (key: string) => {
+    const p = await elementInFrame(null, frame.getBoundingClientRect(), `button[onclick="press('${key}')"]`);
+    if (!p) throw new Error(`no ${key} button`);
+    return p;
+  };
+  const display = await elementInFrame(null, frame.getBoundingClientRect(), '.display');
+  await w.input.click(display!);
+  await c.step('the click gives the content the keyboard', () => until(() => document.activeElement === frame, 'the frame focused', 3000, 20));
+  for (const key of ['7', '+', '8', '=']) await w.input.click(await button(key));
+  await c.step('clicks on its buttons reach the program: it prints 7+8 = 15', () => w.waitForBuffer(0, /7\s*\+\s*8\s*=\s*15/, 10000));
+  await w.input.key('Escape');
+  await c.step('Escape gives the keyboard back', () => until(() => document.activeElement === leaf.terminal.textarea, 'the terminal focused', 3000, 20));
+  await w.input.key('Ctrl+C');
+  return c.result();
+}
+
+/** edit.py: a click into the editor, typing and Ctrl+S save the file. */
+export async function clickEdit(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('clickEdit');
+  const file = await writeFile('edit-target.txt', 'first line\r\n');
+  await newTab(ctx);
+  const w = ctx.main;
+  const leaf = leafOf(ctx);
+  await w.run(0, `python ${EXAMPLES}\\edit.py "${file}"`);
+  const frame = await c.step('the editor shows', () => contentFrame(leaf, '#content'));
+  if (!frame) return c.result();
+  const content = await elementInFrame(null, frame.getBoundingClientRect(), '#content');
+  await w.input.click(content!);
+  await c.step('the click gives the editor the keyboard', () => until(() => document.activeElement === frame, 'the frame focused', 3000, 20));
+  await w.input.key('Ctrl+End');
+  await w.input.type('hello-edit');
+  await w.input.key('Ctrl+S');
+  await split(ctx, 0, 'horizontal');
+  const check = async () => {
+    await w.run(1, `type "${file}"`);
+    return w.waitForBuffer(1, /hello-edit/, 3000).then(() => true, () => false);
+  };
+  await c.step('Ctrl+S saved what was typed', () => until(check, 'the file to hold the typing', 15000, 500));
+  return c.result();
+}
+
+/** paint.py: a press on the picture goes to the page (and gives it the keyboard), one beside it to the program. */
+export async function clickPaint(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('clickPaint');
+  await newTab(ctx);
+  const w = ctx.main;
+  const leaf = leafOf(ctx);
+  await w.run(0, `python ${EXAMPLES}\\canvas\\paint.py --mouse`);
+  await c.step('the picture shows', () => w.waitForBuffer(0, /^\.{60}$/m, 20000));
+  await until(() => leaf.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50).catch(() => null);
+  const t = leaf.terminal;
+  const b = t.buffer.active;
+  let first = -1;
+  for (let i = 0; i < b.length; i++) if (/^\.{60}$/.test(b.getLine(i)?.translateToString(true) ?? '')) { first = i; break; }
+  const cell = cellMetrics(t)!;
+  const screen = t.element!.querySelector('.xterm-screen')!.getBoundingClientRect();
+  const at = (row: number, col: number) => ({ x: screen.left + (col + 0.5) * cell.width, y: screen.top + (row - b.viewportY + 0.5) * cell.height });
+  const reports = async () => ((await w.text(0)).match(/program got mouse press at/g) ?? []).length;
+  const before = await reports();
+  await w.input.click(at(first + 5, 30));
+  await c.step('a press on the picture gives its page the keyboard', () => until(() => document.activeElement instanceof HTMLIFrameElement, 'a page frame focused', 3000, 20));
+  c.ok((await reports()) === before, 'the press on the picture was reported to the program');
+  // Escape, pressed in the page, gives the keyboard back (the page's runtime traps it).
+  await w.input.key('Escape');
+  await c.step('Escape gives the keyboard back', () => until(() => document.activeElement === t.textarea, 'the terminal focused', 3000, 20));
+  // Typing into the page: what it hears is noted, not asserted. Through DevTools input only the first key
+  // reaches the canvas page's frame and the rest go nowhere; with a real keyboard this needs a person.
+  await w.input.click(at(first + 5, 30));
+  await until(() => document.activeElement instanceof HTMLIFrameElement, 'a page frame focused', 3000, 20).catch(() => null);
+  await frameEvalAll(null, "(window.__keys = [], addEventListener('keydown', (e) => window.__keys.push(e.key)), true)");
+  await w.input.type('xyz');
+  const heard = (await frameEvalAll<string[] | null>(null, 'window.__keys || null')).map((f) => JSON.stringify(f.value));
+  c.note(`typed xyz into the page: it heard ${heard.join(', ')}`);
+  c.ok(!/xyz/.test(await w.text(0)), 'keys typed into the page reached the terminal');
+  t.focus();
+  await w.input.click(at(first + 11, 5));
+  await c.step('a press beside it goes to the program', () => until(async () => (await reports()) > before, 'a reported press', 5000, 50));
+  await w.input.key('Ctrl+C');
+  return c.result();
+}
+
+/**
+ * drop_demo.py: a file dropped on the content reaches the program. Tauri's
+ * drop event is what an OS drop becomes while Tauri's drop handler is on;
+ * the DevTools drop is a drag at the renderer, as WebView2's own drop is.
+ */
+export async function fileDrop(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('fileDrop');
+  const tiny = await writeFile('drop-tiny.txt', 'a file to drop');
+  const seven = await writeFile('drop-7mb.bin', new Uint8Array(7 * 1024 * 1024).fill(65));
+  const eight = await writeFile('drop-8mb.bin', new Uint8Array(8 * 1024 * 1024).fill(66));
+  await newTab(ctx);
+  const w = ctx.main;
+  const leaf = leafOf(ctx);
+  await w.run(0, `python ${EXAMPLES}\\drop_demo.py`);
+  const frame = await c.step('the drop area shows', () => contentFrame(leaf, '#out'));
+  if (!frame) return c.result();
+  const r = frame.getBoundingClientRect();
+  const centre = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  const shown = () => frameEval<string>(null, "(document.getElementById('out') || {}).textContent || null");
+  const dpr = window.devicePixelRatio;
+  await osDrop(null, [tiny], { x: centre.x * dpr, y: centre.y * dpr });
+  const received = async () => ((await w.text(0)).match(/Received: drop-tiny\.txt/g) ?? []).length;
+  await c.step('an OS drop (Tauri\'s drop event, what an Explorer drop becomes) reaches the program',
+    () => until(async () => (await received()) >= 1, 'the program to get the file', 5000, 100));
+  const before = await received();
+  await w.input.dropFiles(centre, [tiny]);
+  await c.step('a file dropped on the content (a drag at the renderer) reaches the program',
+    () => until(async () => (await received()) > before, 'the program to get the file', 10000, 100));
+  const again = await received();
+  await w.input.dropFiles(centre, [tiny]);
+  await c.step('a second drop reaches it too',
+    () => until(async () => (await received()) > again, 'the program to get the file again', 10000, 100));
+  await w.input.dropFiles(centre, [seven]);
+  const progress = () => invoke<{ accepted: number; done: number }>('pty_input_progress', { sessionId: leaf.sessionId });
+  const p0 = await progress();
+  const t0 = performance.now();
+  const got = await c.step('a 7 MB file reaches the program', () => w.waitForBuffer(0, /Size: 7340032 bytes/, 180000));
+  const p1 = await progress();
+  c.note(`the 7 MB drop: ${got ? `reached the program in ${Math.round(performance.now() - t0)} ms` : 'did not reach the program'}; ` +
+    `input to the pty meanwhile ${p1.accepted - p0.accepted} bytes accepted, ${p1.done - p0.done} written`);
+  await w.input.dropFiles(centre, [eight]);
+  await c.step('an 8 MB file is refused, and the page says so', () =>
+    until(() => shown().then((t) => (t && /too large/.test(t) ? t : null)), 'the page to say it is too large', 10000, 200));
+  c.note(`the page shows: ${JSON.stringify((await shown()) ?? '')}`);
+  c.ok(!/Received: drop-8mb\.bin/.test(await w.text(0)), 'the 8 MB file reached the program');
+  await w.input.key('Ctrl+C');
+  return c.result();
+}

@@ -534,6 +534,11 @@ pub fn run() {
                 Ok(()) => applog::log("DLL search: current directory excluded"),
                 Err(e) => applog::log(&format!("DLL search: current directory not excluded: {e}")),
             }
+            // A self-test run never activates a window of its own (setup runs on the UI thread).
+            #[cfg(windows)]
+            if app.state::<LaunchArgs>().0.self_test.is_some() {
+                self_test::refuse_activation();
+            }
             // The main window (tauri.conf.json, create: false), built here so a --self-test run shows it
             // without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
             {
@@ -576,6 +581,8 @@ pub fn run() {
                 self_test::selftest_log,
                 self_test::selftest_profile,
                 self_test::selftest_write_file,
+                self_test::selftest_env,
+                self_test::selftest_activations,
             ]);
             let app_handler = typed(tauri::generate_handler![
             set_window_opacity,

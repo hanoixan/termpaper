@@ -188,3 +188,21 @@ describe('runSelfTest and content policy violations', () => {
     expect((await run(true)).passed).toBe(true);
   });
 });
+
+describe('foregroundWatch', () => {
+  it('fails the scene after which the app tried to activate its window, and only that one', async () => {
+    vi.resetModules();
+    let refused = 0;
+    vi.doMock('@tauri-apps/api/core', () => ({
+      invoke: async (cmd: string) => (cmd === 'selftest_activations' ? refused : { hwnd: 1, pid: 1, title: 'another app', ours: false }),
+    }));
+    const { foregroundWatch } = await import('../../src/canvas/self-test/index');
+    const watch = foregroundWatch();
+    expect(await watch.after('quiet')).toBeNull();
+    refused = 2;
+    expect(await watch.after('clicky')).toMatch(/tried to activate its window 2 time/);
+    expect(await watch.after('next')).toBeNull();
+    expect(watch.summary()).toMatchObject({ checks: 3, refusedActivations: 2 });
+    vi.doUnmock('@tauri-apps/api/core');
+  });
+});

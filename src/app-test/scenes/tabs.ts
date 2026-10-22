@@ -14,6 +14,7 @@ import { until } from '../../harness/wait';
 import { updateSetting } from '../../settings';
 import { Checks, Ctx, MAIN_BOUNDS, newTab, openWindow, split, Win, windowLabels, writeFile } from '../app';
 import { sessions, SIDE } from './windows';
+import { frameEval } from '../frames';
 
 /** Drags main-window tab `index` to `screen` (logical screen pixels), as a hand would: moves 60 ms apart. */
 async function dragTab(ctx: Ctx, index: number, screen: Point): Promise<void> {
@@ -43,6 +44,7 @@ export async function tearOff3Pane(ctx: Ctx): Promise<SceneResult> {
     await ctx.main.waitForBuffer(i, new RegExp(`^PANE-${i}$`, 'm'), 10000);
   }
   const ids = await sessionIdsOfActiveTab(ctx);
+  const sizes = (await ctx.main.panes()).map((p) => `${p.cols}x${p.rows}`);
   const before = await windowLabels();
   await dragTab(ctx, index, { x: MAIN_BOUNDS.x + 400, y: MAIN_BOUNDS.y + MAIN_BOUNDS.height + 150 });
   const w = await c.step('a new window opens for the tab', () => waitNewWindow(before));
@@ -52,11 +54,11 @@ export async function tearOff3Pane(ctx: Ctx): Promise<SceneResult> {
     const texts = await Promise.all([0, 1, 2].map((p) => w.text(p)));
     c.ok(texts.some((t) => new RegExp(`^PANE-${i}$`, 'm').test(t)), `pane ${i}'s output did not come`);
   }
+  c.note(`pane sizes ${sizes.join(' ')} here, ${(await w.panes()).map((p) => `${p.cols}x${p.rows}`).join(' ')} there`);
   const owners = await sessions();
   c.ok(ids.every((id) => owners.some((s) => s.id === id && s.owner === w.label && !s.moving)), `the shells are not the new window's: ${JSON.stringify(owners)}`);
   c.ok(ctx.tm.tabCount === 1, `the main window has ${ctx.tm.tabCount} tabs`);
-  await w.run(1, 'echo ALIVE-THERE');
-  await c.step('a carried shell takes commands', () => w.waitForBuffer(1, /^ALIVE-THERE$/m, 10000));
+  await c.step('a carried shell takes commands, shown as the shell drew them', () => w.echoLandsCleanly(1, 'ALIVE-THERE'));
   return c.result();
 }
 
@@ -171,8 +173,11 @@ export async function consentCarried(ctx: Ctx): Promise<SceneResult> {
   await w.prompt(0, 10000);
   await w.run(0, `python "${program}" 3`);
   await c.step('the program runs there', () => w.waitForBuffer(0, /^CONTENT-SENT 3$/m, 15000));
-  await c.step('its content shows there, not asked again', () => until(async () => (await w.panes(tab))[0].frames > framesBefore, 'a new frame', 10000, 100));
-  c.ok(!(await w.panes(tab))[0].consentBar, 'the other window asked again');
+  await c.step('its content shows there, not asked again', () => until(() =>
+    frameEval<boolean>('allowed', "/consent probe 3/.test(document.body && document.body.textContent || '') || null"), 'the new content', 10000, 200));
+  const after = (await w.panes(tab))[0];
+  c.note(`frames in the carried pane: ${framesBefore} before, ${after.frames} after`);
+  c.ok(!after.consentBar, 'the other window asked again');
   void invoke;
   return c.result();
 }
