@@ -1219,6 +1219,67 @@ static void test_input_vectors(void) {
     }
 }
 
+/* A lone SOH is a key once 100 ms pass with no byte after it (RFC 2.7); the scanner's clock is set by its
+   caller before each batch, and an idle moment is tp__scan_idle. */
+static void test_input_timed(void) {
+    for (size_t i = 0; i < COUNT(INPUT_TIMED); i++) {
+        scan_log got = { NULL, 0, 0, 0 }, want = { NULL, 0, 0, 0 };
+        tp__scanner s;
+        memset(&s, 0, sizeof s);
+        for (int t = 0; t < INPUT_TIMED[i].n; t++) {
+            s.clock = INPUT_TIMED[i].at[t];
+            if (!INPUT_TIMED[i].input[t]) tp__scan_idle(&s, INPUT_TIMED[i].at[t], log_key, &got);
+            else for (const char *p = INPUT_TIMED[i].input[t]; *p; p++) tp__scan(&s, *p, log_key, log_frame, &got);
+        }
+        for (int e = 0; e < INPUT_TIMED[i].n_events; e++) log_put(&want, INPUT_TIMED[i].events[e].kind, INPUT_TIMED[i].events[e].text, strlen(INPUT_TIMED[i].events[e].text));
+        CHECK(got.len == want.len && (got.len == 0 || memcmp(got.buf, want.buf, got.len) == 0), "timed input: %s", INPUT_TIMED[i].name);
+        free(got.buf);
+        free(want.buf);
+        free(s.frame);
+    }
+}
+
+/* termpaper_poll passes a lone Ctrl+A on to the program once 100 ms pass with nothing after it. */
+static void test_poll_passes_a_lone_soh_on(void) {
+    termpaper_t *tp = interactive_scope();
+    n_typed = 0;
+    typed[0] = '\0';
+    termpaper_on_input(tp, on_typed, NULL);
+    fake_clock = 1;
+    fake_ms = 1000;
+    tp->scanner.clock = fake_ms;
+    tp__feed(tp, '\x01');
+#ifdef _WIN32
+    {
+        HANDLE in = tp->in;
+        tp->in = INVALID_HANDLE_VALUE;  /* poll reads nothing */
+        fake_ms = 1050;
+        tp__read_input(tp);
+        CHECK(n_typed == 0, "a SOH passed on after 50 ms");
+        fake_ms = 1100;
+        tp__read_input(tp);
+        tp->in = in;
+    }
+#else
+    {
+        int saved = dup(STDIN_FILENO), null = open("/dev/null", O_RDONLY);
+        dup2(null, STDIN_FILENO);
+        fake_ms = 1050;
+        tp__read_input(tp);
+        CHECK(n_typed == 0, "a SOH passed on after 50 ms");
+        fake_ms = 1100;
+        tp__read_input(tp);
+        dup2(saved, STDIN_FILENO);
+        close(saved);
+        close(null);
+    }
+#endif
+    fake_clock = 0;
+    CHECK(n_typed == 1 && typed[0] == '\x01', "a lone SOH was not passed on after 100 ms (%lu keys)", (unsigned long)n_typed);
+    termpaper_on_input(tp, NULL, NULL);
+    termpaper_close(tp);
+}
+
 /* Seeded fuzz: random framing noise gives bounded state, frames of printable ASCII only, and every byte
    that is not in a frame or its framing comes out as a key, in order. */
 static void test_input_fuzz(void) {
@@ -1551,6 +1612,8 @@ int main(void) {
     test_scope_vectors();
     test_input();
     test_input_vectors();
+    test_input_timed();
+    test_poll_passes_a_lone_soh_on();
     test_long_keys();
     test_multipart_vectors();
     test_x_in_parts();

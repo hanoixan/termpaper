@@ -217,7 +217,7 @@ A message whose body breaks the grammar of 3.1 (a control character in it, say) 
 | discard | 0x20–0x7E | dropped; discard |
 | discard | any other | the byte is parsed again in ground |
 
-- **A lone SOH.** SOH is also a key: Ctrl+A (readline and Emacs: beginning of line; tmux's default prefix). A SOH not followed by `1338;` is a key, and so are the bytes after it: an application that reads keys gets them all, in order. An application MAY hold a SOH, and the part of `1338;` after it, until the next byte shows which it is.
+- **A lone SOH.** SOH is also a key: Ctrl+A (readline and Emacs: beginning of line; tmux's default prefix). A SOH not followed by `1338;` is a key, and so are the bytes after it: an application that reads keys gets them all, in order. An application MAY hold a SOH, and the part of `1338;` after it, until the next byte shows which it is, but SHOULD pass them on as keys once 100 ms pass after the last of them with no further byte: a user's Ctrl+A alone must not wait for the next key. The terminal writes each message in one write, so its messages do not pause there. A message's body never times out.
 - **A stray header.** Keys typed after a stray `SOH 1338;` (pasted text, say) are swallowed only until the first control character (Enter, Escape, an arrow key, Backspace): that cancels the message and is itself a key.
 - **Text.** An application decodes the keys it reads with a decoder that replaces bytes it cannot decode, never one that fails: one bad byte must not stop it reading.
 

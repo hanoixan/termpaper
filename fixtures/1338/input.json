@@ -1,5 +1,5 @@
 {
-  "comment": "The input-direction scanner (RFC 2.7): what an application reads from stdin, as keys and message bodies. `input` is a list of pieces: a string, or {repeat, count} for a long run. In `events`, each [\"key\", text] is the keys in a row and each [\"frame\", body] one message; a body may be a list of pieces too. Every client must give these events both for the whole input at once and for it fed one byte at a time.",
+  "comment": "The input-direction scanner (RFC 2.7): what an application reads from stdin, as keys and message bodies. `input` is a list of pieces: a string, or {repeat, count} for a long run. In `events`, each [\"key\", text] is the keys in a row and each [\"frame\", body] one message; a body may be a list of pieces too. Every client must give these events both for the whole input at once and for it fed one byte at a time. `timed` cases feed input at times in ms, and `idle` is a moment with no input: a SOH and the part of the header after it are keys once 100 ms pass after their last byte (RFC 2.7); a message's body never times out.",
   "max": 65536,
   "cases": [
     {
@@ -76,6 +76,28 @@
       "name": "BEL outside a message is a key",
       "input": ["\u0007x"],
       "events": [["key", "\u0007x"]]
+    }
+  ],
+  "timed": [
+    {
+      "name": "a lone SOH is a key once 100 ms pass with no byte after it",
+      "steps": [{"at": 0, "input": "\u0001"}, {"at": 99, "idle": true}, {"at": 100, "idle": true}],
+      "events": [["key", "\u0001"]]
+    },
+    {
+      "name": "a byte within 100 ms still makes a message",
+      "steps": [{"at": 0, "input": "\u0001"}, {"at": 99, "idle": true}, {"at": 99, "input": "1338;hr;k=1\u0007"}],
+      "events": [["frame", "hr;k=1"]]
+    },
+    {
+      "name": "the 100 ms run from the last byte of the header",
+      "steps": [{"at": 0, "input": "\u000113"}, {"at": 60, "input": "3"}, {"at": 120, "idle": true}, {"at": 160, "idle": true}, {"at": 161, "input": "8;x"}],
+      "events": [["key", "\u00011338;x"]]
+    },
+    {
+      "name": "a message's body never times out",
+      "steps": [{"at": 0, "input": "\u00011338;hr"}, {"at": 5000, "idle": true}, {"at": 5001, "input": ";k=1\u0007"}],
+      "events": [["frame", "hr;k=1"]]
     }
   ]
 }

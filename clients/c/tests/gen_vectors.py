@@ -139,6 +139,16 @@ for case in inputs["cases"]:
     lines.append(f"    {{ {c(case['name'])}, {spread(case['input'])}, {len(case['events'])}, {{ {events} }} }},")
 lines.append("};")
 
+# input.json's timed cases: steps at times (ms), input or an idle moment (input NULL).
+lines.append("static const struct { const char *name; int n; double at[8]; const char *input[8]; int n_events; struct { char kind; const char *text; } events[4]; } INPUT_TIMED[] = {")
+for case in inputs["timed"]:
+    steps = case["steps"]
+    at = ", ".join(str(s["at"]) for s in steps)
+    ins = ", ".join("NULL" if s.get("idle") else c(s["input"]) for s in steps)
+    events = ", ".join(f"{{ '{kind[0]}', {c(value)} }}" for kind, value in case["events"])
+    lines.append(f"    {{ {c(case['name'])}, {len(steps)}, {{ {at} }}, {{ {ins} }}, {len(case['events'])}, {{ {events} }} }},")
+lines.append("};")
+
 # multipart.json: each case's parts, and the whole messages they give, as bodies, one per line.
 def expand(pieces):
     if pieces is None or isinstance(pieces, str):

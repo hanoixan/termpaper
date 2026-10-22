@@ -23,9 +23,33 @@ from typing import Callable
 HEADER = "1338;"
 POLL_S = 0.05  # POSIX: how long a read waits before it looks at stop() again
 CHUNK = 65536  # POSIX: the most one read takes
+HEADER_WAIT_MS = 100  # RFC 2.7: a lone SOH is a key once this passes with no byte after it
 MAX_FRAME = 65536  # RFC 3.5: the longest message, SOH 1338; and BEL included
 MAX_BODY = MAX_FRAME - len("\x01" + HEADER) - 1
 _NOT_BODY = re.compile(r"[^\x20-\x7e]")  # what ends a body: BEL, or any byte that cancels it
+
+
+def _win_readable(stream, timeout_s: float) -> bool:
+    """Windows: whether `stream` has input within `timeout_s` (a console's input buffer, or a pipe's bytes).
+    True when it cannot tell: the read then blocks, as it did before."""
+    try:
+        import msvcrt
+        kernel32 = ctypes.windll.kernel32
+        handle = msvcrt.get_osfhandle(stream.fileno())
+        kind = kernel32.GetFileType(ctypes.c_void_p(handle))
+        if kind == 2:  # FILE_TYPE_CHAR: a console, signalled while its input buffer has events
+            return kernel32.WaitForSingleObject(ctypes.c_void_p(handle), int(timeout_s * 1000)) == 0
+        if kind == 3:  # FILE_TYPE_PIPE
+            avail = ctypes.c_ulong(0)
+            if not kernel32.PeekNamedPipe(ctypes.c_void_p(handle), None, 0, None, ctypes.byref(avail), None):
+                return True  # broken: the read reports the end
+            if avail.value:
+                return True
+            time.sleep(timeout_s)
+            return False
+    except (OSError, ValueError, AttributeError, io.UnsupportedOperation):
+        pass
+    return True
 
 
 class InputScanner:
@@ -40,13 +64,29 @@ class InputScanner:
         self._on_key = on_key
         self._state = "keys"  # keys, header, body, discard
         self._header = ""  # the SOH's header so far (state header)
+        self._header_at = 0.0  # when its last byte came (ms)
         self._body: list[str] = []
         self._length = 0
 
     def held(self) -> int:
         return len(self._header) + self._length
 
-    def feed(self, text: str) -> None:
+    def holding(self) -> bool:
+        """A SOH (and part of the header) is held, waiting for the next byte or HEADER_WAIT_MS."""
+        return self._state == "header"
+
+    def idle(self, now_ms: float) -> None:
+        """No input at `now_ms`: a SOH, and the header after it, held HEADER_WAIT_MS since its last byte are
+        keys (RFC 2.7: Ctrl+A alone must not wait for the next key). A message's body never times out."""
+        if self._state == "header" and now_ms - self._header_at >= HEADER_WAIT_MS:
+            held, self._header, self._state = "\x01" + self._header, "", "keys"
+            for k in held:
+                self._on_key(k)
+
+    def feed(self, text: str, now_ms: float | None = None) -> None:
+        if now_ms is None:
+            now_ms = time.monotonic() * 1000
+        self._header_at = now_ms  # only read while a header is held, and any input moves it on
         i, n = 0, len(text)
         while i < n:
             state = self._state
@@ -216,8 +256,10 @@ class StdinReader:
         except (termios.error, OSError, ValueError):
             return False
 
-    def _read_char(self) -> str | None:
-        """Some characters (one, or on POSIX what the terminal has); "" at end of input; None to try again."""
+    def _read_char(self, holding: bool = False) -> str | None:
+        """Some characters (one, or on POSIX what the terminal has); "" at end of input; None to try again.
+        `holding`: the scanner holds a SOH, so a read must come back (None) after POLL_S with nothing, to
+        let it pass the SOH on (POSIX reads always do)."""
         if self._stdin is not None:
             return self._stdin.read(1)
         try:
@@ -228,6 +270,8 @@ class StdinReader:
                 stream = getattr(buffer, "raw", buffer)  # a replaced stdin may have no raw stream
                 if stream is None:
                     return sys.stdin.read(1)
+                if holding and not _win_readable(stream, POLL_S):
+                    return None
                 data = stream.read(1)
                 return data.decode("latin-1") if data else ""
             return self._read_posix()
@@ -309,16 +353,18 @@ class StdinReader:
     def _read_frames(self) -> None:
         scanner = InputScanner(self._deliver, self._text)
         while True:
+            if scanner.holding():
+                scanner.idle(time.monotonic() * 1000)
             with self._lock:  # with start(): a stop either ends this thread, or start() finds it running
                 if self._stop.is_set():
                     self._running = False
                     return
-            text = self._read_char()
+            text = self._read_char(scanner.holding())
             if text is None:
                 continue
             if text == "":
                 return
-            scanner.feed(text)
+            scanner.feed(text, time.monotonic() * 1000)
 
     def _text(self, ch: str) -> None:
         if self._on_text is None:

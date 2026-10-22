@@ -663,7 +663,14 @@ typedef struct { char id[32]; char cmd[3]; char *keys; char *routing; char *b64;
 typedef struct { char h[16]; termpaper_metadata_cb cb; void *ctx; } tp__sub;
 /* The input-direction scanner (RFC 2.7): state 0 keys, 1 header (hdr bytes of "1338;" after a SOH),
    2 a message's body, 3 a body too long, dropped up to its BEL. */
-typedef struct { int state, hdr; char *frame; size_t len, cap; } tp__scanner;
+typedef struct {
+    int state, hdr;
+    char *frame;
+    size_t len, cap;
+    double clock;  /* now (ms), set by the caller before it scans a batch */
+    double at;     /* when the header's last byte came (state 1) */
+} tp__scanner;
+#define TP_HEADER_WAIT_MS 100.0  /* RFC 2.7: a lone SOH is a key once this passes with no byte after it */
 /* Input messages arriving in parts (RFC 3.6): each incomplete one by its route (command, k, routing
    keys), with its first part's head and the Base64 so far. */
 #define TP_MAX_TRANSFERS 8
@@ -1650,6 +1657,7 @@ static void tp__scan(tp__scanner *s, char c, void (*key)(char, void *), void (*f
     switch (s->state) {
     case 1:
         if (c == header[s->hdr]) {
+            s->at = s->clock;
             if (++s->hdr == 5) { s->state = 2; s->hdr = 0; s->len = 0; }
             return;
         }
@@ -1688,8 +1696,18 @@ static void tp__scan(tp__scanner *s, char c, void (*key)(char, void *), void (*f
     default:
         break;
     }
-    if (c == '\x01') { s->state = 1; s->hdr = 0; }
+    if (c == '\x01') { s->state = 1; s->hdr = 0; s->at = s->clock; }
     else if (key) key(c, ctx);
+}
+
+/* No input at `now` (ms): a SOH, and the header after it, held TP_HEADER_WAIT_MS since its last byte are keys
+   (RFC 2.7: Ctrl+A alone must not wait for the next key). A message's body never times out. */
+static void tp__scan_idle(tp__scanner *s, double now, void (*key)(char, void *), void *ctx) {
+    static const char header[] = "1338;";
+    if (s->state != 1 || now - s->at < TP_HEADER_WAIT_MS) return;
+    if (key) { key('\x01', ctx); for (int i = 0; i < s->hdr; i++) key(header[i], ctx); }
+    s->state = 0;
+    s->hdr = 0;
 }
 
 static void tp__feed_key(char c, void *ctx) {
@@ -1825,7 +1843,16 @@ static void tp__feed(termpaper_t *tp, char c) {
     tp__scan(&tp->scanner, c, tp__feed_key, tp__feed_frame, tp);
 }
 
+static void tp__read_available(termpaper_t *tp);
+
+/* What stdin has now, through the scanner; then a SOH held 100 ms with nothing after it is passed on. */
 static void tp__read_input(termpaper_t *tp) {
+    tp->scanner.clock = tp__now_ms();
+    tp__read_available(tp);
+    tp__scan_idle(&tp->scanner, tp__now_ms(), tp__feed_key, tp);
+}
+
+static void tp__read_available(termpaper_t *tp) {
     char buf[4096];
 #if TP_WINDOWS
     if (GetFileType(tp->in) == FILE_TYPE_CHAR) {
