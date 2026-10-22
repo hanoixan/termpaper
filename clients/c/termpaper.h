@@ -187,7 +187,8 @@ BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG length); /* RtlGenRandom */
 #define TP_COMPRESS      4096
 #define TP_HEARTBEAT_MS  2500.0
 #define TP_REPLY_MS      2000.0
-#define TP_MAX_FRAME     (1 << 20)
+#define TP_MAX_FRAME     65536                /* RFC 3.5: a message, SOH 1338; and BEL included */
+#define TP_MAX_BODY      (TP_MAX_FRAME - 7)
 #define TP_MAX_LISTENERS 64
 #define TP_MAX_SUBS      8
 #define TP_MAX_KVS       24
@@ -658,6 +659,9 @@ static int tp__json_member(const char *json, const char *name, const char **star
 typedef struct { unsigned item; char kind; char name[64]; termpaper_event_cb cb; void *ctx; } tp__listener;
 typedef struct { char id[32]; char cmd[3]; char *keys; char *routing; char *b64; int rows; } tp__entry;
 typedef struct { char h[16]; termpaper_metadata_cb cb; void *ctx; } tp__sub;
+/* The input-direction scanner (RFC 2.7): state 0 keys, 1 header (hdr bytes of "1338;" after a SOH),
+   2 a message's body, 3 a body too long, dropped up to its BEL. */
+typedef struct { int state, hdr; char *frame; size_t len, cap; } tp__scanner;
 /* A blob to replay: a file (path) or a copy of the bytes (data). answered: in this scope, the hash the
    last answered be refused (the data sent may hash differently); empty once the blob is sent any other way. */
 typedef struct {
@@ -694,9 +698,7 @@ struct termpaper {
     char want[24];
     int got;
     char *reply;
-    int scan, hdr;
-    char *frame;
-    size_t frame_len, frame_cap;
+    tp__scanner scanner;           /* stdin's messages and keys */
     double last_beat;
     unsigned handles;
     tp__blob *blobs;               /* blobs to replay, by canvas and name */
@@ -1185,20 +1187,24 @@ static unsigned char *tp__gzip(const unsigned char *data, size_t len, size_t *ou
 
 static void tp__message(termpaper_t *tp, const char *cmd, const char *keys, const char *routing,
                         const unsigned char *data, size_t len, const char *cache_id, int rows) {
-    char keybuf[192];
+    /* The keys, and ";z" when compressed: sized to fit, never cut. */
+    size_t keycap = strlen(keys) + sizeof ";z";
+    char *keybuf = (char *)malloc(keycap);
     char *b64 = NULL;
-    snprintf(keybuf, sizeof keybuf, "%s", keys);
+    int zipped = 0;
+    if (!keybuf) return;
     if (data) {
 #ifdef TERMPAPER_USE_ZLIB
         if (len > TP_COMPRESS) {
             size_t zlen = 0;
             unsigned char *z = tp__gzip(data, len, &zlen);
-            if (z) { b64 = tp__b64_encode(z, zlen); free(z); strcat(keybuf, ";z"); }
+            if (z) { b64 = tp__b64_encode(z, zlen); free(z); zipped = b64 != NULL; }
         }
 #endif
         if (!b64) b64 = tp__b64_encode(data, len);
-        if (!b64) return;
+        if (!b64) { free(keybuf); return; }
     }
+    snprintf(keybuf, keycap, "%s%s", keys, zipped ? ";z" : "");
     if (cache_id) tp__cache_put(tp, cache_id, cmd, keybuf, routing, b64, rows);
     /* The message, then `rows` line feeds (content), in one frame. With no scope only the rows go out (they
        keep the program's layout), except after a Ctrl+Z ended it or while a rebuild runs: the rebuild's
@@ -1212,6 +1218,7 @@ static void tp__message(termpaper_t *tp, const char *cmd, const char *keys, cons
     }
     tp__unhold(tp);
     free(b64);
+    free(keybuf);
 }
 
 /* ---- blobs (RFC 9.9) -------------------------------------------------------- */
@@ -1508,17 +1515,6 @@ void termpaper_blob_bytes(termpaper_t *tp, int v, const char *name, const void *
     tp__blob_send(tp, (size_t)(b - tp->blobs), NULL);
 }
 
-static void tp__frame_put(termpaper_t *tp, char c) {
-    if (tp->frame_len + 1 >= tp->frame_cap) {
-        size_t cap = tp->frame_cap ? tp->frame_cap * 2 : 256;
-        void *grown = realloc(tp->frame, cap);
-        if (!grown) { tp->scan = 0; return; }
-        tp->frame = (char *)grown;
-        tp->frame_cap = cap;
-    }
-    tp->frame[tp->frame_len++] = c;
-}
-
 static void tp__fill_metadata(termpaper_metadata_t *m, const termpaper_kv_t *kv, int n) {
     const char *v;
     memset(m, 0, sizeof *m);
@@ -1631,29 +1627,72 @@ static void tp__handle(termpaper_t *tp, char *body) {
     }
 }
 
-static void tp__feed(termpaper_t *tp, char c) {
+/* How many bytes a scanner holds: never more than one message. */
+#define tp__scan_held(s) ((size_t)(s)->hdr + ((s)->state == 2 ? (s)->len : 0))
+
+/* One byte of stdin through the scanner of RFC 2.7: a message's body goes to `frame` (NUL-ended, the
+   scanner's own buffer), every other byte to `key`, in order. A SOH not followed by "1338;" is a key, and
+   so are the bytes after it; a control character (DEL, a byte past ASCII) inside a message cancels it and
+   is itself parsed again; a message longer than TP_MAX_FRAME is dropped up to its BEL or a control
+   character. Nothing is dropped for want of memory but the message being read. */
+static void tp__scan(tp__scanner *s, char c, void (*key)(char, void *), void (*frame)(char *, void *), void *ctx) {
     static const char header[] = "1338;";
-    switch (tp->scan) {
-    case 0:
-        if (c == '\x01') { tp->scan = 1; tp->hdr = 0; }
-        else if (tp->input_cb) tp->input_cb(c, tp->input_ctx);
-        break;
+    unsigned char u = (unsigned char)c;
+    int printable = u >= 0x20 && u <= 0x7e;
+    switch (s->state) {
     case 1:
-        if (c == '\x01') { tp->hdr = 0; break; }
-        if (c != header[tp->hdr]) { tp->scan = 0; break; }
-        if (++tp->hdr == 5) { tp->scan = 2; tp->frame_len = 0; }
+        if (c == header[s->hdr]) {
+            if (++s->hdr == 5) { s->state = 2; s->hdr = 0; s->len = 0; }
+            return;
+        }
+        /* not a message: the SOH and the header so far are keys, and this byte is parsed afresh */
+        if (key) { key('\x01', ctx); for (int i = 0; i < s->hdr; i++) key(header[i], ctx); }
+        s->state = 0;
+        s->hdr = 0;
+        break;
+    case 2:
+        if (c == '\x07') {
+            if (s->frame) { s->frame[s->len] = 0; if (frame) frame(s->frame, ctx); }
+            s->state = 0;
+            return;
+        }
+        if (printable) {
+            if (s->len >= TP_MAX_BODY) { s->state = 3; return; }
+            if (s->len + 1 >= s->cap) {
+                size_t cap = s->cap ? s->cap * 2 : 256;
+                char *grown;
+                if (cap > TP_MAX_BODY + 1) cap = TP_MAX_BODY + 1;
+                grown = (char *)realloc(s->frame, cap);
+                if (!grown) { s->state = 3; return; }
+                s->frame = grown;
+                s->cap = cap;
+            }
+            s->frame[s->len++] = c;
+            return;
+        }
+        s->state = 0; /* cancelled */
+        break;
+    case 3:
+        if (c == '\x07') { s->state = 0; return; }
+        if (printable) return;
+        s->state = 0;
         break;
     default:
-        if (c == '\a') {
-            tp__frame_put(tp, '\0');
-            tp->scan = 0;
-            tp__handle(tp, tp->frame);
-        } else if (tp->frame_len + 2 > TP_MAX_FRAME) {
-            tp->scan = 0;
-        } else {
-            tp__frame_put(tp, c);
-        }
+        break;
     }
+    if (c == '\x01') { s->state = 1; s->hdr = 0; }
+    else if (key) key(c, ctx);
+}
+
+static void tp__feed_key(char c, void *ctx) {
+    termpaper_t *tp = (termpaper_t *)ctx;
+    if (tp->input_cb) tp->input_cb(c, tp->input_ctx);
+}
+
+static void tp__feed_frame(char *body, void *ctx) { tp__handle((termpaper_t *)ctx, body); }
+
+static void tp__feed(termpaper_t *tp, char c) {
+    tp__scan(&tp->scanner, c, tp__feed_key, tp__feed_frame, tp);
 }
 
 static void tp__read_input(termpaper_t *tp) {
@@ -2266,7 +2305,7 @@ void termpaper_close(termpaper_t *tp) {
     free(tp->held);
     free(tp->cache);
     free(tp->sent);
-    free(tp->frame);
+    free(tp->scanner.frame);
     free(tp->reply);
     free(tp);
 }

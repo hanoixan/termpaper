@@ -1,0 +1,81 @@
+{
+  "comment": "The input-direction scanner (RFC 2.7): what an application reads from stdin, as keys and message bodies. `input` is a list of pieces: a string, or {repeat, count} for a long run. In `events`, each [\"key\", text] is the keys in a row and each [\"frame\", body] one message; a body may be a list of pieces too. Every client must give these events both for the whole input at once and for it fed one byte at a time.",
+  "max": 65536,
+  "cases": [
+    {
+      "name": "a message between keys",
+      "input": ["a\u00011338;hr;k=1;y\u0007b"],
+      "events": [["key", "a"], ["frame", "hr;k=1;y"], ["key", "b"]]
+    },
+    {
+      "name": "a lone SOH is a key, and so is the key after it (Ctrl+A b)",
+      "input": ["\u0001b"],
+      "events": [["key", "\u0001b"]]
+    },
+    {
+      "name": "a SOH and part of the header are keys",
+      "input": ["\u000113x"],
+      "events": [["key", "\u000113x"]]
+    },
+    {
+      "name": "a SOH then a message",
+      "input": ["\u0001\u00011338;hr;k=1\u0007"],
+      "events": [["key", "\u0001"], ["frame", "hr;k=1"]]
+    },
+    {
+      "name": "Ctrl+A twice, then text",
+      "input": ["\u0001\u0001hello"],
+      "events": [["key", "\u0001\u0001hello"]]
+    },
+    {
+      "name": "a stray header is cancelled by Enter, which is a key",
+      "input": ["\u00011338;abc\rls\r"],
+      "events": [["key", "\rls\r"]]
+    },
+    {
+      "name": "a stray header is cancelled by an arrow key",
+      "input": ["\u00011338;ab\u001b[A"],
+      "events": [["key", "\u001b[A"]]
+    },
+    {
+      "name": "a SOH inside a message cancels it and starts the next",
+      "input": ["\u00011338;ab\u00011338;hr;k=2\u0007"],
+      "events": [["frame", "hr;k=2"]]
+    },
+    {
+      "name": "DEL cancels a message",
+      "input": ["\u00011338;hr\u007fz"],
+      "events": [["key", "\u007fz"]]
+    },
+    {
+      "name": "a character past ASCII cancels a message",
+      "input": ["\u00011338;héz"],
+      "events": [["key", "éz"]]
+    },
+    {
+      "name": "a message of the longest length",
+      "input": ["\u00011338;x;k=1:", {"repeat": "A", "count": 65523}, "\u0007z"],
+      "events": [["frame", ["x;k=1:", {"repeat": "A", "count": 65523}]], ["key", "z"]]
+    },
+    {
+      "name": "one byte longer: dropped up to its BEL",
+      "input": ["\u00011338;x;k=1:", {"repeat": "A", "count": 65524}, "AAAA\u0007after"],
+      "events": [["key", "after"]]
+    },
+    {
+      "name": "too long, and never ended: a control character ends the dropping and is a key",
+      "input": ["\u00011338;x;k=1:", {"repeat": "A", "count": 70000}, "\rnext"],
+      "events": [["key", "\rnext"]]
+    },
+    {
+      "name": "too long: a SOH after it starts a message",
+      "input": ["\u00011338;x;k=1:", {"repeat": "A", "count": 70000}, "\u00011338;hr;k=3\u0007"],
+      "events": [["frame", "hr;k=3"]]
+    },
+    {
+      "name": "BEL outside a message is a key",
+      "input": ["\u0007x"],
+      "events": [["key", "\u0007x"]]
+    }
+  ]
+}

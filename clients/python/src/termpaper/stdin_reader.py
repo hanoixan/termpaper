@@ -12,6 +12,7 @@ import codecs
 import ctypes
 import io
 import os
+import re
 import select
 import stat
 import sys
@@ -22,6 +23,78 @@ from typing import Callable
 HEADER = "1338;"
 POLL_S = 0.05  # POSIX: how long a read waits before it looks at stop() again
 CHUNK = 65536  # POSIX: the most one read takes
+MAX_FRAME = 65536  # RFC 3.5: the longest message, SOH 1338; and BEL included
+MAX_BODY = MAX_FRAME - len("\x01" + HEADER) - 1
+_NOT_BODY = re.compile(r"[^\x20-\x7e]")  # what ends a body: BEL, or any byte that cancels it
+
+
+class InputScanner:
+    """The input-direction scanner of RFC 2.7: SOH 1338; <body> BEL is a message (on_frame), everything
+    else is keys (on_key, one character at a time). A SOH not followed by 1338; is a key, with what
+    follows it; a control character (or DEL, or a character past ASCII) inside a message cancels it and
+    is itself a key; a message longer than MAX_FRAME is dropped up to its BEL, or up to a control
+    character, which is a key. It never holds more than one message."""
+
+    def __init__(self, on_frame: Callable[[str], None], on_key: Callable[[str], None]):
+        self._on_frame = on_frame
+        self._on_key = on_key
+        self._state = "keys"  # keys, header, body, discard
+        self._header = ""  # the SOH's header so far (state header)
+        self._body: list[str] = []
+        self._length = 0
+
+    def held(self) -> int:
+        return len(self._header) + self._length
+
+    def feed(self, text: str) -> None:
+        i, n = 0, len(text)
+        while i < n:
+            state = self._state
+            if state in ("body", "discard"):  # a body in runs: a blob's part can be 64 KiB
+                m = _NOT_BODY.search(text, i)
+                end = m.start() if m else n
+                if state == "body":
+                    run = text[i:end]
+                    if self._length + len(run) > MAX_BODY:
+                        self._body, self._length, self._state = [], 0, "discard"
+                    else:
+                        self._body.append(run)
+                        self._length += len(run)
+                i = end
+                if m is None:
+                    return
+                ch = text[i]
+                i += 1
+                if ch == "\x07":
+                    if self._state == "body":
+                        body = "".join(self._body)
+                        self._body, self._length = [], 0
+                        self._state = "keys"
+                        self._on_frame(body)
+                    else:
+                        self._state = "keys"
+                    continue
+                # Cancelled: the message is dropped and this character is parsed afresh.
+                self._body, self._length, self._state = [], 0, "keys"
+                i -= 1
+                continue
+            ch = text[i]
+            i += 1
+            if state == "header":
+                if ch == HEADER[len(self._header)]:
+                    self._header += ch
+                    if self._header == HEADER:
+                        self._header, self._state = "", "body"
+                    continue
+                # Not a message: the SOH and what came after it are keys; this character is parsed afresh.
+                held, self._header, self._state = "\x01" + self._header, "", "keys"
+                for k in held:
+                    self._on_key(k)
+                i -= 1
+            elif ch == "\x01":
+                self._state = "header"
+            else:
+                self._on_key(ch)
 
 
 class StdinReader:
@@ -184,7 +257,11 @@ class StdinReader:
             return ""
         if self._decoder is None:
             encoding = getattr(sys.stdin, "encoding", None) or "utf-8"
+            # As sys.stdin decodes (surrogateescape, say), but never "strict": one byte it cannot decode
+            # would end this thread, and with it every reply (RFC 2.7).
             errors = getattr(sys.stdin, "errors", None) or "replace"
+            if errors == "strict":
+                errors = "replace"
             self._decoder = codecs.getincrementaldecoder(encoding)(errors=errors)
         return self._decoder.decode(data) or None  # None: the middle of a character
 
@@ -230,7 +307,7 @@ class StdinReader:
                     self._running = False
 
     def _read_frames(self) -> None:
-        state, header, frame = "text", "", []
+        scanner = InputScanner(self._deliver, self._text)
         while True:
             with self._lock:  # with start(): a stop either ends this thread, or start() finds it running
                 if self._stop.is_set():
@@ -241,35 +318,11 @@ class StdinReader:
                 continue
             if text == "":
                 return
-            i = 0
-            while i < len(text):
-                if state == "frame":  # a frame's body in one piece: a blob's part can be 64 KiB
-                    end = text.find("\x07", i)
-                    if end < 0:
-                        frame.append(text[i:])
-                        break
-                    frame.append(text[i:end])
-                    i = end + 1
-                    self._deliver("".join(frame))
-                    state = "text"
-                    continue
-                ch = text[i]
-                i += 1
-                if state == "header":
-                    if ch == "\x01":
-                        header = ""
-                        continue
-                    header += ch
-                    if header == HEADER:
-                        state, frame = "frame", []
-                    elif not HEADER.startswith(header):
-                        state = "text"
-                elif ch == "\x01":
-                    state, header = "header", ""
-                elif self._on_text is not None:
-                    self._text(ch)  # input outside frames, for a program that asked for it
+            scanner.feed(text)
 
     def _text(self, ch: str) -> None:
+        if self._on_text is None:
+            return  # input outside frames is for a program that asked for it
         try:
             self._on_text(ch)
         except Exception as err:  # a bad callback must not stop the reader

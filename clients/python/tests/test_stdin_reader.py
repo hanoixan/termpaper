@@ -245,14 +245,22 @@ def test_bytes_decode_with_the_error_handler_stdin_has(monkeypatch):
     stdin.close()
 
 
-FRAME_BYTES = 2 * 1024 * 1024
+FRAME_BYTES = 65536 - 9  # the longest body (RFC 3.5) less the "x;" before it
+FRAMES = 32  # 2 MB in all
 
 
 def time_a_frame(reader_for) -> float:
-    """Seconds for one 2 MB frame to come through a reader."""
+    """Seconds for FRAMES frames of 64 KiB (2 MB) to come through a reader."""
     import threading
     got = threading.Event()
-    reader = reader_for(lambda body: got.set() if len(body) == FRAME_BYTES + 2 else None)
+    seen = []
+
+    def on_frame(body):
+        if len(body) == FRAME_BYTES + 2:
+            seen.append(1)
+            if len(seen) == FRAMES:
+                got.set()
+    reader = reader_for(on_frame)
     start = time.monotonic()
     reader.start()
     assert got.wait(60)
@@ -263,9 +271,9 @@ def time_a_frame(reader_for) -> float:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the POSIX branch reads the descriptor")
 def test_a_large_frame_reads_at_least_about_as_fast_as_a_stream_does(monkeypatch):
-    # Read a character at a time, with a wait on the descriptor for each, a 2 MB frame took ~7x longer.
+    # Read a character at a time, with a wait on the descriptor for each, 2 MB of frames took ~7x longer.
     import threading
-    frame = "\x011338;" + "x;" + "a" * FRAME_BYTES + "\x07"
+    frame = ("\x011338;" + "x;" + "a" * FRAME_BYTES + "\x07") * FRAMES
     stream = time_a_frame(lambda on_frame: StdinReader(on_frame, stdin=io.StringIO(frame)))
     stdin, w = piped_stdin(monkeypatch, encoding="utf-8")
     writer = threading.Thread(target=lambda: os.write(w, frame.encode()) and None, daemon=True)

@@ -114,5 +114,30 @@ lines.append("static const struct { const char *body; const char *k; } SCOPE_LAP
 lines += [f"    {{ {c(b)}, {c(k)} }}," for b, k in lapsed]
 lines.append("};")
 
+# input.json: the input-direction scanner (RFC 2.7). Each piece list is text, or text, a run, text.
+def spread(pieces):
+    if isinstance(pieces, str):
+        pieces = [pieces]
+    pre, rep, count, post = "", "A", 0, ""
+    for p in pieces:
+        if isinstance(p, dict):
+            assert count == 0, "one run per piece list"
+            rep, count = p["repeat"], p["count"]
+        elif count:
+            post += p
+        else:
+            pre += p
+    return f"{{ {c(pre)}, '{rep}', {count}, {c(post)} }}"
+
+
+inputs = load("input")
+lines.append(f"#define INPUT_MAX {inputs['max']}")
+lines.append("typedef struct { const char *pre; char rep; unsigned long count; const char *post; } input_text;")
+lines.append("static const struct { const char *name; input_text input; int n; struct { char kind; input_text text; } events[6]; } INPUT_VECTORS[] = {")
+for case in inputs["cases"]:
+    events = ", ".join(f"{{ '{kind[0]}', {spread(value)} }}" for kind, value in case["events"])
+    lines.append(f"    {{ {c(case['name'])}, {spread(case['input'])}, {len(case['events'])}, {{ {events} }} }},")
+lines.append("};")
+
 (HERE / "vectors.inc").write_text("\n".join(lines) + "\n", encoding="ascii")
 print("wrote", HERE / "vectors.inc")

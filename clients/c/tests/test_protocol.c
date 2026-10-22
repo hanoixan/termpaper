@@ -1074,6 +1074,124 @@ static void on_typed(char c, void *ctx) {
     if (n_typed + 1 < sizeof typed) { typed[n_typed++] = c; typed[n_typed] = '\0'; }
 }
 
+/* A message's keys are never cut, however long (they were copied into a char[192], and ";z" strcat'd
+   after them). */
+static void send_long_keys(termpaper_t *tp, const void *arg) {
+    tp__message(tp, "c", (const char *)arg, "", (const unsigned char *)"hi", 2, NULL, 0);
+}
+
+static void test_long_keys(void) {
+    termpaper_t *tp = interactive_scope();
+    char keys[400], got[1024], want[1024];
+    size_t n = 0;
+    while (n + 6 < 300) n += (size_t)snprintf(keys + n, sizeof keys - n, ";a%03u", (unsigned)n);
+    capture(tp, send_long_keys, keys, got, sizeof got);
+    snprintf(want, sizeof want, "c;k=1%s:aGk=", keys);
+    CHECK(strcmp(got, want) == 0, "long keys: got \"%s\"", got);
+    termpaper_close(tp);
+}
+
+/* ---- the input scanner (RFC 2.7) against fixtures/1338/input.json ---- */
+
+typedef struct { char *buf; size_t len, cap; char last; } scan_log;
+
+static void log_put(scan_log *l, char kind, const char *s, size_t n) {
+    if (l->len + n + 3 > l->cap) {
+        size_t cap = (l->len + n + 3) * 2;
+        char *grown = (char *)realloc(l->buf, cap);
+        if (!grown) return;
+        l->buf = grown;
+        l->cap = cap;
+    }
+    /* each event as kind, its text, then RS; keys in a row are one event */
+    if (kind == 'k' && l->last == 'k') l->len--;
+    else l->buf[l->len++] = kind;
+    memcpy(l->buf + l->len, s, n);
+    l->len += n;
+    l->buf[l->len++] = '\x1e';
+    l->last = kind;
+}
+
+static void log_key(char c, void *ctx) { log_put((scan_log *)ctx, 'k', &c, 1); }
+static void log_frame(char *body, void *ctx) { log_put((scan_log *)ctx, 'f', body, strlen(body)); }
+
+static char *input_text_of(const input_text *t, size_t *n) {
+    size_t pre = strlen(t->pre), post = strlen(t->post);
+    char *s = (char *)malloc(pre + t->count + post + 1);
+    if (!s) return NULL;
+    memcpy(s, t->pre, pre);
+    memset(s + pre, t->rep, t->count);
+    memcpy(s + pre + t->count, t->post, post + 1);
+    *n = pre + t->count + post;
+    return s;
+}
+
+static void test_input_vectors(void) {
+    for (size_t i = 0; i < COUNT(INPUT_VECTORS); i++) {
+        scan_log got = { NULL, 0, 0, 0 }, want = { NULL, 0, 0, 0 };
+        tp__scanner s;
+        size_t n = 0;
+        char *in = input_text_of(&INPUT_VECTORS[i].input, &n);
+        memset(&s, 0, sizeof s);
+        for (size_t b = 0; in && b < n; b++) tp__scan(&s, in[b], log_key, log_frame, &got);
+        CHECK(tp__scan_held(&s) <= INPUT_MAX, "%s: holds %lu bytes", INPUT_VECTORS[i].name, (unsigned long)tp__scan_held(&s));
+        for (int e = 0; e < INPUT_VECTORS[i].n; e++) {
+            size_t m = 0;
+            char *text = input_text_of(&INPUT_VECTORS[i].events[e].text, &m);
+            if (text) log_put(&want, INPUT_VECTORS[i].events[e].kind, text, m);
+            free(text);
+        }
+        CHECK(got.len == want.len && (got.len == 0 || memcmp(got.buf, want.buf, got.len) == 0), "input vector: %s", INPUT_VECTORS[i].name);
+        free(in);
+        free(got.buf);
+        free(want.buf);
+        free(s.frame);
+    }
+}
+
+/* Seeded fuzz: random framing noise gives bounded state, frames of printable ASCII only, and every byte
+   that is not in a frame or its framing comes out as a key, in order. */
+static void test_input_fuzz(void) {
+    static const char *pieces[] = { "\x01", "\x01" "1338;", "1338;", "\a", "\x1b", "\r", "hr;k=1", ":", "AAAA", "\x7f", "a", "13" };
+    const char *heavy = getenv("TERMPAPER_FUZZ");
+    unsigned cases = heavy && strcmp(heavy, "heavy") == 0 ? 20000 : 400;
+    for (unsigned seed = 1; seed <= cases; seed++) {
+        uint32_t r = seed * 2654435761u;
+        char in[256];
+        size_t n = 0;
+        scan_log got = { NULL, 0, 0, 0 };
+        tp__scanner s;
+        int len;
+#define NEXT() (r ^= r << 13, r ^= r >> 17, r ^= r << 5, r)
+        len = (int)(NEXT() % 60) + 1;
+        for (int p = 0; p < len && n < sizeof in - 8; p++) {
+            if (NEXT() % 10 < 7) {
+                const char *piece = pieces[NEXT() % COUNT(pieces)];
+                size_t m = strlen(piece);
+                if (n + m >= sizeof in) break;
+                memcpy(in + n, piece, m);
+                n += m;
+            } else {
+                in[n++] = (char)(NEXT() % 255 + 1);
+            }
+        }
+#undef NEXT
+        memset(&s, 0, sizeof s);
+        for (size_t b = 0; b < n; b++) tp__scan(&s, in[b], log_key, log_frame, &got);
+        CHECK(tp__scan_held(&s) <= INPUT_MAX, "fuzz %u: holds %lu", seed, (unsigned long)tp__scan_held(&s));
+        for (size_t b = 0; b < got.len;) {
+            char kind = got.buf[b++];
+            while (b < got.len && got.buf[b] != '\x1e') {
+                unsigned char ch = (unsigned char)got.buf[b++];
+                if (kind == 'f') CHECK(ch >= 0x20 && ch <= 0x7e, "fuzz %u: a frame holds %#x", seed, ch);
+            }
+            b++;
+        }
+        free(got.buf);
+        free(s.frame);
+    }
+}
+
 /* termpaper_on_input: bytes outside messages reach the callback; messages are still read as replies. */
 static void test_input(void) {
     termpaper_t *tp = interactive_scope();
@@ -1362,6 +1480,9 @@ int main(void) {
     test_rebuild_gets_a_new_key();
     test_scope_vectors();
     test_input();
+    test_input_vectors();
+    test_long_keys();
+    test_input_fuzz();
 #ifdef _WIN32
     test_input_keeps_raw_mode();
     test_exit_gives_console_back();

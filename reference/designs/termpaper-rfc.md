@@ -1207,6 +1207,6 @@ Two client libraries implement the program side: Python (`clients/python/src/ter
 - **Give items a lifetime** (Python `content(…, lifetime="f"|"r")`, `canvas(…, lifetime=…)`; C `termpaper_content(…, lifetime)`, `termpaper_canvas_lifetime`), sent as `l=r` only; any other value is refused.
 - **End the scope on Ctrl+Z** (POSIX): the SIGTSTP handler writes `sc;…;x`, never inside another message, before the job stops; after SIGCONT a new scope opens and everything is replayed, with `resuming` (Python) or `termpaper_resuming()` (C) true while the program's `on_rebuild` runs, so it draws at the cursor.
 - **Reserve rows** by printing the `h` line feeds after `c` themselves.
-- **Read input** in raw mode, scanning for `SOH 1338;…BEL` frames. Python reads on a thread; C is driven by `termpaper_poll`.
+- **Read input** in raw mode, with the input scanner of 2.7 (Python `InputScanner`, C `tp__scan`): a lone SOH and the keys after it reach the program's input callback, a control character cancels a message, and a message over 65,536 bytes is dropped. Python decodes stdin with `errors="replace"`. Python reads on a thread; C is driven by `termpaper_poll`. `fixtures/1338/input.json` holds the scanner's vectors.
 
 `fixtures/1338/` holds the shared test vectors, which the TypeScript, Python and C tests all load.
