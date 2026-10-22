@@ -283,3 +283,33 @@ def test_a_large_frame_reads_at_least_about_as_fast_as_a_stream_does(monkeypatch
     os.close(w)
     stdin.close()
     assert piped < 3 * stream + 0.5, (piped, stream)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows read path")
+def test_a_buffered_stdin_is_read_in_runs_without_waiting_for_a_full_run(monkeypatch):
+    """Inside a message's body a read takes what the input has, up to a run: from a buffered stream with no
+    raw stream under it, read1, which returns what is there, not read(n), which waits for all n bytes."""
+    from termpaper.stdin_reader import RUN, StdinReader
+    calls = []
+
+    class Buffered:
+        def read(self, n):
+            calls.append(("read", n))
+            return b"x" * n
+
+        def read1(self, n):
+            calls.append(("read1", n))
+            return b"abc"
+
+    class Stdin:
+        buffer = Buffered()
+
+    monkeypatch.setattr(sys, "stdin", Stdin())
+    r = StdinReader(lambda body: None)
+    r._in_body = True
+    assert r._read_char() == "abc"
+    assert calls == [("read1", RUN)]
+    r._in_body = False
+    calls.clear()
+    r._read_char()
+    assert calls == [("read", 1)]

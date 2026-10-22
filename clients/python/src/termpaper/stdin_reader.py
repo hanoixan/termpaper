@@ -320,7 +320,13 @@ class StdinReader:
                     return sys.stdin.read(1)
                 if self._holding and not _win_readable(stream, POLL_S):
                     return None
-                data = stream.read(RUN if self._in_body else 1)
+                if self._in_body:
+                    # What the input has, up to a run: a raw stream's read returns that; a buffered one's read
+                    # would wait for all RUN bytes, its read1 does not.
+                    read1 = getattr(stream, "read1", None) if stream is not getattr(buffer, "raw", None) else None
+                    data = read1(RUN) if read1 else stream.read(RUN)
+                else:
+                    data = stream.read(1)
                 return data.decode("latin-1") if data else ""
             return self._read_posix()
         except (IOError, OSError):
