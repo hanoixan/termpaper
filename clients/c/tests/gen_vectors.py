@@ -93,6 +93,7 @@ for case in blobs["send"]:
     )
 lines.append("};")
 lines.append(f"static const char BLOB_BE[] = {c(blobs['be']['body'])};")
+lines.append(f"static const char BLOB_LE[] = {c(blobs['le']['body'])};")
 lines.append(f"static const char BLOB_SR_BODY[] = {c(blobs['sr']['body'])};")
 lines.append(f"static const char BLOB_SR_HELD[] = {c(','.join(blobs['sr']['held']))};")
 

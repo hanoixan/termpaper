@@ -1025,6 +1025,8 @@ export class TabManager {
     this.activeTabId = tabId;
     // Shown again: new contexts, their canvas textures uploaded again.
     for (const leaf of tab.viewTree.getAllLeaves()) leaf.renderer.restore();
+    // Pages of a tab hidden now left the screen now, and those of the tab shown reached it (RFC 3.8).
+    for (const [, t] of this.tabs) for (const leaf of t.viewTree.getAllLeaves()) leaf.protocol.pages.refresh();
 
     // If switching to a tab with a pending bell, start the fade
     if (tab.bellPending) {

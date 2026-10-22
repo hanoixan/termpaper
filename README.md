@@ -34,7 +34,10 @@ termpaper/
 │   ├── protocol/            #   The Termpaper protocol (no DOM, except handlers/)
 │   │   ├── stream.ts        #     Splits PTY bytes into text and 1338 messages
 │   │   ├── wire.ts          #     Message grammar, numbers, Base64, gzip
-│   │   ├── multipart.ts     #     Part assembly by routing keys, limits
+│   │   ├── limits.ts        #     Every protocol limit (RFC 3.8)
+│   │   ├── multipart.ts     #     Part assembly by routing keys, transfer limits
+│   │   ├── live-pages.ts    #     Live-page limits and the order pages end in
+│   │   ├── x-rate.ts        #     Token bucket pacing x from programs
 │   │   ├── scopes.ts        #     Scopes, short ids, chained hash, lapse
 │   │   ├── metadata.ts      #     mq values, ms subscriptions, PTY pixel size
 │   │   ├── pane-protocol.ts #     Per-pane dispatcher and stdin gate

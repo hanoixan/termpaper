@@ -63,13 +63,24 @@ export function createIframePage(html: string, width: number, height: number, la
   // (a program sends cv and then bl or x at once; review focus 2).
   let loaded = false;
   const queued: unknown[] = [];
+  // What the queue holds, `_blob` left out (RFC 3.8): past PAGE_QUEUE_MESSAGES or PAGE_QUEUE_BYTES the
+  // pane stops reading output until the page loads (CanvasHost.room). Blobs are never counted or dropped.
+  const backlog = { messages: 0, bytes: 0 };
+  let markLoaded!: () => void;
+  const loadedPromise = new Promise<void>((resolve) => { markLoaded = resolve; });
   // Sound (spec 4.4): while the page's icon is shown, the invisible frame sits
   // exactly under it, so the user's click lands in the page itself. It is
   // restyled, never moved in the DOM: moving a frame reloads it.
   let restore: string | null = null;
-  const send = (message: unknown) => {
-    if (loaded) iframe.contentWindow?.postMessage(message, '*');
-    else queued.push(message);
+  const send = (message: unknown, bytes = 0) => {
+    if (loaded) {
+      iframe.contentWindow?.postMessage(message, '*');
+      return;
+    }
+    queued.push(message);
+    if ((message as { name?: unknown } | null)?.name === '_blob') return;
+    backlog.messages++;
+    backlog.bytes += bytes;
   };
   const settleLayer = () => {
     if (!layer.querySelector('iframe[data-armed]')) layer.style.zIndex = '';
@@ -87,6 +98,8 @@ export function createIframePage(html: string, width: number, height: number, la
     loaded = true;
     iframe.contentWindow?.postMessage({ name: '_canvas', data: { width, height } }, '*');
     for (const message of queued.splice(0)) iframe.contentWindow?.postMessage(message, '*');
+    backlog.messages = backlog.bytes = 0;
+    markLoaded();
   }, { once: true });
 
   return {
@@ -99,6 +112,8 @@ export function createIframePage(html: string, width: number, height: number, la
     get element() {
       return iframe;
     },
+    loaded: loadedPromise,
+    backlog,
     // The layer is transparent, not hidden, so the frame can take focus; keys
     // then arrive as the browser's own KeyboardEvents, with IME (spec 3.3).
     focus: () => {
@@ -156,6 +171,8 @@ export function createIframePage(html: string, width: number, height: number, la
       return still;
     },
     destroy: () => {
+      queued.length = 0;
+      backlog.messages = backlog.bytes = 0;
       iframe.remove();
       settleLayer();
       // Frees the backing store now, not at garbage collection.

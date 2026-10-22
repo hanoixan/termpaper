@@ -6,6 +6,7 @@ import type { ITextureProvider } from './canvas/provider';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { SegmentManager } from './segment-manager';
 import { PaneProtocol, realClock } from './protocol/pane-protocol';
+import { terminalViewport } from './protocol/live-pages';
 import { freezeContent } from './freeze';
 import { LineFeedHandler } from './protocol/handlers/line-feed';
 import { attachCanvasMode, CanvasMode } from './canvas/attach';
@@ -430,6 +431,8 @@ export class SplitViewTree {
             requestFrame: (fn) => requestAnimationFrame(fn),
             promptConsent: () => showConsentBar(container, (consent) => protocol.setConsent(consent)),
             atStream: (fn) => terminal.write('', fn),
+            // A pane in a hidden tab, or a minimized window, shows none of its pages (RFC 3.8).
+            viewport: () => terminalViewport(terminal, () => container.isConnected && container.offsetWidth > 0 && !document.hidden),
           },
           realClock,
           getSettings().alwaysAllowContent ? 'y' : 'p',

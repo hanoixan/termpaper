@@ -10,6 +10,7 @@ import type { CaptureMethod } from '../../freeze/policy';
 import type { Size, Still } from '../../freeze/still';
 import { LineFeedHandler } from '../../protocol/handlers/line-feed';
 import { PaneProtocol } from '../../protocol/pane-protocol';
+import { terminalViewport } from '../../protocol/live-pages';
 import type { ShortIdSource } from '../../protocol/scopes';
 import { encodeBase64Utf8 } from '../../protocol/wire';
 import { SegmentManager } from '../../segment-manager';
@@ -108,6 +109,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     requestFrame: (fn) => requestAnimationFrame(fn),
     promptConsent: () => {},
     atStream: (fn) => terminal.write('', fn),
+    viewport: () => terminalViewport(terminal, () => !document.hidden),
   }, undefined, 'y', options.shortIds); // consent granted: the self-test is its own program, never the setting's
   let segments: SegmentManager | null = null;
   const collapse = new RowCollapse(terminal, { allowed: () => true, occupied: (line) => segments?.covers(line) ?? false });

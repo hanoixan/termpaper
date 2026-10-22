@@ -9,6 +9,7 @@ import { AUDIO_RUNTIME, RENDER_RUNTIME } from '../../src/protocol/page-runtime';
 import { SegmentManager } from '../../src/segment-manager';
 import { createMockTerminal, createRoot } from './mock-terminal';
 import { BlobCache } from '../../src/canvas/blob-cache';
+import { FrozenBudget } from '../../src/canvas/frozen-budget';
 
 const live: Scope = { key: 'AAAAAA', short: '1', handshake: true, hash: FNV_BASIS, deadline: 1e9, foreground: null };
 const outputOnly: Scope = { key: 'BBBBBB', short: null, handshake: false, hash: FNV_BASIS, deadline: Infinity, foreground: null };
@@ -384,3 +385,57 @@ describe('LineFeedHandler', () => {
   });
 });
 
+describe('LineFeedHandler: content stills in the frozen-image budgets (RFC 3.8)', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  it('counts each still, and past the pane budget discards the oldest', async () => {
+    const t = setup();
+    const budget = new FrozenBudget(2 * 4 * 2 * 4); // two stills of 4 × 2
+    const handler = new LineFeedHandler(t.segments, { ...t.ctx, frozen: budget }, undefined, {
+      freeze: async () => still(), picture: t.picture, frozenWindow: null,
+    });
+    for (let i = 0; i < 3; i++) {
+      handler.handle(message(`c;k=1;i=${i};h=2`, '<p>'), live);
+      const frame = t.frames()[t.frames().length - 1];
+      load(frame);
+      handler.handle(message(`e;k=1;i=${i}`), live);
+      await vi.waitFor(() => expect(t.frames()).toHaveLength(0)); // frozen
+    }
+    expect(budget.bytes).toBe(64);
+    expect(t.root.querySelectorAll('img[data-still="yes"]')).toHaveLength(2);
+    expect(handler.frozenBytes()).toBe(64);
+    expect(handler.exportState()).toHaveLength(2);
+  });
+
+  it('counts nothing for a still that failed (an empty box)', async () => {
+    const t = setup();
+    const budget = new FrozenBudget(1e9);
+    const handler = new LineFeedHandler(t.segments, { ...t.ctx, frozen: budget }, undefined, {
+      freeze: async () => null, picture: t.picture, frozenWindow: null,
+    });
+    handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    load(t.frames()[0]);
+    handler.handle(message('e;k=1;i=0'), live);
+    await vi.waitFor(() => expect(t.root.querySelector('img[data-still="empty"]')).not.toBeNull());
+    expect(handler.frozenBytes()).toBe(0);
+  });
+
+  it("a carried still that loads after the handler is disposed counts nowhere, and holds nothing in the window's budget", () => {
+    const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false);
+    try {
+      const t = setup();
+      const win = new FrozenBudget(1e9);
+      const handler = new LineFeedHandler(t.segments, t.ctx, undefined, { frozenWindow: win });
+      handler.restoreState([{ rows: 2, still: 'data:image/png;base64,QQ==' }]);
+      const img = t.root.querySelector('img')!;
+      Object.defineProperty(img, 'naturalWidth', { value: 4 });
+      Object.defineProperty(img, 'naturalHeight', { value: 2 });
+      handler.dispose();
+      img.dispatchEvent(new Event('load'));
+      expect(win.has(handler)).toBe(false);
+      expect(win.bytes).toBe(0);
+    } finally {
+      complete.mockRestore();
+    }
+  });
+});

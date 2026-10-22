@@ -14,7 +14,7 @@ const v = loadVectors<Vectors>('canvas');
 const SCOPE = 1;
 function define(reg: TextureRegistry<CanvasRef>, canvas: CanvasRef, body: string): boolean {
   const parsed = parseTexture(parseBody(body)!.keys)!;
-  return reg.define(SCOPE, parsed.t, { ...parsed.keys, canvas });
+  return reg.define(SCOPE, parsed.t, { ...parsed.keys, canvas }) === 'defined';
 }
 
 describe('td keys and definitions (canvas.json)', () => {
@@ -74,7 +74,7 @@ describe('TextureRegistry', () => {
 
   it('ignores a new id without a canvas', () => {
     const reg = new TextureRegistry<CanvasRef>();
-    expect(reg.define(SCOPE, 1, {})).toBe(false);
+    expect(reg.define(SCOPE, 1, {})).toBe('ignored');
   });
 
   it('gives each scope its own handles, and keeps released definitions for drawn cells', () => {
@@ -110,12 +110,14 @@ describe('TextureRegistry', () => {
     expect(reg.glyphPen(SCOPE, 10, 65)!.glyph!.handles).toEqual([reg.lookup(SCOPE, 10)!.handle, 0, reg.lookup(SCOPE, 12)!.handle]);
   });
 
-  it('refuses definitions past the limit', () => {
+  it('refuses definitions past the limit, telling a full registry from an ignored definition (RFC 3.8)', () => {
     const reg = new TextureRegistry<CanvasRef>(3);
     reg.define(SCOPE, 0, { canvas, grid: [3, 1] });
-    expect(reg.define(SCOPE, 3, { canvas })).toBe(false);
-    expect(reg.define(SCOPE, 0, { grid: [2, 2] })).toBe(false);
-    expect(reg.define(SCOPE, 0, { tint: true })).toBe(true);
+    expect(reg.define(SCOPE, 3, { canvas })).toBe('full');
+    expect(reg.define(SCOPE, 0, { grid: [2, 2] })).toBe('full');
+    expect(reg.define(SCOPE, 0, { tint: true })).toBe('defined');
+    expect(reg.define(SCOPE, 65535, { canvas, grid: [2, 1] })).toBe('ignored');
+    expect(reg.size).toBe(3);
   });
 
   it('clips source rectangles when a canvas shrinks', () => {

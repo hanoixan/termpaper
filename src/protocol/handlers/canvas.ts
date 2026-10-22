@@ -1,11 +1,13 @@
-import { BLOB_ID, blobHash } from '../../canvas/blob-cache';
-import { CanvasHost, CanvasRecord, FreezeReason, LIVE_CANVASES, FROZEN_BYTES, PageFactory } from '../../canvas/host';
+import { BLOB_ID, BLOB_NAME, blobHash } from '../../canvas/blob-cache';
+import { CanvasHost, CanvasRecord, FreezeReason, HostLimits, PageFactory } from '../../canvas/host';
 import { parseOffset, parseTexture } from '../../canvas/keys';
 import { TextureKeys, TextureRegistry } from '../../canvas/registry';
 import type { DrawPen } from '../../canvas/types';
 import { PROMPT_MARKS } from '../../collapse';
 import { DecodedMessage, Handler, HandlerContext, parseLifetime, scopeK } from '../pane-protocol';
 import { fromProgram, isReserved, sendError } from '../channel';
+import { DRAW_RECT_ROWS, MAX_CANVAS_SIZE } from '../limits';
+import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
 
@@ -17,6 +19,10 @@ export interface CanvasTerminal {
   setDrawPen(pen: DrawPen | null): void;
   drawRect(rows: number, cols: number): void;
   boundHandles(): Set<number>;
+  /** Each handle bound in lines [start, end) of the buffer shown, and the last line holding it (vendor patch 18). */
+  boundLines?(start?: number, end?: number): Map<number, number>;
+  /** Each handle's rows back from the bottom of the buffer holding it: the normal one, and the alternate one while shown (patch 18). */
+  boundRowsBack?(): Map<number, number>;
   /** Blank every cell bound to `handles`; the normal-buffer lines changed (vendor patch 16). */
   eraseBound(handles: ReadonlySet<number>): number[];
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
@@ -41,28 +47,18 @@ interface Owner {
   v: number;
 }
 
-/**
- * The tallest `dr` drawn, when the screen is shorter (RFC appendix B.1). A `dr`
- * prints rows × cols cells at once on the UI thread, so its size is bounded:
- * no wider than the screen, and no taller than the screen or this, whichever
- * is more, so a picture taller than the screen can still scroll through it.
- */
-export const DRAW_RECT_ROWS = 1000;
+/** The tallest `dr` drawn when the screen is shorter (RFC 9.5, 3.8). */
+export { DRAW_RECT_ROWS } from '../limits';
 
 /** Freezes the terminal decides on, which it reports to the program with e (RFC 7.3). */
 const TERMINAL_FREEZES = new Set<FreezeReason>(['limit', 'closed']);
 /** Distinct frame errors relayed per canvas at most. */
 const MAX_FRAME_ERRORS = 16;
-/**
- * A blob name: 1 to 64 of 0-9 A-Z a-z . _ - (RFC 9.9). be echoes it into stdin, so it may hold no
- * text a shell would act on (RFC 11, "Replies reaching the wrong reader").
- */
-const BLOB_NAME = /^[0-9A-Za-z._-]{1,64}$/;
 
 /** Canvas address mode (RFC 9): canvases, textures, draw runs. */
 export class CanvasHandler implements Handler {
   readonly commands = ['cv', 'td', 'd', 'dr', 'cx', 'tx', 'bl', 'x:v', 'e:v'] as const;
-  readonly registry = new TextureRegistry<CanvasRecord>();
+  readonly registry: TextureRegistry<CanvasRecord>;
   readonly host: CanvasHost;
   private readonly scopeIds = new WeakMap<Scope, number>();
   private nextScope = 1;
@@ -84,8 +80,9 @@ export class CanvasHandler implements Handler {
     factory: PageFactory,
     private readonly layer: HTMLElement,
     private readonly notify: CanvasNotify = { frame() {}, changed() {} },
-    limits = { live: LIVE_CANVASES, frozenBytes: FROZEN_BYTES },
+    limits: HostLimits = {},
   ) {
+    this.registry = new TextureRegistry<CanvasRecord>(limits.textures);
     this.host = new CanvasHost(factory, layer, {
       message: (record, name, data) => this.pageMessage(record, name, data),
       frozen: (record, reason) => {
@@ -105,7 +102,19 @@ export class CanvasHandler implements Handler {
       resized: (record) => this.registry.clip(record),
       changed: () => this.notify.changed(),
       overBudget: () => this.collect(),
-    }, limits);
+    }, { ...limits, pages: limits.pages ?? ctx.pages, frozenPane: limits.frozenPane ?? ctx.frozen });
+    // Where the canvases' cells are, to rank their pages (RFC 3.8).
+    this.own(this.host.pages.addPlaces({
+      within: (from, to) => this.pagesAt(terminal.boundLines?.(from, to)),
+      rowsBack: () => {
+        const back = new Map<LivePage, number>();
+        for (const [handle, rows] of terminal.boundRowsBack?.() ?? []) {
+          const page = this.pageOf(handle);
+          if (page && rows < (back.get(page) ?? Infinity)) back.set(page, rows);
+        }
+        return back;
+      },
+    }));
     this.registry.onChange(() => this.notify.changed());
     // RFC 9.4: a shell prompt mark ends any run, so a program that died in the middle of one
     // never binds the prompt. Returning false lets the pane's own handlers see the mark too.
@@ -130,11 +139,11 @@ export class CanvasHandler implements Handler {
     return this.canvases.get(this.scopeId(scope))?.get(v);
   }
 
-  handle(msg: DecodedMessage, scope: Scope): void {
+  handle(msg: DecodedMessage, scope: Scope): Promise<void> | void {
     const id = this.scopeId(scope);
     switch (msg.cmd) {
       case 'cv': return this.define(msg, scope, id);
-      case 'td': return this.texture(msg, id);
+      case 'td': return this.texture(msg, scope, id);
       case 'd': return this.draw(msg, scope, id);
       case 'dr': return this.rect(msg, id);
       case 'cx': return this.releaseCanvases(msg, id);
@@ -180,6 +189,21 @@ export class CanvasHandler implements Handler {
     this.layer.remove();
   }
 
+  /** The live pages whose canvases `lines` (handle → line) draw. */
+  private pagesAt(lines: Map<number, number> | undefined): Set<LivePage> {
+    const pages = new Set<LivePage>();
+    for (const handle of lines?.keys() ?? []) {
+      const page = this.pageOf(handle);
+      if (page) pages.add(page);
+    }
+    return pages;
+  }
+
+  private pageOf(handle: number): LivePage | undefined {
+    const canvas = this.registry.get(handle)?.canvas;
+    return canvas && this.host.livePage(canvas);
+  }
+
   /** Run `fn` at this message's place in the stream (D3). */
   private atStream(fn: () => void): void {
     this.terminal.write('', fn);
@@ -193,8 +217,8 @@ export class CanvasHandler implements Handler {
 
   private define(msg: DecodedMessage, scope: Scope, id: number): void {
     const v = decimal(msg.keys.get('v'), 0, 65535);
-    const w = msg.keys.has('w') ? decimal(msg.keys.get('w'), 1, 4096) : undefined;
-    const h = msg.keys.has('h') ? decimal(msg.keys.get('h'), 1, 4096) : undefined;
+    const w = msg.keys.has('w') ? decimal(msg.keys.get('w'), 1, MAX_CANVAS_SIZE) : undefined;
+    const h = msg.keys.has('h') ? decimal(msg.keys.get('h'), 1, MAX_CANVAS_SIZE) : undefined;
     if (v === undefined || msg.data === null) return;
     if ((msg.keys.has('w') && w === undefined) || (msg.keys.has('h') && h === undefined)) return;
     const html = new TextDecoder().decode(msg.data);
@@ -208,13 +232,13 @@ export class CanvasHandler implements Handler {
     const width = w ?? existing?.width;
     const height = h ?? existing?.height;
     if (width === undefined || height === undefined) return;
-    const record = this.host.create(html, width, height, lifetime);
+    const record = this.host.create(html, width, height, lifetime, scope);
     if (!this.canvases.has(id)) this.canvases.set(id, new Map());
     this.canvases.get(id)!.set(v, record);
     this.owners.set(record, { scope, v });
   }
 
-  private texture(msg: DecodedMessage, id: number): void {
+  private texture(msg: DecodedMessage, scope: Scope, id: number): void {
     const parsed = parseTexture(msg.keys);
     if (!parsed) return;
     const keys: TextureKeys<CanvasRecord> = { ...parsed.keys };
@@ -223,7 +247,10 @@ export class CanvasHandler implements Handler {
       if (!canvas) return;
       keys.canvas = canvas;
     }
-    this.registry.define(id, parsed.t, keys);
+    // Past the pane's texture limit the td is refused, and a handshake program told (RFC 3.8).
+    if (this.registry.define(id, parsed.t, keys) === 'full') {
+      this.ctx.send('le', [['k', scopeK(scope)], ['c', 'td'], ['t', String(parsed.t)]], null, scope);
+    }
   }
 
   private draw(msg: DecodedMessage, scope: Scope, id: number): void {
@@ -258,7 +285,7 @@ export class CanvasHandler implements Handler {
     // RFC 9.5: a dr whose t is undefined is ignored; there is no size to draw.
     if (!def || !offset) return;
     const { rows, cols } = def;
-    // Too big to draw at once: ignored as a whole, like a malformed message (RFC appendix B.1).
+    // Too big to draw at once: ignored as a whole, like a malformed message (RFC 9.5).
     if (rows > Math.max(this.terminal.rows, DRAW_RECT_ROWS) || cols > this.terminal.cols) return;
     const pen = this.registry.pen(id, def.id, offset as [number, number])!;
     this.atStream(() => {
@@ -297,7 +324,12 @@ export class CanvasHandler implements Handler {
   }
 
   /** bl (spec 1.3): with data, verified against h; by reference, from the scope's cache. */
-  private blob(msg: DecodedMessage, scope: Scope): void {
+  /**
+   * The stream waits while the blob is checked and stored (RFC 3.8), so a program sending `bl;z` that
+   * inflates fast cannot queue blob after blob to hash: one is in hand at a time. Its decoded bytes keep
+   * room in the blob budget until it is stored or dropped; with no room, it is refused with le.
+   */
+  private blob(msg: DecodedMessage, scope: Scope): Promise<void> | void {
     if (!scope.handshake) return;
     const v = decimal(msg.keys.get('v'), 0, 65535);
     const name = text(msg.keys.get('n'));
@@ -308,12 +340,26 @@ export class CanvasHandler implements Handler {
     const record = this.canvas(scope, v);
     if (!record || record.state !== 'live') return;
     const data = msg.data;
+    const size = data?.length ?? 0;
+    // A blob with data replaces the name's old one: let the old one go first, so near the budget it can make room.
+    if (size) this.ctx.blobs.unpin(record, name);
+    if (size && !this.ctx.blobs.reserve(size)) {
+      this.ctx.send('le', [['k', scopeK(scope)], ['c', 'bl'], ['v', String(v)], ['n', name], ['h', hash]], null, scope);
+      return;
+    }
+    const room = { size };
     this.blobQueue = this.blobQueue
-      .then(() => this.receiveBlob(scope, record, name, hash, type, data))
-      .catch((err) => console.warn('[1338] bl', err));
+      .then(() => this.receiveBlob(scope, record, name, hash, type, data, room))
+      .catch((err) => console.warn('[1338] bl', err))
+      .finally(() => this.ctx.blobs.unreserve(room.size));
+    return this.blobQueue;
   }
 
-  private async receiveBlob(scope: Scope, record: CanvasRecord, name: string, hash: string, type: string | undefined, data: Uint8Array | null): Promise<void> {
+  /** `room`: the bytes still reserved for it; handed over to the cache as it is stored. */
+  private async receiveBlob(
+    scope: Scope, record: CanvasRecord, name: string, hash: string, type: string | undefined, data: Uint8Array | null,
+    room: { size: number },
+  ): Promise<void> {
     const token = scope.cacheToken;
     const cache = this.ctx.blobs;
     if (data === null) {
@@ -326,11 +372,11 @@ export class CanvasHandler implements Handler {
     if ((await blobHash(data)) !== hash) return this.refuseBlob(scope, name, hash);
     const blobType = type ?? 'application/octet-stream';
     const blob = new Blob([data as BlobPart], { type: blobType });
-    // This blob replaces the name's old one: let the old one go first, so near the budget it can make room.
-    cache.unpin(record, name);
-    // A blob larger than the cache can make room for is delivered but not stored (spec 1.5). A blob
-    // queued before its canvas froze is still hashed and stored, though not delivered: a rebuild can
-    // send it by reference.
+    // Its room passes to the stored blob.
+    cache.unreserve(room.size);
+    room.size = 0;
+    // A blob queued before its canvas froze is still hashed and stored, though not delivered: a rebuild
+    // can send it by reference. (One larger than the cache can make room for was refused before.)
     const stored = token !== undefined && cache.put(token, hash, blob, blobType);
     this.deliverBlob(record, name, blob, blobType, stored ? token : undefined, hash);
   }
@@ -347,13 +393,18 @@ export class CanvasHandler implements Handler {
     this.ctx.send('be', [['k', scopeK(scope)], ['n', name], ['h', hash]], null, scope);
   }
 
-  private transmit(msg: DecodedMessage, scope: Scope): void {
+  private transmit(msg: DecodedMessage, scope: Scope): Promise<void> | void {
     const v = decimal(msg.keys.get('v'), 0, 65535);
     const record = v === undefined ? undefined : this.canvas(scope, v);
     if (!record || !msg.data) return;
     // Names beginning with _ are the terminal's own and are never relayed (RFC 7.2).
     const message = fromProgram(msg.data);
-    if (message) this.host.post(record, message);
+    if (!message) return;
+    const bytes = msg.data.length;
+    // A page that has not loaded and holds too much: the pane reads nothing more until it can take this (RFC 3.8).
+    const room = this.host.room(record);
+    if (!room) return this.host.post(record, message, bytes);
+    return room.then(() => this.host.post(record, message, bytes));
   }
 
   private channelEnded(msg: DecodedMessage, scope: Scope): void {

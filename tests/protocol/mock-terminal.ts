@@ -37,7 +37,7 @@ export function createMockTerminal() {
     cols: 80,
     options: {},
     pendingScroll: 0,
-    buffer: { active, onBufferChange: (cb: any) => (bufferListeners.push(cb), { dispose: vi.fn() }) },
+    buffer: { active, normal: { get length() { return active.baseY + term.rows; } }, alternate: { get length() { return term.rows; } }, onBufferChange: (cb: any) => (bufferListeners.push(cb), { dispose: vi.fn() }) },
     parser: {
       registerCsiHandler: (id: { final: string }, cb: any) => (csi.set(id.final, cb), { dispose: vi.fn() }),
       registerOscHandler: (ident: number, cb: (data: string) => boolean) => {
@@ -77,6 +77,8 @@ export function createMockTerminal() {
     }),
     onScroll: vi.fn((cb: (y: number) => void) => (scrollCallbacks.push(cb), { dispose: vi.fn() })),
     onRender: vi.fn(() => ({ dispose: vi.fn() })),
+    onResize: vi.fn(() => ({ dispose: vi.fn() })),
+    onWriteParsed: vi.fn(() => ({ dispose: vi.fn() })),
     onLineFeed: vi.fn((cb: () => void) => (lineFeedCallbacks.add(cb), { dispose: () => lineFeedCallbacks.delete(cb) })),
     pen: null as unknown,
     setDrawPen: vi.fn((pen: unknown) => { term.pen = pen; }),

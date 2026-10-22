@@ -351,6 +351,31 @@ export class SegmentManager {
     return false;
   }
 
+  /**
+   * The absolute lines content covers in the buffer shown, first and last (RFC 3.8: where a live page is);
+   * null before it is placed, once it is gone, and while the other buffer is shown. Maximized, it covers the screen.
+   */
+  linesOf(id: string): [number, number] | null {
+    const entry = this.iframes.get(id);
+    if (!entry || entry.marker.isDisposed || entry.buffer !== this.terminal.buffer.active.type) return null;
+    if (entry.maximized) {
+      const top = this.terminal.buffer.active.viewportY;
+      return [top, top + this.terminal.rows - 1];
+    }
+    return [entry.marker.line, entry.marker.line + entry.rows - 1];
+  }
+
+  /**
+   * Rows from content's last row to the bottom of the buffer it is on (RFC 3.8), even while the other
+   * buffer is shown; null before it is placed or once it is gone.
+   */
+  rowsBack(id: string): number | null {
+    const entry = this.iframes.get(id);
+    if (!entry || entry.marker.isDisposed) return null;
+    const buffer = entry.buffer === 'normal' ? this.terminal.buffer.normal : this.terminal.buffer.alternate;
+    return Math.max(0, buffer.length - (entry.marker.line + entry.rows));
+  }
+
   /** Inserted, still waiting for its place in the stream. */
   isPending(id: string): boolean {
     return this.pending.has(id);

@@ -69,6 +69,16 @@ describe('canvas pipeline', () => {
     expect(p.term.pen).toBeNull();
   });
 
+  it('looks again at what is on screen when the window is hidden or shown, and finds pages again after output (RFC 3.8)', () => {
+    const p = pane();
+    const refresh = vi.spyOn(p.protocol.pages, 'refresh');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    p.protocol.dispose();
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it('removes the page layer when the pane is disposed', () => {
     const p = pane();
     p.protocol.dispose();

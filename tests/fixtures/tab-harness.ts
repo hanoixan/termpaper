@@ -79,6 +79,7 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
       dispose: vi.fn(),
       processExited: vi.fn(),
       foregroundChanged: vi.fn(),
+      pages: { refresh: vi.fn() },
     },
     processOutput: vi.fn(),
     startOutput: vi.fn(),

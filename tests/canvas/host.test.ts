@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CanvasHost, FIRST_FRAME_MS, HostEvents } from '../../src/canvas/host';
+import { FrozenBudget } from '../../src/canvas/frozen-budget';
+import { PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAGE_QUEUE_MESSAGES } from '../../src/protocol/limits';
+import { PaneLivePages } from '../../src/protocol/live-pages';
 import { fakeFactory, fromPage, tick } from './fakes';
 
 function setup(limits = { live: 8, frozenBytes: 1 << 28 }) {
@@ -43,6 +46,22 @@ describe('CanvasHost', () => {
     const [a, b, c] = [host.create('a', 1, 1), host.create('b', 1, 1), host.create('c', 1, 1)];
     expect([a.state, b.state, c.state]).toEqual(['frozen', 'live', 'live']);
     expect(events.frozen).toHaveBeenCalledWith(a, 'limit');
+  });
+
+  it("past a program's own limit, ends only that program's canvases (RFC 3.8)", () => {
+    const pages = new PaneLivePages({ window: null, perScope: 2, perPane: 8 });
+    const events: HostEvents = {
+      message: vi.fn(), frozen: vi.fn(), frame: vi.fn(), resized: vi.fn(), changed: vi.fn(), overBudget: vi.fn(),
+    };
+    const host = new CanvasHost(fakeFactory().factory, document.createElement('div'), events, { frozenBytes: 1 << 28, pages });
+    const [a, b] = [{}, {}];
+    const b1 = host.create('b1', 1, 1, 'f', b);
+    const [a1, a2, a3] = [host.create('a1', 1, 1, 'f', a), host.create('a2', 1, 1, 'f', a), host.create('a3', 1, 1, 'f', a)];
+    expect([b1.state, a1.state, a2.state, a3.state]).toEqual(['live', 'frozen', 'live', 'live']);
+    expect(events.frozen).toHaveBeenCalledWith(a1, 'limit');
+    expect(pages.size).toBe(3);
+    host.discard(a2);
+    expect(pages.size).toBe(2);
   });
 
   it('freezing keeps the last frame as a still, destroys the page and ignores it afterwards', async () => {
@@ -96,6 +115,33 @@ describe('CanvasHost', () => {
     expect(records.map((r) => r.state)).toEqual(['discarded', 'discarded', 'frozen']);
     expect(records[2].source).toEqual({ still: 'c' });
     expect(records[0].source).toBeNull();
+  });
+
+  it("past the window's frozen budget, has each pane drop what no texture uses, then discards the oldest of any pane (RFC 3.8)", async () => {
+    const win = new FrozenBudget(1000);
+    const made = () => {
+      const events: HostEvents = {
+        message: vi.fn(), frozen: vi.fn(), frame: vi.fn(), resized: vi.fn(), changed: vi.fn(), overBudget: vi.fn(),
+      };
+      const { factory, pages } = fakeFactory();
+      return { events, pages, host: new CanvasHost(factory, document.createElement('div'), events, { frozenBytes: 1 << 28, frozenWindow: win }) };
+    };
+    const a = made();
+    const b = made();
+    const still = async (t: ReturnType<typeof made>, name: string) => {
+      const record = t.host.create(name, 10, 10);
+      fromPage(t.pages[t.pages.length - 1], '_frame');
+      t.host.freeze(record, 'released');
+      await tick();
+      return record;
+    };
+    const a1 = await still(a, 'a1');
+    const b1 = await still(b, 'b1');
+    const a2 = await still(a, 'a2');
+    expect(a.events.overBudget).toHaveBeenCalled();
+    expect(b.events.overBudget).toHaveBeenCalled();
+    expect([a1.state, b1.state, a2.state]).toEqual(['discarded', 'frozen', 'frozen']);
+    expect(win.bytes).toBe(800);
   });
 
   it('tells that a live canvas was discarded before its page is destroyed, so its focus ends first', () => {
@@ -240,6 +286,69 @@ describe('CanvasHost', () => {
       expect(records[0].state).toBe('frozen');
       expect(records[0].still).toBeNull();
       expect(pages[19].destroyed).toBe(false); // the newest is still waiting
+    });
+  });
+
+  describe('pages that have not loaded yet (RFC 3.8)', () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    function unloaded() {
+      const events: HostEvents = {
+        message: vi.fn(), frozen: vi.fn(), frame: vi.fn(), resized: vi.fn(), changed: vi.fn(), overBudget: vi.fn(),
+      };
+      const { factory, pages } = fakeFactory(false, true);
+      const host = new CanvasHost(factory, document.createElement('div'), events);
+      return { host, events, pages };
+    }
+
+    it(`ends a canvas whose page has not loaded ${PAGE_LOAD_MS} ms after its cv, and lets go of what it held`, async () => {
+      vi.useFakeTimers();
+      const { host, events, pages } = unloaded();
+      const record = host.create('a', 4, 4);
+      const loads = host.create('b', 4, 4);
+      pages[1].markLoaded();
+      await vi.advanceTimersByTimeAsync(PAGE_LOAD_MS - 1);
+      expect(record.state).toBe('live');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(record.state).toBe('frozen');
+      expect(events.frozen).toHaveBeenCalledWith(record, 'limit');
+      expect(pages[0].destroyed).toBe(true);
+      expect(loads.state).toBe('live');
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('has room until the page holds too many messages or bytes; then waits for the load', async () => {
+      const { host, pages } = unloaded();
+      const record = host.create('a', 4, 4);
+      for (let i = 0; i < PAGE_QUEUE_MESSAGES - 1; i++) host.post(record, { name: 'm' }, 1);
+      expect(host.room(record)).toBeNull();
+      host.post(record, { name: '_blob' }); // never counted
+      expect(host.room(record)).toBeNull();
+      host.post(record, { name: 'm' }, 1);
+      const wait = host.room(record);
+      expect(wait).toBeInstanceOf(Promise);
+      let done = false;
+      void wait!.then(() => { done = true; });
+      await tick();
+      expect(done).toBe(false);
+      pages[0].markLoaded();
+      await tick();
+      expect(done).toBe(true);
+      expect(host.room(record)).toBeNull();
+      const big = host.create('b', 4, 4);
+      host.post(big, { name: 'm' }, PAGE_QUEUE_BYTES);
+      expect(host.room(big)).toBeInstanceOf(Promise);
+    });
+
+    it('stops waiting when the canvas ends', async () => {
+      const { host } = unloaded();
+      const record = host.create('a', 4, 4);
+      host.post(record, { name: 'm' }, PAGE_QUEUE_BYTES);
+      let done = false;
+      void host.room(record)!.then(() => { done = true; });
+      host.freeze(record, 'released');
+      await tick();
+      expect(done).toBe(true);
     });
   });
 });

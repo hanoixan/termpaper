@@ -76,6 +76,19 @@ export function attachCanvasMode(
       }));
     }
   }
+  // What is on screen, for ranking live pages (RFC 3.8): looked at as the pane renders, scrolls and resizes.
+  // Where pages are is kept between buffer changes, so ranking past a limit does not scan the buffer each time.
+  const seen = () => protocol.pages.seen();
+  const moved = protocol.pages.cachePlaces();
+  handler.own(terminal.onRender(seen));
+  handler.own(terminal.onScroll(() => { moved(); seen(); }));
+  handler.own(terminal.onResize(() => { moved(); seen(); }));
+  handler.own(terminal.onWriteParsed(moved));
+  handler.own(terminal.buffer.onBufferChange(moved));
+  // The window hidden or shown (minimized, restored): its pages leave or reach the screen now, not at the next render.
+  const visibility = () => protocol.pages.refresh();
+  document.addEventListener('visibilitychange', visibility);
+  handler.own({ dispose: () => document.removeEventListener('visibilitychange', visibility) });
   protocol.addHandler(handler);
   return { handler, provider, router };
 }

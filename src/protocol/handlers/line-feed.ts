@@ -1,6 +1,7 @@
 import type { AudioPage, AudioPages } from '../../audio/pages';
 import { FRAME_ALLOW } from '../../audio/policy';
 import type { RowCollapse } from '../../collapse';
+import { FrozenBudget, type FrozenHolder, frozenSeq, windowFrozen } from '../../canvas/frozen-budget';
 import { freezeContent } from '../../freeze';
 import { LOAD_WAIT_MS } from '../../freeze/policy';
 import { savedPicture, type Size, type Still, stillPicture } from '../../freeze/still';
@@ -8,6 +9,7 @@ import { SegmentManager } from '../../segment-manager';
 import { LINE_FEED_RUNTIME } from '../page-runtime';
 import { fromPage, fromProgram, sendError } from '../channel';
 import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scopeK } from '../pane-protocol';
+import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
 
@@ -27,6 +29,8 @@ export interface LineFeedOptions {
   picture?: (still: Still | null) => Promise<HTMLElement>;
   /** Where the rows of removed l=r content go to be collapsed (spec 3.1). */
   collapse?: Pick<RowCollapse, 'mark'>;
+  /** The window's frozen images (this window's by default); null for none. The pane's come from the context. */
+  frozenWindow?: FrozenBudget | null;
 }
 
 interface ContentItem {
@@ -42,10 +46,15 @@ interface ContentItem {
   state: 'live' | 'freezing' | 'frozen';
   /** Resolves at the frame's load. */
   loaded: Promise<void>;
+  /** Its entry in the pane's live-page ledger while it is live (RFC 3.8). */
+  page?: LivePage;
+  /** A still's bytes in the frozen budgets (w × h × 4), and its place in their order of making. */
+  bytes?: number;
+  seq?: number;
 }
 
 /** Line feed mode (RFC 8): content items, their channels, and how they end. */
-export class LineFeedHandler implements Handler {
+export class LineFeedHandler implements Handler, FrozenHolder {
   readonly commands = ['c', 'x:i', 'e:i'] as const;
   private items = new Map<string, ContentItem>();
   private nextId = 0;
@@ -53,6 +62,12 @@ export class LineFeedHandler implements Handler {
   private readonly audioResolver: { dispose(): void } | undefined;
   private readonly freeze: (frame: HTMLIFrameElement, size: Size) => Promise<Still | null>;
   private readonly picture: (still: Still | null) => Promise<HTMLElement>;
+  private readonly places: { dispose(): void } | undefined;
+  /** The pane's frozen budget and the window's, which content stills count against (RFC 3.8). */
+  private readonly budgets: FrozenBudget[];
+  /** Stops waiting for carried stills to load (their size), at dispose. */
+  private readonly unwatch = new Set<() => void>();
+  private disposed = false;
 
   constructor(
     private segments: SegmentManager,
@@ -66,6 +81,23 @@ export class LineFeedHandler implements Handler {
     this.audioResolver = audio?.addResolver((source) => this.audioPage(source));
     this.freeze = options.freeze ?? ((frame, size) => freezeContent(frame, size, 'page'));
     this.picture = options.picture ?? stillPicture;
+    const frozenWindow = options.frozenWindow === undefined ? windowFrozen : options.frozenWindow;
+    this.budgets = [ctx.frozen, frozenWindow].filter((b): b is FrozenBudget => !!b);
+    // Where live content is, to rank its page against the pane's others (RFC 3.8).
+    this.places = ctx.pages?.addPlaces({
+      within: (from, to) => this.liveItems().filter((item) => {
+        const lines = this.segments.linesOf(item.id);
+        return lines !== null && lines[1] >= from && lines[0] < to;
+      }).map((item) => item.page!),
+      rowsBack: () => {
+        const back = new Map<LivePage, number>();
+        for (const item of this.liveItems()) {
+          const rows = this.segments.rowsBack(item.id);
+          if (rows !== null) back.set(item.page!, rows);
+        }
+        return back;
+      },
+    });
   }
 
   handle(msg: DecodedMessage, scope: Scope): void {
@@ -101,7 +133,51 @@ export class LineFeedHandler implements Handler {
     }
   }
 
+  /** Bytes of content stills (RFC 3.8). */
+  frozenBytes(): number {
+    let n = 0;
+    for (const item of this.items.values()) if (item.state === 'frozen') n += item.bytes ?? 0;
+    return n;
+  }
+
+  /** Every still is in use while its rows are in the buffer: nothing to drop. */
+  collectUnused(): void {}
+
+  /** The oldest still, for a frozen budget to discard: it goes as content removed does, leaving its rows. */
+  oldestFrozen(): { seq: number; discard(): void } | undefined {
+    let oldest: ContentItem | undefined;
+    for (const item of this.items.values()) {
+      if (item.state === 'frozen' && item.bytes && (!oldest || item.seq! < oldest.seq!)) oldest = item;
+    }
+    if (!oldest) return undefined;
+    const item = oldest;
+    return {
+      seq: item.seq!,
+      discard: () => {
+        this.items.delete(item.id);
+        this.segments.removeIframe(item.id, false);
+      },
+    };
+  }
+
+  /** A still was made: count it, and keep the budgets. */
+  private stillMade(item: ContentItem, size: Size | null): void {
+    // No image (a failed still, an empty box) counts nothing; nor does content gone, or a handler disposed.
+    if (!size || this.disposed || this.items.get(item.id) !== item) return;
+    item.bytes = Math.round(size.width) * Math.round(size.height) * 4;
+    for (const budget of this.budgets) {
+      budget.join(this);
+      budget.enforce();
+    }
+  }
+
   dispose(): void {
+    for (const budget of this.budgets) budget.leave(this);
+    this.places?.dispose();
+    this.disposed = true;
+    for (const stop of this.unwatch) stop();
+    this.unwatch.clear();
+    for (const item of this.items.values()) this.leave(item);
     this.audioResolver?.dispose();
     window.removeEventListener('message', this.onMessage);
     for (const id of [...this.items.keys()]) this.segments.removeIframe(id, false);
@@ -132,11 +208,15 @@ export class LineFeedHandler implements Handler {
     element.srcdoc = srcdoc;
     let loaded!: () => void;
     const item: ContentItem = {
-      id, scope, index, lifetime, element, rows, state: 'live',
+      id, scope, index, lifetime, element, rows, state: 'live', seq: frozenSeq(),
       loaded: new Promise<void>((resolve) => { loaded = resolve; }),
     };
     this.items.set(id, item);
     this.segments.insertIframe(id, element, rows);
+    if (scope && this.ctx.pages) {
+      item.page = { scope, end: () => this.endForLimit(item), get ending() { return item.state !== 'live'; } };
+      this.ctx.pages.add(item.page);
+    }
     element.addEventListener('load', () => {
       loaded();
       if (!item.scope) return;
@@ -150,8 +230,24 @@ export class LineFeedHandler implements Handler {
 
   private placeStill(rows: number, picture: HTMLElement): void {
     const id = String(this.nextId++);
-    this.items.set(id, { id, scope: null, index: -1, lifetime: 'f', element: null, rows, state: 'frozen', loaded: Promise.resolve() });
+    const item: ContentItem = { id, scope: null, index: -1, lifetime: 'f', element: null, rows, state: 'frozen', loaded: Promise.resolve(), seq: frozenSeq() };
+    this.items.set(id, item);
     this.segments.insertIframe(id, picture, rows);
+    // A carried still counts at its picture's own size, once that is known.
+    if (picture instanceof HTMLImageElement) {
+      const counted = () => this.stillMade(item, picture.naturalWidth ? { width: picture.naturalWidth, height: picture.naturalHeight } : null);
+      if (picture.complete) {
+        counted();
+      } else {
+        const loaded = () => {
+          this.unwatch.delete(stop);
+          counted();
+        };
+        const stop = () => picture.removeEventListener('load', loaded);
+        this.unwatch.add(stop);
+        picture.addEventListener('load', loaded, { once: true });
+      }
+    }
   }
 
   /** The item ended (spec 1.2): l=r goes at once, its rows erased and marked; l=f freezes to a still. */
@@ -159,6 +255,7 @@ export class LineFeedHandler implements Handler {
     if (item.state !== 'live') return;
     item.scope = null;
     if (item.lifetime === 'r') {
+      this.leave(item);
       this.items.delete(item.id);
       this.segments.vacate(item.id, (lines) => {
         if (lines.length) this.options.collapse?.mark(lines);
@@ -176,6 +273,15 @@ export class LineFeedHandler implements Handler {
    * meanwhile (closed, erased, trimmed) gets no still (review focus 2).
    */
   private async freezeItem(item: ContentItem): Promise<void> {
+    // Its frame runs until the still is ready: it stays a live page (ending) until then (RFC 3.8).
+    try {
+      await this.freezeToStill(item);
+    } finally {
+      this.leave(item);
+    }
+  }
+
+  private async freezeToStill(item: ContentItem): Promise<void> {
     let wait: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([item.loaded, new Promise<void>((resolve) => { wait = setTimeout(resolve, LOAD_WAIT_MS); })]);
     clearTimeout(wait);
@@ -196,6 +302,7 @@ export class LineFeedHandler implements Handler {
     if (this.items.get(item.id) !== item) return;
     if (this.segments.freezeTo(item.id, picture)) {
       item.state = 'frozen';
+      this.stillMade(item, still ? { width: still.width, height: still.height } : null);
       return;
     }
     // Never placed: it must not appear later, live.
@@ -230,9 +337,33 @@ export class LineFeedHandler implements Handler {
     item.element?.contentWindow?.postMessage(message, '*');
   }
 
+  /** A live-page limit ends the item (RFC 3.8): its program hears e, and it follows its l. */
+  private endForLimit(item: ContentItem): void {
+    if (item.state === 'freezing') {
+      // Ended already, waiting for its still: it goes now without one, as a canvas waiting for its first frame does.
+      this.leave(item);
+      this.items.delete(item.id);
+      this.segments.removeIframe(item.id, false);
+      return;
+    }
+    if (item.scope) this.ctx.send('e', [['k', scopeK(item.scope)], ['i', String(item.index)]], null, item.scope);
+    this.ended(item);
+  }
+
+  /** Out of the live-page ledger. */
+  private leave(item: ContentItem): void {
+    if (item.page) this.ctx.pages?.remove(item.page);
+    item.page = undefined;
+  }
+
+  private liveItems(): ContentItem[] {
+    return [...this.items.values()].filter((item) => item.page);
+  }
+
   private removedByTerminal(id: string): void {
     const item = this.items.get(id);
     if (!item) return;
+    this.leave(item);
     this.items.delete(id);
     if (item.scope) this.ctx.send('e', [['k', scopeK(item.scope)], ['i', String(item.index)]], null, item.scope);
   }
