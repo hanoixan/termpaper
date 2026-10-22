@@ -60,6 +60,18 @@ function latin(parser: OscParser, chunks: Uint8Array[]): string {
   return s;
 }
 
+describe('OscParser: a body that alternates ESC', () => {
+  it('holds no more than the 64 KiB limit, however long the body runs', () => {
+    const p = new OscParser();
+    p.parse(bytesOf('\x1b]1338;c;k=1;i=0:'));
+    const chunk = bytesOf('\x1bA'.repeat(256 * 1024));
+    for (let n = 0; n < 8; n++) {
+      p.parse(chunk);
+      expect(p.held()).toBeLessThanOrEqual(65536);
+    }
+  });
+});
+
 describe('OscParser: hostile OSC numbers', () => {
   it('survives ESC ] and 200,000 digits, shows them as text, and parses what follows', () => {
     const p = new OscParser();

@@ -57,7 +57,9 @@ export type ParsedSegment =
 export class OscParser {
   private state = State.Normal;
   private oscIdBuffer: number[] = [];
-  private oscContentBuffer: number[] = [];
+  /** The body of the 1338 message being read: never more than MAX_BODY bytes. */
+  private body = new Uint8Array(MAX_BODY);
+  private bodyLength = 0;
   private oscIdTarget: number[];
   private stripSohEchoes: boolean;
   // Buffer for matching SOH/caret headers
@@ -128,7 +130,7 @@ export class OscParser {
               this.oscIdBuffer.every((b, idx) => b === this.oscIdTarget[idx])
             ) {
               this.state = State.InTermpaperOsc;
-              this.oscContentBuffer = [];
+              this.bodyLength = 0;
             } else {
               // Not our OSC — flush ESC ] <id> ; to terminal
               terminal.push(ESC, RIGHT_BRACKET);
@@ -150,22 +152,15 @@ export class OscParser {
           if (byte === BEL) {
             // BEL terminates the OSC — flush preceding data, then emit OSC
             flushData();
-            const content = new TextDecoder().decode(
-              new Uint8Array(this.oscContentBuffer),
-            );
-            segments.push({ kind: 'osc', content });
-            this.oscContentBuffer = [];
+            segments.push({ kind: 'osc', content: this.takeBody() });
             this.state = State.Normal;
           } else if (byte === ESC) {
             this.state = State.TermpaperEscapeSeen;
-          } else if (this.oscContentBuffer.length >= MAX_BODY) {
+          } else if (!this.addToBody(byte)) {
             // Too long to be a message (or never terminated): drop it, so the
             // pane does not swallow everything after it, and show what follows.
-            this.oscContentBuffer = [];
             this.state = State.Normal;
             terminal.push(byte);
-          } else {
-            this.oscContentBuffer.push(byte);
           }
           break;
 
@@ -173,16 +168,14 @@ export class OscParser {
           if (byte === BACKSLASH) {
             // ST (ESC \) also terminates the OSC — flush preceding data, then emit OSC
             flushData();
-            const content = new TextDecoder().decode(
-              new Uint8Array(this.oscContentBuffer),
-            );
-            segments.push({ kind: 'osc', content });
-            this.oscContentBuffer = [];
+            segments.push({ kind: 'osc', content: this.takeBody() });
             this.state = State.Normal;
-          } else {
-            // Not ST, push ESC and byte into buffer
-            this.oscContentBuffer.push(ESC, byte);
+          } else if (this.addToBody(ESC) && this.addToBody(byte)) {
+            // Not ST: both bytes are body, within the same limit as any other.
             this.state = State.InTermpaperOsc;
+          } else {
+            this.state = State.Normal;
+            terminal.push(byte);
           }
           break;
 
@@ -284,13 +277,29 @@ export class OscParser {
 
   /** How many bytes the parser holds between reads (for tests: it must stay bounded). */
   held(): number {
-    return this.oscIdBuffer.length + this.oscContentBuffer.length + this.pendingBytes.length + 2;
+    return this.oscIdBuffer.length + this.bodyLength + this.pendingBytes.length + 2;
+  }
+
+  /** Adds a byte to the body; false (and the body dropped) once it would pass MAX_BODY. */
+  private addToBody(byte: number): boolean {
+    if (this.bodyLength >= MAX_BODY) {
+      this.bodyLength = 0;
+      return false;
+    }
+    this.body[this.bodyLength++] = byte;
+    return true;
+  }
+
+  private takeBody(): string {
+    const content = new TextDecoder().decode(this.body.subarray(0, this.bodyLength));
+    this.bodyLength = 0;
+    return content;
   }
 
   reset(): void {
     this.state = State.Normal;
     this.oscIdBuffer = [];
-    this.oscContentBuffer = [];
+    this.bodyLength = 0;
     this.pendingBytes = [];
     this.sohHeaderIdx = 0;
     this.caretHeaderIdx = 0;
