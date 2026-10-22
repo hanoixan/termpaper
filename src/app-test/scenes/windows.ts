@@ -45,6 +45,9 @@ export async function rendererCrash(ctx: Ctx): Promise<SceneResult> {
   c.ok(after.length === 1 && !before.includes(after[0]), `sessions before ${before.join(',')}, after ${after.join(',')}`);
   await c.step('the old shell and its program end', () => until(async () => !(await alive(pids.shell)) && !(await alive(pids.program)), 'the old processes to end', 10000, 200));
   c.ok((await windowLabels()).includes('crash-target'), 'the crashed window is gone');
+  // The engine's settings are the webview's: set once, still off after the reload.
+  const settings = await invoke<Record<string, unknown>>('selftest_engine', { label: 'crash-target' });
+  c.ok(settings.AreDefaultContextMenusEnabled === false && settings.AreBrowserAcceleratorKeysEnabled === false, `after the reload the engine has ${JSON.stringify(settings)}`);
   await w.run(0, 'echo AFTER-CRASH');
   await c.step('the reloaded window takes commands', () => w.waitForBuffer(0, /^AFTER-CRASH$/m, 10000));
   await ctx.main.run(0, 'echo MAIN-UNAFFECTED');

@@ -37,7 +37,7 @@ Termpaper is drawn with a web engine (WebView2 on Windows, WKWebView on macOS, W
 
 ## How
 
-**Windows (WebView2).** `src-tauri/src/engine.rs` sets each webview's settings at every page load. They apply to every frame in the webview, the programs' pages included:
+**Windows (WebView2).** `src-tauri/src/engine.rs` sets each webview's settings once, as the webview is made: they are the webview's, and outlive its navigations and reloads. They apply to every frame in the webview, the programs' pages included:
 
 | Setting | Value |
 |---|---|

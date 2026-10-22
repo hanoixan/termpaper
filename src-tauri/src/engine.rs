@@ -5,7 +5,9 @@
 //! (reload, find, print, save, view source, zoom, caret browsing, history),
 //! its zoom and pinch and swipe gestures, the link status bubble, autofill and
 //! password prompts, its built-in error and crash pages, and its devtools in
-//! release builds. Set again at every page load, so a reloaded page keeps them.
+//! release builds. Set once, as each webview is made (`guard`): the settings
+//! are the webview's and outlive its navigations, a reload after a renderer
+//! crash included, so setting them again at each page load would add nothing.
 //! wry and Tauri expose none of this for macOS (WKWebView) and Linux
 //! (WebKitGTK); there the app's documents do what they can themselves
 //! (src/context-menu.ts, the page runtime), and the rest is in the

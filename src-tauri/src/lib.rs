@@ -565,7 +565,6 @@ pub fn run() {
         .manage(self_test::Store::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
-                engine::apply(webview);
                 capture::watch(webview);
                 crash::watch(webview);
             }
