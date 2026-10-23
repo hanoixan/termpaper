@@ -86,6 +86,9 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
     miniSplit: { dispose: () => {}, update: () => {} },
     segmentManager: { dispose: () => {} },
   } as unknown as FakeLeaf;
+  // Released as a real pane's are (disposeLeafParts), in the same order.
+  const parts = leaf as unknown as Record<'protocol' | 'selectionCursor' | 'miniSplit' | 'segmentManager' | 'terminal', { dispose(): void }>;
+  leaf.disposables.push(parts.protocol, parts.selectionCursor, parts.miniSplit, parts.segmentManager, parts.terminal);
   made.push(leaf);
   return leaf;
 }

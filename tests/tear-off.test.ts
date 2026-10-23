@@ -242,6 +242,25 @@ describe('tearing off a tab', () => {
     expect(cmds.lastIndexOf('release_session')).toBeLessThan(cmds.indexOf('offer_tab'));
     expect(source.tabCount).toBe(1);
     expect(opened).toEqual([]);
+    // Its panes are gone from this window: each released what it held here, its session kept.
+    for (const leaf of leaves) {
+      expect(leaf.protocol.dispose).toHaveBeenCalledTimes(1);
+      expect(leaf.terminal.dispose).toHaveBeenCalledTimes(1);
+      expect(leaf.container.isConnected).toBe(false);
+    }
+  });
+
+  it('closed instead, ends every pane: its parts released and its session closed', async () => {
+    const leaves = await threePaneTab();
+    await source.closeTab(tabIds()[1]);
+    for (const leaf of leaves) {
+      expect(leaf.protocol.dispose).toHaveBeenCalledTimes(1);
+      expect(leaf.terminal.dispose).toHaveBeenCalledTimes(1);
+      expect(leaf.container.isConnected).toBe(false);
+    }
+    const closed = calls.filter((c) => c.cmd === 'close_session').map((c) => c.args!.sessionId);
+    expect(closed.sort()).toEqual(leaves.map((l) => l.sessionId).sort());
+    expect(source.tabCount).toBe(1);
   });
 
   it('opens in the window that claims it with every pane: layout, session, history, content and consent', async () => {
