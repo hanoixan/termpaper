@@ -20,6 +20,8 @@ $manifest = Join-Path $repo 'src-tauri\Cargo.toml'
 if ($TargetDir) { $env:CARGO_TARGET_DIR = $TargetDir }
 
 $results = New-Object System.Collections.Generic.List[object]
+# A step fails when its block throws or leaves $LASTEXITCODE non-zero: a block that runs more than
+# one native command sets it from all of them at its end (the drift check does).
 function Step([string]$name, [scriptblock]$run) {
   Write-Host "`n== $name" -ForegroundColor Cyan
   $started = Get-Date
@@ -51,8 +53,11 @@ try {
   # build.rs rewrote src/generated from src-tauri/contract.json during the cargo steps: it must be as committed.
   Step 'src/generated is up to date with src-tauri/contract.json' {
     git diff --exit-code --stat -- src/generated
+    $changed = $LASTEXITCODE -ne 0
     $untracked = git ls-files --others --exclude-standard -- src/generated
-    if ($untracked) { Write-Host "not committed: $untracked"; $global:LASTEXITCODE = 1 }
+    if ($untracked) { Write-Host "not committed: $untracked" }
+    # Step reads the last native command's status: this step's is both checks'.
+    $global:LASTEXITCODE = [int]($changed -or [bool]$untracked)
   }
 
   Step 'ruff check' { python -m ruff check . }
