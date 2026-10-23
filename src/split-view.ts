@@ -952,13 +952,7 @@ export class SplitViewTree {
   }
 
   private handleIframeNavKey(source: Window, key: string, shiftKey?: boolean): void {
-    // Alt+F11 from iframe: dispatch synthetic keydown on document for fullscreen toggle
-    if (key === 'F11') {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', altKey: true, bubbles: true }));
-      return;
-    }
-
-    // Find which leaf owns this iframe
+    // Find which leaf owns this iframe: every tab's tree hears the message, and only the owner's acts.
     let ownerLeaf: ViewLeaf | null = null;
     let iframeId: string | null = null;
     const leaves = this.getAllLeaves();
@@ -967,6 +961,12 @@ export class SplitViewTree {
       if (iframeId) { ownerLeaf = leaf; break; }
     }
     if (!ownerLeaf || !iframeId) return;
+
+    // Alt+F11 from iframe: dispatch synthetic keydown on document for fullscreen toggle
+    if (key === 'F11') {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', altKey: true, bubbles: true }));
+      return;
+    }
 
     const dir = arrowToDirection(key);
     if (!dir) return;
