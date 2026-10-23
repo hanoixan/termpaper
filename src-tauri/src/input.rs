@@ -15,6 +15,19 @@ pub const INPUT_QUEUE_LIMIT: usize = 64 << 20;
 /// all of it but the piece being written.
 const PIECE: usize = 16 << 10;
 
+/// Why input was not queued. Its text is what the window shows.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum InputError {
+    /// An earlier write to the child failed (as the writer said): nothing more reaches it.
+    #[error("{0}")]
+    Failed(String),
+    #[error("the session has ended")]
+    Ended,
+    /// Queued already, in bytes.
+    #[error("input queue full ({0} bytes waiting)")]
+    Full(usize),
+}
+
 /// How far a session's input has got, in bytes since the session started.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Progress {
@@ -33,7 +46,7 @@ struct State {
     /// Set when the session ends: the thread stops, dropping what is left.
     closed: bool,
     /// Why writing failed; later writes fail with it.
-    failed: Option<String>,
+    failed: Option<InputError>,
     /// The thread has ended (its writer dropped).
     stopped: bool,
 }
@@ -77,16 +90,16 @@ impl Input {
     /// Queues `data` to be written after what is queued already; how far
     /// the input has got, this accepted (the window holds back more while
     /// much is waiting).
-    pub fn write(&self, data: &[u8]) -> Result<Progress, String> {
+    pub fn write(&self, data: &[u8]) -> Result<Progress, InputError> {
         let mut state = lock(&self.0);
         if let Some(e) = &state.failed {
             return Err(e.clone());
         }
         if state.closed {
-            return Err("the session has ended".into());
+            return Err(InputError::Ended);
         }
         if state.queued + data.len() > INPUT_QUEUE_LIMIT {
-            return Err(format!("input queue full ({} bytes waiting)", state.queued));
+            return Err(InputError::Full(state.queued));
         }
         for piece in pieces(data) {
             state.queue.push_back(piece.to_vec());
@@ -199,7 +212,7 @@ fn write_queued(shared: &Shared, writer: &mut (dyn Write + Send)) {
         state.progress.done += piece.len() as u64;
         if let Err(e) = result {
             // The child (or its console) is gone: nothing more reaches it.
-            state.failed = Some(e.to_string());
+            state.failed = Some(InputError::Failed(e.to_string()));
             drop_queue(&mut state);
             return;
         }

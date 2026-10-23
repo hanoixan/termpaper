@@ -264,33 +264,51 @@ pub fn apply(webview: &tauri::Webview) {
     let _ = webview;
 }
 
+/// Why a call on a window's webview, run on its main thread, failed. Its text is what the window is
+/// told.
+#[derive(Debug, thiserror::Error)]
+#[cfg_attr(not(windows), allow(dead_code))] // made by the WebView2 calls
+pub enum WebviewError {
+    /// WebView2's own error.
+    #[error("{0}")]
+    Platform(String),
+    /// The window's (gone, or not yet made), or the blocking thread lost.
+    #[error(transparent)]
+    Tauri(#[from] tauri::Error),
+    #[error("the webview did not answer")]
+    NoAnswer,
+}
+
+impl From<WebviewError> for String {
+    fn from(e: WebviewError) -> Self {
+        e.to_string()
+    }
+}
+
 /// Each setting's value now, by name (null where this WebView2 lacks it); for the self-test.
-pub async fn read(window: &tauri::WebviewWindow) -> Result<serde_json::Value, String> {
+pub async fn read(window: &tauri::WebviewWindow) -> Result<serde_json::Value, WebviewError> {
     #[cfg(windows)]
     {
         let (tx, rx) = std::sync::mpsc::channel();
-        window
-            .with_webview(move |platform| {
-                let read = win::settings(&platform).map(|s| {
-                    SETTINGS
-                        .iter()
-                        .map(|(name, _)| {
-                            (
-                                name.to_string(),
-                                serde_json::json!(win::get(&s, name).ok().flatten()),
-                            )
-                        })
-                        .collect::<serde_json::Map<_, _>>()
-                });
-                let _ = tx.send(read.map_err(|e| e.to_string()));
-            })
-            .map_err(|e| e.to_string())?;
+        window.with_webview(move |platform| {
+            let read = win::settings(&platform).map(|s| {
+                SETTINGS
+                    .iter()
+                    .map(|(name, _)| {
+                        (
+                            name.to_string(),
+                            serde_json::json!(win::get(&s, name).ok().flatten()),
+                        )
+                    })
+                    .collect::<serde_json::Map<_, _>>()
+            });
+            let _ = tx.send(read.map_err(|e| WebviewError::Platform(e.to_string())));
+        })?;
         let map = tauri::async_runtime::spawn_blocking(move || {
             rx.recv_timeout(std::time::Duration::from_secs(2))
         })
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|_| "the webview did not answer".to_string())??;
+        .await?
+        .map_err(|_| WebviewError::NoAnswer)??;
         let mut map = map;
         map.insert(
             "refusedNewWindows".into(),

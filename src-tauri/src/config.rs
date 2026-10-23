@@ -8,12 +8,32 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tauri::{Emitter, Manager};
 
+/// Why a config file could not be read, written or found. Its text is what the window is told.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("Invalid config path: {0}")]
+    InvalidPath(String),
+    #[error("Invalid config folder: {0}")]
+    InvalidFolder(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    /// The app data folder unknown, or the blocking thread lost.
+    #[error(transparent)]
+    Tauri(#[from] tauri::Error),
+}
+
+impl From<ConfigError> for String {
+    fn from(e: ConfigError) -> Self {
+        e.to_string()
+    }
+}
+
 /// Settings, sessions, presets and templates: the run's profile's (a self-test run, or --profile), else the user's.
-pub fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, ConfigError> {
     if let Some(profile) = crate::self_test::profile() {
         return Ok(crate::self_test::data_dir(profile));
     }
-    app.path().app_data_dir().map_err(|e| e.to_string())
+    Ok(app.path().app_data_dir()?)
 }
 
 /// True for a relative path of one or two plain segments, such as
@@ -33,50 +53,50 @@ pub fn is_safe_relative(rel: &str) -> bool {
     })
 }
 
-fn resolve(app: &tauri::AppHandle, rel: &str) -> Result<PathBuf, String> {
+fn resolve(app: &tauri::AppHandle, rel: &str) -> Result<PathBuf, ConfigError> {
     resolve_in(&data_dir(app)?, rel)
 }
 
-fn resolve_in(dir: &Path, rel: &str) -> Result<PathBuf, String> {
+fn resolve_in(dir: &Path, rel: &str) -> Result<PathBuf, ConfigError> {
     if !is_safe_relative(rel) {
-        return Err(format!("Invalid config path: {rel}"));
+        return Err(ConfigError::InvalidPath(rel.to_string()));
     }
     Ok(dir.join(rel))
 }
 
-fn read_in(dir: &Path, rel: &str) -> Result<Option<String>, String> {
+fn read_in(dir: &Path, rel: &str) -> Result<Option<String>, ConfigError> {
     match fs::read_to_string(resolve_in(dir, rel)?) {
         Ok(contents) => Ok(Some(contents)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.into()),
     }
 }
 
-fn write_in(dir: &Path, rel: &str, data: &str) -> Result<(), String> {
-    write_atomic(&resolve_in(dir, rel)?, data).map_err(|e| e.to_string())
+fn write_in(dir: &Path, rel: &str, data: &str) -> Result<(), ConfigError> {
+    Ok(write_atomic(&resolve_in(dir, rel)?, data)?)
 }
 
 /// The settings file, read and written through the same checked path as every other config file.
 pub const SETTINGS_FILE: &str = "settings.json";
 
 /// `settings.json`, or `{}` when there is none yet.
-fn read_settings_in(dir: &Path) -> Result<String, String> {
+fn read_settings_in(dir: &Path) -> Result<String, ConfigError> {
     Ok(read_in(dir, SETTINGS_FILE)?.unwrap_or_else(|| "{}".to_string()))
 }
 
 #[tauri::command]
 pub fn read_settings(app_handle: tauri::AppHandle) -> Result<String, String> {
-    read_settings_in(&data_dir(&app_handle)?)
+    Ok(read_settings_in(&data_dir(&app_handle)?)?)
 }
 
 /// Runs `io` (file work) on a blocking thread: commands that touch the disk
 /// are async, so the window's main thread never waits on it.
 async fn off_main_thread<T: Send + 'static>(
-    io: impl FnOnce() -> Result<T, String> + Send + 'static,
+    io: impl FnOnce() -> Result<T, ConfigError> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(io)
+    Ok(tauri::async_runtime::spawn_blocking(io)
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(ConfigError::from)??)
 }
 
 #[tauri::command]
@@ -217,7 +237,7 @@ pub async fn write_config(
 pub async fn delete_config(app_handle: tauri::AppHandle, path: String) -> Result<(), String> {
     let path = resolve(&app_handle, &path)?;
     off_main_thread(move || match fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     })
     .await
@@ -227,7 +247,7 @@ pub async fn delete_config(app_handle: tauri::AppHandle, path: String) -> Result
 #[tauri::command]
 pub fn list_config(app_handle: tauri::AppHandle, dir: String) -> Result<Vec<String>, String> {
     if dir.contains('/') || !is_safe_relative(&dir) {
-        return Err(format!("Invalid config folder: {dir}"));
+        return Err(ConfigError::InvalidFolder(dir).into());
     }
     Ok(json_names(&data_dir(&app_handle)?.join(dir)))
 }

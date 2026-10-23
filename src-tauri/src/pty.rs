@@ -488,7 +488,7 @@ pub fn start_session(
     session_id: String,
     emit: crate::session::Emit,
     epoch: u64,
-) -> Result<bool, String> {
+) -> Result<bool, crate::session::SessionError> {
     #[cfg(unix)]
     let (sid, ah) = (session_id.clone(), app_handle.clone());
     #[cfg(not(unix))]

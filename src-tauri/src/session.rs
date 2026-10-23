@@ -382,6 +382,24 @@ pub struct SessionManager {
     ended: Arc<Mutex<HashMap<String, Owner>>>,
 }
 
+/// Why a session call failed. Its text is what the window is told (the commands' `String`).
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SessionError {
+    #[error("Session not found: {0}")]
+    NotFound(String),
+    #[error(transparent)]
+    Input(#[from] crate::input::InputError),
+    /// The pseudo terminal's own error, as portable-pty words it.
+    #[error("{0}")]
+    Pty(String),
+}
+
+impl From<SessionError> for String {
+    fn from(e: SessionError) -> Self {
+        e.to_string()
+    }
+}
+
 impl SessionManager {
     pub fn new() -> Self {
         Self {
@@ -390,11 +408,11 @@ impl SessionManager {
         }
     }
 
-    fn entry(&self, id: &str) -> Result<Arc<Entry>, String> {
+    fn entry(&self, id: &str) -> Result<Arc<Entry>, SessionError> {
         lock(&self.sessions)
             .get(id)
             .cloned()
-            .ok_or_else(|| format!("Session not found: {id}"))
+            .ok_or_else(|| SessionError::NotFound(id.to_string()))
     }
 
     /// A live session's owner, or an ended one's whose exit is still held.
@@ -421,7 +439,7 @@ impl SessionManager {
     }
 
     /// Runs `f` on the session, holding its own lock only.
-    pub fn with_session<F, R>(&self, id: &str, f: F) -> Result<R, String>
+    pub fn with_session<F, R>(&self, id: &str, f: F) -> Result<R, SessionError>
     where
         F: FnOnce(&mut PtySession) -> R,
     {
@@ -432,35 +450,42 @@ impl SessionManager {
 
     /// Queues `data` for the session's child, after what is queued already
     /// (see `Input::write`); returns at once.
-    pub fn write(&self, id: &str, data: &[u8]) -> Result<Progress, String> {
-        self.entry(id)?.input.write(data)
+    pub fn write(&self, id: &str, data: &[u8]) -> Result<Progress, SessionError> {
+        Ok(self.entry(id)?.input.write(data)?)
     }
 
     /// The frames recently written to the session, for its output's echo stripper.
-    pub fn echo_log(&self, id: &str) -> Result<crate::echo_strip::SharedEchoLog, String> {
+    pub fn echo_log(&self, id: &str) -> Result<crate::echo_strip::SharedEchoLog, SessionError> {
         Ok(self.entry(id)?.echo.clone())
     }
 
     /// How far the session's input has got.
-    pub fn input_progress(&self, id: &str) -> Result<Progress, String> {
+    pub fn input_progress(&self, id: &str) -> Result<Progress, SessionError> {
         Ok(self.entry(id)?.input.progress())
     }
 
     /// Drops the session's input not yet written; how many bytes.
-    pub fn cancel_input(&self, id: &str) -> Result<u64, String> {
+    pub fn cancel_input(&self, id: &str) -> Result<u64, SessionError> {
         Ok(self.entry(id)?.input.cancel())
     }
 
     /// Resizes the session's pseudo terminal, unless a later resize (a
     /// higher `seq`, counted by the window) has been applied: resizes may
     /// arrive out of order, and the last one asked for must win.
-    pub fn resize(&self, id: &str, seq: u64, size: portable_pty::PtySize) -> Result<(), String> {
+    pub fn resize(
+        &self,
+        id: &str,
+        seq: u64,
+        size: portable_pty::PtySize,
+    ) -> Result<(), SessionError> {
         self.with_session(id, |s| {
             if seq <= s.resized {
                 return Ok(());
             }
             s.resized = seq;
-            s.master.resize(size).map_err(|e| e.to_string())
+            s.master
+                .resize(size)
+                .map_err(|e| SessionError::Pty(e.to_string()))
         })?
     }
 
@@ -477,7 +502,7 @@ impl SessionManager {
         mut transform: impl FnMut(&[u8]) -> Vec<Out> + Send + 'static,
         emit: Emit,
         epoch: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, SessionError> {
         let transform = move |chunk: Chunk| match chunk {
             Chunk::Data(data) => transform(data),
             Chunk::Idle | Chunk::End => Vec::new(),
@@ -497,7 +522,7 @@ impl SessionManager {
         ticks: Option<Ticks>,
         emit: Emit,
         epoch: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, SessionError> {
         let (reader, child, killer, owner) = self.with_session(id, |s| {
             if s.pending_reader.is_some() && s.child.is_some() {
                 (
@@ -569,10 +594,16 @@ impl SessionManager {
     /// (and the exit): sent there in order, before any output after it. False
     /// (and nothing sent) if the session is not that window's, or is still
     /// moving. An error if there is no such session, or it ended and its exit was sent.
-    pub fn flush(&self, id: &str, label: &str, emit: Emit, epoch: u64) -> Result<bool, String> {
+    pub fn flush(
+        &self,
+        id: &str,
+        label: &str,
+        emit: Emit,
+        epoch: u64,
+    ) -> Result<bool, SessionError> {
         let owner = self
             .owner_of(id)
-            .ok_or_else(|| format!("Session not found: {id}"))?;
+            .ok_or_else(|| SessionError::NotFound(id.to_string()))?;
         if !owner.may_flush(label) {
             return Ok(false);
         }
@@ -613,10 +644,10 @@ impl SessionManager {
         id: &str,
         target: Option<&str>,
         claim_within: std::time::Duration,
-    ) -> Result<(), String> {
+    ) -> Result<(), SessionError> {
         let owner = self
             .owner_of(id)
-            .ok_or_else(|| format!("Session not found: {id}"))?;
+            .ok_or_else(|| SessionError::NotFound(id.to_string()))?;
         let release = {
             let mut state = owner.lock();
             state.moving = true;
@@ -652,10 +683,10 @@ impl SessionManager {
 
     /// Makes `label` the session's window, where its output now goes (what
     /// was held while it moved, once that window takes it: `flush`).
-    pub fn adopt(&self, id: &str, label: &str) -> Result<(), String> {
+    pub fn adopt(&self, id: &str, label: &str) -> Result<(), SessionError> {
         let owner = self
             .owner_of(id)
-            .ok_or_else(|| format!("Session not found: {id}"))?;
+            .ok_or_else(|| SessionError::NotFound(id.to_string()))?;
         owner.adopt(label);
         Ok(())
     }

@@ -56,7 +56,7 @@ async fn pick_image_file(app_handle: tauri::AppHandle) -> Result<Option<String>,
 /// The background image as a `data:` URL: image files only (see `image::data_url`).
 #[tauri::command]
 fn read_image_base64(path: String) -> Result<String, String> {
-    image::data_url(std::path::Path::new(&path))
+    Ok(image::data_url(std::path::Path::new(&path))?)
 }
 
 #[tauri::command]
@@ -157,6 +157,7 @@ fn start_session_output(
     state
         .flush(&session_id, window.label(), emit, epoch)
         .map(|_| ())
+        .map_err(String::from)
 }
 
 /// The pane has parsed `bytes` more of the output sent through its channel
@@ -190,7 +191,7 @@ fn write_to_pty(
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
         return Err("write_to_pty: the body must be raw bytes".into());
     };
-    state.write(session_id, data)
+    state.write(session_id, data).map_err(String::from)
 }
 
 /// How far a session's input has got (a paste the window shows the progress of).
@@ -199,7 +200,7 @@ async fn pty_input_progress(
     state: tauri::State<'_, SessionManager>,
     session_id: String,
 ) -> Result<input::Progress, String> {
-    state.input_progress(&session_id)
+    state.input_progress(&session_id).map_err(String::from)
 }
 
 /// Drops a session's input not yet written (Esc while a paste drains); how
@@ -209,7 +210,7 @@ fn cancel_pty_input(
     state: tauri::State<SessionManager>,
     session_id: String,
 ) -> Result<u64, String> {
-    state.cancel_input(&session_id)
+    state.cancel_input(&session_id).map_err(String::from)
 }
 
 /// Resizes a session's pseudo terminal. `seq` counts the pane's resizes:
@@ -224,16 +225,18 @@ async fn resize_pty(
     pixel_width: u16,
     pixel_height: u16,
 ) -> Result<(), String> {
-    state.resize(
-        &session_id,
-        seq,
-        PtySize {
-            rows,
-            cols,
-            pixel_width,
-            pixel_height,
-        },
-    )
+    state
+        .resize(
+            &session_id,
+            seq,
+            PtySize {
+                rows,
+                cols,
+                pixel_width,
+                pixel_height,
+            },
+        )
+        .map_err(String::from)
 }
 
 #[tauri::command]
@@ -252,7 +255,9 @@ fn release_session(
     target: Option<String>,
 ) -> Result<(), String> {
     let wait = session::claim_within(target.as_deref());
-    state.release(&session_id, target.as_deref(), wait)
+    state
+        .release(&session_id, target.as_deref(), wait)
+        .map_err(String::from)
 }
 
 /// A torn-off tab, its sessions released (`release_session`), is offered to the
@@ -315,7 +320,9 @@ fn adopt_session(
     state: tauri::State<SessionManager>,
     session_id: String,
 ) -> Result<(), String> {
-    state.adopt(&session_id, window.label())
+    state
+        .adopt(&session_id, window.label())
+        .map_err(String::from)
 }
 
 /// This run of the app: when it started (ms since the epoch), the same for all its windows.

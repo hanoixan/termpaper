@@ -42,6 +42,8 @@ impl Watched {
 }
 
 #[cfg(windows)]
+use crate::engine::WebviewError;
+#[cfg(windows)]
 use tauri::{Emitter, Manager};
 #[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
@@ -76,26 +78,23 @@ fn state(webview: &ICoreWebView2_8) -> windows::core::Result<AudioState> {
 /// thread, so the result comes back over a channel, waited for off the async
 /// runtime's threads.
 #[cfg(windows)]
-async fn on_webview<T, F>(window: &tauri::WebviewWindow, f: F) -> Result<T, String>
+async fn on_webview<T, F>(window: &tauri::WebviewWindow, f: F) -> Result<T, WebviewError>
 where
     T: Send + 'static,
     F: FnOnce(&ICoreWebView2_8) -> windows::core::Result<T> + Send + 'static,
 {
     let (tx, rx) = std::sync::mpsc::channel();
-    window
-        .with_webview(move |webview| {
-            let result = webview8(&webview)
-                .and_then(|wv| f(&wv))
-                .map_err(|e| e.to_string());
-            let _ = tx.send(result);
-        })
-        .map_err(|e| e.to_string())?;
+    window.with_webview(move |webview| {
+        let result = webview8(&webview)
+            .and_then(|wv| f(&wv))
+            .map_err(|e| WebviewError::Platform(e.to_string()));
+        let _ = tx.send(result);
+    })?;
     let answer = tauri::async_runtime::spawn_blocking(move || {
         rx.recv_timeout(std::time::Duration::from_secs(5))
     })
-    .await
-    .map_err(|e| e.to_string())?;
-    answer.map_err(|_| "the webview did not answer".to_string())?
+    .await?;
+    answer.map_err(|_| WebviewError::NoAnswer)?
 }
 
 /// The window's mute and whether its document is playing audio.
@@ -103,7 +102,7 @@ where
 pub async fn window_audio_state(window: tauri::WebviewWindow) -> Result<AudioState, String> {
     #[cfg(windows)]
     {
-        on_webview(&window, state).await
+        Ok(on_webview(&window, state).await?)
     }
     #[cfg(not(windows))]
     {
@@ -120,11 +119,11 @@ pub async fn set_window_muted(
 ) -> Result<AudioState, String> {
     #[cfg(windows)]
     {
-        on_webview(&window, move |wv| {
+        Ok(on_webview(&window, move |wv| {
             unsafe { wv.SetIsMuted(muted)? };
             state(wv)
         })
-        .await
+        .await?)
     }
     #[cfg(not(windows))]
     {
@@ -166,6 +165,7 @@ pub async fn watch_window_audio(window: tauri::WebviewWindow) -> Result<AudioSta
             state(wv)
         })
         .await
+        .map_err(String::from)
     }
     #[cfg(not(windows))]
     {

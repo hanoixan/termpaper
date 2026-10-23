@@ -165,12 +165,20 @@ pub fn cdp_allowed(method: &str) -> bool {
         ))
 }
 
+/// A self-test command called outside a --self-test run.
+#[derive(Debug, thiserror::Error)]
+#[error("only in a --self-test run")]
+pub struct NotSelfTest;
+
+impl From<NotSelfTest> for String {
+    fn from(e: NotSelfTest) -> Self {
+        e.to_string()
+    }
+}
+
 /// A second check in every command, after the registration: only in a --self-test run.
-fn require(args: &Args) -> Result<(), String> {
-    args.self_test
-        .as_ref()
-        .map(|_| ())
-        .ok_or_else(|| "only in a --self-test run".into())
+fn require(args: &Args) -> Result<(), NotSelfTest> {
+    args.self_test.as_ref().map(|_| ()).ok_or(NotSelfTest)
 }
 
 fn launch(app: &tauri::AppHandle) -> Args {
@@ -568,7 +576,7 @@ pub async fn selftest_engine(
 ) -> Result<Value, String> {
     require(&launch(&app))?;
     let target = window_of(&app, &window, label.as_deref())?;
-    crate::engine::read(&target).await
+    Ok(crate::engine::read(&target).await?)
 }
 
 /// The run's profile folder.

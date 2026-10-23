@@ -148,14 +148,11 @@ mod sys {
     /// loads `conpty.dll` by bare name: if the bundled one is missing, the
     /// search must not reach whatever directory Termpaper was started in.
     /// Call before any pty is created.
-    pub fn harden_dll_search() -> Result<(), String> {
+    pub fn harden_dll_search() -> Result<(), super::DllSearchError> {
         let empty: [u16; 1] = [0];
         // An empty string (not null, which restores the default) removes it.
         if unsafe { SetDllDirectoryW(empty.as_ptr()) } == 0 {
-            return Err(format!(
-                "SetDllDirectoryW failed: {}",
-                std::io::Error::last_os_error()
-            ));
+            return Err(std::io::Error::last_os_error().into());
         }
         Ok(())
     }
@@ -228,9 +225,14 @@ mod sys {
 #[cfg(windows)]
 pub use sys::{child_hosts, harden_dll_search, loaded_conpty_dll};
 
+/// The current directory could not be taken out of the DLL search order.
+#[derive(Debug, thiserror::Error)]
+#[error("SetDllDirectoryW failed: {0}")]
+pub struct DllSearchError(#[from] std::io::Error);
+
 /// Takes the current directory out of the DLL search order (a no-op off Windows).
 #[cfg(not(windows))]
-pub fn harden_dll_search() -> Result<(), String> {
+pub fn harden_dll_search() -> Result<(), DllSearchError> {
     Ok(())
 }
 
