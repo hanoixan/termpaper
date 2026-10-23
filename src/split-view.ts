@@ -1131,6 +1131,15 @@ export class SplitViewTree {
 
       document.body.style.cursor = node.direction === 'vertical' ? 'col-resize' : 'row-resize';
       document.body.style.userSelect = 'none';
+      /** The drag's listeners, until the mouse is released or the tab ends. */
+      const drag = new AbortController();
+      const end = () => {
+        drag.abort();
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+      };
+      // The tab ends mid-drag: the page gets its cursor and text selection back.
+      this.listening.signal.addEventListener('abort', end, { signal: drag.signal });
 
       const onMouseMove = (ev: MouseEvent) => {
         if (rafPending) return;
@@ -1150,10 +1159,7 @@ export class SplitViewTree {
       };
 
       const onMouseUp = () => {
-        document.removeEventListener('mousemove', onMouseMove);
-        document.removeEventListener('mouseup', onMouseUp);
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
+        end();
 
         // Collapse if either side is too small
         if (node.sizes[dividerIdx] < MIN_PANE_SHARE) {
@@ -1165,8 +1171,8 @@ export class SplitViewTree {
         }
       };
 
-      document.addEventListener('mousemove', onMouseMove, { signal: this.listening.signal });
-      document.addEventListener('mouseup', onMouseUp, { signal: this.listening.signal });
+      document.addEventListener('mousemove', onMouseMove, { signal: drag.signal });
+      document.addEventListener('mouseup', onMouseUp, { signal: drag.signal });
     });
   }
 

@@ -242,6 +242,23 @@ describe('dividers', () => {
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   }
 
+  for (const end of ['dispose', 'detach'] as const) {
+    it(`give the page its cursor and selection back when the tab ends mid-drag (${end})`, async () => {
+      const tree = new SplitViewTree(root, callbacks());
+      const first = tree.createLeaf('s0', root, null);
+      await tree.split(first, 'vertical', null);
+      const split = first.parent!;
+      vi.spyOn(split.container, 'getBoundingClientRect').mockReturnValue({ width: 1000, height: 500, left: 0, top: 0, right: 1000, bottom: 500, x: 0, y: 0, toJSON: () => ({}) });
+      split.dividers[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 500 }));
+      expect([document.body.style.cursor, document.body.style.userSelect]).toEqual(['col-resize', 'none']);
+      tree[end]();
+      expect([document.body.style.cursor, document.body.style.userSelect]).toEqual(['', '']);
+      // The drag's mouseup, when it comes, finds nothing to do.
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      expect([document.body.style.cursor, document.body.style.userSelect]).toEqual(['', '']);
+    });
+  }
+
   it('stay the same elements as panes come and go, and each drags the panes beside it', async () => {
     const tree = new SplitViewTree(root, callbacks());
     const first = tree.createLeaf('s0', root, null);
