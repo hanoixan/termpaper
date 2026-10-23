@@ -6,9 +6,12 @@
  * reorganised): any pixel or style that differs fails the scene, and its
  * picture and a map of what differs are kept to look at.
  *
- * Opt-in, and run alone: scripts/self-test.ps1 -Scenes uiSnapshots -Snapshots <folder>. The folder's
- * baseline/ holds the screenshots compared against (a run with none there writes them); current/ gets
- * this run's, diff/ the differences. Without a folder the scene is skipped.
+ * Opt-in: scripts/self-test.ps1 -Scenes uiSnapshots -Snapshots <folder>. The folder's baseline/ holds
+ * the screenshots compared against; a missing one fails the scene, unless the run takes baselines
+ * (-UpdateSnapshots), which writes those missing. current/ gets this run's, diff/ the differences.
+ * Without a folder the scene is skipped. It is the suite's first scene, so it starts from the same
+ * state whether it runs alone or with the others. Baselines are the machine's own: its fonts, its
+ * scale, its Windows build (cmd.exe's banner).
  *
  * Deterministic: a fixed window size, the shells' own output (cmd.exe at its prompt), no animation,
  * transition or text caret, and the activity glyphs (which show a checksum of the output) pinned; the
@@ -20,7 +23,11 @@ import type { SceneResult } from '../../harness/runner';
 import { cdp } from '../../harness/input';
 import type { Point } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, newTab, sleep, split } from '../app';
+import { Checks, Ctx, examples, newTab, sleep, split } from '../app';
+import { cellMetrics } from '../../cell-metrics';
+import { chordEvents } from '../../harness/events';
+import { frameEval, frameKeys } from '../frames';
+import { ICON_FULL_MS, SpeakerIcon } from '../../audio/speaker';
 import { showConsentBar } from '../../consent-prompt';
 import { InputStrip } from '../../input-progress';
 import { chooseStart, chooseWindowsToRestore } from '../../restore-dialog';
@@ -201,6 +208,8 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('uiSnapshots');
   const folder = await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_SNAPSHOTS' });
   if (!folder?.trim()) return c.skip('no snapshot folder (scripts/self-test.ps1 -Snapshots <folder>)');
+  /** Missing baselines are written (-UpdateSnapshots), not failed. */
+  const taking = (await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_SNAPSHOTS_WRITE' })) === '1';
   const w = ctx.main;
   const pins = document.createElement('style');
   pins.id = 'termpaper-snapshot-pins';
@@ -209,6 +218,8 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
 
   let shots = 0;
   let written = 0;
+  let compared = 0;
+  const missing: string[] = [];
   const differing: string[] = [];
   /** Shoots the window as it is now, and compares the picture and the styles with the baseline's. */
   const shot = async (name: string) => {
@@ -221,10 +232,15 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
       await snapshotFile('write', 'current', file, now);
       const was = await snapshotFile('read', 'baseline', file);
       if (was === null) {
-        await snapshotFile('write', 'baseline', file, now);
-        written++;
+        if (taking) {
+          await snapshotFile('write', 'baseline', file, now);
+          written++;
+        } else {
+          missing.push(file);
+        }
         continue;
       }
+      compared++;
       const wasBytes = fromBase64(was);
       let problem: string | null = null;
       let picture: Uint8Array | null = null;
@@ -443,10 +459,53 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await quiet([first.terminal], 500);
     await shot('mini-split');
     first.terminal.scrollToBottom();
+
+    // The speaker icon of a page whose audio was blocked: just now, and faded.
+    const icons = [new SpeakerIcon(), new SpeakerIcon()];
+    icons[0].place({ left: 400, top: 300, right: 424, bottom: 324 }, 0);
+    icons[1].place({ left: 440, top: 300, right: 464, bottom: 324 }, ICON_FULL_MS);
+    await shot('speaker-icon');
+    for (const icon of icons) icon.remove();
+
+    // A line feed content item (calc.py), and its buttons shown while the mouse is over it.
+    await newTab(ctx);
+    const calc = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+    await w.run(0, `python ${examples()}\\calc.py`);
+    const item = await until(() => calc.container.querySelector('iframe')?.parentElement ?? null, 'a content item', 20000, 50);
+    await until(() => frameEval<boolean>(null, "!!document.querySelector('.calc') || null"), 'the calculator', 10000, 100);
+    await quiet([calc.terminal], 1000);
+    await shot('content-item');
+    await hover(item);
+    await shot('content-item-hover');
+    await hover(neutral);
+    await w.focus(0);
+    await w.input.key('Ctrl+C');
+    await w.prompt(0);
+
+    // A canvas page (paint.py) with the keyboard: the pane's outline says so.
+    await newTab(ctx);
+    const paint = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+    await w.run(0, `python ${examples()}\\canvas\\paint.py`);
+    await w.waitForBuffer(0, /^\.{60}$/m, 20000);
+    await until(() => paint.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50);
+    const t = paint.terminal;
+    const b = t.buffer.active;
+    let top = -1;
+    for (let i = 0; i < b.length && top < 0; i++) if (/^\.{60}$/.test(b.getLine(i)?.translateToString(true) ?? '')) top = i;
+    const cell = cellMetrics(t)!;
+    const screen = t.element!.querySelector('.xterm-screen')!.getBoundingClientRect();
+    await w.input.click({ x: Math.round(screen.left + 30.5 * cell.width), y: Math.round(screen.top + (top - b.viewportY + 5.5) * cell.height) });
+    await until(() => document.activeElement instanceof HTMLIFrameElement && !!paint.canvas.router?.focusedCanvas, 'the page to have the keyboard', 3000, 20);
+    await hover(neutral);
+    await shot('canvas-focus');
+    await frameKeys(null, chordEvents('Escape'));
+    await until(() => document.activeElement === t.textarea, 'the terminal focused', 3000, 20);
+    await w.input.key('Ctrl+C');
   } finally {
     await hover(neutral).catch(() => {});
     pins.remove();
   }
-  c.note(`${shots} screenshots${written ? `, ${written} baseline files written` : ''}${differing.length ? `; differing: ${differing.join(', ')}` : ''}`);
+  c.ok(missing.length === 0, `no baseline for ${missing.join(', ')} (take it with scripts/self-test.ps1 -UpdateSnapshots)`);
+  c.note(`${shots} screenshots, ${compared} files compared${written ? `, ${written} baseline files written` : ''}${differing.length ? `; differing: ${differing.join(', ')}` : ''}`);
   return c.result();
 }

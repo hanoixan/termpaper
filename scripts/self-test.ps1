@@ -18,9 +18,11 @@ param(
   [string]$Shell = 'C:\Windows\System32\cmd.exe',
   # The app suite's scenes to run, comma-separated (all by default).
   [string]$Scenes = '',
-  # The app suite's screenshot folder (uiSnapshots): baseline\ is compared against (written when empty),
-  # current\ and diff\ get the run's. None by default: the scene is skipped.
-  [string]$Snapshots = ''
+  # The app suite's screenshot folder (uiSnapshots): baseline\ is compared against, current\ and diff\
+  # get the run's. None by default: the scene is skipped.
+  [string]$Snapshots = '',
+  # Take the baselines missing from -Snapshots (a missing one fails the scene otherwise).
+  [switch]$UpdateSnapshots
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -80,6 +82,7 @@ $env:PYTHONPATH = Join-Path $repo 'clients\python\src'
 $env:TERMPAPER_SELFTEST_ROOT = $repo
 $env:TERMPAPER_SELFTEST_SCENES = $Scenes
 $env:TERMPAPER_SELFTEST_SNAPSHOTS = if ($Snapshots) { [System.IO.Path]::GetFullPath($Snapshots) } else { '' }
+$env:TERMPAPER_SELFTEST_SNAPSHOTS_WRITE = if ($UpdateSnapshots) { '1' } else { '' }
 $argList = @('--self-test', $Suite, '--profile', "`"$profileDir`"", '--report', "`"$report`"", '--shell', "`"$Shell`"")
 function Descendants([int]$id) {
   # Started after the launch: a process whose parent id merely matches a reused one is not the run's.

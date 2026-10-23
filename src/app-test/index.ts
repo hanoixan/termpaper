@@ -41,6 +41,9 @@ interface AppScene {
 
 /** The scenes, in order. Each starts from one window with one fresh cmd.exe tab, and is reset after. */
 export const APP_SCENES: AppScene[] = [
+  // Opt-in (a snapshot folder: scripts/self-test.ps1 -Snapshots <folder>). First, so it starts from the
+  // same state whether it runs alone or with the others.
+  { name: 'uiSnapshots', run: uiSnapshots, timeoutMs: 300000 },
   { name: 'frameCannotInvoke', run: frameCannotInvoke },
   { name: 'typingInShell', run: typingInShell },
   { name: 'tabClicks', run: tabClicks, timeoutMs: 60000 },
@@ -70,8 +73,6 @@ export const APP_SCENES: AppScene[] = [
   { name: 'tabOntoOverlap', run: tabOntoOverlap, timeoutMs: 60000 },
   { name: 'tearOffDuringOutput', run: tearOffDuringOutput, timeoutMs: 90000 },
   { name: 'consentCarried', run: consentCarried, timeoutMs: 90000 },
-  // Opt-in (a snapshot folder), and run alone: scripts/self-test.ps1 -Scenes uiSnapshots -Snapshots <folder>.
-  { name: 'uiSnapshots', run: uiSnapshots, timeoutMs: 300000 },
 ];
 
 
