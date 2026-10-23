@@ -200,6 +200,8 @@ export interface SplitViewCallbacks {
 // ---------------------------------------------------------------------------
 
 let contextMenu: HTMLElement | null = null;
+/** While the menu shows: what hides it (a click or a right click elsewhere, Escape). */
+let menuDismissal: AbortController | null = null;
 
 function getContextMenu(): HTMLElement {
   if (contextMenu) return contextMenu;
@@ -211,13 +213,21 @@ function getContextMenu(): HTMLElement {
 
 function hideContextMenu(): void {
   if (contextMenu) contextMenu.style.display = 'none';
+  menuDismissal?.abort();
+  menuDismissal = null;
 }
 
-document.addEventListener('click', hideContextMenu);
-document.addEventListener('contextmenu', () => hideContextMenu());
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') hideContextMenu();
-});
+/** The menu shows: a click, another right click or Escape anywhere hides it. */
+function dismissContextMenuOnInput(): void {
+  if (menuDismissal) return;
+  menuDismissal = new AbortController();
+  const { signal } = menuDismissal;
+  document.addEventListener('click', hideContextMenu, { signal });
+  document.addEventListener('contextmenu', () => hideContextMenu(), { signal });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideContextMenu();
+  }, { signal });
+}
 
 // ---------------------------------------------------------------------------
 // SplitViewTree
@@ -233,6 +243,8 @@ export class SplitViewTree {
   private _heldArrows = new Set<string>();
   private _pickingShell = false;
   private __focusedIframeId: string | null = null;
+  /** What the tree listens with on the window and the document, until it is disposed. */
+  private listening = new AbortController();
 
   private get _focusedLeaf(): ViewLeaf | null { return this.__focusedLeaf; }
   private set _focusedLeaf(leaf: ViewLeaf | null) {
@@ -332,7 +344,7 @@ export class SplitViewTree {
       if (type === 'termpaper' && name === '_nav_key' && focusedFrameOf(event.source)) {
         this.handleIframeNavKey(event.source as Window, data?.key, data?.shiftKey);
       }
-    });
+    }, { signal: this.listening.signal });
   }
 
   createLeaf(sessionId: string, parentContainer: HTMLElement, shellPath: string | null = null, opts: LeafOptions = {}): ViewLeaf {
@@ -344,6 +356,8 @@ export class SplitViewTree {
     container.style.backgroundColor = getSettings().backgroundColor;
     parentContainer.appendChild(container);
 
+    /** What the pane listens with outside its own elements, until it is disposed. */
+    const listening = new AbortController();
     const segmentManager = new SegmentManager(container);
     const input = new PaneInput(container, sessionInput(sessionId), () => !hasExited(sessionId));
     // Esc while a paste drains stops it, and goes no further (capture: before xterm has it).
@@ -538,7 +552,7 @@ export class SplitViewTree {
       tabTitle: null,
       windowTitle: null,
       selectionCursor,
-      titleDisposables: [promptMarks, collapse, resizer],
+      titleDisposables: [promptMarks, collapse, resizer, { dispose: () => listening.abort() }],
       renderer,
       fit,
       fontOffset: 0,
@@ -650,8 +664,9 @@ export class SplitViewTree {
       this.showContextMenu(e.clientX, e.clientY, leaf);
     });
 
-    // Ctrl+drag rectangle selection
-    let rectDragging = false;
+    // Ctrl+drag rectangle selection: the document is listened to while the drag lasts.
+    let rectDrag: AbortController | null = null;
+    listening.signal.addEventListener('abort', () => rectDrag?.abort());
 
     container.addEventListener('mousedown', (e) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;
@@ -663,27 +678,28 @@ export class SplitViewTree {
       const col = Math.floor((e.clientX - rect.left) / dims.width);
       const row = Math.floor((e.clientY - rect.top) / dims.height) + terminal.buffer.active.viewportY;
       selectionCursor.startMouseRect(col, row);
-      rectDragging = true;
       e.preventDefault();
-    });
+      if (rectDrag) return;
+      rectDrag = new AbortController();
+      const { signal } = rectDrag;
 
-    document.addEventListener('mousemove', (e) => {
-      if (!rectDragging) return;
-      const dims = cellMetrics(terminal);
-      if (!dims) return;
-      const screen = container.querySelector('.xterm-screen');
-      if (!screen) return;
-      const rect = screen.getBoundingClientRect();
-      const buf = terminal.buffer.active;
-      const col = Math.max(0, Math.min(Math.floor((e.clientX - rect.left) / dims.width), terminal.cols - 1));
-      const row = Math.max(0, Math.min(Math.floor((e.clientY - rect.top) / dims.height) + buf.viewportY, buf.baseY + terminal.rows - 1));
-      selectionCursor.updateMouseRect(col, row);
-    });
+      document.addEventListener('mousemove', (e) => {
+        const dims = cellMetrics(terminal);
+        if (!dims) return;
+        const screen = container.querySelector('.xterm-screen');
+        if (!screen) return;
+        const rect = screen.getBoundingClientRect();
+        const buf = terminal.buffer.active;
+        const col = Math.max(0, Math.min(Math.floor((e.clientX - rect.left) / dims.width), terminal.cols - 1));
+        const row = Math.max(0, Math.min(Math.floor((e.clientY - rect.top) / dims.height) + buf.viewportY, buf.baseY + terminal.rows - 1));
+        selectionCursor.updateMouseRect(col, row);
+      }, { signal });
 
-    document.addEventListener('mouseup', () => {
-      if (!rectDragging) return;
-      rectDragging = false;
-      selectionCursor.finishMouseRect();
+      document.addEventListener('mouseup', () => {
+        rectDrag?.abort();
+        rectDrag = null;
+        selectionCursor.finishMouseRect();
+      }, { signal });
     });
 
     if (this._root === null) {
@@ -769,7 +785,7 @@ export class SplitViewTree {
       parent.dividers.splice(idx, 0, divider);
 
       this.applyLayout(parent);
-      this.wireDividers(parent);
+      this.wireDivider(parent, divider);
 
       requestAnimationFrame(() => newLeaf.terminal.focus());
       return newLeaf;
@@ -815,7 +831,7 @@ export class SplitViewTree {
     }
 
     this.applyLayout(splitNode);
-    this.wireDividers(splitNode);
+    this.wireDivider(splitNode, divider);
 
     requestAnimationFrame(() => newLeaf.terminal.focus());
     return newLeaf;
@@ -861,7 +877,7 @@ export class SplitViewTree {
         split.children.push(build(child, container, split));
       });
       this.applyLayout(split);
-      this.wireDividers(split);
+      for (const divider of split.dividers) this.wireDivider(split, divider);
       return split;
     };
     this._root = build(layout, this.rootContainer, null);
@@ -977,7 +993,6 @@ export class SplitViewTree {
     } else {
       // Re-layout remaining children
       this.applyLayout(parent);
-      this.wireDividers(parent);
       focusNode = parent.children[Math.min(idx, parent.children.length - 1)];
     }
 
@@ -988,12 +1003,20 @@ export class SplitViewTree {
     }
   }
 
+  /** Close every pane, and its session: the tab is closing. */
   dispose(): void {
+    this.listening.abort();
     if (this._root) {
       this.disposeNode(this._root);
       this._root = null;
     }
     this._focusedLeaf = null;
+  }
+
+  /** Release everything the tree holds in this window, keeping every pane's session (they go with the tab). */
+  detach(): void {
+    this.listening.abort();
+    for (const leaf of this.getAllLeaves()) disposeLeafParts(leaf);
   }
 
   // -------------------------------------------------------------------------
@@ -1371,6 +1394,7 @@ export class SplitViewTree {
     menu.style.left = `${x}px`;
     menu.style.top = `${y}px`;
     menu.style.display = 'block';
+    dismissContextMenuOnInput();
 
     // Clamp to viewport
     requestAnimationFrame(() => {
@@ -1384,68 +1408,59 @@ export class SplitViewTree {
     });
   }
 
-  private wireDividers(node: SplitNode): void {
-    // Clone dividers to remove old event listeners
-    for (let d = 0; d < node.dividers.length; d++) {
-      const oldDiv = node.dividers[d];
-      const newDiv = oldDiv.cloneNode(true) as HTMLElement;
-      oldDiv.replaceWith(newDiv);
-      node.dividers[d] = newDiv;
-    }
+  /** Dragging `divider` resizes the two children of `node` beside it, wherever it is in `node` by then. */
+  private wireDivider(node: SplitNode, divider: HTMLElement): void {
+    divider.addEventListener('mousedown', (e) => {
+      const dividerIdx = node.dividers.indexOf(divider);
+      if (dividerIdx < 0) return;
+      e.preventDefault();
+      this.keepShownSizes(node);
+      const startPos = node.direction === 'vertical' ? e.clientX : e.clientY;
+      const startSizeLeft = node.sizes[dividerIdx];
+      const startSizeRight = node.sizes[dividerIdx + 1];
+      const rect = node.container.getBoundingClientRect();
+      const containerSize = node.direction === 'vertical' ? rect.width : rect.height;
+      let rafPending = false;
 
-    for (let d = 0; d < node.dividers.length; d++) {
-      const dividerIdx = d;
+      document.body.style.cursor = node.direction === 'vertical' ? 'col-resize' : 'row-resize';
+      document.body.style.userSelect = 'none';
 
-      node.dividers[d].addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        this.keepShownSizes(node);
-        const startPos = node.direction === 'vertical' ? e.clientX : e.clientY;
-        const startSizeLeft = node.sizes[dividerIdx];
-        const startSizeRight = node.sizes[dividerIdx + 1];
-        const rect = node.container.getBoundingClientRect();
-        const containerSize = node.direction === 'vertical' ? rect.width : rect.height;
-        let rafPending = false;
+      const onMouseMove = (ev: MouseEvent) => {
+        if (rafPending) return;
+        rafPending = true;
+        requestAnimationFrame(() => {
+          rafPending = false;
+          const delta = node.direction === 'vertical'
+            ? ev.clientX - startPos
+            : ev.clientY - startPos;
+          const deltaFrac = delta / containerSize;
+          const totalSize = startSizeLeft + startSizeRight;
+          const newLeft = Math.max(0, Math.min(totalSize, startSizeLeft + deltaFrac));
+          node.sizes[dividerIdx] = newLeft;
+          node.sizes[dividerIdx + 1] = totalSize - newLeft;
+          this.applyLayout(node);
+        });
+      };
 
-        document.body.style.cursor = node.direction === 'vertical' ? 'col-resize' : 'row-resize';
-        document.body.style.userSelect = 'none';
+      const onMouseUp = () => {
+        document.removeEventListener('mousemove', onMouseMove);
+        document.removeEventListener('mouseup', onMouseUp);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
 
-        const onMouseMove = (ev: MouseEvent) => {
-          if (rafPending) return;
-          rafPending = true;
-          requestAnimationFrame(() => {
-            rafPending = false;
-            const delta = node.direction === 'vertical'
-              ? ev.clientX - startPos
-              : ev.clientY - startPos;
-            const deltaFrac = delta / containerSize;
-            const totalSize = startSizeLeft + startSizeRight;
-            const newLeft = Math.max(0, Math.min(totalSize, startSizeLeft + deltaFrac));
-            node.sizes[dividerIdx] = newLeft;
-            node.sizes[dividerIdx + 1] = totalSize - newLeft;
-            this.applyLayout(node);
-          });
-        };
+        // Collapse if either side is too small
+        if (node.sizes[dividerIdx] < 0.05) {
+          const leafToRemove = this.findFirstLeaf(node.children[dividerIdx]);
+          if (leafToRemove) this.removeLeaf(leafToRemove);
+        } else if (node.sizes[dividerIdx + 1] < 0.05) {
+          const leafToRemove = this.findFirstLeaf(node.children[dividerIdx + 1]);
+          if (leafToRemove) this.removeLeaf(leafToRemove);
+        }
+      };
 
-        const onMouseUp = () => {
-          document.removeEventListener('mousemove', onMouseMove);
-          document.removeEventListener('mouseup', onMouseUp);
-          document.body.style.cursor = '';
-          document.body.style.userSelect = '';
-
-          // Collapse if either side is too small
-          if (node.sizes[dividerIdx] < 0.05) {
-            const leafToRemove = this.findFirstLeaf(node.children[dividerIdx]);
-            if (leafToRemove) this.removeLeaf(leafToRemove);
-          } else if (node.sizes[dividerIdx + 1] < 0.05) {
-            const leafToRemove = this.findFirstLeaf(node.children[dividerIdx + 1]);
-            if (leafToRemove) this.removeLeaf(leafToRemove);
-          }
-        };
-
-        document.addEventListener('mousemove', onMouseMove);
-        document.addEventListener('mouseup', onMouseUp);
-      });
-    }
+      document.addEventListener('mousemove', onMouseMove, { signal: this.listening.signal });
+      document.addEventListener('mouseup', onMouseUp, { signal: this.listening.signal });
+    });
   }
 
   private applyLayout(node: SplitNode): void {

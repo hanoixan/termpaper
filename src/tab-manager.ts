@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { SplitViewTree, ViewLeaf, disposeLeafParts, paneHistory } from './split-view';
+import { SplitViewTree, ViewLeaf, paneHistory } from './split-view';
 import { spawnSession } from './session';
 import type { LeafOptions } from './split-view';
 import { spawnPanes } from './failed-pane';
@@ -540,10 +540,10 @@ export class TabManager {
     if (!tab) return;
 
     for (const leaf of tab.viewTree.getAllLeaves()) {
-      disposeLeafParts(leaf);
       this.sessionMap.delete(leaf.sessionId);
       this.leafToTabId.delete(leaf.sessionId);
     }
+    tab.viewTree.detach();
 
     tab.container.remove();
     tab.tabElement.remove();
