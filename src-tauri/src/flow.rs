@@ -178,7 +178,7 @@ mod tests {
         let (reader, sent) = read_through(&flow, total);
         let first = settled(&sent);
         assert!(
-            first >= OUTPUT_HIGH_WATER && first < OUTPUT_HIGH_WATER + READ_CHUNK,
+            (OUTPUT_HIGH_WATER..OUTPUT_HIGH_WATER + READ_CHUNK).contains(&first),
             "paused after {first}"
         );
         assert_eq!(flow.unacked(), first);
@@ -193,8 +193,9 @@ mod tests {
         flow.ack(1, 1);
         let resumed = settled(&sent) - first;
         assert!(
-            resumed >= OUTPUT_HIGH_WATER - OUTPUT_LOW_WATER
-                && resumed < OUTPUT_HIGH_WATER - OUTPUT_LOW_WATER + READ_CHUNK,
+            (OUTPUT_HIGH_WATER - OUTPUT_LOW_WATER
+                ..OUTPUT_HIGH_WATER - OUTPUT_LOW_WATER + READ_CHUNK)
+                .contains(&resumed),
             "read {resumed} more"
         );
 

@@ -76,9 +76,7 @@ mod tests {
         assert!(!layout.exists());
         assert!(!scrollback.exists());
         assert!(other.exists());
-        for file in [&other] {
-            std::fs::remove_file(file).unwrap();
-        }
+        std::fs::remove_file(&other).unwrap();
         std::fs::remove_dir(dir.join("session")).unwrap();
         std::fs::remove_dir(&dir).unwrap();
     }

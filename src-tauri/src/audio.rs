@@ -109,7 +109,7 @@ where
 pub async fn window_audio_state(window: tauri::WebviewWindow) -> Result<AudioState, String> {
     #[cfg(windows)]
     {
-        on_webview(&window, |wv| state(wv)).await
+        on_webview(&window, state).await
     }
     #[cfg(not(windows))]
     {
@@ -196,9 +196,9 @@ mod tests {
     /// its programs.
     #[test]
     fn a_hidden_window_is_not_throttled() {
-        for flag in ["--disable-background-timer-throttling"] {
-            assert!(BROWSER_ARGS.split(' ').any(|a| a == flag), "{flag}");
-        }
+        assert!(BROWSER_ARGS
+            .split(' ')
+            .any(|a| a == "--disable-background-timer-throttling"));
     }
 
     #[test]

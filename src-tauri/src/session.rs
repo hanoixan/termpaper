@@ -714,7 +714,7 @@ impl SessionManager {
 /// Removes a session from the map; the caller drops it after the lock is
 /// released, since closing a pseudo console can wait on its host.
 fn take(sessions: &Entries, id: &str) -> Option<Arc<Entry>> {
-    lock(&sessions).remove(id)
+    lock(sessions).remove(id)
 }
 
 /// `SessionManager::close` on the map itself. The session ends on its own
@@ -757,6 +757,9 @@ mod exit_tests {
     use super::SPAWN_SERIAL as SERIAL;
     use crate::pty::test_commands::script;
 
+    /// What reached a window, and which.
+    type Sent = Arc<Mutex<Vec<(Option<String>, Out)>>>;
+
     /// Sets its flag when dropped, which the read loop does when it ends.
     struct DropFlag(Box<dyn Read + Send>, Arc<AtomicBool>);
     impl Read for DropFlag {
@@ -776,8 +779,7 @@ mod exit_tests {
         exits: mpsc::Receiver<Option<u32>>,
         reader_ended: Arc<AtomicBool>,
         host: Option<crate::conpty_host::HostProcess>,
-        /// What reached a window, and which.
-        sent: Arc<Mutex<Vec<(Option<String>, Out)>>>,
+        sent: Sent,
         /// The child's input, written straight (not through the manager).
         input: Arc<Mutex<Box<dyn Write + Send>>>,
     }
@@ -843,7 +845,7 @@ mod exit_tests {
     }
 
     /// The channel of window `label`: what it gets goes to `sent`, marked with it.
-    fn to(sent: &Arc<Mutex<Vec<(Option<String>, Out)>>>, label: &str) -> Emit {
+    fn to(sent: &Sent, label: &str) -> Emit {
         let (sent, label) = (sent.clone(), label.to_string());
         Arc::new(move |out: Out| sent.lock().unwrap().push((Some(label.clone()), out)))
     }
@@ -1789,7 +1791,7 @@ mod poison_tests {
             .is_ok());
         m.release("a", None, Duration::from_secs(60)).unwrap();
         m.adopt("a", "w2").unwrap();
-        assert!(owner.send(Out::Data(b"held".to_vec())) == false);
+        assert!(!owner.send(Out::Data(b"held".to_vec())));
         m.ack("a", 0, 1);
         assert!(m.close_owned_by("w1").is_empty());
         assert_eq!(m.close_owned_by("w2"), vec!["a".to_string()]);
@@ -1840,14 +1842,14 @@ mod poison_tests {
         }
     }
 
-    fn tick_session(
-        cmd: portable_pty::CommandBuilder,
-        ticks: usize,
-    ) -> (
+    /// A ticking session, what it sent and what its transform logged.
+    type Ticking = (
         SessionManager,
         Arc<Mutex<Vec<Out>>>,
         Arc<Mutex<Vec<&'static str>>>,
-    ) {
+    );
+
+    fn tick_session(cmd: portable_pty::CommandBuilder, ticks: usize) -> Ticking {
         let m = SessionManager::new();
         let (mut session, reader) = pty::spawn(cmd, 24, 80).expect("spawn");
         session.pending_reader = Some(reader);

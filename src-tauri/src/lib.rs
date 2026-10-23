@@ -94,7 +94,7 @@ async fn create_session(
         .unwrap_or_default();
 
     let (mut session, reader) = tauri::async_runtime::spawn_blocking(move || {
-        let shell_path = shell.unwrap_or_else(|| shell::detect_shell());
+        let shell_path = shell.unwrap_or_else(shell::detect_shell);
         pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())
     })
     .await

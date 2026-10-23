@@ -9,9 +9,12 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+/// Whether a file's first bytes start as a format does.
+type Sniff = fn(&[u8]) -> bool;
+
 /// The image formats the file dialog offers, by extension: their MIME type and whether `head`
 /// (the file's first bytes) starts as that format does.
-fn format_of(ext: &str) -> Option<(&'static str, fn(&[u8]) -> bool)> {
+fn format_of(ext: &str) -> Option<(&'static str, Sniff)> {
     Some(match ext {
         "png" => ("image/png", |h| {
             h.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])

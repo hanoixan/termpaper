@@ -319,7 +319,7 @@ mod tests {
         let (session, _reader) =
             crate::pty::spawn_shell("cmd.exe", 24, 80, None, &[]).expect("spawn");
         let found = new_host(&before, child_hosts());
-        let _ = session.killer.kill();
+        session.killer.kill();
         let found = found.expect("no new console host child after spawn");
         assert!(is_console_host(&found.name));
         assert!(found.path.is_some(), "image path of {found:?}");

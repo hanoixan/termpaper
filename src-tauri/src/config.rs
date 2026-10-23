@@ -246,8 +246,12 @@ fn json_names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// What a watched file or folder looked like: modification times and names.
-fn signature(path: &Path) -> Option<(Option<SystemTime>, Vec<(String, Option<SystemTime>)>)> {
+/// What a watched file or folder looked like: its modification time, and its entries' names and
+/// modification times.
+type Signature = (Option<SystemTime>, Vec<(String, Option<SystemTime>)>);
+
+/// What a watched file or folder looks like now.
+fn signature(path: &Path) -> Option<Signature> {
     let meta = fs::metadata(path).ok()?;
     let mtime = meta.modified().ok();
     if !meta.is_dir() {
