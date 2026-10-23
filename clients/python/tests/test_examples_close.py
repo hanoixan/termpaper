@@ -79,9 +79,10 @@ def _sleep_loop_stops_on_close(monkeypatch, name, patches=()):
     made = _fake_client(monkeypatch, lambda tp: None)
     monkeypatch.setattr(time, "sleep", fake_sleep)
     namespace = runpy.run_path(str(EXAMPLES / name), run_name="example")
-    for key, value in patches:
-        namespace[key] = value
-    namespace["main"]()
+    # run_path gives back a copy of the module's globals: main looks names up in its own.
+    main = namespace["main"]
+    main.__globals__.update(patches)
+    main()
     assert sleeps == [1.0]
     assert made[0]._closed  # tp.close() ran
 

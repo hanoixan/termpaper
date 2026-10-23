@@ -1298,7 +1298,7 @@ static void test_poll_passes_a_lone_soh_on(void) {
 /* Seeded fuzz: random framing noise gives bounded state, frames of printable ASCII only, and every byte
    that is not in a frame or its framing comes out as a key, in order. */
 static void test_input_fuzz(void) {
-    static const char *pieces[] = { "\x01", "\x01" "1338;", "1338;", "\a", "\x1b", "\r", "hr;k=1", ":", "AAAA", "\x7f", "a", "13" };
+    static const char *pieces[] = { "\x01", ("\x01" "1338;"), "1338;", "\a", "\x1b", "\r", "hr;k=1", ":", "AAAA", "\x7f", "a", "13" };
     const char *heavy = getenv("TERMPAPER_FUZZ");
     unsigned cases = heavy && strcmp(heavy, "heavy") == 0 ? 20000 : 400;
     for (unsigned seed = 1; seed <= cases; seed++) {

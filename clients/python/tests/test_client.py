@@ -781,7 +781,12 @@ class RawChild:
     def mode(self):
         import termios
 
-        lflag = termios.tcgetattr(self.slave)[3]
+        try:
+            lflag = termios.tcgetattr(self.slave)[3]
+        except termios.error:
+            # macOS revokes the terminal from every descriptor when its session leader (the child)
+            # exits; there the master side still reads the terminal's mode (on Linux it has its own).
+            lflag = termios.tcgetattr(self.fd)[3]
         return "COOKED" if lflag & termios.ICANON and lflag & termios.ECHO else "RAW"
 
     def wait(self):
