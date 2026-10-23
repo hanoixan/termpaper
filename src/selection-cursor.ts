@@ -1,5 +1,6 @@
 import { Terminal } from '@xterm/xterm';
 import { cellMetrics } from './cell-metrics';
+import { copyText } from './clipboard';
 
 export class SelectionCursor {
   private _active = false;
@@ -99,7 +100,7 @@ export class SelectionCursor {
     if (event.ctrlKey && (key === 'c' || key === 'C')) {
       const rectText = this.getRectText();
       if (rectText !== null) {
-        navigator.clipboard.writeText(rectText).catch(() => {});
+        copyText(rectText);
         return true;
       }
       return false;

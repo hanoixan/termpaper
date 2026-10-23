@@ -41,6 +41,20 @@ import type { OutputStream } from './output-flow';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 import { spawnSession } from './session';
 import type { PaneMeta } from './session';
+import { copySelection } from './clipboard';
+
+/** A divider's thickness in px: `.split-divider`'s flex basis in the CSS (tests/divider-width.test.ts). */
+export const DIVIDER_PX = 4;
+/** How much of its split Alt+Shift+Arrow moves to a pane at each press. */
+const RESIZE_STEP = 0.05;
+/** The least share of its split a pane keeps by keyboard; dragged smaller, it closes. */
+const MIN_PANE_SHARE = 0.05;
+/** Shown sizes this close to the user's are the user's (rounding in the focus sizes). */
+const SIZE_EPSILON = 1e-9;
+/** A pane's initial command is typed once its shell's output has been quiet this long. */
+const INITIAL_COMMAND_QUIET_MS = 300;
+/** The pane menu keeps this far inside the window. */
+const MENU_MARGIN_PX = 4;
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -282,7 +296,7 @@ export class SplitViewTree {
     const visit = (node: ViewNode | null): void => {
       if (!node || node.kind !== 'split') return;
       const i = path.indexOf(node);
-      const next = i >= 0 && shown[i].some((s, k) => Math.abs(s - node.sizes[k]) > 1e-9) ? shown[i] : undefined;
+      const next = i >= 0 && shown[i].some((s, k) => Math.abs(s - node.sizes[k]) > SIZE_EPSILON) ? shown[i] : undefined;
       if (String(next) !== String(node.shown)) {
         node.shown = next;
         this.applyLayout(node);
@@ -477,7 +491,7 @@ export class SplitViewTree {
         commandTimer = setTimeout(() => {
           if (pendingCommand !== null) send(pendingCommand + '\r');
           pendingCommand = null;
-        }, 300);
+        }, INITIAL_COMMAND_QUIET_MS);
       }
     };
 
@@ -767,9 +781,7 @@ export class SplitViewTree {
       const oldSize = parent.sizes[idx];
       const halfSize = oldSize / 2;
 
-      // Create divider
-      const divider = document.createElement('div');
-      divider.className = `split-divider ${direction === 'horizontal' ? 'horizontal' : 'vertical'}`;
+      const divider = createDivider(direction);
 
       // Create new leaf — insert into DOM after the existing leaf
       const newLeaf = this.createLeaf(newSessionId, parent.container, shellPath, { paneId });
@@ -795,8 +807,7 @@ export class SplitViewTree {
     const splitContainer = document.createElement('div');
     splitContainer.className = `split-container ${direction}`;
 
-    const divider = document.createElement('div');
-    divider.className = `split-divider ${direction === 'horizontal' ? 'horizontal' : 'vertical'}`;
+    const divider = createDivider(direction);
 
     // Replace leaf's container in the DOM with the split container
     const parentEl = leaf.container.parentElement!;
@@ -869,8 +880,7 @@ export class SplitViewTree {
       const split: SplitNode = { kind: 'split', direction: node.direction, children: [], sizes: [...node.sizes], dividers: [], container, parent };
       node.children.forEach((child, i) => {
         if (i > 0) {
-          const divider = document.createElement('div');
-          divider.className = `split-divider ${node.direction}`;
+          const divider = createDivider(node.direction);
           container.appendChild(divider);
           split.dividers.push(divider);
         }
@@ -1253,8 +1263,6 @@ export class SplitViewTree {
   resizeInDirection(leaf: ViewLeaf, direction: NavigationDirection): boolean {
     const axis = (direction === 'left' || direction === 'right') ? 'vertical' : 'horizontal';
     const delta = (direction === 'right' || direction === 'down') ? 1 : -1;
-    const step = 0.05;
-
     let child: ViewNode = leaf;
     let parent = leaf.parent;
 
@@ -1280,7 +1288,7 @@ export class SplitViewTree {
         }
 
         this.keepShownSizes(parent);
-        const transfer = Math.min(step, parent.sizes[shrinkIdx] - 0.05);
+        const transfer = Math.min(RESIZE_STEP, parent.sizes[shrinkIdx] - MIN_PANE_SHARE);
         if (transfer <= 0) return false;
 
         parent.sizes[growIdx] += transfer;
@@ -1344,15 +1352,8 @@ export class SplitViewTree {
     // Clipboard actions
     addItem('Copy', () => {
       const rectText = leaf.selectionCursor.getRectText();
-      if (rectText !== null) {
-        navigator.clipboard.writeText(rectText).catch(() => {});
-        return;
-      }
-      const sel = leaf.terminal.getSelection();
-      if (sel) {
-        navigator.clipboard.writeText(sel).catch(() => {});
-        leaf.terminal.clearSelection();
-      }
+      // A selection of blank cells (no text) copies nothing from here.
+      if (rectText !== null || leaf.terminal.getSelection()) copySelection(rectText, leaf.terminal);
     });
 
     addItem('Paste', () => {
@@ -1400,10 +1401,10 @@ export class SplitViewTree {
     requestAnimationFrame(() => {
       const rect = menu.getBoundingClientRect();
       if (rect.right > window.innerWidth) {
-        menu.style.left = `${window.innerWidth - rect.width - 4}px`;
+        menu.style.left = `${window.innerWidth - rect.width - MENU_MARGIN_PX}px`;
       }
       if (rect.bottom > window.innerHeight) {
-        menu.style.top = `${window.innerHeight - rect.height - 4}px`;
+        menu.style.top = `${window.innerHeight - rect.height - MENU_MARGIN_PX}px`;
       }
     });
   }
@@ -1449,10 +1450,10 @@ export class SplitViewTree {
         document.body.style.userSelect = '';
 
         // Collapse if either side is too small
-        if (node.sizes[dividerIdx] < 0.05) {
+        if (node.sizes[dividerIdx] < MIN_PANE_SHARE) {
           const leafToRemove = this.findFirstLeaf(node.children[dividerIdx]);
           if (leafToRemove) this.removeLeaf(leafToRemove);
-        } else if (node.sizes[dividerIdx + 1] < 0.05) {
+        } else if (node.sizes[dividerIdx + 1] < MIN_PANE_SHARE) {
           const leafToRemove = this.findFirstLeaf(node.children[dividerIdx + 1]);
           if (leafToRemove) this.removeLeaf(leafToRemove);
         }
@@ -1465,8 +1466,7 @@ export class SplitViewTree {
 
   private applyLayout(node: SplitNode): void {
     const N = node.children.length;
-    const dividerPx = 4;
-    const totalDividerPx = (N - 1) * dividerPx;
+    const totalDividerPx = (N - 1) * DIVIDER_PX;
     const perChildDividerPx = totalDividerPx / N;
 
     const sizes = node.shown?.length === N ? node.shown : node.sizes;
@@ -1504,6 +1504,13 @@ export class SplitViewTree {
       }
     }
   }
+}
+
+/** A divider between the children of a split, not yet wired (`wireDivider`). */
+function createDivider(direction: SplitNode['direction']): HTMLElement {
+  const divider = document.createElement('div');
+  divider.className = `split-divider ${direction}`;
+  return divider;
 }
 
 /**

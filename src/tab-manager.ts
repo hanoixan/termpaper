@@ -25,6 +25,10 @@ const isLive = (leaf: ViewLeaf) => !leaf.failed && exitCode(leaf.sessionId) === 
 
 /** How long a tear-off waits for xterm to parse what a pane already has. */
 const PARSE_WAIT_MS = 500;
+/** How long a dropped tab waits for a window under the drop to claim it. */
+const DROP_ANSWER_MS = 300;
+/** How long the mouse rests on a tab before its tooltip shows. */
+const TOOLTIP_DELAY_MS = 400;
 
 /**
  * Point the shared shell dropdown at the + (new tab) or [+] (new window)
@@ -617,7 +621,7 @@ export class TabManager {
 
   /**
    * Tell the windows where the tab was dropped; true if one under that point
-   * claimed it within 300 ms. Listening starts first, so a quick answer is not missed.
+   * claimed it within DROP_ANSWER_MS. Listening starts first, so a quick answer is not missed.
    */
   private async announceDrop(token: string, shellName: string, screenX: number, screenY: number): Promise<boolean> {
     let answer: (accepted: boolean) => void = () => {};
@@ -625,7 +629,7 @@ export class TabManager {
     const unlisten = await listen<{ token: string }>('tab-drop-accepted', (event) => {
       if (event.payload.token === token) answer(true);
     });
-    const timeout = setTimeout(() => answer(false), 300);
+    const timeout = setTimeout(() => answer(false), DROP_ANSWER_MS);
     await emit('tab-drop', { token, shellName, screenX, screenY, sourceLabel: getCurrentWindow().label });
     const accepted = await answered;
     clearTimeout(timeout);
@@ -949,7 +953,7 @@ export class TabManager {
       const rows = await this.tooltipRowsFor(tabId);
       if (this.tooltipTabId !== tabId || !rows || !tabEl.isConnected) return;
       this.showTabTooltip(rows, tabEl);
-    }, 400);
+    }, TOOLTIP_DELAY_MS);
   }
 
   private async tooltipRowsFor(tabId: string): Promise<[string, string][] | null> {

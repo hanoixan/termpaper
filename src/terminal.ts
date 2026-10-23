@@ -4,6 +4,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import type { ITextureProvider } from './canvas/provider';
 import { ContextBudget, loadOrDispose, PaneRenderer } from './pane-renderer';
+import { copySelection } from './clipboard';
 
 export const DEFAULT_FONT_FAMILY = 'Cascadia Code';
 export const DEFAULT_FONT_SIZE = 14;
@@ -59,20 +60,9 @@ export function createTerminal(
     // Let accelerator see both keydown and keyup for chord tracking
     if (onAccelerator && onAccelerator(event)) return false;
     if (event.type !== 'keydown') return true;
+    // Ctrl+C copies a selection (a rectangle selection first); with none, it goes to the program.
     if (event.ctrlKey && event.key === 'c' && !event.shiftKey && !event.altKey) {
-      // Rectangle selection takes priority
-      if (getRectText) {
-        const rectText = getRectText();
-        if (rectText !== null) {
-          navigator.clipboard.writeText(rectText).catch(() => {});
-          return false;
-        }
-      }
-      if (terminal.hasSelection()) {
-        navigator.clipboard.writeText(terminal.getSelection()).catch(() => {});
-        terminal.clearSelection();
-        return false;
-      }
+      if (copySelection(getRectText ? getRectText() : null, terminal)) return false;
     }
     return true;
   });
