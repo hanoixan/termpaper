@@ -53,6 +53,7 @@ function format(parts: unknown[]): string {
 
 function write(level: Level, source: string, parts: unknown[]): void {
   const message = format(parts);
+  // eslint-disable-next-line no-console -- the one place the app's warnings reach the console
   if (import.meta.env.DEV) console[level](`[${source}] ${message}`);
   try {
     // Nowhere to say a failure to log: the console, in a dev build, has said it already.
@@ -70,3 +71,8 @@ export const log = {
     write('error', source, parts);
   },
 };
+
+/** A catch handler that logs the failure as a warning: `win.minimize().catch(warnWith('window', 'minimize failed:'))`. */
+export function warnWith(source: string, message: string): (err: unknown) => void {
+  return (err) => log.warn(source, message, err);
+}

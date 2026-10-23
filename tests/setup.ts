@@ -10,10 +10,10 @@
  * run is one), so a test that expects one spies on the log, which keeps it
  * quiet and sends nothing to the app log, and asserts the call
  * (`const warn = vi.spyOn(log, 'warn').mockImplementation(() => {})`).
- * The spy goes after the test, so the next one is checked again.
+ * The spy goes after the test (restoreLogSpies), so the next one is checked again.
  */
 import { format } from 'node:util';
-import { afterAll, afterEach, expect } from 'vitest';
+import { afterAll, afterEach, expect, vi } from 'vitest';
 
 if (typeof window !== 'undefined') {
   const noFocus = () => {};
@@ -73,7 +73,20 @@ function check(): void {
 
 listen();
 
-afterEach(() => {
+/**
+ * Ends a test's spies on the log (src/log.ts), so the next test's warnings are heard. The module comes
+ * from the test file's own registry (its mocks applied), imported here only once the file has run.
+ */
+async function restoreLogSpies(): Promise<void> {
+  const { log } = await import('../src/log');
+  for (const level of ['warn', 'error'] as const) {
+    const method = log[level];
+    if (vi.isMockFunction(method)) method.mockRestore();
+  }
+}
+
+afterEach(async () => {
+  await restoreLogSpies();
   listen();
   check();
 });

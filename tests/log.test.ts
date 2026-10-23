@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const invoke = vi.fn(async (_cmd: string, _args?: Record<string, unknown>): Promise<unknown> => null);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
 
-import { log, MAX_MESSAGE_CHARS, describeError, errorKind } from '../src/log';
+import { log, MAX_MESSAGE_CHARS, describeError, errorKind, warnWith } from '../src/log';
 
 describe('the frontend log', () => {
   beforeEach(() => {
@@ -48,6 +48,12 @@ describe('the frontend log', () => {
     expect(errorKind(new DOMException('bad base64 text', 'InvalidCharacterError'))).toBe('InvalidCharacterError');
     expect(errorKind('a string a program wrote')).toBe('string');
     expect(errorKind(undefined)).toBe('undefined');
+  });
+
+  it('makes a catch handler that logs the failure as a warning', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    await Promise.reject(new Error('gone')).catch(warnWith('window', 'minimize failed:'));
+    expect(warn).toHaveBeenCalledExactlyOnceWith('window', 'minimize failed:', new Error('gone'));
   });
 
   it('cuts a long message before sending it', () => {
