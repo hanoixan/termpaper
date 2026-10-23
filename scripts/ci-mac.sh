@@ -3,9 +3,11 @@
 # Rust crate's macOS build (format, clippy, tests, which compile capture.rs's macOS module and
 # pty.rs's foreground watch), the Python client's tests, the C client's vectors and the C examples'
 # builds and parity. It launches no window. Each step runs even when one before it failed, with a
-# time limit; the exit status is 1 if any failed, 2 if something it needs is missing.
+# time limit past which it is killed with everything it started (ci-step-limit.pl); the exit status
+# is 1 if any failed, 2 if something it needs is missing.
 #
-# scripts/ci.ps1 -Mac pushes the branch to the Mac and runs this over SSH. pytest comes from a
+# scripts/ci.ps1 -Mac pushes a commit to a clone on the Mac kept for CI and runs this there over SSH
+# (see ci.ps1 for what it overwrites). npm ci reinstalls that clone's node_modules. pytest comes from a
 # virtual environment of its own (TERMPAPER_CI_VENV, /tmp/termpaper-ci-venv by default), made on
 # first use, so nothing is installed into the system's Python.
 set -uo pipefail
@@ -41,8 +43,8 @@ step() {
   shift
   echo
   echo "== $name"
-  # perl's alarm ends the step's process (and so its children's wait) after $limit seconds.
-  if (cd "$repo" && perl -e 'alarm shift; exec @ARGV' "$limit" "$@"); then
+  # Past $limit seconds the step, and everything it started, is killed (ci-step-limit.pl).
+  if (cd "$repo" && perl "$repo/scripts/ci-step-limit.pl" "$limit" "$@"); then
     passed+=("$name"); echo "ok: $name"
   else
     failed+=("$name"); echo "FAILED: $name"

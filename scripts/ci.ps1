@@ -6,20 +6,25 @@
 #   powershell -File scripts\ci.ps1 [-NpmCi] [-Wsl] [-Mac] [-TargetDir <dir>]
 #
 # -NpmCi reinstalls node_modules first (npm ci). -Wsl also runs the Linux checks in WSL
-# (scripts/ci-wsl.sh), after building the frontend here for it: WSL has no Node. -Mac pushes the
-# current branch's commits (what is committed, not the working tree) to a checkout on a Mac, checks
-# that branch out there (tracked files only, by force) and runs scripts/ci-mac.sh over SSH; it
-# launches no window there. -MacHost, -MacKey and -MacRepo say which Mac, which SSH key and which
-# checkout (relative to the home folder); that checkout must accept pushes to its checked-out branch
-# (git config receive.denyCurrentBranch updateInstead).
+# (scripts/ci-wsl.sh), after building the frontend here for it: WSL has no Node.
+#
+# -Mac runs the macOS checks (scripts/ci-mac.sh) on a Mac over SSH, in a clone kept for CI alone
+# (made on the first run), never a checkout someone works in. It tests HEAD's commit: what is
+# committed, not the working tree. It force-pushes that commit to the clone's `ci` branch, checks it
+# out there by force (detached; tracked files are overwritten, untracked ones such as node_modules
+# and target are kept), and launches no window there. Settings, as parameters or environment
+# variables:
+#   -MacHost  TERMPAPER_MAC_HOST  the Mac, as ssh takes it (user@host); required
+#   -MacKey   TERMPAPER_MAC_KEY   the SSH key to use (by default ssh's own choice)
+#   -MacDir   TERMPAPER_MAC_DIR   the CI clone, relative to the Mac's home folder (termpaper-ci)
 # -TargetDir is CARGO_TARGET_DIR for the Rust steps (by default the one set, else src-tauri\target).
 param(
   [switch]$NpmCi,
   [switch]$Wsl,
   [switch]$Mac,
-  [string]$MacHost = 'user@copland',
-  [string]$MacKey = (Join-Path $HOME '.ssh\id_ed25519'),
-  [string]$MacRepo = 'Projects/github/Termpaper',
+  [string]$MacHost = $env:TERMPAPER_MAC_HOST,
+  [string]$MacKey = $env:TERMPAPER_MAC_KEY,
+  [string]$MacDir = $(if ($env:TERMPAPER_MAC_DIR) { $env:TERMPAPER_MAC_DIR } else { 'termpaper-ci' }),
   [string]$TargetDir = $env:CARGO_TARGET_DIR
 )
 $ErrorActionPreference = 'Continue'
@@ -86,18 +91,31 @@ try {
   }
 
   if ($Mac) {
-    $sshKey = $MacKey -replace '\\', '/'
     # Git for Windows' ssh, as git push uses: Windows' own refuses a key file whose ACL another
     # account can read, where Git's takes it as git does.
     $gitSsh = Join-Path (Split-Path (Split-Path (Split-Path (git --exec-path)))) 'usr\bin\ssh.exe'
     $sshExe = if (Test-Path $gitSsh) { $gitSsh } else { 'ssh' }
-    $branch = (git rev-parse --abbrev-ref HEAD).Trim()
-    Step "push $branch to the Mac ($MacHost)" {
-      $env:GIT_SSH_COMMAND = "ssh -i `"$sshKey`" -o IdentitiesOnly=yes -o BatchMode=yes"
-      try { git push --force "${MacHost}:$MacRepo" "${branch}:${branch}" } finally { Remove-Item Env:GIT_SSH_COMMAND }
+    $sshOptions = @('-o', 'BatchMode=yes')
+    if ($MacKey) { $sshOptions = @('-i', ($MacKey -replace '\\', '/'), '-o', 'IdentitiesOnly=yes') + $sshOptions }
+    $sha = (git rev-parse HEAD).Trim()
+    Step "push $($sha.Substring(0, 12)) to the Mac's CI clone" {
+      if (-not $MacHost) { throw 'no Mac: give -MacHost user@host, or set TERMPAPER_MAC_HOST (and -MacKey / TERMPAPER_MAC_KEY for a key of its own)' }
+      if ($MacDir -notmatch '^[A-Za-z0-9._/-]+$' -or $MacDir -match '(^|/)\.\.(/|$)') { throw "-MacDir '$MacDir': a folder under the Mac's home, in letters, digits, . _ - and /" }
+      # The clone, made on the first run: a repository the push fills.
+      & $sshExe @sshOptions $MacHost "test -d '$MacDir/.git' || git init -q '$MacDir'"
+      if ($LASTEXITCODE -ne 0) { return }
+      $saved = $env:GIT_SSH_COMMAND
+      $env:GIT_SSH_COMMAND = (@("`"$($sshExe -replace '\\', '/')`"") + ($sshOptions | ForEach-Object { "`"$_`"" })) -join ' '
+      try { git push --force "${MacHost}:$MacDir" "${sha}:refs/heads/ci" }
+      finally { if ($null -eq $saved) { Remove-Item Env:GIT_SSH_COMMAND } else { $env:GIT_SSH_COMMAND = $saved } }
     }
-    Step 'macOS checks on the Mac (scripts/ci-mac.sh)' {
-      & $sshExe -i $sshKey -o IdentitiesOnly=yes -o BatchMode=yes $MacHost "cd '$MacRepo' && git checkout -f -q '$branch' && bash scripts/ci-mac.sh"
+    if ($results[$results.Count - 1].Passed) {
+      Step 'macOS checks on the Mac (scripts/ci-mac.sh)' {
+        & $sshExe @sshOptions $MacHost "cd '$MacDir' && git checkout -f -q --detach $sha && test `"`$(git rev-parse HEAD)`" = $sha && bash scripts/ci-mac.sh"
+      }
+    } else {
+      Write-Host 'macOS checks skipped: the commit did not reach the Mac' -ForegroundColor Red
+      $results.Add([pscustomobject]@{ Step = 'macOS checks on the Mac (skipped: not pushed)'; Passed = $false; Seconds = 0 })
     }
   }
 } finally {

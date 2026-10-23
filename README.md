@@ -233,7 +233,17 @@ Termpaper itself sends the program two events: `loaded` when the page has loaded
 
 ## Running Tests
 
-`powershell -File scripts/ci.ps1` runs every check below but the self-tests, as a CI run would, and fails if any fails; `-Wsl` adds the Linux build's clippy and tests, pytest and the C checks in WSL (`scripts/ci-wsl.sh`, given the frontend built on Windows: WSL has no Node); `-Mac` pushes the branch to a Mac and runs the same there over SSH (`scripts/ci-mac.sh`; `-MacHost`, `-MacKey` and `-MacRepo` say which). Neither opens a window.
+`powershell -File scripts/ci.ps1` runs every check below but the self-tests, as a CI run would, and fails if any fails; `-Wsl` adds the Linux build's clippy and tests, pytest and the C checks in WSL (`scripts/ci-wsl.sh`, given the frontend built on Windows: WSL has no Node). Neither opens a window.
+
+`-Mac` runs the same on a Mac over SSH (`scripts/ci-mac.sh`), in a clone kept for CI alone, made on the first run (`~/termpaper-ci` by default): never point it at a checkout you work in. It tests the commit at HEAD, not your working tree: it force-pushes that commit to the clone's `ci` branch, then checks it out there by force (detached), overwriting tracked files; untracked ones (node_modules, the cargo target) are kept between runs, and `npm ci` reinstalls node_modules. pytest runs from a virtual environment of its own under `/tmp`. Settings, as parameters or environment variables:
+
+| Parameter | Environment variable | |
+|---|---|---|
+| `-MacHost` | `TERMPAPER_MAC_HOST` | The Mac, as ssh takes it (`user@host`). Required |
+| `-MacKey` | `TERMPAPER_MAC_KEY` | The SSH key (by default ssh's own choice) |
+| `-MacDir` | `TERMPAPER_MAC_DIR` | The CI clone, relative to the Mac's home folder (`termpaper-ci`) |
+
+The Mac needs Node, Rust with clippy and rustfmt, Python 3 and Xcode's command line tools. Each step there has a time limit (`TERMPAPER_CI_STEP_LIMIT`, 900 s), past which the step and everything it started are killed.
 
 | Suite | Command |
 |---|---|
