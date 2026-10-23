@@ -226,6 +226,7 @@ export class ScreenCapture {
       const frames = new Set<HTMLIFrameElement>();
       const before = this.queue;
       const done = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => before).then(() => this.flush(frames));
+      // The next batch waits for this one whatever its end; its failure is this batch's callers'.
       this.queue = done.catch(() => null);
       this.batch = { frames, done };
     }

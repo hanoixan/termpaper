@@ -1,7 +1,7 @@
 import { invoke } from './invoke';
 import type { Settings } from './settings';
 import { fontStack } from './terminal';
-import { log } from './log';
+import { log, warnWith } from './log';
 
 /** The settings whose value is of type `T`. */
 type KeysOf<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[keyof Settings];
@@ -319,17 +319,14 @@ export class SettingsPanel {
     const browseBtn = document.createElement('button');
     browseBtn.textContent = '...';
     browseBtn.className = 'settings-button settings-browse';
-    browseBtn.addEventListener('click', async () => {
-      try {
-        const path = await invoke<string | null>('pick_image_file');
+    browseBtn.addEventListener('click', () => {
+      invoke<string | null>('pick_image_file').then((path) => {
         if (path) {
           this.onChanged(key, path);
           this.displayFilename(path);
           this.updateBgOpacityEnabled(true);
         }
-      } catch (e) {
-        log.warn('settings', 'Could not pick an image:', e);
-      }
+      }).catch(warnWith('settings', 'Could not pick an image:'));
     });
 
     const clearBtn = document.createElement('button');

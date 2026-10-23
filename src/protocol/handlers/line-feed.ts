@@ -12,6 +12,7 @@ import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scope
 import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
+import { log, errorKind } from '../../log';
 
 /**
  * The content policy of line feed content (RFC 11, appendix B.3). Media from data: and blob: URLs plays (spec 4.4).
@@ -266,7 +267,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       return;
     }
     item.state = 'freezing';
-    void this.freezeItem(item);
+    this.freezeItem(item).catch((err) => log.warn('1338', 'a frame could not be frozen:', errorKind(err)));
   }
 
   /**

@@ -13,7 +13,7 @@ let closeHandlers: (() => Promise<void>)[] = [];
 const logical = (a: number, b: number) => ({ toLogical: () => ({ x: a, y: b, width: a, height: b }) });
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
-    onCloseRequested: (h: () => Promise<void>) => closeHandlers.push(h),
+    onCloseRequested: async (h: () => Promise<void>) => { closeHandlers.push(h); return () => {}; },
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     outerSize: async () => logical(800, 600),

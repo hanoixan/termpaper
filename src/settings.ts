@@ -2,7 +2,7 @@ import { invoke } from './invoke';
 import type { ITheme } from '@xterm/xterm';
 import { stableStringify } from './layout';
 import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
-import { log } from './log';
+import { log, warnWith } from './log';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -155,9 +155,7 @@ function applyBackgroundColor(): void {
 }
 
 function applyWindowOpacity(): void {
-  invoke('set_window_opacity', { opacity: current.windowOpacity / 100 }).catch(() => {
-    // Opacity not supported on this platform/config
-  });
+  invoke('set_window_opacity', { opacity: current.windowOpacity / 100 }).catch(warnWith('settings', 'set_window_opacity failed:'));
 }
 
 export function applyInitial(): void {
@@ -227,7 +225,8 @@ function applyBackgroundImage(): void {
           cachedImageDataUrl = dataUrl;
           applyViewportBackgrounds();
         })
-        .catch(() => {
+        .catch((e) => {
+          log.warn('settings', 'Could not read the background image:', e);
           loadedImagePath = '';
           cachedImageDataUrl = '';
           applyViewportBackgrounds();

@@ -17,6 +17,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { ACK_BATCH_BYTES, ACK_DELAY_MS, HIDDEN_ACK_LIMIT, OutputAcks, RETIRED_WAIT_MS, receive, startOutput } from '../src/output-flow';
 import type { OutputSink } from '../src/output-flow';
+import { log } from '../src/log';
 import { PaneProtocol } from '../src/protocol/pane-protocol';
 import type { PaneIO } from '../src/protocol/pane-protocol';
 
@@ -87,6 +88,26 @@ describe('pane output', () => {
     channels[0].onmessage(new Uint8Array(ACK_BATCH_BYTES + 1).buffer);
     t.parse();
     expect(invoke).toHaveBeenCalledWith('ack_pty_output', { sessionId: 's1', epoch: channels[0].id, bytes: ACK_BATCH_BYTES + 1 });
+  });
+
+  it('logs a failure to start, and a failure to acknowledge once for the stream', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    invoke.mockImplementation(async (cmd) => {
+      throw new Error(`${cmd} refused`);
+    });
+    const t = sink();
+    startOutput('s1', t.s);
+    for (let i = 0; i < 3; i++) {
+      channels[0].onmessage(new Uint8Array(ACK_BATCH_BYTES + 1).buffer);
+      t.parse();
+    }
+    await vi.runAllTimersAsync();
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === 'ack_pty_output')).toHaveLength(3);
+    expect(warn.mock.calls).toEqual([
+      ['output', 'start_session_output failed:', new Error('start_session_output refused')],
+      ['output', 'ack_pty_output failed:', new Error('ack_pty_output refused')],
+    ]);
+    invoke.mockImplementation(async () => null);
   });
 
   it('a stream replaced by a new channel still delivers what was on its way, up to its held mark', () => {

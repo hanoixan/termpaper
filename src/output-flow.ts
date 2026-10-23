@@ -168,7 +168,8 @@ export function paneOutput(sessionId: string, sink: OutputSink): { start(): void
       if (previous) {
         previous.retire();
         retired.add(previous);
-        void previous.ended.then(() => retired.delete(previous));
+        const forget = () => retired.delete(previous);
+        previous.ended.then(forget, forget);
       }
       stream = startOutput(sessionId, sink, previous?.ended);
     },
@@ -195,8 +196,14 @@ export const RETIRED_WAIT_MS = 2000;
  */
 export function startOutput(sessionId: string, sink: OutputSink, after?: Promise<void>): OutputStream {
   const channel = new Channel<SessionMessage>();
+  // Acks go many times a second: a failure is logged once for the stream.
+  let ackFailed = false;
   const acks = new OutputAcks((bytes) => {
-    invoke('ack_pty_output', { sessionId, epoch: channel.id, bytes }).catch(() => {});
+    invoke('ack_pty_output', { sessionId, epoch: channel.id, bytes }).catch((e) => {
+      if (ackFailed) return;
+      ackFailed = true;
+      log.warn('output', 'ack_pty_output failed:', e);
+    });
   });
   let disposed = false;
   let retired = false;

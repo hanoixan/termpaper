@@ -26,7 +26,7 @@ import { chooseStart, chooseWindowsToRestore } from './restore-dialog';
 import type { SavedWindow } from './restore-dialog';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
-import { log } from './log';
+import { log, warnWith } from './log';
 
 const layoutPath = (id: string) => `session/${id}.json`;
 const scrollbackPath = (id: string) => `session/${id}.scrollback.json`;
@@ -48,7 +48,7 @@ async function readJson(path: string): Promise<unknown> {
 }
 
 const writeConfig = (path: string, data: string) => invoke('write_config', { path, data });
-const deleteConfig = (path: string): Promise<void> => invoke<void>('delete_config', { path }).catch(() => {});
+const deleteConfig = (path: string): Promise<void> => invoke<void>('delete_config', { path }).catch(warnWith('session', 'delete_config failed:'));
 
 let runPromise: Promise<{ runId?: number }> | null = null;
 
@@ -56,7 +56,10 @@ let runPromise: Promise<{ runId?: number }> | null = null;
 function currentRun(): Promise<{ runId?: number }> {
   runPromise ??= invoke<number>('run_id')
     .then((runId) => (typeof runId === 'number' && runId > 0 ? { runId } : {}))
-    .catch(() => ({}));
+    .catch((e) => {
+      log.warn('session', 'run_id failed:', e);
+      return {};
+    });
   return runPromise;
 }
 
@@ -72,7 +75,10 @@ async function currentBounds(): Promise<WindowBounds> {
 
 /** True if the window's title bar would land on a connected monitor. */
 async function onScreen(b: WindowBounds): Promise<boolean> {
-  const monitors = await availableMonitors().catch(() => []);
+  const monitors = await availableMonitors().catch((e) => {
+    log.warn('session', 'Could not list the monitors:', e);
+    return [];
+  });
   return monitors.some((m) => {
     const s = m.scaleFactor;
     const [x, y, w, h] = [m.position.x / s, m.position.y / s, m.size.width / s, m.size.height / s];
@@ -107,15 +113,15 @@ export class WindowSession {
   start(): void {
     // The id is settled now (restored or fresh). Should the app destroy this
     // window itself (its page kept crashing), it drops these files.
-    invoke('set_window_session', { windowId: this.id }).catch(() => {});
+    invoke('set_window_session', { windowId: this.id }).catch(warnWith('session', 'set_window_session failed:'));
     this.lastScrollbackSave = Date.now();
-    this.timer = setInterval(() => { void this.save(false); }, LAYOUT_INTERVAL_MS);
+    this.timer = setInterval(() => { this.save(false).catch(warnWith('session', 'Could not save the window:')); }, LAYOUT_INTERVAL_MS);
     getCurrentWindow().onCloseRequested(() => {
       // Asked again while closing (its last tab closed meanwhile, say, when a
       // shell exited 0): finish the first close, and keep what it saved.
       this.closingDone ??= this.closeNow();
       return this.closingDone;
-    });
+    }).catch(warnWith('session', 'Could not watch for the window closing:'));
   }
 
   private closingDone: Promise<void> | null = null;
@@ -152,6 +158,7 @@ export class WindowSession {
   /** Runs `step` once the save under way, if any, has been written. */
   private after(step: () => Promise<void>): Promise<void> {
     const next = this.writing.then(step);
+    // The next step waits for this one whatever its end; its failure is the caller's (`next`).
     this.writing = next.catch(() => {});
     return next;
   }
@@ -279,7 +286,10 @@ export class WindowSession {
 
   /** At start with restoring turned off: drop what earlier sessions saved. */
   static async discardAll(): Promise<void> {
-    const names = await invoke<string[]>('list_config', { dir: 'session' }).catch(() => []);
+    const names = await invoke<string[]>('list_config', { dir: 'session' }).catch((e) => {
+      log.warn('session', 'list_config failed:', e);
+      return [];
+    });
     for (const name of names) await deleteConfig(`session/${name}.json`);
   }
 }
@@ -289,7 +299,10 @@ export class WindowSession {
 // ---------------------------------------------------------------------------
 
 export function listPresets(): Promise<string[]> {
-  return invoke<string[]>('list_config', { dir: 'presets' }).catch(() => []);
+  return invoke<string[]>('list_config', { dir: 'presets' }).catch((e) => {
+    log.warn('preset', 'list_config failed:', e);
+    return [];
+  });
 }
 
 export async function presetExists(name: string): Promise<boolean> {

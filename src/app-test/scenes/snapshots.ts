@@ -35,6 +35,7 @@ import { chooseStart, chooseWindowsToRestore } from '../../restore-dialog';
 import { promptPresetName } from '../../preset-ui';
 import type { Terminal } from '@xterm/xterm';
 import { nth } from '../../bounds';
+import { warnWith } from '../../log';
 
 type Folder = 'baseline' | 'current' | 'diff';
 
@@ -402,7 +403,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await w.focus(0);
 
     // The shell picker of a new split, dismissed.
-    void tree.requestSplit(nth(leaves, 0), 'vertical');
+    tree.requestSplit(nth(leaves, 0), 'vertical').catch(warnWith('self-test', 'the split failed:'));
     const picker = await until(() => document.querySelector<HTMLElement>('.shell-picker'), 'the shell picker', 5000, 50);
     await shot('shell-picker');
     key(picker, 'Escape');
@@ -433,17 +434,17 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await w.focus(0);
 
     // The start-up dialogs (resolved by nobody: removed).
-    void chooseStart(2);
+    chooseStart(2).catch(warnWith('self-test', 'the start dialog failed:'));
     await shot('restore-start');
     document.querySelector('.restore-dialog-overlay')?.remove();
     const pane = (id: string) => ({ type: 'pane' as const, id, shell: null, startCwd: null, cwd: null, command: null });
-    void chooseWindowsToRestore([
+    chooseWindowsToRestore([
       { layout: { version: 1, id: 'w1', bounds: null, activeTab: 1, tabs: [
         { shellName: 'cmd', title: 'C:\\Users', focusedPane: null, root: pane('p1') },
         { shellName: 'pwsh', title: 'build', focusedPane: null, root: { type: 'split', direction: 'vertical', sizes: [0.5, 0.5], children: [pane('p2'), pane('p3')] } },
       ] }, activeAt: 0 },
       { layout: { version: 1, id: 'w2', bounds: null, activeTab: 0, tabs: [{ shellName: 'wsl', focusedPane: null, root: pane('p4') }] }, activeAt: 0 },
-    ]);
+    ]).catch(warnWith('self-test', 'the restore dialog failed:'));
     await shot('restore-windows');
     document.querySelector('.restore-dialog-overlay')?.remove();
     await w.focus(0);

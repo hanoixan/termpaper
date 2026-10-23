@@ -8,7 +8,7 @@
  */
 import { invoke } from './invoke';
 import { hasExited } from './process-exit';
-import { log } from './log';
+import { log, warnWith } from './log';
 
 /**
  * How long a pane's size must hold before it goes to the pty.
@@ -62,7 +62,7 @@ export function paneResizer(sessionId: string, size: () => PtySize): PaneResizer
   const reached = (sent: Promise<unknown>[]) => {
     const w = waiting;
     waiting = null;
-    if (w) void Promise.allSettled(sent).then(() => w.done());
+    if (w) Promise.allSettled(sent).then(() => w.done()).catch(warnWith('resize', 'a resize did not settle:'));
   };
   const cancel = () => {
     if (timer !== null) clearTimeout(timer);

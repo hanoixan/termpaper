@@ -5,6 +5,7 @@ import { isReserved } from '../protocol/channel';
 import { FROZEN_BYTES, LIVE_PAGES_PER_SCOPE, PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAGE_QUEUE_MESSAGES } from '../protocol/limits';
 import { FrozenBudget, type FrozenHolder, frozenSeq, windowFrozen } from './frozen-budget';
 import { type LivePage, PaneLivePages } from '../protocol/live-pages';
+import { log, errorKind } from '../log';
 
 type CanvasState = 'live' | 'frozen' | 'discarded';
 /** Why a canvas froze (RFC 9.8). `limit` and `closed` are the terminal's own decisions. */
@@ -188,10 +189,10 @@ export class CanvasHost implements FrozenHolder {
     const timer = setTimeout(() => {
       if (!loaded && record.state === 'live' && record.page === page) this.freeze(record, 'limit');
     }, PAGE_LOAD_MS);
-    void page.loaded.then(() => {
+    page.loaded.then(() => {
       loaded = true;
       clearTimeout(timer);
-    });
+    }).catch((err) => log.warn('canvas', 'a page did not load:', errorKind(err)));
     this.whenEnded(record, () => clearTimeout(timer));
   }
 
@@ -292,7 +293,7 @@ export class CanvasHost implements FrozenHolder {
     const ready = page && record.frame === 0 ? this.firstFrame(record) : Promise.resolve();
     // A page waiting for its first frame still runs, and still counts against the live limits.
     if (!this.awaitingFirst.has(record)) this.leave(record);
-    void ready.then(() => {
+    ready.then(() => {
       if (record.state !== 'frozen' || !page || record.frame === 0) return null;
       return page.snapshot();
     }).then((still) => {
@@ -306,7 +307,7 @@ export class CanvasHost implements FrozenHolder {
         budget?.join(this);
         budget?.enforce();
       }
-    });
+    }).catch((err) => log.warn('canvas', 'a frozen page kept no still:', errorKind(err)));
   }
 
   discard(record: CanvasRecord): void {
