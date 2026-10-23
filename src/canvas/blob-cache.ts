@@ -8,9 +8,11 @@
  */
 import { BLOB_BUDGET, WINDOW_BLOB_BUDGET } from '../protocol/limits';
 
-/** Hashes listed in an sr's bh at most: a terminal MAY leave some out (spec 1.2). 2048 × 23 characters
-    keeps the sr inside the 65,536 bytes a client must accept (RFC 3.5). */
-/** @internal Exported for its tests. */
+/**
+ * Hashes listed in an sr's bh at most: a terminal MAY leave some out (spec 1.2). 2048 × 23 characters
+ * keeps the sr inside the 65,536 bytes a client must accept (RFC 3.5).
+ * @internal Exported for its tests.
+ */
 export const MAX_LISTED = 2048;
 /**
  * A blob name: 1 to 64 of 0-9 A-Z a-z . _ - (RFC 9.9). be and le echo it into stdin, so it may hold no

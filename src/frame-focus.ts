@@ -93,15 +93,15 @@ function guardOf(doc: Document): Guard {
   view?.setInterval(() => {
     // The document's own window's element classes, not the global ones: the check outlives a test's
     // environment (jsdom's globals go before its timers do).
-    const { HTMLIFrameElement: Frame, HTMLElement: Element } = view;
+    const { HTMLIFrameElement: FrameClass, HTMLElement: ElementClass } = view;
     const active = doc.activeElement;
-    if (active instanceof Frame) {
+    if (active instanceof FrameClass) {
       if (!allowed(active)) turnBack(active);
     } else if (active === doc.body || !active) {
       // Something else took the keyboard (a press on chrome that cannot take focus leaves it on the body):
       // the frame that had it must be given it again, not take it back by itself.
       g.granted = null;
-    } else if (active instanceof Element) {
+    } else if (active instanceof ElementClass) {
       g.before = active;
       g.granted = null;
     }
