@@ -6,7 +6,7 @@
  * `settled` says when the size asked for has reached the pty, for a pane that
  * holds its input until then (split-view, on Windows).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
 import { hasExited } from './process-exit';
 
 /** How long a pane's size must hold before it goes to the pty. */

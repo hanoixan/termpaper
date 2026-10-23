@@ -18,7 +18,7 @@
  */
 
 import { newWindowOptions } from './window-options';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
 import { getCurrentWindow, availableMonitors, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { asPreset, closedAt, isValidPresetName, keptAtStart, lastActive, parseTemplate, runIdOf, parseWindowLayout, stableStringify, withFreshIds } from './layout';

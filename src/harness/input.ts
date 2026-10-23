@@ -10,7 +10,7 @@
  *
  * Only in a --self-test run: the commands exist only there (src-tauri/src/self_test.rs).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../invoke';
 import { centerOf, chordEvents, clickEvents, dragEvents, textEvents } from './events';
 import type { ClickOptions, Point } from './events';
 

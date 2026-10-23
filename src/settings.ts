@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
 import type { ITheme } from '@xterm/xterm';
 import { stableStringify } from './layout';
 import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';

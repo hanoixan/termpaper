@@ -212,29 +212,14 @@ describe('PaneProtocol.afterFeed', () => {
   });
 });
 
-describe('the output watermark', () => {
+describe('the output watermark (src-tauri/contract.json, which Rust shares)', () => {
   it('keeps what xterm has waiting far below its discard point', async () => {
+    const { OUTPUT_HIGH_WATER, OUTPUT_LOW_WATER, READ_CHUNK } = await import('../src/output-flow');
     const { readFileSync } = await import('node:fs');
-    const rust = readFileSync('src-tauri/src/flow.rs', 'utf8');
     const xterm = readFileSync('vendor/xterm/src/common/input/WriteBuffer.ts', 'utf8');
-    const size = (name: string) => {
-      const m = rust.match(new RegExp(`pub const ${name}: usize = (\\d+) << (\\d+);`));
-      expect(m, name).not.toBeNull();
-      return Number(m![1]) * 2 ** Number(m![2]);
-    };
     const discard = Number(xterm.match(/const DISCARD_WATERMARK = (\d+);/)![1]);
     // Unacknowledged output, at most the high watermark and one read past it, is all xterm can have waiting from the pty.
-    expect(size('OUTPUT_HIGH_WATER') + size('READ_CHUNK')).toBeLessThan(discard / 10);
-    expect(size('OUTPUT_LOW_WATER')).toBeLessThan(size('OUTPUT_HIGH_WATER'));
-  });
-
-  it('are the ones the frontend knows', async () => {
-    const flow = await import('../src/output-flow');
-    const { readFileSync } = await import('node:fs');
-    const rust = readFileSync('src-tauri/src/flow.rs', 'utf8');
-    for (const name of ['OUTPUT_HIGH_WATER', 'OUTPUT_LOW_WATER', 'READ_CHUNK'] as const) {
-      const m = rust.match(new RegExp(`pub const ${name}: usize = (\\d+) << (\\d+);`))!;
-      expect([name, flow[name]]).toEqual([name, Number(m[1]) * 2 ** Number(m[2])]);
-    }
+    expect(OUTPUT_HIGH_WATER + READ_CHUNK).toBeLessThan(discard / 10);
+    expect(OUTPUT_LOW_WATER).toBeLessThan(OUTPUT_HIGH_WATER);
   });
 });

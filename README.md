@@ -46,8 +46,11 @@ termpaper/
 │   ├── canvas/              #   Canvas mode: registry, canvas host and pages, provider, self-test
 │   ├── segment-manager.ts   #   Positions content frames, maximize and close
 │   ├── consent-prompt.ts    #   The per-pane consent bar
-│   └── cell-metrics.ts      #   Cell size from xterm.js
+│   ├── cell-metrics.ts      #   Cell size from xterm.js
+│   ├── invoke.ts            #   Tauri invoke, for the commands in src-tauri/contract.json only
+│   └── generated/           #   contract.ts, written from src-tauri/contract.json by build.rs
 ├── src-tauri/               # Rust backend
+│   ├── contract.json        #   What both sides share: browser arguments, commands, watermarks
 │   ├── src/lib.rs           #   Tauri commands (create_session, write_to_pty, …)
 │   ├── src/pty.rs           #   PTY spawn, read loop, foreground watch (Unix)
 │   ├── src/echo_strip.rs    #   Removes ConPTY's echo of input messages

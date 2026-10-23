@@ -1,5 +1,5 @@
 import { newWindowOptions } from './window-options';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';

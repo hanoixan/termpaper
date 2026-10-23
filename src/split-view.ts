@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
 import { Terminal } from '@xterm/xterm';
 import { createTerminal, paneFontSize } from './terminal';
 import type { PaneRenderer } from './pane-renderer';

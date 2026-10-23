@@ -2,7 +2,7 @@
  * Pages (sub-project D backlog): clicks into line feed content (calc, edit)
  * and into a canvas page (paint), and files dropped on content (drop_demo).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import type { ViewLeaf } from '../../split-view';
 import { cellMetrics } from '../../cell-metrics';

@@ -1,3 +1,12 @@
+/// What the frontend and this side share, from contract.json (build.rs): the browser arguments, the
+/// capture class, the output watermarks, and the commands' names.
+#[macro_use]
+mod contract {
+    // Some are the frontend's (CAPTURE_CLASS, used here through capture_class!) or the tests' (the commands).
+    #![allow(dead_code)]
+    include!(concat!(env!("OUT_DIR"), "/contract.rs"));
+}
+
 mod applog;
 mod audio;
 #[cfg(test)]
@@ -793,6 +802,32 @@ mod tests {
             std::env::temp_dir().join(format!("termpaper-{name}-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
+    }
+
+    /// The commands a handler registers, by their own names (a listed path's last segment), sorted.
+    fn registered(listed: &[&str]) -> Vec<String> {
+        let mut names: Vec<String> = listed
+            .iter()
+            .map(|path| path.rsplit("::").next().unwrap().trim().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn sorted(names: &[&str]) -> Vec<String> {
+        let mut names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn the_handlers_register_the_contracts_commands() {
+        // The frontend calls only contract.json's commands (src/invoke.ts): each must be here, and only them.
+        assert_eq!(registered(app_commands().0), sorted(contract::APP_COMMANDS));
+        assert_eq!(
+            registered(harness_commands().0),
+            sorted(contract::SELF_TEST_COMMANDS)
+        );
     }
 
     #[test]

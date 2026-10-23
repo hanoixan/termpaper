@@ -18,7 +18,7 @@
  * mouse moves only where a hover is shot; menus and keys go to the app's own listeners as untrusted
  * events, so nothing takes the focus and no engine behaviour runs.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { cdp } from '../../harness/input';
 import type { Point } from '../../harness/input';

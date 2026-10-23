@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CAPTURE_CLASS, CAPTURE_TARGET, CaptureArea, CaptureInfo, CaptureRect, domHooks, FREEZE_ATTR, fitsIn, fullyShown, ScreenBackend, ScreenCapture,
@@ -340,13 +338,5 @@ describe('fitsIn', () => {
   });
 });
 
-describe('the capture contract with Rust (src-tauri/src/capture.rs)', () => {
-  it('hides and shows with the class the frontend styles, and names the frontend\'s commands', () => {
-    const rust = readFileSync(resolve(__dirname, '../../src-tauri/src/capture.rs'), 'utf8');
-    expect(rust).toContain(`classList.add('${CAPTURE_CLASS}')`);
-    expect(rust).toContain(`classList.remove('${CAPTURE_CLASS}')`);
-    for (const command of ['pub fn capture_info(', 'pub async fn capture_region(', 'pub async fn pause_frame(']) expect(rust).toContain(command);
-    const lib = readFileSync(resolve(__dirname, '../../src-tauri/src/lib.rs'), 'utf8');
-    for (const command of ['capture::capture_info', 'capture::capture_region', 'capture::pause_frame']) expect(lib).toContain(command);
-  });
-});
+// The class Rust hides and shows with, and the commands' names, are src-tauri/contract.json's
+// (tests/contract.test.ts, and lib.rs's the_handlers_register_the_contracts_commands).

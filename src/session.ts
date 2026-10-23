@@ -1,7 +1,7 @@
 /**
  * A pane's session: starting its shell, and what the pane starts with.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
 
 /** What a pane starts with, kept with it and changed in its Pane settings: applied when it next starts. */
 export interface PaneMeta {

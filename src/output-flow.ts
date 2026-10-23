@@ -6,16 +6,14 @@
  * OUTPUT_HIGH_WATER), so a program writing faster than the pane draws is
  * slowed, nothing is dropped, and xterm's write buffer stays small.
  */
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { Channel } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
 
 /**
- * Rust's output watermarks (src-tauri flow.rs; tests/output-flow.test.ts
- * keeps these equal): the most a pane can have received and not yet
- * acknowledged is OUTPUT_HIGH_WATER and one READ_CHUNK past it.
+ * Rust's output watermarks (src-tauri/contract.json, which both sides are built from): the most a pane
+ * can have received and not yet acknowledged is OUTPUT_HIGH_WATER and one READ_CHUNK past it.
  */
-export const OUTPUT_HIGH_WATER = 1 << 20;
-export const OUTPUT_LOW_WATER = 256 << 10;
-export const READ_CHUNK = 64 << 10;
+export { OUTPUT_HIGH_WATER, OUTPUT_LOW_WATER, READ_CHUNK } from './generated/contract';
 
 /** Parsed output is acknowledged once this much has built up... */
 export const ACK_BATCH_BYTES = 64 * 1024;

@@ -3,7 +3,7 @@
  * recovers, closing a window that is not the last ends its shells, and a
  * saved window whose shell is gone restores with a placeholder.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { crashRenderer, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';

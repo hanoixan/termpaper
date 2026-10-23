@@ -9,6 +9,8 @@ crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# build.rs reads contract.json (already a dependency of the app and of tauri-build)
+serde_json = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api"] }

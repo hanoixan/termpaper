@@ -7,7 +7,7 @@
  * Nothing takes the focus: every window opens unfocused, input never goes
  * through the OS, and the foreground window is checked after every scene.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../invoke';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { availableMonitors } from '@tauri-apps/api/window';
 import type { TabManager } from '../tab-manager';

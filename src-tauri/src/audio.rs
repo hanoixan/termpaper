@@ -1,17 +1,9 @@
 //! Window audio (spec 4.4): the browser arguments every window shares, the
 //! window mute, and the window's own "playing audio" signal.
 
-/// Every WebviewWindow's browser arguments. Setting them replaces wry's
-/// defaults, so they are repeated here; WebView2 refuses windows of one
-/// process with different arguments, so every window uses this one string.
-/// src/audio/policy.ts and tauri.conf.json repeat it, and the tests keep
-/// them equal. IsolateSandboxedIframes is set explicitly so every sandboxed
-/// frame runs out of process on every launch, and pausing one (capture.rs)
-/// cannot stall the terminal (spec 2.4). The background timer flag keeps a
-/// hidden or minimized window's timers at full speed: its panes acknowledge
-/// output as xterm parses it, and a throttled page would stall its programs.
-pub const BROWSER_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=IsolateSandboxedIframes --disable-background-timer-throttling --autoplay-policy=document-user-activation-required";
+/// Every WebviewWindow's browser arguments, one string (contract.json, which says why each is there;
+/// build.rs checks tauri.conf.json's windows against it).
+pub use crate::contract::BROWSER_ARGS;
 
 /// A window's audio, as the frontend sees it (src/audio/window-audio.ts).
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]

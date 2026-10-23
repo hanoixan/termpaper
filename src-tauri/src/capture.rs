@@ -40,10 +40,22 @@ pub struct CaptureInfo {
 pub const CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Hides all but the frames marked data-termpaper-capture (CAPTURE_CSS in src/freeze/screen-capture.ts).
-pub const HIDE_SCRIPT: &str = "document.documentElement.classList.add('termpaper-capturing')";
+pub const HIDE_SCRIPT: &str = concat!(
+    "document.documentElement.classList.add('",
+    capture_class!(),
+    "')"
+);
 /// The same, resolving once two animation frames have passed, so the composited surface no longer has the terminal.
-pub const HIDE_AND_WAIT: &str = "new Promise((resolve) => { document.documentElement.classList.add('termpaper-capturing'); requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); })";
-pub const SHOW_SCRIPT: &str = "document.documentElement.classList.remove('termpaper-capturing')";
+pub const HIDE_AND_WAIT: &str = concat!(
+    "new Promise((resolve) => { document.documentElement.classList.add('",
+    capture_class!(),
+    "'); requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); })"
+);
+pub const SHOW_SCRIPT: &str = concat!(
+    "document.documentElement.classList.remove('",
+    capture_class!(),
+    "')"
+);
 
 /// DevTools object group of the pause's remote objects, released when it is done.
 pub const OBJECT_GROUP: &str = "termpaper-pause";

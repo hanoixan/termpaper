@@ -7,16 +7,10 @@
 use std::io::Read;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-/// Output sent to a window and not yet acknowledged at which the session
-/// stops reading its pty.
-pub const OUTPUT_HIGH_WATER: usize = 1 << 20;
-
-/// Reading resumes once the window has acknowledged all but this much.
-pub const OUTPUT_LOW_WATER: usize = 256 << 10;
-
-/// The most one read of a session's pty takes, so the most output can pass
-/// `OUTPUT_HIGH_WATER` by.
-pub const READ_CHUNK: usize = 64 << 10;
+/// The watermarks and the read size, which the frontend shares (contract.json): output sent and not
+/// acknowledged at which reading stops (`OUTPUT_HIGH_WATER`, 1 MiB), what it must fall to before
+/// reading resumes (`OUTPUT_LOW_WATER`, 256 KiB), and the most one read takes (`READ_CHUNK`, 64 KiB).
+pub use crate::contract::{OUTPUT_HIGH_WATER, OUTPUT_LOW_WATER, READ_CHUNK};
 
 /// One session's count of unacknowledged output (clones share it).
 #[derive(Clone, Default)]

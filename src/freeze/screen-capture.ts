@@ -7,7 +7,8 @@
  * next shown whole; elsewhere this method fails and the policy falls back.
  * Each call to Rust has CAPTURE_TIMEOUT_MS: a hidden WebView2 controller never answers.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { CAPTURE_CLASS } from '../generated/contract';
+import { invoke } from '../invoke';
 import { CAPTURE_TIMEOUT_MS, withTimeout } from './policy';
 import type { Size, Still } from './still';
 
@@ -29,8 +30,8 @@ export interface CaptureInfo {
   offScreen: 'pause' | 'none';
 }
 
-/** On <html> while Rust captures: everything but the targets is hidden. */
-export const CAPTURE_CLASS = 'termpaper-capturing';
+/** On <html> while Rust captures: everything but the targets is hidden (src-tauri/contract.json). */
+export { CAPTURE_CLASS };
 /** On each frame being captured. */
 export const CAPTURE_TARGET = 'data-termpaper-capture';
 /** Names a frame for the Windows pause (DOM.querySelector). */

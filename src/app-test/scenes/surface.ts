@@ -4,7 +4,7 @@
  * shows only Termpaper's menus or none; the engine's shortcuts do nothing
  * browser-like and still reach a pane's program as terminal keys.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { cellMetrics } from '../../cell-metrics';
 import { cdp, evalIn } from '../../harness/input';

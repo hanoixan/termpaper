@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runScenes, Scene, SUITES, unexpectedViolations, watchCspViolations } from '../../src/canvas/self-test/index';
+import { APP_COMMANDS, SELF_TEST_COMMANDS } from '../../src/generated/contract';
 
 describe('runScenes', () => {
   it('passes only when every scene passes, and records a throwing scene as failed, by its registered name', async () => {
@@ -57,13 +58,11 @@ describe('runScenes', () => {
 });
 
 describe('SUITES', () => {
-  it('sends no OS input: the input scenes use trusted DevTools input, and no scene needs --real-input', async () => {
-    const dir = resolve(__dirname, '../../src/canvas/self-test');
-    const { readdirSync } = await import('node:fs');
-    for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
-      expect([file, /self_test_(click|escape)|realInput/.test(readFileSync(resolve(dir, file), 'utf8'))]).toEqual([file, false]);
-    }
-    for (const file of ['audio.ts', 'pointer.ts']) expect(readFileSync(resolve(dir, file), 'utf8')).toMatch(/harness\/input/);
+  it('sends no OS input: no command a scene can invoke sends any; input is selftest_cdp\'s, trusted DevTools input', () => {
+    // A scene invokes only contract.json's commands (src/invoke.ts); lib.rs refuses --real-input.
+    const commands: readonly string[] = [...APP_COMMANDS, ...SELF_TEST_COMMANDS];
+    expect(commands).toContain('selftest_cdp');
+    expect(commands.filter((c) => /self_test_|click|escape|mouse|send_?input/.test(c))).toEqual([]);
   });
 
   it("includes the examples' scenes (canvas examples spec 7.3)", () => {

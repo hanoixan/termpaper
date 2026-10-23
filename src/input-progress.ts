@@ -19,7 +19,7 @@
  * `holdUntil` holds what is sent until a promise settles: on Windows a pane
  * holds its input while a resize is on its way to ConPTY (see split-view).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
 
 /** How long a paste may take to drain before the pane shows its progress. */
 export const PROGRESS_AFTER_MS = 1000;

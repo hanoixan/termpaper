@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { emulateFocus } from '../../harness/input';
 import { probeFrameTransport } from './probe';

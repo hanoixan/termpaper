@@ -20,6 +20,25 @@ export default tseslint.config(
     },
   },
   {
+    // The contract with the Rust side (src-tauri/contract.json), held by the code rather than by tests
+    // that read the source.
+    files: ['src/**/*.ts'],
+    ignores: ['src/invoke.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [{
+          name: '@tauri-apps/api/core',
+          importNames: ['invoke'],
+          message: "Use src/invoke.ts's invoke: it takes only the commands the Rust side registers (src-tauri/contract.json).",
+        }],
+      }],
+      'no-restricted-syntax': ['error', {
+        selector: 'NewExpression[callee.name="WebviewWindow"]:not([arguments.1.callee.name="newWindowOptions"])',
+        message: "Open windows with newWindowOptions (window-options.ts): every window needs the shared browser arguments, and a self-test run's must not take the focus.",
+      }],
+    },
+  },
+  {
     // The baseline: promises these files drop without handling a failure, kept as warnings until
     // frontend logging gives them somewhere to go (reference/designs/sub-project-d-backlog.md).
     // A file leaves this list once it has none.

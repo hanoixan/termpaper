@@ -5,7 +5,7 @@
  * pane's Allow carried with its tab. Every drag is trusted DevTools input in
  * the main window; points outside it carry their screen coordinates.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { centerOf, toClient } from '../../harness/events';
 import type { Point } from '../../harness/events';

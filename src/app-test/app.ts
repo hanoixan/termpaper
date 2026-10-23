@@ -9,7 +9,7 @@
  *   await w.waitForBuffer(0, /^hi$/m);  // waits for the pane's buffer to match
  *   await waitForLog(/reloaded/);       // waits for an app log line
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../invoke';
 import { WebviewWindow, getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { primaryMonitor } from '@tauri-apps/api/window';
 import type { TabManager } from '../tab-manager';

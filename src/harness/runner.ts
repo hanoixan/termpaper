@@ -4,7 +4,7 @@
  * (the foreground window, activations refused); and the content policy
  * violations a run reports, by scene.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../invoke';
 import { foregroundProblem } from './input';
 
 export interface SceneResult {

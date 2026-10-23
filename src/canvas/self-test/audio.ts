@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import { foreground, Input } from '../../harness/input';
 import { listen } from '@tauri-apps/api/event';
 import { AudioPages, followMute } from '../../audio/pages';

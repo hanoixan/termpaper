@@ -3,7 +3,7 @@
  * tries every way a frame could call one, and the command's effect is
  * looked for afterwards.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { Checks, Ctx, openWindow, writeFile } from '../app';
 import { evalIn } from '../../harness/input';

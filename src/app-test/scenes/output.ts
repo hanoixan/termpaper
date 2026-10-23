@@ -10,7 +10,7 @@ import { MAX_LIVE_CONTEXTS } from '../../pane-renderer';
 import { centerOf } from '../../harness/events';
 import { show, SW } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import { Checks, Ctx, MAIN_BOUNDS, newTab, split, writeFile } from '../app';
 
 const FLOOD = 'python -u -c "while 1: print(\'y\' * 79)"';
