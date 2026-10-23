@@ -1,0 +1,46 @@
+/*
+ * Termpaper's palette and shared values, as custom properties. One token per
+ * colour in use, each with its exact value: two colours that are close stay
+ * two tokens.
+ */
+:root {
+  /* Backgrounds, darkest last */
+  --tp-base: #1e1e2e;
+  --tp-mantle: #181825;
+  --tp-crust: #11111b;
+  /* Raised surfaces: controls, borders, hovers */
+  --tp-surface0: #313244;
+  --tp-surface1: #45475a;
+  --tp-row-hover: #262637;
+  /* Text, dimmest first */
+  --tp-overlay0: #6c7086;
+  --tp-subtext0: #a6adc8;
+  --tp-subtext1: #bac2de;
+  --tp-text: #cdd6f4;
+  /* Accents */
+  --tp-blue: #89b4fa;
+  --tp-red: #f38ba8;
+  --tp-close-red: #e64553;
+  /* Translucent: focus rings and scrollbar thumbs, shadows, the dialog overlay */
+  --tp-faint: rgba(255, 255, 255, 0.15);
+  --tp-shadow-light: rgba(0, 0, 0, 0.3);
+  --tp-shadow: rgba(0, 0, 0, 0.4);
+  --tp-shadow-deep: rgba(0, 0, 0, 0.5);
+  --tp-dim: rgba(17, 17, 27, 0.6);
+  /* Activity glyphs: just now, and faded (pane-header.ts, tab-manager.ts) */
+  --tp-activity-bright: rgb(255, 255, 127);
+  --tp-activity-idle: rgb(127, 127, 150);
+  /* Over pages: a content item's buttons, the outline of a pane whose page has the keyboard, the speaker icon */
+  --tp-content-button: rgba(30, 30, 46, 0.7);
+  --tp-content-button-border: rgba(205, 214, 244, 0.2);
+  --tp-page-focus: rgba(137, 180, 250, 0.9);
+  --tp-speaker: rgba(30, 30, 46, 0.85);
+  /* The selection cursor and a rectangle selection (selection-cursor.ts) */
+  --tp-selection-cursor: yellow;
+  --tp-selection-rect: rgba(255, 255, 0, 0.25);
+
+  --tp-font-ui: 'Segoe UI', sans-serif;
+  --tp-font-mono: "Cascadia Code", monospace;
+  /* A divider's thickness: split-view.ts lays panes out with the same (DIVIDER_PX, tests/divider-width.test.ts). */
+  --tp-divider-width: 4px;
+}

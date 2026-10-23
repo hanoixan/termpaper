@@ -11,6 +11,23 @@ function frame(): HTMLIFrameElement {
   return f;
 }
 
+/** A tree whose one pane shows `page` as its item (or no page). */
+function treeShowing(page: HTMLIFrameElement | null): SplitViewTree {
+  const view = new SplitViewTree(document.createElement('div'), {} as never);
+  const leaf = {
+    kind: 'leaf', parent: null,
+    segmentManager: { findIframeIdByWindow: (w: Window) => (page && w === page.contentWindow ? 'item-1' : null), getVisibleIframesSorted: () => [] },
+  };
+  (view as unknown as { _root: unknown })._root = leaf;
+  return view;
+}
+
+/** The tree's own listeners go; its fake pane has nothing to close. */
+function end(view: SplitViewTree): void {
+  (view as unknown as { _root: unknown })._root = null;
+  view.dispose();
+}
+
 const navKey = (source: Window, key: string, shiftKey = false) =>
   window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_nav_key', data: { key, shiftKey } }, source }));
 
@@ -30,10 +47,10 @@ describe('page keyboard shortcuts (_nav_key) count only from the page with the k
   });
 
   it('ignores Alt+F11 from a page that does not have the keyboard', () => {
-    const view = new SplitViewTree(document.createElement('div'), {} as never);
+    const page = frame();
+    const view = treeShowing(page);
     const keys = vi.fn();
     document.addEventListener('keydown', keys);
-    const page = frame();
     navKey(page.contentWindow!, 'F11');
     expect(keys).not.toHaveBeenCalled();
     Object.defineProperty(document, 'activeElement', { value: page, configurable: true });
@@ -41,6 +58,19 @@ describe('page keyboard shortcuts (_nav_key) count only from the page with the k
     expect(keys).toHaveBeenCalledTimes(1);
     delete (document as { activeElement?: unknown }).activeElement;
     document.removeEventListener('keydown', keys);
-    void view;
+    end(view);
+  });
+
+  it('acts on Alt+F11 once, in the tab whose pane shows the page, however many tabs there are', () => {
+    const page = frame();
+    const trees = [treeShowing(null), treeShowing(page), treeShowing(null)];
+    const keys = vi.fn();
+    document.addEventListener('keydown', keys);
+    Object.defineProperty(document, 'activeElement', { value: page, configurable: true });
+    navKey(page.contentWindow!, 'F11');
+    expect(keys).toHaveBeenCalledTimes(1);
+    delete (document as { activeElement?: unknown }).activeElement;
+    document.removeEventListener('keydown', keys);
+    for (const t of trees) end(t);
   });
 });

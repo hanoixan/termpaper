@@ -88,8 +88,8 @@ interface Capture {
 
 const ROUTED = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerenter', 'pointerleave', 'wheel', 'lostpointercapture'] as const;
 
-/** Shown on the pane while one of its pages has the keyboard (spec 3.3). */
-const FOCUS_OUTLINE = '1px solid rgba(137, 180, 250, 0.9)';
+/** The pane's outline while one of its pages has the keyboard (spec 3.3; src/styles/panes.css). */
+const PAGE_FOCUSED = 'termpaper-page-focused';
 
 /** The mouse events a browser fires alongside pointer events, which xterm selects, reports motion and hovers links with. */
 const COMPAT = ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu'] as const;
@@ -419,8 +419,7 @@ export class InputRouter {
       shown.observe(this.screen);
     }
     this.focused = { record, page: record.page, element, onBlur, shown };
-    this.screen.style.outline = FOCUS_OUTLINE;
-    this.screen.style.outlineOffset = '-1px';
+    this.screen.classList.add(PAGE_FOCUSED);
   }
 
   private endFocus(): void {
@@ -429,8 +428,7 @@ export class InputRouter {
     this.focused = null;
     focused.element.removeEventListener('blur', focused.onBlur);
     focused.shown?.disconnect();
-    this.screen.style.outline = '';
-    this.screen.style.outlineOffset = '';
+    this.screen.classList.remove(PAGE_FOCUSED);
   }
 
   /** End the capture where the page last saw the pointer: a pointercancel at the last point delivered. */

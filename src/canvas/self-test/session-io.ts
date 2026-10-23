@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Terminal } from '@xterm/xterm';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { PaneInput, sessionInput } from '../../input-progress';
 import type { Progress } from '../../input-progress';
 import { show, SW } from '../../harness/input';

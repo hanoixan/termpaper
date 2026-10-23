@@ -43,7 +43,7 @@ input, textarea, [contenteditable="true"] { user-select: text; -webkit-user-sele
 img, a { -webkit-user-drag: none; }
 button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: none; }
 ::-webkit-scrollbar { width: 7px; height: 7px; }
-::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: var(--tp-faint); border-radius: 4px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 `;
 

@@ -1,0 +1,42 @@
+/* The bar at the top of each pane (pane-header.ts). */
+
+/* Pane bar: title and activity at the top of each pane */
+.pane-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  overflow: hidden;
+  background: var(--tp-mantle);
+  border-bottom: 1px solid var(--tp-surface0);
+  box-sizing: border-box;
+  color: var(--tp-subtext0);
+  font-family: var(--tp-font-ui);
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  cursor: default;
+}
+.split-view-leaf-focused > .pane-header { color: var(--tp-text); background: var(--tp-base); }
+.pane-header-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane-header-activity { flex-shrink: 0; color: var(--tp-activity-idle); }
+.pane-header-activity-fade { animation: pane-activity-fade 30s linear forwards; }
+@keyframes pane-activity-fade {
+  from { color: var(--tp-activity-bright); }
+  to { color: var(--tp-activity-idle); }
+}
+/* Too short for text: just a line */
+.pane-header-bare { padding: 0; border-bottom: none; background: var(--tp-surface0); }
+.pane-header-bare > * { display: none; }
+/* Hover-only: overlays the top of the pane, so the terminal doesn't resize */
+.pane-header-hover {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.split-view-leaf:hover > .pane-header-hover { opacity: 1; }

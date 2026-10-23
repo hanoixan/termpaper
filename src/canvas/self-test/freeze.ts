@@ -1,7 +1,7 @@
 import { pageRender } from '../../freeze/page-render';
 import { CAPTURE_CLASS, ScreenCapture } from '../../freeze/screen-capture';
 import type { Still } from '../../freeze/still';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { makeTestPane, TestPane } from './pane';
 import { rendererCanvas } from './pixels';
 import videoBase64 from './media/test-video.b64?raw';

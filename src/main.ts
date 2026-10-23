@@ -7,7 +7,6 @@ import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getS
 import { applyTerminalPadding, fontStack, paneFontSize } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
-import type { Settings } from './settings';
 import { applyPaneHeaderSettings } from './pane-header';
 import {
   WindowSession, deletePreset, deleteTemplate, listPresets, listTemplates, openPresetWindow, openTemplateTab,
@@ -55,9 +54,7 @@ async function main() {
   const tabManager = new TabManager(root, tabBar);
 
   // Settings panel
-  const settingsPanel = new SettingsPanel((key, value) => {
-    updateSetting(key as keyof Settings, value);
-  });
+  const settingsPanel = new SettingsPanel(updateSetting);
   document.body.appendChild(settingsPanel.element);
   settingsPanel.loadValues(getSettings());
 

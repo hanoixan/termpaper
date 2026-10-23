@@ -5,7 +5,7 @@
  */
 
 import type { PaneLayout } from './layout';
-import type { SpawnedSession } from './split-view';
+import type { SpawnedSession } from './session';
 
 /** Why a pane's shell did not start. */
 export interface SpawnFailure {

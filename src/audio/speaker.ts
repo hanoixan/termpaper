@@ -41,11 +41,8 @@ export class SpeakerIcon {
     el.className = 'termpaper-speaker';
     el.textContent = '\u{1F50A}';
     el.setAttribute('aria-hidden', 'true');
-    Object.assign(el.style, {
-      position: 'fixed', display: 'none', width: `${ICON_SIZE}px`, height: `${ICON_SIZE}px`,
-      lineHeight: `${ICON_SIZE}px`, textAlign: 'center', fontSize: '15px', borderRadius: '50%',
-      background: 'rgba(30, 30, 46, 0.85)', pointerEvents: 'none', zIndex: '2147483647', transition: 'opacity 0.3s',
-    });
+    // Its look, ICON_SIZE square, and pointer-events: none: src/styles/panes.css (.termpaper-speaker).
+    el.style.display = 'none';
     doc.body.appendChild(el);
     this.element = el;
   }

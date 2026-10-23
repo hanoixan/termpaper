@@ -1,7 +1,7 @@
 import { Terminal } from '@xterm/xterm';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { nextFrames, readCanvasPixels, rendererCanvas } from './pixels';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 
 /** Make a terminal with the vendored WebGL renderer, keeping its drawing buffer for readback. */
 export function makeTestTerminal(cols = 80, rows = 24): { terminal: Terminal; webgl: WebglAddon; host: HTMLElement } {

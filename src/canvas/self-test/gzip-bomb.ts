@@ -1,4 +1,4 @@
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { base64, makeTestPane, PART } from './pane';
 import { isBackground } from './seams';
 

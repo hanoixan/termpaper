@@ -50,7 +50,7 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
     initialCommand: opts.command ?? null,
     fontOffset: 0,
     outputSinceSnapshot: false,
-    titleDisposables: [],
+    disposables: [],
     renderer: { release: vi.fn(), restore: vi.fn(), setTransparentBackground: vi.fn(), setTextureProvider: vi.fn(), dispose: vi.fn() },
     written,
     opts,
@@ -81,14 +81,14 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
       foregroundChanged: vi.fn(),
       pages: { refresh: vi.fn() },
     },
-    processOutput: vi.fn(),
     startOutput: vi.fn(),
-    stopOutput: vi.fn(),
-    disposeDprWatch: () => {},
     selectionCursor: { dispose: () => {} },
     miniSplit: { dispose: () => {}, update: () => {} },
     segmentManager: { dispose: () => {} },
   } as unknown as FakeLeaf;
+  // Released as a real pane's are (disposeLeafParts), in the same order.
+  const parts = leaf as unknown as Record<'protocol' | 'selectionCursor' | 'miniSplit' | 'segmentManager' | 'terminal', { dispose(): void }>;
+  leaf.disposables.push(parts.protocol, parts.selectionCursor, parts.miniSplit, parts.segmentManager, parts.terminal);
   made.push(leaf);
   return leaf;
 }

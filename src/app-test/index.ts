@@ -27,6 +27,7 @@ import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, shorter
 import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop } from './scenes/content';
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
 import { consentCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
+import { uiSnapshots } from './scenes/snapshots';
 
 export { installProbe } from './probe';
 
@@ -40,6 +41,9 @@ interface AppScene {
 
 /** The scenes, in order. Each starts from one window with one fresh cmd.exe tab, and is reset after. */
 export const APP_SCENES: AppScene[] = [
+  // Opt-in (a snapshot folder: scripts/self-test.ps1 -Snapshots <folder>). First, so it starts from the
+  // same state whether it runs alone or with the others.
+  { name: 'uiSnapshots', run: uiSnapshots, timeoutMs: 300000 },
   { name: 'frameCannotInvoke', run: frameCannotInvoke },
   { name: 'typingInShell', run: typingInShell },
   { name: 'tabClicks', run: tabClicks, timeoutMs: 60000 },

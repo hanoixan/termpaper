@@ -3,7 +3,7 @@
  * page, as the programs send it, into a real canvas, and checks what reaches the screen.
  */
 import { blobHash } from '../blob-cache';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { makeTestPane, TestPane } from './pane';
 import bannerPage from '../../../examples/pages/banner.html?raw';
 import playerPage from '../../../examples/pages/player.html?raw';

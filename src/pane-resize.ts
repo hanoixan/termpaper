@@ -18,6 +18,9 @@ export const RESIZE_DEBOUNCE_MS = 50;
  */
 export const INPUT_HOLD_MAX_MS = 500;
 
+/** The pty's pixel size is a u16 (winsize ws_xpixel, ws_ypixel): larger sizes are sent as this. */
+export const MAX_PTY_PIXELS = 65535;
+
 export interface PtySize {
   rows: number;
   cols: number;
@@ -68,8 +71,8 @@ export function paneResizer(sessionId: string, size: () => PtySize): PaneResizer
       seq: ++seq,
       rows,
       cols,
-      pixelWidth: Math.min(pixelWidth, 65535),
-      pixelHeight: Math.min(pixelHeight, 65535),
+      pixelWidth: Math.min(pixelWidth, MAX_PTY_PIXELS),
+      pixelHeight: Math.min(pixelHeight, MAX_PTY_PIXELS),
     }).catch((e) => console.warn('[RESIZE] resize_pty failed:', e));
   const send = () => {
     cancel();

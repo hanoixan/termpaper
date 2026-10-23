@@ -1,4 +1,4 @@
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { nextFrames, readCanvasPixels, rendererCanvas } from './pixels';
 import { makeTestTerminal, write } from './smoke';
 

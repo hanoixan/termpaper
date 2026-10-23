@@ -145,6 +145,33 @@ export interface OutputStream {
   readonly ended: Promise<void>;
 }
 
+/**
+ * A pane's output, started through a channel of its own, and again through a
+ * new one for a session taken back after a tear-off that did not happen (the
+ * one before still delivers what was on its way); disposed with the pane.
+ */
+export function paneOutput(sessionId: string, sink: OutputSink): { start(): void; dispose(): void } {
+  let stream: OutputStream | null = null;
+  /** Streams replaced by a newer one, still delivering what was on its way. */
+  const retired = new Set<OutputStream>();
+  return {
+    start: () => {
+      // Taken back before its held mark came: what was on its way still arrives.
+      const previous = stream;
+      if (previous) {
+        previous.retire();
+        retired.add(previous);
+        void previous.ended.then(() => retired.delete(previous));
+      }
+      stream = startOutput(sessionId, sink, previous?.ended);
+    },
+    dispose: () => {
+      stream?.dispose();
+      for (const s of retired) s.dispose();
+    },
+  };
+}
+
 /** How long a new channel holds its output for a retired one to end (see `startOutput`). */
 export const RETIRED_WAIT_MS = 2000;
 

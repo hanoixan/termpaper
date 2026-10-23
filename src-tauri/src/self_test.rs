@@ -407,6 +407,47 @@ pub fn selftest_write_file(app: tauri::AppHandle, name: String, base64: String) 
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// The folders of the snapshot folder (TERMPAPER_SELFTEST_SNAPSHOTS) a scene may use: the screenshots it
+/// compares against, those it took, and where they differ.
+pub fn snapshot_folder_allowed(folder: &str) -> bool {
+    matches!(folder, "baseline" | "current" | "diff")
+}
+
+/// A file of the snapshot folder that scripts/self-test.ps1 names (TERMPAPER_SELFTEST_SNAPSHOTS), in one of
+/// its folders (`snapshot_folder_allowed`): read (its contents as base64, or null if there is none), written
+/// from `base64`, or removed. Errs when the run was given no snapshot folder.
+#[tauri::command]
+pub fn selftest_snapshot(app: tauri::AppHandle, action: String, folder: String, name: String, base64: Option<String>) -> Result<Option<String>, String> {
+    use base64::Engine;
+    require(&launch(&app))?;
+    if !snapshot_folder_allowed(&folder) || !plain_file_name(&name) {
+        return Err(format!("not a snapshot file: {folder}/{name}"));
+    }
+    let root = std::env::var("TERMPAPER_SELFTEST_SNAPSHOTS").ok().filter(|r| !r.trim().is_empty()).ok_or("no snapshot folder")?;
+    let dir = PathBuf::from(root.trim()).join(&folder);
+    let path = dir.join(&name);
+    match action.as_str() {
+        "read" => match std::fs::read(&path) {
+            Ok(bytes) => Ok(Some(base64::engine::general_purpose::STANDARD.encode(bytes))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        },
+        "write" => {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(base64.unwrap_or_default().as_bytes()).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(None)
+        }
+        "remove" => {
+            if path.is_file() {
+                std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            Ok(None)
+        }
+        _ => Err(format!("no snapshot action {action}")),
+    }
+}
+
 /// Whether a scene may read environment variable `name`: only the self-test's own (TERMPAPER_SELFTEST_*).
 pub fn env_allowed(name: &str) -> bool {
     name.starts_with("TERMPAPER_SELFTEST_") && name.len() > "TERMPAPER_SELFTEST_".len()
@@ -529,6 +570,16 @@ mod tests {
         }
         for bad in ["", "..", ".hidden", "a/b", "a\\b", "C:x", "x y", &"n".repeat(65)] {
             assert!(!plain_file_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn scenes_use_only_the_snapshot_folders() {
+        for ok in ["baseline", "current", "diff"] {
+            assert!(snapshot_folder_allowed(ok), "{ok}");
+        }
+        for bad in ["", ".", "..", "base", "baseline/..", "C:\\"] {
+            assert!(!snapshot_folder_allowed(bad), "{bad}");
         }
     }
 

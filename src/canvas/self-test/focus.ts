@@ -1,5 +1,5 @@
 import { blockedFrameFocus, POLL_MS } from '../../frame-focus';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { makeTestPane } from './pane';
 
 /** Focuses an element of its own at load, a little later, and when told: as a page posing as a prompt would. */

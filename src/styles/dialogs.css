@@ -1,0 +1,166 @@
+/* Dialogs: Pane settings, the start-up dialogs, the preset name box, and saved entries in the shell list. */
+
+/* Pane settings */
+.pane-config {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(340px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 8px 14px 12px;
+  background: var(--tp-base);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px var(--tp-shadow-deep);
+  z-index: 60;
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: 12px;
+}
+.pane-config-title { color: var(--tp-overlay0); font-size: 11px; padding-bottom: 6px; }
+.pane-config-row { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; color: var(--tp-subtext0); }
+.pane-config-row input, .pane-config-row select {
+  background: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  padding: 3px 6px;
+  font-size: 12px;
+  font-family: inherit;
+}
+.pane-config-note { color: var(--tp-overlay0); font-size: 11px; padding: 6px 0 8px; }
+.pane-config-done {
+  float: right;
+  background: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  padding: 3px 14px;
+  cursor: pointer;
+}
+.pane-config-done:hover { background: var(--tp-surface1); }
+
+/* Start-up dialog: which saved windows to restore */
+.restore-dialog-overlay {
+  position: fixed;
+  inset: 36px 0 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--tp-dim);
+  z-index: 100;
+}
+.restore-dialog {
+  width: min(460px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 10px 14px 12px;
+  background: var(--tp-base);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px var(--tp-shadow-deep);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: 12px;
+}
+.restore-dialog-title { font-size: 13px; padding-bottom: 2px; }
+.restore-dialog-note { color: var(--tp-overlay0); font-size: 11px; padding-bottom: 8px; }
+.restore-dialog-list { overflow-y: auto; min-height: 0; }
+.restore-dialog-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 4px;
+  border-top: 1px solid var(--tp-surface0);
+  cursor: pointer;
+}
+.restore-dialog-row:hover { background: var(--tp-row-hover); }
+.restore-dialog-row input { margin: 3px 0 0; accent-color: var(--tp-blue); }
+.restore-dialog-body { min-width: 0; flex: 1; }
+.restore-dialog-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.restore-dialog-tab {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--tp-surface0);
+  color: var(--tp-subtext0);
+}
+.restore-dialog-tab.active { color: var(--tp-text); background: var(--tp-surface1); }
+.restore-dialog-meta { color: var(--tp-overlay0); font-size: 11px; padding-top: 3px; }
+.restore-dialog-buttons { display: flex; justify-content: flex-end; padding-top: 10px; }
+.restore-dialog-ok {
+  background: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  padding: 3px 18px;
+  cursor: pointer;
+}
+.restore-dialog-ok:hover, .restore-dialog-ok:focus-visible { background: var(--tp-surface1); }
+.restore-dialog-choices { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; }
+.restore-dialog-choice { display: flex; align-items: center; gap: 12px; }
+.restore-dialog-button {
+  min-width: 190px;
+  text-align: left;
+  background: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  padding: 5px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  align-self: flex-start;
+}
+.restore-dialog-button:hover, .restore-dialog-button:focus-visible { background: var(--tp-surface1); }
+.restore-dialog-clear { display: flex; align-items: center; gap: 5px; color: var(--tp-subtext0); cursor: pointer; }
+.restore-dialog-clear input { margin: 0; accent-color: var(--tp-blue); }
+
+/* Preset name box and dropdown entries */
+.preset-name-box {
+  position: fixed;
+  z-index: 200;
+  width: 220px;
+  padding: 8px;
+  background: var(--tp-base);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px var(--tp-shadow-deep);
+  font-family: var(--tp-font-ui);
+  font-size: 12px;
+}
+.preset-name-box input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  padding: 4px 6px;
+  font-size: 12px;
+  outline: none;
+}
+.preset-name-hint { color: var(--tp-overlay0); font-size: 11px; padding-top: 4px; }
+.preset-name-error input { border-color: var(--tp-red); }
+.preset-name-error .preset-name-hint { color: var(--tp-red); }
+.dropdown-section {
+  padding: 6px 14px 2px;
+  border-top: 1px solid var(--tp-surface0);
+  margin-top: 4px;
+  color: var(--tp-overlay0);
+  font-family: var(--tp-font-ui);
+  font-size: 11px;
+}
+#titlebar-new-dropdown:not([data-mode="window"]) .preset-only { display: none; }
+.preset-item { display: flex; align-items: center; gap: 8px; }
+.preset-item > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preset-delete { color: var(--tp-overlay0); padding: 0 2px; border-radius: 3px; }
+.preset-delete:hover { color: var(--tp-red); background: var(--tp-surface1); }
