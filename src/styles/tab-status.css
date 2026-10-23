@@ -1,0 +1,25 @@
+/* A tab's bell and activity glyph. */
+
+/* Tab status indicators */
+.tab-status {
+  flex-shrink: 0;
+  font-size: 0.9em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.tab-activity, .tab-bell {
+  display: inline-block;
+  width: 1em;
+  text-align: center;
+}
+.tab-bell {
+  filter: grayscale(1);
+}
+
+@keyframes bell-fade {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.tab-bell-fade {
+  animation: bell-fade 2s ease-out forwards;
+}

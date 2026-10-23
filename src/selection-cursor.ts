@@ -39,7 +39,7 @@ export class SelectionCursor {
     this._screenEl = screen;
     if (screen) {
       const el = document.createElement('div');
-      el.style.cssText = 'position:absolute;box-sizing:border-box;border:2px solid yellow;pointer-events:none;z-index:15;';
+      el.className = 'selection-cursor';
       screen.appendChild(el);
       this._overlayEl = el;
     }
@@ -366,7 +366,7 @@ export class SelectionCursor {
       if (viewportRow < 0 || viewportRow > vpBottom - vpTop) continue;
 
       const el = document.createElement('div');
-      el.style.cssText = 'position:absolute;background:rgba(255,255,0,0.25);pointer-events:none;z-index:14;';
+      el.className = 'selection-rect';
       el.style.left = `${minCol * dims.width}px`;
       el.style.top = `${viewportRow * dims.height}px`;
       el.style.width = `${(maxCol - minCol + 1) * dims.width}px`;

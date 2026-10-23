@@ -53,11 +53,11 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
   tabEl.dataset.tabId = tabId;
 
   const tabTextWrap = document.createElement('div');
-  tabTextWrap.style.cssText = 'flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: center; line-height: 1.2;';
+  tabTextWrap.className = 'tab-text';
 
   const tabShellLabel = document.createElement('span');
   tabShellLabel.textContent = shellName;
-  tabShellLabel.style.cssText = 'flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9em; opacity: 0.5;';
+  tabShellLabel.className = 'tab-shell';
 
   const activityEl = document.createElement('span');
   activityEl.className = 'tab-activity';
@@ -78,13 +78,13 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
   if (!getSettings().showTabActivity) statusContainer.style.display = 'none';
 
   const shellRow = document.createElement('div');
-  shellRow.style.cssText = 'display: flex; overflow: hidden;';
+  shellRow.className = 'tab-shell-row';
   shellRow.appendChild(tabShellLabel);
   shellRow.appendChild(statusContainer);
 
   const tabLabel = document.createElement('span');
   tabLabel.textContent = shellName;
-  tabLabel.style.cssText = 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
+  tabLabel.className = 'tab-title';
 
   tabTextWrap.appendChild(shellRow);
   tabTextWrap.appendChild(tabLabel);
@@ -432,9 +432,8 @@ export class TabManager {
     const tabId = `tab-${crypto.randomUUID()}`;
     // Create container div (hidden initially)
     const container = document.createElement('div');
+    container.className = 'tab-content';
     container.style.display = 'none';
-    container.style.width = '100%';
-    container.style.height = '100%';
     this.root.appendChild(container);
 
     const viewTree = new SplitViewTree(container, this.treeCallbacks(tabId));

@@ -1,0 +1,112 @@
+/* Panes: splits, dividers, the focused pane, the mini split, the input strip. */
+
+/* Split view layout */
+.split-container {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.split-container.vertical { flex-direction: row; }
+.split-container.horizontal { flex-direction: column; }
+
+.split-divider {
+  flex: 0 0 var(--tp-divider-width);
+  background: var(--tp-surface0);
+  transition: background 0.15s;
+  z-index: 5;
+}
+.split-divider.vertical { cursor: col-resize; }
+.split-divider.horizontal { cursor: row-resize; }
+.split-divider:hover { background: var(--tp-blue); }
+
+.split-view-leaf {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Focused iframe highlight */
+.termpaper-iframe-focused {
+  outline: 2px dotted var(--tp-faint);
+  outline-offset: -2px;
+}
+
+/* Focused pane highlight */
+.split-view-leaf {
+  position: relative;
+}
+/* Live strip over the bottom of a scrolled-back pane (mini-split.ts). */
+.mini-split {
+  position: absolute;
+  z-index: 20;
+  overflow: hidden;
+  box-shadow: 0 -2px 0 var(--tp-blue);
+}
+.mini-split-inner {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.split-view-leaf-focused::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border: 2px dotted var(--tp-faint);
+  pointer-events: none;
+  z-index: 50;
+}
+
+/* How far a pane's paste has got, over its bottom (input-progress.ts). */
+.input-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  padding: 4px 8px;
+  background: var(--tp-surface0);
+  color: var(--tp-text);
+  font: 12px var(--tp-font-ui);
+}
+.input-progress-error { color: var(--tp-red); }
+
+/* Asks whether a program may show content in the pane (consent-prompt.ts). */
+.consent-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--tp-surface0);
+  color: var(--tp-text);
+  font: 12px system-ui, sans-serif;
+}
+.consent-bar-text { flex: 1; }
+
+/* The selection cursor and a rectangle selection's rows (selection-cursor.ts). */
+.selection-cursor {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--tp-selection-cursor);
+  pointer-events: none;
+  z-index: 15;
+}
+.selection-rect {
+  position: absolute;
+  background: var(--tp-selection-rect);
+  pointer-events: none;
+  z-index: 14;
+}

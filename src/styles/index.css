@@ -1,0 +1,10 @@
+/* Termpaper's own styles, in cascade order (index.html links this file). */
+@import './tokens.css';
+@import './base.css';
+@import './titlebar.css';
+@import './panes.css';
+@import './menus.css';
+@import './pane-header.css';
+@import './dialogs.css';
+@import './tab-status.css';
+@import './settings.css';

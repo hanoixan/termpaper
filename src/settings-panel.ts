@@ -25,33 +25,19 @@ export class SettingsPanel {
   constructor(onChanged: SettingChanged) {
     this.onChanged = onChanged;
     this.el = document.createElement('div');
-    this.el.style.cssText = `
-      position: fixed; top: 36px; right: -280px; width: 280px; height: calc(100vh - 36px);
-      background: #181825; border-left: 1px solid #313244; z-index: 50;
-      transition: right 0.2s ease; overflow-y: auto; font-family: 'Segoe UI', sans-serif;
-      color: #cdd6f4; font-size: 12px;
-    `;
+    this.el.className = 'settings-panel';
 
     // Header
     const header = document.createElement('div');
-    header.style.cssText = `
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 12px; border-bottom: 1px solid #313244;
-    `;
+    header.className = 'settings-header';
 
     const title = document.createElement('span');
     title.textContent = 'Settings';
-    title.style.cssText = 'font-size: 14px; font-weight: 600; color: #cdd6f4;';
+    title.className = 'settings-title';
 
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '\u00d7';
-    closeBtn.style.cssText = `
-      background: transparent; border: none; color: #6c7086; font-size: 18px;
-      cursor: pointer; width: 24px; height: 24px; display: flex; align-items: center;
-      justify-content: center; border-radius: 4px; transition: background 0.1s, color 0.1s;
-    `;
-    closeBtn.addEventListener('mouseenter', () => { closeBtn.style.background = '#313244'; closeBtn.style.color = '#cdd6f4'; });
-    closeBtn.addEventListener('mouseleave', () => { closeBtn.style.background = 'transparent'; closeBtn.style.color = '#6c7086'; });
+    closeBtn.className = 'settings-close';
     closeBtn.addEventListener('click', () => this.close());
 
     header.appendChild(title);
@@ -59,7 +45,7 @@ export class SettingsPanel {
     this.el.appendChild(header);
 
     const body = document.createElement('div');
-    body.style.cssText = 'padding: 8px 12px;';
+    body.className = 'settings-body';
 
     this.addCheckbox(body, 'windowAudioStartsMuted', 'Window Audio Starts Muted', false);
     this.addCheckbox(body, 'restoreSession', 'Restore windows and panes on start', false);
@@ -145,12 +131,12 @@ export class SettingsPanel {
   /** Installed monospace fonts, each listed in its own face; applied as soon as it is selected. */
   private addFontSelect(parent: HTMLElement): void {
     const row = document.createElement('div');
-    row.style.cssText = 'display: flex; align-items: center; gap: 8px; padding: 6px 0;';
+    row.className = 'settings-row';
     const lbl = document.createElement('span');
     lbl.textContent = 'Font';
-    lbl.style.cssText = 'color: #a6adc8; flex: 1;';
+    lbl.className = 'settings-label settings-label-wide';
     const select = document.createElement('select');
-    select.style.cssText = 'background: #313244; border: 1px solid #45475a; color: #cdd6f4; border-radius: 4px; padding: 2px 6px; font-size: 12px; cursor: pointer; max-width: 150px;';
+    select.className = 'settings-select settings-font-select';
     const apply = () => this.onChanged('fontFamily', select.value);
     select.addEventListener('input', apply);
     select.addEventListener('change', apply);
@@ -184,14 +170,14 @@ export class SettingsPanel {
   private addFontPreview(parent: HTMLElement): void {
     const preview = document.createElement('div');
     preview.textContent = 'The quick brown fox 0O 1lI {}[] => !=';
-    preview.style.cssText = 'padding: 6px 8px; margin: 2px 0 6px; background: #11111b; border-radius: 4px; color: #cdd6f4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
+    preview.className = 'settings-font-preview';
     this.fontPreview = preview;
     parent.appendChild(preview);
   }
 
   private addSeparator(parent: HTMLElement): void {
     const sep = document.createElement('div');
-    sep.style.cssText = 'height: 1px; background: #313244; margin: 8px 0;';
+    sep.className = 'settings-separator';
     parent.appendChild(sep);
   }
 
@@ -199,23 +185,23 @@ export class SettingsPanel {
   private addHint(parent: HTMLElement, text: string): void {
     const hint = document.createElement('div');
     hint.textContent = text;
-    hint.style.cssText = 'font-size: 11px; line-height: 1.35; color: #6c7086; padding: 0 0 6px 24px;';
+    hint.className = 'settings-hint';
     parent.appendChild(hint);
   }
 
   private addCheckbox(parent: HTMLElement, key: KeysOf<boolean>, label: string, disabled: boolean): void {
     const row = document.createElement('div');
-    row.style.cssText = 'display: flex; align-items: center; gap: 8px; padding: 6px 0;';
+    row.className = 'settings-row';
 
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.disabled = disabled;
-    input.style.cssText = disabled ? 'opacity: 0.4; cursor: not-allowed;' : 'cursor: pointer;';
+    input.className = 'settings-checkbox';
     this.controls[key] = input;
 
     const lbl = document.createElement('span');
     lbl.textContent = label;
-    lbl.style.cssText = disabled ? 'opacity: 0.4;' : '';
+    if (disabled) lbl.className = 'settings-dimmed';
 
     row.appendChild(input);
     row.appendChild(lbl);
@@ -223,10 +209,7 @@ export class SettingsPanel {
     if (disabled) {
       const badge = document.createElement('span');
       badge.textContent = 'Coming soon';
-      badge.style.cssText = `
-        font-size: 10px; color: #6c7086; background: #313244; padding: 1px 6px;
-        border-radius: 3px; margin-left: auto;
-      `;
+      badge.className = 'settings-badge';
       row.appendChild(badge);
     }
 
@@ -249,18 +232,19 @@ export class SettingsPanel {
     indent?: number,
   ): HTMLElement {
     const row = document.createElement('div');
-    row.style.cssText = `padding: 6px 0;${indent ? ` padding-left: ${indent}px;` : ''}`;
+    row.className = 'settings-block';
+    if (indent) row.style.paddingLeft = `${indent}px`;
 
     const labelRow = document.createElement('div');
-    labelRow.style.cssText = 'display: flex; justify-content: space-between; margin-bottom: 4px;';
+    labelRow.className = 'settings-slider-labels';
 
     const lbl = document.createElement('span');
     lbl.textContent = label;
-    lbl.style.cssText = 'color: #a6adc8;';
+    lbl.className = 'settings-label';
 
     const val = document.createElement('span');
     val.textContent = formatValue(min);
-    val.style.cssText = 'color: #6c7086;';
+    val.className = 'settings-value';
     this.labels[key] = val;
 
     labelRow.appendChild(lbl);
@@ -271,7 +255,7 @@ export class SettingsPanel {
     input.min = String(min);
     input.max = String(max);
     input.step = String(step);
-    input.style.cssText = 'width: 100%; accent-color: #89b4fa; cursor: pointer;';
+    input.className = 'settings-slider';
     this.controls[key] = input;
 
     input.addEventListener('input', () => {
@@ -289,22 +273,19 @@ export class SettingsPanel {
 
   private addColorPicker(parent: HTMLElement, key: KeysOf<string>, label: string): void {
     const row = document.createElement('div');
-    row.style.cssText = 'display: flex; align-items: center; gap: 8px; padding: 6px 0;';
+    row.className = 'settings-row';
 
     const lbl = document.createElement('span');
     lbl.textContent = label;
-    lbl.style.cssText = 'color: #a6adc8; flex: 1;';
+    lbl.className = 'settings-label settings-label-wide';
 
     const hexLabel = document.createElement('span');
-    hexLabel.style.cssText = 'color: #6c7086; font-family: "Cascadia Code", monospace; font-size: 11px;';
+    hexLabel.className = 'settings-mono';
     this.labels[key] = hexLabel;
 
     const input = document.createElement('input');
     input.type = 'color';
-    input.style.cssText = `
-      width: 28px; height: 28px; border: 1px solid #313244; border-radius: 4px;
-      background: transparent; cursor: pointer; padding: 0;
-    `;
+    input.className = 'settings-color';
     this.controls[key] = input;
 
     input.addEventListener('input', () => {
@@ -320,33 +301,23 @@ export class SettingsPanel {
 
   private addFilePicker(parent: HTMLElement, key: KeysOf<string>, label: string): void {
     const row = document.createElement('div');
-    row.style.cssText = 'padding: 6px 0;';
+    row.className = 'settings-block';
 
     const lbl = document.createElement('div');
     lbl.textContent = label;
-    lbl.style.cssText = 'color: #a6adc8; margin-bottom: 4px;';
+    lbl.className = 'settings-label settings-label-above';
 
     const controlRow = document.createElement('div');
-    controlRow.style.cssText = 'display: flex; align-items: center; gap: 4px;';
+    controlRow.className = 'settings-file-row';
 
     const filenameEl = document.createElement('span');
     filenameEl.textContent = 'None';
-    filenameEl.style.cssText = `
-      flex: 1; color: #6c7086; font-family: "Cascadia Code", monospace; font-size: 11px;
-      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl;
-      text-align: left;
-    `;
+    filenameEl.className = 'settings-mono settings-filename';
     this.bgImageFilenameEl = filenameEl;
 
     const browseBtn = document.createElement('button');
     browseBtn.textContent = '...';
-    browseBtn.style.cssText = `
-      background: #313244; border: 1px solid #45475a; color: #cdd6f4; border-radius: 4px;
-      padding: 2px 8px; cursor: pointer; font-size: 11px;
-      transition: background 0.1s;
-    `;
-    browseBtn.addEventListener('mouseenter', () => { browseBtn.style.background = '#45475a'; });
-    browseBtn.addEventListener('mouseleave', () => { browseBtn.style.background = '#313244'; });
+    browseBtn.className = 'settings-button settings-browse';
     browseBtn.addEventListener('click', async () => {
       try {
         const path = await invoke<string | null>('pick_image_file');
@@ -362,13 +333,7 @@ export class SettingsPanel {
 
     const clearBtn = document.createElement('button');
     clearBtn.textContent = '\u00d7';
-    clearBtn.style.cssText = `
-      background: #313244; border: 1px solid #45475a; color: #cdd6f4; border-radius: 4px;
-      padding: 2px 6px; cursor: pointer; font-size: 14px; line-height: 1;
-      transition: background 0.1s;
-    `;
-    clearBtn.addEventListener('mouseenter', () => { clearBtn.style.background = '#45475a'; });
-    clearBtn.addEventListener('mouseleave', () => { clearBtn.style.background = '#313244'; });
+    clearBtn.className = 'settings-button settings-clear';
     clearBtn.addEventListener('click', () => {
       this.onChanged(key, '');
       this.displayFilename('');
@@ -385,12 +350,12 @@ export class SettingsPanel {
 
   private addSelect<K extends KeysOf<string>>(parent: HTMLElement, key: K, label: string, options: { value: Settings[K]; label: string }[]): void {
     const row = document.createElement('div');
-    row.style.cssText = 'display: flex; align-items: center; gap: 8px; padding: 6px 0;';
+    row.className = 'settings-row';
     const lbl = document.createElement('span');
     lbl.textContent = label;
-    lbl.style.cssText = 'color: #a6adc8; flex: 1;';
+    lbl.className = 'settings-label settings-label-wide';
     const select = document.createElement('select');
-    select.style.cssText = 'background: #313244; border: 1px solid #45475a; color: #cdd6f4; border-radius: 4px; padding: 2px 6px; font-size: 12px; cursor: pointer;';
+    select.className = 'settings-select';
     for (const opt of options) {
       const o = document.createElement('option');
       o.value = opt.value;
@@ -411,22 +376,19 @@ export class SettingsPanel {
     if (!this.bgImageFilenameEl) return;
     if (!path) {
       this.bgImageFilenameEl.textContent = 'None';
-      this.bgImageFilenameEl.style.color = '#6c7086';
     } else {
       const name = path.replace(/\\/g, '/').split('/').pop() || path;
       this.bgImageFilenameEl.textContent = name;
-      this.bgImageFilenameEl.style.color = '#cdd6f4';
     }
+    this.bgImageFilenameEl.classList.toggle('settings-filename-chosen', !!path);
   }
 
   private updateBgOpacityEnabled(hasImage: boolean): void {
     if (!this.bgOpacityRow) return;
-    this.bgOpacityRow.style.opacity = hasImage ? '1' : '0.4';
+    // Dimmed, its slider off, without an image.
+    this.bgOpacityRow.classList.toggle('settings-block-disabled', !hasImage);
     const input = this.controls.backgroundImageOpacity;
-    if (input) {
-      input.disabled = !hasImage;
-      input.style.cursor = hasImage ? 'pointer' : 'not-allowed';
-    }
+    if (input) input.disabled = !hasImage;
   }
 
   loadValues(settings: Settings): void {
@@ -499,12 +461,12 @@ export class SettingsPanel {
 
   open(): void {
     this.isOpen = true;
-    this.el.style.right = '0px';
+    this.el.classList.add('settings-panel-open');
   }
 
   close(): void {
     this.isOpen = false;
-    this.el.style.right = '-280px';
+    this.el.classList.remove('settings-panel-open');
   }
 
   toggle(): void {

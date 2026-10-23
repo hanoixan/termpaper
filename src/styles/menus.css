@@ -1,0 +1,33 @@
+/* Termpaper's menus: the pane menu, and the field menu that shares its look. */
+
+/* Split context menu */
+.split-context-menu {
+  display: none;
+  position: fixed;
+  min-width: 160px;
+  background: var(--tp-base);
+  border: 1px solid var(--tp-surface0);
+  border-radius: 6px;
+  padding: 4px 0;
+  z-index: 10000;
+  box-shadow: 0 4px 12px var(--tp-shadow);
+}
+.split-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 14px;
+  background: transparent;
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.split-menu-item:hover { background: var(--tp-surface0); }
+.split-menu-item[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.split-menu-item[aria-disabled="true"]:hover { background: transparent; }
+.split-menu-divider {
+  height: 1px;
+  background: var(--tp-surface0);
+  margin: 4px 0;
+}

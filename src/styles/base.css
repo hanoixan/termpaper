@@ -1,0 +1,9 @@
+/* Base: no margins, a transparent window (its tabs paint it), thin scrollbars. */
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; background: transparent; overflow: hidden; }
+
+/* Thinner scrollbars */
+.xterm-viewport::-webkit-scrollbar { width: 7px; }
+.xterm-viewport::-webkit-scrollbar-thumb { background: var(--tp-faint); border-radius: 4px; }
+.xterm-viewport::-webkit-scrollbar-track { background: transparent; }
