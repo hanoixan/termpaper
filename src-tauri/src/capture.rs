@@ -159,9 +159,8 @@ pub fn is_freeze_selector(selector: &str) -> bool {
 pub fn is_freeze_frame(described: &Value) -> bool {
     let node = &described["node"];
     let named = node["attributes"].as_array().is_some_and(|attributes| {
-        attributes
-            .chunks_exact(2)
-            .any(|pair| pair[0] == FREEZE_ATTR)
+        let (pairs, _) = attributes.as_chunks::<2>();
+        pairs.iter().any(|[name, _]| name == FREEZE_ATTR)
     });
     node["nodeName"] == "IFRAME" && named
 }

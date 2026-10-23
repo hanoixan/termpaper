@@ -759,8 +759,17 @@ fn close_in(sessions: &Entries, id: &str) {
 /// Ends a session taken from the map: its child first (reaped here if no
 /// waiter thread owns it), then its pseudo console, as the session drops.
 fn end(entry: Arc<Entry>) {
+    // On POSIX the child's output is read to its end, whatever the window's pace or whether anyone
+    // started reading it: on macOS a child cannot finish exiting while its terminal holds unread
+    // output (see `discard_output`).
+    #[cfg(unix)]
+    entry.owner.flow().end();
     let (child, killer) = {
         let mut session = lock(&entry.pty);
+        #[cfg(unix)]
+        if let Some(reader) = session.pending_reader.take() {
+            discard_output(reader);
+        }
         (session.child.take(), session.killer.clone())
     };
     match child {
@@ -768,6 +777,18 @@ fn end(entry: Arc<Entry>) {
         None => killer.kill(),
     }
     drop(entry);
+}
+
+/// Reads and drops a session's output nobody started reading, until it ends. On macOS a child cannot
+/// finish exiting while its terminal holds output not yet read (the echo of input it was sent, say):
+/// the kernel waits for a session leader's terminal to drain as it exits, so the child would stay
+/// half-exited and its reap would wait for ever. The read ends when the child's side closes.
+#[cfg(unix)]
+fn discard_output(mut reader: Box<dyn std::io::Read + Send>) {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
+    });
 }
 
 /// Tests that spawn shells run one at a time, so the console host a test
@@ -887,6 +908,25 @@ mod exit_tests {
             assert!(Instant::now() < deadline, "{what} not within {limit:?}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// A session closed while its reading waits for the window (which acknowledges nothing more)
+    /// still ends: on macOS its child cannot finish exiting until the output is read.
+    #[test]
+    fn a_session_closed_while_its_reading_waits_for_the_window_ends() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let s = start(if cfg!(windows) {
+            "for /L %i in () do @echo yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+        } else {
+            "yes"
+        });
+        until("reading to pause", Duration::from_secs(20), || {
+            s.out.lock().unwrap().len() >= crate::flow::OUTPUT_HIGH_WATER
+        });
+        s.manager.close("s");
+        s.exits
+            .recv_timeout(Duration::from_secs(10))
+            .expect("no exit within 10 s of the close");
     }
 
     #[test]
