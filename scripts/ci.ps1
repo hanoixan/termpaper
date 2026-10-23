@@ -3,15 +3,23 @@
 # examples' builds and their parity with the Python ones). Each step runs even when one before it
 # failed; a summary follows, and the exit status is 1 if any step failed.
 #
-#   powershell -File scripts\ci.ps1 [-NpmCi] [-Wsl] [-TargetDir <dir>]
+#   powershell -File scripts\ci.ps1 [-NpmCi] [-Wsl] [-Mac] [-TargetDir <dir>]
 #
 # -NpmCi reinstalls node_modules first (npm ci). -Wsl also runs the Linux checks in WSL
-# (scripts/ci-wsl.sh), after building the frontend here for it: WSL has no Node. macOS is not
-# checked: its crates need Apple's SDK to build (reference/designs/sub-project-d-backlog.md).
+# (scripts/ci-wsl.sh), after building the frontend here for it: WSL has no Node. -Mac pushes the
+# current branch's commits (what is committed, not the working tree) to a checkout on a Mac, checks
+# that branch out there (tracked files only, by force) and runs scripts/ci-mac.sh over SSH; it
+# launches no window there. -MacHost, -MacKey and -MacRepo say which Mac, which SSH key and which
+# checkout (relative to the home folder); that checkout must accept pushes to its checked-out branch
+# (git config receive.denyCurrentBranch updateInstead).
 # -TargetDir is CARGO_TARGET_DIR for the Rust steps (by default the one set, else src-tauri\target).
 param(
   [switch]$NpmCi,
   [switch]$Wsl,
+  [switch]$Mac,
+  [string]$MacHost = 'user@copland',
+  [string]$MacKey = (Join-Path $HOME '.ssh\id_ed25519'),
+  [string]$MacRepo = 'Projects/github/Termpaper',
   [string]$TargetDir = $env:CARGO_TARGET_DIR
 )
 $ErrorActionPreference = 'Continue'
@@ -74,6 +82,18 @@ try {
     Step 'Linux checks in WSL (scripts/ci-wsl.sh)' {
       $wslRepo = (wsl -- wslpath -a ($repo -replace '\\', '/')).Trim()
       wsl -- bash "$wslRepo/scripts/ci-wsl.sh"
+    }
+  }
+
+  if ($Mac) {
+    $sshKey = $MacKey -replace '\\', '/'
+    $branch = (git rev-parse --abbrev-ref HEAD).Trim()
+    Step "push $branch to the Mac ($MacHost)" {
+      $env:GIT_SSH_COMMAND = "ssh -i `"$sshKey`" -o IdentitiesOnly=yes -o BatchMode=yes"
+      try { git push --force "${MacHost}:$MacRepo" "${branch}:${branch}" } finally { Remove-Item Env:GIT_SSH_COMMAND }
+    }
+    Step 'macOS checks on the Mac (scripts/ci-mac.sh)' {
+      ssh -i $sshKey -o IdentitiesOnly=yes -o BatchMode=yes $MacHost "cd '$MacRepo' && git checkout -f -q '$branch' && bash scripts/ci-mac.sh"
     }
   }
 } finally {
