@@ -23,7 +23,7 @@ import type { SceneResult } from '../../harness/runner';
 import { cdp } from '../../harness/input';
 import type { Point } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, examples, newTab, sleep, split } from '../app';
+import { Checks, Ctx, examples, newTab, sleep, split, Win } from '../app';
 import { cellMetrics } from '../../cell-metrics';
 import { chordEvents } from '../../harness/events';
 import { frameEval, frameKeys } from '../frames';
@@ -180,6 +180,15 @@ async function settledScreenshot(): Promise<string> {
     last = next;
   }
   throw new Error('the window kept changing for 5 s');
+}
+
+/**
+ * Moves pane 0's shell into `folder` behind a fixed prompt ("C:\>") on a cleared screen, so what the
+ * screenshots show does not depend on where the repository is checked out.
+ */
+async function atFixedPrompt(w: Win, folder: string): Promise<void> {
+  await w.run(0, `cd /d "${folder}" & prompt C:\\$G & cls`);
+  await w.prompt(0);
 }
 
 /** Resolves once none of `terminals` has parsed output for `ms`. */
@@ -501,7 +510,8 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     // A line feed content item (calc.py), and its buttons shown while the mouse is over it.
     await newTab(ctx);
     const calc = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
-    await w.run(0, `python ${examples()}\\calc.py`);
+    await atFixedPrompt(w, examples());
+    await w.run(0, 'python calc.py');
     const item = await until(() => calc.container.querySelector('iframe')?.parentElement ?? null, 'a content item', 20000, 50);
     await until(() => frameEval<boolean>(null, "!!document.querySelector('.calc') || null"), 'the calculator', 10000, 100);
     await quiet([calc.terminal], 1000);
@@ -520,7 +530,8 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     // A canvas page (paint.py) with the keyboard: the pane's outline says so.
     await newTab(ctx);
     const paint = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
-    await w.run(0, `python ${examples()}\\canvas\\paint.py`);
+    await atFixedPrompt(w, `${examples()}\\canvas`);
+    await w.run(0, 'python paint.py');
     await w.waitForBuffer(0, /^\.{60}$/m, 20000);
     await until(() => paint.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50);
     const t = paint.terminal;
