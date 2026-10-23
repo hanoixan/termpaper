@@ -1,0 +1,3 @@
+# Formatting-only commits, for git blame --ignore-revs-file (or: git config blame.ignoreRevsFile .git-blame-ignore-revs)
+# cargo fmt: the Rust sources in rustfmt's default style
+77b6d83f958a9eb40e013ab1b3cfbfa616a7ca5b

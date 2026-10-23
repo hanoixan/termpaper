@@ -233,12 +233,18 @@ Termpaper itself sends the program two events: `loaded` when the page has loaded
 
 ## Running Tests
 
+`powershell -File scripts/ci.ps1` runs every check below but the self-tests, as a CI run would, and fails if any fails; `-Wsl` adds the Linux build's clippy and tests, pytest and the C checks in WSL (`scripts/ci-wsl.sh`, given the frontend built on Windows: WSL has no Node). macOS is not checked: its crates need Apple's SDK.
+
 | Suite | Command |
 |---|---|
-| TypeScript (Vitest, jsdom) | `npm test` |
-| Type check | `npx tsc --noEmit -p .` |
+| TypeScript (Vitest, jsdom; fails on console output a test does not expect) | `npm test` |
+| Type check | `npx tsc --noEmit -p .` and `npx tsc --noEmit -p tsconfig.build.json` |
+| Lint (ESLint's promise rules, knip's unused exports) | `npm run lint` |
+| Python lint | `python -m ruff check .` |
+| Rust format and lint | `cargo fmt --manifest-path src-tauri/Cargo.toml --check`, `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` |
 | Python client | `cd clients/python && python -m pytest` |
 | C client | `clients/c/tests/build.bat` (Windows) or `clients/c/tests/build.sh` |
+| C examples (build, then parity with the Python ones) | `examples/c/build.bat` or `examples/c/build.sh` |
 | Rust | `cargo test --manifest-path src-tauri/Cargo.toml` |
 | Vendored xterm (build and type check) | `npm run build:xterm` |
 | GPU self-test (after `npx tauri build --no-bundle`) | `powershell -File scripts/self-test.ps1 -Suite canvas -Exe src-tauri/target/release/termpaper.exe` |
