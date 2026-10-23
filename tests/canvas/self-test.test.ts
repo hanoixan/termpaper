@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import ts from 'typescript';
 import { runScenes, Scene, SUITES, unexpectedViolations, watchCspViolations } from '../../src/canvas/self-test/index';
 import { APP_COMMANDS, SELF_TEST_COMMANDS } from '../../src/generated/contract';
 
@@ -63,6 +64,13 @@ describe('SUITES', () => {
     const commands: readonly string[] = [...APP_COMMANDS, ...SELF_TEST_COMMANDS];
     expect(commands).toContain('selftest_cdp');
     expect(commands.filter((c) => /self_test_|click|escape|mouse|send_?input/.test(c))).toEqual([]);
+  });
+
+  it('gives the input scenes their input through harness/input (trusted DevTools input), by their imports', () => {
+    // The imports as TypeScript reads them, not the source text.
+    const imports = (file: string) => ts.preProcessFile(readFileSync(resolve(__dirname, '../../src/canvas/self-test', file), 'utf8'))
+      .importedFiles.map((f) => f.fileName);
+    for (const file of ['audio.ts', 'pointer.ts']) expect([file, imports(file)]).toEqual([file, expect.arrayContaining(['../../harness/input'])]);
   });
 
   it("includes the examples' scenes (canvas examples spec 7.3)", () => {
