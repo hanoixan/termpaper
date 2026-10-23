@@ -361,6 +361,19 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await shot('input-progress-error');
     strip.hide();
 
+    // The selection cursor (Alt+`), then a rectangle selection (Ctrl+drag), cleared after.
+    const cursor = leaves[0].selectionCursor;
+    cursor.enter();
+    await shot('selection-cursor');
+    cursor.exit();
+    cursor.startMouseRect(2, 0);
+    cursor.updateMouseRect(12, 2);
+    await shot('rect-selection');
+    cursor.finishMouseRect();
+    cursor.enter();
+    cursor.exit();
+    await w.focus(0);
+
     // The start-up dialogs (resolved by nobody: removed).
     void chooseStart(2);
     await shot('restore-start');
