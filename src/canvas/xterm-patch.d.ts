@@ -21,6 +21,8 @@ declare module '@xterm/xterm' {
     boundRowsBack(): Map<number, number>;
     /** RFC 9.11: the buffer cell under a viewport point, or undefined (vendor/xterm/PATCHES.md, patch 14). */
     cellAt(clientX: number, clientY: number): CellHit | undefined;
+    /** The cell size in CSS and in device pixels, undefined before the terminal is opened (patch 20). */
+    cellSize(): { css: { width: number; height: number }; device: { width: number; height: number } } | undefined;
     /** RFC 8.1: delete normal-buffer lines above the cursor; false when refused (vendor/xterm/PATCHES.md, patch 15). */
     deleteLines(start: number, count: number): boolean;
     /** RFC 9.8: blank every cell bound to `handles`; the normal-buffer lines changed (patch 16). */

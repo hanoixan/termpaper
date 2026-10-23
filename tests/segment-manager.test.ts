@@ -513,6 +513,7 @@ describe('SegmentManager replaying real ConPTY output (inbox conhost, the fallba
     document.body.innerHTML = '';
     const term = new HeadlessTerminal({ cols: cls.cols, rows: cls.rows, allowProposedApi: true });
     (term as any).onRender = () => ({ dispose() {} }); // headless has no renderer
+    (term as any).cellSize = () => undefined;
     const segments = new SegmentManager(createRoot());
     segments.init(term as any);
     const removed = vi.fn();

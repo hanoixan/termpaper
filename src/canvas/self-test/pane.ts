@@ -15,7 +15,7 @@ import type { ShortIdSource } from '../../protocol/scopes';
 import { encodeBase64Utf8 } from '../../protocol/wire';
 import { SegmentManager } from '../../segment-manager';
 import { attachCanvasMode, CanvasMode } from '../attach';
-import { nextFrames, readCanvasPixels, rendererCanvas } from './pixels';
+import { deviceCell, nextFrames, readCanvasPixels, rendererCanvas } from './pixels';
 import { makeTestTerminal, write } from './smoke';
 
 /** The output-only scope key the scenes use. */
@@ -178,7 +178,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     },
     replies,
     get cell() {
-      return (terminal as any)._core._renderService.dimensions.device.cell as { width: number; height: number };
+      return deviceCell(terminal);
     },
     feed,
     send,

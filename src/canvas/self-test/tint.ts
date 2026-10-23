@@ -1,6 +1,7 @@
 import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
 import { isBackground } from './seams';
+import { xtermInternals } from './xterm-internals';
 
 const SOLID = (fill: string) => `<script>termpaper.canvas.then((c) => {
   const g = c.getContext('2d'); g.fillStyle = '${fill}'; g.fillRect(0, 0, c.width, c.height); termpaper.invalidate();
@@ -114,7 +115,7 @@ export async function animatedGlyphs(): Promise<SceneResult> {
     await pane.settle();
     // Every render, redraws included: Terminal.onRender skips redraw-only renders, which canvas frames are.
     let renders = 0;
-    const counting = (pane.terminal as any)._core._renderService.onRender(() => renders++);
+    const counting = xtermInternals(pane.terminal)._renderService.onRender(() => renders++);
     await new Promise((r) => setTimeout(r, 1000));
     counting.dispose();
     return { name: 'animatedGlyphs', passed: renders >= 45, detail: `${renders} renders in 1 s` };

@@ -1,6 +1,7 @@
 import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
 import { readCanvasPixels, rendererCanvas } from './pixels';
+import { xtermInternals } from './xterm-internals';
 
 const SOLID = (fill: string) => `<script>termpaper.canvas.then((c) => {
   const g = c.getContext('2d'); g.fillStyle = '${fill}'; g.fillRect(0, 0, c.width, c.height); termpaper.invalidate();
@@ -41,7 +42,7 @@ export async function selectionOverTexture(): Promise<SceneResult> {
     const unselected = centre(pane, 1, 0);
     if (!near(unselected, BLUE, 2)) failures.push(`texture ${unselected} is not ${BLUE}`);
 
-    const core = (pane.terminal as any)._core;
+    const core = xtermInternals(pane.terminal);
     const colors = core._themeService.colors;
     const selection = rgba((core._coreBrowserService.isFocused ? colors.selectionBackgroundTransparent : colors.selectionInactiveBackgroundTransparent).rgba);
     const a = selection[3] / 255;

@@ -1,6 +1,6 @@
 import { Terminal } from '@xterm/xterm';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { nextFrames, readCanvasPixels, rendererCanvas } from './pixels';
+import { deviceCell, nextFrames, readCanvasPixels, rendererCanvas } from './pixels';
 import type { SceneResult } from '../../harness/runner';
 
 /** Make a terminal with the vendored WebGL renderer, keeping its drawing buffer for readback. */
@@ -24,7 +24,7 @@ export async function webglSmoke(): Promise<SceneResult> {
   const { terminal, host } = makeTestTerminal();
   await write(terminal, '\x1b[48;2;255;0;0m    \x1b[0m');
   await nextFrames(3);
-  const cell = (terminal as any)._core._renderService.dimensions.device.cell;
+  const cell = deviceCell(terminal);
   const p = readCanvasPixels(rendererCanvas(terminal), Math.floor(cell.width * 1.5), Math.floor(cell.height / 2), 1, 1);
   terminal.dispose();
   host.remove();

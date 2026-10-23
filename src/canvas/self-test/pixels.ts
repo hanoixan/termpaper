@@ -17,6 +17,13 @@ export function readCanvasPixels(canvas: HTMLCanvasElement, x: number, y: number
   return g.getImageData(0, 0, w, h).data;
 }
 
+/** A terminal's cell size in device pixels, which its canvas is drawn in. */
+export function deviceCell(terminal: Terminal): { width: number; height: number } {
+  const size = terminal.cellSize();
+  if (!size) throw new Error('the terminal is not open');
+  return size.device;
+}
+
 /** The WebGL addon's canvas: the one in .xterm-screen that is not the link layer. */
 export function rendererCanvas(terminal: Terminal): HTMLCanvasElement {
   const canvases = [...terminal.element!.querySelectorAll<HTMLCanvasElement>('.xterm-screen canvas')];

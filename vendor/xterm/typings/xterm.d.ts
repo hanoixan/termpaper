@@ -789,6 +789,8 @@ declare module '@xterm/xterm' {
     boundLines(start?: number, end?: number): Map<number, number>;
     boundRowsBack(): Map<number, number>;
     cellAt(clientX: number, clientY: number): { line: number; col: number; x: number; y: number; width: number; height: number } | undefined;
+    // Termpaper: the cell size in CSS and in device pixels, undefined before the terminal is opened
+    cellSize(): { css: { width: number; height: number }; device: { width: number; height: number } } | undefined;
     // Termpaper (RFC 8.1)
     deleteLines(start: number, count: number): boolean;
     // Termpaper canvas mode (RFC 9.8)
