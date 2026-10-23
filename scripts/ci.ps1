@@ -87,13 +87,17 @@ try {
 
   if ($Mac) {
     $sshKey = $MacKey -replace '\\', '/'
+    # Git for Windows' ssh, as git push uses: Windows' own refuses a key file whose ACL another
+    # account can read, where Git's takes it as git does.
+    $gitSsh = Join-Path (Split-Path (Split-Path (Split-Path (git --exec-path)))) 'usr\bin\ssh.exe'
+    $sshExe = if (Test-Path $gitSsh) { $gitSsh } else { 'ssh' }
     $branch = (git rev-parse --abbrev-ref HEAD).Trim()
     Step "push $branch to the Mac ($MacHost)" {
       $env:GIT_SSH_COMMAND = "ssh -i `"$sshKey`" -o IdentitiesOnly=yes -o BatchMode=yes"
       try { git push --force "${MacHost}:$MacRepo" "${branch}:${branch}" } finally { Remove-Item Env:GIT_SSH_COMMAND }
     }
     Step 'macOS checks on the Mac (scripts/ci-mac.sh)' {
-      ssh -i $sshKey -o IdentitiesOnly=yes -o BatchMode=yes $MacHost "cd '$MacRepo' && git checkout -f -q '$branch' && bash scripts/ci-mac.sh"
+      & $sshExe -i $sshKey -o IdentitiesOnly=yes -o BatchMode=yes $MacHost "cd '$MacRepo' && git checkout -f -q '$branch' && bash scripts/ci-mac.sh"
     }
   }
 } finally {
