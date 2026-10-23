@@ -68,11 +68,15 @@ let current: Settings = { ...DEFAULTS };
 
 /** Settings from a file's text: known keys over the defaults. Throws if it isn't a JSON object. */
 export function parseSettings(raw: string): Settings {
-  const parsed = JSON.parse(raw);
+  const parsed: unknown = JSON.parse(raw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('settings.json is not an object');
   const merged: Settings = { ...DEFAULTS };
+  const take = <K extends keyof Settings>(key: K, value: unknown) => {
+    // Of the default's type: what the setting is.
+    if (typeof value === typeof DEFAULTS[key]) merged[key] = value as Settings[K];
+  };
   for (const key of Object.keys(DEFAULTS) as (keyof Settings)[]) {
-    if (key in parsed && typeof parsed[key] === typeof DEFAULTS[key]) (merged as any)[key] = parsed[key];
+    if (key in parsed) take(key, (parsed as Record<string, unknown>)[key]);
   }
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   return merged;
@@ -159,7 +163,12 @@ export function applyInitial(): void {
 // Theme computation
 // ---------------------------------------------------------------------------
 
-const ANSI_BASE: Record<string, string> = {
+/** The theme's sixteen ANSI colours. */
+type AnsiColor =
+  | 'black' | 'red' | 'green' | 'yellow' | 'blue' | 'magenta' | 'cyan' | 'white'
+  | 'brightBlack' | 'brightRed' | 'brightGreen' | 'brightYellow' | 'brightBlue' | 'brightMagenta' | 'brightCyan' | 'brightWhite';
+
+const ANSI_BASE: Record<AnsiColor, string> = {
   black: '#000000',
   red: '#cd0000',
   green: '#00cd00',
@@ -190,8 +199,8 @@ export function computeTerminalTheme(): ITheme {
     cursor: fg,
   };
 
-  for (const [key, hex] of Object.entries(ANSI_BASE)) {
-    (theme as any)[key] = applyColorOverrides(hex, temp, sat, bright);
+  for (const key of Object.keys(ANSI_BASE) as AnsiColor[]) {
+    theme[key] = applyColorOverrides(ANSI_BASE[key], temp, sat, bright);
   }
 
   return theme;

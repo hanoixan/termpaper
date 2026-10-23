@@ -2,18 +2,27 @@ import { invoke } from '@tauri-apps/api/core';
 import type { Settings } from './settings';
 import { fontStack } from './terminal';
 
+/** The settings whose value is of type `T`. */
+type KeysOf<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[keyof Settings];
+
+/** A setting changed in the panel: its key, and its new value. */
+export type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
+
 export class SettingsPanel {
   private el: HTMLElement;
-  private onChanged: (key: keyof Settings, value: any) => void;
-  private controls: Record<string, HTMLInputElement> = {};
-  private labels: Record<string, HTMLElement> = {};
+  private onChanged: SettingChanged;
+  /** The checkboxes, sliders and colour pickers, by setting. */
+  private controls: Partial<Record<keyof Settings, HTMLInputElement>> = {};
+  /** The drop-down lists, by setting. */
+  private selects: Partial<Record<keyof Settings, HTMLSelectElement>> = {};
+  private labels: Partial<Record<keyof Settings, HTMLElement>> = {};
   private bgImageFilenameEl: HTMLElement | null = null;
   private bgOpacityRow: HTMLElement | null = null;
   private fontSelect: HTMLSelectElement | null = null;
   private fontPreview: HTMLElement | null = null;
   private isOpen = false;
 
-  constructor(onChanged: (key: keyof Settings, value: any) => void) {
+  constructor(onChanged: SettingChanged) {
     this.onChanged = onChanged;
     this.el = document.createElement('div');
     this.el.style.cssText = `
@@ -194,7 +203,7 @@ export class SettingsPanel {
     parent.appendChild(hint);
   }
 
-  private addCheckbox(parent: HTMLElement, key: string, label: string, disabled: boolean): void {
+  private addCheckbox(parent: HTMLElement, key: KeysOf<boolean>, label: string, disabled: boolean): void {
     const row = document.createElement('div');
     row.style.cssText = 'display: flex; align-items: center; gap: 8px; padding: 6px 0;';
 
@@ -222,7 +231,7 @@ export class SettingsPanel {
     }
 
     input.addEventListener('change', () => {
-      this.onChanged(key as keyof Settings, input.checked);
+      this.onChanged(key, input.checked);
     });
 
     parent.appendChild(row);
@@ -230,7 +239,7 @@ export class SettingsPanel {
 
   private addSlider(
     parent: HTMLElement,
-    key: string,
+    key: KeysOf<number>,
     label: string,
     min: number,
     max: number,
@@ -269,7 +278,7 @@ export class SettingsPanel {
       const raw = Number(input.value);
       val.textContent = formatValue(raw);
       const mapped = mapValue ? mapValue(raw) : raw;
-      this.onChanged(key as keyof Settings, mapped);
+      this.onChanged(key, mapped);
     });
 
     row.appendChild(labelRow);
@@ -278,7 +287,7 @@ export class SettingsPanel {
     return row;
   }
 
-  private addColorPicker(parent: HTMLElement, key: string, label: string): void {
+  private addColorPicker(parent: HTMLElement, key: KeysOf<string>, label: string): void {
     const row = document.createElement('div');
     row.style.cssText = 'display: flex; align-items: center; gap: 8px; padding: 6px 0;';
 
@@ -300,7 +309,7 @@ export class SettingsPanel {
 
     input.addEventListener('input', () => {
       hexLabel.textContent = input.value;
-      this.onChanged(key as keyof Settings, input.value);
+      this.onChanged(key, input.value);
     });
 
     row.appendChild(lbl);
@@ -309,7 +318,7 @@ export class SettingsPanel {
     parent.appendChild(row);
   }
 
-  private addFilePicker(parent: HTMLElement, key: string, label: string): void {
+  private addFilePicker(parent: HTMLElement, key: KeysOf<string>, label: string): void {
     const row = document.createElement('div');
     row.style.cssText = 'padding: 6px 0;';
 
@@ -342,7 +351,7 @@ export class SettingsPanel {
       try {
         const path = await invoke<string | null>('pick_image_file');
         if (path) {
-          this.onChanged(key as keyof Settings, path);
+          this.onChanged(key, path);
           this.displayFilename(path);
           this.updateBgOpacityEnabled(true);
         }
@@ -361,7 +370,7 @@ export class SettingsPanel {
     clearBtn.addEventListener('mouseenter', () => { clearBtn.style.background = '#45475a'; });
     clearBtn.addEventListener('mouseleave', () => { clearBtn.style.background = '#313244'; });
     clearBtn.addEventListener('click', () => {
-      this.onChanged(key as keyof Settings, '');
+      this.onChanged(key, '');
       this.displayFilename('');
       this.updateBgOpacityEnabled(false);
     });
@@ -374,7 +383,7 @@ export class SettingsPanel {
     parent.appendChild(row);
   }
 
-  private addSelect(parent: HTMLElement, key: string, label: string, options: {value: string, label: string}[]): void {
+  private addSelect<K extends KeysOf<string>>(parent: HTMLElement, key: K, label: string, options: { value: Settings[K]; label: string }[]): void {
     const row = document.createElement('div');
     row.style.cssText = 'display: flex; align-items: center; gap: 8px; padding: 6px 0;';
     const lbl = document.createElement('span');
@@ -388,9 +397,10 @@ export class SettingsPanel {
       o.textContent = opt.label;
       select.appendChild(o);
     }
-    this.controls[key] = select as any;
+    this.selects[key] = select;
     select.addEventListener('change', () => {
-      this.onChanged(key as keyof Settings, select.value);
+      const chosen = options.find((o) => o.value === select.value);
+      if (chosen) this.onChanged(key, chosen.value);
     });
     row.appendChild(lbl);
     row.appendChild(select);
@@ -463,27 +473,27 @@ export class SettingsPanel {
     this.updateBgOpacityEnabled(!!settings.backgroundImagePath);
 
     // Select controls
-    if (this.controls.spawnBehavior) {
-      (this.controls.spawnBehavior as unknown as HTMLSelectElement).value = settings.spawnBehavior;
-    }
-    if (this.controls.frozenContentCapture) {
-      (this.controls.frozenContentCapture as unknown as HTMLSelectElement).value = settings.frozenContentCapture;
+    for (const key of ['spawnBehavior', 'frozenContentCapture'] as const) {
+      const select = this.selects[key];
+      if (select) select.value = settings[key];
     }
   }
 
-  private setSlider(key: string, value: number, format: (v: number) => string): void {
+  private setSlider(key: KeysOf<number>, value: number, format: (v: number) => string): void {
     const input = this.controls[key];
     if (input) {
       input.value = String(value);
-      if (this.labels[key]) this.labels[key].textContent = format(value);
+      const label = this.labels[key];
+      if (label) label.textContent = format(value);
     }
   }
 
-  private setColor(key: string, value: string): void {
+  private setColor(key: KeysOf<string>, value: string): void {
     const input = this.controls[key];
     if (input) {
       input.value = value;
-      if (this.labels[key]) this.labels[key].textContent = value;
+      const label = this.labels[key];
+      if (label) label.textContent = value;
     }
   }
 
