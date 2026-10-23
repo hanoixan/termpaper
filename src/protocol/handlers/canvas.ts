@@ -10,7 +10,7 @@ import { DRAW_RECT_ROWS, MAX_CANVAS_SIZE } from '../limits';
 import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
-import { log, errorKind } from '../../log';
+import { errorKind, LogThrottle } from '../../log';
 
 /** What the handler needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
 interface CanvasTerminal {
@@ -55,6 +55,8 @@ const MAX_FRAME_ERRORS = 16;
 
 /** Canvas address mode (RFC 9): canvases, textures, draw runs. */
 export class CanvasHandler implements Handler {
+  /** Failures a program's content causes, each kind logged once a minute (src/log.ts LogThrottle). */
+  private readonly failures = new LogThrottle(60000);
   readonly commands = ['cv', 'td', 'd', 'dr', 'cx', 'tx', 'bl', 'x:v', 'e:v'] as const;
   readonly registry: TextureRegistry<CanvasRecord>;
   readonly host: CanvasHost;
@@ -348,7 +350,7 @@ export class CanvasHandler implements Handler {
     const room = { size };
     this.blobQueue = this.blobQueue
       .then(() => this.receiveBlob(scope, record, name, hash, type, data, room))
-      .catch((err) => log.warn('1338', 'a blob was dropped:', errorKind(err)))
+      .catch((err) => this.failures.warn(`blob ${errorKind(err)}`, '1338', 'a blob was dropped:', errorKind(err)))
       .finally(() => this.ctx.blobs.unreserve(room.size));
     return this.blobQueue;
   }

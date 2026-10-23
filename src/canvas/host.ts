@@ -5,7 +5,7 @@ import { isReserved } from '../protocol/channel';
 import { FROZEN_BYTES, LIVE_PAGES_PER_SCOPE, PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAGE_QUEUE_MESSAGES } from '../protocol/limits';
 import { FrozenBudget, type FrozenHolder, frozenSeq, windowFrozen } from './frozen-budget';
 import { type LivePage, PaneLivePages } from '../protocol/live-pages';
-import { log, errorKind } from '../log';
+import { errorKind, LogThrottle } from '../log';
 
 type CanvasState = 'live' | 'frozen' | 'discarded';
 /** Why a canvas froze (RFC 9.8). `limit` and `closed` are the terminal's own decisions. */
@@ -132,6 +132,8 @@ export class CanvasRecord implements CanvasRef {
 
 /** One pane's canvases (spec 4): pages, frames, freezing and limits. */
 export class CanvasHost implements FrozenHolder {
+  /** Failures a program's content causes, each kind logged once a minute (src/log.ts LogThrottle). */
+  private readonly failures = new LogThrottle(60000);
   private readonly records = new Set<CanvasRecord>();
   private nextId = 1;
   /** Canvases frozen before their first frame, until it arrives: ends the wait. */
@@ -192,7 +194,7 @@ export class CanvasHost implements FrozenHolder {
     page.loaded.then(() => {
       loaded = true;
       clearTimeout(timer);
-    }).catch((err) => log.warn('canvas', 'a page did not load:', errorKind(err)));
+    }).catch((err) => this.failures.warn(`load ${errorKind(err)}`, 'canvas', 'a page did not load:', errorKind(err)));
     this.whenEnded(record, () => clearTimeout(timer));
   }
 
@@ -307,7 +309,7 @@ export class CanvasHost implements FrozenHolder {
         budget?.join(this);
         budget?.enforce();
       }
-    }).catch((err) => log.warn('canvas', 'a frozen page kept no still:', errorKind(err)));
+    }).catch((err) => this.failures.warn(`still ${errorKind(err)}`, 'canvas', 'a frozen page kept no still:', errorKind(err)));
   }
 
   discard(record: CanvasRecord): void {

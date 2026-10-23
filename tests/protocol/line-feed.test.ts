@@ -236,6 +236,18 @@ describe('LineFeedHandler', () => {
     expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a frame could not be frozen:', 'Error');
   });
 
+  it('logs frames that cannot be frozen once a minute, however many a program sends', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const t = setup({ freeze: vi.fn(async () => { throw new Error('x'); }) });
+    for (let i = 0; i < 5; i++) {
+      t.handler.handle(message(`c;k=1;i=${i};h=2`, '<p>'), live);
+      t.handler.handle(message(`e;k=1;i=${i}`), live);
+    }
+    for (const frame of t.frames()) load(frame);
+    await vi.waitFor(() => expect(t.root.querySelectorAll('img[data-still="empty"]').length).toBe(5));
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a frame could not be frozen:', 'Error');
+  });
+
   it('freezes content that has not loaded after 2 s', async () => {
     vi.useFakeTimers();
     // jsdom loads the frame itself: keep this one from loading.
