@@ -361,11 +361,14 @@ export class SplitViewTree {
     applyPaneHeaderSettings(header, getSettings());
     container.prepend(header.el);
     const hasBackgroundImage = !!getSettings().backgroundImagePath;
-    // The terminal's callbacks, as every other one below that takes the leaf, run once it is made.
+    // The callbacks below that take the leaf run once it is made (none is called while it is being made:
+    // events come later). Called before, one does nothing, as `otherwise`.
+    let made = false;
+    const withLeaf = <T>(fn: (leaf: ViewLeaf) => T, otherwise: T): T => (made ? fn(leaf) : otherwise);
     const { terminal, renderer, fit, holdFit } = createTerminal(
       segmentManager.getActiveContainer(),
-      (e) => this.handleKeyAccelerator(e, leaf),
-      () => leaf.selectionCursor.getRectText(),
+      (e) => withLeaf((leaf) => this.handleKeyAccelerator(e, leaf), false),
+      () => withLeaf((leaf) => leaf.selectionCursor.getRectText(), null),
       computeTerminalTheme(),
       hasBackgroundImage,
       getSettings().terminalPadding,
@@ -387,12 +390,12 @@ export class SplitViewTree {
       segmentManager,
       writeTerminal: (data) => {
         notePaneActivity(header, data);
-        this.callbacks.onLeafActivity(leaf, data);
+        withLeaf((leaf) => this.callbacks.onLeafActivity(leaf, data), undefined);
         terminal.write(data);
-        leaf.miniSplit.write(data);
+        withLeaf((leaf) => leaf.miniSplit.write(data), undefined);
       },
       writePty: send,
-      shellPath: () => leaf.shellPath,
+      shellPath: () => withLeaf((leaf) => leaf.shellPath, shellPath),
       consent: opts.consent,
     });
     const { protocol, resizer } = services;
@@ -417,7 +420,7 @@ export class SplitViewTree {
     // Wire terminal input/resize
     terminal.onData((data) => {
       if (opts.failed) {
-        if (isEnter(data)) void this.startDefaultShell(leaf);
+        if (isEnter(data)) withLeaf((leaf) => void this.startDefaultShell(leaf), undefined);
         return;
       }
       send(data);
@@ -439,20 +442,20 @@ export class SplitViewTree {
       output: (data) => processOutput(data),
       whenParsed: (fn) => protocol.afterFeed(fn),
       foreground: (pgid) => protocol.foregroundChanged(pgid),
-      held: () => this.callbacks.onLeafHeld(leaf),
-      exit: (code) => this.callbacks.onLeafExit(leaf, code),
+      held: () => withLeaf((leaf) => this.callbacks.onLeafHeld(leaf), undefined),
+      exit: (code) => withLeaf((leaf) => this.callbacks.onLeafExit(leaf, code), undefined),
     }, () => {
       // Its saved history changes once xterm has the output in its buffer.
-      leaf.outputSinceSnapshot = true;
+      withLeaf((leaf) => { leaf.outputSinceSnapshot = true; }, undefined);
     }));
 
     const selectionCursor = new SelectionCursor(terminal, container);
     const miniSplit = new MiniSplit(terminal, container, serializer, {
       input: (data) => send(data),
-      onKey: (e) => this.handleMiniSplitKey(e, leaf),
+      onKey: (e) => withLeaf((leaf) => this.handleMiniSplitKey(e, leaf), false),
       onFocus: () => {
         this._focusedIframeId = null;
-        this._focusedLeaf = leaf;
+        withLeaf((leaf) => { this._focusedLeaf = leaf; }, undefined);
       },
     });
 
@@ -486,6 +489,7 @@ export class SplitViewTree {
       input,
       startOutput: () => output.start(),
     };
+    made = true;
 
     setPaneHeaderTitle(header, paneTitle(leaf));
     header.el.addEventListener('mousedown', (e) => {
