@@ -83,7 +83,8 @@
       "read_config",
       "write_config",
       "delete_config",
-      "list_config"
+      "list_config",
+      "log"
     ],
     "selfTest": [
       "selftest_cdp",

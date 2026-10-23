@@ -69,6 +69,7 @@ export const APP_COMMANDS = [
   'write_config',
   'delete_config',
   'list_config',
+  'log',
 ] as const;
 export type AppCommand = (typeof APP_COMMANDS)[number];
 
