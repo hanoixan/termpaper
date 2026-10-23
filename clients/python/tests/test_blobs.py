@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import termpaper.blobs as blobs_module
+import termpaper.client as client_module
 from fake_terminal import FakeTerminal
 from termpaper import Termpaper
 from termpaper.blobs import BlobSource, blob_hash, blob_token
@@ -310,8 +311,6 @@ def test_the_fixture_handshake_and_reply_vectors(monkeypatch):
 
 
 # ---- final review fixes ------------------------------------------------------
-
-import termpaper.client as client_module
 
 PART_BYTES = PART_BUDGET * 3 // 4
 

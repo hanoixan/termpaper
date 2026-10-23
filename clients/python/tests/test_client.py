@@ -463,7 +463,6 @@ def test_wait_for_consent_holds_y_until_a_lapsed_scope_is_reopened_and_redrawn()
     # rebuild's sr is what reports y. The waiter must not wake on that sr, before
     # the new short id is set and the program has redrawn.
     import threading
-    import time
 
     term, tp = connect("p")
     redrawn = []

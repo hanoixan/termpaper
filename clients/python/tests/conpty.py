@@ -4,7 +4,6 @@ the focus."""
 from __future__ import annotations
 
 import ctypes
-import subprocess
 import sys
 import threading
 from ctypes import wintypes
