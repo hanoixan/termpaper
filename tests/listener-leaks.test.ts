@@ -280,4 +280,27 @@ describe('dividers', () => {
     expect(split.sizes.map((s) => Math.round(s * 100))).toEqual([40, 60]);
     tree.dispose();
   });
+
+  it('stop a drag whose pane beside it goes mid-drag, leaving a size for each pane, so later drags still work', async () => {
+    const tree = new SplitViewTree(root, callbacks());
+    const first = tree.createLeaf('s0', root, null);
+    const second = await tree.split(first, 'vertical', null);
+    const third = await tree.split(second, 'vertical', null);
+    const split = first.parent!;
+    const [d1, d2] = split.dividers;
+    vi.spyOn(split.container, 'getBoundingClientRect').mockReturnValue({ width: 1000, height: 500, left: 0, top: 0, right: 1000, bottom: 500, x: 0, y: 0, toJSON: () => ({}) });
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { fn(0); return 0; });
+    d2!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 500 }));
+    // The third pane's shell exits while its divider is held.
+    tree.removeLeaf(third);
+    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 600 }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    expect(split.sizes).toHaveLength(split.children.length);
+    expect(document.body.style.cursor).toBe('');
+    split.sizes = [0.5, 0.5];
+    drag(d1!, split.container, 100);
+    expect(split.sizes.map((s) => Math.round(s * 100))).toEqual([60, 40]);
+    expect(second.container.style.flex).toContain('40%');
+    tree.dispose();
+  });
 });

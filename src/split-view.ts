@@ -1141,11 +1141,18 @@ export class SplitViewTree {
       // The tab ends mid-drag: the page gets its cursor and text selection back.
       this.listening.signal.addEventListener('abort', end, { signal: drag.signal });
 
+      /** A pane beside the divider went mid-drag: its sizes are no longer the drag's to set. */
+      const moved = () => node.dividers[dividerIdx] !== divider;
+
       const onMouseMove = (ev: MouseEvent) => {
         if (rafPending) return;
         rafPending = true;
         requestAnimationFrame(() => {
           rafPending = false;
+          if (moved()) {
+            end();
+            return;
+          }
           const delta = node.direction === 'vertical'
             ? ev.clientX - startPos
             : ev.clientY - startPos;
@@ -1160,8 +1167,9 @@ export class SplitViewTree {
 
       const onMouseUp = () => {
         end();
+        if (moved()) return;
 
-        // Collapse if either side is too small (and still there: a pane may have gone mid-drag)
+        // Collapse if either side is too small
         const small = (i: number) => (node.sizes[i] ?? 1) < MIN_PANE_SHARE ? node.children[i] : undefined;
         const side = small(dividerIdx) ?? small(dividerIdx + 1);
         const leafToRemove = side && this.findFirstLeaf(side);
