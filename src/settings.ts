@@ -2,7 +2,7 @@ import { invoke } from './invoke';
 import type { ITheme } from '@xterm/xterm';
 import { stableStringify } from './layout';
 import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
-import { log, warnWith } from './log';
+import { describeError, log, warnWith } from './log';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -72,7 +72,8 @@ let current: Settings = { ...DEFAULTS };
  * @internal Exported for its tests.
  */
 export function parseSettings(raw: string): Settings {
-  const parsed: unknown = JSON.parse(raw);
+  // A byte order mark (Windows PowerShell 5.1's UTF-8, older Notepad) is not part of the JSON.
+  const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''));
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('settings.json is not an object');
   const merged: Settings = { ...DEFAULTS };
   const take = <K extends keyof Settings>(key: K, value: unknown) => {
@@ -87,46 +88,88 @@ export function parseSettings(raw: string): Settings {
 }
 
 /**
- * True while settings.json could not be read: the window runs on the defaults, and saves nothing, so the
- * user's file is never replaced by them. A later successful read (it changed on disk) ends it.
+ * Why settings.json could not be read the last time this window read it (at start, or after it changed on
+ * disk), or null. While set, the window saves nothing, so the user's file is never replaced: not by the
+ * defaults (a window that never read it), nor over a hand edit not yet finished. The Settings panel says
+ * so, and offers to replace the file (`replaceUnreadableSettings`). A successful read ends it.
  */
-let unread = false;
+let unreadable: string | null = null;
+const unreadableListeners = new Set<(why: string | null) => void>();
+
+export function settingsUnreadable(): string | null {
+  return unreadable;
+}
+
+/** Calls `listener` whenever settings.json becomes unreadable (why) or readable again (null); a stop function. */
+export function onSettingsUnreadable(listener: (why: string | null) => void): () => void {
+  unreadableListeners.add(listener);
+  return () => unreadableListeners.delete(listener);
+}
+
+/** Records the outcome of a read: each change of state is logged once and told to the listeners. */
+function setUnreadable(why: string | null): void {
+  const was = unreadable;
+  unreadable = why;
+  if ((was === null) === (why === null)) return;
+  if (why !== null) log.warn('settings', 'settings.json could not be read; changes are not saved until it can be:', why);
+  else log.warn('settings', 'settings.json can be read again; changes are saved');
+  for (const listener of unreadableListeners) listener(why);
+}
+
+/** settings.json, read and parsed: the settings, or why not (the read failed, or it does not parse). */
+async function readSettingsFile(): Promise<Settings | { why: string }> {
+  let raw: string;
+  try {
+    // A read refused for a moment (another program has the file open) is tried again in Rust first.
+    raw = await invoke<string>('read_settings');
+  } catch (e) {
+    return { why: describeError(e) };
+  }
+  try {
+    return parseSettings(raw);
+  } catch (e) {
+    return { why: `it does not parse (${describeError(e)})` };
+  }
+}
 
 export async function loadSettings(): Promise<Settings> {
-  try {
-    current = parseSettings(await invoke<string>('read_settings'));
-    unread = false;
-  } catch (e) {
+  const read = await readSettingsFile();
+  if ('why' in read) {
     current = { ...DEFAULTS };
-    unread = true;
-    log.warn('settings', 'Could not read settings.json; the defaults are in use, and changes are not saved until it can be read:', e);
+    setUnreadable(read.why);
+  } else {
+    current = read;
+    setUnreadable(null);
   }
   return current;
 }
 
-/** The text of the last settings.json that did not parse, so it is logged once. */
-let lastUnparsed: string | null = null;
-
 /**
  * Re-read settings.json after it changed on disk (edited by hand, or saved by
- * another window) and apply it if it differs. A file that doesn't parse is
- * ignored, so a half-typed edit never resets anything (logged once for each such text).
+ * another window) and apply it if it differs. A file that can't be read is
+ * ignored, so a half-typed edit never resets anything, and is not saved over.
  */
 export async function reloadSettings(): Promise<void> {
-  const raw = await invoke<string>('read_settings');
-  let next: Settings;
-  try {
-    next = parseSettings(raw);
-  } catch (e) {
-    if (raw !== lastUnparsed) log.warn('settings', 'settings.json does not parse; the settings in use are kept:', e);
-    lastUnparsed = raw;
+  const read = await readSettingsFile();
+  if ('why' in read) {
+    setUnreadable(read.why);
     return;
   }
-  lastUnparsed = null;
-  unread = false;
-  if (stableStringify(next) === stableStringify(current)) return;
-  current = next;
+  setUnreadable(null);
+  if (stableStringify(read) === stableStringify(current)) return;
+  current = read;
   applyAll();
+}
+
+/**
+ * The Settings panel's "Replace it": the unreadable settings.json is moved aside (settings.json.bad-<time>,
+ * never deleted), and the settings in use are saved in its place.
+ */
+export async function replaceUnreadableSettings(): Promise<void> {
+  const aside = await invoke<string | null>('set_aside_settings');
+  if (aside) log.warn('settings', `the unreadable settings.json was moved to ${aside}`);
+  setUnreadable(null);
+  await saveSettings();
 }
 
 /** The save being written: writes are async in Rust, so each waits for the one before, and the file ends with the latest. */
@@ -134,7 +177,7 @@ let saving: Promise<void> = Promise.resolve();
 
 /** @internal Exported for its tests. */
 export function saveSettings(): Promise<void> {
-  if (unread) return Promise.resolve();
+  if (unreadable !== null) return Promise.resolve();
   const next = saving.then(() => invoke<void>('write_settings', { data: stableStringify(current) }));
   saving = next.catch((e) => log.warn('settings', 'Could not save the settings:', e));
   return next;

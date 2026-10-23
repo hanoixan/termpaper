@@ -590,6 +590,7 @@ fn app_commands() -> (
         list_monospace_fonts,
         config::read_settings,
         config::write_settings,
+        config::set_aside_settings,
         pick_image_file,
         read_image_base64,
         get_launch_args,

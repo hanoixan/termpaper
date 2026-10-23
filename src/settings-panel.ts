@@ -1,5 +1,6 @@
 import { invoke } from './invoke';
 import type { Settings } from './settings';
+import { onSettingsUnreadable, replaceUnreadableSettings, settingsUnreadable } from './settings';
 import { fontStack } from './terminal';
 import { log, warnWith } from './log';
 
@@ -22,6 +23,8 @@ export class SettingsPanel {
   private fontSelect: HTMLSelectElement | null = null;
   private fontPreview: HTMLElement | null = null;
   private isOpen = false;
+  private body: HTMLElement;
+  private unreadableEl: HTMLElement | null = null;
 
   constructor(onChanged: SettingChanged) {
     this.onChanged = onChanged;
@@ -47,6 +50,9 @@ export class SettingsPanel {
 
     const body = document.createElement('div');
     body.className = 'settings-body';
+    this.body = body;
+    this.showUnreadable(settingsUnreadable());
+    onSettingsUnreadable((why) => this.showUnreadable(why));
 
     this.addCheckbox(body, 'windowAudioStartsMuted', 'Window Audio Starts Muted', false);
     this.addCheckbox(body, 'restoreSession', 'Restore windows and panes on start', false);
@@ -455,6 +461,31 @@ export class SettingsPanel {
       const label = this.labels[key];
       if (label) label.textContent = value;
     }
+  }
+
+  /**
+   * While settings.json can't be read, a notice at the top of the panel: changes here are not saved
+   * (settings.ts), and "Replace it" moves the file aside and saves these.
+   */
+  private showUnreadable(why: string | null): void {
+    this.unreadableEl?.remove();
+    this.unreadableEl = null;
+    if (why === null) return;
+    const notice = document.createElement('div');
+    notice.className = 'settings-unreadable';
+    const text = document.createElement('div');
+    text.className = 'settings-unreadable-text';
+    text.textContent = 'settings.json could not be read \u2014 changes here are not saved';
+    text.title = why;
+    const replace = document.createElement('button');
+    replace.className = 'settings-button settings-unreadable-replace';
+    replace.textContent = 'Replace it';
+    replace.addEventListener('click', () => {
+      replaceUnreadableSettings().catch(warnWith('settings', 'Could not replace settings.json:'));
+    });
+    notice.append(text, replace);
+    this.body.prepend(notice);
+    this.unreadableEl = notice;
   }
 
   open(): void {

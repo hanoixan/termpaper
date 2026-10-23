@@ -121,3 +121,16 @@
 .settings-button:hover { background: var(--tp-surface1); }
 .settings-browse { padding: 2px 8px; font-size: 11px; }
 .settings-clear { padding: 2px 6px; font-size: 14px; line-height: 1; }
+
+/* settings.json could not be read: changes are not saved until it is replaced (settings-panel.ts showUnreadable). */
+.settings-unreadable {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px;
+  border: 1px solid var(--tp-red);
+  border-radius: 4px;
+  background: var(--tp-surface0);
+}
+.settings-unreadable-text { flex: 1; color: var(--tp-text); line-height: 1.35; }

@@ -79,9 +79,75 @@ fn write_in(dir: &Path, rel: &str, data: &str) -> Result<(), ConfigError> {
 /// The settings file, read and written through the same checked path as every other config file.
 pub const SETTINGS_FILE: &str = "settings.json";
 
-/// `settings.json`, or `{}` when there is none yet.
+/// `settings.json`, or `{}` when there is none yet. A read refused for a moment (another program has the
+/// file open: an editor, a virus scanner) is tried again before it counts as unreadable.
 fn read_settings_in(dir: &Path) -> Result<String, ConfigError> {
-    Ok(read_in(dir, SETTINGS_FILE)?.unwrap_or_else(|| "{}".to_string()))
+    let path = resolve_in(dir, SETTINGS_FILE)?;
+    let read = || match fs::read_to_string(&path) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    };
+    Ok(read_retrying(read, READ_BACKOFF)?.unwrap_or_else(|| "{}".to_string()))
+}
+
+/// How many times a read refused for a moment is tried, and the wait before the next try grows by this.
+const READ_ATTEMPTS: u32 = 3;
+const READ_BACKOFF: Duration = Duration::from_millis(50);
+
+/// `read`, tried again after an error (not after "there is none", which is an answer), at most
+/// `READ_ATTEMPTS` times in all.
+fn read_retrying(
+    mut read: impl FnMut() -> std::io::Result<Option<String>>,
+    backoff: Duration,
+) -> std::io::Result<Option<String>> {
+    let mut attempt = 1;
+    loop {
+        match read() {
+            Err(_) if attempt < READ_ATTEMPTS => {
+                std::thread::sleep(backoff * attempt);
+                attempt += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Moves an unreadable `settings.json` aside, to `settings.json.bad-<ms since 1970>` (another suffix if
+/// that is taken), so the settings in use can be saved without losing it. Its new name; None if there was
+/// no file.
+fn set_aside_settings_in(dir: &Path, stamp: u128) -> Result<Option<String>, ConfigError> {
+    let from = resolve_in(dir, SETTINGS_FILE)?;
+    if !from.exists() {
+        return Ok(None);
+    }
+    for n in 0..100 {
+        let name = if n == 0 {
+            format!("{SETTINGS_FILE}.bad-{stamp}")
+        } else {
+            format!("{SETTINGS_FILE}.bad-{stamp}-{n}")
+        };
+        let to = dir.join(&name);
+        if to.exists() {
+            continue;
+        }
+        rename_retrying(&from, &to)?;
+        return Ok(Some(name));
+    }
+    Err(ConfigError::Io(std::io::Error::from(
+        std::io::ErrorKind::AlreadyExists,
+    )))
+}
+
+/// Moves `settings.json` aside (set_aside_settings_in): its new name, or null if there was none.
+#[tauri::command]
+pub async fn set_aside_settings(app_handle: tauri::AppHandle) -> Result<Option<String>, String> {
+    let dir = data_dir(&app_handle)?;
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    off_main_thread(move || set_aside_settings_in(&dir, stamp)).await
 }
 
 #[tauri::command]
@@ -361,6 +427,58 @@ mod tests {
         assert_eq!(read_settings_in(&dir).unwrap(), "{\"a\":1}");
         assert!(is_safe_relative(SETTINGS_FILE));
         assert!(resolve_in(&dir, "../settings.json").is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_read_refused_for_a_moment_is_tried_again() {
+        let mut tries = 0;
+        let read = || {
+            tries += 1;
+            if tries < 3 {
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            } else {
+                Ok(Some("{}".to_string()))
+            }
+        };
+        assert_eq!(
+            read_retrying(read, Duration::ZERO).unwrap(),
+            Some("{}".to_string())
+        );
+        assert_eq!(tries, 3);
+        // Gone is an answer, not a failure: not tried again.
+        let mut tries = 0;
+        let gone = || {
+            tries += 1;
+            Ok(None)
+        };
+        assert_eq!(read_retrying(gone, Duration::ZERO).unwrap(), None);
+        assert_eq!(tries, 1);
+        // Refused every time: the error, after READ_ATTEMPTS tries.
+        let mut tries = 0;
+        let never = || {
+            tries += 1;
+            Err::<Option<String>, _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        };
+        assert!(read_retrying(never, Duration::ZERO).is_err());
+        assert_eq!(tries, READ_ATTEMPTS);
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_set_aside_never_deleted() {
+        let dir = temp_dir();
+        assert_eq!(set_aside_settings_in(&dir, 1700000000123).unwrap(), None);
+        write_in(&dir, SETTINGS_FILE, "{ broken").unwrap();
+        let aside = set_aside_settings_in(&dir, 1700000000123).unwrap().unwrap();
+        assert_eq!(aside, "settings.json.bad-1700000000123");
+        assert!(!dir.join(SETTINGS_FILE).exists());
+        assert_eq!(fs::read_to_string(dir.join(&aside)).unwrap(), "{ broken");
+        // A second one in the same millisecond does not replace the first.
+        write_in(&dir, SETTINGS_FILE, "{ again").unwrap();
+        let second = set_aside_settings_in(&dir, 1700000000123).unwrap().unwrap();
+        assert_ne!(second, aside);
+        assert_eq!(fs::read_to_string(dir.join(&aside)).unwrap(), "{ broken");
+        assert_eq!(fs::read_to_string(dir.join(&second)).unwrap(), "{ again");
         fs::remove_dir_all(&dir).unwrap();
     }
 
