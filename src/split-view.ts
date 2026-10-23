@@ -39,17 +39,18 @@ import { markingParsed, startOutput } from './output-flow';
 import { INPUT_HOLD_MAX_MS, paneResizer } from './pane-resize';
 import type { OutputStream } from './output-flow';
 import type { PaneSession, SpawnFailure } from './failed-pane';
+import { spawnSession } from './session';
+import type { PaneMeta } from './session';
 
 // ---------------------------------------------------------------------------
 // Data types
 // ---------------------------------------------------------------------------
 
-export interface ViewLeaf {
+export interface ViewLeaf extends PaneMeta {
   kind: 'leaf';
   /** Stable pane id, kept across restarts and given to the shell as TERMPAPER_PANE_ID. */
   paneId: string;
   sessionId: string;
-  shellPath: string | null;
   terminal: Terminal;
   segmentManager: SegmentManager;
   /** The Termpaper protocol for this pane (RFC). */
@@ -75,10 +76,6 @@ export interface ViewLeaf {
   fontOffset: number;
   /** Working directory last reported by the shell (OSC 7 or OSC 9;9), if any. */
   cwd: string | null;
-  /** Folder the pane is configured to start in, or null for the default. */
-  startCwd: string | null;
-  /** Command typed into the shell when the pane starts, or null. */
-  initialCommand: string | null;
   /** Serializes the buffer, with colours, for the session file. */
   serializer: SerializeAddon;
   /** True when output arrived since the scrollback was last saved. */
@@ -122,28 +119,6 @@ export interface LeafOptions {
   exited?: { code: number | null; notice: string };
   /** The pane's shell failed to start: a placeholder saying so, where Enter starts the default shell. */
   failed?: SpawnFailure;
-}
-
-export interface SpawnedSession {
-  sessionId: string;
-}
-
-export interface PaneSpawn {
-  paneId: string;
-  /** Folder to start in. */
-  cwd?: string | null;
-  startCwd?: string | null;
-  command?: string | null;
-}
-
-/** Start a shell for a pane. */
-export async function spawnSession(shell: string | null, pane: PaneSpawn): Promise<SpawnedSession> {
-  const result = await invoke<{ session_id: string }>('create_session', {
-    shell,
-    cwd: pane.cwd ?? null,
-    paneId: pane.paneId,
-  });
-  return { sessionId: result.session_id };
 }
 
 /**

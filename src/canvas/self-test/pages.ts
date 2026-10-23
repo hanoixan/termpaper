@@ -1,5 +1,5 @@
 import { blobHash } from '../blob-cache';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { makeTestPane, TestPane } from './pane';
 import videoBase64 from './media/test-video.b64?raw';
 

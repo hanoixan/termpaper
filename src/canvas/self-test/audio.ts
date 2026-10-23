@@ -6,7 +6,7 @@ import type { Rect } from '../../audio/speaker';
 import { getWindowAudio, type AudioState, type WindowAudio } from '../../audio/window-audio';
 import { cellMetrics } from '../../cell-metrics';
 import type { CanvasRecord } from '../host';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
 
 /** A looping 440 Hz tone as a WAV data: URL, made in the page (no file). */

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { createTerminal, windowContexts } from '../../terminal';
 import { LOSS_WAIT_MS, MAX_LIVE_CONTEXTS } from '../../pane-renderer';
 import { KEY, makeTestPane, TestPane } from './pane';

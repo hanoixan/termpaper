@@ -1,6 +1,6 @@
 import { Input } from '../../harness/input';
 import { cellMetrics } from '../../cell-metrics';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
 
 /** Black, and yellow 3 × 3 under every press, at the canvas pixel the page is given. */

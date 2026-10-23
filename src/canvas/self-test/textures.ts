@@ -1,4 +1,4 @@
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
 import { nextFrames, rendererCanvas } from './pixels';
 import { isBackground } from './seams';

@@ -1,5 +1,5 @@
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
 
 /** A canvas filled with a 0–255 gradient, horizontal or vertical. */

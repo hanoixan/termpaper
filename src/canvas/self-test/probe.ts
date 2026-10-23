@@ -1,7 +1,7 @@
 import { createIframePage } from '../page';
 import { guardFrame } from '../../frame-focus';
 import { nextFrames } from './pixels';
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 
 /** A canvas page as a program would write one: it draws on every animation frame, green channel 200. */
 const PAGE = `<script>termpaper.canvas.then((c) => {

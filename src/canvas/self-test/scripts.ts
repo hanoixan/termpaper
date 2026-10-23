@@ -1,4 +1,4 @@
-import type { SceneResult } from './index';
+import type { SceneResult } from '../../harness/runner';
 import { makeTestPane, TestPane } from './pane';
 import { nextFrames } from './pixels';
 import { countingShortIds } from '../../protocol/scopes';
