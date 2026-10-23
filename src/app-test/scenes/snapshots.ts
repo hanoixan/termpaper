@@ -73,8 +73,12 @@ const PROPERTIES = [
   'transition-property', 'transition-duration', 'transition-timing-function', 'animation-name', 'animation-duration', 'animation-fill-mode',
 ];
 
-/** Every element of the document's body (a terminal's own parts aside: xterm's styles), by its place: its computed styles. */
-function computedStyles(pins: HTMLStyleElement): Record<string, string> {
+/**
+ * The computed styles of every element of the document's body, by its place: of the chrome (`inside`
+ * false, a terminal's own parts aside: xterm's styles), or of what Termpaper puts in the terminals
+ * (`inside`: each terminal's screen, and the content items, overlays and outlines on it).
+ */
+function computedStyles(pins: HTMLStyleElement, inside = false): Record<string, string> {
   const out: Record<string, string> = {};
   // Read without the pins: the transitions and animations are the app's. A tab's activity glyph fades by
   // a colour set on it frame by frame, pinned while read.
@@ -82,13 +86,20 @@ function computedStyles(pins: HTMLStyleElement): Record<string, string> {
   for (const [el] of glyphs) el.style.color = 'rgb(127, 127, 150)';
   pins.sheet!.disabled = true;
   try {
-    const walk = (el: Element, path: string) => {
+    const walk = (el: Element, path: string, skip: (child: Element) => boolean) => {
       const cs = getComputedStyle(el);
       out[path] = PROPERTIES.map((p) => cs.getPropertyValue(p)).join('|');
-      if (el.classList.contains('xterm')) return;
-      Array.from(el.children).forEach((child, i) => walk(child, `${path}>${child.tagName.toLowerCase()}${child.id ? `#${child.id}` : ''}:${i}`));
+      Array.from(el.children).forEach((child, i) => {
+        if (!skip(child)) walk(child, `${path}>${child.tagName.toLowerCase()}${child.id ? `#${child.id}` : ''}:${i}`, skip);
+      });
     };
-    walk(document.body, 'body');
+    if (!inside) {
+      walk(document.body, 'body', (child) => !!child.parentElement?.classList.contains('xterm'));
+    } else {
+      // xterm's own layers (its canvases, rows, decorations) are xterm's.
+      const xterms = (child: Element) => child instanceof HTMLCanvasElement || /(^|\s)xterm/.test(child.getAttribute('class') ?? '');
+      document.querySelectorAll('.xterm-screen').forEach((screen, k) => walk(screen, `screen:${k}`, xterms));
+    }
   } finally {
     pins.sheet!.disabled = false;
     for (const [el, color] of glyphs) el.style.color = color;
@@ -227,8 +238,9 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await frames(2);
     const png = fromBase64(await settledScreenshot());
     const styles = new TextEncoder().encode(JSON.stringify(computedStyles(pins), null, 1));
+    const inside = new TextEncoder().encode(JSON.stringify(computedStyles(pins, true), null, 1));
     shots++;
-    for (const [file, now] of [[`${name}.png`, png], [`${name}.styles.json`, styles]] as const) {
+    for (const [file, now] of [[`${name}.png`, png], [`${name}.styles.json`, styles], [`${name}.inside.json`, inside]] as const) {
       await snapshotFile('write', 'current', file, now);
       const was = await snapshotFile('read', 'baseline', file);
       if (was === null) {
@@ -253,7 +265,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
         const found = styleDifferences(JSON.parse(new TextDecoder().decode(wasBytes)), JSON.parse(new TextDecoder().decode(now)));
         if (found.length) problem = found.join('; ');
       }
-      const diffName = file.endsWith('.png') ? file : `${name}.styles.txt`;
+      const diffName = file.endsWith('.png') ? file : file.replace(/\.json$/, '.txt');
       if (problem) {
         differing.push(file);
         c.ok(false, `${file}: ${problem}`);
