@@ -33,6 +33,9 @@ const tryInvoke = (cmd, args) => new Promise((resolve) => {
     .then(() => 'answered', (e) => 'refused: ' + e.name);
   out.runId = await tryInvoke('run_id', {});
   out.store = await tryInvoke('selftest_store', { key: 'frame-reached', value: 'yes' });
+  // The log command, as any: on Windows the frame has Tauri's script, but its policy refuses the IPC
+  // protocol and WebView2 delivers no message from a frame, so the call never reaches Rust, and the
+  // command's own check (frontend_log.rs caller_allowed, unit-tested there) is not what stops it here.
   out.log = await tryInvoke('log', { level: 'warn', source: 'frame', message: 'frame-reached-log' });
   out.logFetch = await fetch('http://ipc.localhost/log', { method: 'POST', body: JSON.stringify({ level: 'warn', source: 'frame', message: 'frame-reached-log' }), headers: { 'Content-Type': 'application/json', 'Tauri-Callback': '1', 'Tauri-Error': '2' } })
     .then(() => 'answered', (e) => 'refused: ' + e.name);
