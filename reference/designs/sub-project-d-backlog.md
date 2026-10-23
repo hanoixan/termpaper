@@ -94,7 +94,6 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - **A decompressed blob is inflated before its room is reserved.** `bl;z` reserves its compressed bytes while it arrives and its decoded bytes once gunzipped; between the two, one inflated blob (up to 256 MiB) per pane exists unreserved. The stream is held while each is checked, so there is never more than one.
 - **A replacement page** (`cv` on a live id, RFC 9.2) has no load timeout, and what it holds before loading (the canvas's blobs) is not counted against the pre-load queue.
 - **No app or canvas self-test scene** exercises the live-page order (pages scrolled off ending before pages on screen) or the `x` backpressure in the real app; both are unit-tested only.
-- **Test flake (pre-existing):** `frame-focus.ts`'s focus-check interval can fire after `tests/segment-manager.test.ts` tears its environment down ("HTMLIFrameElement is not defined"), as an unhandled error about one run in four; every test still passes.
 
 ## From the UI layer audit (branch `ui-layer`)
 - **`ViewLeaf` is still wide** (one disposables list replaced four fields). Next candidates: the placeholder's `failed` and `keptScrollback` as one optional field; the shell's `tabTitle`, `windowTitle` and `cwd` as one object (`titles.ts` already takes them so). Both touch tear-off, the tab manager and the test harness.
