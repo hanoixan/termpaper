@@ -6,7 +6,7 @@ import { FROZEN_BYTES, LIVE_PAGES_PER_SCOPE, PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAG
 import { FrozenBudget, type FrozenHolder, frozenSeq, windowFrozen } from './frozen-budget';
 import { type LivePage, PaneLivePages } from '../protocol/live-pages';
 
-export type CanvasState = 'live' | 'frozen' | 'discarded';
+type CanvasState = 'live' | 'frozen' | 'discarded';
 /** Why a canvas froze (RFC 9.8). `limit` and `closed` are the terminal's own decisions. */
 export type FreezeReason = 'released' | 'scope' | 'channel' | 'limit' | 'closed';
 
@@ -60,9 +60,7 @@ export interface HostEvents {
 }
 
 /** RFC 3.8: live canvases per pane, for a host with no pane ledger of its own (tests, the self-test). */
-export const LIVE_CANVASES = LIVE_PAGES_PER_SCOPE;
-/** Frozen images per pane, counted as w × h × 4 (spec 4.4, RFC 3.8). */
-export { FROZEN_BYTES } from '../protocol/limits';
+const LIVE_CANVASES = LIVE_PAGES_PER_SCOPE;
 /**
  * How long a canvas frozen before its first frame waits for one. A program
  * that draws once and exits ends its scope before the page has loaded and

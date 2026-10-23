@@ -21,7 +21,7 @@ import { paneResizer } from './pane-resize';
 type Disposable = { dispose(): void };
 
 /** What the services need of their pane. */
-export interface ServicedPane {
+interface ServicedPane {
   sessionId: string;
   terminal: Terminal;
   container: HTMLElement;
@@ -36,7 +36,7 @@ export interface ServicedPane {
   consent?: 'y' | 'n' | null;
 }
 
-export interface PaneServices {
+interface PaneServices {
   protocol: PaneProtocol;
   lineFeed: LineFeedHandler;
   canvas: CanvasMode;

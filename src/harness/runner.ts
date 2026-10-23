@@ -91,7 +91,7 @@ export function foregroundWatch(): { after: (name: string) => Promise<string | n
   };
 }
 
-export interface CspViolation {
+interface CspViolation {
   /** The scene that was running ('' between scenes). */
   scene: string;
   directive: string;

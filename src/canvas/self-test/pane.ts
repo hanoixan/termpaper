@@ -21,13 +21,13 @@ import { makeTestTerminal, write } from './smoke';
 /** The output-only scope key the scenes use. */
 export const KEY = 'SLFTST';
 /** The handshake scope key, and its blob cache token, for scenes that need replies (blobs). */
-export const HANDSHAKE_KEY = 'SLFTSH';
-export const TOKEN = 'SELFTESTSELFTESTSELFTE';
+const HANDSHAKE_KEY = 'SLFTSH';
+const TOKEN = 'SELFTESTSELFTESTSELFTE';
 
 /** Base64 parts, as the clients send them. */
 export const PART = 48000;
 
-export interface PaneOptions {
+interface PaneOptions {
   /** Open a handshake scope with TOKEN as its cache token, instead of an output-only one. */
   handshake?: boolean;
   /** The window's audio pages, for the sound scenes. */

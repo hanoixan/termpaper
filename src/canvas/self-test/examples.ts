@@ -28,7 +28,7 @@ const at = (pane: TestPane, col: number, row: number, fx = 0.5, fy = 0.5) =>
   pane.pixel(Math.floor((col + fx) * pane.cell.width), Math.floor((row + fy) * pane.cell.height));
 
 /** A cell's mean colour, inside a one-pixel margin. */
-export function cellMean(pane: TestPane, col: number, row: number): number[] {
+function cellMean(pane: TestPane, col: number, row: number): number[] {
   const { width, height } = pane.cell;
   const total = [0, 0, 0];
   let n = 0;

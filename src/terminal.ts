@@ -6,8 +6,8 @@ import type { ITextureProvider } from './canvas/provider';
 import { ContextBudget, loadOrDispose, PaneRenderer } from './pane-renderer';
 import { copySelection } from './clipboard';
 
-export const DEFAULT_FONT_FAMILY = 'Cascadia Code';
-export const DEFAULT_FONT_SIZE = 14;
+const DEFAULT_FONT_FAMILY = 'Cascadia Code';
+const DEFAULT_FONT_SIZE = 14;
 export const MIN_FONT_SIZE = 6;
 export const MAX_FONT_SIZE = 48;
 

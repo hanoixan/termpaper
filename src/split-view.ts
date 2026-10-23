@@ -40,8 +40,6 @@ import { arrowToDirection, PaneNavigator } from './pane-navigator';
 import type { NavigationDirection } from './pane-navigator';
 import { hidePaneMenu, showPaneMenu } from './pane-menu';
 
-export type { NavigationDirection } from './pane-navigator';
-
 /** A divider's thickness in px: `.split-divider`'s flex basis in the CSS (tests/divider-width.test.ts). */
 export const DIVIDER_PX = 4;
 /** How much of its split Alt+Shift+Arrow moves to a pane at each press. */
@@ -160,12 +158,12 @@ export function paneHistory(leaf: Pick<ViewLeaf, 'keptScrollback'> & { serialize
 }
 
 /** Display name of a shell program: `C:\x\pwsh.exe` gives `pwsh`. */
-export function shellDisplayName(shellPath: string | null): string {
+function shellDisplayName(shellPath: string | null): string {
   if (!shellPath) return 'Terminal';
   return shellPath.replace(/\\/g, '/').split('/').pop()!.replace(/\.exe$/i, '') || shellPath;
 }
 
-export function paneTitle(leaf: ViewLeaf): string {
+function paneTitle(leaf: ViewLeaf): string {
   return tabLabel({ shell: shellDisplayName(leaf.shellPath), cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
 }
 

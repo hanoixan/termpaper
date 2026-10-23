@@ -7,7 +7,7 @@ import { LIMITS } from './multipart';
  * `_focus_release`, never leave the terminal). Every relay goes through here.
  */
 
-export interface ChannelMessage {
+interface ChannelMessage {
   name: string;
   data: unknown;
 }

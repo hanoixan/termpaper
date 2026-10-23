@@ -28,7 +28,7 @@ export function folderName(path: string): string {
   return name;
 }
 
-export interface PaneInfo {
+interface PaneInfo {
   shell: string;
   cwd: string | null;
   tabTitle: string | null;

@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { maskText, parseTexture } from '../../src/canvas/keys';
+import { parseTexture } from '../../src/canvas/keys';
 import { CanvasRef, TextureRegistry } from '../../src/canvas/registry';
+import type { DrawMask } from '../../src/canvas/types';
 import { parseBody } from '../../src/protocol/wire';
 import { loadVectors } from '../protocol/vectors';
 
@@ -13,6 +14,16 @@ interface Vectors {
 const v = loadVectors<Vectors>('canvas');
 
 const SCOPE = 1;
+
+/** A mask as the vectors write it: its m value (RFC 9.3). */
+function maskText(mask: DrawMask): string {
+  switch (mask.kind) {
+    case 'any': return '*';
+    case 'default': return 'd';
+    case 'palette': return String(mask.index);
+    case 'rgb': return '#' + mask.rgb.toString(16).padStart(6, '0');
+  }
+}
 function define(reg: TextureRegistry<CanvasRef>, canvas: CanvasRef, body: string): boolean {
   const parsed = parseTexture(parseBody(body)!.keys)!;
   return reg.define(SCOPE, parsed.t, { ...parsed.keys, canvas }) === 'defined';

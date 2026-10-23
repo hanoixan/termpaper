@@ -21,7 +21,7 @@ export function setNewDropdownMode(mode: NewButtonMode): void {
 }
 
 /** What the mode needs of the window's tabs. */
-export interface TabFocusHost {
+interface TabFocusHost {
   readonly tabBar: HTMLElement;
   activeTab(): string | null;
   switchTab(tabId: string): void;

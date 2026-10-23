@@ -17,7 +17,7 @@ export function tearOffWindowOrigin(
   return { x: screenX - anchor.x, y: screenY - anchor.y };
 }
 
-export interface TabDragCallbacks {
+interface TabDragCallbacks {
   onReorder(fromIndex: number, toIndex: number): void;
   onTearOff(tabId: string, screenX: number, screenY: number, anchor: TearOffAnchor): void;
   canTearOff(): boolean;

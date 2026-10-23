@@ -7,7 +7,7 @@
  */
 import { withBrowserArgs } from './audio/policy';
 
-export interface WindowLaunch {
+interface WindowLaunch {
   /** The self-test suite being run, if any. */
   selfTest: string | null;
   /** The profile's WebView2 folder; null for WebView2's default. */
@@ -19,11 +19,6 @@ let launch: WindowLaunch = { selfTest: null, webviewDataDir: null };
 /** Called once at start, with what get_launch_args said. */
 export function configureWindows(next: WindowLaunch): void {
   launch = { selfTest: next.selfTest ?? null, webviewDataDir: next.webviewDataDir ?? null };
-}
-
-/** Whether this is a self-test run (its windows never take the focus). */
-export function isSelfTestRun(): boolean {
-  return launch.selfTest !== null;
 }
 
 /** `options` for a new window, as this run makes them. */

@@ -70,7 +70,7 @@ html.${CAPTURE_CLASS} body * { visibility: hidden !important; }
 html.${CAPTURE_CLASS} iframe[${CAPTURE_TARGET}] { visibility: visible !important; }`;
 
 /** The rule that hides all but the targets, once per document. */
-export function ensureCaptureStyle(doc: Document = document): void {
+function ensureCaptureStyle(doc: Document = document): void {
   if (doc.getElementById('termpaper-capture-style')) return;
   const style = doc.createElement('style');
   style.id = 'termpaper-capture-style';

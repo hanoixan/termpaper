@@ -6,7 +6,7 @@ import { fontStack } from './terminal';
 type KeysOf<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[keyof Settings];
 
 /** A setting changed in the panel: its key, and its new value. */
-export type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
+type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 
 export class SettingsPanel {
   private el: HTMLElement;

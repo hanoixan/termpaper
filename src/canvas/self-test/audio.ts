@@ -158,7 +158,7 @@ async function muteAgain(scene: SceneAudio, details: string[]): Promise<boolean>
   }
 }
 
-export interface SceneAudio {
+interface SceneAudio {
   audio: WindowAudio;
   pages: AudioPages;
   dispose(): void;

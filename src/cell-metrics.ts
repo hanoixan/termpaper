@@ -1,6 +1,6 @@
 import type { Terminal } from '@xterm/xterm';
 
-export interface CellSize {
+interface CellSize {
   width: number;
   height: number;
 }

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { FNV_BASIS, fnvHex, fnvUpdate } from '../../src/protocol/fnv';
-import { BASE62_DIGITS, base62Pattern, encodeBase62, isBase62 } from '../../src/protocol/base62';
+import { BASE62_DIGITS, base62Pattern, encodeBase62 } from '../../src/protocol/base62';
 import { loadVectors } from './vectors';
 
 interface FnvVectors {
@@ -35,12 +35,6 @@ describe('fnv', () => {
 describe('base62', () => {
   it.each(keys.base62)('encodes $n', ({ n, width, text }) => {
     expect(encodeBase62(n, width)).toBe(text);
-  });
-
-  it('recognises Base62 text', () => {
-    expect(isBase62('4fT0bQ')).toBe(true);
-    expect(isBase62('4f-0bQ')).toBe(false);
-    expect(isBase62('')).toBe(false);
   });
 
   it('matches Base62 text of a given length, as handles, keys and short ids are', () => {

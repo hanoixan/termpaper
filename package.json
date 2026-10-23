@@ -12,7 +12,7 @@
     "preview": "vite preview --config vite/vite.config.ts",
     "tauri": "tauri",
     "test": "vitest run --config vite/vitest.config.ts",
-    "lint": "eslint ."
+    "lint": "eslint . && knip"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
@@ -28,6 +28,7 @@
     "@xterm/headless": "^5.5.0",
     "eslint": "^9",
     "jsdom": "^26",
+    "knip": "^5",
     "typescript": "^5",
     "typescript-eslint": "^8",
     "vite": "^6",

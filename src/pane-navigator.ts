@@ -12,11 +12,11 @@
 export type NavigationDirection = 'up' | 'down' | 'left' | 'right';
 
 /** A pane as navigation sees it: the items it shows, top to bottom. */
-export interface NavigablePane {
+interface NavigablePane {
   segmentManager: { getVisibleIframesSorted(): { id: string }[] };
 }
 
-export interface NavigatorHost<P extends NavigablePane> {
+interface NavigatorHost<P extends NavigablePane> {
   /** The pane next to `pane` that way, if any. */
   neighbor(pane: P, direction: NavigationDirection): P | null;
   /** Give the keyboard to `pane`'s item `item`, or its terminal (null); `entering` when it comes from another pane. */

@@ -87,7 +87,7 @@ export function normalizeSizes(sizes: unknown, n: number): number[] {
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
 
 /** A layout node read from a file, or null if it can't be used; bad children are dropped. */
-export function parseLayoutNode(raw: unknown): LayoutNode | null {
+function parseLayoutNode(raw: unknown): LayoutNode | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (r.type === 'pane') {
@@ -205,7 +205,7 @@ export function closedAt(raw: unknown): number | null {
 }
 
 /** Windows closed within this long of the last one closed went as the app quit. */
-export const CLOSED_TOGETHER_MS = 10_000;
+const CLOSED_TOGETHER_MS = 10_000;
 
 /** The run (app start time, ms) that last saved a window; 0 if unknown (saved before runs were). */
 export function runIdOf(raw: unknown): number {

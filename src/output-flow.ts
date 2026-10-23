@@ -29,7 +29,7 @@ export const ACK_DELAY_MS = 16;
 export const HIDDEN_ACK_LIMIT = 8 * 1024 * 1024;
 
 /** What a session's channel carries (Rust `pty::channel_message`). */
-export type SessionMessage = ArrayBuffer | Uint8Array | { foreground: number } | { held: true } | { exit: number | null };
+type SessionMessage = ArrayBuffer | Uint8Array | { foreground: number } | { held: true } | { exit: number | null };
 
 /** Where a pane's session messages go. */
 export interface OutputSink {
@@ -131,7 +131,7 @@ export function receive(message: SessionMessage, sink: OutputSink, acks: OutputA
 }
 
 /** A pane's hold on its session's output. */
-export interface OutputStream {
+interface OutputStream {
   /** The pane is gone: nothing more is delivered or acknowledged. */
   dispose(): void;
   /**

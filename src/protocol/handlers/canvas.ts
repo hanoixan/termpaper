@@ -12,7 +12,7 @@ import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
 
 /** What the handler needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
-export interface CanvasTerminal {
+interface CanvasTerminal {
   readonly rows: number;
   readonly cols: number;
   write(data: string, callback?: () => void): void;
@@ -46,9 +46,6 @@ interface Owner {
   scope: Scope;
   v: number;
 }
-
-/** The tallest `dr` drawn when the screen is shorter (RFC 9.5, 3.8). */
-export { DRAW_RECT_ROWS } from '../limits';
 
 /** Freezes the terminal decides on, which it reports to the program with e (RFC 7.3). */
 const TERMINAL_FREEZES = new Set<FreezeReason>(['limit', 'closed']);

@@ -9,7 +9,7 @@ export const LIMITS = {
   timeoutMs: PART_TIMEOUT_MS,
 } as const;
 
-export { INPUT_FRAME_BYTES, OUTPUT_FRAME_BYTES } from './wire';
+export { INPUT_FRAME_BYTES } from './wire';
 
 const ROUTING: Record<string, readonly string[]> = {
   c: ['i'],
@@ -30,7 +30,7 @@ interface Transfer {
 }
 
 /** Room for blobs still arriving (RFC 3.8): the pane's blob cache. */
-export interface BlobRoom {
+interface BlobRoom {
   reserve(bytes: number): boolean;
   unreserve(bytes: number): void;
 }
@@ -39,7 +39,7 @@ export interface BlobRoom {
  * `refused`: a limit of RFC 3.8 turned it away (too many transfers at once, or
  * no room for a blob); `message` is its first part, whose keys say whom to tell.
  */
-export type AddResult =
+type AddResult =
   | { kind: 'complete'; message: Message }
   | { kind: 'pending' }
   | { kind: 'dropped'; reason: string }

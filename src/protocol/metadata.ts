@@ -12,7 +12,7 @@ export interface PaneMetrics {
   heightPx: number;
 }
 
-export const METADATA_FLAGS = ['wh', 'ww', 'r', 'c', 'cw', 'ch', 'dpr', 'cs'] as const;
+const METADATA_FLAGS = ['wh', 'ww', 'r', 'c', 'cw', 'ch', 'dpr', 'cs'] as const;
 
 export function requestedFlags(keys: Map<string, KeyValue>): string[] {
   return METADATA_FLAGS.filter((flag) => keys.get(flag) === true);

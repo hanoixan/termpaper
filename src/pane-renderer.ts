@@ -36,7 +36,7 @@ export interface RendererAddon<P = unknown> {
   dispose(): void;
 }
 
-export interface PaneRendererDeps<P> {
+interface PaneRendererDeps<P> {
   /** Make a WebGL addon and load it into the terminal; throws when it cannot (no WebGL2 context). */
   create(): RendererAddon<P>;
   /** A new addon has no textures: have every canvas uploaded again on its next draw. */
@@ -51,7 +51,7 @@ export interface PaneRendererDeps<P> {
  * webgl: an addon (or one on its way after a loss); released: hidden, no context;
  * waiting: on DOM until the budget has a context for it; dom: given up after failures; disposed.
  */
-export type RendererMode = 'webgl' | 'released' | 'waiting' | 'dom' | 'disposed';
+type RendererMode = 'webgl' | 'released' | 'waiting' | 'dom' | 'disposed';
 
 /** Failures in a row before the pane uses the DOM renderer. */
 export const MAX_FAILURES = 3;
@@ -64,9 +64,9 @@ export const STABLE_MS = 10_000;
 /** The vendored addon's wait for a lost context to be restored before onContextLoss. */
 export const LOSS_WAIT_MS = 3000;
 /** How far from LOSS_WAIT_MS before a loss another pane's new context counts as having evicted this one. */
-export const EVICTION_SLACK_MS = 1500;
+const EVICTION_SLACK_MS = 1500;
 /** The first wait before trying again after a failure; it doubles with each. */
-export const RETRY_BASE_MS = 1000;
+const RETRY_BASE_MS = 1000;
 /** How often a pane on the DOM renderer tries WebGL again. */
 export const DOM_RETRY_MS = 60_000;
 /**

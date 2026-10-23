@@ -5,7 +5,7 @@ import type { TextureDef, TextureRegistry } from './registry';
 import type { CellHit } from './types';
 
 /** What the router needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
-export interface InputTerminal {
+interface InputTerminal {
   cellAt(clientX: number, clientY: number): CellHit | undefined;
   getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
   focus(): void;
@@ -15,16 +15,16 @@ export interface InputTerminal {
 }
 
 /** What the router needs of the canvas host. */
-export interface InputHost {
+interface InputHost {
   post(record: CanvasRecord, message: unknown): void;
   /** Give the page keyboard focus; its frame, or null. */
   focus(record: CanvasRecord): HTMLElement | null;
 }
 
-export type InputType = 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'pointerenter' | 'pointerleave' | 'wheel';
+type InputType = 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'pointerenter' | 'pointerleave' | 'wheel';
 
 /** An `_input` message's data (spec 3.2). x and y are canvas pixels. */
-export interface InputMessage {
+interface InputMessage {
   type: InputType;
   x: number;
   y: number;

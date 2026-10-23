@@ -24,7 +24,7 @@ export function cdp<T = Json>(method: string, params: Json = {}, label: string |
 }
 
 /** Where to act: a point (client pixels of the window), an element of this window, or a selector. */
-export type Target = Point | Element | string;
+type Target = Point | Element | string;
 
 /** `expression` evaluated in window `label`'s page (awaited); its value, or the exception it threw. */
 export async function evalIn<T = unknown>(label: string | null, expression: string): Promise<T> {
@@ -37,7 +37,7 @@ export async function evalIn<T = unknown>(label: string | null, expression: stri
   return reply.result?.value as T;
 }
 
-export interface DragOptions {
+interface DragOptions {
   steps?: number;
   /** A pause between moves, as a hand would make: some handlers throttle moves (the tab drag sends one per 50 ms). */
   stepMs?: number;
@@ -180,7 +180,7 @@ export async function crashRenderer(label: string): Promise<void> {
   await cdp('Page.crash', {}, label).catch(() => {});
 }
 
-export interface Foreground {
+interface Foreground {
   hwnd: number;
   pid: number;
   title: string;

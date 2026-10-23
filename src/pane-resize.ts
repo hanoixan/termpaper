@@ -19,16 +19,16 @@ export const RESIZE_DEBOUNCE_MS = 50;
 export const INPUT_HOLD_MAX_MS = 500;
 
 /** The pty's pixel size is a u16 (winsize ws_xpixel, ws_ypixel): larger sizes are sent as this. */
-export const MAX_PTY_PIXELS = 65535;
+const MAX_PTY_PIXELS = 65535;
 
-export interface PtySize {
+interface PtySize {
   rows: number;
   cols: number;
   pixelWidth: number;
   pixelHeight: number;
 }
 
-export interface PaneResizer {
+interface PaneResizer {
   /** The pane's size changed: send it once it holds for RESIZE_DEBOUNCE_MS. */
   request(): void;
   /** Send the size now (the pane's first). */

@@ -1,5 +1,5 @@
 /** The parts of a pane its process exiting touches. */
-export interface ExitingPane {
+interface ExitingPane {
   sessionId: string;
   protocol: { processExited(): void };
   /** xterm's: `callback` runs once this write, and all before it, are parsed. */

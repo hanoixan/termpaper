@@ -8,8 +8,8 @@ export type EndReason = 'ended' | 'lapsed' | 'reopened' | 'exited' | 'prompt';
 /** A handshake scope lapses this long after it opened or after its last hb (RFC 6.6). */
 export const LAPSE_MS = 6000;
 /** Termpaper's short ids are 5 Base62 characters, so there are 62^5 of them. */
-export const SHORT_ID_LENGTH = 5;
-export const MAX_SHORT_IDS = 916_132_832;
+const SHORT_ID_LENGTH = 5;
+const MAX_SHORT_IDS = 916_132_832;
 /** Draws from the id source before a handshake is refused rather than an id reused. */
 const MAX_DRAWS = 64;
 
@@ -64,7 +64,7 @@ export interface Scope {
   armed?: boolean;
 }
 
-export type OpenResult = { kind: 'opened'; scope: Scope } | { kind: 'refused' } | { kind: 'malformed' };
+type OpenResult = { kind: 'opened'; scope: Scope } | { kind: 'refused' } | { kind: 'malformed' };
 
 /** One pane's scopes (RFC 6). */
 export class ScopeRegistry {

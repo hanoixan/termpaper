@@ -12,7 +12,7 @@ interface PackedColor {
  * Self-test code only, typed in this one place, so a fork that moves them (vendor/xterm/PATCHES.md) fails
  * the type check here.
  */
-export interface XtermInternals {
+interface XtermInternals {
   _themeService: {
     colors: Record<'selectionBackgroundTransparent' | 'selectionInactiveBackgroundTransparent' | 'cursor' | 'cursorAccent', PackedColor>;
   };

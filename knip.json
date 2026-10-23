@@ -1,0 +1,21 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "vite": {
+    "config": [
+      "vite/vite.config.ts"
+    ]
+  },
+  "vitest": {
+    "config": [
+      "vite/vitest.config.ts"
+    ]
+  },
+  "project": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "vite/**/*.ts"
+  ],
+  "ignoreDependencies": [
+    "xterm-webgl"
+  ]
+}

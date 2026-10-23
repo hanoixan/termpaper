@@ -31,7 +31,7 @@ import { uiSnapshots } from './scenes/snapshots';
 
 export { installProbe } from './probe';
 
-export const APP_SUITE = 'app';
+const APP_SUITE = 'app';
 
 interface AppScene {
   name: string;
@@ -40,7 +40,7 @@ interface AppScene {
 }
 
 /** The scenes, in order. Each starts from one window with one fresh cmd.exe tab, and is reset after. */
-export const APP_SCENES: AppScene[] = [
+const APP_SCENES: AppScene[] = [
   // Opt-in (a snapshot folder: scripts/self-test.ps1 -Snapshots <folder>). First, so it starts from the
   // same state whether it runs alone or with the others.
   { name: 'uiSnapshots', run: uiSnapshots, timeoutMs: 300000 },

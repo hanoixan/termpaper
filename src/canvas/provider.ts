@@ -4,7 +4,7 @@ import type { Scale } from './types';
 import type { CanvasNotify } from '../protocol/handlers/canvas';
 
 /** The renderer's view of a texture. vendor/xterm/addon-webgl/canvas/Types.ts mirrors these. */
-export interface CanvasSource {
+interface CanvasSource {
   readonly id: number;
   readonly width: number;
   readonly height: number;

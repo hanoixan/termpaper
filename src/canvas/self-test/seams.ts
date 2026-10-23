@@ -3,7 +3,7 @@ import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
 
 /** A canvas filled with a 0–255 gradient, horizontal or vertical. */
-export const gradientPage = (vertical: boolean) => `<script>termpaper.canvas.then((c) => {
+const gradientPage = (vertical: boolean) => `<script>termpaper.canvas.then((c) => {
   const g = c.getContext('2d');
   const img = g.createImageData(c.width, c.height);
   for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
@@ -19,7 +19,7 @@ const BG = [0x1e, 0x1e, 0x2e];
 export const isBackground = (p: number[]) => p[0] === BG[0] && p[1] === BG[1] && p[2] === BG[2];
 
 /** No gap (background showing) and no seam: neighbours differ by at most `step`, except next to `breaks`. */
-export function smooth(values: number[][], step: number, breaks: number[] = []): string | null {
+function smooth(values: number[][], step: number, breaks: number[] = []): string | null {
   for (let i = 0; i < values.length; i++) {
     if (isBackground(values[i])) return `background at ${i}`;
     if (i > 0 && Math.abs(values[i][0] - values[i - 1][0]) > step && !breaks.some((b) => Math.abs(b - i) <= 1)) {

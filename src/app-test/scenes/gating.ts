@@ -51,7 +51,7 @@ time.sleep(20)
 `;
 
 /** How long after a frame's self-navigation the app's page would have run its start (window_ready, a tab). */
-export const ESCAPE_WOULD_RUN_MS = 4000;
+const ESCAPE_WOULD_RUN_MS = 4000;
 
 export async function frameCannotInvoke(_ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('frameCannotInvoke');

@@ -3,7 +3,7 @@
  * TERMPAPER_FUZZ=heavy for many more (and longer inputs).
  */
 
-export const HEAVY = typeof process !== 'undefined' && process.env.TERMPAPER_FUZZ === 'heavy';
+const HEAVY = typeof process !== 'undefined' && process.env.TERMPAPER_FUZZ === 'heavy';
 
 /** Cases to run: `normal`, or 50x that under TERMPAPER_FUZZ=heavy. */
 export function fuzzCases(normal: number): number {

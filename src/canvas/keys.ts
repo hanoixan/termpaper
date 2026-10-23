@@ -2,7 +2,7 @@ import { decimal, KeyValue, text } from '../protocol/wire';
 import type { TextureOptions } from './registry';
 import type { DrawMask, Scale } from './types';
 
-export interface ParsedTexture {
+interface ParsedTexture {
   t: number;
   /** The canvas id, when given; the handler resolves it to a canvas. */
   v?: number;
@@ -68,7 +68,7 @@ export function parseTexture(keys: Map<string, KeyValue>): ParsedTexture | null 
 }
 
 /** m: `*`, `d`, a palette index 0–255, or `#rrggbb` (RFC 9.3). */
-export function parseMask(value: KeyValue | undefined): DrawMask | null {
+function parseMask(value: KeyValue | undefined): DrawMask | null {
   const m = text(value);
   if (m === '*') return { kind: 'any' };
   if (m === 'd') return { kind: 'default' };
@@ -76,15 +76,6 @@ export function parseMask(value: KeyValue | undefined): DrawMask | null {
   if (index !== undefined) return { kind: 'palette', index };
   if (m && /^#[0-9a-fA-F]{6}$/.test(m)) return { kind: 'rgb', rgb: parseInt(m.slice(1), 16) };
   return null;
-}
-
-export function maskText(mask: DrawMask): string {
-  switch (mask.kind) {
-    case 'any': return '*';
-    case 'default': return 'd';
-    case 'palette': return String(mask.index);
-    case 'rgb': return '#' + mask.rgb.toString(16).padStart(6, '0');
-  }
 }
 
 /** o=<row>,<col>: signed decimals (RFC 9.4). */

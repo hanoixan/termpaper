@@ -528,7 +528,7 @@ export const LINE_FEED_RUNTIME = TERMPAPER_RUNTIME + RENDER_RUNTIME + LINE_FEED_
  * canvas) is reported once per distinct error as _frame_error (spec 4.3), for
  * at most 16 distinct errors.
  */
-export const CANVAS_FRAMES = `
+const CANVAS_FRAMES = `
 (() => {
   const api = window.termpaper;
   let resolveCanvas;
@@ -600,7 +600,7 @@ export const CANVAS_FRAMES = `
  * name, or waits for its first delivery, and rejects once the canvas froze;
  * termpaper.on('blob', ({name, blob}) => …) hears every delivery.
  */
-export const CANVAS_BLOBS = `
+const CANVAS_BLOBS = `
 (() => {
   const api = window.termpaper;
   const blobs = new Map();
@@ -637,7 +637,7 @@ export const CANVAS_BLOBS = `
  * or WheelEvent dispatched on the page's window, with clientX, clientY,
  * offsetX and offsetY all set to the canvas pixel. Pages listen on window.
  */
-export const CANVAS_INPUT = `
+const CANVAS_INPUT = `
 (() => {
   const api = window.termpaper;
   const TYPES = new Set(['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerenter', 'pointerleave', 'wheel']);
@@ -668,7 +668,7 @@ export const CANVAS_INPUT = `
  * data: URLs. A data: URL keeps the canvas origin-clean; an SVG drawn from a
  * blob: URL would taint it.
  */
-export const CANVAS_DRAW_HTML = `
+const CANVAS_DRAW_HTML = `
 (() => {
   const api = window.termpaper;
   function svgUrl(html, css, width, height) {

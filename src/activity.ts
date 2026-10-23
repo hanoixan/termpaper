@@ -5,13 +5,13 @@
  * worked out frame by frame.
  */
 
-export type Rgb = [number, number, number];
+type Rgb = [number, number, number];
 
 /** The tokens' values, for a document without the styles (tests/activity.test.ts keeps them equal). */
 export const ACTIVITY_FALLBACK: { bright: Rgb; idle: Rgb } = { bright: [255, 255, 127], idle: [127, 127, 150] };
 
 /** How long the glyph takes to fade, in ms. */
-export const ACTIVITY_FADE_MS = 30000;
+const ACTIVITY_FADE_MS = 30000;
 
 /** `rgb(r, g, b)` as numbers, or null. */
 export function parseRgb(value: string): Rgb | null {
@@ -22,7 +22,7 @@ export function parseRgb(value: string): Rgb | null {
 let colours: { bright: Rgb; idle: Rgb } | null = null;
 
 /** The two colours, read from the document's tokens once. */
-export function activityColours(): { bright: Rgb; idle: Rgb } {
+function activityColours(): { bright: Rgb; idle: Rgb } {
   if (colours) return colours;
   const style = getComputedStyle(document.documentElement);
   const bright = parseRgb(style.getPropertyValue('--tp-activity-bright'));

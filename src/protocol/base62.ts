@@ -15,7 +15,3 @@ export function encodeBase62(n: number, width = 0): string {
 export function base62Pattern(min: number, max = min): RegExp {
   return new RegExp(`^[0-9A-Za-z]{${min},${max}}$`);
 }
-
-export function isBase62(text: string): boolean {
-  return /^[0-9A-Za-z]+$/.test(text);
-}

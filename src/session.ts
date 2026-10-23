@@ -16,7 +16,7 @@ export interface SpawnedSession {
   sessionId: string;
 }
 
-export interface PaneSpawn {
+interface PaneSpawn {
   paneId: string;
   /** Folder to start in. */
   cwd?: string | null;

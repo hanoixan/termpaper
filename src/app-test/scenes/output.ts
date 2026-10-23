@@ -18,8 +18,8 @@ const leavesOf = (ctx: Ctx): ViewLeaf[] => ctx.tm.treeOf(ctx.tm.activeTab!)!.get
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
 /** The echo latency bounds while another pane floods (see typingDuringFlood). */
-export const FLOOD_MEDIAN_BOUND_MS = 1000;
-export const FLOOD_WORST_BOUND_MS = 2500;
+const FLOOD_MEDIAN_BOUND_MS = 1000;
+const FLOOD_WORST_BOUND_MS = 2500;
 
 /** Typed echo latency in one pane while another pane floods output. */
 export async function typingDuringFlood(ctx: Ctx): Promise<SceneResult> {

@@ -45,7 +45,7 @@ export interface TearOffPayload {
 }
 
 /** The parts of a leaf a tear-off reads. */
-export interface CarriableLeaf {
+interface CarriableLeaf {
   paneId: string;
   sessionId: string;
   failed?: SpawnFailure;

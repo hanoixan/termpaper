@@ -46,13 +46,13 @@ export interface Viewport {
   shown: boolean;
 }
 
-export interface LedgerClock {
+interface LedgerClock {
   now(): number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(timer: unknown): void;
 }
 
-export interface LivePagesOptions {
+interface LivePagesOptions {
   clock?: LedgerClock;
   /** The pane's buffer; null (no terminal): no page is on screen, and every page counts as at the bottom. */
   viewport?: () => Viewport | null;
@@ -71,7 +71,7 @@ interface Entry {
 }
 
 /** Visibility is looked at again at most this often as the pane renders and scrolls. */
-export const REFRESH_MS = 250;
+const REFRESH_MS = 250;
 
 let made = 0;
 
@@ -279,7 +279,7 @@ export class WindowLivePages {
 export const windowLivePages = new WindowLivePages();
 
 /** What terminalViewport needs of xterm's Terminal. */
-export interface ViewportTerminal {
+interface ViewportTerminal {
   readonly rows: number;
   readonly buffer: {
     readonly active: { readonly viewportY: number; readonly length: number };

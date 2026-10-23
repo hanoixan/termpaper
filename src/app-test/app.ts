@@ -19,7 +19,7 @@ import { until } from '../harness/wait';
 import type { SceneResult } from '../harness/runner';
 import type { PaneInfo, Probe, TabInfo } from './probe';
 
-export const CMD = 'C:\\Windows\\System32\\cmd.exe';
+const CMD = 'C:\\Windows\\System32\\cmd.exe';
 
 let repositoryRoot: string | null = null;
 
@@ -77,7 +77,7 @@ export async function layoutWindows(): Promise<void> {
 }
 
 /** The end of a cmd.exe buffer at its prompt ("C:\some\folder>"). */
-export const AT_PROMPT = /[A-Za-z]:\\[^\n]*>\s*$/;
+const AT_PROMPT = /[A-Za-z]:\\[^\n]*>\s*$/;
 
 /** A window of the app: this one (label null) or another, read and driven through its probe. */
 export class Win {
@@ -218,7 +218,7 @@ export async function split(ctx: Ctx, pane: number, direction: 'horizontal' | 'v
   return index;
 }
 
-export interface Bounds {
+interface Bounds {
   x: number;
   y: number;
   width: number;

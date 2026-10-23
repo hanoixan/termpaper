@@ -5,7 +5,7 @@
  */
 
 /** The buffer as a terminal reads it: its parts of the API this needs. */
-export interface BufferSource {
+interface BufferSource {
   buffer: { active: { length: number; getLine(i: number): { isWrapped: boolean; translateToString(trim?: boolean): string } | undefined } };
 }
 

@@ -30,11 +30,11 @@ export const SEND_CHUNK = 1 << 20;
 /** The most input waiting in Rust before the pane holds the rest back. */
 export const RUST_BACKLOG = 4 << 20;
 /** How often the pane looks again while holding input back. */
-export const BACKLOG_POLL_MS = 50;
+const BACKLOG_POLL_MS = 50;
 /** Input this big (or a bracketed paste) is a paste: Esc and Ctrl+C can drop its rest. */
 export const PASTE_BYTES = 1024;
 /** How long a write's failure shows in the strip. */
-export const ERROR_SHOWS_MS = 5000;
+const ERROR_SHOWS_MS = 5000;
 
 const PASTE_START = '\x1b[200~';
 export const PASTE_END = '\x1b[201~';
@@ -51,7 +51,7 @@ export function sendInput(sessionId: string, data: Uint8Array): Promise<Progress
   return invoke<Progress>('write_to_pty', data, { headers: { 'session-id': sessionId } });
 }
 
-export interface InputBackend {
+interface InputBackend {
   write(data: Uint8Array): Promise<Progress>;
   progress(): Promise<Progress>;
   /** Drop what is not yet written; how many bytes were. */
@@ -68,7 +68,7 @@ export function sessionInput(sessionId: string): InputBackend {
 }
 
 /** `n` bytes, for the strip. */
-export function formatBytes(n: number): string {
+function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
@@ -94,7 +94,7 @@ export function utf8Length(s: string): number {
  * `to`: CSI at its final byte, OSC, DCS, APC and PM at BEL or ST, any other
  * at its second byte.
  */
-export function escapeEnded(at: (i: number) => number, from: number, to: number): boolean {
+function escapeEnded(at: (i: number) => number, from: number, to: number): boolean {
   if (from + 1 >= to) return false;
   const kind = at(from + 1);
   if (kind === 0x5b) {

@@ -19,7 +19,7 @@ export function miniSplitTopRow(cursorY: number, shown: number, rows: number): n
   return Math.max(0, Math.min(cursorY + 1 - shown, rows - shown));
 }
 
-export interface MiniSplitHooks {
+interface MiniSplitHooks {
   /** Keys typed into the mini split, to send to the pane's shell. */
   input: (data: string) => void;
   /** A key in the mini split: return true when it was handled and must not reach the shell. */

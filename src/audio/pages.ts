@@ -13,9 +13,9 @@ export interface AudioPage {
 }
 
 /** A pane's lookup from a message's source to one of its pages. */
-export type PageResolver = (source: MessageEventSource) => AudioPage | undefined;
+type PageResolver = (source: MessageEventSource) => AudioPage | undefined;
 
-export interface AudioPagesDeps {
+interface AudioPagesDeps {
   now(): number;
   raf(fn: () => void): number;
   caf(id: number): void;
@@ -26,7 +26,7 @@ export interface AudioPagesDeps {
  * this late): measuring a canvas page's area scans the pane's cells and forces
  * layout, and a page that was refused sound may stay refused for hours.
  */
-export const UPDATE_MS = 100;
+const UPDATE_MS = 100;
 
 const empty = (r: Rect) => r.right <= r.left || r.bottom <= r.top;
 

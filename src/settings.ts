@@ -127,7 +127,7 @@ export function updateSetting<K extends keyof Settings>(key: K, value: Settings[
   applyAll();
 }
 
-export let onSettingsChanged: ((settings: Settings) => void) | null = null;
+let onSettingsChanged: ((settings: Settings) => void) | null = null;
 
 export function setOnSettingsChanged(cb: (settings: Settings) => void): void {
   onSettingsChanged = cb;

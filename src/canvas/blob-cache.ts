@@ -8,8 +8,6 @@
  */
 import { BLOB_BUDGET, WINDOW_BLOB_BUDGET } from '../protocol/limits';
 
-/** Per pane (spec 1.5, RFC 3.8). */
-export { BLOB_BUDGET } from '../protocol/limits';
 /** Hashes listed in an sr's bh at most: a terminal MAY leave some out (spec 1.2). 2048 × 23 characters
     keeps the sr inside the 65,536 bytes a client must accept (RFC 3.5). */
 export const MAX_LISTED = 2048;
@@ -29,7 +27,7 @@ export async function blobHash(bytes: Uint8Array): Promise<string> {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export interface CachedBlob {
+interface CachedBlob {
   readonly token: string;
   readonly hash: string;
   readonly blob: Blob;
@@ -84,7 +82,7 @@ export class WindowBlobs {
 }
 
 /** This window's (each window has its own webview, and so its own module instance). */
-export const windowBlobs = new WindowBlobs();
+const windowBlobs = new WindowBlobs();
 
 export class BlobCache {
   /** In order of last use, oldest first. */

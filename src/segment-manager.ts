@@ -3,7 +3,7 @@ import { cellMetrics } from './cell-metrics';
 import type { Size } from './freeze/still';
 import { expectFrameFocus, guardFrame } from './frame-focus';
 
-export type RemovalReason = 'closed' | 'erased' | 'trimmed' | 'buffer';
+type RemovalReason = 'closed' | 'erased' | 'trimmed' | 'buffer';
 type BufferType = 'normal' | 'alternate';
 
 interface TrackedIframe {

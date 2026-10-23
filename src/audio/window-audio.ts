@@ -8,8 +8,8 @@ export interface AudioState {
   playingAudio: boolean;
 }
 
-export type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
-export type Listen = <T>(
+type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+type Listen = <T>(
   event: string,
   handler: (event: { payload: T }) => void,
   options: { target: { kind: 'WebviewWindow'; label: string } },
