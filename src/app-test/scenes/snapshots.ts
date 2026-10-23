@@ -28,6 +28,7 @@ import { cellMetrics } from '../../cell-metrics';
 import { chordEvents } from '../../harness/events';
 import { frameEval, frameKeys } from '../frames';
 import { ICON_FULL_MS, SpeakerIcon } from '../../audio/speaker';
+import { hidePaneMenu } from '../../pane-menu';
 import { showConsentBar } from '../../consent-prompt';
 import { InputStrip } from '../../input-progress';
 import { chooseStart, chooseWindowsToRestore } from '../../restore-dialog';
@@ -214,6 +215,24 @@ const frames = (n: number) => new Promise<void>((resolve) => {
   const step = (left: number) => (left === 0 ? resolve() : requestAnimationFrame(() => step(left - 1)));
   step(n);
 });
+
+/**
+ * Whatever the scene left open when it stopped (a wait that timed out): tab focus mode, the Settings
+ * panel, menus, dialogs and the name box, each closed as the user would, so later scenes start clean
+ * (resetApp replaces only tabs and windows).
+ */
+function closeEverything(ctx: Ctx): void {
+  ctx.tm.exitTabFocusMode();
+  if (document.querySelector('.settings-panel-open')) document.getElementById('titlebar-settings')?.click();
+  hidePaneMenu();
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  document.getElementById('titlebar-new-dropdown')?.classList.remove('open');
+  const escape = (el: Element | null | undefined) => el?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  escape(document.querySelector('.preset-name-box input'));
+  escape(document.querySelector('.shell-picker'));
+  escape(document.querySelector('.pane-config'));
+  for (const overlay of document.querySelectorAll('.restore-dialog-overlay')) overlay.remove();
+}
 
 export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('uiSnapshots');
@@ -493,6 +512,10 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await w.focus(0);
     await w.input.key('Ctrl+C');
     await w.prompt(0);
+    // Ended, the item is frozen to a still (spec 2.2).
+    await until(() => calc.container.querySelector('.termpaper-still, .termpaper-still-empty'), 'the still', 15000, 50);
+    await quiet([calc.terminal], 1000);
+    await shot('content-item-still');
 
     // A canvas page (paint.py) with the keyboard: the pane's outline says so.
     await newTab(ctx);
@@ -516,8 +539,10 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   } finally {
     await hover(neutral).catch(() => {});
     pins.remove();
+    closeEverything(ctx);
   }
   c.ok(missing.length === 0, `no baseline for ${missing.join(', ')} (take it with scripts/self-test.ps1 -UpdateSnapshots)`);
-  c.note(`${shots} screenshots, ${compared} files compared${written ? `, ${written} baseline files written` : ''}${differing.length ? `; differing: ${differing.join(', ')}` : ''}`);
+  // Three files a shot (the picture, the chrome's styles, the terminals'): a complete set compares them all.
+  c.note(`${shots} screenshots, ${compared} of ${shots * 3} files compared${written ? `, ${written} baseline files written` : ''}${differing.length ? `; differing: ${differing.join(', ')}` : ''}`);
   return c.result();
 }

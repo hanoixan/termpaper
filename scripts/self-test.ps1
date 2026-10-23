@@ -81,7 +81,8 @@ $env:PYTHONPATH = Join-Path $repo 'clients\python\src'
 # The app suite's shells find the examples here (they start in the home folder).
 $env:TERMPAPER_SELFTEST_ROOT = $repo
 $env:TERMPAPER_SELFTEST_SCENES = $Scenes
-$env:TERMPAPER_SELFTEST_SNAPSHOTS = if ($Snapshots) { [System.IO.Path]::GetFullPath($Snapshots) } else { '' }
+# A relative folder is PowerShell's location's (not the process's current directory, which Set-Location leaves).
+$env:TERMPAPER_SELFTEST_SNAPSHOTS = if ($Snapshots) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Snapshots) } else { '' }
 $env:TERMPAPER_SELFTEST_SNAPSHOTS_WRITE = if ($UpdateSnapshots) { '1' } else { '' }
 $argList = @('--self-test', $Suite, '--profile', "`"$profileDir`"", '--report', "`"$report`"", '--shell', "`"$Shell`"")
 function Descendants([int]$id) {
