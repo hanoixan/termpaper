@@ -233,7 +233,7 @@ Termpaper itself sends the program two events: `loaded` when the page has loaded
 
 ## Running Tests
 
-`powershell -File scripts/ci.ps1` runs every check below but the self-tests, as a CI run would, and fails if any fails; `-Wsl` adds the Linux build's clippy and tests, pytest and the C checks in WSL (`scripts/ci-wsl.sh`, given the frontend built on Windows: WSL has no Node). macOS is not checked: its crates need Apple's SDK.
+`powershell -File scripts/ci.ps1` runs every check below but the self-tests, as a CI run would, and fails if any fails; `-Wsl` adds the Linux build's clippy and tests, pytest and the C checks in WSL (`scripts/ci-wsl.sh`, given the frontend built on Windows: WSL has no Node); `-Mac` pushes the branch to a Mac and runs the same there over SSH (`scripts/ci-mac.sh`; `-MacHost`, `-MacKey` and `-MacRepo` say which). Neither opens a window.
 
 | Suite | Command |
 |---|---|
