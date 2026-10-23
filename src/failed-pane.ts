@@ -6,6 +6,7 @@
 
 import type { PaneLayout } from './layout';
 import type { SpawnedSession } from './session';
+import { nth } from './bounds';
 
 /** Why a pane's shell did not start. */
 export interface SpawnFailure {
@@ -23,7 +24,7 @@ export async function spawnPanes(
 ): Promise<Map<string, PaneSession>> {
   const settled = await Promise.allSettled(panes.map(spawn));
   return new Map(panes.map((pane, i): [string, PaneSession] => {
-    const result = settled[i];
+    const result = nth(settled, i);
     if (result.status === 'fulfilled') return [pane.id, result.value];
     const reason: unknown = result.reason;
     const error = reason instanceof Error ? reason.message : String(reason);

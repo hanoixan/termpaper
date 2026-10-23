@@ -20,6 +20,7 @@
  * holds its input while a resize is on its way to ConPTY (see split-view).
  */
 import { invoke } from './invoke';
+import { nth } from './bounds';
 
 /** How long a paste may take to drain before the pane shows its progress. */
 export const PROGRESS_AFTER_MS = 1000;
@@ -279,6 +280,7 @@ export class PaneInput {
     let size = 0;
     while (this.queue.length > 0) {
       const item = this.queue[0];
+      if (item === undefined) break;
       const room = SEND_CHUNK - size;
       // Too little room left for a whole character: the rest goes next time.
       if (size > 0 && room < 4) break;
@@ -306,12 +308,12 @@ export class PaneInput {
         this.queue.shift();
         continue;
       }
-      const cut = safeCut((i) => item[i], item.length, room, (i) => (item[i] & 0xc0) === 0x80);
+      const cut = safeCut((i) => nth(item, i), item.length, room, (i) => (nth(item, i) & 0xc0) === 0x80);
       parts.push(item.subarray(0, cut));
       this.queue[0] = item.subarray(cut);
       break; // full: the rest goes next time, from where it was cut
     }
-    if (parts.length === 1) return parts[0];
+    if (parts.length === 1) return nth(parts, 0);
     const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let at = 0;
     for (const p of parts) {
@@ -468,11 +470,12 @@ export class PaneInput {
       return;
     }
     if (this.disposed) return;
-    if (!this.pasteDraining()) {
+    const paste = this.pasteDraining() ? this.pastes[0] : undefined;
+    if (!paste) {
       this.finish();
       return;
     }
-    const start = this.pastes[0].start;
+    const start = paste.start;
     const done = Math.max(0, this.done() - start);
     this.strip.progress(done, Math.max(done, this.enqueued - start));
     this.timer = setTimeout(() => void this.check(), PROGRESS_POLL_MS);

@@ -400,9 +400,7 @@ export class TabManager {
       onLeafActivity: (_leaf, data) => {
         const tab = this.tabs.get(tabId);
         if (!tab) return;
-        for (let i = 0; i < data.length; i++) {
-          tab.activityXor ^= data[i];
-        }
+        for (const byte of data) tab.activityXor ^= byte;
         tab.activityEl.textContent = String.fromCharCode(0x2800 + tab.activityXor);
         tab.lastActivityTime = performance.now();
         tab.activityEl.style.color = activityColour(0).colour;
@@ -520,11 +518,11 @@ export class TabManager {
     let insertBefore: HTMLElement | null = null;
     let insertIndex = tabs.length;
 
-    for (let i = 0; i < tabs.length; i++) {
-      const rect = tabs[i].getBoundingClientRect();
+    for (const [i, tab] of tabs.entries()) {
+      const rect = tab.getBoundingClientRect();
       const midX = rect.left + rect.width / 2;
       if (localX < midX) {
-        insertBefore = tabs[i];
+        insertBefore = tab;
         insertIndex = i;
         break;
       }
@@ -572,9 +570,9 @@ export class TabManager {
     this.tabs.delete(tabId);
 
     if (this.activeTabId === tabId) {
-      const remaining = Array.from(this.tabs.keys());
-      if (remaining.length > 0) {
-        this.switchTab(remaining[remaining.length - 1]);
+      const last = Array.from(this.tabs.keys()).pop();
+      if (last !== undefined) {
+        this.switchTab(last);
       }
     }
   }
@@ -882,9 +880,9 @@ export class TabManager {
     this.tabs.delete(tabId);
 
     if (this.activeTabId === tabId) {
-      const remaining = Array.from(this.tabs.keys());
-      if (remaining.length > 0) {
-        this.switchTab(remaining[remaining.length - 1]);
+      const last = Array.from(this.tabs.keys()).pop();
+      if (last !== undefined) {
+        this.switchTab(last);
       } else {
         const { getCurrentWindow } = await import('@tauri-apps/api/window');
         getCurrentWindow().close();

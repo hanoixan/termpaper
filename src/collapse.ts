@@ -5,6 +5,7 @@
  */
 import type { IBuffer, IBufferCell, IBufferLine, IMarker } from '@xterm/xterm';
 import { Clock, realClock } from './protocol/pane-protocol';
+import { nth } from './bounds';
 
 /** OSC idents and the data that make a prompt mark: OSC 133;A, any OSC 7, OSC 9;9 (RFC 9.4). */
 export const PROMPT_MARKS: ReadonlyArray<readonly [number, (data: string) => boolean]> = [
@@ -175,9 +176,9 @@ export class RowCollapse {
       .sort((a, b) => b - a);
     // Bottom up, a run at a time, so the lines above keep their numbers.
     for (let i = 0; i < doomed.length;) {
-      let top = doomed[i];
+      let top = nth(doomed, i);
       let j = i + 1;
-      while (j < doomed.length && doomed[j] === top - 1) top = doomed[j++];
+      while (j < doomed.length && doomed[j] === top - 1) top = nth(doomed, j++);
       this.terminal.deleteLines(top, j - i);
       i = j;
     }

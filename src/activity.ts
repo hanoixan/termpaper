@@ -35,6 +35,6 @@ function activityColours(): { bright: Rgb; idle: Rgb } {
 /** The glyph's colour `elapsed` ms after the last output, and whether it is still fading. */
 export function activityColour(elapsed: number, { bright, idle } = activityColours()): { colour: string; fading: boolean } {
   const t = Math.min(elapsed / ACTIVITY_FADE_MS, 1);
-  const [r, g, b] = bright.map((c, i) => Math.round(c + (idle[i] - c) * t));
-  return { colour: `rgb(${r},${g},${b})`, fading: t < 1 };
+  const mix = (from: number, to: number) => Math.round(from + (to - from) * t);
+  return { colour: `rgb(${mix(bright[0], idle[0])},${mix(bright[1], idle[1])},${mix(bright[2], idle[2])})`, fading: t < 1 };
 }

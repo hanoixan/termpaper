@@ -1,6 +1,8 @@
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
+import type { Rgba } from './pixels';
+import { nth } from '../../bounds';
 
 /** A canvas filled with a 0–255 gradient, horizontal or vertical. */
 const gradientPage = (vertical: boolean) => `<script>termpaper.canvas.then((c) => {
@@ -15,16 +17,18 @@ const gradientPage = (vertical: boolean) => `<script>termpaper.canvas.then((c) =
   termpaper.invalidate();
 });</script>`;
 
-const BG = [0x1e, 0x1e, 0x2e];
-export const isBackground = (p: number[]) => p[0] === BG[0] && p[1] === BG[1] && p[2] === BG[2];
+const BG: [number, number, number] = [0x1e, 0x1e, 0x2e];
+export const isBackground = (p: Rgba) => p[0] === BG[0] && p[1] === BG[1] && p[2] === BG[2];
 
 /** No gap (background showing) and no seam: neighbours differ by at most `step`, except next to `breaks`. */
-function smooth(values: number[][], step: number, breaks: number[] = []): string | null {
-  for (let i = 0; i < values.length; i++) {
-    if (isBackground(values[i])) return `background at ${i}`;
-    if (i > 0 && Math.abs(values[i][0] - values[i - 1][0]) > step && !breaks.some((b) => Math.abs(b - i) <= 1)) {
-      return `jump ${values[i - 1][0]}→${values[i][0]} at ${i}`;
+function smooth(values: Rgba[], step: number, breaks: number[] = []): string | null {
+  let previous: Rgba | undefined;
+  for (const [i, value] of values.entries()) {
+    if (isBackground(value)) return `background at ${i}`;
+    if (previous && Math.abs(value[0] - previous[0]) > step && !breaks.some((b) => Math.abs(b - i) <= 1)) {
+      return `jump ${previous[0]}→${value[0]} at ${i}`;
     }
+    previous = value;
   }
   return null;
 }
@@ -61,13 +65,13 @@ async function seamChecks(pane: TestPane): Promise<string | null> {
   const tiled = smooth(pane.row(4 * ch + Math.floor(ch / 2), 0, 32 * cw), step(tileSpan), [1, 2, 3].map((k) => k * tileSpan));
   if (tiled) return `tile: ${tiled}`;
   const clamped = pane.row(6 * ch + Math.floor(ch / 2), 0, 16 * cw);
-  const edge = clamped[tileSpan - 1][0];
+  const edge = nth(clamped, tileSpan - 1)[0];
   if (edge < 245) return `clamp: edge value ${edge}`;
   // Past the edge, clamp repeats the source's last texel (255), not the last pixel's
   // bilinear mix: at 4 texels per pixel that pixel is 253.5 (Geometry.taps).
   const lastTexel = 255;
-  for (let x = tileSpan; x < clamped.length; x++) {
-    if (Math.abs(clamped[x][0] - lastTexel) > 1) return `clamp: ${clamped[x][0]} past the edge at ${x}, last texel ${lastTexel}`;
+  for (const [x, [red]] of clamped.entries()) {
+    if (x >= tileSpan && Math.abs(red - lastTexel) > 1) return `clamp: ${red} past the edge at ${x}, last texel ${lastTexel}`;
   }
   const vertical = smooth(column(pane, 40 * cw + Math.floor(cw / 2), 0, 8 * ch), step(8 * ch));
   if (vertical) return `vertical: ${vertical}`;

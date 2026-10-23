@@ -84,7 +84,7 @@ export class OscParser {
     };
 
     for (let i = 0; i < data.length; i++) {
-      const byte = data[i];
+      const byte = data[i]!; // i < data.length
 
       switch (this.state) {
         case State.Ground:
@@ -226,7 +226,7 @@ class ByteWriter {
   }
 
   pushAll(bytes: ArrayLike<number>): void {
-    for (let i = 0; i < bytes.length; i++) this.put(bytes[i]);
+    for (let i = 0; i < bytes.length; i++) this.put(bytes[i]!); // i < bytes.length
   }
 
   private put(b: number): void {

@@ -80,7 +80,7 @@ export function pickShell(host: HTMLElement, shells: ShellInfo[], current: strin
       e.stopPropagation();
       if (e.key === 'ArrowDown') { e.preventDefault(); select(selected + 1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); select(selected - 1); }
-      else if (e.key === 'Enter') { e.preventDefault(); finish(entries[selected]); }
+      else if (e.key === 'Enter') { e.preventDefault(); finish(entries[selected] ?? null); }
       else if (e.key === 'Escape') { e.preventDefault(); finish(null); }
     });
     picker.addEventListener('keyup', (e) => e.stopPropagation());

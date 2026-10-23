@@ -65,7 +65,7 @@ export async function frameCannotInvoke(_ctx: Ctx): Promise<SceneResult> {
   const result = await c.step('the frame reports its attempts', () =>
     until(() => frameEval<string>('frame-probe', 'document.body && document.body.dataset.result || null'), 'the report of the frame', 15000, 200));
   if (result) {
-    const r = JSON.parse(result) as Record<string, string>;
+    const r = JSON.parse(result) as Record<'top' | 'fetch' | 'runId' | 'store' | 'popup', string>;
     c.note(`frame saw ${result}`);
     c.ok(r.top.startsWith('blocked'), 'the frame can read the globals of the app window');
     c.ok(r.fetch.startsWith('refused'), 'the frame reached the IPC protocol');

@@ -8,11 +8,11 @@
 
 /** Path from an OSC 7 payload, with `/C:/x` turned into `C:\x`; null if malformed. */
 export function parseOsc7(data: string): string | null {
-  const match = /^file:\/\/[^/]*(\/.*)$/.exec(data.trim());
-  if (!match) return null;
+  const encoded = /^file:\/\/[^/]*(\/.*)$/.exec(data.trim())?.[1];
+  if (encoded === undefined) return null;
   let path: string;
   try {
-    path = decodeURIComponent(match[1]);
+    path = decodeURIComponent(encoded);
   } catch {
     return null;
   }

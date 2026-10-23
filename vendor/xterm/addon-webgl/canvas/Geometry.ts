@@ -26,7 +26,7 @@ export function placement(rectW: number, rectH: number, w: number, h: number, sc
   }
   const free = (space: number, used: number, j: string, start: string, end: string): number =>
     j === start ? 0 : j === end ? space - used : (space - used) / 2;
-  return { sx, sy, ox: free(rectW, w * sx, justify[0], 'l', 'r'), oy: free(rectH, h * sy, justify[1], 't', 'b') };
+  return { sx, sy, ox: free(rectW, w * sx, justify.charAt(0), 'l', 'r'), oy: free(rectH, h * sy, justify.charAt(1), 't', 'b') };
 }
 
 /** One axis of an edge mode: tile is a floor modulo; clamp clamps into [0, size]. */
@@ -67,11 +67,13 @@ export interface IRegion {
 export function buildRegions(bindings: Int32Array, cols: number, rows: number): IRegion[] {
   const seen = new Uint8Array(cols * rows);
   const regions: IRegion[] = [];
+  // A cell past the end of `bindings` (a caller's mistake) reads as unbound.
+  const binding = (i: number): number => bindings[i] ?? 0;
   for (let start = 0; start < cols * rows; start++) {
-    const handle = bindings[start * 3];
+    const handle = binding(start * 3);
     if (seen[start] || handle === 0) continue;
-    const dr = bindings[start * 3 + 1] - Math.floor(start / cols);
-    const dc = bindings[start * 3 + 2] - (start % cols);
+    const dr = binding(start * 3 + 1) - Math.floor(start / cols);
+    const dc = binding(start * 3 + 2) - (start % cols);
     const cells: number[] = [];
     const stack = [start];
     seen[start] = 1;
@@ -80,10 +82,10 @@ export function buildRegions(bindings: Int32Array, cols: number, rows: number): 
       const x = i % cols;
       const y = Math.floor(i / cols);
       cells.push(x, y);
-      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]] as const) {
         if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
         const j = ny * cols + nx;
-        if (seen[j] || bindings[j * 3] !== handle || bindings[j * 3 + 1] - ny !== dr || bindings[j * 3 + 2] - nx !== dc) continue;
+        if (seen[j] || binding(j * 3) !== handle || binding(j * 3 + 1) - ny !== dr || binding(j * 3 + 2) - nx !== dc) continue;
         seen[j] = 1;
         stack.push(j);
       }
@@ -126,9 +128,10 @@ export function buildMesh(region: IRegion, cellW: number, cellH: number): IMesh 
     }
     return i;
   };
-  for (let k = 0; k < region.cells.length; k += 2) {
-    const x = region.cells[k];
-    const y = region.cells[k + 1];
+  const { cells } = region;
+  for (let k = 0; k + 1 < cells.length; k += 2) {
+    const x = cells[k]!; // k + 1 < cells.length
+    const y = cells[k + 1]!;
     const a = vertex(x, y);
     const b = vertex(x + 1, y);
     const c = vertex(x, y + 1);

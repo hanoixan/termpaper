@@ -7,6 +7,7 @@ import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { crashRenderer, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
+import { nth } from '../../bounds';
 import { Checks, closeWindow, Ctx, logMark, openWindow, SIDE, waitForLog, Win, windowLabels } from '../app';
 
 export { SIDE };
@@ -42,7 +43,7 @@ export async function rendererCrash(ctx: Ctx): Promise<SceneResult> {
     await w.prompt(0, 20000);
   });
   const after = (await sessions()).filter((s) => s.owner === 'crash-target').map((s) => s.id);
-  c.ok(after.length === 1 && !before.includes(after[0]), `sessions before ${before.join(',')}, after ${after.join(',')}`);
+  c.ok(after.length === 1 && !before.includes(nth(after, 0)), `sessions before ${before.join(',')}, after ${after.join(',')}`);
   await c.step('the old shell and its program end', () => until(async () => !(await alive(pids.shell)) && !(await alive(pids.program)), 'the old processes to end', 10000, 200));
   c.ok((await windowLabels()).includes('crash-target'), 'the crashed window is gone');
   // The engine's settings are the webview's: set once, still off after the reload.

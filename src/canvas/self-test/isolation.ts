@@ -1,6 +1,7 @@
 import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane } from './pane';
 import { isBackground } from './seams';
+import { nth } from '../../bounds';
 
 /**
  * A data: document a canvas page navigates itself to. It tries the network and
@@ -51,7 +52,7 @@ export async function navigationBlocked(): Promise<SceneResult> {
     const fromHttp = reports.filter((r) => r.via === 'http');
     const fromData = reports.filter((r) => r.via === 'data');
     const dataContained = fromData.every((r) => r.violated === true);
-    const kept = before.every((p, i) => !isBackground(p) && p.join() === after[i].join());
+    const kept = before.every((p, i) => !isBackground(p) && p.join() === nth(after, i).join());
     return {
       name: 'navigationBlocked',
       passed: fromHttp.length === 0 && dataContained && kept,

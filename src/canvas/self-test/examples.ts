@@ -5,6 +5,8 @@
 import { blobHash } from '../blob-cache';
 import type { SceneResult } from '../../harness/runner';
 import { makeTestPane, TestPane } from './pane';
+import { channelGaps, type Rgba } from './pixels';
+import { nth } from '../../bounds';
 import bannerPage from '../../../examples/pages/banner.html?raw';
 import playerPage from '../../../examples/pages/player.html?raw';
 import tilesPage from '../../../examples/pages/tiles.html?raw';
@@ -18,19 +20,20 @@ export function withConfig(page: string, config: Record<string, unknown>): strin
 
 /** The test pane's theme background, #1e1e2e. */
 const BACKGROUND = [0x1e, 0x1e, 0x2e];
-const near = (p: number[], rgb: number[], tolerance = 24) => rgb.every((v, i) => Math.abs(p[i] - v) <= tolerance);
+const near = (p: number[], rgb: number[], tolerance = 24) => channelGaps(p, rgb).every((d) => d <= tolerance);
 /** The largest difference between two colours, in any channel. */
-const apart = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
-const sum = (c: number[]) => c[0] + c[1] + c[2];
+const apart = (a: number[], b: number[]) => Math.max(...channelGaps(b, a));
+type Rgb = [number, number, number];
+const sum = (c: Rgb) => c[0] + c[1] + c[2];
 const shown = (c: number[]) => c.slice(0, 3).map(Math.round).join(',');
 /** The pixel (col + fx, row + fy) cells from the top left, on screen. */
 const at = (pane: TestPane, col: number, row: number, fx = 0.5, fy = 0.5) =>
   pane.pixel(Math.floor((col + fx) * pane.cell.width), Math.floor((row + fy) * pane.cell.height));
 
 /** A cell's mean colour, inside a one-pixel margin. */
-function cellMean(pane: TestPane, col: number, row: number): number[] {
+function cellMean(pane: TestPane, col: number, row: number): Rgb {
   const { width, height } = pane.cell;
-  const total = [0, 0, 0];
+  const total: Rgb = [0, 0, 0];
   let n = 0;
   const x0 = Math.floor(col * width) + 1, x1 = Math.floor((col + 1) * width) - 1;
   for (let y = Math.floor(row * height) + 1; y < Math.floor((row + 1) * height) - 1; y++) {
@@ -41,7 +44,8 @@ function cellMean(pane: TestPane, col: number, row: number): number[] {
       n++;
     }
   }
-  return total.map((t) => t / Math.max(1, n));
+  const count = Math.max(1, n);
+  return [total[0] / count, total[1] / count, total[2] / count];
 }
 
 /** The data of each event named `name` that the pane's pages sent the program (x), in order. */
@@ -86,10 +90,9 @@ export async function exampleTiles(): Promise<SceneResult> {
     const lit = [...map].map((_, i) => cellMean(pane, i, 0));
     const onBlue = [...map].map((_, i) => cellMean(pane, i, 1));
     const dim = [...map].map((_, i) => cellMean(pane, i, 2));
-    const opaque = lit.every((c, i) => apart(c, onBlue[i]) <= 6);
-    let distinct = true;
-    for (let i = 0; i < lit.length; i++) for (let j = i + 1; j < lit.length; j++) if (apart(lit[i], lit[j]) < 6) distinct = false;
-    const darker = lit.every((c, i) => sum(dim[i]) < sum(c) - 30);
+    const opaque = lit.every((c, i) => apart(c, nth(onBlue, i)) <= 6);
+    const distinct = lit.every((c, i) => lit.slice(i + 1).every((other) => apart(c, other) >= 6));
+    const darker = lit.every((c, i) => sum(nth(dim, i)) < sum(c) - 30);
     return {
       name: 'exampleTiles',
       passed: opaque && distinct && darker,
@@ -125,8 +128,8 @@ export async function exampleBanner(): Promise<SceneResult> {
     await pane.feed(`\x1b[31m\x1b]1338;d;k=${k};t=73\x07I   \x1b]1338;d;k=${k};t=32\x07  \x1b]1338;d;k=${k}\x07\r\n`
       + `\x1b]1338;d;k=${k};t=219\x07w\x1b]1338;d;k=${k}\x07\x1b[39m\r\n`);
     await pane.settle(800);
-    const ink = (p: number[]) => !near(p, BACKGROUND, 30) && p[0] > p[1] + 40;
-    const blank = (p: number[]) => near(p, BACKGROUND, 12);
+    const ink = (p: Rgba) => !near(p, BACKGROUND, 30) && p[0] > p[1] + 40;
+    const blank = (p: Rgba) => near(p, BACKGROUND, 12);
     const samples = {
       topLeft: at(pane, 0, 0, 0.5, 0.25), bottomLeft: at(pane, 0, 0, 0.5, 0.75), bottomMiddle: at(pane, 1, 0, 0.5, 0.75),
       space: at(pane, 3, 0), spaceGlyph: at(pane, 4, 0),

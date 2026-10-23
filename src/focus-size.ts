@@ -4,6 +4,7 @@
  * pane show it larger than the user's sizes while it has focus. The user's
  * sizes are kept as they are; these functions only work out what is shown.
  */
+import { nth } from './bounds';
 
 /**
  * Raise each of `shares` (the focused pane's share at each split along one
@@ -25,8 +26,10 @@ export function enlargeChain(shares: number[], min: number): number[] {
  * fill the rest in proportion to their own sizes.
  */
 export function resizeAround(sizes: number[], index: number, share: number): number[] {
-  const rest = 1 - sizes[index];
-  if (share <= sizes[index] || rest <= 0) return sizes;
+  const own = sizes[index];
+  if (own === undefined) return sizes;
+  const rest = 1 - own;
+  if (share <= own || rest <= 0) return sizes;
   return sizes.map((s, i) => (i === index ? share : (s * (1 - share)) / rest));
 }
 
@@ -51,8 +54,8 @@ export function focusSizes(path: PathStep[], minWidth: number, minHeight: number
   const shown = sizes.map((s) => [...s]);
   for (const [direction, min] of [['vertical', minWidth], ['horizontal', minHeight]] as const) {
     const steps = path.flatMap((step, i) => (step.direction === direction ? [i] : []));
-    const shares = enlargeChain(steps.map((i) => sizes[i][path[i].index]), min);
-    steps.forEach((i, k) => { shown[i] = resizeAround(sizes[i], path[i].index, shares[k]); });
+    const shares = enlargeChain(steps.map((i) => nth(nth(sizes, i), nth(path, i).index)), min);
+    steps.forEach((i, k) => { shown[i] = resizeAround(nth(sizes, i), nth(path, i).index, nth(shares, k)); });
   }
   return shown;
 }

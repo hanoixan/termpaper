@@ -15,7 +15,8 @@ import type { ShortIdSource } from '../../protocol/scopes';
 import { encodeBase64Utf8 } from '../../protocol/wire';
 import { SegmentManager } from '../../segment-manager';
 import { attachCanvasMode, CanvasMode } from '../attach';
-import { deviceCell, nextFrames, readCanvasPixels, rendererCanvas } from './pixels';
+import { deviceCell, nextFrames, readCanvasPixels, rendererCanvas, Rgba, toPixels } from './pixels';
+import { nth } from '../../bounds';
 import { makeTestTerminal, write } from './smoke';
 
 /** The output-only scope key the scenes use. */
@@ -79,8 +80,8 @@ export interface TestPane {
   reopen(): Promise<string>;
   /** Let pages draw, then let the renderer show it. */
   settle(ms?: number): Promise<void>;
-  pixel(x: number, y: number): number[];
-  row(y: number, x0: number, x1: number): number[][];
+  pixel(x: number, y: number): Rgba;
+  row(y: number, x0: number, x1: number): Rgba[];
   dispose(): void;
 }
 
@@ -200,13 +201,8 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
       terminal.refresh(0, rows - 1);
       await nextFrames(3);
     },
-    pixel: (x, y) => [...readCanvasPixels(rendererCanvas(terminal), x, y, 1, 1)],
-    row: (y, x0, x1) => {
-      const data = readCanvasPixels(rendererCanvas(terminal), x0, y, x1 - x0, 1);
-      const out: number[][] = [];
-      for (let i = 0; i < data.length; i += 4) out.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);
-      return out;
-    },
+    pixel: (x, y) => nth(toPixels(readCanvasPixels(rendererCanvas(terminal), x, y, 1, 1)), 0),
+    row: (y, x0, x1) => toPixels(readCanvasPixels(rendererCanvas(terminal), x0, y, x1 - x0, 1)),
     dispose: () => {
       if (beat !== null) clearInterval(beat);
       for (const record of freezes) record.still?.bitmap.close();

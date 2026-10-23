@@ -251,10 +251,9 @@ export class WindowSession {
       await deleteConfig(layoutPath(layout.id));
       await deleteConfig(scrollbackPath(layout.id));
     }
-    const chosen = saved.filter(({ layout }) => keep.has(layout.id));
-    if (chosen.length === 0) return 'fresh';
+    const [first, ...rest] = saved.filter(({ layout }) => keep.has(layout.id));
+    if (!first) return 'fresh';
 
-    const [first, ...rest] = chosen;
     try {
       await applyBounds(first.layout.bounds);
       await this.restoreTabs(first.layout);

@@ -12,10 +12,16 @@ import { show, SW } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { invoke } from '../../invoke';
 import { Checks, Ctx, MAIN_BOUNDS, newTab, split, writeFile } from '../app';
+import { nth } from '../../bounds';
 
 const FLOOD = 'python -u -c "while 1: print(\'y\' * 79)"';
 const leavesOf = (ctx: Ctx): ViewLeaf[] => ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves();
-const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+const median = (xs: number[]) => nth([...xs].sort((a, b) => a - b), Math.floor(xs.length / 2));
+/** The active tab's first two panes. */
+const twoLeaves = (ctx: Ctx): [ViewLeaf, ViewLeaf] => {
+  const leaves = leavesOf(ctx);
+  return [nth(leaves, 0), nth(leaves, 1)];
+};
 
 /** The echo latency bounds while another pane floods (see typingDuringFlood). */
 const FLOOD_MEDIAN_BOUND_MS = 1000;
@@ -33,7 +39,7 @@ export async function typingDuringFlood(ctx: Ctx): Promise<SceneResult> {
     const times: number[] = [];
     for (let i = 0; i < typed.length; i++) {
       const t0 = performance.now();
-      await w.input.text(typed[i]);
+      await w.input.text(typed.charAt(i));
       const ok = await c.step(`"${typed.slice(0, i + 1)}" echoes`, () =>
         until(async () => (await w.text(1)).trimEnd().endsWith(typed.slice(0, i + 1).trimEnd()), 'the echo', 5000, 5));
       if (!ok) break;
@@ -71,7 +77,7 @@ export async function dividerDuringOutput(ctx: Ctx): Promise<SceneResult> {
   await newTab(ctx);
   await split(ctx, 0, 'vertical');
   const w = ctx.main;
-  const [a, b] = leavesOf(ctx);
+  const [a, b] = twoLeaves(ctx);
   await w.run(0, FLOOD);
   await c.step('the flood starts', () => w.waitForBuffer(0, /^y{79}$/m, 15000));
   const divider = ctx.tm.treeOf(ctx.tm.activeTab!)!.root && a.container.parentElement?.querySelector<HTMLElement>(':scope > .split-divider');
@@ -111,7 +117,7 @@ export async function windowShrinkThenType(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('windowShrinkThenType');
   await newTab(ctx);
   const w = ctx.main;
-  const leaf = leavesOf(ctx)[0];
+  const leaf = nth(leavesOf(ctx), 0);
   await w.run(0, `echo ${'L'.repeat(60)}`);
   await w.waitForBuffer(0, /^L{60}$/m, 10000);
   await w.prompt(0, 5000);
@@ -146,7 +152,7 @@ export async function shorterThenType(ctx: Ctx): Promise<SceneResult> {
   await newTab(ctx);
   await split(ctx, 0, 'horizontal');
   const w = ctx.main;
-  const [a, b] = leavesOf(ctx);
+  const [a, b] = twoLeaves(ctx);
   for (let i = 0; i < 2; i++) {
     await w.run(1, `echo FILL-${i}`);
     await w.waitForBuffer(1, new RegExp(`^FILL-${i}$`, 'm'), 10000);
@@ -192,9 +198,10 @@ export async function minimizedBuild(ctx: Ctx): Promise<SceneResult> {
     times.push(Number(done[1]));
     await w.prompt(0, 10000);
   }
-  if (times.length === 2) {
-    c.note(`build took ${times[0]} s shown, ${times[1]} s minimized`);
-    c.ok(times[1] <= Math.max(times[0] * 1.5, times[0] + 2), 'the build was slower while minimized');
+  const [shown, minimized] = times;
+  if (shown !== undefined && minimized !== undefined) {
+    c.note(`build took ${shown} s shown, ${minimized} s minimized`);
+    c.ok(minimized <= Math.max(shown * 1.5, shown + 2), 'the build was slower while minimized');
   }
   return c.result();
 }
@@ -231,7 +238,7 @@ export async function manyTabs(ctx: Ctx): Promise<SceneResult> {
     const el = ctx.tm.tabElementOf(id)!;
     el.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     await w.input.click(el);
-    const shown = await c.step(`tab ${i + 1} shows on WebGL`, () => until(() => ctx.tm.activeTab === id && ctx.tm.treeOf(id)!.getAllLeaves()[0].renderer.mode === 'webgl', `tab ${i + 1}`, 5000, 20));
+    const shown = await c.step(`tab ${i + 1} shows on WebGL`, () => until(() => ctx.tm.activeTab === id && nth(ctx.tm.treeOf(id)!.getAllLeaves(), 0).renderer.mode === 'webgl', `tab ${i + 1}`, 5000, 20));
     if (!shown) continue;
     const hidden = ctx.tm.tabIds().filter((t) => t !== id).flatMap((t) => ctx.tm.treeOf(t)!.getAllLeaves());
     c.ok(hidden.every((l) => l.renderer.mode === 'released'), `with tab ${i + 1} shown, a hidden tab holds a context`);

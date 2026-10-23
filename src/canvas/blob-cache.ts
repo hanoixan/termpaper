@@ -23,7 +23,7 @@ export const BLOB_ID = /^[A-Za-z0-9_-]{22}$/;
 export async function blobHash(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource));
   let bin = '';
-  for (let i = 0; i < 16; i++) bin += String.fromCharCode(digest[i]);
+  for (const byte of digest.subarray(0, 16)) bin += String.fromCharCode(byte);
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 

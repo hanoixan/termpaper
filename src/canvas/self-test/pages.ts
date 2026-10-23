@@ -1,13 +1,14 @@
 import { blobHash } from '../blob-cache';
 import type { SceneResult } from '../../harness/runner';
 import { makeTestPane, TestPane } from './pane';
+import { channelGaps } from './pixels';
 import videoBase64 from './media/test-video.b64?raw';
 
 /** The pixel at the middle of the cell at (col, row), on screen. */
 const at = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
 
-const near = (p: number[], rgb: [number, number, number], tolerance = 24) => rgb.every((v, i) => Math.abs(p[i] - v) <= tolerance);
+const near = (p: number[], rgb: [number, number, number], tolerance = 24) => channelGaps(p, rgb).every((d) => d <= tolerance);
 
 /** An x reply's payload as text; empty when there is none, or it is not Base64. */
 const payloadText = (reply: string) => {

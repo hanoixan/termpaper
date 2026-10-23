@@ -18,6 +18,7 @@ import { evalIn, Input } from '../harness/input';
 import { until } from '../harness/wait';
 import type { SceneResult } from '../harness/runner';
 import type { PaneInfo, Probe, TabInfo } from './probe';
+import { nth } from '../bounds';
 
 const CMD = 'C:\\Windows\\System32\\cmd.exe';
 
@@ -158,7 +159,7 @@ export class Win {
     const { rows } = await this.call<{ rows: string[] }>('screen', pane);
     const at = rows.lastIndexOf(word);
     const prompts = rows.slice(at + 1).filter((r) => /^[A-Za-z]:\\[^\n]*>$/.test(r)).length;
-    const clean = at > 0 && new RegExp(`^[A-Za-z]:\\\\[^>]*>echo ${word}$`).test(rows[at - 1]) && prompts === 1;
+    const clean = at > 0 && new RegExp(`^[A-Za-z]:\\\\[^>]*>echo ${word}$`).test(nth(rows, at - 1)) && prompts === 1;
     if (!clean) {
       const shown = (r: string[]) => JSON.stringify(r.slice(0, Math.max(...r.map((x, i) => (x ? i + 1 : 0)))));
       throw new Error(`the screen is not as the shell drew it: ${shown(rows)}; before the command ${shown(before.rows)}, cursor ${before.cursor}`);
@@ -211,7 +212,7 @@ export async function newTab(ctx: Ctx, shell = CMD): Promise<number> {
 /** Splits pane `pane` of the main window's active tab; the new pane's index, once at its prompt. */
 export async function split(ctx: Ctx, pane: number, direction: 'horizontal' | 'vertical', shell = CMD): Promise<number> {
   const tree = ctx.tm.treeOf(ctx.tm.activeTab!)!;
-  const leaf = tree.getAllLeaves()[pane];
+  const leaf = nth(tree.getAllLeaves(), pane);
   const made = await tree.split(leaf, direction, shell);
   const index = tree.getAllLeaves().indexOf(made);
   await ctx.main.prompt(index);

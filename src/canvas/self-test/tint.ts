@@ -1,6 +1,7 @@
 import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
 import { isBackground } from './seams';
+import { channelGaps } from './pixels';
 import { xtermInternals } from './xterm-internals';
 
 const SOLID = (fill: string) => `<script>termpaper.canvas.then((c) => {
@@ -17,15 +18,15 @@ const HALVES = `<script>termpaper.canvas.then((c) => {
 const osc = (body: string) => `\x1b]1338;${body}\x07`;
 const centre = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
-const close = (a: number[], b: number[], d = 2) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= d);
+const close = (a: number[], b: number[], d = 2) => channelGaps(b, a.slice(0, 3)).every((gap) => gap <= d);
 
-function luminance([r, g, b]: number[]): number {
+function luminance([r = 0, g = 0, b = 0]: number[]): number {
   const f = (c: number) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
   return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
 }
 const contrast = (a: number[], b: number[]) => {
-  const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (l1 + 0.05) / (l2 + 0.05);
+  const [l1, l2] = [luminance(a), luminance(b)];
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 };
 
 /** Tinted glyphs take the colour xterm gives the cell's own glyph (RFC 9.7.4). */

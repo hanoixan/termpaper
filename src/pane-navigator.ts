@@ -8,6 +8,7 @@
  * first item when entering from above, else its terminal), or past the edge
  * of the tab.
  */
+import { nth } from './bounds';
 
 export type NavigationDirection = 'up' | 'down' | 'left' | 'right';
 
@@ -34,8 +35,8 @@ export class PaneNavigator<P extends NavigablePane> {
     const stack: (string | null)[] = [...items, null];
     // An item no longer in view is above them all.
     const p = at === null ? stack.length - 1 : items.indexOf(at);
-    if (direction === 'up' && p > 0) return this.host.focus(pane, stack[p - 1], false);
-    if (direction === 'down' && p < stack.length - 1) return this.host.focus(pane, stack[p + 1], false);
+    if (direction === 'up' && p > 0) return this.host.focus(pane, nth(stack, p - 1), false);
+    if (direction === 'down' && p < stack.length - 1) return this.host.focus(pane, nth(stack, p + 1), false);
     const neighbor = this.host.neighbor(pane, direction);
     if (!neighbor) return this.host.edge(direction);
     const first = direction === 'down' ? neighbor.segmentManager.getVisibleIframesSorted()[0]?.id ?? null : null;

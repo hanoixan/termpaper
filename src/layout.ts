@@ -101,8 +101,9 @@ function parseLayoutNode(raw: unknown): LayoutNode | null {
       const node = parseLayoutNode(c);
       if (node) kept.push({ node, size: Array.isArray(r.sizes) ? r.sizes[i] : undefined });
     });
-    if (kept.length === 0) return null;
-    if (kept.length === 1) return kept[0].node;
+    const [only, ...others] = kept;
+    if (!only) return null;
+    if (others.length === 0) return only.node;
     const sizes = kept.map((k) => k.size);
     return { type: 'split', direction: r.direction, sizes: normalizeSizes(sizes, kept.length), children: kept.map((k) => k.node) };
   }
