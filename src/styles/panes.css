@@ -119,6 +119,8 @@
    shield over a frame without the keyboard, and its maximize and close buttons, shown while hovered. */
 .termpaper-content-item { position: absolute; left: 0; width: 100%; overflow: hidden; }
 .termpaper-content-frame { width: 100%; height: 100%; border: none; display: block; }
+/* A still, or the empty box of content that could not be frozen (freeze/still.ts), wherever it is shown. */
+.termpaper-still, .termpaper-still-empty { width: 100%; height: 100%; display: block; }
 [data-termpaper-shield] { position: absolute; inset: 0; background: transparent; z-index: 0; }
 .termpaper-content-button {
   position: absolute;

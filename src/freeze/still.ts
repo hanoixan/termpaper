@@ -2,6 +2,7 @@
  * Stills (spec 2.2): what ended l=f line feed content becomes. A Still is a
  * bitmap with alpha, at device pixels; it is shown as an <img> at the content's
  * rows and size, from a PNG data: URL so the pane can carry it to another window.
+ * Both fill the item (.termpaper-still, .termpaper-still-empty: src/styles/panes.css).
  */
 
 export interface Still {
@@ -17,20 +18,16 @@ export interface Size {
   readonly height: number;
 }
 
-const FILL = { width: '100%', height: '100%', display: 'block' };
-
 /** What content becomes when neither method could freeze it (spec 2.5): an empty box of its size. */
 export function emptyBox(): HTMLElement {
   const box = document.createElement('div');
   box.className = 'termpaper-still-empty';
-  Object.assign(box.style, FILL);
   return box;
 }
 
 function image(url: string): HTMLImageElement {
   const img = document.createElement('img');
   img.className = 'termpaper-still';
-  Object.assign(img.style, FILL);
   img.src = url;
   return img;
 }
