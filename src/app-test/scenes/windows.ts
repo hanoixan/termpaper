@@ -7,9 +7,9 @@ import { invoke } from '@tauri-apps/api/core';
 import type { SceneResult } from '../../harness/runner';
 import { crashRenderer, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, closeWindow, Ctx, logMark, openWindow, waitForLog, Win, windowLabels } from '../app';
+import { Checks, closeWindow, Ctx, logMark, openWindow, SIDE, waitForLog, Win, windowLabels } from '../app';
 
-export const SIDE = { x: 1180, y: 40, width: 700, height: 500 };
+export { SIDE };
 
 interface Session {
   id: string;

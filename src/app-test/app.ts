@@ -11,6 +11,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { WebviewWindow, getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
+import { primaryMonitor } from '@tauri-apps/api/window';
 import type { TabManager } from '../tab-manager';
 import { newWindowOptions } from '../window-options';
 import { evalIn, Input } from '../harness/input';
@@ -39,6 +40,41 @@ export function examples(): string {
 
 /** Where the main window sits for the run (logical pixels): clear of the windows scenes open to its right. */
 export const MAIN_BOUNDS = { x: 40, y: 40, width: 1100, height: 720 };
+
+/** Where scenes open a second window (logical pixels): to the right of the main one. */
+export const SIDE = { x: 1180, y: 40, width: 700, height: 500 };
+
+/** A point on the screen clear of both windows, where a dragged tab tears off into a window of its own. */
+export const TEAR_OFF_DROP = { x: 440, y: 910 };
+
+/** Gap between the windows and the edges of the screen, and between the two windows (logical pixels). */
+const SCREEN_MARGIN = 20;
+const WINDOW_GAP = 40;
+/** How far from the main window a tab is dropped to tear off. */
+const DROP_DISTANCE = 150;
+
+/**
+ * Lays the run's windows out in the lower right of the primary screen's work area, out of the way:
+ * the side window in the corner, the main window to its left, both resting on the bottom edge.
+ * Without a monitor to read, the windows keep the upper-left layout above.
+ */
+export async function layoutWindows(): Promise<void> {
+  const monitor = await primaryMonitor().catch(() => null);
+  if (!monitor) return;
+  const s = monitor.scaleFactor;
+  const left = monitor.workArea.position.x / s;
+  const top = monitor.workArea.position.y / s;
+  const right = left + monitor.workArea.size.width / s - SCREEN_MARGIN;
+  const bottom = top + monitor.workArea.size.height / s - SCREEN_MARGIN;
+  SIDE.x = Math.round(Math.max(left, right - SIDE.width));
+  SIDE.y = Math.round(Math.max(top, bottom - SIDE.height));
+  MAIN_BOUNDS.x = Math.round(Math.max(left, SIDE.x - WINDOW_GAP - MAIN_BOUNDS.width));
+  MAIN_BOUNDS.y = Math.round(Math.max(top, bottom - MAIN_BOUNDS.height));
+  // Above the main window when there is room, below it otherwise.
+  const above = MAIN_BOUNDS.y - DROP_DISTANCE;
+  TEAR_OFF_DROP.x = MAIN_BOUNDS.x + 400;
+  TEAR_OFF_DROP.y = above >= top + SCREEN_MARGIN ? above : MAIN_BOUNDS.y + MAIN_BOUNDS.height + DROP_DISTANCE;
+}
 
 /** The end of a cmd.exe buffer at its prompt ("C:\some\folder>"). */
 export const AT_PROMPT = /[A-Za-z]:\\[^\n]*>\s*$/;

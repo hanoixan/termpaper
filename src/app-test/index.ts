@@ -14,7 +14,7 @@ import type { TabManager } from '../tab-manager';
 import { foregroundWatch, runScenes, unexpectedViolations, watchCspViolations } from '../harness/runner';
 import type { Scene, SceneResult } from '../harness/runner';
 import { updateSetting } from '../settings';
-import { Ctx, MAIN_BOUNDS, resetApp, setRepositoryRoot, Win } from './app';
+import { Ctx, layoutWindows, MAIN_BOUNDS, resetApp, setRepositoryRoot, Win } from './app';
 import { installProbe } from './probe';
 import { selectScenes } from './select';
 import { frameCannotInvoke } from './scenes/gating';
@@ -83,6 +83,7 @@ export async function runAppSuite(tm: TabManager): Promise<void> {
     const probe = await installProbe(tm);
     const win = getCurrentWindow();
     const scale = await win.scaleFactor();
+    await layoutWindows();
     await invoke('selftest_place', {
       label: null, x: Math.round(MAIN_BOUNDS.x * scale), y: Math.round(MAIN_BOUNDS.y * scale),
       width: Math.round(MAIN_BOUNDS.width * scale), height: Math.round(MAIN_BOUNDS.height * scale),
