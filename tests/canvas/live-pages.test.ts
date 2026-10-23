@@ -27,8 +27,8 @@ function setup(perScope = 2) {
   });
   /** A canvas with one texture, drawn so that its lowest bound cell is on `line`. */
   const drawn = (v: number, line: number) => {
-    canvas.handle(message(`cv;k=1;v=${v};w=8;h=8`, '<p>'), liveScope);
-    canvas.handle(message(`td;k=1;t=${v};v=${v}`), liveScope);
+    void canvas.handle(message(`cv;k=1;v=${v};w=8;h=8`, '<p>'), liveScope);
+    void canvas.handle(message(`td;k=1;t=${v};v=${v}`), liveScope);
     terminal.boundAt.set(canvas.registry.lookup(canvas.scopeId(liveScope), v)!.handle, line);
     return canvas.canvas(liveScope, v)!;
   };
@@ -41,9 +41,9 @@ describe('live pages of a pane (RFC 3.8)', () => {
   it('line feed content and canvases share one limit: the content ends and its program hears e', () => {
     const t = setup(2);
     t.lineFeed.handle(message('c;k=1;i=0;h=2', '<p>'), liveScope);
-    t.canvas.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
+    void t.canvas.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
     expect(t.ledger.size).toBe(2);
-    t.canvas.handle(message('cv;k=1;v=2;w=8;h=8', '<p>'), liveScope);
+    void t.canvas.handle(message('cv;k=1;v=2;w=8;h=8', '<p>'), liveScope);
     expect(t.ledger.size).toBe(2);
     expect(t.sent).toEqual([{ cmd: 'e', keys: [['k', '1'], ['i', '0']], payload: null }]);
   });
@@ -56,7 +56,7 @@ describe('live pages of a pane (RFC 3.8)', () => {
     const shown = t.drawn(2, 90);
     t.ledger.refresh();
     t.at(1000);
-    t.canvas.handle(message('cv;k=1;v=3;w=8;h=8', '<p>'), liveScope);
+    void t.canvas.handle(message('cv;k=1;v=3;w=8;h=8', '<p>'), liveScope);
     expect([far.state, shown.state]).toEqual(['frozen', 'live']);
     expect(t.sent).toEqual([{ cmd: 'e', keys: [['k', '1'], ['v', '1']], payload: null }]);
   });
@@ -80,7 +80,7 @@ describe('live pages of a pane (RFC 3.8)', () => {
     fromPage(t.pages[0], '_frame'); // else it would wait for its first frame, still running
     expect(t.ledger.size).toBe(3);
     t.lineFeed.handle(message('e;k=1;i=1'), liveScope); // l=r: gone at once
-    t.canvas.handle(message('cx;k=1;v=1'), liveScope);
+    void t.canvas.handle(message('cx;k=1;v=1'), liveScope);
     expect(t.ledger.size).toBe(1);
     t.root.querySelector('iframe')!.dispatchEvent(new Event('load'));
     t.lineFeed.handle(message('e;k=1;i=0'), liveScope);

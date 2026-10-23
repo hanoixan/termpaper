@@ -11,7 +11,8 @@
     "build": "npm run build:xterm && tsc -p tsconfig.build.json && vite build --config vite/vite.config.ts",
     "preview": "vite preview --config vite/vite.config.ts",
     "tauri": "tauri",
-    "test": "vitest run --config vite/vitest.config.ts"
+    "test": "vitest run --config vite/vitest.config.ts",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
@@ -25,8 +26,10 @@
     "@tauri-apps/cli": "^2",
     "@types/node": "^24.19.2",
     "@xterm/headless": "^5.5.0",
+    "eslint": "^9",
     "jsdom": "^26",
     "typescript": "^5",
+    "typescript-eslint": "^8",
     "vite": "^6",
     "vitest": "^3"
   }

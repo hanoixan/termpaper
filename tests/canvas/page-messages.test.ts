@@ -7,7 +7,7 @@ function setup() {
   const { factory, pages } = fakeFactory();
   const notify = { frame: vi.fn(), changed: vi.fn(), frozen: vi.fn(), focusRelease: vi.fn() };
   const handler = new CanvasHandler(fakeTerminal(), ctx, factory, document.createElement('div'), notify);
-  handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
+  void handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
   const record = handler.canvas(liveScope, 1)!;
   const relayed = () => sent.filter((s) => s.cmd === 'x').map((s) => JSON.parse(atob(s.payload!)));
   return { handler, pages, notify, record, relayed };
@@ -35,7 +35,7 @@ describe('messages from canvas pages (spec 3.3, 4.3)', () => {
 
   it('relays a frame error from a replacement page that has not drawn yet', () => {
     const t = setup();
-    t.handler.handle(message('cv;k=1;v=1;w=8;h=8', '<q>'), liveScope);
+    void t.handler.handle(message('cv;k=1;v=1;w=8;h=8', '<q>'), liveScope);
     expect(t.pages).toHaveLength(2);
     fromPage(t.pages[1], '_frame_error', { name: 'SecurityError', message: 'tainted' });
     fromPage(t.pages[1], '_frame_error', { name: 'SecurityError', message: 'tainted' });
@@ -44,7 +44,7 @@ describe('messages from canvas pages (spec 3.3, 4.3)', () => {
 
   it('tells the page its canvas froze, and the pane', () => {
     const t = setup();
-    t.handler.handle(message('cx;k=1;v=1'), liveScope);
+    void t.handler.handle(message('cx;k=1;v=1'), liveScope);
     expect(t.pages[0].posted).toContainEqual({ name: '_frozen' });
     expect(t.notify.frozen).toHaveBeenCalledWith(t.record);
   });
@@ -69,7 +69,7 @@ describe('a page message that cannot be sent (RFC 7.2)', () => {
     const { factory, pages } = fakeFactory();
     const notify = { frame: vi.fn(), changed: vi.fn(), frozen: vi.fn(), focusRelease: vi.fn() };
     const handler = new CanvasHandler(fakeTerminal(), ctx, factory, document.createElement('div'), notify);
-    handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
+    void handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     fromPage(pages[0], 'click', 1);
     expect(pages[0].posted).toContainEqual({ name: '_send_error', data: expect.objectContaining({ name: 'click' }) });
@@ -89,7 +89,7 @@ describe('a page message that cannot be sent (RFC 7.2)', () => {
     const { factory, pages } = fakeFactory();
     const notify = { frame: vi.fn(), changed: vi.fn(), frozen: vi.fn(), focusRelease: vi.fn() };
     const handler = new CanvasHandler(fakeTerminal(), ctx, factory, document.createElement('div'), notify);
-    handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
+    void handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
     fromPage(pages[0], '_frame_error', { name: 'SecurityError', message: 'tainted' });
     expect(pages[0].posted.filter((m: any) => m.name === '_send_error')).toEqual([]);
   });
