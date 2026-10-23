@@ -11,7 +11,7 @@
  * The spy goes after the test, so the next one is checked again.
  */
 import { format } from 'node:util';
-import { afterAll, afterEach } from 'vitest';
+import { afterAll, afterEach, expect } from 'vitest';
 
 if (typeof window !== 'undefined') {
   const noFocus = () => {};
@@ -41,20 +41,29 @@ const LEVELS = ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const;
  */
 const NO_WEBGL = /^\[RENDER\] webgl: .*could not make a WebGL context$/;
 
-const heard: string[] = [];
+/** What was said, and the test running when it was (none between tests). */
+const heard: { line: string; during: string | undefined }[] = [];
 
 function listen(): void {
   for (const level of LEVELS) {
     console[level] = (...args: unknown[]) => {
       const text = format(...args);
       if (level === 'warn' && NO_WEBGL.test(text)) return;
-      heard.push(`console.${level}: ${text}`);
+      const during = expect.getState().currentTestName;
+      heard.push({ line: `console.${level} (${during ? `during "${during}"` : 'between tests'}): ${text}`, during });
     };
   }
 }
 
+/**
+ * Fails on what was said. A timer or promise a test left behind may speak during a later test (or
+ * after the file's last): each line names the test it came during, and the failure says when that
+ * is not the test being checked.
+ */
 function check(): void {
-  const lines = heard.splice(0);
+  const checking = expect.getState().currentTestName;
+  const lines = heard.splice(0).map(({ line, during }) =>
+    during === checking ? line : `${line}\n  (not the test being checked: left behind by an earlier one?)`);
   if (lines.length > 0) {
     throw new Error(`unexpected console output (a test that expects it spies on the console and asserts the call):\n${lines.join('\n')}`);
   }
