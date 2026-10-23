@@ -26,7 +26,7 @@ import { chooseStart, chooseWindowsToRestore } from './restore-dialog';
 import type { SavedWindow } from './restore-dialog';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
-import { log, errorKind, warnWith } from './log';
+import { log, errorKind, LogThrottle, warnWith } from './log';
 
 const layoutPath = (id: string) => `session/${id}.json`;
 const scrollbackPath = (id: string) => `session/${id}.scrollback.json`;
@@ -106,6 +106,8 @@ export class WindowSession {
   private timer: ReturnType<typeof setInterval> | null = null;
   private closing = false;
   private saving = false;
+  /** A save that keeps failing (a full disk) is tried every LAYOUT_INTERVAL_MS: logged once a minute. */
+  private readonly saveFailures = new LogThrottle(60000);
   /** The save being written: the next one waits for it, so the last made is the last written. */
   private writing: Promise<void> = Promise.resolve();
 
@@ -151,7 +153,7 @@ export class WindowSession {
     try {
       await this.after(() => this.write(final));
     } catch (e) {
-      log.warn('session', 'Could not save the window:', e);
+      this.saveFailures.warn('save', 'session', 'Could not save the window:', e);
     } finally {
       this.saving = false;
     }

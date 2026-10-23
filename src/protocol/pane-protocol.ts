@@ -10,7 +10,7 @@ import { Consent, EndReason, Scope, ScopeRegistry, SHORT_ID, ShortIdSource } fro
 import { OscParser, ParsedSegment } from './stream';
 import { decimal, decodeBase64, encodeInput, gunzip, KeyValue, Message, parseBody, text } from './wire';
 import { TokenBucket } from './x-rate';
-import { log, errorKind } from '../log';
+import { errorKind, LogThrottle } from '../log';
 
 export interface Clock {
   now(): number;
@@ -92,6 +92,9 @@ export function parseLifetime(value: KeyValue | undefined): Lifetime {
   return value === 'r' ? 'r' : 'f';
 }
 
+/** How often each kind of failure a program causes is logged, at most, per pane. */
+const FAILURE_LOG_MS = 60000;
+
 /** The protocol for one pane: text to xterm, messages to scopes and handlers, replies to stdin. */
 export class PaneProtocol implements HandlerContext {
   readonly scopes: ScopeRegistry;
@@ -115,6 +118,8 @@ export class PaneProtocol implements HandlerContext {
   /** The pane is y because the user pressed Allow, not only because of the setting. */
   private allowedByUser = false;
   private disposed = false;
+  /** A program can send bad message after bad message: each kind of failure is logged once a minute (src/log.ts). */
+  private readonly failures = new LogThrottle(FAILURE_LOG_MS);
   /** When the stream was held (held), or null while it runs. */
   private heldSince: number | null = null;
   /** `x` from programs, by messages and by bytes (RFC 3.8). */
@@ -147,7 +152,8 @@ export class PaneProtocol implements HandlerContext {
     } catch (err) {
       // A parser fault must never wedge the pane: show this read as text and start afresh, so the
       // next read is parsed from a clean state.
-      log.warn('1338', 'the output parser was reset:', errorKind(err));
+      const kind = errorKind(err);
+      this.failures.warn(`parser ${kind}`, '1338', 'the output parser was reset:', kind);
       this.parser.reset();
       segments = [{ kind: 'data', data: bytes.slice() }];
     }
@@ -279,7 +285,10 @@ export class PaneProtocol implements HandlerContext {
   /** Run steps in order; once one is asynchronous, queue the rest behind it. */
   private enqueue(step: () => Promise<void> | void): void {
     // A step never rejects: a failed message is logged and the stream goes on.
-    const warn = (err: unknown) => log.warn('1338', 'a message failed:', errorKind(err));
+    const warn = (err: unknown) => {
+      const kind = errorKind(err);
+      this.failures.warn(kind, '1338', 'a message failed:', kind);
+    };
     const run = (): Promise<void> | void => {
       try {
         return step()?.catch(warn);

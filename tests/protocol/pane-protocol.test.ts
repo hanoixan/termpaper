@@ -320,6 +320,18 @@ describe('PaneProtocol: a failing compressed message', () => {
     await vi.waitFor(() => expect(t.text.join('')).toBe('after1after2'));
     expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TypeError'); // not gzip
   });
+
+  it('logs a program that keeps sending bad messages once a minute, not once a message', async () => {
+    const t = pane();
+    t.p.addHandler({ commands: ['c'], handle: () => {}, scopeEnded: () => {}, dispose: () => {} });
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    t.p.feed(out('sc;k=AAAAAA'));
+    let bad = '';
+    for (let i = 0; i < 20; i++) bad += `]1338;c;k=AAAAAA;i=${i};h=1;z:bm90IGd6aXA=`;
+    t.p.feed(enc(`${bad}after`));
+    await vi.waitFor(() => expect(t.text.join('')).toBe('after'));
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TypeError');
+  });
 });
 
 describe('PaneProtocol: a payload that inflates past the limit (RFC 3.5)', () => {

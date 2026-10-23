@@ -34,15 +34,19 @@ export function describeError(value: unknown): string {
   return String(value);
 }
 
+/** An error's name as errorKind logs it. */
+const ERROR_NAME = /^[A-Za-z]{1,40}$/;
+
 /**
  * What may be logged of a failure a program's data caused: its kind (an Error's name: SyntaxError,
  * InvalidCharacterError, TooLargeError), never its message, which can quote that data (JSON.parse's does).
+ * Only a short plain word is taken as a name; anything else gives `Error` or the value's type.
  */
 export function errorKind(value: unknown): string {
-  if (value instanceof Error) return value.name;
-  if (typeof value === 'object' && value !== null && typeof (value as { name?: unknown }).name === 'string') {
-    return (value as { name: string }).name;
-  }
+  const name = typeof value === 'object' && value !== null ? (value as { name?: unknown }).name : undefined;
+  // A name is logged only if it is a short plain word: an object's name may be the program's own text.
+  if (typeof name === 'string' && ERROR_NAME.test(name)) return name;
+  if (value instanceof Error) return 'Error';
   return value === null ? 'null' : typeof value;
 }
 
@@ -75,4 +79,31 @@ export const log = {
 /** A catch handler that logs the failure as a warning: `win.minimize().catch(warnWith('window', 'minimize failed:'))`. */
 export function warnWith(source: string, message: string): (err: unknown) => void {
   return (err) => log.warn(source, message, err);
+}
+
+/** Keys a throttle keeps apart; past them, the rest share one. */
+const THROTTLE_KEYS = 32;
+
+/**
+ * For a warning that can repeat fast (one per bad message a program sends, one per failed periodic save):
+ * logged once each `everyMs` for its key, the next one saying how many were held back meanwhile. Keeps
+ * the log readable and the calls few; the Rust side's limits still apply.
+ */
+export class LogThrottle {
+  private keys = new Map<string, { at: number; held: number }>();
+
+  constructor(private readonly everyMs: number, private readonly now: () => number = () => Date.now()) {}
+
+  warn(key: string, source: string, ...parts: unknown[]): void {
+    const k = this.keys.has(key) || this.keys.size < THROTTLE_KEYS ? key : '\u0000other';
+    const t = this.now();
+    const entry = this.keys.get(k);
+    if (entry && t - entry.at < this.everyMs) {
+      entry.held++;
+      return;
+    }
+    this.keys.set(k, { at: t, held: 0 });
+    const held = entry?.held ?? 0;
+    log.warn(source, ...parts, ...(held > 0 ? [`(and ${held} more like it since the last)`] : []));
+  }
 }
