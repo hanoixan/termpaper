@@ -28,7 +28,7 @@ export async function frontendLog(_ctx: Ctx): Promise<SceneResult> {
   for (let i = 0; i < 10; i++) log.warn(source, 'the same warning');
   log.warn(source, 'another warning');
   await c.step('a repeated line is counted, not written again', () =>
-    waitForLog(new RegExp(`frontend \\[main\\] ${source}: the line before repeated 9 time\\(s\\)$`), mark, 10000));
+    waitForLog(new RegExp(`frontend \\[main\\] ${source}: its previous line repeated 9 more time\\(s\\)$`), mark, 10000));
 
   // A loop of different warnings from one source: its burst is written, the rest dropped and counted.
   const flood = `flood-${stamp % 100000}`;

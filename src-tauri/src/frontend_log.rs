@@ -13,14 +13,17 @@
 //!
 //! What a window may write is bounded, so neither a program (whose bad messages the frontend reports) nor
 //! a loop in the app can flood the log or silence it:
-//! - a line is one line (control, line-separator and bidi characters escaped), its source and message cut
-//!   to `MAX_SOURCE_CHARS` and `MAX_MESSAGE_CHARS`;
-//! - the same line again from the same window and source is not written: a count is, when another line
-//!   comes or every `REPEAT_REPORT` (`the line before repeated N times`);
+//! - a line is one line (control, line-separator, bidi and zero-width characters escaped), its source and
+//!   message cut to `MAX_SOURCE_CHARS` and `MAX_MESSAGE_CHARS`;
+//! - the same line again from the same window and source is not written: a count is, when that pair's next
+//!   line comes or every `REPEAT_REPORT` (`its previous line repeated N more times`);
 //! - each window and source has its own buckets, one for warnings and one for errors (`BURST` lines at
 //!   once, then `REFILL_PER_SECOND`), so one source spends only its own; lines a bucket drops are counted
-//!   and said with that source's next line;
-//! - past `MAX_RUN_BYTES` in a run, one notice is written, and then only errors, one each `SLOW_ERRORS`.
+//!   and said with that pair's next line. `MAX_KEYS` pairs are kept: the one used least recently is
+//!   forgotten for a new one (saying any count it still had);
+//! - the bytes of a rolling hour are bounded (`BYTES_PER_HOUR`, refilled as the hour goes): past them, one
+//!   notice, then a trickle (one error each `TRICKLE_ERRORS`, one warning each `TRICKLE_WARNINGS`) until
+//!   half the budget is back, when a line says how many were dropped meanwhile.
 //!
 //! The frontend never sends terminal contents or anything a program sent (src/log.ts): this side cannot
 //! tell, so it is the caller's rule.
@@ -41,12 +44,15 @@ pub const BURST: f64 = 20.0;
 pub const REFILL_PER_SECOND: f64 = 1.0;
 /// While the same line keeps coming, how often its count is written.
 pub const REPEAT_REPORT: Duration = Duration::from_secs(60);
-/// Frontend bytes in one run before only errors are written (applog moves a log over 1 MiB aside at the
-/// next start).
-pub const MAX_RUN_BYTES: u64 = 4 * 1024 * 1024;
-/// Past `MAX_RUN_BYTES`: one error line each this long, at most.
-pub const SLOW_ERRORS: Duration = Duration::from_secs(10);
-/// Window and source pairs kept apart; past them, the rest share one set of buckets.
+/// Bytes of frontend lines a rolling hour may hold (a bucket refilled at this an hour). About 12 MB a day
+/// at worst; applog moves a log over 1 MiB aside at the next start.
+pub const BYTES_PER_HOUR: u64 = 512 * 1024;
+/// What applog adds before each line (time and process id), counted against the bytes.
+pub const LOG_PREFIX_BYTES: u64 = 36;
+/// Past the hour's bytes: one error each this long, at most, and one warning each `TRICKLE_WARNINGS`.
+pub const TRICKLE_ERRORS: Duration = Duration::from_secs(30);
+pub const TRICKLE_WARNINGS: Duration = Duration::from_secs(120);
+/// Window and source pairs kept apart; a new one past them takes the place of the least recently used.
 pub const MAX_KEYS: usize = 256;
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -92,8 +98,8 @@ impl Bucket {
     }
 }
 
-/// One window and source: its buckets, the last line it wrote and how often it came again since, and the
-/// lines its buckets dropped.
+/// One window and source: its buckets, the last line it wrote and how often it came again since, the
+/// lines its buckets dropped, and when it was last used.
 #[derive(Debug)]
 struct Source {
     warn: Bucket,
@@ -102,15 +108,97 @@ struct Source {
     repeats: u64,
     repeats_since: Instant,
     dropped: u64,
+    used: Instant,
+}
+
+impl Source {
+    fn new(now: Instant) -> Self {
+        Self {
+            warn: Bucket::new(now),
+            error: Bucket::new(now),
+            last: None,
+            repeats: 0,
+            repeats_since: now,
+            dropped: 0,
+            used: now,
+        }
+    }
+
+    /// What it has still to say: its repeats, then its drops (each reset).
+    fn pending(&mut self, tag: &str) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.repeats > 0 {
+            lines.push(repeated(tag, self.repeats));
+            self.repeats = 0;
+        }
+        if self.dropped > 0 {
+            lines.push(format!(
+                "{tag} {} line(s) dropped (too many at once)",
+                self.dropped
+            ));
+            self.dropped = 0;
+        }
+        lines
+    }
+}
+
+/// The run's bytes: a bucket of `BYTES_PER_HOUR`, refilled over the hour, and the trickle past it.
+#[derive(Debug)]
+struct Budget {
+    bytes: f64,
+    at: Option<Instant>,
+    over: bool,
+    dropped: u64,
+    last_error: Option<Instant>,
+    last_warning: Option<Instant>,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            bytes: BYTES_PER_HOUR as f64,
+            at: None,
+            over: false,
+            dropped: 0,
+            last_error: None,
+            last_warning: None,
+        }
+    }
+}
+
+impl Budget {
+    fn refill(&mut self, now: Instant) {
+        if let Some(at) = self.at {
+            let hours = now.saturating_duration_since(at).as_secs_f64() / 3600.0;
+            self.bytes = (self.bytes + hours * BYTES_PER_HOUR as f64).min(BYTES_PER_HOUR as f64);
+        }
+        self.at = Some(now);
+    }
+
+    /// Past the budget: whether `level` may have its trickle's line now (it is counted dropped if not).
+    fn trickle(&mut self, now: Instant, level: Level) -> bool {
+        let (last, every) = match level {
+            Level::Error => (&mut self.last_error, TRICKLE_ERRORS),
+            Level::Warn => (&mut self.last_warning, TRICKLE_WARNINGS),
+        };
+        if last.is_some_and(|at| now.saturating_duration_since(at) < every) {
+            self.dropped += 1;
+            return false;
+        }
+        *last = Some(now);
+        true
+    }
 }
 
 /// Decides what the frontend's lines write (`admit`). Time is given, so tests drive it.
 #[derive(Debug, Default)]
 pub struct Limiter {
     sources: HashMap<(String, String), Source>,
-    bytes: u64,
-    over: bool,
-    last_slow: Option<Instant>,
+    budget: Budget,
+}
+
+fn cost(line: &str) -> f64 {
+    (line.len() as u64 + LOG_PREFIX_BYTES) as f64
 }
 
 impl Limiter {
@@ -127,25 +215,58 @@ impl Limiter {
         let window = one_line(window, MAX_SOURCE_CHARS);
         let source = one_line(source, MAX_SOURCE_CHARS);
         let message = one_line(message, MAX_MESSAGE_CHARS);
-        let prefix = format!("frontend {} [{window}] {source}:", level.name());
-        let body = format!("{prefix} {message}");
-        if self.over {
-            return self.slow_error(now, level, body);
+        let body = format!("frontend {} [{window}] {source}: {message}", level.name());
+        let tag = format!("frontend [{window}] {source}:");
+        self.budget.refill(now);
+        if self.budget.over {
+            if self.budget.bytes < BYTES_PER_HOUR as f64 / 2.0 {
+                return if self.budget.trickle(now, level) {
+                    vec![body]
+                } else {
+                    Vec::new()
+                };
+            }
+            // Eased: back to the usual rules, after saying what the trickle left out.
+            self.budget.over = false;
+            let note = format!(
+                "frontend: the hour's budget allows lines again; {} line(s) dropped meanwhile",
+                std::mem::take(&mut self.budget.dropped)
+            );
+            let mut lines = vec![note];
+            lines.extend(self.admit_within(now, level, window, source, message, body, tag));
+            return self.within_budget(lines);
         }
-        let mut key = (window, source);
-        if !self.sources.contains_key(&key) && self.sources.len() >= MAX_KEYS {
-            key = ("*".into(), "*".into());
-        }
-        let s = self.sources.entry(key.clone()).or_insert_with(|| Source {
-            warn: Bucket::new(now),
-            error: Bucket::new(now),
-            last: None,
-            repeats: 0,
-            repeats_since: now,
-            dropped: 0,
-        });
-        let tag = format!("frontend [{}] {}:", key.0, key.1);
+        let lines = self.admit_within(now, level, window, source, message, body, tag);
+        self.within_budget(lines)
+    }
+
+    /// The usual rules (the pair's repeats and buckets), before the bytes.
+    #[allow(clippy::too_many_arguments)]
+    fn admit_within(
+        &mut self,
+        now: Instant,
+        level: Level,
+        window: String,
+        source: String,
+        message: String,
+        body: String,
+        tag: String,
+    ) -> Vec<String> {
         let mut lines = Vec::new();
+        let key = (window, source);
+        if !self.sources.contains_key(&key) && self.sources.len() >= MAX_KEYS {
+            if let Some(oldest) = self
+                .sources
+                .iter()
+                .min_by_key(|(_, s)| s.used)
+                .map(|(k, _)| k.clone())
+            {
+                let mut gone = self.sources.remove(&oldest).expect("a key just found");
+                lines.extend(gone.pending(&format!("frontend [{}] {}:", oldest.0, oldest.1)));
+            }
+        }
+        let s = self.sources.entry(key).or_insert_with(|| Source::new(now));
+        s.used = now;
         if s.last.as_ref() == Some(&(level, message.clone())) {
             s.repeats += 1;
             if now.saturating_duration_since(s.repeats_since) >= REPEAT_REPORT {
@@ -153,7 +274,7 @@ impl Limiter {
                 s.repeats = 0;
                 s.repeats_since = now;
             }
-            return self.within_budget(lines);
+            return lines;
         }
         let bucket = match level {
             Level::Warn => &mut s.warn,
@@ -161,77 +282,63 @@ impl Limiter {
         };
         if !bucket.take(now) {
             s.dropped += 1;
-            return Vec::new();
+            return lines;
         }
-        if s.repeats > 0 {
-            lines.push(repeated(&tag, s.repeats));
-        }
-        if s.dropped > 0 {
-            lines.push(format!(
-                "{tag} {} line(s) dropped (too many at once)",
-                s.dropped
-            ));
-        }
+        lines.extend(s.pending(&tag));
         lines.push(body);
         s.last = Some((level, message));
-        s.repeats = 0;
         s.repeats_since = now;
-        s.dropped = 0;
-        self.within_budget(lines)
+        lines
     }
 
-    /// `lines`, as far as the run's bytes allow: the first line past them is replaced by the notice.
+    /// `lines`, as far as the hour's bytes allow: the first line past them is replaced by the notice.
     fn within_budget(&mut self, lines: Vec<String>) -> Vec<String> {
         let mut out = Vec::new();
         for line in lines {
-            let len = line.len() as u64 + 1;
-            if self.bytes + len > MAX_RUN_BYTES {
-                self.over = true;
+            if cost(&line) > self.budget.bytes {
+                self.budget.over = true;
+                self.budget.dropped += 1;
                 out.push(format!(
-                    "frontend: {} MiB logged this run; from now on only errors, one each {} s",
-                    MAX_RUN_BYTES / (1024 * 1024),
-                    SLOW_ERRORS.as_secs()
+                    "frontend: over the hour's budget; until it eases, one error each {} s and one warning each {} s",
+                    TRICKLE_ERRORS.as_secs(),
+                    TRICKLE_WARNINGS.as_secs()
                 ));
                 break;
             }
-            self.bytes += len;
+            self.budget.bytes -= cost(&line);
             out.push(line);
         }
         out
     }
-
-    /// Past the run's bytes: an error, if none was written for `SLOW_ERRORS`.
-    fn slow_error(&mut self, now: Instant, level: Level, body: String) -> Vec<String> {
-        if level != Level::Error
-            || self
-                .last_slow
-                .is_some_and(|at| now.saturating_duration_since(at) < SLOW_ERRORS)
-        {
-            return Vec::new();
-        }
-        self.last_slow = Some(now);
-        vec![body]
-    }
 }
 
 fn repeated(tag: &str, n: u64) -> String {
-    format!("{tag} the line before repeated {n} time(s)")
+    format!("{tag} its previous line repeated {n} more time(s)")
 }
 
 /// The run's limiter, as app state.
 #[derive(Default)]
 pub struct FrontendLog(Mutex<Limiter>);
 
-/// Characters a viewer may show as a line break or use to reorder the text around them: escaped too.
+/// Characters a viewer may show as a line break, hide, or use to reorder the text around them (format
+/// characters): escaped too.
 fn breaks_or_reorders(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{2028}' | '\u{2029}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
         )
 }
 
-/// `text` on one line, at most `max` characters: control, line-separator and bidi characters escaped
+/// `text` on one line, at most `max` characters: control, line-separator, bidi and zero-width characters escaped
 /// (`\n`, `\u{1b}`, `\u{2028}`), and a cut one ends with `…`.
 fn one_line(text: &str, max: usize) -> String {
     let mut out = String::new();
@@ -377,10 +484,13 @@ mod tests {
     #[test]
     fn line_separators_and_bidi_controls_are_escaped() {
         let mut r = Run::new();
-        let l = r.warn("x", "a\u{2028}b\u{2029}c\u{202E}d\u{2066}e\u{200F}f");
+        let l = r.warn(
+            "x",
+            "a\u{2028}b\u{2029}c\u{202E}d\u{2066}e\u{200F}f\u{61C}g\u{200B}h\u{FEFF}i",
+        );
         assert_eq!(
             l,
-            ["frontend warn [main] x: a\\u{2028}b\\u{2029}c\\u{202e}d\\u{2066}e\\u{200f}f"]
+            ["frontend warn [main] x: a\\u{2028}b\\u{2029}c\\u{202e}d\\u{2066}e\\u{200f}f\\u{61c}g\\u{200b}h\\u{feff}i"]
         );
         assert!(!l[0].contains(['\u{2028}', '\u{2029}', '\u{202E}', '\u{2066}', '\u{200F}']));
     }
@@ -455,7 +565,7 @@ mod tests {
         assert_eq!(
             r.warn("session", "saved"),
             [
-                "frontend [main] session: the line before repeated 500 time(s)",
+                "frontend [main] session: its previous line repeated 500 more time(s)",
                 "frontend warn [main] session: saved"
             ]
         );
@@ -469,9 +579,9 @@ mod tests {
         assert_eq!(
             said,
             [
-                "frontend [main] session: the line before repeated 60 time(s)",
-                "frontend [main] session: the line before repeated 60 time(s)",
-                "frontend [main] session: the line before repeated 60 time(s)"
+                "frontend [main] session: its previous line repeated 60 more time(s)",
+                "frontend [main] session: its previous line repeated 60 more time(s)",
+                "frontend [main] session: its previous line repeated 60 more time(s)"
             ]
         );
         // Repeats spend no tokens: however many came, the source's burst is whole.
@@ -485,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn past_the_runs_bytes_one_notice_then_only_errors_slowly() {
+    fn past_the_hourly_bytes_one_notice_then_a_trickle_then_it_recovers() {
         let mut r = Run::new();
         let big = "y".repeat(MAX_MESSAGE_CHARS);
         let mut written = 0u64;
@@ -499,37 +609,81 @@ mod tests {
                         notice.push(line);
                         break 'outer;
                     }
-                    written += line.len() as u64 + 1;
+                    written += line.len() as u64 + LOG_PREFIX_BYTES;
                 }
             }
         }
-        assert!(written <= MAX_RUN_BYTES && written > MAX_RUN_BYTES - 3 * MAX_MESSAGE_CHARS as u64);
+        // About an hour's worth (the budget refills as it goes), not more.
+        assert!(
+            written > BYTES_PER_HOUR && written < 2 * BYTES_PER_HOUR,
+            "{written}"
+        );
         assert_eq!(
             notice,
-            ["frontend: 4 MiB logged this run; from now on only errors, one each 10 s"]
+            ["frontend: over the hour's budget; until it eases, one error each 30 s and one warning each 120 s"]
         );
-        assert!(r.warn("other", "a warning").is_empty());
-        assert_eq!(r.say(Level::Error, "main", "startup", "e1").len(), 1);
+        // A trickle, of both levels.
+        assert!(r.say(Level::Error, "main", "startup", "e1").len() == 1);
         assert!(r.say(Level::Error, "main", "startup", "e2").is_empty());
-        r.at(SLOW_ERRORS.as_secs());
+        assert_eq!(r.warn("session", "w1").len(), 1);
+        assert!(r.warn("session", "w2").is_empty());
+        r.at(TRICKLE_ERRORS.as_secs());
         assert_eq!(
             r.say(Level::Error, "w3", "startup", "e3"),
             ["frontend error [w3] startup: e3"]
         );
+        assert!(r.warn("session", "w3").is_empty());
+        r.at(TRICKLE_WARNINGS.as_secs());
+        assert_eq!(r.warn("session", "w4").len(), 1);
+        // An hour later the budget is back: lines are written again, and the first says what was dropped.
+        r.at(3600);
+        let back = r.warn("session", "w5");
+        assert_eq!(back.len(), 2, "{back:?}");
+        assert!(
+            back[0].starts_with("frontend: the hour's budget allows lines again; "),
+            "{back:?}"
+        );
+        assert_eq!(back[1], "frontend warn [main] session: w5");
     }
 
     #[test]
-    fn sources_past_the_kept_ones_share_one_set_of_buckets() {
+    fn the_least_recently_used_pair_is_forgotten_and_windows_never_share() {
         let mut r = Run::new();
         for i in 0..MAX_KEYS {
-            assert_eq!(r.warn(&format!("s{i}"), "m").len(), 1);
+            assert_eq!(r.say(Level::Warn, &format!("w{i}"), "tab", "m").len(), 1);
         }
+        r.at(1);
+        // A new window has buckets of its own, however many came before it.
         let mut written = 0;
         for i in 0..100 {
-            written += r.warn(&format!("t{i}"), &format!("m{i}")).len();
+            written += r.say(Level::Warn, "new", "tab", &format!("m{i}")).len();
         }
         assert_eq!(written, BURST as usize);
-        assert_eq!(r.l.sources.len(), MAX_KEYS + 1);
+        assert_eq!(r.l.sources.len(), MAX_KEYS);
+        // Two windows saying the same line: both written.
+        assert_eq!(
+            r.say(Level::Warn, "a", "session", "Could not save").len(),
+            1
+        );
+        assert_eq!(
+            r.say(Level::Warn, "b", "session", "Could not save").len(),
+            1
+        );
+        // A pair forgotten with a count pending says it as it goes.
+        let mut r = Run::new();
+        r.say(Level::Warn, "first", "tab", "same");
+        r.say(Level::Warn, "first", "tab", "same");
+        let mut out = Vec::new();
+        for i in 0..MAX_KEYS {
+            r.at(1);
+            out.extend(r.say(Level::Warn, &format!("w{i}"), "tab", "m"));
+        }
+        assert!(
+            out.contains(
+                &"frontend [first] tab: its previous line repeated 1 more time(s)".to_string()
+            ),
+            "{out:?}"
+        );
     }
 
     #[test]
