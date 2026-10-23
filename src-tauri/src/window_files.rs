@@ -28,6 +28,7 @@ impl WindowFiles {
 
 /// A window's layout and history files under the data folder; None for an id
 /// that is not a plain name.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn session_files(data_dir: &Path, window_id: &str) -> Option<[PathBuf; 2]> {
     let plain = !window_id.is_empty()
         && window_id
@@ -43,6 +44,7 @@ pub fn session_files(data_dir: &Path, window_id: &str) -> Option<[PathBuf; 2]> {
 }
 
 /// Deletes a window's saved files; nothing for an odd id or a file not there.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn delete_session_files(data_dir: &Path, window_id: &str) {
     for file in session_files(data_dir, window_id).into_iter().flatten() {
         let _ = std::fs::remove_file(file);

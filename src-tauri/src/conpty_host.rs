@@ -20,6 +20,7 @@ pub struct HostProcess {
 }
 
 /// True for the executable names a pseudoconsole host runs as.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn is_console_host(name: &str) -> bool {
     name.eq_ignore_ascii_case("OpenConsole.exe") || name.eq_ignore_ascii_case("conhost.exe")
 }

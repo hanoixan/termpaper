@@ -24,8 +24,10 @@ pub struct AudioState {
 /// Labels of the windows whose IsDocumentPlayingAudioChanged handler is
 /// registered; a reloaded page must not register it twice.
 #[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub struct Watched(pub std::sync::Mutex<std::collections::HashSet<String>>);
 
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 impl Watched {
     /// Runs `register` unless `label` is already watched, and marks it watched
     /// only when `register` succeeds, so a failed registration is tried again

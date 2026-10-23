@@ -14,6 +14,7 @@
 //! sub-project D backlog.
 
 /// Each setting, as `name = value` (what `apply` sets, what `read` reports).
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub const SETTINGS: &[(&str, bool)] = &[
     ("AreDefaultContextMenusEnabled", false),
     ("AreBrowserAcceleratorKeysEnabled", false),
@@ -133,6 +134,7 @@ pub fn window_url_allowed(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
 
 /// Whether a frame in a window may load `url`: only the document it was given (a program's page is a
 /// srcdoc, frames start blank). A page navigating itself elsewhere, the app's own pages included, is refused.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn frame_url_allowed(url: &str) -> bool {
     url == "about:srcdoc" || url == "about:blank"
 }
@@ -165,6 +167,7 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 }
 
 /// New windows the engine itself would open (window.open, a link with a target), refused so far.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub static REFUSED_NEW_WINDOWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The engine opens no window of its own (window.open from any document, a link's target): every request

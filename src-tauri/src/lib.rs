@@ -51,6 +51,7 @@ fn read_image_base64(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+#[cfg_attr(not(windows), allow(unused_variables))] // opacity is Windows-only
 fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), String> {
     #[cfg(windows)]
     {

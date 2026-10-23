@@ -347,6 +347,7 @@ pub fn selftest_foreground(app: tauri::AppHandle) -> Result<Value, String> {
 static REFUSED_ACTIVATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A CBT hook code that is a window about to be activated (HCBT_ACTIVATE): refused in a self-test run.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn refuses(code: i32) -> bool {
     const HCBT_ACTIVATE: i32 = 5;
     code == HCBT_ACTIVATE

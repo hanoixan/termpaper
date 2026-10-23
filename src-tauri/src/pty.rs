@@ -237,6 +237,7 @@ pub(crate) mod test_commands {
     }
 
     /// The same, started directly (no shell between): killing it ends it, so its console host goes.
+    #[cfg_attr(not(windows), allow(dead_code))] // for a Windows test
     pub fn long_running_direct() -> CommandBuilder {
         let mut cmd = CommandBuilder::new(if cfg!(windows) { "ping.exe" } else { "sleep" });
         if cfg!(windows) {
@@ -590,6 +591,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows paths, which are not paths elsewhere")]
     fn cmd_prompt_gets_cwd_report_prefix() {
         let (args, env) = cwd_report_setup("C:\\Windows\\System32\\CMD.EXE", None);
         assert!(args.is_empty());
@@ -608,6 +610,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows paths, which are not paths elsewhere")]
     fn powershell_gets_an_encoded_prompt_wrapper() {
         for shell in [
             "powershell.exe",
@@ -640,6 +643,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows paths, which are not paths elsewhere")]
     fn bash_reports_cwd() {
         let (args, env) = cwd_report_setup_with("bash.exe", None, None, None);
         assert!(args.is_empty());
