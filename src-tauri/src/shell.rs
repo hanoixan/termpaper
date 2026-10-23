@@ -14,7 +14,11 @@ pub fn list_available_shells() -> Vec<(String, String)> {
             if which::which(exe).is_ok() {
                 // Bash is offered by its full path: System32's is the WSL launcher, the
                 // others Git Bash, and collapsing tells them apart by it (src/collapse.ts).
-                let path = if exe == "bash.exe" { resolve_on_path(exe, &path_var, |p| p.is_file()) } else { exe.to_string() };
+                let path = if exe == "bash.exe" {
+                    resolve_on_path(exe, &path_var, |p| p.is_file())
+                } else {
+                    exe.to_string()
+                };
                 shells.push((name.to_string(), path));
             }
         }
@@ -40,7 +44,11 @@ pub fn list_available_shells() -> Vec<(String, String)> {
 /// `name`'s first match in the folders of `path_var` (a PATH value), as a full
 /// path, or `name` itself when no folder has it.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn resolve_on_path(name: &str, path_var: &std::ffi::OsStr, exists: impl Fn(&std::path::Path) -> bool) -> String {
+pub fn resolve_on_path(
+    name: &str,
+    path_var: &std::ffi::OsStr,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> String {
     std::env::split_paths(path_var)
         .filter(|dir| !dir.as_os_str().is_empty())
         .map(|dir| dir.join(name))
@@ -98,22 +106,40 @@ mod tests {
 
     #[test]
     fn resolves_to_the_first_match_on_path() {
-        let present = [PathBuf::from(full(SYSTEM32, "bash.exe")), PathBuf::from(full(GIT_BIN, "bash.exe"))];
+        let present = [
+            PathBuf::from(full(SYSTEM32, "bash.exe")),
+            PathBuf::from(full(GIT_BIN, "bash.exe")),
+        ];
         let exists = |p: &Path| present.iter().any(|q| q == p);
-        assert_eq!(resolve_on_path("bash.exe", &path_var(&[SYSTEM32, GIT_BIN]), exists), full(SYSTEM32, "bash.exe"));
-        assert_eq!(resolve_on_path("bash.exe", &path_var(&[GIT_BIN, SYSTEM32]), exists), full(GIT_BIN, "bash.exe"));
+        assert_eq!(
+            resolve_on_path("bash.exe", &path_var(&[SYSTEM32, GIT_BIN]), exists),
+            full(SYSTEM32, "bash.exe")
+        );
+        assert_eq!(
+            resolve_on_path("bash.exe", &path_var(&[GIT_BIN, SYSTEM32]), exists),
+            full(GIT_BIN, "bash.exe")
+        );
     }
 
     #[test]
     fn skips_folders_without_it() {
         let present = [PathBuf::from(full(GIT_BIN, "bash.exe"))];
         let exists = |p: &Path| present.iter().any(|q| q == p);
-        assert_eq!(resolve_on_path("bash.exe", &path_var(&[SYSTEM32, GIT_BIN]), exists), full(GIT_BIN, "bash.exe"));
+        assert_eq!(
+            resolve_on_path("bash.exe", &path_var(&[SYSTEM32, GIT_BIN]), exists),
+            full(GIT_BIN, "bash.exe")
+        );
     }
 
     #[test]
     fn keeps_the_bare_name_when_nothing_matches() {
-        assert_eq!(resolve_on_path("bash.exe", &path_var(&[SYSTEM32, GIT_BIN]), |_| false), "bash.exe");
-        assert_eq!(resolve_on_path("bash.exe", &path_var(&[]), |_| true), "bash.exe");
+        assert_eq!(
+            resolve_on_path("bash.exe", &path_var(&[SYSTEM32, GIT_BIN]), |_| false),
+            "bash.exe"
+        );
+        assert_eq!(
+            resolve_on_path("bash.exe", &path_var(&[]), |_| true),
+            "bash.exe"
+        );
     }
 }

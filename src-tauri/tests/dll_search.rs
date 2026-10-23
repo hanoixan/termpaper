@@ -13,7 +13,10 @@ extern "system" {
 }
 
 fn loads(name: &str) -> bool {
-    let wide: Vec<u16> = std::ffi::OsStr::new(name).encode_wide().chain([0]).collect();
+    let wide: Vec<u16> = std::ffi::OsStr::new(name)
+        .encode_wide()
+        .chain([0])
+        .collect();
     unsafe {
         let module = LoadLibraryW(wide.as_ptr());
         if module != 0 {
@@ -36,7 +39,10 @@ fn a_dll_in_the_current_directory_is_not_found_by_bare_name() {
     std::env::set_current_dir(&dir).unwrap();
 
     // The probe itself: without hardening, the current directory is searched.
-    assert!(loads("tp_probe_before.dll"), "the probe DLL should load from the current directory before hardening");
+    assert!(
+        loads("tp_probe_before.dll"),
+        "the probe DLL should load from the current directory before hardening"
+    );
 
     termpaper_lib::harden_dll_search().unwrap();
     let found = loads("tp_probe_after.dll");
@@ -53,12 +59,22 @@ fn a_dll_in_the_current_directory_is_not_found_by_bare_name() {
     let child_out = String::from_utf8_lossy(&child.stdout).to_string();
 
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
-    for name in ["tp_probe_before.dll", "tp_probe_after.dll", "tp_probe_child.dll"] {
+    for name in [
+        "tp_probe_before.dll",
+        "tp_probe_after.dll",
+        "tp_probe_child.dll",
+    ] {
         let _ = std::fs::remove_file(dir.join(name));
     }
     let _ = std::fs::remove_dir(&dir);
-    assert!(!found, "a DLL in the current directory was loaded by bare name after hardening");
-    assert!(child_out.contains("CHILD_LOADED=1"), "a child process inherited the hardening: {child_out}");
+    assert!(
+        !found,
+        "a DLL in the current directory was loaded by bare name after hardening"
+    );
+    assert!(
+        child_out.contains("CHILD_LOADED=1"),
+        "a child process inherited the hardening: {child_out}"
+    );
 }
 
 /// Run by the test above as a child process, in the probe's directory.
@@ -67,5 +83,8 @@ fn child_probe() {
     if std::env::var_os("TP_DLL_CHILD").is_none() {
         return;
     }
-    println!("CHILD_LOADED={}", if loads("tp_probe_child.dll") { 1 } else { 0 });
+    println!(
+        "CHILD_LOADED={}",
+        if loads("tp_probe_child.dll") { 1 } else { 0 }
+    );
 }

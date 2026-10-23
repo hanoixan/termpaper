@@ -4,9 +4,9 @@ mod audio;
 mod bench;
 pub mod capture;
 mod cli;
+mod config;
 mod conpty_host;
 mod crash;
-mod config;
 mod echo_strip;
 mod engine;
 mod flow;
@@ -134,16 +134,30 @@ fn start_session_output(
 ) -> Result<(), String> {
     let epoch = output.id() as u64;
     let emit = pty::channel_emitter(output);
-    if pty::start_session(app_handle.clone(), &state, session_id.clone(), emit.clone(), epoch) == Ok(true) {
+    if pty::start_session(
+        app_handle.clone(),
+        &state,
+        session_id.clone(),
+        emit.clone(),
+        epoch,
+    ) == Ok(true)
+    {
         return Ok(());
     }
-    state.flush(&session_id, window.label(), emit, epoch).map(|_| ())
+    state
+        .flush(&session_id, window.label(), emit, epoch)
+        .map(|_| ())
 }
 
 /// The pane has parsed `bytes` more of the output sent through its channel
 /// `epoch` (the channel's id): the session reads on once it has caught up.
 #[tauri::command]
-async fn ack_pty_output(state: tauri::State<'_, SessionManager>, session_id: String, epoch: u64, bytes: usize) -> Result<(), String> {
+async fn ack_pty_output(
+    state: tauri::State<'_, SessionManager>,
+    session_id: String,
+    epoch: u64,
+    bytes: usize,
+) -> Result<(), String> {
     state.ack(&session_id, epoch, bytes);
     Ok(())
 }
@@ -154,7 +168,10 @@ async fn ack_pty_output(state: tauri::State<'_, SessionManager>, session_id: Str
 /// (the session's own thread writes), so it never waits on the child; it stays
 /// a sync command so that writes keep the order they were sent in.
 #[tauri::command]
-fn write_to_pty(request: tauri::ipc::Request<'_>, state: tauri::State<SessionManager>) -> Result<input::Progress, String> {
+fn write_to_pty(
+    request: tauri::ipc::Request<'_>,
+    state: tauri::State<SessionManager>,
+) -> Result<input::Progress, String> {
     let session_id = request
         .headers()
         .get("session-id")
@@ -168,14 +185,20 @@ fn write_to_pty(request: tauri::ipc::Request<'_>, state: tauri::State<SessionMan
 
 /// How far a session's input has got (a paste the window shows the progress of).
 #[tauri::command]
-async fn pty_input_progress(state: tauri::State<'_, SessionManager>, session_id: String) -> Result<input::Progress, String> {
+async fn pty_input_progress(
+    state: tauri::State<'_, SessionManager>,
+    session_id: String,
+) -> Result<input::Progress, String> {
     state.input_progress(&session_id)
 }
 
 /// Drops a session's input not yet written (Esc while a paste drains); how
 /// many bytes. Sync, like `write_to_pty`, so it drops only what came before it.
 #[tauri::command]
-fn cancel_pty_input(state: tauri::State<SessionManager>, session_id: String) -> Result<u64, String> {
+fn cancel_pty_input(
+    state: tauri::State<SessionManager>,
+    session_id: String,
+) -> Result<u64, String> {
     state.cancel_input(&session_id)
 }
 
@@ -191,14 +214,20 @@ async fn resize_pty(
     pixel_width: u16,
     pixel_height: u16,
 ) -> Result<(), String> {
-    state.resize(&session_id, seq, PtySize { rows, cols, pixel_width, pixel_height })
+    state.resize(
+        &session_id,
+        seq,
+        PtySize {
+            rows,
+            cols,
+            pixel_width,
+            pixel_height,
+        },
+    )
 }
 
 #[tauri::command]
-fn close_session(
-    state: tauri::State<SessionManager>,
-    session_id: String,
-) -> Result<(), String> {
+fn close_session(state: tauri::State<SessionManager>, session_id: String) -> Result<(), String> {
     state.close(&session_id);
     Ok(())
 }
@@ -207,7 +236,11 @@ fn close_session(
 /// reloading, until a window adopts it. `target` is the window opened for
 /// it, if any; unclaimed within `session::claim_within`, it ends.
 #[tauri::command]
-fn release_session(state: tauri::State<SessionManager>, session_id: String, target: Option<String>) -> Result<(), String> {
+fn release_session(
+    state: tauri::State<SessionManager>,
+    session_id: String,
+    target: Option<String>,
+) -> Result<(), String> {
     let wait = session::claim_within(target.as_deref());
     state.release(&session_id, target.as_deref(), wait)
 }
@@ -222,7 +255,13 @@ fn offer_tab(
     payload: String,
     session_ids: Vec<String>,
 ) -> String {
-    tear_off::offer_tab(&offers, &state, payload, session_ids, session::claim_within(None))
+    tear_off::offer_tab(
+        &offers,
+        &state,
+        payload,
+        session_ids,
+        session::claim_within(None),
+    )
 }
 
 /// No window took the tab at once: window `target` is to be opened for it, and
@@ -235,7 +274,13 @@ fn retarget_tab(
     token: String,
     target: String,
 ) -> bool {
-    tear_off::retarget_tab(&offers, &state, &token, &target, session::claim_within(Some(&target)))
+    tear_off::retarget_tab(
+        &offers,
+        &state,
+        &token,
+        &target,
+        session::claim_within(Some(&target)),
+    )
 }
 
 /// This window takes the torn-off tab offered under `token`: its sessions are
@@ -279,7 +324,11 @@ fn run_id() -> u64 {
 
 /// The id this window saves its layout under (see `window_files`).
 #[tauri::command]
-fn set_window_session(window: tauri::WebviewWindow, files: tauri::State<window_files::WindowFiles>, window_id: String) {
+fn set_window_session(
+    window: tauri::WebviewWindow,
+    files: tauri::State<window_files::WindowFiles>,
+    window_id: String,
+) {
     files.set(window.label(), &window_id);
 }
 
@@ -299,7 +348,11 @@ fn window_ready(
         offers.forget_target(window.label());
     }
     if !ended.is_empty() {
-        applog::log(&format!("window {} reloaded: ended {} session(s)", window.label(), ended.len()));
+        applog::log(&format!(
+            "window {} reloaded: ended {} session(s)",
+            window.label(),
+            ended.len()
+        ));
     }
 }
 
@@ -336,12 +389,7 @@ fn list_shells() -> Vec<serde_json::Value> {
 #[cfg(windows)]
 fn apply_rounded_corners(window: &tauri::WebviewWindow) {
     extern "system" {
-        fn DwmSetWindowAttribute(
-            hwnd: isize,
-            attr: u32,
-            value: *const u32,
-            size: u32,
-        ) -> i32;
+        fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const u32, size: u32) -> i32;
     }
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWCP_ROUND: u32 = 2;
@@ -362,7 +410,8 @@ fn apply_rounded_corners(window: &tauri::WebviewWindow) {
 /// frontend opens use too (none without a profile: WebView2's default).
 #[tauri::command]
 fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
-    let webview = self_test::profile().map(|p| self_test::webview_dir(p).to_string_lossy().into_owned());
+    let webview =
+        self_test::profile().map(|p| self_test::webview_dir(p).to_string_lossy().into_owned());
     serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "webviewDataDir": webview })
 }
 
@@ -420,34 +469,40 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
 
     match spawn_behavior.as_str() {
         "newTab" => {
-            let _ = app.emit("new-tab-requested", serde_json::json!({
-                "shell": parsed.shell,
-            }));
+            let _ = app.emit(
+                "new-tab-requested",
+                serde_json::json!({
+                    "shell": parsed.shell,
+                }),
+            );
             if let Some((_, win)) = app.webview_windows().into_iter().last() {
                 let _ = win.set_focus();
             }
         }
         _ => {
             // "newWindow" (default)
-            let label = format!("termpaper-{}", std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis());
+            let label = format!(
+                "termpaper-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis()
+            );
             let mut url = "index.html".to_string();
             if let Some(ref shell) = parsed.shell {
                 url = format!("index.html?shell={}", shell);
             }
-            if let Ok(win) = tauri::WebviewWindowBuilder::new(
-                app, &label, tauri::WebviewUrl::App(url.into()),
-            )
-            .title("Termpaper")
-            .inner_size(900.0, 600.0)
-            .decorations(false)
-            .transparent(true)
-            .shadow(false)
-            .disable_drag_drop_handler()
-            .additional_browser_args(audio::BROWSER_ARGS)
-            .build() {
+            if let Ok(win) =
+                tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App(url.into()))
+                    .title("Termpaper")
+                    .inner_size(900.0, 600.0)
+                    .decorations(false)
+                    .transparent(true)
+                    .shadow(false)
+                    .disable_drag_drop_handler()
+                    .additional_browser_args(audio::BROWSER_ARGS)
+                    .build()
+            {
                 #[cfg(windows)]
                 apply_rounded_corners(&win);
                 let _ = win.set_focus();
@@ -468,7 +523,10 @@ macro_rules! handler_and_names {
 
 /// The self-test's commands: a handler a command reaches only in a --self-test run
 /// (self_test::routes_to_self_test), and their names.
-fn harness_commands() -> (&'static [&'static str], impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool) {
+fn harness_commands() -> (
+    &'static [&'static str],
+    impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
+) {
     handler_and_names![
         self_test::selftest_cdp,
         self_test::selftest_show,
@@ -488,7 +546,10 @@ fn harness_commands() -> (&'static [&'static str], impl Fn(tauri::ipc::Invoke<ta
 }
 
 /// The app's commands, none of them a self-test one, and their names.
-fn app_commands() -> (&'static [&'static str], impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool) {
+fn app_commands() -> (
+    &'static [&'static str],
+    impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
+) {
     handler_and_names![
         set_window_opacity,
         create_session,
@@ -576,13 +637,19 @@ pub fn run() {
                 window.state::<capture::Windows>().forget(window.label());
                 // Its sessions have no pane left (torn-off ones aside, on their way elsewhere),
                 // nor do the torn-off ones it was opened for and had not adopted.
-                window.state::<session::ReadyWindows>().forget(window.label());
+                window
+                    .state::<session::ReadyWindows>()
+                    .forget(window.label());
                 crash::forget(window.label());
-                window.state::<window_files::WindowFiles>().take(window.label());
+                window
+                    .state::<window_files::WindowFiles>()
+                    .take(window.label());
                 let sessions = window.state::<SessionManager>();
                 sessions.close_owned_by(window.label());
                 sessions.close_moving_to(window.label());
-                window.state::<tear_off::TearOffs>().forget_target(window.label());
+                window
+                    .state::<tear_off::TearOffs>()
+                    .forget_target(window.label());
             }
         })
         .setup(move |app| {
@@ -590,8 +657,15 @@ pub fn run() {
                 Some(profile) => Ok(self_test::log_dir(profile)),
                 None => app.path().app_log_dir(),
             };
-            match log_dir.map_err(|e| e.to_string()).and_then(|dir| applog::init(&dir).map_err(|e| e.to_string())) {
-                Ok(path) => applog::log(&format!("Termpaper {} started; log {}", app.package_info().version, path.display())),
+            match log_dir
+                .map_err(|e| e.to_string())
+                .and_then(|dir| applog::init(&dir).map_err(|e| e.to_string()))
+            {
+                Ok(path) => applog::log(&format!(
+                    "Termpaper {} started; log {}",
+                    app.package_info().version,
+                    path.display()
+                )),
                 Err(e) => eprintln!("cannot open the log: {e}"),
             }
             if let Some(profile) = self_test::profile() {
@@ -602,7 +676,10 @@ pub fn run() {
                     self_test::webview_dir(profile).display()
                 ));
             }
-            if let Some(exe_dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.to_path_buf())) {
+            if let Some(exe_dir) = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|d| d.to_path_buf()))
+            {
                 applog::log(&conpty_host::startup_report(&exe_dir));
             }
             match &dll_search {
@@ -619,15 +696,24 @@ pub fn run() {
             {
                 let args = &app.state::<LaunchArgs>().0;
                 let focus = window_takes_focus(args);
-                let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned()
+                let config = app
+                    .config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|w| w.label == "main")
+                    .cloned()
                     .ok_or("tauri.conf.json has no main window")?;
-                let mut main = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.focused(focus);
+                let mut main =
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.focused(focus);
                 if let Some(profile) = self_test::profile() {
                     main = main.data_directory(self_test::webview_dir(profile));
                 }
                 // A self-test window opens in the lower right of the primary screen, out of the way.
                 if args.self_test.is_some() {
-                    if let Some((x, y)) = self_test::lower_right(app.handle(), config.width, config.height) {
+                    if let Some((x, y)) =
+                        self_test::lower_right(app.handle(), config.width, config.height)
+                    {
                         main = main.position(x, y);
                     }
                 }
@@ -640,7 +726,9 @@ pub fn run() {
                 std::thread::spawn(move || {
                     let swept = config::sweep_temporary_files(&dir);
                     if swept > 0 {
-                        applog::log(&format!("removed {swept} temporary file(s) left by unfinished writes"));
+                        applog::log(&format!(
+                            "removed {swept} temporary file(s) left by unfinished writes"
+                        ));
                     }
                 });
             }
@@ -683,7 +771,8 @@ pub fn run() {
 
         #[cfg(not(windows))]
         std::process::exit(0);
-    }).ok();
+    })
+    .ok();
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
@@ -699,7 +788,8 @@ mod tests {
     use super::*;
 
     fn report_path(name: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("termpaper-{name}-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("termpaper-{name}-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
     }
@@ -707,13 +797,20 @@ mod tests {
     #[test]
     fn a_self_test_window_never_takes_the_focus() {
         assert!(window_takes_focus(&Args::default()));
-        assert!(!window_takes_focus(&Args { self_test: Some("canvas".into()), ..Args::default() }));
-        assert!(!window_takes_focus(&Args { self_test: Some("app".into()), ..Args::default() }));
+        assert!(!window_takes_focus(&Args {
+            self_test: Some("canvas".into()),
+            ..Args::default()
+        }));
+        assert!(!window_takes_focus(&Args {
+            self_test: Some("app".into()),
+            ..Args::default()
+        }));
     }
 
     #[test]
     fn the_main_window_is_built_at_setup_where_its_focus_is_decided() {
-        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let window = &conf["app"]["windows"][0];
         assert_eq!(window["create"].as_bool(), Some(false));
         assert_eq!(window["label"].as_str(), Some("main"));
@@ -721,15 +818,21 @@ mod tests {
 
     #[test]
     fn the_profile_flag_parses() {
-        let args = Args::try_parse_from(["termpaper", "--self-test", "app", "--profile", "D:/p"]).unwrap();
+        let args =
+            Args::try_parse_from(["termpaper", "--self-test", "app", "--profile", "D:/p"]).unwrap();
         assert_eq!(args.profile.as_deref(), Some("D:/p"));
-        assert!(Args::try_parse_from(["termpaper", "--self-test", "canvas", "--real-input"]).is_err());
+        assert!(
+            Args::try_parse_from(["termpaper", "--self-test", "canvas", "--real-input"]).is_err()
+        );
     }
 
     #[test]
     fn finish_self_test_does_nothing_outside_self_test_mode() {
         let path = report_path("not-self-test");
-        let args = Args { report: Some(path.to_string_lossy().into_owned()), ..Args::default() };
+        let args = Args {
+            report: Some(path.to_string_lossy().into_owned()),
+            ..Args::default()
+        };
         assert_eq!(self_test_exit(&args, "{}", true), None);
         assert!(!path.exists());
     }
@@ -743,7 +846,10 @@ mod tests {
             ..Args::default()
         };
         assert_eq!(self_test_exit(&args, "{\"passed\":false}", false), Some(1));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"passed\":false}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\"passed\":false}"
+        );
         assert_eq!(self_test_exit(&args, "{}", true), Some(0));
         let _ = std::fs::remove_file(&path);
     }

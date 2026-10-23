@@ -1,5 +1,5 @@
-use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use base64::Engine;
+use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
 use std::time::Duration;
 
@@ -50,7 +50,10 @@ const BASH_CWD_REPORT: &str = r#"printf "\e]9;9;%s\e\\" "$( { PATH=$PATH:/usr/bi
 /// `PROMPT_COMMAND` (ahead of any inherited one) and `WSLENV` so it also
 /// reaches WSL bash. Other shells (zsh, fish) get nothing; they are expected
 /// to send OSC 7 or prompt marks themselves.
-pub fn cwd_report_setup(shell: &str, prompt_env: Option<&str>) -> (Vec<String>, Vec<(String, String)>) {
+pub fn cwd_report_setup(
+    shell: &str,
+    prompt_env: Option<&str>,
+) -> (Vec<String>, Vec<(String, String)>) {
     cwd_report_setup_with(
         shell,
         prompt_env,
@@ -75,7 +78,10 @@ pub fn cwd_report_setup_with(
             if base.contains("]9;9;") {
                 return (Vec::new(), Vec::new());
             }
-            (Vec::new(), vec![("PROMPT".to_string(), format!("$E]9;9;$P$E\\{base}"))])
+            (
+                Vec::new(),
+                vec![("PROMPT".to_string(), format!("$E]9;9;$P$E\\{base}"))],
+            )
         }
         "powershell" | "pwsh" => {
             let utf16: Vec<u8> = POWERSHELL_CWD_REPORT
@@ -83,7 +89,14 @@ pub fn cwd_report_setup_with(
                 .flat_map(|unit| unit.to_le_bytes())
                 .collect();
             let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
-            (vec!["-NoExit".to_string(), "-EncodedCommand".to_string(), encoded], Vec::new())
+            (
+                vec![
+                    "-NoExit".to_string(),
+                    "-EncodedCommand".to_string(),
+                    encoded,
+                ],
+                Vec::new(),
+            )
         }
         "bash" => {
             let inherited = prompt_command.unwrap_or("");
@@ -97,12 +110,20 @@ pub fn cwd_report_setup_with(
             };
             let wslenv = match wslenv.filter(|w| !w.is_empty()) {
                 None => "PROMPT_COMMAND".to_string(),
-                Some(w) if w.split(':').any(|e| e.split('/').next() == Some("PROMPT_COMMAND")) => w.to_string(),
+                Some(w)
+                    if w.split(':')
+                        .any(|e| e.split('/').next() == Some("PROMPT_COMMAND")) =>
+                {
+                    w.to_string()
+                }
                 Some(w) => format!("{w}:PROMPT_COMMAND"),
             };
             (
                 Vec::new(),
-                vec![("PROMPT_COMMAND".to_string(), command), ("WSLENV".to_string(), wslenv)],
+                vec![
+                    ("PROMPT_COMMAND".to_string(), command),
+                    ("WSLENV".to_string(), wslenv),
+                ],
             )
         }
         _ => (Vec::new(), Vec::new()),
@@ -195,7 +216,11 @@ pub(crate) mod test_commands {
 
     /// `text` run by cmd.exe (Windows) or sh.
     pub fn script(text: &str) -> CommandBuilder {
-        let (shell, flag) = if cfg!(windows) { ("cmd.exe", "/c") } else { ("sh", "-c") };
+        let (shell, flag) = if cfg!(windows) {
+            ("cmd.exe", "/c")
+        } else {
+            ("sh", "-c")
+        };
         let mut cmd = CommandBuilder::new(shell);
         cmd.args([flag, text]);
         cmd
@@ -267,7 +292,11 @@ const HANGUP_GRACE: Duration = Duration::from_millis(200);
 
 impl Killer {
     pub fn new(killer: Box<dyn ChildKiller + Send + Sync>, pid: Option<u32>) -> Self {
-        Self(std::sync::Arc::new(std::sync::Mutex::new(KillState { killer, pid, reaped: false })))
+        Self(std::sync::Arc::new(std::sync::Mutex::new(KillState {
+            killer,
+            pid,
+            reaped: false,
+        })))
     }
 
     /// Ends the child, unless the waiter has already reaped it. On POSIX it
@@ -364,7 +393,12 @@ impl Killer {
             loop {
                 let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
                 let r = unsafe {
-                    libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT)
+                    libc::waitid(
+                        libc::P_PID,
+                        pid as libc::id_t,
+                        &mut info,
+                        libc::WEXITED | libc::WNOWAIT,
+                    )
                 };
                 if r == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
                     break;
@@ -436,7 +470,9 @@ pub fn channel_message(out: crate::session::Out) -> tauri::ipc::InvokeResponseBo
 /// Sends a session's output, its exit (with the exit code, null if unknown),
 /// a new foreground group, and the end of its output before a move, through
 /// the channel of the window showing it, in order.
-pub fn channel_emitter(channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>) -> crate::session::Emit {
+pub fn channel_emitter(
+    channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+) -> crate::session::Emit {
     std::sync::Arc::new(move |out| {
         let _ = channel.send(channel_message(out));
     })
@@ -471,7 +507,11 @@ pub fn start_session(
             let data = match chunk {
                 Chunk::Data(data) => data,
                 Chunk::Idle | Chunk::End => {
-                    let held = if matches!(chunk, Chunk::End) { stripper.finish() } else { stripper.process(&[]) };
+                    let held = if matches!(chunk, Chunk::End) {
+                        stripper.finish()
+                    } else {
+                        stripper.process(&[])
+                    };
                     holding.store(stripper.holding(), std::sync::atomic::Ordering::SeqCst);
                     return read_outputs(None, &mut last_pgid, held);
                 }
@@ -493,7 +533,10 @@ pub fn start_session(
             holding.store(stripper.holding(), std::sync::atomic::Ordering::SeqCst);
             outs
         },
-        Some(crate::session::Ticks { every: crate::echo_strip::IDLE_FLUSH, wanted }),
+        Some(crate::session::Ticks {
+            every: crate::echo_strip::IDLE_FLUSH,
+            wanted,
+        }),
         emit,
         epoch,
     )
@@ -501,7 +544,11 @@ pub fn start_session(
 
 /// What one read sends the window: the foreground process group first, if it
 /// changed (`last` is the one sent before), then the output, if any.
-pub fn read_outputs(pgid: Option<i32>, last: &mut Option<i32>, clean: Vec<u8>) -> Vec<crate::session::Out> {
+pub fn read_outputs(
+    pgid: Option<i32>,
+    last: &mut Option<i32>,
+    clean: Vec<u8>,
+) -> Vec<crate::session::Out> {
     use crate::session::Out;
     let mut outs = Vec::new();
     if let Some(p) = pgid.filter(|&p| Some(p) != *last) {
@@ -523,10 +570,22 @@ mod tests {
     #[test]
     fn a_new_foreground_group_goes_before_the_output_read_with_it() {
         let mut last = None;
-        assert_eq!(read_outputs(Some(7), &mut last, b"sc".to_vec()), vec![Out::Foreground(7), Out::Data(b"sc".to_vec())]);
-        assert_eq!(read_outputs(Some(7), &mut last, b"more".to_vec()), vec![Out::Data(b"more".to_vec())]);
-        assert_eq!(read_outputs(Some(9), &mut last, Vec::new()), vec![Out::Foreground(9)]);
-        assert_eq!(read_outputs(None, &mut last, b"x".to_vec()), vec![Out::Data(b"x".to_vec())]);
+        assert_eq!(
+            read_outputs(Some(7), &mut last, b"sc".to_vec()),
+            vec![Out::Foreground(7), Out::Data(b"sc".to_vec())]
+        );
+        assert_eq!(
+            read_outputs(Some(7), &mut last, b"more".to_vec()),
+            vec![Out::Data(b"more".to_vec())]
+        );
+        assert_eq!(
+            read_outputs(Some(9), &mut last, Vec::new()),
+            vec![Out::Foreground(9)]
+        );
+        assert_eq!(
+            read_outputs(None, &mut last, b"x".to_vec()),
+            vec![Out::Data(b"x".to_vec())]
+        );
         assert_eq!(read_outputs(None, &mut last, Vec::new()), vec![]);
     }
 
@@ -534,7 +593,10 @@ mod tests {
     fn cmd_prompt_gets_cwd_report_prefix() {
         let (args, env) = cwd_report_setup("C:\\Windows\\System32\\CMD.EXE", None);
         assert!(args.is_empty());
-        assert_eq!(env, vec![("PROMPT".to_string(), "$E]9;9;$P$E\\$P$G".to_string())]);
+        assert_eq!(
+            env,
+            vec![("PROMPT".to_string(), "$E]9;9;$P$E\\$P$G".to_string())]
+        );
     }
 
     #[test]
@@ -547,19 +609,30 @@ mod tests {
 
     #[test]
     fn powershell_gets_an_encoded_prompt_wrapper() {
-        for shell in ["powershell.exe", "C:\\Program Files\\PowerShell\\7\\pwsh.exe"] {
+        for shell in [
+            "powershell.exe",
+            "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+        ] {
             let (args, env) = cwd_report_setup(shell, None);
             assert!(env.is_empty());
             assert_eq!(&args[..2], &["-NoExit", "-EncodedCommand"]);
-            let bytes = base64::engine::general_purpose::STANDARD.decode(&args[2]).unwrap();
-            let units: Vec<u16> = bytes.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&args[2])
+                .unwrap();
+            let units: Vec<u16> = bytes
+                .chunks(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
             assert_eq!(String::from_utf16(&units).unwrap(), POWERSHELL_CWD_REPORT);
         }
     }
 
     #[test]
     fn other_shells_are_left_alone() {
-        assert_eq!(cwd_report_setup("/bin/zsh", Some("$P$G")), (Vec::new(), Vec::new()));
+        assert_eq!(
+            cwd_report_setup("/bin/zsh", Some("$P$G")),
+            (Vec::new(), Vec::new())
+        );
     }
 
     fn env_of(env: &[(String, String)], key: &str) -> Option<String> {
@@ -577,17 +650,22 @@ mod tests {
         assert!(!pc.ends_with(';'), "{pc}");
         assert_eq!(env_of(&env, "WSLENV").as_deref(), Some("PROMPT_COMMAND"));
         // Also picked by full path and for the Git Bash launcher name.
-        let (_, env) = cwd_report_setup_with(r"C:\Program Files\Git\usr\bin\bash.exe", None, None, None);
+        let (_, env) =
+            cwd_report_setup_with(r"C:\Program Files\Git\usr\bin\bash.exe", None, None, None);
         assert!(env_of(&env, "PROMPT_COMMAND").is_some());
     }
 
     #[test]
     fn bash_keeps_inherited_prompt_command_and_wslenv() {
-        let (_, env) = cwd_report_setup_with("bash.exe", None, Some("history -a"), Some("FOO/p:BAR"));
+        let (_, env) =
+            cwd_report_setup_with("bash.exe", None, Some("history -a"), Some("FOO/p:BAR"));
         let pc = env_of(&env, "PROMPT_COMMAND").unwrap();
         assert!(pc.starts_with("printf "), "{pc}");
         assert!(pc.ends_with(";history -a"), "{pc}");
-        assert_eq!(env_of(&env, "WSLENV").as_deref(), Some("FOO/p:BAR:PROMPT_COMMAND"));
+        assert_eq!(
+            env_of(&env, "WSLENV").as_deref(),
+            Some("FOO/p:BAR:PROMPT_COMMAND")
+        );
         // Already listed (with or without a flag): not duplicated.
         let (_, env) = cwd_report_setup_with("bash.exe", None, None, Some("A:PROMPT_COMMAND"));
         assert_eq!(env_of(&env, "WSLENV").as_deref(), Some("A:PROMPT_COMMAND"));
@@ -636,14 +714,18 @@ mod cwd_report_tests {
     use std::time::{Duration, Instant};
 
     fn reports_cwd_after_cd(shell: &str, cd: &str) {
-        let _serial = crate::session::SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let (mut session, mut reader) = spawn_shell(shell, 24, 80, None, &[]).expect("spawn");
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
         let out_reader = out.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 4096];
             while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 { break; }
+                if n == 0 {
+                    break;
+                }
                 out_reader.lock().unwrap().extend_from_slice(&buf[..n]);
             }
         });
@@ -669,14 +751,21 @@ mod cwd_report_tests {
                 session.writer.flush().unwrap();
                 sent_cd = true;
             }
-            if text.split(want).skip(1).any(|rest| rest.trim_start_matches('"').to_lowercase().starts_with("c:\\windows")) {
+            if text.split(want).skip(1).any(|rest| {
+                rest.trim_start_matches('"')
+                    .to_lowercase()
+                    .starts_with("c:\\windows")
+            }) {
                 found = true;
                 break;
             }
         }
         session.killer.kill();
         let text = String::from_utf8_lossy(&out.lock().unwrap()).to_string();
-        assert!(found, "{shell}: no OSC 9;9 for C:\\Windows in output: {text:?}");
+        assert!(
+            found,
+            "{shell}: no OSC 9;9 for C:\\Windows in output: {text:?}"
+        );
     }
 
     #[test]
@@ -691,7 +780,10 @@ mod cwd_report_tests {
 
     /// Skips (returns early) when the shell is not installed on this machine.
     fn first_existing(paths: &[&str]) -> Option<String> {
-        paths.iter().find(|p| std::path::Path::new(p).is_file()).map(|p| p.to_string())
+        paths
+            .iter()
+            .find(|p| std::path::Path::new(p).is_file())
+            .map(|p| p.to_string())
     }
 
     #[test]
@@ -734,20 +826,33 @@ mod spawn_tests {
 
     #[test]
     fn concurrent_spawns_each_find_their_own_console_host() {
-        let _serial = crate::session::SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let t0 = Instant::now();
         let spawns: Vec<_> = (0..6)
             .map(|_| {
-                std::thread::spawn(|| spawn(test_commands::long_running_direct(), 24, 80).expect("spawn").0)
+                std::thread::spawn(|| {
+                    spawn(test_commands::long_running_direct(), 24, 80)
+                        .expect("spawn")
+                        .0
+                })
             })
             .collect();
         let sessions: Vec<PtySession> = spawns.into_iter().map(|s| s.join().unwrap()).collect();
         let took = t0.elapsed();
-        let hosts: Vec<u32> = sessions.iter().map(|s| s.host.as_ref().expect("no console host found").pid).collect();
+        let hosts: Vec<u32> = sessions
+            .iter()
+            .map(|s| s.host.as_ref().expect("no console host found").pid)
+            .collect();
         let mut distinct = hosts.clone();
         distinct.sort();
         distinct.dedup();
-        assert_eq!(distinct.len(), hosts.len(), "two spawns found the same host: {hosts:?}");
+        assert_eq!(
+            distinct.len(),
+            hosts.len(),
+            "two spawns found the same host: {hosts:?}"
+        );
         // Well within ConPTY's ~1 s wait for its first query to be answered.
         assert!(took < Duration::from_millis(800), "6 spawns took {took:?}");
 
@@ -761,17 +866,29 @@ mod spawn_tests {
             session.killer.kill();
             drop(session);
             let deadline = Instant::now() + Duration::from_secs(20); // slow under a loaded test run
-            while crate::conpty_host::child_hosts().iter().any(|h| h.pid == hosts[i]) {
+            while crate::conpty_host::child_hosts()
+                .iter()
+                .any(|h| h.pid == hosts[i])
+            {
                 assert!(
                     Instant::now() < deadline,
                     "host {} of session {i} stayed; hosts now: {:?}",
                     hosts[i],
-                    crate::conpty_host::child_hosts().iter().map(|h| h.pid).collect::<Vec<_>>()
+                    crate::conpty_host::child_hosts()
+                        .iter()
+                        .map(|h| h.pid)
+                        .collect::<Vec<_>>()
                 );
                 std::thread::sleep(Duration::from_millis(20));
             }
-            let running: Vec<u32> = crate::conpty_host::child_hosts().iter().map(|h| h.pid).collect();
-            assert!(hosts[i + 1..].iter().all(|h| running.contains(h)), "another session's host went with session {i}");
+            let running: Vec<u32> = crate::conpty_host::child_hosts()
+                .iter()
+                .map(|h| h.pid)
+                .collect();
+            assert!(
+                hosts[i + 1..].iter().all(|h| running.contains(h)),
+                "another session's host went with session {i}"
+            );
         }
     }
 }

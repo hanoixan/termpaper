@@ -23,7 +23,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-
 /// Writes `data` to session `id`'s input as the app does; returns once the call does.
 fn write_input(m: &SessionManager, id: &str, data: &[u8]) {
     let _ = m.write(id, data);
@@ -78,7 +77,10 @@ fn add(
                 answer_queries(&mm, &sid, data);
                 on_data(data);
                 #[cfg(unix)]
-                let pgid = mm.with_session(&sid, |s| s.master.process_group_leader()).ok().flatten();
+                let pgid = mm
+                    .with_session(&sid, |s| s.master.process_group_leader())
+                    .ok()
+                    .flatten();
                 #[cfg(not(unix))]
                 let pgid = None;
                 pty::read_outputs(pgid, &mut last_pgid, stripper.process(data))
@@ -155,7 +157,13 @@ fn input_to_a_child_that_does_not_read() {
     let ticker = script("i=0; while [ $i -lt 100000 ]; do i=$((i+1)); echo $i; sleep 0.01; done");
     let reads = Arc::new(Mutex::new(Vec::<Instant>::new()));
     let r = reads.clone();
-    add(&m, "other", ticker, move |_| r.lock().unwrap().push(Instant::now()), no_emit());
+    add(
+        &m,
+        "other",
+        ticker,
+        move |_| r.lock().unwrap().push(Instant::now()),
+        no_emit(),
+    );
     std::thread::sleep(Duration::from_millis(1500));
 
     // Someone types into the other session meanwhile: a key every 50 ms.
@@ -188,10 +196,18 @@ fn input_to_a_child_that_does_not_read() {
     let (worst_write, writes) = typist.join().unwrap();
     let gap = {
         let reads = reads.lock().unwrap();
-        let mut during: Vec<Instant> = reads.iter().copied().filter(|t| *t >= t0 && *t <= window).collect();
+        let mut during: Vec<Instant> = reads
+            .iter()
+            .copied()
+            .filter(|t| *t >= t0 && *t <= window)
+            .collect();
         during.insert(0, t0);
         during.push(window);
-        during.windows(2).map(|w| w[1] - w[0]).max().unwrap_or_default()
+        during
+            .windows(2)
+            .map(|w| w[1] - w[0])
+            .max()
+            .unwrap_or_default()
     };
     println!(
         "BENCH input: 8 MiB to a child that does not read: the write call returned in {returned:.2?}, \
@@ -209,7 +225,14 @@ fn output_throughput() {
     let total = 16 * MIB;
     let path = std::env::temp_dir().join(format!("termpaper-bench-{}.txt", std::process::id()));
     {
-        let line = format!("{}\r\n", "0123456789abcdefghijklmnopqrstuvwxyz".repeat(3).chars().take(78).collect::<String>());
+        let line = format!(
+            "{}\r\n",
+            "0123456789abcdefghijklmnopqrstuvwxyz"
+                .repeat(3)
+                .chars()
+                .take(78)
+                .collect::<String>()
+        );
         let mut f = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
         for _ in 0..total / line.len() {
             f.write_all(line.as_bytes()).unwrap();
@@ -230,7 +253,9 @@ fn output_throughput() {
     });
     let t0 = Instant::now();
     add(&m, "printer", printer, |_| {}, emit);
-    exited.recv_timeout(Duration::from_secs(300)).expect("the printer did not finish");
+    exited
+        .recv_timeout(Duration::from_secs(300))
+        .expect("the printer did not finish");
     let took = t0.elapsed();
     let (out, ipc) = (out.load(Ordering::Relaxed), ipc.load(Ordering::Relaxed));
     println!(
@@ -250,18 +275,22 @@ fn output_throughput() {
 #[ignore]
 fn output_pipeline_throughput() {
     let total = 64 * MIB;
-    let line = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz012345\r\n";
+    let line =
+        b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz012345\r\n";
     let text: Vec<u8> = line.iter().copied().cycle().take(total).collect();
     let out = Arc::new(AtomicUsize::new(0));
     let ipc = Arc::new(AtomicUsize::new(0));
     let (o, i) = (out.clone(), ipc.clone());
     let owner = crate::session::Owner::new("w1");
-    owner.attach(Arc::new(move |out: Out| {
-        i.fetch_add(ipc_size(&out), Ordering::Relaxed);
-        if let Out::Data(d) = out {
-            o.fetch_add(d.len(), Ordering::Relaxed);
-        }
-    }), 1);
+    owner.attach(
+        Arc::new(move |out: Out| {
+            i.fetch_add(ipc_size(&out), Ordering::Relaxed);
+            if let Out::Data(d) = out {
+                o.fetch_add(d.len(), Ordering::Relaxed);
+            }
+        }),
+        1,
+    );
     let mut stripper = EchoStripper::new();
     let mut last = None;
     let t0 = Instant::now();
@@ -300,13 +329,23 @@ fn spawn_timings() {
         let before = crate::conpty_host::child_hosts();
         let snap = t.elapsed();
         let t = Instant::now();
-        let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
         let open = t.elapsed();
         let t = Instant::now();
         let host = crate::conpty_host::new_host(&before, crate::conpty_host::child_hosts());
         let snap2 = t.elapsed();
         let t = Instant::now();
-        let mut child = pair.slave.spawn_command(CommandBuilder::new("cmd.exe")).unwrap();
+        let mut child = pair
+            .slave
+            .spawn_command(CommandBuilder::new("cmd.exe"))
+            .unwrap();
         let spawn = t.elapsed();
         println!("BENCH spawn: snapshot {snap:.1?}, openpty {open:.1?}, host found {:?} in {snap2:.1?}, shell {spawn:.1?}", host.map(|h| h.name));
         let _ = child.kill();

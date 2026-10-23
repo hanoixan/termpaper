@@ -14,7 +14,10 @@ pub struct WindowFiles(Mutex<HashMap<String, String>>);
 
 impl WindowFiles {
     pub fn set(&self, label: &str, window_id: &str) {
-        self.0.lock().unwrap().insert(label.to_string(), window_id.to_string());
+        self.0
+            .lock()
+            .unwrap()
+            .insert(label.to_string(), window_id.to_string());
     }
 
     /// Window `label`'s id, forgotten.
@@ -27,10 +30,15 @@ impl WindowFiles {
 /// that is not a plain name.
 pub fn session_files(data_dir: &Path, window_id: &str) -> Option<[PathBuf; 2]> {
     let plain = !window_id.is_empty()
-        && window_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        && window_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     plain.then(|| {
         let dir = data_dir.join("session");
-        [dir.join(format!("{window_id}.json")), dir.join(format!("{window_id}.scrollback.json"))]
+        [
+            dir.join(format!("{window_id}.json")),
+            dir.join(format!("{window_id}.scrollback.json")),
+        ]
     })
 }
 
@@ -56,7 +64,8 @@ mod tests {
 
     #[test]
     fn a_window_files_are_deleted_and_no_others() {
-        let dir = std::env::temp_dir().join(format!("termpaper-window-files-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-window-files-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("session")).unwrap();
         let [layout, scrollback] = session_files(&dir, "w1").unwrap();
         std::fs::write(&layout, "{}").unwrap();

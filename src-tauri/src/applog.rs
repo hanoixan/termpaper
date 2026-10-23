@@ -17,7 +17,8 @@ static LOG: Mutex<Option<File>> = Mutex::new(None);
 /// Times the run has said it went on after a panic: once at most.
 pub(crate) static RECOVERY_NOTICES: AtomicUsize = AtomicUsize::new(0);
 static RECOVERED: AtomicBool = AtomicBool::new(false);
-const RECOVERY_NOTICE: &str = "a thread panicked holding a lock; going on with its data (said once per run)";
+const RECOVERY_NOTICE: &str =
+    "a thread panicked holding a lock; going on with its data (said once per run)";
 
 /// True the first time in the run a lock is recovered from poisoning (and
 /// counts it): the notice is then due.
@@ -44,7 +45,10 @@ pub fn recovered<G>(poisoned: PoisonError<G>) -> G {
 pub fn init(dir: &Path) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let path = dir.join("termpaper.log");
-    if fs::metadata(&path).map(|m| m.len() > MAX_LOG_BYTES).unwrap_or(false) {
+    if fs::metadata(&path)
+        .map(|m| m.len() > MAX_LOG_BYTES)
+        .unwrap_or(false)
+    {
         let _ = fs::rename(&path, dir.join("termpaper.log.old"));
     }
     let file = OpenOptions::new().create(true).append(true).open(&path)?;
@@ -73,7 +77,12 @@ fn lock_log() -> std::sync::MutexGuard<'static, Option<File>> {
 
 /// `message` as a line of the log, to stderr and the file (if open).
 fn write_line(file: &mut Option<File>, message: &str) {
-    let line = format!("{} [{}] {}\n", timestamp(SystemTime::now()), std::process::id(), message);
+    let line = format!(
+        "{} [{}] {}\n",
+        timestamp(SystemTime::now()),
+        std::process::id(),
+        message
+    );
     eprint!("{line}");
     if let Some(file) = file.as_mut() {
         let _ = file.write_all(line.as_bytes());
@@ -138,7 +147,9 @@ mod tests {
         let first = text.find("first line").expect("first line kept");
         let second = text.find("second line").expect("second line written");
         assert!(first < second);
-        assert!(text.lines().all(|l| l.contains(&format!("[{}]", std::process::id()))));
+        assert!(text
+            .lines()
+            .all(|l| l.contains(&format!("[{}]", std::process::id()))));
         *LOG.lock().unwrap_or_else(PoisonError::into_inner) = None;
         let _ = fs::remove_file(&path);
         let _ = fs::remove_dir(&dir);
@@ -175,6 +186,9 @@ mod poison_tests {
             let _g = m.lock().unwrap_or_else(recovered);
         }
         log("after");
-        assert_eq!(RECOVERY_NOTICES.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            RECOVERY_NOTICES.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
     }
 }

@@ -78,7 +78,11 @@ impl Flow {
             return;
         }
         while state.unacked > OUTPUT_LOW_WATER && !state.ended {
-            state = self.0.room.wait(state).unwrap_or_else(crate::applog::recovered);
+            state = self
+                .0
+                .room
+                .wait(state)
+                .unwrap_or_else(crate::applog::recovered);
         }
     }
 
@@ -140,7 +144,10 @@ mod tests {
         let sent: Sent = Arc::default();
         let (f, s) = (flow.clone(), sent.clone());
         let reader = crate::pty::read_loop(
-            Box::new(Paced { reader: Box::new(Fast { left: total }), flow: flow.clone() }),
+            Box::new(Paced {
+                reader: Box::new(Fast { left: total }),
+                flow: flow.clone(),
+            }),
             move |d| {
                 f.sent(d.len());
                 *s.lock().unwrap() += d.len();
@@ -170,7 +177,10 @@ mod tests {
         let total = 8 * OUTPUT_HIGH_WATER;
         let (reader, sent) = read_through(&flow, total);
         let first = settled(&sent);
-        assert!(first >= OUTPUT_HIGH_WATER && first < OUTPUT_HIGH_WATER + READ_CHUNK, "paused after {first}");
+        assert!(
+            first >= OUTPUT_HIGH_WATER && first < OUTPUT_HIGH_WATER + READ_CHUNK,
+            "paused after {first}"
+        );
         assert_eq!(flow.unacked(), first);
 
         // Acknowledged down to just above the low watermark: still paused.
@@ -183,7 +193,8 @@ mod tests {
         flow.ack(1, 1);
         let resumed = settled(&sent) - first;
         assert!(
-            resumed >= OUTPUT_HIGH_WATER - OUTPUT_LOW_WATER && resumed < OUTPUT_HIGH_WATER - OUTPUT_LOW_WATER + READ_CHUNK,
+            resumed >= OUTPUT_HIGH_WATER - OUTPUT_LOW_WATER
+                && resumed < OUTPUT_HIGH_WATER - OUTPUT_LOW_WATER + READ_CHUNK,
             "read {resumed} more"
         );
 

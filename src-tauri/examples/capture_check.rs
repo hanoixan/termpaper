@@ -58,18 +58,58 @@ mod checks {
     }
 
     fn checks() -> Vec<Check> {
-        let r = |x, y, width, height| Rect { x, y, width, height };
+        let r = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
         vec![
-            Check { name: "half-transparent box keeps its alpha", rect: r(20.0, 20.0, 100.0, 50.0), whole_document: false, at: (70.0, 45.0), alpha: (124, 132) },
-            Check { name: "opaque box", rect: r(140.0, 20.0, 100.0, 50.0), whole_document: false, at: (190.0, 45.0), alpha: (255, 255) },
-            Check { name: "idle WebGL canvas", rect: r(260.0, 20.0, 100.0, 50.0), whole_document: false, at: (310.0, 45.0), alpha: (255, 255) },
-            Check { name: "terminal hidden during the capture", rect: r(0.0, 0.0, 380.0, 100.0), whole_document: false, at: (5.0, 90.0), alpha: (0, 0) },
-            Check { name: "box below the viewport (whole document)", rect: r(20.0, 3000.0, 100.0, 50.0), whole_document: true, at: (70.0, 3025.0), alpha: (124, 132) },
+            Check {
+                name: "half-transparent box keeps its alpha",
+                rect: r(20.0, 20.0, 100.0, 50.0),
+                whole_document: false,
+                at: (70.0, 45.0),
+                alpha: (124, 132),
+            },
+            Check {
+                name: "opaque box",
+                rect: r(140.0, 20.0, 100.0, 50.0),
+                whole_document: false,
+                at: (190.0, 45.0),
+                alpha: (255, 255),
+            },
+            Check {
+                name: "idle WebGL canvas",
+                rect: r(260.0, 20.0, 100.0, 50.0),
+                whole_document: false,
+                at: (310.0, 45.0),
+                alpha: (255, 255),
+            },
+            Check {
+                name: "terminal hidden during the capture",
+                rect: r(0.0, 0.0, 380.0, 100.0),
+                whole_document: false,
+                at: (5.0, 90.0),
+                alpha: (0, 0),
+            },
+            Check {
+                name: "box below the viewport (whole document)",
+                rect: r(20.0, 3000.0, 100.0, 50.0),
+                whole_document: true,
+                at: (70.0, 3025.0),
+                alpha: (124, 132),
+            },
         ]
     }
 
     /// The alpha at `at`, given what the PNG covers: `rect` (macOS, part of the view), or the page from (0, 0).
-    fn alpha_at(png: &[u8], covers_rect: Option<Rect>, view_width: f64, at: (f64, f64)) -> Result<u8, String> {
+    fn alpha_at(
+        png: &[u8],
+        covers_rect: Option<Rect>,
+        view_width: f64,
+        at: (f64, f64),
+    ) -> Result<u8, String> {
         let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
@@ -86,7 +126,10 @@ mod checks {
         let x = ((at.0 - ox) * scale) as usize;
         let y = ((at.1 - oy) * scale) as usize;
         if x >= frame.width as usize || y >= frame.height as usize {
-            return Err(format!("({x}, {y}) is outside the {}x{} snapshot", frame.width, frame.height));
+            return Err(format!(
+                "({x}, {y}) is outside the {}x{} snapshot",
+                frame.width, frame.height
+            ));
         }
         Ok(buf[(y * frame.width as usize + x) * 4 + 3])
     }
@@ -100,12 +143,20 @@ mod checks {
             .build(&event_loop)
             .expect("a window");
         #[cfg(target_os = "macos")]
-        let webview = wry::WebViewBuilder::new().with_html(PAGE).with_transparent(true).build(&window).expect("a webview");
+        let webview = wry::WebViewBuilder::new()
+            .with_html(PAGE)
+            .with_transparent(true)
+            .build(&window)
+            .expect("a webview");
         #[cfg(target_os = "linux")]
         let webview = {
             use tao::platform::unix::WindowExtUnix;
             use wry::WebViewBuilderExtUnix;
-            wry::WebViewBuilder::new().with_html(PAGE).with_transparent(true).build_gtk(window.default_vbox().expect("a GTK box")).expect("a webview")
+            wry::WebViewBuilder::new()
+                .with_html(PAGE)
+                .with_transparent(true)
+                .build_gtk(window.default_vbox().expect("a GTK box"))
+                .expect("a webview")
         };
         let webview = Rc::new(webview);
         let view_width = 400.0;
@@ -125,10 +176,22 @@ mod checks {
     }
 
     /// The checks one after another: each snapshot's callback starts the next; the last exits.
-    fn next(webview: Rc<wry::WebView>, queue: Rc<RefCell<Vec<Check>>>, failed: Rc<RefCell<u32>>, view_width: f64) {
-        let Some(check) = (if queue.borrow().is_empty() { None } else { Some(queue.borrow_mut().remove(0)) }) else {
+    fn next(
+        webview: Rc<wry::WebView>,
+        queue: Rc<RefCell<Vec<Check>>>,
+        failed: Rc<RefCell<u32>>,
+        view_width: f64,
+    ) {
+        let Some(check) = (if queue.borrow().is_empty() {
+            None
+        } else {
+            Some(queue.borrow_mut().remove(0))
+        }) else {
             let n = *failed.borrow();
-            println!("{}", serde_json::json!({ "summary": "capture_check", "failed": n }));
+            println!(
+                "{}",
+                serde_json::json!({ "summary": "capture_check", "failed": n })
+            );
             std::process::exit(n as i32);
         };
         let began = Instant::now();
@@ -136,7 +199,11 @@ mod checks {
         let done = move |result: Result<Vec<u8>, String>| {
             let ms = began.elapsed().as_secs_f64() * 1000.0;
             #[cfg(target_os = "macos")]
-            let covers = if check.whole_document { None } else { Some(check.rect) };
+            let covers = if check.whole_document {
+                None
+            } else {
+                Some(check.rect)
+            };
             #[cfg(target_os = "linux")]
             let covers: Option<Rect> = None;
             let alpha = result.and_then(|png| alpha_at(&png, covers, view_width, check.at));
@@ -144,16 +211,24 @@ mod checks {
             if !ok {
                 *failed.borrow_mut() += 1;
             }
-            println!("{}", serde_json::json!({
-                "check": check.name, "ok": ok, "alpha": alpha.as_ref().ok(), "error": alpha.as_ref().err(),
-                "expected": [check.alpha.0, check.alpha.1], "ms": (ms * 10.0).round() / 10.0,
-            }));
+            println!(
+                "{}",
+                serde_json::json!({
+                    "check": check.name, "ok": ok, "alpha": alpha.as_ref().ok(), "error": alpha.as_ref().err(),
+                    "expected": [check.alpha.0, check.alpha.1], "ms": (ms * 10.0).round() / 10.0,
+                })
+            );
             next(again, queue, failed, view_width);
         };
         #[cfg(target_os = "macos")]
         {
             use wry::WebViewExtMacOS;
-            termpaper_lib::capture::mac::snapshot(&webview.webview(), check.rect, check.whole_document, done);
+            termpaper_lib::capture::mac::snapshot(
+                &webview.webview(),
+                check.rect,
+                check.whole_document,
+                done,
+            );
         }
         #[cfg(target_os = "linux")]
         {

@@ -44,7 +44,9 @@ pub fn choose_profile(args: &Args, temp: &Path, stamp: u64) -> Option<PathBuf> {
     if let Some(dir) = &args.profile {
         return Some(PathBuf::from(dir));
     }
-    args.self_test.as_ref().map(|_| temp.join(format!("termpaper-selftest-{}-{stamp}", std::process::id())))
+    args.self_test
+        .as_ref()
+        .map(|_| temp.join(format!("termpaper-selftest-{}-{stamp}", std::process::id())))
 }
 
 const WEBVIEW_FOLDER: &str = "WEBVIEW2_USER_DATA_FOLDER";
@@ -78,7 +80,11 @@ static ORIGINAL_WEBVIEW_FOLDER: OnceLock<Option<String>> = OnceLock::new();
 /// `shell_env` for this run.
 pub fn shell_env_now(name: &str) -> ShellEnv {
     let original = ORIGINAL_WEBVIEW_FOLDER.get();
-    shell_env(name, original.is_some(), original.and_then(|o| o.as_deref()))
+    shell_env(
+        name,
+        original.is_some(),
+        original.and_then(|o| o.as_deref()),
+    )
 }
 
 /// Settings, sessions, presets and templates (`config::data_dir`).
@@ -150,22 +156,37 @@ pub fn show_allowed(cmd: i32) -> bool {
 /// act on the browser as a whole.
 pub fn cdp_allowed(method: &str) -> bool {
     !(method.starts_with("Browser.")
-        || matches!(method, "Page.bringToFront" | "Target.activateTarget" | "Target.createTarget" | "Target.closeTarget"))
+        || matches!(
+            method,
+            "Page.bringToFront"
+                | "Target.activateTarget"
+                | "Target.createTarget"
+                | "Target.closeTarget"
+        ))
 }
 
 /// A second check in every command, after the registration: only in a --self-test run.
 fn require(args: &Args) -> Result<(), String> {
-    args.self_test.as_ref().map(|_| ()).ok_or_else(|| "only in a --self-test run".into())
+    args.self_test
+        .as_ref()
+        .map(|_| ())
+        .ok_or_else(|| "only in a --self-test run".into())
 }
 
 fn launch(app: &tauri::AppHandle) -> Args {
     app.state::<crate::LaunchArgs>().0.clone()
 }
 
-fn window_of(app: &tauri::AppHandle, caller: &tauri::WebviewWindow, label: Option<&str>) -> Result<tauri::WebviewWindow, String> {
+fn window_of(
+    app: &tauri::AppHandle,
+    caller: &tauri::WebviewWindow,
+    label: Option<&str>,
+) -> Result<tauri::WebviewWindow, String> {
     match label {
         None => Ok(caller.clone()),
-        Some(label) => app.get_webview_window(label).ok_or_else(|| format!("no window {label}")),
+        Some(label) => app
+            .get_webview_window(label)
+            .ok_or_else(|| format!("no window {label}")),
     }
 }
 
@@ -187,7 +208,13 @@ pub async fn selftest_cdp(
     let target = window_of(&app, &window, label.as_deref())?;
     #[cfg(windows)]
     {
-        crate::capture::devtools::call(&target, session.as_deref(), &method, params.unwrap_or_else(|| json!({}))).await
+        crate::capture::devtools::call(
+            &target,
+            session.as_deref(),
+            &method,
+            params.unwrap_or_else(|| json!({})),
+        )
+        .await
     }
     #[cfg(not(windows))]
     {
@@ -200,7 +227,15 @@ pub async fn selftest_cdp(
 mod win {
     extern "system" {
         pub fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
-        pub fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+        pub fn SetWindowPos(
+            hwnd: isize,
+            after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
         pub fn GetForegroundWindow() -> isize;
         pub fn GetWindowTextW(hwnd: isize, text: *mut u16, max: i32) -> i32;
         pub fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
@@ -218,7 +253,12 @@ mod win {
 /// ShowWindow with a non-activating command (`show_allowed`) on a window (the
 /// caller's by default); whether it is minimized after.
 #[tauri::command]
-pub fn selftest_show(app: tauri::AppHandle, window: tauri::WebviewWindow, label: Option<String>, cmd: i32) -> Result<bool, String> {
+pub fn selftest_show(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    label: Option<String>,
+    cmd: i32,
+) -> Result<bool, String> {
     require(&launch(&app))?;
     if !show_allowed(cmd) {
         return Err(format!("ShowWindow {cmd} may activate the window: refused"));
@@ -243,14 +283,30 @@ pub fn selftest_show(app: tauri::AppHandle, window: tauri::WebviewWindow, label:
 
 /// Moves and sizes a window (physical pixels) without activating it or changing its place in the z-order.
 #[tauri::command]
-pub fn selftest_place(app: tauri::AppHandle, window: tauri::WebviewWindow, label: Option<String>, x: i32, y: i32, width: i32, height: i32) -> Result<(), String> {
+pub fn selftest_place(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    label: Option<String>,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<(), String> {
     require(&launch(&app))?;
     let target = window_of(&app, &window, label.as_deref())?;
     #[cfg(windows)]
     {
         let hwnd = target.hwnd().map_err(|e| e.to_string())?.0 as isize;
         unsafe {
-            win::SetWindowPos(hwnd, 0, x, y, width, height, win::SWP_NOZORDER | win::SWP_NOACTIVATE);
+            win::SetWindowPos(
+                hwnd,
+                0,
+                x,
+                y,
+                width,
+                height,
+                win::SWP_NOZORDER | win::SWP_NOACTIVATE,
+            );
         }
         Ok(())
     }
@@ -273,8 +329,13 @@ pub fn selftest_foreground(app: tauri::AppHandle) -> Result<Value, String> {
         let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
         let mut pid = 0u32;
         win::GetWindowThreadProcessId(fg, &mut pid);
-        let window = app.webview_windows().values().any(|w| w.hwnd().map(|h| h.0 as isize == fg).unwrap_or(false));
-        Ok(json!({ "hwnd": fg, "pid": pid, "title": title, "ours": window || pid == std::process::id() }))
+        let window = app
+            .webview_windows()
+            .values()
+            .any(|w| w.hwnd().map(|h| h.0 as isize == fg).unwrap_or(false));
+        Ok(
+            json!({ "hwnd": fg, "pid": pid, "title": title, "ours": window || pid == std::process::id() }),
+        )
     }
     #[cfg(not(windows))]
     {
@@ -298,7 +359,12 @@ pub fn refuses(code: i32) -> bool {
 #[cfg(windows)]
 pub fn refuse_activation() {
     extern "system" {
-        fn SetWindowsHookExW(id: i32, proc_: unsafe extern "system" fn(i32, usize, isize) -> isize, module: isize, thread: u32) -> isize;
+        fn SetWindowsHookExW(
+            id: i32,
+            proc_: unsafe extern "system" fn(i32, usize, isize) -> isize,
+            module: isize,
+            thread: u32,
+        ) -> isize;
         fn CallNextHookEx(hook: isize, code: i32, wparam: usize, lparam: isize) -> isize;
         fn GetCurrentThreadId() -> u32;
     }
@@ -330,7 +396,12 @@ pub fn selftest_activations(app: tauri::AppHandle) -> Result<u64, String> {
 pub struct Store(Mutex<HashMap<String, String>>);
 
 #[tauri::command]
-pub fn selftest_store(app: tauri::AppHandle, store: tauri::State<Store>, key: String, value: Option<String>) -> Result<Option<String>, String> {
+pub fn selftest_store(
+    app: tauri::AppHandle,
+    store: tauri::State<Store>,
+    key: String,
+    value: Option<String>,
+) -> Result<Option<String>, String> {
     require(&launch(&app))?;
     let mut map = store.0.lock().unwrap_or_else(crate::applog::recovered);
     Ok(match value {
@@ -341,7 +412,10 @@ pub fn selftest_store(app: tauri::AppHandle, store: tauri::State<Store>, key: St
 
 /// Every live session: its id, its window, and whether it is moving to another.
 #[tauri::command]
-pub fn selftest_sessions(app: tauri::AppHandle, sessions: tauri::State<crate::session::SessionManager>) -> Result<Value, String> {
+pub fn selftest_sessions(
+    app: tauri::AppHandle,
+    sessions: tauri::State<crate::session::SessionManager>,
+) -> Result<Value, String> {
     require(&launch(&app))?;
     Ok(Value::Array(
         sessions
@@ -388,18 +462,26 @@ pub fn plain_file_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && !name.starts_with('.')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 /// Writes `base64` (decoded) to `name` in the profile's `files` folder, for a scene's program to read; its path.
 #[tauri::command]
-pub fn selftest_write_file(app: tauri::AppHandle, name: String, base64: String) -> Result<String, String> {
+pub fn selftest_write_file(
+    app: tauri::AppHandle,
+    name: String,
+    base64: String,
+) -> Result<String, String> {
     use base64::Engine;
     require(&launch(&app))?;
     if !plain_file_name(&name) {
         return Err(format!("not a plain file name: {name}"));
     }
-    let bytes = base64::engine::general_purpose::STANDARD.decode(base64.as_bytes()).map_err(|e| e.to_string())?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64.as_bytes())
+        .map_err(|e| e.to_string())?;
     let dir = profile().ok_or("no profile")?.join("files");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(&name);
@@ -417,23 +499,36 @@ pub fn snapshot_folder_allowed(folder: &str) -> bool {
 /// its folders (`snapshot_folder_allowed`): read (its contents as base64, or null if there is none), written
 /// from `base64`, or removed. Errs when the run was given no snapshot folder.
 #[tauri::command]
-pub fn selftest_snapshot(app: tauri::AppHandle, action: String, folder: String, name: String, base64: Option<String>) -> Result<Option<String>, String> {
+pub fn selftest_snapshot(
+    app: tauri::AppHandle,
+    action: String,
+    folder: String,
+    name: String,
+    base64: Option<String>,
+) -> Result<Option<String>, String> {
     use base64::Engine;
     require(&launch(&app))?;
     if !snapshot_folder_allowed(&folder) || !plain_file_name(&name) {
         return Err(format!("not a snapshot file: {folder}/{name}"));
     }
-    let root = std::env::var("TERMPAPER_SELFTEST_SNAPSHOTS").ok().filter(|r| !r.trim().is_empty()).ok_or("no snapshot folder")?;
+    let root = std::env::var("TERMPAPER_SELFTEST_SNAPSHOTS")
+        .ok()
+        .filter(|r| !r.trim().is_empty())
+        .ok_or("no snapshot folder")?;
     let dir = PathBuf::from(root.trim()).join(&folder);
     let path = dir.join(&name);
     match action.as_str() {
         "read" => match std::fs::read(&path) {
-            Ok(bytes) => Ok(Some(base64::engine::general_purpose::STANDARD.encode(bytes))),
+            Ok(bytes) => Ok(Some(
+                base64::engine::general_purpose::STANDARD.encode(bytes),
+            )),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("{}: {e}", path.display())),
         },
         "write" => {
-            let bytes = base64::engine::general_purpose::STANDARD.decode(base64.unwrap_or_default().as_bytes()).map_err(|e| e.to_string())?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(base64.unwrap_or_default().as_bytes())
+                .map_err(|e| e.to_string())?;
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
             Ok(None)
@@ -465,7 +560,11 @@ pub fn selftest_env(app: tauri::AppHandle, name: String) -> Result<Option<String
 
 /// The web engine's settings of a window (the caller's by default): its own menus, keys and surfaces, all off.
 #[tauri::command]
-pub async fn selftest_engine(app: tauri::AppHandle, window: tauri::WebviewWindow, label: Option<String>) -> Result<Value, String> {
+pub async fn selftest_engine(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    label: Option<String>,
+) -> Result<Value, String> {
     require(&launch(&app))?;
     let target = window_of(&app, &window, label.as_deref())?;
     crate::engine::read(&target).await
@@ -475,7 +574,10 @@ pub async fn selftest_engine(app: tauri::AppHandle, window: tauri::WebviewWindow
 #[tauri::command]
 pub fn selftest_profile(app: tauri::AppHandle) -> Result<String, String> {
     require(&launch(&app))?;
-    Ok(profile().ok_or("no profile")?.to_string_lossy().into_owned())
+    Ok(profile()
+        .ok_or("no profile")?
+        .to_string_lossy()
+        .into_owned())
 }
 
 #[cfg(test)]
@@ -500,27 +602,50 @@ mod tests {
         // Outside a self-test run every command goes to the app's handler: none there may be a self-test one.
         let (names, _) = crate::app_commands();
         assert!(names.len() > 20, "{names:?}");
-        assert!(names.iter().all(|n| !command(n).starts_with(COMMAND_PREFIX) && !command(n).starts_with("self_test_")), "{names:?}");
+        assert!(
+            names.iter().all(|n| !command(n).starts_with(COMMAND_PREFIX)
+                && !command(n).starts_with("self_test_")),
+            "{names:?}"
+        );
     }
 
     #[test]
     fn every_self_test_command_is_named_with_the_prefix() {
         let (names, _) = crate::harness_commands();
         assert!(names.len() >= 13, "{names:?}");
-        assert!(names.iter().all(|n| command(n).starts_with(COMMAND_PREFIX)), "{names:?}");
+        assert!(
+            names.iter().all(|n| command(n).starts_with(COMMAND_PREFIX)),
+            "{names:?}"
+        );
     }
 
     #[test]
     fn a_self_test_run_always_has_a_profile_of_its_own() {
         let temp = Path::new("T");
-        let run = Args { self_test: Some("app".into()), ..Args::default() };
+        let run = Args {
+            self_test: Some("app".into()),
+            ..Args::default()
+        };
         let chosen = choose_profile(&run, temp, 7).unwrap();
         assert!(chosen.starts_with(temp));
         assert!(chosen.to_string_lossy().ends_with("-7"));
-        let given = Args { profile: Some("P".into()), ..run };
+        let given = Args {
+            profile: Some("P".into()),
+            ..run
+        };
         assert_eq!(choose_profile(&given, temp, 7), Some(PathBuf::from("P")));
         assert_eq!(choose_profile(&Args::default(), temp, 7), None);
-        assert_eq!(choose_profile(&Args { profile: Some("Q".into()), ..Args::default() }, temp, 7), Some(PathBuf::from("Q")));
+        assert_eq!(
+            choose_profile(
+                &Args {
+                    profile: Some("Q".into()),
+                    ..Args::default()
+                },
+                temp,
+                7
+            ),
+            Some(PathBuf::from("Q"))
+        );
     }
 
     #[test]
@@ -545,11 +670,20 @@ mod tests {
     #[test]
     fn a_self_test_window_opens_in_the_lower_right() {
         // A 1920 Ã— 1040 work area (a taskbar below it), 900 Ã— 600 window: 20 px from the right and bottom.
-        assert_eq!(lower_right_of((0.0, 0.0, 1920.0, 1040.0), 900.0, 600.0), (1000.0, 420.0));
+        assert_eq!(
+            lower_right_of((0.0, 0.0, 1920.0, 1040.0), 900.0, 600.0),
+            (1000.0, 420.0)
+        );
         // A second screen to the left of the first.
-        assert_eq!(lower_right_of((-1280.0, 0.0, 1280.0, 1000.0), 900.0, 600.0), (-920.0, 380.0));
+        assert_eq!(
+            lower_right_of((-1280.0, 0.0, 1280.0, 1000.0), 900.0, 600.0),
+            (-920.0, 380.0)
+        );
         // A window larger than the screen keeps its top left on it.
-        assert_eq!(lower_right_of((0.0, 0.0, 800.0, 500.0), 900.0, 600.0), (0.0, 0.0));
+        assert_eq!(
+            lower_right_of((0.0, 0.0, 800.0, 500.0), 900.0, 600.0),
+            (0.0, 0.0)
+        );
     }
 
     #[test]
@@ -568,7 +702,16 @@ mod tests {
         for ok in ["paste.txt", "soh-1338.bin", "big_8MB.dat"] {
             assert!(plain_file_name(ok), "{ok}");
         }
-        for bad in ["", "..", ".hidden", "a/b", "a\\b", "C:x", "x y", &"n".repeat(65)] {
+        for bad in [
+            "",
+            "..",
+            ".hidden",
+            "a/b",
+            "a\\b",
+            "C:x",
+            "x y",
+            &"n".repeat(65),
+        ] {
             assert!(!plain_file_name(bad), "{bad}");
         }
     }
@@ -586,12 +729,27 @@ mod tests {
     #[test]
     fn shells_get_none_of_the_runs_own_variables() {
         // The self-test's own: never.
-        assert_eq!(shell_env("TERMPAPER_SELFTEST_ROOT", false, None), ShellEnv::Remove);
-        assert_eq!(shell_env("TERMPAPER_SELFTEST_SCENES", true, None), ShellEnv::Remove);
+        assert_eq!(
+            shell_env("TERMPAPER_SELFTEST_ROOT", false, None),
+            ShellEnv::Remove
+        );
+        assert_eq!(
+            shell_env("TERMPAPER_SELFTEST_SCENES", true, None),
+            ShellEnv::Remove
+        );
         // The WebView2 folder: only when the run set it, and then the user's own value comes back.
-        assert_eq!(shell_env("WEBVIEW2_USER_DATA_FOLDER", false, None), ShellEnv::Keep);
-        assert_eq!(shell_env("WEBVIEW2_USER_DATA_FOLDER", true, None), ShellEnv::Remove);
-        assert_eq!(shell_env("WEBVIEW2_USER_DATA_FOLDER", true, Some("D:/mine")), ShellEnv::Set("D:/mine".into()));
+        assert_eq!(
+            shell_env("WEBVIEW2_USER_DATA_FOLDER", false, None),
+            ShellEnv::Keep
+        );
+        assert_eq!(
+            shell_env("WEBVIEW2_USER_DATA_FOLDER", true, None),
+            ShellEnv::Remove
+        );
+        assert_eq!(
+            shell_env("WEBVIEW2_USER_DATA_FOLDER", true, Some("D:/mine")),
+            ShellEnv::Set("D:/mine".into())
+        );
         for name in ["PATH", "PYTHONPATH", "TERMPAPER_PANE_ID"] {
             assert_eq!(shell_env(name, true, None), ShellEnv::Keep, "{name}");
         }
@@ -617,7 +775,15 @@ mod tests {
     #[test]
     fn commands_refuse_outside_a_self_test_run() {
         assert!(require(&Args::default()).is_err());
-        assert!(require(&Args { profile: Some("P".into()), ..Args::default() }).is_err());
-        assert!(require(&Args { self_test: Some("app".into()), ..Args::default() }).is_ok());
+        assert!(require(&Args {
+            profile: Some("P".into()),
+            ..Args::default()
+        })
+        .is_err());
+        assert!(require(&Args {
+            self_test: Some("app".into()),
+            ..Args::default()
+        })
+        .is_ok());
     }
 }

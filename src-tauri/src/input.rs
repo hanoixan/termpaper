@@ -55,7 +55,10 @@ pub struct Input(Arc<Shared>);
 impl Input {
     /// Writes to `writer` from a thread of its own until `close`.
     pub fn start(mut writer: Box<dyn Write + Send>) -> Self {
-        let input = Self(Arc::new(Shared { state: Mutex::new(State::default()), wake: Condvar::new() }));
+        let input = Self(Arc::new(Shared {
+            state: Mutex::new(State::default()),
+            wake: Condvar::new(),
+        }));
         let shared = input.0.clone();
         std::thread::spawn(move || {
             write_queued(&shared, writer.as_mut());
@@ -144,7 +147,11 @@ fn safe_cut(data: &[u8], max: usize) -> usize {
         cut -= 1;
     }
     let from = cut.saturating_sub(ESCAPE_LOOKBACK);
-    if let Some(e) = data[from..cut].iter().rposition(|&b| b == 0x1b).map(|e| from + e) {
+    if let Some(e) = data[from..cut]
+        .iter()
+        .rposition(|&b| b == 0x1b)
+        .map(|e| from + e)
+    {
         if e > 0 && !escape_ended(&data[e..cut]) {
             cut = e;
         }
@@ -160,7 +167,10 @@ fn escape_ended(seq: &[u8]) -> bool {
     }
     match seq[1] {
         b'[' => seq[2..].iter().any(|&b| !(0x20..=0x3f).contains(&b)),
-        b']' | b'P' | b'_' | b'^' => seq[2..].iter().enumerate().any(|(i, &b)| b == 0x07 || (b == 0x1b && seq.get(i + 3) == Some(&b'\\'))),
+        b']' | b'P' | b'_' | b'^' => seq[2..]
+            .iter()
+            .enumerate()
+            .any(|(i, &b)| b == 0x07 || (b == 0x1b && seq.get(i + 3) == Some(&b'\\'))),
         _ => true,
     }
 }
@@ -172,7 +182,10 @@ fn write_queued(shared: &Shared, writer: &mut (dyn Write + Send)) {
         let piece = {
             let mut state = lock(shared);
             while state.queue.is_empty() && !state.closed {
-                state = shared.wake.wait(state).unwrap_or_else(crate::applog::recovered);
+                state = shared
+                    .wake
+                    .wait(state)
+                    .unwrap_or_else(crate::applog::recovered);
             }
             if state.closed {
                 return;
@@ -215,7 +228,9 @@ mod tests {
     }
     impl Write for Gated {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.permits.recv().map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
+            self.permits
+                .recv()
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
             self.got.lock().unwrap().extend_from_slice(buf);
             Ok(buf.len())
         }
@@ -227,7 +242,14 @@ mod tests {
     fn gated() -> (Input, mpsc::Sender<()>, Arc<Mutex<Vec<u8>>>) {
         let (permit, permits) = mpsc::channel();
         let got = Arc::new(Mutex::new(Vec::new()));
-        (Input::start(Box::new(Gated { permits, got: got.clone() })), permit, got)
+        (
+            Input::start(Box::new(Gated {
+                permits,
+                got: got.clone(),
+            })),
+            permit,
+            got,
+        )
     }
 
     fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -242,9 +264,22 @@ mod tests {
     fn a_write_returns_at_once_though_the_child_reads_nothing() {
         let (input, _permit, _) = gated();
         let t = Instant::now();
-        assert_eq!(input.write(&vec![b'x'; 8 << 20]).map(|p| p.accepted), Ok(8 << 20));
-        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
-        assert_eq!(input.progress(), Progress { accepted: 8 << 20, done: 0 });
+        assert_eq!(
+            input.write(&vec![b'x'; 8 << 20]).map(|p| p.accepted),
+            Ok(8 << 20)
+        );
+        assert!(
+            t.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            t.elapsed()
+        );
+        assert_eq!(
+            input.progress(),
+            Progress {
+                accepted: 8 << 20,
+                done: 0
+            }
+        );
     }
 
     /// A cancel drops whole pieces, so a cut between pieces must split no
@@ -253,13 +288,25 @@ mod tests {
     fn pieces_split_no_character_and_no_escape_sequence() {
         let unit = "a\u{e9}\u{20ac}\u{1f600}\x1b[201~\x1b]0;title\x07".as_bytes();
         for shift in 0..unit.len() {
-            let data: Vec<u8> = b"x".repeat(shift).into_iter().chain(unit.iter().copied().cycle().take(PIECE * 3 / unit.len() * unit.len())).collect();
+            let data: Vec<u8> = b"x"
+                .repeat(shift)
+                .into_iter()
+                .chain(
+                    unit.iter()
+                        .copied()
+                        .cycle()
+                        .take(PIECE * 3 / unit.len() * unit.len()),
+                )
+                .collect();
             let pieces = pieces(&data);
             assert_eq!(pieces.concat(), data);
             // The last piece ends where the data does; the cuts are before it.
             for p in &pieces[..pieces.len() - 1] {
                 assert!(p.len() <= PIECE);
-                assert!(std::str::from_utf8(p).is_ok(), "a piece splits a character (shift {shift})");
+                assert!(
+                    std::str::from_utf8(p).is_ok(),
+                    "a piece splits a character (shift {shift})"
+                );
                 let tail = &p[p.len().saturating_sub(64)..];
                 if let Some(e) = tail.iter().rposition(|&b| b == 0x1b) {
                     let rest = &tail[e..];
@@ -269,7 +316,11 @@ mod tests {
                             b']' => rest.contains(&0x07),
                             _ => true,
                         };
-                    assert!(ended, "a piece ends inside an escape sequence (shift {shift}): {:?}", String::from_utf8_lossy(rest));
+                    assert!(
+                        ended,
+                        "a piece ends inside an escape sequence (shift {shift}): {:?}",
+                        String::from_utf8_lossy(rest)
+                    );
                 }
             }
         }
@@ -280,13 +331,20 @@ mod tests {
         let (input, permit, got) = gated();
         let paste: Vec<u8> = (0..PIECE * 3 + 5).map(|i| (i % 251) as u8).collect();
         input.write(&paste).unwrap();
-        assert_eq!(input.write(b"typed").unwrap().accepted, paste.len() as u64 + 5);
+        assert_eq!(
+            input.write(b"typed").unwrap().accepted,
+            paste.len() as u64 + 5
+        );
         for _ in 0..4 {
             permit.send(()).unwrap();
         }
-        until("the paste written", || input.progress().done == paste.len() as u64);
+        until("the paste written", || {
+            input.progress().done == paste.len() as u64
+        });
         permit.send(()).unwrap();
-        until("all written", || input.progress().done == paste.len() as u64 + 5);
+        until("all written", || {
+            input.progress().done == paste.len() as u64 + 5
+        });
         assert_eq!(*got.lock().unwrap(), [&paste[..], b"typed"].concat());
     }
 
@@ -295,7 +353,9 @@ mod tests {
         let (input, permit, got) = gated();
         input.write(&vec![b'p'; PIECE * 10]).unwrap();
         permit.send(()).unwrap();
-        until("one piece written", || input.progress().done == PIECE as u64);
+        until("one piece written", || {
+            input.progress().done == PIECE as u64
+        });
         // The thread may already hold the next piece: it goes; the rest does not.
         let dropped = input.cancel();
         assert!(dropped >= (PIECE * 8) as u64, "dropped {dropped}");
@@ -305,7 +365,9 @@ mod tests {
         for _ in 0..3 {
             let _ = permit.send(());
         }
-        until("the rest written", || input.progress().done == input.progress().accepted);
+        until("the rest written", || {
+            input.progress().done == input.progress().accepted
+        });
         let got = got.lock().unwrap();
         assert!(got.ends_with(b"after"));
         assert_eq!(got.len() as u64, (PIECE * 10) as u64 - dropped + 5);
@@ -327,7 +389,9 @@ mod tests {
         input.write(&vec![0; PIECE * 4]).unwrap();
         input.close();
         drop(permit);
-        until("everything done", || input.progress().done == input.progress().accepted);
+        until("everything done", || {
+            input.progress().done == input.progress().accepted
+        });
         assert!(input.write(b"x").is_err());
     }
 
