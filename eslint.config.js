@@ -25,6 +25,12 @@ export default tseslint.config(
     files: ['src/**/*.ts'],
     ignores: ['src/invoke.ts'],
     rules: {
+      // A promise the app drops handles its failure (src/log.ts): `void` does not, so it is not enough here.
+      // (The tests' `void` marks a call that settles later, which the test does not need.)
+      '@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: false }],
+      // Warnings and errors go to the app log (src/log.ts), which a release build has; console.log is the
+      // self-test's report, console.debug a dev build's detail.
+      'no-console': ['error', { allow: ['log', 'debug'] }],
       'no-restricted-imports': ['error', {
         paths: [{
           name: '@tauri-apps/api/core',
@@ -36,16 +42,6 @@ export default tseslint.config(
         selector: 'NewExpression[callee.name="WebviewWindow"]:not([arguments.1.callee.name="newWindowOptions"])',
         message: "Open windows with newWindowOptions (window-options.ts): every window needs the shared browser arguments, and a self-test run's must not take the focus.",
       }],
-    },
-  },
-  {
-    // The baseline: promises these files drop without handling a failure, kept as warnings until
-    // frontend logging gives them somewhere to go (reference/designs/sub-project-d-backlog.md).
-    // A file leaves this list once it has none.
-    files: ['src/main.ts', 'src/preset-ui.ts', 'src/settings-panel.ts', 'src/split-view.ts', 'src/tab-manager.ts', 'src/window-session.ts'],
-    rules: {
-      '@typescript-eslint/no-floating-promises': 'warn',
-      '@typescript-eslint/no-misused-promises': 'warn',
     },
   },
 );

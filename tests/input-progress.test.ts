@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { log } from '../src/log';
 
 const invoke = vi.fn(async (_cmd: string, _args?: unknown, _opts?: unknown): Promise<unknown> => ({ accepted: 5, done: 0 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown, opts?: unknown) => invoke(cmd, args, opts) }));
@@ -136,13 +137,13 @@ describe('pane input', () => {
     const container = document.createElement('div');
     const r = rust();
     r.backend.write.mockRejectedValueOnce('input queue full (67108864 bytes waiting)');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     const input = new PaneInput(container, r.backend);
     input.send('x'.repeat(10));
     input.send('y');
     await settle();
     expect(container.querySelector('.input-progress-error')?.textContent).toBe('Input not sent: input queue full (67108864 bytes waiting)');
-    expect(warn).toHaveBeenCalledWith('[INPUT] write failed:', 'input queue full (67108864 bytes waiting)');
+    expect(warn).toHaveBeenCalledWith('input', 'write failed:', 'input queue full (67108864 bytes waiting)');
     expect(r.backend.write).toHaveBeenCalledTimes(1);
     input.send('z');
     await settle();
@@ -308,11 +309,11 @@ describe('pane input', () => {
     input.send('p'.repeat(RUST_BACKLOG + 3 * SEND_CHUNK));
     await settle();
     r.backend.progress.mockRejectedValue('Session not found: s1');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     await vi.advanceTimersByTimeAsync(1000);
     expect(r.backend.progress.mock.calls.length).toBeLessThanOrEqual(2);
     expect(container.querySelector('.input-progress-error')?.textContent).toContain('the session has ended');
-    expect(warn).toHaveBeenCalledWith('[INPUT] write failed:', expect.stringContaining('the session has ended'));
+    expect(warn).toHaveBeenCalledWith('input', 'write failed:', expect.stringContaining('the session has ended'));
   });
 
   it('sends nothing for a pane whose process has exited', async () => {

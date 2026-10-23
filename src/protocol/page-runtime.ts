@@ -261,6 +261,7 @@ export const AUDIO_RUNTIME = `
     disarm();
     for (const m of [...blocked]) {
       const result = m.play();
+      // In the page (no log here): one that still cannot play stays silent, as it was.
       if (result && result.catch) result.catch(() => {});
     }
     blocked.clear();

@@ -8,6 +8,7 @@ import { cellMetrics } from '../../cell-metrics';
 import type { CanvasRecord } from '../host';
 import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
+import { log } from '../../log';
 
 /** A looping 440 Hz tone as a WAV data: URL, made in the page (no file). */
 const TONE = `function tone() {
@@ -153,7 +154,7 @@ async function muteAgain(scene: SceneAudio, details: string[]): Promise<boolean>
     await scene.audio.setMuted(true);
     return true;
   } catch (err) {
-    console.warn(`[self-test] muting the window again: ${String(err)}`);
+    log.warn('self-test', 'muting the window again failed:', err);
     details.push(`muting the window again failed: ${String(err)}`);
     return false;
   }

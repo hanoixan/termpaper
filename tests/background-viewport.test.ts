@@ -4,6 +4,7 @@ const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
 import { updateSetting } from '../src/settings';
+import { log } from '../src/log';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const OPAQUE = 'rgb(30, 30, 46)';
@@ -35,9 +36,11 @@ describe('background image under the WebGL renderer', () => {
     updateSetting('backgroundImagePath', 'C:/good2.png');
     await flush();
     expect(viewport.style.backgroundImage).toContain('BBBB');
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     updateSetting('backgroundImagePath', 'C:/missing.png');
     await flush();
     expect(invoke).toHaveBeenCalledWith('read_image_base64', { path: 'C:/missing.png' });
+    expect(warn).toHaveBeenCalledExactlyOnceWith('settings', 'Could not read the background image:', new Error('missing'));
     expect(viewport.style.backgroundImage).toBe('');
     expect(viewport.style.backgroundColor).toBe(OPAQUE);
   });

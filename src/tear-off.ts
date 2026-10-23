@@ -14,6 +14,7 @@ import type { SavedContent } from './protocol/handlers/line-feed';
 import type { SpawnFailure } from './failed-pane';
 import { exitCode, exitNotice } from './process-exit';
 import { SCROLLBACK_LINES } from './scrollback';
+import { log, errorKind } from './log';
 
 /** A pane as it goes with its torn-off tab. */
 export interface CarriedPane {
@@ -66,7 +67,7 @@ export function serializeForMove(serializer: Pick<SerializeAddon, 'serialize'>):
   try {
     return serializer.serialize({ scrollback: SCROLLBACK_LINES });
   } catch (e) {
-    console.warn('[TAB] Could not serialize a torn-off pane:', e);
+    log.warn('tab', 'Could not serialize a torn-off pane:', errorKind(e));
     return null;
   }
 }
@@ -77,7 +78,7 @@ export function carryPane(leaf: CarriableLeaf): CarriedPane {
   try {
     content = leaf.lineFeed.exportState();
   } catch (e) {
-    console.warn('[TAB] Could not carry a pane\'s content:', e);
+    log.warn('tab', 'Could not carry a pane\'s content:', errorKind(e));
   }
   const pane: CarriedPane = {
     paneId: leaf.paneId,

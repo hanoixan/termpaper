@@ -12,6 +12,7 @@ import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scope
 import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
+import { errorKind, LogThrottle } from '../../log';
 
 /**
  * The content policy of line feed content (RFC 11, appendix B.3). Media from data: and blob: URLs plays (spec 4.4).
@@ -58,6 +59,8 @@ interface ContentItem {
 
 /** Line feed mode (RFC 8): content items, their channels, and how they end. */
 export class LineFeedHandler implements Handler, FrozenHolder {
+  /** Failures a program's content causes, each kind logged once a minute (src/log.ts LogThrottle). */
+  private readonly failures = new LogThrottle(60000);
   readonly commands = ['c', 'x:i', 'e:i'] as const;
   private items = new Map<string, ContentItem>();
   private nextId = 0;
@@ -266,7 +269,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       return;
     }
     item.state = 'freezing';
-    void this.freezeItem(item);
+    this.freezeItem(item).catch((err) => this.failures.warn(`freeze ${errorKind(err)}`, '1338', 'a frame could not be frozen:', errorKind(err)));
   }
 
   /**
@@ -293,7 +296,8 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     if (size && item.element && this.items.get(item.id) === item) {
       try {
         still = await this.freeze(item.element, size);
-      } catch {
+      } catch (err) {
+        this.failures.warn(`freeze ${errorKind(err)}`, '1338', 'a frame could not be frozen:', errorKind(err));
         still = null;
       }
     }

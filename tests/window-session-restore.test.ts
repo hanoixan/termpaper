@@ -13,7 +13,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: { path?: s
 const logical = (a: number, b: number) => ({ toLogical: () => ({ x: a, y: b, width: a, height: b }) });
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
-    onCloseRequested: () => {},
+    onCloseRequested: async () => () => {},
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     outerSize: async () => logical(800, 600),

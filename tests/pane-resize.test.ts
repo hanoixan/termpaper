@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { log } from '../src/log';
 
 const invoke = vi.fn(async (_cmd: string, _args?: Record<string, unknown>): Promise<unknown> => null);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
@@ -83,14 +84,14 @@ describe('a pane resizing', () => {
   });
 
   it('settles a failed resize, an exited pane\'s and a disposed one\'s', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     invoke.mockRejectedValue('Session not found: s1');
     const failing = paneResizer('s1', size);
     failing.request();
     const failed = failing.settled();
     await vi.advanceTimersByTimeAsync(RESIZE_DEBOUNCE_MS);
     await expect(failed).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalledExactlyOnceWith('[RESIZE] resize_pty failed:', 'Session not found: s1');
+    expect(warn).toHaveBeenCalledExactlyOnceWith('resize', 'resize_pty failed:', 'Session not found: s1');
     markExited('s4');
     const exited = paneResizer('s4', size);
     exited.request();
@@ -103,16 +104,16 @@ describe('a pane resizing', () => {
     const closed = disposed.settled();
     disposed.dispose();
     await expect(closed).resolves.toBeUndefined();
-    vi.mocked(console.warn).mockRestore();
+    vi.mocked(log.warn).mockRestore();
   });
 
   it('logs a failure rather than leaving it unhandled', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     invoke.mockRejectedValue('Session not found: s1');
     const r = paneResizer('s1', size);
     r.now();
     await vi.runAllTimersAsync();
-    expect(warn).toHaveBeenCalledWith('[RESIZE] resize_pty failed:', 'Session not found: s1');
+    expect(warn).toHaveBeenCalledWith('resize', 'resize_pty failed:', 'Session not found: s1');
     warn.mockRestore();
   });
 

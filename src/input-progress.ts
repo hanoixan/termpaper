@@ -21,6 +21,7 @@
  */
 import { invoke } from './invoke';
 import { nth } from './bounds';
+import { log, warnWith } from './log';
 
 /**
  * How long a paste may take to drain before the pane shows its progress.
@@ -273,7 +274,7 @@ export class PaneInput {
     const bracketed = typeof data === 'string' && data.startsWith(PASTE_START);
     if (length >= PASTE_BYTES || bracketed) {
       this.pastes.push({ start: this.enqueued, end: this.enqueued + length, bracketed });
-      if (this.timer === null && !this.visible) this.timer = setTimeout(() => void this.check(), PROGRESS_AFTER_MS);
+      if (this.timer === null && !this.visible) this.timer = setTimeout(() => this.checkLater(), PROGRESS_AFTER_MS);
     }
     this.enqueue(data);
   }
@@ -281,7 +282,7 @@ export class PaneInput {
   private enqueue(data: string | Uint8Array): void {
     this.queue.push(data);
     this.enqueued += typeof data === 'string' ? utf8Length(data) : data.length;
-    void this.pump();
+    this.pumpLater();
   }
 
   /** Puts `text` ahead of everything waiting (sent meanwhile, behind a gate). */
@@ -344,6 +345,11 @@ export class PaneInput {
       at += p.length;
     }
     return out;
+  }
+
+  /** Sends what is waiting, in the background: a failure the pump did not handle is logged. */
+  private pumpLater(): void {
+    this.pump().catch(warnWith('input', 'sending input failed:'));
   }
 
   private async pump(): Promise<void> {
@@ -417,14 +423,17 @@ export class PaneInput {
   private behindGate(step: () => Promise<void>): void {
     const inflight = this.inflight;
     const gate = (async () => {
+      // A failed write is the pump's to report (failed()): the step only waits for it.
       await inflight?.catch(() => {});
       await step();
     })();
     this.gate = gate;
-    void gate.finally(() => {
+    // A step that fails is the pump's to report (it waits on the gate).
+    const open = () => {
       if (this.gate === gate) this.gate = null;
-    });
-    void this.pump();
+    };
+    gate.then(open, open);
+    this.pumpLater();
   }
 
   /**
@@ -437,7 +446,7 @@ export class PaneInput {
     try {
       dropped = await this.backend.cancel();
     } catch (e) {
-      console.warn('[INPUT] cancel failed:', e);
+      log.warn('input', 'cancel failed:', e);
     }
     const written = sentBefore - dropped;
     if (pastes.some((p) => p.bracketed && p.start < written && p.end > written)) this.sendFirst(PASTE_END);
@@ -486,6 +495,10 @@ export class PaneInput {
     return true;
   }
 
+  private checkLater(): void {
+    this.check().catch(warnWith('input', 'checking input progress failed:'));
+  }
+
   private async check(): Promise<void> {
     this.timer = null;
     if (!(await this.refresh())) {
@@ -501,12 +514,12 @@ export class PaneInput {
     const start = paste.start;
     const done = Math.max(0, this.done() - start);
     this.strip.progress(done, Math.max(done, this.enqueued - start));
-    this.timer = setTimeout(() => void this.check(), PROGRESS_POLL_MS);
+    this.timer = setTimeout(() => this.checkLater(), PROGRESS_POLL_MS);
   }
 
   /** A write failed (or the session went): what was waiting is dropped, and the strip says why. */
   private failed(e: unknown): void {
-    console.warn('[INPUT] write failed:', e);
+    log.warn('input', 'write failed:', e);
     this.queue = [];
     this.sent = this.enqueued;
     this.pastes = [];

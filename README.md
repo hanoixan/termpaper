@@ -48,6 +48,7 @@ termpaper/
 │   ├── consent-prompt.ts    #   The per-pane consent bar
 │   ├── cell-metrics.ts      #   Cell size from xterm.js
 │   ├── invoke.ts            #   Tauri invoke, for the commands in src-tauri/contract.json only
+│   ├── log.ts               #   Warnings and errors, into termpaper.log (and a dev build's console)
 │   └── generated/           #   contract.ts, written from src-tauri/contract.json by build.rs
 ├── src-tauri/               # Rust backend
 │   ├── contract.json        #   What both sides share: browser arguments, commands, watermarks
@@ -56,6 +57,7 @@ termpaper/
 │   ├── src/echo_strip.rs    #   Removes ConPTY's echo of input messages
 │   ├── src/conpty_host.rs   #   Logs which console host each pane runs under
 │   ├── src/applog.rs        #   termpaper.log
+│   ├── src/frontend_log.rs  #   The frontend's lines in it: app windows only, bounded
 │   ├── conpty/              #   Vendored Microsoft ConPTY (x64), shipped beside the exe
 │   ├── src/session.rs       #   Session state manager
 │   └── src/shell.rs         #   Default shell detection

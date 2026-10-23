@@ -32,6 +32,7 @@ import {
 
 import { foregroundWatch, runScenes, SCENE_TIMEOUT_MS, unexpectedViolations, watchCspViolations } from '../../harness/runner';
 import type { Scene } from '../../harness/runner';
+import { log } from '../../log';
 
 /**
  * Suites by the name given to --self-test. Later tasks append scenes.
@@ -100,7 +101,7 @@ export async function runSelfTest(suite: string): Promise<void> {
   try {
     const scenes = SUITES[suite] ?? [];
     // Before any input: the page counts as focused, so no frame's focus call can activate the window.
-    if (scenes.length) await emulateFocus(null).catch((e) => console.warn(`[self-test] ${e}`));
+    if (scenes.length) await emulateFocus(null).catch((e) => log.warn('self-test', 'Could not end the focus emulation:', e));
     const watch = foregroundWatch();
     const run = await runScenes(scenes, SCENE_TIMEOUT_MS, watch.after);
     const cspViolations = violations();
@@ -116,7 +117,7 @@ export async function runSelfTest(suite: string): Promise<void> {
     await invoke('finish_self_test', { report, passed });
   } catch (err) {
     // The Rust side normally exits the process; if the call itself failed, still end the run, failing.
-    console.error(`finish_self_test failed: ${err}`);
+    log.error('self-test', 'finish_self_test failed:', err);
     await invoke('finish_self_test', { report: '', passed: false }).catch(() => getCurrentWindow().destroy());
   }
 }

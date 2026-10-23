@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { log } from '../src/log';
+import { logLine } from './fixtures/console';
 
 const calls: { cmd: string; args?: Record<string, unknown> }[] = [];
 /** write_config calls waiting for the disk, in order. */
@@ -18,7 +20,7 @@ vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
     label: 'w1',
     close: vi.fn(),
-    onCloseRequested: (h: () => Promise<void>) => closeHandlers.push(h),
+    onCloseRequested: async (h: () => Promise<void>) => { closeHandlers.push(h); return () => {}; },
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     outerSize: async () => logical(800, 600),
@@ -116,13 +118,13 @@ describe('what counts as changed for the next save', () => {
 
   it('a pane whose serialization fails stops counting as changed, and says so once', async () => {
     const tabs = await threePanes();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     vi.spyOn(made[0].serializer, 'serialize').mockImplementation(() => { throw new Error('broken buffer'); });
     expect(Object.keys(tabs.collectScrollback(true)!)).toEqual(['p2', 'p3']);
     expect(tabs.collectScrollback(true)).toBeNull();
     made[0].outputSinceSnapshot = true;
     tabs.collectScrollback(true);
-    expect(warn.mock.calls.filter((c) => String(c[0]).includes('serialize')).length).toBe(1);
+    expect(warn.mock.calls.filter((c) => logLine(...c).includes('serialize')).length).toBe(1);
     warn.mockRestore();
   });
 

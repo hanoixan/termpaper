@@ -1,4 +1,5 @@
 import type { WindowAudio } from './window-audio';
+import { log } from '../log';
 
 /**
  * The pane menu's audio section (spec 4.4): "Mute Window Audio", a checkbox
@@ -20,7 +21,7 @@ export function appendAudioSection(menu: HTMLElement, audio: Pick<WindowAudio, '
     e.stopPropagation();
     hide();
     if (!ready) return;
-    audio.setMuted(!muted).catch((err) => console.warn('[audio] mute', err));
+    audio.setMuted(!muted).catch((err) => log.warn('audio', 'Could not mute the window:', err));
   });
   menu.appendChild(item);
   const divider = document.createElement('div');

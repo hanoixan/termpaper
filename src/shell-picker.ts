@@ -1,4 +1,5 @@
 import { invoke } from './invoke';
+import { log } from './log';
 
 export interface ShellInfo {
   name: string;
@@ -11,7 +12,7 @@ let shellsPromise: Promise<ShellInfo[]> | null = null;
 export function listShells(): Promise<ShellInfo[]> {
   if (!shellsPromise) {
     shellsPromise = invoke<ShellInfo[]>('list_shells').catch((err) => {
-      console.warn('Failed to list shells:', err);
+      log.warn('shell', 'Could not list shells:', err);
       shellsPromise = null;
       return [];
     });

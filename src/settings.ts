@@ -2,6 +2,7 @@ import { invoke } from './invoke';
 import type { ITheme } from '@xterm/xterm';
 import { stableStringify } from './layout';
 import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
+import { describeError, log, warnWith } from './log';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -71,7 +72,8 @@ let current: Settings = { ...DEFAULTS };
  * @internal Exported for its tests.
  */
 export function parseSettings(raw: string): Settings {
-  const parsed: unknown = JSON.parse(raw);
+  // A byte order mark (Windows PowerShell 5.1's UTF-8, older Notepad) is not part of the JSON.
+  const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''));
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('settings.json is not an object');
   const merged: Settings = { ...DEFAULTS };
   const take = <K extends keyof Settings>(key: K, value: unknown) => {
@@ -85,30 +87,89 @@ export function parseSettings(raw: string): Settings {
   return merged;
 }
 
-export async function loadSettings(): Promise<Settings> {
+/**
+ * Why settings.json could not be read the last time this window read it (at start, or after it changed on
+ * disk), or null. While set, the window saves nothing, so the user's file is never replaced: not by the
+ * defaults (a window that never read it), nor over a hand edit not yet finished. The Settings panel says
+ * so, and offers to replace the file (`replaceUnreadableSettings`). A successful read ends it.
+ */
+let unreadable: string | null = null;
+const unreadableListeners = new Set<(why: string | null) => void>();
+
+export function settingsUnreadable(): string | null {
+  return unreadable;
+}
+
+/** Calls `listener` whenever settings.json becomes unreadable (why) or readable again (null); a stop function. */
+export function onSettingsUnreadable(listener: (why: string | null) => void): () => void {
+  unreadableListeners.add(listener);
+  return () => unreadableListeners.delete(listener);
+}
+
+/** Records the outcome of a read: each change of state is logged once and told to the listeners. */
+function setUnreadable(why: string | null): void {
+  const was = unreadable;
+  unreadable = why;
+  if ((was === null) === (why === null)) return;
+  if (why !== null) log.warn('settings', 'settings.json could not be read; changes are not saved until it can be:', why);
+  else log.warn('settings', 'settings.json can be read again; changes are saved');
+  for (const listener of unreadableListeners) listener(why);
+}
+
+/** settings.json, read and parsed: the settings, or why not (the read failed, or it does not parse). */
+async function readSettingsFile(): Promise<Settings | { why: string }> {
+  let raw: string;
   try {
-    current = parseSettings(await invoke<string>('read_settings'));
-  } catch {
+    // A read refused for a moment (another program has the file open) is tried again in Rust first.
+    raw = await invoke<string>('read_settings');
+  } catch (e) {
+    return { why: describeError(e) };
+  }
+  try {
+    return parseSettings(raw);
+  } catch (e) {
+    return { why: `it does not parse (${describeError(e)})` };
+  }
+}
+
+export async function loadSettings(): Promise<Settings> {
+  const read = await readSettingsFile();
+  if ('why' in read) {
     current = { ...DEFAULTS };
+    setUnreadable(read.why);
+  } else {
+    current = read;
+    setUnreadable(null);
   }
   return current;
 }
 
 /**
  * Re-read settings.json after it changed on disk (edited by hand, or saved by
- * another window) and apply it if it differs. A file that doesn't parse is
- * ignored, so a half-typed edit never resets anything.
+ * another window) and apply it if it differs. A file that can't be read is
+ * ignored, so a half-typed edit never resets anything, and is not saved over.
  */
 export async function reloadSettings(): Promise<void> {
-  let next: Settings;
-  try {
-    next = parseSettings(await invoke<string>('read_settings'));
-  } catch {
+  const read = await readSettingsFile();
+  if ('why' in read) {
+    setUnreadable(read.why);
     return;
   }
-  if (stableStringify(next) === stableStringify(current)) return;
-  current = next;
+  setUnreadable(null);
+  if (stableStringify(read) === stableStringify(current)) return;
+  current = read;
   applyAll();
+}
+
+/**
+ * The Settings panel's "Replace it": the unreadable settings.json is moved aside (settings.json.bad-<time>,
+ * never deleted), and the settings in use are saved in its place.
+ */
+export async function replaceUnreadableSettings(): Promise<void> {
+  const aside = await invoke<string | null>('set_aside_settings');
+  if (aside) log.warn('settings', `the unreadable settings.json was moved to ${aside}`);
+  setUnreadable(null);
+  await saveSettings();
 }
 
 /** The save being written: writes are async in Rust, so each waits for the one before, and the file ends with the latest. */
@@ -116,8 +177,9 @@ let saving: Promise<void> = Promise.resolve();
 
 /** @internal Exported for its tests. */
 export function saveSettings(): Promise<void> {
+  if (unreadable !== null) return Promise.resolve();
   const next = saving.then(() => invoke<void>('write_settings', { data: stableStringify(current) }));
-  saving = next.catch((e) => console.warn('[SETTINGS] Save failed:', e));
+  saving = next.catch((e) => log.warn('settings', 'Could not save the settings:', e));
   return next;
 }
 
@@ -154,9 +216,7 @@ function applyBackgroundColor(): void {
 }
 
 function applyWindowOpacity(): void {
-  invoke('set_window_opacity', { opacity: current.windowOpacity / 100 }).catch(() => {
-    // Opacity not supported on this platform/config
-  });
+  invoke('set_window_opacity', { opacity: current.windowOpacity / 100 }).catch(warnWith('settings', 'set_window_opacity failed:'));
 }
 
 export function applyInitial(): void {
@@ -226,7 +286,8 @@ function applyBackgroundImage(): void {
           cachedImageDataUrl = dataUrl;
           applyViewportBackgrounds();
         })
-        .catch(() => {
+        .catch((e) => {
+          log.warn('settings', 'Could not read the background image:', e);
           loadedImagePath = '';
           cachedImageDataUrl = '';
           applyViewportBackgrounds();

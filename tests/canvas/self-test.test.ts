@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { logLine } from '../fixtures/console';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
@@ -129,13 +130,14 @@ describe('runSelfTest', () => {
     }));
     vi.doMock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ destroy: async () => {} }) }));
     const { runSelfTest } = await import('../../src/canvas/self-test/index');
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { log } = await import('../../src/log');
+    const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(log, 'error').mockImplementation(() => {});
     await runSelfTest('nosuch');
     expect(calls).toHaveLength(2);
     expect(calls[1][1].passed).toBe(false);
-    expect(log).toHaveBeenCalledExactlyOnceWith(calls[0][1].report);
-    expect(error).toHaveBeenCalledExactlyOnceWith('finish_self_test failed: Error: ipc down');
+    expect(consoleLog).toHaveBeenCalledExactlyOnceWith(calls[0][1].report);
+    expect(error).toHaveBeenCalledExactlyOnceWith('self-test', 'finish_self_test failed:', new Error('ipc down'));
   });
 });
 
@@ -176,6 +178,7 @@ describe('runSelfTest and content policy violations', () => {
     }));
     vi.doMock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ destroy: async () => {} }) }));
     const mod = await import('../../src/canvas/self-test/index');
+    const { log } = await import('../../src/log');
     mod.SUITES.cspcheck = [{
       name: 'violates',
       expectsViolations,
@@ -184,12 +187,13 @@ describe('runSelfTest and content policy violations', () => {
         return { name: 'violates', passed: true, detail: '' };
       },
     }];
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
     // jsdom has no DevTools to emulate focus with: the run says so and goes on.
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     await mod.runSelfTest('cspcheck');
-    expect(log).toHaveBeenCalledExactlyOnceWith(calls[0].report);
-    expect(warn).toHaveBeenCalledExactlyOnceWith('[self-test] Error: the page of this window does not report focus: no trusted mouse input is sent to it');
+    expect(consoleLog).toHaveBeenCalledExactlyOnceWith(calls[0].report);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(logLine(...warn.mock.calls[0])).toBe('[self-test] Could not end the focus emulation: Error: the page of this window does not report focus: no trusted mouse input is sent to it');
     vi.doUnmock('@tauri-apps/api/core');
     vi.doUnmock('@tauri-apps/api/window');
     return calls[0];

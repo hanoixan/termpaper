@@ -55,6 +55,7 @@ export const APP_COMMANDS = [
   'list_monospace_fonts',
   'read_settings',
   'write_settings',
+  'set_aside_settings',
   'pick_image_file',
   'read_image_base64',
   'get_launch_args',
@@ -69,6 +70,7 @@ export const APP_COMMANDS = [
   'write_config',
   'delete_config',
   'list_config',
+  'log',
 ] as const;
 export type AppCommand = (typeof APP_COMMANDS)[number];
 

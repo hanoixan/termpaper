@@ -19,6 +19,7 @@ mod crash;
 mod echo_strip;
 mod engine;
 mod flow;
+mod frontend_log;
 mod image;
 mod input;
 mod pty;
@@ -589,6 +590,7 @@ fn app_commands() -> (
         list_monospace_fonts,
         config::read_settings,
         config::write_settings,
+        config::set_aside_settings,
         pick_image_file,
         read_image_base64,
         get_launch_args,
@@ -603,6 +605,7 @@ fn app_commands() -> (
         config::write_config,
         config::delete_config,
         config::list_config,
+        frontend_log::log,
     ]
 }
 
@@ -642,6 +645,7 @@ pub fn run() {
         .manage(window_files::WindowFiles::default())
         .manage(tear_off::TearOffs::default())
         .manage(self_test::Store::default())
+        .manage(frontend_log::FrontendLog::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);

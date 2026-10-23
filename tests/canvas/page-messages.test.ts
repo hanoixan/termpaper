@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { log } from '../../src/log';
 import { CanvasHandler } from '../../src/protocol/handlers/canvas';
+import { forgetSendWarnings } from '../../src/protocol/channel';
 import { fakeContext, fakeFactory, fakeTerminal, fromPage, liveScope, message } from './fakes';
 
 function setup() {
@@ -65,19 +67,21 @@ describe('messages from canvas pages (spec 3.3, 4.3)', () => {
 
 describe('a page message that cannot be sent (RFC 7.2)', () => {
   it('is reported to the page as _send_error, and logged', () => {
+    forgetSendWarnings(); // each reason is logged once per module
     const { ctx } = fakeContext([]); // the scope is gone: every send fails
     const { factory, pages } = fakeFactory();
     const notify = { frame: vi.fn(), changed: vi.fn(), frozen: vi.fn(), focusRelease: vi.fn() };
     const handler = new CanvasHandler(fakeTerminal(), ctx, factory, document.createElement('div'), notify);
     void handler.handle(message('cv;k=1;v=1;w=8;h=8', '<p>'), liveScope);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     fromPage(pages[0], 'click', 1);
     expect(pages[0].posted).toContainEqual({ name: '_send_error', data: expect.objectContaining({ name: 'click' }) });
-    expect(warn).toHaveBeenCalled();
+    // The page's name for its message is not logged.
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a page message was not sent: the program is no longer listening');
     // The reason is the real one: a small message to a scope that is gone was not "too large".
     const sent = pages[0].posted.find((m: any) => m.name === '_send_error') as any;
     expect(sent.data.error).toBe('the program is no longer listening');
-    // Warned once per name, however often the page tries.
+    // Logged once per reason, however often the page tries.
     warn.mockClear();
     fromPage(pages[0], 'click', 2);
     expect(warn).not.toHaveBeenCalled();

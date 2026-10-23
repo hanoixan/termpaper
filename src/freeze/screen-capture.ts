@@ -11,6 +11,7 @@ import { CAPTURE_CLASS } from '../generated/contract';
 import { invoke } from '../invoke';
 import { CAPTURE_TIMEOUT_MS, withTimeout } from './policy';
 import type { Size, Still } from './still';
+import { errorKind, LogThrottle } from '../log';
 
 export interface CaptureRect {
   x: number;
@@ -176,6 +177,8 @@ interface Shot {
 }
 
 export class ScreenCapture {
+  /** Failures a program's content causes, each kind logged once a minute (src/log.ts LogThrottle). */
+  private readonly failures = new LogThrottle(60000);
   /** capture_info's answer, kept once it answers; one that failed or timed out is asked for again. */
   private platform: Promise<CaptureInfo> | null = null;
   private batch: { frames: Set<HTMLIFrameElement>; done: Promise<Shot | null> } | null = null;
@@ -196,7 +199,7 @@ export class ScreenCapture {
       frame.setAttribute(FREEZE_ATTR, name);
       const paused = await withTimeout(
         this.backend.pause(`iframe[${FREEZE_ATTR}="${name}"]`).then(() => true, (err) => {
-          console.warn('[freeze] pause_frame failed:', err);
+          this.failures.warn('pause', 'freeze', 'pause_frame failed:', err);
           return false;
         }),
         CAPTURE_TIMEOUT_MS,
@@ -225,6 +228,7 @@ export class ScreenCapture {
       const frames = new Set<HTMLIFrameElement>();
       const before = this.queue;
       const done = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => before).then(() => this.flush(frames));
+      // The next batch waits for this one whatever its end; its failure is this batch's callers'.
       this.queue = done.catch(() => null);
       this.batch = { frames, done };
     }
@@ -235,7 +239,8 @@ export class ScreenCapture {
     if (!shot || !rect) return null;
     try {
       return await this.backend.cut(shot.area, rect);
-    } catch {
+    } catch (err) {
+      this.failures.warn(`cut ${errorKind(err)}`, 'freeze', 'cutting a frame from the capture failed:', errorKind(err));
       return null;
     }
   }
@@ -249,7 +254,7 @@ export class ScreenCapture {
     this.capturing = true;
     try {
       const captured = this.backend.capture(union([...rects.values()])).catch((err) => {
-        console.warn('[freeze] capture_region failed:', err);
+        this.failures.warn('capture', 'freeze', 'capture_region failed:', err);
         throw err;
       });
       // A late capture is dropped (a PNG string holds nothing to close); the window is shown again in case

@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { log } from '../../src/log';
 import { FRAME_ALLOW } from '../../src/audio/policy';
 import { LINE_FEED_POLICY, LineFeedHandler, LineFeedOptions, type SavedContent } from '../../src/protocol/handlers/line-feed';
 import { DecodedMessage, HandlerContext } from '../../src/protocol/pane-protocol';
 import { Scope } from '../../src/protocol/scopes';
 import { FNV_BASIS } from '../../src/protocol/fnv';
 import { parseBody } from '../../src/protocol/wire';
+import { forgetSendWarnings } from '../../src/protocol/channel';
 import { AUDIO_RUNTIME, RENDER_RUNTIME } from '../../src/protocol/page-runtime';
 import { SegmentManager } from '../../src/segment-manager';
 import { allowWarnings, LOADED_NOT_SENT } from '../fixtures/console';
@@ -117,7 +119,8 @@ describe('LineFeedHandler', () => {
   });
 
   it('relays page messages to the program as x, only for a live scope', () => {
-    const warn = allowWarnings(LOADED_NOT_SENT, /^\[1338\] page message "click" not sent/);
+    forgetSendWarnings();
+    const warn = allowWarnings(LOADED_NOT_SENT);
     const t = setup();
     t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
     t.handler.handle(message('c;k=BBBBBB;i=1;h=2', 'b'), outputOnly);
@@ -127,15 +130,16 @@ describe('LineFeedHandler', () => {
     }
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_nav_key' }, source: a.contentWindow }));
     expect(t.sent).toEqual([{ cmd: 'x', keys: [['k', '1'], ['i', '0']], payload: btoa('{"name":"click","data":1}') }]);
-    expect(warn).toHaveBeenCalledWith('[1338] page message "click" not sent: the program is no longer listening');
+    expect(warn).toHaveBeenCalledWith('1338', 'a page message was not sent: the program is no longer listening');
   });
 
   it('tells the page, and logs, when its message cannot be sent (too large, RFC 3.5, 7.2)', () => {
+    forgetSendWarnings(); // each reason is logged once per module
     const t = setup();
     t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
     const [frame] = t.frames();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     vi.mocked(t.ctx.send).mockReturnValueOnce(false);
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: 'drop', data: {} }, source: frame.contentWindow }));
     expect(post).toHaveBeenCalledWith({ name: '_send_error', data: expect.objectContaining({ name: 'drop' }) }, '*');
@@ -219,7 +223,8 @@ describe('LineFeedHandler', () => {
     expect(t.sent).toEqual([]); // no click, no loaded
   });
 
-  it('becomes an empty box when neither method can freeze it, or freezing throws', async () => {
+  it('becomes an empty box when neither method can freeze it, or freezing throws (logged by its kind)', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     for (const freeze of [vi.fn(async () => null), vi.fn(async () => { throw new Error('x'); })]) {
       const t = setup({ freeze });
       t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
@@ -228,6 +233,19 @@ describe('LineFeedHandler', () => {
       await vi.waitFor(() => expect(t.root.querySelector('img[data-still="empty"]')).not.toBeNull());
       expect(t.frames()).toEqual([]);
     }
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a frame could not be frozen:', 'Error');
+  });
+
+  it('logs frames that cannot be frozen once a minute, however many a program sends', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const t = setup({ freeze: vi.fn(async () => { throw new Error('x'); }) });
+    for (let i = 0; i < 5; i++) {
+      t.handler.handle(message(`c;k=1;i=${i};h=2`, '<p>'), live);
+      t.handler.handle(message(`e;k=1;i=${i}`), live);
+    }
+    for (const frame of t.frames()) load(frame);
+    await vi.waitFor(() => expect(t.root.querySelectorAll('img[data-still="empty"]').length).toBe(5));
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a frame could not be frozen:', 'Error');
   });
 
   it('freezes content that has not loaded after 2 s', async () => {

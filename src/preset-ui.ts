@@ -5,6 +5,7 @@
  */
 
 import { isValidPresetName } from './layout';
+import { warnWith } from './log';
 
 /**
  * Ask for a preset name in a small box at (x, y). Resolves with the name, or
@@ -42,7 +43,11 @@ export function promptPresetName(
       hint.textContent = 'Enter to save, Esc to cancel';
       box.classList.remove('preset-name-error');
     });
-    input.addEventListener('keydown', async (e) => {
+    input.addEventListener('keydown', (e) => {
+      onKey(e).catch(warnWith('preset', 'Could not check the name:'));
+    });
+    // Its first lines run as the key is handled: the default is prevented in time.
+    const onKey = async (e: KeyboardEvent) => {
       e.stopPropagation();
       if (e.key === 'Escape') { e.preventDefault(); finish(null); return; }
       if (e.key !== 'Enter') return;
@@ -59,7 +64,7 @@ export function promptPresetName(
         return;
       }
       finish(name);
-    });
+    };
     input.addEventListener('keyup', (e) => e.stopPropagation());
 
     document.body.appendChild(box);

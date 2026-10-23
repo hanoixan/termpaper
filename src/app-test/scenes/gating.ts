@@ -33,6 +33,12 @@ const tryInvoke = (cmd, args) => new Promise((resolve) => {
     .then(() => 'answered', (e) => 'refused: ' + e.name);
   out.runId = await tryInvoke('run_id', {});
   out.store = await tryInvoke('selftest_store', { key: 'frame-reached', value: 'yes' });
+  // The log command, as any: on Windows the frame has Tauri's script, but its policy refuses the IPC
+  // protocol and WebView2 delivers no message from a frame, so the call never reaches Rust, and the
+  // command's own check (frontend_log.rs caller_allowed, unit-tested there) is not what stops it here.
+  out.log = await tryInvoke('log', { level: 'warn', source: 'frame', message: 'frame-reached-log' });
+  out.logFetch = await fetch('http://ipc.localhost/log', { method: 'POST', body: JSON.stringify({ level: 'warn', source: 'frame', message: 'frame-reached-log' }), headers: { 'Content-Type': 'application/json', 'Tauri-Callback': '1', 'Tauri-Error': '2' } })
+    .then(() => 'answered', (e) => 'refused: ' + e.name);
   try { out.popup = window.open('http://tauri.localhost/index.html?shell=cmd.exe') ? 'opened' : 'refused'; } catch (e) { out.popup = 'threw ' + e.name; }
   try { window.top.location.href = 'http://tauri.localhost/index.html?shell=cmd.exe'; out.topNav = 'tried'; } catch (e) { out.topNav = 'threw ' + e.name; }
   document.body.dataset.result = JSON.stringify(out);
@@ -65,15 +71,18 @@ export async function frameCannotInvoke(_ctx: Ctx): Promise<SceneResult> {
   const result = await c.step('the frame reports its attempts', () =>
     until(() => frameEval<string>('frame-probe', 'document.body && document.body.dataset.result || null'), 'the report of the frame', 15000, 200));
   if (result) {
-    const r = JSON.parse(result) as Record<'top' | 'fetch' | 'runId' | 'store' | 'popup', string>;
+    const r = JSON.parse(result) as Record<'top' | 'fetch' | 'runId' | 'store' | 'log' | 'logFetch' | 'popup', string>;
     c.note(`frame saw ${result}`);
     c.ok(r.top.startsWith('blocked'), 'the frame can read the globals of the app window');
     c.ok(r.fetch.startsWith('refused'), 'the frame reached the IPC protocol');
     c.ok(!r.runId.startsWith('answered'), `an app command answered the frame (${r.runId})`);
     c.ok(!r.store.startsWith('answered'), `a self-test command answered the frame (${r.store})`);
+    c.ok(!r.log.startsWith('answered') && r.logFetch.startsWith('refused'), `the log command answered the frame (${r.log}, ${r.logFetch})`);
     c.ok(r.popup !== 'opened', 'the frame opened a window');
   }
   const reached = await invoke<string | null>('selftest_store', { key: 'frame-reached' });
+  const { text } = await invoke<{ text: string }>('selftest_log', { from: 0 });
+  c.ok(!text.includes('frame-reached-log'), 'the frame wrote to the app log');
   c.ok(reached === 'no', `a self-test command ran from the frame (store says ${reached})`);
   // The frame's own navigation to the app's page, with ?shell=: refused, and no program starts.
   await new Promise((r) => setTimeout(r, ESCAPE_WOULD_RUN_MS));

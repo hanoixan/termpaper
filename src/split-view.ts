@@ -40,6 +40,7 @@ import { arrowToDirection, PaneNavigator } from './pane-navigator';
 import type { NavigationDirection } from './pane-navigator';
 import { hidePaneMenu, showPaneMenu } from './pane-menu';
 import { nth } from './bounds';
+import { warnWith } from './log';
 
 /**
  * A divider's thickness in px: `.split-divider`'s flex basis in the CSS (tests/divider-width.test.ts).
@@ -426,7 +427,7 @@ export class SplitViewTree {
     // Wire terminal input/resize
     terminal.onData((data) => {
       if (opts.failed) {
-        if (isEnter(data)) withLeaf((leaf) => void this.startDefaultShell(leaf), undefined);
+        if (isEnter(data)) withLeaf((leaf) => { this.startDefaultShell(leaf).catch(warnWith('split', 'Could not start a shell:')); }, undefined);
         return;
       }
       send(data);
@@ -748,7 +749,7 @@ export class SplitViewTree {
       }
       // Closed while the shell started: it has no pane.
       if (!this.getAllLeaves().includes(placeholder)) {
-        invoke('close_session', { sessionId }).catch(() => {});
+        invoke('close_session', { sessionId }).catch(warnWith('session', 'close_session failed:'));
         return;
       }
       const history = paneHistory(placeholder);
@@ -930,12 +931,12 @@ export class SplitViewTree {
       // Check for chord splits
       if (this._heldArrows.has('ArrowLeft') && this._heldArrows.has('ArrowRight')) {
         this._heldArrows.clear();
-        this.requestSplit(leaf, 'horizontal');
+        this.requestSplit(leaf, 'horizontal').catch(warnWith('split', 'Could not split the pane:'));
         return true;
       }
       if (this._heldArrows.has('ArrowUp') && this._heldArrows.has('ArrowDown')) {
         this._heldArrows.clear();
-        this.requestSplit(leaf, 'vertical');
+        this.requestSplit(leaf, 'vertical').catch(warnWith('split', 'Could not split the pane:'));
         return true;
       }
 
@@ -1087,7 +1088,7 @@ export class SplitViewTree {
       menu.item('Paste', () => {
         navigator.clipboard.readText().then((text) => {
           if (text) leaf.terminal.paste(text);
-        }).catch(() => {});
+        }).catch(warnWith('clipboard', 'Could not paste:'));
       });
       menu.item('Select All', () => {
         leaf.terminal.selectAll();
@@ -1096,8 +1097,8 @@ export class SplitViewTree {
       menu.divider();
 
       // Split actions
-      menu.item('New H Split', () => this.requestSplit(leaf, 'horizontal'));
-      menu.item('New V Split', () => this.requestSplit(leaf, 'vertical'));
+      menu.item('New H Split', () => { this.requestSplit(leaf, 'horizontal').catch(warnWith('split', 'Could not split the pane:')); });
+      menu.item('New V Split', () => { this.requestSplit(leaf, 'vertical').catch(warnWith('split', 'Could not split the pane:')); });
 
       // Remove view (only if not the sole leaf)
       if (this._root !== leaf || leaf.parent !== null) {
@@ -1109,7 +1110,7 @@ export class SplitViewTree {
       // Mute Window Audio: a section of its own, directly above "Pane Settings" (spec 4.4).
       appendAudioSection(menu.element, getWindowAudio(), hidePaneMenu);
 
-      menu.item('Pane Settings\u2026', () => openPaneConfig(leaf));
+      menu.item('Pane Settings\u2026', () => { openPaneConfig(leaf).catch(warnWith('split', 'Could not open the pane settings:')); });
       if (this.onSaveTemplate) {
         const save = this.onSaveTemplate;
         menu.item('Save Tab as Template\u2026', () => save(x, y));
@@ -1214,7 +1215,7 @@ export class SplitViewTree {
   }
 
   private disposeLeaf(leaf: ViewLeaf): void {
-    invoke('close_session', { sessionId: leaf.sessionId }).catch(() => {});
+    invoke('close_session', { sessionId: leaf.sessionId }).catch(warnWith('session', 'close_session failed:'));
     disposeLeafParts(leaf);
     this.callbacks.onLeafRemoved(leaf);
   }

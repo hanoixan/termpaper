@@ -88,6 +88,11 @@ export function encodeBase64Utf8(textValue: string): string {
   return btoa(bin);
 }
 
+/** A payload past a limit of RFC 3.5. Logged by its name alone (src/log.ts errorKind), as any failure a program's data causes. */
+class TooLargeError extends Error {
+  override name = 'TooLargeError';
+}
+
 /** How much compressed input the inflater gets at a time: at most ~1032x this (deflate's best ratio)
  * comes out of one slice, so the cap is checked at least every ~16 MiB of output. */
 const GUNZIP_SLICE = 16 * 1024;
@@ -115,8 +120,9 @@ export async function gunzip(bytes: Uint8Array, limit: number): Promise<Uint8Arr
     const { done, value } = await reader.read();
     if (done) break;
     if (total + value.length > limit) {
+      // The stream is dropped either way: a failure to cancel it changes nothing.
       reader.cancel().catch(() => {});
-      throw new Error(`decompressed payload too large (over ${limit} bytes)`);
+      throw new TooLargeError(`decompressed payload too large (over ${limit} bytes)`);
     }
     if (total + value.length > out.length) {
       const grown = new Uint8Array(Math.min(limit, Math.max(total + value.length, out.length * 2)));

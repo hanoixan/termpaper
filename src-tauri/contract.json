@@ -70,6 +70,7 @@
       "list_monospace_fonts",
       "read_settings",
       "write_settings",
+      "set_aside_settings",
       "pick_image_file",
       "read_image_base64",
       "get_launch_args",
@@ -83,7 +84,8 @@
       "read_config",
       "write_config",
       "delete_config",
-      "list_config"
+      "list_config",
+      "log"
     ],
     "selfTest": [
       "selftest_cdp",

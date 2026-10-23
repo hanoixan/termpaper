@@ -16,6 +16,7 @@ import { promptPresetName, renderSavedItems } from './preset-ui';
 import { dropOldCarries } from './old-carries';
 import { configureWindows } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
+import { log, warnWith } from './log';
 
 async function main() {
   // The app's page loaded inside a frame (a page navigating itself here) does nothing at all.
@@ -28,7 +29,7 @@ async function main() {
   suppressBrowserMenus(document);
 
   // First: after a reload, the sessions of the page before this one end (they have no pane now).
-  await invoke('window_ready').catch((e) => console.warn('[STARTUP] window_ready:', e));
+  await invoke('window_ready').catch((e) => log.warn('startup', 'window_ready failed:', e));
   const launch = await invoke<{ selfTest: string | null; webviewDataDir: string | null }>('get_launch_args');
   // Every window this one opens: in the run's profile, and in a self-test run unfocused.
   configureWindows(launch);
@@ -43,13 +44,13 @@ async function main() {
   try {
     dropOldCarries(localStorage);
   } catch (e) {
-    console.warn('[STARTUP] Could not drop old torn-off tab state:', e);
+    log.warn('startup', 'Could not drop old torn-off tab state:', e);
   }
 
   // Load settings before creating tabs
   await loadSettings();
   // Window audio (spec 4.4): mute per the setting, and hear when the window plays audio.
-  getWindowAudio().start(getSettings().windowAudioStartsMuted).catch((err) => console.warn('[audio] start', err));
+  getWindowAudio().start(getSettings().windowAudioStartsMuted).catch((err) => log.warn('audio', 'Could not start watching the window\'s audio:', err));
 
   const tabManager = new TabManager(root, tabBar);
 
@@ -103,31 +104,28 @@ async function main() {
   // Window controls
   const win = getCurrentWindow();
 
+  const toggleMaximized = async () => {
+    if (await win.isMaximized()) await win.unmaximize();
+    else await win.maximize();
+  };
+
   document.getElementById('btn-minimize')?.addEventListener('click', () => {
-    win.minimize();
+    win.minimize().catch(warnWith('window', 'minimize failed:'));
   });
 
-  document.getElementById('btn-maximize')?.addEventListener('click', async () => {
-    if (await win.isMaximized()) {
-      win.unmaximize();
-    } else {
-      win.maximize();
-    }
+  document.getElementById('btn-maximize')?.addEventListener('click', () => {
+    toggleMaximized().catch(warnWith('window', 'maximize failed:'));
   });
 
   document.getElementById('btn-close')?.addEventListener('click', () => {
-    win.close();
+    win.close().catch(warnWith('window', 'close failed:'));
   });
 
   // Alt+F11: toggle maximized
-  document.addEventListener('keydown', async (e) => {
+  document.addEventListener('keydown', (e) => {
     if (e.key === 'F11' && e.altKey) {
       e.preventDefault();
-      if (await win.isMaximized()) {
-        win.unmaximize();
-      } else {
-        win.maximize();
-      }
+      toggleMaximized().catch(warnWith('window', 'maximize failed:'));
     }
   });
 
@@ -140,9 +138,9 @@ async function main() {
   const refreshPresets = async () => {
     if (!dropdown) return;
     renderSavedItems(dropdown, 'preset', await listPresets(), (name) => {
-      openPresetWindow(name).catch((e) => console.warn('[PRESET] Open failed:', e));
+      openPresetWindow(name).catch((e) => log.warn('preset', 'Could not open a preset:', e));
     }, (name) => {
-      deletePreset(name).then(refreshPresets);
+      deletePreset(name).then(refreshPresets).catch(warnWith('preset', 'Could not delete a preset:'));
     });
   };
   // Templates: one tab each, listed for both buttons; + adds the tab here, [+] opens it in a new window.
@@ -150,31 +148,35 @@ async function main() {
     if (!dropdown) return;
     renderSavedItems(dropdown, 'template', await listTemplates(), (name) => {
       const opened = dropdown.dataset.mode === 'window' ? openTemplateWindow(name) : openTemplateTab(name, tabManager);
-      Promise.resolve(opened).catch((e) => console.warn('[TEMPLATE] Open failed:', e));
+      Promise.resolve(opened).catch((e) => log.warn('template', 'Could not open a template:', e));
     }, (name) => {
-      deleteTemplate(name).then(refreshTemplates);
+      deleteTemplate(name).then(refreshTemplates).catch(warnWith('template', 'Could not delete a template:'));
     });
   };
-  tabManager.onSaveTemplateRequested = async (x, y, layout) => {
-    const name = await promptPresetName(x, y, templateExists, 'Template name');
-    if (name) {
-      await saveTemplate(name, layout).catch((e) => console.warn('[TEMPLATE] Save failed:', e));
-      await refreshTemplates();
-    }
+  tabManager.onSaveTemplateRequested = (x, y, layout) => {
+    (async () => {
+      const name = await promptPresetName(x, y, templateExists, 'Template name');
+      if (name) {
+        await saveTemplate(name, layout);
+        await refreshTemplates();
+      }
+    })().catch(warnWith('template', 'Could not save a template:'));
   };
-  tabManager.onSavePresetRequested = async (x, y) => {
-    const name = await promptPresetName(x, y, presetExists);
-    if (name) {
-      await savePreset(name, tabManager).catch((e) => console.warn('[PRESET] Save failed:', e));
-      await refreshPresets();
-    }
+  tabManager.onSavePresetRequested = (x, y) => {
+    (async () => {
+      const name = await promptPresetName(x, y, presetExists);
+      if (name) {
+        await savePreset(name, tabManager);
+        await refreshPresets();
+      }
+    })().catch(warnWith('preset', 'Could not save a preset:'));
   };
 
   // settings.json, presets/ or templates/ changed on disk: by hand, or from another window.
   await listen<{ kind: string }>('config-changed', (event) => {
-    if (event.payload.kind === 'settings') reloadSettings();
-    else if (event.payload.kind === 'presets') refreshPresets();
-    else if (event.payload.kind === 'templates') refreshTemplates();
+    if (event.payload.kind === 'settings') reloadSettings().catch(warnWith('settings', 'Could not read the settings again:'));
+    else if (event.payload.kind === 'presets') refreshPresets().catch(warnWith('preset', 'Could not list the presets:'));
+    else if (event.payload.kind === 'templates') refreshTemplates().catch(warnWith('template', 'Could not list the templates:'));
   });
 
   if (newTabBtn && newWindowBtn && dropdown) {
@@ -185,9 +187,9 @@ async function main() {
       item.addEventListener('click', () => {
         dropdown.classList.remove('open');
         if (dropdown.dataset.mode === 'window') {
-          tabManager.createWindow(shell.path, shell.name);
+          tabManager.createWindow(shell.path, shell.name).catch(warnWith('tab', 'Could not open a window:'));
         } else {
-          tabManager.createTab(shell.path, shell.name);
+          tabManager.createTab(shell.path, shell.name).catch(warnWith('tab', 'Could not open a tab:'));
         }
       });
       dropdown.appendChild(item);
@@ -218,15 +220,7 @@ async function main() {
   // Cross-window drag hover — show placeholder in target window's tab bar
   let dragCache: { scaleFactor: number; posX: number; posY: number } | null = null;
 
-  await listen<{
-    tabId: string;
-    shellName: string;
-    screenX: number;
-    screenY: number;
-    sourceLabel: string;
-  }>('tab-drag-hover', async (event) => {
-    const { screenX, screenY, sourceLabel } = event.payload;
-
+  const showDropPlaceholder = async ({ screenX, screenY, sourceLabel }: { screenX: number; screenY: number; sourceLabel: string }) => {
     // Don't show placeholder in source window
     if (sourceLabel === win.label) return;
 
@@ -252,6 +246,15 @@ async function main() {
     } else {
       tabManager.hideExternalDropPlaceholder();
     }
+  };
+  await listen<{
+    tabId: string;
+    shellName: string;
+    screenX: number;
+    screenY: number;
+    sourceLabel: string;
+  }>('tab-drag-hover', (event) => {
+    showDropPlaceholder(event.payload).catch(warnWith('tab', 'Could not show where a dragged tab would go:'));
   });
 
   await listen<{ sourceLabel: string }>('tab-drag-end', (event) => {
@@ -260,16 +263,8 @@ async function main() {
     tabManager.hideExternalDropPlaceholder();
   });
 
-  // Listen for tab-drop events from other windows (cross-window tab merging)
-  await listen<{
-    token: string;
-    shellName: string;
-    screenX: number;
-    screenY: number;
-    sourceLabel: string;
-  }>('tab-drop', async (event) => {
-    const { token, screenX, screenY, sourceLabel } = event.payload;
-
+  // Tab-drop events from other windows (cross-window tab merging)
+  const takeDroppedTab = async ({ token, screenX, screenY, sourceLabel }: { token: string; screenX: number; screenY: number; sourceLabel: string }) => {
     // Don't adopt our own drop
     if (sourceLabel === win.label) return;
 
@@ -289,18 +284,27 @@ async function main() {
       dragCache = null;
       // Windows overlapping where it was dropped all try: the first to claim it takes it.
       const payload = await tabManager.claimTab(token).catch((e) => {
-        console.warn('[TAB] Could not claim the dropped tab:', e);
+        log.warn('tab', 'Could not claim the dropped tab:', e);
         return null;
       });
       if (!payload) return;
       await emit('tab-drop-accepted', { token });
       tabManager.openCarriedTab(payload, dropIndex);
     }
+  };
+  await listen<{
+    token: string;
+    shellName: string;
+    screenX: number;
+    screenY: number;
+    sourceLabel: string;
+  }>('tab-drop', (event) => {
+    takeDroppedTab(event.payload).catch(warnWith('tab', 'Could not take a dropped tab:'));
   });
 
   // Listen for new-tab-requested events (single-instance "New Tab" spawn behavior)
   await listen<{ shell: string | null }>('new-tab-requested', (event) => {
-    tabManager.createTab(event.payload.shell, event.payload.shell ?? 'Terminal');
+    tabManager.createTab(event.payload.shell, event.payload.shell ?? 'Terminal').catch(warnWith('tab', 'Could not open a tab:'));
   });
 
   // What this window opens with: a torn-off tab (claim), a shell from [+] or
@@ -352,7 +356,7 @@ async function main() {
       }
     }
   } catch (e) {
-    console.warn('[STARTUP] Could not open the saved layout:', e);
+    log.warn('startup', 'Could not open the saved layout:', e);
   }
   if (!opened && tabManager.tabCount === 0) {
     const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
@@ -363,8 +367,8 @@ async function main() {
     // Every window of the run can be read by the suite; the main window runs it.
     const { installProbe, runAppSuite } = await import('./app-test/index');
     await installProbe(tabManager);
-    if (win.label === 'main') void runAppSuite(tabManager);
+    if (win.label === 'main') runAppSuite(tabManager).catch((e) => log.error('self-test', 'the app suite failed:', e));
   }
 }
 
-main();
+main().catch((e) => log.error('startup', 'the window did not start:', e));
