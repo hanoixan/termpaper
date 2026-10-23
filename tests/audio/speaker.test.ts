@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { iconPlace, SpeakerIcon } from '../../src/audio/speaker';
+import { loadAppStyles } from '../fixtures/app-styles';
 
 const viewport = { left: 0, top: 0, right: 800, bottom: 600 };
 
@@ -21,11 +22,14 @@ describe('iconPlace (spec 4.4)', () => {
 
 describe('SpeakerIcon', () => {
   it('is opaque for 5 seconds after a blocked attempt, then half, and lets clicks through', () => {
+    loadAppStyles();
     const icon = new SpeakerIcon();
     icon.bump(1000);
     icon.place({ left: 10, top: 20, right: 34, bottom: 44 }, 5999);
     const s = icon.element.style;
-    expect([s.display, s.left, s.top, s.opacity, s.pointerEvents]).toEqual(['block', '10px', '20px', '1', 'none']);
+    expect([s.display, s.left, s.top, s.opacity]).toEqual(['block', '10px', '20px', '1']);
+    // Clicks pass through it to the page (its stylesheet's pointer-events: none).
+    expect(getComputedStyle(icon.element).pointerEvents).toBe('none');
     icon.place({ left: 10, top: 20, right: 34, bottom: 44 }, 6000);
     expect(s.opacity).toBe('0.5');
     icon.place(null, 6000);

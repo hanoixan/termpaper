@@ -396,10 +396,10 @@ describe('keyboard focus (RFC 9.11, spec 3.3)', () => {
     t.fire('pointerup', 33, 45);
     expect(t.host.focus).toHaveBeenCalledWith(t.a);
     expect(t.router.focusedCanvas).toBe(t.a);
-    expect(t.screen.style.outline).not.toBe('');
+    expect(t.screen.classList.contains('termpaper-page-focused')).toBe(true);
     t.fire('pointerdown', 5, 5);
     expect(t.router.focusedCanvas).toBeNull();
-    expect(t.screen.style.outline).toBe('');
+    expect(t.screen.classList.contains('termpaper-page-focused')).toBe(false);
   });
 
   it('a press in a gap left by fit ends the page\'s focus and gives the keyboard back to the terminal', () => {
@@ -413,16 +413,16 @@ describe('keyboard focus (RFC 9.11, spec 3.3)', () => {
     const gap = t.fire('pointerdown', 5, 85); // consumed, so xterm does not take the keyboard itself
     expect(gap.defaultPrevented).toBe(true);
     expect(t.router.focusedCanvas?.id ?? null).toBeNull(); // an id: a failing match must not print the record's frame
-    expect(t.screen.style.outline).toBe('');
+    expect(t.screen.classList.contains('termpaper-page-focused')).toBe(false);
     expect(t.terminal.focus).toHaveBeenCalledTimes(1);
   });
 
   it('a router disposed while a page has the keyboard takes the pane\'s outline off', () => {
     const t = focusSetup();
     t.fire('pointerdown', 33, 45, { buttons: 1 });
-    expect(t.screen.style.outline).not.toBe('');
+    expect(t.screen.classList.contains('termpaper-page-focused')).toBe(true);
     t.router.dispose();
-    expect(t.screen.style.outline).toBe('');
+    expect(t.screen.classList.contains('termpaper-page-focused')).toBe(false);
     expect(t.router.focusedCanvas).toBeNull();
   });
 
@@ -442,7 +442,7 @@ describe('keyboard focus (RFC 9.11, spec 3.3)', () => {
     t.a.state = 'frozen';
     t.router.canvasFrozen(t.a);
     expect(t.terminal.focus).toHaveBeenCalledTimes(1);
-    expect(t.screen.style.outline).toBe('');
+    expect(t.screen.classList.contains('termpaper-page-focused')).toBe(false);
   });
 
   it('focus moving to another pane ends it, without taking the keyboard back', () => {
@@ -486,7 +486,7 @@ describe('keyboard focus (RFC 9.11, spec 3.3)', () => {
       expect(t.router.focusedCanvas).toBe(t.a);
       report(false);
       expect(t.router.focusedCanvas).toBeNull();
-      expect(t.screen.style.outline).toBe('');
+      expect(t.screen.classList.contains('termpaper-page-focused')).toBe(false);
       expect(blur).toHaveBeenCalled();
       expect(observers[0].disconnected).toBe(true);
       expect(t.terminal.focus).not.toHaveBeenCalled();
@@ -647,7 +647,7 @@ describe('attachCanvasMode', () => {
     expect(a.page).toBe(pages[1]);
     expect(pages[1].focused).toBe(1);
     expect(mode.router!.focusedCanvas).toBe(a);
-    expect(screen.style.outline).not.toBe('');
+    expect(screen.classList.contains('termpaper-page-focused')).toBe(true);
     pages[0].iframe.dispatchEvent(new FocusEvent('blur')); // the old frame's blur no longer counts
     expect(mode.router!.focusedCanvas).toBe(a);
     fire('pointerdown');

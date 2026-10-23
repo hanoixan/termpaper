@@ -110,3 +110,52 @@
   pointer-events: none;
   z-index: 14;
 }
+
+/* A pane's terminal and its line feed content, one column (segment-manager.ts). */
+.segment-root { display: flex; flex-direction: column; overflow-y: hidden; }
+.term-segment.active { flex: 1; min-height: 0; }
+
+/* A line feed content item over the rows its program reserved: its frame (or the still it froze to), the
+   shield over a frame without the keyboard, and its maximize and close buttons, shown while hovered. */
+.termpaper-content-item { position: absolute; left: 0; width: 100%; overflow: hidden; }
+.termpaper-content-frame { width: 100%; height: 100%; border: none; display: block; }
+[data-termpaper-shield] { position: absolute; inset: 0; background: transparent; z-index: 0; }
+.termpaper-content-button {
+  position: absolute;
+  top: 2px;
+  width: 20px;
+  height: 20px;
+  z-index: 1;
+  background: var(--tp-content-button);
+  border: 1px solid var(--tp-content-button-border);
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.termpaper-content-item:hover > .termpaper-content-button { opacity: 1; }
+.termpaper-content-button svg { stroke: var(--tp-text); }
+.termpaper-maximize-toggle { right: 24px; }
+.termpaper-kill-toggle { right: 2px; }
+
+/* The pane's outline while one of its canvas pages has the keyboard (canvas/input.ts, spec 3.3). */
+.xterm-screen.termpaper-page-focused { outline: 1px solid var(--tp-page-focus); outline-offset: -1px; }
+
+/* A page's speaker icon (audio/speaker.ts, ICON_SIZE square): clicks pass through it to the page. */
+.termpaper-speaker {
+  position: fixed;
+  width: 24px;
+  height: 24px;
+  line-height: 24px;
+  text-align: center;
+  font-size: 15px;
+  border-radius: 50%;
+  background: var(--tp-speaker);
+  pointer-events: none;
+  z-index: 2147483647;
+  transition: opacity 0.3s;
+}

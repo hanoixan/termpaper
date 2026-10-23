@@ -4,6 +4,11 @@ import { expectFrameFocus } from '../src/frame-focus';
 import { createMockTerminal, createRoot } from './protocol/mock-terminal';
 import { Terminal as HeadlessTerminal } from '@xterm/headless';
 import cls from './fixtures/conpty-cmd-cls.json';
+import { appStylesheet, loadAppStyles } from './fixtures/app-styles';
+
+// The content's look is the app's stylesheets' (src/styles/panes.css).
+loadAppStyles();
+const computed = (el: Element) => getComputedStyle(el);
 
 describe('SegmentManager', () => {
   let root: HTMLElement;
@@ -65,7 +70,7 @@ describe('SegmentManager', () => {
     const screen = root.querySelector('.xterm-screen')!;
     const wrapper = screen.querySelector('div');
     expect(wrapper).toBeTruthy();
-    expect(wrapper!.style.position).toBe('absolute');
+    expect(computed(wrapper!).position).toBe('absolute');
     expect(wrapper!.style.height).toBe(`${5 * 17}px`);
     expect(wrapper!.style.zIndex).toBe('10');
   });
@@ -77,9 +82,9 @@ describe('SegmentManager', () => {
     const screen = root.querySelector('.xterm-screen')!;
     const wrapper = screen.querySelector('div')!;
     expect(wrapper.contains(iframe)).toBe(true);
-    expect(iframe.style.width).toBe('100%');
-    expect(iframe.style.height).toBe('100%');
-    expect(iframe.style.display).toBe('block');
+    expect(computed(iframe).width).toBe('100%');
+    expect(computed(iframe).height).toBe('100%');
+    expect(computed(iframe).display).toBe('block');
   });
 
   it('insertIframe positions wrapper based on marker line', () => {
@@ -145,7 +150,7 @@ describe('SegmentManager', () => {
     expect(manager.freezeTo('test-1', img)).toBe(true);
     const wrapper = root.querySelector('.xterm-screen')!.querySelector('div')!;
     expect([wrapper.contains(img), wrapper.contains(iframe)]).toEqual([true, false]);
-    expect([img.style.width, img.style.height]).toEqual(['100%', '100%']);
+    expect([computed(img).width, computed(img).height]).toEqual(['100%', '100%']);
     expect(manager.stillOf('test-1')).toBe('data:image/png;base64,QQ==');
     expect(manager.getVisibleIframesSorted()).toEqual([]);
     expect(manager.focusIframe('test-1')).toBe(false);
@@ -318,7 +323,7 @@ describe('SegmentManager', () => {
       const wrapper = screen.querySelector('div')!;
       const btn = wrapper.querySelector<HTMLElement>('button.termpaper-maximize-toggle');
       expect(btn).toBeTruthy();
-      expect(btn!.style.position).toBe('absolute');
+      expect(computed(btn!).position).toBe('absolute');
     });
 
     it('toggle button is hidden by default and shown on hover', () => {
@@ -328,13 +333,10 @@ describe('SegmentManager', () => {
       const screen = root.querySelector('.xterm-screen')!;
       const wrapper = screen.querySelector('div')!;
       const btn = wrapper.querySelector('button.termpaper-maximize-toggle') as HTMLButtonElement;
-      expect(btn.style.opacity).toBe('0');
-
-      wrapper.dispatchEvent(new Event('mouseenter'));
-      expect(btn.style.opacity).toBe('1');
-
-      wrapper.dispatchEvent(new Event('mouseleave'));
-      expect(btn.style.opacity).toBe('0');
+      expect(computed(btn).opacity).toBe('0');
+      // Shown while the item is hovered (jsdom has no :hover; the app suite's uiSnapshots shoots it).
+      expect(wrapper.classList.contains('termpaper-content-item')).toBe(true);
+      expect(appStylesheet('panes.css')).toMatch(/\.termpaper-content-item:hover > \.termpaper-content-button \{ opacity: 1; \}/);
     });
 
     it('clicking toggle maximizes wrapper to fill viewport', () => {
@@ -348,8 +350,8 @@ describe('SegmentManager', () => {
       btn.click();
 
       expect(wrapper.style.top).toBe('0px');
-      expect(wrapper.style.left).toBe('0px');
-      expect(wrapper.style.width).toBe('100%');
+      expect(computed(wrapper).left).toMatch(/^0(px)?$/);
+      expect(computed(wrapper).width).toBe('100%');
       expect(wrapper.style.height).toBe(`${24 * 17}px`);
       expect(wrapper.style.zIndex).toBe('20');
     });
@@ -422,8 +424,8 @@ describe('SegmentManager', () => {
       const killBtn = wrapper.querySelector('button.termpaper-kill-toggle') as HTMLButtonElement;
       const chevronBtn = wrapper.querySelector('button.termpaper-maximize-toggle') as HTMLButtonElement;
       expect(killBtn).toBeTruthy();
-      expect(killBtn.style.right).toBe('2px');
-      expect(chevronBtn.style.right).toBe('24px');
+      expect(computed(killBtn).right).toBe('2px');
+      expect(computed(chevronBtn).right).toBe('24px');
     });
 
     it('kill button is hidden by default and shown on hover', () => {
@@ -433,13 +435,10 @@ describe('SegmentManager', () => {
       const screen = root.querySelector('.xterm-screen')!;
       const wrapper = screen.querySelector('div')!;
       const btn = wrapper.querySelector('button.termpaper-kill-toggle') as HTMLButtonElement;
-      expect(btn.style.opacity).toBe('0');
-
-      wrapper.dispatchEvent(new Event('mouseenter'));
-      expect(btn.style.opacity).toBe('1');
-
-      wrapper.dispatchEvent(new Event('mouseleave'));
-      expect(btn.style.opacity).toBe('0');
+      expect(computed(btn).opacity).toBe('0');
+      // Shown while the item is hovered (jsdom has no :hover; the app suite's uiSnapshots shoots it).
+      expect(wrapper.classList.contains('termpaper-content-item')).toBe(true);
+      expect(appStylesheet('panes.css')).toMatch(/\.termpaper-content-item:hover > \.termpaper-content-button \{ opacity: 1; \}/);
     });
 
     it('kill button always shows X icon', () => {

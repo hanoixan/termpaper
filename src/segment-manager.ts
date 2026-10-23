@@ -26,27 +26,10 @@ interface TrackedIframe {
   shield: HTMLElement | null;
 }
 
-const CHEVRON_UP = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>';
-const CHEVRON_DOWN = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
-const X_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#cdd6f4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
-
-const BUTTON_BASE_STYLE: Partial<CSSStyleDeclaration> = {
-  position: 'absolute',
-  top: '2px',
-  width: '20px',
-  height: '20px',
-  zIndex: '1',
-  background: 'rgba(30,30,46,0.7)',
-  border: '1px solid rgba(205,214,244,0.2)',
-  borderRadius: '4px',
-  cursor: 'pointer',
-  opacity: '0',
-  transition: 'opacity 0.15s',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: '0',
-};
+// Their stroke is the stylesheet's (.termpaper-content-button svg, src/styles/panes.css).
+const CHEVRON_UP = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>';
+const CHEVRON_DOWN = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+const X_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 
 /** Overlays line feed content frames on the rows their programs reserved. */
 export class SegmentManager {
@@ -63,14 +46,10 @@ export class SegmentManager {
 
   constructor(root: HTMLElement) {
     this.root = root;
-    this.root.style.display = 'flex';
-    this.root.style.flexDirection = 'column';
-    this.root.style.overflowY = 'hidden';
+    this.root.classList.add('segment-root');
 
     this.activeContainer = document.createElement('div');
     this.activeContainer.className = 'term-segment active';
-    this.activeContainer.style.flex = '1';
-    this.activeContainer.style.minHeight = '0';
     this.root.appendChild(this.activeContainer);
   }
 
@@ -152,17 +131,11 @@ export class SegmentManager {
     const rowHeight = this.getRowHeight();
 
     const wrapper = document.createElement('div');
-    wrapper.style.position = 'absolute';
-    wrapper.style.left = '0';
-    wrapper.style.width = '100%';
+    wrapper.className = 'termpaper-content-item';
     wrapper.style.height = `${rows * rowHeight}px`;
     wrapper.style.zIndex = '10';
-    wrapper.style.overflow = 'hidden';
 
-    iframe.style.width = '100%';
-    iframe.style.height = '100%';
-    iframe.style.border = 'none';
-    iframe.style.display = 'block';
+    iframe.classList.add('termpaper-content-frame');
     // A still carried from another window is placed as it is (restoreState).
     const frame = iframe instanceof HTMLIFrameElement ? iframe : null;
     // Heard only for focus the user gave it (a press, Alt+Up): a page focusing itself is turned back (RFC 11.3).
@@ -173,9 +146,8 @@ export class SegmentManager {
     if (shield) wrapper.appendChild(shield);
 
     const toggleButton = document.createElement('button');
-    toggleButton.className = 'termpaper-maximize-toggle';
+    toggleButton.className = 'termpaper-content-button termpaper-maximize-toggle';
     toggleButton.innerHTML = CHEVRON_UP;
-    Object.assign(toggleButton.style, BUTTON_BASE_STYLE, { right: '24px' });
     toggleButton.addEventListener('click', (e) => {
       e.stopPropagation();
       this.toggleMaximize(id);
@@ -184,23 +156,14 @@ export class SegmentManager {
     wrapper.appendChild(toggleButton);
 
     const killButton = document.createElement('button');
-    killButton.className = 'termpaper-kill-toggle';
+    killButton.className = 'termpaper-content-button termpaper-kill-toggle';
     killButton.innerHTML = X_ICON;
-    Object.assign(killButton.style, BUTTON_BASE_STYLE, { right: '2px' });
     killButton.addEventListener('click', (e) => {
       e.stopPropagation();
       this.dropped(id, 'closed');
     });
     wrapper.appendChild(killButton);
 
-    wrapper.addEventListener('mouseenter', () => {
-      toggleButton.style.opacity = '1';
-      killButton.style.opacity = '1';
-    });
-    wrapper.addEventListener('mouseleave', () => {
-      toggleButton.style.opacity = '0';
-      killButton.style.opacity = '0';
-    });
 
     screen.appendChild(wrapper);
 
@@ -216,8 +179,6 @@ export class SegmentManager {
       if (entry.maximized) {
         wrapper.style.display = 'block';
         wrapper.style.top = '0';
-        wrapper.style.left = '0';
-        wrapper.style.width = '100%';
         wrapper.style.height = `${this.terminal.rows * rowHeight}px`;
         wrapper.style.zIndex = '20';
         return;
@@ -401,7 +362,7 @@ export class SegmentManager {
   freezeTo(id: string, picture: HTMLElement): boolean {
     const entry = this.iframes.get(id);
     if (!entry || !entry.element) return false;
-    Object.assign(picture.style, { width: '100%', height: '100%', display: 'block' });
+    picture.classList.add('termpaper-content-frame');
     this.releaseFocus(entry);
     entry.wrapper.replaceChild(picture, entry.element);
     entry.shield?.remove(); // a still takes no input: presses on it select text as before
@@ -485,7 +446,6 @@ export class SegmentManager {
   private makeShield(id: string, frame: HTMLIFrameElement): HTMLElement {
     const shield = document.createElement('div');
     shield.dataset.termpaperShield = '';
-    Object.assign(shield.style, { position: 'absolute', inset: '0', background: 'transparent', zIndex: '0' });
     const press = (e: MouseEvent) => {
       if (e.button !== 0) return; // a right click opens the pane's menu as before
       // Neither xterm (a selection) nor the pane sees it: it is the content's.

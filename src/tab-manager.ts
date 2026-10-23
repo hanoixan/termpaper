@@ -18,6 +18,7 @@ import { carriedOptions, carryTab, liveSessions, parseTearOff } from './tear-off
 import type { TearOffPayload } from './tear-off';
 import type { PaneSession } from './failed-pane';
 import { TabFocusMode } from './tab-focus-mode';
+import { activityColour } from './activity';
 
 export { setNewDropdownMode } from './tab-focus-mode';
 export type { NewButtonMode } from './tab-focus-mode';
@@ -404,7 +405,7 @@ export class TabManager {
         }
         tab.activityEl.textContent = String.fromCharCode(0x2800 + tab.activityXor);
         tab.lastActivityTime = performance.now();
-        tab.activityEl.style.color = 'rgb(255,255,127)';
+        tab.activityEl.style.color = activityColour(0).colour;
         this.startActivityColorLoop();
       },
       onLeafHeld: (leaf) => this.routeHeld(leaf.sessionId),
@@ -925,13 +926,9 @@ export class TabManager {
       let anyActive = false;
       for (const [, tab] of this.tabs) {
         if (tab.lastActivityTime === 0) continue;
-        const elapsed = now - tab.lastActivityTime;
-        const t = Math.min(elapsed / 30000, 1);
-        const r = Math.round(255 - 128 * t);
-        const g = Math.round(255 - 128 * t);
-        const b = Math.round(127 + 23 * t);
-        tab.activityEl.style.color = `rgb(${r},${g},${b})`;
-        if (t < 1) anyActive = true;
+        const { colour, fading } = activityColour(now - tab.lastActivityTime);
+        tab.activityEl.style.color = colour;
+        if (fading) anyActive = true;
       }
       if (anyActive) {
         requestAnimationFrame(tick);
