@@ -74,7 +74,7 @@ describe('ScreenCapture (spec 2.3)', () => {
   });
 
   it('shows the window again when the capture fails or never answers (review focus 5)', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const failing = backend();
     failing.capture = vi.fn(async () => {
       document.documentElement.classList.add(CAPTURE_CLASS);
@@ -93,6 +93,8 @@ describe('ScreenCapture (spec 2.3)', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(await pending).toBeNull();
     expect(clean()).toBe(true);
+    // The failure is logged; the one that never answered is given up on quietly.
+    expect(warn).toHaveBeenCalledExactlyOnceWith('[freeze] capture_region failed:', new Error('DevTools error'));
   });
 
   it('pauses a frame off screen, and captures it once it is shown (spec 2.4)', async () => {
@@ -115,7 +117,7 @@ describe('ScreenCapture (spec 2.3)', () => {
   });
 
   it('fails, without capturing, when the pause fails, off-screen frames cannot be paused, or capture is unsupported', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const pauseFails = backend();
     pauseFails.pause = vi.fn(async () => { throw new Error('no session'); });
     expect(await new ScreenCapture(pauseFails, hooks(false)).capture(frameAt(0, 0), size)).toBeNull();
@@ -127,6 +129,7 @@ describe('ScreenCapture (spec 2.3)', () => {
     const noRust = backend();
     noRust.info = vi.fn(async () => { throw new Error('command capture_info not found'); });
     expect(await new ScreenCapture(noRust, hooks()).capture(frameAt(0, 0), size)).toBeNull();
+    expect(warn).toHaveBeenCalledWith('[freeze] pause_frame failed:', new Error('no session'));
   });
 
   it('fails when a frame shown again still cannot be captured whole, or has left the pane', async () => {

@@ -83,13 +83,14 @@ describe('a pane resizing', () => {
   });
 
   it('settles a failed resize, an exited pane\'s and a disposed one\'s', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     invoke.mockRejectedValue('Session not found: s1');
     const failing = paneResizer('s1', size);
     failing.request();
     const failed = failing.settled();
     await vi.advanceTimersByTimeAsync(RESIZE_DEBOUNCE_MS);
     await expect(failed).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledExactlyOnceWith('[RESIZE] resize_pty failed:', 'Session not found: s1');
     markExited('s4');
     const exited = paneResizer('s4', size);
     exited.request();
