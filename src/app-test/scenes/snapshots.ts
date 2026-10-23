@@ -248,9 +248,17 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     }
   };
   const tabBar = document.getElementById('titlebar-tabs')!;
-  const neutral = center(document.getElementById('titlebar-spacer')!);
-  const hover = async (at: Element | Point) => {
-    await w.input.moveTo(at instanceof Element ? center(at) : at, false);
+  const neutral = document.getElementById('titlebar-spacer')!;
+  /** The mouse over `el`, once the page has it there (a move it missed is made again, from a pixel off). */
+  const hover = async (el: Element) => {
+    const at = center(el);
+    for (let i = 0; i < 5; i++) {
+      await w.input.moveTo(i === 0 ? at : { x: at.x + 1, y: at.y }, false);
+      if (i > 0) await w.input.moveTo(at, false);
+      await frames(1);
+      if (el.matches(':hover')) return;
+    }
+    throw new Error(`the mouse did not get over ${el.tagName.toLowerCase()}.${el.className}`);
   };
 
   try {
@@ -271,12 +279,24 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await shot('divider-hover');
     const tabs = tabBar.querySelectorAll<HTMLElement>('.titlebar-tab');
     const tooltip = () => document.querySelector<HTMLElement>('.tab-tooltip:not([hidden])');
-    await hover(tabs[0]);
-    await until(tooltip, 'the tab tooltip', 5000, 50);
+    // A tab's tooltip, once it shows: the mouse moved onto the tab again if it did not (a move the page missed).
+    const hoverForTooltip = async (el: Element) => {
+      for (let i = 0; ; i++) {
+        await hover(el);
+        try {
+          return await until(tooltip, 'the tab tooltip', 2000, 50);
+        } catch (e) {
+          if (i === 2) throw e;
+          await hover(neutral);
+          await until(() => !tooltip(), 'the tooltip to go', 2000, 50);
+        }
+      }
+    };
+    await hoverForTooltip(tabs[0]);
     await shot('tab-hover-tooltip');
-    await hover(tabs[1].querySelector('.tab-close')!);
-    await sleep(100);
-    await until(tooltip, 'the tab tooltip', 5000, 50);
+    await hover(neutral);
+    await until(() => !tooltip(), 'the tooltip to go', 2000, 50);
+    await hoverForTooltip(tabs[1].querySelector('.tab-close')!);
     await shot('tab-close-hover');
     await hover(document.getElementById('btn-close')!);
     await until(() => !tooltip(), 'the tooltip to go', 5000, 50);
