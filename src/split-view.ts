@@ -5,19 +5,13 @@ import type { PaneRenderer } from './pane-renderer';
 import type { ITextureProvider } from './canvas/provider';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { SegmentManager } from './segment-manager';
-import { PaneProtocol, realClock } from './protocol/pane-protocol';
-import { terminalViewport } from './protocol/live-pages';
-import { freezeContent } from './freeze';
-import { LineFeedHandler } from './protocol/handlers/line-feed';
-import { attachCanvasMode, CanvasMode } from './canvas/attach';
-import { PaneMetrics, ptyPixelSize } from './protocol/metadata';
+import type { PaneProtocol } from './protocol/pane-protocol';
+import type { LineFeedHandler } from './protocol/handlers/line-feed';
+import type { CanvasMode } from './canvas/attach';
 import { SelectionCursor } from './selection-cursor';
-import { cellMetrics } from './cell-metrics';
-import { showConsentBar } from './consent-prompt';
-import { collapseAllowed, ON_WINDOWS, onPromptMark, RowCollapse, shellKind } from './collapse';
+import { ON_WINDOWS } from './collapse';
 import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
-import { parseOsc7, parseOsc9Cwd } from './cwd';
 import { normalizeSizes } from './layout';
 import { focusSizes } from './focus-size';
 import type { PathStep } from './focus-size';
@@ -30,18 +24,23 @@ import { openPaneConfig } from './pane-config';
 import { MiniSplit } from './mini-split';
 import { appendAudioSection } from './audio/menu';
 import { getWindowAudio } from './audio/window-audio';
-import { getAudioPages } from './audio/pages';
 import { focusedFrameOf } from './frame-focus';
 import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
 import { PaneInput, sessionInput } from './input-progress';
-import { markingParsed, startOutput } from './output-flow';
-import { INPUT_HOLD_MAX_MS, paneResizer } from './pane-resize';
-import type { OutputStream } from './output-flow';
+import { markingParsed, paneOutput } from './output-flow';
+import { INPUT_HOLD_MAX_MS } from './pane-resize';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 import { spawnSession } from './session';
 import type { PaneMeta } from './session';
 import { copySelection } from './clipboard';
+import { createPaneServices } from './pane-services';
+import { wireRectSelection, wireTitleHandlers, wireZoom } from './pane-wiring';
+import { arrowToDirection, PaneNavigator } from './pane-navigator';
+import type { NavigationDirection } from './pane-navigator';
+import { hidePaneMenu, showPaneMenu } from './pane-menu';
+
+export type { NavigationDirection } from './pane-navigator';
 
 /** A divider's thickness in px: `.split-divider`'s flex basis in the CSS (tests/divider-width.test.ts). */
 export const DIVIDER_PX = 4;
@@ -53,8 +52,6 @@ const MIN_PANE_SHARE = 0.05;
 const SIZE_EPSILON = 1e-9;
 /** A pane's initial command is typed once its shell's output has been quiet this long. */
 const INITIAL_COMMAND_QUIET_MS = 300;
-/** The pane menu keeps this far inside the window. */
-const MENU_MARGIN_PX = 4;
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -73,15 +70,13 @@ export interface ViewLeaf extends PaneMeta {
   lineFeed: LineFeedHandler;
   /** Canvas address mode in this pane (RFC 9). */
   canvas: CanvasMode;
-  /** Stops watching for device pixel ratio changes. */
-  disposeDprWatch: () => void;
-  processOutput: (data: Uint8Array) => void;
   container: HTMLElement;
   parent: SplitNode | null;
   tabTitle: string | null;
   windowTitle: string | null;
   selectionCursor: SelectionCursor;
-  titleDisposables: { dispose(): void }[];
+  /** Everything the pane holds in this window, released in order when it goes (`disposeLeafParts`). */
+  disposables: { dispose(): void }[];
   /** The pane's renderer (terminal.ts): WebGL kept alive across lost contexts, released in hidden tabs. */
   renderer: PaneRenderer<ITextureProvider>;
   /** Re-fit rows and columns after padding or font changes. */
@@ -108,8 +103,6 @@ export interface ViewLeaf extends PaneMeta {
    * (again, for a session taken back after a tear-off that did not happen).
    */
   startOutput(): void;
-  /** Take no more of it. */
-  stopOutput(): void;
 }
 
 /** How a new leaf starts: its id and configuration, and what to restore into it. */
@@ -210,44 +203,8 @@ export interface SplitViewCallbacks {
 }
 
 // ---------------------------------------------------------------------------
-// Context menu (single shared instance)
-// ---------------------------------------------------------------------------
-
-let contextMenu: HTMLElement | null = null;
-/** While the menu shows: what hides it (a click or a right click elsewhere, Escape). */
-let menuDismissal: AbortController | null = null;
-
-function getContextMenu(): HTMLElement {
-  if (contextMenu) return contextMenu;
-  contextMenu = document.createElement('div');
-  contextMenu.className = 'split-context-menu';
-  document.body.appendChild(contextMenu);
-  return contextMenu;
-}
-
-function hideContextMenu(): void {
-  if (contextMenu) contextMenu.style.display = 'none';
-  menuDismissal?.abort();
-  menuDismissal = null;
-}
-
-/** The menu shows: a click, another right click or Escape anywhere hides it. */
-function dismissContextMenuOnInput(): void {
-  if (menuDismissal) return;
-  menuDismissal = new AbortController();
-  const { signal } = menuDismissal;
-  document.addEventListener('click', hideContextMenu, { signal });
-  document.addEventListener('contextmenu', () => hideContextMenu(), { signal });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') hideContextMenu();
-  }, { signal });
-}
-
-// ---------------------------------------------------------------------------
 // SplitViewTree
 // ---------------------------------------------------------------------------
-
-export type NavigationDirection = 'up' | 'down' | 'left' | 'right';
 
 export class SplitViewTree {
   private rootContainer: HTMLElement;
@@ -259,6 +216,29 @@ export class SplitViewTree {
   private __focusedIframeId: string | null = null;
   /** What the tree listens with on the window and the document, until it is disposed. */
   private listening = new AbortController();
+  /** Where Alt+Arrow goes: panes' terminals and items, and past the tab's edge (see PaneNavigator). */
+  private navigator = new PaneNavigator<ViewLeaf>({
+    neighbor: (leaf, direction) => this.findNeighbor(leaf, direction),
+    focus: (leaf, item, entering) => {
+      if (item === null) {
+        this._focusedIframeId = null;
+        this._focusedLeaf = leaf;
+        leaf.terminal.focus();
+        return;
+      }
+      if (entering) {
+        this._focusedIframeId = null;
+        this._focusedLeaf = leaf;
+      }
+      this._focusedIframeId = item;
+      leaf.segmentManager.focusIframe(item);
+    },
+    edge: (direction) => {
+      // Leaving an item: none has the keyboard now.
+      if (this._focusedIframeId !== null) this._focusedIframeId = null;
+      this.onEdgeNavigation?.(direction);
+    },
+  });
 
   private get _focusedLeaf(): ViewLeaf | null { return this.__focusedLeaf; }
   private set _focusedLeaf(leaf: ViewLeaf | null) {
@@ -362,7 +342,6 @@ export class SplitViewTree {
   }
 
   createLeaf(sessionId: string, parentContainer: HTMLElement, shellPath: string | null = null, opts: LeafOptions = {}): ViewLeaf {
-    const self = this;
     if (opts.failed) markExited(sessionId);
     if (opts.exited) markExited(sessionId, opts.exited.code);
     const container = document.createElement('div');
@@ -381,18 +360,12 @@ export class SplitViewTree {
     const header = createPaneHeader();
     applyPaneHeaderSettings(header, getSettings());
     container.prepend(header.el);
-    const xtermContainer = segmentManager.getActiveContainer();
-    // We need a forward reference to leaf for the accelerator callback.
-    // leafRef is assigned after the leaf object is constructed below.
-    let leafRef: ViewLeaf | null = null;
     const hasBackgroundImage = !!getSettings().backgroundImagePath;
+    // The terminal's callbacks, as every other one below that takes the leaf, run once it is made.
     const { terminal, renderer, fit, holdFit } = createTerminal(
-      xtermContainer,
-      (e) => {
-        if (leafRef) return this.handleKeyAccelerator(e, leafRef);
-        return false;
-      },
-      () => leafRef ? leafRef.selectionCursor.getRectText() : null,
+      segmentManager.getActiveContainer(),
+      (e) => this.handleKeyAccelerator(e, leaf),
+      () => leaf.selectionCursor.getRectText(),
       computeTerminalTheme(),
       hasBackgroundImage,
       getSettings().terminalPadding,
@@ -407,77 +380,23 @@ export class SplitViewTree {
       requestAnimationFrame(() => applyViewportBackgrounds());
     }
 
-        const metrics = (): PaneMetrics => {
-          const cell = cellMetrics(terminal) ?? { width: 0, height: segmentManager.getRowHeight() };
-          const size = segmentManager.getWindowSize();
-          return {
-            rows: terminal.rows,
-            cols: terminal.cols,
-            cellWidth: cell.width,
-            cellHeight: cell.height,
-            dpr: window.devicePixelRatio || 1,
-            widthPx: size.widthPx,
-            heightPx: size.heightPx,
-          };
-        };
-
-        const protocol = new PaneProtocol(
-          {
-            writeTerminal: (data) => {
-              notePaneActivity(header, data);
-              self.callbacks.onLeafActivity(leafRef!, data);
-              terminal.write(data);
-              leafRef?.miniSplit.write(data);
-            },
-            writePty: (data) => send(data),
-            metrics,
-            requestFrame: (fn) => requestAnimationFrame(fn),
-            promptConsent: () => showConsentBar(container, (consent) => protocol.setConsent(consent)),
-            atStream: (fn) => terminal.write('', fn),
-            // A pane in a hidden tab, or a minimized window, shows none of its pages (RFC 3.8).
-            viewport: () => terminalViewport(terminal, () => container.isConnected && container.offsetWidth > 0 && !document.hidden),
-          },
-          realClock,
-          getSettings().alwaysAllowContent ? 'y' : 'p',
-        );
-        if (opts.consent) protocol.setConsent(opts.consent);
-        // Spec 3: rows l=r items leave, deleted at the next prompt mark where the pane's shell allows it.
-        const collapse = new RowCollapse(terminal, {
-          allowed: () => collapseAllowed(shellKind(leafRef ? leafRef.shellPath : shellPath, ON_WINDOWS)),
-          occupied: (line) => segmentManager.covers(line),
-        });
-        const lineFeed = new LineFeedHandler(segmentManager, protocol, getAudioPages(), {
-          collapse,
-          // Read at each freeze: changing the setting applies to the next item that ends.
-          freeze: (frame, size) => freezeContent(frame, size, getSettings().frozenContentCapture),
-        });
-        protocol.addHandler(lineFeed);
-        const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages(), collapse);
-        renderer.setTextureProvider(canvas.provider);
-        // Spec 1.3: a prompt mark ends the output-only scopes whose sc xterm has already parsed; then,
-        // after what those ends erase at the mark's place in the stream, the marked rows collapse (spec 3.2).
-        // If a draw run is open by then (one opened after the mark), RowCollapse deletes nothing and drops the marks.
-        const promptMarks = onPromptMark(terminal.parser, () => {
-          protocol.promptMark();
-          terminal.write('', () => collapse.promptMark());
-        });
-
-        // A burst of resizes (a divider or the window dragged) sends the pty its last size only.
-        const resizer = paneResizer(sessionId, () => ({ rows: terminal.rows, cols: terminal.cols, ...ptyPixelSize(metrics()) }));
-        const resizePty = () => resizer.request();
-
-        // Device pixel ratio changes (moving to another monitor, OS zoom).
-        const dprQuery = () => matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-        let dprList = dprQuery();
-        const onDprChange = () => {
-          dprList.removeEventListener('change', onDprChange);
-          dprList = dprQuery();
-          dprList.addEventListener('change', onDprChange);
-          resizePty();
-          protocol.resized();
-        };
-        dprList.addEventListener('change', onDprChange);
-
+    const services = createPaneServices({
+      sessionId,
+      terminal,
+      container,
+      segmentManager,
+      writeTerminal: (data) => {
+        notePaneActivity(header, data);
+        this.callbacks.onLeafActivity(leaf, data);
+        terminal.write(data);
+        leaf.miniSplit.write(data);
+      },
+      writePty: send,
+      shellPath: () => leaf.shellPath,
+      consent: opts.consent,
+    });
+    const { protocol, resizer } = services;
+    renderer.setTextureProvider(services.canvas.provider);
 
     // The pane's initial command is typed once the shell's startup output has
     // gone quiet, so it lands at the prompt rather than racing the shell.
@@ -498,14 +417,14 @@ export class SplitViewTree {
     // Wire terminal input/resize
     terminal.onData((data) => {
       if (opts.failed) {
-        if (isEnter(data) && leafRef) void this.startDefaultShell(leafRef);
+        if (isEnter(data)) void this.startDefaultShell(leaf);
         return;
       }
       send(data);
     });
 
     terminal.onResize(() => {
-      resizePty();
+      resizer.request();
       // ConPTY lays out what it echoes at the size it has: input it got before the new size would be
       // drawn for the old one, on rows xterm has already rewrapped (a command typed just after a window
       // narrowed landed a row or two off). So the pane's input waits until the size has reached ConPTY
@@ -516,36 +435,24 @@ export class SplitViewTree {
     });
 
     // The session's output, paced: acknowledged as xterm parses it (see output-flow.ts).
-    let stream: OutputStream | null = null;
-    /** Streams replaced by a newer one, still delivering what was on its way. */
-    const retired = new Set<OutputStream>();
-    const startOutputStream = () => {
-      // Taken back before its held mark came: what was on its way still arrives.
-      const previous = stream;
-      if (previous) {
-        previous.retire();
-        retired.add(previous);
-        void previous.ended.then(() => retired.delete(previous));
-      }
-      stream = startOutput(sessionId, markingParsed({
-        output: (data) => processOutput(data),
-        whenParsed: (fn) => protocol.afterFeed(fn),
-        foreground: (pgid) => protocol.foregroundChanged(pgid),
-        held: () => { if (leafRef) self.callbacks.onLeafHeld(leafRef); },
-        exit: (code) => { if (leafRef) self.callbacks.onLeafExit(leafRef, code); },
-      }, () => {
-        // Its saved history changes once xterm has the output in its buffer.
-        if (leafRef) leafRef.outputSinceSnapshot = true;
-      }), previous?.ended);
-    };
+    const output = paneOutput(sessionId, markingParsed({
+      output: (data) => processOutput(data),
+      whenParsed: (fn) => protocol.afterFeed(fn),
+      foreground: (pgid) => protocol.foregroundChanged(pgid),
+      held: () => this.callbacks.onLeafHeld(leaf),
+      exit: (code) => this.callbacks.onLeafExit(leaf, code),
+    }, () => {
+      // Its saved history changes once xterm has the output in its buffer.
+      leaf.outputSinceSnapshot = true;
+    }));
 
     const selectionCursor = new SelectionCursor(terminal, container);
     const miniSplit = new MiniSplit(terminal, container, serializer, {
       input: (data) => send(data),
-      onKey: (e) => (leafRef ? this.handleMiniSplitKey(e, leafRef) : false),
+      onKey: (e) => this.handleMiniSplitKey(e, leaf),
       onFocus: () => {
         this._focusedIframeId = null;
-        if (leafRef) this._focusedLeaf = leafRef;
+        this._focusedLeaf = leaf;
       },
     });
 
@@ -557,16 +464,14 @@ export class SplitViewTree {
       terminal,
       segmentManager,
       protocol,
-      lineFeed,
-      canvas,
-      disposeDprWatch: () => dprList.removeEventListener('change', onDprChange),
-      processOutput,
+      lineFeed: services.lineFeed,
+      canvas: services.canvas,
       container,
       parent: null,
       tabTitle: null,
       windowTitle: null,
       selectionCursor,
-      titleDisposables: [promptMarks, collapse, resizer, { dispose: () => listening.abort() }],
+      disposables: [],
       renderer,
       fit,
       fontOffset: 0,
@@ -579,64 +484,32 @@ export class SplitViewTree {
       header,
       miniSplit,
       input,
-      startOutput: startOutputStream,
-      stopOutput: () => {
-        stream?.dispose();
-        for (const s of retired) s.dispose();
-      },
+      startOutput: () => output.start(),
     };
 
-    leafRef = leaf;
     setPaneHeaderTitle(header, paneTitle(leaf));
-    const titleChanged = () => {
-      setPaneHeaderTitle(header, paneTitle(leaf));
-      this.callbacks.onLeafTitleChanged(leaf);
-    };
     header.el.addEventListener('mousedown', (e) => {
       if (e.button === 0) requestAnimationFrame(() => terminal.focus());
     });
+    const titleHandlers = wireTitleHandlers(leaf, () => {
+      setPaneHeaderTitle(header, paneTitle(leaf));
+      this.callbacks.onLeafTitleChanged(leaf);
+    });
 
-    // OSC 0: set both tab title and window title
-    leaf.titleDisposables.push(
-      terminal.parser.registerOscHandler(0, (data) => {
-        leaf.tabTitle = data || null;
-        leaf.windowTitle = data || null;
-        titleChanged();
-        return false;
-      }),
-    );
-
-    // OSC 1: set tab/icon title only
-    leaf.titleDisposables.push(
-      terminal.parser.registerOscHandler(1, (data) => {
-        leaf.tabTitle = data || null;
-        titleChanged();
-        return false;
-      }),
-    );
-
-    // OSC 2: set window title only
-    leaf.titleDisposables.push(
-      terminal.parser.registerOscHandler(2, (data) => {
-        leaf.windowTitle = data || null;
-        titleChanged();
-        return false;
-      }),
-    );
-
-    // Working directory reports: OSC 7 (file://host/path) and OSC 9;9 (path).
-    // The tab shows the folder when the shell set no title, so a change retitles it.
-    const setCwd = (cwd: string | null): boolean => {
-      if (cwd === null) return false;
-      if (cwd !== leaf.cwd) {
-        leaf.cwd = cwd;
-        titleChanged();
-      }
-      return true;
-    };
-    leaf.titleDisposables.push(
-      terminal.parser.registerOscHandler(7, (data) => (setCwd(parseOsc7(data)), false)),
-      terminal.parser.registerOscHandler(9, (data) => (setCwd(parseOsc9Cwd(data)), false)),
+    // Released in this order (disposeLeafParts): the protocol before the segment manager, whose frames
+    // its line feed handler removes through it; the terminal last.
+    leaf.disposables.push(
+      ...services.early,
+      { dispose: () => listening.abort() },
+      ...titleHandlers,
+      protocol,
+      services.dprWatch,
+      selectionCursor,
+      miniSplit,
+      input,
+      output,
+      segmentManager,
+      terminal,
     );
 
     // Bell handler
@@ -657,64 +530,16 @@ export class SplitViewTree {
       this._focusedIframeId = iframeId;
     };
 
-    // Context menu
-    // Ctrl+wheel zooms this pane's font: up is bigger, down is smaller.
-    container.addEventListener('wheel', (e) => {
-      if (!e.ctrlKey || e.deltaY === 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const { size, offset } = paneFontSize(getSettings().fontSize, leaf.fontOffset + (e.deltaY < 0 ? 1 : -1));
-      leaf.fontOffset = offset;
-      if (terminal.options.fontSize !== size) {
-        terminal.options.fontSize = size;
-        leaf.fit();
-        protocol.resized();
-      }
-    }, { passive: false, capture: true });
+    wireZoom(leaf);
 
+    // Context menu
     container.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
       this.showContextMenu(e.clientX, e.clientY, leaf);
     });
 
-    // Ctrl+drag rectangle selection: the document is listened to while the drag lasts.
-    let rectDrag: AbortController | null = null;
-    listening.signal.addEventListener('abort', () => rectDrag?.abort());
-
-    container.addEventListener('mousedown', (e) => {
-      if (!e.ctrlKey || e.altKey || e.shiftKey) return;
-      const dims = cellMetrics(terminal);
-      if (!dims) return;
-      const screen = container.querySelector('.xterm-screen');
-      if (!screen) return;
-      const rect = screen.getBoundingClientRect();
-      const col = Math.floor((e.clientX - rect.left) / dims.width);
-      const row = Math.floor((e.clientY - rect.top) / dims.height) + terminal.buffer.active.viewportY;
-      selectionCursor.startMouseRect(col, row);
-      e.preventDefault();
-      if (rectDrag) return;
-      rectDrag = new AbortController();
-      const { signal } = rectDrag;
-
-      document.addEventListener('mousemove', (e) => {
-        const dims = cellMetrics(terminal);
-        if (!dims) return;
-        const screen = container.querySelector('.xterm-screen');
-        if (!screen) return;
-        const rect = screen.getBoundingClientRect();
-        const buf = terminal.buffer.active;
-        const col = Math.max(0, Math.min(Math.floor((e.clientX - rect.left) / dims.width), terminal.cols - 1));
-        const row = Math.max(0, Math.min(Math.floor((e.clientY - rect.top) / dims.height) + buf.viewportY, buf.baseY + terminal.rows - 1));
-        selectionCursor.updateMouseRect(col, row);
-      }, { signal });
-
-      document.addEventListener('mouseup', () => {
-        rectDrag?.abort();
-        rectDrag = null;
-        selectionCursor.finishMouseRect();
-      }, { signal });
-    });
+    wireRectSelection(container, terminal, selectionCursor, listening.signal);
 
     if (this._root === null) {
       this._root = leaf;
@@ -1080,7 +905,7 @@ export class SplitViewTree {
 
     // Handle keyup: remove arrow from held set
     if (event.type === 'keyup') {
-      const dir = this.arrowToDirection(event.key);
+      const dir = arrowToDirection(event.key);
       if (dir) this._heldArrows.delete(event.key);
       return false;
     }
@@ -1091,7 +916,7 @@ export class SplitViewTree {
       return true;
     }
 
-    const dir = this.arrowToDirection(event.key);
+    const dir = arrowToDirection(event.key);
     if (!dir) return false;
 
     if (event.shiftKey) {
@@ -1112,41 +937,12 @@ export class SplitViewTree {
 
       // Alt+Shift+Arrow → resize
       this.resizeInDirection(leaf, dir);
-    } else {
+    } else if (dir === 'down' && leaf.miniSplit.isOpen) {
       // Alt+Down from a scrolled-back pane goes to its mini split.
-      if (dir === 'down' && leaf.miniSplit.isOpen) {
-        leaf.miniSplit.focus();
-        return true;
-      }
+      leaf.miniSplit.focus();
+    } else {
       // Alt+Arrow → navigate
-      if (dir === 'up') {
-        // Alt+Up from terminal: try to focus bottom-most visible iframe first
-        const visibleIframes = leaf.segmentManager.getVisibleIframesSorted();
-        if (visibleIframes.length > 0) {
-          const target = visibleIframes[visibleIframes.length - 1];
-          this._focusedIframeId = target.id;
-          leaf.segmentManager.focusIframe(target.id);
-          return true;
-        }
-      }
-      // Cross-pane navigation
-      const neighbor = this.findNeighbor(leaf, dir);
-      if (neighbor) {
-        this._focusedIframeId = null;
-        this._focusedLeaf = neighbor;
-        if (dir === 'down') {
-          // Entering from above: land on top-most iframe if any
-          const iframes = neighbor.segmentManager.getVisibleIframesSorted();
-          if (iframes.length > 0) {
-            this._focusedIframeId = iframes[0].id;
-            neighbor.segmentManager.focusIframe(iframes[0].id);
-            return true;
-          }
-        }
-        neighbor.terminal.focus();
-      } else if (this.onEdgeNavigation) {
-        this.onEdgeNavigation(dir);
-      }
+      this.navigator.move(leaf, null, dir);
     }
     return true;
   }
@@ -1168,7 +964,7 @@ export class SplitViewTree {
     }
     if (!ownerLeaf || !iframeId) return;
 
-    const dir = this.arrowToDirection(key);
+    const dir = arrowToDirection(key);
     if (!dir) return;
 
     if (shiftKey) {
@@ -1176,50 +972,7 @@ export class SplitViewTree {
       this.resizeInDirection(ownerLeaf, dir);
       return;
     }
-
-    const visibleIframes = ownerLeaf.segmentManager.getVisibleIframesSorted();
-    const currentIdx = visibleIframes.findIndex(f => f.id === iframeId);
-
-    if (dir === 'up') {
-      if (currentIdx > 0) {
-        // Focus iframe above
-        const target = visibleIframes[currentIdx - 1];
-        this._focusedIframeId = target.id;
-        ownerLeaf.segmentManager.focusIframe(target.id);
-      } else {
-        // At top-most iframe — navigate to pane above
-        this._focusedIframeId = null;
-        const neighbor = this.findNeighbor(ownerLeaf, 'up');
-        if (neighbor) {
-          this._focusedLeaf = neighbor;
-          neighbor.terminal.focus();
-        } else if (this.onEdgeNavigation) {
-          this.onEdgeNavigation('up');
-        }
-      }
-    } else if (dir === 'down') {
-      if (currentIdx < visibleIframes.length - 1) {
-        // Focus iframe below
-        const target = visibleIframes[currentIdx + 1];
-        this._focusedIframeId = target.id;
-        ownerLeaf.segmentManager.focusIframe(target.id);
-      } else {
-        // At bottom-most iframe — focus terminal
-        this._focusedIframeId = null;
-        this._focusedLeaf = ownerLeaf;
-        ownerLeaf.terminal.focus();
-      }
-    } else {
-      // Alt+Left/Right from iframe → cross-pane navigation
-      this._focusedIframeId = null;
-      const neighbor = this.findNeighbor(ownerLeaf, dir);
-      if (neighbor) {
-        this._focusedLeaf = neighbor;
-        neighbor.terminal.focus();
-      } else if (this.onEdgeNavigation) {
-        this.onEdgeNavigation(dir);
-      }
-    }
+    this.navigator.move(ownerLeaf, iframeId, dir);
   }
 
   public getAllLeaves(): ViewLeaf[] {
@@ -1313,98 +1066,51 @@ export class SplitViewTree {
     return this.findEdgeLeaf(node.children[0], axis, pickLast);
   }
 
-  private arrowToDirection(key: string): NavigationDirection | null {
-    switch (key) {
-      case 'ArrowUp': return 'up';
-      case 'ArrowDown': return 'down';
-      case 'ArrowLeft': return 'left';
-      case 'ArrowRight': return 'right';
-      default: return null;
-    }
-  }
-
   // -------------------------------------------------------------------------
   // Private helpers
   // -------------------------------------------------------------------------
 
   private showContextMenu(x: number, y: number, leaf: ViewLeaf): void {
-    const menu = getContextMenu();
-    menu.innerHTML = '';
-
-    const addItem = (label: string, action: () => void) => {
-      const item = document.createElement('div');
-      item.className = 'split-menu-item';
-      item.textContent = label;
-      item.addEventListener('click', (e) => {
-        e.stopPropagation();
-        hideContextMenu();
-        action();
+    showPaneMenu(x, y, (menu) => {
+      // Clipboard actions
+      menu.item('Copy', () => {
+        const rectText = leaf.selectionCursor.getRectText();
+        // A selection of blank cells (no text) copies nothing from here.
+        if (rectText !== null || leaf.terminal.getSelection()) copySelection(rectText, leaf.terminal);
       });
-      menu.appendChild(item);
-    };
+      menu.item('Paste', () => {
+        navigator.clipboard.readText().then((text) => {
+          if (text) leaf.terminal.paste(text);
+        }).catch(() => {});
+      });
+      menu.item('Select All', () => {
+        leaf.terminal.selectAll();
+      });
 
-    const addDivider = () => {
-      const hr = document.createElement('div');
-      hr.className = 'split-menu-divider';
-      menu.appendChild(hr);
-    };
+      menu.divider();
 
-    // Clipboard actions
-    addItem('Copy', () => {
-      const rectText = leaf.selectionCursor.getRectText();
-      // A selection of blank cells (no text) copies nothing from here.
-      if (rectText !== null || leaf.terminal.getSelection()) copySelection(rectText, leaf.terminal);
-    });
+      // Split actions
+      menu.item('New H Split', () => this.requestSplit(leaf, 'horizontal'));
+      menu.item('New V Split', () => this.requestSplit(leaf, 'vertical'));
 
-    addItem('Paste', () => {
-      navigator.clipboard.readText().then((text) => {
-        if (text) leaf.terminal.paste(text);
-      }).catch(() => {});
-    });
-
-    addItem('Select All', () => {
-      leaf.terminal.selectAll();
-    });
-
-    addDivider();
-
-    // Split actions
-    addItem('New H Split', () => this.requestSplit(leaf, 'horizontal'));
-    addItem('New V Split', () => this.requestSplit(leaf, 'vertical'));
-
-    // Remove view (only if not the sole leaf)
-    if (this._root !== leaf || leaf.parent !== null) {
-      addItem('Remove View', () => this.removeLeaf(leaf));
-    }
-
-    addDivider();
-
-    // Mute Window Audio: a section of its own, directly above "Pane Settings" (spec 4.4).
-    appendAudioSection(menu, getWindowAudio(), hideContextMenu);
-
-    addItem('Pane Settings\u2026', () => openPaneConfig(leaf));
-    if (this.onSaveTemplate) {
-      const save = this.onSaveTemplate;
-      addItem('Save Tab as Template\u2026', () => save(x, y));
-    }
-    if (this.onSavePreset) {
-      const save = this.onSavePreset;
-      addItem('Save Window as Preset\u2026', () => save(x, y));
-    }
-
-    menu.style.left = `${x}px`;
-    menu.style.top = `${y}px`;
-    menu.style.display = 'block';
-    dismissContextMenuOnInput();
-
-    // Clamp to viewport
-    requestAnimationFrame(() => {
-      const rect = menu.getBoundingClientRect();
-      if (rect.right > window.innerWidth) {
-        menu.style.left = `${window.innerWidth - rect.width - MENU_MARGIN_PX}px`;
+      // Remove view (only if not the sole leaf)
+      if (this._root !== leaf || leaf.parent !== null) {
+        menu.item('Remove View', () => this.removeLeaf(leaf));
       }
-      if (rect.bottom > window.innerHeight) {
-        menu.style.top = `${window.innerHeight - rect.height - MENU_MARGIN_PX}px`;
+
+      menu.divider();
+
+      // Mute Window Audio: a section of its own, directly above "Pane Settings" (spec 4.4).
+      appendAudioSection(menu.element, getWindowAudio(), hidePaneMenu);
+
+      menu.item('Pane Settings\u2026', () => openPaneConfig(leaf));
+      if (this.onSaveTemplate) {
+        const save = this.onSaveTemplate;
+        menu.item('Save Tab as Template\u2026', () => save(x, y));
+      }
+      if (this.onSavePreset) {
+        const save = this.onSavePreset;
+        menu.item('Save Window as Preset\u2026', () => save(x, y));
       }
     });
   }
@@ -1513,21 +1219,9 @@ function createDivider(direction: SplitNode['direction']): HTMLElement {
   return divider;
 }
 
-/**
- * Release everything a leaf holds in this window, without closing its session.
- * The protocol goes before the segment manager: its line feed handler removes
- * its frames through it.
- */
+/** Release everything a leaf holds in this window (its disposables, in order), without closing its session. */
 export function disposeLeafParts(leaf: ViewLeaf): void {
-  for (const d of leaf.titleDisposables) d.dispose();
-  leaf.protocol.dispose();
-  leaf.disposeDprWatch();
-  leaf.selectionCursor.dispose();
-  leaf.miniSplit.dispose();
-  leaf.input?.dispose();
-  leaf.stopOutput?.();
-  leaf.segmentManager.dispose();
-  leaf.terminal.dispose();
+  for (const d of leaf.disposables) d.dispose();
   leaf.container.remove();
   forgetExited(leaf.sessionId);
 }
