@@ -114,6 +114,32 @@ pub fn profile() -> Option<&'static Path> {
     PROFILE.get().map(PathBuf::as_path)
 }
 
+/// Gap between a self-test window and the edges of the screen's work area, in logical pixels.
+pub const SCREEN_MARGIN: f64 = 20.0;
+
+/// The logical position that puts a `width` Ã— `height` window in the lower right of a work area
+/// (logical left, top, width, height), kept inside it when the window is the larger.
+pub fn lower_right_of(area: (f64, f64, f64, f64), width: f64, height: f64) -> (f64, f64) {
+    let (left, top, w, h) = area;
+    let x = (left + w - SCREEN_MARGIN - width).max(left);
+    let y = (top + h - SCREEN_MARGIN - height).max(top);
+    (x, y)
+}
+
+/// Where a self-test window opens: the lower right of the primary screen's work area.
+pub fn lower_right(app: &tauri::AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
+    let monitor = app.primary_monitor().ok().flatten()?;
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let logical = (
+        area.position.x as f64 / scale,
+        area.position.y as f64 / scale,
+        area.size.width as f64 / scale,
+        area.size.height as f64 / scale,
+    );
+    Some(lower_right_of(logical, width, height))
+}
+
 /// The ShowWindow commands a self-test may use: those that never activate a
 /// window (SW_SHOWNOACTIVATE 4, SW_SHOWMINNOACTIVE 7, SW_SHOWNA 8).
 pub fn show_allowed(cmd: i32) -> bool {
@@ -514,6 +540,16 @@ mod tests {
         for cmd in [0, 1, 2, 3, 5, 6, 9, 10, 11] {
             assert!(!show_allowed(cmd), "{cmd}");
         }
+    }
+
+    #[test]
+    fn a_self_test_window_opens_in_the_lower_right() {
+        // A 1920 Ã— 1040 work area (a taskbar below it), 900 Ã— 600 window: 20 px from the right and bottom.
+        assert_eq!(lower_right_of((0.0, 0.0, 1920.0, 1040.0), 900.0, 600.0), (1000.0, 420.0));
+        // A second screen to the left of the first.
+        assert_eq!(lower_right_of((-1280.0, 0.0, 1280.0, 1000.0), 900.0, 600.0), (-920.0, 380.0));
+        // A window larger than the screen keeps its top left on it.
+        assert_eq!(lower_right_of((0.0, 0.0, 800.0, 500.0), 900.0, 600.0), (0.0, 0.0));
     }
 
     #[test]

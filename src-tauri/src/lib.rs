@@ -625,6 +625,12 @@ pub fn run() {
                 if let Some(profile) = self_test::profile() {
                     main = main.data_directory(self_test::webview_dir(profile));
                 }
+                // A self-test window opens in the lower right of the primary screen, out of the way.
+                if args.self_test.is_some() {
+                    if let Some((x, y)) = self_test::lower_right(app.handle(), config.width, config.height) {
+                        main = main.position(x, y);
+                    }
+                }
                 let _window = main.build()?;
                 #[cfg(windows)]
                 apply_rounded_corners(&_window);
