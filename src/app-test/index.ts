@@ -27,6 +27,7 @@ import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, shorter
 import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop } from './scenes/content';
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
 import { consentCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
+import { uiSnapshots } from './scenes/snapshots';
 
 export { installProbe } from './probe';
 
@@ -69,6 +70,8 @@ export const APP_SCENES: AppScene[] = [
   { name: 'tabOntoOverlap', run: tabOntoOverlap, timeoutMs: 60000 },
   { name: 'tearOffDuringOutput', run: tearOffDuringOutput, timeoutMs: 90000 },
   { name: 'consentCarried', run: consentCarried, timeoutMs: 90000 },
+  // Opt-in (a snapshot folder), and run alone: scripts/self-test.ps1 -Scenes uiSnapshots -Snapshots <folder>.
+  { name: 'uiSnapshots', run: uiSnapshots, timeoutMs: 300000 },
 ];
 
 
