@@ -26,6 +26,7 @@ import { chooseStart, chooseWindowsToRestore } from './restore-dialog';
 import type { SavedWindow } from './restore-dialog';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
+import { log } from './log';
 
 const layoutPath = (id: string) => `session/${id}.json`;
 const scrollbackPath = (id: string) => `session/${id}.scrollback.json`;
@@ -131,7 +132,7 @@ export class WindowSession {
       if (this.tabs.tabCount === 0) await this.after(() => this.discard());
       else await this.after(() => this.write(true));
     } catch (e) {
-      console.warn('[SESSION] Save on close failed:', e);
+      log.warn('session', 'Could not save the window on close:', e);
     }
     this.tabs.endSessions();
   }
@@ -142,7 +143,7 @@ export class WindowSession {
     try {
       await this.after(() => this.write(final));
     } catch (e) {
-      console.warn('[SESSION] Save failed:', e);
+      log.warn('session', 'Could not save the window:', e);
     } finally {
       this.saving = false;
     }

@@ -28,6 +28,7 @@ import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop } from './scenes
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
 import { consentCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
 import { uiSnapshots } from './scenes/snapshots';
+import { describeError, log } from '../log';
 
 export { installProbe } from './probe';
 
@@ -104,11 +105,11 @@ export async function runAppSuite(tm: TabManager): Promise<void> {
     // The window's warnings and errors, so a failed scene's report says what the app said meanwhile.
     const said: string[] = [];
     for (const level of ['warn', 'error'] as const) {
-      const original = console[level].bind(console);
-      console[level] = (...args: unknown[]) => {
-        said.push(args.map((a) => (a instanceof Error ? a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' ').slice(0, 300));
+      const original = log[level];
+      log[level] = (source: string, ...parts: unknown[]) => {
+        said.push(`[${source}] ${parts.map(describeError).join(' ')}`.slice(0, 300));
         if (said.length > 200) said.shift();
-        original(...args);
+        original(source, ...parts);
       };
     }
     const scenes: Scene[] = chosen.map((s) => ({
@@ -123,7 +124,7 @@ export async function runAppSuite(tm: TabManager): Promise<void> {
     }));
     const run = await runScenes(scenes, APP_SCENE_TIMEOUT_MS, async (name) => {
       const problem = await watch.after(name);
-      await resetApp(ctx).catch((e) => console.warn(`[self-test] reset after ${name}: ${e}`));
+      await resetApp(ctx).catch((e) => log.warn('self-test', `reset after ${name} failed:`, e));
       updateSetting('alwaysAllowContent', true);
       return problem;
     });
@@ -139,7 +140,7 @@ export async function runAppSuite(tm: TabManager): Promise<void> {
   }
   console.log(report);
   await invoke('finish_self_test', { report, passed }).catch(async (err) => {
-    console.error(`finish_self_test failed: ${err}`);
+    log.error('self-test', 'finish_self_test failed:', err);
     await invoke('finish_self_test', { report: '', passed: false }).catch(() => getCurrentWindow().destroy());
   });
 }

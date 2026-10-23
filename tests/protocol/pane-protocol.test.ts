@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { log } from '../../src/log';
 import { Clock, DecodedMessage, Handler, PaneIO, PaneProtocol, scopeK } from '../../src/protocol/pane-protocol';
 import { Consent, Scope, ShortIdSource } from '../../src/protocol/scopes';
 import { countingShortIds } from '../../src/protocol/scopes';
@@ -311,13 +312,13 @@ describe('PaneProtocol: a failing compressed message', () => {
       new Response(enc('<b>z</b>')).body!.pipeThrough(new CompressionStream('gzip')),
     ).arrayBuffer());
     const good = btoa(String.fromCharCode(...gz));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${good}\x07\x1b]1338;c;k=AAAAAA;i=1;h=1;z:bm90IGd6aXA=\x07after1`));
     await vi.waitFor(() => expect(t.text.join('')).toBe('after1'));
     t.p.feed(enc('after2'));
     await vi.waitFor(() => expect(t.text.join('')).toBe('after1after2'));
-    expect(warn).toHaveBeenCalledExactlyOnceWith('[1338]', expect.any(TypeError)); // not gzip
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TypeError'); // not gzip
   });
 });
 
@@ -333,12 +334,12 @@ describe('PaneProtocol: a payload that inflates past the limit (RFC 3.5)', () =>
     const big = b64(await gzip(new Uint8Array(10 * 1024 * 1024 + 1)));
     const small = b64(await gzip(enc('<b>ok</b>')));
     expect(big.length).toBeLessThan(65536 - 64);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(enc(`\x1b]1338;c;k=AAAAAA;i=0;h=1;z:${big}\x07\x1b]1338;c;k=AAAAAA;i=1;h=1;z:${small}\x07after`));
     await vi.waitFor(() => expect(t.text.join('')).toBe('after'));
     expect(r.seen.map((m) => [m.keys.i, m.data])).toEqual([['1', '<b>ok</b>']]);
-    expect(warn).toHaveBeenCalledExactlyOnceWith('[1338]', new Error('decompressed payload too large (over 10485760 bytes)'));
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a message failed:', 'TooLargeError');
   });
 });
 
@@ -463,7 +464,7 @@ describe('PaneProtocol: a parser that throws', () => {
     const t = pane();
     t.p.feed(enc('a\x1b]1338;hb')); // the parser now holds part of a message
     const spy = vi.spyOn(OscParser.prototype, 'parse').mockImplementationOnce(() => { throw new RangeError('boom'); });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     t.p.feed(enc('bad'));
     spy.mockRestore();
     warn.mockRestore();

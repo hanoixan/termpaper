@@ -21,6 +21,7 @@
  */
 import { invoke } from './invoke';
 import { nth } from './bounds';
+import { log } from './log';
 
 /**
  * How long a paste may take to drain before the pane shows its progress.
@@ -437,7 +438,7 @@ export class PaneInput {
     try {
       dropped = await this.backend.cancel();
     } catch (e) {
-      console.warn('[INPUT] cancel failed:', e);
+      log.warn('input', 'cancel failed:', e);
     }
     const written = sentBefore - dropped;
     if (pastes.some((p) => p.bracketed && p.start < written && p.end > written)) this.sendFirst(PASTE_END);
@@ -506,7 +507,7 @@ export class PaneInput {
 
   /** A write failed (or the session went): what was waiting is dropped, and the strip says why. */
   private failed(e: unknown): void {
-    console.warn('[INPUT] write failed:', e);
+    log.warn('input', 'write failed:', e);
     this.queue = [];
     this.sent = this.enqueued;
     this.pastes = [];

@@ -11,6 +11,7 @@ import { CAPTURE_CLASS } from '../generated/contract';
 import { invoke } from '../invoke';
 import { CAPTURE_TIMEOUT_MS, withTimeout } from './policy';
 import type { Size, Still } from './still';
+import { log } from '../log';
 
 export interface CaptureRect {
   x: number;
@@ -196,7 +197,7 @@ export class ScreenCapture {
       frame.setAttribute(FREEZE_ATTR, name);
       const paused = await withTimeout(
         this.backend.pause(`iframe[${FREEZE_ATTR}="${name}"]`).then(() => true, (err) => {
-          console.warn('[freeze] pause_frame failed:', err);
+          log.warn('freeze', 'pause_frame failed:', err);
           return false;
         }),
         CAPTURE_TIMEOUT_MS,
@@ -249,7 +250,7 @@ export class ScreenCapture {
     this.capturing = true;
     try {
       const captured = this.backend.capture(union([...rects.values()])).catch((err) => {
-        console.warn('[freeze] capture_region failed:', err);
+        log.warn('freeze', 'capture_region failed:', err);
         throw err;
       });
       // A late capture is dropped (a PNG string holds nothing to close); the window is shown again in case

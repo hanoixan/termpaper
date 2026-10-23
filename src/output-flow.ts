@@ -8,6 +8,7 @@
  */
 import { Channel } from '@tauri-apps/api/core';
 import { invoke } from './invoke';
+import { log } from './log';
 
 /**
  * Rust's output watermarks (src-tauri/contract.json, which both sides are built from): the most a pane
@@ -234,7 +235,7 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
     if (waiting) waiting.push(message);
     else deliver(message);
   };
-  invoke('start_session_output', { sessionId, output: channel }).catch((e) => console.warn('[OUTPUT] start failed:', e));
+  invoke('start_session_output', { sessionId, output: channel }).catch((e) => log.warn('output', 'start_session_output failed:', e));
   return {
     dispose: stop,
     retire: () => {

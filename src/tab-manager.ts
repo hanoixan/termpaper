@@ -19,6 +19,7 @@ import type { TearOffPayload } from './tear-off';
 import type { PaneSession } from './failed-pane';
 import { TabFocusMode } from './tab-focus-mode';
 import { activityColour } from './activity';
+import { log, errorKind } from './log';
 
 export { setNewDropdownMode } from './tab-focus-mode';
 export type { NewButtonMode } from './tab-focus-mode';
@@ -216,7 +217,7 @@ export class TabManager {
     const payload = parseTearOff(claim.payload);
     if (!payload) {
       // Ours now, but there is nothing to show them in: they would run with no pane.
-      console.warn('[TAB] A claimed tab could not be read; ending its sessions');
+      log.warn('tab', 'A claimed tab could not be read; ending its sessions');
       for (const sessionId of claim.sessions) invoke('close_session', { sessionId }).catch(() => {});
     }
     return payload;
@@ -235,7 +236,7 @@ export class TabManager {
       }, insertBeforeIndex);
     } catch (e) {
       // The tab could not be built: its shells would run with no pane.
-      console.warn('[TAB] Could not open a torn-off tab:', e);
+      log.warn('tab', 'Could not open a torn-off tab:', e);
       for (const sessionId of liveSessions(payload)) invoke('close_session', { sessionId }).catch(() => {});
       return;
     }
@@ -247,7 +248,7 @@ export class TabManager {
         try {
           leaf.lineFeed.restoreState(pane.content);
         } catch (e) {
-          console.warn('[TAB] Failed to restore iframe state:', e);
+          log.warn('tab', 'Could not restore a pane\'s content:', errorKind(e));
         }
       }
       // Torn off between its process exiting 0 and its pane closing: it closes here, as it would have there.
@@ -296,7 +297,7 @@ export class TabManager {
         });
       } catch (e) {
         // The tab could not be built: its shells would run with no pane.
-        console.warn('[TAB] Could not restore a tab:', e);
+        log.warn('tab', 'Could not restore a tab:', e);
         for (const s of sessions.values()) {
           if (!s.failed) invoke('close_session', { sessionId: s.sessionId }).catch(() => {});
         }
@@ -332,7 +333,7 @@ export class TabManager {
         if (!this.collected.has(leaf.paneId)) this.collected.set(leaf.paneId, null);
         if (!this.unserializable.has(leaf.paneId)) {
           this.unserializable.add(leaf.paneId);
-          console.warn('[TAB] Could not serialize pane:', e);
+          log.warn('tab', 'Could not serialize a pane:', errorKind(e));
         }
       }
       leaf.outputSinceSnapshot = false;
@@ -619,7 +620,7 @@ export class TabManager {
     try {
       return await invoke<string>('offer_tab', { payload: JSON.stringify(carryTab(layout, leaves)), sessionIds: live });
     } catch (e) {
-      console.warn('[TAB] Could not tear off the tab:', e);
+      log.warn('tab', 'Could not tear off the tab:', e);
       this.takeBack(released);
       return null;
     }
@@ -700,7 +701,7 @@ export class TabManager {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.heldWaits.delete(sessionId);
-        console.warn(`[TAB] No held mark from session ${sessionId} within ${this.heldWaitMs} ms; carrying its buffer as it is`);
+        log.warn('tab', `No held mark from session ${sessionId} within ${this.heldWaitMs} ms; carrying its buffer as it is`);
         resolve();
       }, this.heldWaitMs);
       this.heldWaits.set(sessionId, () => {

@@ -1,6 +1,7 @@
 import { invoke } from './invoke';
 import type { Settings } from './settings';
 import { fontStack } from './terminal';
+import { log } from './log';
 
 /** The settings whose value is of type `T`. */
 type KeysOf<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[keyof Settings];
@@ -154,7 +155,7 @@ export class SettingsPanel {
         this.ensureFontOption(current);
         select.value = current;
       }
-    }).catch((err) => console.warn('Failed to list fonts:', err));
+    }).catch((err) => log.warn('settings', 'Could not list fonts:', err));
   }
 
   private ensureFontOption(family: string): void {
@@ -327,7 +328,7 @@ export class SettingsPanel {
           this.updateBgOpacityEnabled(true);
         }
       } catch (e) {
-        console.warn('Failed to pick image:', e);
+        log.warn('settings', 'Could not pick an image:', e);
       }
     });
 

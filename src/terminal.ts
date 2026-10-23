@@ -5,6 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import type { ITextureProvider } from './canvas/provider';
 import { ContextBudget, loadOrDispose, PaneRenderer } from './pane-renderer';
 import { copySelection } from './clipboard';
+import { log } from './log';
 
 const DEFAULT_FONT_FAMILY = 'Cascadia Code';
 const DEFAULT_FONT_SIZE = 14;
@@ -98,8 +99,8 @@ export function attachRenderer(
     changed: (mode, why, notable) => {
       const line = `${mode}: ${why}`;
       options.log?.(line);
-      if (notable) console.warn(`[RENDER] ${line}`);
-      else console.debug(`[RENDER] ${line}`);
+      if (notable) log.warn('render', line);
+      else if (import.meta.env.DEV) console.debug(`[render] ${line}`);
     },
     budget: options.budget ?? windowContexts,
   }, { transparent: options.transparent });

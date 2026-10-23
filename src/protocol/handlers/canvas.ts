@@ -10,6 +10,7 @@ import { DRAW_RECT_ROWS, MAX_CANVAS_SIZE } from '../limits';
 import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
+import { log, errorKind } from '../../log';
 
 /** What the handler needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
 interface CanvasTerminal {
@@ -347,7 +348,7 @@ export class CanvasHandler implements Handler {
     const room = { size };
     this.blobQueue = this.blobQueue
       .then(() => this.receiveBlob(scope, record, name, hash, type, data, room))
-      .catch((err) => console.warn('[1338] bl', err))
+      .catch((err) => log.warn('1338', 'a blob was dropped:', errorKind(err)))
       .finally(() => this.ctx.blobs.unreserve(room.size));
     return this.blobQueue;
   }

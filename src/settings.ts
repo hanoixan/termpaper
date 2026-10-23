@@ -2,6 +2,7 @@ import { invoke } from './invoke';
 import type { ITheme } from '@xterm/xterm';
 import { stableStringify } from './layout';
 import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
+import { log } from './log';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -117,7 +118,7 @@ let saving: Promise<void> = Promise.resolve();
 /** @internal Exported for its tests. */
 export function saveSettings(): Promise<void> {
   const next = saving.then(() => invoke<void>('write_settings', { data: stableStringify(current) }));
-  saving = next.catch((e) => console.warn('[SETTINGS] Save failed:', e));
+  saving = next.catch((e) => log.warn('settings', 'Could not save the settings:', e));
   return next;
 }
 

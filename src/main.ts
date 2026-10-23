@@ -16,6 +16,7 @@ import { promptPresetName, renderSavedItems } from './preset-ui';
 import { dropOldCarries } from './old-carries';
 import { configureWindows } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
+import { log } from './log';
 
 async function main() {
   // The app's page loaded inside a frame (a page navigating itself here) does nothing at all.
@@ -28,7 +29,7 @@ async function main() {
   suppressBrowserMenus(document);
 
   // First: after a reload, the sessions of the page before this one end (they have no pane now).
-  await invoke('window_ready').catch((e) => console.warn('[STARTUP] window_ready:', e));
+  await invoke('window_ready').catch((e) => log.warn('startup', 'window_ready failed:', e));
   const launch = await invoke<{ selfTest: string | null; webviewDataDir: string | null }>('get_launch_args');
   // Every window this one opens: in the run's profile, and in a self-test run unfocused.
   configureWindows(launch);
@@ -43,13 +44,13 @@ async function main() {
   try {
     dropOldCarries(localStorage);
   } catch (e) {
-    console.warn('[STARTUP] Could not drop old torn-off tab state:', e);
+    log.warn('startup', 'Could not drop old torn-off tab state:', e);
   }
 
   // Load settings before creating tabs
   await loadSettings();
   // Window audio (spec 4.4): mute per the setting, and hear when the window plays audio.
-  getWindowAudio().start(getSettings().windowAudioStartsMuted).catch((err) => console.warn('[audio] start', err));
+  getWindowAudio().start(getSettings().windowAudioStartsMuted).catch((err) => log.warn('audio', 'Could not start watching the window\'s audio:', err));
 
   const tabManager = new TabManager(root, tabBar);
 
@@ -140,7 +141,7 @@ async function main() {
   const refreshPresets = async () => {
     if (!dropdown) return;
     renderSavedItems(dropdown, 'preset', await listPresets(), (name) => {
-      openPresetWindow(name).catch((e) => console.warn('[PRESET] Open failed:', e));
+      openPresetWindow(name).catch((e) => log.warn('preset', 'Could not open a preset:', e));
     }, (name) => {
       deletePreset(name).then(refreshPresets);
     });
@@ -150,7 +151,7 @@ async function main() {
     if (!dropdown) return;
     renderSavedItems(dropdown, 'template', await listTemplates(), (name) => {
       const opened = dropdown.dataset.mode === 'window' ? openTemplateWindow(name) : openTemplateTab(name, tabManager);
-      Promise.resolve(opened).catch((e) => console.warn('[TEMPLATE] Open failed:', e));
+      Promise.resolve(opened).catch((e) => log.warn('template', 'Could not open a template:', e));
     }, (name) => {
       deleteTemplate(name).then(refreshTemplates);
     });
@@ -158,14 +159,14 @@ async function main() {
   tabManager.onSaveTemplateRequested = async (x, y, layout) => {
     const name = await promptPresetName(x, y, templateExists, 'Template name');
     if (name) {
-      await saveTemplate(name, layout).catch((e) => console.warn('[TEMPLATE] Save failed:', e));
+      await saveTemplate(name, layout).catch((e) => log.warn('template', 'Could not save a template:', e));
       await refreshTemplates();
     }
   };
   tabManager.onSavePresetRequested = async (x, y) => {
     const name = await promptPresetName(x, y, presetExists);
     if (name) {
-      await savePreset(name, tabManager).catch((e) => console.warn('[PRESET] Save failed:', e));
+      await savePreset(name, tabManager).catch((e) => log.warn('preset', 'Could not save a preset:', e));
       await refreshPresets();
     }
   };
@@ -289,7 +290,7 @@ async function main() {
       dragCache = null;
       // Windows overlapping where it was dropped all try: the first to claim it takes it.
       const payload = await tabManager.claimTab(token).catch((e) => {
-        console.warn('[TAB] Could not claim the dropped tab:', e);
+        log.warn('tab', 'Could not claim the dropped tab:', e);
         return null;
       });
       if (!payload) return;
@@ -352,7 +353,7 @@ async function main() {
       }
     }
   } catch (e) {
-    console.warn('[STARTUP] Could not open the saved layout:', e);
+    log.warn('startup', 'Could not open the saved layout:', e);
   }
   if (!opened && tabManager.tabCount === 0) {
     const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');

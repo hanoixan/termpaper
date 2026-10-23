@@ -10,6 +10,7 @@ import { Consent, EndReason, Scope, ScopeRegistry, SHORT_ID, ShortIdSource } fro
 import { OscParser, ParsedSegment } from './stream';
 import { decimal, decodeBase64, encodeInput, gunzip, KeyValue, Message, parseBody, text } from './wire';
 import { TokenBucket } from './x-rate';
+import { log, errorKind } from '../log';
 
 export interface Clock {
   now(): number;
@@ -146,7 +147,7 @@ export class PaneProtocol implements HandlerContext {
     } catch (err) {
       // A parser fault must never wedge the pane: show this read as text and start afresh, so the
       // next read is parsed from a clean state.
-      console.warn('[1338] output parser reset', err);
+      log.warn('1338', 'the output parser was reset:', errorKind(err));
       this.parser.reset();
       segments = [{ kind: 'data', data: bytes.slice() }];
     }
@@ -278,7 +279,7 @@ export class PaneProtocol implements HandlerContext {
   /** Run steps in order; once one is asynchronous, queue the rest behind it. */
   private enqueue(step: () => Promise<void> | void): void {
     // A step never rejects: a failed message is logged and the stream goes on.
-    const warn = (err: unknown) => console.warn('[1338]', err);
+    const warn = (err: unknown) => log.warn('1338', 'a message failed:', errorKind(err));
     const run = (): Promise<void> | void => {
       try {
         return step()?.catch(warn);

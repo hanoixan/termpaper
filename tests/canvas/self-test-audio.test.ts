@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { logLine } from '../fixtures/console';
 
 /** The webview's mute, as set_window_muted keeps it. */
 let muted = false;
@@ -72,10 +73,11 @@ describe('the sound scenes\' audio', () => {
 
   it('reports a scene\'s own error, not a failure to mute again after it', async () => {
     const { audioBlocked } = await import('../../src/canvas/self-test/audio');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { log } = await import('../../src/log');
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     try {
       await expect(audioBlocked()).rejects.toThrow(/no live canvas/);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('set_window_muted failed'));
+      expect(warn.mock.calls.map((c) => logLine(...c))).toContainEqual(expect.stringContaining('set_window_muted failed'));
     } finally {
       warn.mockRestore();
     }

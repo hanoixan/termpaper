@@ -1,6 +1,7 @@
 import type { SceneResult } from '../../harness/runner';
 import { base64, makeTestPane, PART } from './pane';
 import { isBackground } from './seams';
+import { log } from '../../log';
 
 /**
  * A gzip bomb for the gzipBomb scene: `mib` MiB of zeros in about 1 KB per MiB, built without ever
@@ -49,10 +50,10 @@ const HEAP_BUDGET = 192 * 1024 * 1024;
 export async function gzipBombScene(): Promise<SceneResult> {
   const pane = await makeTestPane();
   const warnings: string[] = [];
-  const warn = console.warn;
-  console.warn = (...args: unknown[]) => {
-    warnings.push(args.map(String).join(' '));
-    warn.apply(console, args);
+  const warn = log.warn;
+  log.warn = (source: string, ...parts: unknown[]) => {
+    warnings.push(parts.map(String).join(' '));
+    warn(source, ...parts);
   };
   let peak = 0;
   const base = heapBytes();
@@ -77,18 +78,18 @@ export async function gzipBombScene(): Promise<SceneResult> {
     await pane.settle(800);
     const ms = Math.round(performance.now() - started);
     const drawn = pane.pixel(pane.cell.width, Math.floor(pane.cell.height / 2));
-    const dropped = warnings.some((w) => /too large/.test(w));
+    const dropped = warnings.some((w) => /TooLargeError/.test(w));
     const works = !isBackground(drawn) && drawn[1] > 150 && drawn[0] < 60;
     const bounded = base === null || peak < HEAP_BUDGET;
     return {
       name: 'gzipBomb',
       passed: dropped && works && bounded,
-      detail: `${b64.length} Base64 characters for ${BOMB_MIB} MiB; dropped: ${dropped} (${warnings.find((w) => /too large/.test(w)) ?? 'no warning'}); ` +
+      detail: `${b64.length} Base64 characters for ${BOMB_MIB} MiB; dropped: ${dropped} (${warnings.find((w) => /TooLargeError/.test(w)) ?? 'no warning'}); ` +
         `next page drew ${drawn.join(',')}; heap growth ${base === null ? 'not reported' : `${Math.round(peak / 1048576)} MiB peak`}; ${ms} ms`,
     };
   } finally {
     clearInterval(sampler);
-    console.warn = warn;
+    log.warn = warn;
     pane.dispose();
   }
 }

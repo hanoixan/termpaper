@@ -9,6 +9,7 @@ import type { TabManager } from '../tab-manager';
 import type { ViewLeaf } from '../split-view';
 import { bufferText } from '../harness/wait';
 import { emulateFocus } from '../harness/input';
+import { log } from '../log';
 
 export interface PaneInfo {
   sessionId: string;
@@ -119,7 +120,7 @@ declare global {
  * before any input reaches it. Resolves once both are done.
  */
 export async function installProbe(tm: TabManager): Promise<Probe> {
-  await emulateFocus(null).catch((e) => console.warn(`[self-test] ${e}`));
+  await emulateFocus(null).catch((e) => log.warn('self-test', 'Could not end the focus emulation:', e));
   const probe = new Probe(tm);
   window.__termpaperTest = probe;
   return probe;
