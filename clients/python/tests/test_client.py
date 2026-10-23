@@ -463,7 +463,6 @@ def test_wait_for_consent_holds_y_until_a_lapsed_scope_is_reopened_and_redrawn()
     # rebuild's sr is what reports y. The waiter must not wake on that sr, before
     # the new short id is set and the program has redrawn.
     import threading
-    import time
 
     term, tp = connect("p")
     redrawn = []
@@ -782,7 +781,12 @@ class RawChild:
     def mode(self):
         import termios
 
-        lflag = termios.tcgetattr(self.slave)[3]
+        try:
+            lflag = termios.tcgetattr(self.slave)[3]
+        except termios.error:
+            # macOS revokes the terminal from every descriptor when its session leader (the child)
+            # exits; there the master side still reads the terminal's mode (on Linux it has its own).
+            lflag = termios.tcgetattr(self.fd)[3]
         return "COOKED" if lflag & termios.ICANON and lflag & termios.ECHO else "RAW"
 
     def wait(self):

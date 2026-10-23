@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { metadataValues, PaneMetrics, ptyPixelSize, requestedFlags, Subscriptions } from '../../src/protocol/metadata';
 import { parseBody } from '../../src/protocol/wire';

@@ -71,7 +71,7 @@ export function promptPresetName(
 }
 
 /** The dropdown sections: templates are shown for both buttons, presets only for [+]. */
-export type SavedKind = 'template' | 'preset';
+type SavedKind = 'template' | 'preset';
 
 /**
  * Replace the dropdown's entries of one kind with one per name, under a

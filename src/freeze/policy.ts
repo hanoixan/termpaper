@@ -27,6 +27,7 @@ export function parseCaptureMethod(value: unknown): CaptureMethod {
   return value === 'screen' ? 'screen' : 'page';
 }
 
+/** @internal Exported for its tests. */
 export function captureOrder(method: CaptureMethod): CaptureMethod[] {
   return method === 'screen' ? ['screen', 'page'] : ['page', 'screen'];
 }

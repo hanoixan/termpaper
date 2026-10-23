@@ -1,0 +1,9 @@
+# Ruff lints the Python client, its tests and the examples (scripts/ci.ps1 runs `ruff check .`).
+# Neither `ruff format` nor its import sorting is used: the code keeps its own layout (lines up to
+# 120 columns, imports wrapped by hand).
+line-length = 120
+target-version = "py310"
+
+[lint]
+# Ruff's defaults: pyflakes, and pycodestyle's E4, E7 and E9.
+select = ["E4", "E7", "E9", "F"]

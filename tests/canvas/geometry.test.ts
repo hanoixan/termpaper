@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { buildMesh, buildRegions, placement, sourcePoint, taps, wrapAxis } from 'xterm-webgl/canvas/Geometry';
 

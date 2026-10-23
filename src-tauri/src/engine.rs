@@ -14,6 +14,7 @@
 //! sub-project D backlog.
 
 /// Each setting, as `name = value` (what `apply` sets, what `read` reports).
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub const SETTINGS: &[(&str, bool)] = &[
     ("AreDefaultContextMenusEnabled", false),
     ("AreBrowserAcceleratorKeysEnabled", false),
@@ -30,11 +31,14 @@ pub const SETTINGS: &[(&str, bool)] = &[
 #[cfg(windows)]
 mod win {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Settings, ICoreWebView2Settings3, ICoreWebView2Settings4, ICoreWebView2Settings5, ICoreWebView2Settings6,
+        ICoreWebView2Settings, ICoreWebView2Settings3, ICoreWebView2Settings4,
+        ICoreWebView2Settings5, ICoreWebView2Settings6,
     };
     use windows::core::{Interface, BOOL};
 
-    pub fn settings(webview: &tauri::webview::PlatformWebview) -> windows::core::Result<ICoreWebView2Settings> {
+    pub fn settings(
+        webview: &tauri::webview::PlatformWebview,
+    ) -> windows::core::Result<ICoreWebView2Settings> {
         unsafe { webview.controller().CoreWebView2()?.Settings() }
     }
 
@@ -51,11 +55,15 @@ mod win {
                     Ok(s) => s.SetAreBrowserAcceleratorKeysEnabled(on)?,
                     Err(_) => return Ok(false),
                 },
-                "IsGeneralAutofillEnabled" | "IsPasswordAutosaveEnabled" => match s.cast::<ICoreWebView2Settings4>() {
-                    Ok(s) if name == "IsGeneralAutofillEnabled" => s.SetIsGeneralAutofillEnabled(on)?,
-                    Ok(s) => s.SetIsPasswordAutosaveEnabled(on)?,
-                    Err(_) => return Ok(false),
-                },
+                "IsGeneralAutofillEnabled" | "IsPasswordAutosaveEnabled" => {
+                    match s.cast::<ICoreWebView2Settings4>() {
+                        Ok(s) if name == "IsGeneralAutofillEnabled" => {
+                            s.SetIsGeneralAutofillEnabled(on)?
+                        }
+                        Ok(s) => s.SetIsPasswordAutosaveEnabled(on)?,
+                        Err(_) => return Ok(false),
+                    }
+                }
                 "IsPinchZoomEnabled" => match s.cast::<ICoreWebView2Settings5>() {
                     Ok(s) => s.SetIsPinchZoomEnabled(on)?,
                     Err(_) => return Ok(false),
@@ -84,11 +92,15 @@ mod win {
                     Ok(s) => s.AreBrowserAcceleratorKeysEnabled(&mut v)?,
                     Err(_) => return Ok(None),
                 },
-                "IsGeneralAutofillEnabled" | "IsPasswordAutosaveEnabled" => match s.cast::<ICoreWebView2Settings4>() {
-                    Ok(s) if name == "IsGeneralAutofillEnabled" => s.IsGeneralAutofillEnabled(&mut v)?,
-                    Ok(s) => s.IsPasswordAutosaveEnabled(&mut v)?,
-                    Err(_) => return Ok(None),
-                },
+                "IsGeneralAutofillEnabled" | "IsPasswordAutosaveEnabled" => {
+                    match s.cast::<ICoreWebView2Settings4>() {
+                        Ok(s) if name == "IsGeneralAutofillEnabled" => {
+                            s.IsGeneralAutofillEnabled(&mut v)?
+                        }
+                        Ok(s) => s.IsPasswordAutosaveEnabled(&mut v)?,
+                        Err(_) => return Ok(None),
+                    }
+                }
                 "IsPinchZoomEnabled" => match s.cast::<ICoreWebView2Settings5>() {
                     Ok(s) => s.IsPinchZoomEnabled(&mut v)?,
                     Err(_) => return Ok(None),
@@ -122,6 +134,7 @@ pub fn window_url_allowed(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
 
 /// Whether a frame in a window may load `url`: only the document it was given (a program's page is a
 /// srcdoc, frames start blank). A page navigating itself elsewhere, the app's own pages included, is refused.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn frame_url_allowed(url: &str) -> bool {
     url == "about:srcdoc" || url == "about:blank"
 }
@@ -131,10 +144,17 @@ pub fn frame_url_allowed(url: &str) -> bool {
 pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("termpaper-guard")
         .on_navigation(|webview, url| {
-            let dev = if cfg!(debug_assertions) { tauri::Manager::config(webview).build.dev_url.clone() } else { None };
+            let dev = if cfg!(debug_assertions) {
+                tauri::Manager::config(webview).build.dev_url.clone()
+            } else {
+                None
+            };
             let allowed = window_url_allowed(url, dev.as_ref());
             if !allowed {
-                crate::applog::log(&format!("window {}: a navigation away from the app was refused", webview.label()));
+                crate::applog::log(&format!(
+                    "window {}: a navigation away from the app was refused",
+                    webview.label()
+                ));
             }
             allowed
         })
@@ -147,6 +167,7 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 }
 
 /// New windows the engine itself would open (window.open, a link with a target), refused so far.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub static REFUSED_NEW_WINDOWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The engine opens no window of its own (window.open from any document, a link's target): every request
@@ -162,7 +183,9 @@ fn refuse_new_windows(webview: &tauri::Webview) {
                     let Some(args) = args else { return Ok(()) };
                     unsafe { args.SetHandled(true)? };
                     REFUSED_NEW_WINDOWS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    crate::applog::log(&format!("window {label}: a new window the engine would open was refused"));
+                    crate::applog::log(&format!(
+                        "window {label}: a new window the engine would open was refused"
+                    ));
                     Ok(())
                 }));
                 let mut token = 0i64;
@@ -192,7 +215,9 @@ fn keep_frames(webview: &tauri::Webview) {
                     let uri = webview2_com::take_pwstr(uri);
                     if !frame_url_allowed(&uri) {
                         unsafe { args.SetCancel(true)? };
-                        crate::applog::log(&format!("window {label}: a frame's navigation away from its page was refused"));
+                        crate::applog::log(&format!(
+                            "window {label}: a frame's navigation away from its page was refused"
+                        ));
                     }
                     Ok(())
                 }));
@@ -225,8 +250,13 @@ pub fn apply(webview: &tauri::Webview) {
             });
             match result {
                 Ok(missing) if missing.is_empty() => {}
-                Ok(missing) => crate::applog::log(&format!("window {label}: this WebView2 has no setting {}", missing.join(", "))),
-                Err(e) => crate::applog::log(&format!("window {label}: the engine's settings were not set: {e}")),
+                Ok(missing) => crate::applog::log(&format!(
+                    "window {label}: this WebView2 has no setting {}",
+                    missing.join(", ")
+                )),
+                Err(e) => crate::applog::log(&format!(
+                    "window {label}: the engine's settings were not set: {e}"
+                )),
             }
         });
     }
@@ -234,28 +264,56 @@ pub fn apply(webview: &tauri::Webview) {
     let _ = webview;
 }
 
+/// Why a call on a window's webview, run on its main thread, failed. Its text is what the window is
+/// told.
+#[derive(Debug, thiserror::Error)]
+#[cfg_attr(not(windows), allow(dead_code))] // made by the WebView2 calls
+pub enum WebviewError {
+    /// WebView2's own error.
+    #[error("{0}")]
+    Platform(String),
+    /// The window's (gone, or not yet made), or the blocking thread lost.
+    #[error(transparent)]
+    Tauri(#[from] tauri::Error),
+    #[error("the webview did not answer")]
+    NoAnswer,
+}
+
+impl From<WebviewError> for String {
+    fn from(e: WebviewError) -> Self {
+        e.to_string()
+    }
+}
+
 /// Each setting's value now, by name (null where this WebView2 lacks it); for the self-test.
-pub async fn read(window: &tauri::WebviewWindow) -> Result<serde_json::Value, String> {
+pub async fn read(window: &tauri::WebviewWindow) -> Result<serde_json::Value, WebviewError> {
     #[cfg(windows)]
     {
         let (tx, rx) = std::sync::mpsc::channel();
-        window
-            .with_webview(move |platform| {
-                let read = win::settings(&platform).map(|s| {
-                    SETTINGS
-                        .iter()
-                        .map(|(name, _)| (name.to_string(), serde_json::json!(win::get(&s, name).ok().flatten())))
-                        .collect::<serde_json::Map<_, _>>()
-                });
-                let _ = tx.send(read.map_err(|e| e.to_string()));
-            })
-            .map_err(|e| e.to_string())?;
-        let map = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(2)))
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|_| "the webview did not answer".to_string())??;
+        window.with_webview(move |platform| {
+            let read = win::settings(&platform).map(|s| {
+                SETTINGS
+                    .iter()
+                    .map(|(name, _)| {
+                        (
+                            name.to_string(),
+                            serde_json::json!(win::get(&s, name).ok().flatten()),
+                        )
+                    })
+                    .collect::<serde_json::Map<_, _>>()
+            });
+            let _ = tx.send(read.map_err(|e| WebviewError::Platform(e.to_string())));
+        })?;
+        let map = tauri::async_runtime::spawn_blocking(move || {
+            rx.recv_timeout(std::time::Duration::from_secs(2))
+        })
+        .await?
+        .map_err(|_| WebviewError::NoAnswer)??;
         let mut map = map;
-        map.insert("refusedNewWindows".into(), serde_json::json!(REFUSED_NEW_WINDOWS.load(std::sync::atomic::Ordering::SeqCst)));
+        map.insert(
+            "refusedNewWindows".into(),
+            serde_json::json!(REFUSED_NEW_WINDOWS.load(std::sync::atomic::Ordering::SeqCst)),
+        );
         Ok(serde_json::Value::Object(map))
     }
     #[cfg(not(windows))]
@@ -282,9 +340,19 @@ mod tests {
             "IsPasswordAutosaveEnabled",
             "IsBuiltInErrorPageEnabled",
         ] {
-            assert_eq!(SETTINGS.iter().find(|(n, _)| *n == name).map(|(_, v)| *v), Some(false), "{name}");
+            assert_eq!(
+                SETTINGS.iter().find(|(n, _)| *n == name).map(|(_, v)| *v),
+                Some(false),
+                "{name}"
+            );
         }
-        assert_eq!(SETTINGS.iter().find(|(n, _)| *n == "AreDevToolsEnabled").map(|(_, v)| *v), Some(cfg!(debug_assertions)));
+        assert_eq!(
+            SETTINGS
+                .iter()
+                .find(|(n, _)| *n == "AreDevToolsEnabled")
+                .map(|(_, v)| *v),
+            Some(cfg!(debug_assertions))
+        );
     }
 
     fn url(s: &str) -> tauri::Url {
@@ -293,22 +361,47 @@ mod tests {
 
     #[test]
     fn a_window_goes_only_to_the_apps_own_pages() {
-        for ok in ["http://tauri.localhost/index.html", "http://tauri.localhost/index.html?shell=cmd.exe", "https://tauri.localhost/", "tauri://localhost/index.html", "about:blank"] {
+        for ok in [
+            "http://tauri.localhost/index.html",
+            "http://tauri.localhost/index.html?shell=cmd.exe",
+            "https://tauri.localhost/",
+            "tauri://localhost/index.html",
+            "about:blank",
+        ] {
             assert!(window_url_allowed(&url(ok), None), "{ok}");
         }
-        for bad in ["file:///C:/Users/x/dropped.html", "https://example.com/", "http://localhost:5173/", "data:text/html,hi", "http://tauri.localhost.evil.com/", "javascript:alert(1)"] {
+        for bad in [
+            "file:///C:/Users/x/dropped.html",
+            "https://example.com/",
+            "http://localhost:5173/",
+            "data:text/html,hi",
+            "http://tauri.localhost.evil.com/",
+            "javascript:alert(1)",
+        ] {
             assert!(!window_url_allowed(&url(bad), None), "{bad}");
         }
         // A debug build's dev server, when there is one.
-        assert!(window_url_allowed(&url("http://localhost:5173/index.html"), Some(&url("http://localhost:5173"))));
-        assert!(!window_url_allowed(&url("http://localhost:5174/"), Some(&url("http://localhost:5173"))));
+        assert!(window_url_allowed(
+            &url("http://localhost:5173/index.html"),
+            Some(&url("http://localhost:5173"))
+        ));
+        assert!(!window_url_allowed(
+            &url("http://localhost:5174/"),
+            Some(&url("http://localhost:5173"))
+        ));
     }
 
     #[test]
     fn a_frame_stays_the_document_it_was_given() {
         assert!(frame_url_allowed("about:srcdoc"));
         assert!(frame_url_allowed("about:blank"));
-        for bad in ["http://tauri.localhost/index.html?shell=cmd.exe", "data:text/html,x", "file:///C:/x", "https://example.com/", "blob:http://tauri.localhost/1"] {
+        for bad in [
+            "http://tauri.localhost/index.html?shell=cmd.exe",
+            "data:text/html,x",
+            "file:///C:/x",
+            "https://example.com/",
+            "blob:http://tauri.localhost/1",
+        ] {
             assert!(!frame_url_allowed(bad), "{bad}");
         }
     }

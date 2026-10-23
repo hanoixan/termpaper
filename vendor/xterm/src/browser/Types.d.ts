@@ -15,6 +15,7 @@ type InternalPassthroughApis = Omit<ITerminalApi, 'buffer' | 'parser' | 'unicode
 
 import { IDrawPen } from 'common/canvas/Types';
 import { ICellHit } from 'browser/canvas/CellAt';
+import { IDimensions } from 'browser/renderer/shared/Types';
 
 export interface ITerminal extends InternalPassthroughApis, ICoreTerminal {
   // Termpaper canvas mode (RFC 9)
@@ -26,6 +27,7 @@ export interface ITerminal extends InternalPassthroughApis, ICoreTerminal {
   boundLines(start?: number, end?: number): Map<number, number>;  // Termpaper (RFC 3.8)
   boundRowsBack(): Map<number, number>;  // Termpaper (RFC 3.8)
   cellAt(clientX: number, clientY: number): ICellHit | undefined;  // Termpaper canvas mode (RFC 9.11)
+  cellSize(): { css: IDimensions, device: IDimensions } | undefined;  // Termpaper
   deleteLines(start: number, count: number): boolean;  // Termpaper (RFC 8.1)
   eraseBound(handles: ReadonlySet<number>): number[];  // Termpaper canvas mode (RFC 9.8)
   eraseLines(start: number, count: number): void;  // Termpaper (RFC 8.1)

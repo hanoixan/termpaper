@@ -7,7 +7,8 @@
  * next shown whole; elsewhere this method fails and the policy falls back.
  * Each call to Rust has CAPTURE_TIMEOUT_MS: a hidden WebView2 controller never answers.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { CAPTURE_CLASS } from '../generated/contract';
+import { invoke } from '../invoke';
 import { CAPTURE_TIMEOUT_MS, withTimeout } from './policy';
 import type { Size, Still } from './still';
 
@@ -29,11 +30,17 @@ export interface CaptureInfo {
   offScreen: 'pause' | 'none';
 }
 
-/** On <html> while Rust captures: everything but the targets is hidden. */
-export const CAPTURE_CLASS = 'termpaper-capturing';
-/** On each frame being captured. */
+/** On <html> while Rust captures: everything but the targets is hidden (src-tauri/contract.json). */
+export { CAPTURE_CLASS };
+/**
+ * On each frame being captured.
+ * @internal Exported for its tests.
+ */
 export const CAPTURE_TARGET = 'data-termpaper-capture';
-/** Names a frame for the Windows pause (DOM.querySelector). */
+/**
+ * Names a frame for the Windows pause (DOM.querySelector).
+ * @internal Exported for its tests.
+ */
 export const FREEZE_ATTR = 'data-termpaper-freeze';
 
 export interface ScreenBackend {
@@ -46,6 +53,7 @@ export interface ScreenBackend {
   cut(area: CaptureArea, rect: CaptureRect): Promise<Still>;
 }
 
+/** @internal Exported for its tests. */
 export const tauriBackend: ScreenBackend = {
   info: () => invoke<CaptureInfo>('capture_info'),
   capture: (rect) => invoke<CaptureArea>('capture_region', { rect }),
@@ -69,7 +77,7 @@ html.${CAPTURE_CLASS} body * { visibility: hidden !important; }
 html.${CAPTURE_CLASS} iframe[${CAPTURE_TARGET}] { visibility: visible !important; }`;
 
 /** The rule that hides all but the targets, once per document. */
-export function ensureCaptureStyle(doc: Document = document): void {
+function ensureCaptureStyle(doc: Document = document): void {
   if (doc.getElementById('termpaper-capture-style')) return;
   const style = doc.createElement('style');
   style.id = 'termpaper-capture-style';
@@ -77,7 +85,10 @@ export function ensureCaptureStyle(doc: Document = document): void {
   doc.head.appendChild(style);
 }
 
-/** Whether the whole frame lies inside its pane's screen and the window, so a capture holds all of it. */
+/**
+ * Whether the whole frame lies inside its pane's screen and the window, so a capture holds all of it.
+ * @internal Exported for its tests.
+ */
 export function fullyShown(frame: CaptureRect, screen: CaptureRect, view: { width: number; height: number }): boolean {
   if (frame.width <= 0 || frame.height <= 0) return false;
   const left = Math.max(screen.x, 0) - 0.5;
@@ -87,7 +98,10 @@ export function fullyShown(frame: CaptureRect, screen: CaptureRect, view: { widt
   return frame.x >= left && frame.y >= top && frame.x + frame.width <= right && frame.y + frame.height <= bottom;
 }
 
-/** Whether the frame is no larger than its pane's screen, so scrolling could ever show it whole. */
+/**
+ * Whether the frame is no larger than its pane's screen, so scrolling could ever show it whole.
+ * @internal Exported for its tests.
+ */
 export function fitsIn(frame: CaptureRect, screen: CaptureRect): boolean {
   return frame.width <= screen.width + 0.5 && frame.height <= screen.height + 0.5;
 }
@@ -106,6 +120,7 @@ const rectOf = (el: Element): CaptureRect => {
   return { x: r.left, y: r.top, width: r.width, height: r.height };
 };
 
+/** @internal Exported for its tests. */
 export const domHooks: ShownHooks = {
   shown: (frame) => {
     const screen = frame.closest('.xterm-screen');

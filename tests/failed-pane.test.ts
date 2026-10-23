@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { failedPaneNotice, isEnter, spawnPanes } from '../src/failed-pane';
 import type { PaneLayout } from '../src/layout';

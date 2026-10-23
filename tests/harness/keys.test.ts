@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { MOD, chordEvents, clickEvents, dragEvents, textEvents, toClient, centerOf } from '../../src/harness/events';
 

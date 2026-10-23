@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import { MARK_EXPIRY_MS, RowCollapse } from '../../src/collapse';

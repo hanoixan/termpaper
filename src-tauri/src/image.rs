@@ -7,16 +7,46 @@
 use base64::Engine;
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Why an image was refused. Its text is what the window is told.
+#[derive(Debug, thiserror::Error)]
+pub enum ImageError {
+    #[error("Not an image file: {}", .0.display())]
+    NotAnImage(PathBuf),
+    #[error("Not a file: {}", .0.display())]
+    NotAFile(PathBuf),
+    #[error("Not an image file of type {mime}: {}", .path.display())]
+    NotOfType { mime: &'static str, path: PathBuf },
+    #[error("Image larger than {max} bytes: {}", .path.display())]
+    TooLarge { max: u64, path: PathBuf },
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+impl From<ImageError> for String {
+    fn from(e: ImageError) -> Self {
+        e.to_string()
+    }
+}
+
+/// Whether a file's first bytes start as a format does.
+type Sniff = fn(&[u8]) -> bool;
 
 /// The image formats the file dialog offers, by extension: their MIME type and whether `head`
 /// (the file's first bytes) starts as that format does.
-fn format_of(ext: &str) -> Option<(&'static str, fn(&[u8]) -> bool)> {
+fn format_of(ext: &str) -> Option<(&'static str, Sniff)> {
     Some(match ext {
-        "png" => ("image/png", |h| h.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+        "png" => ("image/png", |h| {
+            h.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+        }),
         "jpg" | "jpeg" => ("image/jpeg", |h| h.starts_with(&[0xff, 0xd8, 0xff])),
-        "gif" => ("image/gif", |h| h.starts_with(b"GIF87a") || h.starts_with(b"GIF89a")),
-        "webp" => ("image/webp", |h| h.len() >= 12 && h.starts_with(b"RIFF") && &h[8..12] == b"WEBP"),
+        "gif" => ("image/gif", |h| {
+            h.starts_with(b"GIF87a") || h.starts_with(b"GIF89a")
+        }),
+        "webp" => ("image/webp", |h| {
+            h.len() >= 12 && h.starts_with(b"RIFF") && &h[8..12] == b"WEBP"
+        }),
         "bmp" => ("image/bmp", |h| h.starts_with(b"BM")),
         _ => return None,
     })
@@ -27,36 +57,51 @@ fn format_of(ext: &str) -> Option<(&'static str, fn(&[u8]) -> bool)> {
 pub const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The image at `path` as a `data:` URL, up to `MAX_IMAGE_BYTES`. See `data_url_capped`.
-pub fn data_url(path: &Path) -> Result<String, String> {
+pub fn data_url(path: &Path) -> Result<String, ImageError> {
     data_url_capped(path, MAX_IMAGE_BYTES)
 }
 
 /// The image at `path` as a `data:` URL. Refused, without opening the file, unless its extension is
 /// one of the dialog's image formats; then refused, after reading only its first bytes, unless it is
 /// a regular file that starts as that format does; then refused if it is larger than `max` bytes.
-fn data_url_capped(path: &Path, max: u64) -> Result<String, String> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let (mime, matches) = format_of(&ext).ok_or_else(|| format!("Not an image file: {}", path.display()))?;
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
-    let meta = file.metadata().map_err(|e| e.to_string())?;
+fn data_url_capped(path: &Path, max: u64) -> Result<String, ImageError> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (mime, matches) =
+        format_of(&ext).ok_or_else(|| ImageError::NotAnImage(path.to_path_buf()))?;
+    let file = fs::File::open(path)?;
+    let meta = file.metadata()?;
     if !meta.is_file() {
-        return Err(format!("Not a file: {}", path.display()));
+        return Err(ImageError::NotAFile(path.to_path_buf()));
     }
     let mut data = Vec::new();
     let mut reader = file.take(max + 1);
-    (&mut reader).take(16).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    (&mut reader).take(16).read_to_end(&mut data)?;
     if !matches(&data) {
-        return Err(format!("Not an image file of type {mime}: {}", path.display()));
+        return Err(ImageError::NotOfType {
+            mime,
+            path: path.to_path_buf(),
+        });
     }
+    let too_large = || ImageError::TooLarge {
+        max,
+        path: path.to_path_buf(),
+    };
     if meta.len() > max {
-        return Err(format!("Image larger than {max} bytes: {}", path.display()));
+        return Err(too_large());
     }
-    reader.read_to_end(&mut data).map_err(|e| e.to_string())?;
+    reader.read_to_end(&mut data)?;
     // The file may have grown since its size was read: the reader stops one byte past the cap.
     if data.len() as u64 > max {
-        return Err(format!("Image larger than {max} bytes: {}", path.display()));
+        return Err(too_large());
     }
-    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&data)))
+    Ok(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&data)
+    ))
 }
 
 #[cfg(test)]
@@ -67,7 +112,8 @@ mod tests {
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
     fn temp(name: &str, bytes: &[u8]) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("termpaper-image-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-image-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         fs::write(&path, bytes).unwrap();
@@ -87,7 +133,10 @@ mod tests {
         for (name, bytes, mime) in cases {
             let (dir, path) = temp(name, bytes);
             let url = data_url(&path).unwrap();
-            assert!(url.starts_with(&format!("data:{mime};base64,")), "{name}: {url}");
+            assert!(
+                url.starts_with(&format!("data:{mime};base64,")),
+                "{name}: {url}"
+            );
             fs::remove_dir_all(&dir).unwrap();
         }
     }
@@ -103,9 +152,17 @@ mod tests {
 
     #[test]
     fn refuses_an_image_extension_on_other_content() {
-        for (name, bytes) in [("a.png", &b"{\"secret\": 1}"[..]), ("a.jpg", PNG), ("a.gif", b""), ("a.webp", b"RIFF\0\0\0\0WAVE")] {
+        for (name, bytes) in [
+            ("a.png", &b"{\"secret\": 1}"[..]),
+            ("a.jpg", PNG),
+            ("a.gif", b""),
+            ("a.webp", b"RIFF\0\0\0\0WAVE"),
+        ] {
             let (dir, path) = temp(name, bytes);
-            assert!(data_url(&path).is_err(), "{name} with {bytes:?} should be refused");
+            assert!(
+                data_url(&path).is_err(),
+                "{name} with {bytes:?} should be refused"
+            );
             fs::remove_dir_all(&dir).unwrap();
         }
     }
@@ -118,7 +175,7 @@ mod tests {
         assert!(data_url_capped(&path, 1024).is_ok());
         at_cap.push(0);
         fs::write(&path, &at_cap).unwrap();
-        let err = data_url_capped(&path, 1024).unwrap_err();
+        let err = data_url_capped(&path, 1024).unwrap_err().to_string();
         assert!(err.contains("larger than"), "{err}");
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -128,7 +185,7 @@ mod tests {
         let mut big = b"{\"secret\": 1}".to_vec();
         big.resize(4096, b' ');
         let (dir, path) = temp("a.png", &big);
-        let err = data_url_capped(&path, 1024).unwrap_err();
+        let err = data_url_capped(&path, 1024).unwrap_err().to_string();
         assert!(err.contains("Not an image file of type image/png"), "{err}");
         fs::remove_dir_all(&dir).unwrap();
     }

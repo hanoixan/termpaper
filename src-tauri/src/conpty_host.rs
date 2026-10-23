@@ -20,6 +20,7 @@ pub struct HostProcess {
 }
 
 /// True for the executable names a pseudoconsole host runs as.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn is_console_host(name: &str) -> bool {
     name.eq_ignore_ascii_case("OpenConsole.exe") || name.eq_ignore_ascii_case("conhost.exe")
 }
@@ -28,7 +29,9 @@ pub fn is_console_host(name: &str) -> bool {
 /// between the two snapshots created (with no other spawn under way).
 #[cfg(test)]
 pub fn new_host(before: &[HostProcess], after: Vec<HostProcess>) -> Option<HostProcess> {
-    after.into_iter().find(|h| !before.iter().any(|b| b.pid == h.pid))
+    after
+        .into_iter()
+        .find(|h| !before.iter().any(|b| b.pid == h.pid))
 }
 
 /// The console hosts running as of the last `with_new_host`: the next one's
@@ -42,7 +45,9 @@ static KNOWN_HOSTS: std::sync::Mutex<Option<Vec<u32>>> = std::sync::Mutex::new(N
 /// of a spawn (the shell) runs outside.
 pub fn with_new_host<T>(open: impl FnOnce() -> T) -> (T, Option<HostProcess>) {
     let mut known = KNOWN_HOSTS.lock().unwrap_or_else(crate::applog::recovered);
-    let before = known.take().unwrap_or_else(|| child_hosts().into_iter().map(|h| h.pid).collect());
+    let before = known
+        .take()
+        .unwrap_or_else(|| child_hosts().into_iter().map(|h| h.pid).collect());
     let out = open();
     let after = child_hosts();
     *known = Some(after.iter().map(|h| h.pid).collect());
@@ -77,13 +82,20 @@ pub fn pane_report(session_id: &str, host: Option<&HostProcess>, dll: Option<&Pa
     };
     match host {
         Some(h) => {
-            let path = h.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "path unknown".into());
+            let path = h
+                .path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "path unknown".into());
             let kind = if h.name.eq_ignore_ascii_case("OpenConsole.exe") {
                 "bundled ConPTY"
             } else {
                 "inbox ConPTY, not the bundled one"
             };
-            format!("pane {session_id}: console host {} pid {} ({path}), {kind}; {dll}", h.name, h.pid)
+            format!(
+                "pane {session_id}: console host {} pid {} ({path}), {kind}; {dll}",
+                h.name, h.pid
+            )
         }
         None => format!("pane {session_id}: console host not found; {dll}"),
     }
@@ -121,7 +133,12 @@ mod sys {
         fn Process32NextW(snapshot: isize, entry: *mut PROCESSENTRY32W) -> i32;
         fn CloseHandle(handle: isize) -> i32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
-        fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
+        fn QueryFullProcessImageNameW(
+            process: isize,
+            flags: u32,
+            name: *mut u16,
+            size: *mut u32,
+        ) -> i32;
         fn GetModuleHandleW(name: *const u16) -> isize;
         fn GetModuleFileNameW(module: isize, name: *mut u16, size: u32) -> u32;
         fn SetDllDirectoryW(path: *const u16) -> i32;
@@ -131,11 +148,11 @@ mod sys {
     /// loads `conpty.dll` by bare name: if the bundled one is missing, the
     /// search must not reach whatever directory Termpaper was started in.
     /// Call before any pty is created.
-    pub fn harden_dll_search() -> Result<(), String> {
+    pub fn harden_dll_search() -> Result<(), super::DllSearchError> {
         let empty: [u16; 1] = [0];
         // An empty string (not null, which restores the default) removes it.
         if unsafe { SetDllDirectoryW(empty.as_ptr()) } == 0 {
-            return Err(format!("SetDllDirectoryW failed: {}", std::io::Error::last_os_error()));
+            return Err(std::io::Error::last_os_error().into());
         }
         Ok(())
     }
@@ -189,7 +206,10 @@ mod sys {
 
     /// Where the loaded `conpty.dll` came from, or None if none is loaded.
     pub fn loaded_conpty_dll() -> Option<PathBuf> {
-        let name: Vec<u16> = std::ffi::OsStr::new("conpty.dll").encode_wide().chain([0]).collect();
+        let name: Vec<u16> = std::ffi::OsStr::new("conpty.dll")
+            .encode_wide()
+            .chain([0])
+            .collect();
         unsafe {
             let module = GetModuleHandleW(name.as_ptr());
             if module == 0 {
@@ -205,9 +225,14 @@ mod sys {
 #[cfg(windows)]
 pub use sys::{child_hosts, harden_dll_search, loaded_conpty_dll};
 
+/// The current directory could not be taken out of the DLL search order.
+#[derive(Debug, thiserror::Error)]
+#[error("SetDllDirectoryW failed: {0}")]
+pub struct DllSearchError(#[from] std::io::Error);
+
 /// Takes the current directory out of the DLL search order (a no-op off Windows).
 #[cfg(not(windows))]
-pub fn harden_dll_search() -> Result<(), String> {
+pub fn harden_dll_search() -> Result<(), DllSearchError> {
     Ok(())
 }
 
@@ -226,7 +251,11 @@ mod tests {
     use super::*;
 
     fn host(pid: u32, name: &str) -> HostProcess {
-        HostProcess { pid, name: name.into(), path: None }
+        HostProcess {
+            pid,
+            name: name.into(),
+            path: None,
+        }
     }
 
     #[test]
@@ -247,7 +276,8 @@ mod tests {
 
     #[test]
     fn startup_report_says_which_files_are_beside_the_exe() {
-        let dir = std::env::temp_dir().join(format!("termpaper-conpty-host-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-conpty-host-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(startup_report(&dir).contains("conpty.dll not found"));
         std::fs::write(dir.join("conpty.dll"), b"").unwrap();
@@ -261,11 +291,18 @@ mod tests {
 
     #[test]
     fn pane_report_flags_the_inbox_host() {
-        let open = HostProcess { pid: 7, name: "OpenConsole.exe".into(), path: Some("C:\\T\\OpenConsole.exe".into()) };
+        let open = HostProcess {
+            pid: 7,
+            name: "OpenConsole.exe".into(),
+            path: Some("C:\\T\\OpenConsole.exe".into()),
+        };
         let line = pane_report("s1", Some(&open), Some(Path::new("C:\\T\\conpty.dll")));
         assert!(line.contains("OpenConsole.exe pid 7"), "{line}");
         assert!(line.contains("bundled ConPTY"), "{line}");
-        assert!(line.contains("conpty.dll loaded from C:\\T\\conpty.dll"), "{line}");
+        assert!(
+            line.contains("conpty.dll loaded from C:\\T\\conpty.dll"),
+            "{line}"
+        );
 
         let line = pane_report("s2", Some(&host(8, "conhost.exe")), None);
         assert!(line.contains("inbox ConPTY, not the bundled one"), "{line}");
@@ -278,11 +315,14 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_spawned_shell_has_a_console_host_child() {
-        let _serial = crate::session::SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let before = child_hosts();
-        let (session, _reader) = crate::pty::spawn_shell("cmd.exe", 24, 80, None, &[]).expect("spawn");
+        let (session, _reader) =
+            crate::pty::spawn_shell("cmd.exe", 24, 80, None, &[]).expect("spawn");
         let found = new_host(&before, child_hosts());
-        let _ = session.killer.kill();
+        session.killer.kill();
         let found = found.expect("no new console host child after spawn");
         assert!(is_console_host(&found.name));
         assert!(found.path.is_some(), "image path of {found:?}");

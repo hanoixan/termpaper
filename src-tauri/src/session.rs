@@ -46,7 +46,9 @@ impl Held {
         }
         self.queue.push_back(out);
         while self.bytes > HOLD_LIMIT {
-            let Some(pos) = self.queue.iter().position(|o| matches!(o, Out::Data(_))) else { break };
+            let Some(pos) = self.queue.iter().position(|o| matches!(o, Out::Data(_))) else {
+                break;
+            };
             if let Some(Out::Data(data)) = self.queue.remove(pos) {
                 self.bytes -= data.len();
                 self.dropped += data.len();
@@ -57,7 +59,10 @@ impl Held {
 
 /// Written first when output was dropped while the tab moved.
 fn dropped_marker(bytes: usize) -> Out {
-    Out::Data(format!("\r\n\x1b[2m[{bytes} bytes of output dropped while the tab moved]\x1b[0m\r\n").into_bytes())
+    Out::Data(
+        format!("\r\n\x1b[2m[{bytes} bytes of output dropped while the tab moved]\x1b[0m\r\n")
+            .into_bytes(),
+    )
 }
 
 /// The window a session belongs to: its output goes there, and closing or
@@ -155,7 +160,9 @@ impl Owner {
     pub fn attach(&self, emit: Emit, epoch: u64) {
         let mut state = self.lock();
         state.emit = Some(emit);
-        self.0.flow.restart(epoch, state.held.as_ref().map_or(0, |h| h.bytes));
+        self.0
+            .flow
+            .restart(epoch, state.held.as_ref().map_or(0, |h| h.bytes));
     }
 
     /// From now on output is kept, until `flush`. The window it was going to
@@ -188,8 +195,12 @@ impl Owner {
     /// keeping: what comes next goes straight there. True if the exit was among it.
     pub fn flush(&self) -> bool {
         let mut state = self.lock();
-        let Some(held) = state.held.take() else { return false };
-        let Some(emit) = &state.emit else { return held.queue.iter().any(|o| matches!(o, Out::Exit(_))) };
+        let Some(held) = state.held.take() else {
+            return false;
+        };
+        let Some(emit) = &state.emit else {
+            return held.queue.iter().any(|o| matches!(o, Out::Exit(_)));
+        };
         if held.dropped > 0 {
             emit(dropped_marker(held.dropped));
         }
@@ -216,7 +227,11 @@ pub const CLAIM_WAIT_FOR_NEW_WINDOW: std::time::Duration = std::time::Duration::
 
 /// How long a torn-off session waits for a window to adopt it before it ends.
 pub fn claim_within(target: Option<&str>) -> std::time::Duration {
-    if target.is_some() { CLAIM_WAIT_FOR_NEW_WINDOW } else { CLAIM_WAIT }
+    if target.is_some() {
+        CLAIM_WAIT_FOR_NEW_WINDOW
+    } else {
+        CLAIM_WAIT
+    }
 }
 
 /// Windows whose page has loaded: a second load of one is a reload.
@@ -289,7 +304,9 @@ struct TickState {
 
 impl TickState {
     fn wanted(&self) -> bool {
-        self.wanted.as_ref().is_some_and(|w| w.load(Ordering::SeqCst))
+        self.wanted
+            .as_ref()
+            .is_some_and(|w| w.load(Ordering::SeqCst))
     }
 
     /// Wakes the ticker to look again (taken under its lock, so no wake is lost).
@@ -338,7 +355,10 @@ fn tick_loop(state: &TickState, owner: &Owner, every: std::time::Duration) {
         {
             let mut wake = lock(&state.wake);
             while state.reading.load(Ordering::SeqCst) && !state.wanted() {
-                wake = state.woken.wait(wake).unwrap_or_else(crate::applog::recovered);
+                wake = state
+                    .woken
+                    .wait(wake)
+                    .unwrap_or_else(crate::applog::recovered);
             }
         }
         std::thread::sleep(every);
@@ -362,6 +382,24 @@ pub struct SessionManager {
     ended: Arc<Mutex<HashMap<String, Owner>>>,
 }
 
+/// Why a session call failed. Its text is what the window is told (the commands' `String`).
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SessionError {
+    #[error("Session not found: {0}")]
+    NotFound(String),
+    #[error(transparent)]
+    Input(#[from] crate::input::InputError),
+    /// The pseudo terminal's own error, as portable-pty words it.
+    #[error("{0}")]
+    Pty(String),
+}
+
+impl From<SessionError> for String {
+    fn from(e: SessionError) -> Self {
+        e.to_string()
+    }
+}
+
 impl SessionManager {
     pub fn new() -> Self {
         Self {
@@ -370,8 +408,11 @@ impl SessionManager {
         }
     }
 
-    fn entry(&self, id: &str) -> Result<Arc<Entry>, String> {
-        lock(&self.sessions).get(id).cloned().ok_or_else(|| format!("Session not found: {id}"))
+    fn entry(&self, id: &str) -> Result<Arc<Entry>, SessionError> {
+        lock(&self.sessions)
+            .get(id)
+            .cloned()
+            .ok_or_else(|| SessionError::NotFound(id.to_string()))
     }
 
     /// A live session's owner, or an ended one's whose exit is still held.
@@ -384,13 +425,21 @@ impl SessionManager {
     pub fn insert(&self, id: String, mut session: PtySession) {
         let echo = crate::echo_strip::EchoLog::shared();
         let writer = std::mem::replace(&mut session.writer, Box::new(std::io::sink()));
-        let input = Input::start(Box::new(crate::echo_strip::EchoRecorder::new(writer, echo.clone())));
-        let entry = Entry { owner: session.owner.clone(), input, echo, pty: Mutex::new(session) };
+        let input = Input::start(Box::new(crate::echo_strip::EchoRecorder::new(
+            writer,
+            echo.clone(),
+        )));
+        let entry = Entry {
+            owner: session.owner.clone(),
+            input,
+            echo,
+            pty: Mutex::new(session),
+        };
         lock(&self.sessions).insert(id, Arc::new(entry));
     }
 
     /// Runs `f` on the session, holding its own lock only.
-    pub fn with_session<F, R>(&self, id: &str, f: F) -> Result<R, String>
+    pub fn with_session<F, R>(&self, id: &str, f: F) -> Result<R, SessionError>
     where
         F: FnOnce(&mut PtySession) -> R,
     {
@@ -401,35 +450,42 @@ impl SessionManager {
 
     /// Queues `data` for the session's child, after what is queued already
     /// (see `Input::write`); returns at once.
-    pub fn write(&self, id: &str, data: &[u8]) -> Result<Progress, String> {
-        self.entry(id)?.input.write(data)
+    pub fn write(&self, id: &str, data: &[u8]) -> Result<Progress, SessionError> {
+        Ok(self.entry(id)?.input.write(data)?)
     }
 
     /// The frames recently written to the session, for its output's echo stripper.
-    pub fn echo_log(&self, id: &str) -> Result<crate::echo_strip::SharedEchoLog, String> {
+    pub fn echo_log(&self, id: &str) -> Result<crate::echo_strip::SharedEchoLog, SessionError> {
         Ok(self.entry(id)?.echo.clone())
     }
 
     /// How far the session's input has got.
-    pub fn input_progress(&self, id: &str) -> Result<Progress, String> {
+    pub fn input_progress(&self, id: &str) -> Result<Progress, SessionError> {
         Ok(self.entry(id)?.input.progress())
     }
 
     /// Drops the session's input not yet written; how many bytes.
-    pub fn cancel_input(&self, id: &str) -> Result<u64, String> {
+    pub fn cancel_input(&self, id: &str) -> Result<u64, SessionError> {
         Ok(self.entry(id)?.input.cancel())
     }
 
     /// Resizes the session's pseudo terminal, unless a later resize (a
     /// higher `seq`, counted by the window) has been applied: resizes may
     /// arrive out of order, and the last one asked for must win.
-    pub fn resize(&self, id: &str, seq: u64, size: portable_pty::PtySize) -> Result<(), String> {
+    pub fn resize(
+        &self,
+        id: &str,
+        seq: u64,
+        size: portable_pty::PtySize,
+    ) -> Result<(), SessionError> {
         self.with_session(id, |s| {
             if seq <= s.resized {
                 return Ok(());
             }
             s.resized = seq;
-            s.master.resize(size).map_err(|e| e.to_string())
+            s.master
+                .resize(size)
+                .map_err(|e| SessionError::Pty(e.to_string()))
         })?
     }
 
@@ -446,7 +502,7 @@ impl SessionManager {
         mut transform: impl FnMut(&[u8]) -> Vec<Out> + Send + 'static,
         emit: Emit,
         epoch: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, SessionError> {
         let transform = move |chunk: Chunk| match chunk {
             Chunk::Data(data) => transform(data),
             Chunk::Idle | Chunk::End => Vec::new(),
@@ -466,10 +522,15 @@ impl SessionManager {
         ticks: Option<Ticks>,
         emit: Emit,
         epoch: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, SessionError> {
         let (reader, child, killer, owner) = self.with_session(id, |s| {
             if s.pending_reader.is_some() && s.child.is_some() {
-                (s.pending_reader.take(), s.child.take(), s.killer.clone(), s.owner.clone())
+                (
+                    s.pending_reader.take(),
+                    s.child.take(),
+                    s.killer.clone(),
+                    s.owner.clone(),
+                )
             } else {
                 (None, None, s.killer.clone(), s.owner.clone())
             }
@@ -478,7 +539,10 @@ impl SessionManager {
             return Ok(false);
         };
         owner.attach(emit, epoch);
-        let reader = Box::new(Paced { reader, flow: owner.flow().clone() });
+        let reader = Box::new(Paced {
+            reader,
+            flow: owner.flow().clone(),
+        });
         let state = Arc::new(TickState {
             transform: Mutex::new(Box::new(transform)),
             reading: AtomicBool::new(true),
@@ -490,7 +554,10 @@ impl SessionManager {
             let (state, owner) = (state.clone(), owner.clone());
             std::thread::spawn(move || tick_loop(&state, &owner, ticks.every));
         }
-        let reads = Ended { state: state.clone(), owner: owner.clone() };
+        let reads = Ended {
+            state: state.clone(),
+            owner: owner.clone(),
+        };
         let on_data = move |data: &[u8]| reads.read(data);
         // Its exit may be held: the owner stays reachable (`ended`) until the exit is sent.
         let (sessions, ended) = (self.sessions.clone(), self.ended.clone());
@@ -527,8 +594,16 @@ impl SessionManager {
     /// (and the exit): sent there in order, before any output after it. False
     /// (and nothing sent) if the session is not that window's, or is still
     /// moving. An error if there is no such session, or it ended and its exit was sent.
-    pub fn flush(&self, id: &str, label: &str, emit: Emit, epoch: u64) -> Result<bool, String> {
-        let owner = self.owner_of(id).ok_or_else(|| format!("Session not found: {id}"))?;
+    pub fn flush(
+        &self,
+        id: &str,
+        label: &str,
+        emit: Emit,
+        epoch: u64,
+    ) -> Result<bool, SessionError> {
+        let owner = self
+            .owner_of(id)
+            .ok_or_else(|| SessionError::NotFound(id.to_string()))?;
         if !owner.may_flush(label) {
             return Ok(false);
         }
@@ -564,8 +639,15 @@ impl SessionManager {
     /// adopting it within `claim_within` (counted from the latest release).
     /// Its output (and exit) is held from now until the adopting window takes
     /// it (`flush`).
-    pub fn release(&self, id: &str, target: Option<&str>, claim_within: std::time::Duration) -> Result<(), String> {
-        let owner = self.owner_of(id).ok_or_else(|| format!("Session not found: {id}"))?;
+    pub fn release(
+        &self,
+        id: &str,
+        target: Option<&str>,
+        claim_within: std::time::Duration,
+    ) -> Result<(), SessionError> {
+        let owner = self
+            .owner_of(id)
+            .ok_or_else(|| SessionError::NotFound(id.to_string()))?;
         let release = {
             let mut state = owner.lock();
             state.moving = true;
@@ -583,7 +665,9 @@ impl SessionManager {
                 state.moving && state.releases == release
             };
             if unclaimed {
-                crate::applog::log(&format!("session {id}: torn off and not adopted within {claim_within:?}; ended"));
+                crate::applog::log(&format!(
+                    "session {id}: torn off and not adopted within {claim_within:?}; ended"
+                ));
                 close_in(&sessions, &id);
                 lock(&ended).remove(&id);
             }
@@ -599,8 +683,10 @@ impl SessionManager {
 
     /// Makes `label` the session's window, where its output now goes (what
     /// was held while it moved, once that window takes it: `flush`).
-    pub fn adopt(&self, id: &str, label: &str) -> Result<(), String> {
-        let owner = self.owner_of(id).ok_or_else(|| format!("Session not found: {id}"))?;
+    pub fn adopt(&self, id: &str, label: &str) -> Result<(), SessionError> {
+        let owner = self
+            .owner_of(id)
+            .ok_or_else(|| SessionError::NotFound(id.to_string()))?;
         owner.adopt(label);
         Ok(())
     }
@@ -646,7 +732,10 @@ impl SessionManager {
     /// together rather than one after another).
     pub fn kill_all(&self) {
         let drained: Vec<Arc<Entry>> = lock(&self.sessions).drain().map(|(_, e)| e).collect();
-        let kills: Vec<_> = drained.into_iter().map(|e| std::thread::spawn(move || end(e))).collect();
+        let kills: Vec<_> = drained
+            .into_iter()
+            .map(|e| std::thread::spawn(move || end(e)))
+            .collect();
         for kill in kills {
             let _ = kill.join();
         }
@@ -656,7 +745,7 @@ impl SessionManager {
 /// Removes a session from the map; the caller drops it after the lock is
 /// released, since closing a pseudo console can wait on its host.
 fn take(sessions: &Entries, id: &str) -> Option<Arc<Entry>> {
-    lock(&sessions).remove(id)
+    lock(sessions).remove(id)
 }
 
 /// `SessionManager::close` on the map itself. The session ends on its own
@@ -670,8 +759,17 @@ fn close_in(sessions: &Entries, id: &str) {
 /// Ends a session taken from the map: its child first (reaped here if no
 /// waiter thread owns it), then its pseudo console, as the session drops.
 fn end(entry: Arc<Entry>) {
+    // On POSIX the child's output is read to its end, whatever the window's pace or whether anyone
+    // started reading it: on macOS a child cannot finish exiting while its terminal holds unread
+    // output (see `discard_output`).
+    #[cfg(unix)]
+    entry.owner.flow().end();
     let (child, killer) = {
         let mut session = lock(&entry.pty);
+        #[cfg(unix)]
+        if let Some(reader) = session.pending_reader.take() {
+            discard_output(reader, session.master.as_raw_fd(), session.killer.clone());
+        }
         (session.child.take(), session.killer.clone())
     };
     match child {
@@ -679,6 +777,41 @@ fn end(entry: Arc<Entry>) {
         None => killer.kill(),
     }
     drop(entry);
+}
+
+/// Reads and drops a session's output nobody started reading, until its child is reaped (or the
+/// child's side closes). On macOS a child cannot finish exiting while its terminal holds output not
+/// yet read (the echo of input it was sent, say): the kernel waits for a session leader's terminal
+/// to drain as it exits, so the child would stay half-exited and its reap would wait for ever.
+/// Reaped, the reader goes: a background job of the session's that still holds the terminal is hung
+/// up as the session closes, as before. `master` (the pseudo terminal, which the reader shares) is
+/// made non-blocking so the read can stop then; without it the read ends only with the terminal.
+#[cfg(unix)]
+fn discard_output(
+    mut reader: Box<dyn std::io::Read + Send>,
+    master: Option<std::os::unix::io::RawFd>,
+    killer: crate::pty::Killer,
+) {
+    let polled = master.is_some_and(|fd| unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) == 0
+    });
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(n) if n > 0 => {}
+                Err(e) if polled && e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if killer.reaped() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                _ => break,
+            }
+        }
+    });
 }
 
 /// Tests that spawn shells run one at a time, so the console host a test
@@ -699,6 +832,9 @@ mod exit_tests {
     use super::SPAWN_SERIAL as SERIAL;
     use crate::pty::test_commands::script;
 
+    /// What reached a window, and which.
+    type Sent = Arc<Mutex<Vec<(Option<String>, Out)>>>;
+
     /// Sets its flag when dropped, which the read loop does when it ends.
     struct DropFlag(Box<dyn Read + Send>, Arc<AtomicBool>);
     impl Read for DropFlag {
@@ -718,8 +854,7 @@ mod exit_tests {
         exits: mpsc::Receiver<Option<u32>>,
         reader_ended: Arc<AtomicBool>,
         host: Option<crate::conpty_host::HostProcess>,
-        /// What reached a window, and which.
-        sent: Arc<Mutex<Vec<(Option<String>, Out)>>>,
+        sent: Sent,
         /// The child's input, written straight (not through the manager).
         input: Arc<Mutex<Box<dyn Write + Send>>>,
     }
@@ -734,7 +869,10 @@ mod exit_tests {
         // ConPTY's host asks for the cursor position (DSR) and the device
         // attributes (DA1), and holds the child back for up to a second
         // until they are answered: answer them, as xterm does in the app.
-        let input = Arc::new(Mutex::new(std::mem::replace(&mut session.writer, Box::new(std::io::sink()))));
+        let input = Arc::new(Mutex::new(std::mem::replace(
+            &mut session.writer,
+            Box::new(std::io::sink()),
+        )));
         let writer = input.clone();
         manager.insert("s".to_string(), session);
         let out = Arc::new(Mutex::new(Vec::new()));
@@ -770,11 +908,19 @@ mod exit_tests {
             )
             .expect("start");
         assert!(started);
-        Started { manager, out, exits, reader_ended, host, sent, input }
+        Started {
+            manager,
+            out,
+            exits,
+            reader_ended,
+            host,
+            sent,
+            input,
+        }
     }
 
     /// The channel of window `label`: what it gets goes to `sent`, marked with it.
-    fn to(sent: &Arc<Mutex<Vec<(Option<String>, Out)>>>, label: &str) -> Emit {
+    fn to(sent: &Sent, label: &str) -> Emit {
         let (sent, label) = (sent.clone(), label.to_string());
         Arc::new(move |out: Out| sent.lock().unwrap().push((Some(label.clone()), out)))
     }
@@ -787,23 +933,98 @@ mod exit_tests {
         }
     }
 
+    /// A session closed before its output started lets go of its terminal once its child is
+    /// reaped, though a background job of its own (another process group, ignoring the hangup)
+    /// still holds the terminal: that job gets the hangup, as it did before output was drained.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_closed_before_its_output_started_lets_go_of_its_terminal() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let pid_file = std::env::temp_dir().join(format!("termpaper-bg-{}", std::process::id()));
+        let _ = std::fs::remove_file(&pid_file);
+        let manager = SessionManager::new();
+        let (mut session, reader) = pty::spawn(
+            script(&format!(
+                "set -m; (trap '' HUP; exec sleep 30) & echo $! > '{}'; sleep 30",
+                pid_file.display()
+            )),
+            24,
+            80,
+        )
+        .expect("spawn");
+        let reader_dropped = Arc::new(AtomicBool::new(false));
+        session.pending_reader = Some(Box::new(DropFlag(reader, reader_dropped.clone())));
+        manager.insert("s".to_string(), session);
+        until("the background job", Duration::from_secs(5), || {
+            std::fs::read_to_string(&pid_file).is_ok_and(|p| !p.trim().is_empty())
+        });
+        let job: libc::pid_t = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        manager.close("s");
+        let dropped = (|| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if reader_dropped.load(Ordering::SeqCst) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        })();
+        unsafe { libc::kill(job, libc::SIGKILL) };
+        let _ = std::fs::remove_file(&pid_file);
+        assert!(
+            dropped,
+            "the unstarted output's reader still held 3 s after the close"
+        );
+    }
+
+    /// A session closed while its reading waits for the window (which acknowledges nothing more)
+    /// still ends: on macOS its child cannot finish exiting until the output is read.
+    #[test]
+    fn a_session_closed_while_its_reading_waits_for_the_window_ends() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let s = start(if cfg!(windows) {
+            "for /L %i in () do @echo yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+        } else {
+            "yes"
+        });
+        until("reading to pause", Duration::from_secs(20), || {
+            s.out.lock().unwrap().len() >= crate::flow::OUTPUT_HIGH_WATER
+        });
+        s.manager.close("s");
+        s.exits
+            .recv_timeout(Duration::from_secs(10))
+            .expect("no exit within 10 s of the close");
+    }
+
     #[test]
     fn output_and_exit_arrive_within_a_second() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let s = start("echo hello");
-        let code = s.exits.recv_timeout(Duration::from_secs(1)).expect("no exit within 1 s");
+        let code = s
+            .exits
+            .recv_timeout(Duration::from_secs(1))
+            .expect("no exit within 1 s");
         assert_eq!(code, Some(0));
         let text = String::from_utf8_lossy(&s.out.lock().unwrap()).to_string();
         assert!(text.contains("hello"), "output before the exit: {text:?}");
         // The session is gone with the child, and its reader with it.
         assert!(s.manager.with_session("s", |_| ()).is_err());
-        until("reader end", Duration::from_secs(1), || s.reader_ended.load(Ordering::SeqCst));
+        until("reader end", Duration::from_secs(1), || {
+            s.reader_ended.load(Ordering::SeqCst)
+        });
         // The console host goes too (there is none on POSIX).
         #[cfg(windows)]
         assert!(s.host.is_some(), "found no console host for the spawn");
         if let Some(host) = &s.host {
             until("console host exit", Duration::from_secs(2), || {
-                !crate::conpty_host::child_hosts().iter().any(|h| h.pid == host.pid)
+                !crate::conpty_host::child_hosts()
+                    .iter()
+                    .any(|h| h.pid == host.pid)
             });
         }
     }
@@ -827,12 +1048,19 @@ mod exit_tests {
         drop(input);
         let exited = s.exits.recv_timeout(Duration::from_secs(5));
         let raw = s.out.lock().unwrap().clone();
-        assert!(exited.is_ok(), "no exit within 5 s: {:?}", String::from_utf8_lossy(&raw));
+        assert!(
+            exited.is_ok(),
+            "no exit within 5 s: {:?}",
+            String::from_utf8_lossy(&raw)
+        );
         let shown = crate::echo_strip::EchoStripper::with_log(log).process(&raw);
         let raw_text = String::from_utf8_lossy(&raw).to_string();
         let shown_text = String::from_utf8_lossy(&shown).to_string();
         assert!(shown_text.contains("got-it"), "{shown_text:?}");
-        assert!(!shown_text.contains("1338;"), "echo left in the output: {shown_text:?} (raw {raw_text:?})");
+        assert!(
+            !shown_text.contains("1338;"),
+            "echo left in the output: {shown_text:?} (raw {raw_text:?})"
+        );
     }
 
     #[test]
@@ -852,7 +1080,12 @@ mod exit_tests {
     fn exit_code_is_reported() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let s = start("exit 3");
-        assert_eq!(s.exits.recv_timeout(Duration::from_secs(1)).expect("no exit within 1 s"), Some(3));
+        assert_eq!(
+            s.exits
+                .recv_timeout(Duration::from_secs(1))
+                .expect("no exit within 1 s"),
+            Some(3)
+        );
     }
 
     /// A tab torn off: its output, and its child's exit, wait for the window
@@ -864,11 +1097,19 @@ mod exit_tests {
         let s = start("ping -n 2 127.0.0.1 >nul & echo moved & exit 3");
         #[cfg(not(windows))]
         let s = start("sleep 1; echo moved; exit 3");
-        s.manager.release("s", None, Duration::from_secs(60)).unwrap();
-        until("child exit", Duration::from_secs(5), || s.manager.with_session("s", |_| ()).is_err());
+        s.manager
+            .release("s", None, Duration::from_secs(60))
+            .unwrap();
+        until("child exit", Duration::from_secs(5), || {
+            s.manager.with_session("s", |_| ()).is_err()
+        });
         std::thread::sleep(Duration::from_millis(300));
         assert!(
-            !s.sent.lock().unwrap().iter().any(|(_, o)| matches!(o, Out::Exit(_))),
+            !s.sent
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, o)| matches!(o, Out::Exit(_))),
             "the exit reached a window while the tab moved"
         );
         let before = s.sent.lock().unwrap().len();
@@ -876,23 +1117,39 @@ mod exit_tests {
         s.manager.adopt("s", "w2").unwrap();
         // Only the window that adopted it takes it.
         assert_eq!(s.manager.flush("s", "w3", to(&s.sent, "w3"), 2), Ok(false));
-        assert_eq!(s.sent.lock().unwrap().len(), before, "flushed to another window");
+        assert_eq!(
+            s.sent.lock().unwrap().len(),
+            before,
+            "flushed to another window"
+        );
         assert_eq!(s.manager.flush("s", "w2", to(&s.sent, "w2"), 2), Ok(true));
         {
             let sent = s.sent.lock().unwrap();
             let flushed = &sent[before..];
             let text: Vec<u8> = flushed
                 .iter()
-                .filter_map(|(_, o)| if let Out::Data(d) = o { Some(d.clone()) } else { None })
+                .filter_map(|(_, o)| {
+                    if let Out::Data(d) = o {
+                        Some(d.clone())
+                    } else {
+                        None
+                    }
+                })
                 .flatten()
                 .collect();
             let text = String::from_utf8_lossy(&text).to_string();
             assert!(text.contains("moved"), "output while moving: {text:?}");
-            assert_eq!(flushed.last().map(|(_, o)| o.clone()), Some(Out::Exit(Some(3))));
+            assert_eq!(
+                flushed.last().map(|(_, o)| o.clone()),
+                Some(Out::Exit(Some(3)))
+            );
             assert!(flushed.iter().all(|(l, _)| l.as_deref() == Some("w2")));
         }
         // Taken: gone for good, and flushed once.
-        assert!(s.manager.flush("s", "w2", to(&s.sent, "w2"), 2).is_err(), "flushed twice");
+        assert!(
+            s.manager.flush("s", "w2", to(&s.sent, "w2"), 2).is_err(),
+            "flushed twice"
+        );
     }
 
     /// A pane closed (or a tab that failed to open) whose session's exit was
@@ -904,22 +1161,37 @@ mod exit_tests {
         let s = start("ping -n 2 127.0.0.1 >nul & exit 3");
         #[cfg(not(windows))]
         let s = start("sleep 1; exit 3");
-        s.manager.release("s", None, Duration::from_secs(60)).unwrap();
-        until("child exit", Duration::from_secs(5), || s.manager.with_session("s", |_| ()).is_err());
+        s.manager
+            .release("s", None, Duration::from_secs(60))
+            .unwrap();
+        until("child exit", Duration::from_secs(5), || {
+            s.manager.with_session("s", |_| ()).is_err()
+        });
         std::thread::sleep(Duration::from_millis(300));
         s.manager.adopt("s", "w2").unwrap();
         s.manager.close("s");
-        assert!(s.manager.flush("s", "w2", to(&s.sent, "w2"), 2).is_err(), "a closed session flushed");
+        assert!(
+            s.manager.flush("s", "w2", to(&s.sent, "w2"), 2).is_err(),
+            "a closed session flushed"
+        );
     }
 
     #[test]
     fn close_after_exit_is_harmless() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let s = start("exit 0");
-        assert_eq!(s.exits.recv_timeout(Duration::from_secs(1)).expect("no exit within 1 s"), Some(0));
+        assert_eq!(
+            s.exits
+                .recv_timeout(Duration::from_secs(1))
+                .expect("no exit within 1 s"),
+            Some(0)
+        );
         s.manager.close("s");
         s.manager.close("s");
-        assert!(s.exits.recv_timeout(Duration::from_millis(200)).is_err(), "a second exit");
+        assert!(
+            s.exits.recv_timeout(Duration::from_millis(200)).is_err(),
+            "a second exit"
+        );
     }
 
     #[test]
@@ -929,12 +1201,22 @@ mod exit_tests {
         let s = start("ping -n 30 127.0.0.1 >nul");
         #[cfg(not(windows))]
         let s = start("sleep 30");
-        assert!(s.exits.recv_timeout(Duration::from_millis(300)).is_err(), "exited early");
+        assert!(
+            s.exits.recv_timeout(Duration::from_millis(300)).is_err(),
+            "exited early"
+        );
         s.manager.close("s");
-        s.exits.recv_timeout(Duration::from_secs(1)).expect("no exit within 1 s of close");
+        s.exits
+            .recv_timeout(Duration::from_secs(1))
+            .expect("no exit within 1 s of close");
         s.manager.close("s");
-        assert!(s.exits.recv_timeout(Duration::from_millis(200)).is_err(), "a second exit");
-        until("reader end", Duration::from_secs(1), || s.reader_ended.load(Ordering::SeqCst));
+        assert!(
+            s.exits.recv_timeout(Duration::from_millis(200)).is_err(),
+            "a second exit"
+        );
+        until("reader end", Duration::from_secs(1), || {
+            s.reader_ended.load(Ordering::SeqCst)
+        });
     }
 
     /// The child is ended before its pseudo console closes, every time: its
@@ -947,7 +1229,12 @@ mod exit_tests {
             let s = start("ping -n 30 127.0.0.1 >nul");
             std::thread::sleep(Duration::from_millis(200));
             s.manager.close("s");
-            assert_eq!(s.exits.recv_timeout(Duration::from_secs(2)).expect("no exit"), Some(1));
+            assert_eq!(
+                s.exits
+                    .recv_timeout(Duration::from_secs(2))
+                    .expect("no exit"),
+                Some(1)
+            );
         }
     }
 
@@ -957,9 +1244,14 @@ mod exit_tests {
     fn close_ends_a_child_that_ignores_hangup() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let s = start("trap '' HUP; sleep 30");
-        assert!(s.exits.recv_timeout(Duration::from_millis(300)).is_err(), "exited early");
+        assert!(
+            s.exits.recv_timeout(Duration::from_millis(300)).is_err(),
+            "exited early"
+        );
         s.manager.close("s");
-        s.exits.recv_timeout(Duration::from_secs(1)).expect("no exit within 1 s of close");
+        s.exits
+            .recv_timeout(Duration::from_secs(1))
+            .expect("no exit within 1 s of close");
     }
 
     #[cfg(unix)]
@@ -967,9 +1259,14 @@ mod exit_tests {
     fn kill_all_ends_a_child_that_ignores_hangup() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let s = start("trap '' HUP; sleep 30");
-        assert!(s.exits.recv_timeout(Duration::from_millis(300)).is_err(), "exited early");
+        assert!(
+            s.exits.recv_timeout(Duration::from_millis(300)).is_err(),
+            "exited early"
+        );
         s.manager.kill_all();
-        s.exits.recv_timeout(Duration::from_secs(1)).expect("no exit within 1 s of kill_all");
+        s.exits
+            .recv_timeout(Duration::from_secs(1))
+            .expect("no exit within 1 s of kill_all");
     }
 
     /// Once the waiter has reaped the child its pid may be reused: no signal.
@@ -977,7 +1274,10 @@ mod exit_tests {
     #[test]
     fn a_reaped_child_is_not_signalled() {
         use portable_pty::ChildKiller;
-        let mut other = std::process::Command::new("sleep").arg("30").spawn().expect("sleep");
+        let mut other = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep");
         let killer = pty::Killer::new(other.clone_killer(), Some(other.id()));
         killer.mark_reaped();
         killer.kill();
@@ -1049,12 +1349,17 @@ mod owner_tests {
         let _serial = serial();
         let m = SessionManager::new();
         add(&m, "a", "w1");
-        let pid = m.with_session("a", |s| s.child.as_ref().unwrap().process_id().unwrap()).unwrap() as libc::pid_t;
+        let pid = m
+            .with_session("a", |s| s.child.as_ref().unwrap().process_id().unwrap())
+            .unwrap() as libc::pid_t;
         m.close("a");
         let deadline = Instant::now() + Duration::from_millis(150);
         // A zombie still answers signal 0; a reaped pid does not.
         while unsafe { libc::kill(pid, 0) } == 0 {
-            assert!(Instant::now() < deadline, "child {pid} not reaped within 150 ms of close");
+            assert!(
+                Instant::now() < deadline,
+                "child {pid} not reaped within 150 ms of close"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -1089,21 +1394,55 @@ mod owner_tests {
         add(&m, "stuck", "w1");
         add(&m, "b", "w1");
         let t = Instant::now();
-        assert_eq!(m.write("stuck", &vec![b'x'; 8 << 20]).map(|p| p.accepted), Ok(8 << 20));
-        assert!(t.elapsed() < Duration::from_millis(500), "the paste took {:?}", t.elapsed());
+        assert_eq!(
+            m.write("stuck", &vec![b'x'; 8 << 20]).map(|p| p.accepted),
+            Ok(8 << 20)
+        );
+        assert!(
+            t.elapsed() < Duration::from_millis(500),
+            "the paste took {:?}",
+            t.elapsed()
+        );
         std::thread::sleep(Duration::from_millis(100));
         let t = Instant::now();
         assert_eq!(m.write("b", b" ").map(|p| p.accepted), Ok(1));
-        m.resize("b", 1, portable_pty::PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).unwrap();
-        m.resize("stuck", 1, portable_pty::PtySize { rows: 30, cols: 100, pixel_width: 0, pixel_height: 0 }).unwrap();
-        assert!(t.elapsed() < Duration::from_millis(200), "other input waited {:?}", t.elapsed());
+        m.resize(
+            "b",
+            1,
+            portable_pty::PtySize {
+                rows: 30,
+                cols: 100,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+        )
+        .unwrap();
+        m.resize(
+            "stuck",
+            1,
+            portable_pty::PtySize {
+                rows: 30,
+                cols: 100,
+                pixel_width: 0,
+                pixel_height: 0,
+            },
+        )
+        .unwrap();
+        assert!(
+            t.elapsed() < Duration::from_millis(200),
+            "other input waited {:?}",
+            t.elapsed()
+        );
         let p = m.input_progress("stuck").unwrap();
         assert!(p.done < p.accepted, "all of it written at once: {p:?}");
         // Esc in the pane's progress strip: the rest goes.
         assert!(m.cancel_input("stuck").unwrap() > 0);
         assert!(m.input_progress("stuck").unwrap().done + (64 << 10) >= 8 << 20);
         m.kill_all();
-        assert!(m.write("stuck", b"x").is_err(), "a write to an ended session");
+        assert!(
+            m.write("stuck", b"x").is_err(),
+            "a write to an ended session"
+        );
     }
 
     /// A child that never read its input and is gone: the session's input
@@ -1120,7 +1459,10 @@ mod owner_tests {
         m.close("a");
         let deadline = Instant::now() + Duration::from_secs(3);
         while !input.stopped() {
-            assert!(Instant::now() < deadline, "the input thread stayed, blocked on a gone child");
+            assert!(
+                Instant::now() < deadline,
+                "the input thread stayed, blocked on a gone child"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -1132,24 +1474,38 @@ mod owner_tests {
     fn the_input_thread_goes_with_a_child_that_exits_without_reading() {
         let _serial = serial();
         let m = SessionManager::new();
-        let (mut session, reader) = pty::spawn(crate::pty::test_commands::either("ping -n 2 127.0.0.1 >nul", "sleep 1"), 24, 80)
+        let (mut session, reader) = pty::spawn(
+            crate::pty::test_commands::either("ping -n 2 127.0.0.1 >nul", "sleep 1"),
+            24,
+            80,
+        )
         .expect("spawn");
         session.pending_reader = Some(reader);
         m.insert("a".into(), session);
         let input = m.entry("a").unwrap().input.clone();
         let (tx, exited) = std::sync::mpsc::channel();
         let tx = Mutex::new(tx);
-        m.start("a", |d| vec![Out::Data(d.to_vec())], Arc::new(move |o: Out| {
-            if matches!(o, Out::Exit(_)) {
-                let _ = tx.lock().unwrap().send(());
-            }
-        }), 1)
+        m.start(
+            "a",
+            |d| vec![Out::Data(d.to_vec())],
+            Arc::new(move |o: Out| {
+                if matches!(o, Out::Exit(_)) {
+                    let _ = tx.lock().unwrap().send(());
+                }
+            }),
+            1,
+        )
         .unwrap();
         m.write("a", &vec![b'x'; 8 << 20]).unwrap();
-        exited.recv_timeout(Duration::from_secs(10)).expect("no exit");
+        exited
+            .recv_timeout(Duration::from_secs(10))
+            .expect("no exit");
         let deadline = Instant::now() + Duration::from_secs(3);
         while !input.stopped() {
-            assert!(Instant::now() < deadline, "the input thread stayed, blocked on a gone child");
+            assert!(
+                Instant::now() < deadline,
+                "the input thread stayed, blocked on a gone child"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -1160,12 +1516,25 @@ mod owner_tests {
         let _serial = serial();
         let m = SessionManager::new();
         add(&m, "a", "w1");
-        let size = |cols| portable_pty::PtySize { rows: 24, cols, pixel_width: 0, pixel_height: 0 };
+        let size = |cols| portable_pty::PtySize {
+            rows: 24,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        };
         m.resize("a", 2, size(100)).unwrap();
         m.resize("a", 1, size(90)).unwrap();
-        assert_eq!(m.with_session("a", |s| s.master.get_size().unwrap().cols).unwrap(), 100);
+        assert_eq!(
+            m.with_session("a", |s| s.master.get_size().unwrap().cols)
+                .unwrap(),
+            100
+        );
         m.resize("a", 3, size(110)).unwrap();
-        assert_eq!(m.with_session("a", |s| s.master.get_size().unwrap().cols).unwrap(), 110);
+        assert_eq!(
+            m.with_session("a", |s| s.master.get_size().unwrap().cols)
+                .unwrap(),
+            110
+        );
         m.kill_all();
     }
 
@@ -1198,7 +1567,10 @@ mod owner_tests {
         let m = SessionManager::new();
         add(&m, "a", "w1");
         m.release("a", None, Duration::from_millis(100)).unwrap();
-        assert!(until_gone(&m, "a", Duration::from_secs(2)), "an unclaimed session still runs");
+        assert!(
+            until_gone(&m, "a", Duration::from_secs(2)),
+            "an unclaimed session still runs"
+        );
         m.kill_all();
     }
 
@@ -1241,7 +1613,10 @@ mod owner_tests {
         assert!(has(&m, "b"));
         assert!(has(&m, "c"), "w2's own sessions are close_owned_by's");
         m.adopt("b", "w3").unwrap();
-        assert!(m.close_moving_to("w3").is_empty(), "adopted: no longer moving");
+        assert!(
+            m.close_moving_to("w3").is_empty(),
+            "adopted: no longer moving"
+        );
         m.kill_all();
     }
 
@@ -1291,14 +1666,22 @@ mod hold_tests {
 
     /// What reached a window, past the hold's mark (see the test of the mark).
     fn outs(got: &Got) -> Vec<Out> {
-        got.lock().unwrap().iter().map(|(_, o)| o.clone()).filter(|o| *o != Out::Held).collect()
+        got.lock()
+            .unwrap()
+            .iter()
+            .map(|(_, o)| o.clone())
+            .filter(|o| *o != Out::Held)
+            .collect()
     }
 
     #[test]
     fn output_goes_straight_to_the_window_unless_held() {
         let (owner, got) = collect("w1");
         assert!(owner.send(data(b"a")));
-        assert_eq!(*got.lock().unwrap(), vec![(Some("w1".to_string()), data(b"a"))]);
+        assert_eq!(
+            *got.lock().unwrap(),
+            vec![(Some("w1".to_string()), data(b"a"))]
+        );
     }
 
     #[test]
@@ -1312,7 +1695,12 @@ mod hold_tests {
         owner.attach(channel(&got, "w2"), 2);
         assert!(!owner.flush(), "no exit was held");
         assert!(owner.send(data(b"c")));
-        assert!(got.lock().unwrap().iter().filter(|(_, o)| *o != Out::Held).all(|(l, _)| l.as_deref() == Some("w2")));
+        assert!(got
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, o)| *o != Out::Held)
+            .all(|(l, _)| l.as_deref() == Some("w2")));
         assert_eq!(outs(&got), vec![data(b"a"), data(b"b"), data(b"c")]);
     }
 
@@ -1327,15 +1715,21 @@ mod hold_tests {
         owner.send(data(b"c"));
         // Released again (a window opened for the tab): no second mark.
         owner.hold();
-        assert_eq!(*got.lock().unwrap(), vec![
-            (Some("w1".to_string()), data(b"a")),
-            (Some("w1".to_string()), data(b"b")),
-            (Some("w1".to_string()), Out::Held),
-        ]);
+        assert_eq!(
+            *got.lock().unwrap(),
+            vec![
+                (Some("w1".to_string()), data(b"a")),
+                (Some("w1".to_string()), data(b"b")),
+                (Some("w1".to_string()), Out::Held),
+            ]
+        );
         owner.adopt("w2");
         owner.attach(channel(&got, "w2"), 2);
         owner.flush();
-        assert_eq!(got.lock().unwrap().last(), Some(&(Some("w2".to_string()), data(b"c"))));
+        assert_eq!(
+            got.lock().unwrap().last(),
+            Some(&(Some("w2".to_string()), data(b"c")))
+        );
     }
 
     /// RFC 6.6: a new foreground process group reaches the pane before the
@@ -1347,10 +1741,16 @@ mod hold_tests {
         owner.send(data(b"$ "));
         owner.send(Out::Foreground(42));
         owner.send(data(b"\x1b]1338;sc\x07"));
-        assert!(outs(&got).is_empty(), "a foreground change overtook the hold");
+        assert!(
+            outs(&got).is_empty(),
+            "a foreground change overtook the hold"
+        );
         owner.adopt("w2");
         owner.flush();
-        assert_eq!(outs(&got), vec![data(b"$ "), Out::Foreground(42), data(b"\x1b]1338;sc\x07")]);
+        assert_eq!(
+            outs(&got),
+            vec![data(b"$ "), Out::Foreground(42), data(b"\x1b]1338;sc\x07")]
+        );
     }
 
     #[test]
@@ -1376,14 +1776,25 @@ mod hold_tests {
         owner.send(Out::Exit(None));
         owner.flush();
         let got = outs(&got);
-        let Out::Data(marker) = &got[0] else { panic!("no marker first") };
+        let Out::Data(marker) = &got[0] else {
+            panic!("no marker first")
+        };
         let marker = String::from_utf8_lossy(marker).to_string();
-        assert!(marker.contains(&format!("{} bytes", 50 * chunk)), "{marker}");
-        let kept: usize = got[1..].iter().map(|o| if let Out::Data(d) = o { d.len() } else { 0 }).sum();
+        assert!(
+            marker.contains(&format!("{} bytes", 50 * chunk)),
+            "{marker}"
+        );
+        let kept: usize = got[1..]
+            .iter()
+            .map(|o| if let Out::Data(d) = o { d.len() } else { 0 })
+            .sum();
         assert!(kept <= HOLD_LIMIT, "{kept} bytes kept");
         assert_eq!(kept, (chunks - 50) * chunk);
         // The newest output is kept, and the exit is never dropped.
-        assert_eq!(got[got.len() - 2], Out::Data(vec![((chunks - 1) % 251) as u8; chunk]));
+        assert_eq!(
+            got[got.len() - 2],
+            Out::Data(vec![((chunks - 1) % 251) as u8; chunk])
+        );
         assert_eq!(got.last(), Some(&Out::Exit(None)));
     }
 }
@@ -1404,7 +1815,11 @@ mod flow_tests {
     }
 
     fn sent(got: &Got) -> usize {
-        got.lock().unwrap().iter().map(|o| if let Out::Data(d) = o { d.len() } else { 0 }).sum()
+        got.lock()
+            .unwrap()
+            .iter()
+            .map(|o| if let Out::Data(d) = o { d.len() } else { 0 })
+            .sum()
     }
 
     /// Output held while a tab moves counts too; the window that takes the
@@ -1425,7 +1840,11 @@ mod flow_tests {
         owner.flush();
         assert_eq!(*got2.lock().unwrap(), vec![Out::Data(vec![2; 300])]);
         owner.flow().ack(1, 1000);
-        assert_eq!(owner.flow().unacked(), 300, "an old window's acknowledgement counted");
+        assert_eq!(
+            owner.flow().unacked(),
+            300,
+            "an old window's acknowledgement counted"
+        );
         owner.flow().ack(2, 300);
         assert_eq!(owner.flow().unacked(), 0);
         assert_eq!(sent(&got), 1000);
@@ -1435,7 +1854,9 @@ mod flow_tests {
     #[test]
     fn output_goes_to_the_window_as_raw_bytes() {
         use tauri::ipc::InvokeResponseBody;
-        assert!(matches!(pty::channel_message(Out::Data(b"hi".to_vec())), InvokeResponseBody::Raw(d) if d == b"hi"));
+        assert!(
+            matches!(pty::channel_message(Out::Data(b"hi".to_vec())), InvokeResponseBody::Raw(d) if d == b"hi")
+        );
         let json = |out| match pty::channel_message(out) {
             InvokeResponseBody::Json(j) => serde_json::from_str::<serde_json::Value>(&j).unwrap(),
             other => panic!("not JSON: {other:?}"),
@@ -1443,7 +1864,10 @@ mod flow_tests {
         assert_eq!(json(Out::Held), serde_json::json!({ "held": true }));
         assert_eq!(json(Out::Exit(Some(3))), serde_json::json!({ "exit": 3 }));
         assert_eq!(json(Out::Exit(None)), serde_json::json!({ "exit": null }));
-        assert_eq!(json(Out::Foreground(7)), serde_json::json!({ "foreground": 7 }));
+        assert_eq!(
+            json(Out::Foreground(7)),
+            serde_json::json!({ "foreground": 7 })
+        );
     }
 }
 
@@ -1465,8 +1889,8 @@ mod poison_tests {
     fn the_sessions_go_on_after_a_panic_holding_their_locks() {
         let _serial = SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let m = Arc::new(SessionManager::new());
-        let (mut session, reader) = pty::spawn(crate::pty::test_commands::long_running(), 24, 80)
-        .expect("spawn");
+        let (mut session, reader) =
+            pty::spawn(crate::pty::test_commands::long_running(), 24, 80).expect("spawn");
         session.pending_reader = Some(reader);
         session.owner = Owner::new("w1");
         m.insert("a".into(), session);
@@ -1478,7 +1902,13 @@ mod poison_tests {
             panic!("poisoning the session maps");
         });
         poison(m.clone(), |m| {
-            let entry = m.sessions.lock().unwrap_or_else(|e| e.into_inner()).get("a").cloned().unwrap();
+            let entry = m
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get("a")
+                .cloned()
+                .unwrap();
             let _pty = entry.pty.lock();
             panic!("poisoning a session");
         });
@@ -1490,10 +1920,21 @@ mod poison_tests {
 
         assert_eq!(m.ids(), vec!["a".to_string()]);
         assert_eq!(m.write("a", b"x").map(|p| p.accepted), Ok(1));
-        assert!(m.resize("a", 1, portable_pty::PtySize { rows: 30, cols: 90, pixel_width: 0, pixel_height: 0 }).is_ok());
+        assert!(m
+            .resize(
+                "a",
+                1,
+                portable_pty::PtySize {
+                    rows: 30,
+                    cols: 90,
+                    pixel_width: 0,
+                    pixel_height: 0
+                }
+            )
+            .is_ok());
         m.release("a", None, Duration::from_secs(60)).unwrap();
         m.adopt("a", "w2").unwrap();
-        assert!(owner.send(Out::Data(b"held".to_vec())) == false);
+        assert!(!owner.send(Out::Data(b"held".to_vec())));
         m.ack("a", 0, 1);
         assert!(m.close_owned_by("w1").is_empty());
         assert_eq!(m.close_owned_by("w2"), vec!["a".to_string()]);
@@ -1504,8 +1945,11 @@ mod poison_tests {
     /// A transform for the tick tests: holds a trailing `^` of each read (as the echo stripper does with a
     /// reply remembered), says so through `wanted`, and gives it back at an idle tick only after `ticks`
     /// of them, and always at the end of the output.
-    fn holding_caret(wanted: Arc<std::sync::atomic::AtomicBool>, ticks: usize, log: Arc<Mutex<Vec<&'static str>>>)
-        -> impl FnMut(Chunk) -> Vec<Out> + Send + 'static {
+    fn holding_caret(
+        wanted: Arc<std::sync::atomic::AtomicBool>,
+        ticks: usize,
+        log: Arc<Mutex<Vec<&'static str>>>,
+    ) -> impl FnMut(Chunk) -> Vec<Out> + Send + 'static {
         let mut held: Vec<u8> = Vec::new();
         let mut seen = 0;
         move |chunk| {
@@ -1521,11 +1965,19 @@ mod poison_tests {
                 Chunk::Idle => {
                     log.lock().unwrap().push("idle");
                     seen += 1;
-                    if !held.is_empty() && seen >= ticks { vec![Out::Data(std::mem::take(&mut held))] } else { Vec::new() }
+                    if !held.is_empty() && seen >= ticks {
+                        vec![Out::Data(std::mem::take(&mut held))]
+                    } else {
+                        Vec::new()
+                    }
                 }
                 Chunk::End => {
                     log.lock().unwrap().push("end");
-                    if held.is_empty() { Vec::new() } else { vec![Out::Data(std::mem::take(&mut held))] }
+                    if held.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![Out::Data(std::mem::take(&mut held))]
+                    }
                 }
             };
             wanted.store(!held.is_empty(), std::sync::atomic::Ordering::SeqCst);
@@ -1533,7 +1985,14 @@ mod poison_tests {
         }
     }
 
-    fn tick_session(cmd: portable_pty::CommandBuilder, ticks: usize) -> (SessionManager, Arc<Mutex<Vec<Out>>>, Arc<Mutex<Vec<&'static str>>>) {
+    /// A ticking session, what it sent and what its transform logged.
+    type Ticking = (
+        SessionManager,
+        Arc<Mutex<Vec<Out>>>,
+        Arc<Mutex<Vec<&'static str>>>,
+    );
+
+    fn tick_session(cmd: portable_pty::CommandBuilder, ticks: usize) -> Ticking {
         let m = SessionManager::new();
         let (mut session, reader) = pty::spawn(cmd, 24, 80).expect("spawn");
         session.pending_reader = Some(reader);
@@ -1544,13 +2003,26 @@ mod poison_tests {
         let wanted = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let log = Arc::new(Mutex::new(Vec::new()));
         let transform = holding_caret(wanted.clone(), ticks, log.clone());
-        let ticks = Ticks { every: Duration::from_millis(20), wanted };
-        assert!(m.start_with_ticks("t", transform, Some(ticks), emit, 1).unwrap());
+        let ticks = Ticks {
+            every: Duration::from_millis(20),
+            wanted,
+        };
+        assert!(m
+            .start_with_ticks("t", transform, Some(ticks), emit, 1)
+            .unwrap());
         (m, got, log)
     }
 
     fn data_of(outs: &[Out]) -> String {
-        outs.iter().filter_map(|o| if let Out::Data(d) = o { Some(String::from_utf8_lossy(d).to_string()) } else { None }).collect()
+        outs.iter()
+            .filter_map(|o| {
+                if let Out::Data(d) = o {
+                    Some(String::from_utf8_lossy(d).to_string())
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     /// While the transform holds something, it gets idle ticks, and what it gives goes out like output;
@@ -1559,17 +2031,31 @@ mod poison_tests {
     fn a_held_byte_gets_idle_ticks_and_nothing_else_does() {
         let _serial = SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         #[cfg(windows)]
-        let (m, got, log) = tick_session(crate::pty::test_commands::script("<nul set /p \"=hi ^\"& ping -n 30 127.0.0.1 >nul"), 3);
+        let (m, got, log) = tick_session(
+            crate::pty::test_commands::script("<nul set /p \"=hi ^\"& ping -n 30 127.0.0.1 >nul"),
+            3,
+        );
         #[cfg(not(windows))]
-        let (m, got, log) = tick_session(crate::pty::test_commands::script("printf 'hi ^'; sleep 30"), 3);
+        let (m, got, log) = tick_session(
+            crate::pty::test_commands::script("printf 'hi ^'; sleep 30"),
+            3,
+        );
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while !data_of(&got.lock().unwrap()).contains('^') {
-            assert!(std::time::Instant::now() < deadline, "the held ^ never came: {:?}", data_of(&got.lock().unwrap()));
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the held ^ never came: {:?}",
+                data_of(&got.lock().unwrap())
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
         let ticks = log.lock().unwrap().len();
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(log.lock().unwrap().len(), ticks, "idle ticks went on with nothing held");
+        assert_eq!(
+            log.lock().unwrap().len(),
+            ticks,
+            "idle ticks went on with nothing held"
+        );
         m.kill_all();
     }
 
@@ -1579,19 +2065,39 @@ mod poison_tests {
     fn a_held_byte_goes_out_before_the_exit_and_nothing_after() {
         let _serial = SPAWN_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         #[cfg(windows)]
-        let (_m, got, log) = tick_session(crate::pty::test_commands::script("<nul set /p \"=hi ^\""), usize::MAX);
+        let (_m, got, log) = tick_session(
+            crate::pty::test_commands::script("<nul set /p \"=hi ^\""),
+            usize::MAX,
+        );
         #[cfg(not(windows))]
-        let (_m, got, log) = tick_session(crate::pty::test_commands::script("printf 'hi ^'"), usize::MAX);
+        let (_m, got, log) = tick_session(
+            crate::pty::test_commands::script("printf 'hi ^'"),
+            usize::MAX,
+        );
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !got.lock().unwrap().iter().any(|o| matches!(o, Out::Exit(_))) {
+        while !got
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|o| matches!(o, Out::Exit(_)))
+        {
             assert!(std::time::Instant::now() < deadline, "no exit within 5 s");
             std::thread::sleep(Duration::from_millis(10));
         }
         std::thread::sleep(Duration::from_millis(200));
         let outs = got.lock().unwrap().clone();
         let exit = outs.iter().position(|o| matches!(o, Out::Exit(_))).unwrap();
-        assert_eq!(exit, outs.len() - 1, "output after the exit: {:?}", &outs[exit..]);
-        assert!(data_of(&outs).contains('^'), "the held ^ was lost: {:?}", data_of(&outs));
+        assert_eq!(
+            exit,
+            outs.len() - 1,
+            "output after the exit: {:?}",
+            &outs[exit..]
+        );
+        assert!(
+            data_of(&outs).contains('^'),
+            "the held ^ was lost: {:?}",
+            data_of(&outs)
+        );
         assert_eq!(log.lock().unwrap().last(), Some(&"end"));
     }
 }

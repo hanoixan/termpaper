@@ -2,7 +2,7 @@
  * Pages (sub-project D backlog): clicks into line feed content (calc, edit)
  * and into a canvas page (paint), and files dropped on content (drop_demo).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import type { ViewLeaf } from '../../split-view';
 import { cellMetrics } from '../../cell-metrics';
@@ -10,8 +10,9 @@ import { chordEvents, textEvents } from '../../harness/events';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, examples, newTab, split, writeFile } from '../app';
 import { elementInFrame, frameEval, frameEvalAll, frameKeys } from '../frames';
+import { nth } from '../../bounds';
 
-const leafOf = (ctx: Ctx, pane = 0): ViewLeaf => ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[pane];
+const leafOf = (ctx: Ctx, pane = 0): ViewLeaf => nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), pane);
 
 /** The pane's (last) line feed frame, once its page has `selector`. */
 async function contentFrame(leaf: ViewLeaf, selector: string): Promise<HTMLIFrameElement> {

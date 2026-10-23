@@ -16,7 +16,7 @@ const PAGE = `<script>termpaper.canvas.then((c) => {
   draw();
 });</script>`;
 
-export interface Measure { fps: number; pixel: number[]; error?: string }
+interface Measure { fps: number; pixel: number[]; error?: string }
 
 /** Frames per second and the centre pixel of a hidden page made by createIframePage, as canvas mode makes them. */
 async function measure(): Promise<Measure> {
@@ -55,7 +55,10 @@ async function measure(): Promise<Measure> {
   }
 }
 
-/** The probe passes only if the path canvas pages use delivers frames at display rate, with what was drawn. */
+/**
+ * The probe passes only if the path canvas pages use delivers frames at display rate, with what was drawn.
+ * @internal Exported for its tests.
+ */
 export function frameVerdict(m: Measure): SceneResult {
   const passed = !m.error && m.fps >= 50 && m.pixel[1] === 200;
   return {

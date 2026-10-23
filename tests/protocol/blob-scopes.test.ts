@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { PaneIO, PaneProtocol } from '../../src/protocol/pane-protocol';
 import { parseBody } from '../../src/protocol/wire';

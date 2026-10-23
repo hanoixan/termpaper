@@ -2,6 +2,7 @@ import { Input } from '../../harness/input';
 import { cellMetrics } from '../../cell-metrics';
 import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
+import type { Rgba } from './pixels';
 
 /** Black, and yellow 3 × 3 under every press, at the canvas pixel the page is given. */
 const PAINT_PAGE = `<script>termpaper.canvas.then((c) => {
@@ -75,7 +76,7 @@ export async function pointerInput(): Promise<SceneResult> {
     const point = (col: number, row: number): [number, number] => [rect.left + col * css.width, rect.top + row * css.height];
     const shown = ([x, y]: [number, number]) =>
       pane.pixel(Math.floor((x - rect.left) * devicePixelRatio), Math.floor((y - rect.top) * devicePixelRatio));
-    const yellow = (p: number[]) => p[0] > 200 && p[1] > 200 && p[2] < 80;
+    const yellow = (p: Rgba) => p[0] > 200 && p[1] > 200 && p[2] < 80;
     const middle = point(4, 2); // the middle of the fitted image
     const gap = point(4, 0.15); // above it, in the gap fit leaves
     const tile = point(5.5, 4.5); // the run's sixth cell: the second half of its third tile

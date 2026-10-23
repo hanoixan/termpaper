@@ -19,24 +19,41 @@
  * `holdUntil` holds what is sent until a promise settles: on Windows a pane
  * holds its input while a resize is on its way to ConPTY (see split-view).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
+import { nth } from './bounds';
 
-/** How long a paste may take to drain before the pane shows its progress. */
+/**
+ * How long a paste may take to drain before the pane shows its progress.
+ * @internal Exported for its tests.
+ */
 export const PROGRESS_AFTER_MS = 1000;
-/** How often the progress is read while it shows. */
+/**
+ * How often the progress is read while it shows.
+ * @internal Exported for its tests.
+ */
 export const PROGRESS_POLL_MS = 200;
-/** The most one write sends. */
+/**
+ * The most one write sends.
+ * @internal Exported for its tests.
+ */
 export const SEND_CHUNK = 1 << 20;
-/** The most input waiting in Rust before the pane holds the rest back. */
+/**
+ * The most input waiting in Rust before the pane holds the rest back.
+ * @internal Exported for its tests.
+ */
 export const RUST_BACKLOG = 4 << 20;
 /** How often the pane looks again while holding input back. */
-export const BACKLOG_POLL_MS = 50;
-/** Input this big (or a bracketed paste) is a paste: Esc and Ctrl+C can drop its rest. */
+const BACKLOG_POLL_MS = 50;
+/**
+ * Input this big (or a bracketed paste) is a paste: Esc and Ctrl+C can drop its rest.
+ * @internal Exported for its tests.
+ */
 export const PASTE_BYTES = 1024;
 /** How long a write's failure shows in the strip. */
-export const ERROR_SHOWS_MS = 5000;
+const ERROR_SHOWS_MS = 5000;
 
 const PASTE_START = '\x1b[200~';
+/** @internal Exported for its tests. */
 export const PASTE_END = '\x1b[201~';
 const ESC = 0x1b;
 
@@ -46,12 +63,15 @@ export interface Progress {
   done: number;
 }
 
-/** Queue `data` for a session's child: the raw bytes, the session in a header. */
+/**
+ * Queue `data` for a session's child: the raw bytes, the session in a header.
+ * @internal Exported for its tests.
+ */
 export function sendInput(sessionId: string, data: Uint8Array): Promise<Progress> {
   return invoke<Progress>('write_to_pty', data, { headers: { 'session-id': sessionId } });
 }
 
-export interface InputBackend {
+interface InputBackend {
   write(data: Uint8Array): Promise<Progress>;
   progress(): Promise<Progress>;
   /** Drop what is not yet written; how many bytes were. */
@@ -68,13 +88,16 @@ export function sessionInput(sessionId: string): InputBackend {
 }
 
 /** `n` bytes, for the strip. */
-export function formatBytes(n: number): string {
+function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** UTF-8 length of `s`, without encoding it. */
+/**
+ * UTF-8 length of `s`, without encoding it.
+ * @internal Exported for its tests.
+ */
 export function utf8Length(s: string): number {
   let n = 0;
   for (let i = 0; i < s.length; i++) {
@@ -94,7 +117,7 @@ export function utf8Length(s: string): number {
  * `to`: CSI at its final byte, OSC, DCS, APC and PM at BEL or ST, any other
  * at its second byte.
  */
-export function escapeEnded(at: (i: number) => number, from: number, to: number): boolean {
+function escapeEnded(at: (i: number) => number, from: number, to: number): boolean {
   if (from + 1 >= to) return false;
   const kind = at(from + 1);
   if (kind === 0x5b) {
@@ -124,6 +147,7 @@ const ESCAPE_LOOKBACK = 64;
  * A cut of `len` items, at most `max`, moved back so it splits no escape
  * sequence (one started in the last ESCAPE_LOOKBACK items and not ended) and
  * no character (`inside(i)`: item i continues the one before). Never 0 unless `len` is.
+ * @internal Exported for its tests.
  */
 export function safeCut(at: (i: number) => number, len: number, max: number, inside: (i: number) => boolean): number {
   if (len <= max) return len;
@@ -279,6 +303,7 @@ export class PaneInput {
     let size = 0;
     while (this.queue.length > 0) {
       const item = this.queue[0];
+      if (item === undefined) break;
       const room = SEND_CHUNK - size;
       // Too little room left for a whole character: the rest goes next time.
       if (size > 0 && room < 4) break;
@@ -306,12 +331,12 @@ export class PaneInput {
         this.queue.shift();
         continue;
       }
-      const cut = safeCut((i) => item[i], item.length, room, (i) => (item[i] & 0xc0) === 0x80);
+      const cut = safeCut((i) => nth(item, i), item.length, room, (i) => (nth(item, i) & 0xc0) === 0x80);
       parts.push(item.subarray(0, cut));
       this.queue[0] = item.subarray(cut);
       break; // full: the rest goes next time, from where it was cut
     }
-    if (parts.length === 1) return parts[0];
+    if (parts.length === 1) return nth(parts, 0);
     const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let at = 0;
     for (const p of parts) {
@@ -468,11 +493,12 @@ export class PaneInput {
       return;
     }
     if (this.disposed) return;
-    if (!this.pasteDraining()) {
+    const paste = this.pasteDraining() ? this.pastes[0] : undefined;
+    if (!paste) {
       this.finish();
       return;
     }
-    const start = this.pastes[0].start;
+    const start = paste.start;
     const done = Math.max(0, this.done() - start);
     this.strip.progress(done, Math.max(done, this.enqueued - start));
     this.timer = setTimeout(() => void this.check(), PROGRESS_POLL_MS);

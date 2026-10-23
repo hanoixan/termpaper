@@ -17,7 +17,10 @@ export interface Message {
 export { MAX_MESSAGE } from './limits';
 /** ESC ] 1338 ; ... BEL (ESC \ is a byte longer: the output parser drops a full body so ended). */
 export const OUTPUT_FRAME_BYTES = '\x1b]1338;'.length + 1;
-/** SOH 1338; ... BEL. */
+/**
+ * SOH 1338; ... BEL.
+ * @internal Exported for its tests.
+ */
 export const INPUT_FRAME_BYTES = '\x011338;'.length + 1;
 
 const COMMAND = /^[a-z]{1,2}$/;
@@ -30,10 +33,10 @@ export function parseBody(body: string): Message | null {
   const head = colon < 0 ? body : body.slice(0, colon);
   const payload = colon < 0 ? null : body.slice(colon + 1);
   if (payload !== null && !BASE64.test(payload)) return null;
-  const fields = head.split(';');
-  if (!COMMAND.test(fields[0])) return null;
+  const [cmd = '', ...fields] = head.split(';');
+  if (!COMMAND.test(cmd)) return null;
   const keys = new Map<string, KeyValue>();
-  for (const field of fields.slice(1)) {
+  for (const field of fields) {
     const eq = field.indexOf('=');
     const key = eq < 0 ? field : field.slice(0, eq);
     const value: KeyValue = eq < 0 ? true : field.slice(eq + 1);
@@ -41,7 +44,7 @@ export function parseBody(body: string): Message | null {
     if (value !== true && (!TOKEN.test(value) || value.includes('='))) return null;
     keys.set(key, value);
   }
-  return { cmd: fields[0], keys, payload, body };
+  return { cmd, keys, payload, body };
 }
 
 /** A decimal value in [min, max], or undefined. */

@@ -7,6 +7,7 @@
  * The title a shell actually chose, or null. On Windows the console's default
  * title is the full path of the program it started (`C:\Windows\system32\cmd.exe`),
  * and ConPTY reports that as a title; it says nothing, so it counts as unset.
+ * @internal Exported for its tests.
  */
 export function shellTitle(title: string | null): string | null {
   const t = title?.trim();
@@ -20,7 +21,10 @@ function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-/** Last folder of a path (`C:\Users\Sean` gives `Sean`); a root is kept whole. */
+/**
+ * Last folder of a path (`C:\Users\Sean` gives `Sean`); a root is kept whole.
+ * @internal Exported for its tests.
+ */
 export function folderName(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, '');
   const name = trimmed.split(/[\\/]/).pop() ?? '';
@@ -28,7 +32,7 @@ export function folderName(path: string): string {
   return name;
 }
 
-export interface PaneInfo {
+interface PaneInfo {
   shell: string;
   cwd: string | null;
   tabTitle: string | null;

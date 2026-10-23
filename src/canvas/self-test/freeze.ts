@@ -3,24 +3,26 @@ import { CAPTURE_CLASS, ScreenCapture } from '../../freeze/screen-capture';
 import type { Still } from '../../freeze/still';
 import type { SceneResult } from '../../harness/runner';
 import { makeTestPane, TestPane } from './pane';
-import { rendererCanvas } from './pixels';
+import { channelGaps, rendererCanvas } from './pixels';
 import videoBase64 from './media/test-video.b64?raw';
 
-/** Spike tolerance (spec 1, success criterion 2): at most 0.7% of pixels more than 24 apart in any channel. */
+/**
+ * Spike tolerance (spec 1, success criterion 2): at most 0.7% of pixels more than 24 apart in any channel.
+ * @internal Exported for its tests.
+ */
 export const FIDELITY_CHANNEL = 24;
+/** @internal Exported for its tests. */
 export const FIDELITY_FRACTION = 0.007;
 
-/** The share of RGBA pixels with any channel more than FIDELITY_CHANNEL apart. */
+/**
+ * The share of RGBA pixels with any channel more than FIDELITY_CHANNEL apart.
+ * @internal Exported for its tests.
+ */
 export function differingPixels(a: Uint8ClampedArray, b: Uint8ClampedArray): number {
   let bad = 0;
   const n = Math.min(a.length, b.length) / 4;
   for (let i = 0; i < n * 4; i += 4) {
-    for (let k = 0; k < 4; k++) {
-      if (Math.abs(a[i + k] - b[i + k]) > FIDELITY_CHANNEL) {
-        bad++;
-        break;
-      }
-    }
+    if (channelGaps(a.subarray(i, i + 4), b.subarray(i, i + 4)).some((d) => d > FIDELITY_CHANNEL)) bad++;
   }
   return n ? bad / n : 1;
 }
@@ -39,7 +41,7 @@ function pixels(still: Still, width = still.width, height = still.height): Uint8
 const differing = (a: Still, b: Still) => differingPixels(pixels(a), pixels(b, a.width, a.height));
 
 const percent = (share: number) => `${(share * 100).toFixed(2)}%`;
-const near = (p: ArrayLike<number>, rgba: number[], tolerance = FIDELITY_CHANNEL) => rgba.every((v, i) => Math.abs(p[i] - v) <= tolerance);
+const near = (p: ArrayLike<number>, rgba: number[], tolerance = FIDELITY_CHANNEL) => channelGaps(p, rgba).every((d) => d <= tolerance);
 const BACKGROUND = [0x1e, 0x1e, 0x2e];
 
 /** The pixel at the middle of cell (col, row), on screen. */

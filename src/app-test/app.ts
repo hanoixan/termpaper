@@ -9,7 +9,7 @@
  *   await w.waitForBuffer(0, /^hi$/m);  // waits for the pane's buffer to match
  *   await waitForLog(/reloaded/);       // waits for an app log line
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../invoke';
 import { WebviewWindow, getAllWebviewWindows } from '@tauri-apps/api/webviewWindow';
 import { primaryMonitor } from '@tauri-apps/api/window';
 import type { TabManager } from '../tab-manager';
@@ -18,8 +18,9 @@ import { evalIn, Input } from '../harness/input';
 import { until } from '../harness/wait';
 import type { SceneResult } from '../harness/runner';
 import type { PaneInfo, Probe, TabInfo } from './probe';
+import { nth } from '../bounds';
 
-export const CMD = 'C:\\Windows\\System32\\cmd.exe';
+const CMD = 'C:\\Windows\\System32\\cmd.exe';
 
 let repositoryRoot: string | null = null;
 
@@ -77,7 +78,7 @@ export async function layoutWindows(): Promise<void> {
 }
 
 /** The end of a cmd.exe buffer at its prompt ("C:\some\folder>"). */
-export const AT_PROMPT = /[A-Za-z]:\\[^\n]*>\s*$/;
+const AT_PROMPT = /[A-Za-z]:\\[^\n]*>\s*$/;
 
 /** A window of the app: this one (label null) or another, read and driven through its probe. */
 export class Win {
@@ -158,7 +159,7 @@ export class Win {
     const { rows } = await this.call<{ rows: string[] }>('screen', pane);
     const at = rows.lastIndexOf(word);
     const prompts = rows.slice(at + 1).filter((r) => /^[A-Za-z]:\\[^\n]*>$/.test(r)).length;
-    const clean = at > 0 && new RegExp(`^[A-Za-z]:\\\\[^>]*>echo ${word}$`).test(rows[at - 1]) && prompts === 1;
+    const clean = at > 0 && new RegExp(`^[A-Za-z]:\\\\[^>]*>echo ${word}$`).test(nth(rows, at - 1)) && prompts === 1;
     if (!clean) {
       const shown = (r: string[]) => JSON.stringify(r.slice(0, Math.max(...r.map((x, i) => (x ? i + 1 : 0)))));
       throw new Error(`the screen is not as the shell drew it: ${shown(rows)}; before the command ${shown(before.rows)}, cursor ${before.cursor}`);
@@ -211,14 +212,14 @@ export async function newTab(ctx: Ctx, shell = CMD): Promise<number> {
 /** Splits pane `pane` of the main window's active tab; the new pane's index, once at its prompt. */
 export async function split(ctx: Ctx, pane: number, direction: 'horizontal' | 'vertical', shell = CMD): Promise<number> {
   const tree = ctx.tm.treeOf(ctx.tm.activeTab!)!;
-  const leaf = tree.getAllLeaves()[pane];
+  const leaf = nth(tree.getAllLeaves(), pane);
   const made = await tree.split(leaf, direction, shell);
   const index = tree.getAllLeaves().indexOf(made);
   await ctx.main.prompt(index);
   return index;
 }
 
-export interface Bounds {
+interface Bounds {
   x: number;
   y: number;
   width: number;

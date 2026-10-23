@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import { foreground, Input } from '../../harness/input';
 import { listen } from '@tauri-apps/api/event';
 import { AudioPages, followMute } from '../../audio/pages';
@@ -77,6 +77,7 @@ const screenOf = (pane: TestPane) => pane.terminal.element!.querySelector<HTMLEl
  * of view so that its icon must go by the visible part: a canvas bound to 3
  * rows × 10 columns at the top, scrolled up 1 row (2 rows show); line feed
  * content of 6 rows at the top, scrolled up 2 rows (4 show).
+ * @internal Exported for its tests.
  */
 export async function openSoundPage(kind: Kind, audio: AudioPages): Promise<SoundPage> {
   const pane = await makeTestPane(60, 12, kind === 'canvas page' ? { audio } : { audio, lineFeed: true });
@@ -158,7 +159,7 @@ async function muteAgain(scene: SceneAudio, details: string[]): Promise<boolean>
   }
 }
 
-export interface SceneAudio {
+interface SceneAudio {
   audio: WindowAudio;
   pages: AudioPages;
   dispose(): void;
@@ -167,6 +168,7 @@ export interface SceneAudio {
 /**
  * The app's wiring (getAudioPages): pages that follow the window's mute,
  * hiding every icon while it is muted. The window starts muted.
+ * @internal Exported for its tests.
  */
 export async function sceneAudio(): Promise<SceneAudio> {
   const audio = await startedWindowAudio();

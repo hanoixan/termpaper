@@ -1,0 +1,10 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": ["src/main.ts!"],
+  "project": ["src/**/*.ts!"],
+  "ignore": ["src/generated/**"],
+  "vite": false,
+  "vitest": false,
+  "ignoreDependencies": ["xterm-webgl"],
+  "ignoreExportsUsedInFile": { "interface": true, "type": true }
+}

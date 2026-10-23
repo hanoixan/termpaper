@@ -12,7 +12,7 @@ export interface PaneMetrics {
   heightPx: number;
 }
 
-export const METADATA_FLAGS = ['wh', 'ww', 'r', 'c', 'cw', 'ch', 'dpr', 'cs'] as const;
+const METADATA_FLAGS = ['wh', 'ww', 'r', 'c', 'cw', 'ch', 'dpr', 'cs'] as const;
 
 export function requestedFlags(keys: Map<string, KeyValue>): string[] {
   return METADATA_FLAGS.filter((flag) => keys.get(flag) === true);
@@ -23,7 +23,7 @@ function decimal3(x: number): string {
 }
 
 export function metadataValues(flags: readonly string[], m: PaneMetrics, consent: Consent): Array<[string, string]> {
-  const values: Record<string, string> = {
+  const values: Record<(typeof METADATA_FLAGS)[number], string> = {
     wh: String(Math.round(m.heightPx)),
     ww: String(Math.round(m.widthPx)),
     r: String(m.rows),
@@ -33,7 +33,11 @@ export function metadataValues(flags: readonly string[], m: PaneMetrics, consent
     dpr: decimal3(m.dpr),
     cs: consent,
   };
-  return flags.map((flag) => [flag, values[flag]]);
+  return flags.flatMap((flag): Array<[string, string]> => (isMetadataFlag(flag) ? [[flag, values[flag]]] : []));
+}
+
+function isMetadataFlag(flag: string): flag is (typeof METADATA_FLAGS)[number] {
+  return (METADATA_FLAGS as readonly string[]).includes(flag);
 }
 
 /** RFC 5.5: columns × cw × dpr by rows × ch × dpr, rounded. */

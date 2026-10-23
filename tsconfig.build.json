@@ -1,5 +1,10 @@
 {
   "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // An index into an array or a record may be out of range: src handles it (src/bounds.ts's nth for
+    // invariants). The tests (tsconfig.json) index fixtures freely.
+    "noUncheckedIndexedAccess": true
+  },
   "include": ["src/**/*.ts"],
   "exclude": ["tests/**/*.ts"]
 }

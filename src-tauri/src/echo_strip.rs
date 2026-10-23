@@ -131,7 +131,12 @@ impl EchoLog {
         caret.extend_from_slice(&raw[1..raw.len() - 1]);
         caret.extend_from_slice(b"^G");
         self.bytes += raw.len();
-        self.recent.push_back(Recent { id: self.next_id, raw, caret, at: now });
+        self.recent.push_back(Recent {
+            id: self.next_id,
+            raw,
+            caret,
+            at: now,
+        });
         self.next_id += 1;
         while self.recent.len() > MAX_RECENT || self.bytes > MAX_RECENT_BYTES {
             self.pop_front();
@@ -146,7 +151,11 @@ impl EchoLog {
 
     /// Forgets frames written more than ECHO_WINDOW before `now`.
     fn expire(&mut self, now: Instant) {
-        while self.recent.front().is_some_and(|r| now.saturating_duration_since(r.at) > ECHO_WINDOW) {
+        while self
+            .recent
+            .front()
+            .is_some_and(|r| now.saturating_duration_since(r.at) > ECHO_WINDOW)
+        {
             self.pop_front();
         }
     }
@@ -234,7 +243,14 @@ impl EchoStripper {
 
     /// Strips echoes of what is recorded in `log`.
     pub fn with_log(log: SharedEchoLog) -> Self {
-        Self { log, pending: Vec::new(), matched: 0, csi: 0, matching: Vec::new(), last_output: None }
+        Self {
+            log,
+            pending: Vec::new(),
+            matched: 0,
+            csi: 0,
+            matching: Vec::new(),
+            last_output: None,
+        }
     }
 
     /// Bytes are held as the start of an echo: an idle tick, or the end, may show them.
@@ -259,7 +275,9 @@ impl EchoStripper {
     /// SOH that ends the output never waits for more.
     pub fn process_at(&mut self, input: &[u8], now: Instant) -> Vec<u8> {
         if input.is_empty() {
-            let quiet = self.last_output.is_none_or(|t| now.saturating_duration_since(t) >= IDLE_FLUSH);
+            let quiet = self
+                .last_output
+                .is_none_or(|t| now.saturating_duration_since(t) >= IDLE_FLUSH);
             if self.pending.is_empty() || !quiet {
                 return Vec::new();
             }
@@ -290,10 +308,13 @@ impl EchoStripper {
                 }
                 if self.csi == 0 && self.pending.len() < MAX_HELD {
                     let at = self.matched;
-                    self.matching.retain(|&(id, form)| log.get(id).is_some_and(|r| r.form(form).get(at) == Some(&b)));
-                    if let Some(&(id, _)) =
-                        self.matching.iter().find(|&&(id, form)| log.get(id).is_some_and(|r| r.form(form).len() == at + 1))
-                    {
+                    self.matching.retain(|&(id, form)| {
+                        log.get(id)
+                            .is_some_and(|r| r.form(form).get(at) == Some(&b))
+                    });
+                    if let Some(&(id, _)) = self.matching.iter().find(|&&(id, form)| {
+                        log.get(id).is_some_and(|r| r.form(form).len() == at + 1)
+                    }) {
                         // A whole echo of a frame written: dropped, and that frame forgotten.
                         log.remove(id);
                         self.reset();
@@ -378,13 +399,19 @@ mod tests {
     #[test]
     fn strips_raw_soh_frame() {
         let (mut s, _, now) = written(&[b"\x011338;c;h=5:AAAA\x07"]);
-        assert_eq!(s.process_at(b"hello\x011338;c;h=5:AAAA\x07world", now), b"helloworld");
+        assert_eq!(
+            s.process_at(b"hello\x011338;c;h=5:AAAA\x07world", now),
+            b"helloworld"
+        );
     }
 
     #[test]
     fn strips_caret_frame() {
         let (mut s, _, now) = written(&[b"\x011338;c;h=5:AAAA\x07"]);
-        assert_eq!(s.process_at(b"hello^A1338;c;h=5:AAAA^Gworld", now), b"helloworld");
+        assert_eq!(
+            s.process_at(b"hello^A1338;c;h=5:AAAA^Gworld", now),
+            b"helloworld"
+        );
     }
 
     #[test]
@@ -406,13 +433,19 @@ mod tests {
     #[test]
     fn each_frame_written_is_stripped_once() {
         let (mut s, _, now) = written(&[b"\x011338;mr;h=1;r=24\x07"]);
-        assert_eq!(s.process_at(b"^A1338;mr;h=1;r=24^G^A1338;mr;h=1;r=24^G", now), b"^A1338;mr;h=1;r=24^G");
+        assert_eq!(
+            s.process_at(b"^A1338;mr;h=1;r=24^G^A1338;mr;h=1;r=24^G", now),
+            b"^A1338;mr;h=1;r=24^G"
+        );
     }
 
     #[test]
     fn a_frame_differing_by_one_byte_is_shown() {
         let (mut s, _, now) = written(&[b"\x011338;mr;h=1;r=24\x07"]);
-        assert_eq!(s.process_at(b"^A1338;mr;h=1;r=25^G", now), b"^A1338;mr;h=1;r=25^G");
+        assert_eq!(
+            s.process_at(b"^A1338;mr;h=1;r=25^G", now),
+            b"^A1338;mr;h=1;r=25^G"
+        );
         assert_eq!(s.process_at(b"^A1338;mr;h=1;r=24^G", now), b"");
     }
 
@@ -453,7 +486,13 @@ mod tests {
         }
         let l = lock(&log);
         let frames: Vec<&[u8]> = l.recent.iter().map(|r| r.raw.as_slice()).collect();
-        assert_eq!(frames, vec![&b"\x011338;hr;k=1\x07"[..], &b"\x011338;sr;k=AAAAAA\x07"[..]]);
+        assert_eq!(
+            frames,
+            vec![
+                &b"\x011338;hr;k=1\x07"[..],
+                &b"\x011338;sr;k=AAAAAA\x07"[..]
+            ]
+        );
     }
 
     #[test]
@@ -477,14 +516,21 @@ mod tests {
             frame.push(BEL);
             lock(&log).record_at(&frame, now);
         }
-        assert_eq!(lock(&log).recent.len(), 4, "240,000 bytes of messages are within 256 KiB");
+        assert_eq!(
+            lock(&log).recent.len(),
+            4,
+            "240,000 bytes of messages are within 256 KiB"
+        );
     }
 
     #[test]
     fn an_echo_that_starts_inside_held_bytes_is_found() {
         // A frame may hold ^ (printable): its echo can begin inside bytes held for a match that failed.
         let (mut s, _, now) = written(&[b"\x011338;x;k=^A1\x07"]);
-        assert_eq!(s.process_at(b"^A1338;x;k=^A1338;x;k=^A1^G.", now), b"^A1338;x;k=.");
+        assert_eq!(
+            s.process_at(b"^A1338;x;k=^A1338;x;k=^A1^G.", now),
+            b"^A1338;x;k=."
+        );
     }
 
     #[test]
@@ -517,10 +563,20 @@ mod tests {
         // A reply was written and never echoed (a raw-mode reader), and the output ends in ^ or SOH.
         let (mut s, _, now) = written(&[b"\x011338;hr;k=1\x07"]);
         assert_eq!(s.process_at(b"$ ^", now), b"$ ");
-        assert_eq!(s.process_at(b"", now + Duration::from_millis(20)), b"", "not idle long enough yet");
+        assert_eq!(
+            s.process_at(b"", now + Duration::from_millis(20)),
+            b"",
+            "not idle long enough yet"
+        );
         assert_eq!(s.process_at(b"", now + IDLE_FLUSH), b"^");
-        assert_eq!(s.process_at(b"x\x01", now + Duration::from_millis(60)), b"x");
-        assert_eq!(s.process_at(b"", now + Duration::from_millis(60) + IDLE_FLUSH), b"\x01");
+        assert_eq!(
+            s.process_at(b"x\x01", now + Duration::from_millis(60)),
+            b"x"
+        );
+        assert_eq!(
+            s.process_at(b"", now + Duration::from_millis(60) + IDLE_FLUSH),
+            b"\x01"
+        );
         // An idle tick with nothing held gives nothing.
         assert_eq!(s.process_at(b"", now + Duration::from_secs(1)), b"");
     }
@@ -603,7 +659,20 @@ mod tests {
         }
     }
 
-    const PIECES: &[&[u8]] = &[b"^", b"^A", b"^A1338;", b"^G", b"\x01", b"\x011338;", b"\x07", b"1338;", b"hr;k=", b"abc", b"\r\n", b"\x1b[0m"];
+    const PIECES: &[&[u8]] = &[
+        b"^",
+        b"^A",
+        b"^A1338;",
+        b"^G",
+        b"\x01",
+        b"\x011338;",
+        b"\x07",
+        b"1338;",
+        b"hr;k=",
+        b"abc",
+        b"\r\n",
+        b"\x1b[0m",
+    ];
 
     fn noise(r: &mut Rng, len: usize) -> Vec<u8> {
         let mut v = Vec::new();
@@ -621,7 +690,11 @@ mod tests {
     /// however the output is cut into reads, and the stripper never holds more than one frame.
     #[test]
     fn fuzz_only_echoes_of_written_frames_are_removed() {
-        let cases = if std::env::var("TERMPAPER_FUZZ").as_deref() == Ok("heavy") { 20000 } else { 400 };
+        let cases = if std::env::var("TERMPAPER_FUZZ").as_deref() == Ok("heavy") {
+            20000
+        } else {
+            400
+        };
         for seed in 1..=cases {
             let mut r = Rng((seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
             let mut frames: Vec<Vec<u8>> = Vec::new();

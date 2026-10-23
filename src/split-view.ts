@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
 import { Terminal } from '@xterm/xterm';
 import { createTerminal, paneFontSize } from './terminal';
 import type { PaneRenderer } from './pane-renderer';
@@ -39,10 +39,12 @@ import { wireRectSelection, wireTitleHandlers, wireZoom } from './pane-wiring';
 import { arrowToDirection, PaneNavigator } from './pane-navigator';
 import type { NavigationDirection } from './pane-navigator';
 import { hidePaneMenu, showPaneMenu } from './pane-menu';
+import { nth } from './bounds';
 
-export type { NavigationDirection } from './pane-navigator';
-
-/** A divider's thickness in px: `.split-divider`'s flex basis in the CSS (tests/divider-width.test.ts). */
+/**
+ * A divider's thickness in px: `.split-divider`'s flex basis in the CSS (tests/divider-width.test.ts).
+ * @internal Exported for its tests.
+ */
 export const DIVIDER_PX = 4;
 /** How much of its split Alt+Shift+Arrow moves to a pane at each press. */
 const RESIZE_STEP = 0.05;
@@ -133,6 +135,7 @@ export interface LeafOptions {
  * session's output (for a session adopted from another window, the output
  * held while it moved, then live output). A placeholder or an exited pane
  * has no session to start.
+ * @internal Exported for its tests.
  */
 export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrollback' | 'carriedSize' | 'failed' | 'exited'>): {
   write: string[];
@@ -160,12 +163,12 @@ export function paneHistory(leaf: Pick<ViewLeaf, 'keptScrollback'> & { serialize
 }
 
 /** Display name of a shell program: `C:\x\pwsh.exe` gives `pwsh`. */
-export function shellDisplayName(shellPath: string | null): string {
+function shellDisplayName(shellPath: string | null): string {
   if (!shellPath) return 'Terminal';
   return shellPath.replace(/\\/g, '/').split('/').pop()!.replace(/\.exe$/i, '') || shellPath;
 }
 
-export function paneTitle(leaf: ViewLeaf): string {
+function paneTitle(leaf: ViewLeaf): string {
   return tabLabel({ shell: shellDisplayName(leaf.shellPath), cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
 }
 
@@ -184,7 +187,10 @@ export interface SplitNode {
 
 export type ViewNode = ViewLeaf | SplitNode;
 
-/** Fractions that divide a split container equally among `n` children. */
+/**
+ * Fractions that divide a split container equally among `n` children.
+ * @internal Exported for its tests.
+ */
 export function equalSizes(n: number): number[] {
   return Array.from({ length: n }, () => 1 / n);
 }
@@ -275,8 +281,8 @@ export class SplitViewTree {
     const shown = focusSizes(steps, focusMinWidth / 100, focusMinHeight / 100);
     const visit = (node: ViewNode | null): void => {
       if (!node || node.kind !== 'split') return;
-      const i = path.indexOf(node);
-      const next = i >= 0 && shown[i].some((s, k) => Math.abs(s - node.sizes[k]) > SIZE_EPSILON) ? shown[i] : undefined;
+      const want = shown[path.indexOf(node)];
+      const next = want?.some((s, k) => Math.abs(s - nth(node.sizes, k)) > SIZE_EPSILON) ? want : undefined;
       if (String(next) !== String(node.shown)) {
         node.shown = next;
         this.applyLayout(node);
@@ -607,8 +613,7 @@ export class SplitViewTree {
     // Same direction as parent → insert as sibling
     if (parent && parent.direction === direction) {
       const idx = parent.children.indexOf(leaf);
-      const oldSize = parent.sizes[idx];
-      const halfSize = oldSize / 2;
+      const halfSize = nth(parent.sizes, idx) / 2;
 
       const divider = createDivider(direction);
 
@@ -793,17 +798,12 @@ export class SplitViewTree {
     const N = parent.children.length;
 
     // Remove divider and redistribute size
-    if (idx < N - 1) {
-      // Not last child: remove divider to the right
-      parent.dividers[idx].remove();
-      parent.dividers.splice(idx, 1);
-      parent.sizes[idx + 1] += parent.sizes[idx];
-    } else {
-      // Last child: remove divider to the left
-      parent.dividers[idx - 1].remove();
-      parent.dividers.splice(idx - 1, 1);
-      parent.sizes[idx - 1] += parent.sizes[idx];
-    }
+    // The neighbour that takes the leaf's size, and the divider between them.
+    const into = idx < N - 1 ? idx + 1 : idx - 1; // not last child: the one to the right; else to the left
+    const dividerIdx = Math.min(idx, into);
+    nth(parent.dividers, dividerIdx).remove();
+    parent.dividers.splice(dividerIdx, 1);
+    parent.sizes[into] = nth(parent.sizes, into) + nth(parent.sizes, idx);
 
     parent.children.splice(idx, 1);
     parent.sizes.splice(idx, 1);
@@ -814,7 +814,7 @@ export class SplitViewTree {
 
     // Collapse if only 1 child remains
     if (parent.children.length === 1) {
-      const survivor = parent.children[0];
+      const survivor = nth(parent.children, 0);
       survivor.parent = parent.parent;
 
       const survivorContainer = survivor.container;
@@ -832,7 +832,7 @@ export class SplitViewTree {
     } else {
       // Re-layout remaining children
       this.applyLayout(parent);
-      focusNode = parent.children[Math.min(idx, parent.children.length - 1)];
+      focusNode = nth(parent.children, Math.min(idx, parent.children.length - 1));
     }
 
     const firstLeaf = this.findFirstLeaf(focusNode);
@@ -1007,7 +1007,7 @@ export class SplitViewTree {
         if (neighborIdx >= 0 && neighborIdx < parent.children.length) {
           // Descend into the sibling, picking the edge closest to origin
           const pickLast = delta > 0 ? false : true;
-          return this.findEdgeLeaf(parent.children[neighborIdx], axis, pickLast);
+          return this.findEdgeLeaf(nth(parent.children, neighborIdx), axis, pickLast);
         }
       }
       child = parent;
@@ -1045,11 +1045,13 @@ export class SplitViewTree {
         }
 
         this.keepShownSizes(parent);
-        const transfer = Math.min(RESIZE_STEP, parent.sizes[shrinkIdx] - MIN_PANE_SHARE);
+        const grow = nth(parent.sizes, growIdx);
+        const shrink = nth(parent.sizes, shrinkIdx);
+        const transfer = Math.min(RESIZE_STEP, shrink - MIN_PANE_SHARE);
         if (transfer <= 0) return false;
 
-        parent.sizes[growIdx] += transfer;
-        parent.sizes[shrinkIdx] -= transfer;
+        parent.sizes[growIdx] = grow + transfer;
+        parent.sizes[shrinkIdx] = shrink - transfer;
         this.applyLayout(parent);
         return true;
       }
@@ -1064,10 +1066,10 @@ export class SplitViewTree {
     if (node.kind === 'leaf') return node;
     if (node.direction === axis) {
       const idx = pickLast ? node.children.length - 1 : 0;
-      return this.findEdgeLeaf(node.children[idx], axis, pickLast);
+      return this.findEdgeLeaf(nth(node.children, idx), axis, pickLast);
     }
     // Orthogonal axis — pick first child
-    return this.findEdgeLeaf(node.children[0], axis, pickLast);
+    return this.findEdgeLeaf(nth(node.children, 0), axis, pickLast);
   }
 
   // -------------------------------------------------------------------------
@@ -1129,6 +1131,7 @@ export class SplitViewTree {
       const startPos = node.direction === 'vertical' ? e.clientX : e.clientY;
       const startSizeLeft = node.sizes[dividerIdx];
       const startSizeRight = node.sizes[dividerIdx + 1];
+      if (startSizeLeft === undefined || startSizeRight === undefined) return;
       const rect = node.container.getBoundingClientRect();
       const containerSize = node.direction === 'vertical' ? rect.width : rect.height;
       let rafPending = false;
@@ -1145,11 +1148,18 @@ export class SplitViewTree {
       // The tab ends mid-drag: the page gets its cursor and text selection back.
       this.listening.signal.addEventListener('abort', end, { signal: drag.signal });
 
+      /** A pane beside the divider went mid-drag: its sizes are no longer the drag's to set. */
+      const moved = () => node.dividers[dividerIdx] !== divider;
+
       const onMouseMove = (ev: MouseEvent) => {
         if (rafPending) return;
         rafPending = true;
         requestAnimationFrame(() => {
           rafPending = false;
+          if (moved()) {
+            end();
+            return;
+          }
           const delta = node.direction === 'vertical'
             ? ev.clientX - startPos
             : ev.clientY - startPos;
@@ -1164,15 +1174,13 @@ export class SplitViewTree {
 
       const onMouseUp = () => {
         end();
+        if (moved()) return;
 
         // Collapse if either side is too small
-        if (node.sizes[dividerIdx] < MIN_PANE_SHARE) {
-          const leafToRemove = this.findFirstLeaf(node.children[dividerIdx]);
-          if (leafToRemove) this.removeLeaf(leafToRemove);
-        } else if (node.sizes[dividerIdx + 1] < MIN_PANE_SHARE) {
-          const leafToRemove = this.findFirstLeaf(node.children[dividerIdx + 1]);
-          if (leafToRemove) this.removeLeaf(leafToRemove);
-        }
+        const small = (i: number) => (node.sizes[i] ?? 1) < MIN_PANE_SHARE ? node.children[i] : undefined;
+        const side = small(dividerIdx) ?? small(dividerIdx + 1);
+        const leafToRemove = side && this.findFirstLeaf(side);
+        if (leafToRemove) this.removeLeaf(leafToRemove);
       };
 
       document.addEventListener('mousemove', onMouseMove, { signal: drag.signal });
@@ -1185,10 +1193,9 @@ export class SplitViewTree {
     const totalDividerPx = (N - 1) * DIVIDER_PX;
     const perChildDividerPx = totalDividerPx / N;
 
-    const sizes = node.shown?.length === N ? node.shown : node.sizes;
-    for (let i = 0; i < N; i++) {
-      const child = node.children[i];
-      const pct = sizes[i] * 100;
+    const sizes = node.shown?.length === N ? node.shown : node.sizes.length === N ? node.sizes : equalSizes(N);
+    for (const [i, child] of node.children.entries()) {
+      const pct = nth(sizes, i) * 100;
       child.container.style.flex = `0 0 calc(${pct}% - ${perChildDividerPx}px)`;
     }
   }
@@ -1202,7 +1209,8 @@ export class SplitViewTree {
 
   findFirstLeaf(node: ViewNode): ViewLeaf | null {
     if (node.kind === 'leaf') return node;
-    return this.findFirstLeaf(node.children[0]);
+    const first = node.children[0];
+    return first ? this.findFirstLeaf(first) : null;
   }
 
   private disposeLeaf(leaf: ViewLeaf): void {
@@ -1229,7 +1237,10 @@ function createDivider(direction: SplitNode['direction']): HTMLElement {
   return divider;
 }
 
-/** Release everything a leaf holds in this window (its disposables, in order), without closing its session. */
+/**
+ * Release everything a leaf holds in this window (its disposables, in order), without closing its session.
+ * @internal Exported for its tests.
+ */
 export function disposeLeafParts(leaf: ViewLeaf): void {
   for (const d of leaf.disposables) d.dispose();
   leaf.container.remove();

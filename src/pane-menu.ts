@@ -37,7 +37,7 @@ function hideOnInput(): void {
   }, { signal });
 }
 
-export interface PaneMenu {
+interface PaneMenu {
   /** The menu's element, for a section that adds its own items. */
   readonly element: HTMLElement;
   /** An item: chosen, the menu hides and `action` runs. */

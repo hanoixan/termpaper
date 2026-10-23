@@ -69,6 +69,6 @@ def test_messages_arrive_at_a_pace_a_dropped_file_needs(tmp_path):
             pty.write(frame)
         assert wait_for(log, "F" + body + "2", 3), f"3 messages of 64 KiB took over 3 s ({time.monotonic() - start:.1f} s so far)"
         lines = log.read_text(encoding="utf-8").splitlines()
-        assert [l for l in lines if l.startswith("F")] == ["F" + body + str(n) for n in range(3)]
+        assert [line for line in lines if line.startswith("F")] == ["F" + body + str(n) for n in range(3)]
     finally:
         pty.close()

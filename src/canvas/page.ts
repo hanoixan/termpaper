@@ -3,10 +3,14 @@ import { CANVAS_RUNTIME, TERMPAPER_RUNTIME } from '../protocol/page-runtime';
 import type { PageHandle } from './host';
 import { expectFrameFocus } from '../frame-focus';
 
-/** The content policy of line feed content, plus media and workers from data: and blob: (RFC 9.10, 11). */
+/**
+ * The content policy of line feed content, plus media and workers from data: and blob: (RFC 9.10, 11).
+ * @internal Exported for its tests.
+ */
 export const CANVAS_POLICY =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'";
 
+/** @internal Exported for its tests. */
 export function canvasDocument(html: string): string {
   return `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${CANVAS_POLICY}">` +
     `<script>${TERMPAPER_RUNTIME}${CANVAS_RUNTIME}</script></head><body>${html}</body></html>`;

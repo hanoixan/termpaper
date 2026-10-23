@@ -38,11 +38,19 @@ impl Recovery {
     /// RELOAD_WINDOW. A hung renderer may recover: nothing (it is logged). Not
     /// an iframe's renderer (the page lives on), the GPU process (WebView2
     /// restarts it), nor the browser process (the webview is gone).
-    pub fn after(&mut self, kind: COREWEBVIEW2_PROCESS_FAILED_KIND, now: std::time::Instant) -> Action {
+    pub fn after(
+        &mut self,
+        kind: COREWEBVIEW2_PROCESS_FAILED_KIND,
+        now: std::time::Instant,
+    ) -> Action {
         if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
             return Action::Nothing;
         }
-        while self.0.front().is_some_and(|&t| now.duration_since(t) > RELOAD_WINDOW) {
+        while self
+            .0
+            .front()
+            .is_some_and(|&t| now.duration_since(t) > RELOAD_WINDOW)
+        {
             self.0.pop_front();
         }
         if self.0.len() >= MAX_RELOADS {
@@ -55,7 +63,8 @@ impl Recovery {
 
 /// Watched webviews, by label: the handler is added once, at the first page load.
 #[cfg(windows)]
-static WATCHED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+static WATCHED: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+    std::sync::Mutex::new(None);
 
 /// At each page load of a webview: from the first, a process failure does
 /// what `Recovery::after` says.
@@ -66,7 +75,11 @@ pub fn watch(webview: &tauri::Webview) {
         use webview2_com::ProcessFailedEventHandler;
 
         let label = webview.label().to_string();
-        let first = WATCHED.lock().unwrap().get_or_insert_with(Default::default).insert(label.clone());
+        let first = WATCHED
+            .lock()
+            .unwrap()
+            .get_or_insert_with(Default::default)
+            .insert(label.clone());
         if !first {
             return;
         }
@@ -80,8 +93,14 @@ pub fn watch(webview: &tauri::Webview) {
                     if let Some(args) = args {
                         unsafe { args.ProcessFailedKind(&mut kind)? };
                     }
-                    let action = recovery.lock().unwrap().after(kind, std::time::Instant::now());
-                    crate::applog::log(&format!("window {label}: WebView2 process failed (kind {}): {action:?}", kind.0));
+                    let action = recovery
+                        .lock()
+                        .unwrap()
+                        .after(kind, std::time::Instant::now());
+                    crate::applog::log(&format!(
+                        "window {label}: WebView2 process failed (kind {}): {action:?}",
+                        kind.0
+                    ));
                     match action {
                         Action::Reload => {
                             if let Some(sender) = sender {
@@ -91,7 +110,9 @@ pub fn watch(webview: &tauri::Webview) {
                         Action::Close => {
                             // Its page cannot save it as closed: drop its saved files, which,
                             // left with no closedAt, would make a later quit look like a crash.
-                            if let Some(id) = app.state::<crate::window_files::WindowFiles>().take(&label) {
+                            if let Some(id) =
+                                app.state::<crate::window_files::WindowFiles>().take(&label)
+                            {
                                 if let Ok(dir) = crate::config::data_dir(&app) {
                                     crate::window_files::delete_session_files(&dir, &id);
                                 }
@@ -144,18 +165,25 @@ mod tests {
 
     use std::time::{Duration, Instant};
 
-    const EXITED: COREWEBVIEW2_PROCESS_FAILED_KIND = COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
+    const EXITED: COREWEBVIEW2_PROCESS_FAILED_KIND =
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
 
     #[test]
     fn the_page_reloads_when_its_renderer_exits() {
-        assert_eq!(Recovery::default().after(EXITED, Instant::now()), Action::Reload);
+        assert_eq!(
+            Recovery::default().after(EXITED, Instant::now()),
+            Action::Reload
+        );
     }
 
     #[test]
     fn a_hung_renderer_is_only_logged() {
         // It may come back; reloading would throw away a page that is only slow.
         let kind = COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE;
-        assert_eq!(Recovery::default().after(kind, Instant::now()), Action::Nothing);
+        assert_eq!(
+            Recovery::default().after(kind, Instant::now()),
+            Action::Nothing
+        );
     }
 
     #[test]
@@ -185,7 +213,11 @@ mod tests {
         let mut r = Recovery::default();
         let t = Instant::now();
         for i in 0..6 {
-            assert_eq!(r.after(EXITED, t + Duration::from_secs(25 * i)), Action::Reload, "exit {i}");
+            assert_eq!(
+                r.after(EXITED, t + Duration::from_secs(25 * i)),
+                Action::Reload,
+                "exit {i}"
+            );
         }
     }
 }

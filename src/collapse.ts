@@ -5,6 +5,7 @@
  */
 import type { IBuffer, IBufferCell, IBufferLine, IMarker } from '@xterm/xterm';
 import { Clock, realClock } from './protocol/pane-protocol';
+import { nth } from './bounds';
 
 /** OSC idents and the data that make a prompt mark: OSC 133;A, any OSC 7, OSC 9;9 (RFC 9.4). */
 export const PROMPT_MARKS: ReadonlyArray<readonly [number, (data: string) => boolean]> = [
@@ -13,7 +14,7 @@ export const PROMPT_MARKS: ReadonlyArray<readonly [number, (data: string) => boo
   [9, (data) => data.startsWith('9;')],
 ];
 
-export interface OscParserLike {
+interface OscParserLike {
   registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void };
 }
 
@@ -30,11 +31,14 @@ export function onPromptMark(parser: OscParserLike, fn: () => void): { dispose()
   return { dispose: () => handlers.forEach((h) => h.dispose()) };
 }
 
-/** Marks expire this long after they were made when no prompt mark comes (spec 3.3). */
+/**
+ * Marks expire this long after they were made when no prompt mark comes (spec 3.3).
+ * @internal Exported for its tests.
+ */
 export const MARK_EXPIRY_MS = 60_000;
 
 /** Where a pane's shell runs its line editor, as collapsing needs to know (spec 3.4). */
-export type ShellKind = 'posix' | 'wsl' | 'ssh' | 'powershell' | 'cmd' | 'git-bash' | 'other-windows';
+type ShellKind = 'posix' | 'wsl' | 'ssh' | 'powershell' | 'cmd' | 'git-bash' | 'other-windows';
 
 /** On Windows every pane's shell runs on ConPTY. */
 export const ON_WINDOWS = typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent);
@@ -80,7 +84,7 @@ export function collapseAllowed(shell: ShellKind): boolean {
 }
 
 /** What collapsing needs of the terminal; xterm's Terminal (with the canvas patches and patch 15) is one. */
-export interface CollapseTerminal {
+interface CollapseTerminal {
   readonly buffer: { readonly active: { readonly type: 'normal' | 'alternate' }; readonly normal: IBuffer };
   /** The open draw run's pen (src/canvas/xterm-patch.d.ts), or null; deleteLines needs none open. */
   readonly drawPen: unknown;
@@ -88,7 +92,7 @@ export interface CollapseTerminal {
   deleteLines(start: number, count: number): boolean;
 }
 
-export interface CollapseOptions {
+interface CollapseOptions {
   /** Whether rows may be deleted in this pane now: collapseAllowed for its shell. */
   allowed(): boolean;
   /** Whether line feed content, live or a still, covers this normal-buffer line. */
@@ -96,7 +100,7 @@ export interface CollapseOptions {
 }
 
 /** Entirely blank (spec 3.2): not a wrapped continuation; every cell empty or a space, with default attributes. */
-export function isBlankLine(line: IBufferLine, cell: IBufferCell): boolean {
+function isBlankLine(line: IBufferLine, cell: IBufferCell): boolean {
   if (line.isWrapped) return false;
   for (let x = 0; x < line.length; x++) {
     const c = line.getCell(x, cell);
@@ -175,9 +179,9 @@ export class RowCollapse {
       .sort((a, b) => b - a);
     // Bottom up, a run at a time, so the lines above keep their numbers.
     for (let i = 0; i < doomed.length;) {
-      let top = doomed[i];
+      let top = nth(doomed, i);
       let j = i + 1;
-      while (j < doomed.length && doomed[j] === top - 1) top = doomed[j++];
+      while (j < doomed.length && doomed[j] === top - 1) top = nth(doomed, j++);
       this.terminal.deleteLines(top, j - i);
       i = j;
     }

@@ -5,7 +5,7 @@ import type { TextureDef, TextureRegistry } from './registry';
 import type { CellHit } from './types';
 
 /** What the router needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
-export interface InputTerminal {
+interface InputTerminal {
   cellAt(clientX: number, clientY: number): CellHit | undefined;
   getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
   focus(): void;
@@ -15,16 +15,16 @@ export interface InputTerminal {
 }
 
 /** What the router needs of the canvas host. */
-export interface InputHost {
+interface InputHost {
   post(record: CanvasRecord, message: unknown): void;
   /** Give the page keyboard focus; its frame, or null. */
   focus(record: CanvasRecord): HTMLElement | null;
 }
 
-export type InputType = 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'pointerenter' | 'pointerleave' | 'wheel';
+type InputType = 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'pointerenter' | 'pointerleave' | 'wheel';
 
 /** An `_input` message's data (spec 3.2). x and y are canvas pixels. */
-export interface InputMessage {
+interface InputMessage {
   type: InputType;
   x: number;
   y: number;
@@ -51,6 +51,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), h
  * wraps or clamps the point, and the placement is inverted. Null in a gap
  * left by fit, unless `clamped` (a captured pointer), which takes the nearest
  * source pixel instead.
+ * @internal Exported for its tests.
  */
 export function canvasPoint(def: Placed, px: number, py: number, cellW: number, cellH: number, clamped = false): [number, number] | null {
   const rectW = def.cols * cellW;

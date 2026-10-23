@@ -63,11 +63,8 @@ export interface TextureDef<C extends CanvasRef> {
   grid: Grid;
 }
 
-/** RFC 3.8: texture definitions per pane, across scopes. */
-export { MAX_TEXTURES } from '../protocol/limits';
-
 /** What a td did (RFC 9.3): defined (or updated, or cut), ignored as malformed, or refused because the pane holds MAX_TEXTURES (RFC 3.8). */
-export type DefineResult = 'defined' | 'ignored' | 'full';
+type DefineResult = 'defined' | 'ignored' | 'full';
 
 const key = (scope: number, t: number) => `${scope}:${t}`;
 const ANY: DrawMask = { kind: 'any' };

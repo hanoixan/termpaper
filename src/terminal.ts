@@ -6,9 +6,11 @@ import type { ITextureProvider } from './canvas/provider';
 import { ContextBudget, loadOrDispose, PaneRenderer } from './pane-renderer';
 import { copySelection } from './clipboard';
 
-export const DEFAULT_FONT_FAMILY = 'Cascadia Code';
-export const DEFAULT_FONT_SIZE = 14;
+const DEFAULT_FONT_FAMILY = 'Cascadia Code';
+const DEFAULT_FONT_SIZE = 14;
+/** @internal Exported for its tests. */
 export const MIN_FONT_SIZE = 6;
+/** @internal Exported for its tests. */
 export const MAX_FONT_SIZE = 48;
 
 /** The chosen family, with fallbacks in case it isn't installed. */
@@ -112,6 +114,7 @@ export function attachRenderer(
  * at 0 px, and FitAddon makes a 0-px pane 2x1, which would go to the pty and
  * make the shell reflow. Fits again when the document is shown. `fit` is the
  * guarded fit, for callers' own refits; `dispose` stops watching.
+ * @internal Exported for its tests.
  */
 export function observeFit(container: HTMLElement, fit: () => void): { fit: () => void; dispose: () => void; hold: (until: Promise<unknown>) => void } {
   let held = 0;

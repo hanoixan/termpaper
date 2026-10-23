@@ -1,10 +1,11 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { SceneResult } from '../../harness/runner';
 import { createTerminal, windowContexts } from '../../terminal';
 import { LOSS_WAIT_MS, MAX_LIVE_CONTEXTS } from '../../pane-renderer';
 import { KEY, makeTestPane, TestPane } from './pane';
-import { rendererCanvas } from './pixels';
+import { rendererCanvas, type Rgba } from './pixels';
+import { nth } from '../../bounds';
 import { show, SW } from '../../harness/input';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -27,8 +28,8 @@ async function drawnPane(): Promise<TestPane> {
 
 const centre = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
-const isGreen = (p: number[]) => p[1] > 150 && p[0] < 80 && p[2] < 80;
-const isRed = (p: number[]) => p[0] > 200 && p[1] < 60 && p[2] < 60;
+const isGreen = (p: Rgba) => p[1] > 150 && p[0] < 80 && p[2] < 80;
+const isRed = (p: Rgba) => p[0] > 200 && p[1] < 60 && p[2] < 60;
 
 /** What the renderer shows now: the texture cell and a red cell, or why it cannot be read. */
 function look(pane: TestPane): { ok: boolean; detail: string } {
@@ -236,9 +237,10 @@ export async function contextCap(): Promise<SceneResult> {
     if (modes.slice(0, 4).some((m) => m !== 'waiting')) failures.push('the oldest panes did not wait');
     const lost = panes.flatMap((p) => p.rendererLog.filter((l) => /lost|taken/.test(l)));
     if (lost.length) failures.push(`contexts lost: ${lost.join('; ')}`);
-    panes[0].renderer!.touch();
-    notes.push(`first pane focused: ${panes[0].renderer!.mode}, fifth ${panes[4].renderer!.mode}`);
-    if (panes[0].renderer!.mode !== 'webgl' || panes[4].renderer!.mode !== 'waiting') failures.push('focusing a waiting pane did not move a context to it');
+    const [first, fifth] = [nth(panes, 0).renderer!, nth(panes, 4).renderer!];
+    first.touch();
+    notes.push(`first pane focused: ${first.mode}, fifth ${fifth.mode}`);
+    if (first.mode !== 'webgl' || fifth.mode !== 'waiting') failures.push('focusing a waiting pane did not move a context to it');
   } catch (e) {
     failures.push(String(e));
   } finally {

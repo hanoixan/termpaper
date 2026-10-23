@@ -4,7 +4,7 @@
  * popup). Each try runs in a window of its own, so a guard that failed would
  * cost that window only.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';

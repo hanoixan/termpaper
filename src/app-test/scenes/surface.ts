@@ -4,7 +4,7 @@
  * shows only Termpaper's menus or none; the engine's shortcuts do nothing
  * browser-like and still reach a pane's program as terminal keys.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { cellMetrics } from '../../cell-metrics';
 import { cdp, evalIn } from '../../harness/input';
@@ -13,6 +13,7 @@ import { Checks, Ctx, examples, newTab, openWindow, SETTLE, sleep, split } from 
 import { frameEvalAll } from '../frames';
 import { SIDE } from './windows';
 import { promptPresetName } from '../../preset-ui';
+import { nth } from '../../bounds';
 
 /** What each engine setting must be (src-tauri/src/engine.rs): all off; devtools only in a debug build. */
 async function settingsOff(c: Checks, label: string | null, name: string): Promise<void> {
@@ -57,7 +58,7 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     const bar = document.getElementById('titlebar-tabs')!.getBoundingClientRect();
     await rightClick('the tab bar', { x: bar.right - 4, y: bar.top + bar.height / 2 }, 'none');
     await rightClick('empty chrome', document.getElementById('titlebar-spacer')!, 'none');
-    const leaf = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+    const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
     await rightClick('a pane', leaf.container.querySelector('.xterm-screen')!, 'pane');
     // A text field of the app's (the preset name box; the Settings panel has no text field).
     const asked = promptPresetName(200, 200, async () => false);
@@ -69,7 +70,7 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     await w.run(0, `python ${examples()}\\calc.py`);
     const frame = await until(() => leaf.container.querySelector('iframe'), 'the calculator', 20000, 50);
     await w.run(1, `python ${examples()}\\canvas\\paint.py`);
-    const paintLeaf = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[1];
+    const paintLeaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 1);
     await w.waitForBuffer(1, /^\.{60}$/m, 20000);
     await until(() => paintLeaf.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50);
     await frameEvalAll(null, "(window.__menus = [], window.addEventListener('contextmenu', (e) => window.__menus.push(e.defaultPrevented)), true)");
@@ -98,7 +99,7 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
 
   // Keys: the engine's shortcuts reach a pane's program as terminal keys, and do nothing browser-like.
   await newTab(ctx);
-  const leaf = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+  const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
   await w.run(0, 'python -c "import time; print(\'KEYS-SINK\', flush=True); time.sleep(120)"');
   await w.waitForBuffer(0, /^KEYS-SINK$/m, 15000);
   const mark = await evalIn<number>('main', '(window.__loadMark = window.__loadMark || Math.random())');

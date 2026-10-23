@@ -90,7 +90,7 @@ export function createMockTerminal() {
     },
     focus: vi.fn(),
     scrollToBottom: vi.fn(),
-    _core: { _renderService: { dimensions: { css: { cell: { width: 8, height: 17 } } } } },
+    cellSize: () => ({ css: { width: 8, height: 17 }, device: { width: 8, height: 17 } }),
     // test helpers
     csi,
     markers,

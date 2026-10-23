@@ -10,6 +10,7 @@ import { IEvent } from 'common/EventEmitter';
 import { Disposable } from 'common/Lifecycle';
 import { IDrawPen } from 'common/canvas/Types';
 import { ICellHit } from 'browser/canvas/CellAt';
+import { IDimensions } from 'browser/renderer/shared/Types';
 import { ITerminalOptions } from 'common/Types';
 import { AddonManager } from 'common/public/AddonManager';
 import { BufferNamespaceApi } from 'common/public/BufferNamespaceApi';
@@ -119,6 +120,10 @@ export class Terminal extends Disposable implements ITerminalApi {
   // Termpaper canvas mode (RFC 9.11)
   public cellAt(clientX: number, clientY: number): ICellHit | undefined {
     return this._core.cellAt(clientX, clientY);
+  }
+  // Termpaper
+  public cellSize(): { css: IDimensions, device: IDimensions } | undefined {
+    return this._core.cellSize();
   }
   // Termpaper (RFC 8.1)
   public deleteLines(start: number, count: number): boolean {

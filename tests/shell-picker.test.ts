@@ -88,7 +88,7 @@ describe('pickShell', () => {
   it('keys do not reach the terminal underneath', () => {
     const outer = vi.fn();
     host.addEventListener('keydown', outer);
-    pickShell(host, SHELLS, null, 'New pane');
+    void pickShell(host, SHELLS, null, 'New pane');
     key(host.querySelector('.shell-picker')!, 'a');
     expect(outer).not.toHaveBeenCalled();
   });

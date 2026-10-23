@@ -4,10 +4,13 @@
  * mouse would make them. Pure: src/harness/input.ts sends them.
  */
 
-/** DevTools modifier bits. */
+/**
+ * DevTools modifier bits.
+ * @internal Exported for its tests.
+ */
 export const MOD = { Alt: 1, Ctrl: 2, Meta: 4, Shift: 8 } as const;
 
-export interface KeyEventParams {
+interface KeyEventParams {
   type: 'keyDown' | 'rawKeyDown' | 'keyUp';
   key: string;
   code: string;
@@ -141,7 +144,7 @@ export interface Point {
   y: number;
 }
 
-export interface MouseEventParams {
+interface MouseEventParams {
   type: 'mouseMoved' | 'mousePressed' | 'mouseReleased';
   x: number;
   y: number;

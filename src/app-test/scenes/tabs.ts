@@ -5,7 +5,7 @@
  * pane's Allow carried with its tab. Every drag is trusted DevTools input in
  * the main window; points outside it carry their screen coordinates.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { centerOf, toClient } from '../../harness/events';
 import type { Point } from '../../harness/events';
@@ -15,6 +15,7 @@ import { updateSetting } from '../../settings';
 import { Checks, Ctx, newTab, openWindow, split, TEAR_OFF_DROP, Win, windowLabels, writeFile } from '../app';
 import { sessions, SIDE } from './windows';
 import { frameEval } from '../frames';
+import { nth } from '../../bounds';
 
 /** Drags main-window tab `index` to `screen` (logical screen pixels), as a hand would: moves 60 ms apart. */
 async function dragTab(ctx: Ctx, index: number, screen: Point): Promise<void> {
@@ -127,7 +128,7 @@ export async function tearOffDuringOutput(ctx: Ctx): Promise<SceneResult> {
   const atMove = last(await counted()) ?? 0;
   await c.step('the count goes on there', () => until(async () => (last(await counted()) ?? 0) > atMove + 50, 'more ticks', 10000, 100));
   const seen = await counted();
-  const gaps = seen.filter((n, i) => i > 0 && n !== seen[i - 1] + 1).length;
+  const gaps = seen.filter((n, i) => i > 0 && n !== nth(seen, i - 1) + 1).length;
   c.ok(seen[0] === 0 && gaps === 0, `the count has ${gaps} gap(s) or repeat(s) from ${seen[0]} to ${last(seen)}`);
   c.note(`ticks 0..${last(seen)} in order, moved at about ${atMove}`);
   const replies = async () => ((await w.text(1, tab)).match(/Reply from 127\.0\.0\.1/g) ?? []).length;
@@ -155,7 +156,7 @@ export async function consentCarried(ctx: Ctx): Promise<SceneResult> {
   const program = await writeFile('consent_probe.py', CONTENT);
   const w = await openWindow('allowed', SIDE);
   const index = await newTab(ctx);
-  const leaf = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+  const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
   await ctx.main.run(0, `python "${program}" 1`);
   const bar = await c.step('the pane asks', () => until(() => leaf.container.querySelector<HTMLElement>('.consent-bar'), 'the consent bar', 15000, 50));
   if (!bar) return c.result();
@@ -169,13 +170,13 @@ export async function consentCarried(ctx: Ctx): Promise<SceneResult> {
   await dragTab(ctx, index, { x: SIDE.x + 250, y: SIDE.y + 15 });
   await c.step('the other window takes the tab', () => until(async () => (await w.tabs()).length === 2, 'two tabs there', 10000, 100));
   const tab = (await w.tabs()).findIndex((t) => t.active);
-  const framesBefore = (await w.panes(tab))[0].frames;
+  const framesBefore = nth(await w.panes(tab), 0).frames;
   await w.prompt(0, 10000);
   await w.run(0, `python "${program}" 3`);
   await c.step('the program runs there', () => w.waitForBuffer(0, /^CONTENT-SENT 3$/m, 15000));
   await c.step('its content shows there, not asked again', () => until(() =>
     frameEval<boolean>('allowed', "/consent probe 3/.test(document.body && document.body.textContent || '') || null"), 'the new content', 10000, 200));
-  const after = (await w.panes(tab))[0];
+  const after = nth(await w.panes(tab), 0);
   c.note(`frames in the carried pane: ${framesBefore} before, ${after.frames} after`);
   c.ok(!after.consentBar, 'the other window asked again');
   void invoke;

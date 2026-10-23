@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import { Terminal } from '@xterm/xterm';
 import type { SceneResult } from '../../harness/runner';
 import { PaneInput, sessionInput } from '../../input-progress';

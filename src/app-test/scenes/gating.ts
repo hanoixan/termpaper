@@ -3,7 +3,7 @@
  * tries every way a frame could call one, and the command's effect is
  * looked for afterwards.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { Checks, Ctx, openWindow, writeFile } from '../app';
 import { evalIn } from '../../harness/input';
@@ -51,7 +51,7 @@ time.sleep(20)
 `;
 
 /** How long after a frame's self-navigation the app's page would have run its start (window_ready, a tab). */
-export const ESCAPE_WOULD_RUN_MS = 4000;
+const ESCAPE_WOULD_RUN_MS = 4000;
 
 export async function frameCannotInvoke(_ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('frameCannotInvoke');
@@ -65,7 +65,7 @@ export async function frameCannotInvoke(_ctx: Ctx): Promise<SceneResult> {
   const result = await c.step('the frame reports its attempts', () =>
     until(() => frameEval<string>('frame-probe', 'document.body && document.body.dataset.result || null'), 'the report of the frame', 15000, 200));
   if (result) {
-    const r = JSON.parse(result) as Record<string, string>;
+    const r = JSON.parse(result) as Record<'top' | 'fetch' | 'runId' | 'store' | 'popup', string>;
     c.note(`frame saw ${result}`);
     c.ok(r.top.startsWith('blocked'), 'the frame can read the globals of the app window');
     c.ok(r.fetch.startsWith('refused'), 'the frame reached the IPC protocol');

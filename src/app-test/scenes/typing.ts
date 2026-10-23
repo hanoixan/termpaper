@@ -5,13 +5,14 @@
 import type { SceneResult } from '../../harness/runner';
 import { Checks, Ctx, examples, newTab, SETTLE, sleep } from '../app';
 import { until } from '../../harness/wait';
+import { nth } from '../../bounds';
 
 /** Keys typed one by one, and Ctrl+A alone, in cmd.exe. */
 export async function typingInShell(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('typingInShell');
   await newTab(ctx);
   const w = ctx.main;
-  const leaf = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+  const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
   const sent: string[] = [];
   const sub = leaf.terminal.onData((d) => sent.push(d));
   try {

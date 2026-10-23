@@ -1,6 +1,7 @@
 /**
  * The largest file a page sends as a drop: its x (the file Base64 in JSON, 4/3 of it) must fit the 10 MiB an
  * x may carry (RFC 3.5), with 4 KiB to spare for the name, type and size.
+ * @internal Exported for its tests.
  */
 export const MAX_DROP_BYTES = 7.5 * 1024 * 1024 - 4096;
 
@@ -149,6 +150,7 @@ window.termpaper = (() => {
  * inert until the terminal arms it under the page's 🔊 icon (_audio_arm);
  * presses on it never reach the page, and only the user's own click unlocks,
  * never a script's.
+ * @internal Exported for its tests.
  */
 export const AUDIO_RUNTIME = `
 (() => {
@@ -322,6 +324,7 @@ export const TERMPAPER_RUNTIME = BASE_RUNTIME + AUDIO_RUNTIME;
  * Every WebGL context keeps its drawing buffer, so an idle WebGL canvas can be
  * copied. Limits: external images and fonts, shadow DOM, nested frames, inner
  * scroll positions, :hover and :focus.
+ * @internal Exported for its tests.
  */
 export const RENDER_RUNTIME = `
 (() => {
@@ -494,6 +497,7 @@ export const RENDER_RUNTIME = `
  * pixel, so the first click acts (an input under it takes the focus, a button
  * is clicked). The events are the page's own, so isTrusted is false: they
  * unlock no sound. Only from the terminal (the parent window).
+ * @internal Exported for its tests.
  */
 export const LINE_FEED_CLICK = `
 (function() {
@@ -528,7 +532,7 @@ export const LINE_FEED_RUNTIME = TERMPAPER_RUNTIME + RENDER_RUNTIME + LINE_FEED_
  * canvas) is reported once per distinct error as _frame_error (spec 4.3), for
  * at most 16 distinct errors.
  */
-export const CANVAS_FRAMES = `
+const CANVAS_FRAMES = `
 (() => {
   const api = window.termpaper;
   let resolveCanvas;
@@ -600,7 +604,7 @@ export const CANVAS_FRAMES = `
  * name, or waits for its first delivery, and rejects once the canvas froze;
  * termpaper.on('blob', ({name, blob}) => …) hears every delivery.
  */
-export const CANVAS_BLOBS = `
+const CANVAS_BLOBS = `
 (() => {
   const api = window.termpaper;
   const blobs = new Map();
@@ -637,7 +641,7 @@ export const CANVAS_BLOBS = `
  * or WheelEvent dispatched on the page's window, with clientX, clientY,
  * offsetX and offsetY all set to the canvas pixel. Pages listen on window.
  */
-export const CANVAS_INPUT = `
+const CANVAS_INPUT = `
 (() => {
   const api = window.termpaper;
   const TYPES = new Set(['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerenter', 'pointerleave', 'wheel']);
@@ -668,7 +672,7 @@ export const CANVAS_INPUT = `
  * data: URLs. A data: URL keeps the canvas origin-clean; an SVG drawn from a
  * blob: URL would taint it.
  */
-export const CANVAS_DRAW_HTML = `
+const CANVAS_DRAW_HTML = `
 (() => {
   const api = window.termpaper;
   function svgUrl(html, css, width, height) {

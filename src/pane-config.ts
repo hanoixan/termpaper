@@ -11,13 +11,13 @@ import type { PaneMeta } from './session';
 
 let open: HTMLElement | null = null;
 
-export function closePaneConfig(): void {
+function closePaneConfig(): void {
   open?.remove();
   open = null;
 }
 
 /** A pane, as its settings see it: what it starts with, where the panel shows, and its terminal (back to it after). */
-export type ConfiguredPane = PaneMeta & { container: HTMLElement; terminal: { focus(): void } };
+type ConfiguredPane = PaneMeta & { container: HTMLElement; terminal: { focus(): void } };
 
 export async function openPaneConfig(leaf: ConfiguredPane): Promise<void> {
   closePaneConfig();

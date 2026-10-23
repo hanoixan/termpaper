@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { runScenes, Scene, SUITES, unexpectedViolations, watchCspViolations } from '../../src/canvas/self-test/index';
+import ts from 'typescript';
+import { SUITES } from '../../src/canvas/self-test/index';
+import { runScenes, Scene, unexpectedViolations, watchCspViolations } from '../../src/harness/runner';
+import { APP_COMMANDS, SELF_TEST_COMMANDS } from '../../src/generated/contract';
 
 describe('runScenes', () => {
   it('passes only when every scene passes, and records a throwing scene as failed, by its registered name', async () => {
@@ -57,13 +60,18 @@ describe('runScenes', () => {
 });
 
 describe('SUITES', () => {
-  it('sends no OS input: the input scenes use trusted DevTools input, and no scene needs --real-input', async () => {
-    const dir = resolve(__dirname, '../../src/canvas/self-test');
-    const { readdirSync } = await import('node:fs');
-    for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
-      expect([file, /self_test_(click|escape)|realInput/.test(readFileSync(resolve(dir, file), 'utf8'))]).toEqual([file, false]);
-    }
-    for (const file of ['audio.ts', 'pointer.ts']) expect(readFileSync(resolve(dir, file), 'utf8')).toMatch(/harness\/input/);
+  it('sends no OS input: no command a scene can invoke sends any; input is selftest_cdp\'s, trusted DevTools input', () => {
+    // A scene invokes only contract.json's commands (src/invoke.ts); lib.rs refuses --real-input.
+    const commands: readonly string[] = [...APP_COMMANDS, ...SELF_TEST_COMMANDS];
+    expect(commands).toContain('selftest_cdp');
+    expect(commands.filter((c) => /self_test_|click|escape|mouse|send_?input/.test(c))).toEqual([]);
+  });
+
+  it('gives the input scenes their input through harness/input (trusted DevTools input), by their imports', () => {
+    // The imports as TypeScript reads them, not the source text.
+    const imports = (file: string) => ts.preProcessFile(readFileSync(resolve(__dirname, '../../src/canvas/self-test', file), 'utf8'))
+      .importedFiles.map((f) => f.fileName);
+    for (const file of ['audio.ts', 'pointer.ts']) expect([file, imports(file)]).toEqual([file, expect.arrayContaining(['../../harness/input'])]);
   });
 
   it("includes the examples' scenes (canvas examples spec 7.3)", () => {
@@ -121,9 +129,13 @@ describe('runSelfTest', () => {
     }));
     vi.doMock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ destroy: async () => {} }) }));
     const { runSelfTest } = await import('../../src/canvas/self-test/index');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await runSelfTest('nosuch');
     expect(calls).toHaveLength(2);
     expect(calls[1][1].passed).toBe(false);
+    expect(log).toHaveBeenCalledExactlyOnceWith(calls[0][1].report);
+    expect(error).toHaveBeenCalledExactlyOnceWith('finish_self_test failed: Error: ipc down');
   });
 });
 
@@ -172,7 +184,12 @@ describe('runSelfTest and content policy violations', () => {
         return { name: 'violates', passed: true, detail: '' };
       },
     }];
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    // jsdom has no DevTools to emulate focus with: the run says so and goes on.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await mod.runSelfTest('cspcheck');
+    expect(log).toHaveBeenCalledExactlyOnceWith(calls[0].report);
+    expect(warn).toHaveBeenCalledExactlyOnceWith('[self-test] Error: the page of this window does not report focus: no trusted mouse input is sent to it');
     vi.doUnmock('@tauri-apps/api/core');
     vi.doUnmock('@tauri-apps/api/window');
     return calls[0];
@@ -196,7 +213,7 @@ describe('foregroundWatch', () => {
     vi.doMock('@tauri-apps/api/core', () => ({
       invoke: async (cmd: string) => (cmd === 'selftest_activations' ? refused : { hwnd: 1, pid: 1, title: 'another app', ours: false }),
     }));
-    const { foregroundWatch } = await import('../../src/canvas/self-test/index');
+    const { foregroundWatch } = await import('../../src/harness/runner');
     const watch = foregroundWatch();
     expect(await watch.after('quiet')).toBeNull();
     refused = 2;

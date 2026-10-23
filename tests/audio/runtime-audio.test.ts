@@ -127,7 +127,7 @@ describe('sound in page runtimes (spec 4.4)', () => {
     r = runtimeFrame({ code: TERMPAPER_RUNTIME, before: allowPlay });
     for (const end of ['ended', 'pause', 'emptied']) {
       const video = sounding(r.win.document.createElement('video'));
-      video.play();
+      void video.play();
       video.dispatchEvent(new r.win.Event('playing'));
       video.dispatchEvent(new r.win.Event(end));
     }
@@ -137,7 +137,7 @@ describe('sound in page runtimes (spec 4.4)', () => {
   it('reports playing and stopped once each while several media play, and stops when the last one does', () => {
     r = runtimeFrame({ code: TERMPAPER_RUNTIME, before: allowPlay });
     const [a, b] = [0, 1].map(() => sounding(r.win.document.createElement('audio')));
-    for (const m of [a, b]) { m.play(); m.dispatchEvent(new r.win.Event('playing')); }
+    for (const m of [a, b]) { void m.play(); m.dispatchEvent(new r.win.Event('playing')); }
     a.dispatchEvent(new r.win.Event('pause'));
     expect(states(r)).toEqual(['playing']);
     b.dispatchEvent(new r.win.Event('pause'));

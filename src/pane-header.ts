@@ -45,7 +45,7 @@ export function setPaneHeaderTitle(header: PaneHeader, title: string): void {
  * every 250ms, so heavy output doesn't force a reflow per chunk.
  */
 export function notePaneActivity(header: PaneHeader, data: Uint8Array): void {
-  for (let i = 0; i < data.length; i++) header.activityXor ^= data[i];
+  for (const byte of data) header.activityXor ^= byte;
   const glyph = header.activity;
   glyph.textContent = String.fromCharCode(0x2800 + header.activityXor);
   const now = performance.now();

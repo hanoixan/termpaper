@@ -8,15 +8,16 @@
  * first item when entering from above, else its terminal), or past the edge
  * of the tab.
  */
+import { nth } from './bounds';
 
 export type NavigationDirection = 'up' | 'down' | 'left' | 'right';
 
 /** A pane as navigation sees it: the items it shows, top to bottom. */
-export interface NavigablePane {
+interface NavigablePane {
   segmentManager: { getVisibleIframesSorted(): { id: string }[] };
 }
 
-export interface NavigatorHost<P extends NavigablePane> {
+interface NavigatorHost<P extends NavigablePane> {
   /** The pane next to `pane` that way, if any. */
   neighbor(pane: P, direction: NavigationDirection): P | null;
   /** Give the keyboard to `pane`'s item `item`, or its terminal (null); `entering` when it comes from another pane. */
@@ -34,8 +35,8 @@ export class PaneNavigator<P extends NavigablePane> {
     const stack: (string | null)[] = [...items, null];
     // An item no longer in view is above them all.
     const p = at === null ? stack.length - 1 : items.indexOf(at);
-    if (direction === 'up' && p > 0) return this.host.focus(pane, stack[p - 1], false);
-    if (direction === 'down' && p < stack.length - 1) return this.host.focus(pane, stack[p + 1], false);
+    if (direction === 'up' && p > 0) return this.host.focus(pane, nth(stack, p - 1), false);
+    if (direction === 'down' && p < stack.length - 1) return this.host.focus(pane, nth(stack, p + 1), false);
     const neighbor = this.host.neighbor(pane, direction);
     if (!neighbor) return this.host.edge(direction);
     const first = direction === 'down' ? neighbor.segmentManager.getVisibleIframesSorted()[0]?.id ?? null : null;

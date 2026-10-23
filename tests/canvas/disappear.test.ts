@@ -9,8 +9,8 @@ function setup(l = 'r', limits?: { live: number; frozenBytes: number }) {
   const { factory, pages } = fakeFactory();
   const notify = { frame: vi.fn(), changed: vi.fn(), frozen: vi.fn(), vacated: vi.fn() };
   const handler = new CanvasHandler(terminal, ctx, factory, document.createElement('div'), notify, limits);
-  handler.handle(message(`cv;k=1;v=1;w=8;h=8;l=${l}`, '<p>'), liveScope);
-  handler.handle(message('td;k=1;t=1;v=1;r=2;c=2'), liveScope);
+  void handler.handle(message(`cv;k=1;v=1;w=8;h=8;l=${l}`, '<p>'), liveScope);
+  void handler.handle(message('td;k=1;t=1;v=1;r=2;c=2'), liveScope);
   const handle = handler.registry.lookup(handler.scopeId(liveScope), 1)!.handle;
   return { terminal, sent, pages, notify, handler, handle };
 }
@@ -35,18 +35,18 @@ describe('l=r canvases (spec 2.1)', () => {
 
   it('on cx and on the channel ending, the same', () => {
     const a = setup();
-    a.handler.handle(message('cx;k=1;v=1'), liveScope);
+    void a.handler.handle(message('cx;k=1;v=1'), liveScope);
     a.terminal.flush();
     expect(a.terminal.erased).toEqual([[a.handle]]);
     const b = setup();
-    b.handler.handle(message('e;k=1;v=1'), liveScope);
+    void b.handler.handle(message('e;k=1;v=1'), liveScope);
     b.terminal.flush();
     expect(b.terminal.erased).toEqual([[b.handle]]);
   });
 
   it('at the live-canvas limit, removed, and the program told with e', () => {
     const t = setup('r', { live: 1, frozenBytes: 1e9 });
-    t.handler.handle(message('cv;k=1;v=2;w=8;h=8', '<p>'), liveScope);
+    void t.handler.handle(message('cv;k=1;v=2;w=8;h=8', '<p>'), liveScope);
     t.terminal.flush();
     expect(t.pages[0].destroyed).toBe(true);
     expect(t.terminal.erased).toEqual([[t.handle]]);
@@ -64,7 +64,7 @@ describe('l=r canvases (spec 2.1)', () => {
   it('its page is destroyed at once, and relays nothing more', () => {
     const t = setup();
     const page = t.pages[0];
-    t.handler.handle(message('e;k=1;v=1'), liveScope);
+    void t.handler.handle(message('e;k=1;v=1'), liveScope);
     expect(page.destroyed).toBe(true);
     fromPage(page, 'click', 1);
     expect(t.sent.filter((s) => s.cmd === 'x')).toEqual([]);
@@ -72,18 +72,18 @@ describe('l=r canvases (spec 2.1)', () => {
 
   it('erases nothing, and never handle 0, for a canvas no texture was cut from', () => {
     const t = setup();
-    t.handler.handle(message('cv;k=1;v=2;w=8;h=8;l=r', '<p>'), liveScope);
-    t.handler.handle(message('cx;k=1;v=2'), liveScope);
+    void t.handler.handle(message('cv;k=1;v=2;w=8;h=8;l=r', '<p>'), liveScope);
+    void t.handler.handle(message('cx;k=1;v=2'), liveScope);
     t.terminal.flush();
     expect(t.terminal.erased).toEqual([]);
   });
 
   it('ends a draw run whose pen draws its texture, at the erase, so no cell is drawn into it after', () => {
     const t = setup();
-    t.handler.handle(message('d;k=1;t=1'), liveScope);
+    void t.handler.handle(message('d;k=1;t=1'), liveScope);
     t.terminal.flush();
     expect(t.terminal.pen?.handle).toBe(t.handle);
-    t.handler.handle(message('cx;k=1;v=1'), liveScope);
+    void t.handler.handle(message('cx;k=1;v=1'), liveScope);
     t.terminal.flush();
     expect(t.terminal.pen).toBeNull();
     expect(t.terminal.calls.slice(-2)).toEqual([`erase:${t.handle}`, 'pen:none']);
@@ -91,12 +91,12 @@ describe('l=r canvases (spec 2.1)', () => {
 
   it('leaves a draw run with another canvas\'s pen open', () => {
     const t = setup();
-    t.handler.handle(message('cv;k=1;v=2;w=8;h=8', '<p>'), liveScope);
-    t.handler.handle(message('td;k=1;t=2;v=2'), liveScope);
-    t.handler.handle(message('d;k=1;t=2'), liveScope);
+    void t.handler.handle(message('cv;k=1;v=2;w=8;h=8', '<p>'), liveScope);
+    void t.handler.handle(message('td;k=1;t=2;v=2'), liveScope);
+    void t.handler.handle(message('d;k=1;t=2'), liveScope);
     t.terminal.flush();
     const other = t.terminal.pen!.handle;
-    t.handler.handle(message('cx;k=1;v=1'), liveScope);
+    void t.handler.handle(message('cx;k=1;v=1'), liveScope);
     t.terminal.flush();
     expect(t.terminal.erased).toEqual([[t.handle]]);
     expect(t.terminal.pen?.handle).toBe(other);

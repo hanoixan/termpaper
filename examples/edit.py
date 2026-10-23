@@ -901,7 +901,7 @@ class Editor:
 
     def _make_snapshot(self, summary=""):
         return {
-            "lines": [l for l in self.lines],
+            "lines": list(self.lines),
             "cursor_line": self.cursor_line,
             "cursor_col": self.cursor_col,
             "sel_anchor": self.sel_anchor,
@@ -910,7 +910,7 @@ class Editor:
         }
 
     def _restore_snapshot(self, snap):
-        self.lines = [l for l in snap["lines"]]
+        self.lines = list(snap["lines"])
         self.cursor_line = snap["cursor_line"]
         self.cursor_col = snap["cursor_col"]
         self.sel_anchor = snap["sel_anchor"]
@@ -984,7 +984,7 @@ class Editor:
             # Same group — update the tip snapshot in place
             if self._undo_index >= 0 and self._undo_index == len(self._undo_history) - 1:
                 snap = self._undo_history[self._undo_index]
-                snap["lines"] = [l for l in self.lines]
+                snap["lines"] = list(self.lines)
                 snap["cursor_line"] = self.cursor_line
                 snap["cursor_col"] = self.cursor_col
                 snap["sel_anchor"] = self.sel_anchor

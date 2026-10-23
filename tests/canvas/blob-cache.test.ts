@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { BLOB_ID, BlobCache, MAX_LISTED, WindowBlobs, blobHash } from '../../src/canvas/blob-cache';
 import { BLOB_BUDGET, WINDOW_BLOB_BUDGET } from '../../src/protocol/limits';

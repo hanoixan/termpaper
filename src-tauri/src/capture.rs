@@ -40,10 +40,22 @@ pub struct CaptureInfo {
 pub const CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Hides all but the frames marked data-termpaper-capture (CAPTURE_CSS in src/freeze/screen-capture.ts).
-pub const HIDE_SCRIPT: &str = "document.documentElement.classList.add('termpaper-capturing')";
+pub const HIDE_SCRIPT: &str = concat!(
+    "document.documentElement.classList.add('",
+    capture_class!(),
+    "')"
+);
 /// The same, resolving once two animation frames have passed, so the composited surface no longer has the terminal.
-pub const HIDE_AND_WAIT: &str = "new Promise((resolve) => { document.documentElement.classList.add('termpaper-capturing'); requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); })";
-pub const SHOW_SCRIPT: &str = "document.documentElement.classList.remove('termpaper-capturing')";
+pub const HIDE_AND_WAIT: &str = concat!(
+    "new Promise((resolve) => { document.documentElement.classList.add('",
+    capture_class!(),
+    "'); requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); })"
+);
+pub const SHOW_SCRIPT: &str = concat!(
+    "document.documentElement.classList.remove('",
+    capture_class!(),
+    "')"
+);
 
 /// DevTools object group of the pause's remote objects, released when it is done.
 pub const OBJECT_GROUP: &str = "termpaper-pause";
@@ -122,8 +134,13 @@ pub fn given_up(asked: std::time::Instant, now: std::time::Instant) -> bool {
 /// How long a capture asked for at `asked` may still wait at `now` (for its turn, or its snapshot);
 /// None once given_up.
 #[cfg_attr(windows, allow(dead_code))] // macOS and Linux (platform_capture)
-pub fn time_left(asked: std::time::Instant, now: std::time::Instant) -> Option<std::time::Duration> {
-    (CAPTURE_TIMEOUT - GIVE_UP_MARGIN).checked_sub(now.duration_since(asked)).filter(|left| !left.is_zero())
+pub fn time_left(
+    asked: std::time::Instant,
+    now: std::time::Instant,
+) -> Option<std::time::Duration> {
+    (CAPTURE_TIMEOUT - GIVE_UP_MARGIN)
+        .checked_sub(now.duration_since(asked))
+        .filter(|left| !left.is_zero())
 }
 
 /// The attribute the frontend names a frame by for the pause (FREEZE_ATTR in src/freeze/screen-capture.ts).
@@ -141,9 +158,10 @@ pub fn is_freeze_selector(selector: &str) -> bool {
 /// Whether DOM.describeNode's node is an <iframe> carrying the pause's name attribute.
 pub fn is_freeze_frame(described: &Value) -> bool {
     let node = &described["node"];
-    let named = node["attributes"]
-        .as_array()
-        .is_some_and(|attributes| attributes.chunks_exact(2).any(|pair| pair[0] == FREEZE_ATTR));
+    let named = node["attributes"].as_array().is_some_and(|attributes| {
+        let (pairs, _) = attributes.as_chunks::<2>();
+        pairs.iter().any(|[name, _]| name == FREEZE_ATTR)
+    });
     node["nodeName"] == "IFRAME" && named
 }
 
@@ -174,7 +192,11 @@ impl Frames {
         match name {
             "Target.attachedToTarget" => {
                 let info = &params["targetInfo"];
-                if let (true, Some(target), Some(id)) = (info["type"] == "iframe", info["targetId"].as_str(), params["sessionId"].as_str()) {
+                if let (true, Some(target), Some(id)) = (
+                    info["type"] == "iframe",
+                    info["targetId"].as_str(),
+                    params["sessionId"].as_str(),
+                ) {
                     self.sessions.insert(target.to_string(), id.to_string());
                 }
             }
@@ -228,13 +250,19 @@ pub struct Windows(Mutex<HashMap<String, Arc<WindowDevtools>>>);
 
 impl Windows {
     pub fn of(&self, label: &str) -> Arc<WindowDevtools> {
-        let mut all = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut all = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         all.entry(label.to_string()).or_default().clone()
     }
 
     /// The window is destroyed; a new window of the same label starts afresh.
     pub fn forget(&self, label: &str) {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(label);
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(label);
     }
 }
 
@@ -257,7 +285,10 @@ pub fn capture_info() -> CaptureInfo {
 }
 
 #[tauri::command]
-pub async fn capture_region(window: tauri::WebviewWindow, rect: Rect) -> Result<CaptureArea, String> {
+pub async fn capture_region(
+    window: tauri::WebviewWindow,
+    rect: Rect,
+) -> Result<CaptureArea, String> {
     #[cfg(windows)]
     {
         devtools::capture(&window, rect).await
@@ -276,7 +307,9 @@ pub async fn capture_region(window: tauri::WebviewWindow, rect: Rect) -> Result<
 #[tauri::command]
 pub async fn pause_frame(window: tauri::WebviewWindow, selector: String) -> Result<(), String> {
     if !is_freeze_selector(&selector) {
-        return Err(format!("{selector:?} does not name a line feed frame marked for the pause"));
+        return Err(format!(
+            "{selector:?} does not name a line feed frame marked for the pause"
+        ));
     }
     #[cfg(windows)]
     {
@@ -291,13 +324,17 @@ pub async fn pause_frame(window: tauri::WebviewWindow, selector: String) -> Resu
 
 #[cfg(windows)]
 pub(crate) mod devtools {
-    use super::{CaptureArea, Rect, Windows, WindowDevtools, CAPTURE_TIMEOUT, FRAME_EVENTS};
+    use super::{CaptureArea, Rect, WindowDevtools, Windows, CAPTURE_TIMEOUT, FRAME_EVENTS};
     use serde_json::{json, Value};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     use tauri::Manager;
-    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2DevToolsProtocolEventReceivedEventArgs2, ICoreWebView2_11};
-    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2DevToolsProtocolEventReceivedEventArgs2, ICoreWebView2_11,
+    };
+    use webview2_com::{
+        CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
+    };
     use windows::core::{Interface, HSTRING, PWSTR};
 
     fn core(webview: &tauri::webview::PlatformWebview) -> windows::core::Result<ICoreWebView2> {
@@ -311,7 +348,13 @@ pub(crate) mod devtools {
     /// Sends a method whose answer nobody waits for.
     fn send(core: &ICoreWebView2, method: &str, params: Value) -> windows::core::Result<()> {
         let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
-        unsafe { core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &handler) }
+        unsafe {
+            core.CallDevToolsProtocolMethod(
+                &HSTRING::from(method),
+                &HSTRING::from(params.to_string()),
+                &handler,
+            )
+        }
     }
 
     /// Registers `frames` for FRAME_EVENTS on the webview's DevTools event receivers.
@@ -319,23 +362,31 @@ pub(crate) mod devtools {
         for name in FRAME_EVENTS {
             let receiver = unsafe { core.GetDevToolsProtocolEventReceiver(&HSTRING::from(name))? };
             let state = state.clone();
-            let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
-                if let Some(args) = args {
-                    let mut json = PWSTR::null();
-                    unsafe { args.ParameterObjectAsJson(&mut json)? };
-                    let params: Value = serde_json::from_str(&webview2_com::take_pwstr(json)).unwrap_or(Value::Null);
-                    let mut session = PWSTR::null();
-                    let session = match args.cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>() {
-                        Ok(args) => {
-                            unsafe { args.SessionId(&mut session)? };
-                            webview2_com::take_pwstr(session)
-                        }
-                        Err(_) => String::new(),
-                    };
-                    state.frames.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).on_event(name, &session, &params);
-                }
-                Ok(())
-            }));
+            let handler =
+                DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        let mut json = PWSTR::null();
+                        unsafe { args.ParameterObjectAsJson(&mut json)? };
+                        let params: Value = serde_json::from_str(&webview2_com::take_pwstr(json))
+                            .unwrap_or(Value::Null);
+                        let mut session = PWSTR::null();
+                        let session = match args
+                            .cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>()
+                        {
+                            Ok(args) => {
+                                unsafe { args.SessionId(&mut session)? };
+                                webview2_com::take_pwstr(session)
+                            }
+                            Err(_) => String::new(),
+                        };
+                        state
+                            .frames
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .on_event(name, &session, &params);
+                    }
+                    Ok(())
+                }));
             // The token is dropped: the webview releases the handler when it closes with the window.
             let mut token = 0i64;
             unsafe { receiver.add_DevToolsProtocolEventReceived(&handler, &mut token)? };
@@ -348,7 +399,10 @@ pub(crate) mod devtools {
         let label = webview.label().to_string();
         let _ = webview.with_webview(move |platform| {
             let started = core(&platform).and_then(|core| {
-                let mut watched = state.watched.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut watched = state
+                    .watched
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 if !*watched {
                     register(&core, &state)?;
                     *watched = true;
@@ -356,16 +410,25 @@ pub(crate) mod devtools {
                 // Again on every page load, in case a navigation gave the page a new session; enabled
                 // already, they report nothing twice.
                 send(&core, "Runtime.enable", json!({}))?;
-                send(&core, "Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true }))
+                send(
+                    &core,
+                    "Target.setAutoAttach",
+                    json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true }),
+                )
             });
             if let Err(e) = started {
-                crate::applog::log(&format!("capture: DevTools frame events not started for {label}: {e}"));
+                crate::applog::log(&format!(
+                    "capture: DevTools frame events not started for {label}: {e}"
+                ));
             }
         });
     }
 
     /// A reply from the main thread, waited for off the async runtime's threads, for at most CAPTURE_TIMEOUT.
-    async fn wait<T: Send + 'static>(rx: std::sync::mpsc::Receiver<Result<T, String>>, what: String) -> Result<T, String> {
+    async fn wait<T: Send + 'static>(
+        rx: std::sync::mpsc::Receiver<Result<T, String>>,
+        what: String,
+    ) -> Result<T, String> {
         tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(CAPTURE_TIMEOUT))
             .await
             .map_err(|e| e.to_string())?
@@ -373,7 +436,12 @@ pub(crate) mod devtools {
     }
 
     /// One DevTools method on the window's page, or on an attached session (an out-of-process frame).
-    pub async fn call(window: &tauri::WebviewWindow, session: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
+    pub async fn call(
+        window: &tauri::WebviewWindow,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, String> {
         let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
         let name = HSTRING::from(method);
         let params = HSTRING::from(params.to_string());
@@ -382,14 +450,22 @@ pub(crate) mod devtools {
         window
             .with_webview(move |webview| {
                 let done = tx.clone();
-                let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
-                    let _ = done.send(result.map(|_| json.clone()).map_err(|e| format!("{what}: {e} {json}")));
-                    Ok(())
-                }));
+                let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                    move |result, json| {
+                        let _ = done.send(
+                            result
+                                .map(|_| json.clone())
+                                .map_err(|e| format!("{what}: {e} {json}")),
+                        );
+                        Ok(())
+                    },
+                ));
                 let sent = core(&webview).and_then(|core| unsafe {
                     match &session {
                         None => core.CallDevToolsProtocolMethod(&name, &params, &handler),
-                        Some(id) => core.cast::<ICoreWebView2_11>()?.CallDevToolsProtocolMethodForSession(id, &name, &params, &handler),
+                        Some(id) => core
+                            .cast::<ICoreWebView2_11>()?
+                            .CallDevToolsProtocolMethodForSession(id, &name, &params, &handler),
                     }
                 });
                 if let Err(e) = sent {
@@ -410,7 +486,12 @@ pub(crate) mod devtools {
     async fn default_context(state: &WindowDevtools, frame_id: &str) -> Result<i64, String> {
         let until = Instant::now() + Duration::from_millis(500);
         loop {
-            if let Some(id) = state.frames.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).context_of(frame_id) {
+            if let Some(id) = state
+                .frames
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .context_of(frame_id)
+            {
                 return Ok(id);
             }
             if Instant::now() >= until {
@@ -425,8 +506,16 @@ pub(crate) mod devtools {
         let state = state_of(window.as_ref());
         let _turn = state.pause.lock().await;
         let doc = call(window, None, "DOM.getDocument", json!({ "depth": 0 })).await?;
-        let root = doc["root"]["nodeId"].as_i64().ok_or("DOM.getDocument gave no root")?;
-        let node = call(window, None, "DOM.querySelector", json!({ "nodeId": root, "selector": selector })).await?["nodeId"]
+        let root = doc["root"]["nodeId"]
+            .as_i64()
+            .ok_or("DOM.getDocument gave no root")?;
+        let node = call(
+            window,
+            None,
+            "DOM.querySelector",
+            json!({ "nodeId": root, "selector": selector }),
+        )
+        .await?["nodeId"]
             .as_i64()
             .unwrap_or(0);
         if node == 0 {
@@ -434,12 +523,18 @@ pub(crate) mod devtools {
         }
         let described = call(window, None, "DOM.describeNode", json!({ "nodeId": node })).await?;
         if !super::is_freeze_frame(&described) {
-            return Err(format!("{selector} is not a line feed frame marked for the pause"));
+            return Err(format!(
+                "{selector} is not a line feed frame marked for the pause"
+            ));
         }
         let frame_id = super::frame_id_of(&described).ok_or("the node is not a frame")?;
         // Out of process: the session auto-attached at page load, or, if its attach was not heard,
         // one of our own, detached when done.
-        let known = state.frames.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).session_of(&frame_id);
+        let known = state
+            .frames
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .session_of(&frame_id);
         let mut ours = None;
         let session = match known {
             Some(session) => Some(session),
@@ -447,8 +542,17 @@ pub(crate) mod devtools {
                 let targets = call(window, None, "Target.getTargets", json!({})).await?;
                 match super::iframe_target_of(&targets, &frame_id) {
                     Some(target) => {
-                        let attached = call(window, None, "Target.attachToTarget", json!({ "targetId": target, "flatten": true })).await?;
-                        let id = attached["sessionId"].as_str().ok_or("Target.attachToTarget gave no session")?.to_string();
+                        let attached = call(
+                            window,
+                            None,
+                            "Target.attachToTarget",
+                            json!({ "targetId": target, "flatten": true }),
+                        )
+                        .await?;
+                        let id = attached["sessionId"]
+                            .as_str()
+                            .ok_or("Target.attachToTarget gave no session")?
+                            .to_string();
                         ours = Some(id.clone());
                         Some(id)
                     }
@@ -486,9 +590,21 @@ pub(crate) mod devtools {
         }
         .await;
         // Released and detached whatever happened.
-        let _ = call(window, session.as_deref(), "Runtime.releaseObjectGroup", json!({ "objectGroup": super::OBJECT_GROUP })).await;
+        let _ = call(
+            window,
+            session.as_deref(),
+            "Runtime.releaseObjectGroup",
+            json!({ "objectGroup": super::OBJECT_GROUP }),
+        )
+        .await;
         if let Some(id) = ours {
-            let _ = call(window, None, "Target.detachFromTarget", json!({ "sessionId": id })).await;
+            let _ = call(
+                window,
+                None,
+                "Target.detachFromTarget",
+                json!({ "sessionId": id }),
+            )
+            .await;
         }
         paused
     }
@@ -498,8 +614,16 @@ pub(crate) mod devtools {
         let label = window.label().to_string();
         let queued = window.with_webview(move |webview| {
             let sent = core(&webview).and_then(|core| {
-                send(&core, "Emulation.setDefaultBackgroundColorOverride", json!({}))?;
-                send(&core, "Runtime.evaluate", json!({ "expression": super::SHOW_SCRIPT }))
+                send(
+                    &core,
+                    "Emulation.setDefaultBackgroundColorOverride",
+                    json!({}),
+                )?;
+                send(
+                    &core,
+                    "Runtime.evaluate",
+                    json!({ "expression": super::SHOW_SCRIPT }),
+                )
             });
             if let Err(e) = sent {
                 crate::applog::log(&format!("capture: {label} not shown again: {e}"));
@@ -518,23 +642,54 @@ pub(crate) mod devtools {
         let _turn = state.capture.lock().await;
         let late = || super::given_up(asked, Instant::now());
         if late() {
-            return Err("the capture before took this one's time; the frontend has given up on it".into());
+            return Err(
+                "the capture before took this one's time; the frontend has given up on it".into(),
+            );
         }
         let shot = async {
-            call(window, None, "Runtime.evaluate", json!({ "expression": super::HIDE_AND_WAIT, "awaitPromise": true })).await?;
-            call(window, None, "Emulation.setDefaultBackgroundColorOverride", super::transparent_background()).await?;
+            call(
+                window,
+                None,
+                "Runtime.evaluate",
+                json!({ "expression": super::HIDE_AND_WAIT, "awaitPromise": true }),
+            )
+            .await?;
+            call(
+                window,
+                None,
+                "Emulation.setDefaultBackgroundColorOverride",
+                super::transparent_background(),
+            )
+            .await?;
             if late() {
-                return Err("hiding took the capture's time; the frontend has given up on it".to_string());
+                return Err(
+                    "hiding took the capture's time; the frontend has given up on it".to_string(),
+                );
             }
-            call(window, None, "Page.captureScreenshot", super::screenshot_params(&rect)).await
+            call(
+                window,
+                None,
+                "Page.captureScreenshot",
+                super::screenshot_params(&rect),
+            )
+            .await
         }
         .await;
         // Shown again whatever happened (review focus 5); the frontend removes the class as well. Sent
         // without waiting, so a webview that stopped answering does not hold the turn: they are queued
         // on the main thread, and so on the window's session, before the next capture's hide.
         restore(window);
-        let png = shot?["data"].as_str().ok_or("Page.captureScreenshot gave no data")?.to_string();
-        Ok(CaptureArea { png, x: rect.x, y: rect.y, width: rect.width, height: rect.height })
+        let png = shot?["data"]
+            .as_str()
+            .ok_or("Page.captureScreenshot gave no data")?
+            .to_string();
+        Ok(CaptureArea {
+            png,
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        })
     }
 }
 
@@ -551,15 +706,25 @@ pub mod mac {
     use std::cell::RefCell;
 
     fn png_of(image: &NSImage) -> Result<Vec<u8>, String> {
-        let tiff = image.TIFFRepresentation().ok_or("the snapshot has no TIFF representation")?;
-        let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or("the snapshot is not a bitmap")?;
-        let png = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
-            .ok_or("the snapshot cannot be written as PNG")?;
+        let tiff = image
+            .TIFFRepresentation()
+            .ok_or("the snapshot has no TIFF representation")?;
+        let rep =
+            NSBitmapImageRep::imageRepWithData(&tiff).ok_or("the snapshot is not a bitmap")?;
+        let png = unsafe {
+            rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+        }
+        .ok_or("the snapshot cannot be written as PNG")?;
         Ok(png.to_vec())
     }
 
     /// Must run on the main thread (with_webview). `done` is called there, once.
-    pub fn snapshot(webview: &WKWebView, rect: Rect, whole_document: bool, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+    pub fn snapshot(
+        webview: &WKWebView,
+        rect: Rect,
+        whole_document: bool,
+        done: impl FnOnce(Result<Vec<u8>, String>) + 'static,
+    ) {
         let Some(mtm) = MainThreadMarker::new() else {
             done(Err("not on the main thread".into()));
             return;
@@ -567,7 +732,9 @@ pub mod mac {
         let config = unsafe { WKSnapshotConfiguration::new(mtm) };
         let responds = |s: Sel| -> bool { unsafe { msg_send![&*config, respondsToSelector: s] } };
         // Private (macOS 14.2+ and 15+): without them the snapshot is opaque white, or only the viewport.
-        if !responds(sel!(_setUsesTransparentBackground:)) || (whole_document && !responds(sel!(_setUsesContentsRect:))) {
+        if !responds(sel!(_setUsesTransparentBackground:))
+            || (whole_document && !responds(sel!(_setUsesContentsRect:)))
+        {
             done(Err("this macOS cannot take transparent snapshots".into()));
             return;
         }
@@ -576,7 +743,10 @@ pub mod mac {
             if whole_document {
                 let _: () = msg_send![&*config, _setUsesContentsRect: Bool::YES];
             } else {
-                config.setRect(NSRect::new(NSPoint::new(rect.x, rect.y), NSSize::new(rect.width, rect.height)));
+                config.setRect(NSRect::new(
+                    NSPoint::new(rect.x, rect.y),
+                    NSSize::new(rect.width, rect.height),
+                ));
             }
             config.setAfterScreenUpdates(false);
         }
@@ -586,16 +756,24 @@ pub mod mac {
                 Some(error) => format!("the snapshot failed: {}", error.localizedDescription()),
                 None => "the snapshot failed".to_string(),
             };
-            let result = unsafe { image.as_ref() }.ok_or_else(failed).and_then(png_of);
+            let result = unsafe { image.as_ref() }
+                .ok_or_else(failed)
+                .and_then(png_of);
             if let Some(done) = done.borrow_mut().take() {
                 done(result);
             }
         });
         // One run-loop turn: the web process applies the hide, paints the snapshot from the DOM, then restores.
         unsafe {
-            webview.evaluateJavaScript_completionHandler(&NSString::from_str(HIDE_SCRIPT), None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>);
+            webview.evaluateJavaScript_completionHandler(
+                &NSString::from_str(HIDE_SCRIPT),
+                None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
+            );
             webview.takeSnapshotWithConfiguration_completionHandler(Some(&config), &block);
-            webview.evaluateJavaScript_completionHandler(&NSString::from_str(SHOW_SCRIPT), None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>);
+            webview.evaluateJavaScript_completionHandler(
+                &NSString::from_str(SHOW_SCRIPT),
+                None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
+            );
         }
     }
 }
@@ -607,7 +785,8 @@ pub mod linux {
     use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
 
     fn png_of(surface: cairo::Surface) -> Result<Vec<u8>, String> {
-        let image = cairo::ImageSurface::try_from(surface).map_err(|_| "the snapshot is not an image surface".to_string())?;
+        let image = cairo::ImageSurface::try_from(surface)
+            .map_err(|_| "the snapshot is not an image surface".to_string())?;
         let mut out = Vec::new();
         image.write_to_png(&mut out).map_err(|e| e.to_string())?;
         Ok(out)
@@ -615,15 +794,28 @@ pub mod linux {
 
     /// Must run on the GTK main thread (with_webview). `done` is called there, once.
     #[allow(deprecated)] // run_javascript: evaluate_javascript needs WebKitGTK 2.40
-    pub fn snapshot(webview: &webkit2gtk::WebView, whole_document: bool, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
-        let region = if whole_document { SnapshotRegion::FullDocument } else { SnapshotRegion::Visible };
+    pub fn snapshot(
+        webview: &webkit2gtk::WebView,
+        whole_document: bool,
+        done: impl FnOnce(Result<Vec<u8>, String>) + 'static,
+    ) {
+        let region = if whole_document {
+            SnapshotRegion::FullDocument
+        } else {
+            SnapshotRegion::Visible
+        };
         let view = webview.clone();
         webview.run_javascript(HIDE_SCRIPT, None::<&gio::Cancellable>, move |_| {
             let restore = view.clone();
-            view.snapshot(region, SnapshotOptions::TRANSPARENT_BACKGROUND, None::<&gio::Cancellable>, move |result| {
-                restore.run_javascript(SHOW_SCRIPT, None::<&gio::Cancellable>, |_| {});
-                done(result.map_err(|e| e.to_string()).and_then(png_of));
-            });
+            view.snapshot(
+                region,
+                SnapshotOptions::TRANSPARENT_BACKGROUND,
+                None::<&gio::Cancellable>,
+                move |result| {
+                    restore.run_javascript(SHOW_SCRIPT, None::<&gio::Cancellable>, |_| {});
+                    done(result.map_err(|e| e.to_string()).and_then(png_of));
+                },
+            );
         });
     }
 }
@@ -633,15 +825,21 @@ pub mod linux {
 /// and ends there, after the window is shown again, so a late show never lands in the next capture.
 /// A capture the frontend has given up on (waiting for its turn, or for its snapshot) is not taken.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-async fn platform_capture(window: &tauri::WebviewWindow, rect: Rect) -> Result<CaptureArea, String> {
+async fn platform_capture(
+    window: &tauri::WebviewWindow,
+    rect: Rect,
+) -> Result<CaptureArea, String> {
     use base64::Engine;
     use std::time::Instant;
     use tauri::Manager;
     let asked = Instant::now();
     let state = window.state::<Windows>().of(window.label());
-    let late = || "the capture before took this one's time; the frontend has given up on it".to_string();
+    let late =
+        || "the capture before took this one's time; the frontend has given up on it".to_string();
     let wait = time_left(asked, Instant::now()).ok_or_else(late)?;
-    let turn = tokio::time::timeout(wait, state.capture.clone().lock_owned()).await.map_err(|_| late())?;
+    let turn = tokio::time::timeout(wait, state.capture.clone().lock_owned())
+        .await
+        .map_err(|_| late())?;
     if given_up(asked, Instant::now()) {
         return Err(late());
     }
@@ -649,8 +847,16 @@ async fn platform_capture(window: &tauri::WebviewWindow, rect: Rect) -> Result<C
     #[cfg(target_os = "linux")]
     let area = {
         let scale = window.scale_factor().map_err(|e| e.to_string())?;
-        let size = window.inner_size().map_err(|e| e.to_string())?.to_logical::<f64>(scale);
-        Rect { x: 0.0, y: 0.0, width: size.width, height: size.height }
+        let size = window
+            .inner_size()
+            .map_err(|e| e.to_string())?
+            .to_logical::<f64>(scale);
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            width: size.width,
+            height: size.height,
+        }
     };
     #[cfg(target_os = "macos")]
     let area = rect;
@@ -678,8 +884,16 @@ async fn platform_capture(window: &tauri::WebviewWindow, rect: Rect) -> Result<C
     let png = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(wait))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|_| "the snapshot did not finish before the frontend gave up on it".to_string())??;
-    Ok(CaptureArea { png: base64::engine::general_purpose::STANDARD.encode(png), x: area.x, y: area.y, width: area.width, height: area.height })
+        .map_err(|_| {
+            "the snapshot did not finish before the frontend gave up on it".to_string()
+        })??;
+    Ok(CaptureArea {
+        png: base64::engine::general_purpose::STANDARD.encode(png),
+        x: area.x,
+        y: area.y,
+        width: area.width,
+        height: area.height,
+    })
 }
 
 #[cfg(test)]
@@ -690,24 +904,58 @@ mod tests {
     #[test]
     fn a_rect_comes_from_the_frontend_in_css_pixels() {
         let rect: Rect = serde_json::from_str(r#"{"x":1.5,"y":2,"width":30,"height":40}"#).unwrap();
-        assert_eq!(rect, Rect { x: 1.5, y: 2.0, width: 30.0, height: 40.0 });
+        assert_eq!(
+            rect,
+            Rect {
+                x: 1.5,
+                y: 2.0,
+                width: 30.0,
+                height: 40.0
+            }
+        );
     }
 
     #[test]
     fn a_capture_and_the_platform_reach_the_frontend_in_camel_case() {
-        let area = CaptureArea { png: "AA".into(), x: 1.0, y: 2.0, width: 3.0, height: 4.0 };
-        assert_eq!(serde_json::to_value(&area).unwrap(), json!({"png": "AA", "x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0}));
-        let info = CaptureInfo { supported: true, off_screen: "pause" };
-        assert_eq!(serde_json::to_string(&info).unwrap(), r#"{"supported":true,"offScreen":"pause"}"#);
+        let area = CaptureArea {
+            png: "AA".into(),
+            x: 1.0,
+            y: 2.0,
+            width: 3.0,
+            height: 4.0,
+        };
+        assert_eq!(
+            serde_json::to_value(&area).unwrap(),
+            json!({"png": "AA", "x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0})
+        );
+        let info = CaptureInfo {
+            supported: true,
+            off_screen: "pause",
+        };
+        assert_eq!(
+            serde_json::to_string(&info).unwrap(),
+            r#"{"supported":true,"offScreen":"pause"}"#
+        );
     }
 
     #[test]
     fn screenshots_are_png_clips_of_the_composited_surface_over_a_transparent_page() {
-        let params = screenshot_params(&Rect { x: 10.0, y: 20.0, width: 30.0, height: 40.0 });
+        let params = screenshot_params(&Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 30.0,
+            height: 40.0,
+        });
         assert_eq!(params["format"], "png");
         assert_eq!(params["fromSurface"], true);
-        assert_eq!(params["clip"], json!({"x": 10.0, "y": 20.0, "width": 30.0, "height": 40.0, "scale": 1}));
-        assert_eq!(transparent_background(), json!({"color": {"r": 0, "g": 0, "b": 0, "a": 0}}));
+        assert_eq!(
+            params["clip"],
+            json!({"x": 10.0, "y": 20.0, "width": 30.0, "height": 40.0, "scale": 1})
+        );
+        assert_eq!(
+            transparent_background(),
+            json!({"color": {"r": 0, "g": 0, "b": 0, "a": 0}})
+        );
     }
 
     #[test]
@@ -726,17 +974,35 @@ mod tests {
         assert_eq!(default_context_of(&created("F1", true), "F1"), Some(7));
         assert_eq!(default_context_of(&created("F1", false), "F1"), None);
         assert_eq!(default_context_of(&created("F2", true), "F1"), None);
-        assert_eq!(object_id_of(&json!({"result": {"objectId": "o1"}}), "result").as_deref(), Some("o1"));
-        assert_eq!(object_id_of(&json!({"objects": {"objectId": "a1"}}), "objects").as_deref(), Some("a1"));
+        assert_eq!(
+            object_id_of(&json!({"result": {"objectId": "o1"}}), "result").as_deref(),
+            Some("o1")
+        );
+        assert_eq!(
+            object_id_of(&json!({"objects": {"objectId": "a1"}}), "objects").as_deref(),
+            Some("a1")
+        );
     }
 
     #[test]
     fn the_pause_stops_animations_transitions_timers_and_frames_and_leaves_prototypes_alone() {
-        for part in ["animation-play-state:paused", "transition:none", "getAnimations()", "clearTimeout", "cancelAnimationFrame"] {
+        for part in [
+            "animation-play-state:paused",
+            "transition:none",
+            "getAnimations()",
+            "clearTimeout",
+            "cancelAnimationFrame",
+        ] {
             assert!(PAUSE_SCRIPT.contains(part), "{part}");
         }
-        assert!(PAUSE_MEDIA.contains("hasOwnProperty.call(m, 'constructor')") && PAUSE_MEDIA.contains("m.pause()"));
-        assert!(CLOSE_AUDIO.contains("hasOwnProperty.call(c, 'constructor')") && CLOSE_AUDIO.contains("c.close()"));
+        assert!(
+            PAUSE_MEDIA.contains("hasOwnProperty.call(m, 'constructor')")
+                && PAUSE_MEDIA.contains("m.pause()")
+        );
+        assert!(
+            CLOSE_AUDIO.contains("hasOwnProperty.call(c, 'constructor')")
+                && CLOSE_AUDIO.contains("c.close()")
+        );
     }
 
     #[test]
@@ -748,8 +1014,14 @@ mod tests {
     #[test]
     fn every_platform_says_what_it_can_do() {
         let info = capture_info();
-        assert_eq!(info.supported, cfg!(any(windows, target_os = "macos", target_os = "linux")));
-        assert_eq!(info.off_screen, if cfg!(windows) { "pause" } else { "none" });
+        assert_eq!(
+            info.supported,
+            cfg!(any(windows, target_os = "macos", target_os = "linux"))
+        );
+        assert_eq!(
+            info.off_screen,
+            if cfg!(windows) { "pause" } else { "none" }
+        );
     }
 
     // The pause spike's recipe (pre-flight ruling): the window's own DevTools session hears about
@@ -766,36 +1038,87 @@ mod tests {
     #[test]
     fn an_out_of_process_frame_is_known_by_its_auto_attached_session_until_it_detaches() {
         let mut frames = Frames::default();
-        frames.on_event("Target.attachedToTarget", "", &attached("F1", "iframe", "S1"));
-        frames.on_event("Target.attachedToTarget", "", &attached("W", "worker", "S2"));
+        frames.on_event(
+            "Target.attachedToTarget",
+            "",
+            &attached("F1", "iframe", "S1"),
+        );
+        frames.on_event(
+            "Target.attachedToTarget",
+            "",
+            &attached("W", "worker", "S2"),
+        );
         // A frame nested in an out-of-process frame attaches on that frame's session: not ours to pause.
-        frames.on_event("Target.attachedToTarget", "S1", &attached("F3", "iframe", "S3"));
+        frames.on_event(
+            "Target.attachedToTarget",
+            "S1",
+            &attached("F3", "iframe", "S3"),
+        );
         assert_eq!(frames.session_of("F1").as_deref(), Some("S1"));
         assert_eq!(frames.session_of("W"), None);
         assert_eq!(frames.session_of("F3"), None);
-        frames.on_event("Target.detachedFromTarget", "", &json!({"sessionId": "S1", "targetId": "F1"}));
+        frames.on_event(
+            "Target.detachedFromTarget",
+            "",
+            &json!({"sessionId": "S1", "targetId": "F1"}),
+        );
         assert_eq!(frames.session_of("F1"), None);
     }
 
     #[test]
     fn a_same_process_frame_is_known_by_its_default_context_on_the_windows_own_session() {
         let mut frames = Frames::default();
-        frames.on_event("Runtime.executionContextCreated", "", &context(3, "F1", false));
-        assert_eq!(frames.context_of("F1"), None, "an isolated world is not the page's own");
-        frames.on_event("Runtime.executionContextCreated", "", &context(4, "F1", true));
-        frames.on_event("Runtime.executionContextCreated", "S1", &context(9, "F2", true));
+        frames.on_event(
+            "Runtime.executionContextCreated",
+            "",
+            &context(3, "F1", false),
+        );
+        assert_eq!(
+            frames.context_of("F1"),
+            None,
+            "an isolated world is not the page's own"
+        );
+        frames.on_event(
+            "Runtime.executionContextCreated",
+            "",
+            &context(4, "F1", true),
+        );
+        frames.on_event(
+            "Runtime.executionContextCreated",
+            "S1",
+            &context(9, "F2", true),
+        );
         assert_eq!(frames.context_of("F1"), Some(4));
-        assert_eq!(frames.context_of("F2"), None, "a context of another session has no meaning on ours");
+        assert_eq!(
+            frames.context_of("F2"),
+            None,
+            "a context of another session has no meaning on ours"
+        );
         // A navigated frame gets a new default context.
-        frames.on_event("Runtime.executionContextCreated", "", &context(5, "F1", true));
+        frames.on_event(
+            "Runtime.executionContextCreated",
+            "",
+            &context(5, "F1", true),
+        );
         assert_eq!(frames.context_of("F1"), Some(5));
-        frames.on_event("Runtime.executionContextDestroyed", "", &json!({"executionContextId": 5}));
+        frames.on_event(
+            "Runtime.executionContextDestroyed",
+            "",
+            &json!({"executionContextId": 5}),
+        );
         assert_eq!(frames.context_of("F1"), None);
-        frames.on_event("Runtime.executionContextCreated", "", &context(6, "F1", true));
+        frames.on_event(
+            "Runtime.executionContextCreated",
+            "",
+            &context(6, "F1", true),
+        );
         frames.on_event("Runtime.executionContextsCleared", "", &json!({}));
         assert_eq!(frames.context_of("F1"), None, "the window's page navigated");
         for event in FRAME_EVENTS {
-            assert!(event.starts_with("Target.") || event.starts_with("Runtime."), "{event}");
+            assert!(
+                event.starts_with("Target.") || event.starts_with("Runtime."),
+                "{event}"
+            );
         }
         assert_eq!(FRAME_EVENTS.len(), 5);
     }
@@ -817,7 +1140,10 @@ mod tests {
         // The frontend's 2 s started before the invoke reached Rust: Rust gives up GIVE_UP_MARGIN sooner.
         assert_eq!(GIVE_UP_MARGIN, std::time::Duration::from_millis(250));
         let deadline = CAPTURE_TIMEOUT - GIVE_UP_MARGIN;
-        assert!(!given_up(now, now + deadline - std::time::Duration::from_millis(1)));
+        assert!(!given_up(
+            now,
+            now + deadline - std::time::Duration::from_millis(1)
+        ));
         assert!(given_up(now, now + deadline));
         assert!(given_up(now, now + CAPTURE_TIMEOUT));
     }
@@ -832,13 +1158,20 @@ mod tests {
         assert_eq!(time_left(now, now + deadline), None);
         assert_eq!(time_left(now, now + CAPTURE_TIMEOUT), None);
         for later in [ms(0), ms(500), deadline - ms(1), deadline, CAPTURE_TIMEOUT] {
-            assert_eq!(time_left(now, now + later).is_none(), given_up(now, now + later), "{later:?}");
+            assert_eq!(
+                time_left(now, now + later).is_none(),
+                given_up(now, now + later),
+                "{later:?}"
+            );
         }
     }
 
     #[test]
     fn only_a_line_feed_frame_marked_for_the_pause_can_be_paused() {
-        for ok in [r#"iframe[data-termpaper-freeze="1"]"#, r#"iframe[data-termpaper-freeze="1234567890"]"#] {
+        for ok in [
+            r#"iframe[data-termpaper-freeze="1"]"#,
+            r#"iframe[data-termpaper-freeze="1234567890"]"#,
+        ] {
             assert!(is_freeze_selector(ok), "{ok}");
         }
         for bad in [
@@ -857,9 +1190,18 @@ mod tests {
             assert!(!is_freeze_selector(bad), "{bad}");
         }
         let node = |name: &str, attributes: Value| json!({"node": {"nodeName": name, "frameId": "F1", "attributes": attributes}});
-        assert!(is_freeze_frame(&node("IFRAME", json!(["src", "x", "data-termpaper-freeze", "3"]))));
-        assert!(!is_freeze_frame(&node("DIV", json!(["data-termpaper-freeze", "3"]))));
-        assert!(!is_freeze_frame(&node("IFRAME", json!(["src", "data-termpaper-freeze"]))));
+        assert!(is_freeze_frame(&node(
+            "IFRAME",
+            json!(["src", "x", "data-termpaper-freeze", "3"])
+        )));
+        assert!(!is_freeze_frame(&node(
+            "DIV",
+            json!(["data-termpaper-freeze", "3"])
+        )));
+        assert!(!is_freeze_frame(&node(
+            "IFRAME",
+            json!(["src", "data-termpaper-freeze"])
+        )));
         assert!(!is_freeze_frame(&node("IFRAME", json!([]))));
     }
 }

@@ -7,6 +7,7 @@ import type { SceneResult } from '../../harness/runner';
 import type { ViewLeaf } from '../../split-view';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, newTab } from '../app';
+import { nth } from '../../bounds';
 
 const WSL = 'wsl.exe -d Ubuntu-22.04';
 
@@ -25,7 +26,7 @@ async function wslMissing(ctx: Ctx, tools: string): Promise<string | null> {
   }
 }
 
-const leafOf = (ctx: Ctx, pane = 0): ViewLeaf => ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[pane];
+const leafOf = (ctx: Ctx, pane = 0): ViewLeaf => nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), pane);
 
 /** A pane's strip shows, then goes, around `cut` (Esc or Ctrl+C) while an 8 MB paste drains into a program that sleeps. */
 export async function bigPaste(ctx: Ctx): Promise<SceneResult> {

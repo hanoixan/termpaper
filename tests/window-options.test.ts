@@ -1,7 +1,8 @@
+// @vitest-environment node
 import { describe, expect, it, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { BROWSER_ARGS } from '../src/audio/policy';
+import { BROWSER_ARGS } from '../src/generated/contract';
 import { configureWindows, newWindowOptions } from '../src/window-options';
 
 describe('newWindowOptions', () => {

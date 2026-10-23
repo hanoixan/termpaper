@@ -46,8 +46,11 @@ termpaper/
 │   ├── canvas/              #   Canvas mode: registry, canvas host and pages, provider, self-test
 │   ├── segment-manager.ts   #   Positions content frames, maximize and close
 │   ├── consent-prompt.ts    #   The per-pane consent bar
-│   └── cell-metrics.ts      #   Cell size from xterm.js
+│   ├── cell-metrics.ts      #   Cell size from xterm.js
+│   ├── invoke.ts            #   Tauri invoke, for the commands in src-tauri/contract.json only
+│   └── generated/           #   contract.ts, written from src-tauri/contract.json by build.rs
 ├── src-tauri/               # Rust backend
+│   ├── contract.json        #   What both sides share: browser arguments, commands, watermarks
 │   ├── src/lib.rs           #   Tauri commands (create_session, write_to_pty, …)
 │   ├── src/pty.rs           #   PTY spawn, read loop, foreground watch (Unix)
 │   ├── src/echo_strip.rs    #   Removes ConPTY's echo of input messages
@@ -230,12 +233,28 @@ Termpaper itself sends the program two events: `loaded` when the page has loaded
 
 ## Running Tests
 
+`powershell -File scripts/ci.ps1` runs every check below but the self-tests, as a CI run would, and fails if any fails; `-Wsl` adds the Linux build's clippy and tests, pytest and the C checks in WSL (`scripts/ci-wsl.sh`, given the frontend built on Windows: WSL has no Node). Neither opens a window.
+
+`-Mac` runs the same on a Mac over SSH (`scripts/ci-mac.sh`), in a clone kept for CI alone, made on the first run (`~/termpaper-ci` by default): never point it at a checkout you work in. It tests the commit at HEAD, not your working tree: it force-pushes that commit to the clone's `ci` branch, then checks it out there by force (detached), overwriting tracked files; untracked ones (node_modules, the cargo target) are kept between runs, and `npm ci` reinstalls node_modules. pytest runs from a virtual environment of its own under `/tmp`. Settings, as parameters or environment variables:
+
+| Parameter | Environment variable | |
+|---|---|---|
+| `-MacHost` | `TERMPAPER_MAC_HOST` | The Mac, as ssh takes it (`user@host`). Required |
+| `-MacKey` | `TERMPAPER_MAC_KEY` | The SSH key (by default ssh's own choice) |
+| `-MacDir` | `TERMPAPER_MAC_DIR` | The CI clone, relative to the Mac's home folder (`termpaper-ci`) |
+
+The Mac needs Node, Rust with clippy and rustfmt, Python 3 and Xcode's command line tools. Each step there has a time limit (`TERMPAPER_CI_STEP_LIMIT`, 900 s), past which the step and everything it started are killed.
+
 | Suite | Command |
 |---|---|
-| TypeScript (Vitest, jsdom) | `npm test` |
-| Type check | `npx tsc --noEmit -p .` |
+| TypeScript (Vitest, jsdom; fails on console output a test does not expect) | `npm test` |
+| Type check | `npx tsc --noEmit -p .` and `npx tsc --noEmit -p tsconfig.build.json` |
+| Lint (ESLint's promise rules; knip's unused exports, and from `src/main.ts` alone the exports only tests use, which say so with `@internal`) | `npm run lint` |
+| Python lint | `python -m ruff check .` |
+| Rust format and lint | `cargo fmt --manifest-path src-tauri/Cargo.toml --check`, `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` |
 | Python client | `cd clients/python && python -m pytest` |
 | C client | `clients/c/tests/build.bat` (Windows) or `clients/c/tests/build.sh` |
+| C examples (build, then parity with the Python ones) | `examples/c/build.bat` or `examples/c/build.sh` |
 | Rust | `cargo test --manifest-path src-tauri/Cargo.toml` |
 | Vendored xterm (build and type check) | `npm run build:xterm` |
 | GPU self-test (after `npx tauri build --no-bundle`) | `powershell -File scripts/self-test.ps1 -Suite canvas -Exe src-tauri/target/release/termpaper.exe` |

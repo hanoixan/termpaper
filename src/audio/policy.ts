@@ -4,15 +4,10 @@
  */
 
 /**
- * Every window's WebView2 browser arguments. Setting them replaces wry's
- * defaults, so those are repeated; WebView2 needs every window of one process
- * to use the same string. src-tauri/src/audio.rs and tauri.conf.json repeat
- * it, and tests/audio/policy.test.ts keeps all three equal. The background
- * timer flag keeps a hidden or minimized window parsing at full speed (output is
- * paced by what the pane has parsed, see output-flow.ts).
+ * Every window's WebView2 browser arguments, one string for every window of the process
+ * (src-tauri/contract.json says why each is there; the Rust side and tauri.conf.json use the same).
  */
-export const BROWSER_ARGS =
-  '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=IsolateSandboxedIframes --disable-background-timer-throttling --autoplay-policy=document-user-activation-required';
+import { BROWSER_ARGS } from '../generated/contract';
 
 /** Every canvas and line feed frame: no autoplay until a trusted input lands in the frame. */
 export const FRAME_ALLOW = "autoplay 'none'";

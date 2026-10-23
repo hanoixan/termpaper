@@ -5,7 +5,7 @@
  */
 
 /** The buffer as a terminal reads it: its parts of the API this needs. */
-export interface BufferSource {
+interface BufferSource {
   buffer: { active: { length: number; getLine(i: number): { isWrapped: boolean; translateToString(trim?: boolean): string } | undefined } };
 }
 
@@ -22,6 +22,7 @@ export function bufferText(t: BufferSource): string {
   return lines.join('\n');
 }
 
+/** @internal Exported for its tests. */
 export function matchIn(t: BufferSource, re: RegExp): RegExpMatchArray | null {
   return bufferText(t).match(re);
 }

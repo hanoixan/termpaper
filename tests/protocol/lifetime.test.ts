@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { parseLifetime } from '../../src/protocol/pane-protocol';
 import { parseBody } from '../../src/protocol/wire';

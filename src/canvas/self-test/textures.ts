@@ -30,7 +30,8 @@ export async function textureAlpha(): Promise<SceneResult> {
     const read = () => {
       const out = new Uint8Array(4);
       gl.readPixels(x, canvas.height - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
-      return [...out];
+      const [r = 0, g = 0, b = 0, a = 0] = out;
+      return [r, g, b, a] as const;
     };
     const settled = read();
     gl.clearColor(0, 0, 0, 0);

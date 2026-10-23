@@ -18,7 +18,7 @@
  * mouse moves only where a hover is shot; menus and keys go to the app's own listeners as untrusted
  * events, so nothing takes the focus and no engine behaviour runs.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { cdp } from '../../harness/input';
 import type { Point } from '../../harness/input';
@@ -34,6 +34,7 @@ import { InputStrip } from '../../input-progress';
 import { chooseStart, chooseWindowsToRestore } from '../../restore-dialog';
 import { promptPresetName } from '../../preset-ui';
 import type { Terminal } from '@xterm/xterm';
+import { nth } from '../../bounds';
 
 type Folder = 'baseline' | 'current' | 'diff';
 
@@ -148,7 +149,8 @@ async function pixelDifference(was: Uint8Array, now: Uint8Array): Promise<{ deta
     const same = a.data[i] === b.data[i] && a.data[i + 1] === b.data[i + 1] && a.data[i + 2] === b.data[i + 2] && a.data[i + 3] === b.data[i + 3];
     if (same) {
       // The picture as it is, faint.
-      out.data[i] = out.data[i + 1] = out.data[i + 2] = (b.data[i] + b.data[i + 1] + b.data[i + 2]) / 12;
+      const [r = 0, g = 0, bl = 0] = b.data.subarray(i, i + 3);
+      out.data[i] = out.data[i + 1] = out.data[i + 2] = (r + g + bl) / 12;
       out.data[i + 3] = 255;
       continue;
     }
@@ -348,11 +350,11 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
         }
       }
     };
-    await hoverForTooltip(tabs[0]);
+    await hoverForTooltip(nth(tabs, 0));
     await shot('tab-hover-tooltip');
     await hover(neutral);
     await until(() => !tooltip(), 'the tooltip to go', 2000, 50);
-    await hoverForTooltip(tabs[1].querySelector('.tab-close')!);
+    await hoverForTooltip(nth(tabs, 1).querySelector('.tab-close')!);
     await shot('tab-close-hover');
     await hover(document.getElementById('btn-close')!);
     await until(() => !tooltip(), 'the tooltip to go', 5000, 50);
@@ -379,17 +381,17 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await w.focus(0);
 
     // The pane menu, an item hovered, then its Pane Settings.
-    const at = { x: Math.round(leaves[0].container.getBoundingClientRect().left + 60), y: Math.round(leaves[0].container.getBoundingClientRect().top + 80) };
-    rightClick(leaves[0].container, at);
+    const at = { x: Math.round(nth(leaves, 0).container.getBoundingClientRect().left + 60), y: Math.round(nth(leaves, 0).container.getBoundingClientRect().top + 80) };
+    rightClick(nth(leaves, 0).container, at);
     await frames(2);
     await shot('pane-menu');
     const items = document.querySelectorAll<HTMLElement>('.split-context-menu:not(.termpaper-field-menu) .split-menu-item');
-    await hover(items[1]);
+    await hover(nth(items, 1));
     await shot('pane-menu-hover');
     await hover(neutral);
     // Near the window's bottom right: kept inside it.
-    const corner = leaves[2].container.getBoundingClientRect();
-    rightClick(leaves[2].container, { x: Math.round(corner.right - 10), y: Math.round(corner.bottom - 10) });
+    const corner = nth(leaves, 2).container.getBoundingClientRect();
+    rightClick(nth(leaves, 2).container, { x: Math.round(corner.right - 10), y: Math.round(corner.bottom - 10) });
     await frames(2);
     await shot('pane-menu-clamped');
     Array.from(document.querySelectorAll<HTMLElement>('.split-context-menu:not(.termpaper-field-menu) .split-menu-item'))
@@ -400,17 +402,17 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await w.focus(0);
 
     // The shell picker of a new split, dismissed.
-    void tree.requestSplit(leaves[0], 'vertical');
+    void tree.requestSplit(nth(leaves, 0), 'vertical');
     const picker = await until(() => document.querySelector<HTMLElement>('.shell-picker'), 'the shell picker', 5000, 50);
     await shot('shell-picker');
     key(picker, 'Escape');
     await w.focus(0);
 
     // The consent bar, and the input strip's progress and error.
-    const removeBar = showConsentBar(leaves[1].container, () => {});
+    const removeBar = showConsentBar(nth(leaves, 1).container, () => {});
     await shot('consent-bar');
     removeBar();
-    const strip = new InputStrip(leaves[2].container);
+    const strip = new InputStrip(nth(leaves, 2).container);
     strip.progress(1572864, 8388608);
     await shot('input-progress');
     strip.error(new Error("the pane's process has exited"));
@@ -418,7 +420,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     strip.hide();
 
     // The selection cursor (Alt+`), then a rectangle selection (Ctrl+drag), cleared after.
-    const cursor = leaves[0].selectionCursor;
+    const cursor = nth(leaves, 0).selectionCursor;
     cursor.enter();
     await shot('selection-cursor');
     cursor.exit();
@@ -487,12 +489,12 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     document.getElementById('titlebar-settings')!.click();
 
     // The first tab, scrolled back: its mini split.
-    ctx.tm.switchTab(ctx.tm.tabIds()[0]);
+    ctx.tm.switchTab(nth(ctx.tm.tabIds(), 0));
     await w.prompt(0);
     await w.run(0, 'for /L %i in (1,1,80) do @echo line %i');
     await w.waitForBuffer(0, /^line 80$/m);
     await w.prompt(0);
-    const first = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+    const first = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
     await quiet([first.terminal], 1000);
     first.terminal.scrollLines(-30);
     await until(() => first.miniSplit.isOpen, 'the mini split', 5000, 50);
@@ -502,14 +504,14 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
 
     // The speaker icon of a page whose audio was blocked: just now, and faded.
     const icons = [new SpeakerIcon(), new SpeakerIcon()];
-    icons[0].place({ left: 400, top: 300, right: 424, bottom: 324 }, 0);
-    icons[1].place({ left: 440, top: 300, right: 464, bottom: 324 }, ICON_FULL_MS);
+    nth(icons, 0).place({ left: 400, top: 300, right: 424, bottom: 324 }, 0);
+    nth(icons, 1).place({ left: 440, top: 300, right: 464, bottom: 324 }, ICON_FULL_MS);
     await shot('speaker-icon');
     for (const icon of icons) icon.remove();
 
     // A line feed content item (calc.py), and its buttons shown while the mouse is over it.
     await newTab(ctx);
-    const calc = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+    const calc = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
     await atFixedPrompt(w, examples());
     await w.run(0, 'python calc.py');
     const item = await until(() => calc.container.querySelector('iframe')?.parentElement ?? null, 'a content item', 20000, 50);
@@ -529,7 +531,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
 
     // A canvas page (paint.py) with the keyboard: the pane's outline says so.
     await newTab(ctx);
-    const paint = ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0];
+    const paint = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
     await atFixedPrompt(w, `${examples()}\\canvas`);
     await w.run(0, 'python paint.py');
     await w.waitForBuffer(0, /^\.{60}$/m, 20000);

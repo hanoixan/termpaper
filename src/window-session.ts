@@ -18,7 +18,7 @@
  */
 
 import { newWindowOptions } from './window-options';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from './invoke';
 import { getCurrentWindow, availableMonitors, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { asPreset, closedAt, isValidPresetName, keptAtStart, lastActive, parseTemplate, runIdOf, parseWindowLayout, stableStringify, withFreshIds } from './layout';
@@ -251,10 +251,9 @@ export class WindowSession {
       await deleteConfig(layoutPath(layout.id));
       await deleteConfig(scrollbackPath(layout.id));
     }
-    const chosen = saved.filter(({ layout }) => keep.has(layout.id));
-    if (chosen.length === 0) return 'fresh';
+    const [first, ...rest] = saved.filter(({ layout }) => keep.has(layout.id));
+    if (!first) return 'fresh';
 
-    const [first, ...rest] = chosen;
     try {
       await applyBounds(first.layout.bounds);
       await this.restoreTabs(first.layout);

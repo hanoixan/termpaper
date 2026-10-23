@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { onPromptMark, PROMPT_MARKS } from '../../src/collapse';
 import { fakeTerminal } from '../canvas/fakes';

@@ -11,7 +11,7 @@ import { getSettings } from './settings';
 import type { SelectionCursor } from './selection-cursor';
 
 /** What a shell reports of a pane: its titles and folder. */
-export interface TitledPane {
+interface TitledPane {
   terminal: Terminal;
   tabTitle: string | null;
   windowTitle: string | null;
@@ -58,7 +58,7 @@ export function wireTitleHandlers(pane: TitledPane, changed: () => void): IDispo
 }
 
 /** A pane Ctrl+wheel zooms. */
-export interface ZoomedPane {
+interface ZoomedPane {
   container: HTMLElement;
   terminal: Terminal;
   /** Points relative to the Settings font size. */

@@ -2,6 +2,9 @@
 name = "termpaper"
 version = "0.1.0"
 edition = "2021"
+# The oldest Rust the checks run on (WSL); the code needs at least 1.88 (slice::as_chunks). No
+# rust-toolchain.toml: pinning one would download that toolchain on every host.
+rust-version = "1.91"
 
 [lib]
 name = "termpaper_lib"
@@ -9,6 +12,8 @@ crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# build.rs reads contract.json (already a dependency of the app and of tauri-build)
+serde_json = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api"] }
@@ -23,6 +28,9 @@ base64 = "0.22"
 tauri-plugin-single-instance = "2"
 clap = { version = "4", features = ["derive"] }
 fontdb = "0.24.0"
+# Module errors and the log's UTC dates (both already in the tree through tauri)
+thiserror = "2"
+time = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"
@@ -39,6 +47,9 @@ objc2-app-kit = { version = "0.3", features = ["NSImage", "NSImageRep", "NSBitma
 objc2-web-kit = { version = "0.3", features = ["objc2-app-kit", "block2", "WKWebView", "WKSnapshotConfiguration"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Pinned as wry 0.54 (under tauri 2.10) pins it: capture.rs's Linux snapshot is given wry's
+# webkit2gtk::WebView, which is only this crate's type while both resolve to the one webkit2gtk.
+# Move it when wry's pin moves (cargo tree -i webkit2gtk shows a second copy otherwise).
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 gio = "0.18"
 cairo-rs = { version = "0.18", features = ["png"] }

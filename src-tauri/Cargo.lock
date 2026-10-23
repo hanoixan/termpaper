@@ -4131,6 +4131,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
+ "thiserror 2.0.18",
+ "time",
  "tokio",
  "uuid",
  "webkit2gtk",

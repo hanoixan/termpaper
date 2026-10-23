@@ -59,6 +59,7 @@ import { WindowsOptionsReportType } from '../common/InputHandler';
 import { AccessibilityManager } from './AccessibilityManager';
 import { LinkProviderService } from 'browser/services/LinkProviderService';
 import { cellAtPoint, ICellHit } from 'browser/canvas/CellAt';  // Termpaper canvas mode (RFC 9.11)
+import { IDimensions } from 'browser/renderer/shared/Types';  // Termpaper (cellSize)
 
 export class Terminal extends CoreTerminal implements ITerminal {
   public textarea: HTMLTextAreaElement | undefined;
@@ -257,6 +258,16 @@ export class Terminal extends CoreTerminal implements ITerminal {
       clientX,
       clientY,
     );
+  }
+
+  /**
+   * Termpaper: the cell size in CSS and in device pixels (copies, so a caller cannot change the
+   * renderer's), or undefined before the terminal is opened.
+   */
+  public cellSize(): { css: IDimensions, device: IDimensions } | undefined {
+    if (!this._renderService) return undefined;
+    const { css, device } = this._renderService.dimensions;
+    return { css: { width: css.cell.width, height: css.cell.height }, device: { width: device.cell.width, height: device.cell.height } };
   }
 
   // Termpaper (RFC 8.1)

@@ -6,9 +6,9 @@ export interface Rect {
   bottom: number;
 }
 
-export const ICON_SIZE = 24;
+const ICON_SIZE = 24;
 /** Between the icon and the right edge of the page's visible area. */
-export const ICON_INSET = 2;
+const ICON_INSET = 2;
 /** The icon is fully opaque this long after a blocked attempt, then half (spec 4.4). */
 export const ICON_FULL_MS = 5000;
 

@@ -15,7 +15,7 @@ export interface SavedWindow {
   activeAt: number;
 }
 
-export type StartChoice = 'new' | 'new-clear' | 'restore' | 'cancel';
+type StartChoice = 'new' | 'new-clear' | 'restore' | 'cancel';
 
 /** An empty dialog in an overlay that keeps keys from reaching the terminal. */
 function dialogShell(label: string): { overlay: HTMLDivElement; dialog: HTMLDivElement } {

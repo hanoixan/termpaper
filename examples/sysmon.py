@@ -58,9 +58,11 @@ def cpu_sampler():
             _fields_ = [("lo", ctypes.c_uint32), ("hi", ctypes.c_uint32)]
 
         def times():
+            def value(t):
+                return (t.hi << 32) | t.lo
+
             idle, kernel, user = FILETIME(), FILETIME(), FILETIME()
             ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user))
-            value = lambda t: (t.hi << 32) | t.lo
             return value(idle), value(kernel) + value(user)  # kernel time includes idle time
     else:
         def times():

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# The Linux checks, in WSL (or on Linux): the Rust crate's Linux build (clippy and its tests, which
+# compile capture.rs's Linux module and pty.rs's foreground watch), the Python client's tests, the C
+# client's vectors and the C examples' builds and parity. Each step runs even when one before it
+# failed; the exit status is 1 if any failed, 2 if something it needs is missing.
+#
+# The crate embeds the frontend (tauri::generate_context!, ../dist), and WSL has no Node: build it on
+# Windows first (npm run build), which scripts/ci.ps1 -Wsl does.
+#
+# Usage, from Windows: wsl bash scripts/ci-wsl.sh   (CARGO_TARGET_DIR: ~/termpaper-ci-target by default,
+# off the Windows drive, where building is slow)
+set -uo pipefail
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+manifest="$repo/src-tauri/Cargo.toml"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/termpaper-ci-target}"
+# `wsl bash script` starts no login shell: rustup's PATH is in its env file.
+if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+
+missing=0
+need() { if ! "$@" >/dev/null 2>&1; then echo "missing: $*" >&2; missing=1; fi; }
+need command -v cargo
+need cargo clippy --version
+for pkg in webkit2gtk-4.1 gtk+-3.0 libsoup-3.0; do need pkg-config --exists "$pkg"; done
+need command -v python3
+need python3 -m pytest --version
+need command -v "${CC:-cc}"
+if [ ! -f "$repo/dist/index.html" ]; then
+  echo "missing: $repo/dist (build the frontend on Windows: npm run build)" >&2
+  missing=1
+fi
+if [ "$missing" -ne 0 ]; then
+  echo "install: rustup component add clippy; sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev python3-pytest build-essential" >&2
+  exit 2
+fi
+
+passed=()
+failed=()
+step() {
+  local name="$1"
+  shift
+  echo
+  echo "== $name"
+  if "$@"; then passed+=("$name"); echo "ok: $name"; else failed+=("$name"); echo "FAILED: $name"; fi
+}
+
+step 'cargo clippy --all-targets -D warnings (Linux)' cargo clippy --manifest-path "$manifest" --all-targets -- -D warnings
+step 'cargo test (Linux)' cargo test --manifest-path "$manifest"
+step 'pytest (clients/python)' bash -c "cd '$repo/clients/python' && python3 -m pytest -q -p no:cacheprovider"
+step 'C client vectors (clients/c/tests)' sh "$repo/clients/c/tests/build.sh"
+step 'C examples: build and parity (examples/c)' sh "$repo/examples/c/build.sh"
+
+echo
+echo "== Summary (Linux)"
+for name in "${passed[@]}"; do echo "  ok      $name"; done
+for name in "${failed[@]+"${failed[@]}"}"; do echo "  FAILED  $name"; done
+if [ "${#failed[@]}" -ne 0 ]; then
+  echo "${#failed[@]} of $(( ${#passed[@]} + ${#failed[@]} )) steps failed"
+  exit 1
+fi
+echo "all ${#passed[@]} steps passed"

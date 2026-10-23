@@ -24,6 +24,7 @@ function editable(target: EventTarget | null): target is HTMLInputElement | HTML
  * downloads, history and favourites. The terminal sends most of these keys to
  * its program (xterm prevents their default itself); anywhere else in the
  * app's document they do nothing (`suppressBrowserMenus`).
+ * @internal Exported for its tests.
  */
 export function isBrowserKey(e: KeyboardEvent): boolean {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;

@@ -1,6 +1,7 @@
 import type { SceneResult } from '../../harness/runner';
 import { KEY, makeTestPane, TestPane } from './pane';
-import { readCanvasPixels, rendererCanvas } from './pixels';
+import { channelGaps, readCanvasPixels, rendererCanvas, Rgba, toPixels } from './pixels';
+import { xtermInternals } from './xterm-internals';
 
 const SOLID = (fill: string) => `<script>termpaper.canvas.then((c) => {
   const g = c.getContext('2d'); g.fillStyle = '${fill}'; g.fillRect(0, 0, c.width, c.height); termpaper.invalidate();
@@ -9,16 +10,13 @@ const SOLID = (fill: string) => `<script>termpaper.canvas.then((c) => {
 const osc = (body: string) => `\x1b]1338;${body}\x07`;
 const centre = (pane: TestPane, col: number, row: number) =>
   pane.pixel(Math.floor((col + 0.5) * pane.cell.width), Math.floor((row + 0.5) * pane.cell.height));
-const rgba = (packed: number) => [(packed >>> 24) & 255, (packed >>> 16) & 255, (packed >>> 8) & 255, packed & 255];
-const near = (a: number[], b: number[], d: number) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= d);
+const rgba = (packed: number): Rgba => [(packed >>> 24) & 255, (packed >>> 16) & 255, (packed >>> 8) & 255, packed & 255];
+const near = (a: number[], b: number[], d: number) => channelGaps(b, a.slice(0, 3)).every((gap) => gap <= d);
 
 /** The pixels of one cell, as [r, g, b, a] each. */
-function cellPixels(pane: TestPane, col: number, row: number): number[][] {
+function cellPixels(pane: TestPane, col: number, row: number): Rgba[] {
   const { width, height } = pane.cell;
-  const data = readCanvasPixels(rendererCanvas(pane.terminal), Math.round(col * width), Math.round(row * height), Math.floor(width), Math.floor(height));
-  const out: number[][] = [];
-  for (let i = 0; i < data.length; i += 4) out.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);
-  return out;
+  return toPixels(readCanvasPixels(rendererCanvas(pane.terminal), Math.round(col * width), Math.round(row * height), Math.floor(width), Math.floor(height)));
 }
 
 /**
@@ -30,7 +28,7 @@ export async function selectionOverTexture(): Promise<SceneResult> {
   const pane = await makeTestPane();
   const failures: string[] = [];
   try {
-    const BLUE = [0, 128, 255];
+    const BLUE: [number, number, number] = [0, 128, 255];
     pane.terminal.options.cursorStyle = 'block';
     pane.terminal.options.cursorInactiveStyle = 'block';
     await pane.send(`cv;k=${KEY};v=1;w=16;h=16`, SOLID(`rgb(${BLUE})`));
@@ -41,11 +39,12 @@ export async function selectionOverTexture(): Promise<SceneResult> {
     const unselected = centre(pane, 1, 0);
     if (!near(unselected, BLUE, 2)) failures.push(`texture ${unselected} is not ${BLUE}`);
 
-    const core = (pane.terminal as any)._core;
+    const core = xtermInternals(pane.terminal);
     const colors = core._themeService.colors;
     const selection = rgba((core._coreBrowserService.isFocused ? colors.selectionBackgroundTransparent : colors.selectionInactiveBackgroundTransparent).rgba);
     const a = selection[3] / 255;
-    const want = BLUE.map((c, i) => Math.round(c * (1 - a) + selection[i] * a));
+    const blend = (c: number, over: number) => Math.round(c * (1 - a) + over * a);
+    const want = [blend(BLUE[0], selection[0]), blend(BLUE[1], selection[1]), blend(BLUE[2], selection[2])];
     pane.terminal.select(0, 0, 4);
     await pane.settle();
     const selected = centre(pane, 1, 0);

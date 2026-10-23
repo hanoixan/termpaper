@@ -76,7 +76,7 @@ const DISPLAY = new Set(['c', 'cv', 'td', 'd', 'dr', 'bl', 'x']);
  * A metadata handle (`h` of mq and ms, RFC 5.1): 1–16 Base62 characters. The terminal echoes it into
  * stdin, so any other value gets no reply (RFC 11, "Replies reaching the wrong reader").
  */
-export const HANDLE = base62Pattern(1, 16);
+const HANDLE = base62Pattern(1, 16);
 
 /** The k that a scope's messages carry: its short id, or (output-only) its key. */
 export function scopeK(scope: Scope): string {

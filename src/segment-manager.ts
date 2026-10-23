@@ -3,7 +3,7 @@ import { cellMetrics } from './cell-metrics';
 import type { Size } from './freeze/still';
 import { expectFrameFocus, guardFrame } from './frame-focus';
 
-export type RemovalReason = 'closed' | 'erased' | 'trimmed' | 'buffer';
+type RemovalReason = 'closed' | 'erased' | 'trimmed' | 'buffer';
 type BufferType = 'normal' | 'alternate';
 
 interface TrackedIframe {
@@ -405,7 +405,7 @@ export class SegmentManager {
         ? Array.from({ length: rows }, (_, i) => marker.line + i)
         : [];
       marker.dispose();
-      if (lines.length) this.terminal.eraseLines(lines[0], rows);
+      if (lines[0] !== undefined) this.terminal.eraseLines(lines[0], rows);
       done(lines);
     });
   }

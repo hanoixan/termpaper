@@ -21,7 +21,7 @@ export function setNewDropdownMode(mode: NewButtonMode): void {
 }
 
 /** What the mode needs of the window's tabs. */
-export interface TabFocusHost {
+interface TabFocusHost {
   readonly tabBar: HTMLElement;
   activeTab(): string | null;
   switchTab(tabId: string): void;
@@ -170,10 +170,7 @@ export class TabFocusMode {
   private switchToAdjacentTab(delta: number): void {
     const tabEls = this.tabEls();
     const currentIdx = tabEls.findIndex((el) => el.dataset.tabId === this.host.activeTab());
-    const newIdx = currentIdx + delta;
-    if (newIdx < 0 || newIdx >= tabEls.length) return;
-
-    const newTabId = tabEls[newIdx].dataset.tabId;
+    const newTabId = tabEls[currentIdx + delta]?.dataset.tabId;
     if (!newTabId) return;
 
     // Remove focus class from old tab, switch, add to new

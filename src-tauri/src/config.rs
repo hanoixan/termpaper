@@ -8,12 +8,32 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tauri::{Emitter, Manager};
 
+/// Why a config file could not be read, written or found. Its text is what the window is told.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("Invalid config path: {0}")]
+    InvalidPath(String),
+    #[error("Invalid config folder: {0}")]
+    InvalidFolder(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    /// The app data folder unknown, or the blocking thread lost.
+    #[error(transparent)]
+    Tauri(#[from] tauri::Error),
+}
+
+impl From<ConfigError> for String {
+    fn from(e: ConfigError) -> Self {
+        e.to_string()
+    }
+}
+
 /// Settings, sessions, presets and templates: the run's profile's (a self-test run, or --profile), else the user's.
-pub fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, ConfigError> {
     if let Some(profile) = crate::self_test::profile() {
         return Ok(crate::self_test::data_dir(profile));
     }
-    app.path().app_data_dir().map_err(|e| e.to_string())
+    Ok(app.path().app_data_dir()?)
 }
 
 /// True for a relative path of one or two plain segments, such as
@@ -28,50 +48,55 @@ pub fn is_safe_relative(rel: &str) -> bool {
         !s.is_empty()
             && !s.starts_with('.')
             && !s.ends_with(' ')
-            && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-'))
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-'))
     })
 }
 
-fn resolve(app: &tauri::AppHandle, rel: &str) -> Result<PathBuf, String> {
+fn resolve(app: &tauri::AppHandle, rel: &str) -> Result<PathBuf, ConfigError> {
     resolve_in(&data_dir(app)?, rel)
 }
 
-fn resolve_in(dir: &Path, rel: &str) -> Result<PathBuf, String> {
+fn resolve_in(dir: &Path, rel: &str) -> Result<PathBuf, ConfigError> {
     if !is_safe_relative(rel) {
-        return Err(format!("Invalid config path: {rel}"));
+        return Err(ConfigError::InvalidPath(rel.to_string()));
     }
     Ok(dir.join(rel))
 }
 
-fn read_in(dir: &Path, rel: &str) -> Result<Option<String>, String> {
+fn read_in(dir: &Path, rel: &str) -> Result<Option<String>, ConfigError> {
     match fs::read_to_string(resolve_in(dir, rel)?) {
         Ok(contents) => Ok(Some(contents)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.into()),
     }
 }
 
-fn write_in(dir: &Path, rel: &str, data: &str) -> Result<(), String> {
-    write_atomic(&resolve_in(dir, rel)?, data).map_err(|e| e.to_string())
+fn write_in(dir: &Path, rel: &str, data: &str) -> Result<(), ConfigError> {
+    Ok(write_atomic(&resolve_in(dir, rel)?, data)?)
 }
 
 /// The settings file, read and written through the same checked path as every other config file.
 pub const SETTINGS_FILE: &str = "settings.json";
 
 /// `settings.json`, or `{}` when there is none yet.
-fn read_settings_in(dir: &Path) -> Result<String, String> {
+fn read_settings_in(dir: &Path) -> Result<String, ConfigError> {
     Ok(read_in(dir, SETTINGS_FILE)?.unwrap_or_else(|| "{}".to_string()))
 }
 
 #[tauri::command]
 pub fn read_settings(app_handle: tauri::AppHandle) -> Result<String, String> {
-    read_settings_in(&data_dir(&app_handle)?)
+    Ok(read_settings_in(&data_dir(&app_handle)?)?)
 }
 
 /// Runs `io` (file work) on a blocking thread: commands that touch the disk
 /// are async, so the window's main thread never waits on it.
-async fn off_main_thread<T: Send + 'static>(io: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(io).await.map_err(|e| e.to_string())?
+async fn off_main_thread<T: Send + 'static>(
+    io: impl FnOnce() -> Result<T, ConfigError> + Send + 'static,
+) -> Result<T, String> {
+    Ok(tauri::async_runtime::spawn_blocking(io)
+        .await
+        .map_err(ConfigError::from)??)
 }
 
 #[tauri::command]
@@ -143,8 +168,12 @@ const STALE_TEMPORARY: Duration = Duration::from_secs(60);
 
 /// Whether `name` is one of `write_atomic`'s temporary files: `<name>.json.<32 hex>.tmp`.
 fn is_temporary(name: &str) -> bool {
-    let Some(rest) = name.strip_suffix(".tmp") else { return false };
-    let Some((stem, id)) = rest.rsplit_once('.') else { return false };
+    let Some(rest) = name.strip_suffix(".tmp") else {
+        return false;
+    };
+    let Some((stem, id)) = rest.rsplit_once('.') else {
+        return false;
+    };
     stem.ends_with(".json") && id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -154,17 +183,27 @@ pub fn sweep_temporary_files(dir: &Path) -> usize {
     let mut swept = 0;
     let mut folders = vec![dir.to_path_buf()];
     if let Ok(entries) = fs::read_dir(dir) {
-        folders.extend(entries.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()));
+        folders.extend(
+            entries
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.is_dir()),
+        );
     }
     for folder in folders {
-        let Ok(entries) = fs::read_dir(&folder) else { continue };
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
         for entry in entries.filter_map(|e| e.ok()) {
             let stale = entry
                 .metadata()
                 .and_then(|m| m.modified())
                 .map(|t| t.elapsed().unwrap_or_default() > STALE_TEMPORARY)
                 .unwrap_or(false);
-            if stale && is_temporary(&entry.file_name().to_string_lossy()) && fs::remove_file(entry.path()).is_ok() {
+            if stale
+                && is_temporary(&entry.file_name().to_string_lossy())
+                && fs::remove_file(entry.path()).is_ok()
+            {
                 swept += 1;
             }
         }
@@ -174,7 +213,10 @@ pub fn sweep_temporary_files(dir: &Path) -> usize {
 
 /// The file's contents, or None if it does not exist.
 #[tauri::command]
-pub async fn read_config(app_handle: tauri::AppHandle, path: String) -> Result<Option<String>, String> {
+pub async fn read_config(
+    app_handle: tauri::AppHandle,
+    path: String,
+) -> Result<Option<String>, String> {
     let dir = data_dir(&app_handle)?;
     off_main_thread(move || read_in(&dir, &path)).await
 }
@@ -182,7 +224,11 @@ pub async fn read_config(app_handle: tauri::AppHandle, path: String) -> Result<O
 /// Writes a config file (see `write_atomic`): a window's history can be
 /// megabytes, written and flushed to disk on a blocking thread.
 #[tauri::command]
-pub async fn write_config(app_handle: tauri::AppHandle, path: String, data: String) -> Result<(), String> {
+pub async fn write_config(
+    app_handle: tauri::AppHandle,
+    path: String,
+    data: String,
+) -> Result<(), String> {
     let dir = data_dir(&app_handle)?;
     off_main_thread(move || write_in(&dir, &path, &data)).await
 }
@@ -191,7 +237,7 @@ pub async fn write_config(app_handle: tauri::AppHandle, path: String, data: Stri
 pub async fn delete_config(app_handle: tauri::AppHandle, path: String) -> Result<(), String> {
     let path = resolve(&app_handle, &path)?;
     off_main_thread(move || match fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     })
     .await
@@ -201,7 +247,7 @@ pub async fn delete_config(app_handle: tauri::AppHandle, path: String) -> Result
 #[tauri::command]
 pub fn list_config(app_handle: tauri::AppHandle, dir: String) -> Result<Vec<String>, String> {
     if dir.contains('/') || !is_safe_relative(&dir) {
-        return Err(format!("Invalid config folder: {dir}"));
+        return Err(ConfigError::InvalidFolder(dir).into());
     }
     Ok(json_names(&data_dir(&app_handle)?.join(dir)))
 }
@@ -220,8 +266,12 @@ fn json_names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// What a watched file or folder looked like: modification times and names.
-fn signature(path: &Path) -> Option<(Option<SystemTime>, Vec<(String, Option<SystemTime>)>)> {
+/// What a watched file or folder looked like: its modification time, and its entries' names and
+/// modification times.
+type Signature = (Option<SystemTime>, Vec<(String, Option<SystemTime>)>);
+
+/// What a watched file or folder looks like now.
+fn signature(path: &Path) -> Option<Signature> {
     let meta = fs::metadata(path).ok()?;
     let mtime = meta.modified().ok();
     if !meta.is_dir() {
@@ -231,7 +281,12 @@ fn signature(path: &Path) -> Option<(Option<SystemTime>, Vec<(String, Option<Sys
         .ok()?
         .filter_map(|e| e.ok())
         .filter(|e| e.file_name().to_string_lossy().ends_with(".json"))
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.metadata().ok().and_then(|m| m.modified().ok())))
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                e.metadata().ok().and_then(|m| m.modified().ok()),
+            )
+        })
         .collect();
     entries.sort();
     Some((mtime, entries))
@@ -270,22 +325,39 @@ mod tests {
     fn accepts_plain_relative_paths() {
         assert!(is_safe_relative("settings.json"));
         assert!(is_safe_relative("presets/My layout-2.json"));
-        assert!(is_safe_relative("session/0b7c9f3e-1a2b-4c5d-8e9f-001122334455.json"));
+        assert!(is_safe_relative(
+            "session/0b7c9f3e-1a2b-4c5d-8e9f-001122334455.json"
+        ));
     }
 
     #[test]
     fn refuses_escapes_and_odd_names() {
-        for bad in ["", "../settings.json", "presets/../x.json", "a/b/c.json", ".hidden", "presets/", "C:\\x.json", "presets/a\\b.json", "/abs.json", "presets/x .json "] {
+        for bad in [
+            "",
+            "../settings.json",
+            "presets/../x.json",
+            "a/b/c.json",
+            ".hidden",
+            "presets/",
+            "C:\\x.json",
+            "presets/a\\b.json",
+            "/abs.json",
+            "presets/x .json ",
+        ] {
             assert!(!is_safe_relative(bad), "{bad:?} should be refused");
         }
     }
 
     #[test]
     fn settings_live_at_settings_json_through_the_safe_path() {
-        let dir = std::env::temp_dir().join(format!("termpaper-settings-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-settings-test-{}", uuid::Uuid::new_v4()));
         assert_eq!(read_settings_in(&dir).unwrap(), "{}");
         write_in(&dir, SETTINGS_FILE, "{\"a\":1}").unwrap();
-        assert_eq!(fs::read_to_string(dir.join("settings.json")).unwrap(), "{\"a\":1}");
+        assert_eq!(
+            fs::read_to_string(dir.join("settings.json")).unwrap(),
+            "{\"a\":1}"
+        );
         assert_eq!(read_settings_in(&dir).unwrap(), "{\"a\":1}");
         assert!(is_safe_relative(SETTINGS_FILE));
         assert!(resolve_in(&dir, "../settings.json").is_err());
@@ -298,7 +370,11 @@ mod tests {
     fn hold_open(path: &Path) -> fs::File {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_SHARE_READ: u32 = 1;
-        fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path).unwrap()
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .unwrap()
     }
 
     fn temp_dir() -> PathBuf {
@@ -306,7 +382,12 @@ mod tests {
     }
 
     fn leftovers(dir: &Path) -> Vec<String> {
-        fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect()
+        fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect()
     }
 
     #[cfg(windows)]
@@ -356,7 +437,10 @@ mod tests {
         }
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text.len(), 100_000);
-        assert!(text.chars().all(|c| c == text.chars().next().unwrap()), "a mix of writes");
+        assert!(
+            text.chars().all(|c| c == text.chars().next().unwrap()),
+            "a mix of writes"
+        );
         assert!(leftovers(&dir).is_empty(), "{:?}", leftovers(&dir));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -369,14 +453,22 @@ mod tests {
         let session = dir.join("session");
         fs::create_dir_all(&session).unwrap();
         let stale = session.join(format!("w.json.{}.tmp", uuid::Uuid::new_v4().simple()));
-        let fresh = dir.join(format!("settings.json.{}.tmp", uuid::Uuid::new_v4().simple()));
+        let fresh = dir.join(format!(
+            "settings.json.{}.tmp",
+            uuid::Uuid::new_v4().simple()
+        ));
         let other = session.join("notes.tmp");
         for f in [&stale, &fresh, &other] {
             fs::write(f, "x").unwrap();
         }
         write_atomic(&session.join("w.json"), "kept").unwrap();
         let old = SystemTime::now() - Duration::from_secs(3600);
-        fs::File::options().write(true).open(&stale).unwrap().set_modified(old).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&stale)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
         assert_eq!(sweep_temporary_files(&dir), 1);
         assert!(!stale.exists());
         assert!(fresh.exists() && other.exists());
@@ -386,7 +478,8 @@ mod tests {
 
     #[test]
     fn atomic_write_replaces_existing_file() {
-        let dir = std::env::temp_dir().join(format!("termpaper-config-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-config-test-{}", uuid::Uuid::new_v4()));
         let path = dir.join("presets").join("a.json");
         write_atomic(&path, "one").unwrap();
         write_atomic(&path, "two").unwrap();

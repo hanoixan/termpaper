@@ -14,7 +14,10 @@ pub struct WindowFiles(Mutex<HashMap<String, String>>);
 
 impl WindowFiles {
     pub fn set(&self, label: &str, window_id: &str) {
-        self.0.lock().unwrap().insert(label.to_string(), window_id.to_string());
+        self.0
+            .lock()
+            .unwrap()
+            .insert(label.to_string(), window_id.to_string());
     }
 
     /// Window `label`'s id, forgotten.
@@ -25,16 +28,23 @@ impl WindowFiles {
 
 /// A window's layout and history files under the data folder; None for an id
 /// that is not a plain name.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn session_files(data_dir: &Path, window_id: &str) -> Option<[PathBuf; 2]> {
     let plain = !window_id.is_empty()
-        && window_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        && window_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     plain.then(|| {
         let dir = data_dir.join("session");
-        [dir.join(format!("{window_id}.json")), dir.join(format!("{window_id}.scrollback.json"))]
+        [
+            dir.join(format!("{window_id}.json")),
+            dir.join(format!("{window_id}.scrollback.json")),
+        ]
     })
 }
 
 /// Deletes a window's saved files; nothing for an odd id or a file not there.
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn delete_session_files(data_dir: &Path, window_id: &str) {
     for file in session_files(data_dir, window_id).into_iter().flatten() {
         let _ = std::fs::remove_file(file);
@@ -56,7 +66,8 @@ mod tests {
 
     #[test]
     fn a_window_files_are_deleted_and_no_others() {
-        let dir = std::env::temp_dir().join(format!("termpaper-window-files-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-window-files-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("session")).unwrap();
         let [layout, scrollback] = session_files(&dir, "w1").unwrap();
         std::fs::write(&layout, "{}").unwrap();
@@ -67,9 +78,7 @@ mod tests {
         assert!(!layout.exists());
         assert!(!scrollback.exists());
         assert!(other.exists());
-        for file in [&other] {
-            std::fs::remove_file(file).unwrap();
-        }
+        std::fs::remove_file(&other).unwrap();
         std::fs::remove_dir(dir.join("session")).unwrap();
         std::fs::remove_dir(&dir).unwrap();
     }
