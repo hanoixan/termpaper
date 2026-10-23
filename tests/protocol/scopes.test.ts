@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { FNV_BASIS, fnvHex, fnvUpdate } from '../../src/protocol/fnv';
 import { LAPSE_MS, randomShortId, ScopeRegistry, ShortIdSource } from '../../src/protocol/scopes';

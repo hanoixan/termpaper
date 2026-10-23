@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { Terminal } from '@xterm/headless';
 import { bufferText, until, matchIn } from '../../src/harness/wait';

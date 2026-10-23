@@ -4,10 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { LineFeedHandler } from '../../src/protocol/handlers/line-feed';
 import { PaneProtocol } from '../../src/protocol/pane-protocol';
 import { SegmentManager } from '../../src/segment-manager';
+import { allowWarnings, LOADED_NOT_SENT } from '../fixtures/console';
 import { createMockTerminal, createRoot } from './mock-terminal';
 
 describe('examples/hello-world.tans', () => {
   it('shows its content in an output-only scope, with the rows it reserves', () => {
+    allowWarnings(LOADED_NOT_SENT);
     document.body.innerHTML = '';
     const term = createMockTerminal();
     const root = createRoot();

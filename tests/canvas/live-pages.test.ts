@@ -4,6 +4,7 @@ import { LineFeedHandler } from '../../src/protocol/handlers/line-feed';
 import { PaneLivePages, Viewport } from '../../src/protocol/live-pages';
 import { SegmentManager } from '../../src/segment-manager';
 import { createMockTerminal, createRoot } from '../protocol/mock-terminal';
+import { allowWarnings, LOADED_NOT_SENT } from '../fixtures/console';
 import { fakeContext, fakeFactory, fakeTerminal, fromPage, liveScope, message, outputScope } from './fakes';
 
 /** One pane's canvases and line feed content on one ledger, `perScope` live pages each. */
@@ -62,6 +63,7 @@ describe('live pages of a pane (RFC 3.8)', () => {
   });
 
   it('one program past its own limit never ends another program\'s content', () => {
+    allowWarnings(LOADED_NOT_SENT);
     const t = setup(2);
     t.lineFeed.handle(message('c;k=BBBBBB;i=0;h=2', '<p>'), outputScope);
     const first = t.drawn(1, 0);

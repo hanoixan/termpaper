@@ -7,6 +7,7 @@ import { FNV_BASIS } from '../../src/protocol/fnv';
 import { parseBody } from '../../src/protocol/wire';
 import { AUDIO_RUNTIME, RENDER_RUNTIME } from '../../src/protocol/page-runtime';
 import { SegmentManager } from '../../src/segment-manager';
+import { allowWarnings, LOADED_NOT_SENT } from '../fixtures/console';
 import { createMockTerminal, createRoot } from './mock-terminal';
 import { BlobCache } from '../../src/canvas/blob-cache';
 import { FrozenBudget } from '../../src/canvas/frozen-budget';
@@ -116,6 +117,7 @@ describe('LineFeedHandler', () => {
   });
 
   it('relays page messages to the program as x, only for a live scope', () => {
+    const warn = allowWarnings(LOADED_NOT_SENT, /^\[1338\] page message "click" not sent/);
     const t = setup();
     t.handler.handle(message('c;k=1;i=0;h=2', 'a'), live);
     t.handler.handle(message('c;k=BBBBBB;i=1;h=2', 'b'), outputOnly);
@@ -125,6 +127,7 @@ describe('LineFeedHandler', () => {
     }
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_nav_key' }, source: a.contentWindow }));
     expect(t.sent).toEqual([{ cmd: 'x', keys: [['k', '1'], ['i', '0']], payload: btoa('{"name":"click","data":1}') }]);
+    expect(warn).toHaveBeenCalledWith('[1338] page message "click" not sent: the program is no longer listening');
   });
 
   it('tells the page, and logs, when its message cannot be sent (too large, RFC 3.5, 7.2)', () => {

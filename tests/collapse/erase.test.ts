@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import { pen } from '../canvas/core';

@@ -1,0 +1,70 @@
+/**
+ * Runs before every test file (vite/vitest.config.ts setupFiles).
+ *
+ * jsdom lacks two things the app touches: window.focus and a canvas context.
+ * Each logs "Not implemented" and does nothing, so they are stubbed to do
+ * nothing quietly (getContext gives null, as jsdom's does: no 2D, no WebGL).
+ *
+ * Console output fails the test that made it. A test that expects a warning
+ * spies on the console method, which keeps it quiet, and asserts the call
+ * (`const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})`).
+ * The spy goes after the test, so the next one is checked again.
+ */
+import { format } from 'node:util';
+import { afterAll, afterEach } from 'vitest';
+
+if (typeof window !== 'undefined') {
+  const noFocus = () => {};
+  window.focus = noFocus;
+  // A frame's window too (jsdom gives each its own focus), once, so a test can spy on it.
+  const stubbed = new WeakSet<Window>();
+  const frameWindow = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')!;
+  Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+    ...frameWindow,
+    get(this: HTMLIFrameElement) {
+      const w = frameWindow.get!.call(this) as Window | null;
+      if (w && !stubbed.has(w)) {
+        stubbed.add(w);
+        w.focus = noFocus;
+      }
+      return w;
+    },
+  });
+  HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElement.prototype.getContext;
+}
+
+const LEVELS = ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const;
+
+/**
+ * What every real pane says under jsdom, which has no WebGL: its renderer falls
+ * back to the DOM one (pane-renderer.ts). It is jsdom's, not the test's.
+ */
+const NO_WEBGL = /^\[RENDER\] webgl: .*could not make a WebGL context$/;
+
+const heard: string[] = [];
+
+function listen(): void {
+  for (const level of LEVELS) {
+    console[level] = (...args: unknown[]) => {
+      const text = format(...args);
+      if (level === 'warn' && NO_WEBGL.test(text)) return;
+      heard.push(`console.${level}: ${text}`);
+    };
+  }
+}
+
+function check(): void {
+  const lines = heard.splice(0);
+  if (lines.length > 0) {
+    throw new Error(`unexpected console output (a test that expects it spies on the console and asserts the call):\n${lines.join('\n')}`);
+  }
+}
+
+listen();
+
+afterEach(() => {
+  listen();
+  check();
+});
+
+afterAll(check);

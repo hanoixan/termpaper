@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { PaneNavigator } from '../src/pane-navigator';
 import type { NavigationDirection } from '../src/pane-navigator';

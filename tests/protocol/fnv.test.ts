@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { FNV_BASIS, fnvHex, fnvUpdate } from '../../src/protocol/fnv';
 import { BASE62_DIGITS, base62Pattern, encodeBase62, isBase62 } from '../../src/protocol/base62';

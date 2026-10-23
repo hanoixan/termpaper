@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { INPUT_FRAME_BYTES, LIMITS, MultipartAssembler } from '../../src/protocol/multipart';
 import { Message, parseBody } from '../../src/protocol/wire';

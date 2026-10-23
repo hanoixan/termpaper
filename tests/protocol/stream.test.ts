@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { OscParser } from '../../src/protocol/stream';
 import { bytesOf, chop, fuzzCases, int, noise, rng } from './fuzz';

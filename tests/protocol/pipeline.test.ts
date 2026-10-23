@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { LineFeedHandler } from '../../src/protocol/handlers/line-feed';
 import { PaneProtocol } from '../../src/protocol/pane-protocol';
 import { SegmentManager } from '../../src/segment-manager';
+import { allowWarnings, LOADED_NOT_SENT } from '../fixtures/console';
 import { createMockTerminal, createRoot } from './mock-terminal';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -27,6 +28,7 @@ function pane() {
 
 describe('pane pipeline', () => {
   it('shows content from an output-only program, with its text around it', () => {
+    allowWarnings(LOADED_NOT_SENT);
     const p = pane();
     p.protocol.feed(enc('before\x1b]1338;sc;k=AAAAAA\x07\x1b]1338;c;k=AAAAAA;i=0;h=2:PGI+aGk8L2I+\x07\n\nafter'));
     expect(p.text.join('')).toBe('before\n\nafter');

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { maskText, parseTexture } from '../../src/canvas/keys';
 import { CanvasRef, TextureRegistry } from '../../src/canvas/registry';

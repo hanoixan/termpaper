@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { placement } from 'xterm-webgl/canvas/Geometry';
 import { canvasPoint } from '../../src/canvas/input';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { LivePage, PagePlaces, PaneLivePages, Viewport, WindowLivePages } from '../../src/protocol/live-pages';
 import { LIVE_PAGES_PER_PANE, LIVE_PAGES_PER_SCOPE, LIVE_PAGES_PER_WINDOW } from '../../src/protocol/limits';

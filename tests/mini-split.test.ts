@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { miniSplitTopRow, wantsMiniSplit } from '../src/mini-split';
 

@@ -279,7 +279,9 @@ describe('tearing off a tab', () => {
 
   it('whose payload the claiming window cannot use ends the sessions it adopted', async () => {
     offers.set('bad', { payload: '{not json', sessions: ['x1', 'x2'] });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(await target.adoptTab('bad')).toBe(false);
+    expect(warn).toHaveBeenCalledWith('[TAB] A claimed tab could not be read; ending its sessions');
     expect(target.tabCount).toBe(0);
     expect(calls.filter((c) => c.cmd === 'close_session').map((c) => c.args!.sessionId)).toEqual(['x1', 'x2']);
   });
@@ -340,7 +342,9 @@ describe('tearing off a tab', () => {
   it('that cannot be offered stays in its window, its sessions taken back', async () => {
     const leaves = await threePaneTab();
     offerFails = true;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await source.tearOffTab(tabIds()[1], 500, 300, { x: 0, y: 0 });
+    expect(warn).toHaveBeenCalledWith('[TAB] Could not tear off the tab:', 'offer failed');
     expect(source.tabCount).toBe(2);
     expect(calls.filter((c) => c.cmd === 'adopt_session').map((c) => c.args!.sessionId).sort()).toEqual(leaves.map((l) => l.sessionId).sort());
     expect(calls.filter((c) => c.cmd === 'close_session')).toEqual([]);

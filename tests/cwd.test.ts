@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { parseOsc7, parseOsc9Cwd } from '../src/cwd';
 

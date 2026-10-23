@@ -9,6 +9,7 @@ import { SegmentManager } from '../../src/segment-manager';
 import { AudioPages, followMute } from '../../src/audio/pages';
 import { WindowAudio } from '../../src/audio/window-audio';
 import { fakeFactory } from '../canvas/fakes';
+import { allowWarnings, LOADED_NOT_SENT } from '../fixtures/console';
 
 /**
  * examples/canvas/sound.py (its TP_DRY_RUN stream) in the app's wiring: a
@@ -78,6 +79,7 @@ const blocked = (source: Window) =>
 describe('sound.py in the app\'s wiring', () => {
   for (const startMuted of [true, false]) {
     it(`shows both icons once the window is unmuted (starting ${startMuted ? 'muted' : 'unmuted'})`, async () => {
+      allowWarnings(LOADED_NOT_SENT);
       const t = await app(startMuted);
       const canvas = t.canvasPages[0];
       const content = t.root.querySelector('iframe');
