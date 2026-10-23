@@ -65,6 +65,7 @@ const LIVE_CANVASES = LIVE_PAGES_PER_SCOPE;
  * How long a canvas frozen before its first frame waits for one. A program
  * that draws once and exits ends its scope before the page has loaded and
  * drawn; RFC 9.8 freezes a canvas showing its last frame, so wait for it.
+ * @internal Exported for its tests.
  */
 export const FIRST_FRAME_MS = 2000;
 /**

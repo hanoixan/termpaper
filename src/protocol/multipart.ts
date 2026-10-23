@@ -9,8 +9,6 @@ export const LIMITS = {
   timeoutMs: PART_TIMEOUT_MS,
 } as const;
 
-export { INPUT_FRAME_BYTES } from './wire';
-
 const ROUTING: Record<string, readonly string[]> = {
   c: ['i'],
   cv: ['v'],

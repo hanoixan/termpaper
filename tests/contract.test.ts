@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as generated from '../src/generated/contract';
-import { BROWSER_ARGS } from '../src/audio/policy';
+import { withBrowserArgs } from '../src/audio/policy';
 import { CAPTURE_CLASS } from '../src/freeze/screen-capture';
-import { OUTPUT_HIGH_WATER, OUTPUT_LOW_WATER, READ_CHUNK } from '../src/output-flow';
+import { OUTPUT_HIGH_WATER, READ_CHUNK } from '../src/output-flow';
 
 const read = (path: string) => JSON.parse(readFileSync(resolve(__dirname, '..', path), 'utf8'));
 const contract = read('src-tauri/contract.json');
@@ -23,15 +23,15 @@ describe('src-tauri/contract.json, what the frontend and Rust share', () => {
   });
 
   it('is what the frontend uses', () => {
-    expect(BROWSER_ARGS).toBe(generated.BROWSER_ARGS);
+    expect(withBrowserArgs({ title: 'x' })).toEqual({ title: 'x', additionalBrowserArgs: generated.BROWSER_ARGS });
     expect(CAPTURE_CLASS).toBe(generated.CAPTURE_CLASS);
-    expect([OUTPUT_HIGH_WATER, OUTPUT_LOW_WATER, READ_CHUNK]).toEqual([generated.OUTPUT_HIGH_WATER, generated.OUTPUT_LOW_WATER, generated.READ_CHUNK]);
+    expect([OUTPUT_HIGH_WATER, READ_CHUNK]).toEqual([generated.OUTPUT_HIGH_WATER, generated.READ_CHUNK]);
   });
 
   it('gives every window tauri.conf.json opens the browser arguments (build.rs refuses a build otherwise)', () => {
     const conf = read('src-tauri/tauri.conf.json');
     expect(conf.app.windows.length).toBeGreaterThan(0);
-    for (const window of conf.app.windows) expect(window.additionalBrowserArgs).toBe(BROWSER_ARGS);
+    for (const window of conf.app.windows) expect(window.additionalBrowserArgs).toBe(generated.BROWSER_ARGS);
   });
 
   it('names each command once, the self-test ones with their prefix and the app\'s without', () => {

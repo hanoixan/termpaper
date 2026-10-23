@@ -22,22 +22,38 @@
 import { invoke } from './invoke';
 import { nth } from './bounds';
 
-/** How long a paste may take to drain before the pane shows its progress. */
+/**
+ * How long a paste may take to drain before the pane shows its progress.
+ * @internal Exported for its tests.
+ */
 export const PROGRESS_AFTER_MS = 1000;
-/** How often the progress is read while it shows. */
+/**
+ * How often the progress is read while it shows.
+ * @internal Exported for its tests.
+ */
 export const PROGRESS_POLL_MS = 200;
-/** The most one write sends. */
+/**
+ * The most one write sends.
+ * @internal Exported for its tests.
+ */
 export const SEND_CHUNK = 1 << 20;
-/** The most input waiting in Rust before the pane holds the rest back. */
+/**
+ * The most input waiting in Rust before the pane holds the rest back.
+ * @internal Exported for its tests.
+ */
 export const RUST_BACKLOG = 4 << 20;
 /** How often the pane looks again while holding input back. */
 const BACKLOG_POLL_MS = 50;
-/** Input this big (or a bracketed paste) is a paste: Esc and Ctrl+C can drop its rest. */
+/**
+ * Input this big (or a bracketed paste) is a paste: Esc and Ctrl+C can drop its rest.
+ * @internal Exported for its tests.
+ */
 export const PASTE_BYTES = 1024;
 /** How long a write's failure shows in the strip. */
 const ERROR_SHOWS_MS = 5000;
 
 const PASTE_START = '\x1b[200~';
+/** @internal Exported for its tests. */
 export const PASTE_END = '\x1b[201~';
 const ESC = 0x1b;
 
@@ -47,7 +63,10 @@ export interface Progress {
   done: number;
 }
 
-/** Queue `data` for a session's child: the raw bytes, the session in a header. */
+/**
+ * Queue `data` for a session's child: the raw bytes, the session in a header.
+ * @internal Exported for its tests.
+ */
 export function sendInput(sessionId: string, data: Uint8Array): Promise<Progress> {
   return invoke<Progress>('write_to_pty', data, { headers: { 'session-id': sessionId } });
 }
@@ -75,7 +94,10 @@ function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** UTF-8 length of `s`, without encoding it. */
+/**
+ * UTF-8 length of `s`, without encoding it.
+ * @internal Exported for its tests.
+ */
 export function utf8Length(s: string): number {
   let n = 0;
   for (let i = 0; i < s.length; i++) {
@@ -125,6 +147,7 @@ const ESCAPE_LOOKBACK = 64;
  * A cut of `len` items, at most `max`, moved back so it splits no escape
  * sequence (one started in the last ESCAPE_LOOKBACK items and not ended) and
  * no character (`inside(i)`: item i continues the one before). Never 0 unless `len` is.
+ * @internal Exported for its tests.
  */
 export function safeCut(at: (i: number) => number, len: number, max: number, inside: (i: number) => boolean): number {
   if (len <= max) return len;

@@ -20,7 +20,10 @@ const payloadText = (reply: string) => {
   }
 };
 
-/** The frame-error messages (spec 4.3) the pane's pages sent the program. */
+/**
+ * The frame-error messages (spec 4.3) the pane's pages sent the program.
+ * @internal Exported for its tests.
+ */
 export const frameErrors = (pane: Pick<TestPane, 'replies'>) =>
   pane.replies.filter((r) => r.startsWith('x;') && payloadText(r).includes('frame-error'));
 

@@ -18,7 +18,10 @@ export interface Size {
   readonly height: number;
 }
 
-/** What content becomes when neither method could freeze it (spec 2.5): an empty box of its size. */
+/**
+ * What content becomes when neither method could freeze it (spec 2.5): an empty box of its size.
+ * @internal Exported for its tests.
+ */
 export function emptyBox(): HTMLElement {
   const box = document.createElement('div');
   box.className = 'termpaper-still-empty';

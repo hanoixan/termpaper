@@ -15,6 +15,7 @@ const BLOCK_BYTES: ReadonlyArray<readonly [number, number]> = [
   [13, 95], [14, 160], [1031, 62], [1032, 3], [1035, 0xff], [1036, 0xff],
 ];
 
+/** @internal Exported for its tests. */
 export function gzipBomb(mib: number): Uint8Array {
   const header = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
   const out = new Uint8Array(header.length + mib * BLOCK_LENGTH + 2 + 8);

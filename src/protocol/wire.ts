@@ -17,7 +17,10 @@ export interface Message {
 export { MAX_MESSAGE } from './limits';
 /** ESC ] 1338 ; ... BEL (ESC \ is a byte longer: the output parser drops a full body so ended). */
 export const OUTPUT_FRAME_BYTES = '\x1b]1338;'.length + 1;
-/** SOH 1338; ... BEL. */
+/**
+ * SOH 1338; ... BEL.
+ * @internal Exported for its tests.
+ */
 export const INPUT_FRAME_BYTES = '\x011338;'.length + 1;
 
 const COMMAND = /^[a-z]{1,2}$/;

@@ -51,6 +51,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), h
  * wraps or clamps the point, and the placement is inverted. Null in a gap
  * left by fit, unless `clamped` (a captured pointer), which takes the nearest
  * source pixel instead.
+ * @internal Exported for its tests.
  */
 export function canvasPoint(def: Placed, px: number, py: number, cellW: number, cellH: number, clamped = false): [number, number] | null {
   const rectW = def.cols * cellW;

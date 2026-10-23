@@ -6,11 +6,18 @@ import { makeTestPane, TestPane } from './pane';
 import { channelGaps, rendererCanvas } from './pixels';
 import videoBase64 from './media/test-video.b64?raw';
 
-/** Spike tolerance (spec 1, success criterion 2): at most 0.7% of pixels more than 24 apart in any channel. */
+/**
+ * Spike tolerance (spec 1, success criterion 2): at most 0.7% of pixels more than 24 apart in any channel.
+ * @internal Exported for its tests.
+ */
 export const FIDELITY_CHANNEL = 24;
+/** @internal Exported for its tests. */
 export const FIDELITY_FRACTION = 0.007;
 
-/** The share of RGBA pixels with any channel more than FIDELITY_CHANNEL apart. */
+/**
+ * The share of RGBA pixels with any channel more than FIDELITY_CHANNEL apart.
+ * @internal Exported for its tests.
+ */
 export function differingPixels(a: Uint8ClampedArray, b: Uint8ClampedArray): number {
   let bad = 0;
   const n = Math.min(a.length, b.length) / 4;

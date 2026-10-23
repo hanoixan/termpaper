@@ -41,7 +41,10 @@ import type { NavigationDirection } from './pane-navigator';
 import { hidePaneMenu, showPaneMenu } from './pane-menu';
 import { nth } from './bounds';
 
-/** A divider's thickness in px: `.split-divider`'s flex basis in the CSS (tests/divider-width.test.ts). */
+/**
+ * A divider's thickness in px: `.split-divider`'s flex basis in the CSS (tests/divider-width.test.ts).
+ * @internal Exported for its tests.
+ */
 export const DIVIDER_PX = 4;
 /** How much of its split Alt+Shift+Arrow moves to a pane at each press. */
 const RESIZE_STEP = 0.05;
@@ -132,6 +135,7 @@ export interface LeafOptions {
  * session's output (for a session adopted from another window, the output
  * held while it moved, then live output). A placeholder or an exited pane
  * has no session to start.
+ * @internal Exported for its tests.
  */
 export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrollback' | 'carriedSize' | 'failed' | 'exited'>): {
   write: string[];
@@ -183,7 +187,10 @@ export interface SplitNode {
 
 export type ViewNode = ViewLeaf | SplitNode;
 
-/** Fractions that divide a split container equally among `n` children. */
+/**
+ * Fractions that divide a split container equally among `n` children.
+ * @internal Exported for its tests.
+ */
 export function equalSizes(n: number): number[] {
   return Array.from({ length: n }, () => 1 / n);
 }
@@ -1230,7 +1237,10 @@ function createDivider(direction: SplitNode['direction']): HTMLElement {
   return divider;
 }
 
-/** Release everything a leaf holds in this window (its disposables, in order), without closing its session. */
+/**
+ * Release everything a leaf holds in this window (its disposables, in order), without closing its session.
+ * @internal Exported for its tests.
+ */
 export function disposeLeafParts(leaf: ViewLeaf): void {
   for (const d of leaf.disposables) d.dispose();
   leaf.container.remove();

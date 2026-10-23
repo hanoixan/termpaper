@@ -13,11 +13,14 @@ import { invoke } from './invoke';
  * Rust's output watermarks (src-tauri/contract.json, which both sides are built from): the most a pane
  * can have received and not yet acknowledged is OUTPUT_HIGH_WATER and one READ_CHUNK past it.
  */
-export { OUTPUT_HIGH_WATER, OUTPUT_LOW_WATER, READ_CHUNK } from './generated/contract';
+export { OUTPUT_HIGH_WATER, READ_CHUNK } from './generated/contract';
 
 /** Parsed output is acknowledged once this much has built up... */
 export const ACK_BATCH_BYTES = 64 * 1024;
-/** ...or this long after the first of it. */
+/**
+ * ...or this long after the first of it.
+ * @internal Exported for its tests.
+ */
 export const ACK_DELAY_MS = 16;
 
 /**
@@ -25,6 +28,7 @@ export const ACK_DELAY_MS = 16;
  * this much not yet parsed: a hidden page's timers (and so xterm's parsing)
  * may be throttled, which would stall the pane's programs. Far below
  * xterm's own 50 MB discard point.
+ * @internal Exported for its tests.
  */
 export const HIDDEN_ACK_LIMIT = 8 * 1024 * 1024;
 
@@ -58,7 +62,10 @@ export function markingParsed(sink: OutputSink, changed: () => void): OutputSink
   };
 }
 
-/** Acknowledgements of parsed output, gathered into few calls. */
+/**
+ * Acknowledgements of parsed output, gathered into few calls.
+ * @internal Exported for its tests.
+ */
 export class OutputAcks {
   private pending = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -106,6 +113,7 @@ const pageHidden = () => typeof document !== 'undefined' && document.hidden;
 /**
  * Handles one message from a session's channel. Output is acknowledged once
  * parsed, or, while `hidden()`, as it arrives (up to HIDDEN_ACK_LIMIT unparsed).
+ * @internal Exported for its tests.
  */
 export function receive(message: SessionMessage, sink: OutputSink, acks: OutputAcks, hidden: () => boolean = pageHidden): void {
   if (message instanceof ArrayBuffer || ArrayBuffer.isView(message)) {
@@ -170,7 +178,10 @@ export function paneOutput(sessionId: string, sink: OutputSink): { start(): void
   };
 }
 
-/** How long a new channel holds its output for a retired one to end (see `startOutput`). */
+/**
+ * How long a new channel holds its output for a retired one to end (see `startOutput`).
+ * @internal Exported for its tests.
+ */
 export const RETIRED_WAIT_MS = 2000;
 
 /**

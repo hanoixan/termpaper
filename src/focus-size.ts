@@ -11,6 +11,7 @@ import { nth } from './bounds';
  * axis, outermost first) so that their product reaches `min`. Every share is
  * raised by the same power, so each split gives up space in proportion to how
  * much it has, and a chain that already reaches `min` is returned unchanged.
+ * @internal Exported for its tests.
  */
 export function enlargeChain(shares: number[], min: number): number[] {
   if (shares.length === 0 || min <= 0) return shares;
@@ -24,6 +25,7 @@ export function enlargeChain(shares: number[], min: number): number[] {
 /**
  * `sizes` with child `index` given `share`, and the other children scaled to
  * fill the rest in proportion to their own sizes.
+ * @internal Exported for its tests.
  */
 export function resizeAround(sizes: number[], index: number, share: number): number[] {
   const own = sizes[index];

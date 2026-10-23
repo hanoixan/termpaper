@@ -13,7 +13,10 @@ import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8 } from '../wire';
 
-/** The content policy of line feed content (RFC 11, appendix B.3). Media from data: and blob: URLs plays (spec 4.4). */
+/**
+ * The content policy of line feed content (RFC 11, appendix B.3). Media from data: and blob: URLs plays (spec 4.4).
+ * @internal Exported for its tests.
+ */
 export const LINE_FEED_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data: blob:; connect-src 'none'";
 const CSP = `<meta http-equiv="Content-Security-Policy" content="${LINE_FEED_POLICY}">`;
 

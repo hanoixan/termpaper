@@ -13,7 +13,10 @@ import tilesPage from '../../../examples/pages/tiles.html?raw';
 import viewerPage from '../../../examples/pages/viewer.html?raw';
 import videoBase64 from './media/test-video.b64?raw';
 
-/** A page as the examples send it (examples/_shared.py page()): a script that sets window.CONFIG, then the page. */
+/**
+ * A page as the examples send it (examples/_shared.py page()): a script that sets window.CONFIG, then the page.
+ * @internal Exported for its tests.
+ */
 export function withConfig(page: string, config: Record<string, unknown>): string {
   return `<script>window.CONFIG=${JSON.stringify(config)};</script>\n${page}`;
 }
@@ -48,7 +51,10 @@ function cellMean(pane: TestPane, col: number, row: number): Rgb {
   return [total[0] / count, total[1] / count, total[2] / count];
 }
 
-/** The data of each event named `name` that the pane's pages sent the program (x), in order. */
+/**
+ * The data of each event named `name` that the pane's pages sent the program (x), in order.
+ * @internal Exported for its tests.
+ */
 export function pageEvents(pane: Pick<TestPane, 'replies'>, name: string): any[] {
   const out: any[] = [];
   for (const reply of pane.replies) {

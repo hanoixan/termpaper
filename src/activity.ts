@@ -7,13 +7,19 @@
 
 type Rgb = [number, number, number];
 
-/** The tokens' values, for a document without the styles (tests/activity.test.ts keeps them equal). */
+/**
+ * The tokens' values, for a document without the styles (tests/activity.test.ts keeps them equal).
+ * @internal Exported for its tests.
+ */
 export const ACTIVITY_FALLBACK: { bright: Rgb; idle: Rgb } = { bright: [255, 255, 127], idle: [127, 127, 150] };
 
 /** How long the glyph takes to fade, in ms. */
 const ACTIVITY_FADE_MS = 30000;
 
-/** `rgb(r, g, b)` as numbers, or null. */
+/**
+ * `rgb(r, g, b)` as numbers, or null.
+ * @internal Exported for its tests.
+ */
 export function parseRgb(value: string): Rgb | null {
   const m = value.match(/^\s*rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*$/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;

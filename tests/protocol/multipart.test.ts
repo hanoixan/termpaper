@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { INPUT_FRAME_BYTES, LIMITS, MultipartAssembler } from '../../src/protocol/multipart';
+import { LIMITS, MultipartAssembler } from '../../src/protocol/multipart';
+import { INPUT_FRAME_BYTES } from '../../src/protocol/wire';
 import { Message, parseBody } from '../../src/protocol/wire';
 import { fuzzCases, int, rng } from './fuzz';
 import { loadVectors } from './vectors';

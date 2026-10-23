@@ -5,7 +5,10 @@ import { SCOPES_PER_PANE } from './limits';
 export type Consent = 'y' | 'n' | 'p';
 export type EndReason = 'ended' | 'lapsed' | 'reopened' | 'exited' | 'prompt';
 
-/** A handshake scope lapses this long after it opened or after its last hb (RFC 6.6). */
+/**
+ * A handshake scope lapses this long after it opened or after its last hb (RFC 6.6).
+ * @internal Exported for its tests.
+ */
 export const LAPSE_MS = 6000;
 /** Termpaper's short ids are 5 Base62 characters, so there are 62^5 of them. */
 const SHORT_ID_LENGTH = 5;
@@ -28,6 +31,7 @@ export function countingShortIds(...ids: string[]): ShortIdSource {
 /**
  * A random short id: 5 Base62 characters from crypto.getRandomValues (RFC 6.3). Bytes of 248 and
  * up are drawn again, so each character is uniform over the 62.
+ * @internal Exported for its tests.
  */
 export function randomShortId(): string {
   let id = '';

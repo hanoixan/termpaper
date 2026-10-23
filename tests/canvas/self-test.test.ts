@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { runScenes, Scene, SUITES, unexpectedViolations, watchCspViolations } from '../../src/canvas/self-test/index';
+import { SUITES } from '../../src/canvas/self-test/index';
+import { runScenes, Scene, unexpectedViolations, watchCspViolations } from '../../src/harness/runner';
 import { APP_COMMANDS, SELF_TEST_COMMANDS } from '../../src/generated/contract';
 
 describe('runScenes', () => {
@@ -212,7 +213,7 @@ describe('foregroundWatch', () => {
     vi.doMock('@tauri-apps/api/core', () => ({
       invoke: async (cmd: string) => (cmd === 'selftest_activations' ? refused : { hwnd: 1, pid: 1, title: 'another app', ours: false }),
     }));
-    const { foregroundWatch } = await import('../../src/canvas/self-test/index');
+    const { foregroundWatch } = await import('../../src/harness/runner');
     const watch = foregroundWatch();
     expect(await watch.after('quiet')).toBeNull();
     refused = 2;

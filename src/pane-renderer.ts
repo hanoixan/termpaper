@@ -53,12 +53,16 @@ interface PaneRendererDeps<P> {
  */
 type RendererMode = 'webgl' | 'released' | 'waiting' | 'dom' | 'disposed';
 
-/** Failures in a row before the pane uses the DOM renderer. */
+/**
+ * Failures in a row before the pane uses the DOM renderer.
+ * @internal Exported for its tests.
+ */
 export const MAX_FAILURES = 3;
 /**
  * How long a new addon must last before its failures are forgotten. Longer
  * than the addon's wait before onContextLoss, so a context taken by another
  * pane's new one counts against this pane.
+ * @internal Exported for its tests.
  */
 export const STABLE_MS = 10_000;
 /** The vendored addon's wait for a lost context to be restored before onContextLoss. */
@@ -67,7 +71,10 @@ export const LOSS_WAIT_MS = 3000;
 const EVICTION_SLACK_MS = 1500;
 /** The first wait before trying again after a failure; it doubles with each. */
 const RETRY_BASE_MS = 1000;
-/** How often a pane on the DOM renderer tries WebGL again. */
+/**
+ * How often a pane on the DOM renderer tries WebGL again.
+ * @internal Exported for its tests.
+ */
 export const DOM_RETRY_MS = 60_000;
 /**
  * Addons per window. The webview keeps about 16 WebGL contexts and drops the
@@ -75,7 +82,10 @@ export const DOM_RETRY_MS = 60_000;
  */
 export const MAX_LIVE_CONTEXTS = 12;
 
-/** The wait before the next addon, after `failures` failures in a row. */
+/**
+ * The wait before the next addon, after `failures` failures in a row.
+ * @internal Exported for its tests.
+ */
 export function retryDelay(failures: number): number {
   return failures === 0 ? 0 : RETRY_BASE_MS * 2 ** (failures - 1);
 }

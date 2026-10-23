@@ -30,12 +30,13 @@ import {
   freezeScreenOnScreen,
 } from './freeze';
 
-export type { Scene } from '../../harness/runner';
-export { foregroundWatch, runScenes, unexpectedViolations, watchCspViolations } from '../../harness/runner';
 import { foregroundWatch, runScenes, SCENE_TIMEOUT_MS, unexpectedViolations, watchCspViolations } from '../../harness/runner';
 import type { Scene } from '../../harness/runner';
 
-/** Suites by the name given to --self-test. Later tasks append scenes. */
+/**
+ * Suites by the name given to --self-test. Later tasks append scenes.
+ * @internal Exported for its tests.
+ */
 export const SUITES: Record<string, Scene[]> = {
   canvas: [
     { name: 'probeFrameTransport', run: probeFrameTransport },

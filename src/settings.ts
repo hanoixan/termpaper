@@ -66,7 +66,10 @@ const DEFAULTS: Settings = {
 
 let current: Settings = { ...DEFAULTS };
 
-/** Settings from a file's text: known keys over the defaults. Throws if it isn't a JSON object. */
+/**
+ * Settings from a file's text: known keys over the defaults. Throws if it isn't a JSON object.
+ * @internal Exported for its tests.
+ */
 export function parseSettings(raw: string): Settings {
   const parsed: unknown = JSON.parse(raw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('settings.json is not an object');
@@ -111,6 +114,7 @@ export async function reloadSettings(): Promise<void> {
 /** The save being written: writes are async in Rust, so each waits for the one before, and the file ends with the latest. */
 let saving: Promise<void> = Promise.resolve();
 
+/** @internal Exported for its tests. */
 export function saveSettings(): Promise<void> {
   const next = saving.then(() => invoke<void>('write_settings', { data: stableStringify(current) }));
   saving = next.catch((e) => console.warn('[SETTINGS] Save failed:', e));

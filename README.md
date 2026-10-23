@@ -239,7 +239,7 @@ Termpaper itself sends the program two events: `loaded` when the page has loaded
 |---|---|
 | TypeScript (Vitest, jsdom; fails on console output a test does not expect) | `npm test` |
 | Type check | `npx tsc --noEmit -p .` and `npx tsc --noEmit -p tsconfig.build.json` |
-| Lint (ESLint's promise rules, knip's unused exports) | `npm run lint` |
+| Lint (ESLint's promise rules; knip's unused exports, and from `src/main.ts` alone the exports only tests use, which say so with `@internal`) | `npm run lint` |
 | Python lint | `python -m ruff check .` |
 | Rust format and lint | `cargo fmt --manifest-path src-tauri/Cargo.toml --check`, `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` |
 | Python client | `cd clients/python && python -m pytest` |

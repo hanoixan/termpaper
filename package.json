@@ -12,7 +12,7 @@
     "preview": "vite preview --config vite/vite.config.ts",
     "tauri": "tauri",
     "test": "vitest run --config vite/vitest.config.ts",
-    "lint": "eslint . && knip"
+    "lint": "eslint . && knip && knip --config knip.production.json --production --include exports,types"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

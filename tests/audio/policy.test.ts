@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { BROWSER_ARGS, withBrowserArgs } from '../../src/audio/policy';
+import { withBrowserArgs } from '../../src/audio/policy';
+import { BROWSER_ARGS } from '../../src/generated/contract';
 
 describe('the browser arguments (spec 4.4)', () => {
   it('keep wry\'s defaults, run every sandboxed frame out of process (spec 2.4), and require a user activation before any page makes sound', () => {

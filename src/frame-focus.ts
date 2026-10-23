@@ -24,7 +24,10 @@
  */
 export const POLL_MS = 250;
 
-/** How long after `expectFrameFocus` the frame's focus counts as the terminal's: out-of-process frames focus asynchronously. */
+/**
+ * How long after `expectFrameFocus` the frame's focus counts as the terminal's: out-of-process frames focus asynchronously.
+ * @internal Exported for its tests.
+ */
 export const EXPECT_MS = 1000;
 
 interface Guard {
@@ -40,7 +43,10 @@ interface Guard {
 const guards = new WeakMap<Document, Guard>();
 let clock: () => number = () => performance.now();
 
-/** Tests only. */
+/**
+ * Tests only.
+ * @internal Exported for its tests.
+ */
 export function setFrameFocusClock(now: () => number): void {
   clock = now;
 }

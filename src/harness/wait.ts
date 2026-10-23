@@ -22,6 +22,7 @@ export function bufferText(t: BufferSource): string {
   return lines.join('\n');
 }
 
+/** @internal Exported for its tests. */
 export function matchIn(t: BufferSource, re: RegExp): RegExpMatchArray | null {
   return bufferText(t).match(re);
 }

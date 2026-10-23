@@ -9,7 +9,10 @@
 import { invoke } from './invoke';
 import { hasExited } from './process-exit';
 
-/** How long a pane's size must hold before it goes to the pty. */
+/**
+ * How long a pane's size must hold before it goes to the pty.
+ * @internal Exported for its tests.
+ */
 export const RESIZE_DEBOUNCE_MS = 50;
 /**
  * The longest a pane holds its input for a resize on its way (see split-view): a divider dragged for

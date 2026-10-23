@@ -60,6 +60,7 @@ interface CarriableLeaf {
 /**
  * A pane's buffer for its next window: all of it (history, screen, alternate
  * screen and modes), so a program running full screen carries on there.
+ * @internal Exported for its tests.
  */
 export function serializeForMove(serializer: Pick<SerializeAddon, 'serialize'>): string | null {
   try {
@@ -70,6 +71,7 @@ export function serializeForMove(serializer: Pick<SerializeAddon, 'serialize'>):
   }
 }
 
+/** @internal Exported for its tests. */
 export function carryPane(leaf: CarriableLeaf): CarriedPane {
   let content: SavedContent[] = [];
   try {

@@ -6,6 +6,7 @@ import { getSettings } from './settings';
  * Whether a pane scrolled to `viewportY` (of `baseY`, the bottom) shows the
  * mini split. Only the normal buffer scrolls back, so the alternate screen of
  * full-screen programs never does.
+ * @internal Exported for its tests.
  */
 export function wantsMiniSplit(bufferType: 'normal' | 'alternate', viewportY: number, baseY: number, rows: number): boolean {
   return rows > 0 && bufferType === 'normal' && viewportY < baseY;
@@ -14,6 +15,7 @@ export function wantsMiniSplit(bufferType: 'normal' | 'alternate', viewportY: nu
 /**
  * First screen row to show so `shown` rows end at the cursor's row (where the
  * command line is), kept within a screen of `rows` rows.
+ * @internal Exported for its tests.
  */
 export function miniSplitTopRow(cursorY: number, shown: number, rows: number): number {
   return Math.max(0, Math.min(cursorY + 1 - shown, rows - shown));

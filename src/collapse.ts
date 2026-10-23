@@ -31,7 +31,10 @@ export function onPromptMark(parser: OscParserLike, fn: () => void): { dispose()
   return { dispose: () => handlers.forEach((h) => h.dispose()) };
 }
 
-/** Marks expire this long after they were made when no prompt mark comes (spec 3.3). */
+/**
+ * Marks expire this long after they were made when no prompt mark comes (spec 3.3).
+ * @internal Exported for its tests.
+ */
 export const MARK_EXPIRY_MS = 60_000;
 
 /** Where a pane's shell runs its line editor, as collapsing needs to know (spec 3.4). */

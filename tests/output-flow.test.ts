@@ -214,7 +214,8 @@ describe('PaneProtocol.afterFeed', () => {
 
 describe('the output watermark (src-tauri/contract.json, which Rust shares)', () => {
   it('keeps what xterm has waiting far below its discard point', async () => {
-    const { OUTPUT_HIGH_WATER, OUTPUT_LOW_WATER, READ_CHUNK } = await import('../src/output-flow');
+    const { OUTPUT_HIGH_WATER, READ_CHUNK } = await import('../src/output-flow');
+    const { OUTPUT_LOW_WATER } = await import('../src/generated/contract');
     const { readFileSync } = await import('node:fs');
     const xterm = readFileSync('vendor/xterm/src/common/input/WriteBuffer.ts', 'utf8');
     const discard = Number(xterm.match(/const DISCARD_WATERMARK = (\d+);/)![1]);
