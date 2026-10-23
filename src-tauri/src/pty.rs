@@ -416,6 +416,12 @@ impl Killer {
         code
     }
 
+    /// Whether the child has been reaped (so its terminal is the session's alone to close).
+    #[cfg(unix)]
+    pub fn reaped(&self) -> bool {
+        crate::session::lock(&self.0).reaped
+    }
+
     /// Records that the child was reaped elsewhere.
     #[cfg(all(test, unix))]
     pub fn mark_reaped(&self) {

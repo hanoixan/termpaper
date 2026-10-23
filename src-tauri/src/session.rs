@@ -768,7 +768,7 @@ fn end(entry: Arc<Entry>) {
         let mut session = lock(&entry.pty);
         #[cfg(unix)]
         if let Some(reader) = session.pending_reader.take() {
-            discard_output(reader);
+            discard_output(reader, session.master.as_raw_fd(), session.killer.clone());
         }
         (session.child.take(), session.killer.clone())
     };
@@ -779,15 +779,38 @@ fn end(entry: Arc<Entry>) {
     drop(entry);
 }
 
-/// Reads and drops a session's output nobody started reading, until it ends. On macOS a child cannot
-/// finish exiting while its terminal holds output not yet read (the echo of input it was sent, say):
-/// the kernel waits for a session leader's terminal to drain as it exits, so the child would stay
-/// half-exited and its reap would wait for ever. The read ends when the child's side closes.
+/// Reads and drops a session's output nobody started reading, until its child is reaped (or the
+/// child's side closes). On macOS a child cannot finish exiting while its terminal holds output not
+/// yet read (the echo of input it was sent, say): the kernel waits for a session leader's terminal
+/// to drain as it exits, so the child would stay half-exited and its reap would wait for ever.
+/// Reaped, the reader goes: a background job of the session's that still holds the terminal is hung
+/// up as the session closes, as before. `master` (the pseudo terminal, which the reader shares) is
+/// made non-blocking so the read can stop then; without it the read ends only with the terminal.
 #[cfg(unix)]
-fn discard_output(mut reader: Box<dyn std::io::Read + Send>) {
+fn discard_output(
+    mut reader: Box<dyn std::io::Read + Send>,
+    master: Option<std::os::unix::io::RawFd>,
+    killer: crate::pty::Killer,
+) {
+    let polled = master.is_some_and(|fd| unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        flags >= 0 && libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) == 0
+    });
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
-        while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
+        loop {
+            match reader.read(&mut buf) {
+                Ok(n) if n > 0 => {}
+                Err(e) if polled && e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if killer.reaped() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                _ => break,
+            }
+        }
     });
 }
 
@@ -908,6 +931,55 @@ mod exit_tests {
             assert!(Instant::now() < deadline, "{what} not within {limit:?}");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// A session closed before its output started lets go of its terminal once its child is
+    /// reaped, though a background job of its own (another process group, ignoring the hangup)
+    /// still holds the terminal: that job gets the hangup, as it did before output was drained.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_closed_before_its_output_started_lets_go_of_its_terminal() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let pid_file = std::env::temp_dir().join(format!("termpaper-bg-{}", std::process::id()));
+        let _ = std::fs::remove_file(&pid_file);
+        let manager = SessionManager::new();
+        let (mut session, reader) = pty::spawn(
+            script(&format!(
+                "set -m; (trap '' HUP; exec sleep 30) & echo $! > '{}'; sleep 30",
+                pid_file.display()
+            )),
+            24,
+            80,
+        )
+        .expect("spawn");
+        let reader_dropped = Arc::new(AtomicBool::new(false));
+        session.pending_reader = Some(Box::new(DropFlag(reader, reader_dropped.clone())));
+        manager.insert("s".to_string(), session);
+        until("the background job", Duration::from_secs(5), || {
+            std::fs::read_to_string(&pid_file).is_ok_and(|p| !p.trim().is_empty())
+        });
+        let job: libc::pid_t = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        manager.close("s");
+        let dropped = (|| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if reader_dropped.load(Ordering::SeqCst) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        })();
+        unsafe { libc::kill(job, libc::SIGKILL) };
+        let _ = std::fs::remove_file(&pid_file);
+        assert!(
+            dropped,
+            "the unstarted output's reader still held 3 s after the close"
+        );
     }
 
     /// A session closed while its reading waits for the window (which acknowledges nothing more)
