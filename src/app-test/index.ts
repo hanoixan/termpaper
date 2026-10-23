@@ -28,6 +28,7 @@ import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop } from './scenes
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
 import { consentCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
 import { uiSnapshots } from './scenes/snapshots';
+import { frontendLog } from './scenes/log';
 import { describeError, log } from '../log';
 
 export { installProbe } from './probe';
@@ -74,6 +75,8 @@ const APP_SCENES: AppScene[] = [
   { name: 'tabOntoOverlap', run: tabOntoOverlap, timeoutMs: 60000 },
   { name: 'tearOffDuringOutput', run: tearOffDuringOutput, timeoutMs: 90000 },
   { name: 'consentCarried', run: consentCarried, timeoutMs: 90000 },
+  // Last: its flood spends the frontend log's burst.
+  { name: 'frontendLog', run: frontendLog, timeoutMs: 60000 },
 ];
 
 
