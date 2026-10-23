@@ -237,7 +237,8 @@ export class ScreenCapture {
     if (!shot || !rect) return null;
     try {
       return await this.backend.cut(shot.area, rect);
-    } catch {
+    } catch (err) {
+      log.warn('freeze', 'cutting a frame from the capture failed:', err);
       return null;
     }
   }

@@ -223,7 +223,8 @@ describe('LineFeedHandler', () => {
     expect(t.sent).toEqual([]); // no click, no loaded
   });
 
-  it('becomes an empty box when neither method can freeze it, or freezing throws', async () => {
+  it('becomes an empty box when neither method can freeze it, or freezing throws (logged by its kind)', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     for (const freeze of [vi.fn(async () => null), vi.fn(async () => { throw new Error('x'); })]) {
       const t = setup({ freeze });
       t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
@@ -232,6 +233,7 @@ describe('LineFeedHandler', () => {
       await vi.waitFor(() => expect(t.root.querySelector('img[data-still="empty"]')).not.toBeNull());
       expect(t.frames()).toEqual([]);
     }
+    expect(warn).toHaveBeenCalledExactlyOnceWith('1338', 'a frame could not be frozen:', 'Error');
   });
 
   it('freezes content that has not loaded after 2 s', async () => {

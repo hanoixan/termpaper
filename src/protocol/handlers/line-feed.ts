@@ -294,7 +294,8 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     if (size && item.element && this.items.get(item.id) === item) {
       try {
         still = await this.freeze(item.element, size);
-      } catch {
+      } catch (err) {
+        log.warn('1338', 'a frame could not be frozen:', errorKind(err));
         still = null;
       }
     }

@@ -26,7 +26,7 @@ import { chooseStart, chooseWindowsToRestore } from './restore-dialog';
 import type { SavedWindow } from './restore-dialog';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
-import { log, warnWith } from './log';
+import { log, errorKind, warnWith } from './log';
 
 const layoutPath = (id: string) => `session/${id}.json`;
 const scrollbackPath = (id: string) => `session/${id}.scrollback.json`;
@@ -42,7 +42,9 @@ async function readJson(path: string): Promise<unknown> {
   if (raw === null) return null;
   try {
     return JSON.parse(raw);
-  } catch {
+  } catch (e) {
+    // Its message can quote the file (a window's titles and paths): the kind is enough to find it.
+    log.warn('session', `${path} does not parse; it is left out:`, errorKind(e));
     return null;
   }
 }
@@ -220,7 +222,10 @@ export class WindowSession {
    * new windows. 'fresh' when this window should open a new tab instead.
    */
   async restoreAll(): Promise<'restored' | 'fresh' | 'cancelled'> {
-    const names = await invoke<string[]>('list_config', { dir: 'session' }).catch((): string[] => []);
+    const names = await invoke<string[]>('list_config', { dir: 'session' }).catch((e): string[] => {
+      log.warn('session', 'list_config failed; no saved window comes back:', e);
+      return [];
+    });
     const saved: (SavedWindow & { runId: number; closedAt: number | null })[] = [];
     for (const name of names) {
       if (name.endsWith('.scrollback')) {
@@ -353,7 +358,10 @@ export async function restorePreset(name: string, tabs: TabManager): Promise<boo
 // ---------------------------------------------------------------------------
 
 export function listTemplates(): Promise<string[]> {
-  return invoke<string[]>('list_config', { dir: 'templates' }).catch((): string[] => []);
+  return invoke<string[]>('list_config', { dir: 'templates' }).catch((e): string[] => {
+    log.warn('template', 'list_config failed:', e);
+    return [];
+  });
 }
 
 export async function templateExists(name: string): Promise<boolean> {

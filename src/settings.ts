@@ -86,27 +86,44 @@ export function parseSettings(raw: string): Settings {
   return merged;
 }
 
+/**
+ * True while settings.json could not be read: the window runs on the defaults, and saves nothing, so the
+ * user's file is never replaced by them. A later successful read (it changed on disk) ends it.
+ */
+let unread = false;
+
 export async function loadSettings(): Promise<Settings> {
   try {
     current = parseSettings(await invoke<string>('read_settings'));
-  } catch {
+    unread = false;
+  } catch (e) {
     current = { ...DEFAULTS };
+    unread = true;
+    log.warn('settings', 'Could not read settings.json; the defaults are in use, and changes are not saved until it can be read:', e);
   }
   return current;
 }
 
+/** The text of the last settings.json that did not parse, so it is logged once. */
+let lastUnparsed: string | null = null;
+
 /**
  * Re-read settings.json after it changed on disk (edited by hand, or saved by
  * another window) and apply it if it differs. A file that doesn't parse is
- * ignored, so a half-typed edit never resets anything.
+ * ignored, so a half-typed edit never resets anything (logged once for each such text).
  */
 export async function reloadSettings(): Promise<void> {
+  const raw = await invoke<string>('read_settings');
   let next: Settings;
   try {
-    next = parseSettings(await invoke<string>('read_settings'));
-  } catch {
+    next = parseSettings(raw);
+  } catch (e) {
+    if (raw !== lastUnparsed) log.warn('settings', 'settings.json does not parse; the settings in use are kept:', e);
+    lastUnparsed = raw;
     return;
   }
+  lastUnparsed = null;
+  unread = false;
   if (stableStringify(next) === stableStringify(current)) return;
   current = next;
   applyAll();
@@ -117,6 +134,7 @@ let saving: Promise<void> = Promise.resolve();
 
 /** @internal Exported for its tests. */
 export function saveSettings(): Promise<void> {
+  if (unread) return Promise.resolve();
   const next = saving.then(() => invoke<void>('write_settings', { data: stableStringify(current) }));
   saving = next.catch((e) => log.warn('settings', 'Could not save the settings:', e));
   return next;

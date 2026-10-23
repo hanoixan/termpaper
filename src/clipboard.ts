@@ -5,7 +5,7 @@
 import type { Terminal } from '@xterm/xterm';
 import { warnWith } from './log';
 
-/** Writes `text` to the clipboard. A refusal (no permission, the window not focused) copies nothing, silently. */
+/** Writes `text` to the clipboard. A refusal (no permission, the window not focused) copies nothing, and is logged. */
 export function copyText(text: string): void {
   navigator.clipboard.writeText(text).catch(warnWith('clipboard', 'Could not copy:'));
 }
