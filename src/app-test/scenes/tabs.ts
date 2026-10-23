@@ -12,7 +12,7 @@ import type { Point } from '../../harness/events';
 import { evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { updateSetting } from '../../settings';
-import { Checks, Ctx, MAIN_BOUNDS, newTab, openWindow, split, Win, windowLabels, writeFile } from '../app';
+import { Checks, Ctx, newTab, openWindow, split, TEAR_OFF_DROP, Win, windowLabels, writeFile } from '../app';
 import { sessions, SIDE } from './windows';
 import { frameEval } from '../frames';
 
@@ -46,7 +46,7 @@ export async function tearOff3Pane(ctx: Ctx): Promise<SceneResult> {
   const ids = await sessionIdsOfActiveTab(ctx);
   const sizes = (await ctx.main.panes()).map((p) => `${p.cols}x${p.rows}`);
   const before = await windowLabels();
-  await dragTab(ctx, index, { x: MAIN_BOUNDS.x + 400, y: MAIN_BOUNDS.y + MAIN_BOUNDS.height + 150 });
+  await dragTab(ctx, index, TEAR_OFF_DROP);
   const w = await c.step('a new window opens for the tab', () => waitNewWindow(before));
   if (!w) return c.result();
   await c.step('it has the tab\'s 3 panes', () => until(async () => (await w.panes()).length === 3, '3 panes', 15000, 100));
