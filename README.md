@@ -133,6 +133,23 @@ cd clients/python && pip install -e .
 
 `viewer`, `rogue`, `player` and `banner` also come in C, and `examples/README.md` explains all four (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
 
+## Opening a Window from a Shell
+
+`termpaper -w <command>` opens a new Termpaper window, the size of the one you typed it in, whose pane runs `<command>` in the same kind of shell, folder and environment, as if you had typed it at that shell's prompt; `termpaper -w` alone opens that shell. It works from a Termpaper pane or any other terminal, and starts Termpaper if none is running (that run opens only the windows asked for).
+
+| | Linux, macOS | Windows |
+|---|---|---|
+| `termpaper -w <command>` | Waits, and exits with the command's status. Ctrl+C here interrupts the command; Ctrl+Z stops the wait (the command goes on in its window) and `bg` / `fg` resume it, as for any job | Not available (Termpaper is a windowed program, which a console does not wait for): says so and exits 2 |
+| `termpaper -W <command>` | Returns at once; a waiter stays in the background and exits with the command's status | The same |
+
+Everything after `-w` or `-W` is the command: `termpaper -w ls -la --color`. One argument is a command line as it is (`termpaper -w 'make | less'`); several are each quoted for the shell (`termpaper -w ls "a b"`). Termpaper's own options go before it (`termpaper --profile ~/p -W top`).
+
+In the new pane, bash and zsh (Linux, macOS) start as they always do, with your startup files, and run the command under their job control: Ctrl+C, Ctrl+Z, `fg`, `bg` and `jobs` work there as at that prompt. When the command ends the shell exits with its status; stopped with Ctrl+Z, the shell stays, and exits at the first prompt after the job has ended. cmd.exe runs it with `/c`, PowerShell with `-EncodedCommand` (your profile loaded), other shells with `-c`. Then the pane does what any pane does when its program exits: exit 0 closes it (and its window, if it was the last pane), any other status keeps it with a notice.
+
+The shell is the one you ran `termpaper` from (its parent process, when that is a shell), else `$SHELL`, else Termpaper's default. On macOS put the binary on your `PATH` with a symlink (`ln -s /Applications/Termpaper.app/Contents/MacOS/termpaper /usr/local/bin/termpaper`); a wrapper script should `exec` it, or its parent is the script's `sh`. Inside Termpaper every pane has `TERMPAPER_WINDOW` (its window), so the new window opens a step down and right of it; elsewhere it copies the frontmost window where the OS tells (Windows, macOS, X11) and opens at the default size otherwise. `TERMPAPER_SPAWN_NO_START=1` makes it fail rather than start Termpaper.
+
+The request goes over a local channel only you can use: a Unix socket in a folder of your own (mode 0700, the socket 0600, `$XDG_RUNTIME_DIR/termpaper` or the macOS user temporary folder), or a named pipe that lets in your user only and no remote client; each side checks the other is your user. Nothing listens on the network, so no other user and no web page can reach it. An elevated Termpaper on Windows takes no requests. A run with `--profile` (every self-test) has a channel of its own, and a pane of it carries `TERMPAPER_PROFILE`, so `termpaper -w` there reaches that run, never your own Termpaper.
+
 ## Current Directory in Tab Tooltips
 
 Hovering over a tab shows the focused pane's shell, its title in full, and its current directory. Termpaper only knows the directory if the shell reports it, with OSC 7 (`file://host/path`) or OSC 9;9 (`path`), which Termpaper reads as each prompt is printed.
