@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const calls: { cmd: string; args?: Record<string, unknown> }[] = [];
 const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+  if (cmd === 'window_is_maximized') return false;
   calls.push({ cmd, args });
   if (cmd === 'run_id') return 42;
   return undefined;
@@ -17,7 +18,6 @@ vi.mock('@tauri-apps/api/window', () => ({
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     outerSize: async () => logical(800, 600),
-    isMaximized: async () => false,
   }),
   availableMonitors: async () => [],
   LogicalPosition: class {},

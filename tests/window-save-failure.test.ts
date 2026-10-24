@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 const invoke = vi.fn(async (cmd: string): Promise<unknown> => {
+  if (cmd === 'window_is_maximized') return false;
   if (cmd === 'create_session') return { session_id: 's1' };
   if (cmd === 'write_config') throw new Error('There is not enough space on the disk. (os error 112)');
   if (cmd === 'run_id') return 1;
@@ -17,7 +18,6 @@ vi.mock('@tauri-apps/api/window', () => ({
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     outerSize: async () => logical(800, 600),
-    isMaximized: async () => false,
   }),
   availableMonitors: async () => [],
   LogicalPosition: class {},

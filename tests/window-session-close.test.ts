@@ -5,6 +5,7 @@ const calls: { cmd: string; path?: string }[] = [];
 /** Each write_config waits until released, as a slow disk would. */
 const pendingWrites: (() => void)[] = [];
 const invoke = vi.fn((cmd: string, args?: { path?: string }) => {
+  if (cmd === 'window_is_maximized') return Promise.resolve(false);
   calls.push({ cmd, path: args?.path });
   if (cmd === 'write_config') return new Promise<void>((resolve) => pendingWrites.push(resolve));
   return Promise.resolve(undefined);
@@ -19,7 +20,6 @@ vi.mock('@tauri-apps/api/window', () => ({
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     outerSize: async () => logical(800, 600),
-    isMaximized: async () => false,
   }),
   availableMonitors: async () => [],
   LogicalPosition: class {},

@@ -1,4 +1,5 @@
 import { invoke } from './invoke';
+import { isDoubleClickOnDragRegion } from './drag-region';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
@@ -104,10 +105,21 @@ async function main() {
   // Window controls
   const win = getCurrentWindow();
 
+  // Through Termpaper's commands, not the window's: on macOS Tauri's own take the keyboard (window_is_maximized in lib.rs).
   const toggleMaximized = async () => {
-    if (await win.isMaximized()) await win.unmaximize();
-    else await win.maximize();
+    await invoke('window_set_maximized', { maximized: !(await invoke<boolean>('window_is_maximized')) });
   };
+
+  // A double-click on the title bar maximizes through toggleMaximized too: Tauri's drag region (its
+  // document listeners) would toggle it with the window's own calls. Dragging stays Tauri's.
+  for (const type of ['mousedown', 'mouseup'] as const) {
+    window.addEventListener(type, (e) => {
+      if (!isDoubleClickOnDragRegion(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (type === 'mousedown') toggleMaximized().catch(warnWith('window', 'maximize failed:'));
+    }, true);
+  }
 
   document.getElementById('btn-minimize')?.addEventListener('click', () => {
     win.minimize().catch(warnWith('window', 'minimize failed:'));

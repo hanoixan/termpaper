@@ -7,6 +7,7 @@ const calls: { cmd: string; args?: Record<string, unknown> }[] = [];
 const pendingWrites: { path: string; done: () => void }[] = [];
 let nextSession = 0;
 const invoke = vi.fn((cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
+  if (cmd === 'window_is_maximized') return Promise.resolve(false);
   calls.push({ cmd, args });
   if (cmd === 'create_session') return Promise.resolve({ session_id: `s${++nextSession}` });
   if (cmd === 'write_config') return new Promise<void>((done) => pendingWrites.push({ path: args!.path as string, done }));
@@ -24,7 +25,6 @@ vi.mock('@tauri-apps/api/window', () => ({
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     outerSize: async () => logical(800, 600),
-    isMaximized: async () => false,
   }),
   availableMonitors: async () => [],
   LogicalPosition: class {},

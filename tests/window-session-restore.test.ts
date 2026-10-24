@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const files: Record<string, string> = {};
 const invoke = vi.fn(async (cmd: string, args?: { path?: string; dir?: string }) => {
+  if (cmd === 'window_is_maximized') return false;
   if (cmd === 'list_config') return Object.keys(files).map((p) => p.replace(/^session\//, '').replace(/\.json$/, ''));
   if (cmd === 'read_config') return files[args!.path!] ?? null;
   if (cmd === 'delete_config') delete files[args!.path!];
@@ -17,10 +18,9 @@ vi.mock('@tauri-apps/api/window', () => ({
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     outerSize: async () => logical(800, 600),
-    isMaximized: async () => false,
     setSize: async () => {},
     setPosition: async () => {},
-    maximize: async () => {},
+    // No maximize, isMaximized or unmaximize: on macOS Tauri's own take the keyboard (window_is_maximized in lib.rs).
   }),
   availableMonitors: async () => [],
   LogicalPosition: class {},
@@ -70,6 +70,15 @@ describe('restoring saved windows', () => {
     // Not the saved window's id: what this window saves now must not overwrite it.
     expect(session.id).toBe('fresh-id');
     expect(files['session/newest.json']).toBeDefined();
+  });
+
+  it('maximizes a window saved maximized through window_set_maximized, never the window\'s own maximize', async () => {
+    const saved = JSON.parse(files['session/newest.json']);
+    saved.bounds = { x: 0, y: 0, width: 800, height: 600, maximized: true };
+    files['session/newest.json'] = JSON.stringify(saved);
+    const session = new WindowSession(tabs(async () => {}), 'fresh-id');
+    expect(await session.restoreAll()).toBe('restored');
+    expect(invoke).toHaveBeenCalledWith('window_set_maximized', { maximized: true });
   });
 
   it('takes the saved window\'s id once it is restored', async () => {

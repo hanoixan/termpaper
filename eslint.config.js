@@ -41,6 +41,9 @@ export default tseslint.config(
       'no-restricted-syntax': ['error', {
         selector: 'NewExpression[callee.name="WebviewWindow"]:not([arguments.1.callee.name="newWindowOptions"])',
         message: "Open windows with newWindowOptions (window-options.ts): every window needs the shared browser arguments, and a self-test run's must not take the focus.",
+      }, {
+        selector: 'CallExpression[callee.property.name=/^(isMaximized|maximize|unmaximize|toggleMaximize)$/][callee.object.type!="ThisExpression"]',
+        message: "Use the window_is_maximized and window_set_maximized commands: on macOS the window's own take the keyboard from the page until the next click (lib.rs, keeping_keyboard).",
       }],
     },
   },
