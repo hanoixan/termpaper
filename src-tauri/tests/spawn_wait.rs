@@ -99,6 +99,17 @@ struct Fixture {
     profile: PathBuf,
     /// The callers' folder and HOME.
     dir: PathBuf,
+    /// Everything the test made, removed at its end, with the channel's socket.
+    base: PathBuf,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        channel::channel(Some(&self.profile)).unwrap().remove();
+        if self.base.is_dir() && self.base.starts_with(std::env::temp_dir()) {
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
+    }
 }
 
 fn fixture(name: &str) -> Fixture {
@@ -118,7 +129,12 @@ fn fixture(name: &str) -> Fixture {
     });
     let listener = Listener::bind(&channel::channel(Some(&profile)).unwrap()).unwrap();
     serve(listener, app.clone());
-    Fixture { app, profile, dir }
+    Fixture {
+        app,
+        profile,
+        dir,
+        base,
+    }
 }
 
 impl Fixture {
@@ -402,4 +418,15 @@ fn a_caller_with_no_app_and_told_to_start_none_says_so() {
     assert_eq!(out.status.code(), Some(125));
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(said.contains("no Termpaper is running"), "{said}");
+}
+
+#[test]
+fn a_mistake_before_dash_w_is_said_not_taken_for_a_launch() {
+    let out = Command::new(EXE)
+        .args(["--no-such-flag", "-w", "true"])
+        .env("TERMPAPER_SPAWN_NO_START", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--no-such-flag"));
 }

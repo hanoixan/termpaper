@@ -716,7 +716,15 @@ fn typed<F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool>(f: F) -> F {
 pub fn run() {
     // Before anything loads conpty.dll (portable-pty, by bare name).
     let dll_search = harden_dll_search();
-    let launch_args = Args::parse_line(std::env::args_os()).unwrap_or_default();
+    let launch_args = match Args::parse_line(std::env::args_os()) {
+        Ok(args) => args,
+        // A caller's mistake (`termpaper --nope -w top`) is said, not taken for a plain launch.
+        Err(e) if std::env::args_os().any(|a| a == "-w" || a == "-W") => {
+            spawn::client::say(e.render().to_string().trim_end());
+            std::process::exit(if e.use_stderr() { 2 } else { 0 });
+        }
+        Err(_) => Args::default(),
+    };
     // termpaper -w / -W: the caller's side, which opens no window of its own.
     if let Some(spawn) = launch_args.spawn() {
         std::process::exit(spawn::client::run(&launch_args, spawn));

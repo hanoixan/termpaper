@@ -192,6 +192,12 @@ mod tests {
         interrupts: Arc<AtomicUsize>,
     }
 
+    impl Drop for Setup {
+        fn drop(&mut self) {
+            self.channel.remove();
+        }
+    }
+
     fn serve_fake(name: &str, mode: &'static str) -> Setup {
         let profile =
             std::env::temp_dir().join(format!("termpaper-server-{name}-{}", std::process::id()));

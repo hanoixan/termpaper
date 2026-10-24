@@ -24,6 +24,20 @@ pub struct Channel {
     pub address: PathBuf,
 }
 
+impl Channel {
+    /// Removes the socket a listener left (Linux, macOS; a pipe goes with its handles): for a
+    /// channel of a test's own, at its end.
+    pub fn remove(&self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileTypeExt;
+            if std::fs::symlink_metadata(&self.address).is_ok_and(|m| m.file_type().is_socket()) {
+                let _ = std::fs::remove_file(&self.address);
+            }
+        }
+    }
+}
+
 /// A short, fixed-length name for a profile folder (its absolute path, hashed: FNV-1a, 64 bits).
 pub fn profile_key(profile: &Path) -> String {
     let absolute = std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf());
@@ -726,10 +740,26 @@ mod tests {
     }
 
     /// A channel of a test's own (a profile no app has).
-    fn test_channel(name: &str) -> Channel {
+    fn test_channel(name: &str) -> Gone {
         let profile =
             std::env::temp_dir().join(format!("termpaper-channel-{name}-{}", std::process::id()));
-        channel(Some(&profile)).unwrap()
+        Gone(channel(Some(&profile)).unwrap())
+    }
+
+    /// A test's channel, its socket removed at the end.
+    struct Gone(Channel);
+
+    impl std::ops::Deref for Gone {
+        type Target = Channel;
+        fn deref(&self) -> &Channel {
+            &self.0
+        }
+    }
+
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            self.0.remove();
+        }
     }
 
     #[test]

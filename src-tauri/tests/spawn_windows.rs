@@ -29,6 +29,17 @@ fn dash_w_is_refused_saying_why() {
     );
 }
 
+#[test]
+fn a_mistake_before_dash_big_w_is_said_not_taken_for_a_launch() {
+    let out = Command::new(EXE)
+        .args(["--no-such-flag", "-W", "dir"])
+        .env("TERMPAPER_SPAWN_NO_START", "1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--no-such-flag"));
+}
+
 /// Runs `request`'s pane as the app would, in a pseudo console; its exit code and what it showed.
 fn run_pane(request: &Request) -> (Option<u32>, String) {
     let l = launch::launch(request, "cmd.exe", None);

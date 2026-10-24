@@ -291,7 +291,7 @@ pub fn app_command(exe: &Path, profile: Option<&Path>) -> std::process::Command 
 
 /// Writes `message` where the caller sees it: stderr, or on Windows, where a windowed program has
 /// none, the console of the process that started this one.
-fn say(message: &str) {
+pub fn say(message: &str) {
     #[cfg(windows)]
     {
         extern "system" {
