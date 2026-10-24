@@ -603,8 +603,18 @@ mod windows {
         Caller,
     }
 
-    /// The test knob that names another server program a caller may trust.
+    /// The test knob that names another server program a caller may trust: read by debug builds
+    /// only (the integration tests'), never by a release Termpaper (`trusted_server`).
     pub const TRUST_SERVER: &str = "TERMPAPER_SPAWN_TRUST_SERVER";
+
+    /// The other server program `TRUST_SERVER` names, in a debug build; in a release one, none.
+    pub fn trusted_server(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+        if cfg!(debug_assertions) {
+            value.map(PathBuf::from)
+        } else {
+            None
+        }
+    }
 
     fn same_file(a: &Path, b: &Path) -> bool {
         let norm = |p: &Path| {
@@ -681,7 +691,7 @@ mod windows {
             )
         })?;
         let own = std::env::current_exe()?;
-        let trust = std::env::var_os(TRUST_SERVER).map(PathBuf::from);
+        let trust = trusted_server(std::env::var_os(TRUST_SERVER));
         let why = refusal(&peer, &current_user()?)
             .or_else(|| image_refusal(&peer.image, expect, &own, trust.as_deref()));
         match why {
@@ -1115,6 +1125,18 @@ pub(crate) mod tests {
             .mode();
         assert_eq!(dir & 0o777, 0o700);
         let _ = std::fs::remove_file(&ch.address);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn only_a_debug_build_reads_the_trust_knob() {
+        let named = trusted_server(Some(r"C:\test\server.exe".into()));
+        if cfg!(debug_assertions) {
+            assert_eq!(named, Some(PathBuf::from(r"C:\test\server.exe")));
+        } else {
+            assert_eq!(named, None, "a release Termpaper never reads it");
+        }
+        assert_eq!(trusted_server(None), None);
     }
 
     #[test]
