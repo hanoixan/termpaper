@@ -149,6 +149,37 @@ impl Spawner for Recorder {
 }
 
 #[test]
+fn a_server_that_is_not_termpaper_gets_nothing() {
+    // The test's own server, untrusted: the caller refuses it before sending its request.
+    let profile = std::env::temp_dir().join(format!(
+        "termpaper-spawn-win-untrusted-{}",
+        std::process::id()
+    ));
+    let (tx, rx) = mpsc::channel();
+    serve(
+        Listener::bind(&channel::channel(Some(&profile)).unwrap()).unwrap(),
+        Arc::new(Recorder(Mutex::new(tx))),
+    );
+    let out = Command::new(EXE)
+        .args(["-W", "dir"])
+        .env("TERMPAPER_PROFILE", &profile)
+        .env("TERMPAPER_SPAWN_NO_START", "1")
+        .env_remove("TERMPAPER_SPAWN_TRUST_SERVER")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(125));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("another program holds"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        rx.recv_timeout(Duration::from_millis(500)).is_err(),
+        "no request reached it"
+    );
+}
+
+#[test]
 fn dash_big_w_holds_none_of_the_callers_pipes() {
     // `for /f %a in ('termpaper -W ...')` returns at once: the waiter inherits no handle but its pipe.
     let profile =
@@ -162,6 +193,11 @@ fn dash_big_w_holds_none_of_the_callers_pipes() {
         .args(["-W", "ping", "-n", "30", "127.0.0.1"])
         .env("TERMPAPER_PROFILE", &profile)
         .env("TERMPAPER_SPAWN_NO_START", "1")
+        // The test's own server is not Termpaper: trusted by name.
+        .env(
+            "TERMPAPER_SPAWN_TRUST_SERVER",
+            std::env::current_exe().unwrap(),
+        )
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -194,6 +230,10 @@ fn dash_big_w_asks_the_app_and_returns_at_once() {
         .current_dir(std::env::temp_dir())
         .env("TERMPAPER_PROFILE", &profile)
         .env("TERMPAPER_SPAWN_NO_START", "1")
+        .env(
+            "TERMPAPER_SPAWN_TRUST_SERVER",
+            std::env::current_exe().unwrap(),
+        )
         .env("TP_PROBE", "from-the-caller")
         .status()
         .unwrap();

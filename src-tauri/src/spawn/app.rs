@@ -8,7 +8,7 @@ use crate::spawn::protocol::Request;
 use crate::spawn::server::{ExitNotice, Spawned, Spawner};
 use crate::spawn::termenv;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 /// The variables a pane's shell gets: Termpaper's terminal (`termenv::own`), its pane, its window
@@ -25,6 +25,10 @@ pub fn pane_variables(pane_id: Option<String>, window: &str) -> Vec<(String, Str
             "TERMPAPER_PROFILE".into(),
             profile.to_string_lossy().into_owned(),
         ));
+    }
+    // A self-test's termpaper -w never starts an app of its own (it would take the focus).
+    if crate::self_test::self_test_run() {
+        env.push((crate::spawn::client::NO_START.into(), "1".into()));
     }
     env
 }
@@ -129,10 +133,12 @@ impl Spawns {
 /// caller's environment (less another terminal's variables, Termpaper's own and the self-test's),
 /// and `set` on top.
 pub fn pane(
+    app: &tauri::AppHandle,
     request: &Request,
     set: Vec<(String, String)>,
 ) -> Result<(crate::pty::PtySession, Box<dyn std::io::Read + Send>), Box<dyn std::error::Error>> {
-    let launch = launch::launch(request, &crate::shell::detect_shell(), scripts());
+    let scripts = scripts(app);
+    let launch = launch::launch(request, &crate::shell::detect_shell(), scripts.as_ref());
     let mut request = request.clone();
     request
         .env
@@ -144,27 +150,33 @@ pub fn pane(
     crate::pty::spawn(launch::command(&request, &launch, &env), 24, 80)
 }
 
-static SCRIPTS: OnceLock<Option<launch::Scripts>> = OnceLock::new();
+#[cfg(unix)]
+static WRITING_SCRIPTS: Mutex<()> = Mutex::new(());
 
-/// bash's and zsh's startup files for `-w` panes, written once a run (none on Windows, where none
-/// runs them): two panes starting at once never write them together.
-pub fn scripts() -> Option<&'static launch::Scripts> {
-    SCRIPTS
-        .get_or_init(|| {
-            #[cfg(windows)]
-            return None;
-            #[cfg(unix)]
-            match crate::spawn::channel::runtime_dir()
-                .and_then(|d| launch::install_scripts(&d.join("shell")))
-            {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    crate::applog::log(&format!("spawn: no startup files for bash and zsh: {e}"));
-                    None
-                }
+/// bash's and zsh's startup files for `-w` panes (none on Windows, where none runs them), in the
+/// app's own data folder (`shell/`, private), never a temporary one the system cleans: checked at
+/// every pane (there, the user's, and as written) and written again if not, one pane at a time.
+pub fn scripts(app: &tauri::AppHandle) -> Option<launch::Scripts> {
+    #[cfg(windows)]
+    {
+        let _ = app;
+        None
+    }
+    #[cfg(unix)]
+    {
+        let _one_at_a_time = crate::session::lock(&WRITING_SCRIPTS);
+        let dir = crate::config::data_dir(app).map_err(|e| std::io::Error::other(e.to_string()));
+        match dir.and_then(|d| {
+            std::fs::create_dir_all(&d)?;
+            launch::install_scripts(&d.join("shell"))
+        }) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                crate::applog::log(&format!("spawn: no startup files for bash and zsh: {e}"));
+                None
             }
-        })
-        .as_ref()
+        }
+    }
 }
 
 /// Listens on this run's channel (the profile's, else the user's), answering with windows.
@@ -180,8 +192,9 @@ pub fn listen(app: &tauri::AppHandle) {
                 channel.address.display()
             ));
             // Written before the first request, off the UI thread.
-            std::thread::spawn(|| {
-                scripts();
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                scripts(&handle);
             });
             crate::spawn::server::serve(listener, Arc::new(AppSpawner { app: app.clone() }));
         }
@@ -622,7 +635,7 @@ mod tests {
     #[test]
     fn a_pane_says_it_is_termpaper_and_knows_its_window() {
         let env = pane_variables(None, "w");
-        assert!(env.contains(&("TERM".into(), "xterm-256color".into())));
+        assert!(env.contains(&("TERM_PROGRAM".into(), "Termpaper".into())));
         assert!(env.contains(&("TERMPAPER_WINDOW".into(), "w".into())));
     }
 

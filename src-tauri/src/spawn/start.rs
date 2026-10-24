@@ -3,28 +3,93 @@
 //! goes nowhere), none of another terminal's variables or Termpaper's pane ones
 //! (`termenv::not_inherited`), and, for the app, the user's home as its folder (never the caller's,
 //! which it would keep from being unmounted).
+//!
+//! The app gets the environment a normal launch would have given it, as far as the platform allows,
+//! not the caller's (whose environment only the request's pane gets, from the request): on macOS it
+//! is started through LaunchServices (`open -a` on its bundle), as the Dock starts it; on Windows
+//! with the user's default environment (`CreateEnvironmentBlock`); on Linux with the systemd user
+//! manager's (`systemctl --user show-environment`), plus the caller's display and session
+//! variables it lacks. Linux without a systemd user manager has no such environment to ask for:
+//! the app then keeps the caller's, less `termenv::not_inherited`.
 
 use crate::spawn::termenv;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The app a caller starts: its program, arguments, folder, and the variables it does not get.
+/// An environment: names and values, in order.
+pub type Env = Vec<(OsString, OsString)>;
+
+/// The app a caller starts: its program, arguments, folder and whole environment, or the bundle
+/// LaunchServices starts (macOS), which then gives it the login environment itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppLaunch {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub cwd: Option<PathBuf>,
-    pub removed: Vec<OsString>,
+    pub env: Env,
+    pub bundle: Option<PathBuf>,
+}
+
+/// Variables the started app takes from the caller whatever its environment: where the caller
+/// looks for the app's channel (so both find the same one).
+const CHANNEL_VARIABLES: &[&str] = &["HOME", "XDG_RUNTIME_DIR", "TERMPAPER_RUNTIME_DIR"];
+
+/// Variables a GUI app needs on Linux that a systemd user environment may lack: taken from the
+/// caller when it does.
+const DISPLAY_VARIABLES: &[&str] = &[
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
+    "WSL_DISTRO_NAME",
+    "WSL_INTEROP",
+    "WSLENV",
+    "PULSE_SERVER",
+    "USER",
+    "LOGNAME",
+];
+
+/// The started app's environment: `session` (a normal launch's) when there is one, with the
+/// caller's channel variables and the display ones it lacks; else the caller's. Never another
+/// terminal's variables or Termpaper's pane ones.
+pub fn app_environment(caller: Env, session: Option<Env>) -> Env {
+    let same = |a: &OsString, b: &str| {
+        if cfg!(windows) {
+            a.to_string_lossy().eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    let of = |env: &Env, name: &str| env.iter().find(|(k, _)| same(k, name)).cloned();
+    let mut env = match session {
+        None => caller.clone(),
+        Some(mut base) => {
+            for name in CHANNEL_VARIABLES {
+                base.retain(|(k, _)| !same(k, name));
+                base.extend(of(&caller, name));
+            }
+            for name in DISPLAY_VARIABLES {
+                if of(&base, name).is_none() {
+                    base.extend(of(&caller, name));
+                }
+            }
+            base
+        }
+    };
+    env.retain(|(k, _)| !termenv::not_inherited(&k.to_string_lossy()));
+    env
 }
 
 /// The app this starts when none runs: opening only the window asked for (`--spawn-server`), in
-/// the user's home, without the variables of `env` that are not inherited.
+/// the user's home, with `env` (`app_environment`); on macOS through its bundle, if it has one.
 pub fn app_launch(
     exe: &Path,
     profile: Option<&Path>,
     home: Option<PathBuf>,
-    env: impl Iterator<Item = OsString>,
+    env: Env,
 ) -> AppLaunch {
     let mut args = vec![OsString::from("--spawn-server")];
     if let Some(p) = profile {
@@ -35,10 +100,60 @@ pub fn app_launch(
         program: exe.to_path_buf(),
         args,
         cwd: home.filter(|h| h.is_absolute()),
-        removed: env
-            .filter(|k| termenv::not_inherited(&k.to_string_lossy()))
-            .collect(),
+        env,
+        bundle: if cfg!(target_os = "macos") {
+            bundle_of(exe)
+        } else {
+            None
+        },
     }
+}
+
+/// The `.app` bundle `exe` runs from (`X.app/Contents/MacOS/x`), if any.
+pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    let ok = macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && bundle.extension()? == "app";
+    ok.then(|| bundle.to_path_buf())
+}
+
+/// The environment a normal launch of the app would have had, where the platform tells (see the
+/// module's comment); None where it does not (macOS: LaunchServices gives it).
+pub fn session_environment() -> Option<Env> {
+    #[cfg(windows)]
+    return windows::default_environment();
+    #[cfg(target_os = "linux")]
+    return systemd_environment();
+    #[cfg(not(any(windows, target_os = "linux")))]
+    return None;
+}
+
+/// The systemd user manager's environment (`systemctl --user show-environment`), if there is one.
+#[cfg(target_os = "linux")]
+fn systemd_environment() -> Option<Env> {
+    let out = std::process::Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let env = parse_systemd_environment(&String::from_utf8_lossy(&out.stdout));
+    (!env.is_empty()).then_some(env)
+}
+
+/// `systemctl show-environment`'s lines (`NAME=value`); a value it escaped (`$'...'`) is left out.
+pub fn parse_systemd_environment(text: &str) -> Env {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(k, v)| !k.is_empty() && !v.starts_with("$'"))
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+        .collect()
 }
 
 /// The user's home folder.
@@ -47,8 +162,9 @@ pub fn home() -> Option<PathBuf> {
     std::env::var_os(var).map(PathBuf::from)
 }
 
-/// A process this started: whether it has exited, and stopping it.
-pub struct Started(Inner);
+/// A process this started: whether it has exited, and stopping it. One LaunchServices started is
+/// not this one's child (`open` exits at once): it is never taken to have exited.
+pub struct Started(Inner, bool);
 
 #[cfg(unix)]
 type Inner = std::process::Child;
@@ -57,6 +173,9 @@ type Inner = windows::Process;
 
 impl Started {
     pub fn exited(&mut self) -> bool {
+        if self.1 {
+            return false;
+        }
         #[cfg(unix)]
         return matches!(self.0.try_wait(), Ok(Some(_)));
         #[cfg(windows)]
@@ -78,14 +197,25 @@ impl Started {
 #[cfg(unix)]
 pub fn start_app(app: &AppLaunch) -> io::Result<Started> {
     use std::os::unix::process::CommandExt;
+    if let Some(bundle) = &app.bundle {
+        // As the Dock starts it: the login environment, not this terminal's.
+        let mut open = std::process::Command::new("/usr/bin/open");
+        open.arg("-a")
+            .arg(bundle)
+            .arg("--args")
+            .args(&app.args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        return open.spawn().map(|c| Started(c, true));
+    }
     let mut cmd = std::process::Command::new(&app.program);
     cmd.args(&app.args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    for k in &app.removed {
-        cmd.env_remove(k);
-    }
+        .stderr(std::process::Stdio::null())
+        .env_clear()
+        .envs(app.env.iter().map(|(k, v)| (k, v)));
     if let Some(dir) = &app.cwd {
         cmd.current_dir(dir);
     }
@@ -101,7 +231,7 @@ pub fn start_app(app: &AppLaunch) -> io::Result<Started> {
             Ok(())
         });
     }
-    cmd.spawn().map(Started)
+    cmd.spawn().map(|c| Started(c, false))
 }
 
 /// How many descriptors to go through (the soft limit, at most 65536).
@@ -126,7 +256,7 @@ pub fn close_others(keep: libc::c_int) {
 }
 
 #[cfg(windows)]
-pub use windows::{quote_arg, start_app, start_waiter};
+pub use windows::{environment_block, quote_arg, start_app, start_waiter};
 
 #[cfg(windows)]
 mod windows {
@@ -271,14 +401,13 @@ mod windows {
         line
     }
 
-    /// This process's environment less `removed`, as CreateProcessW takes one.
-    fn environment(removed: &[OsString]) -> Vec<u16> {
-        let gone = |k: &OsString| removed.iter().any(|r| r.eq_ignore_ascii_case(k));
+    /// `env` as CreateProcessW takes one: sorted by name, case-insensitively, as it expects (the
+    /// per-drive `=C:` entries first).
+    pub fn environment_block(env: &Env) -> Vec<u16> {
+        let mut env = env.clone();
+        env.sort_by_key(|(k, _)| k.to_string_lossy().to_uppercase());
         let mut block = Vec::new();
-        for (k, v) in std::env::vars_os() {
-            if gone(&k) {
-                continue;
-            }
+        for (k, v) in env {
             block.extend(k.encode_wide());
             block.push(b'=' as u16);
             block.extend(v.encode_wide());
@@ -298,11 +427,11 @@ mod windows {
         program: &Path,
         args: &[OsString],
         cwd: Option<&Path>,
-        removed: &[OsString],
+        env: &Env,
         inherit: &[Handle],
     ) -> io::Result<Process> {
         let mut line = command_line(program, args);
-        let env = environment(removed);
+        let env = environment_block(env);
         let cwd = cwd.map(wide);
         let mut info = StartupInfoEx {
             info: unsafe { std::mem::zeroed() },
@@ -375,14 +504,64 @@ mod windows {
     }
 
     pub fn start_app(app: &AppLaunch) -> io::Result<Started> {
-        start(
-            &app.program,
-            &app.args,
-            app.cwd.as_deref(),
-            &app.removed,
-            &[],
-        )
-        .map(Started)
+        start(&app.program, &app.args, app.cwd.as_deref(), &app.env, &[]).map(|p| Started(p, false))
+    }
+
+    #[link(name = "userenv")]
+    extern "system" {
+        fn CreateEnvironmentBlock(env: *mut *mut u16, token: Handle, inherit: i32) -> i32;
+        fn DestroyEnvironmentBlock(env: *mut u16) -> i32;
+    }
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> Handle;
+    }
+
+    /// The user's default environment, as Explorer starts programs with (none of this process's).
+    pub fn default_environment() -> Option<Env> {
+        use std::os::windows::ffi::OsStringExt;
+        const TOKEN_QUERY: u32 = 0x0008;
+        const TOKEN_DUPLICATE: u32 = 0x0002;
+        const TOKEN_IMPERSONATE: u32 = 0x0004;
+        let mut token = 0;
+        let access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE;
+        if unsafe { OpenProcessToken(GetCurrentProcess(), access, &mut token) } == 0 {
+            return None;
+        }
+        let mut block: *mut u16 = std::ptr::null_mut();
+        let ok = unsafe { CreateEnvironmentBlock(&mut block, token, 0) } != 0;
+        unsafe { CloseHandle(token) };
+        if !ok || block.is_null() {
+            return None;
+        }
+        let mut env = Env::new();
+        let mut at = 0usize;
+        loop {
+            let len = (0..)
+                .take_while(|&i| unsafe { *block.add(at + i) } != 0)
+                .count();
+            if len == 0 {
+                break;
+            }
+            let entry = unsafe { std::slice::from_raw_parts(block.add(at), len) };
+            // A name may start with '=' (=C:): the first '=' after its first character splits it.
+            if let Some(eq) = entry.iter().skip(1).position(|&c| c == b'=' as u16) {
+                let eq = eq + 1;
+                env.push((
+                    OsString::from_wide(&entry[..eq]),
+                    OsString::from_wide(&entry[eq + 1..]),
+                ));
+            }
+            at += len + 1;
+        }
+        unsafe { DestroyEnvironmentBlock(block) };
+        Some(env)
     }
 
     /// Starts the `-W` waiter (`exe --spawn-waiter <handle>`), inheriting `pipe` and nothing else.
@@ -394,11 +573,10 @@ mod windows {
             OsString::from("--spawn-waiter"),
             OsString::from(pipe.to_string()),
         ];
-        let removed: Vec<OsString> = std::env::vars_os()
-            .map(|(k, _)| k)
-            .filter(|k| termenv::not_inherited(&k.to_string_lossy()))
+        let env: Env = std::env::vars_os()
+            .filter(|(k, _)| !termenv::not_inherited(&k.to_string_lossy()))
             .collect();
-        let started = start(exe, &args, super::home().as_deref(), &removed, &[pipe]);
+        let started = start(exe, &args, super::home().as_deref(), &env, &[pipe]);
         unsafe { SetHandleInformation(pipe, HANDLE_FLAG_INHERIT, 0) };
         started.map(drop)
     }
@@ -408,36 +586,126 @@ mod windows {
 mod tests {
     use super::*;
 
+    fn env(pairs: &[(&str, &str)]) -> Env {
+        pairs
+            .iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+            .collect()
+    }
+
     #[test]
     fn a_started_app_opens_only_the_window_asked_for_in_the_users_home() {
-        let env = ["PATH", "TERM", "TMUX", "TERMPAPER_PANE_ID", "HOME"].map(OsString::from);
+        let home = PathBuf::from(if cfg!(windows) {
+            r"C:\Users\u"
+        } else {
+            "/home/u"
+        });
         let app = app_launch(
             Path::new("/opt/termpaper"),
             Some(Path::new("/p")),
-            Some(PathBuf::from(if cfg!(windows) {
-                r"C:\Users\u"
-            } else {
-                "/home/u"
-            })),
-            env.into_iter(),
+            Some(home),
+            env(&[("PATH", "/bin")]),
         );
         assert_eq!(
             app.args,
             ["--spawn-server", "--profile", "/p"].map(OsString::from)
         );
-        assert_eq!(
-            app.removed,
-            ["TERM", "TMUX", "TERMPAPER_PANE_ID"].map(OsString::from)
-        );
         assert!(app.cwd.is_some());
+        assert_eq!(app.bundle, None, "a bare binary is started as it is");
         let plain = app_launch(
             Path::new("/opt/termpaper"),
             None,
             Some("relative".into()),
-            std::iter::empty(),
+            Env::new(),
         );
         assert_eq!(plain.args.len(), 1);
         assert_eq!(plain.cwd, None, "a relative home is none");
+    }
+
+    #[test]
+    fn a_bundles_binary_is_known() {
+        assert_eq!(
+            bundle_of(Path::new(
+                "/Applications/Termpaper.app/Contents/MacOS/termpaper"
+            )),
+            Some(PathBuf::from("/Applications/Termpaper.app"))
+        );
+        assert_eq!(bundle_of(Path::new("/repo/target/release/termpaper")), None);
+    }
+
+    #[test]
+    fn the_app_gets_a_normal_launchs_environment_not_the_callers() {
+        let caller = env(&[
+            ("PATH", "/venv/bin:/bin"),
+            ("AWS_SECRET_ACCESS_KEY", "secret"),
+            ("HOME", "/home/u"),
+            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+            ("DISPLAY", ":0"),
+            ("TMUX", "/tmp/tmux"),
+        ]);
+        let session = env(&[
+            ("PATH", "/usr/bin:/bin"),
+            ("LANG", "C.UTF-8"),
+            ("XDG_RUNTIME_DIR", "/elsewhere"),
+        ]);
+        let got = app_environment(caller.clone(), Some(session));
+        let get = |k: &str| {
+            got.iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.to_string_lossy().into_owned())
+        };
+        assert_eq!(get("PATH").as_deref(), Some("/usr/bin:/bin"));
+        assert_eq!(
+            get("AWS_SECRET_ACCESS_KEY"),
+            None,
+            "the caller's secrets stay with its pane"
+        );
+        assert_eq!(
+            get("XDG_RUNTIME_DIR").as_deref(),
+            Some("/run/user/1000"),
+            "the caller's channel"
+        );
+        assert_eq!(
+            get("DISPLAY").as_deref(),
+            Some(":0"),
+            "a display the session lacks"
+        );
+        assert_eq!(get("LANG").as_deref(), Some("C.UTF-8"));
+        // With no session environment to ask for, the caller's, less another terminal's.
+        let kept = app_environment(caller, None);
+        assert!(kept.iter().any(|(k, _)| k == "AWS_SECRET_ACCESS_KEY"));
+        assert!(!kept.iter().any(|(k, _)| k == "TMUX"));
+    }
+
+    #[test]
+    fn systemds_environment_is_read_and_its_escaped_values_left_out() {
+        let got = parse_systemd_environment("PATH=/usr/bin\nLANG=C\nODD=$'a\\nb'\n=x\n");
+        assert_eq!(got, env(&[("PATH", "/usr/bin"), ("LANG", "C")]));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_users_default_environment_is_not_this_processs() {
+        let default = session_environment().expect("a default environment");
+        assert!(default
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("USERPROFILE")));
+        // Cargo's own variables are this process's, never the user's default.
+        assert!(!default.iter().any(|(k, _)| k == "CARGO_PKG_NAME"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn the_windows_environment_block_is_sorted_without_case() {
+        let block = environment_block(&env(&[
+            ("b", "1"),
+            ("=C:", "C:\\"),
+            ("A", "2"),
+            ("Path", "p"),
+        ]));
+        let text = String::from_utf16_lossy(&block);
+        let names: Vec<&str> = text.split('\0').filter(|e| !e.is_empty()).collect();
+        assert_eq!(names, ["=C:=C:\\", "A=2", "b=1", "Path=p"]);
     }
 
     #[test]

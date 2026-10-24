@@ -61,17 +61,21 @@ pub fn not_inherited(name: &str) -> bool {
         || PANE_VARIABLES.contains(&name)
 }
 
-/// What every pane says of its terminal: xterm.js, 256 colours and 24-bit colour, Termpaper.
+/// What every pane says of its terminal: 24-bit colour, Termpaper, and off Windows xterm.js's
+/// `TERM`. Windows sets none (as Windows Terminal does): native programs there take a set `TERM`
+/// for an MSYS or Cygwin terminal.
 pub fn own() -> Vec<(String, String)> {
-    [
-        ("TERM", "xterm-256color"),
+    let mut own = vec![
         ("COLORTERM", "truecolor"),
         ("TERM_PROGRAM", "Termpaper"),
         ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
-    ]
-    .iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect()
+    ];
+    if !cfg!(windows) {
+        own.insert(0, ("TERM", "xterm-256color"));
+    }
+    own.iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -141,7 +145,18 @@ mod tests {
     #[test]
     fn a_pane_says_it_is_termpaper() {
         let own = own();
-        assert!(own.contains(&("TERM".into(), "xterm-256color".into())));
+        let term = own
+            .iter()
+            .find(|(k, _)| k == "TERM")
+            .map(|(_, v)| v.as_str());
+        assert_eq!(
+            term,
+            if cfg!(windows) {
+                None
+            } else {
+                Some("xterm-256color")
+            }
+        );
         assert!(own.contains(&("COLORTERM".into(), "truecolor".into())));
         assert!(own.contains(&("TERM_PROGRAM".into(), "Termpaper".into())));
         assert!(

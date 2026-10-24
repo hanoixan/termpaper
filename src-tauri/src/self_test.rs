@@ -117,6 +117,18 @@ pub fn set_profile(profile: PathBuf) {
     let _ = PROFILE.set(profile);
 }
 
+static SELF_TEST_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This run is a --self-test one (set once, at start).
+pub fn mark_self_test_run() {
+    SELF_TEST_RUN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether this run is a --self-test one.
+pub fn self_test_run() -> bool {
+    SELF_TEST_RUN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// The run's profile, if it has one (a self-test run always does).
 pub fn profile() -> Option<&'static Path> {
     PROFILE.get().map(PathBuf::as_path)

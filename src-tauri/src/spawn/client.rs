@@ -36,6 +36,9 @@ pub const NO_START: &str = "TERMPAPER_SPAWN_NO_START";
 /// How long a started app has to start listening.
 const START_WAIT: Duration = Duration::from_secs(30);
 
+/// How long the channel is still tried after the started app exited (handing its launch over).
+const HANDED_OVER: Duration = Duration::from_secs(10);
+
 pub const WINDOWS_NO_WAIT: &str =
     "termpaper: -w (wait for the command) is not available on Windows: \
 there, Termpaper is a windowed program that a console does not wait for. Use -W, which opens the \
@@ -136,15 +139,31 @@ pub fn request(spawn: &Spawn) -> (Request, Vec<String>) {
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 static INTERRUPTS: Mutex<Option<Conn>> = Mutex::new(None);
 
-/// From now on, Ctrl+C is the request's, not this process's: before the request is out it cancels
-/// (`CANCELLED`); after, it goes to the app, which cancels a pane not yet running or types it into
-/// one that is.
+/// How long after a Ctrl+C this waits for the pane's exit before it ends anyway (a command that
+/// ignores Ctrl+C, or an app that does not answer).
+pub const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
+
+static PRESSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// From now on, Ctrl+C is the request's: before the request is out it cancels (`CANCELLED`);
+/// after, it goes to the app, which cancels a pane not yet running or types it into one that is.
+/// Either way this process ends promptly: with the pane's status if it comes within
+/// `INTERRUPT_GRACE`, else 130; at once on a second Ctrl+C.
 fn take_interrupts() {
     let _ = ctrlc::set_handler(|| {
         CANCELLED.store(true, Ordering::SeqCst);
-        if let Some(out) = crate::session::lock(&INTERRUPTS).as_mut() {
-            let _ = protocol::write_message(out, &ToApp::Interrupt);
+        if let Ok(mut out) = INTERRUPTS.try_lock() {
+            if let Some(out) = out.as_mut() {
+                let _ = protocol::write_message(out, &ToApp::Interrupt);
+            }
         }
+        if PRESSES.fetch_add(1, Ordering::SeqCst) > 0 {
+            std::process::exit(EXIT_CANCELLED);
+        }
+        std::thread::spawn(|| {
+            std::thread::sleep(INTERRUPT_GRACE);
+            std::process::exit(EXIT_CANCELLED);
+        });
     });
 }
 
@@ -159,6 +178,16 @@ fn try_run(args: &Args, spawn: &Spawn) -> Result<i32, String> {
             "termpaper: not passed on (not UTF-8): {}",
             dropped.join(", ")
         ));
+    }
+    // An elevated caller's token is closed to the user's (unelevated) app, which would refuse it.
+    #[cfg(windows)]
+    if channel::elevated() {
+        return Err(
+            "an elevated termpaper cannot ask Termpaper for a window (it runs \
+            unelevated, and takes no requests from an elevated program): run this from an \
+            unelevated prompt"
+                .into(),
+        );
     }
     let channel = channel::channel(profile.as_deref())
         .map_err(|e| format!("no channel to Termpaper: {e}"))?;
@@ -254,8 +283,8 @@ fn detach(mut reader: BufReader<Conn>, writer: Conn) -> Result<i32, String> {
         0 => {
             // The waiter: in a session of its own, off the caller's terminal, holding nothing of
             // the caller's but its connection.
+            // INTERRUPTS is left as it is: its lock may have been held by another thread at the fork.
             drop(writer);
-            crate::session::lock(&INTERRUPTS).take();
             unsafe {
                 libc::setsid();
                 let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
@@ -319,24 +348,14 @@ fn connect_or_start(channel: &Channel, profile: Option<&Path>) -> Result<Option<
             "no Termpaper is running, and {NO_START} says to start none"
         ));
     }
-    #[cfg(windows)]
-    if channel::elevated() {
-        return Err(
-            "no Termpaper is running, and an elevated termpaper cannot start one for you \
-            (it would run elevated, and take no requests): start Termpaper, or run this from an \
-            unelevated prompt"
-                .into(),
-        );
-    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let app = start::app_launch(
-        &exe,
-        profile,
-        start::home(),
-        std::env::vars_os().map(|(k, _)| k),
-    );
+    let env = start::app_environment(std::env::vars_os().collect(), start::session_environment());
+    let app = start::app_launch(&exe, profile, start::home(), env);
     let mut started = start::start_app(&app).map_err(|e| format!("cannot start Termpaper: {e}"))?;
     let deadline = Instant::now() + START_WAIT;
+    // The started app exited: it may have handed this launch to another app that is still starting
+    // (two callers at once, or the user's own launch), which is given `HANDED_OVER` to listen.
+    let mut exited_at: Option<Instant> = None;
     loop {
         std::thread::sleep(Duration::from_millis(100));
         if CANCELLED.load(Ordering::SeqCst) {
@@ -347,10 +366,13 @@ fn connect_or_start(channel: &Channel, profile: Option<&Path>) -> Result<Option<
         match channel::connect(channel) {
             Ok(conn) => return Ok(Some(conn)),
             Err(e) if channel::nobody_listens(&e) => {
-                if started.exited() {
+                if exited_at.is_none() && started.exited() {
+                    exited_at = Some(Instant::now());
+                }
+                if exited_at.is_some_and(|t| t.elapsed() >= HANDED_OVER) {
                     return Err(
-                        "Termpaper started, but exited at once: another Termpaper (an \
-                        older one, with no channel for termpaper -w?) may be running"
+                        "Termpaper started, but exited at once, and nothing listens: another \
+                        Termpaper (an older one, with no channel for termpaper -w?) may be running"
                             .into(),
                     );
                 }

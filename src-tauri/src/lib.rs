@@ -177,8 +177,9 @@ async fn create_session(
     let request = pending.as_ref().map(|p| p.request.clone());
     let notice = request.as_ref().and_then(|r| r.note.clone());
 
+    let app_handle = window.app_handle().clone();
     let spawned = tauri::async_runtime::spawn_blocking(move || match request {
-        Some(request) => spawn::app::pane(&request, env).map_err(|e| e.to_string()),
+        Some(request) => spawn::app::pane(&app_handle, &request, env).map_err(|e| e.to_string()),
         None => {
             let shell_path = shell.unwrap_or_else(shell::detect_shell);
             pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())
@@ -586,6 +587,10 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
     if parsed.spawn_server {
         return;
     }
+    // The first ordinary launch of a run -w/-W started: the run becomes an ordinary one.
+    if becomes_ordinary(app) {
+        return;
+    }
     let spawn_behavior = read_spawn_behavior(app);
 
     match spawn_behavior.as_str() {
@@ -616,6 +621,51 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
             let _ = open_window(app, &label, url, None, true);
         }
     }
+}
+
+/// The main window (tauri.conf.json, create: false), built at setup so a --self-test run shows it
+/// without activating it (SW_SHOWNOACTIVATE) and never moves the focus; in a run -w/-W started
+/// (`--spawn-server`), at the first ordinary launch instead (`becomes_ordinary`). Its page offers
+/// to restore the saved session, as at any start.
+fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let args = &app.state::<LaunchArgs>().0;
+    let focus = window_takes_focus(args);
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .ok_or("tauri.conf.json has no main window")?;
+    let mut main = tauri::WebviewWindowBuilder::from_config(app, &config)?.focused(focus);
+    if let Some(profile) = self_test::profile() {
+        main = main.data_directory(self_test::webview_dir(profile));
+    }
+    // A self-test window opens in the lower right of the primary screen, out of the way.
+    if args.self_test.is_some() {
+        if let Some((x, y)) = self_test::lower_right(app, config.width, config.height) {
+            main = main.position(x, y);
+        }
+    }
+    let _window = main.build()?;
+    #[cfg(windows)]
+    apply_rounded_corners(&_window);
+    Ok(())
+}
+
+/// In a run -w/-W started (`--spawn-server`, no main window yet), the user's first ordinary
+/// launch (a second instance, or macOS's reopen) opens the main window, with the session restore
+/// any start offers: the run is an ordinary one from then on. False (nothing done) otherwise.
+fn becomes_ordinary(app: &tauri::AppHandle) -> bool {
+    if !app.state::<LaunchArgs>().0.spawn_server || app.get_webview_window("main").is_some() {
+        return false;
+    }
+    applog::log("spawn: an ordinary launch: the main window opens, with the saved session");
+    if let Err(e) = open_main_window(app) {
+        applog::log(&format!("spawn: the main window did not open: {e}"));
+    }
+    true
 }
 
 /// Opens a window of the app at `url`: at `place` (logical; else the default size), focused if
@@ -767,6 +817,9 @@ pub fn run() {
         self_test::set_profile(profile);
     }
     let self_test_run = launch_args.self_test.is_some();
+    if self_test_run {
+        self_test::mark_self_test_run();
+    }
 
     let mut builder = tauri::Builder::default();
     // A run with a profile of its own neither forwards to the user's running Termpaper (which would
@@ -875,32 +928,7 @@ pub fn run() {
             // The main window (tauri.conf.json, create: false), built here so a --self-test run shows it
             // without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
             if !app.state::<LaunchArgs>().0.spawn_server {
-                let args = &app.state::<LaunchArgs>().0;
-                let focus = window_takes_focus(args);
-                let config = app
-                    .config()
-                    .app
-                    .windows
-                    .iter()
-                    .find(|w| w.label == "main")
-                    .cloned()
-                    .ok_or("tauri.conf.json has no main window")?;
-                let mut main =
-                    tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.focused(focus);
-                if let Some(profile) = self_test::profile() {
-                    main = main.data_directory(self_test::webview_dir(profile));
-                }
-                // A self-test window opens in the lower right of the primary screen, out of the way.
-                if args.self_test.is_some() {
-                    if let Some((x, y)) =
-                        self_test::lower_right(app.handle(), config.width, config.height)
-                    {
-                        main = main.position(x, y);
-                    }
-                }
-                let _window = main.build()?;
-                #[cfg(windows)]
-                apply_rounded_corners(&_window);
+                open_main_window(app.handle())?;
             }
             // Temporary files of writes the last run never finished.
             if let Ok(dir) = config::data_dir(app.handle()) {
@@ -956,6 +984,11 @@ pub fn run() {
     .ok();
 
     app.run(|app_handle, event| {
+        // macOS: the Dock or Finder opening the running app.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = &event {
+            becomes_ordinary(app_handle);
+        }
         if let tauri::RunEvent::Exit = event {
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();

@@ -33,7 +33,9 @@ export async function spawnW(ctx: Ctx): Promise<SceneResult> {
   if (!exe) return c.skip('TERMPAPER_SELFTEST_EXE is not set (scripts/self-test.ps1 sets it)');
   const folder = (await writeFile('spawn-here.txt', '')).replace(/\\[^\\]+$/, '');
   const probe = `SPAWN-${Math.random().toString(36).slice(2, 10)}`;
-  await ctx.main.run(0, `cd /d "${folder}" & set TP_SPAWN_PROBE=${probe}`);
+  // Never an app of its own: with no listener, the caller fails rather than start one (which,
+  // not a self-test run, would take the focus).
+  await ctx.main.run(0, `cd /d "${folder}" & set TP_SPAWN_PROBE=${probe}& set TERMPAPER_SPAWN_NO_START=1`);
   await ctx.main.prompt(0);
 
   // A command that stays a while (the caller's prompt is back meanwhile), then exits 3.

@@ -74,4 +74,24 @@ describe('WindowSession close', () => {
     expect(calls.filter((c) => c.cmd === 'write_config')).toEqual([]);
     expect(endSessions).toHaveBeenCalled();
   });
+
+  it('a termpaper -w window that takes a tab from elsewhere is saved from then on', async () => {
+    calls.length = 0;
+    closeHandlers.length = 0;
+    const tabs = {
+      tabCount: 1,
+      captureTabs: () => ({ tabs: [{ shellName: 'cmd', focusedPane: null, root: { kind: 'leaf' } }], activeTab: 0 }),
+      collectScrollback: () => null,
+      endSessions: () => {},
+    };
+    pendingWrites.length = 0;
+    const session = new WindowSession(tabs as unknown as TabManager, 'w3');
+    session.start({ persist: false });
+    session.keep();
+    const closing = closeHandlers[0]();
+    await vi.waitFor(() => expect(pendingWrites.length).toBeGreaterThan(0));
+    pendingWrites.forEach((release) => release());
+    await closing;
+    expect(calls.some((c) => c.cmd === 'write_config' && c.path === 'session/w3.json')).toBe(true);
+  });
 });

@@ -127,7 +127,7 @@ struct Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        channel::channel(Some(&self.profile)).unwrap().remove();
+        channel::channel_in(&self.base.join("run"), Some(&self.profile)).remove();
         if self.base.is_dir() && self.base.starts_with(std::env::temp_dir()) {
             let _ = std::fs::remove_dir_all(&self.base);
         }
@@ -150,7 +150,10 @@ fn fixture(name: &str) -> Fixture {
         requests: Mutex::default(),
         notices: Arc::default(),
     });
-    let listener = Listener::bind(&channel::channel(Some(&profile)).unwrap()).unwrap();
+    // A runtime folder of the test's own (its callers are told it): never the user's.
+    let run = base.join("run");
+    channel::private_dir(&run).unwrap();
+    let listener = Listener::bind(&channel::channel_in(&run, Some(&profile))).unwrap();
     serve(listener, app.clone());
     Fixture {
         app,
@@ -172,6 +175,7 @@ impl Fixture {
     fn prepare(&self, cmd: &mut Command, shell: &str) {
         cmd.current_dir(&self.dir)
             .env("TERMPAPER_PROFILE", &self.profile)
+            .env(channel::RUNTIME_DIR, self.base.join("run"))
             .env("SHELL", shell)
             .env("HOME", &self.dir)
             .env("TP_PROBE", "from-the-caller")
@@ -180,6 +184,8 @@ impl Fixture {
             .env_remove("TERMPAPER_WINDOW")
             .env_remove("TERMPAPER_PANE_ID")
             .env_remove("ZDOTDIR")
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
             .env_remove("PROMPT_COMMAND")
             .stdin(Stdio::null())
             .process_group(0);
@@ -315,6 +321,54 @@ fn ctrl_c_in_the_caller_interrupts_the_command() {
             "{shell}"
         );
     }
+}
+
+#[test]
+fn ctrl_c_ends_the_caller_promptly_even_when_the_command_ignores_it() {
+    let f = fixture("sigint-ignored");
+    let child = f
+        .caller(
+            "/bin/bash",
+            "-w",
+            &["sh -c 'trap \"\" INT; touch ready; sleep 30'"],
+        )
+        .spawn()
+        .unwrap();
+    f.wait_ready();
+    std::thread::sleep(Duration::from_millis(300));
+    let sent = Instant::now();
+    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
+    assert_eq!(exit_of(child.id() as i32, Duration::from_secs(10)), 130);
+    assert!(
+        sent.elapsed() < Duration::from_secs(5),
+        "ended after {:?}",
+        sent.elapsed()
+    );
+}
+
+#[test]
+fn a_second_ctrl_c_ends_the_caller_at_once() {
+    let f = fixture("sigint-twice");
+    let child = f
+        .caller(
+            "/bin/bash",
+            "-w",
+            &["sh -c 'trap \"\" INT; touch ready; sleep 30'"],
+        )
+        .spawn()
+        .unwrap();
+    f.wait_ready();
+    std::thread::sleep(Duration::from_millis(300));
+    let sent = Instant::now();
+    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
+    std::thread::sleep(Duration::from_millis(200));
+    unsafe { libc::kill(child.id() as i32, libc::SIGINT) };
+    assert_eq!(exit_of(child.id() as i32, Duration::from_secs(10)), 130);
+    assert!(
+        sent.elapsed() < termpaper_lib::spawn::client::INTERRUPT_GRACE,
+        "ended after {:?}",
+        sent.elapsed()
+    );
 }
 
 #[test]
@@ -503,6 +557,7 @@ fn a_caller_with_no_app_and_told_to_start_none_says_so() {
     let out = Command::new(EXE)
         .args(["-w", "true"])
         .env("TERMPAPER_PROFILE", f.profile.join("another"))
+        .env(channel::RUNTIME_DIR, f.base.join("run"))
         .env("TERMPAPER_SPAWN_NO_START", "1")
         .output()
         .unwrap();

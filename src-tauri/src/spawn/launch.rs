@@ -262,7 +262,11 @@ pub fn install_scripts(dir: &Path) -> io::Result<Scripts> {
         (scripts.zdotdir.join(".zshenv"), ZSH_ENV),
         (scripts.zdotdir.join(".zshrc"), ZSH_RC),
     ] {
-        let current = || std::fs::read(&path).ok().as_deref() == Some(text.as_bytes());
+        // There, this user's, and as written: else written again.
+        let current = || {
+            std::fs::read(&path).ok().as_deref() == Some(text.as_bytes())
+                && owned_by_this_user(&path)
+        };
         if !current() {
             // A name of this write's own: another writing the same file at once never shares it.
             static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -279,6 +283,20 @@ pub fn install_scripts(dir: &Path) -> io::Result<Scripts> {
         }
     }
     Ok(scripts)
+}
+
+/// Whether `path` (not a link) belongs to this process's user.
+fn owned_by_this_user(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(path)
+            .is_ok_and(|m| m.file_type().is_file() && m.uid() == unsafe { libc::geteuid() })
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
+    }
 }
 
 /// What a `-w`/`-W` pane's process is: the program, its arguments, the environment variables set
@@ -709,7 +727,12 @@ mod tests {
         };
         let cmd = command(&r, &l, &pane);
         let get = |k: &str| cmd.get_env(k).and_then(|v| v.to_str()).map(str::to_string);
-        assert_eq!(get("TERM").as_deref(), Some("xterm-256color"));
+        let term = if cfg!(windows) {
+            None
+        } else {
+            Some("xterm-256color")
+        };
+        assert_eq!(get("TERM").as_deref(), term, "the caller's TERM never");
         assert_eq!(get("TERM_PROGRAM").as_deref(), Some("Termpaper"));
         for gone in [
             "TMUX",
@@ -721,6 +744,22 @@ mod tests {
             assert_eq!(get(gone), None, "{gone}");
         }
         assert_eq!(get("PATH").as_deref(), Some("/bin"));
+    }
+
+    #[test]
+    fn scripts_removed_or_changed_are_written_again() {
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-scripts-again-{}", std::process::id()));
+        let s = install_scripts(&dir).unwrap();
+        std::fs::remove_file(s.zdotdir.join(".zshrc")).unwrap();
+        std::fs::write(&s.bash_rc, "tampered").unwrap();
+        install_scripts(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&s.bash_rc).unwrap(), BASH_RC);
+        assert_eq!(
+            std::fs::read_to_string(s.zdotdir.join(".zshrc")).unwrap(),
+            ZSH_RC
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

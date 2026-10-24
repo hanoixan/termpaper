@@ -218,7 +218,7 @@ mod tests {
     fn serve_fake(name: &str, mode: &'static str) -> Setup {
         let profile =
             std::env::temp_dir().join(format!("termpaper-server-{name}-{}", std::process::id()));
-        let channel = channel::channel(Some(&profile)).unwrap();
+        let channel = channel::channel_in(&channel::tests::test_runtime(), Some(&profile));
         let listener = channel::Listener::bind(&channel).unwrap();
         let (tx, notices) = mpsc::channel();
         let interrupts = Arc::new(AtomicUsize::new(0));

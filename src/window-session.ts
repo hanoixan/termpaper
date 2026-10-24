@@ -138,6 +138,11 @@ export class WindowSession {
 
   private closingDone: Promise<void> | null = null;
 
+  /** Saved from now on: a `termpaper -w` window that took a tab from another window is an ordinary one. */
+  keep(): void {
+    this.persist = true;
+  }
+
   /**
    * Save (stamped with closedAt), then end this window's shells. Nothing is
    * deleted here: the next start decides which windows come back (see

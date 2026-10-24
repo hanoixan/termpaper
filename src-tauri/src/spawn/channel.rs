@@ -38,6 +38,10 @@ impl Channel {
     }
 }
 
+/// Names the runtime folder (Linux, macOS) outright, instead of the usual places: it must be a
+/// private folder of the user's. Tests give a folder of their own, so they never touch the user's.
+pub const RUNTIME_DIR: &str = "TERMPAPER_RUNTIME_DIR";
+
 /// A short, fixed-length name for a profile folder (its absolute path, hashed: FNV-1a, 64 bits).
 pub fn profile_key(profile: &Path) -> String {
     let absolute = std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf());
@@ -78,6 +82,14 @@ mod unix {
     /// first of `runtime_candidates` that is, else a fresh folder of an unpredictable name
     /// (`fresh_runtime_dir`), so another user who made `/tmp/termpaper-<uid>` first denies nothing.
     pub fn runtime_dir() -> io::Result<PathBuf> {
+        // Named (tests use a folder of their own): that one, if private, or none.
+        if let Some(dir) = std::env::var_os(RUNTIME_DIR)
+            .map(PathBuf::from)
+            .filter(|d| d.is_absolute())
+        {
+            private_dir(&dir)?;
+            return Ok(dir);
+        }
         let candidates = runtime_candidates(
             std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
             darwin_temp_dir(),
@@ -211,9 +223,14 @@ mod unix {
 
     /// The channel of the app with `profile` (None: the user's).
     pub fn channel(profile: Option<&Path>) -> io::Result<Channel> {
-        Ok(Channel {
-            address: runtime_dir()?.join(format!("{}.sock", leaf(profile))),
-        })
+        Ok(channel_in(&runtime_dir()?, profile))
+    }
+
+    /// The channel of the app with `profile` in runtime folder `runtime`.
+    pub fn channel_in(runtime: &Path, profile: Option<&Path>) -> Channel {
+        Channel {
+            address: runtime.join(format!("{}.sock", leaf(profile))),
+        }
     }
 
     /// The user id of the process at the other end.
@@ -388,6 +405,12 @@ mod windows {
         fn GetCurrentProcess() -> Handle;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
         fn LocalFree(mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn QueryFullProcessImageNameW(
+            process: Handle,
+            flags: u32,
+            name: *mut u16,
+            size: *mut u32,
+        ) -> i32;
         fn GetLastError() -> u32;
     }
 
@@ -403,6 +426,7 @@ mod windows {
         ) -> i32;
         fn ConvertSidToStringSidW(sid: *mut std::ffi::c_void, out: *mut *mut u16) -> i32;
         fn GetSidSubAuthorityCount(sid: *mut std::ffi::c_void) -> *const u8;
+        fn IsTokenRestricted(token: Handle) -> i32;
         fn GetSidSubAuthority(sid: *mut std::ffi::c_void, index: u32) -> *const u32;
         fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl: *const u16,
@@ -492,6 +516,22 @@ mod windows {
         pub user: String,
         pub integrity: u32,
         pub app_container: bool,
+        /// A restricted token (a sandbox's, with restricting SIDs).
+        pub restricted: bool,
+        /// The program it runs.
+        pub image: PathBuf,
+    }
+
+    fn image_of(process: Handle) -> io::Result<PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let mut name = vec![0u16; 32768];
+        let mut size = name.len() as u32;
+        if unsafe { QueryFullProcessImageNameW(process, 0, name.as_mut_ptr(), &mut size) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(PathBuf::from(std::ffi::OsString::from_wide(
+            &name[..size as usize],
+        )))
     }
 
     fn peer_of(process: Handle) -> io::Result<Peer> {
@@ -510,10 +550,13 @@ mod windows {
         let app_container = token_info(token.0, TOKEN_IS_APP_CONTAINER)
             .map(|info| info.first().is_some_and(|&w| w & 0xffff_ffff != 0))
             .unwrap_or(true);
+        let restricted = unsafe { IsTokenRestricted(token.0) } != 0;
         Ok(Peer {
             user: user_sid(process)?,
             integrity,
             app_container,
+            restricted,
+            image: image_of(process)?,
         })
     }
 
@@ -546,7 +589,50 @@ mod windows {
         if peer.app_container {
             return Some("it runs in an AppContainer".into());
         }
+        if peer.restricted {
+            return Some("it runs with a restricted token".into());
+        }
         None
+    }
+
+    /// Which program may be at the other end: the server must be this Termpaper (or the one
+    /// `TERMPAPER_SPAWN_TRUST_SERVER` names, for a test's own server); a caller, a termpaper.exe.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub enum Expect {
+        Server,
+        Caller,
+    }
+
+    /// The test knob that names another server program a caller may trust.
+    pub const TRUST_SERVER: &str = "TERMPAPER_SPAWN_TRUST_SERVER";
+
+    fn same_file(a: &Path, b: &Path) -> bool {
+        let norm = |p: &Path| {
+            std::fs::canonicalize(p)
+                .unwrap_or_else(|_| p.to_path_buf())
+                .to_string_lossy()
+                .to_lowercase()
+        };
+        norm(a) == norm(b)
+    }
+
+    /// Why `image` may not be at the other end, `expect`ed as it is, if it may not.
+    pub fn image_refusal(
+        image: &Path,
+        expect: Expect,
+        own: &Path,
+        trusted: Option<&Path>,
+    ) -> Option<String> {
+        let ok = match expect {
+            Expect::Server => same_file(image, own) || trusted.is_some_and(|t| same_file(image, t)),
+            Expect::Caller => {
+                same_file(image, own)
+                    || image
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("termpaper.exe"))
+            }
+        };
+        (!ok).then(|| format!("it runs {}, not Termpaper", image.display()))
     }
 
     /// This process's user, as a SID string.
@@ -581,15 +667,24 @@ mod windows {
         })
     }
 
+    /// As `channel`: a pipe has no folder.
+    pub fn channel_in(_runtime: &Path, profile: Option<&Path>) -> Channel {
+        channel(profile).expect("this process's user")
+    }
+
     /// Whether process `pid`, at the other end, may be (`refusal`): an error saying why not.
-    fn trusted(pid: u32, what: &str) -> io::Result<()> {
+    fn trusted(pid: u32, what: &str, expect: Expect) -> io::Result<()> {
         let peer = process_peer(pid).map_err(|e| {
             io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!("{what} (process {pid}) cannot be checked: {e}"),
             )
         })?;
-        match refusal(&peer, &current_user()?) {
+        let own = std::env::current_exe()?;
+        let trust = std::env::var_os(TRUST_SERVER).map(PathBuf::from);
+        let why = refusal(&peer, &current_user()?)
+            .or_else(|| image_refusal(&peer.image, expect, &own, trust.as_deref()));
+        match why {
             None => Ok(()),
             Some(why) => Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -763,7 +858,7 @@ mod windows {
             if unsafe { GetNamedPipeClientProcessId(pipe, &mut peer) } == 0 {
                 return Err(io::Error::last_os_error());
             }
-            trusted(peer, "a caller")?;
+            trusted(peer, "a caller", Expect::Caller)?;
             Ok(Conn { file, peer })
         }
     }
@@ -798,7 +893,11 @@ mod windows {
             }
             // Checked before anything is sent: another program of this user's, sandboxed, may
             // have made the pipe first, and the request carries the whole environment.
-            trusted(peer, "another program holds Termpaper's channel: it")?;
+            trusted(
+                peer,
+                "another program holds Termpaper's channel: it",
+                Expect::Server,
+            )?;
             return Ok(Conn { file, peer });
         }
         Err(io::Error::new(
@@ -813,7 +912,7 @@ mod windows {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
 
@@ -832,6 +931,15 @@ mod tests {
     fn only_this_users_unsandboxed_programs_are_trusted() {
         let me = this_process().unwrap();
         assert_eq!(refusal(&me, &me.user), None, "{me:?}");
+        assert!(!me.restricted);
+        assert!(me.image.is_absolute());
+        let restricted = Peer {
+            restricted: true,
+            ..me.clone()
+        };
+        assert!(refusal(&restricted, &me.user)
+            .unwrap()
+            .contains("restricted"));
         let low = Peer {
             integrity: 0x1000,
             ..me.clone()
@@ -926,10 +1034,17 @@ mod tests {
     }
 
     /// A channel of a test's own (a profile no app has).
+    /// A runtime folder of the tests' own, never the user's.
+    pub(crate) fn test_runtime() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("termpaper-run-test-{}", std::process::id()));
+        private_dir(&dir).unwrap();
+        dir
+    }
+
     fn test_channel(name: &str) -> Gone {
         let profile =
             std::env::temp_dir().join(format!("termpaper-channel-{name}-{}", std::process::id()));
-        Gone(channel(Some(&profile)).unwrap())
+        Gone(channel_in(&test_runtime(), Some(&profile)))
     }
 
     /// A test's channel, its socket removed at the end.
@@ -1000,6 +1115,23 @@ mod tests {
             .mode();
         assert_eq!(dir & 0o777, 0o700);
         let _ = std::fs::remove_file(&ch.address);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn only_termpaper_is_at_the_other_end() {
+        let own = std::env::current_exe().unwrap();
+        let other = Path::new(r"C:\Windows\System32\notepad.exe");
+        assert_eq!(image_refusal(&own, Expect::Server, &own, None), None);
+        assert!(image_refusal(other, Expect::Server, &own, None).is_some());
+        assert_eq!(
+            image_refusal(other, Expect::Server, &own, Some(other)),
+            None,
+            "a test's own server"
+        );
+        let caller = Path::new(r"C:\Program Files\Termpaper\Termpaper.exe");
+        assert_eq!(image_refusal(caller, Expect::Caller, &own, None), None);
+        assert!(image_refusal(other, Expect::Caller, &own, None).is_some());
     }
 
     #[test]
