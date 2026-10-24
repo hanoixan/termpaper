@@ -124,3 +124,10 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - **Left as they are:** the self-test harness's cleanup catches (`src/app-test`, `src/canvas/self-test`: a window or session that is already gone); the synchronous try/catch fallbacks that handle a known case (`cwd.ts`, window-audio's storage, the renderer's teardown, `still.ts`); the page runtime's `play()` catch, inside a program's frame, which has no log; and `console.debug` for the renderer's ordinary changes, in a dev build only.
 - **No `info` level.** The frontend logs warnings and errors only; the Rust side's own lines (`applog::log`) have no level at all.
 - **Untested flows in main.ts**: saving a template or preset then refreshing the dropdown, and `toggleMaximized`, have no unit test (no harness for main.ts); the snapshot scene shows the dialogs only.
+
+## From the macOS typing bug (branch `mac-keyboard`)
+
+- Report upstream to tao (0.34.5): on macOS, `is_zoomed` (behind `is_maximized`, and run by `set_maximized`) briefly sets the style mask of a borderless window, and `util::set_style_mask` then calls `makeFirstResponder(<tao's view>)`. With a wry webview inside, that takes the keyboard from the webview: every key beeps until the next click. tao should give back the first responder it found. Termpaper works around it in `keeping_keyboard` (lib.rs); remove that once tao is fixed.
+- The other tao calls that set the style mask do the same: `set_resizable`, `set_minimizable`, `set_closable`, `set_decorations`, `set_simple_fullscreen`, `set_fullsize_content_view` and leaving fullscreen. Termpaper calls none of them after start today; anything that starts to must go through `keeping_keyboard`.
+- No automated test covers macOS keyboard focus: the app self-tests run on Windows only. A macOS self-test (or a native check that the first responder is the webview after a save) belongs with the multiplatform work.
+- The app suite's `clickPaint` failed once in a full run ("the page heard null") and passed 3 of 3 alone, on a change that does not touch canvas pages: a flaky scene to look at.

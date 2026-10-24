@@ -60,6 +60,59 @@ fn read_image_base64(path: String) -> Result<String, String> {
     Ok(image::data_url(std::path::Path::new(&path))?)
 }
 
+/// Whether the window is maximized. The frontend asks this, not Tauri's
+/// `isMaximized`, which takes the keyboard on macOS (`keeping_keyboard`).
+/// Sync, so it runs on the main thread, where the first responder lives.
+#[tauri::command]
+fn window_is_maximized(window: tauri::WebviewWindow) -> Result<bool, String> {
+    keeping_keyboard(&window, |w| w.is_maximized()).map_err(|e| e.to_string())
+}
+
+/// Maximizes the window, or gives it its size back. The frontend does this, not
+/// Tauri's `maximize`/`unmaximize`, which take the keyboard on macOS (`keeping_keyboard`).
+#[tauri::command]
+fn window_set_maximized(window: tauri::WebviewWindow, maximized: bool) -> Result<(), String> {
+    keeping_keyboard(&window, |w| {
+        if maximized {
+            w.maximize()
+        } else {
+            w.unmaximize()
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Runs `f` (on the main thread) and gives the keyboard back to whatever had it.
+///
+/// On macOS, tao's `is_zoomed` (behind `is_maximized`, and run by `maximize` and
+/// `unmaximize` too) briefly adds a title bar to the borderless window, and its
+/// `set_style_mask` then makes tao's own view the window's first responder. That
+/// view is not the webview: every key after it beeps and reaches no pane until
+/// the next click (tao 0.34). Elsewhere `f` simply runs.
+fn keeping_keyboard<R>(
+    window: &tauri::WebviewWindow,
+    f: impl FnOnce(&tauri::WebviewWindow) -> R,
+) -> R {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyObject, Bool};
+        let Ok(ns_window) = window.ns_window() else {
+            return f(window);
+        };
+        let ns_window = ns_window as *mut AnyObject;
+        let before: *mut AnyObject = unsafe { msg_send![ns_window, firstResponder] };
+        let result = f(window);
+        let after: *mut AnyObject = unsafe { msg_send![ns_window, firstResponder] };
+        if !before.is_null() && after != before {
+            let _: Bool = unsafe { msg_send![ns_window, makeFirstResponder: before] };
+        }
+        result
+    }
+    #[cfg(not(target_os = "macos"))]
+    f(window)
+}
+
 #[tauri::command]
 #[cfg_attr(not(windows), allow(unused_variables))] // opacity is Windows-only
 fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), String> {
@@ -570,6 +623,8 @@ fn app_commands() -> (
 ) {
     handler_and_names![
         set_window_opacity,
+        window_is_maximized,
+        window_set_maximized,
         create_session,
         start_session_output,
         ack_pty_output,

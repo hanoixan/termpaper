@@ -70,7 +70,7 @@ async function currentBounds(): Promise<WindowBounds> {
   const scale = await win.scaleFactor();
   const pos = (await win.outerPosition()).toLogical(scale);
   const size = (await win.outerSize()).toLogical(scale);
-  const maximized = await win.isMaximized();
+  const maximized = await invoke<boolean>('window_is_maximized');
   const round = (n: number) => Math.round(n);
   return { x: round(pos.x), y: round(pos.y), width: round(size.width), height: round(size.height), maximized };
 }
@@ -97,7 +97,7 @@ async function applyBounds(b: WindowBounds | null): Promise<void> {
     await win.setSize(new LogicalSize(b.width, b.height));
     await win.setPosition(new LogicalPosition(b.x, b.y));
   }
-  if (b.maximized) await win.maximize();
+  if (b.maximized) await invoke('window_set_maximized', { maximized: true });
 }
 
 export class WindowSession {
