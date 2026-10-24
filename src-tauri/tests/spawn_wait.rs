@@ -123,11 +123,15 @@ struct Fixture {
     dir: PathBuf,
     /// Everything the test made, removed at its end, with the channel's socket.
     base: PathBuf,
+    /// The runtime folder its callers are told (`TERMPAPER_RUNTIME_DIR`): short, under /tmp, as a
+    /// socket's path has a small limit (104 bytes on macOS, whose temporary folder is long).
+    run: PathBuf,
 }
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        channel::channel_in(&self.base.join("run"), Some(&self.profile)).remove();
+        channel::channel_in(&self.run, Some(&self.profile)).remove();
+        let _ = std::fs::remove_dir(&self.run);
         if self.base.is_dir() && self.base.starts_with(std::env::temp_dir()) {
             let _ = std::fs::remove_dir_all(&self.base);
         }
@@ -151,7 +155,9 @@ fn fixture(name: &str) -> Fixture {
         notices: Arc::default(),
     });
     // A runtime folder of the test's own (its callers are told it): never the user's.
-    let run = base.join("run");
+    static FIXTURES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = FIXTURES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let run = PathBuf::from(format!("/tmp/tpt-{}-{n}", std::process::id()));
     channel::private_dir(&run).unwrap();
     let listener = Listener::bind(&channel::channel_in(&run, Some(&profile))).unwrap();
     serve(listener, app.clone());
@@ -160,6 +166,7 @@ fn fixture(name: &str) -> Fixture {
         profile,
         dir,
         base,
+        run,
     }
 }
 
@@ -175,7 +182,7 @@ impl Fixture {
     fn prepare(&self, cmd: &mut Command, shell: &str) {
         cmd.current_dir(&self.dir)
             .env("TERMPAPER_PROFILE", &self.profile)
-            .env(channel::RUNTIME_DIR, self.base.join("run"))
+            .env(channel::RUNTIME_DIR, &self.run)
             .env("SHELL", shell)
             .env("HOME", &self.dir)
             .env("TP_PROBE", "from-the-caller")
@@ -557,7 +564,7 @@ fn a_caller_with_no_app_and_told_to_start_none_says_so() {
     let out = Command::new(EXE)
         .args(["-w", "true"])
         .env("TERMPAPER_PROFILE", f.profile.join("another"))
-        .env(channel::RUNTIME_DIR, f.base.join("run"))
+        .env(channel::RUNTIME_DIR, &f.run)
         .env("TERMPAPER_SPAWN_NO_START", "1")
         .output()
         .unwrap();
