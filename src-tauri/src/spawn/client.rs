@@ -3,17 +3,22 @@
 //! waits for the pane's exit.
 //!
 //! `-w` (Linux, macOS) waits here and exits with the command's status. Its Ctrl+C is the pane's
-//! (an interrupt sent over the channel, which the app types into the pane). Ctrl+Z stops it as any
+//! (an interrupt sent over the channel, which the app types into the pane); before the pane exists,
+//! Ctrl+C cancels the request instead (the app drops it, and this exits 130). Ctrl+Z stops it as any
 //! program (the command goes on in its window), and `bg` / `fg` resume the wait; this process never
 //! reads the terminal or changes its modes. `-W` returns at once, leaving the waiter in the
 //! background: a fork of this process (Linux, macOS), or a copy of it that inherits the connection
-//! (Windows), each exiting with the command's status when it ends.
+//! and nothing else (Windows), each exiting with the command's status when it ends.
 
 use crate::cli::{Args, Spawn, SpawnMode};
 use crate::spawn::channel::{self, Channel, Conn};
 use crate::spawn::protocol::{self, Request, ToApp, ToCaller};
-use std::io::BufReader;
+use crate::spawn::start;
+use std::ffi::OsString;
+use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// A Windows `-w`: there is none (see `WINDOWS_NO_WAIT`).
@@ -22,6 +27,8 @@ pub const EXIT_NO_WAIT: i32 = 2;
 pub const EXIT_FAILED: i32 = 125;
 /// The pane ended without a status (its window closed first, or the app went away).
 pub const EXIT_UNKNOWN: i32 = 1;
+/// Cancelled with Ctrl+C before the pane ran: as a command stopped by it.
+pub const EXIT_CANCELLED: i32 = 130;
 
 /// Set (to anything but empty), a caller that finds no Termpaper running starts none: it fails.
 pub const NO_START: &str = "TERMPAPER_SPAWN_NO_START";
@@ -33,15 +40,6 @@ pub const WINDOWS_NO_WAIT: &str =
     "termpaper: -w (wait for the command) is not available on Windows: \
 there, Termpaper is a windowed program that a console does not wait for. Use -W, which opens the \
 window and returns at once.";
-
-/// The variables of the pane this runs in, which an app it starts is not to take for its own.
-const PANE_VARIABLES: &[&str] = &[
-    "TERMPAPER_PANE_ID",
-    "TERMPAPER_WINDOW",
-    "TERMPAPER_PROFILE",
-    "TERMPAPER_RUN",
-    "TERMPAPER_ZDOTDIR",
-];
 
 /// Runs `termpaper -w`/`-W`; the status to exit with.
 pub fn run(args: &Args, spawn: Spawn) -> i32 {
@@ -67,43 +65,119 @@ pub fn profile_of(args: &Args, pane_profile: Option<String>) -> Option<PathBuf> 
         .map(|p| std::path::absolute(&p).unwrap_or_else(|_| PathBuf::from(p)))
 }
 
-/// The request for `spawn`, from this process's folder, environment and caller.
-pub fn request(spawn: &Spawn) -> Result<Request, String> {
-    let cwd = std::env::current_dir().map_err(|e| format!("no current folder: {e}"))?;
-    Ok(Request {
-        cwd: cwd.to_string_lossy().into_owned(),
-        env: std::env::vars_os()
-            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-            .collect(),
+/// The folder the command runs in: this one, else (gone, or a name that is not UTF-8) `$PWD` if it
+/// is a folder, else home, else the root; and, when it is not this one, why, for the pane to say.
+pub fn caller_folder(
+    current: io::Result<PathBuf>,
+    pwd: Option<OsString>,
+    home: Option<PathBuf>,
+) -> (String, Option<String>) {
+    let why = match current {
+        Ok(dir) => match dir.to_str() {
+            Some(s) => return (s.to_string(), None),
+            None => format!("the folder's name ({}) is not UTF-8", dir.display()),
+        },
+        Err(_) => "the folder this ran in no longer exists".to_string(),
+    };
+    let usable = |p: &PathBuf| p.is_absolute() && p.is_dir() && p.to_str().is_some();
+    let fallback = pwd
+        .map(PathBuf::from)
+        .filter(usable)
+        .or(home.filter(usable))
+        .and_then(|p| p.to_str().map(str::to_string))
+        .unwrap_or_else(|| {
+            if cfg!(windows) {
+                r"C:\".into()
+            } else {
+                "/".into()
+            }
+        });
+    let note = format!("termpaper: {why}: running in {fallback}");
+    (fallback, Some(note))
+}
+
+/// The request for `spawn`, from this process's folder, environment and caller; with the names of
+/// the variables it could not carry (not UTF-8).
+pub fn request(spawn: &Spawn) -> (Request, Vec<String>) {
+    let (cwd, note) = caller_folder(
+        std::env::current_dir(),
+        std::env::var_os("PWD"),
+        start::home(),
+    );
+    let mut dropped = Vec::new();
+    let env = std::env::vars_os()
+        .filter_map(|(k, v)| match (k.into_string(), v.into_string()) {
+            (Ok(k), Ok(v)) => Some((k, v)),
+            (Ok(k), Err(_)) => {
+                dropped.push(k);
+                None
+            }
+            (Err(k), _) => {
+                dropped.push(k.to_string_lossy().into_owned());
+                None
+            }
+        })
+        .collect();
+    let request = Request {
+        cwd,
+        env,
         shell: crate::spawn::caller::caller_shell(),
         command: spawn.command.clone(),
         window: std::env::var("TERMPAPER_WINDOW")
             .ok()
             .filter(|w| !w.is_empty()),
         wait: spawn.mode == SpawnMode::Wait,
-    })
+        note,
+    };
+    (request, dropped)
+}
+
+/// Set by Ctrl+C (SIGINT); once the request is out, Ctrl+C also goes over `INTERRUPTS`.
+static CANCELLED: AtomicBool = AtomicBool::new(false);
+static INTERRUPTS: Mutex<Option<Conn>> = Mutex::new(None);
+
+/// From now on, Ctrl+C is the request's, not this process's: before the request is out it cancels
+/// (`CANCELLED`); after, it goes to the app, which cancels a pane not yet running or types it into
+/// one that is.
+fn take_interrupts() {
+    let _ = ctrlc::set_handler(|| {
+        CANCELLED.store(true, Ordering::SeqCst);
+        if let Some(out) = crate::session::lock(&INTERRUPTS).as_mut() {
+            let _ = protocol::write_message(out, &ToApp::Interrupt);
+        }
+    });
 }
 
 fn try_run(args: &Args, spawn: &Spawn) -> Result<i32, String> {
     let profile = profile_of(args, std::env::var("TERMPAPER_PROFILE").ok());
-    let request = request(spawn)?;
+    let (request, dropped) = request(spawn);
+    if let Some(note) = &request.note {
+        say(note);
+    }
+    if !dropped.is_empty() {
+        say(&format!(
+            "termpaper: not passed on (not UTF-8): {}",
+            dropped.join(", ")
+        ));
+    }
     let channel = channel::channel(profile.as_deref())
         .map_err(|e| format!("no channel to Termpaper: {e}"))?;
-    let conn = connect_or_start(&channel, profile.as_deref())?;
+    take_interrupts();
+    let Some(conn) = connect_or_start(&channel, profile.as_deref())? else {
+        return Ok(EXIT_CANCELLED);
+    };
     // The window is the user's to see: this process may hand the app the foreground (Windows).
     #[cfg(windows)]
     allow_foreground(conn.peer);
     let (mut reader, writer) = ask(conn, request)?;
-    match spawn.mode {
-        SpawnMode::Wait => {
-            forward_interrupts(writer);
-            Ok(wait_for_exit(&mut reader, true))
-        }
-        SpawnMode::Detach => detach(reader, writer),
+    if spawn.mode == SpawnMode::Wait || CANCELLED.load(Ordering::SeqCst) {
+        return Ok(wait_for_exit(&mut reader, true));
     }
+    detach(reader, writer)
 }
 
-/// Sends the request; the connection, once the app has accepted it.
+/// Sends the request; the connection, once the app has accepted it. Ctrl+C from the moment the
+/// request is out goes to the app (`take_interrupts`).
 pub fn ask(conn: Conn, request: Request) -> Result<(BufReader<Conn>, Conn), String> {
     let mut reader = BufReader::new(conn.try_clone().map_err(|e| e.to_string())?);
     let mut writer = conn;
@@ -113,6 +187,13 @@ pub fn ask(conn: Conn, request: Request) -> Result<(BufReader<Conn>, Conn), Stri
     };
     protocol::write_message(&mut writer, &spawn)
         .map_err(|e| format!("cannot ask Termpaper: {e}"))?;
+    if let Ok(mut out) = writer.try_clone() {
+        // A Ctrl+C while the request went out: sent now.
+        if CANCELLED.load(Ordering::SeqCst) {
+            let _ = protocol::write_message(&mut out, &ToApp::Interrupt);
+        }
+        *crate::session::lock(&INTERRUPTS) = Some(out);
+    }
     match protocol::read_message::<_, ToCaller>(&mut reader) {
         Ok(Some(ToCaller::Accepted { .. })) => Ok((reader, writer)),
         Ok(Some(ToCaller::Refused { reason })) => {
@@ -123,17 +204,36 @@ pub fn ask(conn: Conn, request: Request) -> Result<(BufReader<Conn>, Conn), Stri
     }
 }
 
-/// Waits for the pane's exit; its status (`EXIT_UNKNOWN` without one, saying so if `tell`).
+/// Waits for the pane's end; the status to exit with: its exit code, `EXIT_FAILED` if it could
+/// not start, `EXIT_UNKNOWN` without either (saying why, if `tell`).
 pub fn wait_for_exit(reader: &mut BufReader<Conn>, tell: bool) -> i32 {
+    let said = |message: &str, code: i32| {
+        if tell {
+            say(message);
+        }
+        code
+    };
     loop {
         match protocol::read_message::<_, ToCaller>(reader) {
-            Ok(Some(ToCaller::Exit { code })) => return status(code),
+            Ok(Some(ToCaller::Exit { code: Some(code) })) => return code as i32,
+            Ok(Some(ToCaller::Exit { code: None })) => {
+                return said(
+                    "termpaper: the command ended with no status (its window closed first?)",
+                    EXIT_UNKNOWN,
+                );
+            }
+            Ok(Some(ToCaller::Failed { reason })) => {
+                return said(
+                    &format!("termpaper: the command could not start: {reason}"),
+                    EXIT_FAILED,
+                );
+            }
             Ok(Some(_)) => continue,
             Ok(None) | Err(_) => {
-                if tell {
-                    say("termpaper: the window closed before the command ended");
-                }
-                return EXIT_UNKNOWN;
+                return said(
+                    "termpaper: the window closed before the command ended",
+                    EXIT_UNKNOWN,
+                );
             }
         }
     }
@@ -144,13 +244,6 @@ pub fn status(code: Option<i64>) -> i32 {
     code.map_or(EXIT_UNKNOWN, |c| c as i32)
 }
 
-/// Every Ctrl+C (SIGINT) from now on goes to the pane, not to this process.
-fn forward_interrupts(mut writer: Conn) {
-    let _ = ctrlc::set_handler(move || {
-        let _ = protocol::write_message(&mut writer, &ToApp::Interrupt);
-    });
-}
-
 #[cfg(unix)]
 fn detach(mut reader: BufReader<Conn>, writer: Conn) -> Result<i32, String> {
     match unsafe { libc::fork() } {
@@ -159,7 +252,10 @@ fn detach(mut reader: BufReader<Conn>, writer: Conn) -> Result<i32, String> {
             std::io::Error::last_os_error()
         )),
         0 => {
-            // The waiter: in a session of its own, off the caller's terminal.
+            // The waiter: in a session of its own, off the caller's terminal, holding nothing of
+            // the caller's but its connection.
+            drop(writer);
+            crate::session::lock(&INTERRUPTS).take();
             unsafe {
                 libc::setsid();
                 let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
@@ -169,8 +265,8 @@ fn detach(mut reader: BufReader<Conn>, writer: Conn) -> Result<i32, String> {
                     }
                 }
             }
+            start::close_others(reader.get_ref().raw_fd());
             let code = wait_for_exit(&mut reader, false);
-            drop(writer);
             std::process::exit(code);
         }
         _ => Ok(0),
@@ -179,39 +275,17 @@ fn detach(mut reader: BufReader<Conn>, writer: Conn) -> Result<i32, String> {
 
 #[cfg(windows)]
 fn detach(reader: BufReader<Conn>, writer: Conn) -> Result<i32, String> {
-    use std::os::windows::process::CommandExt;
     // An exit already read with the answer: nothing is left to wait for.
     if !reader.buffer().is_empty() {
         return Ok(0);
     }
-    extern "system" {
-        fn SetHandleInformation(handle: isize, mask: u32, flags: u32) -> i32;
-    }
-    const HANDLE_FLAG_INHERIT: u32 = 1;
-    let handle = writer.raw_handle() as isize;
-    if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0 {
-        return Err(format!(
-            "cannot leave a waiter: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
+    crate::session::lock(&INTERRUPTS).take();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    std::process::Command::new(exe)
-        .args(["--spawn-waiter", &handle.to_string()])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
-        .spawn()
+    start::start_waiter(&exe, writer.raw_handle() as isize)
         .map_err(|e| format!("cannot leave a waiter: {e}"))?;
     drop(reader);
     Ok(0)
 }
-
-#[cfg(windows)]
-const DETACHED_PROCESS: u32 = 0x0000_0008;
-#[cfg(windows)]
-const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 /// The waiter `-W` leaves on Windows (`--spawn-waiter <handle>`): waits on the connection it
 /// inherited; the command's status.
@@ -232,10 +306,11 @@ fn allow_foreground(pid: u32) {
     unsafe { AllowSetForegroundWindow(pid) };
 }
 
-/// Connects to the app on `channel`, starting it first when none listens there.
-fn connect_or_start(channel: &Channel, profile: Option<&Path>) -> Result<Conn, String> {
+/// Connects to the app on `channel`, starting it first when none listens there; None if Ctrl+C
+/// cancelled it meanwhile.
+fn connect_or_start(channel: &Channel, profile: Option<&Path>) -> Result<Option<Conn>, String> {
     match channel::connect(channel) {
-        Ok(conn) => return Ok(conn),
+        Ok(conn) => return Ok(Some(conn)),
         Err(e) if channel::nobody_listens(&e) => {}
         Err(e) => return Err(format!("cannot reach Termpaper: {e}")),
     }
@@ -244,49 +319,48 @@ fn connect_or_start(channel: &Channel, profile: Option<&Path>) -> Result<Conn, S
             "no Termpaper is running, and {NO_START} says to start none"
         ));
     }
+    #[cfg(windows)]
+    if channel::elevated() {
+        return Err(
+            "no Termpaper is running, and an elevated termpaper cannot start one for you \
+            (it would run elevated, and take no requests): start Termpaper, or run this from an \
+            unelevated prompt"
+                .into(),
+        );
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    app_command(&exe, profile)
-        .spawn()
-        .map_err(|e| format!("cannot start Termpaper: {e}"))?;
+    let app = start::app_launch(
+        &exe,
+        profile,
+        start::home(),
+        std::env::vars_os().map(|(k, _)| k),
+    );
+    let mut started = start::start_app(&app).map_err(|e| format!("cannot start Termpaper: {e}"))?;
     let deadline = Instant::now() + START_WAIT;
     loop {
         std::thread::sleep(Duration::from_millis(100));
+        if CANCELLED.load(Ordering::SeqCst) {
+            // Nothing was asked of it yet.
+            started.kill();
+            return Ok(None);
+        }
         match channel::connect(channel) {
-            Ok(conn) => return Ok(conn),
-            Err(e) if channel::nobody_listens(&e) && Instant::now() < deadline => {}
+            Ok(conn) => return Ok(Some(conn)),
+            Err(e) if channel::nobody_listens(&e) => {
+                if started.exited() {
+                    return Err(
+                        "Termpaper started, but exited at once: another Termpaper (an \
+                        older one, with no channel for termpaper -w?) may be running"
+                            .into(),
+                    );
+                }
+                if Instant::now() >= deadline {
+                    return Err("Termpaper started, but did not listen within 30 s".into());
+                }
+            }
             Err(e) => return Err(format!("Termpaper started but cannot be reached: {e}")),
         }
     }
-}
-
-/// The app this starts when none runs: opening only the window asked for, in its own session (off
-/// this terminal), with none of this pane's own variables.
-pub fn app_command(exe: &Path, profile: Option<&Path>) -> std::process::Command {
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg("--spawn-server");
-    if let Some(p) = profile {
-        cmd.arg("--profile").arg(p);
-    }
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    for v in PANE_VARIABLES {
-        cmd.env_remove(v);
-    }
-    #[cfg(unix)]
-    unsafe {
-        use std::os::unix::process::CommandExt;
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-    cmd
 }
 
 /// Writes `message` where the caller sees it: stderr, or on Windows, where a windowed program has
@@ -351,8 +425,9 @@ mod tests {
             mode: SpawnMode::Wait,
             command: vec!["top".into()],
         };
-        let r = request(&spawn).unwrap();
+        let (r, _) = request(&spawn);
         assert_eq!(PathBuf::from(&r.cwd), std::env::current_dir().unwrap());
+        assert_eq!(r.note, None);
         assert!(
             r.env.iter().any(|(k, _)| k == "CARGO"),
             "cargo's variables are this process's"
@@ -363,29 +438,37 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_gone_falls_back_to_pwd_then_home_saying_so() {
+        let temp = std::env::temp_dir();
+        let gone = || Err(io::Error::from(io::ErrorKind::NotFound));
+        let t = temp.to_str().unwrap().to_string();
+        let (dir, note) = caller_folder(gone(), Some(temp.clone().into()), None);
+        assert_eq!(dir, t);
+        assert!(note.unwrap().contains("no longer exists"));
+        let missing = temp.join("termpaper-no-such-folder");
+        let (dir, note) = caller_folder(gone(), Some(missing.into()), Some(temp.clone()));
+        assert_eq!(dir, t, "a $PWD that is no folder: home");
+        assert!(note.unwrap().contains(&t));
+        let (dir, _) = caller_folder(gone(), None, None);
+        assert!(std::path::Path::new(&dir).has_root());
+        let (dir, note) = caller_folder(Ok(temp.clone()), None, None);
+        assert_eq!((dir, note), (t, None));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_whose_name_is_not_utf8_is_not_mangled() {
+        use std::os::unix::ffi::OsStrExt;
+        let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/data/caf\xe9"));
+        let (dir, note) = caller_folder(Ok(odd), None, Some(std::env::temp_dir()));
+        assert_eq!(PathBuf::from(dir), std::env::temp_dir());
+        assert!(note.unwrap().contains("not UTF-8"));
+    }
+
+    #[test]
     fn a_status_is_the_code_or_unknown() {
         assert_eq!(status(Some(0)), 0);
         assert_eq!(status(Some(130)), 130);
         assert_eq!(status(None), EXIT_UNKNOWN);
-    }
-
-    #[test]
-    fn a_started_app_opens_only_the_window_asked_for() {
-        let cmd = app_command(Path::new("/opt/termpaper"), Some(Path::new("/p")));
-        let args: Vec<_> = cmd
-            .get_args()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(args, vec!["--spawn-server", "--profile", "/p"]);
-        let removed: Vec<_> = cmd
-            .get_envs()
-            .filter(|(_, v)| v.is_none())
-            .map(|(k, _)| k.to_string_lossy().into_owned())
-            .collect();
-        for v in PANE_VARIABLES {
-            assert!(removed.iter().any(|r| r == v), "{v}");
-        }
-        let plain = app_command(Path::new("/opt/termpaper"), None);
-        assert_eq!(plain.get_args().count(), 1);
     }
 }

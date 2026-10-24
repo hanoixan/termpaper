@@ -44,6 +44,16 @@ struct PtyApp {
     scripts: Scripts,
     panes: Mutex<Vec<Arc<Pane>>>,
     requests: Mutex<Vec<Request>>,
+    /// Each pane's exit notice, until its process ends (`close_all` drops them: windows closed).
+    notices: Arc<Mutex<Vec<Option<ExitNotice>>>>,
+}
+
+impl PtyApp {
+    fn close_all(&self) {
+        for n in self.notices.lock().unwrap().iter_mut() {
+            drop(n.take());
+        }
+    }
 }
 
 impl Spawner for PtyApp {
@@ -52,7 +62,7 @@ impl Spawner for PtyApp {
         let l = launch::launch(&request, "/bin/sh", Some(&self.scripts));
         let pane_env = PaneEnv {
             set: vec![("TERMPAPER_PANE_ID".into(), "test-pane".into())],
-            removed: vec!["TERMPAPER_PROFILE".into()],
+            removed: termpaper_lib::spawn::termenv::not_inherited,
         };
         let cmd = launch::command(&request, &l, &pane_env);
         let pair = native_pty_system()
@@ -82,15 +92,25 @@ impl Spawner for PtyApp {
             }
         });
         let master = pair.master;
+        let slot = {
+            let mut notices = self.notices.lock().unwrap();
+            notices.push(Some(exit));
+            notices.len() - 1
+        };
+        let notices = self.notices.clone();
         std::thread::spawn(move || {
             let code = child.wait().ok().map(|s| i64::from(s.exit_code()));
             drop(master);
-            exit.send(code);
+            let exit = notices.lock().unwrap()[slot].take();
+            if let Some(exit) = exit {
+                exit.send(code);
+            }
         });
         self.panes.lock().unwrap().push(pane.clone());
         Ok(Spawned {
             window: "test-window".into(),
             interrupt: Box::new(move || pane.type_keys(b"\x03")),
+            gone: Box::new(|| {}),
         })
     }
 }
@@ -128,6 +148,7 @@ fn fixture(name: &str) -> Fixture {
         scripts,
         panes: Mutex::default(),
         requests: Mutex::default(),
+        notices: Arc::default(),
     });
     let listener = Listener::bind(&channel::channel(Some(&profile)).unwrap()).unwrap();
     serve(listener, app.clone());
@@ -406,6 +427,74 @@ fn dash_big_w_returns_at_once_while_the_command_runs() {
     );
     f.wait_ready();
     assert!(!f.app.requests.lock().unwrap()[0].wait);
+}
+
+#[test]
+fn the_users_startup_files_run_and_the_command_still_does() {
+    for shell in shells() {
+        let f = fixture(&format!("rc-{}", shell.rsplit('/').next().unwrap()));
+        // Startup files that print, keep a PROMPT_COMMAND (string) and a CHLD trap, or define their
+        // own zle-line-init and precmd, as frameworks do.
+        std::fs::write(
+            f.dir.join(".bashrc"),
+            "echo BASHRC-RAN\nPROMPT_COMMAND='true'\ntrap 'true' CHLD\n",
+        )
+        .unwrap();
+        std::fs::write(
+            f.dir.join(".zshrc"),
+            "echo ZSHRC-RAN\nzle-line-init() { : }\nzle -N zle-line-init\nprecmd() { : }\n",
+        )
+        .unwrap();
+        let child = f.caller(shell, "-w", &["sh -c 'exit 9'"]).spawn().unwrap();
+        let code = exit_of(child.id() as i32, Duration::from_secs(20));
+        let shown = f.pane().shown();
+        assert_eq!(code, 9, "{shell}: {shown}");
+        assert!(
+            shown.contains("RC-RAN"),
+            "{shell}: the user's file ran: {shown}"
+        );
+    }
+}
+
+#[test]
+fn dash_big_w_holds_none_of_the_callers_pipes() {
+    // `x=$(termpaper -W ...)` returns at once: the waiter keeps no copy of the caller's stdout.
+    let f = fixture("pipes");
+    let mut child = f
+        .caller("/bin/bash", "-W", &["touch ready; sleep 5"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = out.read_to_end(&mut all);
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(Duration::from_secs(4))
+        .expect("the caller's stdout closed before the command ended");
+    assert_eq!(exit_of(child.id() as i32, Duration::from_secs(5)), 0);
+}
+
+#[test]
+fn the_window_closing_first_is_said_and_exits_1() {
+    // A fake app that drops the pane's exit notice: the window closed before the command ended.
+    let f = fixture("closed");
+    let child = f
+        .caller("/bin/bash", "-w", &["touch ready; sleep 30"])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    f.wait_ready();
+    f.app.close_all();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("termpaper:"),
+        "says why"
+    );
 }
 
 #[test]

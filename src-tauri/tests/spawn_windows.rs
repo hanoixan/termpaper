@@ -45,7 +45,7 @@ fn run_pane(request: &Request) -> (Option<u32>, String) {
     let l = launch::launch(request, "cmd.exe", None);
     let env = PaneEnv {
         set: Vec::new(),
-        removed: Vec::new(),
+        removed: |_| false,
     };
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -89,6 +89,7 @@ fn request(shell: &str, command: &[&str]) -> Request {
         command: command.iter().map(|s| s.to_string()).collect(),
         window: None,
         wait: false,
+        note: None,
     }
 }
 
@@ -142,8 +143,41 @@ impl Spawner for Recorder {
         Ok(Spawned {
             window: "w".into(),
             interrupt: Box::new(|| {}),
+            gone: Box::new(|| {}),
         })
     }
+}
+
+#[test]
+fn dash_big_w_holds_none_of_the_callers_pipes() {
+    // `for /f %a in ('termpaper -W ...')` returns at once: the waiter inherits no handle but its pipe.
+    let profile =
+        std::env::temp_dir().join(format!("termpaper-spawn-win-pipes-{}", std::process::id()));
+    let (tx, rx) = mpsc::channel();
+    serve(
+        Listener::bind(&channel::channel(Some(&profile)).unwrap()).unwrap(),
+        Arc::new(Recorder(Mutex::new(tx))),
+    );
+    let mut child = Command::new(EXE)
+        .args(["-W", "ping", "-n", "30", "127.0.0.1"])
+        .env("TERMPAPER_PROFILE", &profile)
+        .env("TERMPAPER_SPAWN_NO_START", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = child.stdout.take().unwrap();
+    let (done_tx, done) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut out, &mut all);
+        let _ = done_tx.send(());
+    });
+    let (_request, exit) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    done.recv_timeout(Duration::from_secs(10))
+        .expect("the caller's stdout closed while the command still runs");
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    exit.send(Some(0));
 }
 
 #[test]

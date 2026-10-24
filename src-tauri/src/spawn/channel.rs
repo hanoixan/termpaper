@@ -74,31 +74,79 @@ mod unix {
     use std::os::unix::io::AsRawFd;
     use std::os::unix::net::{UnixListener, UnixStream};
 
-    /// The user's runtime folder of Termpaper's: private (`private_dir`), made if missing.
+    /// The user's runtime folder of Termpaper's: private (`private_dir`), made if missing. The
+    /// first of `runtime_candidates` that is, else a fresh folder of an unpredictable name
+    /// (`fresh_runtime_dir`), so another user who made `/tmp/termpaper-<uid>` first denies nothing.
     pub fn runtime_dir() -> io::Result<PathBuf> {
-        let dir = runtime_dir_from(
+        let candidates = runtime_candidates(
             std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
             darwin_temp_dir(),
             unsafe { libc::geteuid() },
+            |p| is_private(p).is_ok(),
         );
-        private_dir(&dir)?;
-        Ok(dir)
+        for dir in candidates {
+            if private_dir(&dir).is_ok() {
+                return Ok(dir);
+            }
+        }
+        fresh_runtime_dir()
     }
 
-    /// `$XDG_RUNTIME_DIR/termpaper` when it is set (Linux), else the user's temporary folder
-    /// (macOS), else `/tmp/termpaper-<uid>`.
-    pub fn runtime_dir_from(
+    /// Where the runtime folder may be, in order: `$XDG_RUNTIME_DIR/termpaper` (Linux), the user's
+    /// temporary folder (macOS), each only when that folder is itself private (`private`), then
+    /// `/tmp/termpaper-<uid>`.
+    pub fn runtime_candidates(
         xdg: Option<PathBuf>,
         darwin_temp: Option<PathBuf>,
         uid: u32,
-    ) -> PathBuf {
-        if let Some(xdg) = xdg.filter(|p| p.is_absolute() && !cfg!(target_os = "macos")) {
-            return xdg.join("termpaper");
+        private: impl Fn(&Path) -> bool,
+    ) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        if let Some(xdg) =
+            xdg.filter(|p| p.is_absolute() && !cfg!(target_os = "macos") && private(p))
+        {
+            out.push(xdg.join("termpaper"));
         }
-        if let Some(temp) = darwin_temp.filter(|p| p.is_absolute()) {
-            return temp.join("termpaper");
+        if let Some(temp) = darwin_temp.filter(|p| p.is_absolute() && private(p)) {
+            out.push(temp.join("termpaper"));
         }
-        PathBuf::from(format!("/tmp/termpaper-{uid}"))
+        out.push(PathBuf::from(format!("/tmp/termpaper-{uid}")));
+        out
+    }
+
+    /// The runtime folder when no candidate is usable: one under /tmp of a name no one can guess
+    /// (mkdtemp), its path kept in `~/.cache/termpaper/runtime-dir` for this user's other
+    /// processes, and taken from there (checked again) while it is private.
+    fn fresh_runtime_dir() -> io::Result<PathBuf> {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|h| h.is_absolute())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "no runtime folder, and no HOME")
+            })?;
+        let cache = home.join(".cache");
+        let _ = std::fs::create_dir(&cache);
+        let ours = cache.join("termpaper");
+        private_dir(&ours)?;
+        let pointer = ours.join("runtime-dir");
+        if let Ok(text) = std::fs::read_to_string(&pointer) {
+            let dir = PathBuf::from(text.trim());
+            if dir.is_absolute() && is_private(&dir).is_ok() {
+                return Ok(dir);
+            }
+        }
+        let uid = unsafe { libc::geteuid() };
+        let mut template = format!("/tmp/termpaper-{uid}-XXXXXX\0").into_bytes();
+        let made = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
+        if made.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        template.pop();
+        use std::os::unix::ffi::OsStringExt;
+        let dir = PathBuf::from(std::ffi::OsString::from_vec(template));
+        is_private(&dir)?;
+        std::fs::write(&pointer, dir.as_os_str().as_encoded_bytes())?;
+        Ok(dir)
     }
 
     #[cfg(target_os = "macos")]
@@ -132,12 +180,30 @@ mod unix {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
+        is_private(dir)
+    }
+
+    /// An error unless `dir` is a folder (not a link to one) of this user's, mode 0700 or less,
+    /// saying whose it is and how open.
+    pub fn is_private(dir: &Path) -> io::Result<()> {
         let meta = std::fs::symlink_metadata(dir)?;
         let uid = unsafe { libc::geteuid() };
         if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!("{} is not a private folder of this user's", dir.display()),
+                format!(
+                    "{} is not a private folder of this user's (a {} of user {}, mode {:o})",
+                    dir.display(),
+                    if meta.file_type().is_symlink() {
+                        "link"
+                    } else if meta.is_dir() {
+                        "folder"
+                    } else {
+                        "file"
+                    },
+                    meta.uid(),
+                    meta.mode() & 0o7777
+                ),
             ));
         }
         Ok(())
@@ -203,6 +269,10 @@ mod unix {
         /// Ends both directions: a reader on the other end sees its end.
         pub fn shutdown(&self) {
             let _ = self.0.shutdown(std::net::Shutdown::Both);
+        }
+
+        pub fn raw_fd(&self) -> std::os::unix::io::RawFd {
+            self.0.as_raw_fd()
         }
     }
 
@@ -332,6 +402,8 @@ mod windows {
             needed: *mut u32,
         ) -> i32;
         fn ConvertSidToStringSidW(sid: *mut std::ffi::c_void, out: *mut *mut u16) -> i32;
+        fn GetSidSubAuthorityCount(sid: *mut std::ffi::c_void) -> *const u8;
+        fn GetSidSubAuthority(sid: *mut std::ffi::c_void, index: u32) -> *const u32;
         fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl: *const u16,
             revision: u32,
@@ -354,6 +426,10 @@ mod windows {
     const TOKEN_QUERY: u32 = 0x0008;
     const TOKEN_USER: u32 = 1;
     const TOKEN_ELEVATION: u32 = 20;
+    const TOKEN_INTEGRITY_LEVEL: u32 = 25;
+    const TOKEN_IS_APP_CONTAINER: u32 = 29;
+    /// SECURITY_MANDATORY_MEDIUM_RID: a user's ordinary programs.
+    const MEDIUM_INTEGRITY: u32 = 0x2000;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     const BUFFER: u32 = 64 * 1024;
 
@@ -409,13 +485,68 @@ mod windows {
         Ok(text)
     }
 
-    fn process_user(pid: u32) -> io::Result<String> {
+    /// A process's user, integrity level (its mandatory label's RID) and whether it runs in an
+    /// AppContainer (or less privileged AppContainer): who it is, and how far it is sandboxed.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Peer {
+        pub user: String,
+        pub integrity: u32,
+        pub app_container: bool,
+    }
+
+    fn peer_of(process: Handle) -> io::Result<Peer> {
+        let token = token_of(process)?;
+        let label = token_info(token.0, TOKEN_INTEGRITY_LEVEL)?;
+        // TOKEN_MANDATORY_LABEL starts with its SID's pointer; the level is the SID's last RID.
+        let sid = label[0] as usize as *mut std::ffi::c_void;
+        let integrity = unsafe {
+            let count = *GetSidSubAuthorityCount(sid);
+            if count == 0 {
+                0
+            } else {
+                *GetSidSubAuthority(sid, u32::from(count) - 1)
+            }
+        };
+        let app_container = token_info(token.0, TOKEN_IS_APP_CONTAINER)
+            .map(|info| info.first().is_some_and(|&w| w & 0xffff_ffff != 0))
+            .unwrap_or(true);
+        Ok(Peer {
+            user: user_sid(process)?,
+            integrity,
+            app_container,
+        })
+    }
+
+    fn process_peer(pid: u32) -> io::Result<Peer> {
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if process == 0 {
             return Err(io::Error::last_os_error());
         }
         let process = Owned(process);
-        user_sid(process.0)
+        peer_of(process.0)
+    }
+
+    /// This process, as `Peer`.
+    pub fn this_process() -> io::Result<Peer> {
+        peer_of(unsafe { GetCurrentProcess() })
+    }
+
+    /// Why `peer` may not be at the other end of the channel, if it may not: another user, a
+    /// process below medium integrity (a sandboxed one of the same user), or an AppContainer.
+    pub fn refusal(peer: &Peer, user: &str) -> Option<String> {
+        if peer.user != user {
+            return Some(format!("it runs as {}, not as this user", peer.user));
+        }
+        if peer.integrity < MEDIUM_INTEGRITY {
+            return Some(format!(
+                "it runs at a low integrity level (0x{:x})",
+                peer.integrity
+            ));
+        }
+        if peer.app_container {
+            return Some("it runs in an AppContainer".into());
+        }
+        None
     }
 
     /// This process's user, as a SID string.
@@ -450,15 +581,21 @@ mod windows {
         })
     }
 
-    fn same_user(pid: u32) -> io::Result<()> {
-        let theirs = process_user(pid)?;
-        if theirs != current_user()? {
-            return Err(io::Error::new(
+    /// Whether process `pid`, at the other end, may be (`refusal`): an error saying why not.
+    fn trusted(pid: u32, what: &str) -> io::Result<()> {
+        let peer = process_peer(pid).map_err(|e| {
+            io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!("the other end is user {theirs}, not this one"),
-            ));
+                format!("{what} (process {pid}) cannot be checked: {e}"),
+            )
+        })?;
+        match refusal(&peer, &current_user()?) {
+            None => Ok(()),
+            Some(why) => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{what} (process {pid}) is not to be trusted: {why}"),
+            )),
         }
-        Ok(())
     }
 
     /// One end of a connection. Its handle is synchronous: one thread reads it or writes it at a
@@ -544,7 +681,7 @@ mod windows {
                 ));
             }
             let sddl = wide(std::ffi::OsStr::new(&format!(
-                "D:P(A;;GA;;;{})",
+                "D:P(A;;GA;;;{})(A;;GA;;;SY)",
                 current_user()?
             )));
             let mut descriptor = std::ptr::null_mut();
@@ -605,21 +742,28 @@ mod windows {
                 Some(h) => h,
                 None => self.instance(false)?,
             };
-            let connected = unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) } != 0
-                || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+            let failure = if unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) } != 0 {
+                None
+            } else {
+                // Read before the next call (the next instance's) sets another.
+                match unsafe { GetLastError() } {
+                    ERROR_PIPE_CONNECTED => None,
+                    code => Some(io::Error::from_raw_os_error(code as i32)),
+                }
+            };
             // The next client's instance, before this one is looked at.
             if let Ok(next) = self.instance(false) {
                 *crate::session::lock(&self.next) = Some(next);
             }
             let file = unsafe { std::fs::File::from_raw_handle(pipe as RawHandle) };
-            if !connected {
-                return Err(io::Error::last_os_error());
+            if let Some(e) = failure {
+                return Err(e);
             }
             let mut peer = 0;
             if unsafe { GetNamedPipeClientProcessId(pipe, &mut peer) } == 0 {
                 return Err(io::Error::last_os_error());
             }
-            same_user(peer)?;
+            trusted(peer, "a caller")?;
             Ok(Conn { file, peer })
         }
     }
@@ -652,7 +796,9 @@ mod windows {
             if unsafe { GetNamedPipeServerProcessId(h, &mut peer) } == 0 {
                 return Err(io::Error::last_os_error());
             }
-            same_user(peer)?;
+            // Checked before anything is sent: another program of this user's, sandboxed, may
+            // have made the pipe first, and the request carries the whole environment.
+            trusted(peer, "another program holds Termpaper's channel: it")?;
             return Ok(Conn { file, peer });
         }
         Err(io::Error::new(
@@ -673,13 +819,45 @@ mod tests {
 
     #[test]
     fn a_profile_gets_a_channel_of_its_own() {
-        let user = channel(None).unwrap();
-        let a = channel(Some(Path::new("/profiles/a"))).unwrap();
-        let b = channel(Some(Path::new("/profiles/b"))).unwrap();
-        assert_ne!(user, a);
-        assert_ne!(a, b);
-        assert_eq!(a, channel(Some(Path::new("/profiles/a/"))).unwrap());
+        // By name only: the user's own channel is never touched by a test.
+        let a = leaf(Some(Path::new("/profiles/a")));
+        assert_ne!(leaf(None), a);
+        assert_ne!(a, leaf(Some(Path::new("/profiles/b"))));
+        assert_eq!(a, leaf(Some(Path::new("/profiles/a/"))));
         assert_eq!(profile_key(Path::new("/profiles/a")).len(), 16);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn only_this_users_unsandboxed_programs_are_trusted() {
+        let me = this_process().unwrap();
+        assert_eq!(refusal(&me, &me.user), None, "{me:?}");
+        let low = Peer {
+            integrity: 0x1000,
+            ..me.clone()
+        };
+        assert!(refusal(&low, &me.user).unwrap().contains("low integrity"));
+        let boxed = Peer {
+            app_container: true,
+            ..me.clone()
+        };
+        assert!(refusal(&boxed, &me.user).unwrap().contains("AppContainer"));
+        let other = Peer {
+            user: "S-1-5-21-1-2-3-1001".into(),
+            ..me.clone()
+        };
+        assert!(refusal(&other, &me.user)
+            .unwrap()
+            .contains("not as this user"));
+        let high = Peer {
+            integrity: 0x3000,
+            ..me.clone()
+        };
+        assert_eq!(
+            refusal(&high, &me.user),
+            None,
+            "an elevated caller is the user's"
+        );
     }
 
     #[test]
@@ -693,26 +871,34 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
-    fn the_runtime_folder_is_the_users_own() {
-        let uid = 501;
-        assert_eq!(
-            runtime_dir_from(None, None, uid),
-            PathBuf::from("/tmp/termpaper-501")
-        );
-        assert_eq!(
-            runtime_dir_from(None, Some(PathBuf::from("/var/folders/x/T/")), uid),
-            PathBuf::from("/var/folders/x/T/termpaper")
-        );
+    fn the_runtime_folder_is_only_a_private_ones() {
+        let all = |_: &Path| true;
+        let none = |_: &Path| false;
+        let xdg = Some(PathBuf::from("/run/user/1000"));
+        let darwin = Some(PathBuf::from("/var/folders/x/T/"));
+        let tmp = PathBuf::from("/tmp/termpaper-501");
+        let got = runtime_candidates(xdg.clone(), darwin.clone(), 501, all);
+        assert_eq!(got.last(), Some(&tmp));
+        assert!(got.contains(&PathBuf::from("/var/folders/x/T/termpaper")));
         if !cfg!(target_os = "macos") {
-            assert_eq!(
-                runtime_dir_from(Some(PathBuf::from("/run/user/1000")), None, uid),
-                PathBuf::from("/run/user/1000/termpaper")
-            );
+            assert_eq!(got[0], PathBuf::from("/run/user/1000/termpaper"));
         }
+        // An XDG_RUNTIME_DIR or temporary folder others may enter (WSLg's is 0777) is passed over.
         assert_eq!(
-            runtime_dir_from(Some(PathBuf::from("relative")), None, uid),
-            PathBuf::from("/tmp/termpaper-501")
+            runtime_candidates(xdg, darwin, 501, none),
+            vec![tmp.clone()]
         );
+        assert_eq!(
+            runtime_candidates(Some("relative".into()), None, 501, all),
+            vec![tmp]
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_refused_folder_says_whose_it_is() {
+        let e = is_private(Path::new("/")).unwrap_err();
+        assert!(e.to_string().contains("of user 0"), "{e}");
     }
 
     #[test]

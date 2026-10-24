@@ -57,4 +57,21 @@ describe('WindowSession close', () => {
     expect(calls.filter((c) => c.cmd === 'delete_config')).toEqual([]);
     expect(calls.some((c) => c.cmd === 'write_config' && c.path === 'session/w1.json')).toBe(true);
   });
+
+  it('a window opened for a termpaper -w request saves nothing, and still ends its shells on close', async () => {
+    calls.length = 0;
+    closeHandlers.length = 0;
+    const endSessions = vi.fn();
+    const tabs = {
+      tabCount: 1,
+      captureTabs: () => ({ tabs: [{ shellName: 'top', focusedPane: null, root: { kind: 'leaf' } }], activeTab: 0 }),
+      collectScrollback: () => 'history',
+      endSessions,
+    };
+    const session = new WindowSession(tabs as unknown as TabManager, 'w2');
+    session.start({ persist: false });
+    await closeHandlers[0]();
+    expect(calls.filter((c) => c.cmd === 'write_config')).toEqual([]);
+    expect(endSessions).toHaveBeenCalled();
+  });
 });

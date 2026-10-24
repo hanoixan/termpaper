@@ -6,18 +6,26 @@ use crate::spawn::protocol::{self, Request, ToApp, ToCaller};
 use std::io::{self, BufReader};
 use std::sync::{Arc, Mutex};
 
-/// Tells the caller the pane's exit status, once. Dropped untold (its pane never started, or its
-/// window closed first), it tells "unknown".
-pub struct ExitNotice(Option<Box<dyn FnOnce(Option<i64>) + Send>>);
+/// Tells the caller how its pane ended, once: its exit status, or that it could not start.
+/// Dropped untold (its window closed first), it tells an unknown exit.
+pub struct ExitNotice(Option<Box<dyn FnOnce(ToCaller) + Send>>);
 
 impl ExitNotice {
-    pub fn new(tell: impl FnOnce(Option<i64>) + Send + 'static) -> Self {
+    pub fn new(tell: impl FnOnce(ToCaller) + Send + 'static) -> Self {
         Self(Some(Box::new(tell)))
     }
 
+    /// The pane's process ended with `code` (None: unknown).
     pub fn send(mut self, code: Option<i64>) {
         if let Some(tell) = self.0.take() {
-            tell(code);
+            tell(ToCaller::Exit { code });
+        }
+    }
+
+    /// The pane's process could not start, for `reason`.
+    pub fn fail(mut self, reason: String) {
+        if let Some(tell) = self.0.take() {
+            tell(ToCaller::Failed { reason });
         }
     }
 }
@@ -25,7 +33,7 @@ impl ExitNotice {
 impl Drop for ExitNotice {
     fn drop(&mut self) {
         if let Some(tell) = self.0.take() {
-            tell(None);
+            tell(ToCaller::Exit { code: None });
         }
     }
 }
@@ -36,10 +44,12 @@ impl std::fmt::Debug for ExitNotice {
     }
 }
 
-/// A pane opened for a request: its window, and how to give it a Ctrl+C.
+/// A pane opened for a request: its window, how to give it the caller's Ctrl+C (before the pane
+/// exists, that cancels the request), and what to do when the caller goes before the pane exists.
 pub struct Spawned {
     pub window: String,
     pub interrupt: Box<dyn Fn() + Send + Sync>,
+    pub gone: Box<dyn Fn() + Send + Sync>,
 }
 
 pub trait Spawner: Send + Sync + 'static {
@@ -92,14 +102,14 @@ pub fn handle(conn: Conn, spawner: &dyn Spawner) -> io::Result<()> {
     let gate = Arc::new(Mutex::new(Gate::default()));
     let exit = {
         let (gate, writer) = (gate.clone(), writer.clone());
-        ExitNotice::new(move |code| {
+        ExitNotice::new(move |message| {
             let mut g = crate::session::lock(&gate);
             if !g.accepted {
-                g.early = Some(code);
+                g.early = Some(message);
                 return;
             }
             drop(g);
-            tell_exit(&writer, code);
+            tell_end(&writer, &message);
         })
     };
     let spawned = match spawner.spawn(request, exit) {
@@ -117,32 +127,38 @@ pub fn handle(conn: Conn, spawner: &dyn Spawner) -> io::Result<()> {
         g.accepted = true;
         g.early.take()
     };
-    if let Some(code) = early {
-        tell_exit(&writer, code);
+    if let Some(message) = early {
+        tell_end(&writer, &message);
     }
     // A synchronous pipe runs one call at a time: a read waiting here would hold back the exit's
     // write. Windows has no -w, so no interrupts to read.
     if cfg!(windows) {
         return Ok(());
     }
-    while let Some(message) = protocol::read_message::<_, ToApp>(&mut reader)? {
-        if message == ToApp::Interrupt {
-            (spawned.interrupt)();
+    loop {
+        match protocol::read_message::<_, ToApp>(&mut reader) {
+            Ok(Some(ToApp::Interrupt)) => (spawned.interrupt)(),
+            Ok(Some(_)) => {}
+            // The caller has gone (or its end failed): a pane not yet started is not wanted.
+            Ok(None) | Err(_) => {
+                (spawned.gone)();
+                return Ok(());
+            }
         }
     }
-    Ok(())
 }
 
 /// Whether the answer is out, and an exit that came before it.
 #[derive(Default)]
 struct Gate {
     accepted: bool,
-    early: Option<Option<i64>>,
+    early: Option<ToCaller>,
 }
 
-fn tell_exit(writer: &Mutex<Conn>, code: Option<i64>) {
+/// The pane's end (its exit, or its failure to start): the connection's last message.
+fn tell_end(writer: &Mutex<Conn>, message: &ToCaller) {
     let mut out = crate::session::lock(writer);
-    let _ = protocol::write_message(&mut *out, &ToCaller::Exit { code });
+    let _ = protocol::write_message(&mut *out, message);
     out.shutdown();
 }
 
@@ -182,6 +198,7 @@ mod tests {
                 interrupt: Box::new(move || {
                     interrupts.fetch_add(1, Ordering::SeqCst);
                 }),
+                gone: Box::new(|| {}),
             })
         }
     }

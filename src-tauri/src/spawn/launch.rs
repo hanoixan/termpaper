@@ -60,18 +60,19 @@ pub fn quote_word(kind: ShellKind, word: &str) -> String {
         !word.is_empty()
             && word
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "_-./:@%+=,".contains(c) || extra.contains(c))
+                .all(|c| c.is_ascii_alphanumeric() || "_-./:@%+=".contains(c) || extra.contains(c))
     };
     match kind {
         ShellKind::Bash | ShellKind::Zsh | ShellKind::Posix => {
-            if plain("") {
+            // A leading = is zsh's EQUALS expansion, a leading % a job.
+            if plain(",") && !word.starts_with(['=', '%']) {
                 word.to_string()
             } else {
                 format!("'{}'", word.replace('\'', r"'\''"))
             }
         }
         ShellKind::Fish => {
-            if plain("") {
+            if plain(",") {
                 word.to_string()
             } else {
                 format!("'{}'", word.replace('\\', r"\\").replace('\'', r"\'"))
@@ -116,6 +117,13 @@ pub const BASH_RC: &str = r#"# Termpaper: the shell of a `termpaper -w` / `-W` p
 # (~/.bashrc), runs the command at its first prompt as if typed there, and exits with its status once
 # it has ended. Stopped (Ctrl+Z), the shell stays, the command a job like any other (fg, bg); it exits
 # at the first prompt after that job has ended, with the job's status.
+# The system's bashrc first, as bash reads it for an interactive shell (Debian's compiled-in one;
+# macOS's, which its bash reads through /etc/profile).
+if [ -f /etc/bash.bashrc ]; then
+  . /etc/bash.bashrc
+else
+  case $OSTYPE in darwin*) if [ -f /etc/bashrc ]; then . /etc/bashrc; fi ;; esac
+fi
 if [ -f ~/.bashrc ]; then . ~/.bashrc; fi
 __termpaper_run=$TERMPAPER_RUN
 __termpaper_state=pending
@@ -174,10 +182,10 @@ PROMPT_COMMAND="__termpaper_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
 /// files; each reads the user's own, from the user's ZDOTDIR (`TERMPAPER_ZDOTDIR`, else home).
 pub const ZSH_ENV: &str = r#"# Termpaper: the shell of a `termpaper -w` / `-W` pane (see .zshrc here).
 __termpaper_zdotdir=$ZDOTDIR
-if [[ -n ${TERMPAPER_ZDOTDIR+x} ]]; then ZDOTDIR=$TERMPAPER_ZDOTDIR; else ZDOTDIR=$HOME; fi
-[[ -f $ZDOTDIR/.zshenv ]] && . $ZDOTDIR/.zshenv
-__termpaper_user_zdotdir=$ZDOTDIR
-ZDOTDIR=$__termpaper_zdotdir
+if [[ -n ${TERMPAPER_ZDOTDIR+x} ]]; then ZDOTDIR="$TERMPAPER_ZDOTDIR"; else ZDOTDIR="$HOME"; fi
+[[ -f "$ZDOTDIR/.zshenv" ]] && . "$ZDOTDIR/.zshenv"
+__termpaper_user_zdotdir="$ZDOTDIR"
+ZDOTDIR="$__termpaper_zdotdir"
 "#;
 
 /// zsh's `.zshrc` for a `-w`/`-W` pane (see the module's comment).
@@ -186,10 +194,10 @@ pub const ZSH_RC: &str = r#"# Termpaper: the shell of a `termpaper -w` / `-W` pa
 # has ended. Stopped (Ctrl+Z), the shell stays, the command a job like any other (fg, bg); it exits at
 # the first prompt after that job has ended, with the job's status.
 # /etc/zshrc ran with ZDOTDIR here: the history goes where it would have.
-[[ $HISTFILE == $ZDOTDIR/.zsh_history ]] && HISTFILE=$__termpaper_user_zdotdir/.zsh_history
-ZDOTDIR=$__termpaper_user_zdotdir
-[[ -f $ZDOTDIR/.zshrc ]] && . $ZDOTDIR/.zshrc
-[[ -z ${TERMPAPER_ZDOTDIR+x} && $ZDOTDIR == $HOME ]] && unset ZDOTDIR
+[[ "$HISTFILE" == "$ZDOTDIR/.zsh_history" ]] && HISTFILE="$__termpaper_user_zdotdir/.zsh_history"
+ZDOTDIR="$__termpaper_user_zdotdir"
+[[ -f "$ZDOTDIR/.zshrc" ]] && . "$ZDOTDIR/.zshrc"
+[[ -z ${TERMPAPER_ZDOTDIR+x} && "$ZDOTDIR" == "$HOME" ]] && unset ZDOTDIR
 unset TERMPAPER_ZDOTDIR __termpaper_zdotdir __termpaper_user_zdotdir
 zmodload zsh/parameter 2>/dev/null
 __termpaper_run=$TERMPAPER_RUN
@@ -254,10 +262,20 @@ pub fn install_scripts(dir: &Path) -> io::Result<Scripts> {
         (scripts.zdotdir.join(".zshenv"), ZSH_ENV),
         (scripts.zdotdir.join(".zshrc"), ZSH_RC),
     ] {
-        if std::fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
-            let partial = path.with_extension(format!("tmp{}", std::process::id()));
+        let current = || std::fs::read(&path).ok().as_deref() == Some(text.as_bytes());
+        if !current() {
+            // A name of this write's own: another writing the same file at once never shares it.
+            static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let partial = path.with_extension(format!("tmp{}-{n}", std::process::id()));
             std::fs::write(&partial, text)?;
-            std::fs::rename(&partial, &path)?;
+            if let Err(e) = std::fs::rename(&partial, &path) {
+                let _ = std::fs::remove_file(&partial);
+                // Another write won, with the same text: as good.
+                if !current() {
+                    return Err(e);
+                }
+            }
         }
     }
     Ok(scripts)
@@ -385,7 +403,8 @@ fn powershell_encoded(script: &str) -> String {
 /// (Termpaper's own, of the pane the caller ran in).
 pub struct PaneEnv {
     pub set: Vec<(String, String)>,
-    pub removed: Vec<String>,
+    /// Which of the caller's variables the pane does not get (`termenv::not_inherited`).
+    pub removed: fn(&str) -> bool,
 }
 
 /// `launch` as a command to start in a pseudo terminal: the caller's environment only (none of the
@@ -395,7 +414,7 @@ pub fn command(request: &Request, launch: &Launch, pane: &PaneEnv) -> CommandBui
     cmd.args(&launch.args);
     cmd.env_clear();
     for (key, value) in &request.env {
-        if !pane.removed.iter().any(|r| r == key) {
+        if !(pane.removed)(key) {
             cmd.env(key, value);
         }
     }
@@ -431,6 +450,7 @@ mod tests {
             command: words(command),
             window: None,
             wait: true,
+            note: None,
         }
     }
 
@@ -652,7 +672,7 @@ mod tests {
         let l = launch(&r, "/bin/sh", None);
         let pane = PaneEnv {
             set: vec![("TERMPAPER_PANE_ID".into(), "new".into())],
-            removed: vec!["TERMPAPER_PROFILE".into()],
+            removed: crate::spawn::termenv::not_inherited,
         };
         let cmd = command(&r, &l, &pane);
         assert_eq!(
@@ -666,6 +686,93 @@ mod tests {
         // The test process's own variables are not passed on.
         std::env::var("CARGO").expect("cargo sets CARGO for tests");
         assert!(cmd.get_env("CARGO").is_none());
+    }
+
+    #[test]
+    fn another_terminals_variables_give_way_to_termpapers() {
+        let mut r = request("/bin/sh", &["true"]);
+        for (k, v) in [
+            ("TERM", "tmux-256color"),
+            ("TMUX", "/tmp/tmux-1000/default,1,0"),
+            ("TMUX_PANE", "%3"),
+            ("KITTY_WINDOW_ID", "1"),
+            ("TERM_PROGRAM", "Apple_Terminal"),
+            ("TERM_SESSION_ID", "x"),
+            ("WT_SESSION", "y"),
+        ] {
+            r.env.push((k.into(), v.into()));
+        }
+        let l = launch(&r, "/bin/sh", None);
+        let pane = PaneEnv {
+            set: crate::spawn::termenv::own(),
+            removed: crate::spawn::termenv::not_inherited,
+        };
+        let cmd = command(&r, &l, &pane);
+        let get = |k: &str| cmd.get_env(k).and_then(|v| v.to_str()).map(str::to_string);
+        assert_eq!(get("TERM").as_deref(), Some("xterm-256color"));
+        assert_eq!(get("TERM_PROGRAM").as_deref(), Some("Termpaper"));
+        for gone in [
+            "TMUX",
+            "TMUX_PANE",
+            "KITTY_WINDOW_ID",
+            "TERM_SESSION_ID",
+            "WT_SESSION",
+        ] {
+            assert_eq!(get(gone), None, "{gone}");
+        }
+        assert_eq!(get("PATH").as_deref(), Some("/bin"));
+    }
+
+    #[test]
+    fn two_panes_writing_the_scripts_at_once_both_get_them() {
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-scripts-race-{}", std::process::id()));
+        let writers: Vec<_> = (0..8)
+            .map(|_| {
+                let dir = dir.clone();
+                std::thread::spawn(move || install_scripts(&dir).map(|_| ()))
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap().unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.join("bash-rc.sh")).unwrap(),
+            BASH_RC
+        );
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("tmp"))
+            .collect();
+        assert!(left.is_empty(), "no temporary file left");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn words_a_shell_would_expand_are_quoted() {
+        // zsh's EQUALS (=ls is the path of ls) and a job spec (%1).
+        assert_eq!(
+            command_line(ShellKind::Zsh, &words(&["echo", "=ls", "%1"])).unwrap(),
+            "echo '=ls' '%1'"
+        );
+        assert_eq!(
+            command_line(ShellKind::Bash, &words(&["git", "a,b", "x=1"])).unwrap(),
+            "git a,b x=1"
+        );
+        // PowerShell's comma makes an array.
+        assert_eq!(
+            command_line(
+                ShellKind::PowerShell,
+                &words(&["git", "log", "--format=a,b"])
+            )
+            .unwrap(),
+            "git log '--format=a,b'"
+        );
+        assert_eq!(
+            command_line(ShellKind::PowerShell, &words(&["echo", "a,b"])).unwrap(),
+            "echo 'a,b'"
+        );
     }
 
     #[test]

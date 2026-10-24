@@ -6,26 +6,19 @@ use crate::spawn::bounds::{self, Rect, Screen, Source};
 use crate::spawn::launch::{self, PaneEnv};
 use crate::spawn::protocol::Request;
 use crate::spawn::server::{ExitNotice, Spawned, Spawner};
+use crate::spawn::termenv;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::Manager;
 
-/// Termpaper's own variables in a pane: a caller's (of the pane it ran in) are replaced, and an
-/// app's own environment never passes them on.
-pub const PANE_VARIABLES: &[&str] = &[
-    "TERMPAPER_PANE_ID",
-    "TERMPAPER_WINDOW",
-    "TERMPAPER_PROFILE",
-    "TERMPAPER_RUN",
-    "TERMPAPER_ZDOTDIR",
-];
-
-/// The variables a pane's shell gets: its pane, its window and, in a run with a profile of its
-/// own, that profile (so `termpaper -w` from it reaches this app, not the user's).
+/// The variables a pane's shell gets: Termpaper's terminal (`termenv::own`), its pane, its window
+/// and, in a run with a profile of its own, that profile (so `termpaper -w` from it reaches this
+/// app, not the user's).
 pub fn pane_variables(pane_id: Option<String>, window: &str) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = pane_id
-        .map(|id| vec![("TERMPAPER_PANE_ID".to_string(), id)])
-        .unwrap_or_default();
+    let mut env = termenv::own();
+    if let Some(id) = pane_id {
+        env.push(("TERMPAPER_PANE_ID".to_string(), id));
+    }
     env.push(("TERMPAPER_WINDOW".into(), window.into()));
     if let Some(profile) = crate::self_test::profile() {
         env.push((
@@ -36,12 +29,70 @@ pub fn pane_variables(pane_id: Option<String>, window: &str) -> Vec<(String, Str
     env
 }
 
+/// Where a request's pane is: its window has not taken it yet, its process is starting, it runs
+/// (in this session), or the caller cancelled it before it ran.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Phase {
+    Waiting,
+    Starting,
+    Running(String),
+    Cancelled,
+}
+
+/// What the caller's Ctrl+C does, by the pane's phase.
+#[derive(Debug, PartialEq)]
+pub enum OnInterrupt {
+    /// Type Ctrl+C into this session.
+    Type(String),
+    /// Drop the request and close its window: no pane exists yet.
+    Cancel,
+    /// Nothing more: the starting pane is stopped when its process is up (`Phase::started`).
+    Nothing,
+}
+
+impl Phase {
+    pub fn interrupt(&mut self) -> OnInterrupt {
+        match self {
+            Phase::Running(id) => OnInterrupt::Type(id.clone()),
+            Phase::Waiting => {
+                *self = Phase::Cancelled;
+                OnInterrupt::Cancel
+            }
+            Phase::Starting => {
+                *self = Phase::Cancelled;
+                OnInterrupt::Nothing
+            }
+            Phase::Cancelled => OnInterrupt::Nothing,
+        }
+    }
+
+    /// The window takes the request: false if it was cancelled first.
+    pub fn start(&mut self) -> bool {
+        if *self == Phase::Waiting {
+            *self = Phase::Starting;
+            return true;
+        }
+        false
+    }
+
+    /// The pane's process is up, as `session`: false if it was cancelled while it started.
+    pub fn started(&mut self, session: String) -> bool {
+        if *self == Phase::Starting {
+            *self = Phase::Running(session);
+            return true;
+        }
+        false
+    }
+}
+
+/// The phase a request and its window share.
+pub type SharedPhase = Arc<Mutex<Phase>>;
+
 /// A request whose window has not taken it yet.
 pub struct Pending {
     pub request: Request,
     pub exit: ExitNotice,
-    /// The pane's session, once it has one: where an interrupt goes.
-    pub session: Arc<Mutex<Option<String>>>,
+    pub phase: SharedPhase,
     window: String,
 }
 
@@ -63,6 +114,11 @@ impl Spawns {
         pending.remove(token)
     }
 
+    /// The request under `token`, whatever its window (a cancel).
+    fn remove(&self, token: &str) -> Option<Pending> {
+        crate::session::lock(&self.0).remove(token)
+    }
+
     /// Window `label` has gone: its request, if it never took it, ends unanswered.
     pub fn forget_window(&self, label: &str) {
         crate::session::lock(&self.0).retain(|_, p| p.window != label);
@@ -70,41 +126,45 @@ impl Spawns {
 }
 
 /// A `-w`/`-W` pane's process in a new pseudo terminal: `request` run as `launch` says, with the
-/// caller's environment (less Termpaper's own variables and the self-test's), and `set` on top.
+/// caller's environment (less another terminal's variables, Termpaper's own and the self-test's),
+/// and `set` on top.
 pub fn pane(
     request: &Request,
     set: Vec<(String, String)>,
 ) -> Result<(crate::pty::PtySession, Box<dyn std::io::Read + Send>), Box<dyn std::error::Error>> {
-    let scripts = scripts();
-    let launch = launch::launch(request, &crate::shell::detect_shell(), scripts.as_ref());
+    let launch = launch::launch(request, &crate::shell::detect_shell(), scripts());
     let mut request = request.clone();
     request
         .env
         .retain(|(k, _)| !k.starts_with("TERMPAPER_SELFTEST_"));
     let env = PaneEnv {
         set,
-        removed: PANE_VARIABLES.iter().map(|v| v.to_string()).collect(),
+        removed: termenv::not_inherited,
     };
     crate::pty::spawn(launch::command(&request, &launch, &env), 24, 80)
 }
 
-/// bash's and zsh's startup files for `-w` panes (none on Windows, where none runs them).
-#[cfg(unix)]
-pub fn scripts() -> Option<launch::Scripts> {
-    match crate::spawn::channel::runtime_dir()
-        .and_then(|d| launch::install_scripts(&d.join("shell")))
-    {
-        Ok(s) => Some(s),
-        Err(e) => {
-            crate::applog::log(&format!("spawn: no startup files for bash and zsh: {e}"));
-            None
-        }
-    }
-}
+static SCRIPTS: OnceLock<Option<launch::Scripts>> = OnceLock::new();
 
-#[cfg(not(unix))]
-pub fn scripts() -> Option<launch::Scripts> {
-    None
+/// bash's and zsh's startup files for `-w` panes, written once a run (none on Windows, where none
+/// runs them): two panes starting at once never write them together.
+pub fn scripts() -> Option<&'static launch::Scripts> {
+    SCRIPTS
+        .get_or_init(|| {
+            #[cfg(windows)]
+            return None;
+            #[cfg(unix)]
+            match crate::spawn::channel::runtime_dir()
+                .and_then(|d| launch::install_scripts(&d.join("shell")))
+            {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    crate::applog::log(&format!("spawn: no startup files for bash and zsh: {e}"));
+                    None
+                }
+            }
+        })
+        .as_ref()
 }
 
 /// Listens on this run's channel (the profile's, else the user's), answering with windows.
@@ -119,12 +179,57 @@ pub fn listen(app: &tauri::AppHandle) {
                 "spawn: listening on {}",
                 channel.address.display()
             ));
+            // Written before the first request, off the UI thread.
+            std::thread::spawn(|| {
+                scripts();
+            });
             crate::spawn::server::serve(listener, Arc::new(AppSpawner { app: app.clone() }));
         }
         Err(e) => crate::applog::log(&format!(
             "spawn: not listening on {}: {e}",
             channel.address.display()
         )),
+    }
+}
+
+/// The caller's Ctrl+C (`OnInterrupt` by its phase), or its going away before the pane ran.
+fn on_interrupt(app: &tauri::AppHandle, token: &str, label: &str, phase: &SharedPhase, gone: bool) {
+    let action = {
+        let mut phase = crate::session::lock(phase);
+        if gone && matches!(*phase, Phase::Running(_)) {
+            return;
+        }
+        phase.interrupt()
+    };
+    match action {
+        OnInterrupt::Type(id) if !gone => {
+            let _ = app
+                .state::<crate::session::SessionManager>()
+                .write(&id, b"\x03");
+        }
+        OnInterrupt::Cancel => {
+            if let Some(pending) = app.state::<Spawns>().remove(token) {
+                // As a command stopped by Ctrl+C.
+                pending.exit.send(Some(130));
+            }
+            crate::applog::log(&format!(
+                "spawn: window {label} cancelled before its pane ran"
+            ));
+            if let Some(w) = app.get_webview_window(label) {
+                let _ = w.destroy();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The window of a request cancelled while its pane started: closed.
+pub fn close_cancelled(app: &tauri::AppHandle, label: &str) {
+    crate::applog::log(&format!(
+        "spawn: window {label} cancelled while its pane started"
+    ));
+    if let Some(w) = app.get_webview_window(label) {
+        let _ = w.destroy();
     }
 }
 
@@ -139,7 +244,7 @@ impl Spawner for AppSpawner {
         let shell = launch::shell_for(&request, &crate::shell::detect_shell());
         let title = tab_title(&request.command, &shell);
         let place = self.place(&request);
-        let session = Arc::new(Mutex::new(None::<String>));
+        let phase: SharedPhase = Arc::new(Mutex::new(Phase::Waiting));
         crate::applog::log(&format!(
             "spawn: window {label}, {} word(s) in {}, {}",
             request.command.len(),
@@ -156,7 +261,7 @@ impl Spawner for AppSpawner {
             Pending {
                 request,
                 exit,
-                session: session.clone(),
+                phase: phase.clone(),
                 window: label.clone(),
             },
         );
@@ -169,16 +274,12 @@ impl Spawner for AppSpawner {
             spawns.forget_window(&label);
             return Err(format!("no window: {e}"));
         }
-        let app = self.app.clone();
+        let (app, token, window, p) = (self.app.clone(), id.clone(), label.clone(), phase.clone());
+        let (app2, token2, window2) = (self.app.clone(), id, label.clone());
         Ok(Spawned {
             window: label,
-            interrupt: Box::new(move || {
-                if let Some(id) = crate::session::lock(&session).clone() {
-                    let _ = app
-                        .state::<crate::session::SessionManager>()
-                        .write(&id, b"\x03");
-                }
-            }),
+            interrupt: Box::new(move || on_interrupt(&app, &token, &window, &p, false)),
+            gone: Box::new(move || on_interrupt(&app2, &token2, &window2, &phase, true)),
         })
     }
 }
@@ -453,12 +554,13 @@ fn frontmost(_app: &tauri::AppHandle) -> Option<Source> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spawn::protocol::ToCaller;
 
     fn pending(window: &str) -> Pending {
         Pending {
             request: Request::default(),
             exit: ExitNotice::new(|_| {}),
-            session: Arc::default(),
+            phase: Arc::new(Mutex::new(Phase::Waiting)),
             window: window.into(),
         }
     }
@@ -481,14 +583,47 @@ mod tests {
         spawns.insert(
             "t".into(),
             Pending {
-                exit: ExitNotice::new(move |code| t.lock().unwrap().push(code)),
+                exit: ExitNotice::new(move |m| t.lock().unwrap().push(m)),
                 ..pending("w1")
             },
         );
         spawns.forget_window("w2");
         assert!(told.lock().unwrap().is_empty());
         spawns.forget_window("w1");
-        assert_eq!(*told.lock().unwrap(), vec![None]);
+        assert_eq!(*told.lock().unwrap(), vec![ToCaller::Exit { code: None }]);
+    }
+
+    #[test]
+    fn ctrl_c_before_the_pane_runs_cancels_and_after_types_it() {
+        let mut p = Phase::Waiting;
+        assert_eq!(p.interrupt(), OnInterrupt::Cancel);
+        assert!(!p.start(), "a cancelled request is not started");
+        assert_eq!(p.interrupt(), OnInterrupt::Nothing);
+
+        let mut p = Phase::Waiting;
+        assert!(p.start());
+        assert_eq!(p.interrupt(), OnInterrupt::Nothing);
+        assert!(
+            !p.started("s".into()),
+            "cancelled while it started: stopped once up"
+        );
+
+        let mut p = Phase::Waiting;
+        assert!(p.start());
+        assert!(p.started("s".into()));
+        assert_eq!(p.interrupt(), OnInterrupt::Type("s".into()));
+        assert_eq!(
+            p.interrupt(),
+            OnInterrupt::Type("s".into()),
+            "every Ctrl+C reaches it"
+        );
+    }
+
+    #[test]
+    fn a_pane_says_it_is_termpaper_and_knows_its_window() {
+        let env = pane_variables(None, "w");
+        assert!(env.contains(&("TERM".into(), "xterm-256color".into())));
+        assert!(env.contains(&("TERMPAPER_WINDOW".into(), "w".into())));
     }
 
     #[test]

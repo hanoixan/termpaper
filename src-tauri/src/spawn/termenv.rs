@@ -1,0 +1,152 @@
+//! The environment variables that describe a terminal, not a shell: what another terminal (tmux,
+//! screen, kitty, iTerm, VS Code, Windows Terminal, Emacs...) set for its own sessions, and
+//! Termpaper's own pane variables. A pane never inherits them, from a `-w` caller or from the app's
+//! own environment; it gets Termpaper's (`own`). The one list, used by `-w` panes, ordinary panes
+//! (`self_test::shell_env`) and the app a caller starts (`client::app_command`).
+
+/// Variables of another terminal's, by name.
+const NAMES: &[&str] = &[
+    "TERM",
+    "TERM_PROGRAM",
+    "TERM_PROGRAM_VERSION",
+    "TERM_SESSION_ID",
+    "COLORTERM",
+    "TMUX",
+    "TMUX_PANE",
+    "STY",
+    "WINDOW",
+    "WINDOWID",
+    "WT_SESSION",
+    "WT_PROFILE_ID",
+    "VTE_VERSION",
+    "TERMINAL_EMULATOR",
+    "INSIDE_EMACS",
+    "COLUMNS",
+    "LINES",
+];
+
+/// Variables of another terminal's, by prefix.
+const PREFIXES: &[&str] = &[
+    "KITTY_",
+    "VSCODE_",
+    "ITERM_",
+    "ALACRITTY_",
+    "WEZTERM_",
+    "KONSOLE_",
+    "GNOME_TERMINAL_",
+    "LC_TERMINAL",
+];
+
+/// Termpaper's own variables in a pane, which each pane sets for itself.
+pub const PANE_VARIABLES: &[&str] = &[
+    "TERMPAPER_PANE_ID",
+    "TERMPAPER_WINDOW",
+    "TERMPAPER_PROFILE",
+    "TERMPAPER_RUN",
+    "TERMPAPER_ZDOTDIR",
+];
+
+/// Whether a pane must not inherit variable `name` (another terminal's, or a pane variable of
+/// Termpaper's). Case-insensitive on Windows, as its environment is.
+pub fn not_inherited(name: &str) -> bool {
+    let upper;
+    let name = if cfg!(windows) {
+        upper = name.to_uppercase();
+        upper.as_str()
+    } else {
+        name
+    };
+    NAMES.contains(&name)
+        || PREFIXES.iter().any(|p| name.starts_with(p))
+        || PANE_VARIABLES.contains(&name)
+}
+
+/// What every pane says of its terminal: xterm.js, 256 colours and 24-bit colour, Termpaper.
+pub fn own() -> Vec<(String, String)> {
+    [
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+        ("TERM_PROGRAM", "Termpaper"),
+        ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_terminals_variables_are_not_inherited() {
+        for name in [
+            "TERM",
+            "TERM_PROGRAM",
+            "TERM_SESSION_ID",
+            "COLORTERM",
+            "TMUX",
+            "TMUX_PANE",
+            "STY",
+            "KITTY_WINDOW_ID",
+            "KITTY_LISTEN_ON",
+            "WT_SESSION",
+            "WT_PROFILE_ID",
+            "VSCODE_INJECTION",
+            "ITERM_SESSION_ID",
+            "ALACRITTY_WINDOW_ID",
+            "WEZTERM_PANE",
+            "KONSOLE_VERSION",
+            "VTE_VERSION",
+            "TERMINAL_EMULATOR",
+            "LC_TERMINAL",
+            "LC_TERMINAL_VERSION",
+            "INSIDE_EMACS",
+        ] {
+            assert!(not_inherited(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn nor_termpapers_pane_variables() {
+        for name in PANE_VARIABLES {
+            assert!(not_inherited(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_shells_own_variables_are() {
+        for name in [
+            "PATH",
+            "HOME",
+            "SHELL",
+            "LANG",
+            "LC_ALL",
+            "TERMINFO",
+            "TERMPAPER",
+            "EDITOR",
+            "PWD",
+        ] {
+            assert!(!not_inherited(name), "{name}");
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn on_windows_any_case_counts() {
+        assert!(not_inherited("wt_session"));
+        assert!(not_inherited("Term"));
+    }
+
+    #[test]
+    fn a_pane_says_it_is_termpaper() {
+        let own = own();
+        assert!(own.contains(&("TERM".into(), "xterm-256color".into())));
+        assert!(own.contains(&("COLORTERM".into(), "truecolor".into())));
+        assert!(own.contains(&("TERM_PROGRAM".into(), "Termpaper".into())));
+        assert!(
+            own.iter().all(|(k, _)| not_inherited(k)),
+            "each replaces an inherited one"
+        );
+    }
+}

@@ -6,6 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { SplitViewTree, ViewLeaf, paneHistory } from './split-view';
 import type { SplitViewCallbacks } from './split-view';
 import { spawnSession } from './session';
+import type { SpawnedSession } from './session';
 import { spawnPanes } from './failed-pane';
 import { paneLayouts, spawnCwd } from './layout';
 import type { TabLayout } from './layout';
@@ -195,9 +196,22 @@ export class TabManager {
   /** Open a tab running `shellPath` (the default shell if null), or, with `spawn`, a `termpaper -w` request. */
   async createTab(shellPath: string | null, shellName: string, opts: { spawn?: string } = {}): Promise<void> {
     const paneId = crypto.randomUUID();
-    const { sessionId } = await spawnSession(shellPath, { paneId, spawn: opts.spawn ?? null });
+    let spawned: SpawnedSession;
+    try {
+      spawned = await spawnSession(shellPath, { paneId, spawn: opts.spawn ?? null });
+    } catch (e) {
+      if (!opts.spawn) throw e;
+      // A request that could not start says why in its pane (Enter: the default shell), never runs another.
+      const error = e instanceof Error ? e.message : String(e);
+      this.setupTab(shellName, (tree, container) => {
+        tree.createLeaf(`failed-${crypto.randomUUID()}`, container, shellPath, { paneId, failed: { shell: shellPath, error } });
+      });
+      return;
+    }
     this.setupTab(shellName, (tree, container) => {
-      tree.createLeaf(sessionId, container, shellPath, { paneId });
+      const leaf = tree.createLeaf(spawned.sessionId, container, shellPath, { paneId });
+      if (spawned.notice) leaf.terminal.write(`[33m${spawned.notice}[0m
+`);
     });
   }
 

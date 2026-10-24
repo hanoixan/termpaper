@@ -39,10 +39,11 @@ pub fn routes_to_self_test(command: &str, self_test: bool) -> bool {
 /// The run's profile: the one given (`--profile`), or for a self-test run a
 /// new folder under `temp`, so a test run never reads or writes the user's
 /// own settings, sessions, log or WebView2 data. None for a normal launch
-/// without `--profile` (the user's own profile).
+/// without `--profile` (the user's own profile). Absolute, so the channel named after it, and the
+/// TERMPAPER_PROFILE its panes get, are the same from any folder.
 pub fn choose_profile(args: &Args, temp: &Path, stamp: u64) -> Option<PathBuf> {
     if let Some(dir) = &args.profile {
-        return Some(PathBuf::from(dir));
+        return Some(std::path::absolute(dir).unwrap_or_else(|_| PathBuf::from(dir)));
     }
     args.self_test
         .as_ref()
@@ -66,8 +67,7 @@ pub enum ShellEnv {
 /// themselves, in a run that set none, is theirs and stays. Nor does it get Termpaper's pane variables the
 /// app itself was started with (from a pane of another run): the pane sets its own.
 pub fn shell_env(name: &str, run_set: bool, original: Option<&str>) -> ShellEnv {
-    if name.starts_with("TERMPAPER_SELFTEST_") || crate::spawn::app::PANE_VARIABLES.contains(&name)
-    {
+    if name.starts_with("TERMPAPER_SELFTEST_") || crate::spawn::termenv::not_inherited(name) {
         return ShellEnv::Remove;
     }
     if name == WEBVIEW_FOLDER && run_set {
@@ -644,7 +644,9 @@ mod tests {
             profile: Some("P".into()),
             ..run
         };
-        assert_eq!(choose_profile(&given, temp, 7), Some(PathBuf::from("P")));
+        // Made absolute, from the folder the app started in.
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(choose_profile(&given, temp, 7), Some(here.join("P")));
         assert_eq!(choose_profile(&Args::default(), temp, 7), None);
         assert_eq!(
             choose_profile(
@@ -655,7 +657,7 @@ mod tests {
                 temp,
                 7
             ),
-            Some(PathBuf::from("Q"))
+            Some(here.join("Q"))
         );
     }
 

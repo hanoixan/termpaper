@@ -380,7 +380,8 @@ async function main() {
     const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
     await tabManager.createTab(launchArgs.shell, launchArgs.shell ?? 'Terminal');
   }
-  session.start();
+  // A window opened for a termpaper -w/-W request is not kept for the next start.
+  session.start({ persist: !spawnToken });
   if (appSuite) {
     // Every window of the run can be read by the suite; the main window runs it.
     const { installProbe, runAppSuite } = await import('./app-test/index');

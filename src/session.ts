@@ -14,6 +14,8 @@ export interface PaneMeta {
 
 export interface SpawnedSession {
   sessionId: string;
+  /** What the app had to say of a `termpaper -w` request (its folder was gone, say): shown in the pane. */
+  notice?: string;
 }
 
 interface PaneSpawn {
@@ -28,11 +30,11 @@ interface PaneSpawn {
 
 /** Start a shell for a pane. */
 export async function spawnSession(shell: string | null, pane: PaneSpawn): Promise<SpawnedSession> {
-  const result = await invoke<{ session_id: string }>('create_session', {
+  const result = await invoke<{ session_id: string; notice?: string | null }>('create_session', {
     shell,
     cwd: pane.cwd ?? null,
     paneId: pane.paneId,
     spawn: pane.spawn ?? null,
   });
-  return { sessionId: result.session_id };
+  return { sessionId: result.session_id, ...(result.notice ? { notice: result.notice } : {}) };
 }

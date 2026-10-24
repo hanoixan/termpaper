@@ -28,6 +28,9 @@ pub struct Request {
     pub window: Option<String>,
     /// `-w` (true) or `-W`: both hear the exit, only a `-w` caller sends interrupts.
     pub wait: bool,
+    /// What the pane is to say before its command (the caller's folder was gone, say).
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -54,6 +57,10 @@ pub enum ToCaller {
     /// The pane's process ended, with this status (None if unknown).
     Exit {
         code: Option<i64>,
+    },
+    /// The pane's process could not start.
+    Failed {
+        reason: String,
     },
 }
 
@@ -134,6 +141,7 @@ mod tests {
             command: vec!["ls".into(), "-la".into(), "a b".into()],
             window: Some("main".into()),
             wait: true,
+            note: Some("a note".into()),
         }
     }
 
@@ -163,6 +171,9 @@ mod tests {
             ToCaller::Accepted { window: "w".into() },
             ToCaller::Exit { code: Some(130) },
             ToCaller::Exit { code: None },
+            ToCaller::Failed {
+                reason: "no shell".into(),
+            },
             ToCaller::Refused {
                 reason: "no".into(),
             },

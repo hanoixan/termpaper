@@ -160,16 +160,24 @@ async fn create_session(
     let session_id = uuid::Uuid::new_v4().to_string();
     let env = spawn::app::pane_variables(pane_id, window.label());
     let pending = match spawn {
-        Some(token) => Some(
-            spawns
+        Some(token) => {
+            let pending = spawns
                 .take(&token, window.label())
-                .ok_or("create_session: no such request for this window")?,
-        ),
+                .ok_or("create_session: no such request for this window")?;
+            // The caller's Ctrl+C came first: the request is dropped, as a command stopped by it.
+            if !session::lock(&pending.phase).start() {
+                pending.exit.send(Some(130));
+                spawn::app::close_cancelled(window.app_handle(), window.label());
+                return Err("the request was cancelled".into());
+            }
+            Some(pending)
+        }
         None => None,
     };
     let request = pending.as_ref().map(|p| p.request.clone());
+    let notice = request.as_ref().and_then(|r| r.note.clone());
 
-    let (mut session, reader) = tauri::async_runtime::spawn_blocking(move || match request {
+    let spawned = tauri::async_runtime::spawn_blocking(move || match request {
         Some(request) => spawn::app::pane(&request, env).map_err(|e| e.to_string()),
         None => {
             let shell_path = shell.unwrap_or_else(shell::detect_shell);
@@ -177,11 +185,29 @@ async fn create_session(
         }
     })
     .await
-    .map_err(|e| e.to_string())??;
-    if let Some(pending) = pending {
-        session.exit_notice = Some(pending.exit);
-        *session::lock(&pending.session) = Some(session_id.clone());
-    }
+    .map_err(|e| e.to_string())?;
+    let (mut session, reader) = match (spawned, pending) {
+        (Ok(spawned), None) => spawned,
+        (Err(e), None) => return Err(e),
+        // The caller hears why, not that its window closed.
+        (Err(e), Some(pending)) => {
+            pending.exit.fail(e.clone());
+            return Err(e);
+        }
+        (Ok((mut session, reader)), Some(pending)) => {
+            if !session::lock(&pending.phase).started(session_id.clone()) {
+                // Cancelled while it started: stopped now it is up.
+                if let Some(child) = session.child.take() {
+                    session.killer.kill_unwatched(child);
+                }
+                pending.exit.send(Some(130));
+                spawn::app::close_cancelled(window.app_handle(), window.label());
+                return Err("the request was cancelled".into());
+            }
+            session.exit_notice = Some(pending.exit);
+            (session, reader)
+        }
+    };
     // A missing OpenConsole.exe or conpty.dll falls back to the inbox conhost
     // without an error; say which host this pane got.
     applog::log(&conpty_host::pane_report(
@@ -197,6 +223,7 @@ async fn create_session(
 
     Ok(serde_json::json!({
         "session_id": session_id,
+        "notice": notice,
     }))
 }
 
