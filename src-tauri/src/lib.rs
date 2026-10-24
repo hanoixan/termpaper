@@ -72,8 +72,14 @@ fn window_is_maximized(window: tauri::WebviewWindow) -> Result<bool, String> {
 /// Tauri's `maximize`/`unmaximize`, which take the keyboard on macOS (`keeping_keyboard`).
 #[tauri::command]
 fn window_set_maximized(window: tauri::WebviewWindow, maximized: bool) -> Result<(), String> {
-    keeping_keyboard(&window, |w| if maximized { w.maximize() } else { w.unmaximize() })
-        .map_err(|e| e.to_string())
+    keeping_keyboard(&window, |w| {
+        if maximized {
+            w.maximize()
+        } else {
+            w.unmaximize()
+        }
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// Runs `f` (on the main thread) and gives the keyboard back to whatever had it.
@@ -83,12 +89,17 @@ fn window_set_maximized(window: tauri::WebviewWindow, maximized: bool) -> Result
 /// `set_style_mask` then makes tao's own view the window's first responder. That
 /// view is not the webview: every key after it beeps and reaches no pane until
 /// the next click (tao 0.34). Elsewhere `f` simply runs.
-fn keeping_keyboard<R>(window: &tauri::WebviewWindow, f: impl FnOnce(&tauri::WebviewWindow) -> R) -> R {
+fn keeping_keyboard<R>(
+    window: &tauri::WebviewWindow,
+    f: impl FnOnce(&tauri::WebviewWindow) -> R,
+) -> R {
     #[cfg(target_os = "macos")]
     {
         use objc2::msg_send;
         use objc2::runtime::{AnyObject, Bool};
-        let Ok(ns_window) = window.ns_window() else { return f(window) };
+        let Ok(ns_window) = window.ns_window() else {
+            return f(window);
+        };
         let ns_window = ns_window as *mut AnyObject;
         let before: *mut AnyObject = unsafe { msg_send![ns_window, firstResponder] };
         let result = f(window);
