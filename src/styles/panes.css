@@ -31,6 +31,41 @@
   flex-direction: column;
 }
 
+/* A pane's edge handle (edge-split.ts): in the page only while it shows or fades; pulled, it splits the pane. */
+.edge-pull {
+  position: absolute;
+  z-index: 60;
+  background: var(--tp-edge-pull);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.125s;
+}
+.edge-pull.edge-pull-shown {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 0.25s;
+}
+.edge-pull.vertical { top: 0; bottom: 0; width: var(--tp-edge-pull-width); cursor: col-resize; }
+.edge-pull.horizontal { left: 0; right: 0; height: var(--tp-edge-pull-width); cursor: row-resize; }
+.edge-pull.left, .edge-pull-preview.left { left: 0; }
+.edge-pull.right, .edge-pull-preview.right { right: 0; }
+.edge-pull.top, .edge-pull-preview.top { top: 0; }
+.edge-pull.bottom, .edge-pull-preview.bottom { bottom: 0; }
+/* The new pane a pull makes, from the edge to the splitter under the mouse. */
+.edge-pull-preview {
+  position: absolute;
+  z-index: 60;
+  box-sizing: border-box;
+  background: var(--tp-edge-pull-preview);
+  pointer-events: none;
+}
+.edge-pull-preview.vertical { top: 0; bottom: 0; }
+.edge-pull-preview.horizontal { left: 0; right: 0; }
+.edge-pull-preview.left { border-right: var(--tp-divider-width) solid var(--tp-blue); }
+.edge-pull-preview.right { border-left: var(--tp-divider-width) solid var(--tp-blue); }
+.edge-pull-preview.top { border-bottom: var(--tp-divider-width) solid var(--tp-blue); }
+.edge-pull-preview.bottom { border-top: var(--tp-divider-width) solid var(--tp-blue); }
+
 /* Focused iframe highlight */
 .termpaper-iframe-focused {
   outline: 2px dotted var(--tp-faint);

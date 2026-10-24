@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The presses here are made by the test, standing in for the user's own (src/trusted.ts).
+vi.mock('../src/trusted', () => ({ trustedInput: () => true }));
 import { blockedFrameFocus, EXPECT_MS, POLL_MS, expectFrameFocus, guardFrame, setFrameFocusClock } from '../src/frame-focus';
 
 let now = 0;

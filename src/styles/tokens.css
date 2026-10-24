@@ -38,9 +38,14 @@
   /* The selection cursor and a rectangle selection (selection-cursor.ts) */
   --tp-selection-cursor: yellow;
   --tp-selection-rect: rgba(255, 255, 0, 0.25);
+  /* A pane's edge handle, and the new pane a pull from it previews (edge-split.ts) */
+  --tp-edge-pull: rgba(137, 180, 250, 0.3);
+  --tp-edge-pull-preview: rgba(137, 180, 250, 0.12);
 
   --tp-font-ui: 'Segoe UI', sans-serif;
   --tp-font-mono: "Cascadia Code", monospace;
   /* A divider's thickness: split-view.ts lays panes out with the same (DIVIDER_PX, tests/divider-width.test.ts). */
   --tp-divider-width: 4px;
+  /* An edge handle's width: how near a pane's edge the mouse is near it (NEAR_PX, tests/edge-split.test.ts). */
+  --tp-edge-pull-width: 8px;
 }

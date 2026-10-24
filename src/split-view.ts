@@ -40,6 +40,9 @@ import { arrowToDirection, PaneNavigator } from './pane-navigator';
 import type { NavigationDirection } from './pane-navigator';
 import { hidePaneMenu, showPaneMenu } from './pane-menu';
 import { nth } from './bounds';
+import { edgeDirection, newPaneFirst, wireEdgePull } from './edge-split';
+import type { Edge } from './edge-split';
+import { holdDragCursor } from './drag-cursor';
 import { warnWith } from './log';
 
 /**
@@ -106,6 +109,16 @@ export interface ViewLeaf extends PaneMeta {
    * (again, for a session taken back after a tear-off that did not happen).
    */
   startOutput(): void;
+}
+
+/** Where `split` puts the new pane, and how big: by default after the pane, halving it, in the default folder. */
+interface SplitPlace {
+  /** The new pane goes before the pane (left of it, or above), not after. */
+  first?: boolean;
+  /** The new pane's share of the pane's place; the pane keeps the rest (and equal pane sizes do not change it). */
+  share?: number;
+  /** The folder the new pane's shell starts in. */
+  cwd?: string | null;
 }
 
 /** How a new leaf starts: its id and configuration, and what to restore into it. */
@@ -551,6 +564,13 @@ export class SplitViewTree {
     });
 
     wireRectSelection(container, terminal, selectionCursor, listening.signal);
+    wireEdgePull(container, {
+      minShare: (edge) => this.edgeMinShare(leaf, edge),
+      pull: (edge, share) => { this.edgeSplit(leaf, edge, share).catch(warnWith('split', 'Could not split the pane:')); },
+      pageAt: (x, y) => !!leaf.canvas.router?.pageAt(x, y),
+      focus: () => leaf.terminal.focus(),
+      signal: listening.signal,
+    });
 
     if (this._root === null) {
       this._root = leaf;
@@ -605,30 +625,58 @@ export class SplitViewTree {
     }
   }
 
-  async split(leaf: ViewLeaf, direction: 'horizontal' | 'vertical', shellPath: string | null = leaf.shellPath): Promise<ViewLeaf> {
+  /**
+   * A pull from `edge` of the pane, released: a new pane on that side, `share` of the pane's place,
+   * running the pane's shell in the pane's folder.
+   */
+  edgeSplit(leaf: ViewLeaf, edge: Edge, share: number): Promise<ViewLeaf> {
+    return this.split(leaf, edgeDirection(edge), leaf.shellPath, { first: newPaneFirst(edge), share, cwd: leaf.cwd ?? leaf.startCwd });
+  }
+
+  /**
+   * The least share of the pane a pull from `edge` gives the new pane (and leaves the pane): what a
+   * divider keeps, MIN_PANE_SHARE of the split the new pane goes in. Over a half, a pane too small for
+   * two that size: it shows no handle on that edge.
+   */
+  edgeMinShare(leaf: ViewLeaf, edge: Edge): number {
+    const parent = leaf.parent;
+    if (!parent || parent.direction !== edgeDirection(edge)) return MIN_PANE_SHARE;
+    const sizes = parent.shown?.length === parent.children.length ? parent.shown : parent.sizes;
+    const own = sizes[parent.children.indexOf(leaf)] ?? 1;
+    return own > 0 ? MIN_PANE_SHARE / own : Infinity;
+  }
+
+  async split(leaf: ViewLeaf, direction: 'horizontal' | 'vertical', shellPath: string | null = leaf.shellPath, place: SplitPlace = {}): Promise<ViewLeaf> {
     const paneId = crypto.randomUUID();
-    const { sessionId: newSessionId } = await spawnSession(shellPath, { paneId });
+    const cwd = place.cwd ?? null;
+    const { sessionId: newSessionId } = await spawnSession(shellPath, { paneId, cwd });
+    const share = place.share ?? 0.5;
 
     const parent = leaf.parent;
 
     // Same direction as parent → insert as sibling
     if (parent && parent.direction === direction) {
+      // A pull sizes the new pane as it was seen: the sizes shown become the user's, as a divider's drag makes them.
+      if (place.share !== undefined) this.keepShownSizes(parent);
       const idx = parent.children.indexOf(leaf);
-      const halfSize = nth(parent.sizes, idx) / 2;
+      const size = nth(parent.sizes, idx);
+      const newSize = size * share;
 
       const divider = createDivider(direction);
 
-      // Create new leaf — insert into DOM after the existing leaf
-      const newLeaf = this.createLeaf(newSessionId, parent.container, shellPath, { paneId });
-      // Position in DOM: leaf.container, then divider, then newLeaf.container
-      leaf.container.after(divider, newLeaf.container);
+      // Create new leaf — insert into DOM after (or before) the existing leaf
+      const newLeaf = this.createLeaf(newSessionId, parent.container, shellPath, { paneId, cwd });
+      // Position in DOM: leaf.container, then divider, then newLeaf.container (or the other way round)
+      if (place.first) leaf.container.before(newLeaf.container, divider);
+      else leaf.container.after(divider, newLeaf.container);
 
       newLeaf.parent = parent;
 
-      // Insert into arrays after idx
-      parent.children.splice(idx + 1, 0, newLeaf);
-      parent.sizes.splice(idx, 1, halfSize, halfSize);
-      if (getSettings().equalizePanes) parent.sizes = equalSizes(parent.children.length);
+      // Insert into arrays after (or at) idx
+      const at = place.first ? idx : idx + 1;
+      parent.children.splice(at, 0, newLeaf);
+      parent.sizes.splice(idx, 1, ...(place.first ? [newSize, size - newSize] : [size - newSize, newSize]));
+      if (getSettings().equalizePanes && place.share === undefined) parent.sizes = equalSizes(parent.children.length);
       parent.dividers.splice(idx, 0, divider);
 
       this.applyLayout(parent);
@@ -652,15 +700,16 @@ export class SplitViewTree {
     splitContainer.appendChild(leaf.container);
     splitContainer.appendChild(divider);
 
-    // Create new leaf as second child
-    const newLeaf = this.createLeaf(newSessionId, splitContainer, shellPath, { paneId });
+    // Create new leaf as second child (or first)
+    const newLeaf = this.createLeaf(newSessionId, splitContainer, shellPath, { paneId, cwd });
+    if (place.first) splitContainer.prepend(newLeaf.container, divider);
 
     // Build split node
     const splitNode: SplitNode = {
       kind: 'split',
       direction,
-      children: [leaf, newLeaf],
-      sizes: [0.5, 0.5],
+      children: place.first ? [newLeaf, leaf] : [leaf, newLeaf],
+      sizes: place.first ? [share, 1 - share] : [1 - share, share],
       dividers: [divider],
       container: splitContainer,
       parent: parent,
@@ -1137,14 +1186,12 @@ export class SplitViewTree {
       const containerSize = node.direction === 'vertical' ? rect.width : rect.height;
       let rafPending = false;
 
-      document.body.style.cursor = node.direction === 'vertical' ? 'col-resize' : 'row-resize';
-      document.body.style.userSelect = 'none';
+      const releaseCursor = holdDragCursor(node.direction === 'vertical' ? 'col-resize' : 'row-resize');
       /** The drag's listeners, until the mouse is released or the tab ends. */
       const drag = new AbortController();
       const end = () => {
         drag.abort();
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
+        releaseCursor();
       };
       // The tab ends mid-drag: the page gets its cursor and text selection back.
       this.listening.signal.addEventListener('abort', end, { signal: drag.signal });

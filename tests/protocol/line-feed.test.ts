@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The presses here are made by the test, standing in for the user's own (src/trusted.ts).
+vi.mock('../../src/trusted', () => ({ trustedInput: () => true }));
 import { log } from '../../src/log';
 import { FRAME_ALLOW } from '../../src/audio/policy';
 import { LINE_FEED_POLICY, LineFeedHandler, LineFeedOptions, type SavedContent } from '../../src/protocol/handlers/line-feed';

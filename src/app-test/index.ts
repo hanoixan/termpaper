@@ -28,6 +28,7 @@ import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop } from './scenes
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
 import { consentCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
 import { uiSnapshots } from './scenes/snapshots';
+import { edgeSplit } from './scenes/edge-split';
 import { frontendLog } from './scenes/log';
 import { describeError, log } from '../log';
 
@@ -58,6 +59,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'vimAfterPaste', run: vimAfterPaste, timeoutMs: 90000 },
   { name: 'typingDuringFlood', run: typingDuringFlood, timeoutMs: 60000 },
   { name: 'dividerDuringOutput', run: dividerDuringOutput, timeoutMs: 60000 },
+  { name: 'edgeSplit', run: edgeSplit, timeoutMs: 120000 },
   { name: 'shorterThenType', run: shorterThenType, timeoutMs: 60000 },
   { name: 'windowShrinkThenType', run: windowShrinkThenType, timeoutMs: 60000 },
   { name: 'catUnterminated', run: catUnterminated },

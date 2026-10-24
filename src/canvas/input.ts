@@ -1,3 +1,4 @@
+import { trustedInput } from '../trusted';
 import { placement, sourcePoint, wrapAxis } from 'xterm-webgl/canvas/Geometry';
 import type { Rect } from '../audio/speaker';
 import type { CanvasRecord, PageHandle } from './host';
@@ -152,6 +153,11 @@ export class InputRouter {
     for (const type of ['dragover', 'drop']) screen.addEventListener(type, this.onDrag, { capture: true });
   }
 
+  /** Whether a page takes the mouse at (x, y): an interactive cell of a live canvas, or a press it holds. */
+  pageAt(x: number, y: number): boolean {
+    return this.capture !== null || this.target({ clientX: x, clientY: y }) !== null;
+  }
+
   /** The canvas whose page has the keyboard, if any. */
   get focusedCanvas(): CanvasRecord | null {
     return this.focused?.record ?? null;
@@ -273,6 +279,9 @@ export class InputRouter {
       return;
     }
     this.consume(e);
+    // Only the user's own press reaches a page, or gives it the keyboard (RFC 11.3): one a script made is
+    // dropped here (consumed: not xterm's either), and so are its compatibility mouse events.
+    if (!trustedInput(e)) return;
     if (!target.point) {
       // A gap left by fit: not delivered, and it ends a page's focus as a press on other cells does.
       // The press is consumed, so xterm does not take the keyboard back itself: give it back here.

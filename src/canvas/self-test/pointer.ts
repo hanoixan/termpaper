@@ -20,24 +20,12 @@ const PAINT_PAGE = `<script>termpaper.canvas.then((c) => {
 const screenOf = (pane: TestPane) => pane.terminal.element!.querySelector<HTMLElement>('.xterm-screen')!;
 
 /**
- * A click at a client point on the pane's screen element: the PointerEvents,
- * and the compatibility mouse events a browser fires alongside them (which
- * synthetic PointerEvents do not), each in its place.
+ * A click at a client point, as the user's own (trusted DevTools input: the
+ * PointerEvents and compatibility mouse events the engine fires, no OS input):
+ * only a real press reaches a page (RFC 11.3).
  */
-function press(pane: TestPane, clientX: number, clientY: number): void {
-  const screen = screenOf(pane);
-  const pointer = (type: string, buttons: number) =>
-    screen.dispatchEvent(new PointerEvent(type, {
-      clientX, clientY, bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', button: 0, buttons,
-    }));
-  const mouse = (type: string, buttons: number) =>
-    screen.dispatchEvent(new MouseEvent(type, { clientX, clientY, bubbles: true, cancelable: true, button: 0, buttons }));
-  mouse('mousemove', 0);
-  pointer('pointerdown', 1);
-  mouse('mousedown', 1);
-  pointer('pointerup', 0);
-  mouse('mouseup', 0);
-  mouse('click', 0);
+async function press(clientX: number, clientY: number): Promise<void> {
+  await new Input().click({ x: clientX, y: clientY });
 }
 
 const describe = (el: Element | null) => (el ? `${el.tagName.toLowerCase()}${el.className ? '.' + String(el.className).split(' ')[0] : ''}` : 'none');
@@ -85,7 +73,7 @@ export async function pointerInput(): Promise<SceneResult> {
     // The image's top edge under the gap press: where a press wrongly delivered (clamped to the canvas) would paint.
     const fitted = 8 * css.width / 2; // the 64 × 32 canvas's height fitted to 8 cells' width
     const edge: [number, number] = [gap[0], rect.top + (4 * css.height - fitted) / 2 + 0.75];
-    for (const p of [middle, gap, tile]) press(pane, p[0], p[1]);
+    for (const p of [middle, gap, tile]) await press(p[0], p[1]);
     await pane.settle(400);
     const routedReports = reports.length;
     const got = { middle: shown(middle), gap: shown(gap), edge: shown(edge), tile: shown(tile) };
