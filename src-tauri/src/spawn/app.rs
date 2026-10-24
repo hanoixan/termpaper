@@ -428,7 +428,7 @@ fn frontmost(app: &tauri::AppHandle) -> Option<Source> {
                 let mut r = GdkRectangle::default();
                 gdk_window_get_frame_extents(window, &mut r);
                 g_object_unref(window);
-                (r.width > 0).then(|| Rect {
+                (r.width > 0).then_some(Rect {
                     x: r.x as f64,
                     y: r.y as f64,
                     width: r.width as f64,

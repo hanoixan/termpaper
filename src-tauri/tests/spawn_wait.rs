@@ -4,6 +4,8 @@
 //! and shell, Ctrl+C and Ctrl+Z on the caller, and job control in the pane (Ctrl+Z, fg, bg), in bash
 //! and, where it is installed, zsh. Each caller gets a scratch HOME, so no user's startup files run.
 #![cfg(unix)]
+// The callers are reaped with libc::waitpid (`exit_of`), which also sees them stop: never Child::wait.
+#![allow(clippy::zombie_processes)]
 
 use portable_pty::{native_pty_system, PtySize};
 use std::io::{Read, Write};
