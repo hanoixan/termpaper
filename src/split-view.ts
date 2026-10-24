@@ -42,6 +42,7 @@ import { hidePaneMenu, showPaneMenu } from './pane-menu';
 import { nth } from './bounds';
 import { edgeDirection, newPaneFirst, wireEdgePull } from './edge-split';
 import type { Edge } from './edge-split';
+import { holdDragCursor } from './drag-cursor';
 import { warnWith } from './log';
 
 /**
@@ -566,8 +567,8 @@ export class SplitViewTree {
     wireEdgePull(container, {
       minShare: (edge) => this.edgeMinShare(leaf, edge),
       pull: (edge, share) => { this.edgeSplit(leaf, edge, share).catch(warnWith('split', 'Could not split the pane:')); },
-      // The pane's own dialogs over it: the shell picker of a split, its Pane settings.
-      ignore: '.shell-picker, .pane-config',
+      pageAt: (x, y) => !!leaf.canvas.router?.pageAt(x, y),
+      focus: () => leaf.terminal.focus(),
       signal: listening.signal,
     });
 
@@ -634,14 +635,15 @@ export class SplitViewTree {
 
   /**
    * The least share of the pane a pull from `edge` gives the new pane (and leaves the pane): what a
-   * divider keeps, MIN_PANE_SHARE of the split the new pane goes in.
+   * divider keeps, MIN_PANE_SHARE of the split the new pane goes in. Over a half, a pane too small for
+   * two that size: it shows no handle on that edge.
    */
   edgeMinShare(leaf: ViewLeaf, edge: Edge): number {
     const parent = leaf.parent;
     if (!parent || parent.direction !== edgeDirection(edge)) return MIN_PANE_SHARE;
     const sizes = parent.shown?.length === parent.children.length ? parent.shown : parent.sizes;
     const own = sizes[parent.children.indexOf(leaf)] ?? 1;
-    return Math.min(0.5, MIN_PANE_SHARE / Math.max(own, MIN_PANE_SHARE));
+    return own > 0 ? MIN_PANE_SHARE / own : Infinity;
   }
 
   async split(leaf: ViewLeaf, direction: 'horizontal' | 'vertical', shellPath: string | null = leaf.shellPath, place: SplitPlace = {}): Promise<ViewLeaf> {
@@ -1184,14 +1186,12 @@ export class SplitViewTree {
       const containerSize = node.direction === 'vertical' ? rect.width : rect.height;
       let rafPending = false;
 
-      document.body.style.cursor = node.direction === 'vertical' ? 'col-resize' : 'row-resize';
-      document.body.style.userSelect = 'none';
+      const releaseCursor = holdDragCursor(node.direction === 'vertical' ? 'col-resize' : 'row-resize');
       /** The drag's listeners, until the mouse is released or the tab ends. */
       const drag = new AbortController();
       const end = () => {
         drag.abort();
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
+        releaseCursor();
       };
       // The tab ends mid-drag: the page gets its cursor and text selection back.
       this.listening.signal.addEventListener('abort', end, { signal: drag.signal });

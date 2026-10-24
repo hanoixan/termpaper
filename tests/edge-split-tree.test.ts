@@ -148,10 +148,14 @@ describe('a split placed and sized', () => {
     (tree.root as SplitNode).sizes = [0.75, 0.25];
     expect(tree.edgeMinShare(second, 'left')).toBeCloseTo(0.2);
     expect(tree.edgeMinShare(second, 'top')).toBeCloseTo(0.05);
+    // A pane under a tenth of its split cannot hold two panes the least share: over a half, no handle.
+    (tree.root as SplitNode).sizes = [0.94, 0.06];
+    expect(tree.edgeMinShare(second, 'right')).toBeGreaterThan(0.5);
   });
 
   it('is what a pull on the pane\'s edge handle makes', async () => {
     first.container.getBoundingClientRect = () => ({ left: 0, top: 0, right: 400, bottom: 300, x: 0, y: 0, width: 400, height: 300, toJSON: () => ({}) });
+    first.container.getClientRects = () => [first.container.getBoundingClientRect()] as unknown as DOMRectList;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     first.container.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 200, clientY: 296 }));
     vi.advanceTimersByTime(DWELL_MS);

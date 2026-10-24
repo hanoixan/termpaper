@@ -35,6 +35,7 @@ import { chooseStart, chooseWindowsToRestore } from '../../restore-dialog';
 import { promptPresetName } from '../../preset-ui';
 import type { Terminal } from '@xterm/xterm';
 import { nth } from '../../bounds';
+import { edgeBox } from '../../edge-split';
 import { warnWith } from '../../log';
 
 type Folder = 'baseline' | 'current' | 'diff';
@@ -337,8 +338,9 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await hover(document.querySelector('.split-divider.vertical')!);
     await shot('divider-hover');
     // A pane's edge handle, beside the divider, once the mouse has stayed near the edge (edge-split.ts).
-    const edge = nth(leaves, 0).container.getBoundingClientRect();
-    const nearEdge = { x: Math.round(edge.right - 4), y: Math.round(edge.top + edge.height / 2) };
+    // Its right edge is the scrollbar's inner edge (edgeBox).
+    const edge = edgeBox(nth(leaves, 0).container);
+    const nearEdge = { x: Math.round(edge.right - 4), y: Math.round(edge.top + (edge.bottom - edge.top) / 2) };
     const edgeHandle = () => document.querySelector('.edge-pull.edge-pull-shown');
     for (let i = 0; !edgeHandle(); i++) {
       // A move the page missed is made again, from a pixel off.

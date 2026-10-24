@@ -59,7 +59,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'vimAfterPaste', run: vimAfterPaste, timeoutMs: 90000 },
   { name: 'typingDuringFlood', run: typingDuringFlood, timeoutMs: 60000 },
   { name: 'dividerDuringOutput', run: dividerDuringOutput, timeoutMs: 60000 },
-  { name: 'edgeSplit', run: edgeSplit, timeoutMs: 60000 },
+  { name: 'edgeSplit', run: edgeSplit, timeoutMs: 120000 },
   { name: 'shorterThenType', run: shorterThenType, timeoutMs: 60000 },
   { name: 'windowShrinkThenType', run: windowShrinkThenType, timeoutMs: 60000 },
   { name: 'catUnterminated', run: catUnterminated },

@@ -133,9 +133,11 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - The app suite's `clickPaint` failed once in a full run ("the page heard null") and passed 3 of 3 alone, on a change that does not touch canvas pages: a flaky scene to look at.
 
 ## From edge-split (splitting by pulling from a pane's edge)
-- **Over a program's page no handle shows**: a content or canvas frame gets the mouse there, so the pane's document never sees the move (`src/edge-split.ts`). Showing one would need the frame's moves forwarded (or the edge zones kept clear of frames).
+- **No handle over a program's page** (line feed content, an interactive canvas cell, a frame with the mouse): by design, the page keeps the mouse there. A pane whose edges are all page has no edge pull.
 - **The pane menu's split starts in the default folder**, not the pane's (`split()` passes no cwd); the edge pull starts in the pane's folder (`cwd ?? startCwd`), as asked. Decide whether New H/V Split and the Alt+Shift chords should too.
 - **Equal pane sizes on split/close** is not applied to a pull (the pull's size wins). Decide whether the setting should override it.
+- **Focused pane min width/height** shows a new pane (it takes the focus) enlarged, larger than the pull, while it has focus (documented). Decide with the equal-sizes question whether a pull's size should win there too.
+- **A press on the handle handed on** is a replayed (untrusted) `mousedown` on the element under it: xterm, the selection and mouse reports take it as a real one, but the engine's own default actions for a press (focus by the engine, text selection outside xterm) do not run.
 - **The wheel over a shown handle** hides the handle; that one wheel turn scrolls nothing.
 - **`split()` after its `await spawnSession`** does not check the pane is still in the tree (pre-existing; a pane closed while the shell starts would be split anyway). Same for the pull.
 - **Docs and code disagree on the split chords** (pre-existing): `Alt+Shift+Left`+`Right` makes a horizontal split (stacked) in `handleKeyAccelerator`, where docs/termpaper-usage.md says side by side; likewise Up+Down.

@@ -152,6 +152,11 @@ export class InputRouter {
     for (const type of ['dragover', 'drop']) screen.addEventListener(type, this.onDrag, { capture: true });
   }
 
+  /** Whether a page takes the mouse at (x, y): an interactive cell of a live canvas, or a press it holds. */
+  pageAt(x: number, y: number): boolean {
+    return this.capture !== null || this.target({ clientX: x, clientY: y }) !== null;
+  }
+
   /** The canvas whose page has the keyboard, if any. */
   get focusedCanvas(): CanvasRecord | null {
     return this.focused?.record ?? null;

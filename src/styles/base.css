@@ -7,3 +7,6 @@ html, body { height: 100%; background: transparent; overflow: hidden; }
 .xterm-viewport::-webkit-scrollbar { width: 7px; }
 .xterm-viewport::-webkit-scrollbar-thumb { background: var(--tp-faint); border-radius: 4px; }
 .xterm-viewport::-webkit-scrollbar-track { background: transparent; }
+
+/* During a drag (a divider, an edge pull: drag-cursor.ts) its cursor shows everywhere, over the terminal's too. */
+body.termpaper-dragging * { cursor: inherit !important; }

@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import {
-  APPEAR_MS, DISAPPEAR_MS, DWELL_MS, EdgeDwell, edgeAt, edgeDirection, NEAR_PX, newPaneFirst, pulledShare, wireEdgePull,
+  APPEAR_MS, DISAPPEAR_MS, DWELL_MS, EdgeDwell, edgeAt, edgeBox, edgeDirection, NEAR_PX, newPaneFirst, PULL_START_PX, pulledShare, wireEdgePull,
 } from '../src/edge-split';
 import type { Edge } from '../src/edge-split';
 
@@ -153,19 +153,29 @@ describe('the dwell before the handle shows', () => {
 
 describe('a pane\'s edge handle and its pull', () => {
   let container: HTMLElement;
+  /** The pane's terminal: the surface the mouse is over by default. */
+  let surface: HTMLElement;
+  let viewport: HTMLElement;
   let listening: AbortController;
   let pulls: [Edge, number][];
   let minShare: number;
+  let page: (x: number, y: number) => boolean;
+  let focus: ReturnType<typeof vi.fn>;
+  /** What is under the handle (document.elementsFromPoint, which jsdom lacks). */
+  let under: Element;
 
-  const move = (x: number, y: number, target: EventTarget = container, buttons = 0) =>
-    target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y, buttons }));
+  const move = (x: number, y: number, target: EventTarget = surface, init: MouseEventInit = {}) =>
+    target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y, buttons: 0, ...init }));
   const handle = () => container.querySelector<HTMLElement>('.edge-pull');
   const preview = () => container.querySelector<HTMLElement>('.edge-pull-preview');
-  const press = (el: Element, x: number, y: number, button = 0) =>
-    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: x, clientY: y, button, buttons: 1 }));
-  const drag = (x: number, y: number) => document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y, buttons: 1 }));
+  const press = (el: Element, x: number, y: number, init: MouseEventInit = {}) => {
+    const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: 1, ...init });
+    el.dispatchEvent(e);
+    return e;
+  };
+  const drag = (x: number, y: number, buttons = 1) => document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y, buttons }));
   const release = (x: number, y: number) => document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: x, clientY: y }));
-  /** The handle on `edge`, shown after the dwell at (x, y). */
+  /** The handle, shown after the dwell at (x, y). */
   const showAt = (x: number, y: number): HTMLElement => {
     move(x, y);
     vi.advanceTimersByTime(DWELL_MS);
@@ -173,187 +183,468 @@ describe('a pane\'s edge handle and its pull', () => {
     expect(h?.classList.contains('edge-pull-shown')).toBe(true);
     return h!;
   };
+  /** The presses that reached the pane's terminal. */
+  const pressesOnSurface = () => {
+    const got: MouseEvent[] = [];
+    surface.addEventListener('mousedown', (e) => got.push(e));
+    return got;
+  };
+  const rect = (r: { left: number; top: number; right: number; bottom: number }) =>
+    () => ({ ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => ({}) }) as DOMRect;
 
   beforeEach(() => {
     vi.useFakeTimers();
     container = document.createElement('div');
-    container.getBoundingClientRect = () => ({ ...RECT, x: RECT.left, y: RECT.top, width: 400, height: 300, toJSON: () => ({}) });
+    container.getBoundingClientRect = rect(RECT);
+    container.getClientRects = () => [container.getBoundingClientRect()] as unknown as DOMRectList;
+    surface = document.createElement('div');
+    surface.className = 'xterm';
+    viewport = document.createElement('div');
+    viewport.className = 'xterm-viewport';
+    surface.appendChild(viewport);
+    container.appendChild(surface);
     document.body.appendChild(container);
+    under = surface;
+    (document as { elementsFromPoint?: unknown }).elementsFromPoint = () => [handle(), under].filter((el) => el && el.isConnected);
     listening = new AbortController();
     pulls = [];
     minShare = 0.05;
-    wireEdgePull(container, { minShare: () => minShare, pull: (edge, share) => pulls.push([edge, share]), ignore: '.overlay', signal: listening.signal });
+    page = () => false;
+    focus = vi.fn();
+    wireEdgePull(container, {
+      minShare: () => minShare, pull: (edge, share) => pulls.push([edge, share]), pageAt: (x, y) => page(x, y), focus, signal: listening.signal,
+    });
   });
   afterEach(() => {
     listening.abort();
     container.remove();
+    delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
     document.body.style.cursor = '';
     vi.useRealTimers();
   });
 
-  it('is not in the page until the mouse has stayed near an edge for half a second', () => {
-    move(496, 200);
-    vi.advanceTimersByTime(DWELL_MS - 1);
-    expect(handle()).toBeNull();
-    vi.advanceTimersByTime(1);
-    const h = handle()!;
-    expect(h.classList.contains('right')).toBe(true);
-    expect(h.classList.contains('vertical')).toBe(true);
+  describe('showing', () => {
+    it('is not in the page until the mouse has stayed near an edge for half a second', () => {
+      move(496, 200);
+      vi.advanceTimersByTime(DWELL_MS - 1);
+      expect(handle()).toBeNull();
+      vi.advanceTimersByTime(1);
+      const h = handle()!;
+      expect(h.classList.contains('right')).toBe(true);
+      expect(h.classList.contains('vertical')).toBe(true);
+    });
+
+    it('fades in, then out when the mouse moves off, and leaves the page once faded', () => {
+      expect([APPEAR_MS, DISAPPEAR_MS]).toEqual([250, 125]);
+      const h = showAt(300, 346);
+      expect(h.classList.contains('bottom')).toBe(true);
+      expect(h.classList.contains('horizontal')).toBe(true);
+      move(300, 200);
+      expect(h.classList.contains('edge-pull-shown')).toBe(false);
+      expect(h.isConnected).toBe(true);
+      vi.advanceTimersByTime(DISAPPEAR_MS);
+      expect(h.isConnected).toBe(false);
+    });
+
+    it('goes when the mouse leaves the pane (onto a divider, or out of the window)', () => {
+      const h = showAt(102, 200);
+      container.dispatchEvent(new MouseEvent('mouseleave'));
+      expect(h.classList.contains('edge-pull-shown')).toBe(false);
+      vi.advanceTimersByTime(DISAPPEAR_MS);
+      expect(handle()).toBeNull();
+    });
+
+    it('comes back when the mouse returns while it fades, after a new dwell', () => {
+      showAt(102, 200);
+      move(300, 200);
+      move(102, 200);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(container.querySelectorAll('.edge-pull')).toHaveLength(1);
+      expect(handle()!.classList.contains('edge-pull-shown')).toBe(true);
+    });
+
+    it('shows over the pane\'s bar too', () => {
+      const bar = document.createElement('div');
+      bar.className = 'pane-header';
+      container.prepend(bar);
+      move(300, 52, bar);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()?.classList.contains('top')).toBe(true);
+      move(300, 200);
+      // And over the terminal's segment below its last whole row.
+      const segment = document.createElement('div');
+      segment.className = 'term-segment active';
+      container.appendChild(segment);
+      move(300, 348, segment);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()?.classList.contains('bottom')).toBe(true);
+    });
+
+    it('does not come while a button is held (a selection being dragged)', () => {
+      move(496, 200, surface, { buttons: 1 });
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()).toBeNull();
+    });
+
+    it('does not come over the pane\'s controls, dialogs or bars, or over content from a program', () => {
+      const overlays: [string, string][] = [
+        ['button', 'termpaper-content-button termpaper-kill-toggle'],
+        ['div', 'consent-bar'],
+        ['div', 'shell-picker'],
+        ['div', 'input-progress'],
+        ['div', 'termpaper-content-item'],
+        ['input', ''],
+      ];
+      for (const [tag, className] of overlays) {
+        const el = document.createElement(tag);
+        el.className = className;
+        // Inside the terminal's element or over it: neither counts.
+        (className.startsWith('termpaper-content') ? surface : container).appendChild(el);
+        move(496, 200, el);
+        vi.advanceTimersByTime(DWELL_MS);
+        expect(handle(), `${tag}.${className}`).toBeNull();
+        move(300, 200);
+        el.remove();
+      }
+      const inItem = document.createElement('div');
+      inItem.setAttribute('data-termpaper-shield', '');
+      const item = document.createElement('div');
+      item.className = 'termpaper-content-item';
+      item.appendChild(inItem);
+      surface.appendChild(item);
+      move(496, 200, inItem);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle(), 'the shield of content without the keyboard').toBeNull();
+    });
+
+    it('does not come where a program\'s page takes the mouse, and goes when the mouse moves along it onto one', () => {
+      page = (_x, y) => y < 100;
+      move(496, 80);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()).toBeNull();
+      const h = showAt(496, 200);
+      move(496, 90, h);
+      expect(h.classList.contains('edge-pull-shown')).toBe(false);
+    });
+
+    it('does not come with Shift held, and goes when Shift is pressed', () => {
+      move(496, 200, surface, { shiftKey: true });
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()).toBeNull();
+      const h = showAt(496, 200);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true }));
+      expect(h.classList.contains('edge-pull-shown')).toBe(false);
+    });
+
+    it('measures the right edge from the scrollbar\'s inner edge, and never shows over the scrollbar', () => {
+      // A 7 px scrollbar at the pane's right edge.
+      Object.defineProperty(viewport, 'offsetWidth', { value: 400 });
+      Object.defineProperty(viewport, 'clientWidth', { value: 393 });
+      viewport.getBoundingClientRect = rect(RECT);
+      expect(edgeBox(container)).toEqual({ ...RECT, right: 493 });
+      move(496, 200);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle(), 'over the scrollbar').toBeNull();
+      const h = showAt(487, 200);
+      expect(h.classList.contains('right')).toBe(true);
+      expect(h.style.right).toBe('7px');
+      move(492, 200);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()!.classList.contains('edge-pull-shown')).toBe(true);
+      move(493, 200);
+      expect(h.classList.contains('edge-pull-shown')).toBe(false);
+      // The pull is still measured from the pane's edge.
+      const again = showAt(490, 200);
+      press(again, 490, 200);
+      drag(400, 200);
+      release(400, 200);
+      expect(pulls).toEqual([['right', 0.25]]);
+    });
+
+    it('does not come on an edge too small to split that way (the new pane and the pane under the least share)', () => {
+      minShare = 0.6;
+      move(496, 200);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()).toBeNull();
+    });
+
+    it('does not come back by itself in a pane hidden during the dwell (its tab switched)', () => {
+      move(496, 200);
+      container.getClientRects = () => [] as unknown as DOMRectList;
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()).toBeNull();
+      container.getClientRects = () => [container.getBoundingClientRect()] as unknown as DOMRectList;
+      move(495, 200);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()).not.toBeNull();
+    });
+
+    it('a click near the edge before the handle shows is the pane\'s, and stops the dwell', () => {
+      move(496, 200);
+      vi.advanceTimersByTime(DWELL_MS - 100);
+      press(surface, 496, 200);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()).toBeNull();
+    });
+
+    it('goes at a wheel turn over it', () => {
+      const h = showAt(496, 200);
+      h.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }));
+      expect(h.classList.contains('edge-pull-shown')).toBe(false);
+    });
   });
 
-  it('fades in, then out when the mouse moves off, and leaves the page once faded', () => {
-    expect([APPEAR_MS, DISAPPEAR_MS]).toEqual([250, 125]);
-    const h = showAt(300, 346);
-    expect(h.classList.contains('bottom')).toBe(true);
-    expect(h.classList.contains('horizontal')).toBe(true);
-    move(300, 200);
-    expect(h.classList.contains('edge-pull-shown')).toBe(false);
-    expect(h.isConnected).toBe(true);
-    vi.advanceTimersByTime(DISAPPEAR_MS);
-    expect(h.isConnected).toBe(false);
+  describe('a press on it', () => {
+    it('is held from the pane while it may become a pull', () => {
+      const h = showAt(498, 200);
+      const heard = vi.fn();
+      container.addEventListener('mousedown', heard);
+      const e = press(h, 498, 200);
+      expect(e.defaultPrevented).toBe(true);
+      expect(heard).not.toHaveBeenCalled();
+    });
+
+    it('released without moving is a click, handed on to the terminal under it, with its place and modifiers', () => {
+      const got = pressesOnSurface();
+      const h = showAt(498, 200);
+      press(h, 498, 200, { detail: 2 });
+      expect(got).toHaveLength(0);
+      release(498, 200);
+      expect(got).toHaveLength(1);
+      expect(got[0]).toMatchObject({ clientX: 498, clientY: 200, button: 0, detail: 2, shiftKey: false });
+      expect(pulls).toEqual([]);
+      expect(handle()).toBeNull();
+    });
+
+    it('moved less than 4 px inward and released, is still a click', () => {
+      expect(PULL_START_PX).toBe(4);
+      const got = pressesOnSurface();
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      drag(495, 200);
+      expect(preview()).toBeNull();
+      release(495, 200);
+      expect(got).toHaveLength(1);
+      expect(pulls).toEqual([]);
+    });
+
+    it('moved 4 px along the edge first, is the terminal\'s (a selection), from where it was pressed', () => {
+      const got = pressesOnSurface();
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      drag(498, 204);
+      expect(got).toHaveLength(1);
+      expect(got[0]).toMatchObject({ clientX: 498, clientY: 200 });
+      expect(handle()).toBeNull();
+      drag(400, 220);
+      release(400, 220);
+      expect(preview()).toBeNull();
+      expect(pulls).toEqual([]);
+    });
+
+    it('with Shift, Ctrl or Alt, or another button, is the pane\'s at once', () => {
+      for (const init of [{ shiftKey: true }, { ctrlKey: true }, { altKey: true }, { button: 2, buttons: 2 }] as MouseEventInit[]) {
+        const got = pressesOnSurface();
+        const h = showAt(498, 200);
+        press(h, 498, 200, init);
+        expect(got, JSON.stringify(init)).toHaveLength(1);
+        expect(got[0]).toMatchObject(init);
+        expect(handle()).toBeNull();
+        drag(400, 200, init.buttons ?? 1);
+        release(400, 200);
+        expect(pulls).toEqual([]);
+        move(300, 200);
+      }
+    });
+
+    it('over something that is not the pane\'s surface by then (a page came under it), is handed on', () => {
+      const h = showAt(498, 200);
+      page = () => true;
+      press(h, 498, 200);
+      expect(handle()).toBeNull();
+    });
   });
 
-  it('goes when the mouse leaves the pane (onto a divider, or out of the window)', () => {
-    const h = showAt(102, 200);
-    container.dispatchEvent(new MouseEvent('mouseleave'));
-    expect(h.classList.contains('edge-pull-shown')).toBe(false);
-    vi.advanceTimersByTime(DISAPPEAR_MS);
-    expect(handle()).toBeNull();
-  });
+  describe('the pull', () => {
+    it('pulled and released, splits the pane on the edge\'s side, as big as the pull', () => {
+      const got = pressesOnSurface();
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      drag(494, 205);
+      expect(document.body.style.cursor).toBe('col-resize');
+      expect(document.body.classList.contains('termpaper-dragging')).toBe(true);
+      drag(450, 210);
+      drag(400, 220);
+      const p = preview()!;
+      expect(p.classList.contains('right')).toBe(true);
+      expect(p.style.width).toBe('100px');
+      container.dispatchEvent(new MouseEvent('mouseleave'));
+      expect(preview()).not.toBeNull();
+      release(400, 220);
+      expect(pulls).toEqual([['right', 0.25]]);
+      expect(got).toHaveLength(0);
+      expect(preview()).toBeNull();
+      expect(handle()).toBeNull();
+      expect(document.body.style.cursor).toBe('');
+      expect(document.body.classList.contains('termpaper-dragging')).toBe(false);
+    });
 
-  it('comes back at once when the mouse returns while it fades, after a new dwell', () => {
-    showAt(102, 200);
-    move(300, 200);
-    move(102, 200);
-    vi.advanceTimersByTime(DWELL_MS);
-    expect(container.querySelectorAll('.edge-pull')).toHaveLength(1);
-    expect(handle()!.classList.contains('edge-pull-shown')).toBe(true);
-  });
+    it('is released by the pointer\'s release too (before its capture is let go), once', () => {
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      drag(400, 200);
+      document.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 400, clientY: 200 }));
+      h.dispatchEvent(new Event('lostpointercapture'));
+      release(400, 200);
+      expect(pulls).toEqual([['right', 0.25]]);
+    });
 
-  it('does not come while a button is held (a selection being dragged) or over an overlay in the pane', () => {
-    move(496, 200, container, 1);
-    vi.advanceTimersByTime(DWELL_MS);
-    expect(handle()).toBeNull();
-    const overlay = document.createElement('div');
-    overlay.className = 'overlay';
-    container.appendChild(overlay);
-    move(496, 200, overlay);
-    vi.advanceTimersByTime(DWELL_MS);
-    expect(handle()).toBeNull();
-  });
+    it('from the top, makes the new pane above, sized from the top', () => {
+      const h = showAt(300, 52);
+      press(h, 300, 52);
+      drag(300, 60);
+      expect(document.body.style.cursor).toBe('row-resize');
+      drag(300, 110);
+      expect(preview()!.style.height).toBe('60px');
+      release(300, 110);
+      expect(pulls).toEqual([['top', 0.2]]);
+    });
 
-  it('a click near the edge before the handle shows is the pane\'s, and stops the dwell', () => {
-    move(496, 200);
-    vi.advanceTimersByTime(DWELL_MS - 100);
-    press(container, 496, 200);
-    vi.advanceTimersByTime(DWELL_MS);
-    expect(handle()).toBeNull();
-  });
+    it('keeps the pane it splits at least the least share', () => {
+      minShare = 0.1;
+      const h = showAt(102, 200);
+      press(h, 102, 200);
+      drag(499, 200);
+      expect(preview()!.style.width).toBe('360px');
+      release(499, 200);
+      expect(pulls).toEqual([['left', 0.9]]);
+    });
 
-  it('pulled and released, splits the pane on the edge\'s side, as big as the pull', () => {
-    const h = showAt(498, 200);
-    const pressed = new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 498, clientY: 200, button: 0, buttons: 1 });
-    h.dispatchEvent(pressed);
-    expect(pressed.defaultPrevented).toBe(true);
-    expect(document.body.style.cursor).toBe('col-resize');
-    drag(450, 210);
-    drag(400, 220);
-    const p = preview()!;
-    expect(p.classList.contains('right')).toBe(true);
-    expect(p.style.width).toBe('100px');
-    release(400, 220);
-    expect(pulls).toEqual([['right', 0.25]]);
-    expect(preview()).toBeNull();
-    expect(handle()).toBeNull();
-    expect(document.body.style.cursor).toBe('');
-  });
+    it('measures the pane at each move: it may change size meanwhile', () => {
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      drag(450, 200);
+      container.getBoundingClientRect = rect({ ...RECT, left: 300 });
+      drag(400, 200);
+      expect(preview()!.style.width).toBe('100px');
+      release(400, 200);
+      expect(pulls).toEqual([['right', 0.5]]);
+    });
 
-  it('from the top, makes the new pane above, sized from the top', () => {
-    const h = showAt(300, 52);
-    press(h, 300, 52);
-    expect(document.body.style.cursor).toBe('row-resize');
-    drag(300, 110);
-    expect(preview()!.style.height).toBe('60px');
-    release(300, 110);
-    expect(pulls).toEqual([['top', 0.2]]);
-  });
+    it('released before the new pane is big enough, does nothing', () => {
+      minShare = 0.1;
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      drag(470, 200);
+      release(470, 200);
+      expect(pulls).toEqual([]);
+      expect(preview()).toBeNull();
+      expect(document.body.style.cursor).toBe('');
+    });
 
-  it('keeps the pane it splits at least the least share', () => {
-    minShare = 0.1;
-    const h = showAt(102, 200);
-    press(h, 102, 200);
-    drag(499, 200);
-    expect(preview()!.style.width).toBe('360px');
-    release(499, 200);
-    expect(pulls).toEqual([['left', 0.9]]);
-  });
+    it('Esc cancels it, and goes no further', () => {
+      const h = showAt(300, 346);
+      press(h, 300, 346);
+      drag(300, 200);
+      const later = vi.fn();
+      container.addEventListener('keydown', later);
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      container.dispatchEvent(esc);
+      expect(esc.defaultPrevented).toBe(true);
+      expect(later).not.toHaveBeenCalled();
+      expect(preview()).toBeNull();
+      release(300, 200);
+      expect(pulls).toEqual([]);
+      // Esc after the pull is the pane's again.
+      container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(later).toHaveBeenCalledTimes(1);
+    });
 
-  it('released before the new pane is big enough, does nothing', () => {
-    minShare = 0.1;
-    const h = showAt(498, 200);
-    press(h, 498, 200);
-    drag(470, 200);
-    release(470, 200);
-    expect(pulls).toEqual([]);
-    expect(preview()).toBeNull();
-    expect(document.body.style.cursor).toBe('');
-  });
+    it('takes the keyboard from a page that has it, so Esc reaches the pull', () => {
+      const frame = document.createElement('iframe');
+      surface.appendChild(frame);
+      frame.focus();
+      expect(document.activeElement).toBe(frame);
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      expect(focus).not.toHaveBeenCalled();
+      drag(400, 200);
+      expect(focus).toHaveBeenCalledTimes(1);
+      release(400, 200);
+    });
 
-  it('Esc during the pull cancels it, and goes no further', () => {
-    const h = showAt(300, 346);
-    press(h, 300, 346);
-    drag(300, 200);
-    const later = vi.fn();
-    container.addEventListener('keydown', later);
-    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    container.dispatchEvent(esc);
-    expect(esc.defaultPrevented).toBe(true);
-    expect(later).not.toHaveBeenCalled();
-    expect(preview()).toBeNull();
-    release(300, 200);
-    expect(pulls).toEqual([]);
-    // Esc after the pull is the pane's again.
-    container.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect(later).toHaveBeenCalledTimes(1);
-  });
+    const losses: [string, (h: HTMLElement) => void][] = [
+      ['a move with no button held (the release was lost)', () => drag(380, 200, 0)],
+      ['the window losing the focus', () => window.dispatchEvent(new Event('blur'))],
+      ['the page hidden', () => document.dispatchEvent(new Event('visibilitychange'))],
+      ['the pointer cancelled', (h) => h.dispatchEvent(new Event('pointercancel'))],
+      ['the pointer capture lost', (h) => h.dispatchEvent(new Event('lostpointercapture'))],
+    ];
+    for (const [what, lose] of losses) {
+      it(`ends, with nothing made, at ${what}; the next click is a click`, () => {
+        const h = showAt(498, 200);
+        press(h, 498, 200);
+        drag(400, 200);
+        lose(h);
+        expect(preview()).toBeNull();
+        expect(handle()).toBeNull();
+        expect(document.body.style.cursor).toBe('');
+        press(surface, 300, 200);
+        release(300, 200);
+        expect(pulls).toEqual([]);
+      });
+    }
 
-  it('a press with another button is not a pull', () => {
-    const h = showAt(498, 200);
-    press(h, 498, 200, 2);
-    drag(400, 200);
-    release(400, 200);
-    expect(pulls).toEqual([]);
-    expect(preview()).toBeNull();
-  });
+    it('a press lost before it was a pull ends too, and hands nothing on', () => {
+      const got = pressesOnSurface();
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      window.dispatchEvent(new Event('blur'));
+      expect(handle()).toBeNull();
+      release(498, 200);
+      expect(got).toHaveLength(0);
+    });
 
-  it('ends with the pane: no handle, no pull, the page\'s cursor back', () => {
-    const h = showAt(498, 200);
-    press(h, 498, 200);
-    drag(400, 200);
-    listening.abort();
-    expect(preview()).toBeNull();
-    expect(handle()).toBeNull();
-    expect(document.body.style.cursor).toBe('');
-    release(400, 200);
-    move(496, 200);
-    vi.advanceTimersByTime(DWELL_MS);
-    expect(pulls).toEqual([]);
-    expect(handle()).toBeNull();
+    it('ends with the pane: no handle, no pull, the page\'s cursor back', () => {
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      drag(400, 200);
+      listening.abort();
+      expect(preview()).toBeNull();
+      expect(handle()).toBeNull();
+      expect(document.body.style.cursor).toBe('');
+      release(400, 200);
+      move(496, 200);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(pulls).toEqual([]);
+      expect(handle()).toBeNull();
+    });
   });
 });
 
 describe('the handle\'s style', () => {
   const style = (file: string) => readFileSync(resolve(__dirname, '../src/styles', file), 'utf8');
+  /** Every rule of `css` whose selector names `name`, as [selector, body]. */
+  const rules = (css: string, name: string) => Array.from(css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^}]*)\}/g))
+    .map((m) => [m[1]!.trim(), m[2]!] as const)
+    .filter(([selector]) => selector.split(',').some((s) => s.includes(name)));
 
   it('is as wide as the edge counts near, and fades in and out as timed', () => {
     const width = style('tokens.css').match(/--tp-edge-pull-width:\s*(\d+)px;/);
     expect(width, 'the --tp-edge-pull-width token').not.toBeNull();
     expect(Number(width![1])).toBe(NEAR_PX);
     const css = style('panes.css');
-    const rule = (selector: string) => css.match(new RegExp(`${selector.replace(/\./g, '\\.')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
-    expect(rule('.edge-pull')).toMatch(new RegExp(`transition:\\s*opacity\\s+${DISAPPEAR_MS / 1000}s`));
-    expect(rule('.edge-pull.edge-pull-shown')).toMatch(new RegExp(`transition:\\s*opacity\\s+${APPEAR_MS / 1000}s`));
-    expect(rule('.edge-pull')).toMatch(/pointer-events:\s*none/);
-    expect(rule('.edge-pull.edge-pull-shown')).toMatch(/pointer-events:\s*auto/);
+    const body = (selector: string) => rules(css, '.edge-pull').find(([s]) => s === selector)?.[1] ?? '';
+    expect(body('.edge-pull')).toMatch(new RegExp(`transition:\\s*opacity\\s+${DISAPPEAR_MS / 1000}s`));
+    expect(body('.edge-pull.edge-pull-shown')).toMatch(new RegExp(`transition:\\s*opacity\\s+${APPEAR_MS / 1000}s`));
+    expect(body('.edge-pull')).toMatch(/pointer-events:\s*none/);
+    expect(body('.edge-pull.edge-pull-shown')).toMatch(/pointer-events:\s*auto/);
+    // No other rule for the handle changes its transition or what it takes.
+    const others = rules(css, '.edge-pull').filter(([s, b]) => !s.includes('preview') && /transition|pointer-events/.test(b));
+    expect(others).toHaveLength(2);
+  });
+
+  it('keeps a drag\'s cursor over everything during a drag, the terminal\'s own included', () => {
+    expect(style('base.css')).toMatch(/body\.termpaper-dragging \*\s*\{\s*cursor:\s*inherit !important;\s*\}/);
   });
 });

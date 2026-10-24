@@ -78,6 +78,22 @@ describe('InputRouter (RFC 9.11, spec 3)', () => {
     expect(events.map((e) => e.defaultPrevented)).toEqual([false, false, false, false]);
   });
 
+  it('says where a page takes the mouse: its interactive cells, and anywhere while it holds a press', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.texture(2, a, { rows: 1, cols: 4 });
+    t.draw(1, 1, 2);
+    t.draw(2, 5, 0);
+    expect(t.router.pageAt(33, 45)).toBe(true);
+    expect(t.router.pageAt(5, 5)).toBe(false);
+    expect(t.router.pageAt(5, 105)).toBe(false);
+    t.fire('pointerdown', 33, 45, { buttons: 1 });
+    expect(t.router.pageAt(500, 400)).toBe(true);
+    t.fire('pointerup', 33, 45);
+    expect(t.router.pageAt(500, 400)).toBe(false);
+  });
+
   it('does not deliver a point in a gap left by fit, but keeps it from xterm', () => {
     const t = setup();
     const b = t.canvas(2, 80, 20); // fitted into 40 × 40 as 40 × 10, 15 px from the top
