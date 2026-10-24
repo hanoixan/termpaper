@@ -131,3 +131,11 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - The other tao calls that set the style mask do the same: `set_resizable`, `set_minimizable`, `set_closable`, `set_decorations`, `set_simple_fullscreen`, `set_fullsize_content_view` and leaving fullscreen. Termpaper calls none of them after start today; anything that starts to must go through `keeping_keyboard`.
 - No automated test covers macOS keyboard focus: the app self-tests run on Windows only. A macOS self-test (or a native check that the first responder is the webview after a save) belongs with the multiplatform work.
 - The app suite's `clickPaint` failed once in a full run ("the page heard null") and passed 3 of 3 alone, on a change that does not touch canvas pages: a flaky scene to look at.
+
+## From edge-split (splitting by pulling from a pane's edge)
+- **Over a program's page no handle shows**: a content or canvas frame gets the mouse there, so the pane's document never sees the move (`src/edge-split.ts`). Showing one would need the frame's moves forwarded (or the edge zones kept clear of frames).
+- **The pane menu's split starts in the default folder**, not the pane's (`split()` passes no cwd); the edge pull starts in the pane's folder (`cwd ?? startCwd`), as asked. Decide whether New H/V Split and the Alt+Shift chords should too.
+- **Equal pane sizes on split/close** is not applied to a pull (the pull's size wins). Decide whether the setting should override it.
+- **The wheel over a shown handle** hides the handle; that one wheel turn scrolls nothing.
+- **`split()` after its `await spawnSession`** does not check the pane is still in the tree (pre-existing; a pane closed while the shell starts would be split anyway). Same for the pull.
+- **Docs and code disagree on the split chords** (pre-existing): `Alt+Shift+Left`+`Right` makes a horizontal split (stacked) in `handleKeyAccelerator`, where docs/termpaper-usage.md says side by side; likewise Up+Down.
