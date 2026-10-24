@@ -54,6 +54,7 @@ Panes can be split horizontally (stacked top/bottom) or vertically (side-by-side
 
 - **Context menu**: Right-click a pane and choose **New H Split** or **New V Split**.
 - **Keyboard chord**: See [Split Pane Chords](#split-pane-chords) below.
+- **Mouse, from a pane's edge**: Hold the mouse still within 8 px inside any edge of a pane (not on a divider) for half a second, and a translucent handle fades in along that edge. Press it and pull into the pane: a new pane opens on that side, like a drawer, as big as the pull, and the pane keeps the rest. A left or right edge makes panes side by side; the top or bottom edge stacks them, so pulling up from a pane's bottom edge, just above a divider, adds another divider above it. The new pane runs the same shell, in the pane's current folder. Press **Escape** during the pull, or let go before the new pane reaches 5% of its split, to cancel. Moving the mouse away hides the handle. It does not show over a program's page in the pane: the page has the mouse there.
 
 ### Resizing Panes
 

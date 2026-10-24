@@ -336,6 +336,19 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     // Hovers: a divider, a tab (its tooltip), the active tab's close button, the window's close button.
     await hover(document.querySelector('.split-divider.vertical')!);
     await shot('divider-hover');
+    // A pane's edge handle, beside the divider, once the mouse has stayed near the edge (edge-split.ts).
+    const edge = nth(leaves, 0).container.getBoundingClientRect();
+    const nearEdge = { x: Math.round(edge.right - 4), y: Math.round(edge.top + edge.height / 2) };
+    const edgeHandle = () => document.querySelector('.edge-pull.edge-pull-shown');
+    for (let i = 0; !edgeHandle(); i++) {
+      // A move the page missed is made again, from a pixel off.
+      await w.input.moveTo(i === 0 ? nearEdge : { x: nearEdge.x - 1, y: nearEdge.y }, false);
+      if (i > 0) await w.input.moveTo(nearEdge, false);
+      await until(edgeHandle, 'the edge handle', 2000, 50).catch((e) => { if (i === 2) throw e; });
+    }
+    await shot('edge-pull');
+    await hover(neutral);
+    await until(() => !document.querySelector('.edge-pull'), 'the edge handle to go', 2000, 50);
     const tabs = tabBar.querySelectorAll<HTMLElement>('.titlebar-tab');
     const tooltip = () => document.querySelector<HTMLElement>('.tab-tooltip:not([hidden])');
     // A tab's tooltip, once it shows: the mouse moved onto the tab again if it did not (a move the page missed).
