@@ -80,6 +80,8 @@ for ($i = 0; $i -lt 20; $i++) { [void](Poll 0); Start-Sleep -Milliseconds 100 }
 $env:PYTHONPATH = Join-Path $repo 'clients\python\src'
 # The app suite's shells find the examples here (they start in the home folder).
 $env:TERMPAPER_SELFTEST_ROOT = $repo
+# The app suite's spawnW scene runs this exe as `termpaper -W` from a pane.
+$env:TERMPAPER_SELFTEST_EXE = (Resolve-Path $Exe).Path
 $env:TERMPAPER_SELFTEST_SCENES = $Scenes
 # A relative folder is PowerShell's location's (not the process's current directory, which Set-Location leaves).
 $env:TERMPAPER_SELFTEST_SNAPSHOTS = if ($Snapshots) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Snapshots) } else { '' }
