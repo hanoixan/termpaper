@@ -319,11 +319,13 @@ async function main() {
     tabManager.createTab(event.payload.shell, event.payload.shell ?? 'Terminal').catch(warnWith('tab', 'Could not open a tab:'));
   });
 
-  // What this window opens with: a torn-off tab (claim), a shell from [+] or
-  // a second instance (shell), a saved window at app start (restore), a
-  // preset (preset), a tab template (template), or, for the first window, the last session or a new tab.
+  // What this window opens with: a torn-off tab (claim), a `termpaper -w`/`-W`
+  // request (spawn), a shell from [+] or a second instance (shell), a saved
+  // window at app start (restore), a preset (preset), a tab template
+  // (template), or, for the first window, the last session or a new tab.
   const params = new URLSearchParams(window.location.search);
   const claimToken = params.get('claim');
+  const spawnToken = params.get('spawn');
   const shellParam = params.get('shell');
   const restoreId = params.get('restore');
   const presetName = params.get('preset');
@@ -340,6 +342,10 @@ async function main() {
         await win.destroy();
         return;
       }
+    } else if (spawnToken) {
+      // The caller's shell, kept for the tab's later splits; the request itself is the app's (create_session).
+      await tabManager.createTab(shellParam, params.get('shellName') || 'Terminal', { spawn: spawnToken });
+      opened = true;
     } else if (shellParam) {
       await tabManager.createTab(shellParam, params.get('shellName') || shellParam);
       opened = true;

@@ -22,6 +22,8 @@ interface PaneSpawn {
   cwd?: string | null;
   startCwd?: string | null;
   command?: string | null;
+  /** A `termpaper -w`/`-W` request this window was opened for: the pane runs it instead of `shell`. */
+  spawn?: string | null;
 }
 
 /** Start a shell for a pane. */
@@ -30,6 +32,7 @@ export async function spawnSession(shell: string | null, pane: PaneSpawn): Promi
     shell,
     cwd: pane.cwd ?? null,
     paneId: pane.paneId,
+    spawn: pane.spawn ?? null,
   });
   return { sessionId: result.session_id };
 }

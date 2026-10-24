@@ -192,9 +192,10 @@ export class TabManager {
     });
   }
 
-  async createTab(shellPath: string | null, shellName: string): Promise<void> {
+  /** Open a tab running `shellPath` (the default shell if null), or, with `spawn`, a `termpaper -w` request. */
+  async createTab(shellPath: string | null, shellName: string, opts: { spawn?: string } = {}): Promise<void> {
     const paneId = crypto.randomUUID();
-    const { sessionId } = await spawnSession(shellPath, { paneId });
+    const { sessionId } = await spawnSession(shellPath, { paneId, spawn: opts.spawn ?? null });
     this.setupTab(shellName, (tree, container) => {
       tree.createLeaf(sessionId, container, shellPath, { paneId });
     });
