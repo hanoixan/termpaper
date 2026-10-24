@@ -63,9 +63,11 @@ pub enum ShellEnv {
 /// A pane's shell gets none of the run's own variables: the self-test's TERMPAPER_SELFTEST_* (scenes read
 /// those through `selftest_env`), and the WebView2 data folder when the run set it (`run_set`), in which case
 /// the shell gets the user's own value back, if the user had one (`original`). A folder the user set
-/// themselves, in a run that set none, is theirs and stays.
+/// themselves, in a run that set none, is theirs and stays. Nor does it get Termpaper's pane variables the
+/// app itself was started with (from a pane of another run): the pane sets its own.
 pub fn shell_env(name: &str, run_set: bool, original: Option<&str>) -> ShellEnv {
-    if name.starts_with("TERMPAPER_SELFTEST_") {
+    if name.starts_with("TERMPAPER_SELFTEST_") || crate::spawn::app::PANE_VARIABLES.contains(&name)
+    {
         return ShellEnv::Remove;
     }
     if name == WEBVIEW_FOLDER && run_set {
@@ -759,8 +761,17 @@ mod tests {
             shell_env("WEBVIEW2_USER_DATA_FOLDER", true, Some("D:/mine")),
             ShellEnv::Set("D:/mine".into())
         );
-        for name in ["PATH", "PYTHONPATH", "TERMPAPER_PANE_ID"] {
+        for name in ["PATH", "PYTHONPATH", "TERMPAPER"] {
             assert_eq!(shell_env(name, true, None), ShellEnv::Keep, "{name}");
+        }
+        // The pane variables the app was started with (from another run's pane): the pane sets its own.
+        for name in [
+            "TERMPAPER_PANE_ID",
+            "TERMPAPER_WINDOW",
+            "TERMPAPER_PROFILE",
+            "TERMPAPER_RUN",
+        ] {
+            assert_eq!(shell_env(name, false, None), ShellEnv::Remove, "{name}");
         }
     }
 

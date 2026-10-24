@@ -523,16 +523,17 @@ impl SessionManager {
         emit: Emit,
         epoch: u64,
     ) -> Result<bool, SessionError> {
-        let (reader, child, killer, owner) = self.with_session(id, |s| {
+        let (reader, child, killer, owner, exit_notice) = self.with_session(id, |s| {
             if s.pending_reader.is_some() && s.child.is_some() {
                 (
                     s.pending_reader.take(),
                     s.child.take(),
                     s.killer.clone(),
                     s.owner.clone(),
+                    s.exit_notice.take(),
                 )
             } else {
-                (None, None, s.killer.clone(), s.owner.clone())
+                (None, None, s.killer.clone(), s.owner.clone(), None)
             }
         })?;
         let (Some(reader), Some(child)) = (reader, child) else {
@@ -581,6 +582,9 @@ impl SessionManager {
         };
         let (ended, exit_id) = (self.ended.clone(), id.to_string());
         let on_exit = move |code: Option<u32>| {
+            if let Some(notice) = exit_notice {
+                notice.send(code.map(i64::from));
+            }
             if owner.send(Out::Exit(code)) {
                 lock(&ended).remove(&exit_id);
             }
