@@ -1,3 +1,4 @@
+import { trustedInput } from './trusted';
 import { Terminal, IMarker, IDisposable } from '@xterm/xterm';
 import { cellMetrics } from './cell-metrics';
 import type { Size } from './freeze/still';
@@ -451,7 +452,8 @@ export class SegmentManager {
       // Neither xterm (a selection) nor the pane sees it: it is the content's.
       e.stopPropagation();
       e.preventDefault();
-      if (e.type !== 'pointerdown') return;
+      // Only the user's own press gives the page the keyboard (RFC 11.3): never one a script made.
+      if (e.type !== 'pointerdown' || !trustedInput(e)) return;
       const rect = frame.getBoundingClientRect();
       if (!this.giveKeyboard(id)) return;
       frame.contentWindow?.postMessage({ name: '_click', data: { x: e.clientX - rect.left, y: e.clientY - rect.top } }, '*');

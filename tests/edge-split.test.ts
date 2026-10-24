@@ -163,6 +163,8 @@ describe('a pane\'s edge handle and its pull', () => {
   let focus: ReturnType<typeof vi.fn>;
   /** What is under the handle (document.elementsFromPoint, which jsdom lacks). */
   let under: Element;
+  /** The pane's IntersectionObserver's callback: whether the pane is in sight. */
+  let sightings: ((entries: { isIntersecting: boolean }[]) => void) | null;
 
   const move = (x: number, y: number, target: EventTarget = surface, init: MouseEventInit = {}) =>
     target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x, clientY: y, buttons: 0, ...init }));
@@ -211,6 +213,12 @@ describe('a pane\'s edge handle and its pull', () => {
     minShare = 0.05;
     page = () => false;
     focus = vi.fn();
+    sightings = null;
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: (entries: { isIntersecting: boolean }[]) => void) { sightings = cb; }
+      observe(): void {}
+      disconnect(): void {}
+    });
     wireEdgePull(container, {
       minShare: () => minShare, pull: (edge, share) => pulls.push([edge, share]), pageAt: (x, y) => page(x, y), focus, signal: listening.signal,
     });
@@ -220,6 +228,7 @@ describe('a pane\'s edge handle and its pull', () => {
     container.remove();
     delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
     document.body.style.cursor = '';
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -462,6 +471,237 @@ describe('a pane\'s edge handle and its pull', () => {
       page = () => true;
       press(h, 498, 200);
       expect(handle()).toBeNull();
+    });
+  });
+
+  describe('checked again', () => {
+    it('at the end of the dwell: no handle when the mouse went into a frame meanwhile', () => {
+      move(496, 200);
+      const item = document.createElement('div');
+      item.className = 'termpaper-content-item';
+      const frame = document.createElement('iframe');
+      item.appendChild(frame);
+      surface.appendChild(item);
+      // The frame takes the moves: the pane's document sees the mouse enter it, and nothing after.
+      frame.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 494, clientY: 200 }));
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()).toBeNull();
+    });
+
+    it('at the end of the dwell: no handle when content came under the resting mouse', () => {
+      move(496, 200);
+      const item = document.createElement('div');
+      item.className = 'termpaper-content-item';
+      surface.appendChild(item);
+      under = item;
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()).toBeNull();
+    });
+
+    it('at the end of the dwell: no handle when a page came under it, Shift went down, or the pane went out of sight', () => {
+      move(496, 200);
+      page = () => true;
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle(), 'a page').toBeNull();
+      page = () => false;
+      move(495, 200);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true }));
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle(), 'Shift').toBeNull();
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift' }));
+      move(494, 200);
+      container.getClientRects = () => [] as unknown as DOMRectList;
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle(), 'hidden').toBeNull();
+      container.getClientRects = () => [container.getBoundingClientRect()] as unknown as DOMRectList;
+      move(493, 200);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle(), 'all clear again').not.toBeNull();
+    });
+
+    it('at every move over the shown handle: it goes when what is under it is not the pane\'s surface', () => {
+      const h = showAt(496, 200);
+      const overlay = document.createElement('div');
+      surface.appendChild(overlay);
+      under = overlay;
+      move(496, 210, h);
+      expect(h.classList.contains('edge-pull-shown')).toBe(false);
+    });
+  });
+
+  describe('out of sight', () => {
+    const cases: [string, () => void][] = [
+      ['the window losing the focus', () => window.dispatchEvent(new Event('blur'))],
+      ['the page hidden', () => document.dispatchEvent(new Event('visibilitychange'))],
+      ['the pane hidden (its tab switched)', () => sightings!([{ isIntersecting: false }])],
+    ];
+    for (const [what, hideIt] of cases) {
+      it(`goes at ${what}, and comes back only after a new dwell`, () => {
+        const h = showAt(496, 200);
+        hideIt();
+        expect(h.classList.contains('edge-pull-shown')).toBe(false);
+        vi.advanceTimersByTime(DISAPPEAR_MS);
+        expect(handle()).toBeNull();
+        move(496, 200);
+        expect(handle()).toBeNull();
+        vi.advanceTimersByTime(DWELL_MS);
+        expect(handle()).not.toBeNull();
+      });
+    }
+  });
+
+  describe('the surface', () => {
+    it('still shows in a pane inside an element with a role or a tab stop (a tab panel)', () => {
+      const panel = document.createElement('div');
+      panel.setAttribute('role', 'tabpanel');
+      panel.tabIndex = 0;
+      document.body.appendChild(panel);
+      panel.appendChild(container);
+      showAt(496, 200);
+      panel.remove();
+    });
+
+    it('is only the elements named: an overlay put in the terminal, its segment or the pane bar gets no handle', () => {
+      const segment = document.createElement('div');
+      segment.className = 'term-segment';
+      const bar = document.createElement('div');
+      bar.className = 'pane-header';
+      container.append(segment, bar);
+      for (const parent of [surface, segment, bar]) {
+        const overlay = document.createElement('div');
+        overlay.className = 'some-new-overlay';
+        parent.appendChild(overlay);
+        move(496, 200, overlay);
+        vi.advanceTimersByTime(DWELL_MS);
+        expect(handle(), parent.className).toBeNull();
+        overlay.remove();
+      }
+      const title = document.createElement('span');
+      title.className = 'pane-header-title';
+      bar.appendChild(title);
+      move(300, 52, title);
+      vi.advanceTimersByTime(DWELL_MS);
+      expect(handle()?.classList.contains('top')).toBe(true);
+    });
+  });
+
+  describe('the terminal under the shown handle', () => {
+    it('follows the mouse over the handle (its links, a program\'s any-motion reports): the moves are replayed to it', () => {
+      const moves: MouseEvent[] = [];
+      surface.addEventListener('mousemove', (e) => moves.push(e));
+      const h = showAt(496, 200);
+      moves.length = 0;
+      move(497, 230, h);
+      expect(moves).toHaveLength(1);
+      expect(moves[0]).toMatchObject({ clientX: 497, clientY: 230, buttons: 0 });
+      expect(h.classList.contains('edge-pull-shown')).toBe(true);
+    });
+
+    it('is not left when the mouse goes onto the handle (its hovered link stays), and is left when the mouse leaves the handle for elsewhere', () => {
+      const left = vi.fn();
+      surface.addEventListener('mouseleave', left);
+      const h = showAt(496, 200);
+      surface.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: h }));
+      expect(left).not.toHaveBeenCalled();
+      // Back onto the terminal: nothing to tell it.
+      h.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: viewport }));
+      expect(left).not.toHaveBeenCalled();
+      surface.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: h }));
+      // Out of the pane (onto a divider): the terminal is told it was left.
+      const divider = document.createElement('div');
+      document.body.appendChild(divider);
+      h.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: divider }));
+      expect(left).toHaveBeenCalledTimes(1);
+      divider.remove();
+    });
+
+    it('gets a click on the handle as a click: its press, release and click, in order, and the release only once', () => {
+      const seen: string[] = [];
+      for (const type of ['mousedown', 'mouseup', 'click']) surface.addEventListener(type, (e) => seen.push(e.type));
+      const heard = vi.fn();
+      container.addEventListener('mouseup', heard);
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      const up = new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: 498, clientY: 200, button: 0 });
+      h.dispatchEvent(up);
+      expect(seen).toEqual(['mousedown', 'mouseup', 'click']);
+      expect(heard).toHaveBeenCalledTimes(1);
+      expect(heard.mock.calls[0]![0].target).toBe(surface);
+      expect(handle()).toBeNull();
+    });
+
+    it('is never sent a pointer event: a page is given the keyboard only by a real press (RFC 11.3)', () => {
+      const pointer = vi.fn();
+      for (const type of ['pointerdown', 'pointerup', 'pointermove']) {
+        surface.addEventListener(type, pointer);
+        container.addEventListener(type, pointer);
+      }
+      // A click, a selection, a press with Shift, and moves over the handle: all handed on.
+      let h = showAt(498, 200);
+      move(497, 210, h);
+      press(h, 497, 210);
+      release(497, 210);
+      h = showAt(498, 200);
+      press(h, 498, 200);
+      drag(498, 210);
+      release(498, 240);
+      h = showAt(498, 200);
+      press(h, 498, 200, { shiftKey: true });
+      release(498, 200);
+      expect(pointer).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('another button', () => {
+    it('during a pull cancels it, goes nowhere itself, and its release commits nothing', () => {
+      const heard = vi.fn();
+      container.addEventListener('mousedown', heard);
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      heard.mockClear();
+      drag(400, 200);
+      const right = new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 400, clientY: 200, button: 2, buttons: 3 });
+      surface.dispatchEvent(right);
+      expect(right.defaultPrevented).toBe(true);
+      expect(heard).not.toHaveBeenCalled();
+      expect(preview()).toBeNull();
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 400, clientY: 200, button: 2 }));
+      release(400, 200);
+      expect(pulls).toEqual([]);
+    });
+
+    it('before the pull starts cancels the press, and the left press is not handed on', () => {
+      const got = pressesOnSurface();
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      surface.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 498, clientY: 200, button: 1, buttons: 5 }));
+      release(498, 200);
+      expect(got).toHaveLength(0);
+      expect(pulls).toEqual([]);
+    });
+
+    it('released alone (its press lost) during a pull commits nothing, and the left release still does', () => {
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      drag(400, 200);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 400, clientY: 200, button: 2 }));
+      expect(pulls).toEqual([]);
+      expect(preview()).not.toBeNull();
+      release(400, 200);
+      expect(pulls).toEqual([['right', 0.25]]);
+    });
+
+    it('opens no pane menu over a press or a pull', () => {
+      const menu = vi.fn();
+      container.addEventListener('contextmenu', menu);
+      const h = showAt(498, 200);
+      press(h, 498, 200);
+      drag(400, 200);
+      const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 400, clientY: 200, button: 2 });
+      surface.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(true);
+      expect(menu).not.toHaveBeenCalled();
+      release(400, 200);
     });
   });
 

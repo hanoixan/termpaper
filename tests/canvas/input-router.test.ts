@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The presses here are made by the test, standing in for the user's own (src/trusted.ts).
+vi.mock('../../src/trusted', () => ({ trustedInput: () => true }));
 import { CanvasRecord } from '../../src/canvas/host';
 import { InputRouter } from '../../src/canvas/input';
 import { TextureOptions, TextureRegistry } from '../../src/canvas/registry';

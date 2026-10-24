@@ -2,9 +2,12 @@
  * edgeSplit: a pane split by pulling from its edge (src/edge-split.ts), with
  * trusted mouse input.
  *
- * - A program reading the mouse (SGR mouse mode) gets a click at the pane's
+ * - A program reading the mouse (any motion, SGR) gets a click at the pane's
  *   edge, before the handle shows and after (a press on the handle that does
- *   not move is handed on); with Shift held no handle shows.
+ *   not move is handed on), and the moves over the shown handle; with Shift
+ *   held no handle shows.
+ * - Over the handle a link opens at a click, a drag along it selects, and a
+ *   right click opens the pane's menu.
  * - The handle shows after half a second near the right edge, measured from
  *   the scrollbar's inner edge, not before, and goes when the mouse moves off.
  * - The scrollbar never gets a handle, and dragging its thumb scrolls.
@@ -21,6 +24,9 @@ import { Checks, Ctx, sleep, writeFile } from '../app';
 import type { SplitNode, ViewLeaf } from '../../split-view';
 import { DWELL_MS, edgeBox } from '../../edge-split';
 import { nth } from '../../bounds';
+import { hidePaneMenu } from '../../pane-menu';
+import { applyTerminalPadding } from '../../terminal';
+import { getSettings } from '../../settings';
 
 /** How far up the first pull goes, and across the second, in px. */
 const PULL_PX = 200;
@@ -30,21 +36,22 @@ const PULL_SLACK_PX = 12;
 /** How late the handle may show after the dwell, under a loaded run. */
 const DWELL_LATE_MS = 400;
 
-/** A program that turns on the mouse reports (X10 presses, SGR coordinates) until Ctrl+C. */
+/** A program that turns on the mouse reports (any motion, SGR coordinates) until Ctrl+C. */
 const MOUSE_PROGRAM = `import sys, time
-sys.stdout.write('\\x1b[?1000h\\x1b[?1006h')
+sys.stdout.write('\\x1b[?1003h\\x1b[?1006h')
 print('tracking', flush=True)
 try:
     time.sleep(120)
 except KeyboardInterrupt:
     pass
 finally:
-    sys.stdout.write('\\x1b[?1000l\\x1b[?1006l')
+    sys.stdout.write('\\x1b[?1003l\\x1b[?1006l')
     sys.stdout.flush()
 `;
 
 const SGR_PRESS = /\x1b\[<0;\d+;\d+M/;
 const SGR_RELEASE = /\x1b\[<0;\d+;\d+m/;
+const SGR_MOTION = /\x1b\[<35;\d+;\d+M/;
 
 export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('edgeSplit');
@@ -79,6 +86,14 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
       await w.input.click(left);
       await reported('the click on the handle handed on to the program');
       c.ok(!anyHandle(), 'the handle stayed after a click on it');
+      // Over the shown handle, a program in any-motion mode still gets the moves.
+      await w.input.moveTo(middle, false);
+      await w.input.moveTo(left, false);
+      await until(() => handle('left'), 'the left edge handle again', 3000, 20);
+      sent.length = 0;
+      await w.input.moveTo({ x: left.x + 1, y: left.y + 12 }, false);
+      await until(() => SGR_MOTION.test(sent.join('')) || null, 'a motion report from over the handle', 3000, 20);
+      c.ok(!!handle('left'), 'the handle went at a move along it');
       // Shift held (the terminal's own, to select under a program reading the mouse): no handle.
       await w.input.moveTo(middle, false);
       await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: left.x, y: left.y, button: 'none', buttons: 0, modifiers: 8 });
@@ -110,6 +125,70 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
     c.ok(took >= DWELL_MS && took <= DWELL_MS + DWELL_LATE_MS, `the handle showed ${Math.round(took)} ms after the mouse came near the edge`);
     await w.input.moveTo(middle, false);
     await until(() => !anyHandle(), 'the handle to go', 2000, 20);
+  });
+
+  await c.step('over the handle a link opens at a click, a drag along it selects, and a right click opens the pane menu', async () => {
+    // A link in the first column, under the left edge's zone: with no terminal padding (the default
+    // padding is the whole zone, where no link is under the mouse, handle or not).
+    applyTerminalPadding(leaf.terminal, 0);
+    leaf.fit();
+    await w.run(0, 'echo EDGELINK');
+    await w.waitForBuffer(0, /^EDGELINK$/m);
+    await w.prompt(0);
+    let opened = 0;
+    const links = leaf.terminal.registerLinkProvider({
+      provideLinks: (y, callback) => {
+        const text = leaf.terminal.buffer.active.getLine(y - 1)?.translateToString(true) ?? '';
+        const at = text.indexOf('EDGELINK');
+        callback(at < 0 ? undefined : [{
+          range: { start: { x: at + 1, y }, end: { x: at + 8, y } }, text: 'EDGELINK', activate: () => { opened++; },
+        }]);
+      },
+    });
+    try {
+      const b = leaf.terminal.buffer.active;
+      let line = -1;
+      for (let i = b.length - 1; i >= 0 && line < 0; i--) if (/^EDGELINK$/.test(b.getLine(i)?.translateToString(true) ?? '')) line = i;
+      const screen = leaf.container.querySelector('.xterm-screen')!.getBoundingClientRect();
+      const rowHeight = screen.height / leaf.terminal.rows;
+      const at: Point = { x: Math.round(Math.max(r.left, screen.left) + 3), y: Math.round(screen.top + (line - b.viewportY + 0.5) * rowHeight) };
+      c.ok(at.x < r.left + 8, `the first column starts ${Math.round(screen.left - r.left)} px inside the pane`);
+      // The same click without the handle (before the dwell ends) opens it: the control.
+      await w.input.moveTo(middle, false);
+      await w.input.click(at);
+      await until(() => opened === 1 || null, 'the link opened by a click at the edge before the handle', 3000, 20);
+      await w.input.moveTo(middle, false);
+      await w.input.moveTo(at, false);
+      await until(() => handle('left'), 'the left edge handle over the link', 3000, 20);
+      await w.input.click(at);
+      await until(() => opened === 2 || null, 'the link opened by a click on the handle', 3000, 20);
+      c.ok(tree.getAllLeaves().length === 1, 'a pane was made by a click on the handle');
+      // A selection dragged from the handle along the edge.
+      leaf.terminal.clearSelection();
+      await w.input.moveTo(middle, false);
+      await w.input.moveTo(at, false);
+      await until(() => handle('left'), 'the left edge handle', 3000, 20);
+      await w.input.press(at);
+      for (let i = 1; i <= 4; i++) await w.input.moveTo({ x: at.x, y: at.y - 10 * i });
+      await w.input.release({ x: at.x, y: at.y - 40 });
+      c.ok(leaf.terminal.hasSelection(), 'a drag along the handle selected nothing');
+      c.ok(tree.getAllLeaves().length === 1, 'a pane was made by a drag along the handle');
+      leaf.terminal.clearSelection();
+      // A right click on the handle: the pane's menu.
+      await w.input.moveTo(middle, false);
+      await w.input.moveTo(at, false);
+      await until(() => handle('left'), 'the left edge handle', 3000, 20);
+      await w.input.click(at, { button: 'right' });
+      await until(() => document.querySelector('.split-context-menu:not(.termpaper-field-menu)'), 'the pane menu', 3000, 20);
+      hidePaneMenu();
+      await w.input.moveTo(middle, false);
+    } finally {
+      links.dispose();
+      applyTerminalPadding(leaf.terminal, getSettings().terminalPadding);
+      leaf.fit();
+    }
+    await w.run(0, 'cls');
+    await w.prompt(0);
   });
 
   await c.step('the scrollbar gets no handle, and its thumb drags', async () => {

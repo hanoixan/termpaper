@@ -160,13 +160,22 @@ interface EdgePullOptions {
   signal: AbortSignal;
 }
 
-/** Where the mouse is a control's, or a program's content's: no handle over these. */
-const CONTROLS = 'button, a, input, select, textarea, [role], [contenteditable], [tabindex], .termpaper-content-item';
+/** Where the mouse is a control's, or a program's content's: no handle over these, nor anything inside them. */
+const CONTROLS = 'button, a, input, select, textarea, iframe, [role], [contenteditable], [tabindex], .termpaper-content-item';
 /**
- * The pane's own surface, where a handle may show: its bar, and its terminals (the pane's and its mini
- * split's) with the segment around the pane's (the pixels below its last whole row).
+ * The pane's own surface, where a handle may show: each element named here, as the element under the
+ * mouse (not what is put inside it). The pane itself; its bar and the bar's title and glyph; the
+ * segment around its terminal and its mini split; and the terminal's own layers (its screen and
+ * canvases, the rows and cells of its DOM renderer, its selection, its viewport). A new overlay in a
+ * pane gets no handle over it: it must be named here to opt in.
  */
-const SURFACE = '.xterm, .term-segment, .pane-header';
+const SURFACE = [
+  '.split-view-leaf',
+  '.pane-header', '.pane-header-title', '.pane-header-activity',
+  '.term-segment', '.mini-split', '.mini-split-inner',
+  '.xterm', '.xterm-screen', '.xterm-screen > canvas', '.xterm-viewport', '.xterm-scroll-area',
+  '.xterm-rows', '.xterm-rows > div', '.xterm-rows > div > span', '.xterm-selection', '.xterm-selection > div',
+].join(', ');
 
 /**
  * The box a pane's edges are measured in: the pane's, its right edge at the inner edge of the
@@ -190,6 +199,15 @@ function elementUnder(x: number, y: number, skip: Element[], fallback: Element):
   return stack.find((el) => !skip.includes(el)) ?? fallback;
 }
 
+/** Whether `el` is the pane's own surface (SURFACE), and in no control between it and the pane (`container`). */
+function onSurface(el: Element, container: HTMLElement): boolean {
+  if (el !== container && !el.matches(SURFACE)) return false;
+  for (let at: Element | null = el; at && at !== container; at = at.parentElement) {
+    if (at.matches(CONTROLS)) return false;
+  }
+  return container.contains(el);
+}
+
 /** How far a move from `from` to `to` goes into the pane from `edge`. */
 function inward(edge: Edge, from: { x: number; y: number }, to: { x: number; y: number }): number {
   switch (edge) {
@@ -200,13 +218,40 @@ function inward(edge: Edge, from: { x: number; y: number }, to: { x: number; y: 
   }
 }
 
+/** A copy of the mouse event `e` as `type`, to replay on the element under the handle. Never a pointer event (RFC 11.3). */
+function replay(e: MouseEvent, type: 'mousemove' | 'mousedown' | 'mouseup' | 'click', buttons = e.buttons): MouseEvent {
+  return new MouseEvent(type, {
+    bubbles: true, cancelable: true, composed: true, view: e.view, detail: e.detail,
+    clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY,
+    button: e.button, buttons, relatedTarget: null,
+    ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey,
+  });
+}
+
+/** Stops the next trusted event of each of `types` at the window, if one comes within `ms`. */
+function swallowNext(types: string[], ms: number): void {
+  const done = new AbortController();
+  for (const type of types) {
+    window.addEventListener(type, (e) => {
+      if (!e.isTrusted) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, { capture: true, once: true, signal: done.signal });
+  }
+  setTimeout(() => done.abort(), ms);
+}
+
+/** How long after a press handed on (or a pull cancelled by another button) its own click or menu may still come. */
+const FOLLOW_MS = 1000;
+
 /**
  * The edge handles of a pane whose element is `container`: shown after the
  * dwell, gone when the mouse moves off, and the pull from one, previewed
- * as it goes, released to split (`pull`), or cancelled: by Esc, by a release
- * before the new pane is big enough, or by losing the mouse (the window's
- * focus, the page hidden, the pointer cancelled or its capture lost, a move
- * with no button held). A press that does not become a pull is handed on.
+ * as it goes, released to split (`pull`), or cancelled: by Esc, by another
+ * button, by a release before the new pane is big enough, or by losing the
+ * mouse (the window's focus, the page hidden, the pointer cancelled or its
+ * capture lost, a move with no button held). A press that does not become a
+ * pull is handed on, with its release and click.
  */
 export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): void {
   const { signal } = opts;
@@ -216,17 +261,36 @@ export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): voi
   let gesture: AbortController | null = null;
   /** The pointer that last pressed the handle (captured during the pull). */
   let pointerId: number | null = null;
+  /** Where the mouse was last seen over the pane, and over what. */
+  let last: { x: number; y: number; target: Element } | null = null;
+  let shiftHeld = false;
+  /** The elements the mouse left for the handle, not told so (see below), innermost first. */
+  let unleft: Element[] = [];
 
   const removeHandle = () => {
     if (removal !== null) clearTimeout(removal);
     removal = null;
     handle?.remove();
     handle = null;
+    unleft = [];
+  };
+
+  /** The edge whose handle may show for the mouse at (x, y) over `target` (over the handle: what is under it), or none. */
+  const edgeFor = (target: EventTarget | null, x: number, y: number): Edge | null => {
+    let el = target instanceof Element ? target : null;
+    if (el && el === handle) el = elementUnder(x, y, [el], container);
+    if (!el || shiftHeld || !onSurface(el, container) || container.getClientRects().length === 0) return null;
+    if (opts.pageAt?.(x, y)) return null;
+    const edge = edgeAt(edgeBox(container), x, y);
+    return edge && opts.minShare(edge) <= 0.5 ? edge : null;
   };
 
   const dwell = new EdgeDwell((edge) => {
-    // The pane hidden meanwhile (its tab switched from the keyboard): no handle to come back to.
-    if (container.getClientRects().length === 0) {
+    // Everything again, at the end of the dwell: the pane may be hidden (its tab switched), Shift held,
+    // or a page, a frame or a control come under the resting mouse (or the mouse gone into a frame).
+    const at = last;
+    const under = at && elementUnder(at.x, at.y, handle ? [handle] : [], at.target);
+    if (!at || !under || edgeFor(under, at.x, at.y) !== edge) {
       dwell.cancel();
       return;
     }
@@ -241,6 +305,7 @@ export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): voi
     el.classList.add('edge-pull-shown');
     el.addEventListener('pointerdown', (e) => { pointerId = e.pointerId; });
     el.addEventListener('mousedown', (e) => press(e, edge, el));
+    el.addEventListener('mouseleave', (e) => leaveFor(e.relatedTarget));
     handle = el;
   }, () => {
     const el = handle;
@@ -254,55 +319,95 @@ export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): voi
     }, DISAPPEAR_MS);
   });
 
-  /** The edge whose handle may show for the mouse at (x, y) over `target` (the handle: what is under it), or none. */
-  const edgeFor = (target: EventTarget | null, x: number, y: number): Edge | null => {
-    let el = target instanceof Element ? target : null;
-    if (el && el === handle) el = elementUnder(x, y, [el], container);
-    if (!el || !container.contains(el) || el.closest(CONTROLS) || (el !== container && !el.closest(SURFACE))) return null;
-    if (opts.pageAt?.(x, y)) return null;
-    const edge = edgeAt(edgeBox(container), x, y);
-    return edge && opts.minShare(edge) <= 0.5 ? edge : null;
-  };
+  /** No handle, and no dwell (unless a press on the handle is under way: it ends on its own terms). */
+  const hide = () => { if (!gesture) dwell.cancel(); };
 
-  container.addEventListener('mousemove', (e) => {
-    if (gesture) return;
-    if (e.buttons !== 0 || e.shiftKey) dwell.cancel();
-    else dwell.at(edgeFor(e.target, e.clientX, e.clientY));
+  // Every move (and every entry into an element: a frame takes the moves after it) checks everything again.
+  const onMove = (e: MouseEvent) => {
+    if (gesture || !(e.target instanceof Element)) return;
+    last = { x: e.clientX, y: e.clientY, target: e.target };
+    shiftHeld = e.shiftKey;
+    if (e.buttons !== 0) {
+      dwell.cancel();
+      return;
+    }
+    const over = e.target === handle ? handle : null;
+    dwell.at(edgeFor(e.target, e.clientX, e.clientY));
+    // Over the handle, the terminal under it still follows the mouse (its links, a program's any-motion reports).
+    if (over && e.type === 'mousemove') elementUnder(e.clientX, e.clientY, [over], container).dispatchEvent(replay(e, 'mousemove'));
+  };
+  container.addEventListener('mousemove', onMove, { capture: true, signal });
+  container.addEventListener('mouseover', onMove, { capture: true, signal });
+  // The mouse onto the handle does not leave the terminal under it: its hovered link stays (a click on the
+  // handle opens it). The leave it was not told of comes when the mouse leaves the handle for elsewhere.
+  container.addEventListener('mouseleave', (e) => {
+    if (!handle || e.relatedTarget !== handle || e.target === container || !(e.target instanceof Element)) return;
+    e.stopPropagation();
+    if (!unleft.includes(e.target)) unleft.push(e.target);
   }, { capture: true, signal });
-  container.addEventListener('mouseleave', () => { if (!gesture) dwell.cancel(); }, { signal });
+  const leaveFor = (to: EventTarget | null) => {
+    const left = unleft.filter((el) => !(to instanceof Node && el.contains(to)));
+    unleft = [];
+    for (const el of left) el.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: to instanceof EventTarget ? to : null }));
+  };
+  container.addEventListener('mouseleave', hide, { signal });
   // A press anywhere but on the handle is the pane's: no handle comes from it.
-  container.addEventListener('mousedown', (e) => { if (!gesture && e.target !== handle) dwell.cancel(); }, { capture: true, signal });
+  container.addEventListener('mousedown', (e) => { if (e.target !== handle) hide(); }, { capture: true, signal });
   // The wheel over the handle would scroll nothing: the handle goes, and the next turn scrolls the pane.
-  container.addEventListener('wheel', (e) => { if (e.target === handle) dwell.cancel(); }, { capture: true, passive: true, signal });
+  container.addEventListener('wheel', (e) => { if (e.target === handle) hide(); }, { capture: true, passive: true, signal });
   // Shift held: no handle (Shift is the terminal's, to select under a program that reads the mouse).
-  window.addEventListener('keydown', (e) => { if (e.key === 'Shift' && !gesture) dwell.cancel(); }, { capture: true, signal });
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Shift') return;
+    shiftHeld = true;
+    hide();
+  }, { capture: true, signal });
+  window.addEventListener('keyup', (e) => { if (e.key === 'Shift') shiftHeld = false; }, { capture: true, signal });
+  // The window or the pane out of sight: no handle waits there for the mouse to come back.
+  window.addEventListener('blur', hide, { signal });
+  document.addEventListener('visibilitychange', hide, { signal });
+  if (typeof IntersectionObserver === 'function') {
+    const shown = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => !entry.isIntersecting)) {
+        gesture?.abort();
+        dwell.cancel();
+      }
+    });
+    shown.observe(container);
+    signal.addEventListener('abort', () => shown.disconnect());
+  }
   signal.addEventListener('abort', () => {
     gesture?.abort();
     dwell.cancel();
     removeHandle();
   });
 
-  /** The press `down` on the handle `el`, handed on to what is under it, as it would have gone without the handle. */
-  function handOn(down: MouseEvent, el: HTMLElement): void {
+  /**
+   * The press `down` on the handle `el`, handed on to what is under it, as it would have gone without
+   * the handle; with its release and click when `release` is given (a click). Only mouse events are
+   * replayed, never pointer events: a page is given the keyboard only by a real press (RFC 11.3).
+   */
+  function handOn(down: MouseEvent, el: HTMLElement, release?: MouseEvent): void {
     const under = elementUnder(down.clientX, down.clientY, [el], container);
     dwell.cancel();
     removeHandle();
-    under.dispatchEvent(new MouseEvent('mousedown', {
-      bubbles: true, cancelable: true, composed: true, view: down.view, detail: down.detail,
-      clientX: down.clientX, clientY: down.clientY, screenX: down.screenX, screenY: down.screenY,
-      button: down.button, buttons: down.buttons,
-      ctrlKey: down.ctrlKey, shiftKey: down.shiftKey, altKey: down.altKey, metaKey: down.metaKey,
-    }));
+    under.dispatchEvent(replay(down, 'mousedown'));
+    if (!release) return;
+    // The real release and click went to the handle: the ones under it are replayed instead.
+    swallowNext(['click', 'dblclick', 'auxclick'], FOLLOW_MS);
+    under.dispatchEvent(replay(release, 'mouseup', release.buttons));
+    under.dispatchEvent(replay(release, 'click', release.buttons));
   }
 
   /**
    * A press on the handle: a pull once the mouse moves PULL_START_PX inward with the left button
    * alone held. Released before, moved another way first, or pressed otherwise, it is the pane's.
+   * Another button meanwhile cancels it: nothing is made, and that button's press, release and menu
+   * go nowhere.
    */
   function press(down: MouseEvent, edge: Edge, el: HTMLElement): void {
-    if (gesture) return;
     down.preventDefault();
     down.stopPropagation();
+    if (gesture) return;
     const plain = down.button === 0 && !down.shiftKey && !down.ctrlKey && !down.altKey && !down.metaKey;
     if (!plain || edgeFor(el, down.clientX, down.clientY) !== edge) {
       handOn(down, el);
@@ -311,6 +416,7 @@ export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): voi
     const g = new AbortController();
     gesture = g;
     const listen = { signal: g.signal };
+    const capture = { capture: true, signal: g.signal };
     g.signal.addEventListener('abort', () => {
       if (gesture === g) gesture = null;
       dwell.cancel();
@@ -322,6 +428,18 @@ export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): voi
     window.addEventListener('blur', lost, listen);
     document.addEventListener('visibilitychange', lost, listen);
     el.addEventListener('pointercancel', lost, listen);
+    window.addEventListener('mousedown', (ev) => {
+      if (ev.button === 0) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      lost();
+      swallowNext(['mouseup', 'contextmenu', 'auxclick'], FOLLOW_MS);
+    }, capture);
+    // No pane menu over a press or a pull.
+    window.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+    }, capture);
     document.addEventListener('mousemove', (ev) => {
       if ((ev.buttons & 1) === 0) {
         lost();
@@ -336,16 +454,19 @@ export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): voi
       }
     }, listen);
     // The pointer's release comes before its capture is let go (lostpointercapture), the mouse's after.
-    window.addEventListener('pointerup', (ev) => pull?.commit(ev.clientX, ev.clientY), { capture: true, signal: g.signal });
+    // Only the left button's release ends the press (another's chorded release fires no pointerup).
+    window.addEventListener('pointerup', (ev) => { if (ev.button === 0) pull?.commit(ev.clientX, ev.clientY); }, capture);
     window.addEventListener('mouseup', (ev) => {
+      if (ev.button !== 0) return;
+      ev.stopPropagation();
       if (pull) {
         pull.commit(ev.clientX, ev.clientY);
         return;
       }
-      // Released where it was pressed: a click, the pane's (its terminal's next listeners hear this release).
+      // Released where it was pressed: a click on what is under the handle.
       lost();
-      handOn(down, el);
-    }, { capture: true, signal: g.signal });
+      handOn(down, el, ev);
+    }, capture);
   }
 
   interface Pull {
