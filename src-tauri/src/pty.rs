@@ -682,6 +682,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows paths, which are not paths elsewhere")]
     fn bash_reports_cwd_on_windows() {
         let (args, env) = cwd_report_setup_on(true, "bash.exe", None, None, None);
         assert!(args.is_empty());
@@ -758,8 +759,13 @@ mod tests {
 
     #[test]
     fn bash_keeps_inherited_prompt_command_and_wslenv() {
-        let (_, env) =
-            cwd_report_setup_with("bash.exe", None, Some("history -a"), Some("FOO/p:BAR"));
+        let (_, env) = cwd_report_setup_on(
+            true,
+            "bash.exe",
+            None,
+            Some("history -a"),
+            Some("FOO/p:BAR"),
+        );
         let pc = env_of(&env, "PROMPT_COMMAND").unwrap();
         assert!(pc.starts_with("printf "), "{pc}");
         assert!(pc.ends_with(";history -a"), "{pc}");
@@ -768,10 +774,11 @@ mod tests {
             Some("FOO/p:BAR:PROMPT_COMMAND")
         );
         // Already listed (with or without a flag): not duplicated.
-        let (_, env) = cwd_report_setup_with("bash.exe", None, None, Some("A:PROMPT_COMMAND"));
+        let (_, env) = cwd_report_setup_on(true, "bash.exe", None, None, Some("A:PROMPT_COMMAND"));
         assert_eq!(env_of(&env, "WSLENV").as_deref(), Some("A:PROMPT_COMMAND"));
         // Already reporting: left alone.
-        let (_, env) = cwd_report_setup_with("bash.exe", None, Some(&pc), Some("PROMPT_COMMAND"));
+        let (_, env) =
+            cwd_report_setup_on(true, "bash.exe", None, Some(&pc), Some("PROMPT_COMMAND"));
         assert!(env.is_empty());
     }
 
