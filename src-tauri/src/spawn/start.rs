@@ -196,6 +196,19 @@ impl Started {
         return None;
     }
 
+    /// How the started process ended, once it has (None while it runs, and for one LaunchServices
+    /// started).
+    pub fn status(&mut self) -> Option<std::process::ExitStatus> {
+        #[cfg(unix)]
+        return if self.1 {
+            None
+        } else {
+            self.0.try_wait().ok().flatten()
+        };
+        #[cfg(windows)]
+        return None;
+    }
+
     pub fn exited(&mut self) -> bool {
         if self.1 {
             return false;

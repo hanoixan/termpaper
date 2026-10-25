@@ -61,11 +61,14 @@ pub trait Spawner: Send + Sync + 'static {
     /// (the caller has been answered and is gone). By default nothing: a test's app takes `-w` only.
     fn launch(&self, _args: Vec<String>, _cwd: String) {}
 
-    /// Returns once the app is up (its first window open), or why it will not be. By default at
-    /// once: a test's app is up when it serves.
-    fn ready(&self) -> Result<(), String> {
+    /// Returns once the terminal's launch `id` is up (`ToApp::Ready`), or why it will not be. By
+    /// default at once: a test's app is up when it serves.
+    fn ready(&self, _id: &str) -> Result<(), String> {
         Ok(())
     }
+
+    /// A launch handed over for the terminal's launch `id` has been taken (`launch` returned).
+    fn accepted(&self, _id: &str) {}
 }
 
 /// Takes connections on `listener` until it fails, each on a thread of its own.
@@ -96,7 +99,12 @@ pub fn handle(conn: Conn, spawner: &dyn Spawner) -> io::Result<()> {
     let request = match protocol::read_message::<_, ToApp>(&mut reader)? {
         Some(ToApp::Spawn { version, request }) if version == protocol::VERSION => request,
         Some(ToApp::Spawn { version, .. }) => return refuse(&writer, other_version(version)),
-        Some(ToApp::Launch { version, args, cwd }) => {
+        Some(ToApp::Launch {
+            version,
+            args,
+            cwd,
+            launch_id,
+        }) => {
             if version != protocol::VERSION {
                 return refuse(&writer, other_version(version));
             }
@@ -106,13 +114,16 @@ pub fn handle(conn: Conn, spawner: &dyn Spawner) -> io::Result<()> {
             drop(writer);
             drop(reader);
             spawner.launch(args, cwd);
+            if let Some(id) = launch_id {
+                spawner.accepted(&id);
+            }
             return Ok(());
         }
-        Some(ToApp::Ready { version }) => {
+        Some(ToApp::Ready { version, id }) => {
             if version != protocol::VERSION {
                 return refuse(&writer, other_version(version));
             }
-            return match spawner.ready() {
+            return match spawner.ready(&id) {
                 Ok(()) => {
                     protocol::write_message(&mut *crate::session::lock(&writer), &ToCaller::Ready)
                 }
@@ -223,6 +234,11 @@ mod tests {
     impl Spawner for Fake {
         fn launch(&self, args: Vec<String>, cwd: String) {
             self.launches.lock().unwrap().push((args, cwd));
+        }
+        fn accepted(&self, id: &str) {
+            let mut launches = self.launches.lock().unwrap();
+            assert!(!launches.is_empty(), "taken after the launch ran");
+            launches.push((vec![format!("accepted {id}")], String::new()));
         }
 
         fn spawn(&self, request: Request, exit: ExitNotice) -> Result<Spawned, String> {
@@ -418,6 +434,7 @@ mod tests {
                 version: protocol::VERSION,
                 args: args.clone(),
                 cwd: "/work".into(),
+                launch_id: Some("l2".into()),
             },
         );
         assert_eq!(next(&mut reader), Some(ToCaller::Launched));
@@ -426,9 +443,15 @@ mod tests {
         while setup.launches.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        while setup.launches.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert_eq!(
             *setup.launches.lock().unwrap(),
-            vec![(args, "/work".into())]
+            vec![
+                (args, "/work".into()),
+                (vec!["accepted l2".to_string()], String::new())
+            ]
         );
         assert!(setup.notices.try_recv().is_err(), "no -w pane");
     }
@@ -441,7 +464,8 @@ mod tests {
             fn spawn(&self, _: Request, _: ExitNotice) -> Result<Spawned, String> {
                 Err("no".into())
             }
-            fn ready(&self) -> Result<(), String> {
+            fn ready(&self, id: &str) -> Result<(), String> {
+                assert_eq!(id, "l1");
                 self.0.lock().unwrap().recv().unwrap()
             }
         }
@@ -460,6 +484,7 @@ mod tests {
                 &mut conn,
                 &ToApp::Ready {
                     version: protocol::VERSION,
+                    id: "l1".into(),
                 },
             );
             let (tx, rx) = mpsc::channel();
@@ -499,6 +524,7 @@ mod tests {
                 version: 99,
                 args: vec!["termpaper".into()],
                 cwd: "/".into(),
+                launch_id: None,
             },
         );
         assert!(

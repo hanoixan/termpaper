@@ -667,7 +667,11 @@ fn say_and_log(message: &str) {
     if let Some(dir) = log_dir_early() {
         // Never moved aside: the running app is writing to it.
         if applog::join(&dir).is_ok() {
-            applog::log(&format!("a launch could not hand itself over: {message}"));
+            // On purpose: a terminal's launch that started this one says it (`detach`).
+            applog::log(&format!(
+                "{}a launch could not hand itself over: {message}",
+                spawn::detach::COULD_NOT_START
+            ));
         }
     }
 }
@@ -702,7 +706,8 @@ fn hand_over(conn: spawn::channel::Conn) -> ! {
         std::process::exit(1);
     });
     let (line, cwd) = instance::this_launch();
-    match instance::forward(conn, line, cwd) {
+    let launch_id = spawn::detach::own_mark().map(str::to_string);
+    match instance::forward(conn, line, cwd, launch_id) {
         Ok(()) => std::process::exit(0),
         Err(e) => {
             say_and_log(&e);
@@ -762,16 +767,23 @@ fn open_log_early() -> Result<std::path::PathBuf, String> {
     ));
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        applog::log(&format!("panicked: {info}"));
+        applog::log(&format!("{}{info}", spawn::detach::PANICKED));
         default(info);
     }));
     Ok(path)
 }
 
-/// Says in the log why the app cannot start, and exits 1 (the launch that started it reads it).
+/// Says in the log why the app cannot start (the launch that started it reads it), and on stderr
+/// when that is a terminal (a run in place: `tauri dev`), and exits 1.
 #[cfg(any(debug_assertions, target_os = "linux"))]
-fn cannot_start(reason: &str) -> ! {
+fn cannot_start(reason: &str, log: Option<&std::path::Path>) -> ! {
     applog::log(&format!("{}{reason}", spawn::detach::COULD_NOT_START));
+    #[cfg(unix)]
+    if unsafe { libc::isatty(2) } == 1 {
+        eprintln!("{}", spawn::detach::could_not_start(reason, log));
+    }
+    #[cfg(not(unix))]
+    let _ = log;
     std::process::exit(1);
 }
 
@@ -955,7 +967,9 @@ pub fn run() {
         {
             // --help and --version are output, not errors: stdout, where a pipe takes them.
             if cfg!(unix) && !e.use_stderr() {
-                print!("{}", e.render());
+                use std::io::Write;
+                // A closed stdout is no reason to panic.
+                let _ = write!(std::io::stdout().lock(), "{}", e.render());
                 std::process::exit(0);
             }
             spawn::client::say(e.render().to_string().trim_end());
@@ -974,7 +988,7 @@ pub fn run() {
     // A plain launch from a terminal (Linux, macOS) never runs the app itself (`spawn::detach`).
     let launch = spawn::detach::this_launch(&launch_args);
     // The mark of an app a terminal's launch started is not its panes'.
-    std::env::remove_var(spawn::detach::DETACHED);
+    spawn::detach::take_own_mark();
     if spawn::detach::how_to_start(&launch) == spawn::detach::Start::Detach {
         std::process::exit(launch_from_a_terminal());
     }
@@ -1027,17 +1041,36 @@ pub fn run() {
         }
     }
     // A test's run never starts a GUI (debug builds only).
+    #[cfg(any(debug_assertions, target_os = "linux"))]
+    let log_path = early_log.as_ref().ok().cloned();
     #[cfg(debug_assertions)]
-    if std::env::var_os(spawn::detach::TEST_FORBID_GUI).is_some() {
-        cannot_start("a test forbids a window (TERMPAPER_TEST_FORBID_GUI)");
+    if let Some(forbid) = std::env::var_os(spawn::detach::TEST_FORBID_GUI) {
+        // `exit:<code>`: as an app that dies saying nothing.
+        if let Some(code) = forbid
+            .to_str()
+            .and_then(|f| f.strip_prefix("exit:"))
+            .and_then(|c| c.parse().ok())
+        {
+            std::process::exit(code);
+        }
+        cannot_start(
+            "a test forbids a window (TERMPAPER_TEST_FORBID_GUI)",
+            log_path.as_deref(),
+        );
     }
     // GTK cannot start without a display: said, rather than a panic in tao.
     #[cfg(target_os = "linux")]
-    if ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-        .iter()
-        .all(|v| std::env::var_os(v).is_none_or(|v| v.is_empty()))
-    {
-        cannot_start("no display (neither DISPLAY nor WAYLAND_DISPLAY is set)");
+    if !spawn::detach::has_display(
+        |name: &str| std::env::var_os(name),
+        |p: &std::path::Path| {
+            use std::os::unix::fs::FileTypeExt;
+            std::fs::metadata(p).is_ok_and(|m| m.file_type().is_socket())
+        },
+    ) {
+        cannot_start(
+            "no display (no DISPLAY, and no Wayland socket)",
+            log_path.as_deref(),
+        );
     }
 
     let app = tauri::Builder::default()
@@ -1095,7 +1128,7 @@ pub fn run() {
                 {
                     Ok(path) => applog::log(&format!(
                         "Termpaper {} started; log {} (not at first: {early})",
-                        app.package_info().version,
+                        env!("CARGO_PKG_VERSION"),
                         path.display()
                     )),
                     Err(e) => eprintln!("cannot open the log: {e}"),
@@ -1164,7 +1197,7 @@ pub fn run() {
             }
             config::start_watcher(app.handle().clone());
             // Up, its first window open: a terminal's launch waiting for it may go.
-            spawn::app::READY.open();
+            spawn::app::up();
             Ok(())
         })
         .invoke_handler({

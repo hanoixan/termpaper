@@ -14,7 +14,7 @@
 # Usage, from Windows: wsl -e bash scripts/check-nobus-wsl.sh <termpaper binary> [scenario...]
 #   scenarios: wslg (no bus, WSLg's XDG_RUNTIME_DIR; also the second launch), no-runtime-dir (no
 #   bus, XDG_RUNTIME_DIR unset: GLib looks in ~/.cache), real-bus (a dbus-daemon at
-#   $XDG_RUNTIME_DIR/bus), no-display (no DISPLAY or WAYLAND_DISPLAY: the launch says Termpaper
+#   $XDG_RUNTIME_DIR/bus), no-display (no DISPLAY, WAYLAND_DISPLAY or Wayland socket: the launch says Termpaper
 #   could not start, and why; no window). All four by default. Exit status 1 if any check failed.
 set -u
 exe=$(readlink -f "${1:?usage: check-nobus-wsl.sh <termpaper binary> [scenario...]}")
@@ -61,7 +61,8 @@ run() {
     unset DBUS_SESSION_BUS_ADDRESS NO_AT_BRIDGE
     case $scenario in
       no-runtime-dir) unset XDG_RUNTIME_DIR ;;
-      no-display) unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET ;;
+      # No Wayland socket either: GTK, as libwayland, would find $XDG_RUNTIME_DIR/wayland-0.
+      no-display) unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET; export XDG_RUNTIME_DIR=$T/xdg ;;
       real-bus)
         export XDG_RUNTIME_DIR=$T/xdg
         dbus-daemon --session --address="unix:path=$T/xdg/bus" --fork --print-pid >"$T/daemon.pid"
@@ -93,7 +94,7 @@ run() {
   echo "the launch from the terminal: exit $code after $ms ms"
   if [ "$scenario" = no-display ]; then
     check "it fails, within 5 s" '[ "$code" -ne 0 ] && [ "$ms" -lt 5000 ]'
-    check "saying why in one line, pointing at the log" '[ "$(wc -l <"$T/script.out")" -eq 1 ] && grep -q "^Termpaper could not start: no display (neither DISPLAY nor WAYLAND_DISPLAY is set) (see .*termpaper.log)" "$T/script.out"'
+    check "saying why in one line, pointing at the log" '[ "$(wc -l <"$T/script.out")" -eq 1 ] && grep -q "^Termpaper could not start: no display (no DISPLAY, and no Wayland socket) (see .*termpaper.log)" "$T/script.out"'
     check "the log says so" '[ -n "$log" ] && grep -q "could not start: no display" "$log"'
     check "no app is left" '[ -z "$app" ]'
     cat "$T/script.out"

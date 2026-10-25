@@ -49,11 +49,17 @@ pub enum ToApp {
         version: u32,
         args: Vec<String>,
         cwd: String,
+        /// The terminal's launch that started this one (`detach`), which waits for it: the app
+        /// says it is up (`Ready`) once it has taken this launch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launch_id: Option<String>,
     },
-    /// A terminal's launch that started the app (`detach`): answered `Ready` once the app's first
-    /// window is open (or it is the app that took a launch handed over).
+    /// A terminal's launch that started an app (`detach`), for its launch `id`: answered `Ready`
+    /// once that launch is up (the app's first window open, if it is that launch's app; else the
+    /// app took it, handed over).
     Ready {
         version: u32,
+        id: String,
     },
 }
 
@@ -220,6 +226,7 @@ mod tests {
             version: VERSION,
             args: vec!["termpaper".into(), "--shell".into(), "zsh".into()],
             cwd: "/work".into(),
+            launch_id: None,
         };
         let mut wire = Vec::new();
         write_message(&mut wire, &launch).unwrap();
@@ -244,8 +251,28 @@ mod tests {
     #[test]
     fn a_ready_probe_and_its_answer_are_plain_json() {
         let mut wire = Vec::new();
-        write_message(&mut wire, &ToApp::Ready { version: VERSION }).unwrap();
-        assert_eq!(wire, b"{\"ready\":{\"version\":1}}\n");
+        write_message(
+            &mut wire,
+            &ToApp::Ready {
+                version: VERSION,
+                id: "l1".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(wire, b"{\"ready\":{\"version\":1,\"id\":\"l1\"}}\n");
+        wire.clear();
+        let marked = ToApp::Launch {
+            version: VERSION,
+            args: vec!["termpaper".into()],
+            cwd: "/".into(),
+            launch_id: Some("l1".into()),
+        };
+        write_message(&mut wire, &marked).unwrap();
+        assert!(wire.ends_with(b",\"launch_id\":\"l1\"}}\n"));
+        assert_eq!(
+            read_message::<_, ToApp>(&mut io::Cursor::new(&wire)).unwrap(),
+            Some(marked)
+        );
         wire.clear();
         write_message(&mut wire, &ToCaller::Ready).unwrap();
         assert_eq!(wire, b"\"ready\"\n");

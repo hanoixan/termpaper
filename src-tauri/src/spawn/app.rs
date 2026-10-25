@@ -33,35 +33,36 @@ pub fn pane_variables(pane_id: Option<String>, window: &str) -> Vec<(String, Str
     env
 }
 
-/// Whether the app is up (its first window open, or none to open), for a terminal's launch that
-/// started it and waits (`ToApp::Ready`).
+/// The terminal's launches (`detach`, by id) that are up, for each that waits (`ToApp::Ready`):
+/// the one that started this app, once its first window is open (`up`); each handed over to it,
+/// once it took it.
 pub struct Gate {
-    open: Mutex<bool>,
-    opened: std::sync::Condvar,
+    up: Mutex<Vec<String>>,
+    changed: std::sync::Condvar,
 }
 
 impl Gate {
     pub const fn new() -> Gate {
         Gate {
-            open: Mutex::new(false),
-            opened: std::sync::Condvar::new(),
+            up: Mutex::new(Vec::new()),
+            changed: std::sync::Condvar::new(),
         }
     }
 
-    /// The app is up.
-    pub fn open(&self) {
-        *crate::session::lock(&self.open) = true;
-        self.opened.notify_all();
+    /// Launch `id` is up.
+    pub fn mark(&self, id: &str) {
+        crate::session::lock(&self.up).push(id.to_string());
+        self.changed.notify_all();
     }
 
-    /// Waits up to `wait` for the app to be up: whether it is.
-    pub fn wait(&self, wait: std::time::Duration) -> bool {
-        let open = crate::session::lock(&self.open);
-        let (open, _) = self
-            .opened
-            .wait_timeout_while(open, wait, |open| !*open)
+    /// Waits up to `wait` for launch `id` to be up: whether it is.
+    pub fn wait(&self, id: &str, wait: std::time::Duration) -> bool {
+        let up = crate::session::lock(&self.up);
+        let (up, _) = self
+            .changed
+            .wait_timeout_while(up, wait, |up| !up.iter().any(|u| u == id))
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *open
+        up.iter().any(|u| u == id)
     }
 }
 
@@ -71,8 +72,15 @@ impl Default for Gate {
     }
 }
 
-/// This app's: opened at the end of its setup.
+/// This app's.
 pub static READY: Gate = Gate::new();
+
+/// The app is up, its first window open: the terminal's launch that started it, if one did, may go.
+pub fn up() {
+    if let Some(id) = crate::spawn::detach::own_mark() {
+        READY.mark(id);
+    }
+}
 
 /// Where a request's pane is: its window has not taken it yet, its process is starting, it runs
 /// (in this session), or the caller cancelled it before it ran.
@@ -310,12 +318,16 @@ struct AppSpawner {
 }
 
 impl Spawner for AppSpawner {
-    fn ready(&self) -> Result<(), String> {
-        if READY.wait(crate::spawn::client::START_WAIT) {
+    fn ready(&self, id: &str) -> Result<(), String> {
+        if READY.wait(id, crate::spawn::client::START_WAIT) {
             Ok(())
         } else {
             Err("its window did not open within 30 s".into())
         }
+    }
+
+    fn accepted(&self, id: &str) {
+        READY.mark(id);
     }
 
     fn launch(&self, args: Vec<String>, cwd: String) {
@@ -654,15 +666,20 @@ mod tests {
     }
 
     #[test]
-    fn the_ready_gate_lets_waiters_through_once_open() {
+    fn each_launch_waits_for_its_own_to_be_up() {
         let gate = Arc::new(Gate::new());
-        assert!(!gate.wait(std::time::Duration::from_millis(50)));
+        assert!(!gate.wait("a", std::time::Duration::from_millis(50)));
         let g = gate.clone();
-        let waiter = std::thread::spawn(move || g.wait(std::time::Duration::from_secs(5)));
+        let waiter = std::thread::spawn(move || g.wait("a", std::time::Duration::from_secs(5)));
         std::thread::sleep(std::time::Duration::from_millis(50));
-        gate.open();
+        gate.mark("b");
+        assert!(
+            !gate.wait("a", std::time::Duration::from_millis(50)),
+            "another's"
+        );
+        gate.mark("a");
         assert!(waiter.join().unwrap());
-        assert!(gate.wait(std::time::Duration::ZERO), "and stays open");
+        assert!(gate.wait("a", std::time::Duration::ZERO), "and stays up");
     }
 
     #[test]

@@ -141,6 +141,24 @@ impl Scratch {
     }
 
     fn launch_with(&self, args: &[&str], headless: bool) -> (u32, String, Duration) {
+        self.launch_env(args, headless, &[], &[])
+    }
+
+    /// As `launch_with`, with `set` set and `removed` taken out of the test's environment.
+    fn launch_env(
+        &self,
+        args: &[&str],
+        headless: bool,
+        set: &[(&str, &str)],
+        removed: &[&str],
+    ) -> (u32, String, Duration) {
+        let mut cmd = self.command(args, headless);
+        for (k, v) in set {
+            cmd.env(k, v);
+        }
+        for k in removed {
+            cmd.env_remove(k);
+        }
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 24,
@@ -150,10 +168,7 @@ impl Scratch {
             })
             .unwrap();
         let started = Instant::now();
-        let mut child = pair
-            .slave
-            .spawn_command(self.command(args, headless))
-            .unwrap();
+        let mut child = pair.slave.spawn_command(cmd).unwrap();
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().unwrap();
         let shown = Arc::new(Mutex::new(Vec::new()));
@@ -268,7 +283,10 @@ fn two_launches_at_once_from_terminals_leave_one_app_and_one_hand_over() {
     let both: Vec<_> = (0..2)
         .map(|_| {
             let s = s.clone();
-            std::thread::spawn(move || s.launch(&[]))
+            // A first window that takes 3 s: the one handed over is still waited for, not failed.
+            std::thread::spawn(move || {
+                s.launch_env(&[], true, &[("TERMPAPER_TEST_READY_AFTER_MS", "3000")], &[])
+            })
         })
         .collect();
     for t in both {
@@ -358,4 +376,37 @@ fn a_mistake_from_a_terminal_is_said_and_help_is_output() {
         );
         assert!(out.stderr.is_empty(), "{flag}");
     }
+}
+
+#[test]
+fn an_app_that_dies_saying_nothing_is_told_by_how_it_ended() {
+    let s = Scratch::new("silent");
+    let (code, shown, _) =
+        s.launch_env(&[], false, &[("TERMPAPER_TEST_FORBID_GUI", "exit:3")], &[]);
+    assert_ne!(code, 0, "{shown}");
+    let line = shown.trim_end();
+    assert_eq!(line.lines().count(), 1, "{shown:?}");
+    assert!(
+        line.starts_with(
+            "Termpaper could not start: it exited with code 3 before its window opened (see "
+        ),
+        "not some line it logged: {line}"
+    );
+}
+
+#[test]
+fn a_run_in_place_that_cannot_start_says_why_on_its_terminal() {
+    // A debug build runs in place (as `tauri dev`): with its stderr a terminal, it says why.
+    let s = Scratch::new("in-place-fails");
+    let (code, shown, _) = s.launch_env(&[], false, &[], &["TERMPAPER_TEST_DETACH"]);
+    assert_eq!(code, 1, "{shown}");
+    let line = shown.trim_end();
+    assert!(
+        line.starts_with("Termpaper could not start: a test forbids a window"),
+        "{line}"
+    );
+    assert!(
+        line.ends_with(&format!("(see {})", s.log().display())),
+        "{line}"
+    );
 }

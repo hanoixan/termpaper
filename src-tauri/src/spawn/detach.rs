@@ -34,12 +34,14 @@ pub const TEST_DETACH: &str = "TERMPAPER_TEST_DETACH";
 /// Set (debug builds only) to a file's path, an app that holds the channel builds no window at
 /// all: it writes `start <pid> <arguments>` and `cwd <folder>` there, then `launch <arguments>`
 /// for each launch handed to it, and serves until stopped. For the end-to-end test, which has no
-/// display.
+/// display. With `TERMPAPER_TEST_READY_AFTER_MS`, it says a launch is up only that long after
+/// asked, as a slow first window would.
 #[cfg(debug_assertions)]
 pub const TEST_NO_GUI: &str = "TERMPAPER_TEST_NO_GUI";
 
 /// Set (debug builds only), an app never starts its GUI: where it would, it logs that it could not
-/// start and exits 1. The end-to-end test sets it, so nothing it starts can open a window.
+/// start and exits 1; set to `exit:<code>`, it exits so, logging nothing (an app that dies saying
+/// nothing). The end-to-end test sets it, so nothing it starts can open a window.
 #[cfg(debug_assertions)]
 pub const TEST_FORBID_GUI: &str = "TERMPAPER_TEST_FORBID_GUI";
 
@@ -112,7 +114,7 @@ pub fn on_a_terminal() -> bool {
 
 /// The app a terminal's launch starts: this program with `args` (this launch's, the program
 /// left out), detached as `-W` starts one, in the home folder, with a normal launch's environment
-/// (`start::app_environment`) and `DETACHED`; on macOS through its bundle, if it has one
+/// (`start::app_environment`) and `DETACHED` (the launch's `id`); on macOS through its bundle, if it has one
 /// (LaunchServices then gives it no terminal, and the login environment). `exe` is the program's
 /// real path (`start::own_exe`), so a link to it in `PATH` still finds the bundle.
 pub fn app_launch(
@@ -120,9 +122,10 @@ pub fn app_launch(
     args: Vec<OsString>,
     home: Option<std::path::PathBuf>,
     mut env: start::Env,
+    id: &str,
 ) -> start::AppLaunch {
     env.retain(|(k, _)| k != DETACHED);
-    env.push((DETACHED.into(), "1".into()));
+    env.push((DETACHED.into(), id.into()));
     start::AppLaunch {
         program: exe.to_path_buf(),
         args,
@@ -147,107 +150,217 @@ pub fn could_not_start(reason: &str, log: Option<&Path>) -> String {
     }
 }
 
-/// Why process `pid` did not start, from its last line in the log `text` (`COULD_NOT_START`, or a
-/// panic the log took).
-pub fn reason_in_log(text: &str, pid: u32) -> Option<String> {
-    let mark = format!("[{pid}] ");
-    let line = text.lines().rev().find(|l| l.contains(&mark))?;
-    let said = &line[line.find(&mark)? + mark.len()..];
-    Some(
-        said.strip_prefix(COULD_NOT_START)
-            .unwrap_or(said)
-            .to_string(),
-    )
+/// How the log takes a panic (`lib::open_log_early`'s hook): a start that panics says so there.
+pub const PANICKED: &str = "panicked: ";
+
+/// Why the app did not start, from what it logged on purpose in `text`: its last line saying it
+/// could not start (`COULD_NOT_START`), or that it panicked (`PANICKED`); of process `pid` if
+/// known, else any's. Never another line: what else it logged says nothing of why.
+pub fn reason_in_log(text: &str, pid: Option<u32>) -> Option<String> {
+    text.lines().rev().find_map(|line| {
+        let start = line.find("] ")? + 2;
+        if let Some(pid) = pid {
+            if !line[..start].ends_with(&format!("[{pid}] ")) {
+                return None;
+            }
+        }
+        let said = &line[start..];
+        if let Some(reason) = said.strip_prefix(COULD_NOT_START) {
+            Some(reason.to_string())
+        } else {
+            said.starts_with(PANICKED).then(|| said.to_string())
+        }
+    })
 }
 
-/// What the app at the other end of `conn` said to `ToApp::Ready`, within `wait`.
-enum Answer {
+/// A started app's end, as a reason it did not start.
+pub fn status_reason(status: std::process::ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return format!("it was killed by signal {signal} before its window opened");
+        }
+    }
+    match status.code() {
+        Some(code) => format!("it exited with code {code} before its window opened"),
+        None => "it exited before its window opened".to_string(),
+    }
+}
+
+/// Whether GTK has a display to open: an X11 `DISPLAY`, a Wayland socket handed over
+/// (`WAYLAND_SOCKET`), or a live Wayland socket (`is_socket`) where libwayland looks:
+/// `WAYLAND_DISPLAY` (absolute, or in `XDG_RUNTIME_DIR`), else `$XDG_RUNTIME_DIR/wayland-0`.
+pub fn has_display(
+    var: impl Fn(&str) -> Option<OsString>,
+    is_socket: impl Fn(&Path) -> bool,
+) -> bool {
+    let set = |name: &str| var(name).filter(|v| !v.is_empty());
+    if set("DISPLAY").is_some() || set("WAYLAND_SOCKET").is_some() {
+        return true;
+    }
+    let name = set("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
+    let socket = if Path::new(&name).is_absolute() {
+        std::path::PathBuf::from(&name)
+    } else {
+        match set("XDG_RUNTIME_DIR") {
+            Some(dir) => Path::new(&dir).join(&name),
+            None => return false,
+        }
+    };
+    is_socket(&socket)
+}
+
+/// The mark this app was started with (`DETACHED`: its launch's id), if a terminal's launch
+/// started it.
+static OWN_MARK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Takes this process's mark out of its environment (before any thread), keeping it for
+/// `own_mark`.
+pub fn take_own_mark() {
+    if let Some(mark) = std::env::var(DETACHED).ok().filter(|m| !m.is_empty()) {
+        let _ = OWN_MARK.set(mark);
+    }
+    std::env::remove_var(DETACHED);
+}
+
+/// The id of the terminal's launch that started this app, if one did.
+pub fn own_mark() -> Option<&'static str> {
+    OWN_MARK.get().map(String::as_str)
+}
+
+/// What the app on the channel said of launch `id` (`ToApp::Ready`).
+enum Probe {
     Ready,
     Refused(String),
-    /// It closed the connection, or said nothing in time.
-    None,
+    /// The channel exists but cannot be reached.
+    Unreachable(String),
 }
 
-fn ask_ready(conn: Conn, wait: Duration) -> Answer {
-    let Ok(reader) = conn.try_clone() else {
-        return Answer::None;
-    };
+/// Asks the app at the other end of `conn` whether launch `id` is up, waiting up to `wait`; None
+/// if it closed the connection or said nothing in time.
+fn ask_ready(conn: Conn, id: &str, wait: Duration) -> Option<Probe> {
+    let reader = conn.try_clone().ok()?;
     let mut writer = conn;
     let ready = ToApp::Ready {
         version: protocol::VERSION,
+        id: id.to_string(),
     };
-    if protocol::write_message(&mut writer, &ready).is_err() {
-        return Answer::None;
-    }
+    protocol::write_message(&mut writer, &ready).ok()?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut reader = std::io::BufReader::new(reader);
         let _ = tx.send(protocol::read_message::<_, ToCaller>(&mut reader));
     });
     match rx.recv_timeout(wait) {
-        Ok(Ok(Some(ToCaller::Ready))) => Answer::Ready,
-        Ok(Ok(Some(ToCaller::Refused { reason }))) => Answer::Refused(reason),
-        _ => Answer::None,
+        Ok(Ok(Some(ToCaller::Ready))) => Some(Probe::Ready),
+        Ok(Ok(Some(ToCaller::Refused { reason }))) => Some(Probe::Refused(reason)),
+        _ => None,
     }
 }
 
-/// How long a started app that exited is still waited for (it may have handed its launch to
-/// another app that is starting).
-const AFTER_EXIT: Duration = Duration::from_secs(2);
+/// Asks the app on `channel`, until `deadline`, whether launch `id` is up; tells `tx` its answer,
+/// or that the channel cannot be reached.
+fn probe(channel: Channel, id: String, deadline: Instant, tx: std::sync::mpsc::Sender<Probe>) {
+    while Instant::now() < deadline {
+        match channel::connect(&channel) {
+            Ok(conn) => {
+                if let Some(answer) = ask_ready(
+                    conn,
+                    &id,
+                    deadline.saturating_duration_since(Instant::now()),
+                ) {
+                    let _ = tx.send(answer);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) if channel::nobody_listens(&e) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => {
+                let _ = tx.send(Probe::Unreachable(e.to_string()));
+                return;
+            }
+        }
+    }
+}
+
+/// How long a start with no channel to ask is watched for having exited.
+const NO_CHANNEL_WATCH: Duration = Duration::from_secs(2);
 
 /// A terminal's launch with no app on `channel` (`reachable`; else the channel cannot be had at
-/// all): starts one, detached, and waits until the app on the channel says it is ready (its first
-/// window is open, or it took a launch handed over), at most `client::START_WAIT`. With no channel
-/// to ask, it only waits a moment for the app not to have exited. Err: the line to say
-/// (`could_not_start`, pointing at `log`).
+/// all): starts one, detached, marked with a launch id of its own, and waits until the app on the
+/// channel says that launch is up (`ToApp::Ready`): the started app's first window is open, or the
+/// app it handed itself to took it. All of it within `client::START_WAIT` (LaunchServices' `open`
+/// included). A started app that exits 0 has handed itself over: its launch is still waited for.
+/// One that exits otherwise, or never comes up, is said: the reason it logged on purpose
+/// (`reason_in_log`, since this launch began), else how it ended. With no channel to ask, it only
+/// watches a moment for the app not to have failed. Err: the line to say (`could_not_start`,
+/// pointing at `log`).
 pub fn start_detached(
     channel: &Channel,
     args: Vec<OsString>,
     reachable: bool,
     log: Option<&Path>,
 ) -> Result<(), String> {
+    let deadline = Instant::now() + crate::spawn::client::START_WAIT;
     let fail = |reason: &str| could_not_start(reason, log);
+    // The log as it was: what the started app says is after it.
+    let log_from = log
+        .and_then(|l| std::fs::metadata(l).ok())
+        .map_or(0, |m| m.len());
+    let logged = |pid: Option<u32>| {
+        let text = std::fs::read(log?).ok()?;
+        let tail = text.get(log_from as usize..).unwrap_or(&text);
+        reason_in_log(&String::from_utf8_lossy(tail), pid)
+    };
+    let id = uuid::Uuid::new_v4().simple().to_string();
     let exe = start::own_exe().map_err(|e| fail(&e.to_string()))?;
     let env = start::app_environment(std::env::vars_os().collect(), start::session_environment());
-    let app = app_launch(&exe, args, start::home(), env);
+    let app = app_launch(&exe, args, start::home(), env, &id);
     let mut started = start::start_app(&app).map_err(|e| fail(&e.to_string()))?;
-    let why_exited = |started: &start::Started| {
-        started
-            .pid()
-            .zip(log.and_then(|l| std::fs::read_to_string(l).ok()))
-            .and_then(|(pid, text)| reason_in_log(&text, pid))
-            .unwrap_or_else(|| "it exited before its window opened".to_string())
+    let failed = |started: &mut start::Started| {
+        let status = started.status().filter(|s| !s.success())?;
+        Some(logged(started.pid()).unwrap_or_else(|| status_reason(status)))
     };
     if !reachable {
-        let until = Instant::now() + AFTER_EXIT;
+        let until = Instant::now() + NO_CHANNEL_WATCH;
         while Instant::now() < until {
-            if started.exited() {
-                return Err(fail(&why_exited(&started)));
+            if let Some(reason) = failed(&mut started) {
+                return Err(fail(&reason));
             }
             std::thread::sleep(Duration::from_millis(20));
         }
         return Ok(());
     }
-    let deadline = Instant::now() + crate::spawn::client::START_WAIT;
-    let mut exited_at: Option<Instant> = None;
+    let (tx, rx) = std::sync::mpsc::channel();
+    {
+        let (channel, id) = (channel.clone(), id.clone());
+        std::thread::spawn(move || probe(channel, id, deadline, tx));
+    }
     loop {
-        if let Ok(conn) = channel::connect(channel) {
-            match ask_ready(conn, deadline.saturating_duration_since(Instant::now())) {
-                Answer::Ready => return Ok(()),
-                Answer::Refused(reason) => return Err(fail(&reason)),
-                Answer::None => {}
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(Probe::Ready) => return Ok(()),
+            Ok(Probe::Refused(reason)) => return Err(fail(&reason)),
+            Ok(Probe::Unreachable(e)) => return Err(fail(&format!("it cannot be reached: {e}"))),
+            Err(_) => {}
+        }
+        if let Some(reason) = failed(&mut started) {
+            return Err(fail(&reason));
+        }
+        // Started by LaunchServices, its end unseen: what it logged on purpose, as it comes.
+        if started.pid().is_none() {
+            if let Some(reason) = logged(None) {
+                return Err(fail(&reason));
             }
         }
-        if exited_at.is_none() && started.exited() {
-            exited_at = Some(Instant::now());
-        }
-        if exited_at.is_some_and(|t| t.elapsed() >= AFTER_EXIT) {
-            return Err(fail(&why_exited(&started)));
-        }
         if Instant::now() >= deadline {
-            return Err(fail("it did not open its window within 30 s"));
+            let reason = logged(started.pid());
+            return Err(fail(
+                reason
+                    .as_deref()
+                    .unwrap_or("it did not open its window within 30 s"),
+            ));
         }
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -280,6 +393,16 @@ pub fn serve_headless(listener: channel::Listener, record: std::path::PathBuf) -
                 "launch {}",
                 args.get(1..).unwrap_or_default().join(" ")
             ));
+        }
+        fn ready(&self, _id: &str) -> Result<(), String> {
+            // As a slow first window: `TERMPAPER_TEST_READY_AFTER_MS`.
+            if let Some(ms) = std::env::var("TERMPAPER_TEST_READY_AFTER_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                std::thread::sleep(Duration::from_millis(ms));
+            }
+            Ok(())
         }
     }
     let recorder = Recorder(record);
@@ -385,17 +508,92 @@ mod tests {
         );
         let text = "2026-10-25 10:00:00.000Z [7] Termpaper 0.1.0 started; log x\n\
                     2026-10-25 10:00:00.001Z [8] could not start: someone else\n\
-                    2026-10-25 10:00:00.002Z [7] could not start: no display (neither DISPLAY nor WAYLAND_DISPLAY is set)\n";
+                    2026-10-25 10:00:00.002Z [7] could not start: no display (neither DISPLAY nor WAYLAND_DISPLAY is set)\n\
+                    2026-10-25 10:00:00.003Z [7] spawn: listening on /run/x\n";
         assert_eq!(
-            reason_in_log(text, 7).as_deref(),
-            Some("no display (neither DISPLAY nor WAYLAND_DISPLAY is set)")
+            reason_in_log(text, Some(7)).as_deref(),
+            Some("no display (neither DISPLAY nor WAYLAND_DISPLAY is set)"),
+            "the line it logged on purpose, not its last"
         );
-        let panicked = "2026-10-25 10:00:00.000Z [9] panicked at tao: Failed to initialize gtk\n";
+        let panicked = "2026-10-25 10:00:00.000Z [9] panicked: at tao: Failed to initialize gtk\n";
         assert_eq!(
-            reason_in_log(panicked, 9).as_deref(),
-            Some("panicked at tao: Failed to initialize gtk")
+            reason_in_log(panicked, Some(9)).as_deref(),
+            Some("panicked: at tao: Failed to initialize gtk")
         );
-        assert_eq!(reason_in_log(text, 99), None);
+        assert_eq!(reason_in_log(text, Some(99)), None);
+        let unmarked = "2026-10-25 10:00:00.000Z [5] Termpaper 0.1.0 started; log x\n\
+                        2026-10-25 10:00:00.001Z [5] spawn: listening on /run/x\n";
+        assert_eq!(
+            reason_in_log(unmarked, Some(5)),
+            None,
+            "nothing said on purpose"
+        );
+        assert_eq!(
+            reason_in_log(text, None).as_deref(),
+            Some("no display (neither DISPLAY nor WAYLAND_DISPLAY is set)"),
+            "any process's, where the pid is not known (LaunchServices)"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_app_that_said_nothing_is_told_by_how_it_ended() {
+        use std::os::unix::process::ExitStatusExt;
+        let code = std::process::ExitStatus::from_raw(3 << 8);
+        assert_eq!(
+            status_reason(code),
+            "it exited with code 3 before its window opened"
+        );
+        let killed = std::process::ExitStatus::from_raw(9);
+        assert_eq!(
+            status_reason(killed),
+            "it was killed by signal 9 before its window opened"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_display_is_a_variable_or_a_live_wayland_socket() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| OsString::from(v))
+            }
+        };
+        let none = |_: &Path| false;
+        let wayland0 = |p: &Path| p == Path::new("/run/user/1000/wayland-0");
+        assert!(has_display(env(&[("DISPLAY", ":0")]), none));
+        assert!(has_display(env(&[("WAYLAND_SOCKET", "5")]), none));
+        assert!(
+            !has_display(env(&[("DISPLAY", "")]), none),
+            "empty is unset"
+        );
+        // libwayland's default, with no variable at all (sway not exporting its environment).
+        assert!(has_display(
+            env(&[("XDG_RUNTIME_DIR", "/run/user/1000")]),
+            wayland0
+        ));
+        assert!(!has_display(
+            env(&[("XDG_RUNTIME_DIR", "/run/user/1000")]),
+            none
+        ));
+        // WAYLAND_DISPLAY's socket, relative to the runtime folder or absolute: live, or no display.
+        let one = |p: &Path| p == Path::new("/run/user/1000/wayland-1");
+        let named = env(&[
+            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+            ("WAYLAND_DISPLAY", "wayland-1"),
+        ]);
+        assert!(has_display(named, one));
+        let named = env(&[
+            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+            ("WAYLAND_DISPLAY", "wayland-1"),
+        ]);
+        assert!(!has_display(named, wayland0));
+        let abs = |p: &Path| p == Path::new("/tmp/w");
+        assert!(has_display(env(&[("WAYLAND_DISPLAY", "/tmp/w")]), abs));
+        assert!(!has_display(env(&[]), |_: &Path| true), "nowhere to look");
     }
 
     #[test]
@@ -410,13 +608,14 @@ mod tests {
             vec!["--shell".into(), "/bin/zsh".into()],
             Some("/home/me".into()),
             env,
+            "l1",
         );
         assert_eq!(app.args, vec![OsString::from("--shell"), "/bin/zsh".into()]);
         assert_eq!(app.cwd, Some("/home/me".into()));
         let marks: Vec<_> = app.env.iter().filter(|(k, _)| k == DETACHED).collect();
         assert_eq!(
             marks,
-            vec![&(OsString::from(DETACHED), OsString::from("1"))]
+            vec![&(OsString::from(DETACHED), OsString::from("l1"))]
         );
         assert!(app.env.contains(&("PATH".into(), "/bin".into())));
         assert_eq!(app.bundle, None, "not in a bundle");

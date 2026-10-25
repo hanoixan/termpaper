@@ -57,13 +57,19 @@ pub fn claim(channel: &Channel, patience: Duration) -> Claim {
 
 /// Hands a launch's `args` (the program first) and folder `cwd` to the app at the other end of
 /// `conn`; Ok once the app has taken them.
-pub fn forward(conn: Conn, args: Vec<String>, cwd: String) -> Result<(), String> {
+pub fn forward(
+    conn: Conn,
+    args: Vec<String>,
+    cwd: String,
+    launch_id: Option<String>,
+) -> Result<(), String> {
     let mut reader = BufReader::new(conn.try_clone().map_err(|e| e.to_string())?);
     let mut writer = conn;
     let launch = ToApp::Launch {
         version: protocol::VERSION,
         args,
         cwd,
+        launch_id,
     };
     protocol::write_message(&mut writer, &launch)
         .map_err(|e| format!("cannot reach the running Termpaper: {e}"))?;
@@ -136,7 +142,7 @@ mod tests {
             panic!("the second finds the first");
         };
         let args = vec!["termpaper".to_string(), "--shell".into(), "zsh".into()];
-        forward(conn, args.clone(), "/work".into()).unwrap();
+        forward(conn, args.clone(), "/work".into(), None).unwrap();
         assert_eq!(wait_for(&app, 1), vec![(args, "/work".to_string())]);
         ch.remove();
     }
@@ -163,7 +169,8 @@ mod tests {
                             Ok(true)
                         }
                         Claim::Running(conn) => {
-                            forward(conn, vec!["termpaper".into()], "/".into()).map(|()| false)
+                            forward(conn, vec!["termpaper".into()], "/".into(), None)
+                                .map(|()| false)
                         }
                         other => Err(format!("{other:?}")),
                     }
@@ -250,7 +257,7 @@ mod tests {
         let Claim::Running(conn) = claim(&ch, PATIENCE) else {
             panic!("finds it");
         };
-        let e = forward(conn, vec!["termpaper".into()], "/".into()).unwrap_err();
+        let e = forward(conn, vec!["termpaper".into()], "/".into(), None).unwrap_err();
         assert!(e.contains("did not answer"), "{e}");
         mute.join().unwrap();
         ch.remove();
