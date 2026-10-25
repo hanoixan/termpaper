@@ -33,6 +33,47 @@ pub fn pane_variables(pane_id: Option<String>, window: &str) -> Vec<(String, Str
     env
 }
 
+/// Whether the app is up (its first window open, or none to open), for a terminal's launch that
+/// started it and waits (`ToApp::Ready`).
+pub struct Gate {
+    open: Mutex<bool>,
+    opened: std::sync::Condvar,
+}
+
+impl Gate {
+    pub const fn new() -> Gate {
+        Gate {
+            open: Mutex::new(false),
+            opened: std::sync::Condvar::new(),
+        }
+    }
+
+    /// The app is up.
+    pub fn open(&self) {
+        *crate::session::lock(&self.open) = true;
+        self.opened.notify_all();
+    }
+
+    /// Waits up to `wait` for the app to be up: whether it is.
+    pub fn wait(&self, wait: std::time::Duration) -> bool {
+        let open = crate::session::lock(&self.open);
+        let (open, _) = self
+            .opened
+            .wait_timeout_while(open, wait, |open| !*open)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *open
+    }
+}
+
+impl Default for Gate {
+    fn default() -> Gate {
+        Gate::new()
+    }
+}
+
+/// This app's: opened at the end of its setup.
+pub static READY: Gate = Gate::new();
+
 /// Where a request's pane is: its window has not taken it yet, its process is starting, it runs
 /// (in this session), or the caller cancelled it before it ran.
 #[derive(Debug, Clone, PartialEq)]
@@ -269,6 +310,14 @@ struct AppSpawner {
 }
 
 impl Spawner for AppSpawner {
+    fn ready(&self) -> Result<(), String> {
+        if READY.wait(crate::spawn::client::START_WAIT) {
+            Ok(())
+        } else {
+            Err("its window did not open within 30 s".into())
+        }
+    }
+
     fn launch(&self, args: Vec<String>, cwd: String) {
         crate::applog::log(&format!(
             "a launch handed over: {} argument(s)",
@@ -602,6 +651,18 @@ mod tests {
             phase: Arc::new(Mutex::new(Phase::Waiting)),
             window: window.into(),
         }
+    }
+
+    #[test]
+    fn the_ready_gate_lets_waiters_through_once_open() {
+        let gate = Arc::new(Gate::new());
+        assert!(!gate.wait(std::time::Duration::from_millis(50)));
+        let g = gate.clone();
+        let waiter = std::thread::spawn(move || g.wait(std::time::Duration::from_secs(5)));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        gate.open();
+        assert!(waiter.join().unwrap());
+        assert!(gate.wait(std::time::Duration::ZERO), "and stays open");
     }
 
     #[test]

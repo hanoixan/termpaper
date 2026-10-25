@@ -722,16 +722,57 @@ fn launch_from_a_terminal() -> i32 {
         Ok(c) => c,
         Err(e) => return fail(format!("no channel to Termpaper: {e}")),
     };
-    match spawn::channel::connect(&channel) {
+    let reachable = match spawn::channel::connect(&channel) {
         Ok(conn) => hand_over(conn),
-        Err(e) if spawn::channel::nobody_listens(&e) => {
-            match spawn::detach::start_detached(&channel, std::env::args_os().skip(1).collect()) {
-                Ok(()) => 0,
-                Err(e) => fail(e),
-            }
+        Err(e) if spawn::channel::nobody_listens(&e) => true,
+        // As before a terminal's launch detached: an app of its own, which hears no later launch.
+        Err(e) => {
+            spawn::client::say(&format!(
+                "termpaper: cannot reach Termpaper's channel ({e}): starting one that hears no \
+                 later launch"
+            ));
+            false
         }
-        Err(e) => fail(format!("cannot reach Termpaper: {e}")),
+    };
+    let log = log_dir_early().map(|d| d.join("termpaper.log"));
+    let args = std::env::args_os().skip(1).collect();
+    match spawn::detach::start_detached(&channel, args, reachable, log.as_deref()) {
+        Ok(()) => 0,
+        Err(line) => {
+            spawn::client::say(&line);
+            1
+        }
     }
+}
+
+/// Opens the log (the profile's, else the user's, where Tauri keeps it) before anything that can
+/// fail (GTK, the display, the event loop), and has it take panics: a start that fails says why
+/// there, for the terminal's launch that started it (`detach::reason_in_log`). Its path, or why
+/// it could not be opened (setup then tries Tauri's own path).
+fn open_log_early() -> Result<std::path::PathBuf, String> {
+    let dir = match self_test::profile() {
+        Some(profile) => self_test::log_dir(profile),
+        None => log_dir_early().ok_or("no log folder (no HOME?)")?,
+    };
+    let path = applog::init(&dir).map_err(|e| e.to_string())?;
+    applog::log(&format!(
+        "Termpaper {} started; log {}",
+        env!("CARGO_PKG_VERSION"),
+        path.display()
+    ));
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        applog::log(&format!("panicked: {info}"));
+        default(info);
+    }));
+    Ok(path)
+}
+
+/// Says in the log why the app cannot start, and exits 1 (the launch that started it reads it).
+#[cfg(any(debug_assertions, target_os = "linux"))]
+fn cannot_start(reason: &str) -> ! {
+    applog::log(&format!("{}{reason}", spawn::detach::COULD_NOT_START));
+    std::process::exit(1);
 }
 
 /// The main window (tauri.conf.json, create: false), built at setup so a --self-test run shows it
@@ -912,6 +953,11 @@ pub fn run() {
             if std::env::args_os().any(|a| a == "-w" || a == "-W")
                 || (cfg!(unix) && spawn::detach::on_a_terminal()) =>
         {
+            // --help and --version are output, not errors: stdout, where a pipe takes them.
+            if cfg!(unix) && !e.use_stderr() {
+                print!("{}", e.render());
+                std::process::exit(0);
+            }
             spawn::client::say(e.render().to_string().trim_end());
             std::process::exit(if e.use_stderr() { 2 } else { 0 });
         }
@@ -952,15 +998,47 @@ pub fn run() {
         None
     };
     // The end-to-end test's app, which has no display (debug builds only).
+    #[cfg(debug_assertions)]
     let claimed = match (claimed, std::env::var_os(spawn::detach::TEST_NO_GUI)) {
-        (Some(Ok(listener)), Some(record)) if cfg!(debug_assertions) => {
+        (Some(Ok(listener)), Some(record)) => {
             spawn::detach::serve_headless(listener, record.into())
         }
         (claimed, _) => claimed,
     };
+    let early_log = open_log_early();
     // Linux: no session bus, none needed (before GTK starts, and before any other thread).
     #[cfg(target_os = "linux")]
-    let no_bus = sessionbus::prepare();
+    {
+        let no_bus = sessionbus::prepare();
+        if !no_bus.is_empty() {
+            let set: Vec<String> = no_bus.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            let dead = no_bus.iter().any(|(_, v)| v == sessionbus::NO_BUS_ADDRESS);
+            applog::log(&if dead {
+                format!(
+                    "no D-Bus session bus: none used ({}; panes get neither)",
+                    set.join(", ")
+                )
+            } else {
+                format!(
+                    "D-Bus session bus: systemd's, where GLib does not look ({})",
+                    set.join(", ")
+                )
+            });
+        }
+    }
+    // A test's run never starts a GUI (debug builds only).
+    #[cfg(debug_assertions)]
+    if std::env::var_os(spawn::detach::TEST_FORBID_GUI).is_some() {
+        cannot_start("a test forbids a window (TERMPAPER_TEST_FORBID_GUI)");
+    }
+    // GTK cannot start without a display: said, rather than a panic in tao.
+    #[cfg(target_os = "linux")]
+    if ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter()
+        .all(|v| std::env::var_os(v).is_none_or(|v| v.is_empty()))
+    {
+        cannot_start("no display (neither DISPLAY nor WAYLAND_DISPLAY is set)");
+    }
 
     let app = tauri::Builder::default()
         .plugin(engine::guard())
@@ -1005,20 +1083,23 @@ pub fn run() {
             }
         })
         .setup(move |app| {
-            let log_dir = match self_test::profile() {
-                Some(profile) => Ok(self_test::log_dir(profile)),
-                None => app.path().app_log_dir(),
-            };
-            match log_dir
-                .map_err(|e| e.to_string())
-                .and_then(|dir| applog::init(&dir).map_err(|e| e.to_string()))
-            {
-                Ok(path) => applog::log(&format!(
-                    "Termpaper {} started; log {}",
-                    app.package_info().version,
-                    path.display()
-                )),
-                Err(e) => eprintln!("cannot open the log: {e}"),
+            // Opened before GTK (`open_log_early`); else Tauri's own path, now.
+            if let Err(early) = &early_log {
+                let log_dir = match self_test::profile() {
+                    Some(profile) => Ok(self_test::log_dir(profile)),
+                    None => app.path().app_log_dir(),
+                };
+                match log_dir
+                    .map_err(|e| e.to_string())
+                    .and_then(|dir| applog::init(&dir).map_err(|e| e.to_string()))
+                {
+                    Ok(path) => applog::log(&format!(
+                        "Termpaper {} started; log {} (not at first: {early})",
+                        app.package_info().version,
+                        path.display()
+                    )),
+                    Err(e) => eprintln!("cannot open the log: {e}"),
+                }
             }
             if let Some(profile) = self_test::profile() {
                 applog::log(&format!(
@@ -1037,22 +1118,6 @@ pub fn run() {
             match &dll_search {
                 Ok(()) => applog::log("DLL search: current directory excluded"),
                 Err(e) => applog::log(&format!("DLL search: current directory not excluded: {e}")),
-            }
-            #[cfg(target_os = "linux")]
-            if !no_bus.is_empty() {
-                let set: Vec<String> = no_bus.iter().map(|(k, v)| format!("{k}={v}")).collect();
-                let dead = no_bus.iter().any(|(_, v)| v == sessionbus::NO_BUS_ADDRESS);
-                applog::log(&if dead {
-                    format!(
-                        "no D-Bus session bus: none used ({}; panes get neither)",
-                        set.join(", ")
-                    )
-                } else {
-                    format!(
-                        "D-Bus session bus: systemd's, where GLib does not look ({})",
-                        set.join(", ")
-                    )
-                });
             }
             // A self-test run never activates a window of its own (setup runs on the UI thread).
             #[cfg(windows)]
@@ -1098,6 +1163,8 @@ pub fn run() {
                 });
             }
             config::start_watcher(app.handle().clone());
+            // Up, its first window open: a terminal's launch waiting for it may go.
+            spawn::app::READY.open();
             Ok(())
         })
         .invoke_handler({

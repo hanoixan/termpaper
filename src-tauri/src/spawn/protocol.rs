@@ -50,6 +50,11 @@ pub enum ToApp {
         args: Vec<String>,
         cwd: String,
     },
+    /// A terminal's launch that started the app (`detach`): answered `Ready` once the app's first
+    /// window is open (or it is the app that took a launch handed over).
+    Ready {
+        version: u32,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -72,6 +77,8 @@ pub enum ToCaller {
     },
     /// The app has taken a `Launch`.
     Launched,
+    /// The app is up (`ToApp::Ready`).
+    Ready,
 }
 
 /// Writes `message` as one line, and flushes it.
@@ -232,6 +239,16 @@ mod tests {
             b"\"launched\"
 "
         );
+    }
+
+    #[test]
+    fn a_ready_probe_and_its_answer_are_plain_json() {
+        let mut wire = Vec::new();
+        write_message(&mut wire, &ToApp::Ready { version: VERSION }).unwrap();
+        assert_eq!(wire, b"{\"ready\":{\"version\":1}}\n");
+        wire.clear();
+        write_message(&mut wire, &ToCaller::Ready).unwrap();
+        assert_eq!(wire, b"\"ready\"\n");
     }
 
     #[test]

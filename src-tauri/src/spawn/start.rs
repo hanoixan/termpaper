@@ -76,6 +76,15 @@ pub fn app_environment(caller: Env, session: Option<Env>) -> Env {
                     base.extend(of(&caller, name));
                 }
             }
+            // A test's knobs reach the app it starts whatever the session's environment (debug
+            // builds only: `detach::TEST_FORBID_GUI` and the rest).
+            #[cfg(debug_assertions)]
+            for (k, v) in &caller {
+                if k.to_string_lossy().starts_with("TERMPAPER_TEST_") {
+                    base.retain(|(b, _)| b != k);
+                    base.push((k.clone(), v.clone()));
+                }
+            }
             base
         }
     };
@@ -107,6 +116,13 @@ pub fn app_launch(
             None
         },
     }
+}
+
+/// This program's real path: links followed (a `termpaper` in `PATH` linked to the one in a
+/// bundle is that one, so `bundle_of` finds the bundle).
+pub fn own_exe() -> io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(std::fs::canonicalize(&exe).unwrap_or(exe))
 }
 
 /// The `.app` bundle `exe` runs from (`X.app/Contents/MacOS/x`), if any.
@@ -172,6 +188,14 @@ type Inner = std::process::Child;
 type Inner = windows::Process;
 
 impl Started {
+    /// The started process's id (None for one LaunchServices started).
+    pub fn pid(&self) -> Option<u32> {
+        #[cfg(unix)]
+        return (!self.1).then(|| self.0.id());
+        #[cfg(windows)]
+        return None;
+    }
+
     pub fn exited(&mut self) -> bool {
         if self.1 {
             return false;
@@ -198,16 +222,42 @@ impl Started {
 pub fn start_app(app: &AppLaunch) -> io::Result<Started> {
     use std::os::unix::process::CommandExt;
     if let Some(bundle) = &app.bundle {
-        // As the Dock starts it: the login environment, not this terminal's.
+        // As the Dock starts it: the login environment, not this terminal's. A new instance
+        // (`-n`) even when the bundle runs already off the user's channel (a profile run): the
+        // channel decides which one is the app. `open` returns once LaunchServices has it, and
+        // says why it could not.
         let mut open = std::process::Command::new("/usr/bin/open");
-        open.arg("-a")
-            .arg(bundle)
-            .arg("--args")
-            .args(&app.args)
+        open.args(open_args(bundle, &app.args))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        return open.spawn().map(|c| Started(c, true));
+            .stderr(std::process::Stdio::piped());
+        let mut child = open.spawn()?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::other(
+                    "LaunchServices did not answer (open -n -a)",
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        if !status.success() {
+            let mut said = String::new();
+            if let Some(mut err) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut err, &mut said);
+            }
+            return Err(io::Error::other(format!(
+                "open could not start {}: {}",
+                bundle.display(),
+                said.trim()
+            )));
+        }
+        return Ok(Started(child, true));
     }
     let mut cmd = std::process::Command::new(&app.program);
     cmd.args(&app.args)
@@ -232,6 +282,15 @@ pub fn start_app(app: &AppLaunch) -> io::Result<Started> {
         });
     }
     cmd.spawn().map(|c| Started(c, false))
+}
+
+/// `open`'s arguments for starting `bundle` with `args`: a new instance of it.
+#[cfg(unix)]
+pub fn open_args(bundle: &Path, args: &[OsString]) -> Vec<OsString> {
+    let mut out: Vec<OsString> = vec!["-n".into(), "-a".into(), bundle.as_os_str().to_owned()];
+    out.push("--args".into());
+    out.extend(args.iter().cloned());
+    out
 }
 
 /// How many descriptors to go through (the soft limit, at most 65536).
@@ -585,6 +644,61 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_to_the_bundles_program_finds_the_bundle() {
+        let dir = std::env::temp_dir().join(format!("termpaper-bundle-{}", std::process::id()));
+        let macos = dir.join("Termpaper.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        let exe = macos.join("termpaper");
+        std::fs::write(&exe, b"").unwrap();
+        let link = dir.join("termpaper");
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+        assert_eq!(
+            bundle_of(&link),
+            None,
+            "the link's own path is in no bundle"
+        );
+        let real = std::fs::canonicalize(&link).unwrap();
+        assert_eq!(
+            bundle_of(&real),
+            Some(std::fs::canonicalize(dir.join("Termpaper.app")).unwrap())
+        );
+        assert!(own_exe().unwrap().is_absolute());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_bundle_starts_as_a_new_instance_with_its_arguments() {
+        let got = open_args(
+            Path::new("/Applications/Termpaper.app"),
+            &["--shell".into(), "zsh".into()],
+        );
+        let want: Vec<OsString> = [
+            "-n",
+            "-a",
+            "/Applications/Termpaper.app",
+            "--args",
+            "--shell",
+            "zsh",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_tests_knobs_reach_the_app_whatever_the_sessions_environment() {
+        let caller = env(&[("TERMPAPER_TEST_FORBID_GUI", "1"), ("PATH", "/caller")]);
+        let session = env(&[("PATH", "/session")]);
+        let got = app_environment(caller, Some(session));
+        let has = |k: &str| got.iter().any(|(n, _)| n == k);
+        assert_eq!(has("TERMPAPER_TEST_FORBID_GUI"), cfg!(debug_assertions));
+        assert!(got.contains(&("PATH".into(), "/session".into())));
+    }
 
     fn env(pairs: &[(&str, &str)]) -> Env {
         pairs

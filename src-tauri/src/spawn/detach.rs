@@ -15,9 +15,11 @@
 //! `termpaper.log` only; the launch says only its own failures (stderr, a nonzero exit).
 
 use crate::cli::Args;
-use crate::spawn::channel::{self, Channel};
+use crate::spawn::channel::{self, Channel, Conn};
+use crate::spawn::protocol::{self, ToApp, ToCaller};
 use crate::spawn::start;
 use std::ffi::OsString;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Set in the environment of the app a terminal's launch starts: it runs in place. Taken out of
@@ -26,12 +28,24 @@ pub const DETACHED: &str = "TERMPAPER_DETACHED";
 
 /// Set (debug builds only), a debug build decides as a release build does, detaching: for the
 /// end-to-end test.
+#[cfg(debug_assertions)]
 pub const TEST_DETACH: &str = "TERMPAPER_TEST_DETACH";
 
 /// Set (debug builds only) to a file's path, an app that holds the channel builds no window at
-/// all: it writes `start <pid> <arguments>` there, then `launch <arguments>` for each launch handed
-/// to it, and serves until stopped. For the end-to-end test, which has no display.
+/// all: it writes `start <pid> <arguments>` and `cwd <folder>` there, then `launch <arguments>`
+/// for each launch handed to it, and serves until stopped. For the end-to-end test, which has no
+/// display.
+#[cfg(debug_assertions)]
 pub const TEST_NO_GUI: &str = "TERMPAPER_TEST_NO_GUI";
+
+/// Set (debug builds only), an app never starts its GUI: where it would, it logs that it could not
+/// start and exits 1. The end-to-end test sets it, so nothing it starts can open a window.
+#[cfg(debug_assertions)]
+pub const TEST_FORBID_GUI: &str = "TERMPAPER_TEST_FORBID_GUI";
+
+/// How an app that could not start says so in its log: the launch that started it reads the
+/// reason back (`reason_in_log`).
+pub const COULD_NOT_START: &str = "could not start: ";
 
 /// What decides how a launch starts.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -75,7 +89,10 @@ pub fn plain(args: &Args) -> bool {
 
 /// This process's launch, from its arguments and environment.
 pub fn this_launch(args: &Args) -> Launch {
-    let debug = cfg!(debug_assertions) && std::env::var_os(TEST_DETACH).is_none();
+    #[cfg(debug_assertions)]
+    let debug = std::env::var_os(TEST_DETACH).is_none();
+    #[cfg(not(debug_assertions))]
+    let debug = false;
     Launch {
         plain: plain(args),
         detached: std::env::var_os(DETACHED).is_some(),
@@ -96,9 +113,10 @@ pub fn on_a_terminal() -> bool {
 /// The app a terminal's launch starts: this program with `args` (this launch's, the program
 /// left out), detached as `-W` starts one, in the home folder, with a normal launch's environment
 /// (`start::app_environment`) and `DETACHED`; on macOS through its bundle, if it has one
-/// (LaunchServices then gives it no terminal, and the login environment).
+/// (LaunchServices then gives it no terminal, and the login environment). `exe` is the program's
+/// real path (`start::own_exe`), so a link to it in `PATH` still finds the bundle.
 pub fn app_launch(
-    exe: &std::path::Path,
+    exe: &Path,
     args: Vec<OsString>,
     home: Option<std::path::PathBuf>,
     mut env: start::Env,
@@ -118,36 +136,123 @@ pub fn app_launch(
     }
 }
 
-/// A terminal's launch with no app on `channel`: starts one, detached, and waits until it is on
-/// the channel (it listens, or handed itself to another app that does). Err: why it is not.
-pub fn start_detached(channel: &Channel, args: Vec<OsString>) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("cannot start Termpaper: {e}"))?;
+/// The one line a launch says when the app it started did not come up.
+pub fn could_not_start(reason: &str, log: Option<&Path>) -> String {
+    match log {
+        Some(log) => format!(
+            "Termpaper could not start: {reason} (see {})",
+            log.display()
+        ),
+        None => format!("Termpaper could not start: {reason}"),
+    }
+}
+
+/// Why process `pid` did not start, from its last line in the log `text` (`COULD_NOT_START`, or a
+/// panic the log took).
+pub fn reason_in_log(text: &str, pid: u32) -> Option<String> {
+    let mark = format!("[{pid}] ");
+    let line = text.lines().rev().find(|l| l.contains(&mark))?;
+    let said = &line[line.find(&mark)? + mark.len()..];
+    Some(
+        said.strip_prefix(COULD_NOT_START)
+            .unwrap_or(said)
+            .to_string(),
+    )
+}
+
+/// What the app at the other end of `conn` said to `ToApp::Ready`, within `wait`.
+enum Answer {
+    Ready,
+    Refused(String),
+    /// It closed the connection, or said nothing in time.
+    None,
+}
+
+fn ask_ready(conn: Conn, wait: Duration) -> Answer {
+    let Ok(reader) = conn.try_clone() else {
+        return Answer::None;
+    };
+    let mut writer = conn;
+    let ready = ToApp::Ready {
+        version: protocol::VERSION,
+    };
+    if protocol::write_message(&mut writer, &ready).is_err() {
+        return Answer::None;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(reader);
+        let _ = tx.send(protocol::read_message::<_, ToCaller>(&mut reader));
+    });
+    match rx.recv_timeout(wait) {
+        Ok(Ok(Some(ToCaller::Ready))) => Answer::Ready,
+        Ok(Ok(Some(ToCaller::Refused { reason }))) => Answer::Refused(reason),
+        _ => Answer::None,
+    }
+}
+
+/// How long a started app that exited is still waited for (it may have handed its launch to
+/// another app that is starting).
+const AFTER_EXIT: Duration = Duration::from_secs(2);
+
+/// A terminal's launch with no app on `channel` (`reachable`; else the channel cannot be had at
+/// all): starts one, detached, and waits until the app on the channel says it is ready (its first
+/// window is open, or it took a launch handed over), at most `client::START_WAIT`. With no channel
+/// to ask, it only waits a moment for the app not to have exited. Err: the line to say
+/// (`could_not_start`, pointing at `log`).
+pub fn start_detached(
+    channel: &Channel,
+    args: Vec<OsString>,
+    reachable: bool,
+    log: Option<&Path>,
+) -> Result<(), String> {
+    let fail = |reason: &str| could_not_start(reason, log);
+    let exe = start::own_exe().map_err(|e| fail(&e.to_string()))?;
     let env = start::app_environment(std::env::vars_os().collect(), start::session_environment());
     let app = app_launch(&exe, args, start::home(), env);
-    let mut started = start::start_app(&app).map_err(|e| format!("cannot start Termpaper: {e}"))?;
+    let mut started = start::start_app(&app).map_err(|e| fail(&e.to_string()))?;
+    let why_exited = |started: &start::Started| {
+        started
+            .pid()
+            .zip(log.and_then(|l| std::fs::read_to_string(l).ok()))
+            .and_then(|(pid, text)| reason_in_log(&text, pid))
+            .unwrap_or_else(|| "it exited before its window opened".to_string())
+    };
+    if !reachable {
+        let until = Instant::now() + AFTER_EXIT;
+        while Instant::now() < until {
+            if started.exited() {
+                return Err(fail(&why_exited(&started)));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        return Ok(());
+    }
     let deadline = Instant::now() + crate::spawn::client::START_WAIT;
     let mut exited_at: Option<Instant> = None;
     loop {
-        // Only looks: the app takes a connection that says nothing as no request.
-        match channel::connect(channel) {
-            Ok(_) => return Ok(()),
-            Err(e) if channel::nobody_listens(&e) => {}
-            Err(e) => return Err(format!("Termpaper started but cannot be reached: {e}")),
+        if let Ok(conn) = channel::connect(channel) {
+            match ask_ready(conn, deadline.saturating_duration_since(Instant::now())) {
+                Answer::Ready => return Ok(()),
+                Answer::Refused(reason) => return Err(fail(&reason)),
+                Answer::None => {}
+            }
         }
         if exited_at.is_none() && started.exited() {
             exited_at = Some(Instant::now());
         }
-        if exited_at.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) {
-            return Err("Termpaper started, but exited at once".into());
+        if exited_at.is_some_and(|t| t.elapsed() >= AFTER_EXIT) {
+            return Err(fail(&why_exited(&started)));
         }
         if Instant::now() >= deadline {
-            return Err("Termpaper started, but did not come up within 30 s".into());
+            return Err(fail("it did not open its window within 30 s"));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
 /// The app `TEST_NO_GUI` asks for: no window, its launches written to `record`.
+#[cfg(debug_assertions)]
 pub fn serve_headless(listener: channel::Listener, record: std::path::PathBuf) -> ! {
     struct Recorder(std::path::PathBuf);
     impl Recorder {
@@ -171,12 +276,18 @@ pub fn serve_headless(listener: channel::Listener, record: std::path::PathBuf) -
             Err("no windows here".into())
         }
         fn launch(&self, args: Vec<String>, _cwd: String) {
-            self.write(format!("launch {}", args[1..].join(" ")));
+            self.write(format!(
+                "launch {}",
+                args.get(1..).unwrap_or_default().join(" ")
+            ));
         }
     }
     let recorder = Recorder(record);
     let args: Vec<String> = std::env::args().skip(1).collect();
     recorder.write(format!("start {} {}", std::process::id(), args.join(" ")));
+    if let Ok(dir) = std::env::current_dir() {
+        recorder.write(format!("cwd {}", dir.display()));
+    }
     crate::spawn::server::serve(listener, std::sync::Arc::new(recorder));
     loop {
         std::thread::park();
@@ -259,6 +370,32 @@ mod tests {
         ] {
             assert!(!plain(&parse(line)), "{line:?}");
         }
+    }
+
+    #[test]
+    fn a_failed_start_says_why_in_one_line_pointing_at_the_log() {
+        let log =
+            std::path::Path::new("/home/me/.local/share/com.termpaper.app/logs/termpaper.log");
+        assert_eq!(
+            could_not_start("no display", Some(log)),
+            format!(
+                "Termpaper could not start: no display (see {})",
+                log.display()
+            )
+        );
+        let text = "2026-10-25 10:00:00.000Z [7] Termpaper 0.1.0 started; log x\n\
+                    2026-10-25 10:00:00.001Z [8] could not start: someone else\n\
+                    2026-10-25 10:00:00.002Z [7] could not start: no display (neither DISPLAY nor WAYLAND_DISPLAY is set)\n";
+        assert_eq!(
+            reason_in_log(text, 7).as_deref(),
+            Some("no display (neither DISPLAY nor WAYLAND_DISPLAY is set)")
+        );
+        let panicked = "2026-10-25 10:00:00.000Z [9] panicked at tao: Failed to initialize gtk\n";
+        assert_eq!(
+            reason_in_log(panicked, 9).as_deref(),
+            Some("panicked at tao: Failed to initialize gtk")
+        );
+        assert_eq!(reason_in_log(text, 99), None);
     }
 
     #[test]

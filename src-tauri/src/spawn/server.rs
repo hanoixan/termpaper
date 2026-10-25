@@ -60,6 +60,12 @@ pub trait Spawner: Send + Sync + 'static {
     /// Does what a second plain launch with `args` (the program first), from folder `cwd`, asks
     /// (the caller has been answered and is gone). By default nothing: a test's app takes `-w` only.
     fn launch(&self, _args: Vec<String>, _cwd: String) {}
+
+    /// Returns once the app is up (its first window open), or why it will not be. By default at
+    /// once: a test's app is up when it serves.
+    fn ready(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Takes connections on `listener` until it fails, each on a thread of its own.
@@ -101,6 +107,17 @@ pub fn handle(conn: Conn, spawner: &dyn Spawner) -> io::Result<()> {
             drop(reader);
             spawner.launch(args, cwd);
             return Ok(());
+        }
+        Some(ToApp::Ready { version }) => {
+            if version != protocol::VERSION {
+                return refuse(&writer, other_version(version));
+            }
+            return match spawner.ready() {
+                Ok(()) => {
+                    protocol::write_message(&mut *crate::session::lock(&writer), &ToCaller::Ready)
+                }
+                Err(reason) => refuse(&writer, reason),
+            };
         }
         Some(ToApp::Interrupt) | None => return Ok(()),
     };
@@ -414,6 +431,62 @@ mod tests {
             vec![(args, "/work".into())]
         );
         assert!(setup.notices.try_recv().is_err(), "no -w pane");
+    }
+
+    #[test]
+    fn a_ready_probe_is_answered_once_the_app_is_up() {
+        /// An app that is up once the test says so.
+        struct Starting(Mutex<mpsc::Receiver<Result<(), String>>>);
+        impl Spawner for Starting {
+            fn spawn(&self, _: Request, _: ExitNotice) -> Result<Spawned, String> {
+                Err("no".into())
+            }
+            fn ready(&self) -> Result<(), String> {
+                self.0.lock().unwrap().recv().unwrap()
+            }
+        }
+        let profile =
+            std::env::temp_dir().join(format!("termpaper-server-ready-{}", std::process::id()));
+        let channel = channel::channel_in(&channel::tests::test_runtime(), Some(&profile));
+        let (up, waiting) = mpsc::channel();
+        serve(
+            channel::Listener::bind(&channel).unwrap(),
+            Arc::new(Starting(Mutex::new(waiting))),
+        );
+        let ask = || {
+            let mut conn = channel::connect(&channel).unwrap();
+            let reader = BufReader::new(conn.try_clone().unwrap());
+            send(
+                &mut conn,
+                &ToApp::Ready {
+                    version: protocol::VERSION,
+                },
+            );
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let mut reader = reader;
+                tx.send(next(&mut reader)).unwrap();
+            });
+            rx
+        };
+        let answer = ask();
+        assert!(
+            answer
+                .recv_timeout(std::time::Duration::from_millis(300))
+                .is_err(),
+            "not before the app is up"
+        );
+        up.send(Ok(())).unwrap();
+        assert_eq!(answer.recv().unwrap(), Some(ToCaller::Ready));
+        let answer = ask();
+        up.send(Err("no display".into())).unwrap();
+        assert_eq!(
+            answer.recv().unwrap(),
+            Some(ToCaller::Refused {
+                reason: "no display".into()
+            })
+        );
+        channel.remove();
     }
 
     #[test]
