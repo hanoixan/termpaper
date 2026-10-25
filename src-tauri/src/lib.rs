@@ -25,6 +25,8 @@ mod input;
 mod pty;
 mod self_test;
 mod session;
+#[cfg(any(target_os = "linux", all(unix, test)))]
+mod sessionbus;
 mod shell;
 pub mod spawn;
 mod tear_off;
@@ -581,6 +583,7 @@ fn read_spawn_behavior(app: &tauri::AppHandle) -> String {
     "newWindow".to_string()
 }
 
+/// A second launch, handed over (`spawn::instance`): a new tab or a new window, per spawnBehavior.
 fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) {
     let parsed = Args::parse_line(&args).unwrap_or_default();
     // An app -w/-W started as this one started: its request comes over the channel.
@@ -619,6 +622,39 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
                 url = format!("index.html?shell={}", shell);
             }
             let _ = open_window(app, &label, url, None, true);
+        }
+    }
+}
+
+/// Claims the user's channel for this launch (`spawn::instance`): the listener, if this run is the
+/// app; None if the channel cannot be had (this run is an app that hears no later launch). With an
+/// app already listening, the process ends here: a plain launch hands its arguments and folder to
+/// it, and a run -w/-W started (`--spawn-server`) just goes (its caller finds that app).
+fn claim_or_hand_over(args: &Args) -> Option<spawn::channel::Listener> {
+    use spawn::instance::{self, Claim};
+    let channel = spawn::channel::channel(None).ok()?;
+    match instance::claim(&channel, instance::PATIENCE) {
+        Claim::Listen(listener) => Some(listener),
+        Claim::Neither(_) => None,
+        Claim::Running(_) if args.spawn_server => std::process::exit(0),
+        Claim::Running(conn) => {
+            // The new window is the user's to see: the app may take the foreground (Windows).
+            #[cfg(windows)]
+            spawn::client::allow_foreground(conn.peer);
+            // An app that takes the launch but never answers does not keep this one.
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                spawn::client::say("termpaper: the running Termpaper did not answer");
+                std::process::exit(1);
+            });
+            let (line, cwd) = instance::this_launch();
+            match instance::forward(conn, line, cwd) {
+                Ok(()) => std::process::exit(0),
+                Err(e) => {
+                    spawn::client::say(&format!("termpaper: {e}"));
+                    std::process::exit(1);
+                }
+            }
         }
     }
 }
@@ -820,17 +856,20 @@ pub fn run() {
     if self_test_run {
         self_test::mark_self_test_run();
     }
+    // One app per user: a launch while it runs hands itself to it and exits; the first listens on
+    // the user's channel from here on. A run with a profile of its own neither forwards to the
+    // user's running Termpaper (which would open a window there, focused) nor hears from later
+    // launches: it listens on its profile's channel, at setup.
+    let claimed = if self_test::profile().is_none() {
+        claim_or_hand_over(&launch_args)
+    } else {
+        None
+    };
+    // Linux: no session bus, none needed (before GTK starts, and before any other thread).
+    #[cfg(target_os = "linux")]
+    let no_bus = sessionbus::prepare();
 
-    let mut builder = tauri::Builder::default();
-    // A run with a profile of its own neither forwards to the user's running Termpaper (which would
-    // open a window there, focused) nor hears from later launches.
-    if self_test::profile().is_none() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            handle_new_instance(app, args, cwd);
-        }));
-    }
-
-    let app = builder
+    let app = tauri::Builder::default()
         .plugin(engine::guard())
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
@@ -906,13 +945,21 @@ pub fn run() {
                 Ok(()) => applog::log("DLL search: current directory excluded"),
                 Err(e) => applog::log(&format!("DLL search: current directory not excluded: {e}")),
             }
+            #[cfg(target_os = "linux")]
+            if !no_bus.is_empty() {
+                let set: Vec<String> = no_bus.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                applog::log(&format!(
+                    "no D-Bus session bus: none used ({}; panes get neither)",
+                    set.join(", ")
+                ));
+            }
             // A self-test run never activates a window of its own (setup runs on the UI thread).
             #[cfg(windows)]
             if app.state::<LaunchArgs>().0.self_test.is_some() {
                 self_test::refuse_activation();
             }
             // termpaper -w / -W reach this run here (the profile's channel, else the user's).
-            spawn::app::listen(app.handle());
+            spawn::app::listen(app.handle(), claimed);
             // Started by -w/-W with no Termpaper running: only the window asked for opens, and with
             // none open after a while (the request went wrong), the app goes.
             if app.state::<LaunchArgs>().0.spawn_server {

@@ -1,5 +1,6 @@
 //! The app's side of the channel: each connection is one request, answered by a `Spawner` (the
-//! app opens a window; a test runs the pane in a pseudo terminal of its own).
+//! app opens a window; a test runs the pane in a pseudo terminal of its own), or one plain launch
+//! handed over (`instance`).
 
 use crate::spawn::channel::{Conn, Listener};
 use crate::spawn::protocol::{self, Request, ToApp, ToCaller};
@@ -55,6 +56,10 @@ pub struct Spawned {
 pub trait Spawner: Send + Sync + 'static {
     /// Opens a pane for `request`; `exit` is to be sent its process's status when it ends.
     fn spawn(&self, request: Request, exit: ExitNotice) -> Result<Spawned, String>;
+
+    /// Does what a second plain launch with `args` (the program first), from folder `cwd`, asks
+    /// (the caller has been answered and is gone). By default nothing: a test's app takes `-w` only.
+    fn launch(&self, _args: Vec<String>, _cwd: String) {}
 }
 
 /// Takes connections on `listener` until it fails, each on a thread of its own.
@@ -84,14 +89,18 @@ pub fn handle(conn: Conn, spawner: &dyn Spawner) -> io::Result<()> {
     let writer = Arc::new(Mutex::new(conn));
     let request = match protocol::read_message::<_, ToApp>(&mut reader)? {
         Some(ToApp::Spawn { version, request }) if version == protocol::VERSION => request,
-        Some(ToApp::Spawn { version, .. }) => {
-            return refuse(
-                &writer,
-                format!(
-                    "this Termpaper speaks version {}, not {version}: run the same Termpaper",
-                    protocol::VERSION
-                ),
-            );
+        Some(ToApp::Spawn { version, .. }) => return refuse(&writer, other_version(version)),
+        Some(ToApp::Launch { version, args, cwd }) => {
+            if version != protocol::VERSION {
+                return refuse(&writer, other_version(version));
+            }
+            // Answered first: the launch exits at once, and the window opens meanwhile.
+            protocol::write_message(&mut *crate::session::lock(&writer), &ToCaller::Launched)?;
+            crate::session::lock(&writer).shutdown();
+            drop(writer);
+            drop(reader);
+            spawner.launch(args, cwd);
+            return Ok(());
         }
         Some(ToApp::Interrupt) | None => return Ok(()),
     };
@@ -162,6 +171,13 @@ fn tell_end(writer: &Mutex<Conn>, message: &ToCaller) {
     out.shutdown();
 }
 
+fn other_version(version: u32) -> String {
+    format!(
+        "this Termpaper speaks version {}, not {version}: run the same Termpaper",
+        protocol::VERSION
+    )
+}
+
 fn refuse(writer: &Mutex<Conn>, reason: String) -> io::Result<()> {
     protocol::write_message(
         &mut *crate::session::lock(writer),
@@ -181,9 +197,17 @@ mod tests {
         mode: &'static str,
         notices: Mutex<mpsc::Sender<(Request, ExitNotice)>>,
         interrupts: Arc<AtomicUsize>,
+        launches: Launches,
     }
 
+    /// The plain launches the fake app was handed: their arguments and folders.
+    type Launches = Arc<Mutex<Vec<(Vec<String>, String)>>>;
+
     impl Spawner for Fake {
+        fn launch(&self, args: Vec<String>, cwd: String) {
+            self.launches.lock().unwrap().push((args, cwd));
+        }
+
         fn spawn(&self, request: Request, exit: ExitNotice) -> Result<Spawned, String> {
             match self.mode {
                 "refuse" => return Err("no windows today".into()),
@@ -207,6 +231,7 @@ mod tests {
         channel: Channel,
         notices: mpsc::Receiver<(Request, ExitNotice)>,
         interrupts: Arc<AtomicUsize>,
+        launches: Launches,
     }
 
     impl Drop for Setup {
@@ -222,18 +247,21 @@ mod tests {
         let listener = channel::Listener::bind(&channel).unwrap();
         let (tx, notices) = mpsc::channel();
         let interrupts = Arc::new(AtomicUsize::new(0));
+        let launches = Launches::default();
         serve(
             listener,
             Arc::new(Fake {
                 mode,
                 notices: Mutex::new(tx),
                 interrupts: interrupts.clone(),
+                launches: launches.clone(),
             }),
         );
         Setup {
             channel,
             notices,
             interrupts,
+            launches,
         }
     }
 
@@ -360,6 +388,50 @@ mod tests {
         );
         assert!(matches!(next(&mut reader), Some(ToCaller::Refused { .. })));
         assert!(setup.notices.try_recv().is_err(), "nothing was spawned");
+    }
+
+    #[test]
+    fn a_plain_launch_is_answered_and_handed_to_the_app() {
+        let setup = serve_fake("launch", "keep");
+        let (mut conn, mut reader) = open(&setup);
+        let args = vec!["termpaper".to_string(), "--shell".into(), "zsh".into()];
+        send(
+            &mut conn,
+            &ToApp::Launch {
+                version: protocol::VERSION,
+                args: args.clone(),
+                cwd: "/work".into(),
+            },
+        );
+        assert_eq!(next(&mut reader), Some(ToCaller::Launched));
+        assert_eq!(next(&mut reader), None, "the connection ends there");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while setup.launches.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            *setup.launches.lock().unwrap(),
+            vec![(args, "/work".into())]
+        );
+        assert!(setup.notices.try_recv().is_err(), "no -w pane");
+    }
+
+    #[test]
+    fn a_launch_of_another_version_is_refused() {
+        let setup = serve_fake("launch-version", "keep");
+        let (mut conn, mut reader) = open(&setup);
+        send(
+            &mut conn,
+            &ToApp::Launch {
+                version: 99,
+                args: vec!["termpaper".into()],
+                cwd: "/".into(),
+            },
+        );
+        assert!(
+            matches!(next(&mut reader), Some(ToCaller::Refused { reason }) if reason.contains("version"))
+        );
+        assert!(setup.launches.lock().unwrap().is_empty());
     }
 
     #[test]

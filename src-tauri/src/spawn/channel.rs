@@ -10,6 +10,9 @@
 //! connects at the identification level only). An elevated app listens on no pipe: an unelevated
 //! caller would run commands elevated through it.
 //!
+//! The app takes the channel as it starts (`instance::claim`): a later plain launch finds it there
+//! and hands itself over.
+//!
 //! No network, no ports, nothing a web page can reach. A run with a profile of its own (`--profile`,
 //! every self-test run) has a channel of its own, named after the profile's folder, and never
 //! touches the user's.
@@ -25,14 +28,19 @@ pub struct Channel {
 }
 
 impl Channel {
-    /// Removes the socket a listener left (Linux, macOS; a pipe goes with its handles): for a
-    /// channel of a test's own, at its end.
+    /// Removes the socket a listener left and its bind lock (Linux, macOS; a pipe goes with its
+    /// handles): for a channel of a test's own, at its end.
     pub fn remove(&self) {
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileTypeExt;
             if std::fs::symlink_metadata(&self.address).is_ok_and(|m| m.file_type().is_socket()) {
                 let _ = std::fs::remove_file(&self.address);
+            }
+            let mut lock = self.address.as_os_str().to_owned();
+            lock.push(".lock");
+            if std::fs::symlink_metadata(&lock).is_ok_and(|m| m.is_file()) {
+                let _ = std::fs::remove_file(&lock);
             }
         }
     }
@@ -312,12 +320,14 @@ mod unix {
 
     impl Listener {
         /// Listens on `channel`. A socket left by an app that is gone is replaced; one an app
-        /// still listens on is not (`AddrInUse`).
+        /// still listens on is not (`AddrInUse`). One bind at a time (a lock beside the socket),
+        /// so of two that find the same socket left behind, the second never removes the first's.
         pub fn bind(channel: &Channel) -> io::Result<Listener> {
             let path = &channel.address;
             if let Some(dir) = path.parent() {
                 private_dir(dir)?;
             }
+            let _one_at_a_time = BindLock::take(path)?;
             if std::fs::symlink_metadata(path).is_ok() {
                 if UnixStream::connect(path).is_ok() {
                     return Err(io::Error::new(
@@ -338,6 +348,45 @@ mod unix {
             same_user(&stream)?;
             Ok(Conn(stream))
         }
+    }
+
+    /// An exclusive lock on `<socket>.lock`, held while a listener binds; let go when dropped.
+    struct BindLock(std::fs::File);
+
+    impl BindLock {
+        fn take(socket: &Path) -> io::Result<BindLock> {
+            let mut name = socket.as_os_str().to_owned();
+            name.push(".lock");
+            use std::os::unix::fs::OpenOptionsExt;
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(PathBuf::from(name))?;
+            loop {
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+                    return Ok(BindLock(file));
+                }
+                let e = io::Error::last_os_error();
+                if e.kind() != io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    impl Drop for BindLock {
+        fn drop(&mut self) {
+            unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        }
+    }
+
+    /// Whether a bind failed because an app listens on the channel (so a launch hands itself to it).
+    pub fn taken(e: &io::Error) -> bool {
+        e.kind() == io::ErrorKind::AddrInUse
     }
 
     /// Connects to `channel`, if an app of this user's listens there.
@@ -918,6 +967,12 @@ mod windows {
 
     pub fn nobody_listens(e: &io::Error) -> bool {
         e.kind() == io::ErrorKind::NotFound
+    }
+
+    /// Whether a bind failed because the pipe exists (an app listens, so a launch hands itself to
+    /// it): FILE_FLAG_FIRST_PIPE_INSTANCE's ERROR_ACCESS_DENIED.
+    pub fn taken(e: &io::Error) -> bool {
+        e.raw_os_error() == Some(5)
     }
 }
 

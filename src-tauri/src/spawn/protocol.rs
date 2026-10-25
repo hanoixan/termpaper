@@ -1,6 +1,7 @@
 //! What `termpaper -w`/`-W` (the caller) and the running app say over their channel: one JSON
 //! object per line. The caller sends a `ToApp::Spawn`, and hears `Accepted` (or `Refused`); then,
 //! when the pane ends, `Exit` with its status. While it waits it may send `Interrupt` (its Ctrl+C).
+//! A plain launch while the app runs sends a `ToApp::Launch` instead, and hears `Launched`.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,13 @@ pub enum ToApp {
     },
     /// The caller's Ctrl+C: the pane gets one too.
     Interrupt,
+    /// A plain launch (`termpaper`, `termpaper --shell X`) while the app runs: its arguments (the
+    /// program first) and folder, for the app to do what a second launch asks.
+    Launch {
+        version: u32,
+        args: Vec<String>,
+        cwd: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -62,6 +70,8 @@ pub enum ToCaller {
     Failed {
         reason: String,
     },
+    /// The app has taken a `Launch`.
+    Launched,
 }
 
 /// Writes `message` as one line, and flushes it.
@@ -195,6 +205,33 @@ mod tests {
         wire.clear();
         write_message(&mut wire, &ToApp::Interrupt).unwrap();
         assert_eq!(wire, b"\"interrupt\"\n");
+    }
+
+    #[test]
+    fn a_plain_launch_goes_with_its_arguments_and_folder() {
+        let launch = ToApp::Launch {
+            version: VERSION,
+            args: vec!["termpaper".into(), "--shell".into(), "zsh".into()],
+            cwd: "/work".into(),
+        };
+        let mut wire = Vec::new();
+        write_message(&mut wire, &launch).unwrap();
+        assert_eq!(
+            wire,
+            b"{\"launch\":{\"version\":1,\"args\":[\"termpaper\",\"--shell\",\"zsh\"],\"cwd\":\"/work\"}}
+"
+        );
+        assert_eq!(
+            read_message::<_, ToApp>(&mut io::Cursor::new(&wire)).unwrap(),
+            Some(launch)
+        );
+        wire.clear();
+        write_message(&mut wire, &ToCaller::Launched).unwrap();
+        assert_eq!(
+            wire,
+            b"\"launched\"
+"
+        );
     }
 
     #[test]

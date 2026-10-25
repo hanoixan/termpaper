@@ -327,8 +327,9 @@ pub fn run_waiter(handle: &str) -> i32 {
     wait_for_exit(&mut BufReader::new(conn), false)
 }
 
+/// Lets process `pid` (the app) take the foreground, which this process may give (Windows).
 #[cfg(windows)]
-fn allow_foreground(pid: u32) {
+pub(crate) fn allow_foreground(pid: u32) {
     extern "system" {
         fn AllowSetForegroundWindow(pid: u32) -> i32;
     }

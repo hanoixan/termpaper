@@ -179,13 +179,15 @@ pub fn scripts(app: &tauri::AppHandle) -> Option<launch::Scripts> {
     }
 }
 
-/// Listens on this run's channel (the profile's, else the user's), answering with windows.
-pub fn listen(app: &tauri::AppHandle) {
+/// Listens on this run's channel (the profile's, else the user's), answering with windows: with
+/// `claimed`, the listener the launch took the user's channel with (`instance::claim`), else one
+/// bound now.
+pub fn listen(app: &tauri::AppHandle, claimed: Option<crate::spawn::channel::Listener>) {
     let channel = match crate::spawn::channel::channel(crate::self_test::profile()) {
         Ok(c) => c,
         Err(e) => return crate::applog::log(&format!("spawn: no channel: {e}")),
     };
-    match crate::spawn::channel::Listener::bind(&channel) {
+    match claimed.map_or_else(|| crate::spawn::channel::Listener::bind(&channel), Ok) {
         Ok(listener) => {
             crate::applog::log(&format!(
                 "spawn: listening on {}",
@@ -251,6 +253,14 @@ struct AppSpawner {
 }
 
 impl Spawner for AppSpawner {
+    fn launch(&self, args: Vec<String>, cwd: String) {
+        crate::applog::log(&format!(
+            "a launch handed over: {} argument(s)",
+            args.len().saturating_sub(1)
+        ));
+        crate::handle_new_instance(&self.app, args, cwd);
+    }
+
     fn spawn(&self, request: Request, exit: ExitNotice) -> Result<Spawned, String> {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let label = format!("termpaper-spawn-{}", &id[..12]);
