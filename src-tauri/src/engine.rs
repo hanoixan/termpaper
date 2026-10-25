@@ -119,8 +119,13 @@ mod win {
 /// Whether a window may go to `url`: only the app's own pages (and the blank page a webview starts on), and in
 /// a debug build its dev server. A file dropped where nothing takes it, a link, or a page's script can send a
 /// window anywhere else, which would end its shells and run whatever was there as the app.
+///
+/// On macOS and Linux the engine asks this for its frames' navigations too, without saying which frame: a
+/// program's page loading in its frame (`about:srcdoc`, which no window can go to) is let through. A frame
+/// sent anywhere else is refused here as a window would be; one sent to the app's own page is refused by the
+/// page's `frame-ancestors 'none'` (and main.ts stays inert in a frame).
 pub fn window_url_allowed(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
-    if url.as_str() == "about:blank" {
+    if matches!(url.as_str(), "about:blank" | "about:srcdoc") {
         return true;
     }
     let host = url.host_str();
@@ -367,6 +372,8 @@ mod tests {
             "https://tauri.localhost/",
             "tauri://localhost/index.html",
             "about:blank",
+            // A program's page loading in its frame: macOS and Linux bring frames' navigations here too.
+            "about:srcdoc",
         ] {
             assert!(window_url_allowed(&url(ok), None), "{ok}");
         }
@@ -377,6 +384,8 @@ mod tests {
             "data:text/html,hi",
             "http://tauri.localhost.evil.com/",
             "javascript:alert(1)",
+            "about:srcdoc?x",
+            "blob:tauri://localhost/0b1c",
         ] {
             assert!(!window_url_allowed(&url(bad), None), "{bad}");
         }
