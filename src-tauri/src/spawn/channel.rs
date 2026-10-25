@@ -66,6 +66,50 @@ pub fn profile_key(profile: &Path) -> String {
     format!("{hash:016x}")
 }
 
+/// The errors a listener's threads report (Windows), at most `cap` waiting to be taken at a time:
+/// more are counted instead, and the count is said with the next one taken.
+#[cfg(any(windows, test))]
+pub(crate) struct Capped {
+    waiting: std::sync::atomic::AtomicUsize,
+    dropped: std::sync::atomic::AtomicUsize,
+    cap: usize,
+}
+
+#[cfg(any(windows, test))]
+impl Capped {
+    pub(crate) fn new(cap: usize) -> Capped {
+        Capped {
+            waiting: Default::default(),
+            dropped: Default::default(),
+            cap,
+        }
+    }
+
+    /// Whether one more error may wait (else it is counted, not queued).
+    pub(crate) fn admit(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.waiting.fetch_add(1, SeqCst) < self.cap {
+            return true;
+        }
+        self.waiting.fetch_sub(1, SeqCst);
+        self.dropped.fetch_add(1, SeqCst);
+        false
+    }
+
+    /// An error taken off the queue: saying how many were not queued since the last one.
+    pub(crate) fn taken(&self, e: io::Error) -> io::Error {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.waiting.fetch_sub(1, SeqCst);
+        match self.dropped.swap(0, SeqCst) {
+            0 => e,
+            n => io::Error::new(
+                e.kind(),
+                format!("{e} (and {n} more like it, not reported)"),
+            ),
+        }
+    }
+}
+
 /// The channel's file name (Unix) or the end of its pipe name (Windows).
 fn leaf(profile: Option<&Path>) -> String {
     match profile {
@@ -239,6 +283,11 @@ mod unix {
         Channel {
             address: runtime.join(format!("{}.sock", leaf(profile))),
         }
+    }
+
+    /// The channel a plain launch claims (`instance`): the user's own, the one `-w`/`-W` use.
+    pub fn launch_channel() -> io::Result<Channel> {
+        channel(None)
     }
 
     /// The user id of the process at the other end.
@@ -726,16 +775,28 @@ mod windows {
         Ok(session)
     }
 
-    /// The channel of the app with `profile` (None: the user's) in this logon session, as the
-    /// single-instance mutex was (`Local\`): a launch in another session of the user's gets an app
-    /// of its own there, not a window in a session it cannot see.
+    /// The channel `-w`/`-W` reach the app with `profile` (None: the user's) on: per user, in any
+    /// session, so a caller in another one (OpenSSH's session 0, a scheduled task) opens its window
+    /// on the user's desktop.
     pub fn channel(profile: Option<&Path>) -> io::Result<Channel> {
         Ok(Channel {
             address: PathBuf::from(format!(
-                r"\\.\pipe\termpaper-{}-{}-{}",
+                r"\\.\pipe\termpaper-{}-{}",
                 current_user()?,
-                current_session()?,
                 leaf(profile)
+            )),
+        })
+    }
+
+    /// The channel a plain launch claims (`instance`): per user and per logon session, as the
+    /// single-instance mutex was (`Local\`), so a launch in another session of the user's (Remote
+    /// Desktop) gets an app of its own there, not a window in a session it cannot see.
+    pub fn launch_channel() -> io::Result<Channel> {
+        Ok(Channel {
+            address: PathBuf::from(format!(
+                r"\\.\pipe\termpaper-{}-{}-launch",
+                current_user()?,
+                current_session()?
             )),
         })
     }
@@ -872,22 +933,29 @@ mod windows {
             Ok(h)
         }
 
-        /// The caller connected to instance `pipe` (waiting for one), checked: one of this user's.
-        fn take(&self, pipe: Handle) -> io::Result<Conn> {
-            let failure = if unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) } != 0 {
-                None
+        /// Waits for a caller on instance `pipe`: the instance (closed when dropped), and whether
+        /// one came.
+        fn wait(&self, pipe: Handle) -> (std::fs::File, io::Result<()>) {
+            let connected = if unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) } != 0 {
+                Ok(())
             } else {
                 match unsafe { GetLastError() } {
-                    ERROR_PIPE_CONNECTED => None,
-                    code => Some(io::Error::from_raw_os_error(code as i32)),
+                    ERROR_PIPE_CONNECTED => Ok(()),
+                    code => Err(io::Error::from_raw_os_error(code as i32)),
                 }
             };
-            let file = unsafe { std::fs::File::from_raw_handle(pipe as RawHandle) };
-            if let Some(e) = failure {
-                return Err(e);
-            }
+            (
+                unsafe { std::fs::File::from_raw_handle(pipe as RawHandle) },
+                connected,
+            )
+        }
+
+        /// The caller on `file`, checked: one of this user's (else the instance is closed).
+        fn check(&self, file: std::fs::File) -> io::Result<Conn> {
             let mut peer = 0;
-            if unsafe { GetNamedPipeClientProcessId(pipe, &mut peer) } == 0 {
+            if unsafe { GetNamedPipeClientProcessId(file.as_raw_handle() as Handle, &mut peer) }
+                == 0
+            {
                 return Err(io::Error::last_os_error());
             }
             trusted(peer, "a caller", Expect::Caller)?;
@@ -897,13 +965,20 @@ mod windows {
 
     /// The pipe's instances, `WAITING_CALLERS` of them, each taken by a thread of its own once the
     /// app accepts (a synchronous pipe's ConnectNamedPipe waits for its own instance only), which
-    /// makes a new one when its caller is in.
+    /// makes the next one as soon as a caller is in, before the caller is checked or anything is
+    /// closed: the pipe always has an instance, so its name is never free for another to take.
+    ///
+    /// Dropped before its first accept, it closes its instances (the name is free again). After
+    /// it, the threads (blocked waiting for callers) and their instances last as long as the
+    /// process: dropping it does not free the name. The app never drops its listener.
     pub struct Listener {
         pipe: std::sync::Arc<Pipe>,
         /// The instances made at bind, until the first accept hands them to their threads.
         ready: Mutex<Vec<Handle>>,
         /// What the threads took, once they run.
         taken: Mutex<Option<std::sync::mpsc::Receiver<io::Result<Conn>>>>,
+        /// The threads' errors waiting to be taken, at most a few.
+        errors: std::sync::Arc<Capped>,
     }
 
     impl Drop for Listener {
@@ -946,6 +1021,7 @@ mod windows {
                 pipe: pipe.clone(),
                 ready: Mutex::new(Vec::new()),
                 taken: Mutex::new(None),
+                errors: std::sync::Arc::new(Capped::new(WAITING_CALLERS)),
             };
             let first = pipe.instance(true)?;
             crate::session::lock(&listener.ready).push(first);
@@ -962,21 +1038,42 @@ mod windows {
             let taken = taken.get_or_insert_with(|| {
                 let (tx, rx) = std::sync::mpsc::channel();
                 for first in crate::session::lock(&self.ready).drain(..) {
-                    let (pipe, tx) = (self.pipe.clone(), tx.clone());
+                    let (pipe, tx, errors) = (self.pipe.clone(), tx.clone(), self.errors.clone());
                     std::thread::spawn(move || {
-                        let mut next = Ok(first);
+                        const BACKOFF: std::time::Duration = std::time::Duration::from_millis(50);
+                        let (mut next, mut backoff) = (Ok(first), BACKOFF);
                         loop {
                             let got = match next {
-                                Ok(h) => pipe.take(h),
+                                Ok(h) => {
+                                    let (instance, connected) = pipe.wait(h);
+                                    // The next caller's instance, before this one is looked at
+                                    // or closed.
+                                    next = pipe.instance(false);
+                                    match connected {
+                                        Ok(()) => pipe.check(instance),
+                                        Err(e) => Err(e),
+                                    }
+                                }
                                 Err(e) => {
-                                    // A failing pipe must not spin.
-                                    std::thread::sleep(std::time::Duration::from_millis(50));
+                                    // A failing pipe must not spin: longer each time, to 1 s.
+                                    std::thread::sleep(backoff);
+                                    backoff = (backoff * 2).min(std::time::Duration::from_secs(1));
+                                    next = pipe.instance(false);
                                     Err(e)
                                 }
                             };
-                            // The next caller's instance, before this one is looked at.
-                            next = pipe.instance(false);
-                            if tx.send(got).is_err() {
+                            if next.is_ok() {
+                                backoff = BACKOFF;
+                            }
+                            let sent = match got {
+                                Ok(conn) => tx.send(Ok(conn)),
+                                Err(e) if errors.admit() => tx.send(Err(e)),
+                                Err(_) => Ok(()),
+                            };
+                            if sent.is_err() {
+                                if let Ok(h) = next {
+                                    unsafe { CloseHandle(h) };
+                                }
                                 return;
                             }
                         }
@@ -984,16 +1081,24 @@ mod windows {
                 }
                 rx
             });
-            taken
-                .recv()
-                .map_err(|_| io::Error::other("the channel's instances are gone"))?
+            match taken.recv() {
+                Ok(Ok(conn)) => Ok(conn),
+                Ok(Err(e)) => Err(self.errors.taken(e)),
+                Err(_) => Err(io::Error::other("the channel's instances are gone")),
+            }
         }
     }
+
+    /// How long a caller waits on a pipe whose every instance is taken: as long as a started app
+    /// has to start listening (`client::START_WAIT`), as an app still starting serves only from
+    /// its setup.
+    pub const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
     /// Connects to `channel`, if an app of this user's listens there.
     pub fn connect(channel: &Channel) -> io::Result<Conn> {
         let name = wide(channel.address.as_os_str());
-        for _ in 0..10 {
+        let deadline = std::time::Instant::now() + BUSY_WAIT;
+        loop {
             let h = unsafe {
                 CreateFileW(
                     name.as_ptr(),
@@ -1008,6 +1113,12 @@ mod windows {
             if h == INVALID_HANDLE_VALUE {
                 let e = io::Error::last_os_error();
                 if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "the app's channel stayed busy",
+                        ));
+                    }
                     unsafe { WaitNamedPipeW(name.as_ptr(), 2000) };
                     continue;
                 }
@@ -1027,10 +1138,6 @@ mod windows {
             )?;
             return Ok(Conn { file, peer });
         }
-        Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "the app's channel stayed busy",
-        ))
     }
 
     pub fn nobody_listens(e: &io::Error) -> bool {
@@ -1281,12 +1388,42 @@ pub(crate) mod tests {
 
     #[test]
     #[cfg(windows)]
-    fn the_pipe_is_named_for_the_user_and_the_logon_session() {
-        let ch = channel(None).unwrap();
-        let name = ch.address.to_string_lossy().into_owned();
-        assert!(name.starts_with(r"\\.\pipe\termpaper-S-1-"), "{name}");
+    fn the_spawn_pipe_is_the_users_and_the_launch_pipe_the_sessions() {
+        // -w/-W: per user, from any session.
+        let spawn = channel(None)
+            .unwrap()
+            .address
+            .to_string_lossy()
+            .into_owned();
+        assert!(spawn.starts_with(r"\\.\pipe\termpaper-S-1-"), "{spawn}");
+        assert!(spawn.ends_with("-spawn"), "{spawn}");
+        let user = current_user().unwrap();
+        assert_eq!(spawn, format!(r"\\.\pipe\termpaper-{user}-spawn"));
+        // A plain launch: per user and logon session.
+        let launch = launch_channel()
+            .unwrap()
+            .address
+            .to_string_lossy()
+            .into_owned();
         let session = current_session().unwrap();
-        assert!(name.ends_with(&format!("-{session}-spawn")), "{name}");
+        assert_eq!(
+            launch,
+            format!(r"\\.\pipe\termpaper-{user}-{session}-launch")
+        );
+    }
+
+    #[test]
+    fn a_listeners_errors_wait_a_few_at_a_time_and_the_rest_are_counted() {
+        let errors = Capped::new(2);
+        let e = || io::Error::other("no instance");
+        assert!(errors.admit());
+        assert!(errors.admit());
+        assert!(!errors.admit());
+        assert!(!errors.admit());
+        let first = errors.taken(e()).to_string();
+        assert!(first.contains("and 2 more like it"), "{first}");
+        assert_eq!(errors.taken(e()).to_string(), "no instance");
+        assert!(errors.admit(), "room again once taken");
     }
 
     #[test]

@@ -206,6 +206,18 @@ mod tests {
     }
 
     #[test]
+    fn more_launches_than_waiting_places_while_the_first_starts_wait_too() {
+        // Ten at once, the first serving late: on Windows, more than its instances made at bind
+        // (the rest wait on a busy pipe until the first serves).
+        let ch = test_channel("busy-race");
+        assert_eq!(
+            launches_at_once(&ch, 10, Duration::from_millis(1500)),
+            (1, 9, Vec::new())
+        );
+        ch.remove();
+    }
+
+    #[test]
     #[cfg(unix)]
     fn of_launches_at_once_on_a_socket_left_behind_one_listens() {
         for round in 0..5 {

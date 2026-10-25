@@ -179,15 +179,31 @@ pub fn scripts(app: &tauri::AppHandle) -> Option<launch::Scripts> {
     }
 }
 
-/// Listens on this run's channel (the profile's, else the user's), answering with windows: with
-/// `claimed`, the listener the launch took the user's channel with (`instance::claim`), else one
-/// bound now.
+/// Listens on this run's channel (the profile's, else the user's), answering with windows; and
+/// with `claimed`, the listener the launch took the launch channel with (`instance::claim`): on
+/// Linux and macOS that is the user's channel itself, on Windows a pipe of the logon session's,
+/// beside the user's (`channel::launch_channel`).
 pub fn listen(app: &tauri::AppHandle, claimed: Option<crate::spawn::channel::Listener>) {
-    let channel = match crate::spawn::channel::channel(crate::self_test::profile()) {
+    use crate::spawn::channel;
+    let channel = match channel::channel(crate::self_test::profile()) {
         Ok(c) => c,
         Err(e) => return crate::applog::log(&format!("spawn: no channel: {e}")),
     };
-    match claimed.map_or_else(|| crate::spawn::channel::Listener::bind(&channel), Ok) {
+    let spawner: Arc<AppSpawner> = Arc::new(AppSpawner { app: app.clone() });
+    let mut claimed = claimed;
+    if let Some(launches) = channel::launch_channel()
+        .ok()
+        .filter(|c| c.address != channel.address)
+    {
+        if let Some(listener) = claimed.take() {
+            crate::applog::log(&format!(
+                "spawn: listening for launches on {}",
+                launches.address.display()
+            ));
+            crate::spawn::server::serve(listener, spawner.clone());
+        }
+    }
+    match claimed.map_or_else(|| channel::Listener::bind(&channel), Ok) {
         Ok(listener) => {
             crate::applog::log(&format!(
                 "spawn: listening on {}",
@@ -198,7 +214,7 @@ pub fn listen(app: &tauri::AppHandle, claimed: Option<crate::spawn::channel::Lis
             std::thread::spawn(move || {
                 scripts(&handle);
             });
-            crate::spawn::server::serve(listener, Arc::new(AppSpawner { app: app.clone() }));
+            crate::spawn::server::serve(listener, spawner);
         }
         Err(e) => crate::applog::log(&format!(
             "spawn: not listening on {}: {e}",

@@ -665,7 +665,8 @@ fn log_dir_early() -> Option<std::path::PathBuf> {
 fn say_and_log(message: &str) {
     spawn::client::say(&format!("termpaper: {message}"));
     if let Some(dir) = log_dir_early() {
-        if applog::init(&dir).is_ok() {
+        // Never moved aside: the running app is writing to it.
+        if applog::join(&dir).is_ok() {
             applog::log(&format!("a launch could not hand itself over: {message}"));
         }
     }
@@ -677,7 +678,7 @@ fn say_and_log(message: &str) {
 /// run -w/-W started (`--spawn-server`) just goes (its caller finds that app).
 fn claim_or_hand_over(args: &Args) -> Result<spawn::channel::Listener, String> {
     use spawn::instance::{self, Claim};
-    let channel = spawn::channel::channel(None).map_err(|e| format!("no channel: {e}"))?;
+    let channel = spawn::channel::launch_channel().map_err(|e| format!("no channel: {e}"))?;
     match instance::claim(&channel, instance::PATIENCE) {
         Claim::Listen(listener) => Ok(listener),
         Claim::Neither(e) => Err(format!("{}: {e}", channel.address.display())),
