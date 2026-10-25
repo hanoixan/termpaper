@@ -1,6 +1,6 @@
 //! The app's log file, `termpaper.log` in the app's log folder
-//! (`%LOCALAPPDATA%\com.termpaper.app\logs` on Windows). Lines also go to
-//! stderr, which a release build on Windows does not have.
+//! (`%LOCALAPPDATA%\com.termpaper.app\logs` on Windows): the only place the
+//! log goes, on every platform and in every build (never stderr).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -92,7 +92,7 @@ fn lock_log() -> std::sync::MutexGuard<'static, Option<File>> {
     file
 }
 
-/// `message` as a line of the log, to stderr and the file (if open).
+/// `message` as a line of the log, to the file (if open).
 fn write_line(file: &mut Option<File>, message: &str) {
     let line = format!(
         "{} [{}] {}\n",
@@ -100,7 +100,6 @@ fn write_line(file: &mut Option<File>, message: &str) {
         std::process::id(),
         message
     );
-    eprint!("{line}");
     if let Some(file) = file.as_mut() {
         let _ = file.write_all(line.as_bytes());
         let _ = file.flush();

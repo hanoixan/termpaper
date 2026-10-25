@@ -13,6 +13,7 @@ pub mod bounds;
 pub mod caller;
 pub mod channel;
 pub mod client;
+pub mod detach;
 pub mod instance;
 pub mod launch;
 pub mod protocol;

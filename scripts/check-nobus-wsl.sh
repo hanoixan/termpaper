@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The Linux no-session-bus checks, in WSL (WSLg; it opens Termpaper windows for a few seconds each):
-# Termpaper started from an interactive terminal (under `script`) with no D-Bus session bus comes
-# up and logs within seconds and never autolaunches a bus; its pane's shell gets none of the
-# variables it made up; and a second plain launch hands itself to it and exits at once. With a real
-# bus where GLib looks, nothing changes.
+# a plain `termpaper` from an interactive terminal (under `script`) with no D-Bus session bus
+# returns at once, printing nothing, leaving the app detached (a session of its own), which logs
+# within seconds and never autolaunches a bus; its pane's shell gets none of the variables it made
+# up; and a second plain launch hands itself to it and exits at once. With a real bus where GLib
+# looks, nothing changes.
 #
 # A `dbus-launch` on PATH that hangs (as the user's did) shows whether GLib's autolaunch ran.
 # Everything runs in a temp HOME (and XDG folders, and a channel folder of its own), so the user's
@@ -24,11 +25,13 @@ check() { if eval "$2"; then echo "ok: $1"; else echo "FAILED: $1"; fail=1; fi; 
 
 # Every process under $1, deepest last.
 descendants() { local c; for c in $(pgrep -P "$1"); do echo "$c"; descendants "$c"; done; }
-# The process under $1 running $exe (none: empty).
-app_under() {
+# The apps this run started: processes running $exe whose environment names this run's channel
+# folder $1 (the launch detaches the app, so it is no child of anything here).
+apps_of() {
   local p
-  for p in $(descendants "$1"); do
-    [ "$(readlink "/proc/$p/exe" 2>/dev/null)" = "$exe" ] && { echo "$p"; return; }
+  for p in $(pgrep -x "$(basename "$exe")"); do
+    [ "$(readlink "/proc/$p/exe" 2>/dev/null)" = "$exe" ] || continue
+    tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qx "TERMPAPER_RUNTIME_DIR=$1" && echo "$p"
   done
 }
 # Stops $1 and everything under it.
@@ -64,29 +67,32 @@ run() {
     esac
     cd "$T" || exit 2
     t0=$(date +%s%N)
-    script -qfc "$exe" /dev/null >"$T/script.out" 2>&1 </dev/null &
-    echo $! >"$T/script.pid"
+    timeout 20 script -qfec "$exe" /dev/null >"$T/script.out" 2>&1 </dev/null
+    echo "$? $(( ($(date +%s%N) - t0) / 1000000 ))" >"$T/first.status"
     for _ in $(seq 1 200); do
       log=$(find "$T" -name termpaper.log 2>/dev/null | head -1)
       if [ -n "$log" ] && grep -q "started; log" "$log"; then break; fi
       sleep 0.1
     done
     echo "first log line after $(( ($(date +%s%N) - t0) / 1000000 )) ms"
-    if [ "$scenario" = wslg ] && [ -n "$(app_under "$(cat "$T/script.pid")")" ]; then
+    if [ "$scenario" = wslg ] && [ -n "$(apps_of "$T/run")" ]; then
       sleep 1.5
       s0=$(date +%s%N)
-      timeout 40 "$exe" --shell /bin/sh </dev/null >"$T/second.out" 2>&1
+      timeout 40 script -qfec "$exe --shell /bin/sh" /dev/null </dev/null >"$T/second.out" 2>&1
       echo "$? $(( ($(date +%s%N) - s0) / 1000000 ))" >"$T/second.status"
       sleep 1
     fi
   )
-  local spid app log shell
-  spid=$(cat "$T/script.pid")
-  app=$(app_under "$spid")
+  local app log shell code=1 ms=99999
+  app=$(apps_of "$T/run" | head -1)
   log=$(find "$T" -name termpaper.log 2>/dev/null | head -1)
   [ -f "$T/daemon.pid" ] && daemon=$(head -1 "$T/daemon.pid")
-  check "the app logs within 20 s from a tty" '[ -n "$log" ] && grep -q "started; log" "$log"'
-  check "the app runs" '[ -n "$app" ]'
+  [ -f "$T/first.status" ] && read -r code ms <"$T/first.status"
+  echo "the launch from the terminal: exit $code after $ms ms"
+  check "it returns 0 at once (under 2 s)" '[ "$code" -eq 0 ] && [ "$ms" -lt 2000 ]'
+  check "it prints nothing" '[ ! -s "$T/script.out" ]'
+  check "the app logs within 20 s" '[ -n "$log" ] && grep -q "started; log" "$log"'
+  check "the app runs, detached (a session of its own)" '[ -n "$app" ] && [ "$(ps -o sid= -p "$app" | tr -d " ")" = "$app" ]'
   check "dbus-launch never ran" '[ ! -e "$T/autolaunched" ]'
   if [ "$scenario" = real-bus ]; then
     check "a bus where GLib looks: nothing said, nothing changed" '[ -n "$log" ] && ! grep -q "D-Bus" "$log"'
@@ -106,18 +112,21 @@ run() {
     check "the pane has no made-up bus address" '! env_of "$shell" | grep -q "^DBUS_SESSION_BUS_ADDRESS="'
     check "the pane has no NO_AT_BRIDGE" '! env_of "$shell" | grep -q "^NO_AT_BRIDGE="'
   fi
+  if [ -n "$shell" ]; then
+    check "the pane has no detached mark" '! env_of "$shell" | grep -q "^TERMPAPER_DETACHED="'
+  fi
   if [ "$scenario" = wslg ]; then
-    local code=1 ms=99999
+    code=1 ms=99999
     [ -f "$T/second.status" ] && read -r code ms <"$T/second.status"
     echo "second launch: exit $code after $ms ms"
     check "the second launch exits 0 at once (under 2 s)" '[ "$code" -eq 0 ] && [ "$ms" -lt 2000 ]'
     check "the app took it" 'grep -q "a launch handed over: 2 argument(s)" "$log"'
-    check "one app still" '[ "$(for p in $(descendants "$spid"); do readlink "/proc/$p/exe"; done | grep -cx "$exe")" -eq 1 ]'
+    check "one app still" '[ "$(apps_of "$T/run" | wc -l)" -eq 1 ]'
     check "the second launch said nothing" '[ ! -s "$T/second.out" ]'
   fi
   echo "--- log"
   cat "$log" 2>/dev/null
-  stop_tree "$spid"
+  for p in $(apps_of "$T/run"); do stop_tree "$p"; done
   [ -n "$daemon" ] && stop_tree "$daemon"
   if [ -e "$T/autolaunched" ]; then pkill -f "$T/autolaunched" 2>/dev/null; fi
   if [ -d "$T" ] && [ "${T#/tmp/tp-nobus-check-}" != "$T" ]; then rm -rf "$T"; fi

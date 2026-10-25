@@ -683,26 +683,54 @@ fn claim_or_hand_over(args: &Args) -> Result<spawn::channel::Listener, String> {
         Claim::Listen(listener) => Ok(listener),
         Claim::Neither(e) => Err(format!("{}: {e}", channel.address.display())),
         Claim::Running(_) if args.spawn_server => std::process::exit(0),
-        Claim::Running(conn) => {
-            // The new window is the user's to see: the app may take the foreground (Windows).
-            #[cfg(windows)]
-            spawn::client::allow_foreground(conn.peer);
-            // An app that takes the launch but never answers does not keep this one; one still
-            // starting (it serves from its setup) has as long as a -w caller gives it.
-            std::thread::spawn(|| {
-                std::thread::sleep(spawn::client::START_WAIT);
-                say_and_log("the running Termpaper did not answer");
-                std::process::exit(1);
-            });
-            let (line, cwd) = instance::this_launch();
-            match instance::forward(conn, line, cwd) {
-                Ok(()) => std::process::exit(0),
-                Err(e) => {
-                    say_and_log(&e);
-                    std::process::exit(1);
-                }
+        Claim::Running(conn) => hand_over(conn),
+    }
+}
+
+/// Hands this launch's arguments and folder to the app at the other end of `conn`, and exits: 0
+/// once the app has taken them, else 1 (saying why).
+fn hand_over(conn: spawn::channel::Conn) -> ! {
+    use spawn::instance;
+    // The new window is the user's to see: the app may take the foreground (Windows).
+    #[cfg(windows)]
+    spawn::client::allow_foreground(conn.peer);
+    // An app that takes the launch but never answers does not keep this one; one still
+    // starting (it serves from its setup) has as long as a -w caller gives it.
+    std::thread::spawn(|| {
+        std::thread::sleep(spawn::client::START_WAIT);
+        say_and_log("the running Termpaper did not answer");
+        std::process::exit(1);
+    });
+    let (line, cwd) = instance::this_launch();
+    match instance::forward(conn, line, cwd) {
+        Ok(()) => std::process::exit(0),
+        Err(e) => {
+            say_and_log(&e);
+            std::process::exit(1);
+        }
+    }
+}
+
+/// A plain launch from a terminal (`spawn::detach`): hands itself to the running app, else starts
+/// one detached with its arguments; the status to exit with, at once (1 saying why, if neither).
+fn launch_from_a_terminal() -> i32 {
+    let fail = |e: String| {
+        spawn::client::say(&format!("termpaper: {e}"));
+        1
+    };
+    let channel = match spawn::channel::launch_channel() {
+        Ok(c) => c,
+        Err(e) => return fail(format!("no channel to Termpaper: {e}")),
+    };
+    match spawn::channel::connect(&channel) {
+        Ok(conn) => hand_over(conn),
+        Err(e) if spawn::channel::nobody_listens(&e) => {
+            match spawn::detach::start_detached(&channel, std::env::args_os().skip(1).collect()) {
+                Ok(()) => 0,
+                Err(e) => fail(e),
             }
         }
+        Err(e) => fail(format!("cannot reach Termpaper: {e}")),
     }
 }
 
@@ -879,7 +907,11 @@ pub fn run() {
     let launch_args = match Args::parse_line(std::env::args_os()) {
         Ok(args) => args,
         // A caller's mistake (`termpaper --nope -w top`) is said, not taken for a plain launch.
-        Err(e) if std::env::args_os().any(|a| a == "-w" || a == "-W") => {
+        // So is a terminal's (`termpaper --nope`, Linux and macOS): a launcher's is not.
+        Err(e)
+            if std::env::args_os().any(|a| a == "-w" || a == "-W")
+                || (cfg!(unix) && spawn::detach::on_a_terminal()) =>
+        {
             spawn::client::say(e.render().to_string().trim_end());
             std::process::exit(if e.use_stderr() { 2 } else { 0 });
         }
@@ -892,6 +924,13 @@ pub fn run() {
     #[cfg(windows)]
     if let Some(handle) = &launch_args.spawn_waiter {
         std::process::exit(spawn::client::run_waiter(handle));
+    }
+    // A plain launch from a terminal (Linux, macOS) never runs the app itself (`spawn::detach`).
+    let launch = spawn::detach::this_launch(&launch_args);
+    // The mark of an app a terminal's launch started is not its panes'.
+    std::env::remove_var(spawn::detach::DETACHED);
+    if spawn::detach::how_to_start(&launch) == spawn::detach::Start::Detach {
+        std::process::exit(launch_from_a_terminal());
     }
     // Fixed at start, not at the first window's first save.
     std::sync::LazyLock::force(&RUN_ID);
@@ -911,6 +950,13 @@ pub fn run() {
         Some(claim_or_hand_over(&launch_args))
     } else {
         None
+    };
+    // The end-to-end test's app, which has no display (debug builds only).
+    let claimed = match (claimed, std::env::var_os(spawn::detach::TEST_NO_GUI)) {
+        (Some(Ok(listener)), Some(record)) if cfg!(debug_assertions) => {
+            spawn::detach::serve_headless(listener, record.into())
+        }
+        (claimed, _) => claimed,
     };
     // Linux: no session bus, none needed (before GTK starts, and before any other thread).
     #[cfg(target_os = "linux")]
