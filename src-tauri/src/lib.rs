@@ -26,12 +26,12 @@ mod pty;
 mod self_test;
 mod session;
 mod shell;
+pub mod spawn;
 mod tear_off;
 mod window_files;
 
 pub use conpty_host::harden_dll_search;
 
-use clap::Parser;
 use cli::Args;
 use portable_pty::PtySize;
 use session::SessionManager;
@@ -139,7 +139,10 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
 }
 
 /// Spawn a shell. `cwd` is the folder to start in (ignored if it no longer
-/// exists), and `pane_id` is passed to the shell as `TERMPAPER_PANE_ID`.
+/// exists), and `pane_id` is passed to the shell as `TERMPAPER_PANE_ID` (and the
+/// window's label as `TERMPAPER_WINDOW`). With `spawn`, the token of a `termpaper
+/// -w`/`-W` request this window was opened for, the pane runs that request
+/// instead (`spawn::app::pane`), and its exit goes to the caller.
 /// Async, and the spawn on a blocking thread: the window's main thread never
 /// waits for it, and the panes of a restored window spawn at once (each
 /// still finds its own console host, see `conpty_host::with_new_host`), so
@@ -151,18 +154,61 @@ async fn create_session(
     shell: Option<String>,
     cwd: Option<String>,
     pane_id: Option<String>,
+    spawn: Option<String>,
+    spawns: tauri::State<'_, spawn::app::Spawns>,
 ) -> Result<serde_json::Value, String> {
     let session_id = uuid::Uuid::new_v4().to_string();
-    let env: Vec<(String, String)> = pane_id
-        .map(|id| vec![("TERMPAPER_PANE_ID".to_string(), id)])
-        .unwrap_or_default();
+    let env = spawn::app::pane_variables(pane_id, window.label());
+    let pending = match spawn {
+        Some(token) => {
+            let pending = spawns
+                .take(&token, window.label())
+                .ok_or("create_session: no such request for this window")?;
+            // The caller's Ctrl+C came first: the request is dropped, as a command stopped by it.
+            if !session::lock(&pending.phase).start() {
+                pending.exit.send(Some(130));
+                spawn::app::close_cancelled(window.app_handle(), window.label());
+                return Err("the request was cancelled".into());
+            }
+            Some(pending)
+        }
+        None => None,
+    };
+    let request = pending.as_ref().map(|p| p.request.clone());
+    let notice = request.as_ref().and_then(|r| r.note.clone());
 
-    let (mut session, reader) = tauri::async_runtime::spawn_blocking(move || {
-        let shell_path = shell.unwrap_or_else(shell::detect_shell);
-        pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())
+    let app_handle = window.app_handle().clone();
+    let spawned = tauri::async_runtime::spawn_blocking(move || match request {
+        Some(request) => spawn::app::pane(&app_handle, &request, env).map_err(|e| e.to_string()),
+        None => {
+            let shell_path = shell.unwrap_or_else(shell::detect_shell);
+            pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())
+        }
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())?;
+    let (mut session, reader) = match (spawned, pending) {
+        (Ok(spawned), None) => spawned,
+        (Err(e), None) => return Err(e),
+        // The caller hears why, not that its window closed.
+        (Err(e), Some(pending)) => {
+            pending.exit.fail(e.clone());
+            return Err(e);
+        }
+        (Ok((mut session, reader)), Some(pending)) => {
+            if !session::lock(&pending.phase).started(session_id.clone()) {
+                // Cancelled while it started: stopped now it is up.
+                if let Some(child) = session.child.take() {
+                    session.killer.kill_unwatched(child);
+                }
+                pending.exit.send(Some(130));
+                spawn::app::close_cancelled(window.app_handle(), window.label());
+                return Err("the request was cancelled".into());
+            }
+            session.exit_notice = Some(pending.exit);
+            (session, reader)
+        }
+    };
     // A missing OpenConsole.exe or conpty.dll falls back to the inbox conhost
     // without an error; say which host this pane got.
     applog::log(&conpty_host::pane_report(
@@ -178,6 +224,7 @@ async fn create_session(
 
     Ok(serde_json::json!({
         "session_id": session_id,
+        "notice": notice,
     }))
 }
 
@@ -458,7 +505,7 @@ fn list_shells() -> Vec<serde_json::Value> {
 }
 
 #[cfg(windows)]
-fn apply_rounded_corners(window: &tauri::WebviewWindow) {
+pub(crate) fn apply_rounded_corners(window: &tauri::WebviewWindow) {
     extern "system" {
         fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const u32, size: u32) -> i32;
     }
@@ -488,7 +535,7 @@ fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
 
 /// Whether the main window is shown activated, with the focus: always, except in a --self-test run,
 /// which must never take the focus from the user's own work (its input goes through DevTools).
-fn window_takes_focus(args: &Args) -> bool {
+pub(crate) fn window_takes_focus(args: &Args) -> bool {
     args.self_test.is_none()
 }
 
@@ -535,7 +582,15 @@ fn read_spawn_behavior(app: &tauri::AppHandle) -> String {
 }
 
 fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) {
-    let parsed = Args::try_parse_from(&args).unwrap_or_default();
+    let parsed = Args::parse_line(&args).unwrap_or_default();
+    // An app -w/-W started as this one started: its request comes over the channel.
+    if parsed.spawn_server {
+        return;
+    }
+    // The first ordinary launch of a run -w/-W started: the run becomes an ordinary one.
+    if becomes_ordinary(app) {
+        return;
+    }
     let spawn_behavior = read_spawn_behavior(app);
 
     match spawn_behavior.as_str() {
@@ -563,23 +618,89 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
             if let Some(ref shell) = parsed.shell {
                 url = format!("index.html?shell={}", shell);
             }
-            if let Ok(win) =
-                tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App(url.into()))
-                    .title("Termpaper")
-                    .inner_size(900.0, 600.0)
-                    .decorations(false)
-                    .transparent(true)
-                    .shadow(false)
-                    .disable_drag_drop_handler()
-                    .additional_browser_args(audio::BROWSER_ARGS)
-                    .build()
-            {
-                #[cfg(windows)]
-                apply_rounded_corners(&win);
-                let _ = win.set_focus();
-            }
+            let _ = open_window(app, &label, url, None, true);
         }
     }
+}
+
+/// The main window (tauri.conf.json, create: false), built at setup so a --self-test run shows it
+/// without activating it (SW_SHOWNOACTIVATE) and never moves the focus; in a run -w/-W started
+/// (`--spawn-server`), at the first ordinary launch instead (`becomes_ordinary`). Its page offers
+/// to restore the saved session, as at any start.
+fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let args = &app.state::<LaunchArgs>().0;
+    let focus = window_takes_focus(args);
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .ok_or("tauri.conf.json has no main window")?;
+    let mut main = tauri::WebviewWindowBuilder::from_config(app, &config)?.focused(focus);
+    if let Some(profile) = self_test::profile() {
+        main = main.data_directory(self_test::webview_dir(profile));
+    }
+    // A self-test window opens in the lower right of the primary screen, out of the way.
+    if args.self_test.is_some() {
+        if let Some((x, y)) = self_test::lower_right(app, config.width, config.height) {
+            main = main.position(x, y);
+        }
+    }
+    let _window = main.build()?;
+    #[cfg(windows)]
+    apply_rounded_corners(&_window);
+    Ok(())
+}
+
+/// In a run -w/-W started (`--spawn-server`, no main window yet), the user's first ordinary
+/// launch (a second instance, or macOS's reopen) opens the main window, with the session restore
+/// any start offers: the run is an ordinary one from then on. False (nothing done) otherwise.
+fn becomes_ordinary(app: &tauri::AppHandle) -> bool {
+    if !app.state::<LaunchArgs>().0.spawn_server || app.get_webview_window("main").is_some() {
+        return false;
+    }
+    applog::log("spawn: an ordinary launch: the main window opens, with the saved session");
+    if let Err(e) = open_main_window(app) {
+        applog::log(&format!("spawn: the main window did not open: {e}"));
+    }
+    true
+}
+
+/// Opens a window of the app at `url`: at `place` (logical; else the default size), focused if
+/// `focus`, its WebView2 data in the run's profile when it has one.
+pub(crate) fn open_window(
+    app: &tauri::AppHandle,
+    label: &str,
+    url: String,
+    place: Option<spawn::bounds::Rect>,
+    focus: bool,
+) -> tauri::Result<tauri::WebviewWindow> {
+    let (width, height) = place.map_or(spawn::app::DEFAULT_SIZE, |r| (r.width, r.height));
+    let mut builder =
+        tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))
+            .title("Termpaper")
+            .inner_size(width, height)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .disable_drag_drop_handler()
+            .additional_browser_args(audio::BROWSER_ARGS)
+            .focused(focus);
+    if let Some(r) = place {
+        builder = builder.position(r.x, r.y);
+    }
+    if let Some(profile) = self_test::profile() {
+        builder = builder.data_directory(self_test::webview_dir(profile));
+    }
+    let win = builder.build()?;
+    #[cfg(windows)]
+    apply_rounded_corners(&win);
+    if focus {
+        let _ = win.set_focus();
+    }
+    Ok(win)
 }
 
 /// A handler made by `tauri::generate_handler!` and the names of its commands, from one list.
@@ -672,7 +793,23 @@ fn typed<F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool>(f: F) -> F {
 pub fn run() {
     // Before anything loads conpty.dll (portable-pty, by bare name).
     let dll_search = harden_dll_search();
-    let launch_args = Args::try_parse().unwrap_or_default();
+    let launch_args = match Args::parse_line(std::env::args_os()) {
+        Ok(args) => args,
+        // A caller's mistake (`termpaper --nope -w top`) is said, not taken for a plain launch.
+        Err(e) if std::env::args_os().any(|a| a == "-w" || a == "-W") => {
+            spawn::client::say(e.render().to_string().trim_end());
+            std::process::exit(if e.use_stderr() { 2 } else { 0 });
+        }
+        Err(_) => Args::default(),
+    };
+    // termpaper -w / -W: the caller's side, which opens no window of its own.
+    if let Some(spawn) = launch_args.spawn() {
+        std::process::exit(spawn::client::run(&launch_args, spawn));
+    }
+    #[cfg(windows)]
+    if let Some(handle) = &launch_args.spawn_waiter {
+        std::process::exit(spawn::client::run_waiter(handle));
+    }
     // Fixed at start, not at the first window's first save.
     std::sync::LazyLock::force(&RUN_ID);
     // A self-test run, or a run given --profile, keeps everything in its profile, never the user's.
@@ -680,6 +817,9 @@ pub fn run() {
         self_test::set_profile(profile);
     }
     let self_test_run = launch_args.self_test.is_some();
+    if self_test_run {
+        self_test::mark_self_test_run();
+    }
 
     let mut builder = tauri::Builder::default();
     // A run with a profile of its own neither forwards to the user's running Termpaper (which would
@@ -701,6 +841,7 @@ pub fn run() {
         .manage(tear_off::TearOffs::default())
         .manage(self_test::Store::default())
         .manage(frontend_log::FrontendLog::default())
+        .manage(spawn::app::Spawns::default())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
@@ -726,6 +867,9 @@ pub fn run() {
                 window
                     .state::<tear_off::TearOffs>()
                     .forget_target(window.label());
+                window
+                    .state::<spawn::app::Spawns>()
+                    .forget_window(window.label());
             }
         })
         .setup(move |app| {
@@ -767,35 +911,24 @@ pub fn run() {
             if app.state::<LaunchArgs>().0.self_test.is_some() {
                 self_test::refuse_activation();
             }
+            // termpaper -w / -W reach this run here (the profile's channel, else the user's).
+            spawn::app::listen(app.handle());
+            // Started by -w/-W with no Termpaper running: only the window asked for opens, and with
+            // none open after a while (the request went wrong), the app goes.
+            if app.state::<LaunchArgs>().0.spawn_server {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    if handle.webview_windows().is_empty() {
+                        applog::log("spawn: started for a request, but no window opened: exiting");
+                        handle.exit(0);
+                    }
+                });
+            }
             // The main window (tauri.conf.json, create: false), built here so a --self-test run shows it
             // without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
-            {
-                let args = &app.state::<LaunchArgs>().0;
-                let focus = window_takes_focus(args);
-                let config = app
-                    .config()
-                    .app
-                    .windows
-                    .iter()
-                    .find(|w| w.label == "main")
-                    .cloned()
-                    .ok_or("tauri.conf.json has no main window")?;
-                let mut main =
-                    tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.focused(focus);
-                if let Some(profile) = self_test::profile() {
-                    main = main.data_directory(self_test::webview_dir(profile));
-                }
-                // A self-test window opens in the lower right of the primary screen, out of the way.
-                if args.self_test.is_some() {
-                    if let Some((x, y)) =
-                        self_test::lower_right(app.handle(), config.width, config.height)
-                    {
-                        main = main.position(x, y);
-                    }
-                }
-                let _window = main.build()?;
-                #[cfg(windows)]
-                apply_rounded_corners(&_window);
+            if !app.state::<LaunchArgs>().0.spawn_server {
+                open_main_window(app.handle())?;
             }
             // Temporary files of writes the last run never finished.
             if let Ok(dir) = config::data_dir(app.handle()) {
@@ -851,6 +984,11 @@ pub fn run() {
     .ok();
 
     app.run(|app_handle, event| {
+        // macOS: the Dock or Finder opening the running app.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = &event {
+            becomes_ordinary(app_handle);
+        }
         if let tauri::RunEvent::Exit = event {
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();
@@ -862,6 +1000,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
 
     fn report_path(name: &str) -> std::path::PathBuf {
         let path =

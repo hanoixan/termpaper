@@ -30,6 +30,7 @@ import { consentCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDur
 import { uiSnapshots } from './scenes/snapshots';
 import { edgeSplit } from './scenes/edge-split';
 import { frontendLog } from './scenes/log';
+import { spawnW } from './scenes/spawn';
 import { describeError, log } from '../log';
 
 export { installProbe } from './probe';
@@ -73,6 +74,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'rendererCrash', run: rendererCrash, timeoutMs: 90000 },
   { name: 'closeNonLastWindow', run: closeNonLastWindow, timeoutMs: 60000 },
   { name: 'restoreMissingShell', run: restoreMissingShell, timeoutMs: 60000 },
+  { name: 'spawnW', run: spawnW, timeoutMs: 90000 },
   { name: 'tearOff3Pane', run: tearOff3Pane, timeoutMs: 90000 },
   { name: 'tabOntoWindow', run: tabOntoWindow, timeoutMs: 60000 },
   { name: 'tabOntoOverlap', run: tabOntoOverlap, timeoutMs: 60000 },

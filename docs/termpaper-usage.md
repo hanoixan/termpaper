@@ -212,7 +212,7 @@ Closing a window keeps it (closing its last tab discards it). At the next start,
 
 ### Pane Ids
 
-Every pane has a stable id, kept across restarts and when its tab moves to another window. Its shell sees it as the environment variable `TERMPAPER_PANE_ID`, so a program can tell it is running in the same pane as before.
+Every pane has a stable id, kept across restarts and when its tab moves to another window. Its shell sees it as the environment variable `TERMPAPER_PANE_ID`, so a program can tell it is running in the same pane as before. It also sees `TERMPAPER_WINDOW` (the window it was made in, which `termpaper -w` opens its window next to), and what Termpaper says of its terminal: `COLORTERM=truecolor`, `TERM_PROGRAM=Termpaper` and, off Windows, `TERM=xterm-256color`. It never inherits another terminal's own variables (`TMUX`, `KITTY_*`, `WT_SESSION` and the like) from whatever started Termpaper. `termpaper -w` / `-W`, which open a window running a command from any shell, are described in the README ("Opening a Window from a Shell").
 
 ### Config Files
 

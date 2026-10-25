@@ -18,6 +18,16 @@ import { dropOldCarries } from './old-carries';
 import { configureWindows } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
 import { log, warnWith } from './log';
+import { spawnTokenToRun } from './spawn-token';
+
+/** The page's session storage, if it may be used (it survives a reload of this window). */
+function pageStorage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
 
 async function main() {
   // The app's page loaded inside a frame (a page navigating itself here) does nothing at all.
@@ -276,6 +286,8 @@ async function main() {
   });
 
   // Tab-drop events from other windows (cross-window tab merging)
+  // This window's session, once made below: a dropped tab makes a termpaper -w window a saved one.
+  let windowSession: WindowSession | null = null;
   const takeDroppedTab = async ({ token, screenX, screenY, sourceLabel }: { token: string; screenX: number; screenY: number; sourceLabel: string }) => {
     // Don't adopt our own drop
     if (sourceLabel === win.label) return;
@@ -302,6 +314,8 @@ async function main() {
       if (!payload) return;
       await emit('tab-drop-accepted', { token });
       tabManager.openCarriedTab(payload, dropIndex);
+      // A termpaper -w window holding a tab from elsewhere is an ordinary, saved window from now on.
+      windowSession?.keep();
     }
   };
   await listen<{
@@ -319,17 +333,22 @@ async function main() {
     tabManager.createTab(event.payload.shell, event.payload.shell ?? 'Terminal').catch(warnWith('tab', 'Could not open a tab:'));
   });
 
-  // What this window opens with: a torn-off tab (claim), a shell from [+] or
-  // a second instance (shell), a saved window at app start (restore), a
-  // preset (preset), a tab template (template), or, for the first window, the last session or a new tab.
+  // What this window opens with: a torn-off tab (claim), a `termpaper -w`/`-W`
+  // request (spawn), a shell from [+] or a second instance (shell), a saved
+  // window at app start (restore), a preset (preset), a tab template
+  // (template), or, for the first window, the last session or a new tab.
   const params = new URLSearchParams(window.location.search);
   const claimToken = params.get('claim');
+  // A termpaper -w/-W window: its request, run on the page's first load only (src/spawn-token.ts).
+  const spawnWindow = params.has('spawn');
+  const spawnToken = spawnTokenToRun(params.get('spawn'), pageStorage());
   const shellParam = params.get('shell');
   const restoreId = params.get('restore');
   const presetName = params.get('preset');
   const templateName = params.get('template');
   // A fresh id until a saved window is restored into this one.
   const session = new WindowSession(tabManager);
+  windowSession = session;
 
   let opened = false;
   try {
@@ -340,6 +359,10 @@ async function main() {
         await win.destroy();
         return;
       }
+    } else if (spawnToken) {
+      // The caller's shell, kept for the tab's later splits; the request itself is the app's (create_session).
+      await tabManager.createTab(shellParam, params.get('shellName') || 'Terminal', { spawn: spawnToken });
+      opened = true;
     } else if (shellParam) {
       await tabManager.createTab(shellParam, params.get('shellName') || shellParam);
       opened = true;
@@ -374,7 +397,8 @@ async function main() {
     const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
     await tabManager.createTab(launchArgs.shell, launchArgs.shell ?? 'Terminal');
   }
-  session.start();
+  // A window opened for a termpaper -w/-W request is not kept for the next start.
+  session.start({ persist: !spawnWindow });
   if (appSuite) {
     // Every window of the run can be read by the suite; the main window runs it.
     const { installProbe, runAppSuite } = await import('./app-test/index');

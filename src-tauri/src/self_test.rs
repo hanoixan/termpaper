@@ -39,10 +39,11 @@ pub fn routes_to_self_test(command: &str, self_test: bool) -> bool {
 /// The run's profile: the one given (`--profile`), or for a self-test run a
 /// new folder under `temp`, so a test run never reads or writes the user's
 /// own settings, sessions, log or WebView2 data. None for a normal launch
-/// without `--profile` (the user's own profile).
+/// without `--profile` (the user's own profile). Absolute, so the channel named after it, and the
+/// TERMPAPER_PROFILE its panes get, are the same from any folder.
 pub fn choose_profile(args: &Args, temp: &Path, stamp: u64) -> Option<PathBuf> {
     if let Some(dir) = &args.profile {
-        return Some(PathBuf::from(dir));
+        return Some(std::path::absolute(dir).unwrap_or_else(|_| PathBuf::from(dir)));
     }
     args.self_test
         .as_ref()
@@ -63,9 +64,10 @@ pub enum ShellEnv {
 /// A pane's shell gets none of the run's own variables: the self-test's TERMPAPER_SELFTEST_* (scenes read
 /// those through `selftest_env`), and the WebView2 data folder when the run set it (`run_set`), in which case
 /// the shell gets the user's own value back, if the user had one (`original`). A folder the user set
-/// themselves, in a run that set none, is theirs and stays.
+/// themselves, in a run that set none, is theirs and stays. Nor does it get Termpaper's pane variables the
+/// app itself was started with (from a pane of another run): the pane sets its own.
 pub fn shell_env(name: &str, run_set: bool, original: Option<&str>) -> ShellEnv {
-    if name.starts_with("TERMPAPER_SELFTEST_") {
+    if name.starts_with("TERMPAPER_SELFTEST_") || crate::spawn::termenv::not_inherited(name) {
         return ShellEnv::Remove;
     }
     if name == WEBVIEW_FOLDER && run_set {
@@ -113,6 +115,18 @@ pub fn set_profile(profile: PathBuf) {
     let _ = ORIGINAL_WEBVIEW_FOLDER.set(std::env::var(WEBVIEW_FOLDER).ok());
     std::env::set_var(WEBVIEW_FOLDER, webview_dir(&profile));
     let _ = PROFILE.set(profile);
+}
+
+static SELF_TEST_RUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This run is a --self-test one (set once, at start).
+pub fn mark_self_test_run() {
+    SELF_TEST_RUN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether this run is a --self-test one.
+pub fn self_test_run() -> bool {
+    SELF_TEST_RUN.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// The run's profile, if it has one (a self-test run always does).
@@ -642,7 +656,9 @@ mod tests {
             profile: Some("P".into()),
             ..run
         };
-        assert_eq!(choose_profile(&given, temp, 7), Some(PathBuf::from("P")));
+        // Made absolute, from the folder the app started in.
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(choose_profile(&given, temp, 7), Some(here.join("P")));
         assert_eq!(choose_profile(&Args::default(), temp, 7), None);
         assert_eq!(
             choose_profile(
@@ -653,7 +669,7 @@ mod tests {
                 temp,
                 7
             ),
-            Some(PathBuf::from("Q"))
+            Some(here.join("Q"))
         );
     }
 
@@ -759,8 +775,17 @@ mod tests {
             shell_env("WEBVIEW2_USER_DATA_FOLDER", true, Some("D:/mine")),
             ShellEnv::Set("D:/mine".into())
         );
-        for name in ["PATH", "PYTHONPATH", "TERMPAPER_PANE_ID"] {
+        for name in ["PATH", "PYTHONPATH", "TERMPAPER"] {
             assert_eq!(shell_env(name, true, None), ShellEnv::Keep, "{name}");
+        }
+        // The pane variables the app was started with (from another run's pane): the pane sets its own.
+        for name in [
+            "TERMPAPER_PANE_ID",
+            "TERMPAPER_WINDOW",
+            "TERMPAPER_PROFILE",
+            "TERMPAPER_RUN",
+        ] {
+            assert_eq!(shell_env(name, false, None), ShellEnv::Remove, "{name}");
         }
     }
 

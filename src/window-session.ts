@@ -113,8 +113,16 @@ export class WindowSession {
 
   constructor(private tabs: TabManager, public id: string = crypto.randomUUID()) {}
 
-  /** Start saving periodically, and save on close (or discard, with no tab left). */
-  start(): void {
+  /** Whether this window is saved for the next start: not one opened for a `termpaper -w`/`-W` request. */
+  private persist = true;
+
+  /**
+   * Start saving periodically, and save on close (or discard, with no tab left). With `persist`
+   * false (a window opened for a `termpaper -w`/`-W` request) nothing is ever saved, so nothing
+   * of it comes back at the next start; its shells still end when it closes.
+   */
+  start(opts: { persist?: boolean } = {}): void {
+    this.persist = opts.persist ?? true;
     // The id is settled now (restored or fresh). Should the app destroy this
     // window itself (its page kept crashing), it drops these files.
     invoke('set_window_session', { windowId: this.id }).catch(warnWith('session', 'set_window_session failed:'));
@@ -129,6 +137,11 @@ export class WindowSession {
   }
 
   private closingDone: Promise<void> | null = null;
+
+  /** Saved from now on: a `termpaper -w` window that took a tab from another window is an ordinary one. */
+  keep(): void {
+    this.persist = true;
+  }
 
   /**
    * Save (stamped with closedAt), then end this window's shells. Nothing is
@@ -168,6 +181,7 @@ export class WindowSession {
   }
 
   private async write(final: boolean): Promise<void> {
+    if (!this.persist) return;
     const { tabs, activeTab } = this.tabs.captureTabs();
     if (tabs.length === 0) return;
     const layout: WindowLayout = { version: 1, id: this.id, bounds: await currentBounds(), activeTab, tabs };

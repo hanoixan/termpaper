@@ -26,6 +26,9 @@ pub struct PtySession {
     pub resized: u64,
     /// The console host its pseudo console runs under (Windows), for the log.
     pub host: Option<crate::conpty_host::HostProcess>,
+    /// Who waits for its exit (a `termpaper -w`/`-W` caller): told when the child exits, or, if
+    /// the session ends with its output never started, told the exit is unknown.
+    pub exit_notice: Option<crate::spawn::server::ExitNotice>,
 }
 
 /// PowerShell prompt wrapper that prefixes each prompt with OSC 9;9 and the
@@ -204,6 +207,7 @@ pub fn spawn(
             owner: Default::default(),
             resized: 0,
             host,
+            exit_notice: None,
         },
         reader,
     ))
