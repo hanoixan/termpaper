@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# The Linux no-session-bus checks, in WSL (WSLg; it opens Termpaper windows for a few seconds each):
+# Termpaper started from an interactive terminal (under `script`) with no D-Bus session bus comes
+# up and logs within seconds and never autolaunches a bus; its pane's shell gets none of the
+# variables it made up; and a second plain launch hands itself to it and exits at once. With a real
+# bus where GLib looks, nothing changes.
+#
+# A `dbus-launch` on PATH that hangs (as the user's did) shows whether GLib's autolaunch ran.
+# Everything runs in a temp HOME (and XDG folders, and a channel folder of its own), so the user's
+# own Termpaper data and running Termpaper are never touched; only the processes it started are
+# stopped.
+#
+# Usage, from Windows: wsl -e bash scripts/check-nobus-wsl.sh <termpaper binary> [scenario...]
+#   scenarios: wslg (no bus, WSLg's XDG_RUNTIME_DIR; also the second launch), no-runtime-dir (no
+#   bus, XDG_RUNTIME_DIR unset: GLib looks in ~/.cache), real-bus (a dbus-daemon at
+#   $XDG_RUNTIME_DIR/bus). All three by default. Exit status 1 if any check failed.
+set -u
+exe=$(readlink -f "${1:?usage: check-nobus-wsl.sh <termpaper binary> [scenario...]}")
+shift
+scenarios=("$@")
+[ ${#scenarios[@]} -eq 0 ] && scenarios=(wslg no-runtime-dir real-bus)
+fail=0
+check() { if eval "$2"; then echo "ok: $1"; else echo "FAILED: $1"; fail=1; fi; }
+
+# Every process under $1, deepest last.
+descendants() { local c; for c in $(pgrep -P "$1"); do echo "$c"; descendants "$c"; done; }
+# The process under $1 running $exe (none: empty).
+app_under() {
+  local p
+  for p in $(descendants "$1"); do
+    [ "$(readlink "/proc/$p/exe" 2>/dev/null)" = "$exe" ] && { echo "$p"; return; }
+  done
+}
+# Stops $1 and everything under it.
+stop_tree() {
+  local all
+  all="$1 $(descendants "$1")"
+  kill $all 2>/dev/null
+  sleep 1
+  kill -9 $all 2>/dev/null
+}
+env_of() { tr '\0' '\n' <"/proc/$1/environ"; }
+
+run() {
+  local scenario=$1
+  echo
+  echo "== $scenario"
+  local T
+  T=$(mktemp -d /tmp/tp-nobus-check-XXXXXX)
+  mkdir -m 700 "$T/run" "$T/xdg" "$T/bin"
+  printf '#!/bin/sh\ntouch "%s/autolaunched"\nexec tail -f "%s/autolaunched"\n' "$T" "$T" >"$T/bin/dbus-launch"
+  chmod +x "$T/bin/dbus-launch"
+  local daemon=
+  (
+    export HOME=$T XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache \
+      XDG_STATE_HOME=$T/state TERMPAPER_RUNTIME_DIR=$T/run SHELL=/bin/bash PATH="$T/bin:$PATH"
+    unset DBUS_SESSION_BUS_ADDRESS NO_AT_BRIDGE
+    case $scenario in
+      no-runtime-dir) unset XDG_RUNTIME_DIR ;;
+      real-bus)
+        export XDG_RUNTIME_DIR=$T/xdg
+        dbus-daemon --session --address="unix:path=$T/xdg/bus" --fork --print-pid >"$T/daemon.pid"
+        ;;
+    esac
+    cd "$T" || exit 2
+    t0=$(date +%s%N)
+    script -qfc "$exe" /dev/null >"$T/script.out" 2>&1 </dev/null &
+    echo $! >"$T/script.pid"
+    for _ in $(seq 1 200); do
+      log=$(find "$T" -name termpaper.log 2>/dev/null | head -1)
+      if [ -n "$log" ] && grep -q "started; log" "$log"; then break; fi
+      sleep 0.1
+    done
+    echo "first log line after $(( ($(date +%s%N) - t0) / 1000000 )) ms"
+    if [ "$scenario" = wslg ] && [ -n "$(app_under "$(cat "$T/script.pid")")" ]; then
+      sleep 1.5
+      s0=$(date +%s%N)
+      timeout 40 "$exe" --shell /bin/sh </dev/null >"$T/second.out" 2>&1
+      echo "$? $(( ($(date +%s%N) - s0) / 1000000 ))" >"$T/second.status"
+      sleep 1
+    fi
+  )
+  local spid app log shell
+  spid=$(cat "$T/script.pid")
+  app=$(app_under "$spid")
+  log=$(find "$T" -name termpaper.log 2>/dev/null | head -1)
+  [ -f "$T/daemon.pid" ] && daemon=$(head -1 "$T/daemon.pid")
+  check "the app logs within 20 s from a tty" '[ -n "$log" ] && grep -q "started; log" "$log"'
+  check "the app runs" '[ -n "$app" ]'
+  check "dbus-launch never ran" '[ ! -e "$T/autolaunched" ]'
+  if [ "$scenario" = real-bus ]; then
+    check "a bus where GLib looks: nothing said, nothing changed" '[ -n "$log" ] && ! grep -q "D-Bus" "$log"'
+  else
+    check "it says it uses no bus" '[ -n "$log" ] && grep -q "no D-Bus session bus: none used" "$log"'
+  fi
+  shell=
+  if [ -n "$app" ]; then
+    for _ in $(seq 1 100); do
+      shell=$(pgrep -P "$app" -x bash | head -1)
+      [ -n "$shell" ] && break
+      sleep 0.1
+    done
+  fi
+  check "a pane's shell started" '[ -n "$shell" ]'
+  if [ -n "$shell" ] && [ "$scenario" != real-bus ]; then
+    check "the pane has no made-up bus address" '! env_of "$shell" | grep -q "^DBUS_SESSION_BUS_ADDRESS="'
+    check "the pane has no NO_AT_BRIDGE" '! env_of "$shell" | grep -q "^NO_AT_BRIDGE="'
+  fi
+  if [ "$scenario" = wslg ]; then
+    local code=1 ms=99999
+    [ -f "$T/second.status" ] && read -r code ms <"$T/second.status"
+    echo "second launch: exit $code after $ms ms"
+    check "the second launch exits 0 at once (under 2 s)" '[ "$code" -eq 0 ] && [ "$ms" -lt 2000 ]'
+    check "the app took it" 'grep -q "a launch handed over: 2 argument(s)" "$log"'
+    check "one app still" '[ "$(for p in $(descendants "$spid"); do readlink "/proc/$p/exe"; done | grep -cx "$exe")" -eq 1 ]'
+    check "the second launch said nothing" '[ ! -s "$T/second.out" ]'
+  fi
+  echo "--- log"
+  cat "$log" 2>/dev/null
+  stop_tree "$spid"
+  [ -n "$daemon" ] && stop_tree "$daemon"
+  if [ -e "$T/autolaunched" ]; then pkill -f "$T/autolaunched" 2>/dev/null; fi
+  if [ -d "$T" ] && [ "${T#/tmp/tp-nobus-check-}" != "$T" ]; then rm -rf "$T"; fi
+}
+
+for s in "${scenarios[@]}"; do run "$s"; done
+echo
+if [ "$fail" -ne 0 ]; then echo "some checks failed"; exit 1; fi
+echo "all checks passed"

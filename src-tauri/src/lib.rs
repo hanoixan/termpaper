@@ -583,8 +583,29 @@ fn read_spawn_behavior(app: &tauri::AppHandle) -> String {
     "newWindow".to_string()
 }
 
+/// Second launches, one at a time: each comes on a connection of its own, and two must not both
+/// open the main window of a run -w/-W started (`becomes_ordinary`).
+static LAUNCHES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A new window's label for a second launch: one of its own, however many come at once.
+fn launch_label() -> String {
+    format!(
+        "termpaper-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    )
+}
+
+/// A second launch's window's page: with its `--shell`, as one query value.
+fn launch_url(shell: Option<&str>) -> String {
+    match shell {
+        Some(shell) => format!("index.html?{}", spawn::app::query(&[("shell", shell)])),
+        None => "index.html".to_string(),
+    }
+}
+
 /// A second launch, handed over (`spawn::instance`): a new tab or a new window, per spawnBehavior.
 fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) {
+    let _one_at_a_time = session::lock(&LAUNCHES);
     let parsed = Args::parse_line(&args).unwrap_or_default();
     // An app -w/-W started as this one started: its request comes over the channel.
     if parsed.spawn_server {
@@ -610,48 +631,73 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
         }
         _ => {
             // "newWindow" (default)
-            let label = format!(
-                "termpaper-{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis()
-            );
-            let mut url = "index.html".to_string();
-            if let Some(ref shell) = parsed.shell {
-                url = format!("index.html?shell={}", shell);
+            let url = launch_url(parsed.shell.as_deref());
+            if let Err(e) = open_window(app, &launch_label(), url, None, true) {
+                applog::log(&format!("a launch handed over opened no window: {e}"));
             }
-            let _ = open_window(app, &label, url, None, true);
+        }
+    }
+}
+
+/// The app's identifier (tauri.conf.json), which names its folders.
+const IDENTIFIER: &str = "com.termpaper.app";
+
+/// The app's log folder as Tauri names it (`app_log_dir`), for a process that builds no Tauri app
+/// (a launch handing itself over).
+fn log_dir_early() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let absolute = |v: Option<std::ffi::OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
+    let home = || absolute(std::env::var_os("HOME"));
+    if cfg!(target_os = "macos") {
+        return Some(home()?.join("Library/Logs").join(IDENTIFIER));
+    }
+    let data = if cfg!(windows) {
+        absolute(std::env::var_os("LOCALAPPDATA"))?
+    } else {
+        absolute(std::env::var_os("XDG_DATA_HOME"))
+            .or_else(|| Some(home()?.join(".local/share")))?
+    };
+    Some(data.join(IDENTIFIER).join("logs"))
+}
+
+/// Says `message` where the launch's caller sees it, and in the app's log (a launch from a desktop
+/// launcher has no one to read stderr).
+fn say_and_log(message: &str) {
+    spawn::client::say(&format!("termpaper: {message}"));
+    if let Some(dir) = log_dir_early() {
+        if applog::init(&dir).is_ok() {
+            applog::log(&format!("a launch could not hand itself over: {message}"));
         }
     }
 }
 
 /// Claims the user's channel for this launch (`spawn::instance`): the listener, if this run is the
-/// app; None if the channel cannot be had (this run is an app that hears no later launch). With an
-/// app already listening, the process ends here: a plain launch hands its arguments and folder to
-/// it, and a run -w/-W started (`--spawn-server`) just goes (its caller finds that app).
-fn claim_or_hand_over(args: &Args) -> Option<spawn::channel::Listener> {
+/// app; else why not (this run is then an app that hears no later launch). With an app already
+/// listening, the process ends here: a plain launch hands its arguments and folder to it, and a
+/// run -w/-W started (`--spawn-server`) just goes (its caller finds that app).
+fn claim_or_hand_over(args: &Args) -> Result<spawn::channel::Listener, String> {
     use spawn::instance::{self, Claim};
-    let channel = spawn::channel::channel(None).ok()?;
+    let channel = spawn::channel::channel(None).map_err(|e| format!("no channel: {e}"))?;
     match instance::claim(&channel, instance::PATIENCE) {
-        Claim::Listen(listener) => Some(listener),
-        Claim::Neither(_) => None,
+        Claim::Listen(listener) => Ok(listener),
+        Claim::Neither(e) => Err(format!("{}: {e}", channel.address.display())),
         Claim::Running(_) if args.spawn_server => std::process::exit(0),
         Claim::Running(conn) => {
             // The new window is the user's to see: the app may take the foreground (Windows).
             #[cfg(windows)]
             spawn::client::allow_foreground(conn.peer);
-            // An app that takes the launch but never answers does not keep this one.
+            // An app that takes the launch but never answers does not keep this one; one still
+            // starting (it serves from its setup) has as long as a -w caller gives it.
             std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_secs(10));
-                spawn::client::say("termpaper: the running Termpaper did not answer");
+                std::thread::sleep(spawn::client::START_WAIT);
+                say_and_log("the running Termpaper did not answer");
                 std::process::exit(1);
             });
             let (line, cwd) = instance::this_launch();
             match instance::forward(conn, line, cwd) {
                 Ok(()) => std::process::exit(0),
                 Err(e) => {
-                    spawn::client::say(&format!("termpaper: {e}"));
+                    say_and_log(&e);
                     std::process::exit(1);
                 }
             }
@@ -861,7 +907,7 @@ pub fn run() {
     // user's running Termpaper (which would open a window there, focused) nor hears from later
     // launches: it listens on its profile's channel, at setup.
     let claimed = if self_test::profile().is_none() {
-        claim_or_hand_over(&launch_args)
+        Some(claim_or_hand_over(&launch_args))
     } else {
         None
     };
@@ -948,10 +994,18 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             if !no_bus.is_empty() {
                 let set: Vec<String> = no_bus.iter().map(|(k, v)| format!("{k}={v}")).collect();
-                applog::log(&format!(
-                    "no D-Bus session bus: none used ({}; panes get neither)",
-                    set.join(", ")
-                ));
+                let dead = no_bus.iter().any(|(_, v)| v == sessionbus::NO_BUS_ADDRESS);
+                applog::log(&if dead {
+                    format!(
+                        "no D-Bus session bus: none used ({}; panes get neither)",
+                        set.join(", ")
+                    )
+                } else {
+                    format!(
+                        "D-Bus session bus: systemd's, where GLib does not look ({})",
+                        set.join(", ")
+                    )
+                });
             }
             // A self-test run never activates a window of its own (setup runs on the UI thread).
             #[cfg(windows)]
@@ -959,6 +1013,14 @@ pub fn run() {
                 self_test::refuse_activation();
             }
             // termpaper -w / -W reach this run here (the profile's channel, else the user's).
+            let claimed = match claimed {
+                Some(Ok(listener)) => Some(listener),
+                Some(Err(why)) => {
+                    applog::log(&format!("spawn: this run hears no later launch: {why}"));
+                    None
+                }
+                None => None,
+            };
             spawn::app::listen(app.handle(), claimed);
             // Started by -w/-W with no Termpaper running: only the window asked for opens, and with
             // none open after a while (the request went wrong), the app goes.
@@ -1048,6 +1110,38 @@ pub fn run() {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn each_launchs_window_has_a_label_of_its_own() {
+        let labels: std::collections::HashSet<String> = (0..1000).map(|_| launch_label()).collect();
+        assert_eq!(labels.len(), 1000);
+        assert!(labels.iter().all(|l| l.starts_with("termpaper-")));
+    }
+
+    #[test]
+    fn a_launchs_shell_is_one_query_value() {
+        assert_eq!(launch_url(None), "index.html");
+        assert_eq!(
+            launch_url(Some("/bin/zsh")),
+            "index.html?shell=%2Fbin%2Fzsh"
+        );
+        assert_eq!(
+            launch_url(Some("x&spawn=1")),
+            "index.html?shell=x%26spawn%3D1",
+            "no parameter of its own"
+        );
+    }
+
+    #[test]
+    fn the_log_folder_is_tauris() {
+        // The forwarding launch writes the app's log before any Tauri exists (`log_dir_early`).
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["identifier"], IDENTIFIER);
+        let dir = log_dir_early().unwrap();
+        assert!(dir.is_absolute());
+        assert!(dir.to_string_lossy().contains(IDENTIFIER), "{dir:?}");
+    }
 
     fn report_path(name: &str) -> std::path::PathBuf {
         let path =

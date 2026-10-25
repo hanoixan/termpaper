@@ -141,9 +141,14 @@ mod tests {
         ch.remove();
     }
 
-    /// `n` launches at once on `ch`: how many listened (the one that does serves at once), how
-    /// many found it, and what else happened.
-    fn launches_at_once(ch: &Channel, n: usize) -> (usize, usize, Vec<String>) {
+    /// `n` launches at once on `ch`: how many listened (the one that does serves `serve_after`
+    /// later, as the app serves from its setup), how many found it and handed their launch over,
+    /// and what else happened.
+    fn launches_at_once(
+        ch: &Channel,
+        n: usize,
+        serve_after: Duration,
+    ) -> (usize, usize, Vec<String>) {
         let barrier = Arc::new(Barrier::new(n));
         let app = Arc::new(App::default());
         let claims: Vec<_> = (0..n)
@@ -153,10 +158,13 @@ mod tests {
                     barrier.wait();
                     match claim(&ch, PATIENCE) {
                         Claim::Listen(listener) => {
+                            std::thread::sleep(serve_after);
                             server::serve(listener, app);
                             Ok(true)
                         }
-                        Claim::Running(_) => Ok(false),
+                        Claim::Running(conn) => {
+                            forward(conn, vec!["termpaper".into()], "/".into()).map(|()| false)
+                        }
                         other => Err(format!("{other:?}")),
                     }
                 })
@@ -170,13 +178,30 @@ mod tests {
                 Err(e) => other.push(e),
             }
         }
+        assert_eq!(
+            wait_for(&app, found).len(),
+            found,
+            "each launch handed over"
+        );
         (listened, found, other)
     }
 
     #[test]
     fn of_launches_at_once_one_listens_and_the_others_find_it() {
         let ch = test_channel("race");
-        assert_eq!(launches_at_once(&ch, 8), (1, 7, Vec::new()));
+        assert_eq!(launches_at_once(&ch, 8, Duration::ZERO), (1, 7, Vec::new()));
+        ch.remove();
+    }
+
+    #[test]
+    fn launches_while_the_first_is_still_starting_wait_for_it() {
+        // More than one waits on the channel while the app has not served yet (Windows: an
+        // instance each), and none gives up.
+        let ch = test_channel("slow-race");
+        assert_eq!(
+            launches_at_once(&ch, 6, Duration::from_millis(1500)),
+            (1, 5, Vec::new())
+        );
         ch.remove();
     }
 
@@ -187,7 +212,7 @@ mod tests {
             let ch = test_channel(&format!("stale-race-{round}"));
             drop(Listener::bind(&ch).unwrap());
             assert_eq!(
-                launches_at_once(&ch, 8),
+                launches_at_once(&ch, 8, Duration::ZERO),
                 (1, 7, Vec::new()),
                 "round {round}"
             );

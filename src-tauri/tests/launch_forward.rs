@@ -3,6 +3,11 @@
 //! listens on the user's channel, hands that app its arguments and folder and exits at once; one
 //! that `-w`/`-W` started (`--spawn-server`) just exits. (Windows names its pipe for the user, so a
 //! test there would reach the user's own Termpaper.)
+//!
+//! Should a launch ever not find the test's app, it becomes an app itself: so it gets no display
+//! (on Linux GTK then fails at once, opening no window) and HOME and every XDG folder in the test's
+//! own folder, never the user's settings or sessions. macOS has no display variable to take away:
+//! there such a launch would open a window (of a scratch HOME) until the test stops it.
 #![cfg(unix)]
 
 use std::path::PathBuf;
@@ -52,6 +57,14 @@ impl Running {
             .current_dir(cwd)
             .env(channel::RUNTIME_DIR, &self.runtime)
             .env("HOME", &self.runtime)
+            .env("XDG_CONFIG_HOME", self.runtime.join("config"))
+            .env("XDG_DATA_HOME", self.runtime.join("data"))
+            .env("XDG_CACHE_HOME", self.runtime.join("cache"))
+            .env("XDG_STATE_HOME", self.runtime.join("state"))
+            .env("XDG_RUNTIME_DIR", self.runtime.join("xdg"))
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .spawn()
@@ -81,7 +94,9 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         channel::channel_in(&self.runtime, None).remove();
-        let _ = std::fs::remove_dir(&self.runtime);
+        if self.runtime.starts_with(std::env::temp_dir()) {
+            let _ = std::fs::remove_dir_all(&self.runtime);
+        }
     }
 }
 

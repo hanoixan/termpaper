@@ -33,8 +33,8 @@ pub const EXIT_CANCELLED: i32 = 130;
 /// Set (to anything but empty), a caller that finds no Termpaper running starts none: it fails.
 pub const NO_START: &str = "TERMPAPER_SPAWN_NO_START";
 
-/// How long a started app has to start listening.
-const START_WAIT: Duration = Duration::from_secs(30);
+/// How long a started app has to start listening (and a starting app to answer a launch).
+pub const START_WAIT: Duration = Duration::from_secs(30);
 
 /// How long the channel is still tried after the started app exited (handing its launch over).
 const HANDED_OVER: Duration = Duration::from_secs(10);
