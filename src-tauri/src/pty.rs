@@ -47,6 +47,11 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
 /// (OSC 9;9): `cygpath -w` under Git Bash, `wslpath -w` under WSL.
 const BASH_CWD_REPORT: &str = r#"printf "\e]9;9;%s\e\\" "$( { PATH=$PATH:/usr/bin; command -v cygpath >/dev/null && cygpath -w "$PWD"; } || wslpath -w "$PWD")""#;
 
+/// bash `PROMPT_COMMAND` on Linux and macOS: the working directory as OSC 7
+/// (`file://host/path`), `%` and spaces percent-encoded. There is no Windows
+/// path to make, so neither cygpath nor wslpath (which exist only on Windows).
+const BASH_CWD_REPORT_POSIX: &str = r#"__termpaper_cwd=${PWD//%/%25}; printf "\e]7;file://%s%s\e\\" "${HOSTNAME:-}" "${__termpaper_cwd// /%20}"; unset __termpaper_cwd"#;
+
 /// Arguments and environment variables that make cmd, PowerShell and bash
 /// report their working directory (OSC 9;9) at every prompt, which none does
 /// by default. `prompt_env` is the inherited `PROMPT` variable. bash gets
@@ -66,6 +71,18 @@ pub fn cwd_report_setup(
 }
 
 pub fn cwd_report_setup_with(
+    shell: &str,
+    prompt_env: Option<&str>,
+    prompt_command: Option<&str>,
+    wslenv: Option<&str>,
+) -> (Vec<String>, Vec<(String, String)>) {
+    cwd_report_setup_on(cfg!(windows), shell, prompt_env, prompt_command, wslenv)
+}
+
+/// `cwd_report_setup_with` for a host that is (`windows`) or is not Windows: bash on
+/// Windows (Git Bash, WSL) reports a Windows path, elsewhere OSC 7.
+fn cwd_report_setup_on(
+    windows: bool,
     shell: &str,
     prompt_env: Option<&str>,
     prompt_command: Option<&str>,
@@ -100,6 +117,18 @@ pub fn cwd_report_setup_with(
                 ],
                 Vec::new(),
             )
+        }
+        "bash" if !windows => {
+            let inherited = prompt_command.unwrap_or("");
+            if inherited.contains("]7;") || inherited.contains("]9;9;") {
+                return (Vec::new(), Vec::new());
+            }
+            let command = if inherited.is_empty() {
+                BASH_CWD_REPORT_POSIX.to_string()
+            } else {
+                format!("{BASH_CWD_REPORT_POSIX};{inherited}")
+            };
+            (Vec::new(), vec![("PROMPT_COMMAND".to_string(), command)])
         }
         "bash" => {
             let inherited = prompt_command.unwrap_or("");
@@ -653,9 +682,8 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(windows), ignore = "Windows paths, which are not paths elsewhere")]
-    fn bash_reports_cwd() {
-        let (args, env) = cwd_report_setup_with("bash.exe", None, None, None);
+    fn bash_reports_cwd_on_windows() {
+        let (args, env) = cwd_report_setup_on(true, "bash.exe", None, None, None);
         assert!(args.is_empty());
         let pc = env_of(&env, "PROMPT_COMMAND").expect("PROMPT_COMMAND");
         assert!(pc.contains("]9;9;"), "{pc}");
@@ -664,9 +692,68 @@ mod tests {
         assert!(!pc.ends_with(';'), "{pc}");
         assert_eq!(env_of(&env, "WSLENV").as_deref(), Some("PROMPT_COMMAND"));
         // Also picked by full path and for the Git Bash launcher name.
-        let (_, env) =
-            cwd_report_setup_with(r"C:\Program Files\Git\usr\bin\bash.exe", None, None, None);
+        let (_, env) = cwd_report_setup_on(
+            true,
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+            None,
+            None,
+            None,
+        );
         assert!(env_of(&env, "PROMPT_COMMAND").is_some());
+    }
+
+    #[test]
+    fn bash_reports_cwd_as_osc7_elsewhere_and_never_runs_wslpath() {
+        let (args, env) = cwd_report_setup_on(false, "/bin/bash", None, None, Some("X"));
+        assert!(args.is_empty());
+        let pc = env_of(&env, "PROMPT_COMMAND").expect("PROMPT_COMMAND");
+        assert!(pc.contains("]7;file://"), "{pc}");
+        assert!(!pc.contains("wslpath") && !pc.contains("cygpath"), "{pc}");
+        assert!(!pc.contains("]9;9;"), "{pc}");
+        assert!(env_of(&env, "WSLENV").is_none(), "{env:?}");
+        // An inherited one runs after it; one already reporting is left alone.
+        let (_, env) = cwd_report_setup_on(false, "/bin/bash", None, Some("history -a"), None);
+        assert!(env_of(&env, "PROMPT_COMMAND")
+            .unwrap()
+            .ends_with(";history -a"));
+        let (_, env) = cwd_report_setup_on(
+            false,
+            "/bin/bash",
+            None,
+            Some(r#"printf "\e]7;file://h/x\e\\""#),
+            None,
+        );
+        assert!(env.is_empty());
+    }
+
+    /// The POSIX report, run by a real bash, prints the OSC 7 the frontend reads,
+    /// percent-encoding `%` and spaces, and leaves no variable behind.
+    #[test]
+    #[cfg(unix)]
+    fn the_posix_bash_report_prints_osc7() {
+        let dir = std::env::temp_dir().join(format!("tp cwd %{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = std::process::Command::new("bash")
+            .arg("--norc")
+            .arg("-c")
+            .arg(format!(
+                "{BASH_CWD_REPORT_POSIX}; echo; echo \"left=${{__termpaper_cwd-unset}}\""
+            ))
+            .current_dir(&dir)
+            .env("HOSTNAME", "box")
+            .output()
+            .expect("bash");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let encoded = dir
+            .to_string_lossy()
+            .replace('%', "%25")
+            .replace(' ', "%20");
+        assert!(
+            text.starts_with(&format!("\x1b]7;file://box{encoded}\x1b\\")),
+            "{text:?}"
+        );
+        assert!(text.contains("left=unset"), "{text:?}");
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]
