@@ -95,6 +95,9 @@ export async function paneSettings(ctx: Ctx): Promise<SceneResult> {
       const old = pane();
       const warning = await choose(POWERSHELL);
       c.ok(/running programs/i.test(warning.textContent ?? '') && /history is cleared/i.test(warning.textContent ?? ''), `the warning says: ${warning.textContent}`);
+      // The starting folder and initial command set go to the new shell: named, with what to do.
+      const carried = warning.querySelector('.pane-config-confirm-carried')?.textContent ?? '';
+      c.ok(carried.includes(`starting folder (${folder}) and initial command (echo TPSTART)`) && /clear them first/.test(carried), `the warning of what the new shell is given says: ${carried}`);
       await press(warning, 'Switch');
       const made = await replaced(old, 'PowerShell');
       c.ok(made.shellPath === POWERSHELL && made.paneId === old.paneId, `the pane runs ${made.shellPath} as ${made.paneId}`);

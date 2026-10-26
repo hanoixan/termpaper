@@ -112,6 +112,36 @@ describe('Pane settings', () => {
     expect(leaf.initialCommand).toBe('dir');
   });
 
+  it('warns, at a switch, that the starting folder and initial command set go to the new shell', async () => {
+    const cases: [string | null, string | null, string | null][] = [
+      ['C:\\x', 'npm run dev', 'This pane\'s starting folder (C:\\x) and initial command (npm run dev) will be used by the new shell'],
+      ['C:\\x', null, 'This pane\'s starting folder (C:\\x) will be used by the new shell'],
+      [null, 'npm run dev', 'This pane\'s initial command (npm run dev) will be used by the new shell'],
+      [null, null, null],
+    ];
+    for (const [startCwd, initialCommand, said] of cases) {
+      document.body.replaceChildren();
+      await openPaneConfig({ ...pane(), startCwd, initialCommand }, { restart: vi.fn(async () => ({})) });
+      const warning = await choose('PowerShell');
+      const text = warning.querySelector('.pane-config-confirm-text')!.textContent!;
+      // The warning of before stays.
+      expect(text).toMatch(/^Running programs in this pane end, and its history is cleared\./);
+      const extra = warning.querySelector('.pane-config-confirm-carried');
+      if (said === null) {
+        expect(extra).toBeNull();
+      } else {
+        expect(extra!.textContent).toContain(said);
+        expect(extra!.textContent).toMatch(/clear (it|them) first/);
+      }
+    }
+  });
+
+  it('does not warn of them at a restart of the pane\'s own shell', async () => {
+    await openPaneConfig({ ...pane(), startCwd: 'C:\\x', initialCommand: 'dir' }, { restart: vi.fn(async () => ({})) });
+    const warning = await choose('Command Prompt');
+    expect(warning.querySelector('.pane-config-confirm-carried')).toBeNull();
+  });
+
   it('refocuses the pane when its shell could not be switched', async () => {
     const leaf = pane();
     await openPaneConfig(leaf, { restart: vi.fn(async () => null) });

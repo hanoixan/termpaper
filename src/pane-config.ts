@@ -32,10 +32,25 @@ interface PaneConfigActions {
 }
 
 /**
- * The warning before the pane's shell is replaced, in `panel`: `confirm` to go on, Cancel (or Esc) to
- * leave the shell as it is. Resolves with the answer.
+ * What a switch carries to the new shell, said in its warning: the pane's starting folder and initial
+ * command, those set (null when neither is: no more is said).
  */
-function askToReplace(panel: HTMLElement, title: string, text: string, confirm: string): Promise<boolean> {
+function carriedWarning(startCwd: string | null, initialCommand: string | null): string | null {
+  const parts = [
+    ...(startCwd ? [`starting folder (${startCwd})`] : []),
+    ...(initialCommand ? [`initial command (${initialCommand})`] : []),
+  ];
+  if (parts.length === 0) return null;
+  const them = parts.length > 1 ? 'them' : 'it';
+  return `This pane's ${parts.join(' and ')} will be used by the new shell, which may not understand ${them} as the old one did: clear ${them} first if ${them === 'them' ? 'they are' : 'it is'} not meant for it.`;
+}
+
+/**
+ * The warning before the pane's shell is replaced, in `panel`: `confirm` to go on, Cancel (or Esc) to
+ * leave the shell as it is; `carried`, what the new shell is given too (`carriedWarning`). Resolves
+ * with the answer.
+ */
+function askToReplace(panel: HTMLElement, title: string, text: string, confirm: string, carried: string | null = null): Promise<boolean> {
   return new Promise((resolve) => {
     const box = document.createElement('div');
     box.className = 'pane-config-confirm';
@@ -46,6 +61,7 @@ function askToReplace(panel: HTMLElement, title: string, text: string, confirm: 
     const body = document.createElement('div');
     body.className = 'pane-config-confirm-text';
     body.textContent = text;
+    const more = carried === null ? [] : [Object.assign(document.createElement('div'), { className: 'pane-config-confirm-text pane-config-confirm-carried', textContent: carried })];
     const buttons = document.createElement('div');
     buttons.className = 'pane-config-confirm-buttons';
     const yes = document.createElement('button');
@@ -57,7 +73,7 @@ function askToReplace(panel: HTMLElement, title: string, text: string, confirm: 
     no.className = 'pane-config-button';
     no.textContent = 'Cancel';
     buttons.append(yes, no);
-    box.append(heading, body, buttons);
+    box.append(heading, body, ...more, buttons);
     const answer = (go: boolean) => {
       box.remove();
       resolve(go);
@@ -146,7 +162,8 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     const same = was !== undefined && choice.path === was.path;
     const go = same
       ? await askToReplace(panel, `Restart ${choice.name}?`, 'Running programs in this pane end. Its history is kept.', 'Restart')
-      : await askToReplace(panel, `Switch to ${choice.name}?`, 'Running programs in this pane end, and its history is cleared.', 'Switch');
+      : await askToReplace(panel, `Switch to ${choice.name}?`, 'Running programs in this pane end, and its history is cleared.', 'Switch',
+        carriedWarning(leaf.startCwd, leaf.initialCommand));
     if (!go || open !== panel) {
       shell.focus();
       return;
