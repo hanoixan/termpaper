@@ -643,13 +643,28 @@ mod tests {
     fn a_pane_starts_in_its_folder_with_tilde_for_home_and_the_default_for_none() {
         let home = Path::new("/home/me");
         let any = |_: &Path| true;
-        assert_eq!(start_dir("/srv/x", Some(home), any), Some(PathBuf::from("/srv/x")));
+        assert_eq!(
+            start_dir("/srv/x", Some(home), any),
+            Some(PathBuf::from("/srv/x"))
+        );
         assert_eq!(start_dir("~", Some(home), any), Some(home.to_path_buf()));
-        assert_eq!(start_dir("~/code", Some(home), any), Some(home.join("code")));
-        assert_eq!(start_dir("~\\code", Some(home), any), Some(home.join("code")));
-        assert_eq!(start_dir(" ~/code ", Some(home), any), Some(home.join("code")));
+        assert_eq!(
+            start_dir("~/code", Some(home), any),
+            Some(home.join("code"))
+        );
+        assert_eq!(
+            start_dir("~\\code", Some(home), any),
+            Some(home.join("code"))
+        );
+        assert_eq!(
+            start_dir(" ~/code ", Some(home), any),
+            Some(home.join("code"))
+        );
         // `~user` is not expanded; no home, no folder; a folder that is not one gives the default.
-        assert_eq!(start_dir("~other", Some(home), any), Some(PathBuf::from("~other")));
+        assert_eq!(
+            start_dir("~other", Some(home), any),
+            Some(PathBuf::from("~other"))
+        );
         assert_eq!(start_dir("~/code", None, any), None);
         assert_eq!(start_dir("/gone", Some(home), |_| false), None);
         assert_eq!(start_dir("", Some(home), any), None);
@@ -793,8 +808,16 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout);
         let calls = String::from_utf8_lossy(&out.stderr).matches("call").count();
         assert_eq!(calls, 2, "wslpath ran {calls} times: {text:?}");
-        assert_eq!(text.matches("\x1b]9;9;C:\\at/\x1b\\").count(), 3, "{text:?}");
-        assert_eq!(text.matches("\x1b]9;9;C:\\at/tmp\x1b\\").count(), 2, "{text:?}");
+        assert_eq!(
+            text.matches("\x1b]9;9;C:\\at/\x1b\\").count(),
+            3,
+            "{text:?}"
+        );
+        assert_eq!(
+            text.matches("\x1b]9;9;C:\\at/tmp\x1b\\").count(),
+            2,
+            "{text:?}"
+        );
     }
 
     /// The POSIX report, run by a real bash, prints the OSC 7 the frontend reads,
