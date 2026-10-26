@@ -33,6 +33,55 @@ pub fn pane_variables(pane_id: Option<String>, window: &str) -> Vec<(String, Str
     env
 }
 
+/// The terminal's launches (`detach`, by id) that are up, for each that waits (`ToApp::Ready`):
+/// the one that started this app, once its first window is open (`up`); each handed over to it,
+/// once it took it.
+pub struct Gate {
+    up: Mutex<Vec<String>>,
+    changed: std::sync::Condvar,
+}
+
+impl Gate {
+    pub const fn new() -> Gate {
+        Gate {
+            up: Mutex::new(Vec::new()),
+            changed: std::sync::Condvar::new(),
+        }
+    }
+
+    /// Launch `id` is up.
+    pub fn mark(&self, id: &str) {
+        crate::session::lock(&self.up).push(id.to_string());
+        self.changed.notify_all();
+    }
+
+    /// Waits up to `wait` for launch `id` to be up: whether it is.
+    pub fn wait(&self, id: &str, wait: std::time::Duration) -> bool {
+        let up = crate::session::lock(&self.up);
+        let (up, _) = self
+            .changed
+            .wait_timeout_while(up, wait, |up| !up.iter().any(|u| u == id))
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        up.iter().any(|u| u == id)
+    }
+}
+
+impl Default for Gate {
+    fn default() -> Gate {
+        Gate::new()
+    }
+}
+
+/// This app's.
+pub static READY: Gate = Gate::new();
+
+/// The app is up, its first window open: the terminal's launch that started it, if one did, may go.
+pub fn up() {
+    if let Some(id) = crate::spawn::detach::own_mark() {
+        READY.mark(id);
+    }
+}
+
 /// Where a request's pane is: its window has not taken it yet, its process is starting, it runs
 /// (in this session), or the caller cancelled it before it ran.
 #[derive(Debug, Clone, PartialEq)]
@@ -179,13 +228,31 @@ pub fn scripts(app: &tauri::AppHandle) -> Option<launch::Scripts> {
     }
 }
 
-/// Listens on this run's channel (the profile's, else the user's), answering with windows.
-pub fn listen(app: &tauri::AppHandle) {
-    let channel = match crate::spawn::channel::channel(crate::self_test::profile()) {
+/// Listens on this run's channel (the profile's, else the user's), answering with windows; and
+/// with `claimed`, the listener the launch took the launch channel with (`instance::claim`): on
+/// Linux and macOS that is the user's channel itself, on Windows a pipe of the logon session's,
+/// beside the user's (`channel::launch_channel`).
+pub fn listen(app: &tauri::AppHandle, claimed: Option<crate::spawn::channel::Listener>) {
+    use crate::spawn::channel;
+    let channel = match channel::channel(crate::self_test::profile()) {
         Ok(c) => c,
         Err(e) => return crate::applog::log(&format!("spawn: no channel: {e}")),
     };
-    match crate::spawn::channel::Listener::bind(&channel) {
+    let spawner: Arc<AppSpawner> = Arc::new(AppSpawner { app: app.clone() });
+    let mut claimed = claimed;
+    if let Some(launches) = channel::launch_channel()
+        .ok()
+        .filter(|c| c.address != channel.address)
+    {
+        if let Some(listener) = claimed.take() {
+            crate::applog::log(&format!(
+                "spawn: listening for launches on {}",
+                launches.address.display()
+            ));
+            crate::spawn::server::serve(listener, spawner.clone());
+        }
+    }
+    match claimed.map_or_else(|| channel::Listener::bind(&channel), Ok) {
         Ok(listener) => {
             crate::applog::log(&format!(
                 "spawn: listening on {}",
@@ -196,7 +263,7 @@ pub fn listen(app: &tauri::AppHandle) {
             std::thread::spawn(move || {
                 scripts(&handle);
             });
-            crate::spawn::server::serve(listener, Arc::new(AppSpawner { app: app.clone() }));
+            crate::spawn::server::serve(listener, spawner);
         }
         Err(e) => crate::applog::log(&format!(
             "spawn: not listening on {}: {e}",
@@ -251,6 +318,26 @@ struct AppSpawner {
 }
 
 impl Spawner for AppSpawner {
+    fn ready(&self, id: &str) -> Result<(), String> {
+        if READY.wait(id, crate::spawn::client::START_WAIT) {
+            Ok(())
+        } else {
+            Err("its window did not open within 30 s".into())
+        }
+    }
+
+    fn accepted(&self, id: &str) {
+        READY.mark(id);
+    }
+
+    fn launch(&self, args: Vec<String>, cwd: String) {
+        crate::applog::log(&format!(
+            "a launch handed over: {} argument(s)",
+            args.len().saturating_sub(1)
+        ));
+        crate::handle_new_instance(&self.app, args, cwd);
+    }
+
     fn spawn(&self, request: Request, exit: ExitNotice) -> Result<Spawned, String> {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let label = format!("termpaper-spawn-{}", &id[..12]);
@@ -576,6 +663,23 @@ mod tests {
             phase: Arc::new(Mutex::new(Phase::Waiting)),
             window: window.into(),
         }
+    }
+
+    #[test]
+    fn each_launch_waits_for_its_own_to_be_up() {
+        let gate = Arc::new(Gate::new());
+        assert!(!gate.wait("a", std::time::Duration::from_millis(50)));
+        let g = gate.clone();
+        let waiter = std::thread::spawn(move || g.wait("a", std::time::Duration::from_secs(5)));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        gate.mark("b");
+        assert!(
+            !gate.wait("a", std::time::Duration::from_millis(50)),
+            "another's"
+        );
+        gate.mark("a");
+        assert!(waiter.join().unwrap());
+        assert!(gate.wait("a", std::time::Duration::ZERO), "and stays up");
     }
 
     #[test]

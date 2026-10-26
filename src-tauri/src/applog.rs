@@ -1,6 +1,6 @@
 //! The app's log file, `termpaper.log` in the app's log folder
-//! (`%LOCALAPPDATA%\com.termpaper.app\logs` on Windows). Lines also go to
-//! stderr, which a release build on Windows does not have.
+//! (`%LOCALAPPDATA%\com.termpaper.app\logs` on Windows): the only place the
+//! log goes, on every platform and in every build (never stderr).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -43,17 +43,34 @@ pub fn recovered<G>(poisoned: PoisonError<G>) -> G {
 /// Opens `dir/termpaper.log` for appending, after moving it aside if it has
 /// grown past `MAX_LOG_BYTES`. Returns the log's path.
 pub fn init(dir: &Path) -> std::io::Result<PathBuf> {
+    let (path, file) = open(dir, true)?;
+    *lock_log() = Some(file);
+    Ok(path)
+}
+
+/// Opens `dir/termpaper.log` for appending, never moving it aside: for a process
+/// writing to the log of an app that runs (the app keeps writing to the file it
+/// opened, which a move would take away). Returns the log's path.
+pub fn join(dir: &Path) -> std::io::Result<PathBuf> {
+    let (path, file) = open(dir, false)?;
+    *lock_log() = Some(file);
+    Ok(path)
+}
+
+/// The log in `dir`, opened for appending, moved aside first if `rotate` and it
+/// has grown past `MAX_LOG_BYTES`.
+fn open(dir: &Path, rotate: bool) -> std::io::Result<(PathBuf, File)> {
     fs::create_dir_all(dir)?;
     let path = dir.join("termpaper.log");
-    if fs::metadata(&path)
-        .map(|m| m.len() > MAX_LOG_BYTES)
-        .unwrap_or(false)
+    if rotate
+        && fs::metadata(&path)
+            .map(|m| m.len() > MAX_LOG_BYTES)
+            .unwrap_or(false)
     {
         let _ = fs::rename(&path, dir.join("termpaper.log.old"));
     }
     let file = OpenOptions::new().create(true).append(true).open(&path)?;
-    *lock_log() = Some(file);
-    Ok(path)
+    Ok((path, file))
 }
 
 /// Writes one line, prefixed with the UTC time and the process id.
@@ -75,7 +92,7 @@ fn lock_log() -> std::sync::MutexGuard<'static, Option<File>> {
     file
 }
 
-/// `message` as a line of the log, to stderr and the file (if open).
+/// `message` as a line of the log, to the file (if open).
 fn write_line(file: &mut Option<File>, message: &str) {
     let line = format!(
         "{} [{}] {}\n",
@@ -83,7 +100,6 @@ fn write_line(file: &mut Option<File>, message: &str) {
         std::process::id(),
         message
     );
-    eprint!("{line}");
     if let Some(file) = file.as_mut() {
         let _ = file.write_all(line.as_bytes());
         let _ = file.flush();
@@ -134,6 +150,32 @@ mod tests {
             timestamp(UNIX_EPOCH - Duration::from_secs(1)),
             "1970-01-01 00:00:00.000Z"
         );
+    }
+
+    #[test]
+    fn a_log_past_its_limit_is_moved_aside_only_by_its_own_app() {
+        let dir = std::env::temp_dir().join(format!("termpaper-applog-big-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("termpaper.log");
+        let big = vec![b'x'; MAX_LOG_BYTES as usize + 1];
+        fs::write(&path, &big).unwrap();
+        let (joined, mut file) = open(&dir, false).unwrap();
+        assert_eq!(joined, path);
+        file.write_all(b"joined\n").unwrap();
+        drop(file);
+        assert!(
+            !dir.join("termpaper.log.old").exists(),
+            "a joining process moves nothing"
+        );
+        assert_eq!(fs::metadata(&path).unwrap().len(), big.len() as u64 + 7);
+        let (_, file) = open(&dir, true).unwrap();
+        drop(file);
+        assert!(
+            dir.join("termpaper.log.old").exists(),
+            "the app's own start does"
+        );
+        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

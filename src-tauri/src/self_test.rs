@@ -65,9 +65,13 @@ pub enum ShellEnv {
 /// those through `selftest_env`), and the WebView2 data folder when the run set it (`run_set`), in which case
 /// the shell gets the user's own value back, if the user had one (`original`). A folder the user set
 /// themselves, in a run that set none, is theirs and stays. Nor does it get Termpaper's pane variables the
-/// app itself was started with (from a pane of another run): the pane sets its own.
-pub fn shell_env(name: &str, run_set: bool, original: Option<&str>) -> ShellEnv {
-    if name.starts_with("TERMPAPER_SELFTEST_") || crate::spawn::termenv::not_inherited(name) {
+/// app itself was started with (from a pane of another run): the pane sets its own. Nor what the app set
+/// for itself at start (`kept`: `termenv::kept_from_panes`), such as the session bus address it made up.
+pub fn shell_env(name: &str, run_set: bool, original: Option<&str>, kept: &[String]) -> ShellEnv {
+    if name.starts_with("TERMPAPER_SELFTEST_")
+        || crate::spawn::termenv::not_inherited(name)
+        || kept.iter().any(|k| k == name)
+    {
         return ShellEnv::Remove;
     }
     if name == WEBVIEW_FOLDER && run_set {
@@ -86,6 +90,7 @@ pub fn shell_env_now(name: &str) -> ShellEnv {
         name,
         original.is_some(),
         original.and_then(|o| o.as_deref()),
+        crate::spawn::termenv::kept_from_panes(),
     )
 }
 
@@ -755,28 +760,28 @@ mod tests {
     fn shells_get_none_of_the_runs_own_variables() {
         // The self-test's own: never.
         assert_eq!(
-            shell_env("TERMPAPER_SELFTEST_ROOT", false, None),
+            shell_env("TERMPAPER_SELFTEST_ROOT", false, None, &[]),
             ShellEnv::Remove
         );
         assert_eq!(
-            shell_env("TERMPAPER_SELFTEST_SCENES", true, None),
+            shell_env("TERMPAPER_SELFTEST_SCENES", true, None, &[]),
             ShellEnv::Remove
         );
         // The WebView2 folder: only when the run set it, and then the user's own value comes back.
         assert_eq!(
-            shell_env("WEBVIEW2_USER_DATA_FOLDER", false, None),
+            shell_env("WEBVIEW2_USER_DATA_FOLDER", false, None, &[]),
             ShellEnv::Keep
         );
         assert_eq!(
-            shell_env("WEBVIEW2_USER_DATA_FOLDER", true, None),
+            shell_env("WEBVIEW2_USER_DATA_FOLDER", true, None, &[]),
             ShellEnv::Remove
         );
         assert_eq!(
-            shell_env("WEBVIEW2_USER_DATA_FOLDER", true, Some("D:/mine")),
+            shell_env("WEBVIEW2_USER_DATA_FOLDER", true, Some("D:/mine"), &[]),
             ShellEnv::Set("D:/mine".into())
         );
         for name in ["PATH", "PYTHONPATH", "TERMPAPER"] {
-            assert_eq!(shell_env(name, true, None), ShellEnv::Keep, "{name}");
+            assert_eq!(shell_env(name, true, None, &[]), ShellEnv::Keep, "{name}");
         }
         // The pane variables the app was started with (from another run's pane): the pane sets its own.
         for name in [
@@ -785,8 +790,30 @@ mod tests {
             "TERMPAPER_PROFILE",
             "TERMPAPER_RUN",
         ] {
-            assert_eq!(shell_env(name, false, None), ShellEnv::Remove, "{name}");
+            assert_eq!(
+                shell_env(name, false, None, &[]),
+                ShellEnv::Remove,
+                "{name}"
+            );
         }
+    }
+
+    #[test]
+    fn shells_get_none_of_what_the_app_set_for_itself_at_start() {
+        let kept = [
+            "DBUS_SESSION_BUS_ADDRESS".to_string(),
+            "NO_AT_BRIDGE".into(),
+        ];
+        for name in ["DBUS_SESSION_BUS_ADDRESS", "NO_AT_BRIDGE"] {
+            assert_eq!(
+                shell_env(name, false, None, &kept),
+                ShellEnv::Remove,
+                "{name}"
+            );
+            // A real bus's address, or the user's own NO_AT_BRIDGE: the app set none, the shell keeps it.
+            assert_eq!(shell_env(name, false, None, &[]), ShellEnv::Keep, "{name}");
+        }
+        assert_eq!(shell_env("PATH", false, None, &kept), ShellEnv::Keep);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! What `termpaper -w`/`-W` (the caller) and the running app say over their channel: one JSON
 //! object per line. The caller sends a `ToApp::Spawn`, and hears `Accepted` (or `Refused`); then,
 //! when the pane ends, `Exit` with its status. While it waits it may send `Interrupt` (its Ctrl+C).
+//! A plain launch while the app runs sends a `ToApp::Launch` instead, and hears `Launched`.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,24 @@ pub enum ToApp {
     },
     /// The caller's Ctrl+C: the pane gets one too.
     Interrupt,
+    /// A plain launch (`termpaper`, `termpaper --shell X`) while the app runs: its arguments (the
+    /// program first) and folder, for the app to do what a second launch asks.
+    Launch {
+        version: u32,
+        args: Vec<String>,
+        cwd: String,
+        /// The terminal's launch that started this one (`detach`), which waits for it: the app
+        /// says it is up (`Ready`) once it has taken this launch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launch_id: Option<String>,
+    },
+    /// A terminal's launch that started an app (`detach`), for its launch `id`: answered `Ready`
+    /// once that launch is up (the app's first window open, if it is that launch's app; else the
+    /// app took it, handed over).
+    Ready {
+        version: u32,
+        id: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -62,6 +81,10 @@ pub enum ToCaller {
     Failed {
         reason: String,
     },
+    /// The app has taken a `Launch`.
+    Launched,
+    /// The app is up (`ToApp::Ready`).
+    Ready,
 }
 
 /// Writes `message` as one line, and flushes it.
@@ -195,6 +218,64 @@ mod tests {
         wire.clear();
         write_message(&mut wire, &ToApp::Interrupt).unwrap();
         assert_eq!(wire, b"\"interrupt\"\n");
+    }
+
+    #[test]
+    fn a_plain_launch_goes_with_its_arguments_and_folder() {
+        let launch = ToApp::Launch {
+            version: VERSION,
+            args: vec!["termpaper".into(), "--shell".into(), "zsh".into()],
+            cwd: "/work".into(),
+            launch_id: None,
+        };
+        let mut wire = Vec::new();
+        write_message(&mut wire, &launch).unwrap();
+        assert_eq!(
+            wire,
+            b"{\"launch\":{\"version\":1,\"args\":[\"termpaper\",\"--shell\",\"zsh\"],\"cwd\":\"/work\"}}
+"
+        );
+        assert_eq!(
+            read_message::<_, ToApp>(&mut io::Cursor::new(&wire)).unwrap(),
+            Some(launch)
+        );
+        wire.clear();
+        write_message(&mut wire, &ToCaller::Launched).unwrap();
+        assert_eq!(
+            wire,
+            b"\"launched\"
+"
+        );
+    }
+
+    #[test]
+    fn a_ready_probe_and_its_answer_are_plain_json() {
+        let mut wire = Vec::new();
+        write_message(
+            &mut wire,
+            &ToApp::Ready {
+                version: VERSION,
+                id: "l1".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(wire, b"{\"ready\":{\"version\":1,\"id\":\"l1\"}}\n");
+        wire.clear();
+        let marked = ToApp::Launch {
+            version: VERSION,
+            args: vec!["termpaper".into()],
+            cwd: "/".into(),
+            launch_id: Some("l1".into()),
+        };
+        write_message(&mut wire, &marked).unwrap();
+        assert!(wire.ends_with(b",\"launch_id\":\"l1\"}}\n"));
+        assert_eq!(
+            read_message::<_, ToApp>(&mut io::Cursor::new(&wire)).unwrap(),
+            Some(marked)
+        );
+        wire.clear();
+        write_message(&mut wire, &ToCaller::Ready).unwrap();
+        assert_eq!(wire, b"\"ready\"\n");
     }
 
     #[test]

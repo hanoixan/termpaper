@@ -328,7 +328,7 @@ async function main() {
     takeDroppedTab(event.payload).catch(warnWith('tab', 'Could not take a dropped tab:'));
   });
 
-  // Listen for new-tab-requested events (single-instance "New Tab" spawn behavior)
+  // Listen for new-tab-requested events (a second launch handed over; "New Tab" spawn behavior)
   await listen<{ shell: string | null }>('new-tab-requested', (event) => {
     tabManager.createTab(event.payload.shell, event.payload.shell ?? 'Terminal').catch(warnWith('tab', 'Could not open a tab:'));
   });

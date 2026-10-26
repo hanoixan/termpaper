@@ -10,6 +10,9 @@
 //! connects at the identification level only). An elevated app listens on no pipe: an unelevated
 //! caller would run commands elevated through it.
 //!
+//! The app takes the channel as it starts (`instance::claim`): a later plain launch finds it there
+//! and hands itself over.
+//!
 //! No network, no ports, nothing a web page can reach. A run with a profile of its own (`--profile`,
 //! every self-test run) has a channel of its own, named after the profile's folder, and never
 //! touches the user's.
@@ -25,14 +28,19 @@ pub struct Channel {
 }
 
 impl Channel {
-    /// Removes the socket a listener left (Linux, macOS; a pipe goes with its handles): for a
-    /// channel of a test's own, at its end.
+    /// Removes the socket a listener left and its bind lock (Linux, macOS; a pipe goes with its
+    /// handles): for a channel of a test's own, at its end.
     pub fn remove(&self) {
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileTypeExt;
             if std::fs::symlink_metadata(&self.address).is_ok_and(|m| m.file_type().is_socket()) {
                 let _ = std::fs::remove_file(&self.address);
+            }
+            let mut lock = self.address.as_os_str().to_owned();
+            lock.push(".lock");
+            if std::fs::symlink_metadata(&lock).is_ok_and(|m| m.is_file()) {
+                let _ = std::fs::remove_file(&lock);
             }
         }
     }
@@ -56,6 +64,50 @@ pub fn profile_key(profile: &Path) -> String {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{hash:016x}")
+}
+
+/// The errors a listener's threads report (Windows), at most `cap` waiting to be taken at a time:
+/// more are counted instead, and the count is said with the next one taken.
+#[cfg(any(windows, test))]
+pub(crate) struct Capped {
+    waiting: std::sync::atomic::AtomicUsize,
+    dropped: std::sync::atomic::AtomicUsize,
+    cap: usize,
+}
+
+#[cfg(any(windows, test))]
+impl Capped {
+    pub(crate) fn new(cap: usize) -> Capped {
+        Capped {
+            waiting: Default::default(),
+            dropped: Default::default(),
+            cap,
+        }
+    }
+
+    /// Whether one more error may wait (else it is counted, not queued).
+    pub(crate) fn admit(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.waiting.fetch_add(1, SeqCst) < self.cap {
+            return true;
+        }
+        self.waiting.fetch_sub(1, SeqCst);
+        self.dropped.fetch_add(1, SeqCst);
+        false
+    }
+
+    /// An error taken off the queue: saying how many were not queued since the last one.
+    pub(crate) fn taken(&self, e: io::Error) -> io::Error {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.waiting.fetch_sub(1, SeqCst);
+        match self.dropped.swap(0, SeqCst) {
+            0 => e,
+            n => io::Error::new(
+                e.kind(),
+                format!("{e} (and {n} more like it, not reported)"),
+            ),
+        }
+    }
 }
 
 /// The channel's file name (Unix) or the end of its pipe name (Windows).
@@ -233,6 +285,11 @@ mod unix {
         }
     }
 
+    /// The channel a plain launch claims (`instance`): the user's own, the one `-w`/`-W` use.
+    pub fn launch_channel() -> io::Result<Channel> {
+        channel(None)
+    }
+
     /// The user id of the process at the other end.
     fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
         let fd = stream.as_raw_fd();
@@ -312,12 +369,14 @@ mod unix {
 
     impl Listener {
         /// Listens on `channel`. A socket left by an app that is gone is replaced; one an app
-        /// still listens on is not (`AddrInUse`).
+        /// still listens on is not (`AddrInUse`). One bind at a time (a lock beside the socket),
+        /// so of two that find the same socket left behind, the second never removes the first's.
         pub fn bind(channel: &Channel) -> io::Result<Listener> {
             let path = &channel.address;
             if let Some(dir) = path.parent() {
                 private_dir(dir)?;
             }
+            let _one_at_a_time = BindLock::take(path)?;
             if std::fs::symlink_metadata(path).is_ok() {
                 if UnixStream::connect(path).is_ok() {
                     return Err(io::Error::new(
@@ -338,6 +397,45 @@ mod unix {
             same_user(&stream)?;
             Ok(Conn(stream))
         }
+    }
+
+    /// An exclusive lock on `<socket>.lock`, held while a listener binds; let go when dropped.
+    struct BindLock(std::fs::File);
+
+    impl BindLock {
+        fn take(socket: &Path) -> io::Result<BindLock> {
+            let mut name = socket.as_os_str().to_owned();
+            name.push(".lock");
+            use std::os::unix::fs::OpenOptionsExt;
+            let file = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(PathBuf::from(name))?;
+            loop {
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+                    return Ok(BindLock(file));
+                }
+                let e = io::Error::last_os_error();
+                if e.kind() != io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    impl Drop for BindLock {
+        fn drop(&mut self) {
+            unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        }
+    }
+
+    /// Whether a bind failed because an app listens on the channel (so a launch hands itself to it).
+    pub fn taken(e: &io::Error) -> bool {
+        e.kind() == io::ErrorKind::AddrInUse
     }
 
     /// Connects to `channel`, if an app of this user's listens there.
@@ -412,6 +510,7 @@ mod windows {
             size: *mut u32,
         ) -> i32;
         fn GetLastError() -> u32;
+        fn ProcessIdToSessionId(pid: u32, session: *mut u32) -> i32;
     }
 
     #[link(name = "advapi32")]
@@ -667,12 +766,37 @@ mod windows {
         std::fs::create_dir_all(dir)
     }
 
+    /// This process's logon session (Remote Desktop, a second sign-in): each has its own app.
+    pub fn current_session() -> io::Result<u32> {
+        let mut session = 0;
+        if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(session)
+    }
+
+    /// The channel `-w`/`-W` reach the app with `profile` (None: the user's) on: per user, in any
+    /// session, so a caller in another one (OpenSSH's session 0, a scheduled task) opens its window
+    /// on the user's desktop.
     pub fn channel(profile: Option<&Path>) -> io::Result<Channel> {
         Ok(Channel {
             address: PathBuf::from(format!(
                 r"\\.\pipe\termpaper-{}-{}",
                 current_user()?,
                 leaf(profile)
+            )),
+        })
+    }
+
+    /// The channel a plain launch claims (`instance`): per user and per logon session, as the
+    /// single-instance mutex was (`Local\`), so a launch in another session of the user's (Remote
+    /// Desktop) gets an app of its own there, not a window in a session it cannot see.
+    pub fn launch_channel() -> io::Result<Channel> {
+        Ok(Channel {
+            address: PathBuf::from(format!(
+                r"\\.\pipe\termpaper-{}-{}-launch",
+                current_user()?,
+                current_session()?
             )),
         })
     }
@@ -756,61 +880,29 @@ mod windows {
         }
     }
 
-    pub struct Listener {
+    /// How many callers may connect at once, before the app takes them (its listener exists from
+    /// the launch's start, its server from its setup, seconds later): each waits on an instance of
+    /// its own, and more wait for one (ERROR_PIPE_BUSY).
+    pub const WAITING_CALLERS: usize = 8;
+
+    /// The pipe's name and DACL, which every instance is made with.
+    struct Pipe {
         name: Vec<u16>,
         /// The DACL's descriptor (LocalFree'd on drop).
         descriptor: *mut std::ffi::c_void,
-        /// The instance the next client connects to.
-        next: Mutex<Option<Handle>>,
     }
 
     // The descriptor is only read, by CreateNamedPipeW.
-    unsafe impl Send for Listener {}
-    unsafe impl Sync for Listener {}
+    unsafe impl Send for Pipe {}
+    unsafe impl Sync for Pipe {}
 
-    impl Drop for Listener {
+    impl Drop for Pipe {
         fn drop(&mut self) {
-            if let Some(h) = crate::session::lock(&self.next).take() {
-                unsafe { CloseHandle(h) };
-            }
             unsafe { LocalFree(self.descriptor) };
         }
     }
 
-    impl Listener {
-        pub fn bind(channel: &Channel) -> io::Result<Listener> {
-            if elevated() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "an elevated Termpaper takes no requests (it would run them elevated)",
-                ));
-            }
-            let sddl = wide(std::ffi::OsStr::new(&format!(
-                "D:P(A;;GA;;;{})(A;;GA;;;SY)",
-                current_user()?
-            )));
-            let mut descriptor = std::ptr::null_mut();
-            if unsafe {
-                ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                    sddl.as_ptr(),
-                    1,
-                    &mut descriptor,
-                    std::ptr::null_mut(),
-                )
-            } == 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-            let listener = Listener {
-                name: wide(channel.address.as_os_str()),
-                descriptor,
-                next: Mutex::new(None),
-            };
-            let first = listener.instance(true)?;
-            *crate::session::lock(&listener.next) = Some(first);
-            Ok(listener)
-        }
-
+    impl Pipe {
         fn instance(&self, first: bool) -> io::Result<Handle> {
             let security = SecurityAttributes {
                 length: std::mem::size_of::<SecurityAttributes>() as u32,
@@ -841,31 +933,29 @@ mod windows {
             Ok(h)
         }
 
-        /// The next connection: one from this user only (another's is closed, and an error).
-        pub fn accept(&self) -> io::Result<Conn> {
-            let pipe = match crate::session::lock(&self.next).take() {
-                Some(h) => h,
-                None => self.instance(false)?,
-            };
-            let failure = if unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) } != 0 {
-                None
+        /// Waits for a caller on instance `pipe`: the instance (closed when dropped), and whether
+        /// one came.
+        fn wait(&self, pipe: Handle) -> (std::fs::File, io::Result<()>) {
+            let connected = if unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) } != 0 {
+                Ok(())
             } else {
-                // Read before the next call (the next instance's) sets another.
                 match unsafe { GetLastError() } {
-                    ERROR_PIPE_CONNECTED => None,
-                    code => Some(io::Error::from_raw_os_error(code as i32)),
+                    ERROR_PIPE_CONNECTED => Ok(()),
+                    code => Err(io::Error::from_raw_os_error(code as i32)),
                 }
             };
-            // The next client's instance, before this one is looked at.
-            if let Ok(next) = self.instance(false) {
-                *crate::session::lock(&self.next) = Some(next);
-            }
-            let file = unsafe { std::fs::File::from_raw_handle(pipe as RawHandle) };
-            if let Some(e) = failure {
-                return Err(e);
-            }
+            (
+                unsafe { std::fs::File::from_raw_handle(pipe as RawHandle) },
+                connected,
+            )
+        }
+
+        /// The caller on `file`, checked: one of this user's (else the instance is closed).
+        fn check(&self, file: std::fs::File) -> io::Result<Conn> {
             let mut peer = 0;
-            if unsafe { GetNamedPipeClientProcessId(pipe, &mut peer) } == 0 {
+            if unsafe { GetNamedPipeClientProcessId(file.as_raw_handle() as Handle, &mut peer) }
+                == 0
+            {
                 return Err(io::Error::last_os_error());
             }
             trusted(peer, "a caller", Expect::Caller)?;
@@ -873,10 +963,142 @@ mod windows {
         }
     }
 
+    /// The pipe's instances, `WAITING_CALLERS` of them, each taken by a thread of its own once the
+    /// app accepts (a synchronous pipe's ConnectNamedPipe waits for its own instance only), which
+    /// makes the next one as soon as a caller is in, before the caller is checked or anything is
+    /// closed: the pipe always has an instance, so its name is never free for another to take.
+    ///
+    /// Dropped before its first accept, it closes its instances (the name is free again). After
+    /// it, the threads (blocked waiting for callers) and their instances last as long as the
+    /// process: dropping it does not free the name. The app never drops its listener.
+    pub struct Listener {
+        pipe: std::sync::Arc<Pipe>,
+        /// The instances made at bind, until the first accept hands them to their threads.
+        ready: Mutex<Vec<Handle>>,
+        /// What the threads took, once they run.
+        taken: Mutex<Option<std::sync::mpsc::Receiver<io::Result<Conn>>>>,
+        /// The threads' errors waiting to be taken, at most a few.
+        errors: std::sync::Arc<Capped>,
+    }
+
+    impl Drop for Listener {
+        fn drop(&mut self) {
+            for h in crate::session::lock(&self.ready).drain(..) {
+                unsafe { CloseHandle(h) };
+            }
+        }
+    }
+
+    impl Listener {
+        pub fn bind(channel: &Channel) -> io::Result<Listener> {
+            if elevated() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "an elevated Termpaper takes no requests (it would run them elevated)",
+                ));
+            }
+            let sddl = wide(std::ffi::OsStr::new(&format!(
+                "D:P(A;;GA;;;{})(A;;GA;;;SY)",
+                current_user()?
+            )));
+            let mut descriptor = std::ptr::null_mut();
+            if unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    1,
+                    &mut descriptor,
+                    std::ptr::null_mut(),
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let pipe = std::sync::Arc::new(Pipe {
+                name: wide(channel.address.as_os_str()),
+                descriptor,
+            });
+            let listener = Listener {
+                pipe: pipe.clone(),
+                ready: Mutex::new(Vec::new()),
+                taken: Mutex::new(None),
+                errors: std::sync::Arc::new(Capped::new(WAITING_CALLERS)),
+            };
+            let first = pipe.instance(true)?;
+            crate::session::lock(&listener.ready).push(first);
+            for _ in 1..WAITING_CALLERS {
+                let more = pipe.instance(false)?;
+                crate::session::lock(&listener.ready).push(more);
+            }
+            Ok(listener)
+        }
+
+        /// The next connection: one from this user only (another's is closed, and an error).
+        pub fn accept(&self) -> io::Result<Conn> {
+            let mut taken = crate::session::lock(&self.taken);
+            let taken = taken.get_or_insert_with(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                for first in crate::session::lock(&self.ready).drain(..) {
+                    let (pipe, tx, errors) = (self.pipe.clone(), tx.clone(), self.errors.clone());
+                    std::thread::spawn(move || {
+                        const BACKOFF: std::time::Duration = std::time::Duration::from_millis(50);
+                        let (mut next, mut backoff) = (Ok(first), BACKOFF);
+                        loop {
+                            let got = match next {
+                                Ok(h) => {
+                                    let (instance, connected) = pipe.wait(h);
+                                    // The next caller's instance, before this one is looked at
+                                    // or closed.
+                                    next = pipe.instance(false);
+                                    match connected {
+                                        Ok(()) => pipe.check(instance),
+                                        Err(e) => Err(e),
+                                    }
+                                }
+                                Err(e) => {
+                                    // A failing pipe must not spin: longer each time, to 1 s.
+                                    std::thread::sleep(backoff);
+                                    backoff = (backoff * 2).min(std::time::Duration::from_secs(1));
+                                    next = pipe.instance(false);
+                                    Err(e)
+                                }
+                            };
+                            if next.is_ok() {
+                                backoff = BACKOFF;
+                            }
+                            let sent = match got {
+                                Ok(conn) => tx.send(Ok(conn)),
+                                Err(e) if errors.admit() => tx.send(Err(e)),
+                                Err(_) => Ok(()),
+                            };
+                            if sent.is_err() {
+                                if let Ok(h) = next {
+                                    unsafe { CloseHandle(h) };
+                                }
+                                return;
+                            }
+                        }
+                    });
+                }
+                rx
+            });
+            match taken.recv() {
+                Ok(Ok(conn)) => Ok(conn),
+                Ok(Err(e)) => Err(self.errors.taken(e)),
+                Err(_) => Err(io::Error::other("the channel's instances are gone")),
+            }
+        }
+    }
+
+    /// How long a caller waits on a pipe whose every instance is taken: as long as a started app
+    /// has to start listening (`client::START_WAIT`), as an app still starting serves only from
+    /// its setup.
+    pub const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
     /// Connects to `channel`, if an app of this user's listens there.
     pub fn connect(channel: &Channel) -> io::Result<Conn> {
         let name = wide(channel.address.as_os_str());
-        for _ in 0..10 {
+        let deadline = std::time::Instant::now() + BUSY_WAIT;
+        loop {
             let h = unsafe {
                 CreateFileW(
                     name.as_ptr(),
@@ -891,6 +1113,12 @@ mod windows {
             if h == INVALID_HANDLE_VALUE {
                 let e = io::Error::last_os_error();
                 if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "the app's channel stayed busy",
+                        ));
+                    }
                     unsafe { WaitNamedPipeW(name.as_ptr(), 2000) };
                     continue;
                 }
@@ -910,14 +1138,16 @@ mod windows {
             )?;
             return Ok(Conn { file, peer });
         }
-        Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "the app's channel stayed busy",
-        ))
     }
 
     pub fn nobody_listens(e: &io::Error) -> bool {
         e.kind() == io::ErrorKind::NotFound
+    }
+
+    /// Whether a bind failed because the pipe exists (an app listens, so a launch hands itself to
+    /// it): FILE_FLAG_FIRST_PIPE_INSTANCE's ERROR_ACCESS_DENIED.
+    pub fn taken(e: &io::Error) -> bool {
+        e.raw_os_error() == Some(5)
     }
 }
 
@@ -1158,10 +1388,72 @@ pub(crate) mod tests {
 
     #[test]
     #[cfg(windows)]
-    fn the_pipe_is_named_for_the_user() {
-        let ch = channel(None).unwrap();
-        let name = ch.address.to_string_lossy().into_owned();
-        assert!(name.starts_with(r"\\.\pipe\termpaper-S-1-"), "{name}");
-        assert!(name.ends_with("-spawn"));
+    fn the_spawn_pipe_is_the_users_and_the_launch_pipe_the_sessions() {
+        // -w/-W: per user, from any session.
+        let spawn = channel(None)
+            .unwrap()
+            .address
+            .to_string_lossy()
+            .into_owned();
+        assert!(spawn.starts_with(r"\\.\pipe\termpaper-S-1-"), "{spawn}");
+        assert!(spawn.ends_with("-spawn"), "{spawn}");
+        let user = current_user().unwrap();
+        assert_eq!(spawn, format!(r"\\.\pipe\termpaper-{user}-spawn"));
+        // A plain launch: per user and logon session.
+        let launch = launch_channel()
+            .unwrap()
+            .address
+            .to_string_lossy()
+            .into_owned();
+        let session = current_session().unwrap();
+        assert_eq!(
+            launch,
+            format!(r"\\.\pipe\termpaper-{user}-{session}-launch")
+        );
+    }
+
+    #[test]
+    fn a_listeners_errors_wait_a_few_at_a_time_and_the_rest_are_counted() {
+        let errors = Capped::new(2);
+        let e = || io::Error::other("no instance");
+        assert!(errors.admit());
+        assert!(errors.admit());
+        assert!(!errors.admit());
+        assert!(!errors.admit());
+        let first = errors.taken(e()).to_string();
+        assert!(first.contains("and 2 more like it"), "{first}");
+        assert_eq!(errors.taken(e()).to_string(), "no instance");
+        assert!(errors.admit(), "room again once taken");
+    }
+
+    #[test]
+    fn callers_connect_at_once_before_the_app_takes_them() {
+        // The app listens from its launch's start but serves from its setup: launches meanwhile wait
+        // on the channel, none of them busy (a busy pipe gives up after 20 s).
+        let ch = test_channel("waiting");
+        let listener = Listener::bind(&ch).unwrap();
+        let started = std::time::Instant::now();
+        let mut callers: Vec<Conn> = (0..4).map(|_| connect(&ch).unwrap()).collect();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "took {:?}",
+            started.elapsed()
+        );
+        for (i, c) in callers.iter_mut().enumerate() {
+            c.write_all(format!("caller {i}\n").as_bytes()).unwrap();
+        }
+        let mut heard: Vec<String> = (0..4)
+            .map(|_| {
+                let conn = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(conn).read_line(&mut line).unwrap();
+                line
+            })
+            .collect();
+        heard.sort();
+        assert_eq!(
+            heard,
+            ["caller 0\n", "caller 1\n", "caller 2\n", "caller 3\n"]
+        );
     }
 }

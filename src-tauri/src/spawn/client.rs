@@ -33,8 +33,8 @@ pub const EXIT_CANCELLED: i32 = 130;
 /// Set (to anything but empty), a caller that finds no Termpaper running starts none: it fails.
 pub const NO_START: &str = "TERMPAPER_SPAWN_NO_START";
 
-/// How long a started app has to start listening.
-const START_WAIT: Duration = Duration::from_secs(30);
+/// How long a started app has to start listening (and a starting app to answer a launch).
+pub const START_WAIT: Duration = Duration::from_secs(30);
 
 /// How long the channel is still tried after the started app exited (handing its launch over).
 const HANDED_OVER: Duration = Duration::from_secs(10);
@@ -327,8 +327,9 @@ pub fn run_waiter(handle: &str) -> i32 {
     wait_for_exit(&mut BufReader::new(conn), false)
 }
 
+/// Lets process `pid` (the app) take the foreground, which this process may give (Windows).
 #[cfg(windows)]
-fn allow_foreground(pid: u32) {
+pub(crate) fn allow_foreground(pid: u32) {
     extern "system" {
         fn AllowSetForegroundWindow(pid: u32) -> i32;
     }
@@ -348,7 +349,7 @@ fn connect_or_start(channel: &Channel, profile: Option<&Path>) -> Result<Option<
             "no Termpaper is running, and {NO_START} says to start none"
         ));
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = start::own_exe().map_err(|e| e.to_string())?;
     let env = start::app_environment(std::env::vars_os().collect(), start::session_environment());
     let app = start::app_launch(&exe, profile, start::home(), env);
     let mut started = start::start_app(&app).map_err(|e| format!("cannot start Termpaper: {e}"))?;

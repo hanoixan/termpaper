@@ -25,6 +25,8 @@ mod input;
 mod pty;
 mod self_test;
 mod session;
+#[cfg(any(target_os = "linux", all(unix, test)))]
+mod sessionbus;
 mod shell;
 pub mod spawn;
 mod tear_off;
@@ -581,7 +583,29 @@ fn read_spawn_behavior(app: &tauri::AppHandle) -> String {
     "newWindow".to_string()
 }
 
+/// Second launches, one at a time: each comes on a connection of its own, and two must not both
+/// open the main window of a run -w/-W started (`becomes_ordinary`).
+static LAUNCHES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A new window's label for a second launch: one of its own, however many come at once.
+fn launch_label() -> String {
+    format!(
+        "termpaper-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    )
+}
+
+/// A second launch's window's page: with its `--shell`, as one query value.
+fn launch_url(shell: Option<&str>) -> String {
+    match shell {
+        Some(shell) => format!("index.html?{}", spawn::app::query(&[("shell", shell)])),
+        None => "index.html".to_string(),
+    }
+}
+
+/// A second launch, handed over (`spawn::instance`): a new tab or a new window, per spawnBehavior.
 fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) {
+    let _one_at_a_time = session::lock(&LAUNCHES);
     let parsed = Args::parse_line(&args).unwrap_or_default();
     // An app -w/-W started as this one started: its request comes over the channel.
     if parsed.spawn_server {
@@ -607,20 +631,160 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
         }
         _ => {
             // "newWindow" (default)
-            let label = format!(
-                "termpaper-{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis()
-            );
-            let mut url = "index.html".to_string();
-            if let Some(ref shell) = parsed.shell {
-                url = format!("index.html?shell={}", shell);
+            let url = launch_url(parsed.shell.as_deref());
+            if let Err(e) = open_window(app, &launch_label(), url, None, true) {
+                applog::log(&format!("a launch handed over opened no window: {e}"));
             }
-            let _ = open_window(app, &label, url, None, true);
         }
     }
+}
+
+/// The app's identifier (tauri.conf.json), which names its folders.
+const IDENTIFIER: &str = "com.termpaper.app";
+
+/// The app's log folder as Tauri names it (`app_log_dir`), for a process that builds no Tauri app
+/// (a launch handing itself over).
+fn log_dir_early() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let absolute = |v: Option<std::ffi::OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
+    let home = || absolute(std::env::var_os("HOME"));
+    if cfg!(target_os = "macos") {
+        return Some(home()?.join("Library/Logs").join(IDENTIFIER));
+    }
+    let data = if cfg!(windows) {
+        absolute(std::env::var_os("LOCALAPPDATA"))?
+    } else {
+        absolute(std::env::var_os("XDG_DATA_HOME"))
+            .or_else(|| Some(home()?.join(".local/share")))?
+    };
+    Some(data.join(IDENTIFIER).join("logs"))
+}
+
+/// Says `message` where the launch's caller sees it, and in the app's log (a launch from a desktop
+/// launcher has no one to read stderr).
+fn say_and_log(message: &str) {
+    spawn::client::say(&format!("termpaper: {message}"));
+    if let Some(dir) = log_dir_early() {
+        // Never moved aside: the running app is writing to it.
+        if applog::join(&dir).is_ok() {
+            // On purpose: a terminal's launch that started this one says it (`detach`).
+            applog::log(&format!(
+                "{}a launch could not hand itself over: {message}",
+                spawn::detach::COULD_NOT_START
+            ));
+        }
+    }
+}
+
+/// Claims the user's channel for this launch (`spawn::instance`): the listener, if this run is the
+/// app; else why not (this run is then an app that hears no later launch). With an app already
+/// listening, the process ends here: a plain launch hands its arguments and folder to it, and a
+/// run -w/-W started (`--spawn-server`) just goes (its caller finds that app).
+fn claim_or_hand_over(args: &Args) -> Result<spawn::channel::Listener, String> {
+    use spawn::instance::{self, Claim};
+    let channel = spawn::channel::launch_channel().map_err(|e| format!("no channel: {e}"))?;
+    match instance::claim(&channel, instance::PATIENCE) {
+        Claim::Listen(listener) => Ok(listener),
+        Claim::Neither(e) => Err(format!("{}: {e}", channel.address.display())),
+        Claim::Running(_) if args.spawn_server => std::process::exit(0),
+        Claim::Running(conn) => hand_over(conn),
+    }
+}
+
+/// Hands this launch's arguments and folder to the app at the other end of `conn`, and exits: 0
+/// once the app has taken them, else 1 (saying why).
+fn hand_over(conn: spawn::channel::Conn) -> ! {
+    use spawn::instance;
+    // The new window is the user's to see: the app may take the foreground (Windows).
+    #[cfg(windows)]
+    spawn::client::allow_foreground(conn.peer);
+    // An app that takes the launch but never answers does not keep this one; one still
+    // starting (it serves from its setup) has as long as a -w caller gives it.
+    std::thread::spawn(|| {
+        std::thread::sleep(spawn::client::START_WAIT);
+        say_and_log("the running Termpaper did not answer");
+        std::process::exit(1);
+    });
+    let (line, cwd) = instance::this_launch();
+    let launch_id = spawn::detach::own_mark().map(str::to_string);
+    match instance::forward(conn, line, cwd, launch_id) {
+        Ok(()) => std::process::exit(0),
+        Err(e) => {
+            say_and_log(&e);
+            std::process::exit(1);
+        }
+    }
+}
+
+/// A plain launch from a terminal (`spawn::detach`): hands itself to the running app, else starts
+/// one detached with its arguments; the status to exit with, at once (1 saying why, if neither).
+fn launch_from_a_terminal() -> i32 {
+    let fail = |e: String| {
+        spawn::client::say(&format!("termpaper: {e}"));
+        1
+    };
+    let channel = match spawn::channel::launch_channel() {
+        Ok(c) => c,
+        Err(e) => return fail(format!("no channel to Termpaper: {e}")),
+    };
+    let reachable = match spawn::channel::connect(&channel) {
+        Ok(conn) => hand_over(conn),
+        Err(e) if spawn::channel::nobody_listens(&e) => true,
+        // As before a terminal's launch detached: an app of its own, which hears no later launch.
+        Err(e) => {
+            spawn::client::say(&format!(
+                "termpaper: cannot reach Termpaper's channel ({e}): starting one that hears no \
+                 later launch"
+            ));
+            false
+        }
+    };
+    let log = log_dir_early().map(|d| d.join("termpaper.log"));
+    let args = std::env::args_os().skip(1).collect();
+    match spawn::detach::start_detached(&channel, args, reachable, log.as_deref()) {
+        Ok(()) => 0,
+        Err(line) => {
+            spawn::client::say(&line);
+            1
+        }
+    }
+}
+
+/// Opens the log (the profile's, else the user's, where Tauri keeps it) before anything that can
+/// fail (GTK, the display, the event loop), and has it take panics: a start that fails says why
+/// there, for the terminal's launch that started it (`detach::reason_in_log`). Its path, or why
+/// it could not be opened (setup then tries Tauri's own path).
+fn open_log_early() -> Result<std::path::PathBuf, String> {
+    let dir = match self_test::profile() {
+        Some(profile) => self_test::log_dir(profile),
+        None => log_dir_early().ok_or("no log folder (no HOME?)")?,
+    };
+    let path = applog::init(&dir).map_err(|e| e.to_string())?;
+    applog::log(&format!(
+        "Termpaper {} started; log {}",
+        env!("CARGO_PKG_VERSION"),
+        path.display()
+    ));
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        applog::log(&format!("{}{info}", spawn::detach::PANICKED));
+        default(info);
+    }));
+    Ok(path)
+}
+
+/// Says in the log why the app cannot start (the launch that started it reads it), and on stderr
+/// when that is a terminal (a run in place: `tauri dev`), and exits 1.
+#[cfg(any(debug_assertions, target_os = "linux"))]
+fn cannot_start(reason: &str, log: Option<&std::path::Path>) -> ! {
+    applog::log(&format!("{}{reason}", spawn::detach::COULD_NOT_START));
+    #[cfg(unix)]
+    if unsafe { libc::isatty(2) } == 1 {
+        eprintln!("{}", spawn::detach::could_not_start(reason, log));
+    }
+    #[cfg(not(unix))]
+    let _ = log;
+    std::process::exit(1);
 }
 
 /// The main window (tauri.conf.json, create: false), built at setup so a --self-test run shows it
@@ -796,7 +960,18 @@ pub fn run() {
     let launch_args = match Args::parse_line(std::env::args_os()) {
         Ok(args) => args,
         // A caller's mistake (`termpaper --nope -w top`) is said, not taken for a plain launch.
-        Err(e) if std::env::args_os().any(|a| a == "-w" || a == "-W") => {
+        // So is a terminal's (`termpaper --nope`, Linux and macOS): a launcher's is not.
+        Err(e)
+            if std::env::args_os().any(|a| a == "-w" || a == "-W")
+                || (cfg!(unix) && spawn::detach::on_a_terminal()) =>
+        {
+            // --help and --version are output, not errors: stdout, where a pipe takes them.
+            if cfg!(unix) && !e.use_stderr() {
+                use std::io::Write;
+                // A closed stdout is no reason to panic.
+                let _ = write!(std::io::stdout().lock(), "{}", e.render());
+                std::process::exit(0);
+            }
             spawn::client::say(e.render().to_string().trim_end());
             std::process::exit(if e.use_stderr() { 2 } else { 0 });
         }
@@ -810,6 +985,13 @@ pub fn run() {
     if let Some(handle) = &launch_args.spawn_waiter {
         std::process::exit(spawn::client::run_waiter(handle));
     }
+    // A plain launch from a terminal (Linux, macOS) never runs the app itself (`spawn::detach`).
+    let launch = spawn::detach::this_launch(&launch_args);
+    // The mark of an app a terminal's launch started is not its panes'.
+    spawn::detach::take_own_mark();
+    if spawn::detach::how_to_start(&launch) == spawn::detach::Start::Detach {
+        std::process::exit(launch_from_a_terminal());
+    }
     // Fixed at start, not at the first window's first save.
     std::sync::LazyLock::force(&RUN_ID);
     // A self-test run, or a run given --profile, keeps everything in its profile, never the user's.
@@ -820,17 +1002,78 @@ pub fn run() {
     if self_test_run {
         self_test::mark_self_test_run();
     }
-
-    let mut builder = tauri::Builder::default();
-    // A run with a profile of its own neither forwards to the user's running Termpaper (which would
-    // open a window there, focused) nor hears from later launches.
-    if self_test::profile().is_none() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            handle_new_instance(app, args, cwd);
-        }));
+    // One app per user: a launch while it runs hands itself to it and exits; the first listens on
+    // the user's channel from here on. A run with a profile of its own neither forwards to the
+    // user's running Termpaper (which would open a window there, focused) nor hears from later
+    // launches: it listens on its profile's channel, at setup.
+    let claimed = if self_test::profile().is_none() {
+        Some(claim_or_hand_over(&launch_args))
+    } else {
+        None
+    };
+    // The end-to-end test's app, which has no display (debug builds only).
+    #[cfg(debug_assertions)]
+    let claimed = match (claimed, std::env::var_os(spawn::detach::TEST_NO_GUI)) {
+        (Some(Ok(listener)), Some(record)) => {
+            spawn::detach::serve_headless(listener, record.into())
+        }
+        (claimed, _) => claimed,
+    };
+    let early_log = open_log_early();
+    // Linux: no session bus, none needed (before GTK starts, and before any other thread).
+    #[cfg(target_os = "linux")]
+    {
+        let no_bus = sessionbus::prepare();
+        if !no_bus.is_empty() {
+            let set: Vec<String> = no_bus.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            let dead = no_bus.iter().any(|(_, v)| v == sessionbus::NO_BUS_ADDRESS);
+            applog::log(&if dead {
+                format!(
+                    "no D-Bus session bus: none used ({}; panes get neither)",
+                    set.join(", ")
+                )
+            } else {
+                format!(
+                    "D-Bus session bus: systemd's, where GLib does not look ({})",
+                    set.join(", ")
+                )
+            });
+        }
+    }
+    // A test's run never starts a GUI (debug builds only).
+    #[cfg(any(debug_assertions, target_os = "linux"))]
+    let log_path = early_log.as_ref().ok().cloned();
+    #[cfg(debug_assertions)]
+    if let Some(forbid) = std::env::var_os(spawn::detach::TEST_FORBID_GUI) {
+        // `exit:<code>`: as an app that dies saying nothing.
+        if let Some(code) = forbid
+            .to_str()
+            .and_then(|f| f.strip_prefix("exit:"))
+            .and_then(|c| c.parse().ok())
+        {
+            std::process::exit(code);
+        }
+        cannot_start(
+            "a test forbids a window (TERMPAPER_TEST_FORBID_GUI)",
+            log_path.as_deref(),
+        );
+    }
+    // GTK cannot start without a display: said, rather than a panic in tao.
+    #[cfg(target_os = "linux")]
+    if !spawn::detach::has_display(
+        |name: &str| std::env::var_os(name),
+        |p: &std::path::Path| {
+            use std::os::unix::fs::FileTypeExt;
+            std::fs::metadata(p).is_ok_and(|m| m.file_type().is_socket())
+        },
+    ) {
+        cannot_start(
+            "no display (no DISPLAY, and no Wayland socket)",
+            log_path.as_deref(),
+        );
     }
 
-    let app = builder
+    let app = tauri::Builder::default()
         .plugin(engine::guard())
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
@@ -873,20 +1116,23 @@ pub fn run() {
             }
         })
         .setup(move |app| {
-            let log_dir = match self_test::profile() {
-                Some(profile) => Ok(self_test::log_dir(profile)),
-                None => app.path().app_log_dir(),
-            };
-            match log_dir
-                .map_err(|e| e.to_string())
-                .and_then(|dir| applog::init(&dir).map_err(|e| e.to_string()))
-            {
-                Ok(path) => applog::log(&format!(
-                    "Termpaper {} started; log {}",
-                    app.package_info().version,
-                    path.display()
-                )),
-                Err(e) => eprintln!("cannot open the log: {e}"),
+            // Opened before GTK (`open_log_early`); else Tauri's own path, now.
+            if let Err(early) = &early_log {
+                let log_dir = match self_test::profile() {
+                    Some(profile) => Ok(self_test::log_dir(profile)),
+                    None => app.path().app_log_dir(),
+                };
+                match log_dir
+                    .map_err(|e| e.to_string())
+                    .and_then(|dir| applog::init(&dir).map_err(|e| e.to_string()))
+                {
+                    Ok(path) => applog::log(&format!(
+                        "Termpaper {} started; log {} (not at first: {early})",
+                        env!("CARGO_PKG_VERSION"),
+                        path.display()
+                    )),
+                    Err(e) => eprintln!("cannot open the log: {e}"),
+                }
             }
             if let Some(profile) = self_test::profile() {
                 applog::log(&format!(
@@ -912,7 +1158,15 @@ pub fn run() {
                 self_test::refuse_activation();
             }
             // termpaper -w / -W reach this run here (the profile's channel, else the user's).
-            spawn::app::listen(app.handle());
+            let claimed = match claimed {
+                Some(Ok(listener)) => Some(listener),
+                Some(Err(why)) => {
+                    applog::log(&format!("spawn: this run hears no later launch: {why}"));
+                    None
+                }
+                None => None,
+            };
+            spawn::app::listen(app.handle(), claimed);
             // Started by -w/-W with no Termpaper running: only the window asked for opens, and with
             // none open after a while (the request went wrong), the app goes.
             if app.state::<LaunchArgs>().0.spawn_server {
@@ -942,6 +1196,8 @@ pub fn run() {
                 });
             }
             config::start_watcher(app.handle().clone());
+            // Up, its first window open: a terminal's launch waiting for it may go.
+            spawn::app::up();
             Ok(())
         })
         .invoke_handler({
@@ -1001,6 +1257,38 @@ pub fn run() {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn each_launchs_window_has_a_label_of_its_own() {
+        let labels: std::collections::HashSet<String> = (0..1000).map(|_| launch_label()).collect();
+        assert_eq!(labels.len(), 1000);
+        assert!(labels.iter().all(|l| l.starts_with("termpaper-")));
+    }
+
+    #[test]
+    fn a_launchs_shell_is_one_query_value() {
+        assert_eq!(launch_url(None), "index.html");
+        assert_eq!(
+            launch_url(Some("/bin/zsh")),
+            "index.html?shell=%2Fbin%2Fzsh"
+        );
+        assert_eq!(
+            launch_url(Some("x&spawn=1")),
+            "index.html?shell=x%26spawn%3D1",
+            "no parameter of its own"
+        );
+    }
+
+    #[test]
+    fn the_log_folder_is_tauris() {
+        // The forwarding launch writes the app's log before any Tauri exists (`log_dir_early`).
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["identifier"], IDENTIFIER);
+        let dir = log_dir_early().unwrap();
+        assert!(dir.is_absolute());
+        assert!(dir.to_string_lossy().contains(IDENTIFIER), "{dir:?}");
+    }
 
     fn report_path(name: &str) -> std::path::PathBuf {
         let path =

@@ -2,7 +2,11 @@
 //! screen, kitty, iTerm, VS Code, Windows Terminal, Emacs...) set for its own sessions, and
 //! Termpaper's own pane variables. A pane never inherits them, from a `-w` caller or from the app's
 //! own environment; it gets Termpaper's (`own`). The one list, used by `-w` panes, ordinary panes
-//! (`self_test::shell_env`) and the app a caller starts (`client::app_command`).
+//! (`self_test::shell_env`) and the app a caller starts (`client::app_command`). Next to it, the
+//! variables the app set in its own environment for itself at start (`keep_from_panes`), which an
+//! ordinary pane does not inherit from it either.
+
+use std::sync::OnceLock;
 
 /// Variables of another terminal's, by name.
 const NAMES: &[&str] = &[
@@ -44,6 +48,7 @@ pub const PANE_VARIABLES: &[&str] = &[
     "TERMPAPER_PROFILE",
     "TERMPAPER_RUN",
     "TERMPAPER_ZDOTDIR",
+    "TERMPAPER_DETACHED",
 ];
 
 /// Whether a pane must not inherit variable `name` (another terminal's, or a pane variable of
@@ -59,6 +64,21 @@ pub fn not_inherited(name: &str) -> bool {
     NAMES.contains(&name)
         || PREFIXES.iter().any(|p| name.starts_with(p))
         || PANE_VARIABLES.contains(&name)
+}
+
+/// The variables the app set for itself at start (`sessionbus::prepare`: no session bus).
+static KEPT_FROM_PANES: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Names the variables the app set in its own environment for itself (once, at start, before any
+/// pane): an ordinary pane's shell does not inherit them from the app.
+#[cfg(target_os = "linux")]
+pub fn keep_from_panes(names: Vec<String>) {
+    let _ = KEPT_FROM_PANES.set(names);
+}
+
+/// The variables `keep_from_panes` named (none if it was not called).
+pub fn kept_from_panes() -> &'static [String] {
+    KEPT_FROM_PANES.get().map_or(&[], Vec::as_slice)
 }
 
 /// What every pane says of its terminal: 24-bit colour, Termpaper, and off Windows xterm.js's
