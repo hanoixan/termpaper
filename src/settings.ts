@@ -14,9 +14,11 @@ export interface Settings {
   backgroundImagePath: string;
   backgroundImageOpacity: number;
   defaultTextColor: string;
+  /** The colour overrides (Settings' Color override), on the text colour and the ANSI colours (`applyColorOverrides`). */
   overrideTemperature: number;
   overrideSaturation: number;
   overrideBrightness: number;
+  overrideContrast: number;
   showTabActivity: boolean;
   spawnBehavior: string;
   terminalPadding: number;
@@ -39,7 +41,7 @@ export interface Settings {
   frozenContentCapture: CaptureMethod;
 }
 
-const DEFAULTS: Settings = {
+const DEFAULTS: Readonly<Settings> = {
   windowAudioStartsMuted: true,
   restoreSession: true,
   windowOpacity: 100,
@@ -50,6 +52,7 @@ const DEFAULTS: Settings = {
   overrideTemperature: 0,
   overrideSaturation: 0,
   overrideBrightness: 0,
+  overrideContrast: 0,
   showTabActivity: true,
   spawnBehavior: 'newWindow',
   terminalPadding: 8,
@@ -66,6 +69,11 @@ const DEFAULTS: Settings = {
 };
 
 let current: Settings = { ...DEFAULTS };
+
+/** A setting's default: what it is with no settings.json. */
+export function defaultSetting<K extends keyof Settings>(key: K): Settings[K] {
+  return DEFAULTS[key];
+}
 
 /**
  * Settings from a file's text: known keys over the defaults. Throws if it isn't a JSON object.
@@ -263,11 +271,14 @@ const ANSI_BASE: Record<AnsiColor, string> = {
 };
 
 export function computeTerminalTheme(): ITheme {
-  const temp = current.overrideTemperature;
-  const sat = current.overrideSaturation;
-  const bright = current.overrideBrightness;
+  const overrides: ColorOverrides = {
+    temperature: current.overrideTemperature,
+    saturation: current.overrideSaturation,
+    brightness: current.overrideBrightness,
+    contrast: current.overrideContrast,
+  };
 
-  const fg = applyColorOverrides(current.defaultTextColor, temp, sat, bright);
+  const fg = applyColorOverrides(current.defaultTextColor, overrides);
   const theme: ITheme = {
     background: current.backgroundColor,
     foreground: fg,
@@ -275,7 +286,7 @@ export function computeTerminalTheme(): ITheme {
   };
 
   for (const key of Object.keys(ANSI_BASE) as AnsiColor[]) {
-    theme[key] = applyColorOverrides(ANSI_BASE[key], temp, sat, bright);
+    theme[key] = applyColorOverrides(ANSI_BASE[key], overrides);
   }
 
   return theme;
@@ -392,19 +403,33 @@ function rgbToHex(r: number, g: number, b: number): string {
   return '#' + [r, g, b].map(c => c.toString(16).padStart(2, '0')).join('');
 }
 
-function applyColorOverrides(hex: string, temp: number, sat: number, bright: number): string {
+/** Settings' Color override: temperature from -1 to 1, the others from -100 to 100 (brightness from 0). */
+interface ColorOverrides {
+  temperature: number;
+  saturation: number;
+  brightness: number;
+  contrast: number;
+}
+
+/**
+ * `hex` with the colour overrides applied. None changes a colour at 0.
+ * @internal Exported for its tests.
+ */
+export function applyColorOverrides(hex: string, { temperature, saturation, brightness, contrast }: ColorOverrides): string {
   const [r, g, b] = hexToRgb(hex);
   let [h, s, v] = rgbToHsv(r, g, b);
 
-  // Temperature: shift hue by temp * 30 degrees (temp is -1 to +1)
-  h = (h + temp * (30 / 360) + 1) % 1;
+  // Temperature: shift hue by temperature * 30 degrees (temperature is -1 to +1)
+  h = (h + temperature * (30 / 360) + 1) % 1;
 
-  // Saturation: lerp S toward 1.0
-  s = s + (1 - s) * (sat / 100);
+  // Saturation: above 0, lerp S toward 1.0; below, toward 0 (grey at -100)
+  s = saturation >= 0 ? s + (1 - s) * (saturation / 100) : s * (1 + saturation / 100);
 
   // Brightness: lerp V toward 1.0
-  v = v + (1 - v) * (bright / 100);
+  v = v + (1 - v) * (brightness / 100);
 
-  const [nr, ng, nb] = hsvToRgb(h, s, v);
+  // Contrast: each channel away from the middle grey (twice as far at 100), or toward it (all of it at -100)
+  const k = 1 + contrast / 100;
+  const [nr, ng, nb] = hsvToRgb(h, s, v).map((c) => Math.max(0, Math.min(255, Math.round(128 + (c - 128) * k)))) as [number, number, number];
   return rgbToHex(nr, ng, nb);
 }
