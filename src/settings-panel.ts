@@ -119,7 +119,7 @@ export class SettingsPanel {
     const overrides = this.addSection(body, 'Color override');
     this.addSlider(overrides, 'overrideTemperature', 'Temperature', -100, 100, 1, (v) => (v / 100).toFixed(2), 100);
     this.addSlider(overrides, 'overrideSaturation', 'Saturation', -100, 100, 1, percent);
-    this.addSlider(overrides, 'overrideBrightness', 'Brightness', 0, 100, 1, percent);
+    this.addSlider(overrides, 'overrideBrightnessLevel', 'Brightness', 0, 100, 1, percent);
     this.addSlider(overrides, 'overrideContrast', 'Contrast', -100, 100, 1, percent);
 
     this.addSeparator(body);

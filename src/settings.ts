@@ -17,7 +17,12 @@ export interface Settings {
   /** The colour overrides (Settings' Color override), on the text colour and the ANSI colours (`applyColorOverrides`). */
   overrideTemperature: number;
   overrideSaturation: number;
-  overrideBrightness: number;
+  /**
+   * Brightness, 0 to 100: 50 is normal, below darkens toward black (0), above brightens as the old
+   * `overrideBrightness` (0 normal) did from 1 to 100. A settings.json with only the old key is moved
+   * once (`parseSettings`): the old v is 50 + v/2.
+   */
+  overrideBrightnessLevel: number;
   overrideContrast: number;
   showTabActivity: boolean;
   spawnBehavior: string;
@@ -51,7 +56,7 @@ const DEFAULTS: Readonly<Settings> = {
   defaultTextColor: '#ffffff',
   overrideTemperature: 0,
   overrideSaturation: 0,
-  overrideBrightness: 0,
+  overrideBrightnessLevel: 50,
   overrideContrast: 0,
   showTabActivity: true,
   spawnBehavior: 'newWindow',
@@ -90,6 +95,12 @@ export function parseSettings(raw: string): Settings {
   };
   for (const key of Object.keys(DEFAULTS) as (keyof Settings)[]) {
     if (key in parsed) take(key, (parsed as Record<string, unknown>)[key]);
+  }
+  // Brightness saved before 50 was normal (`overrideBrightness`, 0 normal): the same look on the new
+  // scale. Once: what is saved has the new key only, which is taken as it is from then on.
+  const old = (parsed as Record<string, unknown>).overrideBrightness;
+  if (!('overrideBrightnessLevel' in parsed) && typeof old === 'number' && Number.isFinite(old)) {
+    merged.overrideBrightnessLevel = 50 + Math.max(0, Math.min(100, old)) / 2;
   }
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   return merged;
@@ -274,7 +285,7 @@ export function computeTerminalTheme(): ITheme {
   const overrides: ColorOverrides = {
     temperature: current.overrideTemperature,
     saturation: current.overrideSaturation,
-    brightness: current.overrideBrightness,
+    brightness: current.overrideBrightnessLevel,
     contrast: current.overrideContrast,
   };
 
@@ -403,7 +414,7 @@ function rgbToHex(r: number, g: number, b: number): string {
   return '#' + [r, g, b].map(c => c.toString(16).padStart(2, '0')).join('');
 }
 
-/** Settings' Color override: temperature from -1 to 1, the others from -100 to 100 (brightness from 0). */
+/** Settings' Color override: temperature from -1 to 1, brightness from 0 to 100 (50 normal), the others from -100 to 100. */
 interface ColorOverrides {
   temperature: number;
   saturation: number;
@@ -431,8 +442,8 @@ export function applyColorOverrides(hex: string, overrides: ColorOverrides): str
   // Saturation: above 0, lerp S toward 1.0; below, toward 0 (grey at -100)
   s = saturation >= 0 ? s + (1 - s) * (saturation / 100) : s * (1 + saturation / 100);
 
-  // Brightness: lerp V toward 1.0
-  v = v + (1 - v) * (brightness / 100);
+  // Brightness: 50 normal; below, V scaled toward 0 (black at 0); above, lerp V toward 1.0 (all of it at 100)
+  v = brightness >= 50 ? v + (1 - v) * ((brightness - 50) / 50) : v * (brightness / 50);
 
   // Contrast: each channel away from the middle grey (twice as far at 100), or toward it (all of it at -100)
   const k = 1 + contrast / 100;

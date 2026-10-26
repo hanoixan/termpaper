@@ -101,7 +101,7 @@ describe('the colour overrides\' sliders', () => {
       input.dispatchEvent(new Event('input'));
       expect(changed).toHaveBeenLastCalledWith(key, -60);
     }
-    expect(slider(panel, 'Brightness').min).toBe('0');
+    expect([slider(panel, 'Brightness').min, slider(panel, 'Brightness').max]).toEqual(['0', '100']);
   });
 
   it('show the values they are loaded with', () => {
@@ -128,6 +128,9 @@ describe('a slider', () => {
     expect(changed).toHaveBeenLastCalledWith('overrideTemperature', 0);
     slider(panel, 'Saturation').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
     expect(changed).toHaveBeenLastCalledWith('overrideSaturation', 0);
+    slider(panel, 'Brightness').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    expect(changed).toHaveBeenLastCalledWith('overrideBrightnessLevel', 50);
+    expect(slider(panel, 'Brightness').value).toBe('50');
     expect(slider(panel, 'Saturation').closest('.settings-block')!.querySelector('.settings-value')!.textContent).toBe('0%');
   });
 

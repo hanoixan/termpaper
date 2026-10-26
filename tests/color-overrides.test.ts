@@ -4,7 +4,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 
 import { applyColorOverrides, parseSettings } from '../src/settings';
 
-const none = { temperature: 0, saturation: 0, brightness: 0, contrast: 0 };
+const none = { temperature: 0, saturation: 0, brightness: 50, contrast: 0 };
 
 describe('the colour overrides', () => {
   it('leave a colour as it is at their defaults', () => {
@@ -32,6 +32,18 @@ describe('the colour overrides', () => {
   });
 });
 
+describe('brightness', () => {
+  it('is normal at 50, darkens toward black below (black at 0), and brightens above as the old 1..100 did', () => {
+    expect(applyColorOverrides('#a04060', { ...none, brightness: 0 })).toBe('#000000');
+    expect(applyColorOverrides('#a04060', { ...none, brightness: 25 })).toBe('#502030');
+    expect(applyColorOverrides('#a04060', { ...none, brightness: 50 })).toBe('#a04060');
+    // 51..100 as the old 1..100: 75 is the old 50 (V halfway to 1), 100 the old 100 (V at 1).
+    expect(applyColorOverrides('#a04060', { ...none, brightness: 75 })).toBe(applyColorOverrides('#a04060', { ...none, brightness: 50 + 50 / 2 }));
+    expect(applyColorOverrides('#800000', { ...none, brightness: 75 })).toBe('#c00000');
+    expect(applyColorOverrides('#800000', { ...none, brightness: 100 })).toBe('#ff0000');
+  });
+});
+
 describe('a hand-edited override out of its range', () => {
   it('counts as its nearest end', () => {
     const at = (o: Partial<typeof none>) => applyColorOverrides('#a04060', { ...none, ...o });
@@ -40,14 +52,32 @@ describe('a hand-edited override out of its range', () => {
     expect(at({ contrast: 300 })).toBe(at({ contrast: 100 }));
     expect(at({ contrast: -300 })).toBe(at({ contrast: -100 }));
     expect(at({ brightness: -50 })).toBe(at({ brightness: 0 }));
+    expect(at({ brightness: 250 })).toBe(at({ brightness: 100 }));
     expect(at({ temperature: 3 })).toBe(at({ temperature: 1 }));
+  });
+});
+
+describe('a brightness saved before 50 was normal', () => {
+  it('keeps its look: the old v (0..100, 0 normal) is 50 + v/2', () => {
+    expect(parseSettings('{"overrideBrightness": 0}').overrideBrightnessLevel).toBe(50);
+    expect(parseSettings('{"overrideBrightness": 40}').overrideBrightnessLevel).toBe(70);
+    expect(parseSettings('{"overrideBrightness": 100}').overrideBrightnessLevel).toBe(100);
+  });
+
+  it('is moved once: the new setting, once there, is taken as it is, and the old key is not kept', () => {
+    const s = parseSettings('{"overrideBrightness": 40, "overrideBrightnessLevel": 20}');
+    expect(s.overrideBrightnessLevel).toBe(20);
+    expect('overrideBrightness' in s).toBe(false);
+    // What is saved reads back the same: the move happens once.
+    const again = parseSettings(JSON.stringify(parseSettings('{"overrideBrightness": 40}')));
+    expect(again.overrideBrightnessLevel).toBe(70);
   });
 });
 
 describe('the colour override settings', () => {
   it('default to none, contrast included', () => {
     const s = parseSettings('{}');
-    expect([s.overrideTemperature, s.overrideSaturation, s.overrideBrightness, s.overrideContrast]).toEqual([0, 0, 0, 0]);
+    expect([s.overrideTemperature, s.overrideSaturation, s.overrideBrightnessLevel, s.overrideContrast]).toEqual([0, 0, 50, 0]);
     expect(parseSettings('{"overrideSaturation": -40, "overrideContrast": 25}')).toMatchObject({ overrideSaturation: -40, overrideContrast: 25 });
   });
 });
