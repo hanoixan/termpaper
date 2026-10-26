@@ -7,9 +7,12 @@
 //! `~/.local/share/applications/termpaper.desktop` (`$XDG_DATA_HOME`) and the hicolor PNGs, made
 //! again when the program has moved (the entry runs it by its path) or the icons changed.
 //!
-//! Nothing is written when an installer's entry is there (in `$XDG_DATA_DIRS`, or a per-user one
-//! not made here), from a sandbox's or AppImage's run (their own integration does it), from a debug
-//! build, or from a run with a profile (every self-test): those leave the user's files alone.
+//! The entry made here is marked as Termpaper's own (`X-Termpaper-Generated=true`). Once an installer's
+//! entry is there (in `$XDG_DATA_DIRS`), the per-user one, which would shadow it (the user's data
+//! folder comes first), is removed with the icons made here, and nothing is written again. An entry
+//! not made here (the user's own, a per-user install) is never touched, and none is written beside it.
+//! Nothing is written from a sandbox's or AppImage's run (their own integration does it), from a debug
+//! build, from a program whose path is not UTF-8, or from a run with a profile (every self-test).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -18,7 +21,7 @@ use std::path::{Path, PathBuf};
 const APP_ID: &str = "termpaper";
 
 /// The line that marks an entry this module made: one without it is the user's or an installer's.
-const MADE_HERE: &str = "X-Termpaper-Made-At-Start=true";
+const MADE_HERE: &str = "X-Termpaper-Generated=true";
 
 /// The hicolor icons, by size: the bundle's PNGs (`bundle.icon` in tauri.conf.json).
 const ICONS: [(&str, &[u8]); 5] = [
@@ -88,26 +91,28 @@ pub fn wanted(
 pub enum Outcome {
     /// An installer's entry (or the user's own) is there: nothing written.
     Installed(PathBuf),
+    /// An installer's entry is there: the entry and icons made here before were removed.
+    Removed(PathBuf),
     /// The entry and icons were as they should be.
     Current,
     /// The entry or some icons were written.
     Written,
 }
 
-/// The entry's text for the program at `exe`.
-fn entry(exe: &Path) -> String {
-    format!(
+/// The entry's text for the program at `exe`; None for a path that is not UTF-8 (no Exec for it).
+fn entry(exe: &Path) -> Option<String> {
+    Some(format!(
         "[Desktop Entry]\nType=Application\nName=Termpaper\nComment=Terminal\nExec={}\nIcon={APP_ID}\n\
          Terminal=false\nCategories=System;TerminalEmulator;\nStartupWMClass={APP_ID}\n{MADE_HERE}\n",
-        exec_quoted(exe)
-    )
+        exec_quoted(exe.to_str()?)
+    ))
 }
 
 /// `exe` as an Exec key's program (desktop entry spec): quoted, with `"`, `` ` ``, `$` and `\`
 /// escaped, then each `\` doubled again as a string value's escape; `%` doubled (a field code otherwise).
-fn exec_quoted(exe: &Path) -> String {
+fn exec_quoted(exe: &str) -> String {
     let mut quoted = String::from("\"");
-    for c in exe.to_string_lossy().chars() {
+    for c in exe.chars() {
         match c {
             '"' | '`' | '$' => {
                 quoted.push_str("\\\\");
@@ -122,19 +127,39 @@ fn exec_quoted(exe: &Path) -> String {
     quoted
 }
 
-/// An installer's entry, or one of the user's not made here, if there is one.
+/// The entry names an installer may use.
+fn names() -> [String; 2] {
+    [format!("{APP_ID}.desktop"), "Termpaper.desktop".to_string()]
+}
+
+/// An installer's entry in the system's data folders (not the user's own, even when listed there).
 fn installed(places: &Places) -> Option<PathBuf> {
-    let names = [format!("{APP_ID}.desktop"), "Termpaper.desktop".to_string()];
-    let own = places.data_home.join("applications");
-    for dir in places.data_dirs.iter().map(|d| d.join("applications")) {
-        if let Some(found) = names.iter().map(|n| dir.join(n)).find(|p| p.is_file()) {
-            return Some(found);
-        }
-    }
-    names.iter().map(|n| own.join(n)).find(|p| {
-        p.is_file()
-            && !std::fs::read_to_string(p).is_ok_and(|text| text.lines().any(|l| l == MADE_HERE))
-    })
+    places
+        .data_dirs
+        .iter()
+        .filter(|d| **d != places.data_home)
+        .map(|d| d.join("applications"))
+        .find_map(|dir| {
+            names()
+                .into_iter()
+                .map(|n| dir.join(n))
+                .find(|p| p.is_file())
+        })
+}
+
+/// Whether the entry at `path` was made here (it has the mark).
+fn made_here(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| text.lines().any(|l| l == MADE_HERE))
+}
+
+/// The hicolor icon of `size` in the user's data folder.
+fn icon_path(places: &Places, size: &str) -> PathBuf {
+    places
+        .data_home
+        .join("icons/hicolor")
+        .join(size)
+        .join("apps")
+        .join(format!("{APP_ID}.png"))
 }
 
 /// `bytes` at `path` unless it holds them already (written beside it, then moved over it); whether written.
@@ -153,27 +178,51 @@ fn put(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
 }
 
 /// The entry and icons for the program at `exe`, in `places`: written where missing or different,
-/// unless an installer's entry is there.
+/// unless an installer's entry is there (then the ones made here before are removed) or the user's own.
 pub fn ensure(exe: &Path, places: &Places) -> std::io::Result<Outcome> {
-    if let Some(found) = installed(places) {
-        return Ok(Outcome::Installed(found));
-    }
-    let mut wrote = false;
-    for (size, png) in ICONS {
-        let path = places
-            .data_home
-            .join("icons/hicolor")
-            .join(size)
-            .join("apps")
-            .join(format!("{APP_ID}.png"));
-        wrote |= put(&path, png)?;
-    }
-    // Last: an entry whose icons are in place.
-    let desktop = places
+    let own = places
         .data_home
         .join("applications")
         .join(format!("{APP_ID}.desktop"));
-    wrote |= put(&desktop, entry(exe).as_bytes())?;
+    if let Some(found) = installed(places) {
+        let mut removed = false;
+        if made_here(&own) {
+            std::fs::remove_file(&own)?;
+            removed = true;
+        }
+        // The icons made here: only those that are still ours, byte for byte.
+        for (size, png) in ICONS {
+            let path = icon_path(places, size);
+            if std::fs::read(&path).is_ok_and(|have| have == png) {
+                std::fs::remove_file(&path)?;
+                removed = true;
+            }
+        }
+        return Ok(if removed {
+            Outcome::Removed(found)
+        } else {
+            Outcome::Installed(found)
+        });
+    }
+    // An entry not made here, of the user's own: left as it is, and none written beside it.
+    let user = names()
+        .into_iter()
+        .map(|n| places.data_home.join("applications").join(n));
+    if let Some(theirs) = user.into_iter().find(|p| p.is_file() && !made_here(p)) {
+        return Ok(Outcome::Installed(theirs));
+    }
+    let text = entry(exe).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the program's path is not UTF-8",
+        )
+    })?;
+    let mut wrote = false;
+    for (size, png) in ICONS {
+        wrote |= put(&icon_path(places, size), png)?;
+    }
+    // Last: an entry whose icons are in place.
+    wrote |= put(&own, text.as_bytes())?;
     Ok(if wrote {
         Outcome::Written
     } else {
@@ -286,12 +335,94 @@ mod tests {
     }
 
     #[test]
-    fn quotes_the_program_as_the_spec_asks() {
+    fn an_install_after_removes_the_entry_and_icons_made_here_and_none_is_written_again() {
+        let root = scratch("replaced");
+        let at = places(&root);
         assert_eq!(
-            exec_quoted(Path::new("/a b/$x`y\"z%")),
-            r#""/a b/\\$x\\`y\\"z%%""#
+            ensure(Path::new("/b/termpaper"), &at).unwrap(),
+            Outcome::Written
         );
-        assert_eq!(exec_quoted(Path::new("/a\\b")), r#""/a\\\\b""#);
+        let own = at.data_home.join("applications/termpaper.desktop");
+        let edited = at.data_home.join("icons/hicolor/64x64/apps/termpaper.png");
+        // An icon the user replaced is theirs now.
+        std::fs::write(&edited, b"mine").unwrap();
+        let system = root.join("usr/share/applications/Termpaper.desktop");
+        std::fs::create_dir_all(system.parent().unwrap()).unwrap();
+        std::fs::write(&system, "[Desktop Entry]\nExec=termpaper\n").unwrap();
+        assert_eq!(
+            ensure(Path::new("/b/termpaper"), &at).unwrap(),
+            Outcome::Removed(system.clone())
+        );
+        assert!(!own.exists(), "the entry made here shadows the installer's");
+        for size in ["32x32", "128x128", "256x256", "512x512"] {
+            let png = at
+                .data_home
+                .join(format!("icons/hicolor/{size}/apps/termpaper.png"));
+            assert!(!png.exists(), "{size}");
+        }
+        assert_eq!(std::fs::read(&edited).unwrap(), b"mine");
+        // Never written again.
+        assert_eq!(
+            ensure(Path::new("/b/termpaper"), &at).unwrap(),
+            Outcome::Installed(system.clone())
+        );
+        assert!(!own.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_install_leaves_an_entry_not_made_here_alone() {
+        let root = scratch("not-ours");
+        let at = places(&root);
+        let mine = at.data_home.join("applications/termpaper.desktop");
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::fs::write(&mine, "[Desktop Entry]\nExec=/mine\n").unwrap();
+        let system = root.join("usr/share/applications/termpaper.desktop");
+        std::fs::create_dir_all(system.parent().unwrap()).unwrap();
+        std::fs::write(&system, "[Desktop Entry]\n").unwrap();
+        assert_eq!(
+            ensure(Path::new("/b/termpaper"), &at).unwrap(),
+            Outcome::Installed(system)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&mine).unwrap(),
+            "[Desktop Entry]\nExec=/mine\n"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_users_data_folder_listed_among_the_system_ones_is_still_the_users() {
+        let root = scratch("listed");
+        let mut at = places(&root);
+        at.data_dirs.insert(0, at.data_home.clone());
+        assert_eq!(
+            ensure(Path::new("/b/termpaper"), &at).unwrap(),
+            Outcome::Written
+        );
+        // The program moved: its own entry is made again, not taken for an installer's.
+        assert_eq!(
+            ensure(Path::new("/c/termpaper"), &at).unwrap(),
+            Outcome::Written
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn writes_nothing_for_a_program_whose_path_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = scratch("utf8");
+        let at = places(&root);
+        let exe = Path::new(std::ffi::OsStr::from_bytes(b"/b/term\xffpaper"));
+        assert!(ensure(exe, &at).is_err());
+        assert!(!at.data_home.join("applications/termpaper.desktop").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn quotes_the_program_as_the_spec_asks() {
+        assert_eq!(exec_quoted("/a b/$x`y\"z%"), r#""/a b/\\$x\\`y\\"z%%""#);
+        assert_eq!(exec_quoted("/a\\b"), r#""/a\\\\b""#);
     }
 
     #[test]

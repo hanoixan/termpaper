@@ -48,8 +48,9 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
 /// the folder changed since the last prompt. bash runs `PROMPT_COMMAND` before
 /// readline takes the terminal, so a key pressed meanwhile is echoed by the
 /// terminal driver: with a program run at every prompt (wslpath takes tens of
-/// milliseconds), Enter held down echoed a blank line under each prompt in WSL.
-const BASH_CWD_REPORT: &str = r#"[ "$PWD" = "${__termpaper_pwd-}" ] || { __termpaper_pwd=$PWD; __termpaper_winpwd=$( { PATH=$PATH:/usr/bin; command -v cygpath >/dev/null && cygpath -w "$PWD"; } || wslpath -w "$PWD"); }; printf "\e]9;9;%s\e\\" "$__termpaper_winpwd""#;
+/// milliseconds), Enter held down echoed a blank line under each prompt in WSL. A conversion that
+/// failed is not kept: the next prompt tries again.
+const BASH_CWD_REPORT: &str = r#"[ "$PWD" = "${__termpaper_pwd-}" ] || { __termpaper_winpwd=$( { PATH=$PATH:/usr/bin; command -v cygpath >/dev/null && cygpath -w "$PWD"; } || wslpath -w "$PWD") && __termpaper_pwd=$PWD; }; printf "\e]9;9;%s\e\\" "${__termpaper_winpwd-}""#;
 
 /// bash `PROMPT_COMMAND` on Linux and macOS: the working directory as OSC 7
 /// (`file://host/path`), `%` and spaces percent-encoded. There is no Windows
@@ -815,6 +816,35 @@ mod tests {
         );
         assert_eq!(
             text.matches("\x1b]9;9;C:\\at/tmp\x1b\\").count(),
+            2,
+            "{text:?}"
+        );
+    }
+
+    /// A conversion that failed is tried again at the next prompt, not kept for the folder.
+    #[test]
+    #[cfg(unix)]
+    fn the_windows_bash_report_tries_a_failed_conversion_again() {
+        let flag = std::env::temp_dir().join(format!("tp-wslpath-{}", std::process::id()));
+        let _ = std::fs::remove_file(&flag);
+        let script = format!(
+            "cygpath() {{ return 1; }}; wslpath() {{ echo call >&2; [ -e \"$F\" ] || {{ : > \"$F\"; return 1; }}; echo \"C:\\\\at$2\"; }}; \
+             cd /; {BASH_CWD_REPORT}; {BASH_CWD_REPORT}; {BASH_CWD_REPORT}"
+        );
+        let out = std::process::Command::new("bash")
+            .arg("--norc")
+            .arg("-c")
+            .arg(script)
+            .env("F", &flag)
+            .output()
+            .expect("bash");
+        let _ = std::fs::remove_file(&flag);
+        let text = String::from_utf8_lossy(&out.stdout);
+        let calls = String::from_utf8_lossy(&out.stderr).matches("call").count();
+        assert_eq!(calls, 2, "wslpath ran {calls} times: {text:?}");
+        assert_eq!(text.matches("\x1b]9;9;\x1b\\").count(), 1, "{text:?}");
+        assert_eq!(
+            text.matches("\x1b]9;9;C:\\at/\x1b\\").count(),
             2,
             "{text:?}"
         );

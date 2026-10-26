@@ -1089,6 +1089,11 @@ fn desktop_entry_at_start() {
             "desktop entry: an installed one at {}",
             at.display()
         )),
+        Ok(desktop_entry::Outcome::Removed(at)) => applog::log(&format!(
+            "desktop entry: an installed one at {}; the one made at start and its icons removed from {}",
+            at.display(),
+            places.data_home.display()
+        )),
         Ok(desktop_entry::Outcome::Current) => {}
         Err(e) => applog::log(&format!("desktop entry not written: {e}")),
     }
