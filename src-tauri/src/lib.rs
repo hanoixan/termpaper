@@ -954,6 +954,33 @@ fn typed<F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool>(f: F) -> F {
     f
 }
 
+/// macOS: the Dock shows the app's icon (icons/icon.png, from art/termpaper_icon.png) when it runs
+/// from outside an app bundle too, as a release binary does; a bundle's is its .icns already.
+#[cfg(target_os = "macos")]
+fn dock_icon() {
+    use objc2::{AllocAnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+    let in_bundle = std::env::current_exe().ok().is_some_and(|exe| {
+        exe.ancestors()
+            .any(|dir| dir.extension().is_some_and(|e| e == "app"))
+    });
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if in_bundle {
+        return;
+    }
+    let data = NSData::with_bytes(include_bytes!("../icons/icon.png"));
+    match NSImage::initWithData(NSImage::alloc(), &data) {
+        // SAFETY: on the main thread (mtm), with an image.
+        Some(image) => unsafe {
+            NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image))
+        },
+        None => applog::log("the Dock icon could not be read"),
+    }
+}
+
 pub fn run() {
     // Before anything loads conpty.dll (portable-pty, by bare name).
     let dll_search = harden_dll_search();
@@ -1152,6 +1179,8 @@ pub fn run() {
                 Ok(()) => applog::log("DLL search: current directory excluded"),
                 Err(e) => applog::log(&format!("DLL search: current directory not excluded: {e}")),
             }
+            #[cfg(target_os = "macos")]
+            dock_icon();
             // A self-test run never activates a window of its own (setup runs on the UI thread).
             #[cfg(windows)]
             if app.state::<LaunchArgs>().0.self_test.is_some() {

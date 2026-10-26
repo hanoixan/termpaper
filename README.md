@@ -69,6 +69,7 @@ termpaper/
 │       ├── key.py, fnv.py   #   Scope keys and the chained hash
 │       └── stdin_reader.py  #   Reads replies and page messages from stdin
 ├── clients/c/termpaper.h    # Single-header C client
+├── art/                     # The app icon's art (npm run icons makes src-tauri/icons from it)
 ├── vendor/xterm/            # xterm.js 5.5 and its WebGL addon, vendored and patched for canvas mode; see PATCHES.md
 ├── examples/                # Example programs
 ├── tests/                   # TypeScript tests (tests/protocol/ for the protocol)
@@ -103,6 +104,8 @@ npx tauri build
 ```
 
 The binary is written to `src-tauri/target/release/`.
+
+The app's icon is `art/termpaper_icon.png`. Every icon made from it (`src-tauri/icons`: the Windows `.ico` for the executable, its windows and the taskbar; the macOS `.icns` for the app bundle, up to 1024 px; the PNGs for the windows on Linux and macOS and for the Linux bundles) is made again with `npm run icons` (`scripts/icons.mjs`, Tauri's `icon` command). A larger art file put in its place, 1024 px square or more, and that run again sharpens them all. Run from outside an app bundle, macOS's Dock shows the same icon. On Linux, a window has its icon under X11; under Wayland the desktop takes it from the app's `.desktop` entry, which only an installer puts in place, so a build run in place shows the desktop's default there.
 
 On Windows, Termpaper ships Microsoft's ConPTY (`conpty.dll` and `OpenConsole.exe` from the `Microsoft.Windows.Console.ConPTY` NuGet package, MIT, vendored in `src-tauri/conpty/`) beside `termpaper.exe`, because the ConPTY built into Windows repaints the screen on every resize, overwriting reflowed lines, and can deliver a program's OSC messages ahead of the text printed before them. Every build copies the two files next to the exe; if they are missing, panes fall back to the built-in ConPTY, and `termpaper.log` (in `%LOCALAPPDATA%\com.termpaper.app\logs`) says which one each pane uses.
 
