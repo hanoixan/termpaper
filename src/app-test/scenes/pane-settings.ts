@@ -131,6 +131,22 @@ export async function paneSettings(ctx: Ctx): Promise<SceneResult> {
         await replaced(old, 'WSL bash');
         await w.waitForBuffer(0, /^TPSTART$/m, 20000);
       });
+
+      await c.step('WSL bash with a Linux starting folder (/etc) starts there, before its command', async () => {
+        const old = pane();
+        const panel = await openSettings();
+        const [start, command] = [...panel.querySelectorAll<HTMLInputElement>('input[type="text"]')];
+        for (const [field, value] of [[start!, '/etc'], [command!, 'echo "TPAT=$PWD"']] as const) {
+          await w.input.click(field);
+          await w.input.key('Ctrl+A');
+          await w.input.text(value);
+        }
+        await w.input.click(panel.querySelector<HTMLElement>('.pane-config-title')!);
+        c.ok(pane().startCwd === '/etc', `the pane's starting folder is ${pane().startCwd}`);
+        await press(await choose(wsl.path), 'Restart');
+        await until(() => (pane() !== old ? pane() : null), 'the restarted WSL bash', 15000, 50);
+        await w.waitForBuffer(0, /^TPAT=\/etc$/m, 20000, 'the initial command run in /etc');
+      });
     }
   } finally {
     if (config()) document.querySelector<HTMLElement>('.pane-config')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

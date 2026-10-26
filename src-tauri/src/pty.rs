@@ -167,6 +167,59 @@ fn cwd_report_setup_on(
     }
 }
 
+/// bash's `PROMPT_COMMAND` prefix that enters `TERMPAPER_START_DIR` (`~` as bash's own home) once, at
+/// the first prompt, and forgets it: before the first prompt, after the shell's startup files.
+const BASH_START_DIR: &str = r#"[ -n "${TERMPAPER_START_DIR-}" ] && { cd -- "${TERMPAPER_START_DIR/#\~/$HOME}" 2>/dev/null; unset TERMPAPER_START_DIR; }"#;
+
+/// Whether a pane's folder `dir` is one bash on a Windows host (`windows`; WSL's bash, Git Bash) must
+/// enter itself: a POSIX path (`/home/me`, `/c/x`, `~`, `~/x`), which is no Windows folder for the
+/// process to start in (it fell back to the app's folder). A Windows folder (`C:\x`, `\\wsl$\...`) is
+/// the process's, which both map (`/mnt/c/x`, `/c/x`).
+fn bash_enters_itself(windows: bool, shell: &str, dir: &str) -> bool {
+    let stem = std::path::Path::new(shell)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let dir = dir.trim();
+    windows && stem == "bash" && (dir.starts_with('/') || dir == "~" || dir.starts_with("~/"))
+}
+
+/// `env` (the shell's added variables) with what makes bash enter `dir` at its first prompt
+/// (`BASH_START_DIR`): ahead of its `PROMPT_COMMAND` (the one set here, else `prompt_command`, the
+/// inherited one), and passed into WSL (`WSLENV`, else `wslenv`).
+fn with_bash_start_dir(
+    mut env: Vec<(String, String)>,
+    dir: &str,
+    prompt_command: Option<&str>,
+    wslenv: Option<&str>,
+) -> Vec<(String, String)> {
+    let take = |env: &mut Vec<(String, String)>, key: &str| {
+        env.iter()
+            .position(|(k, _)| k == key)
+            .map(|i| env.remove(i).1)
+    };
+    let pc = take(&mut env, "PROMPT_COMMAND").or(prompt_command.map(str::to_string));
+    let pc = match pc.filter(|p| !p.is_empty()) {
+        Some(p) => format!("{BASH_START_DIR};{p}"),
+        None => BASH_START_DIR.to_string(),
+    };
+    let mut list = take(&mut env, "WSLENV")
+        .or(wslenv.map(str::to_string))
+        .unwrap_or_default();
+    for name in ["PROMPT_COMMAND", "TERMPAPER_START_DIR"] {
+        if !list.split(':').any(|e| e.split('/').next() == Some(name)) {
+            if !list.is_empty() {
+                list.push(':');
+            }
+            list.push_str(name);
+        }
+    }
+    env.push(("PROMPT_COMMAND".to_string(), pc));
+    env.push(("WSLENV".to_string(), list));
+    env.push(("TERMPAPER_START_DIR".to_string(), dir.trim().to_string()));
+    env
+}
+
 pub fn spawn_shell(
     shell: &str,
     rows: u16,
@@ -175,7 +228,17 @@ pub fn spawn_shell(
     extra_env: &[(String, String)],
 ) -> Result<(PtySession, Box<dyn Read + Send>), Box<dyn std::error::Error>> {
     let mut cmd = CommandBuilder::new(shell);
-    let (args, env) = cwd_report_setup(shell, std::env::var("PROMPT").ok().as_deref());
+    let (args, mut env) = cwd_report_setup(shell, std::env::var("PROMPT").ok().as_deref());
+    // bash on Windows given a POSIX folder enters it itself; any other folder is the process's.
+    let bash_dir = cwd.filter(|d| bash_enters_itself(cfg!(windows), shell, d));
+    if let Some(dir) = bash_dir {
+        env = with_bash_start_dir(
+            env,
+            dir,
+            std::env::var("PROMPT_COMMAND").ok().as_deref(),
+            std::env::var("WSLENV").ok().as_deref(),
+        );
+    }
     cmd.args(&args);
     // A run's own variables (its WebView2 data folder, the self-test's) are not the shell's.
     for (key, _) in std::env::vars_os() {
@@ -189,7 +252,9 @@ pub fn spawn_shell(
         cmd.env(key, value);
     }
     // A folder that no longer exists falls back to the default rather than failing the spawn.
-    if let Some(dir) = cwd.and_then(|d| start_dir(d, home_dir().as_deref(), |p| p.is_dir())) {
+    let process_dir = cwd.filter(|_| bash_dir.is_none());
+    if let Some(dir) = process_dir.and_then(|d| start_dir(d, home_dir().as_deref(), |p| p.is_dir()))
+    {
         cmd.cwd(dir);
     }
     spawn(cmd, rows, cols)
@@ -641,6 +706,80 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
+    fn bash_on_windows_enters_a_posix_folder_itself() {
+        for dir in ["/home/me", "/c/Users", "~", "~/code", " /tmp "] {
+            assert!(
+                bash_enters_itself(true, "C:\\Windows\\System32\\bash.exe", dir),
+                "{dir}"
+            );
+            assert!(
+                bash_enters_itself(true, "C:/Program Files/Git/bin/bash.exe", dir),
+                "{dir}"
+            );
+            assert!(
+                !bash_enters_itself(false, "/bin/bash", dir),
+                "{dir} off Windows"
+            );
+            assert!(
+                !bash_enters_itself(true, "pwsh.exe", dir),
+                "{dir} in PowerShell"
+            );
+        }
+        for dir in ["C:\\x", "D:/x", "\\\\wsl$\\Ubuntu\\home", "~other"] {
+            assert!(!bash_enters_itself(true, "bash.exe", dir), "{dir}");
+        }
+        // Ahead of the cwd report, passed into WSL, with the folder.
+        let (_, env) = cwd_report_setup_on(true, "bash.exe", None, None, None);
+        let env = with_bash_start_dir(env, " ~/code ", None, None);
+        let pc = env_of(&env, "PROMPT_COMMAND").unwrap();
+        assert!(
+            pc.starts_with(&format!("{BASH_START_DIR};{BASH_CWD_REPORT}")),
+            "{pc}"
+        );
+        assert_eq!(
+            env_of(&env, "WSLENV").as_deref(),
+            Some("PROMPT_COMMAND:TERMPAPER_START_DIR")
+        );
+        assert_eq!(
+            env_of(&env, "TERMPAPER_START_DIR").as_deref(),
+            Some("~/code")
+        );
+        // No report of ours (the inherited one reports already): ahead of the inherited one.
+        let env = with_bash_start_dir(Vec::new(), "/x", Some("mine"), Some("A/p"));
+        assert_eq!(
+            env_of(&env, "PROMPT_COMMAND"),
+            Some(format!("{BASH_START_DIR};mine"))
+        );
+        assert_eq!(
+            env_of(&env, "WSLENV").as_deref(),
+            Some("A/p:PROMPT_COMMAND:TERMPAPER_START_DIR")
+        );
+    }
+
+    /// The start prefix, run by a real bash: it enters the folder (`~` as bash's home) once, and a
+    /// folder that does not exist leaves bash where it is.
+    #[test]
+    #[cfg(unix)]
+    fn the_bash_start_prefix_enters_the_folder_once() {
+        let run = |dir: &str| {
+            let out = std::process::Command::new("bash")
+                .arg("--norc")
+                .arg("-c")
+                .arg(format!(
+                    "cd /; {BASH_START_DIR}; pwd; cd /; {BASH_START_DIR}; pwd; echo \"left=${{TERMPAPER_START_DIR-unset}}\""
+                ))
+                .env("TERMPAPER_START_DIR", dir)
+                .env("HOME", "/tmp")
+                .output()
+                .expect("bash");
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
+        assert_eq!(run("/etc"), "/etc\n/\nleft=unset\n");
+        assert_eq!(run("~"), "/tmp\n/\nleft=unset\n");
+        assert_eq!(run("/nonexistent/x"), "/\n/\nleft=unset\n");
+    }
+
+    #[test]
     fn a_pane_starts_in_its_folder_with_tilde_for_home_and_the_default_for_none() {
         let home = Path::new("/home/me");
         let any = |_: &Path| true;
@@ -1050,6 +1189,105 @@ mod cwd_report_tests {
             return;
         }
         reports_cwd_after_cd(&shell, "cd /mnt/c/Windows\r");
+    }
+
+    /// The folder `shell` started in `cwd` says it is in (`pwd`, after its first prompt), or why not.
+    fn started_in(shell: &str, cwd: &str) -> String {
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut session, mut reader) = spawn_shell(shell, 24, 200, Some(cwd), &[]).expect("spawn");
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let out_reader = out.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                out_reader.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut answered_dsr = false;
+        let mut asked = false;
+        let mut found = None;
+        let started = Instant::now();
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            let text = String::from_utf8_lossy(&out.lock().unwrap()).to_string();
+            if !answered_dsr && text.contains("\x1b[6n") {
+                session.writer.write_all(b"\x1b[1;1R").unwrap();
+                session.writer.flush().unwrap();
+                answered_dsr = true;
+            }
+            // Asked once the shell has reported a prompt (OSC 9;9), else after a while.
+            if !asked && (text.contains("\x1b]9;9;") || started.elapsed() > Duration::from_secs(10))
+            {
+                session
+                    .writer
+                    .write_all(b"echo \"TP_AT=$(pwd)=\"\r")
+                    .unwrap();
+                session.writer.flush().unwrap();
+                asked = true;
+            }
+            if let Some(rest) = text.split("TP_AT=").nth(2) {
+                found = rest.split('=').next().map(str::to_string);
+                break;
+            }
+        }
+        session.killer.kill();
+        found.unwrap_or_else(|| {
+            format!(
+                "no answer: {:?}",
+                String::from_utf8_lossy(&out.lock().unwrap())
+            )
+        })
+    }
+
+    #[test]
+    fn wsl_bash_starts_in_its_folder() {
+        let Some(shell) = first_existing(&["C:/Windows/System32/bash.exe"]) else {
+            eprintln!("skipped: WSL is not installed");
+            return;
+        };
+        let home = std::process::Command::new("wsl.exe")
+            .args(["-e", "sh", "-c", "cd ~ && pwd"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        if home.is_empty() {
+            eprintln!("skipped: no WSL distribution");
+            return;
+        }
+        // A Windows folder is the process's; a Linux one (and `~`) the shell enters itself.
+        for (cwd, want) in [
+            ("C:\\Windows", "/mnt/c/Windows"),
+            ("/etc/", "/etc"),
+            ("/tmp", "/tmp"),
+            ("~", home.as_str()),
+        ] {
+            assert_eq!(started_in(&shell, cwd), want, "{shell} in {cwd}");
+        }
+        // A folder that does not exist leaves the shell where it starts (no error).
+        assert!(
+            started_in(&shell, "/nonexistent/x").starts_with('/'),
+            "{shell} in a missing folder"
+        );
+    }
+
+    #[test]
+    fn git_bash_starts_in_its_folder() {
+        let Some(shell) = first_existing(&[
+            "C:/Program Files/Git/usr/bin/bash.exe",
+            "C:/Program Files/Git/bin/bash.exe",
+        ]) else {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        };
+        for cwd in ["C:\\Windows", "/c/Windows", "/c/Windows/"] {
+            assert_eq!(started_in(&shell, cwd), "/c/Windows", "{shell} in {cwd}");
+        }
     }
 }
 
