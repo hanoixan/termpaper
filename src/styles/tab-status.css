@@ -1,4 +1,4 @@
-/* A tab's bell and activity glyph. */
+/* A tab's bell (its icon, icons.ts) and activity glyph. */
 
 /* Tab status indicators */
 .tab-status {
@@ -12,8 +12,12 @@
   width: 1em;
   text-align: center;
 }
-.tab-bell {
-  filter: grayscale(1);
+
+/* Drawn in the tab's text colour, as tall as a line of it. */
+.tab-bell svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: top;
 }
 
 @keyframes bell-fade {

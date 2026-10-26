@@ -17,7 +17,7 @@ mod config;
 mod conpty_host;
 mod crash;
 mod echo_strip;
-mod engine;
+pub mod engine;
 mod flow;
 mod frontend_log;
 mod image;
@@ -31,6 +31,8 @@ mod shell;
 pub mod spawn;
 mod tear_off;
 mod window_files;
+#[cfg(target_os = "linux")]
+pub mod window_opacity;
 
 pub use conpty_host::harden_dll_search;
 
@@ -115,9 +117,26 @@ fn keeping_keyboard<R>(
     f(window)
 }
 
+/// Sets the whole window's opacity (Settings > Window opacity): Windows (a layered window), macOS
+/// (the NSWindow's alpha) and Linux (GTK paints the window at it, `window_opacity::set`; Settings
+/// leaves the slider out where nothing would show it, `window_platform`). Runs on the main
+/// thread (a command that is not async).
 #[tauri::command]
-#[cfg_attr(not(windows), allow(unused_variables))] // opacity is Windows-only
 fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), String> {
+    let opacity = opacity.clamp(0.0, 1.0);
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::msg_send;
+        use objc2::runtime::AnyObject;
+        let ns_window = window.ns_window().map_err(|e| e.to_string())? as *mut AnyObject;
+        let _: () = unsafe { msg_send![ns_window, setAlphaValue: opacity] };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::Cast;
+        let gtk_window = window.gtk_window().map_err(|e| e.to_string())?;
+        window_opacity::set(gtk_window.upcast_ref(), opacity);
+    }
     #[cfg(windows)]
     {
         extern "system" {
@@ -133,11 +152,69 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
         unsafe {
             let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED);
-            let alpha = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
+            let alpha = (opacity * 255.0) as u8;
             SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
         }
     }
     Ok(())
+}
+
+/// What a window can do here, for the frontend at its start.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowPlatform {
+    /// The window's opacity shows, so Settings offers it: always on Windows and macOS; on Linux where a
+    /// compositor draws it (`window_opacity::shows`).
+    window_opacity: bool,
+    /// The system has a primary selection (Linux), which the panes take and paste
+    /// (src/primary-selection.ts).
+    primary_selection: bool,
+}
+
+/// Runs on the main thread (a command that is not async), where GTK is.
+#[tauri::command]
+fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::Cast;
+        WindowPlatform {
+            window_opacity: window
+                .gtk_window()
+                .is_ok_and(|w| window_opacity::supported(w.upcast_ref())),
+            primary_selection: true,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        WindowPlatform {
+            window_opacity: true,
+            primary_selection: false,
+        }
+    }
+}
+
+/// The primary selection's text (Linux; none elsewhere). On the main thread (not async): GTK waits for
+/// the selection's owner there.
+#[tauri::command]
+fn primary_selection_read() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        gtk::Clipboard::get(&gtk::gdk::SELECTION_PRIMARY)
+            .wait_for_text()
+            .map(String::from)
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// Makes `text` the primary selection (Linux; nothing elsewhere). On the main thread (not async).
+#[tauri::command]
+fn primary_selection_write(text: String) {
+    #[cfg(target_os = "linux")]
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_PRIMARY).set_text(&text);
+    #[cfg(not(target_os = "linux"))]
+    let _ = text;
 }
 
 /// Spawn a shell. `cwd` is the folder to start in (ignored if it no longer
@@ -908,6 +985,9 @@ fn app_commands() -> (
 ) {
     handler_and_names![
         set_window_opacity,
+        window_platform,
+        primary_selection_read,
+        primary_selection_write,
         window_is_maximized,
         window_set_maximized,
         create_session,
@@ -952,6 +1032,35 @@ fn app_commands() -> (
 /// Pins a generated handler's type, so two can be combined in one closure.
 fn typed<F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool>(f: F) -> F {
     f
+}
+
+/// macOS: the Dock shows the app's icon (icons/icon.png, from art/termpaper_icon.png) when it runs
+/// from outside an app bundle too, as a release binary does; a bundle's is its .icns already. It is
+/// for those release binaries: in a dev build Tauri has already set the Dock icon from the config's
+/// first PNG, which this replaces with the same art at 512 px.
+#[cfg(target_os = "macos")]
+fn dock_icon() {
+    use objc2::{AllocAnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+    let in_bundle = std::env::current_exe().ok().is_some_and(|exe| {
+        exe.ancestors()
+            .any(|dir| dir.extension().is_some_and(|e| e == "app"))
+    });
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if in_bundle {
+        return;
+    }
+    let data = NSData::with_bytes(include_bytes!("../icons/icon.png"));
+    match NSImage::initWithData(NSImage::alloc(), &data) {
+        // SAFETY: on the main thread (mtm), with an image.
+        Some(image) => unsafe {
+            NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image))
+        },
+        None => applog::log("the Dock icon could not be read"),
+    }
 }
 
 pub fn run() {
@@ -1152,6 +1261,8 @@ pub fn run() {
                 Ok(()) => applog::log("DLL search: current directory excluded"),
                 Err(e) => applog::log(&format!("DLL search: current directory not excluded: {e}")),
             }
+            #[cfg(target_os = "macos")]
+            dock_icon();
             // A self-test run never activates a window of its own (setup runs on the UI thread).
             #[cfg(windows)]
             if app.state::<LaunchArgs>().0.self_test.is_some() {

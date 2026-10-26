@@ -21,6 +21,7 @@ import type { PaneSession } from './failed-pane';
 import { TabFocusMode } from './tab-focus-mode';
 import { activityColour } from './activity';
 import { log, errorKind, warnWith } from './log';
+import { BELL_ICON } from './icons';
 
 export { setNewDropdownMode } from './tab-focus-mode';
 export type { NewButtonMode } from './tab-focus-mode';
@@ -66,12 +67,15 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
   activityEl.className = 'tab-activity';
   activityEl.textContent = ' ';
 
+  // Blank, and its icon (BELL_ICON) while it rings, until its fade ends.
   const bellEl = document.createElement('span');
   bellEl.className = 'tab-bell';
   bellEl.textContent = ' ';
   bellEl.addEventListener('animationend', () => {
     bellEl.classList.remove('tab-bell-fade');
     bellEl.textContent = ' ';
+    bellEl.removeAttribute('role');
+    bellEl.removeAttribute('aria-label');
   });
 
   const statusContainer = document.createElement('span');
@@ -429,7 +433,10 @@ export class TabManager {
       onLeafBell: (_leaf) => {
         const tab = this.tabs.get(tabId);
         if (!tab) return;
-        tab.bellEl.textContent = '\u{1F514}';
+        tab.bellEl.innerHTML = BELL_ICON;
+        // Its name for assistive technology, while it rings (the icon itself is aria-hidden).
+        tab.bellEl.setAttribute('role', 'img');
+        tab.bellEl.setAttribute('aria-label', 'Bell');
         tab.bellEl.classList.remove('tab-bell-fade');
         if (tab.id === this.activeTabId) {
           // Active tab: start fade immediately

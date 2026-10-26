@@ -41,7 +41,7 @@ After B2, a terminal that answers `mq` supports the whole protocol (RFC 5.3), an
 2. **Rebuilds.** After a lapse, a hash mismatch or consent turning `y`, a program whose blobs the terminal still holds sends no blob data.
 3. **Input.** Pointer, wheel and keyboard input on interactive cells reaches the right page at the right canvas pixel, for every scaling, justification and edge mode, with capture across cells, as RFC 9.11 says. Shift-drag selects text over interactive cells. Frozen canvases take no input.
 4. **Pages.** `termpaper.blob(name)` gives the page the blob; `drawHTML` draws a static snapshot; a page plays video from a blob; frame errors reach the program.
-5. **Sound.** No page makes sound until the user clicks its 🔊 icon; the icon appears, fades and hides as section 4.4 says; "Window Audio Starts Muted" and "Mute Window Audio" work per window.
+5. **Sound.** No page makes sound until the user clicks its 🔊 icon; the icon appears, fades and hides as section 4.4 says; "Mute at window start" and "Mute Window Audio" work per window.
 6. **Clients.** Python and C send blobs from a path or bytes, replay by reference, and answer `be`.
 7. **Conformance.** RFC appendix B.1 lists none of the differences B2 was meant to remove (blobs, input, the page interface); `mq` is truthful. Rows that B1 recorded on purpose remain: prompt marks in shells Termpaper does not configure (9.4) and the `dr` size limit (9.5).
 8. **Tests.** `npx tsc --noEmit -p .`, the vendored type check, `npm test`, `cargo test`, `pytest` and the C tests pass; the GPU self-test passes on this machine, including the new scenes.
@@ -127,7 +127,7 @@ Sent when a reference names a hash the terminal does not hold (for instance, evi
 | `src/canvas/input.ts` (new) | One input router per pane (section 3) |
 | `vendor/xterm` | One patch: `Terminal.cellAt(clientX, clientY)` returns the buffer line and column under a point, or `undefined` |
 | `src/canvas/attach.ts`, `src/split-view.ts` | Create the router with each pane and dispose it with the pane |
-| `src/audio/` (new) | Speaker icons per page, unlock-DIV arming, the window mute menu item; `src/settings.ts` and the settings panel gain "Window Audio Starts Muted" |
+| `src/audio/` (new) | Speaker icons per page, unlock-DIV arming, the window mute menu item; `src/settings.ts` and the settings panel gain "Mute at window start" |
 | `src-tauri/src/audio.rs` (new) | Window mute and the `IsDocumentPlayingAudioChanged` event, through `WebviewWindow::with_webview` → `controller()` → `CoreWebView2()` → `cast::<ICoreWebView2_8>()` (crates `webview2-com` and `windows`). `with_webview` runs on the main thread, so the commands are async and return over a channel. The autoplay browser argument goes in the shared browser-arguments constant |
 
 **Blob flow.** `bl` parts → multipart assembler → canvas handler. With data: hash, compare, `blob-cache.put`, `host.deliverBlob`. By reference: `blob-cache.get` → `host.deliverBlob`, or `be`. The host posts `{name: '_blob', data: {name, blob, type}}` to the page; a `Blob` is cloned across the frame boundary without copying its bytes (measured across the out-of-process sandboxed frame).
@@ -203,7 +203,7 @@ Today Termpaper's webview applies no autoplay rule: any page, canvas or line fee
 - A frame then cannot make sound (media `play()` rejects with `NotAllowedError`, `AudioContext` stays `suspended`, speech is refused) until a **trusted** input event lands inside that frame. Muted video still plays. Frames a page nests cannot lift the rule, and activation in one frame (or in Termpaper itself) unlocks no other frame. Script-dispatched events never count.
 
 **Window mute.**
-- Settings gains, as its first item, **"Window Audio Starts Muted"** (boolean, default on).
+- Settings gains, as its first item, **"Mute at window start"** (boolean, default on).
 - The pane right-click menu gains a section of its own, above "Pane Settings…", with one item: **"Mute Window Audio"**, a checkbox. A new window starts with it set from the setting; toggling it mutes or unmutes that window's webview (`ICoreWebView2_8::SetIsMuted`). WebView2 fires no event when mute changes, so Termpaper keeps the mute state itself and reads it back with `IsMuted` when a window starts. Mute is per window: all tabs and panes of a window share one webview, and each window has its own.
 
 **Detecting a page that wants sound.** The page runtime (both runtimes) watches its own page, cooperatively:

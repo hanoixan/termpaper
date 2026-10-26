@@ -182,17 +182,21 @@
 /* The pane's outline while one of its canvas pages has the keyboard (canvas/input.ts, spec 3.3). */
 .xterm-screen.termpaper-page-focused { outline: 1px solid var(--tp-page-focus); outline-offset: -1px; }
 
-/* A page's speaker icon (audio/speaker.ts, ICON_SIZE square): clicks pass through it to the page. */
+/* A page's speaker icon (audio/speaker.ts, ICON_SIZE square; its drawing, icons.ts): clicks pass through it to the page. */
 .termpaper-speaker {
   position: fixed;
   width: 24px;
   height: 24px;
-  line-height: 24px;
-  text-align: center;
-  font-size: 15px;
+  color: var(--tp-text);
   border-radius: 50%;
   background: var(--tp-speaker);
   pointer-events: none;
   z-index: 2147483647;
   transition: opacity 0.3s;
+}
+.termpaper-speaker svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 4px;
 }

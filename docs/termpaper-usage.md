@@ -110,6 +110,8 @@ Right-click anywhere in a terminal pane to open the context menu:
 | **Save Tab as Template…** | Save this pane's tab under a name (see [Tab Templates](#tab-templates)) |
 | **Save Window as Preset…** | Save this window's tabs and panes under a name (see [Presets](#presets)) |
 
+On Linux, text you select in a pane becomes the primary selection, and a middle click pastes the primary selection into the pane, as in other Linux terminals. While the program in the pane takes mouse clicks (vim with `mouse=a`, for example), the middle click goes to the program: hold Shift to paste.
+
 The menu closes when you click an item, click elsewhere, press Escape, or right-click again.
 
 ---
@@ -130,7 +132,7 @@ Programs can also draw pictures into the text itself (canvas address mode): char
 
 **Interactive pictures.** Some program pictures take the mouse and keyboard: click one to use it, and press **Escape** to give the keyboard back to the shell. Hold **Shift** and drag to select the text under a picture instead.
 
-**Sound.** Pages from programs are silent until you allow them, one by one: a page that tries to play sound shows a 🔊 icon at its right edge; click the icon to let that page play. **Mute Window Audio** in the pane menu silences the whole window, and new windows start muted while **Window Audio Starts Muted** is on in Settings (the default). A muted window shows no 🔊 icons: unmute it to see them and allow a page.
+**Sound.** Pages from programs are silent until you allow them, one by one: a page that tries to play sound shows a 🔊 icon at its right edge; click the icon to let that page play. **Mute Window Audio** in the pane menu silences the whole window, and new windows start muted while **Mute at window start** is on in Settings (the default). A muted window shows no 🔊 icons: unmute it to see them and allow a page.
 
 **When a program ends.** Nothing a program showed stays live once it ends or is suspended (Ctrl+Z), in shells that send prompt marks; otherwise an output-only program's pages stay live until it redraws or exits formally. Each picture or page either freezes into a still image where it was, or disappears, as the program chose. A program that only prints (no handshake) is taken to be done at the shell's next prompt. In WSL and SSH panes (and, by design, on macOS and Linux, where Termpaper has not yet been run), the blank rows a disappearing page leaves are deleted at the next prompt, so the prompt moves up; in PowerShell, cmd and Git Bash panes they stay, since deleting them would put the shell's line editor out of step. A WSL pane is one whose shell is `wsl.exe`, or **Bash** when that is Windows' own `bash.exe` (in System32, which starts WSL); an SSH pane is one whose shell is `ssh.exe`. Running `wsl` or `ssh` from inside PowerShell, cmd or Git Bash counts as that shell. After Ctrl+Z and `fg`, a program draws again below the new prompt.
 
@@ -159,7 +161,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 
 | Setting | Type | Range | Default |
 |---------|------|-------|---------|
-| Window Audio Starts Muted | Checkbox | On / Off | On |
+| Mute at window start | Checkbox | On / Off | On |
 | Restore windows and panes on start | Checkbox | On / Off | On |
 | Always allow content from programs | Checkbox | On / Off | Off |
 | Window opacity | Slider | 10% -- 100% | 100% |
@@ -177,9 +179,9 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 | Mini split rows | Slider | Off, 2 -- 20 | 6 |
 | Frozen Content Capture | Dropdown | Page render / Screen capture | Page render |
 
-- **Window Audio Starts Muted**: each new window starts with its sound muted; use **Mute Window Audio** in the pane menu to unmute it.
+- **Mute at window start**: each new window starts with its sound muted; use **Mute Window Audio** in the pane menu to unmute it.
 - **Always allow content from programs**: off by default, so the first program to show content in a pane asks first, with **Allow** or **Deny**; after **Allow**, later programs in that pane show content without asking. When on, every program's content shows without asking, including content in output you did not write (a file shown with `cat`, a remote server over SSH), which then runs scripts in sandboxed pages. A `settings.json` that contains `alwaysAllowContent` keeps its value; one without it takes the default, off.
-- **Window opacity** controls the overall window transparency (see through to the desktop).
+- **Window opacity** controls the overall window transparency (see through to the desktop). It is offered where the window can be made see-through: Windows, macOS, and Linux with a compositor (every Wayland desktop, and X11 with a compositing manager). On an X11 desktop without one, Settings leaves it out.
 - **Background image** is displayed behind the terminal text. The **Background image opacity** slider controls how visible the image is; it is disabled when no image is set.
 - **Temperature** shifts the hue of all ANSI colors and the default text color.
 - **Saturation** and **Brightness** overrides boost the saturation and brightness of all terminal colors toward their maximum.

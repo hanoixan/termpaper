@@ -24,6 +24,10 @@ describe('SpeakerIcon', () => {
   it('is opaque for 5 seconds after a blocked attempt, then half, and lets clicks through', () => {
     loadAppStyles();
     const icon = new SpeakerIcon();
+    // An SVG drawing with a name for assistive technology, and no text for a font to draw.
+    expect(icon.element.querySelector('svg')).not.toBeNull();
+    expect(icon.element.getAttribute('aria-label')).toBe('Sound blocked: click to allow');
+    expect(icon.element.textContent).toBe('');
     icon.bump(1000);
     icon.place({ left: 10, top: 20, right: 34, bottom: 44 }, 5999);
     const s = icon.element.style;

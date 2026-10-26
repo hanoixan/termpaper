@@ -334,6 +334,13 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await hover(neutral);
     await shot('main');
 
+    // A bell in the active tab: its icon, held as it rings (the fade is pinned off), then gone.
+    const bell = tabBar.querySelector<HTMLElement>('.titlebar-tab.active .tab-bell')!;
+    nth(leaves, 0).terminal.write('\x07');
+    await until(() => bell.querySelector('svg'), 'the tab bell', 5000, 50);
+    await shot('tab-bell');
+    bell.dispatchEvent(new Event('animationend'));
+
     // Hovers: a divider, a tab (its tooltip), the active tab's close button, the window's close button.
     await hover(document.querySelector('.split-divider.vertical')!);
     await shot('divider-hover');

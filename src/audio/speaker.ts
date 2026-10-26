@@ -1,3 +1,5 @@
+import { SPEAKER_ICON } from '../icons';
+
 /** A rectangle in client (CSS) pixels. A DOMRect is one. */
 export interface Rect {
   left: number;
@@ -39,8 +41,10 @@ export class SpeakerIcon {
   constructor(doc: Document = document) {
     const el = doc.createElement('div');
     el.className = 'termpaper-speaker';
-    el.textContent = '\u{1F50A}';
-    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = SPEAKER_ICON;
+    // Its name for assistive technology (the drawing itself is aria-hidden).
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', 'Sound blocked: click to allow');
     // Its look, ICON_SIZE square, and pointer-events: none: src/styles/panes.css (.termpaper-speaker).
     el.style.display = 'none';
     doc.body.appendChild(el);

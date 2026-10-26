@@ -745,7 +745,11 @@ mod tests {
             .output()
             .expect("bash");
         let text = String::from_utf8_lossy(&out.stdout);
+        // bash's $PWD is the folder with its links resolved: on macOS the temp folder is under
+        // /var, a link to /private/var.
         let encoded = dir
+            .canonicalize()
+            .unwrap()
             .to_string_lossy()
             .replace('%', "%25")
             .replace(' ', "%20");
