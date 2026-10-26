@@ -65,8 +65,12 @@ async function main() {
 
   const tabManager = new TabManager(root, tabBar);
 
-  // Settings panel
-  const settingsPanel = new SettingsPanel(updateSetting);
+  // Settings panel: Window opacity only where it shows (not on a Linux desktop with no compositor).
+  const windowOpacity = await invoke<boolean>('window_opacity_supported').catch((e) => {
+    log.warn('settings', 'window_opacity_supported failed:', e);
+    return true;
+  });
+  const settingsPanel = new SettingsPanel(updateSetting, { windowOpacity });
   document.body.appendChild(settingsPanel.element);
   settingsPanel.loadValues(getSettings());
 

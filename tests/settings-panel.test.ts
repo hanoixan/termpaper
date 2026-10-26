@@ -40,6 +40,18 @@ describe('the Settings panel', () => {
     temperature.dispatchEvent(new Event('input'));
     expect(changed).toHaveBeenLastCalledWith('overrideTemperature', 0.5);
   });
+
+  it('leaves Window opacity out where the window cannot be made see-through (Linux with no compositor)', () => {
+    const shown = new SettingsPanel(vi.fn());
+    expect(shown.element.textContent).toContain('Window opacity');
+    const hidden = new SettingsPanel(vi.fn(), { windowOpacity: false });
+    hidden.loadValues(settings());
+    expect(hidden.element.textContent).not.toContain('Window opacity');
+    // Its section goes with it: no two separators in a row.
+    const body = hidden.element.querySelector('.settings-body')!;
+    const seps = [...body.children].map((el) => el.classList.contains('settings-separator'));
+    expect(seps.some((sep, i) => sep && seps[i + 1])).toBe(false);
+  });
 });
 
 describe('parseSettings', () => {

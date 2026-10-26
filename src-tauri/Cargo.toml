@@ -67,3 +67,7 @@ png = "0.17"
 [[test]]
 name = "webkitgtk_keys"
 harness = false
+
+[[test]]
+name = "webkitgtk_opacity"
+harness = false

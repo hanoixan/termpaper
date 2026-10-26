@@ -10,6 +10,12 @@ type KeysOf<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[ke
 /** A setting changed in the panel: its key, and its new value. */
 type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 
+/** What this window can do, for the settings that need it. */
+interface PanelPlatform {
+  /** The window's opacity can be set and shows (window_opacity_supported): its slider is left out otherwise. */
+  windowOpacity: boolean;
+}
+
 export class SettingsPanel {
   private el: HTMLElement;
   private onChanged: SettingChanged;
@@ -26,7 +32,7 @@ export class SettingsPanel {
   private body: HTMLElement;
   private unreadableEl: HTMLElement | null = null;
 
-  constructor(onChanged: SettingChanged) {
+  constructor(onChanged: SettingChanged, platform: PanelPlatform = { windowOpacity: true }) {
     this.onChanged = onChanged;
     this.el = document.createElement('div');
     this.el.className = 'settings-panel';
@@ -54,7 +60,7 @@ export class SettingsPanel {
     this.showUnreadable(settingsUnreadable());
     onSettingsUnreadable((why) => this.showUnreadable(why));
 
-    this.addCheckbox(body, 'windowAudioStartsMuted', 'Window Audio Starts Muted', false);
+    this.addCheckbox(body, 'windowAudioStartsMuted', 'Mute at window start', false);
     this.addCheckbox(body, 'restoreSession', 'Restore windows and panes on start', false);
     this.addCheckbox(body, 'alwaysAllowContent', 'Always allow content from programs', false);
     // RFC 11: say what turning it on lets output do.
@@ -62,10 +68,12 @@ export class SettingsPanel {
 
     this.addSeparator(body);
 
-    // 3. Window opacity
-    this.addSlider(body, 'windowOpacity', 'Window opacity', 10, 100, 1, (v) => `${v}%`);
+    // 3. Window opacity, where the window can be made see-through
+    if (platform.windowOpacity) {
+      this.addSlider(body, 'windowOpacity', 'Window opacity', 10, 100, 1, (v) => `${v}%`);
 
-    this.addSeparator(body);
+      this.addSeparator(body);
+    }
 
     // 5. Background color
     this.addColorPicker(body, 'backgroundColor', 'Background color');

@@ -31,6 +31,8 @@ mod shell;
 pub mod spawn;
 mod tear_off;
 mod window_files;
+#[cfg(target_os = "linux")]
+pub mod window_opacity;
 
 pub use conpty_host::harden_dll_search;
 
@@ -115,9 +117,26 @@ fn keeping_keyboard<R>(
     f(window)
 }
 
+/// Sets the whole window's opacity (Settings > Window opacity): Windows (a layered window), macOS
+/// (the NSWindow's alpha) and Linux (GTK paints the window at it, `window_opacity::set`; Settings
+/// leaves the slider out where nothing would show it, `window_opacity_supported`). Runs on the main
+/// thread (a command that is not async).
 #[tauri::command]
-#[cfg_attr(not(windows), allow(unused_variables))] // opacity is Windows-only
 fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), String> {
+    let opacity = opacity.clamp(0.0, 1.0);
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::msg_send;
+        use objc2::runtime::AnyObject;
+        let ns_window = window.ns_window().map_err(|e| e.to_string())? as *mut AnyObject;
+        let _: () = unsafe { msg_send![ns_window, setAlphaValue: opacity] };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::Cast;
+        let gtk_window = window.gtk_window().map_err(|e| e.to_string())?;
+        window_opacity::set(gtk_window.upcast_ref(), opacity);
+    }
     #[cfg(windows)]
     {
         extern "system" {
@@ -133,11 +152,30 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
         unsafe {
             let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED);
-            let alpha = (opacity.clamp(0.0, 1.0) * 255.0) as u8;
+            let alpha = (opacity * 255.0) as u8;
             SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
         }
     }
     Ok(())
+}
+
+/// Whether the window's opacity shows here, for Settings to offer it: always on Windows and macOS;
+/// on Linux where a compositor draws it (`window_opacity::shows`). Runs on the main thread (a command
+/// that is not async), where GTK is.
+#[tauri::command]
+fn window_opacity_supported(window: tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::Cast;
+        window
+            .gtk_window()
+            .is_ok_and(|w| window_opacity::supported(w.upcast_ref()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        true
+    }
 }
 
 /// Spawn a shell. `cwd` is the folder to start in (ignored if it no longer
@@ -908,6 +946,7 @@ fn app_commands() -> (
 ) {
     handler_and_names![
         set_window_opacity,
+        window_opacity_supported,
         window_is_maximized,
         window_set_maximized,
         create_session,

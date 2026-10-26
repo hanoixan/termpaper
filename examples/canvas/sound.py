@@ -38,7 +38,7 @@ CHECKS = [
     "Scroll the pane with the wheel: each icon follows the visible part of its page, and hides when the page leaves the view.",
     "Clicking an icon plays that page only, and you hear it (440 Hz for the canvas page, 660 Hz for the content); the other stays silent, with its icon.",
     "Checking right-click > Mute Window Audio again silences the window and hides the icons; unchecking it brings them back.",
-    "A new window (Ctrl+Shift+N, or New Window) starts muted while Settings > Window Audio Starts Muted is on.",
+    "A new window (Ctrl+Shift+N, or New Window) starts muted while Settings > Mute at window start is on.",
     "With another window covering part of Termpaper (not the icon), clicking an icon still unlocks its page.",
 ]
 
