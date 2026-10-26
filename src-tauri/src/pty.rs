@@ -176,10 +176,13 @@ const BASH_START_DIR: &str = r#"[ -n "${TERMPAPER_START_DIR-}" ] && { cd -- "${T
 /// process to start in (it fell back to the app's folder). A Windows folder (`C:\x`, `\\wsl$\...`) is
 /// the process's, which both map (`/mnt/c/x`, `/c/x`).
 fn bash_enters_itself(windows: bool, shell: &str, dir: &str) -> bool {
-    let stem = std::path::Path::new(shell)
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+    // The program's name after either separator: a Windows path's, on any host (its tests).
+    let name = shell
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(shell)
+        .to_lowercase();
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
     let dir = dir.trim();
     windows && stem == "bash" && (dir.starts_with('/') || dir == "~" || dir.starts_with("~/"))
 }
