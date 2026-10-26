@@ -44,8 +44,12 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
 }"#;
 
 /// bash `PROMPT_COMMAND` that reports the working directory as a Windows path
-/// (OSC 9;9): `cygpath -w` under Git Bash, `wslpath -w` under WSL.
-const BASH_CWD_REPORT: &str = r#"printf "\e]9;9;%s\e\\" "$( { PATH=$PATH:/usr/bin; command -v cygpath >/dev/null && cygpath -w "$PWD"; } || wslpath -w "$PWD")""#;
+/// (OSC 9;9): `cygpath -w` under Git Bash, `wslpath -w` under WSL, run only when
+/// the folder changed since the last prompt. bash runs `PROMPT_COMMAND` before
+/// readline takes the terminal, so a key pressed meanwhile is echoed by the
+/// terminal driver: with a program run at every prompt (wslpath takes tens of
+/// milliseconds), Enter held down echoed a blank line under each prompt in WSL.
+const BASH_CWD_REPORT: &str = r#"[ "$PWD" = "${__termpaper_pwd-}" ] || { __termpaper_pwd=$PWD; __termpaper_winpwd=$( { PATH=$PATH:/usr/bin; command -v cygpath >/dev/null && cygpath -w "$PWD"; } || wslpath -w "$PWD"); }; printf "\e]9;9;%s\e\\" "$__termpaper_winpwd""#;
 
 /// bash `PROMPT_COMMAND` on Linux and macOS: the working directory as OSC 7
 /// (`file://host/path`), `%` and spaces percent-encoded. There is no Windows
@@ -771,6 +775,28 @@ mod tests {
         assert!(env.is_empty());
     }
 
+    /// The Windows report, run by a real bash (`wslpath` a function counting its calls):
+    /// the path is made only when the folder changed, and every prompt reports it.
+    #[test]
+    #[cfg(unix)]
+    fn the_windows_bash_report_converts_the_folder_only_when_it_changes() {
+        let script = format!(
+            "cygpath() {{ return 1; }}; wslpath() {{ echo call >&2; echo \"C:\\\\at$2\"; }}; \
+             cd /; {BASH_CWD_REPORT}; {BASH_CWD_REPORT}; {BASH_CWD_REPORT}; cd /tmp; {BASH_CWD_REPORT}; {BASH_CWD_REPORT}"
+        );
+        let out = std::process::Command::new("bash")
+            .arg("--norc")
+            .arg("-c")
+            .arg(script)
+            .output()
+            .expect("bash");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let calls = String::from_utf8_lossy(&out.stderr).matches("call").count();
+        assert_eq!(calls, 2, "wslpath ran {calls} times: {text:?}");
+        assert_eq!(text.matches("\x1b]9;9;C:\\at/\x1b\\").count(), 3, "{text:?}");
+        assert_eq!(text.matches("\x1b]9;9;C:\\at/tmp\x1b\\").count(), 2, "{text:?}");
+    }
+
     /// The POSIX report, run by a real bash, prints the OSC 7 the frontend reads,
     /// percent-encoding `%` and spaces, and leaves no variable behind.
     #[test]
@@ -815,7 +841,7 @@ mod tests {
             Some("FOO/p:BAR"),
         );
         let pc = env_of(&env, "PROMPT_COMMAND").unwrap();
-        assert!(pc.starts_with("printf "), "{pc}");
+        assert!(pc.starts_with(BASH_CWD_REPORT), "{pc}");
         assert!(pc.ends_with(";history -a"), "{pc}");
         assert_eq!(
             env_of(&env, "WSLENV").as_deref(),

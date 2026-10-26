@@ -1,6 +1,15 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { MOD, chordEvents, clickEvents, dragEvents, textEvents, toClient, centerOf } from '../../src/harness/events';
+import { MOD, chordEvents, clickEvents, dragEvents, heldKeyEvents, textEvents, toClient, centerOf } from '../../src/harness/events';
+
+describe('heldKeyEvents', () => {
+  it('is the press, the keyboard\'s repeats, then the release', () => {
+    const e = heldKeyEvents('Enter', 3);
+    expect(e.map((k) => [k.type, k.key, k.text, k.autoRepeat ?? false])).toEqual([
+      ['keyDown', 'Enter', '\r', false], ['keyDown', 'Enter', '\r', true], ['keyDown', 'Enter', '\r', true], ['keyUp', 'Enter', undefined, false],
+    ]);
+  });
+});
 
 describe('chordEvents', () => {
   it('presses Ctrl, then the key with Ctrl held (no text), then lets go in reverse', () => {
