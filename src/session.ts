@@ -10,11 +10,6 @@ export interface PaneMeta {
   startCwd: string | null;
   /** Command typed into the shell when the pane starts, or null. */
   initialCommand: string | null;
-  /**
-   * The starting folder was set or changed in Pane settings since the pane started: its next start is
-   * there, not in the folder it was last in (the pane is saved without that). Once.
-   */
-  startCwdChanged?: boolean;
 }
 
 export interface SpawnedSession {

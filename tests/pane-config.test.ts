@@ -112,21 +112,6 @@ describe('Pane settings', () => {
     expect(leaf.initialCommand).toBe('dir');
   });
 
-  it('makes a starting folder set or changed the next start\'s folder (once), not the last folder', async () => {
-    const leaf = { ...pane(), startCwd: 'C:\\old' as string | null, startCwdChanged: false };
-    await openPaneConfig(leaf, { restart: vi.fn() });
-    const folder = panel().querySelector<HTMLInputElement>('input[type="text"]')!;
-    folder.dispatchEvent(new Event('change'));
-    expect(leaf.startCwdChanged).toBe(false);
-    folder.value = 'C:\\new';
-    folder.dispatchEvent(new Event('change'));
-    expect(leaf.startCwdChanged).toBe(true);
-    // Cleared: the default (or the last folder) again, nothing to start in once.
-    folder.value = '';
-    folder.dispatchEvent(new Event('change'));
-    expect(leaf.startCwdChanged).toBe(false);
-  });
-
   it('refocuses the pane when its shell could not be switched', async () => {
     const leaf = pane();
     await openPaneConfig(leaf, { restart: vi.fn(async () => null) });

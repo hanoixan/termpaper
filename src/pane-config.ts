@@ -121,12 +121,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     });
     return input;
   };
-  row('Starting folder', text(leaf.startCwd, 'Last folder, else default', (v) => {
-    if (v === leaf.startCwd) return;
-    leaf.startCwd = v;
-    // Set or changed: the next start is there, not in the last folder (once). Cleared: as before.
-    leaf.startCwdChanged = v !== null;
-  }));
+  row('Starting folder', text(leaf.startCwd, 'Last folder, else default', (v) => { leaf.startCwd = v; }));
   row('Initial command', text(leaf.initialCommand, 'None', (v) => { leaf.initialCommand = v; }));
 
   const note = document.createElement('div');

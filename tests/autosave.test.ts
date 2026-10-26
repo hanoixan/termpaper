@@ -77,6 +77,25 @@ describe('saving history', () => {
   });
 });
 
+describe('a restored session', () => {
+  beforeEach(() => {
+    calls.length = 0;
+    installFakeTree();
+  });
+
+  it('starts a pane with a starting folder there, and one without in its last folder', async () => {
+    const { root, bar } = setUpPage();
+    const tabs = new TabManager(root, bar);
+    const pane = (id: string, startCwd: string | null, cwd: string) => ({ type: 'pane' as const, id, shell: null, startCwd, cwd, command: null });
+    await tabs.restoreTabs([{
+      shellName: 'cmd', focusedPane: null,
+      root: { type: 'split', direction: 'vertical', sizes: [0.5, 0.5], children: [pane('r1', 'C:\\start', 'C:\\last'), pane('r2', null, 'C:\\last2')] },
+    }], 0, {}, true);
+    const folders = calls.filter((c) => c.cmd === 'create_session').map((c) => [c.args!.paneId, c.args!.cwd]);
+    expect(folders).toEqual([['r1', 'C:\\start'], ['r2', 'C:\\last2']]);
+  });
+});
+
 describe('saving a window', () => {
   beforeEach(() => {
     vi.useFakeTimers();

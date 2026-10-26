@@ -86,7 +86,7 @@ While a pane is scrolled back, by the mouse wheel or by moving the cursor up in 
 
 ### Pane Settings
 
-Right-click a pane and choose **Pane Settings…** to set its shell, the folder it starts in, and a command typed into the shell once it starts. A shell chosen from the **Shell** list replaces the running one at once, after a warning that the programs running in the pane end and its history is cleared: the new shell starts in the pane's starting folder (else the folder it was last in; one that does not exist for that shell gives the default) and runs the initial command. Choosing the pane's own shell offers to restart it, keeping its history. The starting folder and initial command otherwise apply the next time the pane starts (when the session is restored, or when it opens from a preset). A pane restored starts in the folder it was last in, else its starting folder; but a starting folder you set or change here is where it next starts, once, after which it follows its shell's folder again. A starting folder may start with `~` for your home folder (for WSL bash that is your Windows home). The pane bar's height is in Settings, for every pane.
+Right-click a pane and choose **Pane Settings…** to set its shell, the folder it starts in, and a command typed into the shell once it starts. A shell chosen from the **Shell** list replaces the running one at once, after a warning that the programs running in the pane end and its history is cleared: the new shell starts in the pane's starting folder (else the folder it was last in; one that does not exist for that shell gives the default) and runs the initial command. Choosing the pane's own shell offers to restart it, keeping its history. The starting folder and initial command otherwise apply the next time the pane starts (when the session is restored, or when it opens from a preset). A pane with a starting folder starts there every time (a restored session, a preset, a shell switched or restarted); one without starts in the folder it was last in. A starting folder may start with `~` for your home folder (for WSL bash that is your Windows home). The pane bar's height is in Settings, for every pane.
 
 ---
 
@@ -196,7 +196,7 @@ Settings are saved automatically and persist across sessions.
 
 ### Restoring the Last Session
 
-With **Restore windows and panes on start** on, Termpaper reopens the windows you had open last time: their positions and sizes, tabs, splits and split sizes, and each pane's shell. Each pane's shell starts again in the folder it last reported (or its starting folder; one just set or changed in Pane Settings is used first, once), runs its initial command if it has one, and shows its saved history (up to 5,000 lines, with colours) above a dim **── restored ──** line. Running programs can't survive a restart, so only their output comes back; content from programs is not restored.
+With **Restore windows and panes on start** on, Termpaper reopens the windows you had open last time: their positions and sizes, tabs, splits and split sizes, and each pane's shell. Each pane's shell starts again in its starting folder (Pane Settings) if it has one, else in the folder it last reported, runs its initial command if it has one, and shows its saved history (up to 5,000 lines, with colours) above a dim **── restored ──** line. Running programs can't survive a restart, so only their output comes back; content from programs is not restored.
 
 Closing a window keeps it (closing its last tab discards it). At the next start, a dialog offers three choices:
 

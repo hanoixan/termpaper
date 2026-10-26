@@ -501,7 +501,6 @@ export class SplitViewTree {
       fontOffset: 0,
       cwd: opts.cwd ?? null,
       startCwd: opts.startCwd ?? null,
-      startCwdChanged: false,
       initialCommand: opts.command ?? null,
       serializer,
       outputSinceSnapshot: false,
@@ -746,7 +745,7 @@ export class SplitViewTree {
   /** The tree as saved in session and preset files. */
   captureLayout(): LayoutNode | null {
     const capture = (node: ViewNode): LayoutNode => node.kind === 'leaf'
-      ? { type: 'pane', id: node.paneId, shell: node.shellPath, startCwd: node.startCwd, cwd: node.startCwdChanged ? null : node.cwd, command: node.initialCommand }
+      ? { type: 'pane', id: node.paneId, shell: node.shellPath, startCwd: node.startCwd, cwd: node.cwd, command: node.initialCommand }
       : { type: 'split', direction: node.direction, sizes: normalizeSizes(node.sizes, node.children.length), children: node.children.map(capture) };
     return this._root ? capture(this._root) : null;
   }
@@ -835,8 +834,7 @@ export class SplitViewTree {
     if (this._restarting.has(leaf)) return null;
     this._restarting.add(leaf);
     try {
-      // The starting folder first: what a shell chosen in Pane settings starts in.
-      const cwd = leaf.startCwd ?? leaf.cwd;
+      const cwd = spawnCwd(leaf);
       let sessionId: string;
       try {
         ({ sessionId } = await spawnSession(shellPath, { paneId: leaf.paneId, cwd }));
