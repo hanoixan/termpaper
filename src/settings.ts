@@ -415,7 +415,13 @@ interface ColorOverrides {
  * `hex` with the colour overrides applied. None changes a colour at 0.
  * @internal Exported for its tests.
  */
-export function applyColorOverrides(hex: string, { temperature, saturation, brightness, contrast }: ColorOverrides): string {
+export function applyColorOverrides(hex: string, overrides: ColorOverrides): string {
+  // A hand-edited settings.json may hold any number: each counts as the nearest end of its range.
+  const within = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+  const temperature = within(overrides.temperature, -1, 1);
+  const saturation = within(overrides.saturation, -100, 100);
+  const brightness = within(overrides.brightness, 0, 100);
+  const contrast = within(overrides.contrast, -100, 100);
   const [r, g, b] = hexToRgb(hex);
   let [h, s, v] = rgbToHsv(r, g, b);
 

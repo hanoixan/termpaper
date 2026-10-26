@@ -24,7 +24,10 @@ type ConfiguredPane = PaneMeta & { container: HTMLElement; terminal: { focus(): 
 
 /** What the panel can do to the pane. */
 interface PaneConfigActions {
-  /** Start `shellPath` in the pane in place of its shell, its history kept or cleared (SplitViewTree.restartPane). */
+  /**
+   * Start `shellPath` in the pane in place of its shell, its history kept or cleared (SplitViewTree.restartPane):
+   * the new pane, or null if it did not start (the pane keeps its shell).
+   */
   restart(shellPath: string | null, keepHistory: boolean): Promise<unknown>;
 }
 
@@ -118,7 +121,12 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     });
     return input;
   };
-  row('Starting folder', text(leaf.startCwd, 'Last folder, else default', (v) => { leaf.startCwd = v; }));
+  row('Starting folder', text(leaf.startCwd, 'Last folder, else default', (v) => {
+    if (v === leaf.startCwd) return;
+    leaf.startCwd = v;
+    // Set or changed: the next start is there, not in the last folder (once). Cleared: as before.
+    leaf.startCwdChanged = v !== null;
+  }));
   row('Initial command', text(leaf.initialCommand, 'None', (v) => { leaf.initialCommand = v; }));
 
   const note = document.createElement('div');
@@ -149,7 +157,8 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
       return;
     }
     finish(false);
-    await actions.restart(choice.path, same);
+    // Not started (the shell failed, or a restart is under way): the pane takes the keyboard back.
+    if (!(await actions.restart(choice.path, same))) leaf.terminal.focus();
   }
 
   /** Close the panel; the pane's terminal takes the keyboard back unless `refocus` is false (its shell is being replaced). */

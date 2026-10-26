@@ -98,6 +98,20 @@ describe('a pane\'s shell switched or restarted', () => {
     expect(made.shellPath).toBe(SHELL);
   });
 
+  it('saves a pane whose starting folder was just set without its last folder, so it next starts there', async () => {
+    first.startCwdChanged = true;
+    const layout = tree.captureLayout()!;
+    expect(layout).toMatchObject({ children: [{ startCwd: 'C:\\start', cwd: null }, {}] });
+    first.startCwdChanged = false;
+    expect(tree.captureLayout()).toMatchObject({ children: [{ cwd: 'C:\\elsewhere' }, {}] });
+  });
+
+  it('the new pane shows the folder the pane was in until its shell reports one', async () => {
+    const made = (await tree.restartPane(first, PWSH, false))!;
+    expect(made.cwd).toBe('C:\\elsewhere');
+    expect(made.startCwdChanged).toBe(false);
+  });
+
   it('with no starting folder, starts in the folder the pane was last in', async () => {
     first.startCwd = null;
     await tree.restartPane(first, PWSH, false);

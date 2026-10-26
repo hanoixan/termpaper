@@ -52,7 +52,7 @@ describe('Pane settings', () => {
   });
 
   it('switches the shell after a warning that programs and history go', async () => {
-    const restart = vi.fn(async () => {});
+    const restart = vi.fn(async () => ({}));
     const leaf = pane();
     await openPaneConfig(leaf, { restart });
     const warning = await choose('PowerShell');
@@ -68,7 +68,7 @@ describe('Pane settings', () => {
   });
 
   it('switches nothing when the warning is cancelled (its button, or Esc)', async () => {
-    const restart = vi.fn(async () => {});
+    const restart = vi.fn(async () => ({}));
     await openPaneConfig(pane(), { restart });
     button(await choose('PowerShell'), 'Cancel').click();
     expect(panel().querySelector('.pane-config-confirm')).toBeNull();
@@ -83,7 +83,7 @@ describe('Pane settings', () => {
   });
 
   it('offers to restart the pane\'s own shell, keeping its history', async () => {
-    const restart = vi.fn(async () => {});
+    const restart = vi.fn(async () => ({}));
     await openPaneConfig(pane(), { restart });
     const warning = await choose('Command Prompt');
     expect(warning.textContent).toMatch(/Restart Command Prompt/);
@@ -93,7 +93,7 @@ describe('Pane settings', () => {
   });
 
   it('counts the default shell as the first listed, for a pane with none set', async () => {
-    const restart = vi.fn(async () => {});
+    const restart = vi.fn(async () => ({}));
     await openPaneConfig(pane(null), { restart });
     expect(shellButton().textContent).toBe('Command Prompt');
     button(await choose('Command Prompt'), 'Restart').click();
@@ -110,5 +110,27 @@ describe('Pane settings', () => {
     command!.dispatchEvent(new Event('change'));
     expect(leaf.startCwd).toBe('C:\\work');
     expect(leaf.initialCommand).toBe('dir');
+  });
+
+  it('makes a starting folder set or changed the next start\'s folder (once), not the last folder', async () => {
+    const leaf = { ...pane(), startCwd: 'C:\\old' as string | null, startCwdChanged: false };
+    await openPaneConfig(leaf, { restart: vi.fn() });
+    const folder = panel().querySelector<HTMLInputElement>('input[type="text"]')!;
+    folder.dispatchEvent(new Event('change'));
+    expect(leaf.startCwdChanged).toBe(false);
+    folder.value = 'C:\\new';
+    folder.dispatchEvent(new Event('change'));
+    expect(leaf.startCwdChanged).toBe(true);
+    // Cleared: the default (or the last folder) again, nothing to start in once.
+    folder.value = '';
+    folder.dispatchEvent(new Event('change'));
+    expect(leaf.startCwdChanged).toBe(false);
+  });
+
+  it('refocuses the pane when its shell could not be switched', async () => {
+    const leaf = pane();
+    await openPaneConfig(leaf, { restart: vi.fn(async () => null) });
+    button(await choose('PowerShell'), 'Switch').click();
+    await vi.waitFor(() => expect(leaf.terminal.focus).toHaveBeenCalled());
   });
 });

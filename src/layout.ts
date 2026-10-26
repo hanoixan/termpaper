@@ -156,12 +156,12 @@ export function paneLayouts(node: LayoutNode): PaneLayout[] {
 }
 
 /**
- * Where a pane's shell should start: its starting folder (Pane settings) when it has one, else the folder
- * it was last in. (The last folder came first once, and a starting folder set was never used again
- * once the pane had reported one.)
+ * Where a pane's shell should start: the folder it was last in, else its starting folder. A starting
+ * folder set or changed in Pane settings is saved without the last folder (`startCwdChanged`), so the
+ * next start is there, once; the pane follows its shell's folder again from then on.
  */
 export function spawnCwd(pane: Pick<PaneLayout, 'cwd' | 'startCwd'>): string | null {
-  return pane.startCwd ?? pane.cwd;
+  return pane.cwd ?? pane.startCwd;
 }
 
 /** A copy of the layout with fresh pane ids from `newId`; `focusedPane` follows. */

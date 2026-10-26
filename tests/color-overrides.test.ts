@@ -32,6 +32,18 @@ describe('the colour overrides', () => {
   });
 });
 
+describe('a hand-edited override out of its range', () => {
+  it('counts as its nearest end', () => {
+    const at = (o: Partial<typeof none>) => applyColorOverrides('#a04060', { ...none, ...o });
+    expect(at({ saturation: -250 })).toBe(at({ saturation: -100 }));
+    expect(at({ saturation: 400 })).toBe(at({ saturation: 100 }));
+    expect(at({ contrast: 300 })).toBe(at({ contrast: 100 }));
+    expect(at({ contrast: -300 })).toBe(at({ contrast: -100 }));
+    expect(at({ brightness: -50 })).toBe(at({ brightness: 0 }));
+    expect(at({ temperature: 3 })).toBe(at({ temperature: 1 }));
+  });
+});
+
 describe('the colour override settings', () => {
   it('default to none, contrast included', () => {
     const s = parseSettings('{}');

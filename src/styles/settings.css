@@ -107,7 +107,7 @@
 
 /* A drop-down list: drawn by Termpaper, its arrow included, so its chosen item reads alike on every
    engine (WebKitGTK drew its own light box under the light text); its open list is dark too. */
-.settings-select, .pane-config-row select {
+.settings-select {
   -webkit-appearance: none;
   appearance: none;
   color-scheme: dark;
@@ -125,7 +125,7 @@
   cursor: pointer;
 }
 .settings-select { padding: 2px 20px 2px 6px; }
-.settings-select option, .pane-config-row select option { background-color: var(--tp-surface0); color: var(--tp-text); }
+.settings-select option { background-color: var(--tp-surface0); color: var(--tp-text); }
 
 /* A section that shows and hides its settings (Color override): its heading, and the settings under it. */
 .settings-expander {
