@@ -1,6 +1,7 @@
 import { invoke } from './invoke';
 import type { Settings } from './settings';
-import { onSettingsUnreadable, replaceUnreadableSettings, settingsUnreadable } from './settings';
+import { defaultSetting, onSettingsUnreadable, replaceUnreadableSettings, settingsUnreadable } from './settings';
+import { isDragging, wireSlider } from './slider';
 import { fontStack } from './terminal';
 import { log, warnWith } from './log';
 
@@ -10,11 +11,28 @@ type KeysOf<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[ke
 /** A setting changed in the panel: its key, and its new value. */
 type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 
-/** What this window can do, for the settings that need it. */
+/** What this window can do, for the settings that need it, and the panel's place in it. */
 interface PanelPlatform {
   /** The window's opacity can be set and shows (window_platform): its slider is left out otherwise. */
   windowOpacity: boolean;
+  /** The button that opens and closes the panel: a press on it is not a press outside the panel. */
+  opener?: HTMLElement;
+  /**
+   * Give the keyboard to the pane `el` is in (a page's frame had it when the panel opened: closing the panel
+   * is no grant, RFC 11.3).
+   */
+  focusPaneOf?: (el: Element) => void;
 }
+
+/** How a slider shows its value, and what its setting is of it (`scale`: the setting times it is the slider's value). */
+interface SliderFormat {
+  format: (v: number) => string;
+  scale: number;
+}
+
+const percent = (v: number) => `${v}%`;
+const px = (v: number) => `${v}px`;
+const offOrPercent = (v: number) => (v === 0 ? 'Off' : `${v}%`);
 
 export class SettingsPanel {
   private el: HTMLElement;
@@ -28,12 +46,20 @@ export class SettingsPanel {
   private bgOpacityRow: HTMLElement | null = null;
   private fontSelect: HTMLSelectElement | null = null;
   private fontPreview: HTMLElement | null = null;
+  /** Each slider's format and scale, by setting. */
+  private sliderFormats: Partial<Record<keyof Settings, SliderFormat>> = {};
   private isOpen = false;
   private body: HTMLElement;
   private unreadableEl: HTMLElement | null = null;
+  private platform: PanelPlatform;
+  /** What had the keyboard when the panel opened: it gets it back when the panel closes (its X, Esc). */
+  private returnFocus: Element | null = null;
+  /** The panel's listeners while it is open. */
+  private whileOpen: AbortController | null = null;
 
   constructor(onChanged: SettingChanged, platform: PanelPlatform = { windowOpacity: true }) {
     this.onChanged = onChanged;
+    this.platform = platform;
     this.el = document.createElement('div');
     this.el.className = 'settings-panel';
 
@@ -64,49 +90,35 @@ export class SettingsPanel {
     this.addCheckbox(body, 'restoreSession', 'Restore windows and panes on start', false);
     this.addCheckbox(body, 'alwaysAllowContent', 'Always allow content from programs', false);
     // RFC 11: say what turning it on lets output do.
-    this.addHint(body, 'Off: each pane asks first. On: any output shows content without asking, a file shown with cat or a remote server over SSH included, and its pages run scripts (sandboxed, no network).');
+    this.addHint(body, 'Off: each pane asks first. On: any text output can generate content without asking.');
 
     this.addSeparator(body);
 
-    // 3. Window opacity, where the window can be made see-through
+    // Window opacity, where the window can be made see-through
     if (platform.windowOpacity) {
-      this.addSlider(body, 'windowOpacity', 'Window opacity', 10, 100, 1, (v) => `${v}%`);
+      this.addSlider(body, 'windowOpacity', 'Window opacity', 10, 100, 1, percent);
 
       this.addSeparator(body);
     }
 
-    // 5. Background color
-    this.addColorPicker(body, 'backgroundColor', 'Background color');
-
-    // 6. Background image file picker
-    this.addFilePicker(body, 'backgroundImagePath', 'Background image');
-
-    // 7. Background image opacity slider
-    this.bgOpacityRow = this.addSlider(body, 'backgroundImageOpacity', 'Background image opacity', 0, 100, 1, (v) => `${v}%`, undefined, 12);
-
-    this.addSeparator(body);
-
     this.addFontSelect(body);
-    this.addSlider(body, 'fontSize', 'Font size', 8, 32, 1, (v) => `${v}px`);
+    this.addSlider(body, 'fontSize', 'Font size', 8, 32, 1, px);
     this.addFontPreview(body);
-    this.addSlider(body, 'terminalPadding', 'Terminal padding', 0, 32, 1, (v) => `${v}px`);
+    this.addSlider(body, 'terminalPadding', 'Terminal padding', 0, 32, 1, px);
 
     this.addSeparator(body);
 
-    // 9. Default text color
+    // The colours: the text's, the background's (a colour, an image over it), then the overrides of the text's.
     this.addColorPicker(body, 'defaultTextColor', 'Default text color');
+    this.addColorPicker(body, 'backgroundColor', 'Background color');
+    this.addFilePicker(body, 'backgroundImagePath', 'Background image');
+    this.bgOpacityRow = this.addSlider(body, 'backgroundImageOpacity', 'Background image opacity', 0, 100, 1, percent, 1, 12);
 
-    // 10. Temperature
-    this.addSlider(body, 'overrideTemperature', 'Temperature', -100, 100, 1, (v) => {
-      const mapped = (v / 100).toFixed(2);
-      return `${mapped}`;
-    }, (v) => v / 100);
-
-    // 11. Saturation
-    this.addSlider(body, 'overrideSaturation', 'Saturation override', 0, 100, 1, (v) => `${v}%`);
-
-    // 12. Brightness
-    this.addSlider(body, 'overrideBrightness', 'Brightness override', 0, 100, 1, (v) => `${v}%`);
+    const overrides = this.addSection(body, 'Color override');
+    this.addSlider(overrides, 'overrideTemperature', 'Temperature', -100, 100, 1, (v) => (v / 100).toFixed(2), 100);
+    this.addSlider(overrides, 'overrideSaturation', 'Saturation', -100, 100, 1, percent);
+    this.addSlider(overrides, 'overrideBrightness', 'Brightness', 0, 100, 1, percent);
+    this.addSlider(overrides, 'overrideContrast', 'Contrast', -100, 100, 1, percent);
 
     this.addSeparator(body);
 
@@ -114,10 +126,10 @@ export class SettingsPanel {
     this.addCheckbox(body, 'showTabActivity', 'Show tab activity', false);
 
     this.addCheckbox(body, 'equalizePanes', 'Equal pane sizes on split/close', false);
-    this.addSlider(body, 'paneHeaderHeight', 'Pane bar height', 1, 48, 1, (v) => `${v}px`);
+    this.addSlider(body, 'paneHeaderHeight', 'Pane bar height', 1, 48, 1, px);
     this.addCheckbox(body, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
-    this.addSlider(body, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, (v) => (v === 0 ? 'Off' : `${v}%`));
-    this.addSlider(body, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, (v) => (v === 0 ? 'Off' : `${v}%`));
+    this.addSlider(body, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, offOrPercent);
+    this.addSlider(body, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, offOrPercent);
     this.addSlider(body, 'miniSplitRows', 'Mini split rows', 0, 20, 1, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
 
     this.addSeparator(body);
@@ -196,6 +208,27 @@ export class SettingsPanel {
     parent.appendChild(sep);
   }
 
+  /**
+   * A section of settings under a heading that shows and hides it, hidden at first; its settings go in
+   * the element returned.
+   */
+  private addSection(parent: HTMLElement, title: string): HTMLElement {
+    const heading = document.createElement('button');
+    heading.type = 'button';
+    heading.className = 'settings-expander';
+    heading.textContent = title;
+    heading.setAttribute('aria-expanded', 'false');
+    const section = document.createElement('div');
+    section.className = 'settings-section';
+    section.hidden = true;
+    heading.addEventListener('click', () => {
+      section.hidden = !section.hidden;
+      heading.setAttribute('aria-expanded', String(!section.hidden));
+    });
+    parent.append(heading, section);
+    return section;
+  }
+
   /** A line of small text under the control before it. */
   private addHint(parent: HTMLElement, text: string): void {
     const hint = document.createElement('div');
@@ -235,6 +268,10 @@ export class SettingsPanel {
     parent.appendChild(row);
   }
 
+  /**
+   * A slider from `min` to `max` for a number setting, which is the slider's value divided by `scale`.
+   * Dragged by Termpaper (slider.ts); a double click gives it the setting's default.
+   */
   private addSlider(
     parent: HTMLElement,
     key: KeysOf<number>,
@@ -242,8 +279,8 @@ export class SettingsPanel {
     min: number,
     max: number,
     step: number,
-    formatValue: (v: number) => string,
-    mapValue?: (v: number) => number,
+    format: (v: number) => string,
+    scale = 1,
     indent?: number,
   ): HTMLElement {
     const row = document.createElement('div');
@@ -258,7 +295,7 @@ export class SettingsPanel {
     lbl.className = 'settings-label';
 
     const val = document.createElement('span');
-    val.textContent = formatValue(min);
+    val.textContent = format(min);
     val.className = 'settings-value';
     this.labels[key] = val;
 
@@ -272,12 +309,16 @@ export class SettingsPanel {
     input.step = String(step);
     input.className = 'settings-slider';
     this.controls[key] = input;
+    this.sliderFormats[key] = { format, scale };
 
     input.addEventListener('input', () => {
       const raw = Number(input.value);
-      val.textContent = formatValue(raw);
-      const mapped = mapValue ? mapValue(raw) : raw;
-      this.onChanged(key, mapped);
+      val.textContent = format(raw);
+      this.onChanged(key, raw / scale);
+    });
+    wireSlider(input, () => {
+      this.setSlider(key, defaultSetting(key), true);
+      this.onChanged(key, defaultSetting(key));
     });
 
     row.appendChild(labelRow);
@@ -416,17 +457,7 @@ export class SettingsPanel {
     }
 
     // Sliders
-    this.setSlider('windowOpacity', settings.windowOpacity, (v) => `${v}%`);
-    this.setSlider('overrideTemperature', settings.overrideTemperature * 100, (v) => `${(v / 100).toFixed(2)}`);
-    this.setSlider('overrideSaturation', settings.overrideSaturation, (v) => `${v}%`);
-    this.setSlider('overrideBrightness', settings.overrideBrightness, (v) => `${v}%`);
-    this.setSlider('backgroundImageOpacity', settings.backgroundImageOpacity, (v) => `${v}%`);
-    this.setSlider('terminalPadding', settings.terminalPadding, (v) => `${v}px`);
-    this.setSlider('fontSize', settings.fontSize, (v) => `${v}px`);
-    this.setSlider('paneHeaderHeight', settings.paneHeaderHeight, (v) => `${v}px`);
-    this.setSlider('focusMinWidth', settings.focusMinWidth, (v) => (v === 0 ? 'Off' : `${v}%`));
-    this.setSlider('focusMinHeight', settings.focusMinHeight, (v) => (v === 0 ? 'Off' : `${v}%`));
-    this.setSlider('miniSplitRows', settings.miniSplitRows, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
+    for (const key of Object.keys(this.sliderFormats) as KeysOf<number>[]) this.setSlider(key, settings[key]);
 
     // Font
     if (this.fontSelect) {
@@ -453,13 +484,15 @@ export class SettingsPanel {
     }
   }
 
-  private setSlider(key: KeysOf<number>, value: number, format: (v: number) => string): void {
+  /** Show `value` of `key` on its slider; not on one being dragged (its value is the pointer's) unless `always`. */
+  private setSlider(key: KeysOf<number>, value: number, always = false): void {
     const input = this.controls[key];
-    if (input) {
-      input.value = String(value);
-      const label = this.labels[key];
-      if (label) label.textContent = format(value);
-    }
+    const shown = this.sliderFormats[key];
+    if (!input || !shown || (!always && isDragging(input))) return;
+    const raw = Math.round(value * shown.scale);
+    input.value = String(raw);
+    const label = this.labels[key];
+    if (label) label.textContent = shown.format(raw);
   }
 
   private setColor(key: KeysOf<string>, value: string): void {
@@ -497,13 +530,36 @@ export class SettingsPanel {
   }
 
   open(): void {
+    if (this.isOpen) return;
     this.isOpen = true;
     this.el.classList.add('settings-panel-open');
+    const active = document.activeElement;
+    this.returnFocus = active && active !== document.body && !this.el.contains(active) ? active : null;
+    // A press of any button outside the panel closes it, and goes on to what it lands on (which takes the keyboard).
+    this.whileOpen = new AbortController();
+    window.addEventListener('mousedown', (e) => {
+      const target = e.target instanceof Node ? e.target : null;
+      if (target && (this.el.contains(target) || this.platform.opener?.contains(target))) return;
+      this.close(false);
+    }, { capture: true, signal: this.whileOpen.signal });
   }
 
-  close(): void {
+  /** Close the panel: the keyboard goes back to what had it before it opened, unless `refocus` is false (a press elsewhere). */
+  close(refocus = true): void {
+    if (!this.isOpen) return;
     this.isOpen = false;
     this.el.classList.remove('settings-panel-open');
+    this.whileOpen?.abort();
+    this.whileOpen = null;
+    const back = this.returnFocus;
+    this.returnFocus = null;
+    if (!refocus) return;
+    // A control of a closed panel keeps no keyboard.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && this.el.contains(active)) active.blur();
+    if (!back?.isConnected) return;
+    if (back instanceof HTMLIFrameElement) this.platform.focusPaneOf?.(back);
+    else if (back instanceof HTMLElement) back.focus({ preventScroll: true });
   }
 
   toggle(): void {

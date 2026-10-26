@@ -76,7 +76,12 @@ async function main() {
   const tabManager = new TabManager(root, tabBar);
 
   // Settings panel
-  const settingsPanel = new SettingsPanel(updateSetting, { windowOpacity: platform.windowOpacity });
+  const settingsButton = document.getElementById('titlebar-settings');
+  const settingsPanel = new SettingsPanel(updateSetting, {
+    windowOpacity: platform.windowOpacity,
+    opener: settingsButton ?? undefined,
+    focusPaneOf: (el) => tabManager.forEachTerminal((terminal, leaf) => { if (leaf.container.contains(el)) terminal.focus(); }),
+  });
   document.body.appendChild(settingsPanel.element);
   settingsPanel.loadValues(getSettings());
 
@@ -110,8 +115,9 @@ async function main() {
   // Apply initial settings (opacity, theme)
   applyInitial();
 
-  // Wire sprocket button
-  document.getElementById('titlebar-settings')?.addEventListener('click', () => {
+  // Wire sprocket button. Its press takes no keyboard: what has it gets it back when the panel closes.
+  settingsButton?.addEventListener('mousedown', (e) => e.preventDefault());
+  settingsButton?.addEventListener('click', () => {
     settingsPanel.toggle();
   });
 

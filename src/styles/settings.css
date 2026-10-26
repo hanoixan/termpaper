@@ -1,4 +1,5 @@
-/* The Settings panel (settings-panel.ts): slides in from the right under the title bar. */
+/* The Settings panel (settings-panel.ts): slides in from the right under the title bar. Its settings
+   scroll under its header, which stays. */
 
 .settings-panel {
   position: fixed;
@@ -6,18 +7,22 @@
   right: -280px;
   width: 280px;
   height: calc(100vh - 36px);
+  display: flex;
+  flex-direction: column;
   background: var(--tp-mantle);
   border-left: 1px solid var(--tp-surface0);
   z-index: 50;
   transition: right 0.2s ease;
-  overflow-y: auto;
   font-family: var(--tp-font-ui);
   color: var(--tp-text);
   font-size: 12px;
+  /* The thumb of its sliders, in px: slider.ts drags by it (SLIDER_THUMB_PX). */
+  --tp-slider-thumb: 12px;
 }
 .settings-panel.settings-panel-open { right: 0px; }
 
 .settings-header {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -41,7 +46,7 @@
 }
 .settings-close:hover { background: var(--tp-surface0); color: var(--tp-text); }
 
-.settings-body { padding: 8px 12px; }
+.settings-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; }
 /* A control on one line with its label, and one under its label */
 .settings-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .settings-block { padding: 6px 0; }
@@ -67,17 +72,83 @@
 .settings-checkbox { cursor: pointer; }
 .settings-checkbox:disabled { opacity: 0.4; cursor: not-allowed; }
 .settings-slider-labels { display: flex; justify-content: space-between; margin-bottom: 4px; }
-.settings-slider { width: 100%; accent-color: var(--tp-blue); cursor: pointer; }
+/* A slider: Termpaper's own track and thumb, the same on every engine (slider.ts drags it). */
+.settings-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: var(--tp-slider-thumb);
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.settings-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--tp-surface1);
+}
+.settings-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--tp-slider-thumb);
+  height: var(--tp-slider-thumb);
+  margin-top: -4px;
+  border: none;
+  border-radius: 50%;
+  background: var(--tp-blue);
+}
+.settings-slider:focus-visible { outline: 1px solid var(--tp-faint); outline-offset: 2px; }
 .settings-slider:disabled { cursor: not-allowed; }
-.settings-select {
-  background: var(--tp-surface0);
+
+/* A drop-down list: drawn by Termpaper, its arrow included, so its chosen item reads alike on every
+   engine (WebKitGTK drew its own light box under the light text); its open list is dark too. */
+.settings-select, .pane-config-row select {
+  -webkit-appearance: none;
+  appearance: none;
+  color-scheme: dark;
+  background-color: var(--tp-surface0);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--tp-subtext0) 50%),
+    linear-gradient(135deg, var(--tp-subtext0) 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
   border: 1px solid var(--tp-surface1);
   color: var(--tp-text);
   border-radius: 4px;
-  padding: 2px 6px;
   font-size: 12px;
   cursor: pointer;
 }
+.settings-select { padding: 2px 20px 2px 6px; }
+.settings-select option, .pane-config-row select option { background-color: var(--tp-surface0); color: var(--tp-text); }
+
+/* A section that shows and hides its settings (Color override): its heading, and the settings under it. */
+.settings-expander {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 0;
+  background: transparent;
+  border: none;
+  color: var(--tp-subtext0);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.settings-expander::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 4px 0 4px 6px;
+  border-color: transparent transparent transparent var(--tp-overlay0);
+  transition: transform 0.1s;
+}
+.settings-expander[aria-expanded="true"]::before { transform: rotate(90deg); }
+.settings-expander:hover { color: var(--tp-text); }
+.settings-section { padding-left: 12px; }
 .settings-font-select { max-width: 150px; }
 .settings-font-preview {
   padding: 6px 8px;

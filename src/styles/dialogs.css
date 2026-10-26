@@ -23,7 +23,7 @@
 .pane-config-title { color: var(--tp-overlay0); font-size: 11px; padding-bottom: 6px; }
 .pane-config-row { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; color: var(--tp-subtext0); }
 .pane-config-row input, .pane-config-row select {
-  background: var(--tp-surface0);
+  background-color: var(--tp-surface0);
   border: 1px solid var(--tp-surface1);
   border-radius: 4px;
   color: var(--tp-text);
@@ -31,6 +31,7 @@
   font-size: 12px;
   font-family: inherit;
 }
+.pane-config-row select { padding-right: 20px; }
 .pane-config-note { color: var(--tp-overlay0); font-size: 11px; padding: 6px 0 8px; }
 .pane-config-done {
   float: right;
