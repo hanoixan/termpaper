@@ -12,9 +12,6 @@
   width: 1em;
   text-align: center;
 }
-.tab-bell {
-  filter: grayscale(1);
-}
 
 /* Drawn in the tab's text colour, as tall as a line of it. */
 .tab-bell svg {

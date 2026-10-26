@@ -37,9 +37,12 @@ describe("a tab's bell", () => {
     expect(shown(bell)).toBe(true);
     expect(bell.textContent!.trim()).toBe('');
     expect(bell.classList.contains('tab-bell-fade')).toBe(true);
-    // Faded out: blank again.
+    // Named for assistive technology while it rings.
+    expect(bell.getAttribute('aria-label')).toBe('Bell');
+    // Faded out: blank again, and unnamed.
     bell.dispatchEvent(new Event('animationend'));
     expect(shown(bell)).toBe(false);
+    expect(bell.getAttribute('aria-label')).toBeNull();
     expect(bell.classList.contains('tab-bell-fade')).toBe(false);
   });
 

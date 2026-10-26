@@ -42,7 +42,9 @@ export class SpeakerIcon {
     const el = doc.createElement('div');
     el.className = 'termpaper-speaker';
     el.innerHTML = SPEAKER_ICON;
-    el.setAttribute('aria-hidden', 'true');
+    // Its name for assistive technology (the drawing itself is aria-hidden).
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', 'Sound blocked: click to allow');
     // Its look, ICON_SIZE square, and pointer-events: none: src/styles/panes.css (.termpaper-speaker).
     el.style.display = 'none';
     doc.body.appendChild(el);

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -34,6 +35,11 @@ describe("the app's icons (npm run icons, from art/termpaper_icon.png)", () => {
     const types: string[] = [];
     for (let at = 8; at < icns.length; at += icns.readUInt32BE(at + 4)) types.push(icns.subarray(at, at + 4).toString('latin1'));
     expect(types).toEqual(expect.arrayContaining(['ic07', 'ic08', 'ic09', 'ic10']));
+  });
+
+  it('were made from the art as committed (npm run icons records its hash)', () => {
+    const art = readFileSync(resolve(tauri, '../art/termpaper_icon.png'));
+    expect(icon('.art-sha256').toString('utf8').trim()).toBe(createHash('sha256').update(art).digest('hex'));
   });
 
   it('are the art, not a placeholder', () => {

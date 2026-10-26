@@ -74,6 +74,8 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
   bellEl.addEventListener('animationend', () => {
     bellEl.classList.remove('tab-bell-fade');
     bellEl.textContent = ' ';
+    bellEl.removeAttribute('role');
+    bellEl.removeAttribute('aria-label');
   });
 
   const statusContainer = document.createElement('span');
@@ -432,6 +434,9 @@ export class TabManager {
         const tab = this.tabs.get(tabId);
         if (!tab) return;
         tab.bellEl.innerHTML = BELL_ICON;
+        // Its name for assistive technology, while it rings (the icon itself is aria-hidden).
+        tab.bellEl.setAttribute('role', 'img');
+        tab.bellEl.setAttribute('aria-label', 'Bell');
         tab.bellEl.classList.remove('tab-bell-fade');
         if (tab.id === this.activeTabId) {
           // Active tab: start fade immediately
