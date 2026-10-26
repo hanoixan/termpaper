@@ -16,6 +16,8 @@ mod cli;
 mod config;
 mod conpty_host;
 mod crash;
+#[cfg(target_os = "linux")]
+mod desktop_entry;
 mod echo_strip;
 pub mod engine;
 mod flow;
@@ -1063,6 +1065,35 @@ fn dock_icon() {
     }
 }
 
+/// Linux: the desktop entry and icons a build run in place needs for its windows' icon
+/// (`desktop_entry`), written before the first window; never by a run with a profile (a self-test).
+#[cfg(target_os = "linux")]
+fn desktop_entry_at_start() {
+    let var = |k: &str| std::env::var_os(k);
+    if !desktop_entry::wanted(self_test::profile().is_some(), cfg!(debug_assertions), var) {
+        return;
+    }
+    let (Some(places), Ok(exe)) = (
+        desktop_entry::Places::from_env(var),
+        std::env::current_exe(),
+    ) else {
+        return;
+    };
+    match desktop_entry::ensure(&exe, &places) {
+        Ok(desktop_entry::Outcome::Written) => applog::log(&format!(
+            "desktop entry and icons written in {} for {}",
+            places.data_home.display(),
+            exe.display()
+        )),
+        Ok(desktop_entry::Outcome::Installed(at)) => applog::log(&format!(
+            "desktop entry: an installed one at {}",
+            at.display()
+        )),
+        Ok(desktop_entry::Outcome::Current) => {}
+        Err(e) => applog::log(&format!("desktop entry not written: {e}")),
+    }
+}
+
 pub fn run() {
     // Before anything loads conpty.dll (portable-pty, by bare name).
     let dll_search = harden_dll_search();
@@ -1263,6 +1294,8 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             dock_icon();
+            #[cfg(target_os = "linux")]
+            desktop_entry_at_start();
             // A self-test run never activates a window of its own (setup runs on the UI thread).
             #[cfg(windows)]
             if app.state::<LaunchArgs>().0.self_test.is_some() {
