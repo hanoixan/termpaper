@@ -35,7 +35,9 @@ export const READ_CHUNK = 65536;
 /** The app commands the Rust side registers. */
 export const APP_COMMANDS = [
   'set_window_opacity',
-  'window_opacity_supported',
+  'window_platform',
+  'primary_selection_read',
+  'primary_selection_write',
   'window_is_maximized',
   'window_set_maximized',
   'create_session',

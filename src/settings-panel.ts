@@ -12,7 +12,7 @@ type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => 
 
 /** What this window can do, for the settings that need it. */
 interface PanelPlatform {
-  /** The window's opacity can be set and shows (window_opacity_supported): its slider is left out otherwise. */
+  /** The window's opacity can be set and shows (window_platform): its slider is left out otherwise. */
   windowOpacity: boolean;
 }
 

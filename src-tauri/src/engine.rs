@@ -318,6 +318,15 @@ pub mod linux {
     pub fn guard(webview: &webkit2gtk::WebView) {
         unbind_keys();
         webview.connect_context_menu(|_, _, _, _| true);
+        // A touchpad pinch would zoom the page (WebKitGTK's own gesture): it goes no further than
+        // here. Ctrl+wheel and the zoom keys are the app documents' (src/context-menu.ts).
+        gtk::prelude::WidgetExt::connect_event(webview, |_, event| {
+            if event.event_type() == gdk::EventType::TouchpadPinch {
+                gtk::glib::Propagation::Stop
+            } else {
+                gtk::glib::Propagation::Proceed
+            }
+        });
     }
 }
 

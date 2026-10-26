@@ -215,8 +215,19 @@ function applyBackgroundColor(): void {
   }
 }
 
+/** Whether Settings offers Window opacity here (window_platform): where it does not, the window is opaque. */
+let windowOpacityShows = true;
+
+export function setWindowOpacitySupported(on: boolean): void {
+  windowOpacityShows = on;
+}
+
+/** The setting's opacity, or 1 where Settings does not offer it: a stored value (a compositor gone since,
+ * a settings file from another machine) never dims a window the user cannot change. It is kept, for
+ * when it is offered again. */
 function applyWindowOpacity(): void {
-  invoke('set_window_opacity', { opacity: current.windowOpacity / 100 }).catch(warnWith('settings', 'set_window_opacity failed:'));
+  const opacity = windowOpacityShows ? current.windowOpacity / 100 : 1;
+  invoke('set_window_opacity', { opacity }).catch(warnWith('settings', 'set_window_opacity failed:'));
 }
 
 export function applyInitial(): void {

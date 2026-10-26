@@ -110,6 +110,8 @@ Right-click anywhere in a terminal pane to open the context menu:
 | **Save Tab as Template…** | Save this pane's tab under a name (see [Tab Templates](#tab-templates)) |
 | **Save Window as Preset…** | Save this window's tabs and panes under a name (see [Presets](#presets)) |
 
+On Linux, text you select in a pane becomes the primary selection, and a middle click pastes the primary selection into the pane, as in other Linux terminals. While the program in the pane takes mouse clicks (vim with `mouse=a`, for example), the middle click goes to the program: hold Shift to paste.
+
 The menu closes when you click an item, click elsewhere, press Escape, or right-click again.
 
 ---

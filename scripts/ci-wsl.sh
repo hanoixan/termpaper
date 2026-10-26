@@ -7,6 +7,9 @@
 # The crate embeds the frontend (tauri::generate_context!, ../dist), and WSL has no Node: build it on
 # Windows first (npm run build), which scripts/ci.ps1 -Wsl does.
 #
+# The GTK tests (tests/webkitgtk_*.rs) need a display (WSLg): TERMPAPER_REQUIRE_DISPLAY=1 makes them
+# fail without one, rather than say SKIPPED and pass.
+#
 # Usage, from Windows: wsl bash scripts/ci-wsl.sh   (CARGO_TARGET_DIR: ~/termpaper-ci-target by default,
 # off the Windows drive, where building is slow)
 set -uo pipefail
@@ -44,7 +47,7 @@ step() {
 }
 
 step 'cargo clippy --all-targets -D warnings (Linux)' cargo clippy --manifest-path "$manifest" --all-targets -- -D warnings
-step 'cargo test (Linux)' cargo test --manifest-path "$manifest"
+step 'cargo test (Linux)' env TERMPAPER_REQUIRE_DISPLAY=1 cargo test --manifest-path "$manifest"
 step 'pytest (clients/python)' bash -c "cd '$repo/clients/python' && python3 -m pytest -q -p no:cacheprovider"
 step 'C client vectors (clients/c/tests)' sh "$repo/clients/c/tests/build.sh"
 step 'C examples: build and parity (examples/c)' sh "$repo/examples/c/build.sh"

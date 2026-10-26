@@ -119,7 +119,7 @@ fn keeping_keyboard<R>(
 
 /// Sets the whole window's opacity (Settings > Window opacity): Windows (a layered window), macOS
 /// (the NSWindow's alpha) and Linux (GTK paints the window at it, `window_opacity::set`; Settings
-/// leaves the slider out where nothing would show it, `window_opacity_supported`). Runs on the main
+/// leaves the slider out where nothing would show it, `window_platform`). Runs on the main
 /// thread (a command that is not async).
 #[tauri::command]
 fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), String> {
@@ -159,23 +159,62 @@ fn set_window_opacity(window: tauri::WebviewWindow, opacity: f64) -> Result<(), 
     Ok(())
 }
 
-/// Whether the window's opacity shows here, for Settings to offer it: always on Windows and macOS;
-/// on Linux where a compositor draws it (`window_opacity::shows`). Runs on the main thread (a command
-/// that is not async), where GTK is.
+/// What a window can do here, for the frontend at its start.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WindowPlatform {
+    /// The window's opacity shows, so Settings offers it: always on Windows and macOS; on Linux where a
+    /// compositor draws it (`window_opacity::shows`).
+    window_opacity: bool,
+    /// The system has a primary selection (Linux), which the panes take and paste
+    /// (src/primary-selection.ts).
+    primary_selection: bool,
+}
+
+/// Runs on the main thread (a command that is not async), where GTK is.
 #[tauri::command]
-fn window_opacity_supported(window: tauri::WebviewWindow) -> bool {
+fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::Cast;
-        window
-            .gtk_window()
-            .is_ok_and(|w| window_opacity::supported(w.upcast_ref()))
+        WindowPlatform {
+            window_opacity: window
+                .gtk_window()
+                .is_ok_and(|w| window_opacity::supported(w.upcast_ref())),
+            primary_selection: true,
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = window;
-        true
+        WindowPlatform {
+            window_opacity: true,
+            primary_selection: false,
+        }
     }
+}
+
+/// The primary selection's text (Linux; none elsewhere). On the main thread (not async): GTK waits for
+/// the selection's owner there.
+#[tauri::command]
+fn primary_selection_read() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        gtk::Clipboard::get(&gtk::gdk::SELECTION_PRIMARY)
+            .wait_for_text()
+            .map(String::from)
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// Makes `text` the primary selection (Linux; nothing elsewhere). On the main thread (not async).
+#[tauri::command]
+fn primary_selection_write(text: String) {
+    #[cfg(target_os = "linux")]
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_PRIMARY).set_text(&text);
+    #[cfg(not(target_os = "linux"))]
+    let _ = text;
 }
 
 /// Spawn a shell. `cwd` is the folder to start in (ignored if it no longer
@@ -946,7 +985,9 @@ fn app_commands() -> (
 ) {
     handler_and_names![
         set_window_opacity,
-        window_opacity_supported,
+        window_platform,
+        primary_selection_read,
+        primary_selection_write,
         window_is_maximized,
         window_set_maximized,
         create_session,
@@ -994,7 +1035,9 @@ fn typed<F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool>(f: F) -> F {
 }
 
 /// macOS: the Dock shows the app's icon (icons/icon.png, from art/termpaper_icon.png) when it runs
-/// from outside an app bundle too, as a release binary does; a bundle's is its .icns already.
+/// from outside an app bundle too, as a release binary does; a bundle's is its .icns already. It is
+/// for those release binaries: in a dev build Tauri has already set the Dock icon from the config's
+/// first PNG, which this replaces with the same art at 512 px.
 #[cfg(target_os = "macos")]
 fn dock_icon() {
     use objc2::{AllocAnyThread, MainThreadMarker};

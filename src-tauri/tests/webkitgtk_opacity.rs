@@ -5,7 +5,8 @@
 //! window as Termpaper's, is painted at 1.0 and then at 0.5, and the alpha of what GTK drew is read.
 //!
 //! Offscreen: nothing is shown on the desktop. Needs a display for GTK (WSLg in WSL); with none it
-//! says so and passes. Its own main (`harness = false`): GTK is used from the thread that started it.
+//! says SKIPPED and passes, unless TERMPAPER_REQUIRE_DISPLAY=1 (scripts/ci-wsl.sh sets it).
+//! Its own main (`harness = false`): GTK is used from the thread that started it.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
@@ -55,7 +56,11 @@ mod checks {
 
     pub fn run() {
         if gtk::init().is_err() {
-            println!("webkitgtk_opacity: skipped, no display for GTK");
+            assert!(
+                std::env::var("TERMPAPER_REQUIRE_DISPLAY").as_deref() != Ok("1"),
+                "webkitgtk_opacity: no display for GTK, and TERMPAPER_REQUIRE_DISPLAY=1"
+            );
+            println!("webkitgtk_opacity: SKIPPED (no display for GTK): nothing was checked");
             return;
         }
         let window = gtk::OffscreenWindow::new();

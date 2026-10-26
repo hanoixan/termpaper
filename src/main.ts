@@ -4,7 +4,8 @@ import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { listShells } from './shell-picker';
-import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial } from './settings';
+import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial, setWindowOpacitySupported } from './settings';
+import { setPrimarySelection } from './primary-selection';
 import { applyTerminalPadding, fontStack, paneFontSize } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
@@ -63,14 +64,19 @@ async function main() {
   // Window audio (spec 4.4): mute per the setting, and hear when the window plays audio.
   getWindowAudio().start(getSettings().windowAudioStartsMuted).catch((err) => log.warn('audio', 'Could not start watching the window\'s audio:', err));
 
+  // What this window can do: Window opacity where it shows (not on a Linux desktop with no compositor),
+  // and Linux's primary selection in the panes.
+  const platform = await invoke<{ windowOpacity: boolean; primarySelection: boolean }>('window_platform').catch((e) => {
+    log.warn('startup', 'window_platform failed:', e);
+    return { windowOpacity: true, primarySelection: false };
+  });
+  setWindowOpacitySupported(platform.windowOpacity);
+  setPrimarySelection(platform.primarySelection);
+
   const tabManager = new TabManager(root, tabBar);
 
-  // Settings panel: Window opacity only where it shows (not on a Linux desktop with no compositor).
-  const windowOpacity = await invoke<boolean>('window_opacity_supported').catch((e) => {
-    log.warn('settings', 'window_opacity_supported failed:', e);
-    return true;
-  });
-  const settingsPanel = new SettingsPanel(updateSetting, { windowOpacity });
+  // Settings panel
+  const settingsPanel = new SettingsPanel(updateSetting, { windowOpacity: platform.windowOpacity });
   document.body.appendChild(settingsPanel.element);
   settingsPanel.loadValues(getSettings());
 

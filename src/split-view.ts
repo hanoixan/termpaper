@@ -36,6 +36,7 @@ import type { PaneMeta } from './session';
 import { copySelection } from './clipboard';
 import { createPaneServices } from './pane-services';
 import { wireRectSelection, wireTitleHandlers, wireZoom } from './pane-wiring';
+import { wirePrimarySelection } from './primary-selection';
 import { arrowToDirection, PaneNavigator } from './pane-navigator';
 import type { NavigationDirection } from './pane-navigator';
 import { hidePaneMenu, showPaneMenu } from './pane-menu';
@@ -564,6 +565,7 @@ export class SplitViewTree {
     });
 
     wireRectSelection(container, terminal, selectionCursor, listening.signal);
+    wirePrimarySelection(terminal, container, listening.signal);
     wireEdgePull(container, {
       minShare: (edge) => this.edgeMinShare(leaf, edge),
       pull: (edge, share) => { this.edgeSplit(leaf, edge, share).catch(warnWith('split', 'Could not split the pane:')); },

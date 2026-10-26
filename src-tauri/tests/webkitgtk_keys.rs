@@ -3,11 +3,15 @@
 //! xterm's helper textarea, whose keydown xterm turns into pty input), guarded as Termpaper guards
 //! every window (`engine::linux::guard`), is sent real GDK key and button events through GTK's own
 //! dispatch (`gtk_main_do_event`): Ctrl+. and Ctrl+; reach the page and open no emoji chooser, the
-//! keys after them still reach the text field, and a right click the page leaves alone opens no
-//! engine menu.
+//! keys after them still reach the text field, a right click the page leaves alone opens no
+//! engine menu, a touchpad pinch does not zoom the page, and a middle click reaches the page,
+//! where preventing its mouseup keeps WebKitGTK from pasting the primary selection into the field
+//! (src/primary-selection.ts relies on that to paste it through the pane instead; WebKitGTK does
+//! not follow GTK's gtk-enable-primary-paste).
 //!
 //! The view is in a GtkOffscreenWindow: nothing is shown on the desktop and nothing takes the focus.
-//! It needs a display for GTK (WSLg in WSL); with none it says so and passes. `--control` leaves the
+//! It needs a display for GTK (WSLg in WSL); with none it says SKIPPED and passes, unless
+//! TERMPAPER_REQUIRE_DISPLAY=1 (scripts/ci-wsl.sh sets it), when it fails. `--control` leaves the
 //! guard out, to show the checks see the engine's surface when it is there (they fail then).
 //! Its own main (`harness = false`): GTK is used from the thread that started it.
 
@@ -33,12 +37,17 @@ mod checks {
         const log = [];
         const t = document.getElementById('t');
         const show = () => {
-          document.title = JSON.stringify({ log, value: t.value, focused: document.activeElement === t });
+          const scale = window.visualViewport ? visualViewport.scale : 1;
+          document.title = JSON.stringify({ log, value: t.value, focused: document.activeElement === t, scale });
         };
         t.addEventListener('keydown', (e) => { log.push((e.ctrlKey ? 'C-' : '') + e.key); show(); });
         t.addEventListener('blur', () => { log.push('blur'); show(); });
         t.addEventListener('input', show);
         document.addEventListener('contextmenu', () => { log.push('contextmenu'); show(); });
+        document.addEventListener('auxclick', (e) => { log.push('auxclick' + e.button); show(); });
+        t.addEventListener('mouseup', (e) => { if (e.button === 1) e.preventDefault(); });
+        // The pinch check reads the scale a while after its gesture.
+        setInterval(show, 50);
         t.focus();
         show();
       </script></body></html>"#;
@@ -47,6 +56,7 @@ mod checks {
         log: Vec<String>,
         value: String,
         focused: bool,
+        scale: f64,
     }
 
     fn page(view: &WebView) -> Page {
@@ -63,6 +73,7 @@ mod checks {
                 .unwrap_or_default(),
             value: v["value"].as_str().unwrap_or_default().to_string(),
             focused: v["focused"].as_bool().unwrap_or(false),
+            scale: v["scale"].as_f64().unwrap_or(0.0),
         }
     }
 
@@ -130,8 +141,8 @@ mod checks {
         }
     }
 
-    /// A right click at (x, y) of the view's own window.
-    fn right_click(view: &WebView, x: f64, y: f64) {
+    /// A click of `button` at (x, y) of the view's own window.
+    fn click(view: &WebView, button: u32, x: f64, y: f64) {
         let window = view.window().expect("the view is realized");
         let display = window.display();
         let pointer = display
@@ -148,7 +159,7 @@ mod checks {
                 (*b).time = gdk::ffi::GDK_CURRENT_TIME as u32;
                 (*b).x = x;
                 (*b).y = y;
-                (*b).button = 3;
+                (*b).button = button;
                 (*b).device = pointer.to_glib_none().0;
                 gdk::ffi::gdk_event_set_device(raw, pointer.to_glib_none().0);
                 gtk::ffi::gtk_main_do_event(raw);
@@ -176,6 +187,35 @@ mod checks {
         None
     }
 
+    /// A touchpad pinch at (x, y) of the view's window, spreading the fingers to twice their distance.
+    fn pinch(view: &WebView, x: f64, y: f64) {
+        let window = view.window().expect("the view is realized");
+        let pointer = window
+            .display()
+            .default_seat()
+            .and_then(|s| s.pointer())
+            .expect("a pointer device");
+        let steps = [(0i8, 1.0), (1, 1.3), (1, 1.6), (1, 2.0), (2, 2.0)]; // begin, update.., end
+        for (phase, scale) in steps {
+            let mut event = gdk::Event::new(gdk::EventType::TouchpadPinch);
+            unsafe {
+                let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
+                let p = raw as *mut gdk::ffi::GdkEventTouchpadPinch;
+                (*p).window = window.to_glib_full();
+                (*p).send_event = 1;
+                (*p).phase = phase;
+                (*p).n_fingers = 2;
+                (*p).time = gdk::ffi::GDK_CURRENT_TIME as u32;
+                (*p).x = x;
+                (*p).y = y;
+                (*p).scale = scale;
+                gdk::ffi::gdk_event_set_device(raw, pointer.to_glib_none().0);
+                gtk::ffi::gtk_main_do_event(raw);
+            }
+            pump(30, || false);
+        }
+    }
+
     struct Report {
         failed: u32,
     }
@@ -195,7 +235,11 @@ mod checks {
     pub fn run() {
         let control = std::env::args().any(|a| a == "--control");
         if gtk::init().is_err() {
-            println!("webkitgtk_keys: skipped, no display for GTK");
+            assert!(
+                std::env::var("TERMPAPER_REQUIRE_DISPLAY").as_deref() != Ok("1"),
+                "webkitgtk_keys: no display for GTK, and TERMPAPER_REQUIRE_DISPLAY=1"
+            );
+            println!("webkitgtk_keys: SKIPPED (no display for GTK): nothing was checked");
             return;
         }
         let window = gtk::OffscreenWindow::new();
@@ -267,22 +311,60 @@ mod checks {
             }
         }
 
-        let before = page(&view).log.len();
-        right_click(&view, 200.0, 200.0);
-        let reached = pump(3_000, || {
-            page(&view).log[before..].contains(&"contextmenu".to_string())
+        // Without the guard the engine's menu would open, and under Wayland its popup, parented to an
+        // offscreen window, can end the display connection: --control leaves the right click out.
+        if !control {
+            let before = page(&view).log.len();
+            click(&view, 3, 200.0, 200.0);
+            let reached = pump(3_000, || {
+                page(&view).log[before..].contains(&"contextmenu".to_string())
+            });
+            report.check(
+                "a right click reaches the page",
+                reached,
+                format!("{:?}", &page(&view).log[before..]),
+            );
+            pump(500, || false);
+            let surface = engine_surface(&view, &window);
+            report.check(
+                "a right click the page leaves alone opens no engine menu",
+                surface.is_none(),
+                surface.unwrap_or_default(),
+            );
+        }
+
+        // A middle click on the text field, with text in the primary selection: the page hears it,
+        // and with its mouseup prevented (as src/primary-selection.ts does in a pane) WebKitGTK pastes
+        // nothing into the field. Not the guard's doing: --control passes it too.
+        gtk::Clipboard::get(&gdk::SELECTION_PRIMARY).set_text("PRIMARY-TEXT");
+        pump(200, || false);
+        let before = page(&view);
+        click(&view, 2, 20.0, 20.0);
+        let heard = pump(3_000, || {
+            page(&view).log[before.log.len()..].contains(&"auxclick1".to_string())
         });
-        report.check(
-            "a right click reaches the page",
-            reached,
-            format!("{:?}", &page(&view).log[before..]),
-        );
         pump(500, || false);
-        let surface = engine_surface(&view, &window);
+        let after = page(&view);
         report.check(
-            "a right click the page leaves alone opens no engine menu",
-            surface.is_none(),
-            surface.unwrap_or_default(),
+            "a middle click reaches the page",
+            heard,
+            format!("{:?}", &after.log[before.log.len()..]),
+        );
+        report.check(
+            "a middle click whose mouseup is prevented pastes nothing of the engine's own",
+            !after.value.contains("PRIMARY-TEXT"),
+            format!("value {:?}", after.value),
+        );
+
+        // A touchpad pinch: the page keeps its scale.
+        let scale = page(&view).scale;
+        pinch(&view, 200.0, 150.0);
+        pump(800, || false);
+        let now = page(&view).scale;
+        report.check(
+            "a touchpad pinch does not zoom the page",
+            (now - scale).abs() < 1e-6 && scale > 0.0,
+            format!("scale {scale} -> {now}"),
         );
 
         if control {
