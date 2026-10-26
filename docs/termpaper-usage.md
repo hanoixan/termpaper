@@ -54,7 +54,7 @@ Panes can be split horizontally (stacked top/bottom) or vertically (side-by-side
 
 - **Context menu**: Right-click a pane and choose **New H Split** or **New V Split**.
 - **Keyboard chord**: See [Split Pane Chords](#split-pane-chords) below.
-- **Mouse, from a pane's edge**: Hold the mouse still within 8 px inside any edge of a pane (not on a divider) for half a second, and a translucent handle fades in along that edge. On the right, the 8 px are measured from the inner edge of the pane's scrollbar, which keeps the mouse as always. Press the handle and pull into the pane: a new pane opens on that side, like a drawer, as big as the pull, and the pane keeps the rest. A left or right edge makes panes side by side; the top or bottom edge stacks them, so pulling up from a pane's bottom edge, just above a divider, adds another divider above it. The new pane runs the same shell, in the pane's current folder (with **Focused pane min width** or **min height** set, it is then shown enlarged while it has focus, as any focused pane is). Press **Escape** during the pull, or let go before the new pane reaches 5% of its split, to cancel; switching away from the window cancels it too. Moving the mouse away hides the handle.
+- **Mouse, from a pane's edge**: Hold the mouse still within 8 px inside any edge of a pane (not on a divider) for half a second, and a translucent handle fades in along that edge. On the right, the 8 px are measured from the inner edge of the pane's scrollbar, which keeps the mouse as always. Press the handle and pull into the pane, and let go: the shell list a split from the menu shows asks which shell the new pane runs (the pane's own is chosen at first; **Escape** there makes nothing), then a new pane opens on that side, like a drawer, as big as the pull, and the pane keeps the rest. A left or right edge makes panes side by side; the top or bottom edge stacks them, so pulling up from a pane's bottom edge, just above a divider, adds another divider above it. The new pane runs the shell chosen, in the pane's current folder (with **Focused pane min width** or **min height** set, it is then shown enlarged while it has focus, as any focused pane is). Press **Escape** during the pull, or let go before the new pane reaches 5% of its split, to cancel; switching away from the window cancels it too. Moving the mouse away hides the handle.
   - The handle is only a pull once the mouse has moved 4 px into the pane. A click on it, or a press that moves another way first (a text selection), goes to the terminal as if the handle were not there, and so does a press with **Shift**, **Ctrl** or **Alt** or another button; a program reading the mouse still gets its clicks, and its moves over the handle; a link under the handle opens at a click. Such a press reaches the terminal when it is released or has moved, so pressing and holding on the handle is not a held press for the program. Another button during a pull cancels it. With **Shift** held no handle shows at all.
   - No handle shows over the pane's own controls (a content item's buttons, the consent bar, a dialog), over a program's page (line feed content, or an interactive canvas page's cells), or on an edge of a pane too small to split again; it goes when the window loses the focus or the pane is hidden.
 
@@ -86,7 +86,7 @@ While a pane is scrolled back, by the mouse wheel or by moving the cursor up in 
 
 ### Pane Settings
 
-Right-click a pane and choose **Pane Settings…** to set its shell, the folder it starts in, and a command typed into the shell once it starts. These apply the next time the pane starts (when the session is restored, or when it opens from a preset); the running shell is not restarted. The panel also has the pane bar height, which applies to every pane.
+Right-click a pane and choose **Pane Settings…** to set its shell, the folder it starts in, and a command typed into the shell once it starts. A shell chosen from the **Shell** list replaces the running one at once, after a warning that the programs running in the pane end and its history is cleared: the new shell starts in the pane's starting folder (else the folder it was last in; one that does not exist for that shell gives the default) and runs the initial command. Choosing the pane's own shell offers to restart it, keeping its history. The starting folder and initial command otherwise apply the next time the pane starts (when the session is restored, or when it opens from a preset). A starting folder may start with `~` for your home folder. The pane bar's height is in Settings, for every pane.
 
 ---
 
@@ -106,7 +106,7 @@ Right-click anywhere in a terminal pane to open the context menu:
 | *(separator)* | |
 | **Mute Window Audio** | Mute or unmute sound from every pane of this window (a checkbox) |
 | *(separator)* | |
-| **Pane Settings…** | Shell, starting folder and initial command for this pane (see [Pane Settings](#pane-settings)) |
+| **Pane Settings…** | Shell (switched at once), starting folder and initial command for this pane (see [Pane Settings](#pane-settings)) |
 | **Save Tab as Template…** | Save this pane's tab under a name (see [Tab Templates](#tab-templates)) |
 | **Save Window as Preset…** | Save this window's tabs and panes under a name (see [Presets](#presets)) |
 
@@ -155,7 +155,7 @@ Hover over content to reveal controls in the top-right corner:
 
 ## Settings Panel
 
-Click the **sprocket icon** in the titlebar to open the settings panel. It slides in from the right side.
+Click the **sprocket icon** in the titlebar to open the settings panel. It slides in from the right side; its settings scroll under its header. Its **×**, **Escape**, or a press of any mouse button outside it closes it: the press goes on to what it lands on, and after **×** or **Escape** the keyboard goes back to what had it (a page that had it does not get it back: its pane's terminal does). A double click on a slider gives it its default.
 
 ### Available Settings
 
@@ -165,13 +165,14 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 | Restore windows and panes on start | Checkbox | On / Off | On |
 | Always allow content from programs | Checkbox | On / Off | Off |
 | Window opacity | Slider | 10% -- 100% | 100% |
+| Default text color | Color picker | Any color | #ffffff |
 | Background color | Color picker | Any color | #1e1e2e |
 | Background image | File picker | Image file (png, jpg, gif, webp, bmp) | None |
 | Background image opacity | Slider | 0% -- 100% | 100% |
-| Default text color | Color picker | Any color | #ffffff |
-| Temperature | Slider | -1.0 -- +1.0 | 0 |
-| Saturation override | Slider | 0% -- 100% | 0% |
-| Brightness override | Slider | 0% -- 100% | 0% |
+| Color override: Temperature | Slider | -1.0 -- +1.0 | 0 |
+| Color override: Saturation | Slider | -100% -- 100% | 0% |
+| Color override: Brightness | Slider | 0% -- 100% | 0% |
+| Color override: Contrast | Slider | -100% -- 100% | 0% |
 | Pane bar height | Slider | 1px -- 48px | 18px |
 | Show pane bar only on hover | Checkbox | On / Off | Off |
 | Focused pane min width | Slider | Off, 5% -- 95% | Off |
@@ -183,8 +184,7 @@ Click the **sprocket icon** in the titlebar to open the settings panel. It slide
 - **Always allow content from programs**: off by default, so the first program to show content in a pane asks first, with **Allow** or **Deny**; after **Allow**, later programs in that pane show content without asking. When on, every program's content shows without asking, including content in output you did not write (a file shown with `cat`, a remote server over SSH), which then runs scripts in sandboxed pages. A `settings.json` that contains `alwaysAllowContent` keeps its value; one without it takes the default, off.
 - **Window opacity** controls the overall window transparency (see through to the desktop). It is offered where the window can be made see-through: Windows, macOS, and Linux with a compositor (every Wayland desktop, and X11 with a compositing manager). On an X11 desktop without one, Settings leaves it out.
 - **Background image** is displayed behind the terminal text. The **Background image opacity** slider controls how visible the image is; it is disabled when no image is set.
-- **Temperature** shifts the hue of all ANSI colors and the default text color.
-- **Saturation** and **Brightness** overrides boost the saturation and brightness of all terminal colors toward their maximum.
+- **Color override** (closed at first: click it to open it) changes the default text color and all ANSI colors. **Temperature** shifts their hue. **Saturation** above 0 boosts their saturation toward its maximum, and below 0 takes it away, to grey at -100%. **Brightness** boosts their brightness toward its maximum. **Contrast** above 0 spreads each color's channels away from the middle grey, and below 0 gathers them toward it (all of it at -100%).
 - **Focused pane min width** and **min height** show the focused pane at least that share of the tab's width and height, shrinking the other panes to make room, while it has focus. Your own split sizes are kept: they come back when focus moves, and they are what is saved. Dragging a divider (or resizing from the keyboard) while a pane is enlarged makes the sizes you see your own.
 - **Frozen Content Capture**: how a program's page becomes a still when the program ends. **Page render** asks the page to draw itself, which never blinks; **Screen capture** copies it from the screen, which shows everything exactly but hides the terminal for a moment. Each falls back to the other.
 
@@ -196,7 +196,7 @@ Settings are saved automatically and persist across sessions.
 
 ### Restoring the Last Session
 
-With **Restore windows and panes on start** on, Termpaper reopens the windows you had open last time: their positions and sizes, tabs, splits and split sizes, and each pane's shell. Each pane's shell starts again in the folder it last reported (or its configured starting folder), runs its initial command if it has one, and shows its saved history (up to 5,000 lines, with colours) above a dim **── restored ──** line. Running programs can't survive a restart, so only their output comes back; content from programs is not restored.
+With **Restore windows and panes on start** on, Termpaper reopens the windows you had open last time: their positions and sizes, tabs, splits and split sizes, and each pane's shell. Each pane's shell starts again in its starting folder (Pane Settings) if it has one, else in the folder it last reported, runs its initial command if it has one, and shows its saved history (up to 5,000 lines, with colours) above a dim **── restored ──** line. Running programs can't survive a restart, so only their output comes back; content from programs is not restored.
 
 Closing a window keeps it (closing its last tab discards it). At the next start, a dialog offers three choices:
 
