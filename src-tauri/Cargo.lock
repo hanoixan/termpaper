@@ -4102,6 +4102,7 @@ dependencies = [
  "ctrlc",
  "fontdb",
  "gio",
+ "gtk",
  "libc",
  "objc2",
  "objc2-app-kit",

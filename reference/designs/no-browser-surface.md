@@ -20,7 +20,8 @@ Termpaper is drawn with a web engine (WebView2 on Windows, WKWebView on macOS, W
   - caret browsing (F7);
   - back and forward (Alt+Left/Right, the mouse's back and forward buttons, swipe);
   - new window or tab (Ctrl+N/T);
-  - downloads, history and favourites (Ctrl+J/H/D).
+  - downloads, history and favourites (Ctrl+J/H/D);
+  - on Linux, GTK's emoji chooser (Ctrl+. and Ctrl+; in any text field, xterm's helper textarea included).
 
   In a pane these keys are the program's: xterm sends them on as terminal keys (Ctrl+R reaches readline, F5 a program, Ctrl+F the shell). Termpaper's own shortcuts are unchanged.
 - **Other surfaces.** None of these appear:
@@ -52,6 +53,11 @@ Termpaper is drawn with a web engine (WebView2 on Windows, WKWebView on macOS, W
 | `IsBuiltInErrorPageEnabled` | false |
 | `AreDevToolsEnabled` | debug builds only |
 
+**Linux (WebKitGTK).** `engine::linux::guard`, for each view as it is made:
+- WebKitGTK takes a text field's key bindings from a GtkTextView of its own, whose Ctrl+. and Ctrl+; open GTK's emoji chooser over the field (and the keys after them go into its search box). Both are taken out of GtkTextView's class bindings, once per process: they are then ordinary keys, which xterm handles as on Windows and macOS. The rest of those bindings are the field's own editing (moves, deletes, select all, cut, copy and paste, Insert's overwrite); in a pane xterm takes every key first and prevents the ones it sends.
+- The view's `context-menu` signal is answered "handled", so its own menu (Back, Reload, Inspect, Insert Emoji and the rest) never shows, wherever a right click or the menu key lands, the programs' pages included. The app's menus are its documents', which see the event first.
+- Left as they are, being the desktop's, not the engine's: the input method's own keys (GTK's simple input method takes Ctrl+Shift+U for a code point, IBus and Fcitx have their hotkeys), as in every GTK app and terminal.
+
 **Every platform.** Each part of the app's documents does its share:
 - `src/context-menu.ts`, in the app's document:
   - prevents the engine's menu everywhere and draws Termpaper's menu for text fields;
@@ -65,6 +71,8 @@ Termpaper is drawn with a web engine (WebView2 on Windows, WKWebView on macOS, W
 ## Checks
 
 Unit tests: `tests/context-menu.test.ts`, the page runtime's tests, and `engine.rs`.
+
+On Linux, `src-tauri/tests/webkitgtk_keys.rs` (in `cargo test`, so in `scripts/ci-wsl.sh`) guards a WebKitGTK view in an offscreen window (nothing shown, no focus taken) and sends it real GDK events through GTK's dispatch: Ctrl+. and Ctrl+; reach the page's text field and open no chooser, the keys after them still reach the field, and a right click opens no engine menu. With `-- --control` it leaves the guard out and those checks fail, as they did before the guard. It needs a display (WSLg); with none it says so and passes.
 
 The app self-test's `noBrowserSurface` scene checks these on Windows:
 - every window's engine settings, read back;

@@ -17,7 +17,7 @@ mod config;
 mod conpty_host;
 mod crash;
 mod echo_strip;
-mod engine;
+pub mod engine;
 mod flow;
 mod frontend_log;
 mod image;

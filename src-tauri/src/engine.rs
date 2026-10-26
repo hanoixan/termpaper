@@ -8,10 +8,11 @@
 //! release builds. Set once, as each webview is made (`guard`): the settings
 //! are the webview's and outlive its navigations, a reload after a renderer
 //! crash included, so setting them again at each page load would add nothing.
-//! wry and Tauri expose none of this for macOS (WKWebView) and Linux
-//! (WebKitGTK); there the app's documents do what they can themselves
-//! (src/context-menu.ts, the page runtime), and the rest is in the
-//! sub-project D backlog.
+//! On Linux (WebKitGTK, `linux`) each view's own context menu is refused and
+//! GTK's emoji chooser keys (Ctrl+. and Ctrl+;) are unbound. wry and Tauri
+//! expose none of the rest for macOS (WKWebView) and Linux; there the app's
+//! documents do what they can themselves (src/context-menu.ts, the page
+//! runtime), and the rest is in the sub-project D backlog.
 
 /// Each setting, as `name = value` (what `apply` sets, what `read` reports).
 #[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
@@ -265,8 +266,59 @@ pub fn apply(webview: &tauri::Webview) {
             }
         });
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let label = webview.label().to_string();
+        if let Err(e) = webview.with_webview(|platform| linux::guard(&platform.inner())) {
+            crate::applog::log(&format!(
+                "window {label}: the engine's keys and menu were not turned off: {e}"
+            ));
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = webview;
+}
+
+/// Linux (WebKitGTK): what WebKitGTK does of its own that WebView2's settings turn off on Windows.
+/// Checked with real GDK events by tests/webkitgtk_keys.rs.
+#[cfg(target_os = "linux")]
+pub mod linux {
+    use gtk::gdk;
+    use webkit2gtk::WebViewExt;
+
+    /// The keys taken out of WebKitGTK's editing key bindings, with Control: those that open GTK's
+    /// emoji chooser over a text field (xterm's helper textarea included), where the keys after them
+    /// would go. WebKitGTK reads a text field's key bindings from a GtkTextView of its own (its
+    /// KeyBindingTranslator), so they are GtkTextView's: with these gone, Ctrl+. and Ctrl+; are
+    /// ordinary keys, which xterm sends on as on Windows and macOS. GtkTextView's other bindings are
+    /// the text field's own editing (moves, deletes, select all, cut, copy, paste, Insert's
+    /// overwrite): a pane's keys are xterm's first, and it prevents what it sends.
+    pub const UNBOUND_CTRL_KEYS: &[(&str, u32)] = &[
+        ("period", gdk::ffi::GDK_KEY_period as u32),
+        ("semicolon", gdk::ffi::GDK_KEY_semicolon as u32),
+    ];
+
+    /// Takes UNBOUND_CTRL_KEYS out of GtkTextView's class bindings, once (the GTK main thread's).
+    fn unbind_keys() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| unsafe {
+            // Referenced for good: the class's bindings are made in its class_init, so it must have run.
+            let class =
+                gtk::glib::gobject_ffi::g_type_class_ref(gtk::ffi::gtk_text_view_get_type());
+            let set = gtk::ffi::gtk_binding_set_by_class(class);
+            for (_, keyval) in UNBOUND_CTRL_KEYS {
+                gtk::ffi::gtk_binding_entry_remove(set, *keyval, gdk::ffi::GDK_CONTROL_MASK);
+            }
+        });
+    }
+
+    /// The guard for one view, on the GTK main thread: the emoji keys unbound, and the engine's
+    /// context menu (Back, Reload, Inspect, Insert Emoji, ...) never shown, wherever a right click or
+    /// the menu key lands (the app's own menus are drawn by its documents, which take the event first).
+    pub fn guard(webview: &webkit2gtk::WebView) {
+        unbind_keys();
+        webview.connect_context_menu(|_, _, _, _| true);
+    }
 }
 
 /// Why a call on a window's webview, run on its main thread, failed. Its text is what the window is
