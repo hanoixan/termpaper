@@ -20,6 +20,8 @@
   --tp-slider-thumb: 12px;
 }
 .settings-panel.settings-panel-open { right: 0px; }
+/* The panel itself has the keyboard as it opens: no ring around it. */
+.settings-panel:focus { outline: none; }
 
 .settings-header {
   flex: none;
@@ -82,6 +84,8 @@
   margin: 0;
   background: transparent;
   cursor: pointer;
+  /* A touch drag on it is the slider's, not a pan of the settings (which would cancel the drag). */
+  touch-action: none;
 }
 .settings-slider::-webkit-slider-runnable-track {
   height: 4px;

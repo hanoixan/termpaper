@@ -115,15 +115,11 @@ async function main() {
   // Apply initial settings (opacity, theme)
   applyInitial();
 
-  // Wire sprocket button. Its press takes no keyboard: what has it gets it back when the panel closes.
+  // Wire sprocket button. Its press takes no keyboard: the panel takes it as it opens (Esc closes it there),
+  // and what had it before gets it back when the panel closes.
   settingsButton?.addEventListener('mousedown', (e) => e.preventDefault());
   settingsButton?.addEventListener('click', () => {
     settingsPanel.toggle();
-  });
-
-  // Escape key closes settings panel
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') settingsPanel.close();
   });
 
   // Each pane takes its session's output, exit and the rest through a channel of its own (output-flow.ts).

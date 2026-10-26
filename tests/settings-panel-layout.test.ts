@@ -34,13 +34,23 @@ function laidOut(input: HTMLInputElement): void {
   input.getBoundingClientRect = () => ({ left: 100, right: 300, width: 200, top: 0, bottom: 10, height: 10, x: 100, y: 0, toJSON: () => ({}) });
 }
 
+/** Every panel a test made: closed after it, so no open panel's window listeners outlive its test. */
+const made: SettingsPanel[] = [];
+const Panel = class extends SettingsPanel {
+  constructor(...args: ConstructorParameters<typeof SettingsPanel>) {
+    super(...args);
+    made.push(this);
+  }
+};
+
 afterEach(() => {
+  for (const panel of made.splice(0)) panel.close();
   document.body.replaceChildren();
 });
 
 describe('the Settings panel\'s order', () => {
   it('puts the background under Default text color, then the Color override section', () => {
-    const order = labels(new SettingsPanel(vi.fn()));
+    const order = labels(new Panel(vi.fn()));
     const at = (label: string) => order.indexOf(label);
     expect(at('Default text color')).toBeGreaterThan(-1);
     expect(at('Background color')).toBe(at('Default text color') + 1);
@@ -53,7 +63,7 @@ describe('the Settings panel\'s order', () => {
   });
 
   it('keeps Color override collapsed until its heading is clicked', () => {
-    const panel = new SettingsPanel(vi.fn());
+    const panel = new Panel(vi.fn());
     const heading = panel.element.querySelector<HTMLButtonElement>('.settings-expander')!;
     const section = panel.element.querySelector<HTMLElement>('.settings-section')!;
     expect(section.contains(slider(panel, 'Contrast'))).toBe(true);
@@ -67,7 +77,7 @@ describe('the Settings panel\'s order', () => {
   });
 
   it('scrolls its settings under a header that stays', () => {
-    const panel = new SettingsPanel(vi.fn());
+    const panel = new Panel(vi.fn());
     const header = panel.element.querySelector('.settings-header')!;
     const body = panel.element.querySelector('.settings-body')!;
     expect(header.parentElement).toBe(panel.element);
@@ -82,7 +92,7 @@ describe('the Settings panel\'s order', () => {
 describe('the colour overrides\' sliders', () => {
   it('go from -100 to 100 for Saturation and Contrast, each reported as its setting', () => {
     const changed = vi.fn();
-    const panel = new SettingsPanel(changed);
+    const panel = new Panel(changed);
     panel.loadValues({ ...settings(), overrideSaturation: -30, overrideContrast: 40 });
     for (const [label, key] of [['Saturation', 'overrideSaturation'], ['Contrast', 'overrideContrast']] as const) {
       const input = slider(panel, label);
@@ -95,7 +105,7 @@ describe('the colour overrides\' sliders', () => {
   });
 
   it('show the values they are loaded with', () => {
-    const panel = new SettingsPanel(vi.fn());
+    const panel = new Panel(vi.fn());
     panel.loadValues({ ...settings(), overrideSaturation: -30, overrideContrast: 40, overrideTemperature: 0.25 });
     expect(slider(panel, 'Saturation').value).toBe('-30');
     expect(slider(panel, 'Contrast').value).toBe('40');
@@ -109,21 +119,21 @@ describe('the colour overrides\' sliders', () => {
 describe('a slider', () => {
   it('goes back to its default at a double click', () => {
     const changed = vi.fn();
-    const panel = new SettingsPanel(changed);
+    const panel = new Panel(changed);
     panel.loadValues({ ...settings(), fontSize: 20, overrideTemperature: 0.5, overrideSaturation: -40 });
-    slider(panel, 'Font size').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    slider(panel, 'Font size').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
     expect(changed).toHaveBeenLastCalledWith('fontSize', 14);
     expect(slider(panel, 'Font size').value).toBe('14');
-    slider(panel, 'Temperature').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    slider(panel, 'Temperature').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
     expect(changed).toHaveBeenLastCalledWith('overrideTemperature', 0);
-    slider(panel, 'Saturation').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    slider(panel, 'Saturation').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
     expect(changed).toHaveBeenLastCalledWith('overrideSaturation', 0);
     expect(slider(panel, 'Saturation').closest('.settings-block')!.querySelector('.settings-value')!.textContent).toBe('0%');
   });
 
   it('is dragged by Termpaper: it follows the pointer each way, and stops at the release', () => {
     const changed = vi.fn();
-    const panel = new SettingsPanel(changed);
+    const panel = new Panel(changed);
     document.body.appendChild(panel.element);
     panel.loadValues(settings());
     const input = slider(panel, 'Contrast');
@@ -153,7 +163,7 @@ describe('a slider', () => {
 
   it('ends a drag whose release was lost (a move with no button held, the capture lost)', () => {
     const changed = vi.fn();
-    const panel = new SettingsPanel(changed);
+    const panel = new Panel(changed);
     document.body.appendChild(panel.element);
     const a = slider(panel, 'Contrast');
     const b = slider(panel, 'Saturation');
@@ -172,7 +182,7 @@ describe('a slider', () => {
   });
 
   it('keeps where it is dragged to while the settings are loaded again (a reload from disk)', () => {
-    const panel = new SettingsPanel(vi.fn());
+    const panel = new Panel(vi.fn());
     document.body.appendChild(panel.element);
     const input = slider(panel, 'Font size');
     laidOut(input);
@@ -196,7 +206,7 @@ describe('opening and closing the Settings panel', () => {
     const opener = document.createElement('button');
     const elsewhere = document.createElement('div');
     document.body.append(terminal, opener, elsewhere);
-    const panel = new SettingsPanel(vi.fn(), { windowOpacity: true, opener });
+    const panel = new Panel(vi.fn(), { windowOpacity: true, opener });
     document.body.appendChild(panel.element);
     terminal.focus();
     panel.open();
@@ -245,7 +255,7 @@ describe('opening and closing the Settings panel', () => {
     const terminal = document.createElement('textarea');
     document.body.append(leaf, terminal);
     const focusPaneOf = vi.fn((el: Element) => { if (leaf.contains(el)) terminal.focus(); });
-    const panel = new SettingsPanel(vi.fn(), { windowOpacity: true, focusPaneOf });
+    const panel = new Panel(vi.fn(), { windowOpacity: true, focusPaneOf });
     document.body.appendChild(panel.element);
     frame.focus();
     expect(document.activeElement).toBe(frame);
@@ -254,5 +264,72 @@ describe('opening and closing the Settings panel', () => {
     panel.close();
     expect(focusPaneOf).toHaveBeenCalledWith(frame);
     expect(document.activeElement).toBe(terminal);
+  });
+
+  it('takes the keyboard when it opens: keys meant for it do not reach the terminal', () => {
+    const terminal = document.createElement('textarea');
+    document.body.append(terminal);
+    const panel = new Panel(vi.fn());
+    document.body.appendChild(panel.element);
+    terminal.focus();
+    panel.open();
+    expect(panel.element.contains(document.activeElement)).toBe(true);
+  });
+
+  it('closes at Esc, which goes no further (never to the shell), and gives the keyboard back', () => {
+    const { panel, terminal } = setup();
+    const shell = vi.fn();
+    terminal.addEventListener('keydown', shell);
+    document.addEventListener('keydown', shell);
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    // Wherever the key lands (the panel's control, or the terminal it came from).
+    document.activeElement!.dispatchEvent(esc);
+    expect(isOpen(panel)).toBe(false);
+    expect(esc.defaultPrevented).toBe(true);
+    expect(shell).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(terminal);
+    // Closed, Esc is the terminal's again.
+    terminal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(shell).toHaveBeenCalled();
+  });
+
+  it('leaves no keyboard on a hidden control after a press outside that moves no focus', async () => {
+    const { panel, terminal, elsewhere } = setup();
+    // A press whose default is prevented (the title bar's drag) moves no focus.
+    elsewhere.addEventListener('mousedown', (e) => e.preventDefault());
+    elsewhere.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+    expect(isOpen(panel)).toBe(false);
+    expect(panel.element.contains(document.activeElement)).toBe(false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.activeElement).toBe(terminal);
+  });
+
+  it('lets a press outside that takes the keyboard keep it', async () => {
+    const { panel } = setup();
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    field.addEventListener('mousedown', () => field.focus());
+    field.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(isOpen(panel)).toBe(false);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('closes at a press in a program\'s page (its frame takes the keyboard), leaving the page as it is', async () => {
+    const { panel } = setup();
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    frame.focus();
+    window.dispatchEvent(new Event('blur'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(isOpen(panel)).toBe(false);
+    expect(document.activeElement).toBe(frame);
+  });
+
+  it('stays open when the window loses the keyboard to another program', async () => {
+    const { panel } = setup();
+    window.dispatchEvent(new Event('blur'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(isOpen(panel)).toBe(true);
   });
 });

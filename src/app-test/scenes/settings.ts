@@ -6,7 +6,8 @@
  *   after the release, moves (with or without the button held) change nothing,
  *   and the next slider pressed is the one that moves.
  * - A double click on a slider gives it its default.
- * - Its X and Esc close it and give the keyboard back to the pane that had it.
+ * - It takes the keyboard as it opens; its X and Esc close it and give the keyboard back to the pane
+ *   that had it, and that Esc never reaches the shell.
  * - A press of the left, middle or right button outside it closes it, and the
  *   press goes on: a right click on a pane opens the pane's menu.
  */
@@ -52,7 +53,7 @@ export async function settingsPanel(ctx: Ctx): Promise<SceneResult> {
 
     await c.step('the header stays while the settings scroll', async () => {
       await open();
-      c.ok(terminalHasKeyboard(), 'the sprocket\'s press took the keyboard from the pane');
+      c.ok(!!document.activeElement?.closest('.settings-panel'), 'the panel did not take the keyboard as it opened');
       const panel = document.querySelector<HTMLElement>('.settings-panel')!;
       const header = panel.querySelector<HTMLElement>('.settings-header')!;
       const body = panel.querySelector<HTMLElement>('.settings-body')!;
@@ -95,6 +96,22 @@ export async function settingsPanel(ctx: Ctx): Promise<SceneResult> {
       await input.click(sliderOf('Terminal padding'), { count: 2 });
       await until(() => getSettings().terminalPadding === 8, 'terminal padding 8 after the double click', 3000, 50);
       c.ok(sliderOf('Font size').value === '14', `the slider shows ${sliderOf('Font size').value}`);
+    });
+
+    await c.step('Esc that closes the panel never reaches the shell', async () => {
+      // A command typed but not run: cmd clears the line at an Esc.
+      await input.key('Escape');
+      await until(() => !panelOpen(), 'the panel closed by Esc', 3000, 50);
+      await w.focus(0);
+      await input.text('echo TPKEPT');
+      await open();
+      await input.key('Escape');
+      await until(() => !panelOpen(), 'the panel closed by Esc', 3000, 50);
+      await until(() => terminalHasKeyboard(), 'the pane\'s keyboard back after Esc', 3000, 50);
+      await input.key('Enter');
+      await w.waitForBuffer(0, /^TPKEPT$/m, 10000, 'the typed command run after the Esc (the Esc reached the shell)');
+      await w.prompt(0);
+      await open();
     });
 
     await c.step('Esc and the X give the keyboard back to the pane', async () => {

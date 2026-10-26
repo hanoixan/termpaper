@@ -62,6 +62,8 @@ export class SettingsPanel {
     this.platform = platform;
     this.el = document.createElement('div');
     this.el.className = 'settings-panel';
+    // It takes the keyboard when it opens (`open`).
+    this.el.tabIndex = -1;
 
     // Header
     const header = document.createElement('div');
@@ -529,22 +531,47 @@ export class SettingsPanel {
     this.unreadableEl = notice;
   }
 
+  /**
+   * Open the panel. It takes the keyboard (keys meant for it never reach the terminal that had it), and
+   * while it is open: Esc closes it and goes no further (never to a shell); a press of any button
+   * outside it closes it and goes on to what it lands on; a press in a program's page closes it too.
+   */
   open(): void {
     if (this.isOpen) return;
     this.isOpen = true;
     this.el.classList.add('settings-panel-open');
     const active = document.activeElement;
     this.returnFocus = active && active !== document.body && !this.el.contains(active) ? active : null;
-    // A press of any button outside the panel closes it, and goes on to what it lands on (which takes the keyboard).
+    this.el.focus({ preventScroll: true });
     this.whileOpen = new AbortController();
+    const { signal } = this.whileOpen;
+    // Capture on the window: before the terminal (xterm) or anything else hears it.
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.close();
+    }, { capture: true, signal });
     window.addEventListener('mousedown', (e) => {
       const target = e.target instanceof Node ? e.target : null;
       if (target && (this.el.contains(target) || this.platform.opener?.contains(target))) return;
       this.close(false);
-    }, { capture: true, signal: this.whileOpen.signal });
+    }, { capture: true, signal });
+    // A press in a page reaches no handler here: its frame takes the keyboard, and the window loses it.
+    // (The window losing it to another program leaves the panel open.)
+    window.addEventListener('blur', () => {
+      setTimeout(() => {
+        const now = document.activeElement;
+        if (this.isOpen && now instanceof HTMLIFrameElement && !this.el.contains(now)) this.close(false);
+      }, 0);
+    }, { signal });
   }
 
-  /** Close the panel: the keyboard goes back to what had it before it opened, unless `refocus` is false (a press elsewhere). */
+  /**
+   * Close the panel. A control of the closed panel keeps no keyboard: it goes back to what had it before
+   * the panel opened (`refocus`, its X and Esc), or, after a press elsewhere (`refocus` false), to what the
+   * press gave it, else (a press that moved no focus) back as well.
+   */
   close(refocus = true): void {
     if (!this.isOpen) return;
     this.isOpen = false;
@@ -553,10 +580,22 @@ export class SettingsPanel {
     this.whileOpen = null;
     const back = this.returnFocus;
     this.returnFocus = null;
-    if (!refocus) return;
-    // A control of a closed panel keeps no keyboard.
     const active = document.activeElement;
     if (active instanceof HTMLElement && this.el.contains(active)) active.blur();
+    if (refocus) {
+      this.giveBack(back);
+      return;
+    }
+    // After the press has run: if it gave nothing the keyboard, what had it before gets it back.
+    setTimeout(() => {
+      const now = document.activeElement;
+      if (this.isOpen || (now && now !== document.body && !this.el.contains(now))) return;
+      this.giveBack(back);
+    }, 0);
+  }
+
+  /** The keyboard to `back`; a page's frame is not given it again (no grant, RFC 11.3): its pane's terminal is. */
+  private giveBack(back: Element | null): void {
     if (!back?.isConnected) return;
     if (back instanceof HTMLIFrameElement) this.platform.focusPaneOf?.(back);
     else if (back instanceof HTMLElement) back.focus({ preventScroll: true });

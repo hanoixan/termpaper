@@ -6,7 +6,7 @@
  * the one before. Here the press is the slider's (the engine's drag never
  * starts), the pointer is captured, and the drag ends at the release, at a
  * cancel, when the capture is lost, or at a move with no button held (a
- * release that never came). A double click gives the slider its default.
+ * release that never came). A double click (its second click) gives the slider its default.
  * The keyboard is the engine's: the arrow keys and Home and End still work.
  */
 
@@ -85,7 +85,10 @@ export function wireSlider(input: HTMLInputElement, reset: () => void): void {
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) input.addEventListener(type, end);
   // The engine's mouse drag, where a cancelled pointerdown does not stop it.
   input.addEventListener('mousedown', (e) => { if (e.button === 0) e.preventDefault(); });
-  input.addEventListener('dblclick', (e) => {
+  // The second click of a double click: WebKit may fire no dblclick after a cancelled pointerdown, but
+  // always fires the click.
+  input.addEventListener('click', (e) => {
+    if (e.detail !== 2) return;
     e.preventDefault();
     end();
     reset();
