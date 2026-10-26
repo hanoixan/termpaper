@@ -30,6 +30,7 @@ import { consentCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDur
 import { uiSnapshots } from './scenes/snapshots';
 import { edgeSplit } from './scenes/edge-split';
 import { settingsPanel } from './scenes/settings';
+import { paneSettings } from './scenes/pane-settings';
 import { frontendLog } from './scenes/log';
 import { spawnW } from './scenes/spawn';
 import { describeError, log } from '../log';
@@ -63,6 +64,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'dividerDuringOutput', run: dividerDuringOutput, timeoutMs: 60000 },
   { name: 'edgeSplit', run: edgeSplit, timeoutMs: 120000 },
   { name: 'settingsPanel', run: settingsPanel, timeoutMs: 60000 },
+  { name: 'paneSettings', run: paneSettings, timeoutMs: 120000 },
   { name: 'shorterThenType', run: shorterThenType, timeoutMs: 60000 },
   { name: 'windowShrinkThenType', run: windowShrinkThenType, timeoutMs: 60000 },
   { name: 'catUnterminated', run: catUnterminated },

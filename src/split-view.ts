@@ -12,7 +12,7 @@ import { SelectionCursor } from './selection-cursor';
 import { ON_WINDOWS } from './collapse';
 import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
-import { normalizeSizes } from './layout';
+import { normalizeSizes, spawnCwd } from './layout';
 import { focusSizes } from './focus-size';
 import type { PathStep } from './focus-size';
 import { restoredScrollback, SCROLLBACK_LINES } from './scrollback';
@@ -568,7 +568,7 @@ export class SplitViewTree {
     wirePrimarySelection(terminal, container, listening.signal);
     wireEdgePull(container, {
       minShare: (edge) => this.edgeMinShare(leaf, edge),
-      pull: (edge, share) => { this.edgeSplit(leaf, edge, share).catch(warnWith('split', 'Could not split the pane:')); },
+      pull: (edge, share) => { this.requestEdgeSplit(leaf, edge, share).catch(warnWith('split', 'Could not split the pane:')); },
       pageAt: (x, y) => !!leaf.canvas.router?.pageAt(x, y),
       focus: () => leaf.terminal.focus(),
       signal: listening.signal,
@@ -608,31 +608,39 @@ export class SplitViewTree {
 
   /**
    * Ask which shell the new pane should run, defaulting to this pane's, then
-   * split. Escape or a click elsewhere cancels without splitting.
+   * split, the new pane at `place`. Escape or a click elsewhere cancels without splitting.
    */
-  async requestSplit(leaf: ViewLeaf, direction: 'horizontal' | 'vertical'): Promise<ViewLeaf | null> {
+  async requestSplit(leaf: ViewLeaf, direction: 'horizontal' | 'vertical', place: SplitPlace = {}): Promise<ViewLeaf | null> {
     if (this._pickingShell) return null;
     this._pickingShell = true;
     try {
       const shells = await listShells();
-      if (shells.length === 0) return await this.split(leaf, direction);
+      if (shells.length === 0) return await this.split(leaf, direction, leaf.shellPath, place);
       const choice = await pickShell(leaf.container, shells, leaf.shellPath, 'New pane: terminal type');
       if (!choice) {
         leaf.terminal.focus();
         return null;
       }
-      return await this.split(leaf, direction, choice.path);
+      return await this.split(leaf, direction, choice.path, place);
     } finally {
       this._pickingShell = false;
     }
   }
 
   /**
-   * A pull from `edge` of the pane, released: a new pane on that side, `share` of the pane's place,
-   * running the pane's shell in the pane's folder.
+   * A pull from `edge` of the pane, released: which shell is asked, as for a split from the menu, then
+   * the new pane goes on that side (`edgeSplit`). Escape in the shell list makes nothing.
    */
-  edgeSplit(leaf: ViewLeaf, edge: Edge, share: number): Promise<ViewLeaf> {
-    return this.split(leaf, edgeDirection(edge), leaf.shellPath, { first: newPaneFirst(edge), share, cwd: leaf.cwd ?? leaf.startCwd });
+  requestEdgeSplit(leaf: ViewLeaf, edge: Edge, share: number): Promise<ViewLeaf | null> {
+    return this.requestSplit(leaf, edgeDirection(edge), edgePlace(leaf, edge, share));
+  }
+
+  /**
+   * A new pane on `edge`'s side of the pane, `share` of the pane's place, running `shellPath` (by
+   * default the pane's) in the pane's folder.
+   */
+  edgeSplit(leaf: ViewLeaf, edge: Edge, share: number, shellPath: string | null = leaf.shellPath): Promise<ViewLeaf> {
+    return this.split(leaf, edgeDirection(edge), shellPath, edgePlace(leaf, edge, share));
   }
 
   /**
@@ -790,7 +798,7 @@ export class SplitViewTree {
     if (this._startingDefault.has(placeholder)) return;
     this._startingDefault.add(placeholder);
     try {
-      const cwd = placeholder.cwd ?? placeholder.startCwd;
+      const cwd = spawnCwd(placeholder);
       let sessionId: string;
       try {
         ({ sessionId } = await spawnSession(null, { paneId: placeholder.paneId, cwd, startCwd: placeholder.startCwd }));
@@ -804,21 +812,67 @@ export class SplitViewTree {
         return;
       }
       const history = paneHistory(placeholder);
-      const leaf = this.createLeaf(sessionId, placeholder.container.parentElement!, null, {
+      this.replaceLeaf(placeholder, this.createLeaf(sessionId, placeholder.container.parentElement!, null, {
         paneId: placeholder.paneId, startCwd: placeholder.startCwd, cwd: placeholder.cwd, scrollback: history,
-      });
-      placeholder.container.before(leaf.container);
-      leaf.parent = placeholder.parent;
-      if (this._root === placeholder) this._root = leaf;
-      else if (placeholder.parent) this.replaceChild(placeholder.parent, placeholder, leaf);
-      disposeLeafParts(placeholder);
-      this.callbacks.onLeafRemoved(placeholder);
-      if (leaf.parent) this.applyLayout(leaf.parent);
-      this._focusedLeaf = leaf;
-      requestAnimationFrame(() => leaf.terminal.focus());
+      }));
     } finally {
       this._startingDefault.delete(placeholder);
     }
+  }
+
+  /** The panes whose shell is being switched or restarted (`restartPane`). */
+  private _restarting = new Set<ViewLeaf>();
+
+  /**
+   * Start `shellPath` in the pane in place of its shell (Pane settings' Shell): in its starting folder
+   * (else the folder it was last in; one the shell cannot start in gives the default), running its
+   * initial command, with its history kept (`keepHistory`, a restart of its own shell) or cleared. The
+   * pane's session ends; its id, settings and place stay. The new pane, or null if the shell could not
+   * start (the pane keeps its own and says why) or the pane went meanwhile.
+   */
+  async restartPane(leaf: ViewLeaf, shellPath: string | null, keepHistory: boolean): Promise<ViewLeaf | null> {
+    if (this._restarting.has(leaf)) return null;
+    this._restarting.add(leaf);
+    try {
+      const cwd = spawnCwd(leaf);
+      let sessionId: string;
+      try {
+        ({ sessionId } = await spawnSession(shellPath, { paneId: leaf.paneId, cwd }));
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e);
+        leaf.terminal.write(`\r\n\x1b[31mCould not start ${shellPath ?? 'the default shell'}:\x1b[0m ${why}\r\n`);
+        return null;
+      }
+      // Closed while the shell started: it has no pane.
+      if (!this.getAllLeaves().includes(leaf)) {
+        invoke('close_session', { sessionId }).catch(warnWith('session', 'close_session failed:'));
+        return null;
+      }
+      const history = keepHistory ? paneHistory(leaf) : null;
+      const made = this.createLeaf(sessionId, leaf.container.parentElement!, shellPath, {
+        paneId: leaf.paneId, startCwd: leaf.startCwd, command: leaf.initialCommand, runCommand: true, cwd, scrollback: history,
+      });
+      // Its history (none, or the old one marked restored) is saved anew.
+      made.outputSinceSnapshot = true;
+      this.replaceLeaf(leaf, made);
+      invoke('close_session', { sessionId: leaf.sessionId }).catch(warnWith('session', 'close_session failed:'));
+      return made;
+    } finally {
+      this._restarting.delete(leaf);
+    }
+  }
+
+  /** `leaf` replaced by `made` (a new leaf of the same pane) in the tree, in its place, and given the keyboard. */
+  private replaceLeaf(leaf: ViewLeaf, made: ViewLeaf): void {
+    leaf.container.before(made.container);
+    made.parent = leaf.parent;
+    if (this._root === leaf) this._root = made;
+    else if (leaf.parent) this.replaceChild(leaf.parent, leaf, made);
+    disposeLeafParts(leaf);
+    this.callbacks.onLeafRemoved(leaf);
+    if (made.parent) this.applyLayout(made.parent);
+    this._focusedLeaf = made;
+    requestAnimationFrame(() => made.terminal.focus());
   }
 
   /** Make the pane with this id the focused one, if it is in this tree. */
@@ -1161,7 +1215,10 @@ export class SplitViewTree {
       // Mute Window Audio: a section of its own, directly above "Pane Settings" (spec 4.4).
       appendAudioSection(menu.element, getWindowAudio(), hidePaneMenu);
 
-      menu.item('Pane Settings\u2026', () => { openPaneConfig(leaf).catch(warnWith('split', 'Could not open the pane settings:')); });
+      menu.item('Pane Settings\u2026', () => {
+        openPaneConfig(leaf, { restart: (shell, keepHistory) => this.restartPane(leaf, shell, keepHistory) })
+          .catch(warnWith('split', 'Could not open the pane settings:'));
+      });
       if (this.onSaveTemplate) {
         const save = this.onSaveTemplate;
         menu.item('Save Tab as Template\u2026', () => save(x, y));
@@ -1278,6 +1335,11 @@ export class SplitViewTree {
       }
     }
   }
+}
+
+/** Where a pull from `edge` of `leaf` puts the new pane: on that side, `share` of the pane's place, in the pane's folder. */
+function edgePlace(leaf: ViewLeaf, edge: Edge, share: number): SplitPlace {
+  return { first: newPaneFirst(edge), share, cwd: leaf.cwd ?? leaf.startCwd };
 }
 
 /** A divider between the children of a split, not yet wired (`wireDivider`). */

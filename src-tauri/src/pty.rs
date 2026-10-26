@@ -184,10 +184,37 @@ pub fn spawn_shell(
         cmd.env(key, value);
     }
     // A folder that no longer exists falls back to the default rather than failing the spawn.
-    if let Some(dir) = cwd.filter(|d| std::path::Path::new(d).is_dir()) {
+    if let Some(dir) = cwd.and_then(|d| start_dir(d, home_dir().as_deref(), |p| p.is_dir())) {
         cmd.cwd(dir);
     }
     spawn(cmd, rows, cols)
+}
+
+/// The user's home folder: `HOME`, else (Windows) `USERPROFILE`.
+fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// The folder a shell starts in for a pane's folder `dir` (its starting folder, or the folder it was
+/// last in): `~` and `~/...` (or `~\...`) in `home`; None when it is not a folder (`is_dir`), for the
+/// default.
+fn start_dir(
+    dir: &str,
+    home: Option<&std::path::Path>,
+    is_dir: impl Fn(&std::path::Path) -> bool,
+) -> Option<std::path::PathBuf> {
+    let dir = dir.trim();
+    let path = match dir.strip_prefix('~') {
+        Some("") => home?.to_path_buf(),
+        Some(rest) if rest.starts_with('/') || rest.starts_with('\\') => {
+            home?.join(rest.trim_start_matches(['/', '\\']))
+        }
+        _ => std::path::PathBuf::from(dir),
+    };
+    (!dir.is_empty() && is_dir(&path)).then_some(path)
 }
 
 /// Runs `cmd` in a new pseudo terminal of `rows` by `cols`.
@@ -605,7 +632,24 @@ pub fn read_outputs(
 mod tests {
     use super::*;
     use crate::session::Out;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_pane_starts_in_its_folder_with_tilde_for_home_and_the_default_for_none() {
+        let home = Path::new("/home/me");
+        let any = |_: &Path| true;
+        assert_eq!(start_dir("/srv/x", Some(home), any), Some(PathBuf::from("/srv/x")));
+        assert_eq!(start_dir("~", Some(home), any), Some(home.to_path_buf()));
+        assert_eq!(start_dir("~/code", Some(home), any), Some(home.join("code")));
+        assert_eq!(start_dir("~\\code", Some(home), any), Some(home.join("code")));
+        assert_eq!(start_dir(" ~/code ", Some(home), any), Some(home.join("code")));
+        // `~user` is not expanded; no home, no folder; a folder that is not one gives the default.
+        assert_eq!(start_dir("~other", Some(home), any), Some(PathBuf::from("~other")));
+        assert_eq!(start_dir("~/code", None, any), None);
+        assert_eq!(start_dir("/gone", Some(home), |_| false), None);
+        assert_eq!(start_dir("", Some(home), any), None);
+    }
 
     #[test]
     fn a_new_foreground_group_goes_before_the_output_read_with_it() {

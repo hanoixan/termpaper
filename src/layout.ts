@@ -155,9 +155,13 @@ export function paneLayouts(node: LayoutNode): PaneLayout[] {
   return node.type === 'pane' ? [node] : node.children.flatMap(paneLayouts);
 }
 
-/** Where a pane's shell should start: the folder it was last in, else its configured one. */
-export function spawnCwd(pane: PaneLayout): string | null {
-  return pane.cwd ?? pane.startCwd;
+/**
+ * Where a pane's shell should start: its starting folder (Pane settings) when it has one, else the folder
+ * it was last in. (The last folder came first once, and a starting folder set was never used again
+ * once the pane had reported one.)
+ */
+export function spawnCwd(pane: Pick<PaneLayout, 'cwd' | 'startCwd'>): string | null {
+  return pane.startCwd ?? pane.cwd;
 }
 
 /** A copy of the layout with fresh pane ids from `newId`; `focusedPane` follows. */

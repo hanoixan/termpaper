@@ -1,7 +1,8 @@
 /**
- * A pull from a pane's edge, in the split tree: the new pane goes on the
- * edge's side, as big as the pull, running the pane's shell in the pane's
- * folder; a split from the menu is as it was (after the pane, halving it).
+ * A pull from a pane's edge, in the split tree: the shell is asked for, as
+ * for a split from the menu, then the new pane goes on the edge's side, as big
+ * as the pull, in the pane's folder; a split from the menu is as it was (after
+ * the pane, halving it).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { SplitNode, SplitViewCallbacks, ViewLeaf } from '../src/split-view';
@@ -17,6 +18,7 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: vi.fn(), getCur
 
 import { SplitViewTree } from '../src/split-view';
 import { DWELL_MS } from '../src/edge-split';
+import { nth } from '../src/bounds';
 
 class FakeResizeObserver {
   observe(): void {}
@@ -24,12 +26,21 @@ class FakeResizeObserver {
   disconnect(): void {}
 }
 
+/** The shell picker shown in `leaf`, once it shows. */
+const pickerIn = (leaf: ViewLeaf) => vi.waitFor(() => {
+  const el = leaf.container.querySelector<HTMLElement>('.shell-picker');
+  if (!el) throw new Error('no shell picker');
+  return el;
+});
+
 const callbacks = (): SplitViewCallbacks => ({
   onLeafCreated: () => {}, onLeafRemoved: () => {}, onLeafTitleChanged: () => {}, onFocusedLeafChanged: () => {},
   onLeafActivity: () => {}, onLeafBell: () => {}, onLeafHeld: () => {}, onLeafExit: () => {},
 });
 
 const SHELL = 'C:\\Windows\\System32\\cmd.exe';
+const PWSH = 'pwsh.exe';
+const SHELLS = [{ name: 'Command Prompt', path: SHELL }, { name: 'PowerShell', path: PWSH }];
 
 describe('a split placed and sized', () => {
   let root: HTMLElement;
@@ -43,7 +54,7 @@ describe('a split placed and sized', () => {
 
   beforeEach(() => {
     invoke.mockReset();
-    invoke.mockImplementation(async (cmd: string) => (cmd === 'create_session' ? { session_id: `s${++nextSession}` } : null));
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'create_session' ? { session_id: `s${++nextSession}` } : cmd === 'list_shells' ? SHELLS : null));
     vi.stubGlobal('ResizeObserver', FakeResizeObserver);
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
     root = document.createElement('div');
@@ -165,10 +176,38 @@ describe('a split placed and sized', () => {
     document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 200, clientY: 180, buttons: 1 }));
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 200, clientY: 180 }));
     vi.useRealTimers();
+    // The shell is asked for first, as for a split from the menu: the pane's own chosen.
+    const picker = await pickerIn(first);
+    expect(picker.querySelector('.dropdown-item-focused')!.textContent).toBe('Command Prompt');
+    expect(tree.getAllLeaves()).toHaveLength(1);
+    picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await vi.waitFor(() => expect(tree.getAllLeaves()).toHaveLength(2));
     const split = tree.root as SplitNode;
     expect(split.direction).toBe('horizontal');
     expect(split.children[0]).toBe(first);
     expect(split.sizes[1]).toBeCloseTo(0.4);
+    expect(nth(split.children, 1)).toMatchObject({ shellPath: PWSH });
+  });
+
+  it('asks for the shell; Esc there makes nothing', async () => {
+    const asked = tree.requestEdgeSplit(first, 'left', 0.3);
+    const picker = await pickerIn(first);
+    picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(await asked).toBeNull();
+    expect(tree.root).toBe(first);
+    expect(spawned()).toEqual([]);
+  });
+
+  it('asks for the shell, then opens it on the pulled side at the pulled size, in the pane\'s folder', async () => {
+    first.cwd = 'C:\\work';
+    const asked = tree.requestEdgeSplit(first, 'left', 0.3);
+    const picker = await pickerIn(first);
+    nth([...picker.querySelectorAll<HTMLElement>('.dropdown-item')], 1).click();
+    const made = (await asked)!;
+    const split = tree.root as SplitNode;
+    expect(split.children).toEqual([made, first]);
+    expect(split.sizes[0]).toBeCloseTo(0.3);
+    expect(spawned()).toEqual([{ shell: PWSH, cwd: 'C:\\work' }]);
   });
 });

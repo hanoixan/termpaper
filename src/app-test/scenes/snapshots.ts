@@ -421,6 +421,15 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
       .find((item) => item.textContent === 'Pane Settings\u2026')!.click();
     const config = await until(() => document.querySelector<HTMLElement>('.pane-config'), 'the pane settings', 5000, 50);
     await shot('pane-config');
+    // Its shell list, and the warning before the shell is switched (cancelled).
+    config.querySelector<HTMLElement>('.pane-config-shell')!.click();
+    const shellList = await until(() => config.querySelector<HTMLElement>('.shell-picker'), 'the pane\'s shell list', 5000, 50);
+    await shot('pane-config-shells');
+    key(shellList, 'ArrowDown');
+    key(shellList, 'Enter');
+    const warning = await until(() => config.querySelector<HTMLElement>('.pane-config-confirm'), 'the warning', 5000, 50);
+    await shot('pane-config-confirm');
+    key(warning, 'Escape');
     key(config, 'Escape');
     await w.focus(0);
 
