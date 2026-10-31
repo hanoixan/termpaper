@@ -202,6 +202,8 @@ describe('a carried pane, opened in its new window', () => {
       .toEqual({ write: ['buf\r\n[Process exited with code 2]'], startOutput: false });
     // Its buffer could not be carried: the notice alone.
     expect(leafStartup({ exited: { code: 2, notice: exitNotice(2) } })).toEqual({ write: [exitNotice(2)], startOutput: false });
+    // It exited behind the consent bar: the notice comes after the held output, once answered (createLeaf).
+    expect(leafStartup({ carriedHeld: 'aGk=', exited: { code: 2, notice: exitNotice(2) } })).toEqual({ write: [], startOutput: false });
   });
 });
 

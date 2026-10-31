@@ -155,7 +155,7 @@ export interface LeafOptions {
  * has no session to start.
  * @internal Exported for its tests.
  */
-export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrollback' | 'carriedSize' | 'failed' | 'exited'>): {
+export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrollback' | 'carriedSize' | 'carriedHeld' | 'failed' | 'exited'>): {
   write: string[];
   startOutput: boolean;
   /** The size to parse `write` at first (a carried buffer's), then the pane fits its place. */
@@ -165,7 +165,8 @@ export function leafStartup(opts: Pick<LeafOptions, 'scrollback' | 'carriedScrol
   if (opts.carriedScrollback) write.push(opts.carriedScrollback);
   else if (opts.scrollback) write.push(restoredScrollback(opts.scrollback));
   if (opts.failed) write.push(failedPaneNotice(opts.failed.shell, opts.failed.error));
-  else if (opts.exited && !opts.carriedScrollback) write.push(opts.exited.notice);
+  // With held output, the exit comes after it (createLeaf), as it would have there (process-exit.ts).
+  else if (opts.exited && !opts.carriedScrollback && !opts.carriedHeld) write.push(opts.exited.notice);
   const startOutput = !opts.failed && !opts.exited;
   return opts.carriedScrollback && opts.carriedSize ? { write, startOutput, size: opts.carriedSize } : { write, startOutput };
 }
@@ -595,7 +596,18 @@ export class SplitViewTree {
 
     for (const data of startup.write) terminal.write(data);
     // Before the session's output: it came after this. A pane that still has to answer asks again here.
-    if (opts.carriedHeld) protocol.feed(decodeBase64(opts.carriedHeld));
+    if (opts.carriedHeld) {
+      protocol.feed(decodeBase64(opts.carriedHeld));
+      // Its process exited behind the consent bar there: its scopes end, and its notice shows, after the
+      // output it held, once that is answered here. An exit 0 closes the pane then (openCarriedTab).
+      const exited = opts.exited;
+      if (exited) {
+        protocol.afterFeed(() => {
+          protocol.processExited();
+          if (exited.code !== 0) terminal.write(exited.notice);
+        });
+      }
+    }
     // No fit before the carried buffer is parsed (fits come from a resize observer, never this synchronous code).
     if (startup.size) holdFit(new Promise<void>((parsed) => terminal.write('', parsed)));
     if (!startup.startOutput) return leaf;

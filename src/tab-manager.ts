@@ -272,8 +272,10 @@ export class TabManager {
           log.warn('tab', 'Could not restore a pane\'s content:', errorKind(e));
         }
       }
-      // Torn off between its process exiting 0 and its pane closing: it closes here, as it would have there.
-      if (pane.exited?.code === 0) tab.viewTree.closePane(leaf);
+      // Torn off between its process exiting 0 and its pane closing: it closes here, as it would have there,
+      // after the output it held behind its consent bar.
+      if (pane.exited?.code === 0 && pane.held) leaf.protocol.afterFeed(() => tab.viewTree.closePane(leaf));
+      else if (pane.exited?.code === 0) tab.viewTree.closePane(leaf);
     }
   }
 
