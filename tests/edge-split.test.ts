@@ -345,15 +345,17 @@ describe('a pane\'s edge handle and its pull', () => {
       expect(h.classList.contains('edge-pull-shown')).toBe(false);
     });
 
-    it('measures the right edge from the scrollbar\'s inner edge, and never shows over the scrollbar', () => {
-      // A 7 px scrollbar at the pane's right edge.
-      Object.defineProperty(viewport, 'offsetWidth', { value: 400 });
-      Object.defineProperty(viewport, 'clientWidth', { value: 393 });
-      viewport.getBoundingClientRect = rect(RECT);
+    it('measures the right edge from the scroll bar\'s inner edge, and never shows over the scroll bar', () => {
+      // A 7 px scroll bar at the pane's right edge (scroll-bar.ts).
+      const bar = document.createElement('div');
+      bar.className = 'pane-scroll-bar';
+      bar.getBoundingClientRect = rect({ ...RECT, left: 493 });
+      bar.getClientRects = () => [bar.getBoundingClientRect()] as unknown as DOMRectList;
+      surface.appendChild(bar);
       expect(edgeBox(container)).toEqual({ ...RECT, right: 493 });
       move(496, 200);
       vi.advanceTimersByTime(DWELL_MS);
-      expect(handle(), 'over the scrollbar').toBeNull();
+      expect(handle(), 'over the scroll bar').toBeNull();
       const h = showAt(487, 200);
       expect(h.classList.contains('right')).toBe(true);
       expect(h.style.right).toBe('7px');

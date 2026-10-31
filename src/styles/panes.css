@@ -66,6 +66,31 @@
 .edge-pull-preview.top { border-bottom: var(--tp-divider-width) solid var(--tp-blue); }
 .edge-pull-preview.bottom { border-top: var(--tp-divider-width) solid var(--tp-blue); }
 
+/* A pane's scroll bar (scroll-bar.ts): a track over the terminal's right edge, the scroll bar width wide
+   (its right and bottom set to keep out of the window's resize band), and a thumb 2 px wide at its right
+   that widens to the track while the mouse is over it, and, with Hide scroll bar on, shows only then and
+   while the pane scrolls. */
+.pane-scroll-bar {
+  position: absolute;
+  top: 0;
+  z-index: 12;
+  cursor: default;
+}
+.pane-scroll-bar-thumb {
+  position: absolute;
+  right: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--tp-faint);
+  opacity: 0;
+  transition: width 0.25s ease, opacity 0.25s ease, border-radius 0.25s ease;
+}
+.pane-scroll-bar-shown .pane-scroll-bar-thumb { opacity: 1; }
+.pane-scroll-bar-wide .pane-scroll-bar-thumb { width: 100%; border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  .pane-scroll-bar-thumb { transition: none; }
+}
+
 /* Focused iframe highlight */
 .termpaper-iframe-focused {
   outline: 2px dotted var(--tp-faint);

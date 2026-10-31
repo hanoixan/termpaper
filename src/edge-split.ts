@@ -10,8 +10,8 @@
  * The handle shows only over the pane's own surface (its bar and its
  * terminal): never over a control in the pane (a button, the consent bar, a
  * dialog), a program's page (a content item, an interactive canvas cell, a
- * frame that has the mouse), or the terminal's scrollbar (the right edge's
- * zone is measured from the scrollbar's inner edge). There the mouse is
+ * frame that has the mouse), or the terminal's scroll bar (the right edge's
+ * zone is measured from the scroll bar's inner edge). There the mouse is
  * theirs, as if there were no handle; with Shift held there is none at all.
  * A press on the handle is a pull only once the mouse moves 4 px inward,
  * the left button alone held; any other press is handed on to what is under
@@ -179,17 +179,14 @@ const SURFACE = [
 
 /**
  * The box a pane's edges are measured in: the pane's, its right edge at the inner edge of the
- * terminal's scrollbar when it has one (the scrollbar keeps the mouse).
+ * terminal's scroll bar (scroll-bar.ts) when it has one (the scroll bar keeps the mouse).
  * @internal Exported for its tests and the app suite's scenes.
  */
 export function edgeBox(container: HTMLElement): Box {
   const r = container.getBoundingClientRect();
   const box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-  const viewport = container.querySelector<HTMLElement>('.xterm-viewport');
-  if (viewport) {
-    const bar = viewport.offsetWidth - viewport.clientWidth - 2 * viewport.clientLeft;
-    if (bar > 0) box.right = Math.min(box.right, viewport.getBoundingClientRect().right - viewport.clientLeft - bar);
-  }
+  const bar = container.querySelector<HTMLElement>('.pane-scroll-bar');
+  if (bar && bar.getClientRects().length > 0) box.right = Math.min(box.right, bar.getBoundingClientRect().left);
   return box;
 }
 

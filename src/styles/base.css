@@ -1,12 +1,11 @@
-/* Base: no margins, a transparent window (its tabs paint it), thin scrollbars. */
+/* Base: no margins, a transparent window (its tabs paint it), no engine scroll bar on the panes. */
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body { height: 100%; background: transparent; overflow: hidden; }
 
-/* Thinner scrollbars */
-.xterm-viewport::-webkit-scrollbar { width: 7px; }
-.xterm-viewport::-webkit-scrollbar-thumb { background: var(--tp-faint); border-radius: 4px; }
-.xterm-viewport::-webkit-scrollbar-track { background: transparent; }
+/* The panes' scroll bar is Termpaper's own (scroll-bar.ts): the viewport still scrolls, with none of its own. */
+.xterm-viewport { scrollbar-width: none; }
+.xterm-viewport::-webkit-scrollbar { display: none; }
 
 /* During a drag (a divider, an edge pull: drag-cursor.ts) its cursor shows everywhere, over the terminal's too. */
 body.termpaper-dragging * { cursor: inherit !important; }

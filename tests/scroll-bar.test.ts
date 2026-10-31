@@ -1,0 +1,278 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Terminal } from '@xterm/xterm';
+import {
+  clampWidth, LEAVE_MS, lineForDrag, PaneScrollBar, platformScrollBar, SCROLL_LINGER_MS, ScrollBarState, scrollBarLook,
+  setPlatformScrollBar, thumbGeometry, trackInsets,
+} from '../src/scroll-bar';
+
+describe('the scroll bar width', () => {
+  it('is whole px from 2 to 16', () => {
+    expect(clampWidth(17)).toBe(16);
+    expect(clampWidth(1)).toBe(2);
+    expect(clampWidth(11.6)).toBe(12);
+  });
+
+  it('is the platform\'s until set, clamped; hiding too', () => {
+    setPlatformScrollBar({ width: 17, inset: 4.5, hide: true });
+    expect(platformScrollBar()).toEqual({ width: 16, inset: 4.5, hide: true });
+    expect(scrollBarLook({})).toEqual({ width: 16, hide: true, inset: 5 });
+    expect(scrollBarLook({ scrollbarWidth: 9, hideScrollbar: false })).toEqual({ width: 9, hide: false, inset: 5 });
+    expect(scrollBarLook({ scrollbarWidth: 40 }).width).toBe(16);
+    expect(document.documentElement.style.getPropertyValue('--tp-resize-inset')).toBe('5px');
+  });
+
+  it('keeps the values it has for those the platform does not give', () => {
+    setPlatformScrollBar({ width: 15, inset: 0, hide: false });
+    setPlatformScrollBar({ width: Number.NaN, hide: undefined });
+    expect(platformScrollBar()).toEqual({ width: 15, inset: 0, hide: false });
+    setPlatformScrollBar(undefined);
+    expect(platformScrollBar()).toEqual({ width: 15, inset: 0, hide: false });
+  });
+});
+
+describe('the track\'s place', () => {
+  const win = { width: 1000, height: 800 };
+
+  it('keeps out of the window\'s resize band at the window\'s right and bottom edges', () => {
+    expect(trackInsets({ right: 1000, bottom: 800 }, win, 5)).toEqual({ right: 5, bottom: 5 });
+    // A pane inside the window's 1 px frame.
+    expect(trackInsets({ right: 999, bottom: 799 }, win, 5)).toEqual({ right: 4, bottom: 4 });
+  });
+
+  it('is at its host\'s edges away from the window\'s, and where there is no band', () => {
+    expect(trackInsets({ right: 600, bottom: 400 }, win, 5)).toEqual({ right: 0, bottom: 0 });
+    expect(trackInsets({ right: 1000, bottom: 800 }, win, 0)).toEqual({ right: 0, bottom: 0 });
+  });
+});
+
+describe('the thumb', () => {
+  it('is as tall as the share of the buffer shown, and as far down as the view', () => {
+    expect(thumbGeometry(400, 25, 75, 75)).toEqual({ top: 300, height: 100 });
+    expect(thumbGeometry(400, 25, 75, 0)).toEqual({ top: 0, height: 100 });
+    expect(thumbGeometry(400, 25, 75, 37.5)!.top).toBe(150);
+  });
+
+  it('is never shorter than 20 px, nor taller than the track', () => {
+    expect(thumbGeometry(400, 25, 100000, 0)!.height).toBe(20);
+    expect(thumbGeometry(10, 25, 100000, 0)!.height).toBe(10);
+  });
+
+  it('is none with nothing to scroll (no scrollback, the alternate screen)', () => {
+    expect(thumbGeometry(400, 25, 0, 0)).toBeNull();
+    expect(thumbGeometry(0, 25, 75, 0)).toBeNull();
+  });
+
+  it('moves the view by the share of the buffer it is dragged, within it', () => {
+    // A 100 px thumb in a 400 px track: 300 px of run for 75 lines.
+    expect(lineForDrag(400, 100, 75, 75, -100)).toBe(50);
+    expect(lineForDrag(400, 100, 75, 75, -1000)).toBe(0);
+    expect(lineForDrag(400, 100, 75, 0, 1000)).toBe(75);
+    expect(lineForDrag(400, 400, 75, 30, 50)).toBe(30);
+  });
+});
+
+describe('when the thumb is wide and when it shows', () => {
+  let changes: number;
+  let state: ScrollBarState;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    changes = 0;
+    state = new ScrollBarState(() => changes++);
+  });
+  afterEach(() => {
+    state.dispose();
+    vi.useRealTimers();
+  });
+
+  it('widens as the mouse comes over the track, and narrows half a second after it leaves', () => {
+    state.enter();
+    expect(state.wide).toBe(true);
+    state.leave();
+    vi.advanceTimersByTime(LEAVE_MS - 1);
+    expect(state.wide).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(state.wide).toBe(false);
+  });
+
+  it('stays wide when the mouse comes back before then', () => {
+    state.enter();
+    state.leave();
+    vi.advanceTimersByTime(LEAVE_MS - 100);
+    state.enter();
+    vi.advanceTimersByTime(LEAVE_MS);
+    expect(state.wide).toBe(true);
+  });
+
+  it('stays wide through a drag the mouse leaves the track in, and narrows half a second after the drag', () => {
+    state.enter();
+    state.dragStart();
+    state.leave();
+    vi.advanceTimersByTime(LEAVE_MS * 4);
+    expect(state.wide).toBe(true);
+    state.dragEnd();
+    vi.advanceTimersByTime(LEAVE_MS);
+    expect(state.wide).toBe(false);
+  });
+
+  it('always shows unless it hides', () => {
+    expect(state.shown).toBe(true);
+    state.setHides(true);
+    expect(state.shown).toBe(false);
+    state.enter();
+    expect(state.shown).toBe(true);
+    state.leave();
+    vi.advanceTimersByTime(LEAVE_MS);
+    expect(state.shown).toBe(false);
+  });
+
+  it('hidden, shows while the view scrolls, until half a second after it stops', () => {
+    state.setHides(true);
+    const before = changes;
+    state.scrolled();
+    expect(state.shown).toBe(true);
+    expect(changes).toBe(before + 1);
+    vi.advanceTimersByTime(SCROLL_LINGER_MS - 100);
+    state.scrolled();
+    vi.advanceTimersByTime(SCROLL_LINGER_MS - 1);
+    expect(state.shown).toBe(true);
+    expect(state.wide).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(state.shown).toBe(false);
+  });
+});
+
+/** A terminal as the scroll bar reads it: its element, rows, buffer and events. */
+function fakeTerminal(rows: number, baseY: number) {
+  const element = document.createElement('div');
+  element.className = 'xterm';
+  document.body.appendChild(element);
+  const listeners: (() => void)[] = [];
+  const on = (fn: () => void) => {
+    listeners.push(fn);
+    return { dispose: () => listeners.splice(listeners.indexOf(fn), 1) };
+  };
+  const active = { baseY, viewportY: baseY };
+  const terminal = {
+    element,
+    rows,
+    buffer: { active, onBufferChange: on },
+    onScroll: on,
+    onResize: on,
+    onWriteParsed: on,
+    scrollToLine: vi.fn((line: number) => { active.viewportY = line; }),
+    scrollPages: vi.fn(),
+  };
+  return { terminal, active, listeners };
+}
+
+function pointer(type: string, init: { clientY?: number; buttons?: number; button?: number; pointerId?: number } = {}): MouseEvent {
+  const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: init.clientY ?? 0, buttons: init.buttons ?? 0, button: init.button ?? 0 });
+  Object.defineProperty(e, 'pointerId', { value: init.pointerId ?? 1 });
+  return e;
+}
+
+describe('a pane\'s scroll bar', () => {
+  let bar: PaneScrollBar;
+  let fake: ReturnType<typeof fakeTerminal>;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    // A 400 px track: 25 rows shown of 100.
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('pane-scroll-bar') ? 400 : 0;
+    });
+    fake = fakeTerminal(25, 75);
+    bar = new PaneScrollBar(fake.terminal as unknown as Terminal, { width: 12, hide: false, inset: 0 });
+  });
+  afterEach(() => {
+    bar.dispose();
+    fake.terminal.element.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  const thumb = () => bar.element.querySelector<HTMLElement>('.pane-scroll-bar-thumb')!;
+
+  it('is a track the width wide over the terminal\'s right edge, its thumb where the view is', () => {
+    expect(bar.element.parentElement).toBe(fake.terminal.element);
+    expect(bar.element.style.width).toBe('12px');
+    expect(thumb().style.top).toBe('300px');
+    expect(thumb().style.height).toBe('100px');
+    bar.apply({ width: 6, hide: false, inset: 0 });
+    expect(bar.element.style.width).toBe('6px');
+  });
+
+  it('follows the view, drawn once a frame', () => {
+    fake.active.viewportY = 0;
+    for (const fn of [...fake.listeners]) fn();
+    expect(thumb().style.top).toBe('300px');
+    vi.advanceTimersByTime(0);
+    expect(thumb().style.top).toBe('0px');
+  });
+
+  it('drags the view with the thumb, and keeps the press from the terminal', () => {
+    const terminalPress = vi.fn();
+    fake.terminal.element.addEventListener('mousedown', terminalPress);
+    const down = pointer('pointerdown', { clientY: 350, buttons: 1 });
+    bar.element.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    const mouse = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+    bar.element.dispatchEvent(mouse);
+    expect(terminalPress).not.toHaveBeenCalled();
+    expect(mouse.defaultPrevented).toBe(true);
+    expect(bar.element.classList.contains('pane-scroll-bar-wide')).toBe(true);
+    document.dispatchEvent(pointer('pointermove', { clientY: 250, buttons: 1 }));
+    expect(fake.terminal.scrollToLine).toHaveBeenLastCalledWith(50);
+    document.dispatchEvent(pointer('pointerup', { clientY: 250 }));
+    document.dispatchEvent(pointer('pointermove', { clientY: 350, buttons: 1 }));
+    expect(fake.terminal.scrollToLine).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets go of the drag at a move with no button held (a release never seen), at a blur, a hidden page, a lost capture or a cancel', () => {
+    const ends: [string, () => void][] = [
+      ['a move with no button', () => document.dispatchEvent(pointer('pointermove', { clientY: 300, buttons: 0 }))],
+      ['the window\'s blur', () => window.dispatchEvent(new Event('blur'))],
+      ['the page hidden', () => document.dispatchEvent(new Event('visibilitychange'))],
+      ['the capture lost', () => bar.element.dispatchEvent(pointer('lostpointercapture'))],
+      ['a cancel', () => document.dispatchEvent(pointer('pointercancel'))],
+    ];
+    for (const [what, end] of ends) {
+      fake.terminal.scrollToLine.mockClear();
+      fake.active.viewportY = 75;
+      bar.element.dispatchEvent(pointer('pointerdown', { clientY: 350, buttons: 1 }));
+      end();
+      expect(bar.element.classList.contains('pane-scroll-bar-dragging'), what).toBe(false);
+      document.dispatchEvent(pointer('pointermove', { clientY: 200, buttons: 1 }));
+      expect(fake.terminal.scrollToLine, what).not.toHaveBeenCalled();
+    }
+  });
+
+  it('pages toward a press on the track beside the thumb', () => {
+    bar.element.dispatchEvent(pointer('pointerdown', { clientY: 100, buttons: 1 }));
+    expect(fake.terminal.scrollPages).toHaveBeenLastCalledWith(-1);
+    fake.active.viewportY = 0;
+    bar.apply({ width: 12, hide: false, inset: 0 });
+    bar.element.dispatchEvent(pointer('pointerdown', { clientY: 300, buttons: 1 }));
+    expect(fake.terminal.scrollPages).toHaveBeenLastCalledWith(1);
+  });
+
+  it('hidden, shows while the view moves and fades after', () => {
+    bar.apply({ width: 12, hide: true, inset: 0 });
+    expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(false);
+    fake.active.viewportY = 70;
+    for (const fn of [...fake.listeners]) fn();
+    vi.advanceTimersByTime(0);
+    expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(true);
+    expect(bar.element.classList.contains('pane-scroll-bar-wide')).toBe(false);
+    vi.advanceTimersByTime(SCROLL_LINGER_MS);
+    expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(false);
+  });
+
+  it('goes with its listeners when disposed', () => {
+    bar.dispose();
+    expect(bar.element.isConnected).toBe(false);
+    expect(fake.listeners).toHaveLength(0);
+  });
+});

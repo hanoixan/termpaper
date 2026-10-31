@@ -23,6 +23,7 @@ import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePane
 import type { PaneHeader } from './pane-header';
 import { openPaneConfig } from './pane-config';
 import { MiniSplit } from './mini-split';
+import { PaneScrollBar, scrollBarLook } from './scroll-bar';
 import { appendAudioSection } from './audio/menu';
 import { getWindowAudio } from './audio/window-audio';
 import { focusedFrameOf } from './frame-focus';
@@ -104,6 +105,8 @@ export interface ViewLeaf extends PaneMeta {
   header: PaneHeader;
   /** Live strip over the bottom of the pane while it is scrolled back. */
   miniSplit: MiniSplit;
+  /** The terminal's scroll bar, Termpaper's own (scroll-bar.ts). */
+  scrollBar: PaneScrollBar;
   /** The pane's input: in order, a big paste in chunks, its progress shown, Esc and Ctrl+C dropping its rest. */
   input: PaneInput;
   /**
@@ -400,6 +403,7 @@ export class SplitViewTree {
       { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, 0).size },
     );
     segmentManager.init(terminal);
+    const scrollBar = new PaneScrollBar(terminal, scrollBarLook(getSettings()));
     const serializer = new SerializeAddon();
     terminal.loadAddon(serializer);
 
@@ -513,6 +517,7 @@ export class SplitViewTree {
       ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
       header,
       miniSplit,
+      scrollBar,
       input,
       startOutput: () => output.start(),
     };
@@ -537,6 +542,7 @@ export class SplitViewTree {
       services.dprWatch,
       selectionCursor,
       miniSplit,
+      scrollBar,
       input,
       output,
       segmentManager,

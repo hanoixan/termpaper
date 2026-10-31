@@ -20,6 +20,8 @@ import { configureWindows } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
 import { log, warnWith } from './log';
 import { spawnTokenToRun } from './spawn-token';
+import { scrollBarLook, setPlatformScrollBar } from './scroll-bar';
+import type { PlatformScrollBar } from './scroll-bar';
 
 /** The page's session storage, if it may be used (it survives a reload of this window). */
 function pageStorage(): Storage | null {
@@ -66,12 +68,14 @@ async function main() {
 
   // What this window can do: Window opacity where it shows (not on a Linux desktop with no compositor),
   // and Linux's primary selection in the panes.
-  const platform = await invoke<{ windowOpacity: boolean; primarySelection: boolean }>('window_platform').catch((e) => {
+  const platform = await invoke<{ windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
-    return { windowOpacity: true, primarySelection: false };
+    return { windowOpacity: true, primarySelection: false, scrollbar: undefined };
   });
   setWindowOpacitySupported(platform.windowOpacity);
   setPrimarySelection(platform.primarySelection);
+  // The panes' scroll bar as the platform's own, before the first pane (scroll-bar.ts).
+  setPlatformScrollBar(platform.scrollbar);
 
   const tabManager = new TabManager(root, tabBar);
 
@@ -93,8 +97,10 @@ async function main() {
     const imageToggled = hasImage !== prevHadImage;
     prevHadImage = hasImage;
 
+    const scrollBar = scrollBarLook(settings);
     tabManager.forEachTerminal((terminal, leaf) => {
       if (imageToggled) leaf.renderer.setTransparentBackground(hasImage);
+      leaf.scrollBar.apply(scrollBar);
       terminal.options.theme = theme;
       applyTerminalPadding(terminal, settings.terminalPadding);
       const family = fontStack(settings.fontFamily);

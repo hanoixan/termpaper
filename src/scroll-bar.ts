@@ -1,0 +1,405 @@
+/**
+ * A pane's scroll bar: Termpaper's own, over the right edge of the terminal,
+ * in place of the engine's (hidden in base.css). It is a track the scroll bar
+ * width wide, and a thumb in it that is 2 px wide, at the track's right,
+ * until the mouse comes over the track: then it widens to the track's width
+ * over a quarter second. Half a second after the mouse leaves, it narrows
+ * again. With Hide scroll bar on, the narrow thumb is transparent, except
+ * while the pane scrolls (the wheel, keys, output) and for half a second
+ * after; it fades as it narrows.
+ *
+ * The track keeps out of the band inside the window's edges where a press
+ * resizes the window (the platform's `inset`, scrollbar.rs): on Linux the
+ * window manager holds the pointer from such a press to its release, which
+ * the page never gets, so the engine's own scroll bar, under the band, went
+ * on dragging after it. The thumb's drag here ends at the release, at a
+ * cancel, when the pointer capture is lost, when the window loses the focus
+ * or the page is hidden, and at a move with no button held (a release that
+ * never came), as Settings' sliders do (slider.ts).
+ *
+ * A press on the track beside the thumb scrolls a page toward it. The
+ * press is the scroll bar's: the terminal never sees it (no selection, no
+ * report to a program reading the mouse), and the keyboard stays where it was.
+ */
+import type { Terminal } from '@xterm/xterm';
+
+/** The scroll bar width's range in Settings, in px. */
+export const MIN_WIDTH_PX = 2;
+export const MAX_WIDTH_PX = 16;
+/**
+ * How long after the mouse leaves the track the thumb narrows, and how long after the pane stops
+ * scrolling a hidden thumb fades. Each change itself takes a quarter second (the transitions on
+ * .pane-scroll-bar-thumb in panes.css).
+ * @internal Exported for its tests.
+ */
+export const LEAVE_MS = 500;
+/** @internal Exported for its tests. */
+export const SCROLL_LINGER_MS = 500;
+/**
+ * The space the terminal leaves at its right for the scroll bar, in px: the engine's thin scroll bar's
+ * width, as it was, so the panes keep their columns. The thumb overlays it, and is wider when hovered.
+ * @internal Exported for its tests.
+ */
+export const TEXT_GUTTER_PX = 7;
+/** The thumb's least height, so a long scrollback still has one to take. */
+const MIN_THUMB_PX = 20;
+
+/** The scroll bar as the platform has its own (window_platform in lib.rs). Lengths in CSS px. */
+export interface PlatformScrollBar {
+  /** The platform's scroll bar width. */
+  width: number;
+  /** The band inside the window's edges where a press resizes the window. */
+  inset: number;
+  /** The platform's scroll bars hide while they are not used. */
+  hide: boolean;
+}
+
+/** The platform's, until window_platform says (and where it cannot): shown, 12 px, no band. */
+let platform: PlatformScrollBar = { width: 12, inset: 0, hide: false };
+
+export function setPlatformScrollBar(metrics: Partial<PlatformScrollBar> | undefined): void {
+  if (!metrics) return;
+  const number = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback);
+  platform = {
+    width: number(metrics.width, platform.width),
+    inset: number(metrics.inset, platform.inset),
+    hide: typeof metrics.hide === 'boolean' ? metrics.hide : platform.hide,
+  };
+  document.documentElement.style.setProperty('--tp-resize-inset', `${Math.ceil(platform.inset)}px`);
+}
+
+/** The platform's, as Settings shows them for its defaults: the width clamped to the setting's range. */
+export function platformScrollBar(): PlatformScrollBar {
+  return { ...platform, width: clampWidth(platform.width) };
+}
+
+/**
+ * A scroll bar width as Settings has it: whole px, from MIN_WIDTH_PX to MAX_WIDTH_PX.
+ * @internal Exported for its tests.
+ */
+export function clampWidth(px: number): number {
+  return Math.max(MIN_WIDTH_PX, Math.min(MAX_WIDTH_PX, Math.round(px)));
+}
+
+/** What the panes' scroll bars look like: the settings, each one absent taking the platform's. */
+interface ScrollBarLook {
+  width: number;
+  hide: boolean;
+  inset: number;
+}
+
+export function scrollBarLook(settings: { hideScrollbar?: boolean; scrollbarWidth?: number }): ScrollBarLook {
+  const width = typeof settings.scrollbarWidth === 'number' && Number.isFinite(settings.scrollbarWidth) ? settings.scrollbarWidth : platform.width;
+  return { width: clampWidth(width), hide: settings.hideScrollbar ?? platform.hide, inset: Math.ceil(platform.inset) };
+}
+
+/**
+ * How far the track's right and bottom keep inside its host (`host`, the terminal's box), so that it is
+ * out of the band `inset` px inside the window's edges (`win`: the window's width and height). A host
+ * away from the window's edge keeps none.
+ * @internal Exported for its tests.
+ */
+export function trackInsets(host: { right: number; bottom: number }, win: { width: number; height: number }, inset: number): { right: number; bottom: number } {
+  return {
+    right: Math.max(0, Math.ceil(inset - (win.width - host.right))),
+    bottom: Math.max(0, Math.ceil(inset - (win.height - host.bottom))),
+  };
+}
+
+/**
+ * The thumb in a track `track` px tall, for a buffer of `rows` rows shown, `baseY` lines above them at
+ * most, and the view `viewportY` lines down: its top and height in px, or null when there is nothing to
+ * scroll.
+ * @internal Exported for its tests.
+ */
+export function thumbGeometry(track: number, rows: number, baseY: number, viewportY: number): { top: number; height: number } | null {
+  if (baseY <= 0 || track <= 0 || rows <= 0) return null;
+  const height = Math.min(track, Math.max(Math.min(MIN_THUMB_PX, track), (track * rows) / (baseY + rows)));
+  const at = Math.max(0, Math.min(baseY, viewportY));
+  return { top: ((track - height) * at) / baseY, height };
+}
+
+/**
+ * The line the view is at when a thumb `height` px tall in a track `track` px tall, pressed with the view
+ * at `startY`, has been dragged `dy` px down; between 0 and `baseY`.
+ * @internal Exported for its tests.
+ */
+export function lineForDrag(track: number, height: number, baseY: number, startY: number, dy: number): number {
+  const run = track - height;
+  if (run <= 0 || baseY <= 0) return Math.max(0, Math.min(baseY, startY));
+  return Math.max(0, Math.min(baseY, Math.round(startY + (dy * baseY) / run)));
+}
+
+/**
+ * When the thumb is wide and when it shows: wide while the mouse is over the track or drags the thumb,
+ * and for LEAVE_MS after; shown while wide, while the view scrolls and for SCROLL_LINGER_MS after, and
+ * always unless the scroll bar hides. `changed` is told each change.
+ * @internal Exported for its tests.
+ */
+export class ScrollBarState {
+  private hovered = false;
+  private dragging = false;
+  private leaving: ReturnType<typeof setTimeout> | null = null;
+  private scrolling: ReturnType<typeof setTimeout> | null = null;
+  private hides = false;
+  private _wide = false;
+
+  constructor(private changed: () => void) {}
+
+  /** The thumb is at the track's full width. */
+  get wide(): boolean {
+    return this._wide;
+  }
+
+  /** The thumb shows: it is opaque. */
+  get shown(): boolean {
+    return !this.hides || this._wide || this.scrolling !== null;
+  }
+
+  get isDragging(): boolean {
+    return this.dragging;
+  }
+
+  setHides(on: boolean): void {
+    if (on === this.hides) return;
+    this.hides = on;
+    this.changed();
+  }
+
+  enter(): void {
+    this.hovered = true;
+    this.widen();
+  }
+
+  leave(): void {
+    this.hovered = false;
+    this.narrowLater();
+  }
+
+  dragStart(): void {
+    this.dragging = true;
+    this.widen();
+  }
+
+  dragEnd(): void {
+    if (!this.dragging) return;
+    this.dragging = false;
+    this.narrowLater();
+  }
+
+  /** The view moved: the thumb shows, until SCROLL_LINGER_MS after the last move. */
+  scrolled(): void {
+    const was = this.shown;
+    if (this.scrolling !== null) clearTimeout(this.scrolling);
+    this.scrolling = setTimeout(() => {
+      this.scrolling = null;
+      this.changed();
+    }, SCROLL_LINGER_MS);
+    if (!was) this.changed();
+  }
+
+  dispose(): void {
+    if (this.leaving !== null) clearTimeout(this.leaving);
+    if (this.scrolling !== null) clearTimeout(this.scrolling);
+    this.leaving = null;
+    this.scrolling = null;
+  }
+
+  private widen(): void {
+    if (this.leaving !== null) clearTimeout(this.leaving);
+    this.leaving = null;
+    if (this._wide) return;
+    this._wide = true;
+    this.changed();
+  }
+
+  private narrowLater(): void {
+    if (this.hovered || this.dragging || !this._wide || this.leaving !== null) return;
+    this.leaving = setTimeout(() => {
+      this.leaving = null;
+      if (this.hovered || this.dragging) return;
+      this._wide = false;
+      this.changed();
+    }, LEAVE_MS);
+  }
+}
+
+/** The scroll bar of `terminal`, over the right edge of its element (opened). */
+export class PaneScrollBar {
+  readonly element: HTMLElement;
+  private thumb: HTMLElement;
+  private state: ScrollBarState;
+  private look: ScrollBarLook;
+  private listening = new AbortController();
+  private disposables: { dispose(): void }[] = [];
+  private frame: number | null = null;
+  /** The thumb's place as last drawn, and the line the view was at. */
+  private geometry: { top: number; height: number } | null = null;
+  private lastY: number | null = null;
+  /** The thumb's drag, until it ends: its listeners. */
+  private drag: AbortController | null = null;
+
+  constructor(private terminal: Terminal, look: ScrollBarLook) {
+    const host = terminal.element;
+    if (!host) throw new Error('the terminal is not open');
+    this.look = look;
+    this.element = document.createElement('div');
+    this.element.className = 'pane-scroll-bar';
+    this.thumb = document.createElement('div');
+    this.thumb.className = 'pane-scroll-bar-thumb';
+    this.element.appendChild(this.thumb);
+    host.appendChild(this.element);
+    this.state = new ScrollBarState(() => this.showState());
+    this.state.setHides(look.hide);
+    this.showState();
+
+    const { signal } = this.listening;
+    const el = this.element;
+    el.addEventListener('pointerenter', () => this.state.enter(), { signal });
+    el.addEventListener('pointerleave', () => this.state.leave(), { signal });
+    el.addEventListener('pointerdown', (e) => this.press(e), { signal });
+    // The engine's mouse press, which a cancelled pointerdown does not stop: no selection, no focus moved,
+    // and not the terminal's (it would select, or report the press to a program reading the mouse).
+    for (const type of ['mousedown', 'mouseup', 'click', 'dblclick'] as const) {
+      el.addEventListener(type, (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }, { signal });
+    }
+
+    const update = () => this.schedule();
+    this.disposables.push(
+      terminal.onScroll(update),
+      terminal.onResize(update),
+      terminal.onWriteParsed(update),
+      terminal.buffer.onBufferChange(update),
+    );
+    const resized = new ResizeObserver(update);
+    resized.observe(host);
+    this.disposables.push({ dispose: () => resized.disconnect() });
+    window.addEventListener('resize', update, { signal });
+    this.place();
+    this.draw();
+  }
+
+  /** Take a new look (the settings changed). */
+  apply(look: ScrollBarLook): void {
+    this.look = look;
+    this.state.setHides(look.hide);
+    this.place();
+    this.draw();
+  }
+
+  dispose(): void {
+    this.drag?.abort();
+    this.listening.abort();
+    for (const d of this.disposables) d.dispose();
+    this.disposables = [];
+    if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.frame = null;
+    this.state.dispose();
+    this.element.remove();
+  }
+
+  /** Draw again at the next frame (once however many changes come before it). */
+  private schedule(): void {
+    if (this.frame !== null) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = null;
+      this.place();
+      this.draw();
+    });
+  }
+
+  /** The track's width, and its place out of the window's resize band. */
+  private place(): void {
+    const host = this.terminal.element;
+    if (!host) return;
+    const insets = trackInsets(host.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, this.look.inset);
+    const style = this.element.style;
+    style.width = `${this.look.width}px`;
+    style.right = `${insets.right}px`;
+    style.bottom = `${insets.bottom}px`;
+  }
+
+  /** The thumb where the view is; a move of the view shows a hidden one for a while. */
+  private draw(): void {
+    const buffer = this.terminal.buffer.active;
+    const geometry = thumbGeometry(this.element.clientHeight, this.terminal.rows, buffer.baseY, buffer.viewportY);
+    this.geometry = geometry;
+    this.thumb.hidden = geometry === null;
+    if (geometry) {
+      this.thumb.style.top = `${geometry.top}px`;
+      this.thumb.style.height = `${geometry.height}px`;
+    }
+    const y = buffer.viewportY;
+    if (this.lastY !== null && y !== this.lastY) this.state.scrolled();
+    this.lastY = y;
+  }
+
+  private showState(): void {
+    this.element.classList.toggle('pane-scroll-bar-wide', this.state.wide);
+    this.element.classList.toggle('pane-scroll-bar-shown', this.state.shown);
+  }
+
+  /** A press on the track: on the thumb, its drag; beside it, a page toward the press. */
+  private press(e: PointerEvent): void {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.drag?.abort();
+    const geometry = this.geometry;
+    if (!geometry) return;
+    const y = e.clientY - this.element.getBoundingClientRect().top;
+    if (y < geometry.top) this.terminal.scrollPages(-1);
+    else if (y > geometry.top + geometry.height) this.terminal.scrollPages(1);
+    else this.startDrag(e, geometry);
+  }
+
+  /** The thumb's drag from the press `down`, until it ends (see the top of this file). */
+  private startDrag(down: PointerEvent, geometry: { top: number; height: number }): void {
+    const g = new AbortController();
+    this.drag = g;
+    const pointer = down.pointerId;
+    const startY = this.terminal.buffer.active.viewportY;
+    const track = this.element.clientHeight;
+    const el = this.element;
+    const end = () => g.abort();
+    g.signal.addEventListener('abort', () => {
+      if (this.drag === g) this.drag = null;
+      try {
+        if (el.hasPointerCapture?.(pointer)) el.releasePointerCapture(pointer);
+      } catch {
+        // The pointer is gone already.
+      }
+      el.classList.remove('pane-scroll-bar-dragging');
+      this.state.dragEnd();
+    });
+    this.state.dragStart();
+    el.classList.add('pane-scroll-bar-dragging');
+    try {
+      el.setPointerCapture(pointer);
+    } catch {
+      // No capture (the pointer is gone, or a test's event): the document still gets the moves.
+    }
+    const listen = { signal: g.signal };
+    document.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== pointer) return;
+      // No button held: the release was never seen (the window manager had the pointer). The drag is over.
+      if ((e.buttons & 1) === 0) {
+        end();
+        return;
+      }
+      const buffer = this.terminal.buffer.active;
+      const line = lineForDrag(track, geometry.height, buffer.baseY, startY, e.clientY - down.clientY);
+      if (line !== buffer.viewportY) this.terminal.scrollToLine(line);
+    }, listen);
+    for (const type of ['pointerup', 'pointercancel'] as const) {
+      document.addEventListener(type, (e) => { if (e.pointerId === pointer) end(); }, listen);
+    }
+    el.addEventListener('lostpointercapture', end, listen);
+    window.addEventListener('blur', end, listen);
+    document.addEventListener('visibilitychange', end, listen);
+  }
+}

@@ -6,6 +6,7 @@ import type { ITextureProvider } from './canvas/provider';
 import { ContextBudget, loadOrDispose, PaneRenderer } from './pane-renderer';
 import { copySelection } from './clipboard';
 import { log } from './log';
+import { TEXT_GUTTER_PX } from './scroll-bar';
 
 const DEFAULT_FONT_FAMILY = 'Cascadia Code';
 const DEFAULT_FONT_SIZE = 14;
@@ -57,6 +58,7 @@ export function createTerminal(
   terminal.loadAddon(new WebLinksAddon());
 
   terminal.open(container);
+  reserveScrollBarGutter(terminal);
   applyTerminalPadding(terminal, padding);
 
   terminal.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
@@ -144,6 +146,16 @@ export function observeFit(container: HTMLElement, fit: () => void): { fit: () =
       document.removeEventListener('visibilitychange', onVisibility);
     },
   };
+}
+
+/**
+ * The space FitAddon leaves at the terminal's right for a scroll bar: TEXT_GUTTER_PX (scroll-bar.ts). The
+ * engine's own scroll bar is hidden, so xterm measures none and would count its fallback, 15 px, instead.
+ * Set after the terminal is opened (xterm measures it then), before its first fit.
+ */
+function reserveScrollBarGutter(terminal: Terminal): void {
+  const viewport = (terminal as unknown as { _core?: { viewport?: { scrollBarWidth: number } } })._core?.viewport;
+  if (viewport) viewport.scrollBarWidth = TEXT_GUTTER_PX;
 }
 
 /**
