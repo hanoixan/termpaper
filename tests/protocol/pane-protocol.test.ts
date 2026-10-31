@@ -810,6 +810,15 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     await settle();
     expect(t.p.heldOutput()).toBeNull();
   });
+
+  it('keeps no output it has handled: the queue is empty once the stream has caught up', async () => {
+    const t = pane('y');
+    for (let i = 0; i < 10; i++) t.p.feed(enc(`read ${i}
+`));
+    await settle();
+    expect(t.p.heldOutput()).toBeNull();
+    expect((t.p as unknown as { unhandled: unknown[] }).unhandled).toHaveLength(0);
+  });
 });
 
 describe('PaneProtocol: prompt marks (spec 1.3)', () => {

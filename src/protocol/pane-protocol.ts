@@ -126,8 +126,9 @@ export class PaneProtocol implements HandlerContext {
   /** Settles when the user answers the consent bar, or the pane is disposed (consentHold). */
   private answer: { settled: Promise<void>; settle: () => void } | null = null;
   /**
-   * What was fed and not yet handled, in stream order, from `unhandledHead`: an entry leaves once its step
-   * has settled. A pane carried to another window takes it along (heldOutput).
+   * What was fed and not yet handled, in stream order, from `unhandledHead`: the head moves past an entry
+   * once its step has settled, and the array is emptied whenever the stream has caught up, so handled
+   * output is not kept. A pane carried to another window takes it along (heldOutput).
    */
   private unhandled: Unhandled[] = [];
   private unhandledHead = 0;
@@ -188,8 +189,11 @@ export class PaneProtocol implements HandlerContext {
       const done = () => {
         if (this.raisedBy?.segment === this.unhandled[this.unhandledHead]) this.raisedBy = null;
         this.unhandledHead++;
-        // Compacted now and then, so a long queue is released in linear time.
-        if (this.unhandledHead > 1024 && this.unhandledHead * 2 > this.unhandled.length) {
+        // Emptied once caught up, and compacted now and then while a long queue drains, in linear time.
+        if (this.unhandledHead === this.unhandled.length) {
+          this.unhandled.length = 0;
+          this.unhandledHead = 0;
+        } else if (this.unhandledHead > 1024 && this.unhandledHead * 2 > this.unhandled.length) {
           this.unhandled.splice(0, this.unhandledHead);
           this.unhandledHead = 0;
         }
