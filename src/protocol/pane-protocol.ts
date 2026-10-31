@@ -400,8 +400,9 @@ export class PaneProtocol implements HandlerContext {
 
   /**
    * A message still being handled holds the stream (backpressure: the x rate, a page that has not loaded;
-   * a gunzip; or the consent bar's answer). The program's later messages, its heartbeats among them, wait behind it, so the time held
-   * does not count toward a lapse or a part timeout (RFC 3.8, 6.6): their deadlines move on by it.
+   * a gunzip; or the consent bar's answer). The program's later messages, its heartbeats among them, wait
+   * behind it, so the time held does not count toward a lapse or a part timeout (RFC 3.8, 6.6): their
+   * deadlines move on by it.
    */
   private held(pending: Promise<void>): Promise<void> {
     const since = this.clock.now();
