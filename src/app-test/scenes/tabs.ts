@@ -12,7 +12,7 @@ import type { Point } from '../../harness/events';
 import { evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { updateSetting } from '../../settings';
-import { Checks, Ctx, newTab, openWindow, split, TEAR_OFF_DROP, Win, windowLabels, writeFile } from '../app';
+import { Checks, Ctx, examples, newTab, openWindow, split, TEAR_OFF_DROP, Win, windowLabels, writeFile } from '../app';
 import { sessions, SIDE } from './windows';
 import { frameEval } from '../frames';
 import { nth } from '../../bounds';
@@ -180,5 +180,36 @@ export async function consentCarried(ctx: Ctx): Promise<SceneResult> {
   c.note(`frames in the carried pane: ${framesBefore} before, ${after.frames} after`);
   c.ok(!after.consentBar, 'the other window asked again');
   void invoke;
+  return c.result();
+}
+
+/**
+ * A tab torn off while its pane's consent bar waits: the held output goes with it, the other window asks
+ * again, and Allow there shows the content and the output after it.
+ */
+export async function consentHeldCarried(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('consentHeldCarried');
+  updateSetting('alwaysAllowContent', false);
+  const w = await openWindow('held', SIDE);
+  const index = await newTab(ctx);
+  const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
+  await ctx.main.run(0, `type "${examples()}\hello-world.tans" & echo HELLO-DONE`);
+  const bar = await c.step('the pane asks', () => until(() => leaf.container.querySelector<HTMLElement>('.consent-bar'), 'the consent bar', 15000, 50));
+  if (!bar) return c.result();
+  await dragTab(ctx, index, { x: SIDE.x + 250, y: SIDE.y + 15 });
+  await c.step('the other window takes the tab', () => until(async () => (await w.tabs()).length === 2, 'two tabs there', 10000, 100));
+  const tab = (await w.tabs()).findIndex((t) => t.active);
+  const carried = await c.step('it asks again there, showing nothing yet', () =>
+    until(async () => { const p = nth(await w.panes(tab), 0); return p.consentBar ? p : null; }, 'the consent bar there', 10000, 100));
+  c.ok(!!carried && carried.frames === 0, `frames in the carried pane before Allow: ${carried?.frames}`);
+  c.ok(!/^HELLO-DONE$/m.test(await w.text(0)), 'the held output showed there before Allow');
+  const pressed = await evalIn<boolean>('held', "(() => { const b = [...document.querySelectorAll('.consent-bar button')].find((b) => b.textContent === 'Allow'); if (!b) return false; b.click(); return true; })()");
+  c.ok(pressed, 'no Allow button there');
+  await c.step('Allow there shows Hello World', () => until(() =>
+    frameEval<boolean>('held', "/Hello World/.test(document.body && document.body.textContent || '') || null"), 'the content', 15000, 200));
+  await c.step('and the output after it, and the prompt', async () => {
+    await w.waitForBuffer(0, /^HELLO-DONE$/m, 10000);
+    return w.prompt(0, 10000);
+  });
   return c.result();
 }
