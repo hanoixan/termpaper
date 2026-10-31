@@ -48,7 +48,15 @@
 }
 .settings-close:hover { background: var(--tp-surface0); color: var(--tp-text); }
 
-.settings-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; }
+/* Its scroll bar keeps out of the window's resize band (--tp-resize-inset, scroll-bar.ts): on Linux a press
+   there resizes the window, and the engine's scroll bar under it went on dragging after the release. */
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 12px;
+  margin: 0 var(--tp-resize-inset, 0px) var(--tp-resize-inset, 0px) 0;
+}
 /* A control on one line with its label, and one under its label */
 .settings-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .settings-block { padding: 6px 0; }
@@ -196,6 +204,9 @@
 .settings-button:hover { background: var(--tp-surface1); }
 .settings-browse { padding: 2px 8px; font-size: 11px; }
 .settings-clear { padding: 2px 6px; font-size: 14px; line-height: 1; }
+/* A platform's setting's button (Hide scroll bar): its value back to the system's; dim while it is. */
+.settings-system { padding: 2px 8px; font-size: 11px; }
+.settings-system:disabled { opacity: 0.4; cursor: default; background: var(--tp-surface0); }
 
 /* settings.json could not be read: changes are not saved until it is replaced (settings-panel.ts showUnreadable). */
 .settings-unreadable {

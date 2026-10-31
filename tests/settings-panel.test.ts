@@ -4,6 +4,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 
 import { SettingsPanel } from '../src/settings-panel';
 import { parseSettings } from '../src/settings';
+import { setPlatformScrollBar } from '../src/scroll-bar';
 
 const settings = () => parseSettings('{}');
 /** The nearest element around a setting's label that holds its control. */
@@ -51,6 +52,50 @@ describe('the Settings panel', () => {
     const body = hidden.element.querySelector('.settings-body')!;
     const seps = [...body.children].map((el) => el.classList.contains('settings-separator'));
     expect(seps.some((sep, i) => sep && seps[i + 1])).toBe(false);
+  });
+});
+
+describe('the scroll bar settings', () => {
+  it('show the platform values while unset, and go back to it', () => {
+    setPlatformScrollBar({ width: 17, inset: 0, hide: true });
+    const changed = vi.fn();
+    const panel = new SettingsPanel(changed);
+    panel.loadValues(settings());
+    const hide = rowOf(panel, 'Hide scroll bar');
+    const box = hide.querySelector<HTMLInputElement>('input')!;
+    const system = hide.querySelector<HTMLButtonElement>('button')!;
+    expect(box.checked).toBe(true);
+    expect(system.disabled).toBe(true);
+    const width = rowOf(panel, 'Scroll bar width');
+    expect(width.querySelector<HTMLInputElement>('input')!.value).toBe('16');
+    expect(width.querySelector('.settings-value')!.textContent).toBe('16px (system)');
+
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    expect(changed).toHaveBeenLastCalledWith('hideScrollbar', false);
+    panel.loadValues({ ...settings(), hideScrollbar: false, scrollbarWidth: 6 });
+    expect(box.checked).toBe(false);
+    expect(system.disabled).toBe(false);
+    expect(system.textContent).toBe('System: On');
+    expect(width.querySelector('.settings-value')!.textContent).toBe('6px');
+    system.click();
+    expect(changed).toHaveBeenLastCalledWith('hideScrollbar', undefined);
+    // A double click on the slider: the platform's width, unset.
+    const slider = width.querySelector<HTMLInputElement>('input')!;
+    slider.dispatchEvent(new MouseEvent('click', { detail: 2 }));
+    expect(changed).toHaveBeenLastCalledWith('scrollbarWidth', undefined);
+    expect(slider.value).toBe('16');
+  });
+
+  it('are absent from settings.json until set, and taken only of their types', () => {
+    const none = parseSettings('{}');
+    expect('hideScrollbar' in none || 'scrollbarWidth' in none).toBe(false);
+    const set = parseSettings(JSON.stringify({ hideScrollbar: false, scrollbarWidth: 9 }));
+    expect(set.hideScrollbar).toBe(false);
+    expect(set.scrollbarWidth).toBe(9);
+    const wrong = parseSettings(JSON.stringify({ hideScrollbar: 'no', scrollbarWidth: '9' }));
+    expect(wrong.hideScrollbar).toBeUndefined();
+    expect(wrong.scrollbarWidth).toBeUndefined();
   });
 });
 

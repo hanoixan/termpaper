@@ -2,11 +2,14 @@ import { invoke } from './invoke';
 import type { Settings } from './settings';
 import { defaultSetting, onSettingsUnreadable, replaceUnreadableSettings, settingsUnreadable } from './settings';
 import { isDragging, wireSlider } from './slider';
+import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from './scroll-bar';
 import { fontStack } from './terminal';
 import { log, warnWith } from './log';
 
 /** The settings whose value is of type `T`. */
-type KeysOf<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[keyof Settings];
+type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
+/** The settings whose default is the platform's: absent from settings.json until set here. */
+type PlatformKey = 'hideScrollbar' | 'scrollbarWidth';
 
 /** A setting changed in the panel: its key, and its new value. */
 type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
@@ -48,6 +51,8 @@ export class SettingsPanel {
   private fontPreview: HTMLElement | null = null;
   /** Each slider's format and scale, by setting. */
   private sliderFormats: Partial<Record<keyof Settings, SliderFormat>> = {};
+  /** The platform's settings' buttons that give them the platform's value back, shown while one is set. */
+  private systemButtons: Partial<Record<PlatformKey, HTMLButtonElement>> = {};
   private isOpen = false;
   private body: HTMLElement;
   private unreadableEl: HTMLElement | null = null;
@@ -133,6 +138,12 @@ export class SettingsPanel {
     this.addSlider(body, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, offOrPercent);
     this.addSlider(body, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, offOrPercent);
     this.addSlider(body, 'miniSplitRows', 'Mini split rows', 0, 20, 1, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
+
+    this.addSeparator(body);
+
+    // The panes' scroll bar (scroll-bar.ts): each setting is the platform's until set here.
+    this.addSystemCheckbox(body, 'hideScrollbar', 'Hide scroll bar');
+    this.addSlider(body, 'scrollbarWidth', 'Scroll bar width', MIN_WIDTH_PX, MAX_WIDTH_PX, 1, px);
 
     this.addSeparator(body);
 
@@ -276,7 +287,7 @@ export class SettingsPanel {
    */
   private addSlider(
     parent: HTMLElement,
-    key: KeysOf<number>,
+    key: KeysOf<number | undefined>,
     label: string,
     min: number,
     max: number,
@@ -318,8 +329,9 @@ export class SettingsPanel {
       val.textContent = format(raw);
       this.onChanged(key, raw / scale);
     });
+    // The default of a platform's setting is no value: the platform's, which it shows.
     wireSlider(input, () => {
-      this.setSlider(key, defaultSetting(key), true);
+      this.setSlider(key, this.defaultOf(key), true);
       this.onChanged(key, defaultSetting(key));
     });
 
@@ -327,6 +339,35 @@ export class SettingsPanel {
     row.appendChild(input);
     parent.appendChild(row);
     return row;
+  }
+
+  /**
+   * A checkbox for a setting whose default is the platform's (`hideScrollbar`): while it is not set it
+   * shows the platform's value and says so; once set, a button gives it the platform's back (unset).
+   */
+  private addSystemCheckbox(parent: HTMLElement, key: 'hideScrollbar', label: string): void {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.className = 'settings-checkbox';
+    this.controls[key] = input;
+    const lbl = document.createElement('span');
+    lbl.textContent = label;
+    lbl.className = 'settings-label-wide';
+    const system = document.createElement('button');
+    system.type = 'button';
+    system.className = 'settings-button settings-system';
+    system.addEventListener('click', () => this.onChanged(key, undefined));
+    this.systemButtons[key] = system;
+    input.addEventListener('change', () => this.onChanged(key, input.checked));
+    row.append(input, lbl, system);
+    parent.appendChild(row);
+  }
+
+  /** A slider's default: its setting's, or for a platform's setting the platform's. */
+  private defaultOf(key: KeysOf<number | undefined>): number {
+    return (defaultSetting(key) as number | undefined) ?? platformScrollBar().width;
   }
 
   private addColorPicker(parent: HTMLElement, key: KeysOf<string>, label: string): void {
@@ -459,7 +500,21 @@ export class SettingsPanel {
     }
 
     // Sliders
-    for (const key of Object.keys(this.sliderFormats) as KeysOf<number>[]) this.setSlider(key, settings[key]);
+    for (const key of Object.keys(this.sliderFormats) as KeysOf<number | undefined>[]) this.setSlider(key, settings[key] ?? this.defaultOf(key));
+
+    // The platform's settings: the platform's value while unset, said so; a button to go back to it once set.
+    const system = platformScrollBar();
+    const hide = this.controls.hideScrollbar;
+    if (hide) hide.checked = settings.hideScrollbar ?? system.hide;
+    const hideSystem = this.systemButtons.hideScrollbar;
+    if (hideSystem) {
+      hideSystem.textContent = settings.hideScrollbar === undefined ? 'System' : `System: ${system.hide ? 'On' : 'Off'}`;
+      hideSystem.disabled = settings.hideScrollbar === undefined;
+    }
+    const width = this.labels.scrollbarWidth;
+    if (width && settings.scrollbarWidth === undefined && !(this.controls.scrollbarWidth && isDragging(this.controls.scrollbarWidth))) {
+      width.textContent += ' (system)';
+    }
 
     // Font
     if (this.fontSelect) {
@@ -487,7 +542,7 @@ export class SettingsPanel {
   }
 
   /** Show `value` of `key` on its slider; not on one being dragged (its value is the pointer's) unless `always`. */
-  private setSlider(key: KeysOf<number>, value: number, always = false): void {
+  private setSlider(key: KeysOf<number | undefined>, value: number, always = false): void {
     const input = this.controls[key];
     const shown = this.sliderFormats[key];
     if (!input || !shown || (!always && isDragging(input))) return;

@@ -44,6 +44,13 @@ export interface Settings {
   alwaysAllowContent: boolean;
   /** How ended line feed content is frozen to a still: page render (default) or screen capture (spec 2.6). */
   frozenContentCapture: CaptureMethod;
+  /**
+   * The panes' scroll bar is transparent while not used (scroll-bar.ts). Absent (the default), the
+   * platform's own setting, read at each start; set in Settings, it is stored.
+   */
+  hideScrollbar?: boolean;
+  /** The panes' scroll bar width in px, 2 to 16. Absent (the default), the platform's, clamped to that range. */
+  scrollbarWidth?: number;
 }
 
 const DEFAULTS: Readonly<Settings> = {
@@ -103,6 +110,10 @@ export function parseSettings(raw: string): Settings {
     merged.overrideBrightnessLevel = 50 + Math.max(0, Math.min(100, old)) / 2;
   }
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
+  // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
+  const { hideScrollbar, scrollbarWidth } = parsed as Record<string, unknown>;
+  if (typeof hideScrollbar === 'boolean') merged.hideScrollbar = hideScrollbar;
+  if (typeof scrollbarWidth === 'number' && Number.isFinite(scrollbarWidth)) merged.scrollbarWidth = scrollbarWidth;
   return merged;
 }
 
