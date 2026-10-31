@@ -1225,9 +1225,9 @@ export class SplitViewTree {
       menu.item('New H Split', () => { this.requestSplit(leaf, 'horizontal').catch(warnWith('split', 'Could not split the pane:')); });
       menu.item('New V Split', () => { this.requestSplit(leaf, 'vertical').catch(warnWith('split', 'Could not split the pane:')); });
 
-      // Remove view (only if not the sole leaf)
+      // Remove pane (only if not the sole leaf)
       if (this._root !== leaf || leaf.parent !== null) {
-        menu.item('Remove View', () => this.removeLeaf(leaf));
+        menu.item('Remove Pane', () => this.removeLeaf(leaf));
       }
 
       menu.divider();

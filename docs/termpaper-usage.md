@@ -67,7 +67,7 @@ If a pane is dragged below 5% of the container size, it collapses automatically.
 
 ### Removing Panes
 
-- **Context menu**: Right-click a pane and choose **Remove View**.
+- **Context menu**: Right-click a pane and choose **Remove Pane**.
 - **Keyboard**: See [Split Pane Management](#split-pane-management) below.
 
 Removing the last pane in a tab closes the tab.
@@ -102,7 +102,7 @@ Right-click anywhere in a terminal pane to open the context menu:
 | *(separator)* | |
 | **New H Split** | Split pane horizontally (top/bottom) |
 | **New V Split** | Split pane vertically (left/right) |
-| **Remove View** | Close this pane (hidden if it is the only pane) |
+| **Remove Pane** | Close this pane (hidden if it is the only pane) |
 | *(separator)* | |
 | **Mute Window Audio** | Mute or unmute sound from every pane of this window (a checkbox) |
 | *(separator)* | |
