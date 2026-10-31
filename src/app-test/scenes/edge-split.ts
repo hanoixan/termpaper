@@ -9,8 +9,8 @@
  * - Over the handle a link opens at a click, a drag along it selects, and a
  *   right click opens the pane's menu.
  * - The handle shows after half a second near the right edge, measured from
- *   the scrollbar's inner edge, not before, and goes when the mouse moves off.
- * - The scrollbar never gets a handle, and dragging its thumb scrolls.
+ *   the scroll bar's inner edge, not before, and goes when the mouse moves off.
+ * - The scroll bar never gets a handle, and dragging its thumb scrolls.
  * - A pull cancelled by Esc makes nothing, and the Esc does not reach the shell.
  * - A released pull asks which shell, as a split from the menu does, the pane's
  *   own chosen; Esc there makes nothing.
@@ -116,9 +116,9 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
   await until(() => leaf.cwd?.toLowerCase() === folder.toLowerCase() || null, `the pane to report ${folder}`, 10000, 50);
   await w.prompt(0);
 
-  await c.step('the right edge handle shows after the dwell, inside the scrollbar, and goes when the mouse moves off', async () => {
+  await c.step('the right edge handle shows after the dwell, inside the scroll bar, and goes when the mouse moves off', async () => {
     const zone = edgeBox(leaf.container);
-    c.ok(zone.right < r.right, `the right edge is not inside a scrollbar (${zone.right} of ${r.right})`);
+    c.ok(zone.right < r.right, `the right edge is not inside a scroll bar (${zone.right} of ${r.right})`);
     await w.input.moveTo(middle, false);
     const t0 = performance.now();
     await w.input.moveTo({ x: Math.round(zone.right - 4), y: middle.y }, false);
@@ -193,28 +193,25 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
     await w.prompt(0);
   });
 
-  await c.step('the scrollbar gets no handle, and its thumb drags', async () => {
+  await c.step('the scroll bar gets no handle, and its thumb drags', async () => {
     await w.run(0, 'for /L %i in (1,1,200) do @echo line %i');
     await w.waitForBuffer(0, /^line 200$/m);
     await w.prompt(0);
-    const viewport = leaf.container.querySelector<HTMLElement>('.xterm-viewport')!;
-    const v = viewport.getBoundingClientRect();
-    const bar = viewport.offsetWidth - viewport.clientWidth - 2 * viewport.clientLeft;
-    const thumb: Point = {
-      x: Math.round(v.right - viewport.clientLeft - bar / 2),
-      y: Math.round(v.top + ((viewport.scrollTop + viewport.clientHeight / 2) / viewport.scrollHeight) * viewport.clientHeight),
-    };
+    // Termpaper's scroll bar (scroll-bar.ts): the middle of its thumb, across the track.
+    const track = leaf.container.querySelector<HTMLElement>('.pane-scroll-bar')!.getBoundingClientRect();
+    const t = leaf.container.querySelector<HTMLElement>('.pane-scroll-bar-thumb')!.getBoundingClientRect();
+    const thumb: Point = { x: Math.round(track.left + track.width / 2), y: Math.round(t.top + t.height / 2) };
     await w.input.moveTo(middle, false);
     await w.input.moveTo(thumb, false);
     await sleep(DWELL_MS + 200);
-    c.ok(!anyHandle(), 'a handle showed over the scrollbar');
+    c.ok(!anyHandle(), 'a handle showed over the scroll bar');
     const b = leaf.terminal.buffer.active;
     c.ok(b.viewportY === b.baseY, 'the pane was not at the bottom before the drag');
     await w.input.press(thumb);
     for (let i = 1; i <= 5; i++) await w.input.moveTo({ x: thumb.x, y: thumb.y - 20 * i });
     await w.input.release({ x: thumb.x, y: thumb.y - 100 });
     await until(() => leaf.terminal.buffer.active.viewportY < leaf.terminal.buffer.active.baseY || null, 'the pane to scroll back', 3000, 20);
-    c.ok(tree.getAllLeaves().length === 1, `${tree.getAllLeaves().length} panes after the scrollbar drag`);
+    c.ok(tree.getAllLeaves().length === 1, `${tree.getAllLeaves().length} panes after the scroll bar drag`);
     leaf.terminal.scrollToBottom();
     await w.run(0, 'cls');
     await w.prompt(0);

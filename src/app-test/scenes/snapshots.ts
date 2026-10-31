@@ -37,6 +37,7 @@ import type { Terminal } from '@xterm/xterm';
 import { nth } from '../../bounds';
 import { edgeBox } from '../../edge-split';
 import { warnWith } from '../../log';
+import { getSettings, updateSetting } from '../../settings';
 
 type Folder = 'baseline' | 'current' | 'diff';
 
@@ -258,6 +259,9 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   pins.id = 'termpaper-snapshot-pins';
   pins.textContent = PINS;
   document.head.appendChild(pins);
+  // The panes' scroll bars shown at rest, whatever the machine's own setting (scroll-bar.ts).
+  const hideScrollbar = getSettings().hideScrollbar;
+  updateSetting('hideScrollbar', false);
 
   let shots = 0;
   let written = 0;
@@ -345,7 +349,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await hover(document.querySelector('.split-divider.vertical')!);
     await shot('divider-hover');
     // A pane's edge handle, beside the divider, once the mouse has stayed near the edge (edge-split.ts).
-    // Its right edge is the scrollbar's inner edge (edgeBox).
+    // Its right edge is the scroll bar's inner edge (edgeBox).
     const edge = edgeBox(nth(leaves, 0).container);
     const nearEdge = { x: Math.round(edge.right - 4), y: Math.round(edge.top + (edge.bottom - edge.top) / 2) };
     const edgeHandle = () => document.querySelector('.edge-pull.edge-pull-shown');
@@ -592,6 +596,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   } finally {
     await hover(neutral).catch(() => {});
     pins.remove();
+    updateSetting('hideScrollbar', hideScrollbar);
     closeEverything(ctx);
   }
   c.ok(missing.length === 0, `no baseline for ${missing.join(', ')} (take it with scripts/self-test.ps1 -UpdateSnapshots)`);

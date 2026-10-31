@@ -30,6 +30,7 @@ import { consentCarried, consentHeldCarried, tabOntoOverlap, tabOntoWindow, tear
 import { uiSnapshots } from './scenes/snapshots';
 import { consentHeldAllow, consentHeldBanner, consentHeldDeny, consentHeldFlood } from './scenes/consent';
 import { edgeSplit } from './scenes/edge-split';
+import { scrollBar } from './scenes/scroll-bar';
 import { settingsPanel } from './scenes/settings';
 import { paneSettings } from './scenes/pane-settings';
 import { heldEnterWsl } from './scenes/held-enter';
@@ -65,6 +66,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'typingDuringFlood', run: typingDuringFlood, timeoutMs: 60000 },
   { name: 'dividerDuringOutput', run: dividerDuringOutput, timeoutMs: 60000 },
   { name: 'edgeSplit', run: edgeSplit, timeoutMs: 120000 },
+  { name: 'scrollBar', run: scrollBar, timeoutMs: 60000 },
   { name: 'settingsPanel', run: settingsPanel, timeoutMs: 60000 },
   { name: 'paneSettings', run: paneSettings, timeoutMs: 120000 },
   { name: 'heldEnterWsl', run: heldEnterWsl, timeoutMs: 90000 },
