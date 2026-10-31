@@ -36,11 +36,12 @@ export const LEAVE_MS = 500;
 /** @internal Exported for its tests. */
 export const SCROLL_LINGER_MS = 500;
 /**
- * The space the terminal leaves at its right for the scroll bar, in px: the engine's thin scroll bar's
- * width, as it was, so the panes keep their columns. The thumb overlays it, and is wider when hovered.
- * @internal Exported for its tests.
+ * The space the terminal leaves at its right for the scroll bar, in px. With the engine's scroll bar xterm
+ * left 15 (its fallback) in a pane opened before it was laid out (a tab's first), and 7 (the bar's width)
+ * in one opened into a laid-out tab; every pane leaves 15 now. The track lies over it, and over the
+ * padding beside it, so text clears even the wide thumb at the default padding.
  */
-export const TEXT_GUTTER_PX = 7;
+export const TEXT_GUTTER_PX = 15;
 /** The thumb's least height, so a long scrollback still has one to take. */
 const MIN_THUMB_PX = 20;
 
