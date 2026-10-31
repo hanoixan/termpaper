@@ -134,7 +134,7 @@ cd clients/python && pip install -e .
 | `python examples/pacman.py` | A Pac-Man game; click it to play; the program prints the score at game over |
 | `python examples/sysmon.py` | CPU and memory sparklines; the history follows the pane width (`ms`) |
 | `python examples/resume.py` | The scope, the heartbeat's hash check, and a rebuild after Ctrl+Z / `fg` |
-| `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed. In a pane that has not allowed content yet it leaves five blank lines and the consent bar: click **Allow** and show it again |
+| `type examples\hello-world.tans` (or `cat`) | A raw capture: two messages and five line feeds, no program needed. In a pane that has not allowed content yet it shows the consent bar, and **Allow** shows the content |
 
 `viewer`, `rogue`, `player` and `banner` also come in C, and `examples/README.md` explains all four (build the C versions with `examples/c/build.bat` or `examples/c/build.sh`). The C client also has `clients/c/examples/hello.c` (build with `clients/c/examples/build.bat` or `build.sh`).
 
@@ -163,9 +163,9 @@ The request goes over a local channel only you can use: a Unix socket in a folde
 
 Hovering over a tab shows the focused pane's shell, its title in full, and its current directory. Termpaper only knows the directory if the shell reports it, with OSC 7 (`file://host/path`) or OSC 9;9 (`path`), which Termpaper reads as each prompt is printed.
 
-Command Prompt, PowerShell and bash (`cmd.exe`, `powershell.exe`, `pwsh.exe`, `bash.exe`, for both Git Bash and WSL bash) need no setup. Termpaper starts them with a prompt that sends OSC 9;9: for cmd it prefixes `PROMPT` (keeping any `PROMPT` you have set), for PowerShell it runs `-NoExit -EncodedCommand` with a wrapper around whatever prompt your profile defines, and for bash it sets `PROMPT_COMMAND` (ahead of any you have; `WSLENV` carries it into WSL) to print the directory as a Windows path.
+Command Prompt, PowerShell and bash (`cmd.exe`, `powershell.exe`, `pwsh.exe`, `bash.exe`, for both Git Bash and WSL bash) need no setup. Termpaper starts them with a prompt that sends OSC 9;9: for cmd it prefixes `PROMPT` (keeping any `PROMPT` you have set), for PowerShell it runs `-NoExit -EncodedCommand` with a wrapper around whatever prompt your profile defines, and for bash it sets `PROMPT_COMMAND` (ahead of any you have; `WSLENV` carries it into WSL) to print the directory as a Windows path. On Linux and macOS, bash and zsh need no setup either: Termpaper adds OSC 7 to their prompts (bash through `PROMPT_COMMAND`, zsh through a `precmd` hook in the startup files it gives zsh, which read yours).
 
-Many zsh setups already send OSC 7; otherwise, and for other shells, add something like this to your shell's startup file.
+Other shells (fish, zsh on Windows, bash started outside Termpaper's launch) need a line like these in their startup file.
 
 bash outside Termpaper's launch (`~/.bashrc`):
 
@@ -173,7 +173,7 @@ bash outside Termpaper's launch (`~/.bashrc`):
 PROMPT_COMMAND='printf "\e]7;file://%s%s\a" "$HOSTNAME" "$PWD"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
 ```
 
-zsh (`~/.zshrc`):
+zsh on Windows (MSYS2, `~/.zshrc`):
 
 ```zsh
 autoload -Uz add-zsh-hook
