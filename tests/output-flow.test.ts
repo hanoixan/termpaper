@@ -15,7 +15,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
-import { ACK_BATCH_BYTES, ACK_DELAY_MS, HIDDEN_ACK_LIMIT, OutputAcks, RETIRED_WAIT_MS, receive, startOutput } from '../src/output-flow';
+import { ACK_BATCH_BYTES, ACK_DELAY_MS, HIDDEN_ACK_LIMIT, OutputAcks, RETIRED_WAIT_MS, STALL_LOG_MS, StallWatch, describeWriteBuffer, receive, startOutput } from '../src/output-flow';
 import type { OutputSink } from '../src/output-flow';
 import { log } from '../src/log';
 import { PaneProtocol } from '../src/protocol/pane-protocol';
@@ -243,5 +243,43 @@ describe('the output watermark (src-tauri/contract.json, which Rust shares)', ()
     // Unacknowledged output, at most the high watermark and one read past it, is all xterm can have waiting from the pty.
     expect(OUTPUT_HIGH_WATER + READ_CHUNK).toBeLessThan(discard / 10);
     expect(OUTPUT_LOW_WATER).toBeLessThan(OUTPUT_HIGH_WATER);
+  });
+});
+
+describe('the output stall watch', () => {
+  it('says once that output received has gone unacknowledged for STALL_LOG_MS', () => {
+    const w = new StallWatch(0);
+    w.received = 100;
+    expect(w.tick(STALL_LOG_MS - 1)).toBeNull();
+    expect(w.tick(STALL_LOG_MS)).toBe(STALL_LOG_MS);
+    expect(w.tick(STALL_LOG_MS + 1000)).toBeNull();
+    // Acknowledgements going on end the stall; the next one is said again.
+    w.acked = 50;
+    expect(w.tick(STALL_LOG_MS + 2000)).toBeNull();
+    expect(w.tick(2 * STALL_LOG_MS + 2000)).toBe(STALL_LOG_MS);
+  });
+
+  it('times a stall from the output that came after a quiet spell', () => {
+    const w = new StallWatch(0);
+    w.received = 100;
+    w.acked = 100;
+    expect(w.tick(60000)).toBeNull();
+    w.received = 200;
+    w.start(120000);
+    expect(w.tick(120000 + STALL_LOG_MS - 1)).toBeNull();
+    expect(w.tick(120000 + STALL_LOG_MS)).toBe(STALL_LOG_MS);
+  });
+
+  it('says nothing while all that came is acknowledged', () => {
+    const w = new StallWatch(0);
+    w.received = 100;
+    w.acked = 100;
+    expect(w.tick(10 * STALL_LOG_MS)).toBeNull();
+  });
+
+  it('describes xterm\'s write queue, or says it cannot', () => {
+    const terminal = { _core: { _writeBuffer: { _writeBuffer: ['a', 'b'], _bufferOffset: 1, _pendingData: 1 } } };
+    expect(describeWriteBuffer(terminal)).toBe('write buffer 2 chunks from 1, 1 pending');
+    expect(describeWriteBuffer({})).toBe('write buffer unknown');
   });
 });

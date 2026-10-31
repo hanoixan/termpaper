@@ -29,7 +29,7 @@ import { focusedFrameOf } from './frame-focus';
 import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
 import { PaneInput, sessionInput } from './input-progress';
-import { markingParsed, paneOutput } from './output-flow';
+import { describeWriteBuffer, markingParsed, paneOutput } from './output-flow';
 import { INPUT_HOLD_MAX_MS } from './pane-resize';
 import type { PaneSession, SpawnFailure } from './failed-pane';
 import { spawnSession } from './session';
@@ -466,6 +466,7 @@ export class SplitViewTree {
     const output = paneOutput(sessionId, markingParsed({
       output: (data) => processOutput(data),
       whenParsed: (fn) => protocol.afterFeed(fn),
+      describe: () => `${protocol.describeHold()}; xterm ${describeWriteBuffer(terminal)}`,
       foreground: (pgid) => protocol.foregroundChanged(pgid),
       held: () => withLeaf((leaf) => this.callbacks.onLeafHeld(leaf), undefined),
       exit: (code) => withLeaf((leaf) => this.callbacks.onLeafExit(leaf, code), undefined),
