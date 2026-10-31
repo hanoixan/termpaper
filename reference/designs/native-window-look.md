@@ -1,0 +1,447 @@
+# Native window look: a design (research and spikes, 2026-10-31)
+
+The request (NEXT.md, Prompt 4 of the ui-oct31 run): a setting that makes every Termpaper window use the
+host's real window manager for its title bar (its own minimize, maximize and close), its frame colour and
+thickness and its chrome, with Termpaper's tab strip placed where it belongs in the title bar area. Not
+emulated: an emulated look drifts with OS updates and settings.
+
+This is research only. Nothing here is built. The decisions at the end come first.
+
+Pinned versions (src-tauri/Cargo.lock): tauri 2.10.2, tauri-runtime-wry 2.10.0, tauri-utils 2.8.2, tao 0.34.5,
+wry 0.54.2, webview2-com(-sys) 0.38.2 (WebView2 SDK 1.0.3650.58, per its CHANGELOG.md:14), windows 0.61.3,
+webkit2gtk 2.0.2, gtk 0.18.2, objc2-app-kit 0.3.2. WebView2 runtime on this machine: 156.0.4314.50.
+Crate paths below are relative to `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/`.
+
+## Today
+
+- Every window is undecorated, transparent and shadowless: `src-tauri/tauri.conf.json` (`decorations: false`,
+  `transparent: true`, `shadow: false`), and `open_window` in `src-tauri/src/lib.rs:1012-1018`. Windows gets
+  DWM's rounded corners by hand (`apply_rounded_corners`, lib.rs:676-693).
+- Termpaper draws the whole title bar: `index.html:13-43` (`#titlebar`: tabs, new tab and new window, a
+  `data-tauri-drag-region` spacer, settings, and `#titlebar-controls` with its own three buttons), styled by
+  `src/styles/titlebar.css` (36 px high, line 9; the content is `calc(100vh - 36px)`, line 210).
+- A double-click on a drag region maximizes through Termpaper's own command, never Tauri's
+  (`src/drag-region.ts`, `src/main.ts:172-180`); on macOS that command sets the frame by hand
+  (`window_set_maximized`, lib.rs:89-101, and `mac_zoom`, lib.rs:106-168), because tao's `is_zoomed` briefly
+  changes a borderless window's style mask (tao `platform_impl/macos/window.rs:977-996`), which took the
+  keyboard and ended hover and slider drags.
+- The undecorated window's resize band lies inside the client area, and the panes' scroll bar stays out of it
+  (`src-tauri/src/scrollbar.rs:1-16`): on Windows tauri-runtime-wry's resize child window, on Linux a 5 px
+  inset times the GTK scale.
+
+## The shape of the setting
+
+One setting, **Window frame: Termpaper | System**, in Settings (a system-wide setting, as the request says).
+Off (Termpaper) is today's look, unchanged. On (System) gives each platform the following.
+
+| | Real (drawn by the OS or window manager) | Termpaper still draws | Tab strip |
+|---|---|---|---|
+| Windows 11 | frame, shadow, rounded corners, accent border, caption buttons (min, max with Snap Layouts, close), their hover and press, optional Mica backdrop under the strip, system menu | tabs, new tab and window buttons, settings button | in the title bar row, left of DWM's buttons |
+| macOS | traffic lights (with the green button's full screen and tiling menu), frame, shadow, corner radius, full-screen title bar reveal | tabs, buttons, the strip's background | in the title bar row, right of the traffic lights |
+| Linux, KDE | the whole title bar and frame (KWin's decoration, Breeze or the user's theme), its buttons, layout and menu | tabs and buttons | directly below the title bar |
+| Linux, GNOME | the GTK title bar (Adwaita or the user's theme), its buttons in the user's button-layout order, CSD shadow and corners (Wayland); Mutter's frame (X11) | tabs and buttons | directly below the title bar |
+
+In System mode Termpaper hides `#titlebar-controls` everywhere (and its 36 px row keeps only what it holds).
+
+## Windows
+
+### What was checked
+
+1. **Undecorated windows keep `WS_CAPTION`.** tao makes a window undecorated only through `WM_NCCALCSIZE`
+   (returns 0: the client is the whole window, `platform_impl/windows/event_loop.rs:2152-2203`); its style
+   still has `WS_CAPTION | WS_SYSMENU` (`window_state.rs:244`). With `decorations(true)`, tao leaves
+   `WM_NCCALCSIZE` and `WM_NCHITTEST` to Windows (event_loop.rs:2156, 2211-2248).
+2. **tao's "undecorated with shadow" is the Windows Terminal recipe without buttons.** It keeps the side and
+   bottom frame as non-client area and removes the caption, with a 1 px top inset on Windows 11
+   (`util.rs:444-466`, derived from Zed's GPUI) and only a top resize band inside the client
+   (event_loop.rs:2226-2235; tauri-runtime-wry `undecorated_resizing.rs:413-470`, `only_top`). DWM draws no
+   caption buttons for it, because nothing extends the frame and `DwmDefWindowProc` is never called.
+3. **WebView2's own non-client support does not give the OS's buttons.**
+   - wry already turns on `IsNonClientRegionSupportEnabled` (wry `src/webview2/mod.rs:593-595`), so CSS
+     `app-region: drag` works today. In the spike, WebView2's own `Chrome_WidgetWin_0` window answered
+     `HTCAPTION` (2) over an `app-region: drag` element. That covers dragging, the system menu on a
+     right-click and a maximize on a double-click
+     ([ICoreWebView2Settings9](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2settings9)).
+   - The `COREWEBVIEW2_NON_CLIENT_REGION_KIND` values MINIMIZE (8), MAXIMIZE (9) and CLOSE (20)
+     (webview2-com-sys `src/bindings.rs:492-504`) come only from `ICoreWebView2CompositionController4`
+     (bindings.rs:7015-7095), which is visual hosting. wry uses windowed hosting
+     (`CreateCoreWebView2Controller*`, mod.rs:375-408), so these values never reach Termpaper. The docs tie
+     only CAPTION to a CSS value
+     ([CompositionController4](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2compositioncontroller4)).
+   - WebView2's **Window Controls Overlay** (`CoreWebView2WindowControlsOverlay`) has WebView2 itself draw its
+     minimize, maximize and close buttons, Edge-styled. That is emulation by another party, and it is still
+     prerelease-only (every listed package is `-prerelease`, through 1.0.4312;
+     [docs](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2windowcontrolsoverlay)).
+     It is not in the pinned SDK's bindings. Rejected.
+4. **How others do it.** Windows Terminal and Chrome remove the caption with `WM_NCCALCSIZE` and draw their
+   *own* caption buttons (Terminal's XAML `MinMaxCloseControl`), returning `HTMAXBUTTON` from `WM_NCHITTEST`
+   for Snap Layouts
+   ([Snap Layouts for custom title bars](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu)).
+   That is emulation, which the request rules out. The one recipe where DWM draws the buttons itself is
+   Microsoft's [Custom Window Frame Using DWM](https://learn.microsoft.com/en-us/windows/win32/dwm/customframe):
+   extend the frame into the client area with `DwmExtendFrameIntoClientArea`, paint that area black (alpha 0),
+   and let `DwmDefWindowProc` hit-test the buttons.
+
+### Spike (run here, Windows 11 23H2 build 22631, 100 % scale)
+
+The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary (the pinned versions) in `tmp/spike/native-look/`
+(git-ignored, not committed). Its runner is `tmp/spike/run-spike.ps1`, and its screenshots and JSON reports
+are in `tmp/spike/shots/`. Each window opened unactivated (`SW_SHOWNOACTIVATE`, `with_focused(false)` on the
+window *and* the webview, and a thread CBT hook refusing `HCBT_ACTIVATE`, as the self-test does) in the lower
+right of the work area, under a 100 ms foreground watch. The spike took a screen capture of its own frame,
+probed hit testing without moving the pointer (`WindowFromPoint`, then `WM_NCHITTEST` sent to the window found
+and to the top-level window), and exited after 6 s.
+
+The `dwm` mode works as follows:
+
+- The window is `decorations(true)` with a subclass, and `WM_NCCALCSIZE` keeps DefWindowProc's side and bottom
+  frame but restores the top edge, so there is no caption. When maximized, the top moves down by
+  `SM_CYFRAME + SM_CXPADDEDBORDER`.
+- `DwmExtendFrameIntoClientArea` extends the frame by the strip's height (36 px).
+- `DwmDefWindowProc` runs first in the window procedure. Then a top resize band, then `HTCAPTION` for the
+  strip's height.
+- `WM_ERASEBKGND` and `WM_PAINT` paint black.
+- Dark mode is set with `DWMWA_USE_IMMERSIVE_DARK_MODE` and Mica with `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW`.
+- The webview is transparent (`with_transparent`, background alpha 0, and a tao `with_transparent` window, as
+  Termpaper has).
+- A **window region on wry's `WRY_WEBVIEW` child** leaves out the rectangle from `DWMWA_CAPTION_BUTTON_BOUNDS`.
+  The page pads its strip by that width (a CSS variable).
+
+Results:
+
+| Mode | Screenshot (described) | Hit tests across the caption row |
+|---|---|---|
+| `standard` (decorations on, nothing else) | `shots/standard.png`: the system's dark title bar with icon, title and buttons; the page's tab strip (PowerShell, cmd, +) directly below it, then the content | the system's own: `HTMINBUTTON` 8, `HTMAXBUTTON` 9, `HTCLOSE` 20 |
+| `dwm` (region cut) | `shots/dwm.png`: DWM's own Windows 11 caption buttons (minimize, maximize, close glyphs) top right, in the frame material; the page's tabs at the left of the same row; rounded corners, shadow and border all DWM's | 622-668 px **8**, 669-714 **9**, 715-761 **20**, all on the top-level window (46 px each, as DWM lays them out); left of them the webview (`Chrome_RenderWidgetHostHWND` 1 on a tab, `Chrome_WidgetWin_0` 2 on the `app-region: drag` spacer) |
+| `dwm-noregion` (webview over the buttons, page transparent there) | the buttons are visible through the transparent page | every point over the buttons hits the webview (`Chrome_RenderWidgetHostHWND`, `HTCLIENT` 1): the buttons are dead, so the region cut is needed |
+| `dwm-noregion`, no webview | `shots/dwm-noregion-nowebview.png`: the bare frame with DWM's buttons | as `dwm` |
+| `dwm` + Termpaper's window opacity (`WS_EX_LAYERED`, alpha 200) | `shots/dwm-layered.png`: still DWM's buttons; the whole window, frame material included, translucent over the desktop (no Mica) | as `dwm` |
+
+All runs: foreground alerts 0, refused activations 0, `foregroundIsOurs: false`.
+
+The spike's first run did not keep this. That run went without the hook and without the watch, and wry's
+default `focused: true` made it call `controller.MoveFocus` (wry `src/webview2/mod.rs:543-544`), which brought
+the spike's window to the foreground for about 6 s. With the CBT hook in place, that same `MoveFocus` is
+refused and the webview's creation fails with `E_INVALIDARG`. Termpaper passes `.focused(focus)` to the
+builder (lib.rs:1020), so it is not affected, but a native-frame implementation must keep that.
+
+### Design (System mode)
+
+- Build the window with `decorations(true)`, `shadow(true)` and `transparent(true)` (transparency for the
+  black-is-glass strip and window opacity). Install one `SetWindowSubclass` on the top-level HWND, as
+  `apply_rounded_corners` does now. It handles:
+  - `DwmDefWindowProc` first;
+  - `WM_NCCALCSIZE`: drop the caption, keep the frame, inset by the frame when maximized;
+  - `WM_NCHITTEST`: the top band is `HTTOP`; the strip's empty parts are `HTCAPTION` (only where the
+    parent is hit, see below);
+  - black `WM_ERASEBKGND`/`WM_PAINT`;
+  - `DwmExtendFrameIntoClientArea(top = strip height in physical px)` again on every DPI change.
+- **Window region on the webview host (`WRY_WEBVIEW`)**: its whole client less the caption buttons' rectangle,
+  and less the top resize band (about 8 px at 100 %), so the parent hit-tests both. Recompute it on
+  `WM_SIZE`, `WM_DPICHANGED`, maximize and restore, and full screen. wry resizes that child with the parent,
+  and the region must follow.
+- **The page**: in System mode, `#titlebar-controls` is hidden, and the strip's right padding is the buttons'
+  width from `DWMWA_CAPTION_BUTTON_BOUNDS` (a command answers it in CSS px). The strip's background is
+  transparent, so DWM's frame material shows behind the tabs and around the buttons: one surface, all DWM's.
+  The active tab and the panes keep Termpaper's theme.
+- **Drag**: keep `data-tauri-drag-region` (tao's `drag_window`, which is a real `WM_NCLBUTTONDOWN HTCAPTION`:
+  Aero Snap to an edge, a shake, and moves all work), or use CSS `app-region: drag` on the spacer, which makes
+  WebView2 answer `HTCAPTION` itself and gives the system menu on a right-click and the system's double-click
+  for free. See decision 4.
+- **Colours**: dark or light frame follows the system theme (`DWMWA_USE_IMMERSIVE_DARK_MODE`, tao already
+  sets it from the theme, `dark_mode.rs:160-190`). Windows' "Show accent colour on title bars" and the active
+  or inactive state are DWM's. Mica (`DWMWA_SYSTEMBACKDROP_TYPE`, build 22621+) is optional. The alternative,
+  `DWMWA_CAPTION_COLOR` set to Termpaper's theme, is still drawn by DWM, but the colour is then Termpaper's
+  choice. See decision 3.
+- **Resize**: the side and bottom borders are real non-client area, outside the visible frame on Windows 11,
+  so no band inside the client except the top band in the tab strip. The panes' scroll bar band is 0
+  (`scrollbar.rs` `Metrics.inset`). tauri-runtime-wry attaches its resize child window only to undecorated
+  windows (`lib.rs:5063-5067`), so none is made.
+
+### What Windows cannot do (here)
+
+- DWM's buttons cannot sit *over* web content and take the mouse there: a child window covering them wins the
+  hit test (`dwm-noregion`). So the buttons own a rectangle no web content can use, as in every app that uses
+  them.
+- WebView2's MINIMIZE, MAXIMIZE and CLOSE region kinds need visual (composition) hosting. Moving wry to
+  composition hosting is a fork of wry's Windows backend: out of scope.
+- The frame strip's height: DWM draws the buttons at its own size (30 px high, 46 px wide each at 100 %). The
+  strip can be taller than that (36 px works: the buttons sit at the top, as in Explorer), but not shorter.
+
+### Not seen yet on Windows (hand checks on this machine, by the user, with the real pointer)
+
+- The Snap Layouts flyout on hovering maximize, and the buttons' hover and press colours (the spike only proved
+  `HTMAXBUTTON` reaches the window through `DwmDefWindowProc`).
+- The active-window state: the spike windows were never active, so the shots show inactive colours.
+- Maximized: the top inset and that the buttons stay on screen.
+- 150 % and 200 % scale, a monitor change, and "Show accent colour on title bars".
+- Windows 10 (not available here). DWM draws Windows 10 buttons, but Windows 10 draws a full native title bar
+  if the top inset is not 0 (tao's comment, util.rs:446-451). The 1 px top border there is Termpaper's to draw,
+  as Windows Terminal does.
+
+## macOS
+
+No window was opened on copland. Everything here comes from the source and the docs. The spike to run later
+is listed below.
+
+### What is real
+
+- `titleBarStyle: Overlay` maps to `titlebarAppearsTransparent = YES` and `NSWindowStyleMaskFullSizeContentView`
+  (tauri-runtime-wry `lib.rs:1152-1166`; tao `platform_impl/macos/window.rs:241-266`). The window is a normal
+  titled, resizable NSWindow (window.rs:221-226). AppKit draws the frame, the shadow, the corner radius and
+  the traffic lights, and the webview fills the window under them.
+- `hiddenTitle` sets `NSWindowTitleHidden` (window.rs:268-270). `trafficLightPosition` moves the three buttons
+  and stretches their container (tao `view.rs:1154-1180`). tao reapplies it on every `drawRect`
+  (view.rs:348-350), so it survives resizes and full screen. It "requires titleBarStyle: Overlay and
+  decorations: true" (tauri-utils `config.rs:1786-1790`). The builder sets it (`WebviewWindowBuilder::traffic_light_position`,
+  tauri `webview/webview_window.rs:840`). Tauri 2.10.2 has no public setter after creation (the runtime has one,
+  tauri-runtime-wry lib.rs:2390), which is fine for a fixed 36 px strip.
+- The green button: a click enters full screen, Option-click zooms (AppKit's own `zoom:`), and its hover menu
+  tiles the window (macOS 15+). All are AppKit's.
+- Full screen: AppKit hides the title bar and slides it down over the content on hover at the top (the
+  full-size content view).
+
+### What Termpaper still draws
+
+The tab strip, starting right of the lights: a left padding of the lights' width plus their x, about 78 px at
+the default size, measured by the spike. In full screen the padding goes to 0, because the lights are in the
+revealed bar. A full-screen change arrives as a resize, and tao's `is_fullscreen` reads the style mask, with
+no zoom involved. The strip's background is Termpaper's. The title bar area is transparent, so what shows
+there is the page.
+
+### Maximize, double-click and the zoom rule
+
+- With Overlay the window is `Titled | Resizable`, so tao's `is_zoomed` would not swap the style mask
+  (`needs_temp_mask` is false, window.rs:981-986). The bug behind the frame-based maximize was the borderless
+  case. Keep `mac_zoom` anyway: one path for both modes, and the rule stands (never tao's zoom).
+- The title bar area is web content (Tauri's caveat: "you need to define a custom drag region", tauri-utils
+  `lib.rs:171-177`), so AppKit never sees a double-click there. Termpaper's own handler (`main.ts:172-180`)
+  runs instead. To behave natively it should honour the user's System Settings choice, "Double-click a
+  window's title bar to": `NSUserDefaults` `AppleActionOnDoubleClick` (Maximize = zoom, Minimize, None; "Fill"
+  on recent macOS). Zoom stays frame-based (`mac_zoom`), Minimize is `miniaturize:`, and None does nothing.
+  This is reading a real setting, not imitating a look.
+- An Option-click on the green button runs AppKit's `zoom:` to the "standard frame". Termpaper's
+  `window_is_maximized` compares the frame against the screen's visible frame (lib.rs:141-145), so it keeps
+  giving the right answer.
+- Tauri's caveat: "you can't drag the window when it's not in focus"
+  ([tauri#4316](https://github.com/tauri-apps/tauri/issues/4316)). `accept_first_mouse(true)` on the webview
+  (tauri `webview/webview_window.rs:903`, wry `wkwebview/mod.rs:304`) is the known fix. Termpaper does not
+  set it today, and it changes a first click on a pane too (decision 5).
+
+### What macOS cannot do
+
+- No native toolbar items: the tabs are web content, not `NSWindowTab`s or `NSToolbar` items.
+- The traffic lights' vertical place is AppKit's within their container. `trafficLightPosition` sets the
+  container height to "button height + y". Centring them in 36 px means measuring per macOS version, because
+  Tahoe (26) changed their size and the corner radius. A real alternative is an empty `NSToolbar` with
+  `toolbarStyle = .unifiedCompact`: AppKit then lays out a taller title bar itself, with the lights centred.
+  objc2-app-kit has it, tao does not. See decision 6.
+- Window opacity and transparency: a titled window with `transparent: true` and the private API (as today,
+  `macOSPrivateApi`) keeps working. The frame's shadow follows the alpha shape, so the spike should check that
+  the shadow is still drawn with opacity below 100 %.
+
+### Spike to run on copland (by the user, or with permission to open windows)
+
+A copy of `tmp/spike/native-look` with a macOS mode: tao + wry, `with_titlebar_transparent(true)`,
+`with_fullsize_content_view(true)`, `with_title_hidden(true)`, `with_traffic_light_inset(x, y)` for
+y = 8, 10, 12, 14 (the platform builder methods tauri-runtime-wry calls), and a page with a 36 px strip and
+a `data-tauri-drag-region` spacer. It should show:
+
+1. A screenshot (`screencapture -l <windowid>`) of each y: are the lights centred on a 36 px strip, on the
+   macOS release copland runs?
+2. The lights' frames (`standardWindowButton(...).frame` in window coordinates) and the strip's needed left
+   padding.
+3. Full screen in and out: are the lights still placed, and does the strip need its padding back?
+4. Green button: click (full screen), Option-click (zoom: does `mac_zoom::is_maximized` then read true?), and
+   the hover tiling menu.
+5. A double-click on the spacer with each `AppleActionOnDoubleClick` value.
+6. A first click on the spacer of an inactive window, with `accept_first_mouse` on and off.
+7. Keyboard after each of the above: keys still reach the page (the old zoom bug's symptom).
+8. The `.unifiedCompact` toolbar variant: the title bar height and the lights' place, for comparison.
+9. Window opacity at 70 %: is the frame's shadow still there?
+
+The window can be opened without activation (`orderFrontRegardless` with the app not activated), but it still
+appears on the user's desktop, so this needs the user's permission.
+
+## Linux
+
+No window was opened on perfbox. Everything here comes from the source and the docs. The spike to run later
+is listed below.
+
+### What is real
+
+- With `decorations(true)`, tao calls `gtk_window_set_decorated(TRUE)` (tao `platform_impl/linux/window.rs:189`)
+  and sets no titlebar widget. The webview sits in tao's `gtk::Box` (window.rs:162-163, wry
+  `webkitgtk/mod.rs:598`). GTK then decides:
+  - **X11, any desktop**: the window manager draws the decoration (KWin's on KDE, Mutter's on GNOME).
+  - **KDE Wayland**: GTK 3 asks KWin for server-side decorations through KDE's `org_kde_kwin_server_decoration`
+    protocol (GTK 3 never adopted `xdg-decoration`; KWin keeps both for that reason:
+    [KWin commit](https://commits.kde.org/kwin/ac45977e9e641b97c10ccacbc3004657e61e9866),
+    [GTK commit](https://git.tsundoku.ne.jp/callisto-debian/gtk3/commit/f2adaba237519642b88ccb42b47a95cf539a2a12)).
+    KWin draws the title bar: Breeze or the user's decoration theme, button order, colours, and the menu.
+  - **GNOME Wayland**: Mutter draws no decorations, so GTK draws client-side ones: GTK's default title bar
+    (the theme's header bar style, buttons in `org.gnome.desktop.wm.preferences button-layout` order), with
+    GTK's shadow and rounded top corners. This is GNOME's own native look, drawn by the toolkit as on every
+    GTK app.
+- With decorations on, tauri-runtime-wry's Linux resize handler does nothing (`undecorated_resizing.rs:547`,
+  587 check `!window.is_decorated()`). The resize border is the window manager's (SSD) or GTK's shadow margin
+  (CSD), outside the webview. The scroll bar band is 0, and `hold_band_presses` has nothing to hold.
+
+### Can the tab strip go *in* the title bar?
+
+- GtkHeaderBar can hold any widget, a WebKitWebView included (`gtk_window_set_titlebar`). But the tab strip is
+  part of Termpaper's one page (tabs, drag-and-drop between tabs and panes, menus, settings). A second webview
+  in the header bar would split that UI across two pages and two web processes, with every tab interaction
+  turned into IPC. Rejected.
+- A custom titlebar widget also forces client-side decorations everywhere, KDE included: KWin's real
+  decoration would be replaced by GTK's. That is the opposite of the request on KDE.
+- A GtkOverlay with GTK's own window buttons over the webview (GNOME-only) is possible in theory, but it mixes
+  GTK widgets over the WebKit view, and only on one desktop. Not proposed.
+- **So on Linux: the native title bar, with Termpaper's tab strip directly below it.** The strip loses its
+  window buttons and keeps everything else. This is how GTK and Qt apps without a header bar look.
+
+### What Linux cannot do
+
+- Tabs in KWin's title bar (KWin decorations have no client content).
+- One look across desktops: KDE and GNOME differ, which is the point.
+- Window opacity: with SSD the decoration's opacity is the compositor's (it follows `_NET_WM_WINDOW_OPACITY` on
+  X11, and nothing on Wayland). With CSD GTK paints the title bar inside the window, so Termpaper's opacity
+  (`window_opacity::set`) makes the title bar translucent too. The spike shows which.
+
+### Spike to run on perfbox (KDE), and on a GNOME session if one is available
+
+A copy of the spike with a Linux mode: tao + wry, `with_decorations(true)`, `with_transparent(true)` (as
+Termpaper), and a page with the 36 px strip and no buttons. It should show:
+
+1. Screenshots (`spectacle -b -a -n -o` on KDE; `gnome-screenshot -w` or a portal on GNOME) on KDE X11, KDE
+   Wayland, GNOME Wayland, GNOME X11: who draws the title bar (KWin's Breeze, GTK's CSD, or Mutter's).
+2. `GDK_BACKEND`, `XDG_SESSION_TYPE`, and whether the window has a `_GTK_FRAME_EXTENTS` property (CSD) or KWin
+   reports a decoration (`xprop`/`kdotool` on X11).
+3. Resize from every edge: the band is the WM's or GTK's, never the webview's.
+4. Maximize and restore from the title bar's double-click and buttons: `window_is_maximized` follows.
+5. Window opacity at 70 %: does the title bar follow, on each session?
+6. A transparent RGBA window with CSD: the GTK shadow is drawn and the corners are clean.
+7. Keyboard focus after each of the above.
+
+It opens its window unactivated where the WM allows it (`gtk_window_set_focus_on_map(FALSE)`), but it still
+appears on the user's desktop, so this needs the user's permission.
+
+## Switching the setting
+
+- Switching means **new windows only, or a restart**. Live switching would have to tear down and rebuild each
+  window's frame:
+  - Windows: unsubclass, `set_decorations`, `SWP_FRAMECHANGED`, region removal;
+  - macOS: `set_title_bar_style`, `set_decorations`;
+  - Linux: `set_decorated`, with GTK's CSD and SSD negotiation.
+  Each window has its own state (maximized, full screen, `mac_zoom`'s saved frame), and the decorations
+  calls are exactly what took the keyboard on macOS before. Windows could reopen in place as session restore
+  does, with the same tabs and panes, through `spawn::app`. See decision 2.
+- The setting is read when a window opens (`open_window` and `open_main_window` in lib.rs) and passed to the
+  frontend in `get_launch_args`, so `index.html`'s strip lays out for the mode before the first paint.
+
+## Risks to the test suite
+
+- **No focus.**
+  - Native frames do not change activation. But the spike showed that wry's webview `MoveFocus` takes the
+    foreground if `focused` is not false on the *webview*, and that, under the CBT hook, the refused activation
+    then fails the webview's creation (`E_INVALIDARG`). Any new window path must pass `.focused(false)` in
+    self-test runs, as `open_window` does.
+  - A decorated window shown with `SW_SHOW` (rather than `SW_SHOWNOACTIVATE`) activates. tao shows with
+    `focused` in mind, but a new `ShowWindow` or `set_decorations` call must be checked under
+    `scripts/self-test.ps1`'s watch.
+- **Snapshots** (`src/app-test/scenes/snapshots.ts`) use CDP `Page.captureScreenshot`: page pixels only, never
+  the OS frame.
+  - In System mode the strip differs: no `#titlebar-controls`, a transparent background, and padding for the
+    OS buttons.
+  - Line 386 hovers `#btn-close`, which is hidden in System mode.
+  - Keep the suite in Termpaper mode (the default). Add a small System-mode set later per platform, if wanted:
+    page-only baselines, since the frame cannot be captured by CDP.
+- **Drag regions.**
+  - `surface.ts:57-60` right-clicks the spacer ("empty chrome") and expects no menu. With CSS `app-region: drag`
+    (decision 4) Windows would show the system menu there.
+  - `drag-region.ts` and `main.ts`'s double-click capture stay. On macOS they should route by
+    `AppleActionOnDoubleClick`.
+  - A new scene can assert, on Windows, `WM_NCHITTEST` at the caption buttons' centres (the spike's probe,
+    which needs no pointer): 8, 9 and 20 on the top-level window.
+- **Edge split** (`edge-split.ts`): the handles are placed from the scroll bar's inner edge, which comes from
+  `scrollbar.rs`'s inset.
+  - In System mode the inset is 0 on every platform, because the resize border is outside the client. Only
+    Windows has a top band, in the strip, away from panes.
+  - The scene needs the inset to come from the mode, not just the platform, or it will look for a band that is
+    not there.
+- **Scroll bar resize band** (`scroll-bar.ts:57-59`, `scrollbar.rs`): `Metrics.inset` must be 0 in System mode,
+  and `hold_band_presses` (Linux) must not run, because there is no band and presses at the edge belong to
+  the page.
+- **Window placement in tests**: the self-test places windows by outer position and size
+  (`selftest_place`). Decorated windows have a different outer and inner relationship (Windows 11 has 7 px
+  invisible borders: the spike's window rect was 776 px wide, its visible frame 762). Placement in the lower
+  right must use the outer size.
+- **Window opacity** (Windows): it works with the DWM frame (shot `dwm-layered.png`), but the frame material
+  turns translucent too. The settings scene's opacity step should be run in both modes once.
+
+## Estimates
+
+| Platform | Work | Estimate |
+|---|---|---|
+| Windows | subclass (`WM_NCCALCSIZE`, `WM_NCHITTEST`, `DwmDefWindowProc`, black paint), extended frame, webview region tracking (size, DPI, maximize, full screen), strip layout command, Mica/colour option, opacity check, a hit-test scene, hand checks at 100/150/200 % and maximized | 2-3 days |
+| macOS | builder flags per window (Overlay, hidden title, traffic light position or a compact toolbar), strip padding and full-screen change, `AppleActionOnDoubleClick`, `accept_first_mouse` decision, the copland spike first | 1.5 days, plus the spike (2 h) |
+| Linux | `decorations(true)` per window, strip without buttons, inset 0 and no band holding, opacity behaviour, the perfbox spike (KDE X11 and Wayland), GNOME if a session exists | 1 day, plus the spike (2 h) |
+| Shared | the setting (Settings UI, config, launch args), new-window or restart behaviour, tests in both modes, docs | 1 day |
+
+Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
+
+## Decisions for the user
+
+1. **Windows: how the caption buttons are drawn.**
+   - Options:
+     - (a) DWM's own buttons in an extended frame, with a webview region cut, as the spike shows: real buttons,
+       Snap Layouts through `DwmDefWindowProc`, the tab strip in the same row.
+     - (b) The standard title bar with the tab strip below it: simplest, fully real, one row taller.
+     - (c) WebView2's Window Controls Overlay: Edge-drawn, prerelease-only.
+   - Recommendation: **(a)**, with (b) as the fallback if the hand checks (Snap Layouts flyout, maximized,
+     150 %) fail.
+2. **When the setting takes effect.**
+   - Options:
+     - (a) New windows only.
+     - (b) On restart.
+     - (c) Live, reopening each window in place with its session.
+   - Recommendation: **(c) if cheap through the session restore path, else (a)**. Never re-decorating a live
+     window in place, because that is the macOS keyboard bug's path.
+3. **Windows: the frame's colour.**
+   - Options:
+     - (a) The system's: dark or light by theme, accent if the user turned it on.
+     - (b) Mica behind the strip (Windows 11 22H2+).
+     - (c) `DWMWA_CAPTION_COLOR` set to Termpaper's theme: still DWM-drawn, but Termpaper's colour.
+   - Recommendation: **(a), with Mica as an option** (Mica is the system's own material). Not (c), which brings
+     the drift the request wants to avoid.
+4. **Windows: dragging the strip.**
+   - Options:
+     - (a) Keep `data-tauri-drag-region` (Termpaper's double-click path, no system menu).
+     - (b) CSS `app-region: drag` in System mode: WebView2 answers `HTCAPTION`, so the system menu shows on a
+       right-click and the system's own double-click applies.
+   - Recommendation: **(b) in System mode** (more of the real behaviour), with the surface scene's "no menu on
+     empty chrome" check made mode-aware.
+5. **macOS: a first click on an inactive window.**
+   - Options:
+     - (a) `accept_first_mouse(true)`: the strip drags from an inactive window, and a first click also reaches
+       panes.
+     - (b) Leave it off: the first click only activates, and dragging an inactive window fails (tauri#4316).
+   - Recommendation: **(a) in System mode only**, if the copland spike shows panes behave.
+6. **macOS: placing the traffic lights.**
+   - Options:
+     - (a) `trafficLightPosition` tuned per macOS version.
+     - (b) An empty `NSToolbar` with `.unifiedCompact`, so AppKit sizes the title bar and centres the lights
+       itself.
+   - Recommendation: **(b) if the spike shows its height fits the 36 px strip** (it is AppKit's own layout,
+     so it follows OS updates). Else (a).
+7. **Linux: the tab strip's place.**
+   - Options:
+     - (a) Directly below the native title bar (KWin's or GTK's).
+     - (b) In a GTK header bar via a second webview: rejected above.
+   - Recommendation: **(a)**.
+8. **The default.**
+   - Options:
+     - (a) Termpaper (today's look) by default, System opt-in.
+     - (b) System by default.
+   - Recommendation: **(a)** for this release. The test suite and snapshots stay on today's look, and System
+     gets its own checks.
