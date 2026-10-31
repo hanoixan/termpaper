@@ -9,6 +9,7 @@ Pre-RFC draft, 2026-10-22. Not yet released.
 - **New reply `le` (3.8):** a `td` past the texture limit, a transfer past the transfers limit (a blob's included) and an `ms` past the subscriptions limit are refused, and a handshake program is told. Programs that do not know `le` ignore it (3.1). `be` keeps its meaning: a hash missing or not matching.
 - **Wire change, blobs (3.6, 9.9):** a blob still has no overall timeout, but its parts may now be at most 60 seconds apart. A blob with no room left in the terminal's budget, or past the transfers limit, is refused with `le`.
 - **Scopes (3.8, 6.6):** past 64 open scopes in a pane, the oldest output-only scope ends to make room; only a pane of 64 handshake scopes refuses one. Time the terminal spends holding a program's output back does not count toward a lapse or a part timeout.
+- **Consent (6.7, 3.8, 11.2):** while the user is asked, the pane's output is held, text included, from the message that raised the question, no longer dropped. On `y` it is shown in order, so a one-shot output-only program (`cat` of a file) shows its content once the user allows it; on `n` its display messages are ignored and its text shown. Past what it holds, the terminal reads the PTY more slowly, and the time held does not count toward a lapse.
 - **Backpressure (3.8):** `x` from programs is paced to 1000 messages and 8 MiB a second per pane, and a canvas page that has not loaded holds 1024 messages or 16 MiB: past either, and while a blob is checked, the terminal reads the PTY more slowly, and drops nothing. A canvas page not loaded within 10 s of its `cv` ends, and a handshake program hears `e`. Output-only scopes are stated to have no timeout.
 - **`dr` (9.5):** the size a terminal must draw is now normative (the screen's width, and the screen's height or 1000 rows, whichever is more); larger ones may be ignored. Appendix B no longer lists it as a difference.
 - **Wire change, multipart (3.6):** every part but the first now carries the flag `q`, every part but the last only whole Base64 quads, and a part without `q` discards an incomplete message of the same route. A sender of the earlier draft (only `p`) has its later parts taken as messages of their own, or ignored; update both ends together.
@@ -345,6 +346,8 @@ Output can make a terminal hold pages, images, blobs and messages. Every resourc
 
 **Rates slow a program down.** Past a rate, or past what a page that has not loaded holds, the terminal reads the program's output more slowly until it has caught up, as it does with any output faster than it can draw. It drops nothing. The time it holds the output back does not count toward a lapse (6.6) or a part timeout (3.6): the program's heartbeats and parts are waiting in that output.
 
+**The consent question holds the output.** While the user is asked for consent (6.7, `p`), the terminal holds the pane's output, text included, from the message that raised the question until the answer. Past what it holds, it reads the PTY more slowly, as above: the program waits on its writes, and nothing is dropped. The time held does not count toward a lapse or a part timeout either.
+
 **`le`: limit exceeded.**
 
 ```
@@ -590,7 +593,7 @@ A handshake scope **lapses** when:
 - no `hb` has arrived for 6 seconds;
 - or, on platforms where the terminal can observe it, the PTY's foreground process group differs from the one that was in the foreground when the scope opened. That is the case when the program is suspended, sent to the background, or has exited.
 
-Time during which the terminal holds the pane's output back (3.8: a rate, a page that has not loaded, a blob being checked) does not count toward the 6 seconds: an `hb` the program sent meanwhile is waiting in that output. The output is the pane's, not one program's, so every handshake scope in the pane waits the same time, whichever program's output is held.
+Time during which the terminal holds the pane's output back (3.8: a rate, a page that has not loaded, a blob being checked, the consent question) does not count toward the 6 seconds: an `hb` the program sent meanwhile is waiting in that output. The output is the pane's, not one program's, so every handshake scope in the pane waits the same time, whichever program's output is held.
 
 A lapse ends the scope as `sc;…;x` does, with three differences:
 - the terminal sends nothing;
@@ -611,10 +614,10 @@ A terminal MUST NOT show content or canvases from a program without the user's c
 | `cs` | Meaning | Terminal behaviour |
 |---|---|---|
 | `y` | Granted | Normal |
-| `p` | Pending: the user is being asked | Display messages are ignored. When the answer arrives, it is reported in the next `hr` |
+| `p` | Pending: the user is being asked | The terminal holds the program's output, text included, from the message that raised the question until the answer, and reads it more slowly past what it holds (3.8). A message that arrives while the question is asked waits with it. On `y` the held output is shown in order; on `n` its display messages are ignored and its text shown. The answer is reported in the next `hr` |
 | `n` | Denied | Display messages are ignored. Scopes MAY be refused |
 
-Output-only programs cannot hear about a change of consent. Their messages are ignored until consent is granted, and they show their fallback.
+Output-only programs cannot hear about a change of consent. Their output is held while the user is asked, and shown once consent is granted; under `n` they show their fallback.
 
 ---
 
@@ -1058,12 +1061,12 @@ A terminal MUST NOT write any other reply that echoes text the output chose. An 
 
 ### 11.2 Consent and untrusted output
 
-Termpaper asks by default: the first program to open a scope in a pane shows a consent bar, and nothing displays until the user clicks **Allow** ("Always allow content from programs" is off). The answer holds for the pane until it closes: after **Allow**, later output in that pane displays without asking, and after **Deny** none does. A terminal MAY ask again for each program; it MUST NOT treat silence as consent (6.7).
+Termpaper asks by default: the first program to open a scope in a pane shows a consent bar, and the pane's output waits, unshown, until the user answers ("Always allow content from programs" is off): **Allow** shows it, **Deny** shows its text without content. The answer holds for the pane until it closes: after **Allow**, later output in that pane displays without asking, and after **Deny** none does. A terminal MAY ask again for each program; it MUST NOT treat silence as consent (6.7).
 
 When consent is granted always, or for a pane, it is granted to the output, not to a program the user chose. Then:
 - **Untrusted output runs scripts.** Output that sends 1338 messages need not come from a program the user trusts: a file shown with `cat`, a page fetched with `curl`, a commit message, a package's build log, or a remote server over SSH can open a scope and show line feed content or canvas pages. Their JavaScript runs, inside the sandbox and content policy above: it reaches no network, no other page and nothing of the terminal's, but it has the CPU, the rows it is given and the user's eye.
 - **Pages keep running when not visible.** A live page runs, though the webview may throttle it, while it is scrolled out of view, in an inactive tab, or in a minimized window, and a canvas page runs while none of its cells is on screen. It costs CPU, memory and battery until it ends (its scope ends or lapses, a prompt mark ends an output-only scope (9.8), the user closes it, or a terminal limit forces it). Output from `cat` therefore runs until the shell's prompt returns; output from a stream that does not end (`tail -f`, a remote session) keeps its pages running. A terminal MAY throttle or pause pages it is not showing; Termpaper limits live pages (3.8), ending first those longest off screen, but does not pause them.
-- **What is gained by asking.** With the default, a pane that never ran a program the user allowed shows nothing from such output: its messages are ignored (6.7) and the user sees the fallback text.
+- **What is gained by asking.** With the default, a pane that never ran a program the user allowed shows nothing from such output: until the user answers, its output waits unshown, and after **Deny** its messages are ignored (6.7) and the user sees the fallback text.
 
 ### 11.3 Spoofing
 
@@ -1217,7 +1220,7 @@ This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze
 
 **Limits.** Every limit of 3.8 is in `src/protocol/limits.ts`, at the minimums of the table. Termpaper adds totals across a window's panes: 48 live pages, 1 GiB of blobs and 512 MiB of frozen images; each pane keeps 512 MiB of blobs and 256 MiB of frozen images of its own. Frozen images are canvas stills and content stills alike (`src/canvas/frozen-budget.ts`), counted as w × h × 4; a content still carried from another window counts at its picture's size.
 - **Live pages** are kept by `PaneLivePages` (`src/protocol/live-pages.ts`), one per pane, which the window's panes join while they have live pages. What is on screen is read as the pane renders, scrolls and resizes, at most every 250 ms, and at once when its tab or window is hidden or shown; a canvas is found by its bound cells (`boundLines`, vendor patch 18), content by its rows. Where each page's lowest line is, which takes a scan of the buffer, is kept until the buffer next changes (a write parsed, a scroll, a resize, a buffer switch). A pane in a hidden tab or a minimized window shows none of its pages. Ended content stays in the ledger while its still is made, and a canvas waiting for its first frame until the frame comes or the wait ends; either goes first past a limit, without a still.
-- **Backpressure.** The `x` rate is a token bucket per pane holding two seconds' worth (`src/protocol/x-rate.ts`). While it is empty, and while a canvas page that has not loaded holds 1024 messages or 16 MiB, the pane's stream waits: its output is not acknowledged, and Rust stops reading the PTY (`src/output-flow.ts`). Scope and part deadlines move on by the time it waited (`PaneProtocol.held`).
+- **Backpressure.** The `x` rate is a token bucket per pane holding two seconds' worth (`src/protocol/x-rate.ts`). While it is empty, while a canvas page that has not loaded holds 1024 messages or 16 MiB, and while the consent bar waits for its answer (`PaneProtocol.consentHold`), the pane's stream waits: its output is not acknowledged, and Rust stops reading the PTY at 1 MiB unacknowledged (`src/output-flow.ts`). Scope and part deadlines move on by the time it waited (`PaneProtocol.held`). A tab torn off while its pane's bar waits carries the held output to its new window, which asks again.
 
 ### B.3 Page interface
 
