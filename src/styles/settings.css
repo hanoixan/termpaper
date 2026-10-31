@@ -49,12 +49,13 @@
 .settings-close:hover { background: var(--tp-surface0); color: var(--tp-text); }
 
 /* Its scroll bar keeps out of the window's resize band (--tp-resize-inset, scroll-bar.ts): on Linux a press
-   there resizes the window, and the engine's scroll bar under it went on dragging after the release. */
+   there resizes the window, and the engine's scroll bar under it went on dragging after the release. The
+   band comes out of its right padding, so its settings keep their width. */
 .settings-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 12px;
+  padding: 8px max(0px, calc(12px - var(--tp-resize-inset, 0px))) 8px 12px;
   margin: 0 var(--tp-resize-inset, 0px) var(--tp-resize-inset, 0px) 0;
 }
 /* A control on one line with its label, and one under its label */
