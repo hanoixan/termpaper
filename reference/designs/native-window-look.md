@@ -445,3 +445,16 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
      - (b) System by default.
    - Recommendation: **(a)** for this release. The test suite and snapshots stay on today's look, and System
      gets its own checks.
+
+## Decided (2026-10-31, by the user)
+
+1. **Windows buttons:** DWM's own, with the tab strip in the same row (the spike's design). The standard title bar with the strip below is the fallback only if the hand checks fail (Snap Layouts flyout, maximized, 150 % and 200 %).
+2. **When the setting applies:** at the next start. Settings says so beside the switch, and no open window is re-decorated in place.
+3. **Windows frame colour:** the system's (dark or light by theme, accent if the user turned it on), with Mica as an option.
+4. **The strip's empty space on Windows (System mode):** a real caption (`app-region: drag`), so the system menu shows on a right-click and the system's own double-click and snapping apply. The surface scene's "no menu on empty chrome" check becomes mode-aware.
+5. **macOS first click:** it acts as well as activating (`accept_first_mouse(true)`) in System mode, if the copland spike shows panes behave.
+6. **macOS traffic lights:** AppKit lays them out (an empty `.unifiedCompact` toolbar) if its height fits the 36 px strip; otherwise `trafficLightPosition`.
+7. **Linux:** the tab strip goes directly below the native title bar (KWin's or GTK's).
+8. **The default:** today's look (Termpaper), with System opt-in. Today's look moves closer to the platform with two additions:
+   - **Window chrome colour:** a setting whose default is the platform's own chrome colour (Windows' title bar colour for the theme and accent, macOS's window background, the GTK or KDE header colour), read from the platform, not hard-coded. The user can set their own.
+   - **Rounded corners:** the window's corners are rounded to the platform's own corner radius (Windows 11's DWM rounding, macOS's window radius, the desktop's on Linux where it has one), and square where the platform's are square (Windows 10, a maximized window).
