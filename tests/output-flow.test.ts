@@ -79,6 +79,36 @@ describe('pane output', () => {
     expect(t.log).toEqual(['foreground 42', 'output 2', 'held', 'exit null', 'exit 3']);
   });
 
+  it('logs output left unacknowledged as a stall, once', () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const t = sink();
+    startOutput('s1', t.s);
+    channels[0].onmessage(new Uint8Array(10).buffer);
+    vi.advanceTimersByTime(3 * STALL_LOG_MS);
+    const stalls = warn.mock.calls.filter(([, m]) => String(m).startsWith('output stalled: session s1'));
+    expect(stalls).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it('logs no stall while the output waits on purpose, and tells Rust each second', () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    const t = sink();
+    let holding = true;
+    startOutput('s1', { ...t.s, deliberateHold: () => holding });
+    channels[0].onmessage(new Uint8Array(10).buffer);
+    vi.advanceTimersByTime(3 * STALL_LOG_MS);
+    expect(warn).not.toHaveBeenCalled();
+    const empty = invoke.mock.calls.filter(([cmd, args]) => cmd === 'ack_pty_output' && args!.bytes === 0);
+    expect(empty.length).toBeGreaterThanOrEqual(3 * STALL_LOG_MS / 1000 - 1);
+    // The hold over (the bar answered) and the output still not parsed: a stall again, timed from then.
+    holding = false;
+    vi.advanceTimersByTime(STALL_LOG_MS - 1000);
+    expect(warn).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(2000);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it('starts through a channel of the pane, and acknowledges through it', async () => {
     const t = sink();
     startOutput('s1', t.s);

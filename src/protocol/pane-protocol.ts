@@ -391,7 +391,6 @@ export class PaneProtocol implements HandlerContext {
     this.resized();
   }
 
-  /** The consent bar is shown and not yet answered. */
   /** The stream's hold, for the output stall log (output-flow.ts). */
   describeHold(): string {
     const held = this.heldSince === null ? 'no' : `${Math.round(this.clock.now() - this.heldSince)} ms`;
@@ -399,7 +398,8 @@ export class PaneProtocol implements HandlerContext {
       `unhandled ${this.unhandled.length - this.unhandledHead}`;
   }
 
-  private awaitingAnswer(): boolean {
+  /** The consent bar is shown and not yet answered: the stream waits for the user, on purpose. */
+  awaitingAnswer(): boolean {
     return this.scopes.consent === 'p' && this.prompted && !this.disposed;
   }
 

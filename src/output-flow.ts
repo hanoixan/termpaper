@@ -49,6 +49,8 @@ export interface OutputSink {
   exit(code: number | null): void;
   /** What holds the output back, for the stall log. */
   describe?(): string;
+  /** The output waits on purpose (the consent bar waits for the user): no stall. */
+  deliberateHold?(): boolean;
 }
 
 /**
@@ -72,6 +74,13 @@ export class StallWatch {
 
   constructor(now: number) {
     this.since = now;
+  }
+
+  /** The output waits on purpose: no stall, and one is timed afresh from now. */
+  held(now: number): void {
+    this.lastAcked = this.acked;
+    this.since = now;
+    this.logged = false;
   }
 
   /** Output came with nothing owed: a stall is timed from now. */
@@ -297,6 +306,13 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
   const watch = () => {
     watching = null;
     if (disposed || stall.acked === stall.received) return;
+    if (sink.deliberateHold?.()) {
+      // Rust hears from the pane each second, so it logs no stall either (stall.rs).
+      stall.held(Date.now());
+      invoke('ack_pty_output', { sessionId, epoch: channel.id, bytes: 0 }).catch(() => {});
+      watching = setTimeout(watch, 1000);
+      return;
+    }
     const ms = stall.tick(Date.now());
     if (ms !== null) {
       log.warn('output', `output stalled: session ${sessionId}: nothing acknowledged for ${Math.round(ms / 1000)} s; ` +

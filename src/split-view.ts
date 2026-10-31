@@ -467,6 +467,7 @@ export class SplitViewTree {
       output: (data) => processOutput(data),
       whenParsed: (fn) => protocol.afterFeed(fn),
       describe: () => `${protocol.describeHold()}; xterm ${describeWriteBuffer(terminal)}`,
+      deliberateHold: () => protocol.awaitingAnswer(),
       foreground: (pgid) => protocol.foregroundChanged(pgid),
       held: () => withLeaf((leaf) => this.callbacks.onLeafHeld(leaf), undefined),
       exit: (code) => withLeaf((leaf) => this.callbacks.onLeafExit(leaf, code), undefined),
