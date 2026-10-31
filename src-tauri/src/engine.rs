@@ -269,7 +269,10 @@ pub fn apply(webview: &tauri::Webview) {
     #[cfg(target_os = "linux")]
     {
         let label = webview.label().to_string();
-        if let Err(e) = webview.with_webview(|platform| linux::guard(&platform.inner())) {
+        if let Err(e) = webview.with_webview(|platform| {
+            linux::guard(&platform.inner());
+            crate::scrollbar::hold_band_presses(&platform.inner());
+        }) {
             crate::applog::log(&format!(
                 "window {label}: the engine's keys and menu were not turned off: {e}"
             ));

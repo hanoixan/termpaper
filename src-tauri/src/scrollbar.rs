@@ -10,6 +10,10 @@
 //! the page have the press too. The window manager then holds the pointer until the release, which the
 //! page never gets, so a scroll bar under the band went on dragging after it. On macOS the window
 //! resizes outside its frame: there is no band.
+//!
+//! On Linux a press in the band is also kept from the page (`hold_band_presses`): it starts the resize
+//! and goes no further, so nothing in the page (WebKit's own scroll bars, a terminal's selection) is left
+//! waiting for a release it will never get.
 
 /// What the panes' scroll bar is, from the platform. All lengths are in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
@@ -19,6 +23,9 @@ pub struct Metrics {
     pub width: f64,
     /// The width of the band inside the window's edges where a press resizes the window.
     pub inset: f64,
+    /// Where the band grows with the scale (Linux): its width at scale 1, which the frontend multiplies
+    /// by the scale it has now (the window may move to a screen of another scale).
+    pub inset_per_scale: Option<f64>,
     /// The platform's scroll bars hide while they are not used.
     pub hide: bool,
 }
@@ -27,12 +34,112 @@ pub struct Metrics {
 pub const FALLBACK: Metrics = Metrics {
     width: 12.0,
     inset: 0.0,
+    inset_per_scale: None,
     hide: false,
 };
 
 /// tauri-runtime-wry's and tao's resize border on Linux, in GTK logical pixels at scale 1.
 #[cfg(any(target_os = "linux", test))]
 const GTK_RESIZE_INSET: i32 = 5;
+
+/// The edge or corner a press resizes the window from.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeEdge {
+    North,
+    South,
+    East,
+    West,
+    NorthEast,
+    NorthWest,
+    SouthEast,
+    SouthWest,
+}
+
+/// The edge a press at (`x`, `y`) in a window `width` by `height` resizes from, `border` inside its
+/// edges, or None inside the band's inner edge. It is tauri-runtime-wry's `hit_test` (and tao's), which
+/// starts the resize, so a press is kept from the page exactly where it starts one.
+#[cfg(any(target_os = "linux", test))]
+pub fn resize_edge(width: f64, height: f64, x: f64, y: f64, border: f64) -> Option<ResizeEdge> {
+    let (left, right) = (x < border, x >= width - border);
+    let (top, bottom) = (y < border, y >= height - border);
+    match (left, right, top, bottom) {
+        (true, false, false, false) => Some(ResizeEdge::West),
+        (false, true, false, false) => Some(ResizeEdge::East),
+        (false, false, true, false) => Some(ResizeEdge::North),
+        (false, false, false, true) => Some(ResizeEdge::South),
+        (true, false, true, false) => Some(ResizeEdge::NorthWest),
+        (false, true, true, false) => Some(ResizeEdge::NorthEast),
+        (true, false, false, true) => Some(ResizeEdge::SouthWest),
+        (false, true, false, true) => Some(ResizeEdge::SouthEast),
+        _ => None,
+    }
+}
+
+/// Keeps a left press in the resize band of an undecorated, resizable, unmaximized window from the
+/// page. It starts the window's resize, as tauri-runtime-wry's handler (connected before this one, when
+/// the web view was made) and tao's (on the window, which the press no longer reaches) do, and stops
+/// there. WebKit never sees the press, so no scroll bar or selection of the page waits on its release,
+/// which the window manager takes. A press inside the band's inner edge goes on to the page as before.
+#[cfg(target_os = "linux")]
+pub fn hold_band_presses(webview: &webkit2gtk::WebView) {
+    hold_band_presses_with(webview, |surface, edge, x, y, time| {
+        surface.begin_resize_drag(edge, 1, x as i32, y as i32, time)
+    });
+}
+
+/// `hold_band_presses`, the resize started by `start` (the window, its edge, the press's root
+/// coordinates and time): a test's records it, where an offscreen window has none to start.
+#[cfg(target_os = "linux")]
+pub fn hold_band_presses_with(
+    webview: &webkit2gtk::WebView,
+    start: impl Fn(&gtk::gdk::Window, gtk::gdk::WindowEdge, f64, f64, u32) + 'static,
+) {
+    use gtk::gdk::WindowEdge;
+    use gtk::glib::Propagation;
+    use gtk::prelude::{Cast, GtkWindowExt, WidgetExt};
+    webview.connect_button_press_event(move |webview, event| {
+        if event.button() != 1 || event.event_type() != gtk::gdk::EventType::ButtonPress {
+            return Propagation::Proceed;
+        }
+        let Some(window) = webview
+            .toplevel()
+            .and_then(|w| w.downcast::<gtk::Window>().ok())
+        else {
+            return Propagation::Proceed;
+        };
+        if window.is_decorated() || !window.is_resizable() || window.is_maximized() {
+            return Propagation::Proceed;
+        }
+        let Some(surface) = window.window() else {
+            return Propagation::Proceed;
+        };
+        let (root_x, root_y) = event.root();
+        let (at_x, at_y) = surface.position();
+        let edge = resize_edge(
+            f64::from(surface.width()),
+            f64::from(surface.height()),
+            root_x - f64::from(at_x),
+            root_y - f64::from(at_y),
+            gtk_inset(surface.scale_factor()),
+        );
+        let Some(edge) = edge else {
+            return Propagation::Proceed;
+        };
+        let edge = match edge {
+            ResizeEdge::North => WindowEdge::North,
+            ResizeEdge::South => WindowEdge::South,
+            ResizeEdge::East => WindowEdge::East,
+            ResizeEdge::West => WindowEdge::West,
+            ResizeEdge::NorthEast => WindowEdge::NorthEast,
+            ResizeEdge::NorthWest => WindowEdge::NorthWest,
+            ResizeEdge::SouthEast => WindowEdge::SouthEast,
+            ResizeEdge::SouthWest => WindowEdge::SouthWest,
+        };
+        start(&surface, edge, root_x, root_y, event.time());
+        Propagation::Stop
+    });
+}
 
 /// A length of `device` pixels at `scale` device pixels to the CSS pixel, or None for none (a metric
 /// the system does not have).
@@ -103,6 +210,7 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
     Metrics {
         width: metric(SM_CXVSCROLL).unwrap_or(FALLBACK.width),
         inset: metric(SM_CXFRAME).unwrap_or(FALLBACK.inset),
+        inset_per_scale: None,
         hide: hides((read == 0).then_some(data)),
     }
 }
@@ -135,6 +243,7 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
             FALLBACK.width
         },
         inset: gtk_inset(scale),
+        inset_per_scale: Some(f64::from(GTK_RESIZE_INSET)),
         hide,
     }
 }
@@ -159,6 +268,7 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
     Metrics {
         width: if width > 0.0 { width } else { FALLBACK.width },
         inset: 0.0,
+        inset_per_scale: None,
         hide: NSScroller::preferredScrollerStyle(mtm) == NSScrollerStyle::Overlay,
     }
 }
@@ -180,6 +290,30 @@ mod tests {
         assert!(hides(None));
         assert!(hides(Some(1)));
         assert!(!hides(Some(0)));
+    }
+
+    #[test]
+    fn a_press_in_the_band_resizes_from_its_edge_and_one_inside_it_does_not() {
+        let at = |x, y| resize_edge(800.0, 600.0, x, y, 5.0);
+        // The band's inner edge: 795 is in it (tauri-runtime-wry's `cx >= right - border`), 794.9 is not.
+        assert_eq!(at(795.0, 300.0), Some(ResizeEdge::East));
+        assert_eq!(at(794.9, 300.0), None);
+        assert_eq!(at(799.0, 300.0), Some(ResizeEdge::East));
+        assert_eq!(at(4.9, 300.0), Some(ResizeEdge::West));
+        assert_eq!(at(5.0, 300.0), None);
+        assert_eq!(at(400.0, 0.0), Some(ResizeEdge::North));
+        assert_eq!(at(400.0, 595.0), Some(ResizeEdge::South));
+        assert_eq!(at(797.0, 598.0), Some(ResizeEdge::SouthEast));
+        assert_eq!(at(1.0, 1.0), Some(ResizeEdge::NorthWest));
+        assert_eq!(at(799.0, 2.0), Some(ResizeEdge::NorthEast));
+        assert_eq!(at(2.0, 599.0), Some(ResizeEdge::SouthWest));
+        assert_eq!(at(400.0, 300.0), None);
+        // At scale 2 the band is 10 logical px.
+        assert_eq!(
+            resize_edge(800.0, 600.0, 791.0, 300.0, gtk_inset(2)),
+            Some(ResizeEdge::East)
+        );
+        assert_eq!(resize_edge(800.0, 600.0, 789.0, 300.0, gtk_inset(2)), None);
     }
 
     #[test]

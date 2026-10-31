@@ -26,7 +26,7 @@ mod frontend_log;
 mod image;
 mod input;
 mod pty;
-mod scrollbar;
+pub mod scrollbar;
 mod self_test;
 mod session;
 #[cfg(any(target_os = "linux", all(unix, test)))]
