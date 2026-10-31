@@ -622,6 +622,57 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     expect(t.order).toEqual(['end:1:lapsed']);
   });
 
+  it('keeps a handshake answered at once live through the foreground changes queued before it (A exits, the shell, then B)', async () => {
+    const t = heldPane();
+    t.p.foregroundChanged(5); // program A
+    t.p.feed(out('sc;k=AAAAAA')); // A raises the bar
+    t.p.feed(enc('A output'));
+    t.p.foregroundChanged(1); // A exits: the shell
+    t.p.feed(enc('$ b'));
+    t.p.foregroundChanged(6); // program B
+    t.p.feed(out('sc;k=BBBBBB;h'));
+    expect(t.replies()).toEqual(['sr;k=BBBBBB;s=1;cs=p']);
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
+    t.p.feed(out('c;k=1;i=0;h=2:PGI+'));
+    t.p.setConsent('y');
+    await settle();
+    expect(t.order).toEqual(['text:"A output"', 'text:"$ b"', 'c:1']);
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=y$/)]);
+    t.p.foregroundChanged(1); // B exits
+    expect(t.order[t.order.length - 1]).toBe('end:1:lapsed');
+  });
+
+  it('answers no hb for a scope opened at once whose program leaves the foreground after its sc', () => {
+    const t = heldPane();
+    t.p.foregroundChanged(5);
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.foregroundChanged(1);
+    t.p.foregroundChanged(6);
+    t.p.feed(out('sc;k=BBBBBB;h'));
+    t.replies();
+    t.p.foregroundChanged(1); // B exits while the bar waits
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([]);
+  });
+
+  it('expires no scope or part ahead of the held output when a handshake sc is answered at once', async () => {
+    const t = pane('y');
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.setAlwaysAllow(false);
+    t.p.feed(out('c;k=1;i=0;h=2;p:PGI+'));
+    t.clock.advance(120000);
+    t.p.feed(out('sc;k=BBBBBB;h')); // answered at once, while the first part waits
+    t.p.feed(out('c;k=1;i=0;q:aGk8L2I+'));
+    t.p.setConsent('y');
+    await settle();
+    expect(r.seen.map((m) => m.data)).toEqual(['<b>hi</b>']);
+  });
+
   it('answers an hb queued before the bar rose as the stream reaches it, not on the answer', async () => {
     const t = pane('y');
     const r = recorder(['x:i']);

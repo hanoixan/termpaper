@@ -196,9 +196,11 @@ export class ScopeRegistry {
     for (const scope of [...this.byShort.values()]) if (scope.deadline <= now) this.end(scope, 'lapsed');
   }
 
-  setForeground(pgid: number): void {
+  /** `ahead`: scopes opened ahead of this change's place in the stream, which it does not concern. */
+  setForeground(pgid: number, ahead?: ReadonlySet<Scope>): void {
     this.foreground = pgid;
     for (const scope of [...this.byShort.values()]) {
+      if (ahead?.has(scope)) continue;
       if (scope.foreground !== null && scope.foreground !== pgid) this.end(scope, 'lapsed');
     }
   }
