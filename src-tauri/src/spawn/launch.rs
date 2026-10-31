@@ -186,9 +186,16 @@ PROMPT_COMMAND="__termpaper_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
 /// ZDOTDIR, so a default it sets did nothing; asked of `TERMPAPER_ZSH`, the pane's zsh, reading no
 /// other file), else home. A plain pane's zsh is then left with the user's ZDOTDIR, so the
 /// system's and the user's other files (history, `.zcompdump`) are as they would have been, and
-/// zsh's new-user check is made again there; a `-w`/`-W` pane's command (in `TERMPAPER_RUN`) goes
-/// on to `ZSH_RC` here. The hook is added again at the first prompt (`sched`) if the user's
-/// `.zshrc` set `precmd_functions` afresh.
+/// zsh's new-user check is made again there, before the user's `.zshenv` as zsh makes it; a
+/// `-w`/`-W` pane's command (in `TERMPAPER_RUN`) goes on to `ZSH_RC` here. The hook is added again
+/// at the first prompt (`sched`) if the user's `.zshrc` set `precmd_functions` afresh. What
+/// `/etc/zshenv` prints is not the answer (it follows a mark). The probe's limits: it runs
+/// `/etc/zshenv` a second time, side effects and all; one that leaves stdout open in a background
+/// process holds the pane at startup; an answer `/etc/zshenv` gives only to an interactive zsh or a
+/// terminal, or that a guard it exported stops, is empty (home, as before the probe); variables it
+/// derives from ZDOTDIR keep Termpaper's folder; the ZDOTDIR found stays exported; and a relative
+/// `TERMPAPER_ZSH` is looked up in the pane's PATH. A probe made by Rust, with a timeout and cached
+/// per shell, would close these (backlog).
 pub const ZSH_ENV: &str = r#"# Termpaper: the shell of a pane. It reads the user's .zshenv and reports its folder at every prompt
 # (OSC 7). A plain pane's zsh then reads the user's other files; a `termpaper -w` / `-W` pane's reads
 # the .zshrc here (which reads the user's).
@@ -196,13 +203,21 @@ __termpaper_zdotdir=$ZDOTDIR
 if [[ -n ${TERMPAPER_ZDOTDIR+x} ]]; then
   ZDOTDIR="$TERMPAPER_ZDOTDIR"
 else
-  # /etc/zshenv ran with ZDOTDIR here: the one it gives is asked of a zsh that reads no other file.
-  ZDOTDIR=$(unset ZDOTDIR; command "${TERMPAPER_ZSH:-zsh}" -f -c 'print -rn -- "${ZDOTDIR-}"' </dev/null 2>/dev/null)
+  # /etc/zshenv ran with ZDOTDIR here: the one it gives is asked of a zsh that reads no other file. The
+  # answer follows a mark, so what /etc/zshenv itself prints is not taken for it.
+  __termpaper_q=$(unset ZDOTDIR; command "${TERMPAPER_ZSH:-zsh}" -f -c 'print -rn -- "termpaper-zdotdir:${ZDOTDIR-}"' </dev/null 2>/dev/null)
+  if [[ $__termpaper_q == *'termpaper-zdotdir:'* ]]; then ZDOTDIR=${__termpaper_q##*'termpaper-zdotdir:'}; else ZDOTDIR=; fi
+  unset __termpaper_q
   if [[ -z $ZDOTDIR ]]; then
     if [[ -n ${TERMPAPER_RUN+x} ]]; then ZDOTDIR="$HOME"; else unset ZDOTDIR; fi
   fi
 fi
 unset TERMPAPER_ZSH
+# zsh's new-user check (zsh-newuser-install) found this folder's files: a plain pane's is made again in the
+# user's, where zsh makes it, before the user's .zshenv.
+if [[ -z ${TERMPAPER_RUN+x} ]] && [[ -o interactive ]] && (( EUID )); then
+  zmodload zsh/newuser 2>/dev/null && zmodload -u zsh/newuser 2>/dev/null
+fi
 [[ -f "${ZDOTDIR:-$HOME}/.zshenv" ]] && . "${ZDOTDIR:-$HOME}/.zshenv"
 if [[ -o interactive ]]; then
   # The folder as file://host/path, % and spaces percent-encoded; the status is left as it was.
@@ -215,6 +230,7 @@ if [[ -o interactive ]]; then
   precmd_functions+=(__termpaper_cwd)
   # At the first prompt, after the user's .zshrc: the hook again if that set precmd_functions afresh.
   __termpaper_rehook() {
+    emulate -L zsh
     (( ${precmd_functions[(Ie)__termpaper_cwd]} )) && return
     precmd_functions+=(__termpaper_cwd)
     __termpaper_cwd
@@ -226,8 +242,6 @@ if [[ -n ${TERMPAPER_RUN+x} ]]; then
   ZDOTDIR="$__termpaper_zdotdir"
 else
   unset TERMPAPER_ZDOTDIR __termpaper_zdotdir
-  # zsh's new-user check (zsh-newuser-install) found this folder's files: made again in the user's.
-  [[ -o interactive ]] && (( EUID )) && zmodload zsh/newuser 2>/dev/null && zmodload -u zsh/newuser 2>/dev/null
 fi
 "#;
 
@@ -703,6 +717,9 @@ mod tests {
             .find(r#"command "${TERMPAPER_ZSH:-zsh}" -f -c"#)
             .unwrap();
         assert!(asked < users, "{ZSH_ENV}");
+        assert!(ZSH_ENV.contains(r#""termpaper-zdotdir:${ZDOTDIR-}""#));
+        // zsh's new-user check, as zsh makes it: before the user's .zshenv.
+        assert!(ZSH_ENV.find("zmodload zsh/newuser").unwrap() < users, "{ZSH_ENV}");
         // A plain pane's zsh is left with the user's ZDOTDIR; a -w pane's goes on to the .zshrc here.
         assert!(ZSH_ENV.contains("unset ZDOTDIR"));
         assert!(ZSH_ENV.contains(r#"ZDOTDIR="$__termpaper_zdotdir""#));

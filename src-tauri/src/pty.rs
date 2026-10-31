@@ -1639,8 +1639,8 @@ mod zsh_cwd_report_tests {
     /// A ZDOTDIR given by the system's `/etc/zshenv` as a default (`${ZDOTDIR:-...}`), which did
     /// nothing in the pane's zsh (its ZDOTDIR was Termpaper's), is found and used. /etc/zshenv is
     /// not the test's to change, so the zsh asked for it (`TERMPAPER_ZSH`) is a stand-in that gives
-    /// that default as /etc/zshenv would; the pane's own run of /etc/zshenv is the default doing
-    /// nothing, as it would.
+    /// that default as /etc/zshenv would, after a line on stdout that is not the answer; the pane's
+    /// own run of /etc/zshenv is the default doing nothing, as it would.
     #[test]
     fn a_zdotdir_from_etc_zshenv_is_where_the_users_files_are_read() {
         let Some(zsh) = zsh() else {
@@ -1655,7 +1655,7 @@ mod zsh_cwd_report_tests {
         std::fs::write(
             &probe,
             format!(
-                "#!/bin/sh\n[ \"$1\" = -f ] && export ZDOTDIR=\"${{ZDOTDIR:-$HOME/.config/zsh}}\"\nexec '{zsh}' \"$@\"\n"
+                "#!/bin/sh\n[ \"$1\" = -f ] && echo 'a notice from /etc/zshenv' && export ZDOTDIR=\"${{ZDOTDIR:-$HOME/.config/zsh}}\"\nexec '{zsh}' \"$@\"\n"
             ),
         )
         .unwrap();
