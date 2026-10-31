@@ -159,3 +159,30 @@ describe('OscParser: hostile OSC numbers', () => {
     }
   });
 });
+
+describe('OscParser.pending: the bytes held between reads, for a new parser to carry on from', () => {
+  const e = (s: string) => new TextEncoder().encode(s);
+  const carried = (first: string, rest: string) => {
+    const a = new OscParser();
+    a.parse(e(first));
+    const b = new OscParser();
+    return [...b.parse(a.pending()), ...b.parse(e(rest))];
+  };
+
+  it('is empty in ground', () => {
+    const a = new OscParser();
+    a.parse(e('text'));
+    expect(a.pending()).toHaveLength(0);
+  });
+
+  it('carries a message split across reads, an ESC, and an OSC number', () => {
+    expect(carried('\x1b]1338;c;k=AAAAAA', ';i=0\x07after')).toEqual([{ kind: 'osc', content: 'c;k=AAAAAA;i=0' }, { kind: 'data', data: e('after') }]);
+    expect(carried('\x1b]1338;hb;k=1\x1b', '\\after')).toEqual([{ kind: 'osc', content: 'hb;k=1' }, { kind: 'data', data: e('after') }]);
+    expect(carried('\x1b]13', '38;hb\x07')).toEqual([{ kind: 'osc', content: 'hb' }]);
+    expect(carried('\x1b', '[1m')).toEqual([{ kind: 'data', data: e('\x1b[1m') }]);
+  });
+
+  it('carries a body being dropped as one: its tail is never shown', () => {
+    expect(carried(`\x1b]1338;${'x'.repeat(70000)}`, 'tail\x07after')).toEqual([{ kind: 'data', data: e('after') }]);
+  });
+});

@@ -126,12 +126,13 @@ export class PaneProtocol implements HandlerContext {
   /** Settles when the user answers the consent bar, or the pane is disposed (consentHold). */
   private answer: { settled: Promise<void>; settle: () => void } | null = null;
   /**
-   * What was fed and not yet handled, in stream order: a segment leaves once its step has settled.
-   * A pane carried to another window takes it along (heldOutput).
+   * What was fed and not yet handled, in stream order, from `unhandledHead`: an entry leaves once its step
+   * has settled. A pane carried to another window takes it along (heldOutput).
    */
-  private unhandled: ParsedSegment[] = [];
-  /** The handshake sc at the head of `unhandled` was handled, and raised the consent bar: not carried. */
-  private handledHead: ParsedSegment | null = null;
+  private unhandled: Unhandled[] = [];
+  private unhandledHead = 0;
+  /** The sc at the head of `unhandled` was handled, and raised the consent bar (consentHold). */
+  private raisedBy: { segment: ParsedSegment; handshake: boolean } | null = null;
   /** `x` from programs, by messages and by bytes (RFC 3.8). */
   private readonly xMessages: TokenBucket;
   private readonly xBytes: TokenBucket;
@@ -168,23 +169,73 @@ export class PaneProtocol implements HandlerContext {
       segments = [{ kind: 'data', data: bytes.slice() }];
     }
     for (const segment of segments) {
-      this.unhandled.push(segment);
-      this.enqueue(() => {
-        const done = () => {
-          if (this.handledHead === this.unhandled[0]) this.handledHead = null;
-          this.unhandled.shift();
-        };
-        let pending: Promise<void> | void;
-        try {
-          pending = this.segment(segment);
-        } catch (err) {
-          done();
-          throw err;
-        }
-        if (!pending) return done();
-        return pending.finally(done);
-      });
+      // While the consent bar waits, mq and hb are answered as they arrive (RFC 6.7): the program is
+      // there to read the reply now, and may be gone, its reader the shell's, by the time the user answers.
+      if (segment.kind === 'osc' && this.awaitingAnswer() && this.answerAtOnce(segment.content)) continue;
+      this.inOrder(segment, () => this.segment(segment));
     }
+  }
+
+  /** Runs `step` in stream order, keeping `entry` in `unhandled` until it has settled. */
+  private inOrder(entry: Unhandled, step: () => Promise<void> | void): void {
+    this.unhandled.push(entry);
+    this.enqueue(() => {
+      const done = () => {
+        if (this.raisedBy?.segment === this.unhandled[this.unhandledHead]) this.raisedBy = null;
+        this.unhandledHead++;
+        // Compacted now and then, so a long queue is released in linear time.
+        if (this.unhandledHead > 1024 && this.unhandledHead * 2 > this.unhandled.length) {
+          this.unhandled.splice(0, this.unhandledHead);
+          this.unhandledHead = 0;
+        }
+      };
+      let pending: Promise<void> | void;
+      try {
+        pending = step();
+      } catch (err) {
+        done();
+        throw err;
+      }
+      if (!pending) return done();
+      return pending.finally(done);
+    });
+  }
+
+  /** An mq or hb, answered ahead of the held stream; true if `body` was one (and is not to be queued). */
+  private answerAtOnce(body: string): boolean {
+    if (!body.startsWith('mq') && !body.startsWith('hb')) return false;
+    const msg = parseBody(body);
+    if (!msg || (msg.cmd !== 'mq' && msg.cmd !== 'hb')) return false;
+    if (msg.cmd === 'mq') {
+      this.metadataQuery(msg);
+      return true;
+    }
+    const k = text(msg.keys.get('k'));
+    if (k === undefined) return true;
+    // A scope the held output ends before the hb (its sc;x, or its program gone from the foreground) has
+    // no program left to hear a reply: whatever reads stdin now would get it, so none is sent.
+    const scope = this.scopes.find(k);
+    if (scope?.handshake && this.endedInQueue(scope)) return true;
+    this.heartbeat(k, this.clock.now());
+    return true;
+  }
+
+  /**
+   * Whether the held output ends `scope` (its sc;x, its key opened again, or a new foreground process
+   * group), looking from `skip` entries past the head.
+   */
+  private endedInQueue(scope: Scope, skip = 0): boolean {
+    for (let i = this.unhandledHead + skip; i < this.unhandled.length; i++) {
+      const entry = this.unhandled[i]!; // i < length
+      if (entry === this.raisedBy?.segment) continue;
+      if (entry.kind === 'foreground') {
+        if (scope.foreground !== null && entry.pgid !== scope.foreground) return true;
+      } else if (entry.kind === 'osc' && entry.content.startsWith('sc')) {
+        const msg = parseBody(entry.content);
+        if (msg?.cmd === 'sc' && text(msg.keys.get('k')) === scope.key) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -195,11 +246,16 @@ export class PaneProtocol implements HandlerContext {
   heldOutput(): Uint8Array | null {
     const parts: Uint8Array[] = [];
     const encoder = new TextEncoder();
-    for (const segment of this.unhandled) {
+    for (let i = this.unhandledHead; i < this.unhandled.length; i++) {
+      const entry = this.unhandled[i]!; // i < length
       // A handshake sc already answered: the new pane answers the program's later messages as lapsed (RFC 6.5).
-      if (segment === this.handledHead) continue;
-      parts.push(segment.kind === 'data' ? segment.data : encoder.encode(`\x1b]1338;${segment.content}\x07`));
+      if (entry === this.raisedBy?.segment && this.raisedBy.handshake) continue;
+      // The new window's session reports its own foreground.
+      if (entry.kind === 'foreground') continue;
+      parts.push(entry.kind === 'data' ? entry.data : encoder.encode(`\x1b]1338;${entry.content}\x07`));
     }
+    // A message still arriving, its start in the parser: the new pane's parser carries on from it.
+    parts.push(this.parser.pending());
     const length = parts.reduce((n, part) => n + part.length, 0);
     if (length === 0) return null;
     const bytes = new Uint8Array(length);
@@ -312,9 +368,19 @@ export class PaneProtocol implements HandlerContext {
     remove?.();
   }
 
+  /**
+   * A new foreground process group, at its place in the stream: output before it that is still held (the
+   * consent bar, backpressure) is handled first, so a program that exits or stops meanwhile still has its
+   * scope for it.
+   */
   foregroundChanged(pgid: number): void {
-    this.scopes.setForeground(pgid);
-    this.schedule();
+    const apply = () => {
+      if (this.disposed) return;
+      this.scopes.setForeground(pgid);
+      this.schedule();
+    };
+    if (this.chain) this.inOrder({ kind: 'foreground', pgid }, apply);
+    else apply();
   }
 
   processExited(): void {
@@ -513,10 +579,13 @@ export class PaneProtocol implements HandlerContext {
       if (this.io.atStream) this.io.atStream(() => this.scopes.arm(scope));
       else this.scopes.arm(scope);
     }
-    if (handshake && result.kind !== 'malformed') this.handshakeReply(k, result, token);
+    // An sc released from the hold whose program has gone since (output after it ends its scope) is not
+    // answered: whatever reads stdin now would get the reply.
+    const gone = result.kind === 'opened' && handshake && this.endedInQueue(result.scope, 1);
+    if (handshake && result.kind !== 'malformed' && !gone) this.handshakeReply(k, result, token);
     if (!raises || !this.awaitingAnswer()) return;
     // Handled as ever (the scope opened, a handshake answered cs=p); what follows waits for the answer.
-    if (handshake && segment) this.handledHead = segment;
+    if (segment) this.raisedBy = { segment, handshake };
     return this.consentHold();
   }
 
@@ -598,6 +667,9 @@ export class PaneProtocol implements HandlerContext {
     }, Math.max(0, at - this.clock.now()));
   }
 }
+
+/** What `unhandled` holds: output, and the foreground changes that came among it. */
+type Unhandled = ParsedSegment | { kind: 'foreground'; pgid: number };
 
 /** x and e are dispatched by their item key: exactly one of i or v. */
 function dispatchKey(msg: Message): string {
