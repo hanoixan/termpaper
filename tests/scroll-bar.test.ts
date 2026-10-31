@@ -65,14 +65,14 @@ describe('the resize band', () => {
     expect(resizeInset()).toBe(5);
     const changed = vi.fn();
     const stop = watchScale(changed);
-    expect(lists.at(-1)!.query).toBe('(resolution: 1dppx)');
+    expect(lists[lists.length - 1].query).toBe('(resolution: 1dppx)');
     scale(2);
     expect(changed).toHaveBeenCalledTimes(1);
     expect(resizeInset()).toBe(10);
     expect(scrollBarLook({}).inset).toBe(10);
     expect(document.documentElement.style.getPropertyValue('--tp-resize-inset')).toBe('10px');
     // Watched again at the new resolution: back to 1 is told too.
-    expect(lists.at(-1)!.query).toBe('(resolution: 2dppx)');
+    expect(lists[lists.length - 1].query).toBe('(resolution: 2dppx)');
     scale(1);
     expect(changed).toHaveBeenCalledTimes(2);
     expect(resizeInset()).toBe(5);
