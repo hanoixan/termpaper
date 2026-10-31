@@ -1423,6 +1423,7 @@ mod zsh_cwd_report_tests {
             if root.is_dir() {
                 std::fs::remove_dir_all(&root).unwrap();
             }
+            std::fs::create_dir_all(&root).unwrap();
             let zdotdir = crate::spawn::launch::install_scripts(&root.join("shell"))
                 .unwrap()
                 .zdotdir;
