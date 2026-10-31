@@ -6,6 +6,11 @@
 //! with its index; a post that fails waits in `RETRIES` and is posted again, after the messages before
 //! it, until it goes. Messages that go meanwhile wait in the window for it, in order. A message is given
 //! up only when the app is exiting, or after `GIVE_UP` (a main thread stopped that long).
+//!
+//! Only Windows' posts fail this way. Elsewhere (tao's event loop on GTK and AppKit) a post fails only
+//! once the loop has closed, so `intercept` leaves the message to Tauri, which fetches large ones as
+//! binary rather than evaluating them as base64. Tauri's end-of-channel mark does not come through
+//! `intercept`: if its post fails, the window keeps that channel's callback.
 
 use base64::Engine;
 use std::collections::VecDeque;
@@ -85,13 +90,17 @@ pub fn script(callback: CallbackFn, index: usize, body: &InvokeResponseBody) -> 
     )
 }
 
-/// The app's channel interceptor: posts the message itself, again until it goes (see the module).
+/// The app's channel interceptor: on Windows, posts the message itself, again until it goes; elsewhere
+/// false, for Tauri to send it (see the module).
 pub fn intercept<R: tauri::Runtime>(
     webview: &tauri::Webview<R>,
     callback: CallbackFn,
     index: usize,
     body: &InvokeResponseBody,
 ) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
     let (webview, script) = (webview.clone(), script(callback, index, body));
     post(
         callback.0,

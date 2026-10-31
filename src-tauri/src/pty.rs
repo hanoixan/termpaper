@@ -630,7 +630,8 @@ pub fn channel_emitter(
     channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
 ) -> crate::session::Emit {
     std::sync::Arc::new(move |out| {
-        // It never fails: the app's channel interceptor posts each message until it goes (channel_post).
+        // It never fails: on Windows the app's channel interceptor posts each message until it goes, and
+        // elsewhere a post fails only once the event loop has closed (channel_post).
         let _ = channel.send(channel_message(out));
     })
 }
