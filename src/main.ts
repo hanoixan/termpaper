@@ -20,8 +20,11 @@ import { configureWindows } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
 import { log, warnWith } from './log';
 import { spawnTokenToRun } from './spawn-token';
-import { scrollBarLook, setPlatformScrollBar, watchScale } from './scroll-bar';
+import { bandFollowsMaximized, scrollBarLook, setPlatformScrollBar, setWindowMaximized, watchScale } from './scroll-bar';
 import type { PlatformScrollBar } from './scroll-bar';
+
+/** How long after a window resize its maximized state is asked (once the resize has settled). */
+const MAXIMIZED_ASK_MS = 150;
 
 /** The page's session storage, if it may be used (it survives a reload of this window). */
 function pageStorage(): Storage | null {
@@ -123,10 +126,11 @@ async function main() {
 
   // The resize band follows the window's scale (on Linux it grows with GTK's): a move to a screen of
   // another scale places every pane's scroll bar out of it again.
-  watchScale(() => {
+  const placeScrollBars = () => {
     const look = scrollBarLook(getSettings());
     tabManager.forEachTerminal((_, leaf) => leaf.scrollBar.apply(look));
-  });
+  };
+  watchScale(placeScrollBars);
 
   // Wire sprocket button. Its press takes no keyboard: the panel takes it as it opens (Esc closes it there),
   // and what had it before gets it back when the panel closes.
@@ -139,6 +143,25 @@ async function main() {
 
   // Window controls
   const win = getCurrentWindow();
+
+  // A maximized window has no resize band: its scroll bars go to the screen's edge (scroll-bar.ts). Asked
+  // once a resize has settled, where the platform has a band at all.
+  if (bandFollowsMaximized()) {
+    let asking: ReturnType<typeof setTimeout> | null = null;
+    const askMaximized = () => {
+      invoke<boolean>('window_is_maximized')
+        .then((on) => { if (setWindowMaximized(on)) placeScrollBars(); })
+        .catch(warnWith('window', 'window_is_maximized failed:'));
+    };
+    askMaximized();
+    win.onResized(() => {
+      if (asking !== null) clearTimeout(asking);
+      asking = setTimeout(() => {
+        asking = null;
+        askMaximized();
+      }, MAXIMIZED_ASK_MS);
+    }).catch(warnWith('window', 'Could not watch the window size:'));
+  }
 
   // Through Termpaper's commands, not the window's: on macOS Tauri's own take the keyboard (window_is_maximized in lib.rs).
   const toggleMaximized = async () => {

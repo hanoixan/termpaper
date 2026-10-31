@@ -84,9 +84,34 @@ export function setPlatformScrollBar(metrics: Partial<PlatformScrollBar> | undef
  * @internal Exported for its tests.
  */
 export function resizeInset(): number {
+  if (maximized) return 0;
+  return platformInset();
+}
+
+/** The band the platform has while the window is not maximized: `resizeInset`'s, maximized or not. */
+function platformInset(): number {
   const perScale = platform.insetPerScale;
   if (typeof perScale !== 'number') return Math.ceil(platform.inset);
   return Math.ceil(perScale * Math.max(1, Math.round(window.devicePixelRatio || 1)));
+}
+
+/**
+ * The window is maximized: it has no band then (neither Tauri's resize window on Windows nor its press
+ * handler on Linux resizes a maximized window), so the scroll bars go to the screen's edge.
+ */
+let maximized = false;
+
+/** Whether the window's maximized state matters here: only where the platform has a band. */
+export function bandFollowsMaximized(): boolean {
+  return platformInset() > 0;
+}
+
+/** Say whether the window is maximized; true if that changed the band (the scroll bars then go again). */
+export function setWindowMaximized(on: boolean): boolean {
+  if (on === maximized) return false;
+  maximized = on;
+  showResizeInset();
+  return true;
 }
 
 /** The band as `--tp-resize-inset`, which the Settings panel's scroll bar keeps out of (settings.css). */

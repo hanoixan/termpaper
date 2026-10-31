@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Terminal } from '@xterm/xterm';
 import {
-  clampWidth, LEAVE_MS, lineForDrag, PaneScrollBar, platformScrollBar, resizeInset, SCROLL_LINGER_MS, ScrollBarState, scrollBarLook,
-  setPlatformScrollBar, thumbGeometry, trackInsets, watchScale,
+  bandFollowsMaximized, clampWidth, LEAVE_MS, lineForDrag, PaneScrollBar, platformScrollBar, resizeInset, SCROLL_LINGER_MS, ScrollBarState, scrollBarLook,
+  setPlatformScrollBar, setWindowMaximized, thumbGeometry, trackInsets, watchScale,
 } from '../src/scroll-bar';
 
 describe('the scroll bar width', () => {
@@ -57,6 +57,22 @@ describe('the resize band', () => {
     setPlatformScrollBar({ width: 17, inset: 4, insetPerScale: null, hide: true });
     scale(2);
     expect(resizeInset()).toBe(4);
+  });
+
+  it('is none while the window is maximized (nothing resizes it then)', () => {
+    scale(1);
+    setPlatformScrollBar({ width: 16, inset: 5, insetPerScale: 5, hide: true });
+    expect(bandFollowsMaximized()).toBe(true);
+    expect(setWindowMaximized(true)).toBe(true);
+    expect(resizeInset()).toBe(0);
+    expect(scrollBarLook({}).inset).toBe(0);
+    expect(document.documentElement.style.getPropertyValue('--tp-resize-inset')).toBe('0px');
+    expect(bandFollowsMaximized()).toBe(true);
+    expect(setWindowMaximized(true)).toBe(false);
+    expect(setWindowMaximized(false)).toBe(true);
+    expect(resizeInset()).toBe(5);
+    setPlatformScrollBar({ width: 15, inset: 0, insetPerScale: null, hide: false });
+    expect(bandFollowsMaximized()).toBe(false);
   });
 
   it('follows the window to a screen of another scale (Linux), and says so', () => {

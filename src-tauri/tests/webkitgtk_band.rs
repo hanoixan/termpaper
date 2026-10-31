@@ -1,11 +1,13 @@
 //! Linux: a left press in an undecorated window's resize band starts the resize and never reaches the
 //! page (`scrollbar::hold_band_presses`), so WebKit and the page are not left waiting for the release
 //! the window manager takes. A WebKitGTK view fills an undecorated GtkOffscreenWindow, with a handler
-//! connected first that stands for tauri-runtime-wry's (it must still see the press), then
-//! Termpaper's, its resize recorded (an offscreen window has none to start). Real GDK button events go
-//! through GTK's own dispatch (`gtk_main_do_event`): a press in the band (the right edge, a corner)
-//! starts the resize and the page hears nothing; a press just inside the band's inner edge, and one in
-//! the middle, reach the page and start none.
+//! connected first that stands for tauri-runtime-wry's, which starts the resize (it is recorded: an
+//! offscreen window has none to start), then Termpaper's. Real GDK button events go through GTK's own
+//! dispatch (`gtk_main_do_event`):
+//! - a press in the band (the right edge, a corner) reaches tauri's handler and the page hears nothing;
+//! - the double and triple presses GDK makes of a double or triple click in the band reach neither
+//!   (tauri's would start the resize again, and WebKit would take them for a double click);
+//! - a press just inside the band's inner edge, and one in the middle, single or double, reach both.
 //!
 //! Nothing is shown on the desktop and nothing takes the focus. It needs a display for GTK (WSLg in
 //! WSL); with none it says SKIPPED and passes, unless TERMPAPER_REQUIRE_DISPLAY=1 (scripts/ci-wsl.sh
@@ -61,8 +63,10 @@ mod checks {
         done()
     }
 
-    /// A left click at (x, y) of the view's own window, its root coordinates the window's place plus those.
-    fn click(view: &WebView, top: &gdk::Window, x: f64, y: f64) {
+    /// A left click at (x, y) of the view's own window, its root coordinates the window's place plus
+    /// those: as GDK delivers the `clicks`-th click of a run, the press (and for a second or third, the
+    /// double or triple press GDK makes after it), then the release.
+    fn click(view: &WebView, top: &gdk::Window, x: f64, y: f64, clicks: u32) {
         let window = view.window().expect("the view is realized");
         let (at_x, at_y) = top.position();
         let pointer = window
@@ -70,7 +74,14 @@ mod checks {
             .default_seat()
             .and_then(|s| s.pointer())
             .expect("a pointer device");
-        for ty in [gdk::EventType::ButtonPress, gdk::EventType::ButtonRelease] {
+        let mut types = vec![gdk::EventType::ButtonPress];
+        match clicks {
+            2 => types.push(gdk::EventType::DoubleButtonPress),
+            3 => types.push(gdk::EventType::TripleButtonPress),
+            _ => {}
+        }
+        types.push(gdk::EventType::ButtonRelease);
+        for ty in types {
             let mut event = gdk::Event::new(ty);
             unsafe {
                 let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
@@ -120,18 +131,14 @@ mod checks {
         window.set_resizable(true);
         window.set_default_size(WIDTH, HEIGHT);
         let view = WebView::new();
-        // tauri-runtime-wry's handler, connected when the view is made: it must still see every press.
-        let first: Rc<RefCell<Vec<f64>>> = Rc::default();
+        // tauri-runtime-wry's handler, connected when the view is made: each press it sees, by type.
+        let first: Rc<RefCell<Vec<gdk::EventType>>> = Rc::default();
         let seen = first.clone();
         view.connect_button_press_event(move |_, e| {
-            seen.borrow_mut().push(e.position().0);
+            seen.borrow_mut().push(e.event_type());
             gtk::glib::Propagation::Proceed
         });
-        let resizes: Rc<RefCell<Vec<gdk::WindowEdge>>> = Rc::default();
-        let started = resizes.clone();
-        termpaper_lib::scrollbar::hold_band_presses_with(&view, move |_, edge, _, _, _| {
-            started.borrow_mut().push(edge)
-        });
+        termpaper_lib::scrollbar::hold_band_presses(&view);
         window.add(&view);
         window.show_all();
         let loaded = Rc::new(std::cell::Cell::new(false));
@@ -150,65 +157,103 @@ mod checks {
         let height = f64::from(top.height());
 
         let mut report = Report { failed: 0 };
-        let mut press = |name: &str, x: f64, y: f64, want: Option<gdk::WindowEdge>| {
+        use gdk::EventType::{ButtonPress, DoubleButtonPress, TripleButtonPress};
+        let mut press = |name: &str, x: f64, y: f64, clicks: u32, held: bool| {
             let before = heard(&view).len();
-            let firsts = first.borrow().len();
-            resizes.borrow_mut().clear();
-            click(&view, &top, x, y);
-            let reached = pump(1_500, || heard(&view).len() >= before + 2);
+            first.borrow_mut().clear();
+            click(&view, &top, x, y, clicks);
+            pump(1_500, || {
+                heard(&view).len() > before
+                    && heard(&view).last().is_some_and(|e| e.starts_with("up@"))
+            });
+            pump(100, || false);
             let page = heard(&view)[before..].to_vec();
-            let resized = resizes.borrow().clone();
+            let downs = page.iter().filter(|e| e.starts_with("down@")).count();
+            let tauri = first.borrow().clone();
+            let repeat = match clicks {
+                2 => Some(DoubleButtonPress),
+                3 => Some(TripleButtonPress),
+                _ => None,
+            };
             report.check(
-                &format!("{name}: the first handler still sees it"),
-                first.borrow().len() == firsts + 1,
-                format!("{} presses seen", first.borrow().len() - firsts),
+                &format!(
+                    "{name}: tauri's handler sees the press (in the band it starts the resize)"
+                ),
+                tauri.first() == Some(&ButtonPress),
+                format!("{tauri:?}"),
             );
-            match want {
-                Some(edge) => {
-                    report.check(
-                        &format!("{name}: the resize starts from its edge"),
-                        resized == vec![edge],
-                        format!("{resized:?}"),
-                    );
-                    report.check(
-                        &format!("{name}: the page hears no press"),
-                        !page.iter().any(|e| e.starts_with("down@")),
-                        format!("{page:?}"),
-                    );
-                }
-                None => {
-                    report.check(
-                        &format!("{name}: no resize starts"),
-                        resized.is_empty(),
-                        format!("{resized:?}"),
-                    );
-                    report.check(
-                        &format!("{name}: the page hears it"),
-                        reached && page.iter().any(|e| e.starts_with("down@")),
-                        format!("{page:?}"),
-                    );
-                }
+            if held {
+                report.check(
+                    &format!(
+                        "{name}: tauri's handler sees no double or triple press (no second resize)"
+                    ),
+                    tauri.len() == 1,
+                    format!("{tauri:?}"),
+                );
+                report.check(
+                    &format!("{name}: the page hears no press"),
+                    downs == 0,
+                    format!("{page:?}"),
+                );
+            } else {
+                report.check(
+                    &format!("{name}: every press goes on"),
+                    tauri.len() == 1 + usize::from(repeat.is_some()),
+                    format!("{tauri:?}"),
+                );
+                report.check(
+                    &format!("{name}: the page hears it"),
+                    downs >= 1,
+                    format!("{page:?}"),
+                );
             }
         };
+        let right = width - band + 1.0;
+        let inside = width - band - 1.0;
+        press("a press in the right band", right, 150.0, 1, true);
         press(
-            "a press in the right band",
-            width - band + 1.0,
+            "a double click's second press in the right band",
+            right,
             150.0,
-            Some(gdk::WindowEdge::East),
+            2,
+            true,
+        );
+        press(
+            "a triple click's third press in the right band",
+            right,
+            150.0,
+            3,
+            true,
         );
         press(
             "a press in the bottom right corner",
             width - 1.0,
             height - 1.0,
-            Some(gdk::WindowEdge::SouthEast),
+            1,
+            true,
+        );
+        press(
+            "a double click's second press in the top band",
+            width / 2.0,
+            1.0,
+            2,
+            true,
         );
         press(
             "a press just inside the band's inner edge",
-            width - band - 1.0,
+            inside,
             150.0,
-            None,
+            1,
+            false,
         );
-        press("a press in the middle", width / 2.0, height / 2.0, None);
+        press(
+            "a double click's second press just inside the band",
+            inside,
+            150.0,
+            2,
+            false,
+        );
+        press("a press in the middle", width / 2.0, height / 2.0, 1, false);
         assert_eq!(report.failed, 0, "{} checks failed", report.failed);
     }
 }

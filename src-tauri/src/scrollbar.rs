@@ -12,8 +12,8 @@
 //! resizes outside its frame: there is no band.
 //!
 //! On Linux a press in the band is also kept from the page (`hold_band_presses`): it starts the resize
-//! and goes no further, so nothing in the page (WebKit's own scroll bars, a terminal's selection) is left
-//! waiting for a release it will never get.
+//! (tauri-runtime-wry's) and goes no further, so nothing in the page (WebKit's own scroll bars, a
+//! terminal's selection) is left waiting for a release it will never get.
 
 /// What the panes' scroll bar is, from the platform. All lengths are in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
@@ -77,68 +77,78 @@ pub fn resize_edge(width: f64, height: f64, x: f64, y: f64, border: f64) -> Opti
 }
 
 /// Keeps a left press in the resize band of an undecorated, resizable, unmaximized window from the
-/// page. It starts the window's resize, as tauri-runtime-wry's handler (connected before this one, when
-/// the web view was made) and tao's (on the window, which the press no longer reaches) do, and stops
-/// there. WebKit never sees the press, so no scroll bar or selection of the page waits on its release,
-/// which the window manager takes. A press inside the band's inner edge goes on to the page as before.
+/// page, so no scroll bar or selection of the page waits on its release, which the window manager takes
+/// for the resize. A press inside the band's inner edge goes on to the page as before.
+///
+/// A single press goes first to tauri-runtime-wry's handler (connected when the web view was made),
+/// which starts the resize, then to this one, which stops it before WebKit's own handler. The double and
+/// triple presses GDK makes of a second and third press (from their times alone, the releases being the
+/// window manager's) are stopped before any handler of the press (the view's `event` signal comes first):
+/// tauri's would start the resize again, and WebKit would take them for a double click. A double click on
+/// the top band does not maximize the window: the band is its border, not its title bar. A pen's press
+/// (its own device, which the window manager may not take a resize from) goes on to the page, as before.
 #[cfg(target_os = "linux")]
 pub fn hold_band_presses(webview: &webkit2gtk::WebView) {
-    hold_band_presses_with(webview, |surface, edge, x, y, time| {
-        surface.begin_resize_drag(edge, 1, x as i32, y as i32, time)
+    use gtk::gdk::EventType;
+    use gtk::glib::Propagation;
+    use gtk::prelude::WidgetExt;
+    webview.connect_event(|webview, event| {
+        let repeat = matches!(
+            event.event_type(),
+            EventType::DoubleButtonPress | EventType::TripleButtonPress
+        );
+        if repeat && in_band(webview, event) {
+            Propagation::Stop
+        } else {
+            Propagation::Proceed
+        }
+    });
+    webview.connect_button_press_event(|webview, event| {
+        if event.event_type() == EventType::ButtonPress && in_band(webview, event) {
+            Propagation::Stop
+        } else {
+            Propagation::Proceed
+        }
     });
 }
 
-/// `hold_band_presses`, the resize started by `start` (the window, its edge, the press's root
-/// coordinates and time): a test's records it, where an offscreen window has none to start.
+/// Whether `event`, a press, is one that starts tauri-runtime-wry's resize: the left button, not a pen's,
+/// in the band of the view's undecorated, resizable, unmaximized window (as its `hit_test` measures).
 #[cfg(target_os = "linux")]
-pub fn hold_band_presses_with(
-    webview: &webkit2gtk::WebView,
-    start: impl Fn(&gtk::gdk::Window, gtk::gdk::WindowEdge, f64, f64, u32) + 'static,
-) {
-    use gtk::gdk::WindowEdge;
-    use gtk::glib::Propagation;
+fn in_band(webview: &webkit2gtk::WebView, event: &gtk::gdk::Event) -> bool {
+    use gtk::gdk::prelude::DeviceExt;
+    use gtk::gdk::InputSource;
     use gtk::prelude::{Cast, GtkWindowExt, WidgetExt};
-    webview.connect_button_press_event(move |webview, event| {
-        if event.button() != 1 || event.event_type() != gtk::gdk::EventType::ButtonPress {
-            return Propagation::Proceed;
-        }
-        let Some(window) = webview
-            .toplevel()
-            .and_then(|w| w.downcast::<gtk::Window>().ok())
-        else {
-            return Propagation::Proceed;
-        };
-        if window.is_decorated() || !window.is_resizable() || window.is_maximized() {
-            return Propagation::Proceed;
-        }
-        let Some(surface) = window.window() else {
-            return Propagation::Proceed;
-        };
-        let (root_x, root_y) = event.root();
-        let (at_x, at_y) = surface.position();
-        let edge = resize_edge(
-            f64::from(surface.width()),
-            f64::from(surface.height()),
-            root_x - f64::from(at_x),
-            root_y - f64::from(at_y),
-            gtk_inset(surface.scale_factor()),
-        );
-        let Some(edge) = edge else {
-            return Propagation::Proceed;
-        };
-        let edge = match edge {
-            ResizeEdge::North => WindowEdge::North,
-            ResizeEdge::South => WindowEdge::South,
-            ResizeEdge::East => WindowEdge::East,
-            ResizeEdge::West => WindowEdge::West,
-            ResizeEdge::NorthEast => WindowEdge::NorthEast,
-            ResizeEdge::NorthWest => WindowEdge::NorthWest,
-            ResizeEdge::SouthEast => WindowEdge::SouthEast,
-            ResizeEdge::SouthWest => WindowEdge::SouthWest,
-        };
-        start(&surface, edge, root_x, root_y, event.time());
-        Propagation::Stop
-    });
+    if event.button() != Some(1) {
+        return false;
+    }
+    let pen = event
+        .source_device()
+        .is_some_and(|d| matches!(d.source(), InputSource::Pen | InputSource::Eraser));
+    let (Some((root_x, root_y)), false) = (event.root_coords(), pen) else {
+        return false;
+    };
+    let Some(window) = webview
+        .toplevel()
+        .and_then(|w| w.downcast::<gtk::Window>().ok())
+    else {
+        return false;
+    };
+    if window.is_decorated() || !window.is_resizable() || window.is_maximized() {
+        return false;
+    }
+    let Some(surface) = window.window() else {
+        return false;
+    };
+    let (at_x, at_y) = surface.position();
+    resize_edge(
+        f64::from(surface.width()),
+        f64::from(surface.height()),
+        root_x - f64::from(at_x),
+        root_y - f64::from(at_y),
+        gtk_inset(surface.scale_factor()),
+    )
+    .is_some()
 }
 
 /// A length of `device` pixels at `scale` device pixels to the CSS pixel, or None for none (a metric
