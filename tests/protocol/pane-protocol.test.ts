@@ -663,14 +663,15 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     t.p.addHandler(r.h);
     t.p.feed(out('sc;k=AAAAAA;h'));
     t.replies();
+    t.p.feed(out('c;k=1;i=0;h=2;p:PGI+')); // assembled before the bar rises
     t.p.setAlwaysAllow(false);
-    t.p.feed(out('c;k=1;i=0;h=2;p:PGI+'));
+    t.p.feed(out('c;k=1;i=1;h=2:PGI+')); // the stream waits from here, so the part's timeout moves on by the wait
     t.clock.advance(120000);
-    t.p.feed(out('sc;k=BBBBBB;h')); // answered at once, while the first part waits
+    t.p.feed(out('sc;k=BBBBBB;h')); // answered at once, while the last part is still to come
     t.p.feed(out('c;k=1;i=0;q:aGk8L2I+'));
     t.p.setConsent('y');
     await settle();
-    expect(r.seen.map((m) => m.data)).toEqual(['<b>hi</b>']);
+    expect(r.seen.map((m) => m.data)).toEqual(['<b>', '<b>hi</b>']);
   });
 
   it('answers an hb queued before the bar rose as the stream reaches it, not on the answer', async () => {
