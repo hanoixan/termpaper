@@ -22,8 +22,8 @@
 }
 .pane-config-title { color: var(--tp-overlay0); font-size: 11px; padding-bottom: 6px; }
 .pane-config-row { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; color: var(--tp-subtext0); }
-.pane-config-row input, .pane-config-row select {
-  background: var(--tp-surface0);
+.pane-config-row input {
+  background-color: var(--tp-surface0);
   border: 1px solid var(--tp-surface1);
   border-radius: 4px;
   color: var(--tp-text);
@@ -31,6 +31,50 @@
   font-size: 12px;
   font-family: inherit;
 }
+/* The pane's shell: a button that opens Termpaper's shell list, drawn as a drop-down list (settings.css). */
+.pane-config-shell {
+  text-align: left;
+  padding: 3px 20px 3px 6px;
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  background-color: var(--tp-surface0);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--tp-subtext0) 50%),
+    linear-gradient(135deg, var(--tp-subtext0) 50%, transparent 50%);
+  background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  color: var(--tp-text);
+  font: inherit;
+  cursor: pointer;
+}
+.pane-config-shell:hover { background-color: var(--tp-surface1); }
+/* The warning before the pane's shell is replaced, over Pane settings. */
+.pane-config-confirm {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--tp-base);
+  border-radius: 6px;
+  z-index: 1;
+}
+.pane-config-confirm-title { color: var(--tp-text); font-size: 13px; }
+.pane-config-confirm-text { color: var(--tp-subtext0); line-height: 1.35; }
+.pane-config-confirm-buttons { display: flex; justify-content: flex-end; gap: 6px; padding-top: 4px; }
+.pane-config-button {
+  background: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  padding: 3px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+.pane-config-button:hover { background: var(--tp-surface1); }
 .pane-config-note { color: var(--tp-overlay0); font-size: 11px; padding: 6px 0 8px; }
 .pane-config-done {
   float: right;

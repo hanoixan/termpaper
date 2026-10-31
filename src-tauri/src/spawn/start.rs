@@ -240,7 +240,7 @@ pub fn start_app(app: &AppLaunch) -> io::Result<Started> {
         // channel decides which one is the app. `open` returns once LaunchServices has it, and
         // says why it could not.
         let mut open = std::process::Command::new("/usr/bin/open");
-        open.args(open_args(bundle, &app.args))
+        open.args(open_args(bundle, &app.args, &carried_to_bundle(&app.env)))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped());
@@ -297,10 +297,30 @@ pub fn start_app(app: &AppLaunch) -> io::Result<Started> {
     cmd.spawn().map(|c| Started(c, false))
 }
 
-/// `open`'s arguments for starting `bundle` with `args`: a new instance of it.
+/// The variables of `env` LaunchServices must give a bundle's app, which gets the login environment,
+/// not the one prepared for it: the mark of the terminal's launch that started it (`DETACHED`), by
+/// which it says that launch is up. Without it the app never did, and the launch gave up after 30 s
+/// ("it could not open its window") with the window open.
 #[cfg(unix)]
-pub fn open_args(bundle: &Path, args: &[OsString]) -> Vec<OsString> {
+pub fn carried_to_bundle(env: &Env) -> Env {
+    env.iter()
+        .filter(|(k, _)| k == crate::spawn::detach::DETACHED)
+        .cloned()
+        .collect()
+}
+
+/// `open`'s arguments for starting `bundle` with `args`: a new instance of it, given the variables
+/// `env` (`--env`, macOS 13 and later) on top of the login environment.
+#[cfg(unix)]
+pub fn open_args(bundle: &Path, args: &[OsString], env: &Env) -> Vec<OsString> {
     let mut out: Vec<OsString> = vec!["-n".into(), "-a".into(), bundle.as_os_str().to_owned()];
+    for (k, v) in env {
+        let mut var = k.clone();
+        var.push("=");
+        var.push(v);
+        out.push("--env".into());
+        out.push(var);
+    }
     out.push("--args".into());
     out.extend(args.iter().cloned());
     out
@@ -688,11 +708,50 @@ mod tests {
         let got = open_args(
             Path::new("/Applications/Termpaper.app"),
             &["--shell".into(), "zsh".into()],
+            &Vec::new(),
         );
         let want: Vec<OsString> = [
             "-n",
             "-a",
             "/Applications/Termpaper.app",
+            "--args",
+            "--shell",
+            "zsh",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        assert_eq!(got, want);
+    }
+
+    /// A terminal's launch started through the bundle: the app is given its mark, so it says that
+    /// launch is up (`ToApp::Ready`), as one started bare is (its environment).
+    #[test]
+    #[cfg(unix)]
+    fn a_bundles_app_is_given_the_mark_of_the_launch_that_started_it() {
+        let mut app = crate::spawn::detach::app_launch(
+            Path::new("/Applications/Termpaper.app/Contents/MacOS/termpaper"),
+            vec!["--shell".into(), "zsh".into()],
+            None,
+            vec![("PATH".into(), "/bin".into()), ("HOME".into(), "/h".into())],
+            "abc123",
+        );
+        app.bundle = Some(PathBuf::from("/Applications/Termpaper.app"));
+        let carried = carried_to_bundle(&app.env);
+        assert_eq!(
+            carried,
+            vec![(
+                OsString::from(crate::spawn::detach::DETACHED),
+                OsString::from("abc123")
+            )]
+        );
+        let got = open_args(app.bundle.as_deref().unwrap(), &app.args, &carried);
+        let want: Vec<OsString> = [
+            "-n",
+            "-a",
+            "/Applications/Termpaper.app",
+            "--env",
+            "TERMPAPER_DETACHED=abc123",
             "--args",
             "--shell",
             "zsh",

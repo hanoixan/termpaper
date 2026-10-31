@@ -18,6 +18,8 @@ interface KeyEventParams {
   modifiers: number;
   text?: string;
   unmodifiedText?: string;
+  /** A key held down: the presses after the first, as the keyboard repeats it. */
+  autoRepeat?: boolean;
 }
 
 interface KeyInfo {
@@ -121,6 +123,20 @@ export function chordEvents(chord: string): KeyEventParams[] {
     mods &= ~bit;
     events.push(up(k, mods));
   }
+  return events;
+}
+
+/**
+ * The key `name` held down for `presses` presses (the first, then the keyboard's repeats), then
+ * released: as a user holding Enter makes it.
+ */
+export function heldKeyEvents(name: string, presses: number): KeyEventParams[] {
+  const key = namedKey(name);
+  if (!key) throw new Error(`unknown key "${name}"`);
+  const first = down(key, 0);
+  const events: KeyEventParams[] = [first];
+  for (let i = 1; i < presses; i++) events.push({ ...first, autoRepeat: true });
+  events.push(up(key, 0));
   return events;
 }
 

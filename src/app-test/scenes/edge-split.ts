@@ -12,6 +12,8 @@
  *   the scrollbar's inner edge, not before, and goes when the mouse moves off.
  * - The scrollbar never gets a handle, and dragging its thumb scrolls.
  * - A pull cancelled by Esc makes nothing, and the Esc does not reach the shell.
+ * - A released pull asks which shell, as a split from the menu does, the pane's
+ *   own chosen; Esc there makes nothing.
  * - A pull up from the bottom edge makes a horizontal split, the new pane below,
  *   about as tall as the pull, its shell (the same cmd.exe) in the pane's folder.
  * - A pull from the new pane's right edge splits it across, in the nested split.
@@ -240,8 +242,11 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
     await w.prompt(0);
   });
 
-  /** Pulls from `pane`'s `edge` handle at `from` to `to`, and waits for the new pane. */
-  const pull = async (pane: ViewLeaf, edge: string, from: Point, to: Point): Promise<ViewLeaf> => {
+  /**
+   * Pulls from `pane`'s `edge` handle at `from` to `to`, and answers the shell list that asks which shell
+   * (the pane's own, chosen at first) with Enter, or with Esc when `cancel`; waits for the new pane.
+   */
+  const pull = async (pane: ViewLeaf, edge: string, from: Point, to: Point, cancel = false): Promise<ViewLeaf | null> => {
     const count = tree.getAllLeaves().length;
     await w.input.moveTo(middle, false);
     await w.input.moveTo(from, false);
@@ -251,16 +256,33 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
       await w.input.moveTo({ x: Math.round(from.x + ((to.x - from.x) * i) / 8), y: Math.round(from.y + ((to.y - from.y) * i) / 8) });
     }
     await w.input.release(to);
+    const picker = await until(() => pane.container.querySelector<HTMLElement>('.shell-picker'), 'the shell list after the pull', 5000, 20);
+    const chosen = picker.querySelector('.dropdown-item-focused')?.textContent ?? '';
+    c.ok(document.activeElement === picker, 'the shell list does not have the keyboard');
+    c.ok(tree.getAllLeaves().length === count, 'a pane was made before the shell was chosen');
+    await w.input.key(cancel ? 'Escape' : 'Enter');
+    if (cancel) {
+      await until(() => !pane.container.querySelector('.shell-picker') || null, 'the shell list gone at Esc', 3000, 20);
+      await sleep(500);
+      c.ok(tree.getAllLeaves().length === count, `${tree.getAllLeaves().length} panes after Esc in the shell list`);
+      return null;
+    }
+    c.note(`asked which shell; ${chosen} chosen`);
     await until(() => tree.getAllLeaves().length === count + 1 || null, 'the new pane', 10000, 50);
     const made = tree.getAllLeaves().find((l) => l !== pane && l.parent === pane.parent)!;
     return made;
   };
 
   let below: ViewLeaf | null = null;
+  await c.step('Esc in the shell list a pull asks with makes nothing', async () => {
+    const from = { x: middle.x, y: Math.round(r.bottom - 3) };
+    await pull(leaf, 'bottom', from, { x: from.x, y: from.y - PULL_PX }, true);
+  });
+
   await c.step('a pull up from the bottom edge splits the pane, the new pane below, in the pane\'s folder', async () => {
     const from = { x: middle.x, y: Math.round(r.bottom - 3) };
     const to = { x: from.x, y: from.y - PULL_PX };
-    const made = await pull(leaf, 'bottom', from, to);
+    const made = (await pull(leaf, 'bottom', from, to))!;
     below = made;
     const split = tree.root as SplitNode;
     c.ok(split.kind === 'split' && split.direction === 'horizontal', `the split is ${split.kind === 'split' ? split.direction : 'not a split'}`);
@@ -284,7 +306,7 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
     const zone = edgeBox(pane.container);
     const from = { x: Math.round(zone.right - 3), y: Math.round(box.top + box.height / 2) };
     const to = { x: from.x - ACROSS_PX, y: from.y };
-    const made = await pull(pane, 'right', from, to);
+    const made = (await pull(pane, 'right', from, to))!;
     const outer = tree.root as SplitNode;
     const inner = outer.children[1] as SplitNode;
     c.ok(outer.direction === 'horizontal' && outer.children[0] === leaf, 'the outer split changed');

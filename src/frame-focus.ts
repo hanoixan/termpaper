@@ -94,6 +94,8 @@ function guardOf(doc: Document): Guard {
     // The document's own window's element classes, not the global ones: the check outlives a test's
     // environment (jsdom's globals go before its timers do).
     const { HTMLIFrameElement: FrameClass, HTMLElement: ElementClass } = view;
+    // A document whose window has gone (a test's environment torn down first) has nothing to guard.
+    if (typeof FrameClass !== 'function' || typeof ElementClass !== 'function') return;
     const active = doc.activeElement;
     if (active instanceof FrameClass) {
       if (!allowed(active)) turnBack(active);

@@ -421,6 +421,15 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
       .find((item) => item.textContent === 'Pane Settings\u2026')!.click();
     const config = await until(() => document.querySelector<HTMLElement>('.pane-config'), 'the pane settings', 5000, 50);
     await shot('pane-config');
+    // Its shell list, and the warning before the shell is switched (cancelled).
+    config.querySelector<HTMLElement>('.pane-config-shell')!.click();
+    const shellList = await until(() => config.querySelector<HTMLElement>('.shell-picker'), 'the pane\'s shell list', 5000, 50);
+    await shot('pane-config-shells');
+    key(shellList, 'ArrowDown');
+    key(shellList, 'Enter');
+    const warning = await until(() => config.querySelector<HTMLElement>('.pane-config-confirm'), 'the warning', 5000, 50);
+    await shot('pane-config-confirm');
+    key(warning, 'Escape');
     key(config, 'Escape');
     await w.focus(0);
 
@@ -491,14 +500,22 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     document.getElementById('titlebar-settings')!.click();
     const close = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === '\u00d7' && b.previousElementSibling?.textContent === 'Settings')!;
     const panel = close.parentElement!.parentElement!;
-    const max = panel.scrollHeight - panel.clientHeight;
-    const step = Math.max(1, Math.floor(panel.clientHeight * 0.8));
+    // Its settings scroll under its header.
+    const body = panel.querySelector<HTMLElement>('.settings-body')!;
+    const max = body.scrollHeight - body.clientHeight;
+    const step = Math.max(1, Math.floor(body.clientHeight * 0.8));
     for (let top = 0, i = 0; i < 8; top = Math.min(max, top + step), i++) {
-      panel.scrollTop = top;
+      body.scrollTop = top;
       await shot(`settings-${i}`);
       if (top >= max) break;
     }
-    panel.scrollTop = 0;
+    // Color override, opened.
+    const overrides = panel.querySelector<HTMLElement>('.settings-expander')!;
+    overrides.click();
+    overrides.scrollIntoView({ block: 'start' });
+    await shot('settings-color-override');
+    overrides.click();
+    body.scrollTop = 0;
     await hover(close);
     await shot('settings-close-hover');
     const browse = Array.from(panel.querySelectorAll('button')).find((b) => b.textContent === '...')!;
@@ -508,7 +525,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await hover(browse.nextElementSibling!);
     await shot('settings-clear-hover');
     await hover(neutral);
-    panel.scrollTop = 0;
+    body.scrollTop = 0;
     document.getElementById('titlebar-settings')!.click();
 
     // The first tab, scrolled back: its mini split.

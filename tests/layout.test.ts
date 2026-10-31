@@ -110,9 +110,10 @@ describe('presets', () => {
 });
 
 describe('spawnCwd', () => {
-  it('prefers the last folder, then the configured one', () => {
-    expect(spawnCwd(pane('a', { cwd: '/last', startCwd: '/cfg' }))).toBe('/last');
+  it('is the starting folder whenever there is one, the last folder only when there is none', () => {
+    expect(spawnCwd(pane('a', { cwd: '/last', startCwd: '/cfg' }))).toBe('/cfg');
     expect(spawnCwd(pane('a', { startCwd: '/cfg' }))).toBe('/cfg');
+    expect(spawnCwd(pane('a', { cwd: '/last' }))).toBe('/last');
     expect(spawnCwd(pane('a'))).toBeNull();
   });
 });

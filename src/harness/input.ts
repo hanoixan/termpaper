@@ -11,7 +11,7 @@
  * Only in a --self-test run: the commands exist only there (src-tauri/src/self_test.rs).
  */
 import { invoke } from '../invoke';
-import { centerOf, chordEvents, clickEvents, dragEvents, textEvents } from './events';
+import { centerOf, chordEvents, clickEvents, dragEvents, heldKeyEvents, textEvents } from './events';
 import type { ClickOptions, Point } from './events';
 
 export type { Point } from './events';
@@ -82,6 +82,15 @@ export class Input {
   /** A chord: "Ctrl+A", "Alt+Shift+ArrowLeft", "Escape", "Enter". */
   async key(chord: string): Promise<void> {
     for (const e of chordEvents(chord)) await cdp('Input.dispatchKeyEvent', { ...e }, this.label);
+  }
+
+  /** The key `name` held for `presses` presses, the keyboard's repeats `everyMs` apart, then released. */
+  async hold(name: string, presses: number, everyMs: number): Promise<void> {
+    const events = heldKeyEvents(name, presses);
+    for (const [i, e] of events.entries()) {
+      if (i > 0 && e.type !== 'keyUp') await pause(everyMs);
+      await cdp('Input.dispatchKeyEvent', { ...e }, this.label);
+    }
   }
 
   /** `text` typed key by key (key down with its text, key up). */

@@ -16,6 +16,8 @@ mod cli;
 mod config;
 mod conpty_host;
 mod crash;
+#[cfg(target_os = "linux")]
+mod desktop_entry;
 mod echo_strip;
 pub mod engine;
 mod flow;
@@ -33,6 +35,8 @@ mod tear_off;
 mod window_files;
 #[cfg(target_os = "linux")]
 pub mod window_opacity;
+#[cfg(any(target_os = "macos", test))]
+mod zoom;
 
 pub use conpty_host::harden_dll_search;
 
@@ -64,18 +68,25 @@ fn read_image_base64(path: String) -> Result<String, String> {
     Ok(image::data_url(std::path::Path::new(&path))?)
 }
 
-/// Whether the window is maximized. The frontend asks this, not Tauri's
-/// `isMaximized`, which takes the keyboard on macOS (`keeping_keyboard`).
-/// Sync, so it runs on the main thread, where the first responder lives.
+/// Whether the window is maximized. The frontend asks this, not Tauri's `isMaximized`. On macOS
+/// it is the window's frame against its screen's (`zoom`): tao's `is_maximized` changes the
+/// borderless window's style mask for a moment, which ended WebKit's hover and slider drags at every
+/// window-state save (every two seconds) and took the keyboard. Sync, so it runs on the main thread.
 #[tauri::command]
 fn window_is_maximized(window: tauri::WebviewWindow) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    return keeping_keyboard(&window, mac_zoom::is_maximized);
+    #[cfg(not(target_os = "macos"))]
     keeping_keyboard(&window, |w| w.is_maximized()).map_err(|e| e.to_string())
 }
 
-/// Maximizes the window, or gives it its size back. The frontend does this, not
-/// Tauri's `maximize`/`unmaximize`, which take the keyboard on macOS (`keeping_keyboard`).
+/// Maximizes the window, or gives it its size back. The frontend does this, not Tauri's
+/// `maximize`/`unmaximize`: on macOS by its frame alone (`zoom`), never its style mask.
 #[tauri::command]
 fn window_set_maximized(window: tauri::WebviewWindow, maximized: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return keeping_keyboard(&window, |w| mac_zoom::set_maximized(w, maximized));
+    #[cfg(not(target_os = "macos"))]
     keeping_keyboard(&window, |w| {
         if maximized {
             w.maximize()
@@ -84,6 +95,71 @@ fn window_set_maximized(window: tauri::WebviewWindow, maximized: bool) -> Result
         }
     })
     .map_err(|e| e.to_string())
+}
+
+/// macOS: maximizing by the window's frame (`zoom`), with AppKit, never through tao (whose zoom
+/// calls change the borderless window's style mask).
+#[cfg(target_os = "macos")]
+mod mac_zoom {
+    use crate::zoom::{self, Rect, Zoom};
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    /// Each window's maximized state, by label.
+    static ZOOMS: Mutex<Option<HashMap<String, Zoom>>> = Mutex::new(None);
+
+    fn rect(r: NSRect) -> Rect {
+        Rect {
+            x: r.origin.x,
+            y: r.origin.y,
+            width: r.size.width,
+            height: r.size.height,
+        }
+    }
+
+    /// The window's NSWindow, its frame and its screen's visible frame (the main screen's when it
+    /// is on none).
+    fn frames(window: &tauri::WebviewWindow) -> Result<(*mut AnyObject, Rect, Rect), String> {
+        let ns_window = window.ns_window().map_err(|e| e.to_string())? as *mut AnyObject;
+        let frame: NSRect = unsafe { msg_send![ns_window, frame] };
+        let mut screen: *mut AnyObject = unsafe { msg_send![ns_window, screen] };
+        if screen.is_null() {
+            screen = unsafe { msg_send![objc2::class!(NSScreen), mainScreen] };
+        }
+        if screen.is_null() {
+            return Err("the window is on no screen".into());
+        }
+        let visible: NSRect = unsafe { msg_send![screen, visibleFrame] };
+        Ok((ns_window, rect(frame), rect(visible)))
+    }
+
+    pub fn is_maximized(window: &tauri::WebviewWindow) -> Result<bool, String> {
+        let (_, frame, visible) = frames(window)?;
+        Ok(zoom::fills(frame, visible))
+    }
+
+    pub fn set_maximized(window: &tauri::WebviewWindow, maximized: bool) -> Result<(), String> {
+        let (ns_window, frame, visible) = frames(window)?;
+        let target = {
+            let mut zooms = crate::session::lock(&ZOOMS);
+            zooms
+                .get_or_insert_with(HashMap::new)
+                .entry(window.label().to_string())
+                .or_default()
+                .target(maximized, frame, visible)
+        };
+        if let Some(to) = target {
+            let to = NSRect::new(NSPoint::new(to.x, to.y), NSSize::new(to.width, to.height));
+            // As macOS's own zoom: animated.
+            let _: () = unsafe {
+                msg_send![ns_window, setFrame: to, display: Bool::YES, animate: Bool::YES]
+            };
+        }
+        Ok(())
+    }
 }
 
 /// Runs `f` (on the main thread) and gives the keyboard back to whatever had it.
@@ -1063,6 +1139,40 @@ fn dock_icon() {
     }
 }
 
+/// Linux: the desktop entry and icons a build run in place needs for its windows' icon
+/// (`desktop_entry`), written before the first window; never by a run with a profile (a self-test).
+#[cfg(target_os = "linux")]
+fn desktop_entry_at_start() {
+    let var = |k: &str| std::env::var_os(k);
+    if !desktop_entry::wanted(self_test::profile().is_some(), cfg!(debug_assertions), var) {
+        return;
+    }
+    let (Some(places), Ok(exe)) = (
+        desktop_entry::Places::from_env(var),
+        std::env::current_exe(),
+    ) else {
+        return;
+    };
+    match desktop_entry::ensure(&exe, &places) {
+        Ok(desktop_entry::Outcome::Written) => applog::log(&format!(
+            "desktop entry and icons written in {} for {}",
+            places.data_home.display(),
+            exe.display()
+        )),
+        Ok(desktop_entry::Outcome::Installed(at)) => applog::log(&format!(
+            "desktop entry: an installed one at {}",
+            at.display()
+        )),
+        Ok(desktop_entry::Outcome::Removed(at)) => applog::log(&format!(
+            "desktop entry: an installed one at {}; the one made at start and its icons removed from {}",
+            at.display(),
+            places.data_home.display()
+        )),
+        Ok(desktop_entry::Outcome::Current) => {}
+        Err(e) => applog::log(&format!("desktop entry not written: {e}")),
+    }
+}
+
 pub fn run() {
     // Before anything loads conpty.dll (portable-pty, by bare name).
     let dll_search = harden_dll_search();
@@ -1263,6 +1373,8 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             dock_icon();
+            #[cfg(target_os = "linux")]
+            desktop_entry_at_start();
             // A self-test run never activates a window of its own (setup runs on the UI thread).
             #[cfg(windows)]
             if app.state::<LaunchArgs>().0.self_test.is_some() {

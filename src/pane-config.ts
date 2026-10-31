@@ -1,13 +1,16 @@
 /**
  * Per-pane settings, opened from the pane's right-click menu: the shell, the
- * folder to start in and a command to run at start, plus the (global) pane
- * bar height. Shell, folder and command apply when the pane next starts
- * (a restore, or a preset); the running shell is never restarted.
+ * folder to start in and a command to run at start. A shell chosen here
+ * replaces the running one at once, after a warning that the pane's programs
+ * end and its history is cleared (the pane's own shell chosen: restarted, its
+ * history kept). Folder and command apply when the pane next starts (a
+ * restore, a preset, or a shell chosen here).
  */
 
-import { getSettings, updateSetting } from './settings';
-import { listShells, pickerEntries } from './shell-picker';
+import { listShells, pickerEntries, pickShell } from './shell-picker';
+import type { ShellInfo } from './shell-picker';
 import type { PaneMeta } from './session';
+import { warnWith } from './log';
 
 let open: HTMLElement | null = null;
 
@@ -19,7 +22,78 @@ function closePaneConfig(): void {
 /** A pane, as its settings see it: what it starts with, where the panel shows, and its terminal (back to it after). */
 type ConfiguredPane = PaneMeta & { container: HTMLElement; terminal: { focus(): void } };
 
-export async function openPaneConfig(leaf: ConfiguredPane): Promise<void> {
+/** What the panel can do to the pane. */
+interface PaneConfigActions {
+  /**
+   * Start `shellPath` in the pane in place of its shell, its history kept or cleared (SplitViewTree.restartPane):
+   * the new pane, or null if it did not start (the pane keeps its shell).
+   */
+  restart(shellPath: string | null, keepHistory: boolean): Promise<unknown>;
+}
+
+/**
+ * What a switch carries to the new shell, said in its warning: the pane's starting folder and initial
+ * command, those set (null when neither is: no more is said).
+ */
+function carriedWarning(startCwd: string | null, initialCommand: string | null): string | null {
+  const parts = [
+    ...(startCwd ? [`starting folder (${startCwd})`] : []),
+    ...(initialCommand ? [`initial command (${initialCommand})`] : []),
+  ];
+  if (parts.length === 0) return null;
+  const them = parts.length > 1 ? 'them' : 'it';
+  return `This pane's ${parts.join(' and ')} will be used by the new shell, which may not understand ${them} as the old one did: clear ${them} first if ${them === 'them' ? 'they are' : 'it is'} not meant for it.`;
+}
+
+/**
+ * The warning before the pane's shell is replaced, in `panel`: `confirm` to go on, Cancel (or Esc) to
+ * leave the shell as it is; `carried`, what the new shell is given too (`carriedWarning`). Resolves
+ * with the answer.
+ */
+function askToReplace(panel: HTMLElement, title: string, text: string, confirm: string, carried: string | null = null): Promise<boolean> {
+  return new Promise((resolve) => {
+    const box = document.createElement('div');
+    box.className = 'pane-config-confirm';
+    box.setAttribute('role', 'alertdialog');
+    const heading = document.createElement('div');
+    heading.className = 'pane-config-confirm-title';
+    heading.textContent = title;
+    const body = document.createElement('div');
+    body.className = 'pane-config-confirm-text';
+    body.textContent = text;
+    const more = carried === null ? [] : [Object.assign(document.createElement('div'), { className: 'pane-config-confirm-text pane-config-confirm-carried', textContent: carried })];
+    const buttons = document.createElement('div');
+    buttons.className = 'pane-config-confirm-buttons';
+    const yes = document.createElement('button');
+    yes.type = 'button';
+    yes.className = 'pane-config-button';
+    yes.textContent = confirm;
+    const no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'pane-config-button';
+    no.textContent = 'Cancel';
+    buttons.append(yes, no);
+    box.append(heading, body, ...more, buttons);
+    const answer = (go: boolean) => {
+      box.remove();
+      resolve(go);
+    };
+    yes.addEventListener('click', () => answer(true));
+    no.addEventListener('click', () => answer(false));
+    box.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      // The warning's: Pane settings stay open.
+      e.preventDefault();
+      e.stopPropagation();
+      answer(false);
+    });
+    panel.appendChild(box);
+    // Cancel has the keyboard: Enter at once leaves the pane as it is.
+    no.focus();
+  });
+}
+
+export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigActions): Promise<void> {
   closePaneConfig();
   const panel = document.createElement('div');
   panel.className = 'pane-config';
@@ -39,18 +113,17 @@ export async function openPaneConfig(leaf: ConfiguredPane): Promise<void> {
     panel.appendChild(el);
   };
 
-  const shell = document.createElement('select');
-  const { entries, selected } = pickerEntries(await listShells(), leaf.shellPath);
-  for (const entry of entries) {
-    const option = document.createElement('option');
-    option.value = entry.path;
-    option.textContent = entry.name;
-    shell.appendChild(option);
-  }
-  shell.selectedIndex = selected;
-  shell.addEventListener('change', () => {
-    leaf.shellPath = shell.value;
-  });
+  // The shell: Termpaper's own list (any shell may be chosen, the pane's own included, to restart it).
+  const shells = await listShells();
+  const current = (): ShellInfo | undefined => {
+    const { entries, selected } = pickerEntries(shells, leaf.shellPath);
+    return entries[selected];
+  };
+  const shell = document.createElement('button');
+  shell.type = 'button';
+  shell.className = 'pane-config-shell';
+  shell.textContent = current()?.name ?? 'Default';
+  shell.addEventListener('click', () => { chooseShell().catch(warnWith('pane', 'Could not change the pane\'s shell:')); });
   row('Shell', shell);
 
   const text = (value: string | null, placeholder: string, set: (v: string | null) => void) => {
@@ -67,35 +140,46 @@ export async function openPaneConfig(leaf: ConfiguredPane): Promise<void> {
   row('Starting folder', text(leaf.startCwd, 'Last folder, else default', (v) => { leaf.startCwd = v; }));
   row('Initial command', text(leaf.initialCommand, 'None', (v) => { leaf.initialCommand = v; }));
 
-  const height = document.createElement('input');
-  height.type = 'number';
-  height.min = '1';
-  height.max = '48';
-  height.value = String(getSettings().paneHeaderHeight);
-  height.addEventListener('change', () => {
-    const v = Math.max(1, Math.min(48, Math.round(Number(height.value) || 1)));
-    height.value = String(v);
-    updateSetting('paneHeaderHeight', v);
-  });
-  row('Pane bar height (all panes)', height);
-
   const note = document.createElement('div');
   note.className = 'pane-config-note';
-  note.textContent = 'Shell, folder and command apply the next time this pane starts.';
+  note.textContent = 'Starting folder and initial command apply the next time this pane starts.';
   panel.appendChild(note);
 
   const done = document.createElement('button');
   done.className = 'pane-config-done';
   done.textContent = 'Done';
-  done.addEventListener('click', finish);
+  done.addEventListener('click', () => finish());
   panel.appendChild(done);
 
-  function finish(): void {
+  /** The shell list, then the warning; on yes, the chosen shell replaces the pane's. */
+  async function chooseShell(): Promise<void> {
+    const was = current();
+    const choice = await pickShell(panel, shells, leaf.shellPath, 'Shell');
+    if (!choice || open !== panel) {
+      shell.focus();
+      return;
+    }
+    const same = was !== undefined && choice.path === was.path;
+    const go = same
+      ? await askToReplace(panel, `Restart ${choice.name}?`, 'Running programs in this pane end. Its history is kept.', 'Restart')
+      : await askToReplace(panel, `Switch to ${choice.name}?`, 'Running programs in this pane end, and its history is cleared.', 'Switch',
+        carriedWarning(leaf.startCwd, leaf.initialCommand));
+    if (!go || open !== panel) {
+      shell.focus();
+      return;
+    }
+    finish(false);
+    // Not started (the shell failed, or a restart is under way): the pane takes the keyboard back.
+    if (!(await actions.restart(choice.path, same))) leaf.terminal.focus();
+  }
+
+  /** Close the panel; the pane's terminal takes the keyboard back unless `refocus` is false (its shell is being replaced). */
+  function finish(refocus = true): void {
     // Commit a field still being edited.
     (document.activeElement as HTMLElement | null)?.blur?.();
     document.removeEventListener('mousedown', onOutside, true);
     closePaneConfig();
-    requestAnimationFrame(() => leaf.terminal.focus());
+    if (refocus) requestAnimationFrame(() => leaf.terminal.focus());
   }
   function onOutside(e: MouseEvent): void {
     if (!panel.contains(e.target as Node)) finish();
