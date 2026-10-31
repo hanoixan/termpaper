@@ -169,9 +169,9 @@ export class PaneProtocol implements HandlerContext {
       segments = [{ kind: 'data', data: bytes.slice() }];
     }
     for (const segment of segments) {
-      // While the consent bar waits, mq and hb are answered as they arrive (RFC 6.7): the program is
-      // there to read the reply now, and may be gone, its reader the shell's, by the time the user answers.
-      if (segment.kind === 'osc' && this.awaitingAnswer() && this.answerAtOnce(segment.content)) continue;
+      // While the consent bar waits, mq, hb and a handshake sc are answered as they arrive (RFC 6.7): the
+      // program is there to read the reply now, and may be gone, its reader the shell's, by the answer.
+      if (segment.kind === 'osc' && this.awaitingAnswer() && this.answerAtOnce(segment.content, false)) continue;
       this.inOrder(segment, () => this.segment(segment));
     }
   }
@@ -201,28 +201,65 @@ export class PaneProtocol implements HandlerContext {
     });
   }
 
-  /** An mq or hb, answered ahead of the held stream; true if `body` was one (and is not to be queued). */
-  private answerAtOnce(body: string): boolean {
-    if (!body.startsWith('mq') && !body.startsWith('hb')) return false;
+  /**
+   * An mq, hb or handshake sc, answered ahead of the held stream; true if `body` was one, handled (and so
+   * not to be queued, or not to wait). `atHead`: it is the head of `unhandled`, reached in stream order,
+   * rather than just read.
+   */
+  private answerAtOnce(body: string, atHead: boolean): boolean {
+    if (!body.startsWith('mq') && !body.startsWith('hb') && !body.startsWith('sc')) return false;
     const msg = parseBody(body);
-    if (!msg || (msg.cmd !== 'mq' && msg.cmd !== 'hb')) return false;
+    if (!msg) return false;
+    const now = this.clock.now();
     if (msg.cmd === 'mq') {
       this.metadataQuery(msg);
       return true;
     }
+    if (msg.cmd === 'sc') return this.openAtOnce(msg, now, atHead);
+    if (msg.cmd !== 'hb') return false;
     const k = text(msg.keys.get('k'));
     if (k === undefined) return true;
     // A scope the held output ends before the hb (its sc;x, or its program gone from the foreground) has
     // no program left to hear a reply: whatever reads stdin now would get it, so none is sent.
     const scope = this.scopes.find(k);
-    if (scope?.handshake && this.endedInQueue(scope)) return true;
-    this.heartbeat(k, this.clock.now());
+    if (scope?.handshake && this.endedInQueue(scope, atHead ? 1 : 0)) return true;
+    this.heartbeat(k, now);
     return true;
   }
 
   /**
-   * Whether the held output ends `scope` (its sc;x, its key opened again, or a new foreground process
-   * group), looking from `skip` entries past the head.
+   * A handshake sc behind the consent bar opens its scope and is answered (cs=p) at once, as the sc that
+   * raised the bar was: a program that gives up waiting for its sr would otherwise have it written, on the
+   * answer, to whoever reads stdin then. It opens under the foreground group last queued, the one it came
+   * under. One whose key the held output still opens or ends waits its turn.
+   */
+  private openAtOnce(msg: Message, now: number, atHead: boolean): boolean {
+    const k = text(msg.keys.get('k'));
+    if (k === undefined || msg.keys.get('h') !== true || msg.keys.get('x') === true) return false;
+    this.multipart.expire(now);
+    this.scopes.expire(now);
+    // The bar is up, so the sc raises nothing and returns no hold. At the head, in stream order, it is
+    // handled as ever.
+    if (atHead) {
+      this.openScope(msg, now);
+      return true;
+    }
+    let foreground: number | undefined;
+    for (let i = this.unhandledHead; i < this.unhandled.length; i++) {
+      const entry = this.unhandled[i]!; // i < length
+      if (entry.kind === 'foreground') foreground = entry.pgid;
+      else if (entry.kind === 'osc' && entry !== this.raisedBy?.segment && entry.content.startsWith('sc')) {
+        const queued = parseBody(entry.content);
+        if (queued?.cmd === 'sc' && text(queued.keys.get('k')) === k) return false;
+      }
+    }
+    this.openScope(msg, now, undefined, { foreground });
+    return true;
+  }
+
+  /**
+   * Whether the held output ends `scope`: its sc;x (by its short id), its key opened again, or a new
+   * foreground process group. It looks from `skip` entries past the head.
    */
   private endedInQueue(scope: Scope, skip = 0): boolean {
     for (let i = this.unhandledHead + skip; i < this.unhandled.length; i++) {
@@ -232,7 +269,10 @@ export class PaneProtocol implements HandlerContext {
         if (scope.foreground !== null && entry.pgid !== scope.foreground) return true;
       } else if (entry.kind === 'osc' && entry.content.startsWith('sc')) {
         const msg = parseBody(entry.content);
-        if (msg?.cmd === 'sc' && text(msg.keys.get('k')) === scope.key) return true;
+        if (msg?.cmd !== 'sc') continue;
+        const k = text(msg.keys.get('k'));
+        // A handshake scope is ended by its short id (6.4), and opened again by its key.
+        if (msg.keys.get('x') === true ? k === scope.short : k === scope.key) return true;
       }
     }
     return false;
@@ -457,7 +497,9 @@ export class PaneProtocol implements HandlerContext {
       return;
     }
     // A message while the consent bar waits for its answer (one raised by the setting turned off under a
-    // running program) waits with the stream behind it.
+    // running program) waits with the stream behind it, but for those answered at once (feed): one that
+    // was queued before the bar rose is answered as the stream reaches it.
+    if (this.awaitingAnswer() && this.answerAtOnce(segment.content, true)) return;
     const pending = this.awaitingAnswer()
       ? this.consentHold().then(() => (this.disposed ? undefined : this.message(segment.content, segment)))
       : this.message(segment.content, segment);
@@ -475,9 +517,9 @@ export class PaneProtocol implements HandlerContext {
     this.heldSince = since;
     const resume = () => {
       this.heldSince = null;
-      const held = this.clock.now() - since;
-      this.scopes.postpone(held);
-      this.multipart.postpone(held, since);
+      const now = this.clock.now();
+      this.scopes.postpone(since, now);
+      this.multipart.postpone(now - since, since);
       this.schedule();
     };
     return pending.then(resume, (err) => {
@@ -556,13 +598,21 @@ export class PaneProtocol implements HandlerContext {
 
   /** Returns the consent hold when this sc raised the consent bar: the stream after it waits for the answer. */
   private scopeCommand(msg: Message, now: number, segment?: ParsedSegment): Promise<void> | void {
+    if (this.openScope(msg, now, segment)) return this.consentHold();
+  }
+
+  /**
+   * An sc: opens or ends a scope, and answers a handshake. True if it raised the consent bar.
+   * `early`: opened ahead of the held output (openAtOnce), under the foreground group last queued, if any.
+   */
+  private openScope(msg: Message, now: number, segment?: ParsedSegment, early?: { foreground: number | undefined }): boolean {
     const k = text(msg.keys.get('k'));
-    if (k === undefined) return;
+    if (k === undefined) return false;
     if (msg.keys.get('x') === true) {
       const scope = this.scopes.find(k);
       if (scope) this.scopes.end(scope, 'ended');
       this.schedule();
-      return;
+      return false;
     }
     const raises = this.scopes.consent === 'p' && !this.prompted;
     if (this.scopes.consent === 'p') this.prompt();
@@ -570,7 +620,7 @@ export class PaneProtocol implements HandlerContext {
     // bc names the program's blob cache: handshake scopes only, and a malformed one is left out (spec 1.1).
     const bc = text(msg.keys.get('bc'));
     const token = handshake && bc !== undefined && BLOB_ID.test(bc) ? bc : undefined;
-    const result = this.scopes.open(k, handshake, msg.body, now, token);
+    const result = this.scopes.open(k, handshake, msg.body, now, token, early?.foreground);
     this.schedule();
     if (!handshake && result.kind === 'opened') {
       const scope = result.scope;
@@ -581,12 +631,12 @@ export class PaneProtocol implements HandlerContext {
     }
     // An sc released from the hold whose program has gone since (output after it ends its scope) is not
     // answered: whatever reads stdin now would get the reply.
-    const gone = result.kind === 'opened' && handshake && this.endedInQueue(result.scope, 1);
+    const gone = !early && result.kind === 'opened' && handshake && this.endedInQueue(result.scope, 1);
     if (handshake && result.kind !== 'malformed' && !gone) this.handshakeReply(k, result, token);
-    if (!raises || !this.awaitingAnswer()) return;
+    if (!raises || !this.awaitingAnswer()) return false;
     // Handled as ever (the scope opened, a handshake answered cs=p); what follows waits for the answer.
     if (segment) this.raisedBy = { segment, handshake };
-    return this.consentHold();
+    return true;
   }
 
   private handshakeReply(k: string, result: { kind: 'opened'; scope: Scope } | { kind: 'refused' }, token: string | undefined): void {

@@ -61,6 +61,8 @@ export interface Scope {
   readonly foreground: number | null;
   /** The program's blob cache token (bc, spec 1.1). Handshake scopes only. */
   readonly cacheToken?: string;
+  /** Handshake: when it opened or last heartbeat. */
+  beatAt?: number;
   /**
    * Output-only: the terminal has parsed the scope's sc, so a prompt mark later
    * in the stream ends it (spec 1.3). A mark parsed before it never does.
@@ -99,7 +101,8 @@ export class ScopeRegistry {
     return undefined;
   }
 
-  open(key: string, handshake: boolean, body: string, now: number, cacheToken?: string): OpenResult {
+  /** `foreground`: the group it opens under, when not the last one set (an sc answered ahead of held output). */
+  open(key: string, handshake: boolean, body: string, now: number, cacheToken?: string, foreground = this.foreground): OpenResult {
     if (!KEY.test(key)) return { kind: 'malformed' };
     const old = this.byKey.get(key);
     if (old) this.end(old, 'reopened');
@@ -124,7 +127,8 @@ export class ScopeRegistry {
       handshake: true,
       hash: fnvUpdate(FNV_BASIS, body),
       deadline: now + LAPSE_MS,
-      foreground: this.foreground,
+      beatAt: now,
+      foreground,
       cacheToken,
     };
     this.byKey.set(key, scope);
@@ -156,7 +160,10 @@ export class ScopeRegistry {
 
   heartbeat(k: string, now: number): Scope | undefined {
     const scope = this.byShort.get(k);
-    if (scope) scope.deadline = now + LAPSE_MS;
+    if (scope) {
+      scope.deadline = now + LAPSE_MS;
+      scope.beatAt = now;
+    }
     return scope;
   }
 
@@ -176,9 +183,13 @@ export class ScopeRegistry {
     this.onEnd(scope, reason);
   }
 
-  /** The stream was held for `ms` (RFC 3.8): no heartbeat could arrive meanwhile, so no scope lapses for it. */
-  postpone(ms: number): void {
-    for (const scope of this.byShort.values()) scope.deadline += ms;
+  /**
+   * The stream was held from `since` to `now` (RFC 3.8): a heartbeat could be waiting in it, so no scope
+   * lapses for that time. A scope heard from meanwhile (one answered ahead of the held output, RFC 6.7)
+   * gets only the time since.
+   */
+  postpone(since: number, now: number): void {
+    for (const scope of this.byShort.values()) scope.deadline += now - Math.max(since, scope.beatAt ?? since);
   }
 
   expire(now: number): void {

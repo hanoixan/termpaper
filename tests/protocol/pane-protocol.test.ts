@@ -560,12 +560,30 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     expect(t.order).toEqual(['text:"fallback"']);
   });
 
-  it('answers no hb whose scope the held output ends before it: no program is left to read the reply', () => {
+  it('answers no hb whose scope the held output ends before it (sc;x by its short id): no program is left to read the reply', () => {
     const t = heldPane();
     t.p.feed(out('sc;k=AAAAAA;h'));
     t.p.feed(out('hb;k=1'));
     t.replies();
+    t.p.feed(out('sc;k=1;x')); // as the clients close a handshake scope
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([]);
+  });
+
+  it('still answers an hb after a held sc;x by the key: that does not end a handshake scope', () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
     t.p.feed(out('sc;k=AAAAAA;x'));
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
+  });
+
+  it('answers no hb whose key the held output opens again', () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.feed(out('sc;k=AAAAAA')); // the key opened again, output-only: it waits in the held output
     t.p.feed(out('hb;k=1'));
     expect(t.replies()).toEqual([]);
   });
@@ -578,27 +596,61 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     expect(t.replies()).toEqual(['hr;k=Zz9']);
   });
 
-  it('opens a handshake whose sc is held only on the answer: its sr comes then', async () => {
+  it('answers a handshake sc behind the bar at once (cs=p): a program that gives up hears nothing later', async () => {
     const t = heldPane();
     t.p.feed(out('sc;k=AAAAAA'));
     t.p.feed(out('sc;k=BBBBBB;h'));
-    expect(t.replies()).toEqual([]);
+    expect(t.replies()).toEqual(['sr;k=BBBBBB;s=1;cs=p']);
+    t.p.feed(enc('fallback'));
     t.p.setConsent('y');
     await settle();
-    expect(t.replies()).toEqual(['sr;k=BBBBBB;s=1;cs=y']);
+    expect(t.replies()).toEqual([]);
+    expect(t.order).toEqual(['text:"fallback"']);
   });
 
-  it('sends no sr for a held handshake sc whose program has gone by the answer', async () => {
+  it('opens a handshake sc answered at once under the foreground group queued before it', async () => {
     const t = heldPane();
     t.p.foregroundChanged(5);
     t.p.feed(out('sc;k=AAAAAA'));
+    t.p.foregroundChanged(6); // the next program, queued behind the held output
     t.p.feed(out('sc;k=BBBBBB;h'));
-    t.p.feed(enc('fallback'));
-    t.p.foregroundChanged(6);
+    expect(t.replies()).toEqual(['sr;k=BBBBBB;s=1;cs=p']);
     t.p.setConsent('y');
     await settle();
+    expect(t.order).toEqual([]); // the queued change to 6 does not lapse it
+    t.p.foregroundChanged(7);
+    expect(t.order).toEqual(['end:1:lapsed']);
+  });
+
+  it('answers an hb queued before the bar rose as the stream reaches it, not on the answer', async () => {
+    const t = pane('y');
+    const r = recorder(['x:i']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    // Past the x rate's burst the stream waits for the bucket: the hb is queued behind it.
+    for (let i = 0; i < 2001; i++) t.p.feed(out('x;k=1;i=1:aGk='));
+    t.p.feed(out('hb;k=1'));
+    t.p.setAlwaysAllow(false);
     expect(t.replies()).toEqual([]);
-    expect(t.order).toEqual(['text:"fallback"', 'end:1:lapsed']);
+    t.clock.advance(5000);
+    await settle();
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
+  });
+
+  it('moves a lapse on only by the time since the scope was last heard from while held (RFC 3.8, 6.6)', async () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.clock.advance(1000);
+    t.p.feed(out('hb;k=1')); // answered at once: its program was there at 1000
+    t.replies();
+    t.clock.advance(60000);
+    t.p.setConsent('y');
+    await settle();
+    // Six seconds from the release, not from 1000 plus the whole hold.
+    t.clock.advance(66001);
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual(['hr;k=1']);
   });
 
   it('applies a foreground change in stream order: a program gone before the answer still shows its content', async () => {
