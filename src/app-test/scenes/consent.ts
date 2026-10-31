@@ -109,3 +109,28 @@ export async function consentHeldFlood(ctx: Ctx): Promise<SceneResult> {
   });
   return c.result();
 }
+
+/**
+ * banner.py opens an output-only scope, then asks for the pane's sizes (mq) with a 2 s timeout. Behind
+ * the bar its mq is still answered at once (cs=p), so it prints its plain text and exits; once the bar is
+ * answered, long after, no late reply reaches cmd.exe's line, and the next command runs as typed.
+ */
+export async function consentHeldBanner(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('consentHeldBanner');
+  updateSetting('alwaysAllowContent', false);
+  await newTab(ctx);
+  const leaf = leafOf(ctx);
+  await ctx.main.run(0, `python "${examples()}\\banner.py" Hi & echo BANNER-DONE`);
+  const shown = await c.step('the pane asks', () => bar(leaf));
+  if (!shown) return c.result();
+  await sleep(SETTLE.heldOutput);
+  answer(shown, 'Allow');
+  await c.step('the banner\'s output after it shows', () => ctx.main.waitForBuffer(0, /^BANNER-DONE$/m, 15000));
+  await c.step('the shell prompt comes back', () => ctx.main.prompt(0, 10000));
+  await c.step('the next command runs as typed: no reply was left on the command line', async () => {
+    await ctx.main.run(0, 'echo AFTER-BANNER');
+    return ctx.main.waitForBuffer(0, /^AFTER-BANNER$/m, 10000);
+  });
+  c.ok(!/1338;mr/.test(await ctx.main.text(0)), 'a reply shows in the pane');
+  return c.result();
+}

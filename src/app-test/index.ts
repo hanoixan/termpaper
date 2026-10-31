@@ -28,7 +28,7 @@ import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop } from './scenes
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
 import { consentCarried, consentHeldCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
 import { uiSnapshots } from './scenes/snapshots';
-import { consentHeldAllow, consentHeldDeny, consentHeldFlood } from './scenes/consent';
+import { consentHeldAllow, consentHeldBanner, consentHeldDeny, consentHeldFlood } from './scenes/consent';
 import { edgeSplit } from './scenes/edge-split';
 import { settingsPanel } from './scenes/settings';
 import { paneSettings } from './scenes/pane-settings';
@@ -90,6 +90,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'consentHeldAllow', run: consentHeldAllow, timeoutMs: 60000 },
   { name: 'consentHeldDeny', run: consentHeldDeny, timeoutMs: 60000 },
   { name: 'consentHeldFlood', run: consentHeldFlood, timeoutMs: 180000 },
+  { name: 'consentHeldBanner', run: consentHeldBanner, timeoutMs: 60000 },
   { name: 'consentHeldCarried', run: consentHeldCarried, timeoutMs: 90000 },
 ];
 

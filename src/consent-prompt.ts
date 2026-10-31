@@ -8,7 +8,7 @@ export function showConsentBar(container: HTMLElement, choose: (consent: 'y' | '
   bar.className = 'consent-bar';
 
   const label = document.createElement('span');
-  label.textContent = 'A program wants to show content here.';
+  label.textContent = 'A program wants to show content here. Its output is paused until you choose.';
   label.className = 'consent-bar-text';
   bar.appendChild(label);
 
