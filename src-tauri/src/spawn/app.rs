@@ -202,9 +202,10 @@ pub fn pane(
 #[cfg(unix)]
 static WRITING_SCRIPTS: Mutex<()> = Mutex::new(());
 
-/// bash's and zsh's startup files for `-w` panes (none on Windows, where none runs them), in the
-/// app's own data folder (`shell/`, private), never a temporary one the system cleans: checked at
-/// every pane (there, the user's, and as written) and written again if not, one pane at a time.
+/// bash's and zsh's startup files for `-w` panes, zsh's for every zsh pane too (its folder report;
+/// none on Windows, where none runs them), in the app's own data folder (`shell/`, private), never a
+/// temporary one the system cleans: checked at every pane (there, the user's, and as written) and
+/// written again if not, one pane at a time.
 pub fn scripts(app: &tauri::AppHandle) -> Option<launch::Scripts> {
     #[cfg(windows)]
     {

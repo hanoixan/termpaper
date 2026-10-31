@@ -9,7 +9,8 @@
 //! that job has ended, with the job's status. bash runs the command from `PROMPT_COMMAND`; zsh,
 //! which would suspend a whole hook function with the job, types it into its line editor at the
 //! first prompt (`zle-line-init`) and accepts it. The command is given in `TERMPAPER_RUN`, never on
-//! a command line, and unset before it runs.
+//! a command line, and unset before it runs. Every pane's zsh, a plain one's too, starts with
+//! `ZSH_ENV` (`zsh_startup`), which gives it its folder report.
 //!
 //! cmd.exe runs it with `/s /c` as typed, `%VARIABLES%` and all; a line with a `"` in it comes from
 //! `TERMPAPER_RUN` (`/c %TERMPAPER_RUN%`), as the pseudo console's quoting of arguments would turn
@@ -178,14 +179,40 @@ __termpaper_prompt() {
 PROMPT_COMMAND="__termpaper_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
 "#;
 
-/// zsh's `.zshenv` for a `-w`/`-W` pane: ZDOTDIR points at Termpaper's folder, so zsh reads these
-/// files; each reads the user's own, from the user's ZDOTDIR (`TERMPAPER_ZDOTDIR`, else home).
-pub const ZSH_ENV: &str = r#"# Termpaper: the shell of a `termpaper -w` / `-W` pane (see .zshrc here).
+/// zsh's `.zshenv` for every pane's zsh (Linux, macOS): ZDOTDIR points at Termpaper's folder, so zsh
+/// reads this file, which reads the user's own from the user's ZDOTDIR (`TERMPAPER_ZDOTDIR`, else
+/// home) and adds the folder report (OSC 7 at every prompt, as bash's `PROMPT_COMMAND` in `pty`).
+/// A plain pane's zsh is then left with the user's ZDOTDIR, so the system's and the user's other
+/// files (history, `.zcompdump`) are as they would have been; a `-w`/`-W` pane's command (in
+/// `TERMPAPER_RUN`) goes on to `ZSH_RC` here.
+pub const ZSH_ENV: &str = r#"# Termpaper: the shell of a pane. It reads the user's .zshenv and reports its folder at every prompt
+# (OSC 7). A plain pane's zsh then reads the user's other files; a `termpaper -w` / `-W` pane's reads
+# the .zshrc here (which reads the user's).
 __termpaper_zdotdir=$ZDOTDIR
-if [[ -n ${TERMPAPER_ZDOTDIR+x} ]]; then ZDOTDIR="$TERMPAPER_ZDOTDIR"; else ZDOTDIR="$HOME"; fi
-[[ -f "$ZDOTDIR/.zshenv" ]] && . "$ZDOTDIR/.zshenv"
-__termpaper_user_zdotdir="$ZDOTDIR"
-ZDOTDIR="$__termpaper_zdotdir"
+if [[ -n ${TERMPAPER_ZDOTDIR+x} ]]; then
+  ZDOTDIR="$TERMPAPER_ZDOTDIR"
+elif [[ -n ${TERMPAPER_RUN+x} ]]; then
+  ZDOTDIR="$HOME"
+else
+  unset ZDOTDIR
+fi
+[[ -f "${ZDOTDIR:-$HOME}/.zshenv" ]] && . "${ZDOTDIR:-$HOME}/.zshenv"
+if [[ -o interactive ]]; then
+  # The folder as file://host/path, % and spaces percent-encoded; the status is left as it was.
+  __termpaper_cwd() {
+    local s=$?
+    emulate -L zsh
+    printf '\e]7;file://%s%s\e\\' "$HOST" "${${PWD//\%/%25}// /%20}"
+    return $s
+  }
+  precmd_functions+=(__termpaper_cwd)
+fi
+if [[ -n ${TERMPAPER_RUN+x} ]]; then
+  __termpaper_user_zdotdir="$ZDOTDIR"
+  ZDOTDIR="$__termpaper_zdotdir"
+else
+  unset TERMPAPER_ZDOTDIR __termpaper_zdotdir
+fi
 "#;
 
 /// zsh's `.zshrc` for a `-w`/`-W` pane (see the module's comment).
@@ -239,6 +266,19 @@ __termpaper_precmd() {
 }
 precmd_functions=(__termpaper_precmd $precmd_functions)
 "#;
+
+/// The variables that start a pane's zsh with Termpaper's startup files in `zdotdir` (`ZSH_ENV`),
+/// the user's own ZDOTDIR (`user_zdotdir`, if set) passed on in `TERMPAPER_ZDOTDIR`.
+pub fn zsh_startup(zdotdir: &Path, user_zdotdir: Option<&str>) -> Vec<(String, String)> {
+    let mut env = vec![(
+        "ZDOTDIR".to_string(),
+        zdotdir.to_string_lossy().into_owned(),
+    )];
+    if let Some(user) = user_zdotdir {
+        env.push(("TERMPAPER_ZDOTDIR".into(), user.to_string()));
+    }
+    env
+}
 
 /// Where the startup files are, once written (`install_scripts`).
 pub struct Scripts {
@@ -342,12 +382,15 @@ pub fn launch(request: &Request, default_shell: &str, scripts: Option<&Scripts>)
     let cwd = Some(request.cwd.clone());
     let Some(line) = command_line(kind, &request.command) else {
         // The shell alone, as any pane's: with the folder report the pane's shells get.
-        let (args, env) = crate::pty::cwd_report_setup_with(
+        let (args, mut env) = crate::pty::cwd_report_setup_with(
             &program,
             var("PROMPT"),
             var("PROMPT_COMMAND"),
             var("WSLENV"),
         );
+        if let Some(s) = scripts.filter(|_| kind == ShellKind::Zsh && !cfg!(windows)) {
+            env.extend(zsh_startup(&s.zdotdir, var("ZDOTDIR")));
+        }
         return Launch {
             program,
             args,
@@ -366,16 +409,8 @@ pub fn launch(request: &Request, default_shell: &str, scripts: Option<&Scripts>)
             vec![run],
         ),
         (ShellKind::Zsh, Some(s)) if !cfg!(windows) => {
-            let mut env = vec![
-                run,
-                (
-                    "ZDOTDIR".to_string(),
-                    s.zdotdir.to_string_lossy().into_owned(),
-                ),
-            ];
-            if let Some(user) = var("ZDOTDIR") {
-                env.push(("TERMPAPER_ZDOTDIR".into(), user.to_string()));
-            }
+            let mut env = vec![run];
+            env.extend(zsh_startup(&s.zdotdir, var("ZDOTDIR")));
             (vec!["-i".into()], env)
         }
         (ShellKind::Cmd, _) if line.contains('"') => {
@@ -611,6 +646,35 @@ mod tests {
     }
 
     #[test]
+    fn zsh_starts_with_termpapers_folder_and_the_users_passed_on() {
+        assert_eq!(
+            zsh_startup(Path::new("/run/tp/zsh"), None),
+            vec![("ZDOTDIR".to_string(), "/run/tp/zsh".to_string())]
+        );
+        assert_eq!(
+            zsh_startup(Path::new("/run/tp/zsh"), Some("/home/u/.config/zsh")),
+            vec![
+                ("ZDOTDIR".to_string(), "/run/tp/zsh".to_string()),
+                (
+                    "TERMPAPER_ZDOTDIR".to_string(),
+                    "/home/u/.config/zsh".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn every_zshs_env_file_adds_the_folder_report_after_the_users() {
+        let users = ZSH_ENV.find(r#". "${ZDOTDIR:-$HOME}/.zshenv""#).unwrap();
+        let hook = ZSH_ENV.find("precmd_functions+=(__termpaper_cwd)").unwrap();
+        assert!(users < hook, "{ZSH_ENV}");
+        assert!(ZSH_ENV.contains(r#"printf '\e]7;file://%s%s\e\\' "$HOST""#));
+        // A plain pane's zsh is left with the user's ZDOTDIR; a -w pane's goes on to the .zshrc here.
+        assert!(ZSH_ENV.contains("unset ZDOTDIR"));
+        assert!(ZSH_ENV.contains(r#"ZDOTDIR="$__termpaper_zdotdir""#));
+    }
+
+    #[test]
     fn other_shells_take_it_with_dash_c() {
         let l = launch(
             &request("/usr/bin/fish", &["top"]),
@@ -670,10 +734,14 @@ mod tests {
     #[test]
     fn with_no_command_the_pane_is_the_shell_as_any_panes() {
         let l = launch(&request("/bin/zsh", &[]), "/bin/sh", Some(&scripts()));
-        assert_eq!(
-            (l.program.as_str(), l.args.len(), l.env.len()),
-            ("/bin/zsh", 0, 0)
-        );
+        assert_eq!((l.program.as_str(), l.args.len()), ("/bin/zsh", 0));
+        // zsh starts with Termpaper's .zshenv, for its folder report, as a plain pane's does.
+        let expected = if cfg!(windows) {
+            Vec::new()
+        } else {
+            vec![("ZDOTDIR".to_string(), "/run/tp/zsh".to_string())]
+        };
+        assert_eq!(l.env, expected);
         let l = launch(&request("cmd.exe", &[]), "cmd.exe", None);
         assert_eq!(
             l.env[0].0, "PROMPT",

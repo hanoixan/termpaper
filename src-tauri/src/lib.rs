@@ -337,7 +337,12 @@ async fn create_session(
         Some(request) => spawn::app::pane(&app_handle, &request, env).map_err(|e| e.to_string()),
         None => {
             let shell_path = shell.unwrap_or_else(shell::detect_shell);
-            pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())
+            // zsh's folder report comes from Termpaper's startup files (none on Windows).
+            let zsh = spawn::launch::kind_of(&shell_path) == spawn::launch::ShellKind::Zsh;
+            let scripts = zsh.then(|| spawn::app::scripts(&app_handle)).flatten();
+            let zdotdir = scripts.as_ref().map(|s| s.zdotdir.as_path());
+            pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env, zdotdir)
+                .map_err(|e| e.to_string())
         }
     })
     .await
