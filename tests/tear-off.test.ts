@@ -115,7 +115,7 @@ describe('a torn-off tab\'s payload', () => {
   it('carries a pane\'s size, so its new window parses its buffer at the size its shell had', () => {
     const leaf = {
       paneId: 'p8', sessionId: 'sized-session', terminal: { cols: 64, rows: 40 },
-      serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [] }, protocol: { userConsent: () => null },
+      serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [] }, protocol: { userConsent: () => null, heldOutput: () => null },
     };
     const pane = carryPane(leaf);
     expect(pane.size).toEqual({ cols: 64, rows: 40 });
@@ -129,10 +129,30 @@ describe('a torn-off tab\'s payload', () => {
     expect(carriedOptions({ ...pane })).toMatchObject({ carriedScrollback: 'buffer', carriedSize: { cols: 64, rows: 40 } });
   });
 
+  it('carries the output its consent bar held, so the new window asks again and loses none of it (RFC 6.7)', () => {
+    const held = new TextEncoder().encode('\x1b]1338;sc;k=AAAAAA\x07\x00\xffafter');
+    const leaf = {
+      paneId: 'p7', sessionId: 'held-session',
+      serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [] }, protocol: { userConsent: () => null, heldOutput: () => held },
+    };
+    const pane = carryPane(leaf);
+    expect(pane.consent).toBeNull();
+    const p = payload();
+    p.panes.s1.held = pane.held;
+    const parsed = parseTearOff(JSON.stringify(p))!.panes.s1;
+    const options = carriedOptions(parsed);
+    expect(Array.from(atob(options.carriedHeld!), (c) => c.charCodeAt(0))).toEqual(Array.from(held));
+    // Nothing held: nothing carried.
+    expect(carryPane({ ...leaf, protocol: { userConsent: () => null, heldOutput: () => null } }).held).toBeUndefined();
+    const bad = JSON.parse(JSON.stringify(p));
+    bad.panes.s1.held = 5;
+    expect(parseTearOff(JSON.stringify(bad))!.panes.s1.held).toBeUndefined();
+  });
+
   it('marks a pane kept after a nonzero exit as exited, with its code and notice', () => {
     const leaf = {
       paneId: 'p9', sessionId: 'exited-session',
-      serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [still] }, protocol: { userConsent: () => 'n' as const },
+      serializer: { serialize: () => 'buffer' }, lineFeed: { exportState: () => [still] }, protocol: { userConsent: () => 'n' as const, heldOutput: () => null },
     };
     paneExited({ sessionId: leaf.sessionId, protocol: { processExited: () => {} }, terminal: { write: (_d: string, cb?: () => void) => cb?.() } }, 5, () => {});
     expect(carryPane(leaf)).toEqual({ paneId: 'p9', scrollback: 'buffer', content: [still], consent: 'n', exited: { code: 5, notice: exitNotice(5) } });

@@ -75,6 +75,7 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
     },
     protocol: {
       userConsent: () => leaf.consent,
+      heldOutput: () => null,
       setConsent: vi.fn(),
       dispose: vi.fn(),
       processExited: vi.fn(),

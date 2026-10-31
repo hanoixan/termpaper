@@ -514,7 +514,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     expect(t.order).toEqual(['text:"before"', `text:${JSON.stringify(`\n\nafter${MARK}$ `)}`, 'end:AAAAAA:prompt']);
     // n stays: a later program's output is never held.
     t.p.feed(enc('\x1b]1338;sc;k=BBBBBB\x07next'));
-    expect(t.order.at(-1)).toBe('text:"next"');
+    expect(t.order[t.order.length - 1]).toBe('text:"next"');
     expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
   });
 
@@ -579,7 +579,7 @@ describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () =
     t.p.setAlwaysAllow(true);
     await settle();
     expect(t.order).toContain('c:AAAAAA');
-    expect(t.order.at(-1)).toBe('end:AAAAAA:prompt');
+    expect(t.order[t.order.length - 1]).toBe('end:AAAAAA:prompt');
   });
 
   it('gives back what it holds, as it came, with the output-only sc that raised the bar', async () => {

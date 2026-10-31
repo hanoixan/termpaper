@@ -6,6 +6,7 @@ import type { ITextureProvider } from './canvas/provider';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { SegmentManager } from './segment-manager';
 import type { PaneProtocol } from './protocol/pane-protocol';
+import { decodeBase64 } from './protocol/wire';
 import type { LineFeedHandler } from './protocol/handlers/line-feed';
 import type { CanvasMode } from './canvas/attach';
 import { SelectionCursor } from './selection-cursor';
@@ -139,6 +140,8 @@ export interface LeafOptions {
   carriedScrollback?: string | null;
   /** The torn-off pane's size, which its buffer is parsed at before the pane takes its new size. */
   carriedSize?: { cols: number; rows: number };
+  /** The torn-off pane's output that waited for its consent bar's answer (Base64): handled after its buffer. */
+  carriedHeld?: string;
   /** A pane torn off after its process exited: it has no session; `notice` shows if its buffer did not come. */
   exited?: { code: number | null; notice: string };
   /** The pane's shell failed to start: a placeholder saying so, where Enter starts the default shell. */
@@ -591,6 +594,8 @@ export class SplitViewTree {
     resizer.now();
 
     for (const data of startup.write) terminal.write(data);
+    // Before the session's output: it came after this. A pane that still has to answer asks again here.
+    if (opts.carriedHeld) protocol.feed(decodeBase64(opts.carriedHeld));
     // No fit before the carried buffer is parsed (fits come from a resize observer, never this synchronous code).
     if (startup.size) holdFit(new Promise<void>((parsed) => terminal.write('', parsed)));
     if (!startup.startOutput) return leaf;
