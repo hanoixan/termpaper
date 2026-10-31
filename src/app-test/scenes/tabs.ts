@@ -193,9 +193,12 @@ export async function consentHeldCarried(ctx: Ctx): Promise<SceneResult> {
   const w = await openWindow('held', SIDE);
   const index = await newTab(ctx);
   const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
-  await ctx.main.run(0, `type "${examples()}\hello-world.tans" & echo HELLO-DONE`);
+  await ctx.main.run(0, `type "${examples()}\\hello-world.tans" & echo HELLO-DONE`);
   const bar = await c.step('the pane asks', () => until(() => leaf.container.querySelector<HTMLElement>('.consent-bar'), 'the consent bar', 15000, 50));
-  if (!bar) return c.result();
+  if (!bar) {
+    c.note(`the pane ends: ${JSON.stringify((await ctx.main.text(0)).trimEnd().slice(-300))}`);
+    return c.result();
+  }
   await dragTab(ctx, index, { x: SIDE.x + 250, y: SIDE.y + 15 });
   await c.step('the other window takes the tab', () => until(async () => (await w.tabs()).length === 2, 'two tabs there', 10000, 100));
   const tab = (await w.tabs()).findIndex((t) => t.active);
@@ -205,8 +208,9 @@ export async function consentHeldCarried(ctx: Ctx): Promise<SceneResult> {
   c.ok(!/^HELLO-DONE$/m.test(await w.text(0)), 'the held output showed there before Allow');
   const pressed = await evalIn<boolean>('held', "(() => { const b = [...document.querySelectorAll('.consent-bar button')].find((b) => b.textContent === 'Allow'); if (!b) return false; b.click(); return true; })()");
   c.ok(pressed, 'no Allow button there');
-  await c.step('Allow there shows Hello World', () => until(() =>
-    frameEval<boolean>('held', "/Hello World/.test(document.body && document.body.textContent || '') || null"), 'the content', 15000, 200));
+  // Shown, then frozen to a still at cmd.exe's next prompt (its OSC 9;9 is a prompt mark): an item either way.
+  await c.step('Allow there shows the content', () => until(() =>
+    evalIn<boolean>('held', "document.querySelectorAll('.termpaper-content-item').length > 0 || null"), 'the content', 15000, 200));
   await c.step('and the output after it, and the prompt', async () => {
     await w.waitForBuffer(0, /^HELLO-DONE$/m, 10000);
     return w.prompt(0, 10000);

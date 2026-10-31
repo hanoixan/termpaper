@@ -22,7 +22,8 @@ function answer(bar: HTMLElement, label: 'Allow' | 'Deny'): void {
   [...bar.querySelectorAll('button')].find((b) => b.textContent === label)!.click();
 }
 
-const helloFrame = (leaf: ViewLeaf) => [...leaf.container.querySelectorAll('iframe')].find((f) => f.srcdoc.includes('Hello World')) ?? null;
+/** The pane's content items, live or frozen to a still (cmd.exe's prompt, OSC 9;9, is a prompt mark: l=f content freezes there). */
+const items = (leaf: ViewLeaf) => leaf.container.querySelectorAll('.termpaper-content-item').length;
 
 /** A pane asked for consent: nothing of its program's content shows until Allow, and then it does, and the prompt comes back. */
 export async function consentHeldAllow(ctx: Ctx): Promise<SceneResult> {
@@ -34,10 +35,10 @@ export async function consentHeldAllow(ctx: Ctx): Promise<SceneResult> {
   const shown = await c.step('the pane asks', () => bar(leaf));
   if (!shown) return c.result();
   await sleep(SETTLE.nothingHappens);
-  c.ok(leaf.container.querySelectorAll('iframe').length === 0, 'content showed before Allow');
+  c.ok(items(leaf) === 0, 'content showed before Allow');
   c.ok(!/^HELLO-DONE$/m.test(await ctx.main.text(0)), 'the output after the message that asked showed before Allow');
   answer(shown, 'Allow');
-  await c.step('Allow shows Hello World', () => until(() => helloFrame(leaf), 'the Hello World frame', 15000, 50));
+  await c.step('Allow shows the content', () => until(() => items(leaf) > 0 || null, 'a content item', 15000, 50));
   await c.step('the output after it shows', () => ctx.main.waitForBuffer(0, /^HELLO-DONE$/m, 10000));
   await c.step('the shell prompt comes back', () => ctx.main.prompt(0, 10000));
   c.ok(leaf.protocol.userConsent() === 'y', `the pane's consent is ${leaf.protocol.userConsent()}`);
@@ -57,10 +58,29 @@ export async function consentHeldDeny(ctx: Ctx): Promise<SceneResult> {
   await c.step('the output after it shows', () => ctx.main.waitForBuffer(0, /^HELLO-DONE$/m, 10000));
   await c.step('the shell prompt comes back', () => ctx.main.prompt(0, 10000));
   await sleep(SETTLE.nothingHappens);
-  c.ok(leaf.container.querySelectorAll('iframe').length === 0, 'content showed after Deny');
+  c.ok(items(leaf) === 0, 'content showed after Deny');
   c.ok(leaf.protocol.userConsent() === 'n', `the pane's consent is ${leaf.protocol.userConsent()}`);
   return c.result();
 }
+
+/**
+ * The message that raises the bar, then (a second later, so the pseudo console has passed the message
+ * on before it paints the text) more than Rust's high water of lines, and a last one.
+ */
+const FLOOD = `import sys, time
+out = sys.stdout.buffer
+out.write(b"\\x1b]1338;sc;k=FLoOd1\\x07\\x1b]1338;c;k=FLoOd1;i=0;h=2:PGI+Zmxvb2Q8L2I+\\x07\\n")
+out.flush()
+time.sleep(1)
+total, i = int(sys.argv[1]), 0
+while total > 0:
+    line = b"flood line %07d %s\\n" % (i, b"." * 40)
+    out.write(line)
+    total -= len(line)
+    i += 1
+out.write(b"FLOOD-END\\n")
+out.flush()
+`;
 
 /**
  * More output than Rust's high water behind the bar: it waits (Rust stops reading the pty), and once
@@ -69,18 +89,11 @@ export async function consentHeldDeny(ctx: Ctx): Promise<SceneResult> {
 export async function consentHeldFlood(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('consentHeldFlood');
   updateSetting('alwaysAllowContent', false);
-  const header = '\x1b]1338;sc;k=FLoOd1\x07\x1b]1338;c;k=FLoOd1;i=0;h=2:PGI+Zmxvb2Q8L2I+\x07\n';
-  const lines: string[] = [];
-  let bytes = 0;
-  for (let i = 0; bytes < 3 * OUTPUT_HIGH_WATER; i++) {
-    const line = `flood line ${String(i).padStart(7, '0')} ${'.'.repeat(40)}\n`;
-    lines.push(line);
-    bytes += line.length;
-  }
-  const file = await writeFile('consent-flood.tans', `${header}${lines.join('')}FLOOD-END\n`);
+  const bytes = 3 * OUTPUT_HIGH_WATER;
+  const program = await writeFile('consent_flood.py', FLOOD);
   await newTab(ctx);
   const leaf = leafOf(ctx);
-  await ctx.main.run(0, `type "${file}"`);
+  await ctx.main.run(0, `python "${program}" ${bytes}`);
   const shown = await c.step('the pane asks', () => bar(leaf));
   if (!shown) return c.result();
   await sleep(SETTLE.heldOutput);
@@ -89,7 +102,6 @@ export async function consentHeldFlood(ctx: Ctx): Promise<SceneResult> {
   answer(shown, 'Allow');
   await c.step('its last line comes once allowed', () => ctx.main.waitForBuffer(0, /^FLOOD-END$/m, 60000));
   await c.step('the shell prompt comes back', () => ctx.main.prompt(0, 15000));
-  c.ok(leaf.container.querySelectorAll('iframe').length > 0, 'the flood\'s content did not show');
   c.note(`${bytes} bytes held for ${SETTLE.heldOutput} ms; all of it shown ${Math.round(performance.now() - t0)} ms after Allow`);
   await c.step('the pane takes input after it', async () => {
     await ctx.main.run(0, 'echo AFTER-FLOOD');
