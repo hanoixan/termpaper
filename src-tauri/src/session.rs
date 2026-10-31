@@ -29,6 +29,9 @@ pub type Emit = Arc<dyn Fn(Out) + Send + Sync>;
 pub const HOLD_LIMIT: usize = 2 << 20;
 const _: () = assert!(HOLD_LIMIT >= OUTPUT_HIGH_WATER + READ_CHUNK);
 
+/// The most output one held message carries once flushed.
+const HELD_MESSAGE_LIMIT: usize = 256 << 10;
+
 /// Output kept while a session moves to another window.
 #[derive(Default)]
 struct Held {
@@ -41,17 +44,37 @@ struct Held {
 
 impl Held {
     fn push(&mut self, out: Out) {
-        if let Out::Data(data) = &out {
-            self.bytes += data.len();
+        match (out, self.queue.back_mut()) {
+            // A run of output goes as few messages, not one a read (a flood held a moment was
+            // thousands of them: see `flow`).
+            (Out::Data(data), Some(Out::Data(last)))
+                if last.len() + data.len() <= HELD_MESSAGE_LIMIT =>
+            {
+                self.bytes += data.len();
+                last.extend_from_slice(&data);
+            }
+            (out, _) => {
+                if let Out::Data(data) = &out {
+                    self.bytes += data.len();
+                }
+                self.queue.push_back(out);
+            }
         }
-        self.queue.push_back(out);
+        // The oldest output goes first, cut to the bytes over the limit.
         while self.bytes > HOLD_LIMIT {
-            let Some(pos) = self.queue.iter().position(|o| matches!(o, Out::Data(_))) else {
+            let Some(Out::Data(data)) = self.queue.iter_mut().find(|o| matches!(o, Out::Data(_)))
+            else {
                 break;
             };
-            if let Some(Out::Data(data)) = self.queue.remove(pos) {
-                self.bytes -= data.len();
-                self.dropped += data.len();
+            let cut = (self.bytes - HOLD_LIMIT).min(data.len());
+            data.drain(..cut);
+            self.bytes -= cut;
+            self.dropped += cut;
+            if data.is_empty() {
+                let pos = self.queue.iter().position(|o| *o == Out::Data(Vec::new()));
+                if let Some(pos) = pos {
+                    self.queue.remove(pos);
+                }
             }
         }
     }
@@ -89,8 +112,9 @@ struct OwnerState {
     releases: u64,
     /// Output (and the exit) kept from release until the adopting window takes it.
     held: Option<Held>,
-    /// How the session's output is sent, once it has started.
+    /// How the session's output is sent, once it has started, and its channel (`attach`).
     emit: Option<Emit>,
+    epoch: u64,
     /// Output read while the window has `MESSAGE_HIGH_WATER` messages to acknowledge: it goes as one
     /// message once it has acknowledged one (see `flow`).
     kept: Vec<u8>,
@@ -102,6 +126,15 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(crate::applog::recovered)
 }
 
+/// An `Owner` that does not keep its session (the stall watch's).
+pub struct WeakOwner(std::sync::Weak<OwnerShared>);
+
+impl WeakOwner {
+    pub fn upgrade(&self) -> Option<Owner> {
+        self.0.upgrade().map(Owner)
+    }
+}
+
 impl Owner {
     pub fn new(label: &str) -> Self {
         let owner = Self::default();
@@ -111,6 +144,10 @@ impl Owner {
 
     fn lock(&self) -> MutexGuard<'_, OwnerState> {
         lock(&self.0.state)
+    }
+
+    pub fn downgrade(&self) -> WeakOwner {
+        WeakOwner(Arc::downgrade(&self.0))
     }
 
     /// The pacing of the session's output (see `flow`).
@@ -201,6 +238,7 @@ impl Owner {
         // What was kept was on its way to the emitter before this one.
         self.release(&mut state);
         state.emit = Some(emit);
+        state.epoch = epoch;
         let held = state.held.iter().flat_map(|h| h.queue.iter());
         self.0.flow.restart(
             epoch,
@@ -248,8 +286,19 @@ impl Owner {
         let Some(emit) = &state.emit else {
             return held.queue.iter().any(|o| matches!(o, Out::Exit(_)));
         };
-        if held.dropped > 0 {
-            emit(dropped_marker(held.dropped));
+        let marker = (held.dropped > 0).then(|| dropped_marker(held.dropped));
+        // The new channel counts what it is sent now, the marker too: output dropped since `attach`
+        // was counted there and is never sent. Nothing came through it before this.
+        let sizes = marker.iter().chain(held.queue.iter());
+        self.0.flow.restart(
+            state.epoch,
+            sizes.filter_map(|out| match out {
+                Out::Data(data) => Some(data.len()),
+                _ => None,
+            }),
+        );
+        if let Some(marker) = marker {
+            emit(marker);
         }
         let mut exited = false;
         for out in held.queue {
@@ -588,7 +637,7 @@ impl SessionManager {
             return Ok(false);
         };
         owner.attach(emit, epoch);
-        crate::stall::watch(id.to_string(), owner.flow().clone());
+        crate::stall::watch(id.to_string(), &owner);
         let reader = Box::new(Paced {
             reader,
             flow: owner.flow().clone(),
@@ -1754,7 +1803,11 @@ mod hold_tests {
             .iter()
             .filter(|(_, o)| *o != Out::Held)
             .all(|(l, _)| l.as_deref() == Some("w2")));
-        assert_eq!(outs(&got), vec![data(b"a"), data(b"b"), data(b"c")]);
+        assert_eq!(
+            outs(&got),
+            vec![data(b"ab"), data(b"c")],
+            "a held run goes as one message"
+        );
     }
 
     /// The old window learns, in order, where its output stops: everything
@@ -1844,11 +1897,20 @@ mod hold_tests {
         assert!(kept <= HOLD_LIMIT, "{kept} bytes kept");
         assert_eq!(kept, (chunks - 50) * chunk);
         // The newest output is kept, and the exit is never dropped.
-        assert_eq!(
-            got[got.len() - 2],
-            Out::Data(vec![((chunks - 1) % 251) as u8; chunk])
-        );
+        let Out::Data(newest) = &got[got.len() - 2] else {
+            panic!("no output before the exit")
+        };
+        assert!(newest.ends_with(&vec![((chunks - 1) % 251) as u8; chunk]));
         assert_eq!(got.last(), Some(&Out::Exit(None)));
+        // Held output goes in messages of HELD_MESSAGE_LIMIT at most, not one a read.
+        // (one more where the oldest was cut).
+        assert!(
+            got.len() - 2 <= HOLD_LIMIT.div_ceil(HELD_MESSAGE_LIMIT) + 1,
+            "{} messages",
+            got.len() - 2
+        );
+        // The new channel counts what it was sent, the marker too.
+        assert_eq!(owner.flow().unacked(), kept + marker.len());
     }
 }
 

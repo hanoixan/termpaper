@@ -1,10 +1,12 @@
 //! A session's output stall watch. The session's pty reads, its waits for the window, its input
-//! writes, its resizes and the window's acknowledgements are timed, and a thread of the session's
-//! logs one line when no output has been read for `STALL_AFTER` while some is owed: the window has
-//! output to acknowledge, the reader waits for it, or input waits on the console.
+//! writes, its resizes and the window's acknowledgements are timed, and one watcher thread for all
+//! sessions logs a line when a session has read no output and had no acknowledgement for
+//! `STALL_AFTER` while some is owed: the window has output to acknowledge, the reader waits for it, or
+//! input waits on the console. A deliberate hold is no stall: a session moving to another window is
+//! not looked at, and a pane whose consent bar waits acknowledges nothing each second (output-flow.ts).
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// No output read for this long, with output owed, is a stall.
@@ -25,6 +27,8 @@ pub struct Probe(Arc<Shared>);
 
 #[derive(Default)]
 struct Shared {
+    /// When the session began to be watched: "never" counts from then.
+    born: AtomicU64,
     /// When the last read gave output, and how much the reads gave.
     last_read: AtomicU64,
     reads: AtomicU64,
@@ -99,10 +103,18 @@ impl Probe {
         }
     }
 
-    /// No output read for `STALL_AFTER` (since the probe began, if none ever was) while some is owed.
+    /// How long ago `field` was set, or the session began to be watched if it never was.
+    fn quiet_for(&self, field: &AtomicU64, now: u64) -> u64 {
+        Self::age(field, now)
+            .or_else(|| Self::age(&self.0.born, now))
+            .unwrap_or(0)
+    }
+
+    /// No output read and no acknowledgement for `STALL_AFTER` while some is owed.
     fn stalled(&self, unacked: usize, now: u64) -> bool {
-        let quiet =
-            Self::age(&self.0.last_read, now).unwrap_or(now) >= STALL_AFTER.as_millis() as u64;
+        let after = STALL_AFTER.as_millis() as u64;
+        let quiet = self.quiet_for(&self.0.last_read, now) >= after
+            && self.quiet_for(&self.0.last_ack, now) >= after;
         let writing =
             Self::age(&self.0.writing, now).is_some_and(|t| t >= SLOW_WRITE.as_millis() as u64);
         quiet && (unacked > 0 || writing || self.0.waiting.load(Ordering::SeqCst) != 0)
@@ -134,20 +146,62 @@ impl Probe {
     }
 }
 
-/// Watches session `id`'s `flow` every second until the session ends: a stall is logged once, as it starts.
-pub fn watch(id: String, flow: crate::flow::Flow) {
-    std::thread::spawn(move || {
-        let mut logged = false;
-        while !flow.is_ended() {
+/// A session watched: its id, its owner (gone with the session), and whether its stall was logged.
+struct Watched {
+    id: String,
+    owner: crate::session::WeakOwner,
+    logged: bool,
+}
+
+static WATCHED: Mutex<Vec<Watched>> = Mutex::new(Vec::new());
+
+/// Watches session `id` until it ends: a stall is logged once, as it starts. One thread, started with
+/// the first session, looks at every session each second.
+pub fn watch(id: String, owner: &crate::session::Owner) {
+    owner
+        .flow()
+        .probe()
+        .0
+        .born
+        .store(now_ms(), Ordering::SeqCst);
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(|| loop {
             std::thread::sleep(Duration::from_secs(1));
-            let ((unacked, messages), now) = (flow.owed(), now_ms());
-            let stalled = flow.probe().stalled(unacked, now);
-            if stalled && !logged {
-                let state = flow.probe().describe(unacked, messages, now);
-                crate::applog::log(&format!("output stalled: session {id}: {state}"));
-            }
-            logged = stalled;
+            look();
+        });
+    });
+    let mut watched = WATCHED.lock().unwrap_or_else(crate::applog::recovered);
+    watched.push(Watched {
+        id,
+        owner: owner.downgrade(),
+        logged: false,
+    });
+}
+
+/// One look at every session watched; the ones that ended are let go.
+fn look() {
+    let mut watched = WATCHED.lock().unwrap_or_else(crate::applog::recovered);
+    watched.retain_mut(|w| {
+        let Some(owner) = w.owner.upgrade() else {
+            return false;
+        };
+        let flow = owner.flow();
+        if flow.is_ended() {
+            return false;
         }
+        let ((unacked, messages, channel), now) = (flow.owed(), now_ms());
+        // Output kept while the session moves to another window waits for that window on purpose.
+        let stalled = !owner.holding() && flow.probe().stalled(unacked, now);
+        if stalled && !w.logged {
+            let state = flow.probe().describe(unacked, messages, now);
+            crate::applog::log(&format!(
+                "output stalled: session {} (channel {channel}): {state}",
+                w.id
+            ));
+        }
+        w.logged = stalled;
+        true
     });
 }
 
@@ -188,6 +242,7 @@ mod tests {
     fn a_stall_is_no_output_read_while_some_is_owed() {
         let p = Probe::default();
         let now = 100_000;
+        set(&p.0.born, 60_000, now);
         set(&p.0.last_read, 6000, now);
         assert!(!p.stalled(0, now), "a quiet session owes nothing");
         assert!(p.stalled(10, now), "unacknowledged output");
@@ -198,6 +253,24 @@ mod tests {
         assert!(p.stalled(0, now), "input waits on the console");
         set(&p.0.last_read, 1000, now);
         assert!(!p.stalled(10, now), "output was read a second ago");
+        set(&p.0.last_read, 6000, now);
+        set(&p.0.last_ack, 1000, now);
+        assert!(
+            !p.stalled(10, now),
+            "acknowledgements still come (a slow parse, a consent bar)"
+        );
+    }
+
+    /// "Never" counts from when the session began to be watched, not from the first probe of the run.
+    #[test]
+    fn a_new_session_is_not_quiet_at_once() {
+        let p = Probe::default();
+        let now = 100_000;
+        set(&p.0.born, 1000, now);
+        set(&p.0.writing, 2000, now);
+        assert!(!p.stalled(0, now));
+        set(&p.0.born, 6000, now);
+        assert!(p.stalled(0, now));
     }
 
     #[test]

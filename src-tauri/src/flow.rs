@@ -8,11 +8,13 @@
 //! unacknowledged, output read is kept (`kept`) and goes as one message once
 //! the window has acknowledged some (`Owner::send`, session.rs). On Windows
 //! each message is a script posted to the main thread's message queue, which
-//! holds 10,000 at most: past that the post fails, the channel loses the
-//! message, and the window waits for it for ever (it delivers in order).
+//! holds 10,000 at most, for every window and for WebView2's own messages too.
 //! ConPTY gives a line-buffered flood a line or so a read, so a megabyte in
 //! flight was some 20,000 messages: a main thread busy for a second filled the
-//! queue, and the pane's output stopped for good.
+//! queue, a post failed, and the pane's output stopped for good. A failed post
+//! of a channel message is now posted again (channel_post.rs); this bound keeps
+//! the queue from filling in the first place, which no retry can undo for the
+//! posts that are not Termpaper's.
 
 use std::collections::VecDeque;
 use std::io::Read;
@@ -25,7 +27,8 @@ pub use crate::contract::{OUTPUT_HIGH_WATER, OUTPUT_LOW_WATER, READ_CHUNK};
 
 /// Output messages sent and not acknowledged past which output is kept and sent as one message. A
 /// session posts about this many at most to the main thread's queue (10,000), its exit and other messages
-/// aside: some 39 sessions could flood through a main thread that stopped.
+/// aside: some 39 sessions flooding through a main thread that stopped fill it (their own messages are
+/// then posted again, see channel_post.rs).
 pub const MESSAGE_HIGH_WATER: usize = 256;
 
 /// One session's count of unacknowledged output (clones share it).
@@ -137,10 +140,10 @@ impl Flow {
         &self.0.probe
     }
 
-    /// The bytes and the messages not yet acknowledged, for the stall watch.
-    pub fn owed(&self) -> (usize, usize) {
+    /// The bytes and the messages not yet acknowledged, and the channel, for the stall watch.
+    pub fn owed(&self) -> (usize, usize, u64) {
         let state = self.lock();
-        (state.unacked, state.ends.len())
+        (state.unacked, state.ends.len(), state.epoch)
     }
 
     /// The session is over.
