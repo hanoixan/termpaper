@@ -55,7 +55,7 @@ const BASH_CWD_REPORT: &str = r#"[ "$PWD" = "${__termpaper_pwd-}" ] || { __termp
 /// bash `PROMPT_COMMAND` on Linux and macOS: the working directory as OSC 7
 /// (`file://host/path`), `%` and spaces percent-encoded. There is no Windows
 /// path to make, so neither cygpath nor wslpath (which exist only on Windows).
-const BASH_CWD_REPORT_POSIX: &str = r#"__termpaper_cwd=${PWD//%/%25}; printf "\e]7;file://%s%s\e\\" "${HOSTNAME:-}" "${__termpaper_cwd// /%20}"; unset __termpaper_cwd"#;
+const BASH_CWD_REPORT_POSIX: &str = r#"__termpaper_cwd=${PWD//%/%25}; builtin printf "\e]7;file://%s%s\e\\" "${HOSTNAME:-}" "${__termpaper_cwd// /%20}"; unset __termpaper_cwd"#;
 
 /// Arguments and environment variables that make cmd, PowerShell and bash
 /// report their working directory (OSC 9;9) at every prompt, which none does
@@ -243,6 +243,7 @@ pub fn spawn_shell(
         zsh_dotdir.filter(|_| !cfg!(windows) && launch::kind_of(shell) == launch::ShellKind::Zsh)
     {
         env.extend(launch::zsh_startup(
+            shell,
             dir,
             std::env::var("ZDOTDIR").ok().as_deref(),
         ));
@@ -1569,6 +1570,33 @@ mod zsh_cwd_report_tests {
         assert!(!s.zdotdir.join(".zcompdump").exists());
     }
 
+    /// The output of a pane's zsh started as `spawn_shell` starts it (`zsh_startup`), in `s.start`
+    /// with HOME `s.home`, `probe` as the zsh asked for /etc/zshenv's ZDOTDIR and `user` as the
+    /// user's ZDOTDIR, `ASK` typed at its first prompt.
+    fn run_pane(zsh: &str, s: &Scratch, probe: &str, user: Option<&str>) -> String {
+        let mut cmd = CommandBuilder::new(zsh);
+        cmd.env("HOME", &s.home);
+        cmd.env_remove("TERMPAPER_ZDOTDIR");
+        for (key, value) in crate::spawn::launch::zsh_startup(probe, &s.zdotdir, user) {
+            cmd.env(key, value);
+        }
+        cmd.cwd(&s.start);
+        let (session, reader) = spawn(cmd, 24, 200).expect("spawn");
+        drive(session, reader, &reports(zsh, &s.start), ASK, "TP_AT=yes")
+    }
+
+    /// Whether `text` has the alias's output, `answer` after `TP_AT=`, and OSC 7 after `cd ..`.
+    fn assert_ran(zsh: &str, s: &Scratch, text: &str, answer: &str) {
+        assert!(text.contains("TP_ALIAS_OK"), "the user's alias: {text:?}");
+        assert!(text.contains(&format!("TP_AT={answer}")), "{text:?}");
+        assert!(
+            reports(zsh, &s.root)
+                .iter()
+                .any(|r| text.contains(r.as_str())),
+            "no OSC 7 after cd: {text:?}"
+        );
+    }
+
     /// The user's own ZDOTDIR (passed on as `TERMPAPER_ZDOTDIR`) is where the user's files are read
     /// from, and is the shell's ZDOTDIR after.
     #[test]
@@ -1582,25 +1610,85 @@ mod zsh_cwd_report_tests {
             .unwrap_or_else(|e| e.into_inner());
         let s = Scratch::new("zdotdir", ".config/zsh");
         let user = s.home.join(".config/zsh").to_string_lossy().into_owned();
-        let mut cmd = CommandBuilder::new(&zsh);
-        cmd.env("HOME", &s.home);
-        for (key, value) in crate::spawn::launch::zsh_startup(&s.zdotdir, Some(&user)) {
-            cmd.env(key, value);
-        }
-        cmd.cwd(&s.start);
-        let (session, reader) = spawn(cmd, 24, 200).expect("spawn");
-        let first = reports(&zsh, &s.start);
-        let text = drive(session, reader, &first, ASK, "TP_AT=yes");
-        assert!(text.contains("TP_ALIAS_OK"), "the user's alias: {text:?}");
+        let text = run_pane(&zsh, &s, &zsh, Some(&user));
+        assert_ran(&zsh, &s, &text, &format!("yes,yes,{user},unset,"));
+    }
+
+    /// A ZDOTDIR the user's `~/.zshenv` sets (the usual XDG setup) is where the rest is read from.
+    #[test]
+    fn a_zdotdir_set_in_the_users_zshenv_is_where_the_rest_is_read() {
+        let Some(zsh) = zsh() else {
+            eprintln!("skipped: zsh is not installed");
+            return;
+        };
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let s = Scratch::new("xdg", ".config/zsh");
+        std::fs::write(
+            s.home.join(".zshenv"),
+            "export TP_ENV_RAN=yes\nexport ZDOTDIR=$HOME/.config/zsh\n",
+        )
+        .unwrap();
+        let user = s.home.join(".config/zsh").to_string_lossy().into_owned();
+        let text = run_pane(&zsh, &s, &zsh, None);
+        assert_ran(&zsh, &s, &text, &format!("yes,yes,{user},unset,"));
+    }
+
+    /// A ZDOTDIR given by the system's `/etc/zshenv` as a default (`${ZDOTDIR:-...}`), which did
+    /// nothing in the pane's zsh (its ZDOTDIR was Termpaper's), is found and used. /etc/zshenv is
+    /// not the test's to change, so the zsh asked for it (`TERMPAPER_ZSH`) is a stand-in that gives
+    /// that default as /etc/zshenv would; the pane's own run of /etc/zshenv is the default doing
+    /// nothing, as it would.
+    #[test]
+    fn a_zdotdir_from_etc_zshenv_is_where_the_users_files_are_read() {
+        let Some(zsh) = zsh() else {
+            eprintln!("skipped: zsh is not installed");
+            return;
+        };
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let s = Scratch::new("etc", ".config/zsh");
+        let probe = s.root.join("etc-zshenv-zsh");
+        std::fs::write(
+            &probe,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = -f ] && export ZDOTDIR=\"${{ZDOTDIR:-$HOME/.config/zsh}}\"\nexec '{zsh}' \"$@\"\n"
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let user = s.home.join(".config/zsh").to_string_lossy().into_owned();
+        let text = run_pane(&zsh, &s, &probe.to_string_lossy(), None);
+        assert_ran(&zsh, &s, &text, &format!("yes,yes,{user},unset,"));
+    }
+
+    /// A `.zshrc` that sets `precmd_functions` afresh drops the hook; it is added again at the
+    /// first prompt.
+    #[test]
+    fn the_report_survives_a_zshrc_that_sets_precmd_functions_afresh() {
+        let Some(zsh) = zsh() else {
+            eprintln!("skipped: zsh is not installed");
+            return;
+        };
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let s = Scratch::new("precmd", "");
+        std::fs::write(
+            s.home.join(".zshrc"),
+            "export TP_RC_RAN=yes\nalias tpalias='echo TP_ALIAS_OK'\nprecmd_functions=()\n",
+        )
+        .unwrap();
+        let text = run_pane(&zsh, &s, &zsh, None);
         assert!(
-            text.contains(&format!("TP_AT=yes,yes,{user},unset,")),
-            "{text:?}"
-        );
-        assert!(
-            reports(&zsh, &s.root)
+            reports(&zsh, &s.start)
                 .iter()
                 .any(|r| text.contains(r.as_str())),
-            "no OSC 7 after cd: {text:?}"
+            "no OSC 7 at the first prompt: {text:?}"
         );
+        assert_ran(&zsh, &s, &text, "yes,yes,unset,unset,");
     }
 }
