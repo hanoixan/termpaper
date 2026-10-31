@@ -75,9 +75,12 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
     },
     protocol: {
       userConsent: () => leaf.consent,
+      heldOutput: () => null,
       setConsent: vi.fn(),
       dispose: vi.fn(),
       processExited: vi.fn(),
+      // Nothing held: once the terminal has parsed what was written, as PaneProtocol does.
+      afterFeed: (fn: () => void) => leaf.terminal.write('', fn),
       foregroundChanged: vi.fn(),
       pages: { refresh: vi.fn() },
     },

@@ -81,11 +81,14 @@ export function decodeBase64(b64: string): Uint8Array {
   return bytes;
 }
 
-export function encodeBase64Utf8(textValue: string): string {
-  const bytes = new TextEncoder().encode(textValue);
+export function encodeBase64(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
+}
+
+export function encodeBase64Utf8(textValue: string): string {
+  return encodeBase64(new TextEncoder().encode(textValue));
 }
 
 /** A payload past a limit of RFC 3.5. Logged by its name alone (src/log.ts errorKind), as any failure a program's data causes. */

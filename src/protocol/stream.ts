@@ -172,6 +172,39 @@ export class OscParser {
     return this.oscId.length + this.bodyLength + 2;
   }
 
+  /**
+   * The bytes held between reads, as they came: fed to a new parser, they put it where this one is.
+   * A body being dropped is given as one too long, so the new parser drops the rest of it too.
+   */
+  pending(): Uint8Array {
+    const frame = [ESC, RIGHT_BRACKET, ...OSC_ID_1338, SEMICOLON];
+    switch (this.state) {
+      case State.Ground:
+        return new Uint8Array(0);
+      case State.Escape:
+        return Uint8Array.of(ESC);
+      case State.OscNumber:
+        return Uint8Array.of(ESC, RIGHT_BRACKET, ...this.oscId);
+      case State.Body:
+      case State.BodyEscape: {
+        const escape = this.state === State.BodyEscape ? 1 : 0;
+        const out = new Uint8Array(frame.length + this.bodyLength + escape);
+        out.set(frame);
+        out.set(this.body.subarray(0, this.bodyLength), frame.length);
+        if (escape) out[out.length - 1] = ESC;
+        return out;
+      }
+      case State.Discard:
+      case State.DiscardEscape: {
+        const escape = this.state === State.DiscardEscape ? 1 : 0;
+        const out = new Uint8Array(frame.length + MAX_BODY + 1 + escape).fill(0x78); // 'x'
+        out.set(frame);
+        if (escape) out[out.length - 1] = ESC;
+        return out;
+      }
+    }
+  }
+
   /** ESC ] and the digits held go to the terminal; back to ground. */
   private flushOscNumber(terminal: ByteWriter): void {
     terminal.push(ESC, RIGHT_BRACKET);

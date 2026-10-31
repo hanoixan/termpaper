@@ -13,6 +13,8 @@ import { loadVectors } from './vectors';
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 const out = (body: string) => enc(`\x1b]1338;${body}\x07`);
+/** Lets a stream released by the consent bar's answer run on (its steps are promise callbacks). */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 class FakeClock implements Clock {
   t = 0;
@@ -68,7 +70,7 @@ interface Script {
 }
 
 describe('PaneProtocol: scopes.json', () => {
-  it.each(loadVectors<Script[]>('scopes'))('$name', (script) => {
+  it.each(loadVectors<Script[]>('scopes'))('$name', async (script) => {
     const draws = [...(script.draws ?? [])];
     const t = pane(script.consent, () => {
       const id = draws.shift();
@@ -77,7 +79,11 @@ describe('PaneProtocol: scopes.json', () => {
     });
     for (const step of script.steps) {
       t.clock.advance(step.at);
-      if ('consent' in step) { t.p.setConsent(step.consent); continue; }
+      if ('consent' in step) {
+        t.p.setConsent(step.consent);
+        await settle();
+        continue;
+      }
       t.p.feed(out(step.send));
       expect(t.replies()).toEqual(step.replies);
     }
@@ -168,7 +174,7 @@ describe('PaneProtocol', () => {
     await vi.waitFor(() => expect(order).toEqual(['c:<b>z</b>', 'text:after']));
   });
 
-  it('ignores display messages while consent is pending, and prompts once', () => {
+  it('holds what follows the sc that raised the consent bar, prompts once, and shows it on Allow', async () => {
     const t = pane('p');
     const r = recorder(['c']);
     t.p.addHandler(r.h);
@@ -178,8 +184,9 @@ describe('PaneProtocol', () => {
     expect(r.seen).toEqual([]);
     expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
     t.p.setConsent('y');
-    t.p.feed(out('c;k=AAAAAA;i=0;h=2:PGI+'));
-    expect(r.seen).toHaveLength(1);
+    await settle();
+    expect(r.seen.map((m) => m.k)).toEqual(['AAAAAA']);
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
   });
 
   it('tells handlers when scopes end, for every reason', () => {
@@ -357,7 +364,7 @@ describe('PaneProtocol: a payload that inflates past the limit (RFC 3.5)', () =>
 
 describe('PaneProtocol: turning "Always allow content" off', () => {
   // A pane created while the setting is on starts at y because of the setting.
-  it('sends a pane whose y came only from the setting back to p, and the next sc prompts once', () => {
+  it('sends a pane whose y came only from the setting back to p, and its stream waits for the answer', async () => {
     const t = pane('y');
     const r = recorder(['c']);
     t.p.addHandler(r.h);
@@ -366,12 +373,31 @@ describe('PaneProtocol: turning "Always allow content" off', () => {
     t.p.setAlwaysAllow(false);
     expect(t.p.scopes.consent).toBe('p');
     t.p.feed(out('hb;k=1'));
+    // Answered as it comes, while the rest waits (RFC 6.7).
     expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
     t.p.feed(out('sc;k=BBBBBB'));
     t.p.feed(out('sc;k=CCCCCC'));
     t.p.feed(out('c;k=BBBBBB;i=0;h=2:PGI+'));
     expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
     expect(r.seen).toEqual([]);
+    t.p.setConsent('n');
+    await settle();
+    expect(t.replies()).toEqual([]);
+    expect(r.seen).toEqual([]);
+  });
+
+  it('prompts at the next sc when no scope is open, and holds what follows it', async () => {
+    const t = pane('y');
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.setAlwaysAllow(false);
+    t.p.feed(out('sc;k=BBBBBB'));
+    t.p.feed(out('c;k=BBBBBB;i=0;h=2:PGI+'));
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+    expect(r.seen).toEqual([]);
+    t.p.setConsent('y');
+    await settle();
+    expect(r.seen).toHaveLength(1);
   });
 
   it('keeps y where the user pressed Allow', () => {
@@ -421,7 +447,7 @@ describe('PaneProtocol: turning the setting off under a running program', () => 
     expect(t.io.promptConsent).not.toHaveBeenCalled();
   });
 
-  it('still lets the program end and release what it shows, but not transmit or show more', () => {
+  it('holds the program\'s messages until the answer; on Deny it may still end and release what it shows', async () => {
     const t = pane('y');
     const r = recorder(['cx', 'tx', 'e:i', 'x:i', 'c', 'cv']);
     t.p.addHandler(r.h);
@@ -433,7 +459,366 @@ describe('PaneProtocol: turning the setting off under a running program', () => 
     t.p.feed(out('x;k=1;i=1:aGk='));
     t.p.feed(out('c;k=1;i=2;h=2:PGI+'));
     t.p.feed(out('cv;k=1;i=3;w=4;h=4'));
+    expect(r.seen).toEqual([]);
+    t.p.setConsent('n');
+    await settle();
     expect(r.seen.map((m) => m.cmd)).toEqual(['cx', 'tx', 'e']);
+  });
+});
+
+/** A shell prompt mark (OSC 133;A): the mock terminal reports it as xterm does, when it is written. */
+const MARK = '\x1b]133;A\x07';
+
+/** A pane under p whose writes, handled messages and scope ends go into one list, in order. */
+function heldPane() {
+  const t = pane('p');
+  const order: string[] = [];
+  const h: Handler = {
+    commands: ['c', 'cx', 'e:i'],
+    handle: (m: DecodedMessage, s: Scope) => { order.push(`${m.cmd}:${scopeK(s)}`); },
+    scopeEnded: (s: Scope, reason) => order.push(`end:${scopeK(s)}:${reason}`),
+    dispose: vi.fn(),
+  };
+  t.p.addHandler(h);
+  t.io.writeTerminal = (d) => {
+    const s = dec(d);
+    order.push(`text:${JSON.stringify(s)}`);
+    if (s.includes(MARK)) t.p.promptMark();
+  };
+  return { ...t, order };
+}
+
+/** A one-shot output-only program (cat of a .tans file), then the shell's prompt. */
+const ONE_SHOT = `before${'\x1b]1338;sc;k=AAAAAA\x07'}${'\x1b]1338;c;k=AAAAAA;i=0;h=2:PGI+aGk8L2I+\x07'}\n\nafter${MARK}$ `;
+
+describe('PaneProtocol: output held while the consent bar waits (RFC 6.7)', () => {
+  it('writes nothing past the sc that raised the bar; on Allow shows the content, then its text, and ends the scope at the prompt mark', async () => {
+    const t = heldPane();
+    t.p.feed(enc(ONE_SHOT));
+    expect(t.order).toEqual(['text:"before"']);
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+    t.p.setConsent('y');
+    await settle();
+    expect(t.order).toEqual([
+      'text:"before"',
+      'c:AAAAAA',
+      `text:${JSON.stringify(`\n\nafter${MARK}$ `)}`,
+      'end:AAAAAA:prompt',
+    ]);
+  });
+
+  it('on Deny writes the held text and shows no content', async () => {
+    const t = heldPane();
+    t.p.feed(enc(ONE_SHOT));
+    t.p.setConsent('n');
+    await settle();
+    expect(t.order).toEqual(['text:"before"', `text:${JSON.stringify(`\n\nafter${MARK}$ `)}`, 'end:AAAAAA:prompt']);
+    // n stays: a later program's output is never held.
+    t.p.feed(enc('\x1b]1338;sc;k=BBBBBB\x07next'));
+    expect(t.order[t.order.length - 1]).toBe('text:"next"');
+    expect(t.io.promptConsent).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds later reads too, and their acknowledgements (afterFeed), until the answer', async () => {
+    const t = heldPane();
+    const acked: string[] = [];
+    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA\x07'));
+    t.p.afterFeed(() => acked.push('sc'));
+    t.p.feed(enc('more'));
+    t.p.afterFeed(() => acked.push('more'));
+    await settle();
+    expect(acked).toEqual([]);
+    expect(t.order).toEqual([]);
+    t.p.setConsent('y');
+    await settle();
+    expect(acked).toEqual(['sc', 'more']);
+    expect(t.order).toEqual(['text:"more"']);
+  });
+
+  it('answers a handshake, its mq and its hb at once (cs=p), and nothing of them after the answer', async () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    expect(t.replies()).toEqual(['sr;k=AAAAAA;s=1;cs=p']);
+    t.p.feed(out('mq;h=q1;cs'));
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual(['mr;h=q1;cs=p', expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
+    t.p.setConsent('y');
+    await settle();
+    expect(t.replies()).toEqual([]);
+    // The next hb hears the answer.
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=y$/)]);
+  });
+
+  it('answers an mq after an output-only sc at once, so the program lays out its fallback and no late reply reaches the shell', async () => {
+    const t = heldPane();
+    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA\x07\x1b]1338;mq;h=q1;c;cs\x07fallback'));
+    expect(t.replies()).toEqual(['mr;h=q1;c=80;cs=p']);
+    t.p.setConsent('n');
+    await settle();
+    expect(t.replies()).toEqual([]);
+    expect(t.order).toEqual(['text:"fallback"']);
+  });
+
+  it('answers no hb whose scope the held output ends before it (sc;x by its short id): no program is left to read the reply', () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.feed(out('hb;k=1'));
+    t.replies();
+    t.p.feed(out('sc;k=1;x')); // as the clients close a handshake scope
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([]);
+  });
+
+  it('still answers an hb after a held sc;x by the key: that does not end a handshake scope', () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.feed(out('sc;k=AAAAAA;x'));
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
+  });
+
+  it('answers no hb whose key the held output opens again', () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.feed(out('sc;k=AAAAAA')); // the key opened again, output-only: it waits in the held output
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([]);
+  });
+
+  it('answers an hb for a short id it has not issued as lapsed, and none whose k is not a short id', () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.feed(out('hb;k=Zz9'));
+    t.p.feed(out('hb;k=AAAAAA'));
+    expect(t.replies()).toEqual(['hr;k=Zz9']);
+  });
+
+  it('answers a handshake sc behind the bar at once (cs=p): a program that gives up hears nothing later', async () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.feed(out('sc;k=BBBBBB;h'));
+    expect(t.replies()).toEqual(['sr;k=BBBBBB;s=1;cs=p']);
+    t.p.feed(enc('fallback'));
+    t.p.setConsent('y');
+    await settle();
+    expect(t.replies()).toEqual([]);
+    expect(t.order).toEqual(['text:"fallback"']);
+  });
+
+  it('opens a handshake sc answered at once under the foreground group queued before it', async () => {
+    const t = heldPane();
+    t.p.foregroundChanged(5);
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.foregroundChanged(6); // the next program, queued behind the held output
+    t.p.feed(out('sc;k=BBBBBB;h'));
+    expect(t.replies()).toEqual(['sr;k=BBBBBB;s=1;cs=p']);
+    t.p.setConsent('y');
+    await settle();
+    expect(t.order).toEqual([]); // the queued change to 6 does not lapse it
+    t.p.foregroundChanged(7);
+    expect(t.order).toEqual(['end:1:lapsed']);
+  });
+
+  it('keeps a handshake answered at once live through the foreground changes queued before it (A exits, the shell, then B)', async () => {
+    const t = heldPane();
+    t.p.foregroundChanged(5); // program A
+    t.p.feed(out('sc;k=AAAAAA')); // A raises the bar
+    t.p.feed(enc('A output'));
+    t.p.foregroundChanged(1); // A exits: the shell
+    t.p.feed(enc('$ b'));
+    t.p.foregroundChanged(6); // program B
+    t.p.feed(out('sc;k=BBBBBB;h'));
+    expect(t.replies()).toEqual(['sr;k=BBBBBB;s=1;cs=p']);
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
+    t.p.feed(out('c;k=1;i=0;h=2:PGI+'));
+    t.p.setConsent('y');
+    await settle();
+    expect(t.order).toEqual(['text:"A output"', 'text:"$ b"', 'c:1']);
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=y$/)]);
+    t.p.foregroundChanged(1); // B exits
+    expect(t.order[t.order.length - 1]).toBe('end:1:lapsed');
+  });
+
+  it('answers no hb for a scope opened at once whose program leaves the foreground after its sc', () => {
+    const t = heldPane();
+    t.p.foregroundChanged(5);
+    t.p.feed(out('sc;k=AAAAAA'));
+    t.p.foregroundChanged(1);
+    t.p.foregroundChanged(6);
+    t.p.feed(out('sc;k=BBBBBB;h'));
+    t.replies();
+    t.p.foregroundChanged(1); // B exits while the bar waits
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual([]);
+  });
+
+  it('expires no scope or part ahead of the held output when a handshake sc is answered at once', async () => {
+    const t = pane('y');
+    const r = recorder(['c']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.feed(out('c;k=1;i=0;h=2;p:PGI+')); // assembled before the bar rises
+    t.p.setAlwaysAllow(false);
+    t.p.feed(out('c;k=1;i=1;h=2:PGI+')); // the stream waits from here, so the part's timeout moves on by the wait
+    t.clock.advance(120000);
+    t.p.feed(out('sc;k=BBBBBB;h')); // answered at once, while the last part is still to come
+    t.p.feed(out('c;k=1;i=0;q:aGk8L2I+'));
+    t.p.setConsent('y');
+    await settle();
+    expect(r.seen.map((m) => m.data)).toEqual(['<b>', '<b>hi</b>']);
+  });
+
+  it('answers an hb queued before the bar rose as the stream reaches it, not on the answer', async () => {
+    const t = pane('y');
+    const r = recorder(['x:i']);
+    t.p.addHandler(r.h);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    // Past the x rate's burst the stream waits for the bucket: the hb is queued behind it.
+    for (let i = 0; i < 2001; i++) t.p.feed(out('x;k=1;i=1:aGk='));
+    t.p.feed(out('hb;k=1'));
+    t.p.setAlwaysAllow(false);
+    expect(t.replies()).toEqual([]);
+    t.clock.advance(5000);
+    await settle();
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;f=[0-9a-f]+;cs=p$/)]);
+  });
+
+  it('moves a lapse on only by the time since the scope was last heard from while held (RFC 3.8, 6.6)', async () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.clock.advance(1000);
+    t.p.feed(out('hb;k=1')); // answered at once: its program was there at 1000
+    t.replies();
+    t.clock.advance(60000);
+    t.p.setConsent('y');
+    await settle();
+    // Six seconds from the release, not from 1000 plus the whole hold.
+    t.clock.advance(66001);
+    t.p.feed(out('hb;k=1'));
+    expect(t.replies()).toEqual(['hr;k=1']);
+  });
+
+  it('applies a foreground change in stream order: a program gone before the answer still shows its content', async () => {
+    const t = heldPane();
+    t.p.foregroundChanged(5);
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.feed(out('c;k=1;i=0;h=2:PGI+'));
+    t.p.feed(enc('text'));
+    t.p.foregroundChanged(6); // the program exited, or was stopped
+    t.p.feed(out('hb;k=1')); // read after the change: its program is gone, and no reply goes to the shell
+    expect(t.replies()).toEqual([]);
+    expect(t.order).toEqual([]);
+    t.p.setConsent('y');
+    await settle();
+    expect(t.order).toEqual(['c:1', 'text:"text"', 'end:1:lapsed']);
+  });
+
+  it('takes the foreground at once when nothing is held', () => {
+    const t = heldPane();
+    t.p.foregroundChanged(5);
+    t.p.setConsent('y');
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.foregroundChanged(6);
+    expect(t.order).toEqual(['end:1:lapsed']);
+  });
+
+  it('does not let the time held count toward a lapse (RFC 3.8)', async () => {
+    const t = heldPane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.replies();
+    t.p.feed(out('hb;k=1'));
+    t.clock.advance(60000);
+    t.p.setConsent('y');
+    await settle();
+    expect(t.replies()).toEqual([expect.stringMatching(/^hr;k=1;y;/)]);
+    expect(t.order).toEqual([]);
+  });
+
+  it('releases the hold when the pane is disposed: nothing is written and nothing is left waiting', async () => {
+    const t = heldPane();
+    t.p.feed(enc(ONE_SHOT));
+    const after = vi.fn();
+    t.p.afterFeed(after);
+    t.p.dispose();
+    await settle();
+    expect(t.order).toEqual(['text:"before"', 'end:AAAAAA:exited']);
+    expect(after).not.toHaveBeenCalled();
+    expect(t.p.heldOutput()).toBeNull();
+  });
+
+  it('releases the hold when "Always allow content" is turned on', async () => {
+    const t = heldPane();
+    t.p.feed(enc(ONE_SHOT));
+    t.p.setAlwaysAllow(true);
+    await settle();
+    expect(t.order).toContain('c:AAAAAA');
+    expect(t.order[t.order.length - 1]).toBe('end:AAAAAA:prompt');
+  });
+
+  it('gives back what it holds, as it came, with the output-only sc that raised the bar', async () => {
+    const t = heldPane();
+    t.p.feed(enc(ONE_SHOT));
+    expect(dec(t.p.heldOutput()!)).toBe(ONE_SHOT.slice('before'.length));
+    // Fed to another pane, it asks again there and holds the same.
+    const u = heldPane();
+    u.p.feed(t.p.heldOutput()!);
+    expect(u.order).toEqual([]);
+    expect(u.io.promptConsent).toHaveBeenCalledTimes(1);
+    u.p.setConsent('y');
+    await settle();
+    expect(u.order).toEqual(['c:AAAAAA', `text:${JSON.stringify(`\n\nafter${MARK}$ `)}`, 'end:AAAAAA:prompt']);
+  });
+
+  it('gives back what follows a handshake sc it has answered, without that sc or the hb it answered', () => {
+    const t = heldPane();
+    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA;h\x07\x1b]1338;hb;k=1\x07\x1b]1338;c;k=1;i=0;h=2:PGI+\x07text'));
+    expect(dec(t.p.heldOutput()!)).toBe('\x1b]1338;c;k=1;i=0;h=2:PGI+\x07text');
+  });
+
+  it('gives back the start of a message still arriving, so the new pane parses its rest', async () => {
+    const t = heldPane();
+    t.p.feed(enc('\x1b]1338;sc;k=AAAAAA\x07text\x1b]1338;c;k=AAAAAA;i=0;h=2:PG'));
+    const carried = t.p.heldOutput()!;
+    expect(dec(carried)).toBe('\x1b]1338;sc;k=AAAAAA\x07text\x1b]1338;c;k=AAAAAA;i=0;h=2:PG');
+    const u = heldPane();
+    u.p.feed(carried);
+    u.p.feed(enc('I+\x07after'));
+    u.p.setConsent('y');
+    await settle();
+    expect(u.order).toEqual(['text:"text"', 'c:AAAAAA', 'text:"after"']);
+  });
+
+  it('gives back what a bar raised by turning the setting off holds: the message that waits, and what follows', () => {
+    const t = pane('y');
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    t.p.setAlwaysAllow(false);
+    t.p.feed(enc('\x1b]1338;c;k=1;i=0;h=2:PGI+\x07after'));
+    expect(dec(t.p.heldOutput()!)).toBe('\x1b]1338;c;k=1;i=0;h=2:PGI+\x07after');
+  });
+
+  it('gives back nothing once the stream runs', async () => {
+    const t = heldPane();
+    t.p.feed(enc(ONE_SHOT));
+    t.p.setConsent('y');
+    await settle();
+    expect(t.p.heldOutput()).toBeNull();
+  });
+
+  it('keeps no output it has handled: the queue is empty once the stream has caught up', async () => {
+    const t = pane('y');
+    for (let i = 0; i < 10; i++) t.p.feed(enc(`read ${i}
+`));
+    await settle();
+    expect(t.p.heldOutput()).toBeNull();
+    expect((t.p as unknown as { unhandled: unknown[] }).unhandled).toHaveLength(0);
   });
 });
 

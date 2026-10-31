@@ -311,4 +311,6 @@ export const SETTLE = {
   nothingHappens: 500,
   /** A user's pause after Ctrl+A: past the 100 ms after which a lone SOH is a key (RFC 2.7). */
   loneSoh: 400,
+  /** Output held behind the consent bar, more than Rust's high water of it, would have shown were it not held. */
+  heldOutput: 4000,
 } as const;

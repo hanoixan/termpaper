@@ -47,6 +47,71 @@ export interface OutputSink {
   held(): void;
   /** The session's process exited, with its code (null if unknown); nothing follows. */
   exit(code: number | null): void;
+  /** What holds the output back, for the stall log. */
+  describe?(): string;
+  /** The output waits on purpose (the consent bar waits for the user): no stall. */
+  deliberateHold?(): boolean;
+}
+
+/**
+ * Output received and not acknowledged, with no acknowledgement for this long, is a stall (logged once).
+ * @internal Exported for its tests.
+ */
+export const STALL_LOG_MS = 5000;
+
+/**
+ * A stream's stall watch: what came through the channel and what was acknowledged, in bytes. `tick`
+ * says, once a stall began, how long it has lasted; then nothing until acknowledgements go on.
+ * @internal Exported for its tests.
+ */
+export class StallWatch {
+  received = 0;
+  acked = 0;
+  /** The stall was said, and acknowledgements have not gone on since. */
+  logged = false;
+  private lastAcked = 0;
+  private since: number;
+
+  constructor(now: number) {
+    this.since = now;
+  }
+
+  /** The output waits on purpose: no stall, and one is timed afresh from now. */
+  held(now: number): void {
+    this.lastAcked = this.acked;
+    this.since = now;
+    this.logged = false;
+  }
+
+  /** Output came with nothing owed: a stall is timed from now. */
+  start(now: number): void {
+    if (this.logged) return;
+    this.lastAcked = this.acked;
+    this.since = now;
+  }
+
+  /** The stall's length in ms when it is first seen, else null. */
+  tick(now: number): number | null {
+    if (this.acked !== this.lastAcked || this.acked === this.received) {
+      this.lastAcked = this.acked;
+      this.since = now;
+      this.logged = false;
+      return null;
+    }
+    if (this.logged || now - this.since < STALL_LOG_MS) return null;
+    this.logged = true;
+    return now - this.since;
+  }
+}
+
+/**
+ * xterm's write queue, for the stall log: chunks queued, the next one's place, bytes pending.
+ * Its fields are private (common/input/WriteBuffer.ts); absent, it says so.
+ */
+export function describeWriteBuffer(terminal: unknown): string {
+  const wb = (terminal as { _core?: { _writeBuffer?: { _writeBuffer?: unknown[]; _bufferOffset?: number; _pendingData?: number } } })._core?._writeBuffer;
+  if (!wb) return 'write buffer unknown';
+  return `write buffer ${wb._writeBuffer?.length ?? '?'} chunks from ${wb._bufferOffset ?? '?'}, ${wb._pendingData ?? '?'} pending`;
 }
 
 /**
@@ -198,7 +263,9 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
   const channel = new Channel<SessionMessage>();
   // Acks go many times a second: a failure is logged once for the stream.
   let ackFailed = false;
+  const stall = new StallWatch(Date.now());
   const acks = new OutputAcks((bytes) => {
+    stall.acked += bytes;
     invoke('ack_pty_output', { sessionId, epoch: channel.id, bytes }).catch((e) => {
       if (ackFailed) return;
       ackFailed = true;
@@ -218,12 +285,40 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
   };
   const deliver = (message: SessionMessage) => {
     if (disposed) return;
+    if (message instanceof ArrayBuffer || ArrayBuffer.isView(message)) {
+      stall.received += message.byteLength;
+      if (watching === null) {
+        stall.start(Date.now());
+        watching = setTimeout(watch, 1000);
+      }
+    }
     receive(message, sink, acks);
     if (!(message instanceof ArrayBuffer || ArrayBuffer.isView(message)) && ('held' in message || 'exit' in message)) {
       ended = true;
       markEnded();
     }
     if (retired && ended) stop();
+  };
+  // The stall watch: output received and not acknowledged, and no acknowledgement for STALL_LOG_MS. It
+  // looks each second while output is owed, and stops once all is acknowledged or the stall is said; the
+  // next output starts it again.
+  let watching: ReturnType<typeof setTimeout> | null = null;
+  const watch = () => {
+    watching = null;
+    if (disposed || stall.acked === stall.received) return;
+    if (sink.deliberateHold?.()) {
+      // Rust hears from the pane each second, so it logs no stall either (stall.rs).
+      stall.held(Date.now());
+      invoke('ack_pty_output', { sessionId, epoch: channel.id, bytes: 0 }).catch(() => {});
+      watching = setTimeout(watch, 1000);
+      return;
+    }
+    const ms = stall.tick(Date.now());
+    if (ms !== null) {
+      log.warn('output', `output stalled: session ${sessionId}: nothing acknowledged for ${Math.round(ms / 1000)} s; ` +
+        `${stall.received} bytes received, ${stall.acked} acknowledged; hidden ${pageHidden()}; ${sink.describe?.() ?? ''}`);
+    }
+    if (!stall.logged) watching = setTimeout(watch, 1000);
   };
   /** What came before the retired stream ended; null once it has (or never was one). */
   let waiting: SessionMessage[] | null = after ? [] : null;

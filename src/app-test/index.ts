@@ -26,8 +26,9 @@ import { bigPaste, vimAfterPaste } from './scenes/paste';
 import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
 import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop } from './scenes/content';
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
-import { consentCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
+import { consentCarried, consentHeldCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
 import { uiSnapshots } from './scenes/snapshots';
+import { consentHeldAllow, consentHeldBanner, consentHeldDeny, consentHeldFlood } from './scenes/consent';
 import { edgeSplit } from './scenes/edge-split';
 import { settingsPanel } from './scenes/settings';
 import { paneSettings } from './scenes/pane-settings';
@@ -86,6 +87,11 @@ const APP_SCENES: AppScene[] = [
   { name: 'tabOntoOverlap', run: tabOntoOverlap, timeoutMs: 60000 },
   { name: 'tearOffDuringOutput', run: tearOffDuringOutput, timeoutMs: 90000 },
   { name: 'consentCarried', run: consentCarried, timeoutMs: 90000 },
+  { name: 'consentHeldAllow', run: consentHeldAllow, timeoutMs: 60000 },
+  { name: 'consentHeldDeny', run: consentHeldDeny, timeoutMs: 60000 },
+  { name: 'consentHeldFlood', run: consentHeldFlood, timeoutMs: 180000 },
+  { name: 'consentHeldBanner', run: consentHeldBanner, timeoutMs: 60000 },
+  { name: 'consentHeldCarried', run: consentHeldCarried, timeoutMs: 90000 },
 ];
 
 

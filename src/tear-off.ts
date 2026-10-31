@@ -1,7 +1,8 @@
 /**
  * What a torn-off tab takes to the window that adopts it: its layout and, for
  * each pane by session id, its buffer, line feed content (live pages and
- * PNG stills), the user's Allow or Deny, and whether its process had exited.
+ * PNG stills), the user's Allow or Deny, the output its consent bar held,
+ * and whether its process had exited.
  * It goes through Rust (offer_tab, claim_tab) under a one-time token, so
  * exactly one window gets it.
  */
@@ -15,6 +16,7 @@ import type { SpawnFailure } from './failed-pane';
 import { exitCode, exitNotice } from './process-exit';
 import { SCROLLBACK_LINES } from './scrollback';
 import { log, errorKind } from './log';
+import { encodeBase64 } from './protocol/wire';
 
 /** A pane as it goes with its torn-off tab. */
 export interface CarriedPane {
@@ -25,6 +27,11 @@ export interface CarriedPane {
   content: SavedContent[];
   /** The user's Allow or Deny: not asked again. */
   consent: 'y' | 'n' | null;
+  /**
+   * Output its pane had received and not yet shown (Base64): what waited for the consent bar's answer
+   * (RFC 6.7). The new pane handles it before the session's output there, and asks again.
+   */
+  held?: string;
   /** Its process exited (a pane kept after a nonzero exit): it has no session. */
   exited?: { code: number | null; notice: string };
   /** Its shell failed to start: a placeholder, with no session. */
@@ -55,7 +62,7 @@ interface CarriableLeaf {
   /** Its size (absent for a leaf without a terminal). */
   terminal?: { cols: number; rows: number };
   lineFeed: { exportState(): SavedContent[] };
-  protocol: { userConsent(): 'y' | 'n' | null };
+  protocol: { userConsent(): 'y' | 'n' | null; heldOutput(): Uint8Array | null };
 }
 
 /**
@@ -88,6 +95,8 @@ export function carryPane(leaf: CarriableLeaf): CarriedPane {
     consent: leaf.protocol.userConsent(),
     ...(leaf.terminal ? { size: { cols: leaf.terminal.cols, rows: leaf.terminal.rows } } : {}),
   };
+  const held = leaf.failed ? null : leaf.protocol.heldOutput();
+  if (held) pane.held = encodeBase64(held);
   if (leaf.failed) return { ...pane, failed: leaf.failed };
   const code = exitCode(leaf.sessionId);
   return code === undefined ? pane : { ...pane, exited: { code, notice: exitNotice(code) } };
@@ -116,6 +125,7 @@ function parsePane(raw: unknown): CarriedPane | null {
   if (exited && (typeof exited.code === 'number' || exited.code === null) && typeof exited.notice === 'string') {
     pane.exited = { code: exited.code, notice: exited.notice };
   }
+  if (typeof r.held === 'string' && r.held.length > 0) pane.held = r.held;
   const size = r.size as Record<string, unknown> | undefined;
   if (size && isDimension(size.cols) && isDimension(size.rows)) pane.size = { cols: size.cols, rows: size.rows };
   const failed = r.failed as Record<string, unknown> | undefined;
@@ -155,6 +165,7 @@ export function carriedOptions(pane: CarriedPane): LeafOptions {
   return {
     consent: pane.consent,
     carriedScrollback: pane.scrollback,
+    ...(pane.held ? { carriedHeld: pane.held } : {}),
     ...(pane.size ? { carriedSize: pane.size } : {}),
     ...(pane.exited ? { exited: pane.exited } : {}),
   };

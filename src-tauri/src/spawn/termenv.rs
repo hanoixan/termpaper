@@ -48,6 +48,7 @@ pub const PANE_VARIABLES: &[&str] = &[
     "TERMPAPER_PROFILE",
     "TERMPAPER_RUN",
     "TERMPAPER_ZDOTDIR",
+    "TERMPAPER_ZSH",
     "TERMPAPER_DETACHED",
 ];
 

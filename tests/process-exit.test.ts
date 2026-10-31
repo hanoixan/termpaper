@@ -15,15 +15,18 @@ let nextId = 0;
 function pane() {
   const calls: string[] = [];
   const queue: { text: string; done?: () => void }[] = [];
+  const write = vi.fn((text: string, done?: () => void) => {
+    queue.push({ text, done });
+  });
   return {
     sessionId: `session-${nextId++}`,
     calls,
-    protocol: { processExited: vi.fn(() => calls.push('processExited')) },
-    terminal: {
-      write: vi.fn((text: string, done?: () => void) => {
-        queue.push({ text, done });
-      }),
+    protocol: {
+      processExited: vi.fn(() => calls.push('processExited')),
+      // As PaneProtocol does with nothing held: once the terminal has parsed what was written.
+      afterFeed(fn: () => void) { write('', fn); },
     },
+    terminal: { write },
     parse() {
       while (queue.length > 0) {
         const { text, done } = queue.shift()!;
@@ -72,6 +75,20 @@ describe('paneExited', () => {
     expect(p.protocol.processExited).not.toHaveBeenCalled();
     p.parse();
     expect(p.calls).toEqual(['write \x1b]0;last title\x07', 'processExited', 'close']);
+  });
+});
+
+describe('paneExited behind the consent bar', () => {
+  it('ends the scopes only after the output held before the exit is handled (RFC 6.7)', () => {
+    const p = pane();
+    const held: (() => void)[] = [];
+    p.protocol.afterFeed = (fn) => { held.push(fn); };
+    const close = vi.fn(() => p.calls.push('close'));
+    paneExited(p, 0, close);
+    p.parse();
+    expect(p.calls).toEqual([]);
+    held.splice(0).forEach((fn) => fn());
+    expect(p.calls).toEqual(['processExited', 'close']);
   });
 });
 

@@ -12,6 +12,7 @@ mod audio;
 #[cfg(test)]
 mod bench;
 pub mod capture;
+mod channel_post;
 mod cli;
 mod config;
 mod conpty_host;
@@ -31,6 +32,7 @@ mod session;
 mod sessionbus;
 mod shell;
 pub mod spawn;
+mod stall;
 mod tear_off;
 mod window_files;
 #[cfg(target_os = "linux")]
@@ -337,7 +339,12 @@ async fn create_session(
         Some(request) => spawn::app::pane(&app_handle, &request, env).map_err(|e| e.to_string()),
         None => {
             let shell_path = shell.unwrap_or_else(shell::detect_shell);
-            pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env).map_err(|e| e.to_string())
+            // zsh's folder report comes from Termpaper's startup files (none on Windows).
+            let zsh = spawn::launch::kind_of(&shell_path) == spawn::launch::ShellKind::Zsh;
+            let scripts = zsh.then(|| spawn::app::scripts(&app_handle)).flatten();
+            let zdotdir = scripts.as_ref().map(|s| s.zdotdir.as_path());
+            pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env, zdotdir)
+                .map_err(|e| e.to_string())
         }
     })
     .await
@@ -418,9 +425,11 @@ fn start_session_output(
 
 /// The pane has parsed `bytes` more of the output sent through its channel
 /// `epoch` (the channel's id): the session reads on once it has caught up.
+/// Sync, so it runs on the main thread: its reply, and the output it lets go
+/// (`Owner::ack`), need no post to the main thread's queue (see `channel_post`).
 #[tauri::command]
-async fn ack_pty_output(
-    state: tauri::State<'_, SessionManager>,
+fn ack_pty_output(
+    state: tauri::State<SessionManager>,
     session_id: String,
     epoch: u64,
     bytes: usize,
@@ -1293,6 +1302,7 @@ pub fn run() {
     }
 
     let app = tauri::Builder::default()
+        .channel_interceptor(channel_post::intercept)
         .plugin(engine::guard())
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
@@ -1469,6 +1479,7 @@ pub fn run() {
             becomes_ordinary(app_handle);
         }
         if let tauri::RunEvent::Exit = event {
+            channel_post::exiting();
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();
             manager.kill_all();

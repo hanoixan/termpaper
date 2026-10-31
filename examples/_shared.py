@@ -163,8 +163,8 @@ def connect(interactive: bool) -> tuple[Termpaper, dict | None]:
     tp = Termpaper(interactive)
     if not interactive:
         meta = tp.metadata(*FLAGS, "cs")
-        # Only under consent y: an output-only scope never hears the answer to p (RFC 6.7), so content sent
-        # while the pane asks would show nothing. The plain text prints instead, this once.
+        # Only under consent y. Under p the pane holds its output until the user answers (RFC 6.7): content
+        # sent then would show on Allow, but leave blank rows on Deny, so the plain text prints instead.
         return tp, None if meta is None or meta.get("cs") != "y" else meta
     if tp.available and tp.consent == "p":
         write("Waiting for you to allow content (click Allow on the bar)...\r\n")

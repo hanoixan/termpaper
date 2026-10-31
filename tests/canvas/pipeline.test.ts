@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { attachCanvasMode } from '../../src/canvas/attach';
 import { PaneProtocol } from '../../src/protocol/pane-protocol';
+import type { Consent } from '../../src/protocol/scopes';
 import { encodeBase64Utf8 } from '../../src/protocol/wire';
 import { createMockTerminal } from '../protocol/mock-terminal';
 import { fakeFactory, fromPage } from './fakes';
 
 const osc = (body: string) => `\x1b]1338;${body}\x07`;
 
-function pane(placeholder = false) {
+function pane(placeholder = false, consent: Consent = 'y') {
   document.body.innerHTML = '';
   const term = createMockTerminal();
   term.queueWrites = true;
@@ -19,7 +20,7 @@ function pane(placeholder = false) {
     metrics: () => ({ rows: 24, cols: 80, cellWidth: 8, cellHeight: 17, dpr: 1, widthPx: 640, heightPx: 408 }),
     requestFrame: (fn) => fn(),
     promptConsent: vi.fn(),
-  }, undefined, 'y'); // consent granted: content shows
+  }, undefined, consent); // granted unless a test asks: content shows
   const { factory, pages } = fakeFactory(placeholder);
   const mode = attachCanvasMode(term, protocol, factory);
   return { term, protocol, mode, pages, container };
@@ -43,6 +44,22 @@ describe('canvas pipeline', () => {
     expect(frames).toHaveBeenCalled();
     expect(p.mode.provider.texture(handle)).toMatchObject({ rows: 1, cols: 1, canvas: { frame: 1 } });
     p.term.flush();
+    expect(p.term.setDrawPen.mock.calls.map(([pen]: [{ handle: number } | null]) => pen?.handle ?? null)).toEqual([handle, null]);
+  });
+
+  it('holds a draw run behind the consent bar, and on Allow binds its cells as their text is printed (RFC 6.7)', async () => {
+    const p = pane(false, 'p');
+    p.protocol.feed(new TextEncoder().encode(
+      osc('sc;k=AAAAAA') + osc(`cv;k=AAAAAA;v=1;w=8;h=8:${encodeBase64Utf8('<p>')}`) + osc('td;k=AAAAAA;t=1;v=1') +
+      osc('d;k=AAAAAA;t=1') + 'hi' + osc('d;k=AAAAAA') + 'after',
+    ));
+    p.term.flush();
+    expect(p.term.setDrawPen).not.toHaveBeenCalled();
+    expect(p.pages).toHaveLength(0);
+    p.protocol.setConsent('y');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    p.term.flush();
+    const handle = p.mode.handler.registry.lookup(p.mode.handler.scopeId(p.protocol.scopes.find('AAAAAA')!), 1)!.handle;
     expect(p.term.setDrawPen.mock.calls.map(([pen]: [{ handle: number } | null]) => pen?.handle ?? null)).toEqual([handle, null]);
   });
 

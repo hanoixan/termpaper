@@ -146,6 +146,8 @@ fn fixture(name: &str) -> Fixture {
     let _ = std::fs::remove_dir_all(&base);
     let dir = base.join("work");
     std::fs::create_dir_all(&dir).unwrap();
+    // The callers' HOME: a zsh file there, so zsh's new-user wizard never takes a bare zsh pane.
+    std::fs::write(dir.join(".zshenv"), "").unwrap();
     let profile = base.join("profile");
     let scripts = launch::install_scripts(&base.join("scripts")).unwrap();
     let app = Arc::new(PtyApp {
