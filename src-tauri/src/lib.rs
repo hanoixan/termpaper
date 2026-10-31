@@ -26,6 +26,7 @@ mod frontend_log;
 mod image;
 mod input;
 mod pty;
+mod scrollbar;
 mod self_test;
 mod session;
 #[cfg(any(target_os = "linux", all(unix, test)))]
@@ -247,6 +248,8 @@ struct WindowPlatform {
     /// The system has a primary selection (Linux), which the panes take and paste
     /// (src/primary-selection.ts).
     primary_selection: bool,
+    /// The panes' scroll bar as the platform has its own (src/scroll-bar.ts).
+    scrollbar: scrollbar::Metrics,
 }
 
 /// Runs on the main thread (a command that is not async), where GTK is.
@@ -260,14 +263,15 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
                 .gtk_window()
                 .is_ok_and(|w| window_opacity::supported(w.upcast_ref())),
             primary_selection: true,
+            scrollbar: scrollbar::metrics(&window),
         }
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = window;
         WindowPlatform {
             window_opacity: true,
             primary_selection: false,
+            scrollbar: scrollbar::metrics(&window),
         }
     }
 }
