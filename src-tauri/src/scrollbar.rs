@@ -162,6 +162,24 @@ fn gtk_inset(scale: i32) -> f64 {
     f64::from(GTK_RESIZE_INSET * scale.max(1))
 }
 
+/// Whether scroll bars hide on the Linux desktop the user sees. Under KDE Plasma (`XDG_CURRENT_DESKTOP`
+/// names KDE, or `KDE_FULL_SESSION` is true) they do not: Plasma's own scroll bars always show, and it
+/// has no setting to hide them (GTK's overlay scrolling there is GNOME's default, not the desktop's).
+/// Elsewhere (GNOME and the other GTK desktops) it is GTK's overlay scrolling (`gtk_overlay`, read only
+/// then), off where `GTK_OVERLAY_SCROLLING` is 0, as GTK does.
+#[cfg(any(target_os = "linux", test))]
+fn linux_hides(
+    current_desktop: Option<&str>,
+    kde_full_session: Option<&str>,
+    gtk_overlay_env: Option<&str>,
+    gtk_overlay: impl FnOnce() -> bool,
+) -> bool {
+    let kde = current_desktop
+        .is_some_and(|d| d.split(':').any(|name| name.eq_ignore_ascii_case("KDE")))
+        || kde_full_session.is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    !kde && gtk_overlay_env != Some("0") && gtk_overlay()
+}
+
 /// The metrics for `window`. On the main thread: GTK's and AppKit's are read there.
 #[cfg(windows)]
 pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
@@ -218,8 +236,9 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
 /// The metrics for `window`. On the main thread: GTK's and AppKit's are read there.
 ///
 /// The width is a GTK scroll bar's own (its slider's minimum width, borders and margins in the theme),
-/// made and never shown. Overlay scrolling is GTK's setting (from GNOME's, or the desktop's portal, as
-/// GTK reads it: Termpaper asks no bus itself), or off where `GTK_OVERLAY_SCROLLING` is 0, as GTK does.
+/// made and never shown. Hiding follows the desktop (`linux_hides`): off under KDE Plasma, else GTK's
+/// overlay scrolling (from GNOME's settings, or the desktop's portal, as GTK reads it: Termpaper asks no
+/// bus itself).
 #[cfg(target_os = "linux")]
 pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
     use gtk::prelude::{ObjectExt, WidgetExt};
@@ -232,10 +251,13 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
                 && s.property::<bool>("gtk-overlay-scrolling")
         })
     };
-    let hide = match std::env::var_os("GTK_OVERLAY_SCROLLING") {
-        Some(v) if v == "0" => false,
-        _ => overlay(),
-    };
+    let env = |name| std::env::var(name).ok();
+    let hide = linux_hides(
+        env("XDG_CURRENT_DESKTOP").as_deref(),
+        env("KDE_FULL_SESSION").as_deref(),
+        env("GTK_OVERLAY_SCROLLING").as_deref(),
+        overlay,
+    );
     Metrics {
         width: if width > 0 {
             f64::from(width)
@@ -314,6 +336,24 @@ mod tests {
             Some(ResizeEdge::East)
         );
         assert_eq!(resize_edge(800.0, 600.0, 789.0, 300.0, gtk_inset(2)), None);
+    }
+
+    #[test]
+    fn linux_scroll_bars_hide_as_the_desktop_the_user_sees() {
+        let on = || true;
+        // KDE Plasma shows its scroll bars, whatever GTK's overlay scrolling (GNOME's default) says.
+        assert!(!linux_hides(Some("KDE"), None, None, on));
+        assert!(!linux_hides(Some("ubuntu:KDE"), None, None, on));
+        assert!(!linux_hides(None, Some("true"), None, on));
+        assert!(!linux_hides(Some("X-Generic"), Some("true"), None, on));
+        // GNOME and the other GTK desktops: GTK's overlay scrolling, unless GTK_OVERLAY_SCROLLING=0.
+        assert!(linux_hides(Some("ubuntu:GNOME"), None, None, on));
+        assert!(!linux_hides(Some("GNOME"), None, None, || false));
+        assert!(!linux_hides(Some("GNOME"), None, Some("0"), on));
+        assert!(linux_hides(Some("XFCE"), Some("false"), Some("1"), on));
+        assert!(linux_hides(None, None, None, on));
+        // Not a KDE name, only one that contains it.
+        assert!(linux_hides(Some("NOTKDE"), None, None, on));
     }
 
     #[test]
