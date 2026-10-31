@@ -31,6 +31,7 @@ mod session;
 mod sessionbus;
 mod shell;
 pub mod spawn;
+mod stall;
 mod tear_off;
 mod window_files;
 #[cfg(target_os = "linux")]

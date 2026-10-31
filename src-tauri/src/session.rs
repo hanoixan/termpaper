@@ -91,6 +91,9 @@ struct OwnerState {
     held: Option<Held>,
     /// How the session's output is sent, once it has started.
     emit: Option<Emit>,
+    /// Output read while the window has `MESSAGE_HIGH_WATER` messages to acknowledge: it goes as one
+    /// message once it has acknowledged one (see `flow`).
+    kept: Vec<u8>,
 }
 
 /// `lock()`, recovering the data from a thread that panicked holding it
@@ -138,31 +141,74 @@ impl Owner {
     }
 
     /// Sends `out` to the window (with the emitter attached), or keeps it while
-    /// held. True if sent now. Sent under the lock, so nothing overtakes a flush.
-    /// Output counts as unacknowledged either way.
+    /// held. True if sent now (output past `MESSAGE_HIGH_WATER` messages
+    /// unacknowledged goes with the next acknowledgement, see `ack`). Sent under
+    /// the lock, so nothing overtakes a flush. Output counts as unacknowledged either way.
     pub fn send(&self, out: Out) -> bool {
         let mut state = self.lock();
-        if let Out::Data(data) = &out {
-            self.0.flow.sent(data.len());
-        }
         if let Some(held) = state.held.as_mut() {
+            if let Out::Data(data) = &out {
+                self.0.flow.sent(data.len());
+            }
             held.push(out);
             return false;
         }
+        if let Out::Data(data) = out {
+            self.0.flow.kept(data.len());
+            if state.kept.is_empty() {
+                state.kept = data;
+            } else {
+                state.kept.extend_from_slice(&data);
+            }
+            if self.0.flow.message_room() {
+                self.release(&mut state);
+            }
+            return true;
+        }
+        self.release(&mut state);
         if let Some(emit) = &state.emit {
             emit(out);
         }
         true
     }
 
+    /// Sends the output kept (see `send`), as one message.
+    fn release(&self, state: &mut OwnerState) {
+        if state.kept.is_empty() {
+            return;
+        }
+        let data = std::mem::take(&mut state.kept);
+        self.0.flow.released(data.len());
+        if let Some(emit) = &state.emit {
+            emit(Out::Data(data));
+        }
+    }
+
+    /// The window has parsed `bytes` more of the output sent through its channel `epoch`: reading
+    /// resumes once it has caught up, and output kept goes once a message is acknowledged.
+    pub fn ack(&self, epoch: u64, bytes: usize) {
+        self.0.flow.ack(epoch, bytes);
+        let mut state = self.lock();
+        if state.held.is_none() && self.0.flow.message_room() {
+            self.release(&mut state);
+        }
+    }
+
     /// The session's output is sent with `emit` (the window's channel, `epoch`)
     /// from now on; what an earlier emitter sent no longer counts as unacknowledged.
     pub fn attach(&self, emit: Emit, epoch: u64) {
         let mut state = self.lock();
+        // What was kept was on its way to the emitter before this one.
+        self.release(&mut state);
         state.emit = Some(emit);
-        self.0
-            .flow
-            .restart(epoch, state.held.as_ref().map_or(0, |h| h.bytes));
+        let held = state.held.iter().flat_map(|h| h.queue.iter());
+        self.0.flow.restart(
+            epoch,
+            held.filter_map(|out| match out {
+                Out::Data(data) => Some(data.len()),
+                _ => None,
+            }),
+        );
     }
 
     /// From now on output is kept, until `flush`. The window it was going to
@@ -172,6 +218,7 @@ impl Owner {
         if state.held.is_some() {
             return;
         }
+        self.release(&mut state);
         state.held = Some(Held::default());
         if let Some(emit) = &state.emit {
             emit(Out::Held);
@@ -426,7 +473,7 @@ impl SessionManager {
         let echo = crate::echo_strip::EchoLog::shared();
         let writer = std::mem::replace(&mut session.writer, Box::new(std::io::sink()));
         let input = Input::start(Box::new(crate::echo_strip::EchoRecorder::new(
-            writer,
+            crate::stall::Timed::new(writer, session.owner.flow().probe().clone()),
             echo.clone(),
         )));
         let entry = Entry {
@@ -483,8 +530,9 @@ impl SessionManager {
                 return Ok(());
             }
             s.resized = seq;
-            s.master
-                .resize(size)
+            let probe = s.owner.flow().probe().clone();
+            probe
+                .resize(|| s.master.resize(size))
                 .map_err(|e| SessionError::Pty(e.to_string()))
         })?
     }
@@ -540,6 +588,7 @@ impl SessionManager {
             return Ok(false);
         };
         owner.attach(emit, epoch);
+        crate::stall::watch(id.to_string(), owner.flow().clone());
         let reader = Box::new(Paced {
             reader,
             flow: owner.flow().clone(),
@@ -622,7 +671,7 @@ impl SessionManager {
     /// through its channel `epoch`; reading resumes once it has caught up.
     pub fn ack(&self, id: &str, epoch: u64, bytes: usize) {
         if let Some(owner) = self.owner_of(id) {
-            owner.flow().ack(epoch, bytes);
+            owner.ack(epoch, bytes);
         }
     }
 
@@ -997,7 +1046,7 @@ mod exit_tests {
             "yes"
         });
         until("reading to pause", Duration::from_secs(20), || {
-            s.out.lock().unwrap().len() >= crate::flow::OUTPUT_HIGH_WATER
+            s.manager.owner_of("s").is_some_and(|o| o.flow().behind())
         });
         s.manager.close("s");
         s.exits
@@ -1852,6 +1901,55 @@ mod flow_tests {
         owner.flow().ack(2, 300);
         assert_eq!(owner.flow().unacked(), 0);
         assert_eq!(sent(&got), 1000);
+    }
+
+    /// With `MESSAGE_HIGH_WATER` messages unacknowledged, output is kept, in order, and goes as one
+    /// message once the window has acknowledged a whole one (on Windows a message is a post to the main
+    /// thread's queue, which a flood of small reads filled: see `flow`).
+    #[test]
+    fn past_the_message_watermark_output_goes_as_one_message_at_the_next_ack() {
+        use crate::flow::MESSAGE_HIGH_WATER;
+        let (owner, got) = collect();
+        for _ in 0..MESSAGE_HIGH_WATER {
+            owner.send(Out::Data(vec![1; 10]));
+        }
+        owner.send(Out::Data(vec![2; 10]));
+        owner.send(Out::Data(vec![3; 10]));
+        assert_eq!(got.lock().unwrap().len(), MESSAGE_HIGH_WATER, "kept");
+        assert_eq!(owner.flow().unacked(), 10 * (MESSAGE_HIGH_WATER + 2));
+        owner.ack(1, 9);
+        assert_eq!(
+            got.lock().unwrap().len(),
+            MESSAGE_HIGH_WATER,
+            "no whole message acknowledged"
+        );
+        owner.ack(1, 1);
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), MESSAGE_HIGH_WATER + 1);
+        assert_eq!(
+            got.last(),
+            Some(&Out::Data([vec![2; 10], vec![3; 10]].concat()))
+        );
+    }
+
+    /// Kept output goes before any other message (the exit, the hold's mark), so the order holds.
+    #[test]
+    fn kept_output_goes_before_the_exit_and_the_hold() {
+        use crate::flow::MESSAGE_HIGH_WATER;
+        for last in [Out::Exit(Some(0)), Out::Held] {
+            let (owner, got) = collect();
+            for _ in 0..MESSAGE_HIGH_WATER + 1 {
+                owner.send(Out::Data(vec![1; 10]));
+            }
+            if last == Out::Held {
+                owner.hold();
+            } else {
+                owner.send(last.clone());
+            }
+            let got = got.lock().unwrap();
+            assert_eq!(got[MESSAGE_HIGH_WATER], Out::Data(vec![1; 10]));
+            assert_eq!(got[MESSAGE_HIGH_WATER + 1], last);
+        }
     }
 
     /// The bytes a window is sent: output raw, one copy, nothing more.
