@@ -132,7 +132,7 @@ async function main() {
   };
   watchScale(placeScrollBars);
 
-  // Wire sprocket button. Its press takes no keyboard: the panel takes it as it opens (Esc closes it there),
+  // The settings button (the gear). Its press takes no keyboard: the panel takes it as it opens (Esc closes it there),
   // and what had it before gets it back when the panel closes.
   settingsButton?.addEventListener('mousedown', (e) => e.preventDefault());
   settingsButton?.addEventListener('click', () => {

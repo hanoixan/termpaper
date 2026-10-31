@@ -10,11 +10,14 @@ The custom titlebar provides standard window controls on the right side:
 
 | Button | Action |
 |--------|--------|
+| **Gear** | Open or close the [settings panel](#settings-panel) |
 | **--** | Minimize window |
 | **[ ]** | Toggle maximize / restore |
 | **X** | Close window |
 
-The empty space between the tabs and window controls is a drag region for moving the window.
+The empty space between the tabs and the gear, and the gap between the gear and the window controls, are drag regions for moving the window.
+
+On Linux the outer 5 px of the window (10 px at 200% scale) is its resize border: a press there resizes the window, even over the title bar's tabs and buttons, and a double click there does not maximize it. A maximized window has no such border.
 
 ---
 
@@ -54,7 +57,7 @@ Panes can be split horizontally (stacked top/bottom) or vertically (side-by-side
 
 - **Context menu**: Right-click a pane and choose **New H Split** or **New V Split**.
 - **Keyboard chord**: See [Split Pane Chords](#split-pane-chords) below.
-- **Mouse, from a pane's edge**: Hold the mouse still within 8 px inside any edge of a pane (not on a divider) for half a second, and a translucent handle fades in along that edge. On the right, the 8 px are measured from the inner edge of the pane's scrollbar, which keeps the mouse as always. Press the handle and pull into the pane, and let go: the shell list a split from the menu shows asks which shell the new pane runs (the pane's own is chosen at first; **Escape** there makes nothing), then a new pane opens on that side, like a drawer, as big as the pull, and the pane keeps the rest. A left or right edge makes panes side by side; the top or bottom edge stacks them, so pulling up from a pane's bottom edge, just above a divider, adds another divider above it. The new pane runs the shell chosen, in the pane's current folder (with **Focused pane min width** or **min height** set, it is then shown enlarged while it has focus, as any focused pane is). Press **Escape** during the pull, or let go before the new pane reaches 5% of its split, to cancel; switching away from the window cancels it too. Moving the mouse away hides the handle.
+- **Mouse, from a pane's edge**: Hold the mouse still within 8 px inside any edge of a pane (not on a divider) for half a second, and a translucent handle fades in along that edge. On the right, the 8 px are measured from the inner edge of the pane's scroll bar, which keeps the mouse as always. Press the handle and pull into the pane, and let go: the shell list a split from the menu shows asks which shell the new pane runs (the pane's own is chosen at first; **Escape** there makes nothing), then a new pane opens on that side, like a drawer, as big as the pull, and the pane keeps the rest. A left or right edge makes panes side by side; the top or bottom edge stacks them, so pulling up from a pane's bottom edge, just above a divider, adds another divider above it. The new pane runs the shell chosen, in the pane's current folder (with **Focused pane min width** or **min height** set, it is then shown enlarged while it has focus, as any focused pane is). Press **Escape** during the pull, or let go before the new pane reaches 5% of its split, to cancel; switching away from the window cancels it too. Moving the mouse away hides the handle.
   - The handle is only a pull once the mouse has moved 4 px into the pane. A click on it, or a press that moves another way first (a text selection), goes to the terminal as if the handle were not there, and so does a press with **Shift**, **Ctrl** or **Alt** or another button; a program reading the mouse still gets its clicks, and its moves over the handle; a link under the handle opens at a click. Such a press reaches the terminal when it is released or has moved, so pressing and holding on the handle is not a held press for the program. Another button during a pull cancels it. With **Shift** held no handle shows at all.
   - No handle shows over the pane's own controls (a content item's buttons, the consent bar, a dialog), over a program's page (line feed content, or an interactive canvas page's cells), or on an edge of a pane too small to split again; it goes when the window loses the focus or the pane is hidden.
 
@@ -155,7 +158,7 @@ Hover over content to reveal controls in the top-right corner:
 
 ## Settings Panel
 
-Click the **sprocket icon** in the titlebar to open the settings panel. It slides in from the right side; its settings scroll under its header. It takes the keyboard while it is open. Its **×**, **Escape** (which goes no further: never to the shell), or a press of any mouse button outside it, a program's page included, closes it: the press goes on to what it lands on; after **×** or **Escape**, or a press that takes no keyboard, the keyboard goes back to what had it (a page that had it does not get it back: its pane's terminal does). A double click on a slider gives it its default.
+Click the **gear** at the right of the title bar, left of the window buttons, to open the settings panel. It slides in from the right side; its settings scroll under its header. It takes the keyboard while it is open. Its **×**, **Escape** (which goes no further: never to the shell), or a press of any mouse button outside it, a program's page included, closes it: the press goes on to what it lands on; after **×** or **Escape**, or a press that takes no keyboard, the keyboard goes back to what had it (a page that had it does not get it back: its pane's terminal does). A double click on a slider gives it its default.
 
 ### Available Settings
 
