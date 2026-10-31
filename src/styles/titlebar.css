@@ -1,7 +1,8 @@
 /* The title bar: tabs, the + and [+] buttons and their shell list, the shell picker, tooltips, window buttons, tab drags. */
 
-/* Custom title bar */
+/* Custom title bar. A window button's width, which the settings button's gap matches too. */
 #titlebar {
+  --tp-window-button-width: 46px;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -106,7 +107,7 @@
 #titlebar-settings:hover { background: var(--tp-surface0); color: var(--tp-text); }
 #titlebar-settings svg { width: 16px; height: 16px; }
 /* The settings button sits one window button's width left of the window buttons; the gap drags the window. */
-#titlebar-settings-gap { flex: none; width: 46px; height: 100%; }
+#titlebar-settings-gap { flex: none; width: var(--tp-window-button-width); height: 100%; }
 
 #titlebar-new-dropdown {
   display: none;
@@ -194,7 +195,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
+  width: var(--tp-window-button-width);
   height: 100%;
   border: none;
   background: transparent;
