@@ -49,29 +49,77 @@ const MIN_THUMB_PX = 20;
 export interface PlatformScrollBar {
   /** The platform's scroll bar width. */
   width: number;
-  /** The band inside the window's edges where a press resizes the window. */
+  /** The band inside the window's edges where a press resizes the window, at the scale it was read at. */
   inset: number;
+  /**
+   * Where the band grows with the scale (Linux: 5 px at each step of GTK's whole-number scale), its
+   * width at scale 1; the band is then this times the scale now (`resizeInset`), so it follows the
+   * window to a screen of another scale. Null or absent elsewhere.
+   */
+  insetPerScale?: number | null;
   /** The platform's scroll bars hide while they are not used. */
   hide: boolean;
 }
 
 /** The platform's, until window_platform says (and where it cannot): shown, 12 px, no band. */
-let platform: PlatformScrollBar = { width: 12, inset: 0, hide: false };
+let platform: PlatformScrollBar = { width: 12, inset: 0, insetPerScale: null, hide: false };
 
 export function setPlatformScrollBar(metrics: Partial<PlatformScrollBar> | undefined): void {
   if (!metrics) return;
   const number = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback);
+  const perScale = metrics.insetPerScale;
   platform = {
     width: number(metrics.width, platform.width),
     inset: number(metrics.inset, platform.inset),
+    insetPerScale: typeof perScale === 'number' && Number.isFinite(perScale) && perScale >= 0 ? perScale : null,
     hide: typeof metrics.hide === 'boolean' ? metrics.hide : platform.hide,
   };
-  document.documentElement.style.setProperty('--tp-resize-inset', `${Math.ceil(platform.inset)}px`);
+  showResizeInset();
+}
+
+/**
+ * The band inside the window's edges where a press resizes the window, in CSS px, now. Where it grows
+ * with the scale it is taken at the page's device pixel ratio: on Linux WebKitGTK's is GTK's scale, the
+ * whole number tauri-runtime-wry and tao multiply their band by.
+ * @internal Exported for its tests.
+ */
+export function resizeInset(): number {
+  const perScale = platform.insetPerScale;
+  if (typeof perScale !== 'number') return Math.ceil(platform.inset);
+  return Math.ceil(perScale * Math.max(1, Math.round(window.devicePixelRatio || 1)));
+}
+
+/** The band as `--tp-resize-inset`, which the Settings panel's scroll bar keeps out of (settings.css). */
+function showResizeInset(): void {
+  document.documentElement.style.setProperty('--tp-resize-inset', `${resizeInset()}px`);
+}
+
+/**
+ * Calls `changed` whenever the page's device pixel ratio changes (the window moved to a screen of
+ * another scale, the scale changed), after the band is measured again; a stop function.
+ */
+export function watchScale(changed: () => void): () => void {
+  let stopped = false;
+  const query = () => matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+  let list = query();
+  const onChange = () => {
+    list.removeEventListener('change', onChange);
+    if (stopped) return;
+    list = query();
+    list.addEventListener('change', onChange);
+    showResizeInset();
+    changed();
+  };
+  list.addEventListener('change', onChange);
+  return () => {
+    stopped = true;
+    list.removeEventListener('change', onChange);
+  };
 }
 
 /** The platform's, as Settings shows them for its defaults: the width clamped to the setting's range. */
 export function platformScrollBar(): PlatformScrollBar {
-  return { ...platform, width: clampWidth(platform.width) };
+  return { ...platform, width: clampWidth(platform.width), inset: resizeInset() };
 }
 
 /**
@@ -91,7 +139,7 @@ interface ScrollBarLook {
 
 export function scrollBarLook(settings: { hideScrollbar?: boolean; scrollbarWidth?: number }): ScrollBarLook {
   const width = typeof settings.scrollbarWidth === 'number' && Number.isFinite(settings.scrollbarWidth) ? settings.scrollbarWidth : platform.width;
-  return { width: clampWidth(width), hide: settings.hideScrollbar ?? platform.hide, inset: Math.ceil(platform.inset) };
+  return { width: clampWidth(width), hide: settings.hideScrollbar ?? platform.hide, inset: resizeInset() };
 }
 
 /**
@@ -234,6 +282,10 @@ export class PaneScrollBar {
   private listening = new AbortController();
   private disposables: { dispose(): void }[] = [];
   private frame: number | null = null;
+  /** The next frame measures the track's place again (its host or the window resized), not only draws. */
+  private placeDue = false;
+  /** The track's height as last placed: drawing reads no layout. */
+  private trackHeight = 0;
   /** The thumb's place as last drawn, and the line the view was at. */
   private geometry: { top: number; height: number } | null = null;
   private lastY: number | null = null;
@@ -263,28 +315,34 @@ export class PaneScrollBar {
     // and not the terminal's (it would select, or report the press to a program reading the mouse).
     for (const type of ['mousedown', 'mouseup', 'click', 'dblclick'] as const) {
       el.addEventListener(type, (e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || !this.geometry) return;
         e.preventDefault();
         e.stopPropagation();
       }, { signal });
     }
 
-    const update = () => this.schedule();
+    const update = () => this.schedule(false);
+    const resize = () => this.schedule(true);
     this.disposables.push(
-      terminal.onScroll(update),
+      // Every scroll of the buffer shows a hidden thumb, output with a full scrollback too: xterm trims
+      // it then and the view stays at the same line, but it still says the buffer scrolled.
+      terminal.onScroll(() => {
+        this.state.scrolled();
+        update();
+      }),
       terminal.onResize(update),
       terminal.onWriteParsed(update),
       terminal.buffer.onBufferChange(update),
     );
-    const resized = new ResizeObserver(update);
+    const resized = new ResizeObserver(resize);
     resized.observe(host);
     this.disposables.push({ dispose: () => resized.disconnect() });
-    window.addEventListener('resize', update, { signal });
+    window.addEventListener('resize', resize, { signal });
     this.place();
     this.draw();
   }
 
-  /** Take a new look (the settings changed). */
+  /** Take a new look (the settings changed, or the window's scale and so its resize band). */
   apply(look: ScrollBarLook): void {
     this.look = look;
     this.state.setHides(look.hide);
@@ -303,18 +361,27 @@ export class PaneScrollBar {
     this.element.remove();
   }
 
-  /** Draw again at the next frame (once however many changes come before it). */
-  private schedule(): void {
+  /**
+   * Draw again at the next frame (once however many changes come before it), and measure the track's
+   * place again first when `place`. Output only draws: the thumb's styles are written, no layout read.
+   */
+  private schedule(place: boolean): void {
+    this.placeDue ||= place;
     if (this.frame !== null) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = null;
-      this.place();
+      if (this.placeDue) this.place();
       this.draw();
     });
   }
 
-  /** The track's width, and its place out of the window's resize band. */
+  /**
+   * The track's width, and its place out of the window's resize band. The band is measured from the
+   * page's edges, which are the window's: the page fills the window, and Termpaper's 1 px frame is
+   * drawn in it.
+   */
   private place(): void {
+    this.placeDue = false;
     const host = this.terminal.element;
     if (!host) return;
     const insets = trackInsets(host.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, this.look.inset);
@@ -322,14 +389,23 @@ export class PaneScrollBar {
     style.width = `${this.look.width}px`;
     style.right = `${insets.right}px`;
     style.bottom = `${insets.bottom}px`;
+    // The track spans its host's padding box, top to `bottom`.
+    this.trackHeight = Math.max(0, host.clientHeight - insets.bottom);
   }
 
   /** The thumb where the view is; a move of the view shows a hidden one for a while. */
   private draw(): void {
     const buffer = this.terminal.buffer.active;
-    const geometry = thumbGeometry(this.element.clientHeight, this.terminal.rows, buffer.baseY, buffer.viewportY);
+    const geometry = thumbGeometry(this.trackHeight, this.terminal.rows, buffer.baseY, buffer.viewportY);
     this.geometry = geometry;
     this.thumb.hidden = geometry === null;
+    // With nothing to scroll (no scrollback, the alternate screen) the track takes no mouse: a press or a
+    // move there is the terminal's (a program reading the mouse, a click that focuses the pane).
+    const idle = geometry === null;
+    if (idle !== this.element.classList.contains('pane-scroll-bar-idle')) {
+      this.element.classList.toggle('pane-scroll-bar-idle', idle);
+      if (idle) this.state.leave();
+    }
     if (geometry) {
       this.thumb.style.top = `${geometry.top}px`;
       this.thumb.style.height = `${geometry.height}px`;
@@ -346,12 +422,12 @@ export class PaneScrollBar {
 
   /** A press on the track: on the thumb, its drag; beside it, a page toward the press. */
   private press(e: PointerEvent): void {
-    if (e.button !== 0) return;
+    // With nothing to scroll the press is the terminal's (the track takes no mouse then, panes.css).
+    const geometry = this.geometry;
+    if (e.button !== 0 || !geometry) return;
     e.preventDefault();
     e.stopPropagation();
     this.drag?.abort();
-    const geometry = this.geometry;
-    if (!geometry) return;
     const y = e.clientY - this.element.getBoundingClientRect().top;
     if (y < geometry.top) this.terminal.scrollPages(-1);
     else if (y > geometry.top + geometry.height) this.terminal.scrollPages(1);
@@ -364,7 +440,7 @@ export class PaneScrollBar {
     this.drag = g;
     const pointer = down.pointerId;
     const startY = this.terminal.buffer.active.viewportY;
-    const track = this.element.clientHeight;
+    const track = this.trackHeight;
     const el = this.element;
     const end = () => g.abort();
     g.signal.addEventListener('abort', () => {

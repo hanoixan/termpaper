@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Terminal } from '@xterm/xterm';
 import {
-  clampWidth, LEAVE_MS, lineForDrag, PaneScrollBar, platformScrollBar, SCROLL_LINGER_MS, ScrollBarState, scrollBarLook,
-  setPlatformScrollBar, thumbGeometry, trackInsets,
+  clampWidth, LEAVE_MS, lineForDrag, PaneScrollBar, platformScrollBar, resizeInset, SCROLL_LINGER_MS, ScrollBarState, scrollBarLook,
+  setPlatformScrollBar, thumbGeometry, trackInsets, watchScale,
 } from '../src/scroll-bar';
 
 describe('the scroll bar width', () => {
@@ -14,7 +14,7 @@ describe('the scroll bar width', () => {
 
   it('is the platform\'s until set, clamped; hiding too', () => {
     setPlatformScrollBar({ width: 17, inset: 4.5, hide: true });
-    expect(platformScrollBar()).toEqual({ width: 16, inset: 4.5, hide: true });
+    expect(platformScrollBar()).toEqual({ width: 16, inset: 5, insetPerScale: null, hide: true });
     expect(scrollBarLook({})).toEqual({ width: 16, hide: true, inset: 5 });
     expect(scrollBarLook({ scrollbarWidth: 9, hideScrollbar: false })).toEqual({ width: 9, hide: false, inset: 5 });
     expect(scrollBarLook({ scrollbarWidth: 40 }).width).toBe(16);
@@ -24,9 +24,62 @@ describe('the scroll bar width', () => {
   it('keeps the values it has for those the platform does not give', () => {
     setPlatformScrollBar({ width: 15, inset: 0, hide: false });
     setPlatformScrollBar({ width: Number.NaN, hide: undefined });
-    expect(platformScrollBar()).toEqual({ width: 15, inset: 0, hide: false });
+    expect(platformScrollBar()).toEqual({ width: 15, inset: 0, insetPerScale: null, hide: false });
     setPlatformScrollBar(undefined);
-    expect(platformScrollBar()).toEqual({ width: 15, inset: 0, hide: false });
+    expect(platformScrollBar()).toEqual({ width: 15, inset: 0, insetPerScale: null, hide: false });
+  });
+});
+
+describe('the resize band', () => {
+  /** matchMedia's lists, so a test can say the resolution changed. */
+  let lists: { query: string; listeners: Set<() => void> }[];
+  beforeEach(() => {
+    lists = [];
+    vi.stubGlobal('matchMedia', (query: string) => {
+      const list = { query, listeners: new Set<() => void>() };
+      lists.push(list);
+      return {
+        addEventListener: (_: string, fn: () => void) => list.listeners.add(fn),
+        removeEventListener: (_: string, fn: () => void) => list.listeners.delete(fn),
+      };
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true });
+  });
+  const scale = (dpr: number) => {
+    Object.defineProperty(window, 'devicePixelRatio', { value: dpr, configurable: true });
+    for (const list of [...lists]) for (const fn of [...list.listeners]) fn();
+  };
+
+  it('is the platform value where it does not grow with the scale', () => {
+    setPlatformScrollBar({ width: 17, inset: 4, insetPerScale: null, hide: true });
+    scale(2);
+    expect(resizeInset()).toBe(4);
+  });
+
+  it('follows the window to a screen of another scale (Linux), and says so', () => {
+    scale(1);
+    setPlatformScrollBar({ width: 16, inset: 5, insetPerScale: 5, hide: true });
+    expect(resizeInset()).toBe(5);
+    const changed = vi.fn();
+    const stop = watchScale(changed);
+    expect(lists.at(-1)!.query).toBe('(resolution: 1dppx)');
+    scale(2);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(resizeInset()).toBe(10);
+    expect(scrollBarLook({}).inset).toBe(10);
+    expect(document.documentElement.style.getPropertyValue('--tp-resize-inset')).toBe('10px');
+    // Watched again at the new resolution: back to 1 is told too.
+    expect(lists.at(-1)!.query).toBe('(resolution: 2dppx)');
+    scale(1);
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(resizeInset()).toBe(5);
+    stop();
+    scale(2);
+    expect(changed).toHaveBeenCalledTimes(2);
+    setPlatformScrollBar({ width: 15, inset: 0, insetPerScale: null, hide: false });
   });
 });
 
@@ -147,22 +200,24 @@ function fakeTerminal(rows: number, baseY: number) {
   element.className = 'xterm';
   document.body.appendChild(element);
   const listeners: (() => void)[] = [];
-  const on = (fn: () => void) => {
-    listeners.push(fn);
-    return { dispose: () => listeners.splice(listeners.indexOf(fn), 1) };
+  const scrolls: (() => void)[] = [];
+  const onIn = (list: (() => void)[]) => (fn: () => void) => {
+    list.push(fn);
+    return { dispose: () => list.splice(list.indexOf(fn), 1) };
   };
+  const on = onIn(listeners);
   const active = { baseY, viewportY: baseY };
   const terminal = {
     element,
     rows,
     buffer: { active, onBufferChange: on },
-    onScroll: on,
+    onScroll: onIn(scrolls),
     onResize: on,
     onWriteParsed: on,
     scrollToLine: vi.fn((line: number) => { active.viewportY = line; }),
     scrollPages: vi.fn(),
   };
-  return { terminal, active, listeners };
+  return { terminal, active, listeners, scrolls };
 }
 
 function pointer(type: string, init: { clientY?: number; buttons?: number; button?: number; pointerId?: number } = {}): MouseEvent {
@@ -181,7 +236,7 @@ describe('a pane\'s scroll bar', () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     // A 400 px track: 25 rows shown of 100.
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('pane-scroll-bar') ? 400 : 0;
+      return this.classList.contains('xterm') ? 400 : 0;
     });
     fake = fakeTerminal(25, 75);
     bar = new PaneScrollBar(fake.terminal as unknown as Terminal, { width: 12, hide: false, inset: 0 });
@@ -270,9 +325,44 @@ describe('a pane\'s scroll bar', () => {
     expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(false);
   });
 
+  it('hidden, shows while output scrolls a full scrollback, the view at the same line', () => {
+    bar.apply({ width: 12, hide: true, inset: 0 });
+    expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(false);
+    for (const fn of [...fake.scrolls]) fn();
+    expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(true);
+    vi.advanceTimersByTime(SCROLL_LINGER_MS);
+    expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(false);
+  });
+
+  it('draws on output without measuring the layout again; measures when its host resizes', () => {
+    const measured = vi.spyOn(fake.terminal.element, 'getBoundingClientRect');
+    fake.active.viewportY = 0;
+    for (const fn of [...fake.listeners]) fn();
+    vi.advanceTimersByTime(0);
+    expect(thumb().style.top).toBe('0px');
+    expect(measured).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(0);
+    expect(measured).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes no mouse with nothing to scroll, and a press there goes to the terminal', () => {
+    expect(bar.element.classList.contains('pane-scroll-bar-idle')).toBe(false);
+    fake.active.baseY = 0;
+    fake.active.viewportY = 0;
+    for (const fn of [...fake.listeners]) fn();
+    vi.advanceTimersByTime(0);
+    expect(bar.element.classList.contains('pane-scroll-bar-idle')).toBe(true);
+    const down = pointer('pointerdown', { clientY: 100, buttons: 1 });
+    bar.element.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(false);
+    expect(fake.terminal.scrollPages).not.toHaveBeenCalled();
+  });
+
   it('goes with its listeners when disposed', () => {
     bar.dispose();
     expect(bar.element.isConnected).toBe(false);
     expect(fake.listeners).toHaveLength(0);
+    expect(fake.scrolls).toHaveLength(0);
   });
 });

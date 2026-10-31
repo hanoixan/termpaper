@@ -76,6 +76,7 @@
   z-index: 12;
   cursor: default;
 }
+.pane-scroll-bar.pane-scroll-bar-idle { pointer-events: none; }
 .pane-scroll-bar-thumb {
   position: absolute;
   right: 0;

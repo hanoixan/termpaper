@@ -149,9 +149,10 @@ export function observeFit(container: HTMLElement, fit: () => void): { fit: () =
 }
 
 /**
- * The space FitAddon leaves at the terminal's right for a scroll bar: TEXT_GUTTER_PX (scroll-bar.ts), set
- * whatever xterm measured of the engine's scroll bar (hidden, and the terminal maybe not laid out yet).
- * Set after the terminal is opened (xterm measures it then), before its first fit.
+ * The space FitAddon leaves at the terminal's right for a scroll bar: TEXT_GUTTER_PX (scroll-bar.ts). With
+ * the engine's scroll bar hidden xterm measures none and takes its fallback, the same 15; it is set here
+ * all the same, so the panes keep it should the style that hides the engine's bar not apply. Set after
+ * the terminal is opened (xterm measures it then), before its first fit.
  */
 function reserveScrollBarGutter(terminal: Terminal): void {
   const viewport = (terminal as unknown as { _core?: { viewport?: { scrollBarWidth: number } } })._core?.viewport;

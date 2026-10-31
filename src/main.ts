@@ -20,7 +20,7 @@ import { configureWindows } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
 import { log, warnWith } from './log';
 import { spawnTokenToRun } from './spawn-token';
-import { scrollBarLook, setPlatformScrollBar } from './scroll-bar';
+import { scrollBarLook, setPlatformScrollBar, watchScale } from './scroll-bar';
 import type { PlatformScrollBar } from './scroll-bar';
 
 /** The page's session storage, if it may be used (it survives a reload of this window). */
@@ -120,6 +120,13 @@ async function main() {
 
   // Apply initial settings (opacity, theme)
   applyInitial();
+
+  // The resize band follows the window's scale (on Linux it grows with GTK's): a move to a screen of
+  // another scale places every pane's scroll bar out of it again.
+  watchScale(() => {
+    const look = scrollBarLook(getSettings());
+    tabManager.forEachTerminal((_, leaf) => leaf.scrollBar.apply(look));
+  });
 
   // Wire sprocket button. Its press takes no keyboard: the panel takes it as it opens (Esc closes it there),
   // and what had it before gets it back when the panel closes.
