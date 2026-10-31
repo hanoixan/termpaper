@@ -719,7 +719,10 @@ mod tests {
         assert!(asked < users, "{ZSH_ENV}");
         assert!(ZSH_ENV.contains(r#""termpaper-zdotdir:${ZDOTDIR-}""#));
         // zsh's new-user check, as zsh makes it: before the user's .zshenv.
-        assert!(ZSH_ENV.find("zmodload zsh/newuser").unwrap() < users, "{ZSH_ENV}");
+        assert!(
+            ZSH_ENV.find("zmodload zsh/newuser").unwrap() < users,
+            "{ZSH_ENV}"
+        );
         // A plain pane's zsh is left with the user's ZDOTDIR; a -w pane's goes on to the .zshrc here.
         assert!(ZSH_ENV.contains("unset ZDOTDIR"));
         assert!(ZSH_ENV.contains(r#"ZDOTDIR="$__termpaper_zdotdir""#));
