@@ -12,6 +12,7 @@ mod audio;
 #[cfg(test)]
 mod bench;
 pub mod capture;
+mod channel_post;
 mod cli;
 mod config;
 mod conpty_host;
@@ -424,9 +425,11 @@ fn start_session_output(
 
 /// The pane has parsed `bytes` more of the output sent through its channel
 /// `epoch` (the channel's id): the session reads on once it has caught up.
+/// Sync, so it runs on the main thread: its reply, and the output it lets go
+/// (`Owner::ack`), need no post to the main thread's queue (see `channel_post`).
 #[tauri::command]
-async fn ack_pty_output(
-    state: tauri::State<'_, SessionManager>,
+fn ack_pty_output(
+    state: tauri::State<SessionManager>,
     session_id: String,
     epoch: u64,
     bytes: usize,
@@ -1299,6 +1302,7 @@ pub fn run() {
     }
 
     let app = tauri::Builder::default()
+        .channel_interceptor(channel_post::intercept)
         .plugin(engine::guard())
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
@@ -1475,6 +1479,7 @@ pub fn run() {
             becomes_ordinary(app_handle);
         }
         if let tauri::RunEvent::Exit = event {
+            channel_post::exiting();
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();
             manager.kill_all();

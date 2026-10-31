@@ -629,18 +629,9 @@ pub fn channel_message(out: crate::session::Out) -> tauri::ipc::InvokeResponseBo
 pub fn channel_emitter(
     channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
 ) -> crate::session::Emit {
-    let failed = std::sync::atomic::AtomicBool::new(false);
     std::sync::Arc::new(move |out| {
-        // The channel delivers in order, so a message it could not send holds back every later one: the
-        // pane's output stops there (see `flow`, MESSAGE_HIGH_WATER). Said once a channel.
-        if let Err(e) = channel.send(channel_message(out)) {
-            if !failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                crate::applog::log(&format!(
-                    "output channel {} lost a message, and its pane's output stops: {e}",
-                    channel.id()
-                ));
-            }
-        }
+        // It never fails: the app's channel interceptor posts each message until it goes (channel_post).
+        let _ = channel.send(channel_message(out));
     })
 }
 
