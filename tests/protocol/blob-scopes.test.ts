@@ -18,7 +18,7 @@ function pane() {
     requestFrame: (fn) => fn(),
     promptConsent: vi.fn(),
   };
-  const p = new PaneProtocol(io);
+  const p = new PaneProtocol(io, undefined, 'y');
   const feed = (body: string) => p.feed(new TextEncoder().encode(`\x1b]1338;${body}\x07`));
   const replies = () => written.splice(0).map((w) => parseBody(w.replace(/^\x011338;/, '').replace(/\x07$/, ''))!);
   return { p, feed, replies };
