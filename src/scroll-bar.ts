@@ -263,6 +263,8 @@ export class ScrollBarState {
 
   /** The view moved: the thumb shows, until SCROLL_LINGER_MS after the last move. */
   scrolled(): void {
+    // Shown always, unless it hides: no linger to keep.
+    if (!this.hides) return;
     const was = this.shown;
     if (this.scrolling !== null) clearTimeout(this.scrolling);
     this.scrolling = setTimeout(() => {
@@ -314,6 +316,8 @@ export class PaneScrollBar {
   /** The thumb's place as last drawn, and the line the view was at. */
   private geometry: { top: number; height: number } | null = null;
   private lastY: number | null = null;
+  /** xterm said the buffer scrolled since the last draw (once a line at the bottom: drawn once a frame). */
+  private scrolledSinceDraw = false;
   /** The thumb's drag, until it ends: its listeners. */
   private drag: AbortController | null = null;
 
@@ -352,7 +356,7 @@ export class PaneScrollBar {
       // Every scroll of the buffer shows a hidden thumb, output with a full scrollback too: xterm trims
       // it then and the view stays at the same line, but it still says the buffer scrolled.
       terminal.onScroll(() => {
-        this.state.scrolled();
+        this.scrolledSinceDraw = true;
         update();
       }),
       terminal.onResize(update),
@@ -367,10 +371,19 @@ export class PaneScrollBar {
     this.draw();
   }
 
-  /** Take a new look (the settings changed, or the window's scale and so its resize band). */
+  /**
+   * Take a new look (the settings changed, or the window's scale and so its resize band). The track is
+   * placed again at once only when its width or band changed; otherwise at the next frame, so a settings
+   * change reads no layout per pane (a font or padding change resizes the host, which places it again).
+   */
   apply(look: ScrollBarLook): void {
+    const moved = look.width !== this.look.width || look.inset !== this.look.inset;
     this.look = look;
     this.state.setHides(look.hide);
+    if (!moved) {
+      this.schedule(false);
+      return;
+    }
     this.place();
     this.draw();
   }
@@ -436,7 +449,8 @@ export class PaneScrollBar {
       this.thumb.style.height = `${geometry.height}px`;
     }
     const y = buffer.viewportY;
-    if (this.lastY !== null && y !== this.lastY) this.state.scrolled();
+    if (this.scrolledSinceDraw || (this.lastY !== null && y !== this.lastY)) this.state.scrolled();
+    this.scrolledSinceDraw = false;
     this.lastY = y;
   }
 

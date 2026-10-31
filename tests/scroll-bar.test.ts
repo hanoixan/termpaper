@@ -183,6 +183,13 @@ describe('when the thumb is wide and when it shows', () => {
     expect(state.wide).toBe(false);
   });
 
+  it('keeps no timer for a scroll while it does not hide', () => {
+    const timers = vi.getTimerCount();
+    state.scrolled();
+    expect(vi.getTimerCount()).toBe(timers);
+    expect(state.shown).toBe(true);
+  });
+
   it('always shows unless it hides', () => {
     expect(state.shown).toBe(true);
     state.setHides(true);
@@ -324,7 +331,9 @@ describe('a pane\'s scroll bar', () => {
     bar.element.dispatchEvent(pointer('pointerdown', { clientY: 100, buttons: 1 }));
     expect(fake.terminal.scrollPages).toHaveBeenLastCalledWith(-1);
     fake.active.viewportY = 0;
+    // A look that moves nothing draws at the next frame.
     bar.apply({ width: 12, hide: false, inset: 0 });
+    vi.advanceTimersByTime(0);
     bar.element.dispatchEvent(pointer('pointerdown', { clientY: 300, buttons: 1 }));
     expect(fake.terminal.scrollPages).toHaveBeenLastCalledWith(1);
   });
@@ -344,7 +353,10 @@ describe('a pane\'s scroll bar', () => {
   it('hidden, shows while output scrolls a full scrollback, the view at the same line', () => {
     bar.apply({ width: 12, hide: true, inset: 0 });
     expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(false);
-    for (const fn of [...fake.scrolls]) fn();
+    // Once a line at the bottom: taken once, at the frame's draw.
+    for (let i = 0; i < 100; i++) for (const fn of [...fake.scrolls]) fn();
+    expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(false);
+    vi.advanceTimersByTime(0);
     expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(true);
     vi.advanceTimersByTime(SCROLL_LINGER_MS);
     expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(false);
@@ -373,6 +385,17 @@ describe('a pane\'s scroll bar', () => {
     bar.element.dispatchEvent(down);
     expect(down.defaultPrevented).toBe(false);
     expect(fake.terminal.scrollPages).not.toHaveBeenCalled();
+  });
+
+  it('measures its place on a settings change only when its width or band changed', () => {
+    const measured = vi.spyOn(fake.terminal.element, 'getBoundingClientRect');
+    bar.apply({ width: 12, hide: true, inset: 0 });
+    vi.advanceTimersByTime(0);
+    expect(measured).not.toHaveBeenCalled();
+    bar.apply({ width: 12, hide: true, inset: 5 });
+    expect(measured).toHaveBeenCalledTimes(1);
+    bar.apply({ width: 8, hide: true, inset: 5 });
+    expect(measured).toHaveBeenCalledTimes(2);
   });
 
   it('goes with its listeners when disposed', () => {
