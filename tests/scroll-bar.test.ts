@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Terminal } from '@xterm/xterm';
 import {
-  bandFollowsMaximized, clampWidth, LEAVE_MS, lineForDrag, PaneScrollBar, platformScrollBar, resizeInset, SCROLL_LINGER_MS, ScrollBarState, scrollBarLook,
+  bandFollowsMaximized, clampWidth, LEAVE_MS, MIN_EDGE_INSET_PX, lineForDrag, PaneScrollBar, platformScrollBar, resizeInset, SCROLL_LINGER_MS, ScrollBarState, scrollBarLook,
   setPlatformScrollBar, setWindowMaximized, thumbGeometry, trackInsets, watchScale,
 } from '../src/scroll-bar';
 
@@ -24,9 +24,9 @@ describe('the scroll bar width', () => {
   it('keeps the values it has for those the platform does not give', () => {
     setPlatformScrollBar({ width: 15, inset: 0, hide: false });
     setPlatformScrollBar({ width: Number.NaN, hide: undefined });
-    expect(platformScrollBar()).toEqual({ width: 15, inset: 0, insetPerScale: null, hide: false });
+    expect(platformScrollBar()).toEqual({ width: 15, inset: 4, insetPerScale: null, hide: false });
     setPlatformScrollBar(undefined);
-    expect(platformScrollBar()).toEqual({ width: 15, inset: 0, insetPerScale: null, hide: false });
+    expect(platformScrollBar()).toEqual({ width: 15, inset: 4, insetPerScale: null, hide: false });
   });
 });
 
@@ -59,14 +59,22 @@ describe('the resize band', () => {
     expect(resizeInset()).toBe(4);
   });
 
-  it('is none while the window is maximized (nothing resizes it then)', () => {
+  it('keeps the bar off the window edge where the platform has no band (macOS)', () => {
+    setPlatformScrollBar({ width: 12, inset: 0, insetPerScale: null, hide: true });
+    expect(MIN_EDGE_INSET_PX).toBe(4);
+    expect(resizeInset()).toBe(4);
+    expect(scrollBarLook({}).inset).toBe(4);
+    expect(bandFollowsMaximized()).toBe(false);
+  });
+
+  it('is only the least inset while the window is maximized (nothing resizes it then)', () => {
     scale(1);
     setPlatformScrollBar({ width: 16, inset: 5, insetPerScale: 5, hide: true });
     expect(bandFollowsMaximized()).toBe(true);
     expect(setWindowMaximized(true)).toBe(true);
-    expect(resizeInset()).toBe(0);
-    expect(scrollBarLook({}).inset).toBe(0);
-    expect(document.documentElement.style.getPropertyValue('--tp-resize-inset')).toBe('0px');
+    expect(resizeInset()).toBe(4);
+    expect(scrollBarLook({}).inset).toBe(4);
+    expect(document.documentElement.style.getPropertyValue('--tp-resize-inset')).toBe('4px');
     expect(bandFollowsMaximized()).toBe(true);
     expect(setWindowMaximized(true)).toBe(false);
     expect(setWindowMaximized(false)).toBe(true);
@@ -221,6 +229,10 @@ describe('when the thumb is wide and when it shows', () => {
 function fakeTerminal(rows: number, baseY: number) {
   const element = document.createElement('div');
   element.className = 'xterm';
+  // xterm's viewport: the wheel scrolls it, and xterm follows with no onScroll.
+  const viewport = document.createElement('div');
+  viewport.className = 'xterm-viewport';
+  element.appendChild(viewport);
   document.body.appendChild(element);
   const listeners: (() => void)[] = [];
   const scrolls: (() => void)[] = [];
@@ -288,6 +300,13 @@ describe('a pane\'s scroll bar', () => {
     expect(thumb().style.top).toBe('300px');
     vi.advanceTimersByTime(0);
     expect(thumb().style.top).toBe('0px');
+  });
+
+  it('follows a wheel scroll, which scrolls xterm’s viewport and says nothing else', () => {
+    fake.active.viewportY = 40;
+    fake.terminal.element.querySelector('.xterm-viewport')!.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(0);
+    expect(thumb().style.top).toBe(`${(300 * 40) / 75}px`);
   });
 
   it('drags the view with the thumb, and keeps the press from the terminal', () => {

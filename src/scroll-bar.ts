@@ -61,7 +61,8 @@ export interface PlatformScrollBar {
   hide: boolean;
 }
 
-/** The platform's, until window_platform says (and where it cannot): shown, 12 px, no band. */
+/** The platform's, until window_platform says (and where it cannot): shown, 12 px (scrollbar.rs's
+ * MODERN_WIDTH), no band. */
 let platform: PlatformScrollBar = { width: 12, inset: 0, insetPerScale: null, hide: false };
 
 export function setPlatformScrollBar(metrics: Partial<PlatformScrollBar> | undefined): void {
@@ -78,14 +79,21 @@ export function setPlatformScrollBar(metrics: Partial<PlatformScrollBar> | undef
 }
 
 /**
- * The band inside the window's edges where a press resizes the window, in CSS px, now. Where it grows
- * with the scale it is taken at the page's device pixel ratio: on Linux WebKitGTK's is GTK's scale, the
- * whole number tauri-runtime-wry and tao multiply their band by.
+ * The least space between the scroll bar and the window's edge, in px, whatever the platform's band: the
+ * bar is never flush with the edge (macOS has no band inside its frame; a maximized window none at all).
+ * @internal Exported for its tests.
+ */
+export const MIN_EDGE_INSET_PX = 4;
+
+/**
+ * How far in from the window's edges the scroll bar keeps, in CSS px, now: the band inside them where a
+ * press resizes the window, and at least MIN_EDGE_INSET_PX. Where the band grows with the scale it is
+ * taken at the page's device pixel ratio: on Linux WebKitGTK's is GTK's scale, the whole number
+ * tauri-runtime-wry and tao multiply their band by.
  * @internal Exported for its tests.
  */
 export function resizeInset(): number {
-  if (maximized) return 0;
-  return platformInset();
+  return Math.max(MIN_EDGE_INSET_PX, maximized ? 0 : platformInset());
 }
 
 /** The band the platform has while the window is not maximized: `resizeInset`'s, maximized or not. */
@@ -97,13 +105,13 @@ function platformInset(): number {
 
 /**
  * The window is maximized: it has no band then (neither Tauri's resize window on Windows nor its press
- * handler on Linux resizes a maximized window), so the scroll bars go to the screen's edge.
+ * handler on Linux resizes a maximized window), so the scroll bars keep only the least inset.
  */
 let maximized = false;
 
-/** Whether the window's maximized state matters here: only where the platform has a band. */
+/** Whether the window's maximized state matters here: only where the platform's band is wider than the least. */
 export function bandFollowsMaximized(): boolean {
-  return platformInset() > 0;
+  return platformInset() > MIN_EDGE_INSET_PX;
 }
 
 /** Say whether the window is maximized; true if that changed the band (the scroll bars then go again). */
@@ -363,6 +371,9 @@ export class PaneScrollBar {
       terminal.onWriteParsed(update),
       terminal.buffer.onBufferChange(update),
     );
+    // The wheel (and the keys that page the view) scroll xterm's viewport element, and xterm follows it
+    // with its scroll event silenced (Viewport's `suppressScrollEvent`): no onScroll comes for them.
+    host.querySelector('.xterm-viewport')?.addEventListener('scroll', update, { passive: true, signal });
     const resized = new ResizeObserver(resize);
     resized.observe(host);
     this.disposables.push({ dispose: () => resized.disconnect() });

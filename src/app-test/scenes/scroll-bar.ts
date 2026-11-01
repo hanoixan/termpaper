@@ -2,17 +2,22 @@
  * scrollBar: a pane's scroll bar (src/scroll-bar.ts), with trusted mouse input.
  *
  * - It keeps out of the window's resize band at the window's right edge, and
- *   is the scroll bar width wide; its thumb is 2 px wide at the track's right.
+ *   at least 4 px from it everywhere; it is the scroll bar width wide, and its
+ *   thumb is 2 px wide at the track's right.
  * - The mouse over it widens the thumb to the track; it narrows half a second
  *   after the mouse leaves, not before.
  * - Dragging the thumb scrolls the pane back; a press beside it pages.
+ * - A wheel scroll moves the thumb (xterm says nothing of it but its viewport's
+ *   scroll). Its work is bounded, and stops when the wheel stops: in the
+ *   second after, no animation frame, no layout, and only the activity glyphs'
+ *   quarter-second fade steps restyle anything.
  * - A drag lets go when the window loses the focus mid-drag: later moves, the
  *   button still held, scroll nothing.
  * - The settings apply at once to the pane: its width, and with Hide scroll bar
  *   on, a thumb that shows only while the pane scrolls and for a while after.
  */
 import type { SceneResult } from '../../harness/runner';
-import { emulateFocus } from '../../harness/input';
+import { cdp, emulateFocus } from '../../harness/input';
 import type { Point } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, sleep } from '../app';
@@ -55,7 +60,7 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
       const k = track().getBoundingClientRect();
       const system = platformScrollBar();
       const inset = Math.ceil(system.inset);
-      c.note(`the system's: ${system.width} px wide, a ${system.inset} px resize band, ${system.hide ? 'hidden' : 'shown'}`);
+      c.note(`the system's: ${system.width} px wide, a ${system.inset} px resize band, ${system.hide ? 'hidden' : 'shown'}; reduced motion ${matchMedia('(prefers-reduced-motion: reduce)').matches ? 'on' : 'off'}`);
       c.ok(k.right <= window.innerWidth - inset, `the track's right is ${k.right}, in the ${inset} px band of a ${window.innerWidth} px window`);
       c.ok(Math.round(k.width) === 12, `the track is ${k.width} px wide, not 12`);
       const t = thumb().getBoundingClientRect();
@@ -91,6 +96,53 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
       const k = track().getBoundingClientRect();
       await w.input.click({ x: from.x, y: Math.round(k.bottom - 2) });
       await until(() => buffer().viewportY > after || null, 'a page down from a press below the thumb', 3000, 20);
+      leaf.terminal.scrollToBottom();
+    });
+
+    await c.step('a wheel scroll moves the thumb, and its work is bounded and stops when the wheel stops', async () => {
+      leaf.terminal.scrollToBottom();
+      await until(() => buffer().viewportY === buffer().baseY || null, 'the pane at the bottom', 2000, 10);
+      await sleep(SCROLL_LINGER_MS + 100);
+      const topBefore = thumb().getBoundingClientRect().top;
+      await cdp('Performance.enable', { timeDomain: 'timeTicks' });
+      const metrics = async () => {
+        const reply = await cdp<{ metrics: { name: string; value: number }[] }>('Performance.getMetrics');
+        return Object.fromEntries(reply.metrics.map((m) => [m.name, m.value])) as Record<string, number>;
+      };
+      // Every animation frame asked for meanwhile, the page's and xterm's alike.
+      let frames = 0;
+      const raf = window.requestAnimationFrame;
+      window.requestAnimationFrame = (fn) => {
+        frames++;
+        return raf.call(window, fn);
+      };
+      try {
+        const m0 = await metrics();
+        const f0 = frames;
+        for (let i = 0; i < 10; i++) {
+          await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: middle.x, y: middle.y, deltaX: 0, deltaY: -100, button: 'none', buttons: 0 });
+          await sleep(16);
+        }
+        await until(() => thumb().getBoundingClientRect().top < topBefore - 1 || null, 'the thumb to move up with the wheel', 2000, 10);
+        c.ok(buffer().viewportY < buffer().baseY, 'the wheel did not scroll the pane back');
+        // Settled: the linger and the last frames.
+        await sleep(SCROLL_LINGER_MS + 300);
+        const m1 = await metrics();
+        const f1 = frames;
+        // Idle: nothing scrolls, nothing should run.
+        await sleep(1000);
+        const m2 = await metrics();
+        const f2 = frames;
+        const d = (a: Record<string, number>, b: Record<string, number>, k: string) => Math.round(((b[k] ?? 0) - (a[k] ?? 0)) * (k.endsWith('Duration') ? 1000 : 1));
+        c.note(`10 wheel turns: ${f1 - f0} frames asked, ${d(m0, m1, 'LayoutCount')} layouts, ${d(m0, m1, 'RecalcStyleCount')} style recalcs, ${d(m0, m1, 'ScriptDuration')} ms script, ${d(m0, m1, 'TaskDuration')} ms tasks; then 1 s idle: ${f2 - f1} frames, ${d(m1, m2, 'LayoutCount')} layouts, ${d(m1, m2, 'RecalcStyleCount')} style recalcs, ${d(m1, m2, 'TaskDuration')} ms tasks`);
+        c.ok(f2 - f1 <= 2, `${f2 - f1} animation frames asked for in a second with nothing scrolling`);
+        c.ok(d(m1, m2, 'LayoutCount') <= 2, `${d(m1, m2, 'LayoutCount')} layouts in a second with nothing scrolling`);
+        // The activity glyphs' fade (tab and pane bar) takes a step four times a second, after this output.
+        c.ok(d(m1, m2, 'RecalcStyleCount') <= 12, `${d(m1, m2, 'RecalcStyleCount')} style recalcs in a second with nothing scrolling`);
+      } finally {
+        window.requestAnimationFrame = raf;
+        await cdp('Performance.disable').catch(() => {});
+      }
       leaf.terminal.scrollToBottom();
     });
 
