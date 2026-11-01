@@ -19,7 +19,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Metrics {
-    /// The platform's own scroll bar width.
+    /// The platform's scroll bar width, as its own apps draw it today (`MODERN_WIDTH`).
     pub width: f64,
     /// The width of the band inside the window's edges where a press resizes the window.
     pub inset: f64,
@@ -30,9 +30,23 @@ pub struct Metrics {
     pub hide: bool,
 }
 
+/// The scroll bar width of each platform's own apps today, which none of its metrics give: the legacy
+/// ones (Windows' `SM_CXVSCROLL`, 17; a legacy `NSScroller`, 15, and an overlay one's frame, 16; a GTK 3
+/// theme's `GtkScrollbar`, 16 to 17) are those of bars no current app draws.
+/// - Windows 11 (Fluent, WinUI): `ScrollBarSize` 12, its thumb at least 8 wide (microsoft-ui-xaml,
+///   controls/dev/CommonStyles/ScrollBar_themeresources.xaml).
+/// - GNOME (libadwaita): an 8 px slider, 3 px at rest, in a trough with 8 px margins
+///   (src/stylesheet/widgets/_scrolling.scss).
+/// - KDE (Breeze): an 8 px slider in a 21 px extent (kstyle/breezemetrics.h, `ScrollBar_SliderWidth`,
+///   `ScrollBar_Extend`).
+/// - macOS: a knob drawn inside the scroller's 15 px (legacy) or 16 px (overlay) frame.
+///
+/// So one width for all: Windows 11's 12, which holds the 8 px thumbs of the others with their margins.
+pub const MODERN_WIDTH: f64 = 12.0;
+
 /// Each value where the platform gives none.
 pub const FALLBACK: Metrics = Metrics {
-    width: 12.0,
+    width: MODERN_WIDTH,
     inset: 0.0,
     inset_per_scale: None,
     hide: false,
@@ -209,7 +223,6 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
             size: *mut u32,
         ) -> u32;
     }
-    const SM_CXVSCROLL: i32 = 2;
     const SM_CXFRAME: i32 = 32;
     const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
     const RRF_RT_REG_DWORD: u32 = 0x10;
@@ -236,7 +249,7 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
         )
     };
     Metrics {
-        width: metric(SM_CXVSCROLL).unwrap_or(FALLBACK.width),
+        width: MODERN_WIDTH,
         inset: metric(SM_CXFRAME).unwrap_or(FALLBACK.inset),
         inset_per_scale: None,
         hide: hides((read == 0).then_some(data)),
@@ -245,16 +258,13 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
 
 /// The metrics for `window`. On the main thread: GTK's and AppKit's are read there.
 ///
-/// The width is a GTK scroll bar's own (its slider's minimum width, borders and margins in the theme),
-/// made and never shown. Hiding follows the desktop (`linux_hides`): off under KDE Plasma, else GTK's
+/// Hiding follows the desktop (`linux_hides`): off under KDE Plasma, else GTK's
 /// overlay scrolling (from GNOME's settings, or the desktop's portal, as GTK reads it: Termpaper asks no
 /// bus itself).
 #[cfg(target_os = "linux")]
 pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
     use gtk::prelude::{ObjectExt, WidgetExt};
     let scale = window.gtk_window().map_or(1, |w| w.scale_factor());
-    let bar = gtk::Scrollbar::new(gtk::Orientation::Vertical, None::<&gtk::Adjustment>);
-    let (width, _) = bar.preferred_width();
     let overlay = || {
         gtk::Settings::default().is_some_and(|s| {
             s.find_property("gtk-overlay-scrolling").is_some()
@@ -269,11 +279,7 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
         overlay,
     );
     Metrics {
-        width: if width > 0 {
-            f64::from(width)
-        } else {
-            FALLBACK.width
-        },
+        width: MODERN_WIDTH,
         inset: gtk_inset(scale),
         inset_per_scale: Some(f64::from(GTK_RESIZE_INSET)),
         hide,
@@ -282,23 +288,19 @@ pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
 
 /// The metrics for `window`. On the main thread: GTK's and AppKit's are read there.
 ///
-/// The width is a legacy (always shown) regular scroller's; scroll bars hide where the system prefers
-/// overlay scrollers (System Settings' "Show scroll bars": automatically, or when scrolling).
+/// Scroll bars hide where the system prefers overlay scrollers (System Settings' "Show scroll bars":
+/// automatically, or when scrolling). The window resizes outside its frame: no band of its own (the
+/// frontend keeps the bar off the edge all the same, scroll-bar.ts).
 #[cfg(target_os = "macos")]
 pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSControlSize, NSScroller, NSScrollerStyle};
+    use objc2_app_kit::{NSScroller, NSScrollerStyle};
     let _ = window;
     let Some(mtm) = MainThreadMarker::new() else {
         return FALLBACK;
     };
-    let width = NSScroller::scrollerWidthForControlSize_scrollerStyle(
-        NSControlSize::Regular,
-        NSScrollerStyle::Legacy,
-        mtm,
-    );
     Metrics {
-        width: if width > 0.0 { width } else { FALLBACK.width },
+        width: MODERN_WIDTH,
         inset: 0.0,
         inset_per_scale: None,
         hide: NSScroller::preferredScrollerStyle(mtm) == NSScrollerStyle::Overlay,
