@@ -70,7 +70,8 @@
    (its right and bottom set to keep out of the window's resize band, and running on to the window's
    edge where no band takes the press there), and a thumb 2 px wide at its right, 4 px off that edge,
    that widens to the track while the mouse is over it, and, with Hide scroll bar on, shows only then and
-   while the pane scrolls. */
+   while the pane scrolls. The width tweens whatever the system's reduced motion setting, as the user
+   asked. */
 .pane-scroll-bar {
   position: absolute;
   top: 0;
@@ -90,9 +91,6 @@
 }
 .pane-scroll-bar-shown .pane-scroll-bar-thumb { opacity: 1; }
 .pane-scroll-bar-wide .pane-scroll-bar-thumb { width: calc(100% - var(--pane-scroll-bar-edge, 0px)); border-radius: 4px; }
-@media (prefers-reduced-motion: reduce) {
-  .pane-scroll-bar-thumb { transition: none; }
-}
 
 /* Focused iframe highlight */
 .termpaper-iframe-focused {

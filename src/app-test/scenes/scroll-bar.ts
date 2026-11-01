@@ -4,8 +4,9 @@
  * - It keeps out of the window's resize band at the window's right edge, and
  *   at least 4 px from it everywhere; it is the scroll bar width wide, and its
  *   thumb is 2 px wide at the track's right.
- * - The mouse over it widens the thumb to the track; it narrows half a second
- *   after the mouse leaves, not before.
+ * - The mouse over it widens the thumb to the track, with a tween whatever the
+ *   system's reduced motion setting; it narrows half a second after the mouse
+ *   leaves, not before.
  * - Dragging the thumb scrolls the pane back; a press beside it pages.
  * - A wheel scroll moves the thumb (xterm says nothing of it but its viewport's
  *   scroll). Its work is bounded, and stops when the wheel stops: in the
@@ -71,7 +72,10 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
       await w.input.moveTo(middle, false);
       await w.input.moveTo(onThumb(), false);
       await until(() => wide() || null, 'the thumb to widen', 2000, 10);
-      await until(() => thumbWidth() === 12 || null, 'the hovered thumb 12 px wide', TWEEN_MS + LATE_MS, 10);
+      // The width tweens, whatever the system's reduced motion setting: it passes through widths between.
+      const widths = new Set<number>();
+      await until(() => { widths.add(thumbWidth()); return thumbWidth() === 12 || null; }, 'the hovered thumb 12 px wide', TWEEN_MS + LATE_MS, 10);
+      c.ok([...widths].some((x) => x > 2 && x < 12), `the thumb widened at once, without the tween (widths seen: ${[...widths].join(', ')})`);
       await w.input.moveTo(middle, false);
       const left = performance.now();
       await sleep(LEAVE_MS - 200);
