@@ -8,8 +8,10 @@
  *   system's reduced motion setting; it narrows half a second after the mouse
  *   leaves, not before.
  * - Dragging the thumb scrolls the pane back; a press beside it pages.
+ * - A wheel scroll up leaves the rows the mini split takes over drawn as they
+ *   were, to the pixel (it is drawn by the pane's renderer).
  * - A wheel scroll moves the thumb (xterm says nothing of it but its viewport's
- *   scroll). Its work is bounded, and stops when the wheel stops: in the
+ *   scroll). Its work is bounded per turn, and stops when the wheel stops: in the
  *   second after, no animation frame, no layout, and only the activity glyphs'
  *   quarter-second fade steps restyle anything.
  * - A drag lets go when the window loses the focus mid-drag: later moves, the
@@ -25,6 +27,31 @@ import { Checks, Ctx, sleep } from '../app';
 import { nth } from '../../bounds';
 import { getSettings, updateSetting } from '../../settings';
 import { LEAVE_MS, MIN_EDGE_INSET_PX, platformScrollBar, SCROLL_LINGER_MS } from '../../scroll-bar';
+
+/**
+ * The three rows above the last of the pane's screen, as the window draws them (a screenshot, device
+ * pixels): above the prompt's row, whose cursor the mini split draws as a terminal without the focus does.
+ */
+async function bottomRows(pane: HTMLElement, rows: number): Promise<ImageData> {
+  const screen = pane.querySelector('.xterm-screen')!.getBoundingClientRect();
+  const cell = screen.height / rows;
+  const clip = { x: screen.left, y: screen.bottom - 4 * cell, width: screen.width, height: 3 * cell, scale: 1 };
+  const { data } = await cdp<{ data: string }>('Page.captureScreenshot', { format: 'png', clip });
+  const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], { type: 'image/png' }));
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const g = canvas.getContext('2d')!;
+  g.drawImage(bitmap, 0, 0);
+  return g.getImageData(0, 0, bitmap.width, bitmap.height);
+}
+
+function pixelsDiffering(a: ImageData, b: ImageData): number {
+  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
+  let n = 0;
+  for (let i = 0; i < a.data.length; i += 4) {
+    if (a.data[i] !== b.data[i] || a.data[i + 1] !== b.data[i + 1] || a.data[i + 2] !== b.data[i + 2]) n++;
+  }
+  return n;
+}
 
 /** The thumb's transition, and slack for a loaded run. */
 const TWEEN_MS = 250;
@@ -103,6 +130,23 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
       leaf.terminal.scrollToBottom();
     });
 
+    await c.step('a wheel scroll up leaves the bottom rows as they were drawn: the mini split draws them as the pane does', async () => {
+      leaf.terminal.scrollToBottom();
+      await until(() => buffer().viewportY === buffer().baseY || null, 'the pane at the bottom', 2000, 10);
+      // The prompt is on the last row, so the mini split shows the rows the pane showed there.
+      c.ok(buffer().cursorY === leaf.terminal.rows - 1, `the cursor is on row ${buffer().cursorY} of ${leaf.terminal.rows}, not the last`);
+      await sleep(300);
+      const before = await bottomRows(leaf.container, leaf.terminal.rows);
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: middle.x, y: middle.y, deltaX: 0, deltaY: -100, button: 'none', buttons: 0 });
+      await until(() => leaf.miniSplit.isOpen || null, 'the mini split to open', 2000, 10);
+      await sleep(300);
+      const after = await bottomRows(leaf.container, leaf.terminal.rows);
+      const differ = pixelsDiffering(before, after);
+      c.note(`the three rows above the prompt: ${differ} of ${before.width * before.height} pixels differ after the wheel scrolled the pane back`);
+      c.ok(differ === 0, `the rows the mini split took over are drawn differently: ${differ} pixels differ`);
+      leaf.terminal.scrollToBottom();
+    });
+
     await c.step('a wheel scroll moves the thumb, and its work is bounded and stops when the wheel stops', async () => {
       leaf.terminal.scrollToBottom();
       await until(() => buffer().viewportY === buffer().baseY || null, 'the pane at the bottom', 2000, 10);
@@ -139,6 +183,12 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
         const f2 = frames;
         const d = (a: Record<string, number>, b: Record<string, number>, k: string) => Math.round(((b[k] ?? 0) - (a[k] ?? 0)) * (k.endsWith('Duration') ? 1000 : 1));
         c.note(`10 wheel turns: ${f1 - f0} frames asked, ${d(m0, m1, 'LayoutCount')} layouts, ${d(m0, m1, 'RecalcStyleCount')} style recalcs, ${d(m0, m1, 'ScriptDuration')} ms script, ${d(m0, m1, 'TaskDuration')} ms tasks; then 1 s idle: ${f2 - f1} frames, ${d(m1, m2, 'LayoutCount')} layouts, ${d(m1, m2, 'RecalcStyleCount')} style recalcs, ${d(m1, m2, 'TaskDuration')} ms tasks`);
+        // Each turn: xterm's redraw, the bar's thumb and the mini split's check, a frame or two each; the
+        // first turn also opens the mini split (a second terminal, drawn as the pane is).
+        c.ok(f1 - f0 <= 8 * 10, `${f1 - f0} animation frames asked for 10 wheel turns`);
+        c.ok(d(m0, m1, 'LayoutCount') <= 3 * 10, `${d(m0, m1, 'LayoutCount')} layouts for 10 wheel turns`);
+        c.ok(d(m0, m1, 'RecalcStyleCount') <= 4 * 10, `${d(m0, m1, 'RecalcStyleCount')} style recalcs for 10 wheel turns`);
+        c.ok(d(m0, m1, 'TaskDuration') <= 25 * 10, `${d(m0, m1, 'TaskDuration')} ms of tasks for 10 wheel turns`);
         c.ok(f2 - f1 <= 2, `${f2 - f1} animation frames asked for in a second with nothing scrolling`);
         c.ok(d(m1, m2, 'LayoutCount') <= 2, `${d(m1, m2, 'LayoutCount')} layouts in a second with nothing scrolling`);
         // The activity glyphs' fade (tab and pane bar) takes a step four times a second, after this output.

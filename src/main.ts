@@ -102,7 +102,10 @@ async function main() {
 
     const scrollBar = scrollBarLook(settings);
     tabManager.forEachTerminal((terminal, leaf) => {
-      if (imageToggled) leaf.renderer.setTransparentBackground(hasImage);
+      if (imageToggled) {
+        leaf.renderer.setTransparentBackground(hasImage);
+        leaf.miniSplit.setTransparentBackground(hasImage);
+      }
       leaf.scrollBar.apply(scrollBar);
       terminal.options.theme = theme;
       applyTerminalPadding(terminal, settings.terminalPadding);

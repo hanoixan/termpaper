@@ -1,6 +1,6 @@
 import { invoke } from './invoke';
 import { Terminal } from '@xterm/xterm';
-import { createTerminal, paneFontSize } from './terminal';
+import { attachRenderer, createTerminal, paneFontSize } from './terminal';
 import type { PaneRenderer } from './pane-renderer';
 import type { ITextureProvider } from './canvas/provider';
 import { SerializeAddon } from '@xterm/addon-serialize';
@@ -488,6 +488,8 @@ export class SplitViewTree {
         this._focusedIframeId = null;
         withLeaf((leaf) => { this._focusedLeaf = leaf; }, undefined);
       },
+      // Over the background image as the pane's text is (main.ts sets both when it changes).
+      renderer: (term) => attachRenderer(term, { transparent: !!getSettings().backgroundImagePath }),
     });
 
     const leaf: ViewLeaf = {

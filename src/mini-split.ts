@@ -28,19 +28,29 @@ interface MiniSplitHooks {
   onKey: (event: KeyboardEvent) => boolean;
   /** The mini split took the keyboard focus. */
   onFocus: () => void;
+  /**
+   * Give the mini split's terminal, just opened, the renderer the pane's own has (the WebGL addon,
+   * terminal.ts's attachRenderer), so its rows are drawn as the pane's: xterm's DOM renderer, its
+   * default, spaces and shapes the text otherwise (it keeps the font's fractional advance, which the
+   * WebGL renderer rounds down). Disposed with the terminal.
+   */
+  renderer?: (term: Terminal) => { setTransparentBackground(on: boolean): void };
 }
 
 /**
  * While a pane is scrolled back, a strip over the bottom of it shows the
  * bottom of the terminal, live, so the command line stays in view and can be
  * typed into. It is a second terminal of the same size, seeded with the
- * pane's screen and then fed the same output; it never resizes the shell.
+ * pane's screen and then fed the same output, and drawn by the renderer the
+ * pane's is, so the rows it takes over look as they did; it never resizes
+ * the shell.
  */
 export class MiniSplit {
   private term: Terminal | null = null;
   private box: HTMLElement | null = null;
   private inner: HTMLElement | null = null;
   private shownRows = 0;
+  private renderer: { setTransparentBackground(on: boolean): void } | null = null;
   private disposables: { dispose(): void }[] = [];
 
   constructor(
@@ -63,8 +73,16 @@ export class MiniSplit {
     return this.term !== null;
   }
 
-  /** Open or close it to match the pane's scroll position and the setting. */
+  /** Open or close it to match the pane's scroll position and the setting; an open one takes the pane's font and colours. */
   update(): void {
+    if (this.term) {
+      // xterm ignores an option set to the value it has.
+      const own = this.term.options;
+      const main = this.main.options;
+      own.fontFamily = main.fontFamily;
+      own.fontSize = main.fontSize;
+      own.theme = main.theme;
+    }
     const setting = getSettings().miniSplitRows;
     const rows = setting <= 0 ? 0 : Math.min(Math.max(2, setting), this.main.rows - 1);
     const buf = this.main.buffer.active;
@@ -82,6 +100,11 @@ export class MiniSplit {
     this.term?.focus();
   }
 
+  /** The pane's text is drawn over the background image (or no longer is): the mini split's too. */
+  setTransparentBackground(on: boolean): void {
+    this.renderer?.setTransparentBackground(on);
+  }
+
   hasFocus(): boolean {
     return !!this.term?.textarea && document.activeElement === this.term.textarea;
   }
@@ -92,6 +115,7 @@ export class MiniSplit {
     this.term.dispose();
     this.box?.remove();
     this.term = null;
+    this.renderer = null;
     this.box = null;
     this.inner = null;
     if (hadFocus) this.main.focus();
@@ -133,6 +157,7 @@ export class MiniSplit {
       scrollback: 0,
     });
     term.open(inner);
+    this.renderer = this.hooks.renderer?.(term) ?? null;
     term.attachCustomKeyEventHandler((e) => !this.hooks.onKey(e));
     term.onData((data) => this.hooks.input(data));
     term.textarea?.addEventListener('focus', () => this.hooks.onFocus());
