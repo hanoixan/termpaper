@@ -502,7 +502,8 @@ export class SettingsPanel {
     // Sliders
     for (const key of Object.keys(this.sliderFormats) as KeysOf<number | undefined>[]) this.setSlider(key, settings[key] ?? this.defaultOf(key));
 
-    // The platform's settings: the platform's value while unset, said so; a button to go back to it once set.
+    // Hide scroll bar: the system's value while unset, said so; a button to go back to it once set. The
+    // width: its default (12 px on every platform, scrollbar.rs) while unset, said so.
     const system = platformScrollBar();
     const hide = this.controls.hideScrollbar;
     if (hide) hide.checked = settings.hideScrollbar ?? system.hide;
@@ -513,7 +514,7 @@ export class SettingsPanel {
     }
     const width = this.labels.scrollbarWidth;
     if (width && settings.scrollbarWidth === undefined && !(this.controls.scrollbarWidth && isDragging(this.controls.scrollbarWidth))) {
-      width.textContent += ' (system)';
+      width.textContent += ' (default)';
     }
 
     // Font

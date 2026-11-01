@@ -68,7 +68,7 @@ describe('the scroll bar settings', () => {
     expect(system.disabled).toBe(true);
     const width = rowOf(panel, 'Scroll bar width');
     expect(width.querySelector<HTMLInputElement>('input')!.value).toBe('16');
-    expect(width.querySelector('.settings-value')!.textContent).toBe('16px (system)');
+    expect(width.querySelector('.settings-value')!.textContent).toBe('16px (default)');
 
     box.checked = false;
     box.dispatchEvent(new Event('change'));
