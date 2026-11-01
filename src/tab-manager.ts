@@ -35,6 +35,8 @@ const PARSE_WAIT_MS = 500;
 const DROP_ANSWER_MS = 300;
 /** How long the mouse rests on a tab before its tooltip shows. */
 const TOOLTIP_DELAY_MS = 400;
+/** How often the tabs' activity glyphs take their next colour while they fade. */
+const ACTIVITY_STEP_MS = 250;
 
 /** What a tab's element does: close, switch to it, its tooltip on hover. */
 interface TabElementActions {
@@ -427,7 +429,11 @@ export class TabManager {
         for (const byte of data) tab.activityXor ^= byte;
         tab.activityEl.textContent = String.fromCharCode(0x2800 + tab.activityXor);
         tab.lastActivityTime = performance.now();
-        tab.activityEl.style.color = activityColour(0).colour;
+        const bright = activityColour(0).colour;
+        if (this.activityShown.get(tab.activityEl) !== bright) {
+          this.activityShown.set(tab.activityEl, bright);
+          tab.activityEl.style.color = bright;
+        }
         this.startActivityColorLoop();
       },
       onLeafHeld: (leaf) => this.routeHeld(leaf.sessionId),
@@ -947,6 +953,14 @@ export class TabManager {
     }
   }
 
+  /** Each glyph's colour as last written by the fade. */
+  private activityShown = new WeakMap<HTMLElement, string>();
+
+  /**
+   * Fades the tabs' activity glyphs, ACTIVITY_STEP_MS a step (the fade's colour moves by about one level
+   * of a channel a step), writing a glyph's colour only when it changed: a frame-by-frame loop restyled
+   * the tab bar 60 times a second for the half minute after any output.
+   */
   private startActivityColorLoop(): void {
     if (this.activityAnimating) return;
     this.activityAnimating = true;
@@ -956,16 +970,19 @@ export class TabManager {
       for (const [, tab] of this.tabs) {
         if (tab.lastActivityTime === 0) continue;
         const { colour, fading } = activityColour(now - tab.lastActivityTime);
-        tab.activityEl.style.color = colour;
+        if (this.activityShown.get(tab.activityEl) !== colour) {
+          this.activityShown.set(tab.activityEl, colour);
+          tab.activityEl.style.color = colour;
+        }
         if (fading) anyActive = true;
       }
       if (anyActive) {
-        requestAnimationFrame(tick);
+        setTimeout(tick, ACTIVITY_STEP_MS);
       } else {
         this.activityAnimating = false;
       }
     };
-    requestAnimationFrame(tick);
+    setTimeout(tick, ACTIVITY_STEP_MS);
   }
 
   forEachTerminal(fn: (terminal: import('@xterm/xterm').Terminal, leaf: ViewLeaf) => void): void {

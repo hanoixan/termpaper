@@ -60,7 +60,7 @@ function fromBase64(base64: string): Uint8Array {
 /** The style that holds still what would move between two screenshots. */
 const PINS = `
 *, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }
-.tab-activity { color: rgb(127, 127, 150) !important; }
+.tab-activity, .pane-header-activity { color: rgb(127, 127, 150) !important; }
 `;
 
 /** What the activity glyphs show while pinned (they show a checksum of the pane's output, which varies). */
