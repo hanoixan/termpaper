@@ -23,7 +23,7 @@ import { until } from '../../harness/wait';
 import { Checks, Ctx, sleep } from '../app';
 import { nth } from '../../bounds';
 import { getSettings, updateSetting } from '../../settings';
-import { LEAVE_MS, platformScrollBar, SCROLL_LINGER_MS } from '../../scroll-bar';
+import { LEAVE_MS, MIN_EDGE_INSET_PX, platformScrollBar, SCROLL_LINGER_MS } from '../../scroll-bar';
 
 /** The thumb's transition, and slack for a loaded run. */
 const TWEEN_MS = 250;
@@ -64,7 +64,7 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
       c.ok(k.right <= window.innerWidth - inset, `the track's right is ${k.right}, in the ${inset} px band of a ${window.innerWidth} px window`);
       c.ok(Math.round(k.width) === 12, `the track is ${k.width} px wide, not 12`);
       const t = thumb().getBoundingClientRect();
-      c.ok(Math.round(t.width) === 2 && Math.round(t.right) === Math.round(k.right), `the thumb is ${t.width} px wide at ${t.right}, not 2 px at ${k.right}`);
+      c.ok(Math.round(t.width) === 2 && t.right <= window.innerWidth - MIN_EDGE_INSET_PX, `the thumb is ${t.width} px wide at ${t.right}, not 2 px and 4 px off the ${window.innerWidth} px window's edge`);
     });
 
     await c.step('the mouse over it widens the thumb; it narrows half a second after the mouse leaves', async () => {

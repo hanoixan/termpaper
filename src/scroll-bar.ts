@@ -79,21 +79,22 @@ export function setPlatformScrollBar(metrics: Partial<PlatformScrollBar> | undef
 }
 
 /**
- * The least space between the scroll bar and the window's edge, in px, whatever the platform's band: the
- * bar is never flush with the edge (macOS has no band inside its frame; a maximized window none at all).
+ * The least space between the drawn thumb and the window's edge, in px: the thumb is never flush with
+ * the edge. Where no band takes a press there (macOS, whose window resizes outside its frame; a
+ * maximized window), the track, which takes the mouse, still runs to the edge, so a mouse thrown to the
+ * screen's edge lands on the bar.
  * @internal Exported for its tests.
  */
 export const MIN_EDGE_INSET_PX = 4;
 
 /**
- * How far in from the window's edges the scroll bar keeps, in CSS px, now: the band inside them where a
- * press resizes the window, and at least MIN_EDGE_INSET_PX. Where the band grows with the scale it is
- * taken at the page's device pixel ratio: on Linux WebKitGTK's is GTK's scale, the whole number
- * tauri-runtime-wry and tao multiply their band by.
+ * The band inside the window's edges where a press resizes the window, in CSS px, now: 0 while the window
+ * is maximized. Where it grows with the scale it is taken at the page's device pixel ratio: on Linux
+ * WebKitGTK's is GTK's scale, the whole number tauri-runtime-wry and tao multiply their band by.
  * @internal Exported for its tests.
  */
 export function resizeInset(): number {
-  return Math.max(MIN_EDGE_INSET_PX, maximized ? 0 : platformInset());
+  return maximized ? 0 : platformInset();
 }
 
 /** The band the platform has while the window is not maximized: `resizeInset`'s, maximized or not. */
@@ -105,13 +106,13 @@ function platformInset(): number {
 
 /**
  * The window is maximized: it has no band then (neither Tauri's resize window on Windows nor its press
- * handler on Linux resizes a maximized window), so the scroll bars keep only the least inset.
+ * handler on Linux resizes a maximized window), so the scroll bars' tracks go to the screen's edge.
  */
 let maximized = false;
 
-/** Whether the window's maximized state matters here: only where the platform's band is wider than the least. */
+/** Whether the window's maximized state matters here: only where the platform has a band. */
 export function bandFollowsMaximized(): boolean {
-  return platformInset() > MIN_EDGE_INSET_PX;
+  return platformInset() > 0;
 }
 
 /** Say whether the window is maximized; true if that changed the band (the scroll bars then go again). */
@@ -122,9 +123,12 @@ export function setWindowMaximized(on: boolean): boolean {
   return true;
 }
 
-/** The band as `--tp-resize-inset`, which the Settings panel's scroll bar keeps out of (settings.css). */
+/**
+ * The band as `--tp-resize-inset`, which the Settings panel's scroll bar keeps out of (settings.css), and
+ * at least MIN_EDGE_INSET_PX: the engine's bar there takes the mouse where it is drawn.
+ */
 function showResizeInset(): void {
-  document.documentElement.style.setProperty('--tp-resize-inset', `${resizeInset()}px`);
+  document.documentElement.style.setProperty('--tp-resize-inset', `${Math.max(MIN_EDGE_INSET_PX, resizeInset())}px`);
 }
 
 /**
@@ -176,15 +180,25 @@ export function scrollBarLook(settings: { hideScrollbar?: boolean; scrollbarWidt
 }
 
 /**
- * How far the track's right and bottom keep inside its host (`host`, the terminal's box), so that it is
- * out of the band `inset` px inside the window's edges (`win`: the window's width and height). A host
- * away from the window's edge keeps none.
+ * Where the track goes in its host (`host`, the terminal's box), in a window `win` wide and tall:
+ * - `right` and `bottom`: how far its right and bottom keep inside the host, out of the band `inset` px
+ *   inside the window's edges (a host away from the window's edge keeps none);
+ * - `edgeRight` and `edgeBottom`: how far the drawn thumb keeps inside the track besides, so that it is
+ *   MIN_EDGE_INSET_PX from the window's edge at least, the track (the mouse's) running on to the edge.
  * @internal Exported for its tests.
  */
-export function trackInsets(host: { right: number; bottom: number }, win: { width: number; height: number }, inset: number): { right: number; bottom: number } {
+export function trackInsets(
+  host: { right: number; bottom: number },
+  win: { width: number; height: number },
+  inset: number,
+): { right: number; bottom: number; edgeRight: number; edgeBottom: number } {
+  const right = Math.max(0, Math.ceil(inset - (win.width - host.right)));
+  const bottom = Math.max(0, Math.ceil(inset - (win.height - host.bottom)));
   return {
-    right: Math.max(0, Math.ceil(inset - (win.width - host.right))),
-    bottom: Math.max(0, Math.ceil(inset - (win.height - host.bottom))),
+    right,
+    bottom,
+    edgeRight: Math.max(0, Math.ceil(MIN_EDGE_INSET_PX - (win.width - host.right + right))),
+    edgeBottom: Math.max(0, Math.ceil(MIN_EDGE_INSET_PX - (win.height - host.bottom + bottom))),
   };
 }
 
@@ -435,17 +449,20 @@ export class PaneScrollBar {
     if (!host) return;
     const insets = trackInsets(host.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, this.look.inset);
     const style = this.element.style;
-    style.width = `${this.look.width}px`;
+    // The track runs on past the thumb to the window's edge where the thumb keeps off it.
+    style.width = `${this.look.width + insets.edgeRight}px`;
     style.right = `${insets.right}px`;
     style.bottom = `${insets.bottom}px`;
-    // The track spans its host's padding box, top to `bottom`.
-    this.trackHeight = Math.max(0, host.clientHeight - insets.bottom);
+    style.setProperty('--pane-scroll-bar-edge', `${insets.edgeRight}px`);
+    // The track spans its host's padding box, top to `bottom`; the thumb runs in it, short of the edge.
+    this.trackHeight = Math.max(0, host.clientHeight - insets.bottom - insets.edgeBottom);
   }
 
   /** The thumb where the view is; a move of the view shows a hidden one for a while. */
   private draw(): void {
     const buffer = this.terminal.buffer.active;
     const geometry = thumbGeometry(this.trackHeight, this.terminal.rows, buffer.baseY, buffer.viewportY);
+    const was = this.geometry;
     this.geometry = geometry;
     this.thumb.hidden = geometry === null;
     // With nothing to scroll (no scrollback, the alternate screen) the track takes no mouse: a press or a
@@ -455,7 +472,9 @@ export class PaneScrollBar {
       this.element.classList.toggle('pane-scroll-bar-idle', idle);
       if (idle) this.state.leave();
     }
-    if (geometry) {
+    // A scroll xterm makes itself is drawn twice (its onScroll, then its viewport's scroll): the second
+    // writes nothing.
+    if (geometry && (geometry.top !== was?.top || geometry.height !== was?.height)) {
       this.thumb.style.top = `${geometry.top}px`;
       this.thumb.style.height = `${geometry.height}px`;
     }

@@ -24,9 +24,9 @@ describe('the scroll bar width', () => {
   it('keeps the values it has for those the platform does not give', () => {
     setPlatformScrollBar({ width: 15, inset: 0, hide: false });
     setPlatformScrollBar({ width: Number.NaN, hide: undefined });
-    expect(platformScrollBar()).toEqual({ width: 15, inset: 4, insetPerScale: null, hide: false });
+    expect(platformScrollBar()).toEqual({ width: 15, inset: 0, insetPerScale: null, hide: false });
     setPlatformScrollBar(undefined);
-    expect(platformScrollBar()).toEqual({ width: 15, inset: 4, insetPerScale: null, hide: false });
+    expect(platformScrollBar()).toEqual({ width: 15, inset: 0, insetPerScale: null, hide: false });
   });
 });
 
@@ -59,21 +59,25 @@ describe('the resize band', () => {
     expect(resizeInset()).toBe(4);
   });
 
-  it('keeps the bar off the window edge where the platform has no band (macOS)', () => {
+  it('is none where the platform has none (macOS); the Settings panel keeps its bar 4 px off the edge', () => {
     setPlatformScrollBar({ width: 12, inset: 0, insetPerScale: null, hide: true });
     expect(MIN_EDGE_INSET_PX).toBe(4);
-    expect(resizeInset()).toBe(4);
-    expect(scrollBarLook({}).inset).toBe(4);
+    expect(resizeInset()).toBe(0);
+    expect(scrollBarLook({}).inset).toBe(0);
+    expect(document.documentElement.style.getPropertyValue('--tp-resize-inset')).toBe('4px');
     expect(bandFollowsMaximized()).toBe(false);
   });
 
-  it('is only the least inset while the window is maximized (nothing resizes it then)', () => {
+  it('is none while the window is maximized (nothing resizes it then)', () => {
     scale(1);
+    // Windows: a band as wide as the least inset still follows the maximized state.
+    setPlatformScrollBar({ width: 16, inset: 4, insetPerScale: null, hide: true });
+    expect(bandFollowsMaximized()).toBe(true);
     setPlatformScrollBar({ width: 16, inset: 5, insetPerScale: 5, hide: true });
     expect(bandFollowsMaximized()).toBe(true);
     expect(setWindowMaximized(true)).toBe(true);
-    expect(resizeInset()).toBe(4);
-    expect(scrollBarLook({}).inset).toBe(4);
+    expect(resizeInset()).toBe(0);
+    expect(scrollBarLook({}).inset).toBe(0);
     expect(document.documentElement.style.getPropertyValue('--tp-resize-inset')).toBe('4px');
     expect(bandFollowsMaximized()).toBe(true);
     expect(setWindowMaximized(true)).toBe(false);
@@ -111,14 +115,20 @@ describe('the track\'s place', () => {
   const win = { width: 1000, height: 800 };
 
   it('keeps out of the window\'s resize band at the window\'s right and bottom edges', () => {
-    expect(trackInsets({ right: 1000, bottom: 800 }, win, 5)).toEqual({ right: 5, bottom: 5 });
+    expect(trackInsets({ right: 1000, bottom: 800 }, win, 5)).toEqual({ right: 5, bottom: 5, edgeRight: 0, edgeBottom: 0 });
     // A pane inside the window's 1 px frame.
-    expect(trackInsets({ right: 999, bottom: 799 }, win, 5)).toEqual({ right: 4, bottom: 4 });
+    expect(trackInsets({ right: 999, bottom: 799 }, win, 5)).toEqual({ right: 4, bottom: 4, edgeRight: 0, edgeBottom: 0 });
+  });
+
+  it('runs to the window edge where no band takes the press, its thumb kept 4 px off it', () => {
+    expect(trackInsets({ right: 1000, bottom: 800 }, win, 0)).toEqual({ right: 0, bottom: 0, edgeRight: 4, edgeBottom: 4 });
+    expect(trackInsets({ right: 999, bottom: 800 }, win, 0)).toEqual({ right: 0, bottom: 0, edgeRight: 3, edgeBottom: 4 });
+    // A band narrower than the least inset: the track keeps out of the band, the thumb the rest.
+    expect(trackInsets({ right: 1000, bottom: 800 }, win, 3)).toEqual({ right: 3, bottom: 3, edgeRight: 1, edgeBottom: 1 });
   });
 
   it('is at its host\'s edges away from the window\'s, and where there is no band', () => {
-    expect(trackInsets({ right: 600, bottom: 400 }, win, 5)).toEqual({ right: 0, bottom: 0 });
-    expect(trackInsets({ right: 1000, bottom: 800 }, win, 0)).toEqual({ right: 0, bottom: 0 });
+    expect(trackInsets({ right: 600, bottom: 400 }, win, 5)).toEqual({ right: 0, bottom: 0, edgeRight: 0, edgeBottom: 0 });
   });
 });
 
@@ -415,6 +425,24 @@ describe('a pane\'s scroll bar', () => {
     expect(measured).toHaveBeenCalledTimes(1);
     bar.apply({ width: 8, hide: true, inset: 5 });
     expect(measured).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs its track to the window edge where no band is, the thumb drawn 4 px off it', () => {
+    vi.spyOn(fake.terminal.element, 'getBoundingClientRect').mockReturnValue(
+      { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight, width: window.innerWidth, height: window.innerHeight } as DOMRect,
+    );
+    window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersByTime(0);
+    expect(bar.element.style.right).toBe('0px');
+    expect(bar.element.style.width).toBe('16px');
+    expect(bar.element.style.getPropertyValue('--pane-scroll-bar-edge')).toBe('4px');
+    // The thumb runs 4 px short of the window's bottom too: 396 of the track's 400 px.
+    const height = (396 * 25) / 100;
+    expect(thumb().style.top).toBe(`${396 - height}px`);
+    bar.apply({ width: 12, hide: false, inset: 5 });
+    expect(bar.element.style.right).toBe('5px');
+    expect(bar.element.style.width).toBe('12px');
+    expect(bar.element.style.getPropertyValue('--pane-scroll-bar-edge')).toBe('0px');
   });
 
   it('goes with its listeners when disposed', () => {
