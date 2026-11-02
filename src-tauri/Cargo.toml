@@ -75,3 +75,7 @@ harness = false
 [[test]]
 name = "webkitgtk_band"
 harness = false
+
+[[test]]
+name = "gtk_file_dialog"
+harness = false

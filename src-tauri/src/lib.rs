@@ -21,6 +21,7 @@ mod crash;
 mod desktop_entry;
 mod echo_strip;
 pub mod engine;
+pub mod file_dialog;
 mod flow;
 mod frontend_log;
 mod image;
@@ -50,19 +51,15 @@ use tauri::{Emitter, Manager};
 
 pub(crate) struct LaunchArgs(pub(crate) Args);
 
+/// The background image's file, picked in the system's dialog (`file_dialog`); None for a cancel.
 #[tauri::command]
-async fn pick_image_file(app_handle: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn pick_image_file(
+    app_handle: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Option<String>, String> {
     let default_dir = config::data_dir(&app_handle).ok();
-
-    let mut dialog = rfd::AsyncFileDialog::new()
-        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
-
-    if let Some(dir) = default_dir {
-        dialog = dialog.set_directory(dir);
-    }
-
-    let result = dialog.pick_file().await;
-    Ok(result.map(|f| f.path().to_string_lossy().to_string()))
+    let picked = file_dialog::pick_image(window, default_dir).await;
+    Ok(picked.map(|p| p.to_string_lossy().to_string()))
 }
 
 /// The background image as a `data:` URL: image files only (see `image::data_url`).
