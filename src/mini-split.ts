@@ -1,7 +1,7 @@
 import { Terminal } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
 import { applyViewportBackgrounds, getSettings } from './settings';
-import { timed } from './frame-trace';
+import { timed, traceTerminal } from './frame-trace';
 
 /** TERMPAPER_NO_MINI_SPLIT=1 (window_platform): no mini split, whatever the setting, to tell its part in a stall. */
 let off = false;
@@ -128,7 +128,7 @@ export class MiniSplit {
 
   /** Output the pane's terminal was given. */
   write(data: Uint8Array): void {
-    this.term?.write(data, () => timed('miniSplit', () => this.place()));
+    this.term?.write(data, () => this.place());
   }
 
   focus(): void {
@@ -145,6 +145,11 @@ export class MiniSplit {
   }
 
   close(): void {
+    if (this.term) timed('miniClose', () => this.shut());
+  }
+
+  /** `close`'s work. */
+  private shut(): void {
     if (!this.term) return;
     const hadFocus = this.hasFocus();
     this.term.dispose();
@@ -163,6 +168,11 @@ export class MiniSplit {
   }
 
   private open(rows: number): void {
+    timed('miniOpen', () => this.make(rows));
+  }
+
+  /** `open`'s work. */
+  private make(rows: number): void {
     const screen = this.host.querySelector<HTMLElement>('.xterm-screen');
     if (!screen) return;
     this.shownRows = rows;
@@ -175,12 +185,12 @@ export class MiniSplit {
     box.appendChild(inner);
     this.host.appendChild(box);
     // Wheeling over the strip scrolls the pane behind it.
-    box.addEventListener('wheel', (e) => {
+    box.addEventListener('wheel', (e) => timed('miniWheel', () => {
       if (e.ctrlKey) return;
       e.preventDefault();
       e.stopPropagation();
       this.main.scrollLines(Math.sign(e.deltaY) * 3);
-    }, { passive: false });
+    }), { passive: false });
 
     const term = new Terminal({
       fontFamily: this.main.options.fontFamily,
@@ -196,6 +206,7 @@ export class MiniSplit {
     // same part of it), under text drawn as the pane's is.
     applyViewportBackgrounds(inner);
     this.renderer = this.hooks.renderer?.(term) ?? null;
+    traceTerminal(term);
     term.attachCustomKeyEventHandler((e) => !this.hooks.onKey(e));
     term.onData((data) => this.hooks.input(data));
     term.textarea?.addEventListener('focus', () => this.hooks.onFocus());
@@ -204,11 +215,16 @@ export class MiniSplit {
     this.inner = inner;
 
     this.place();
-    term.write(this.serializer.serialize({ scrollback: 0 }), () => this.place());
+    timed('miniFill', () => term.write(this.serializer.serialize({ scrollback: 0 }), () => this.place()));
   }
 
   /** Lay the strip over the pane's bottom rows and show the rows that end at the cursor. */
   private place(): void {
+    timed('miniPlace', () => this.lay());
+  }
+
+  /** `place`'s work. */
+  private lay(): void {
     const screen = this.host.querySelector<HTMLElement>('.xterm-screen');
     if (!this.term || !this.box || !this.inner || !screen) return;
     const cell = screen.clientHeight / this.main.rows;
