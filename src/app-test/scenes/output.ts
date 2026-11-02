@@ -93,6 +93,9 @@ export async function dividerDuringOutput(ctx: Ctx): Promise<SceneResult> {
   }, 'pane 0 to grow by 150 px', 5000, 20));
   if (after) c.note(`pane widths ${Math.round(before.a)}+${Math.round(before.b)} → ${Math.round(after)}+${Math.round(b.container.getBoundingClientRect().width)}, columns ${before.cols} → ${a.terminal.cols} (the other pane ${b.terminal.cols}x${b.terminal.rows})`);
   c.ok(a.terminal.cols > before.cols, 'the flooding pane has no more columns');
+  // Narrower lines reflowed into fewer rows shrink the scroll area: the engine's clamped scrollTop is not a
+  // scroll of the user's, and the flooding pane stays at the bottom (vendor/xterm PATCHES.md 21).
+  c.ok(a.terminal.buffer.active.viewportY === a.terminal.buffer.active.baseY, `the drag scrolled the flooding pane back to line ${a.terminal.buffer.active.viewportY} of ${a.terminal.buffer.active.baseY}`);
   const atDrop = parsed;
   await c.step('output goes on after the drag', () => until(() => parsed > atDrop + 20, 'more output parsed', 10000, 20));
   counting.dispose();

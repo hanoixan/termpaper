@@ -125,7 +125,15 @@ export class Viewport extends Disposable implements IViewport {
       const newBufferHeight = Math.round(this._currentRowHeight * this._lastRecordedBufferLength) + (this._lastRecordedViewportHeight - this._renderDimensions.css.canvas.height);
       if (this._lastRecordedBufferHeight !== newBufferHeight) {
         this._lastRecordedBufferHeight = newBufferHeight;
+        // Termpaper: a shorter scroll area (the buffer reflowed narrower lines into fewer rows) makes the
+        // engine clamp the scrollTop, and the scroll event that follows is not the user's: taken as one,
+        // it scrolled the buffer back (isUserScrolling) to wherever the clamp left it, and output then
+        // kept it there, to the top of a full scrollback. It is ignored as the scrollTop set below is.
+        const scrollTopBefore = this._viewportElement.scrollTop;
         this._scrollArea.style.height = this._lastRecordedBufferHeight + 'px';
+        if (this._viewportElement.scrollTop !== scrollTopBefore) {
+          this._ignoreNextScrollEvent = true;
+        }
       }
     }
 
