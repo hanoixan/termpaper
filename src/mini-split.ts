@@ -1,6 +1,6 @@
 import { Terminal } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
-import { getSettings } from './settings';
+import { applyViewportBackgrounds, getSettings } from './settings';
 
 /**
  * Whether a pane scrolled to `viewportY` (of `baseY`, the bottom) shows the
@@ -157,6 +157,9 @@ export class MiniSplit {
       scrollback: 0,
     });
     term.open(inner);
+    // The pane's background image, as the pane lays it (fixed to the window, so the strip shows the
+    // same part of it), under text drawn as the pane's is.
+    applyViewportBackgrounds(inner);
     this.renderer = this.hooks.renderer?.(term) ?? null;
     term.attachCustomKeyEventHandler((e) => !this.hooks.onKey(e));
     term.onData((data) => this.hooks.input(data));

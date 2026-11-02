@@ -347,12 +347,13 @@ function applyBackgroundImage(): void {
 }
 
 /**
- * Sets the background image directly on every .xterm-viewport element.
+ * Sets the background image directly on every .xterm-viewport element (under `root`, the whole page by
+ * default: a mini split's terminal, opened later, gets its own the same way).
  * The viewport sits behind .xterm-screen in the DOM, so the image shows
  * behind terminal text without requiring any transparency hacks.
  */
-export function applyViewportBackgrounds(): void {
-  const viewports = document.querySelectorAll<HTMLElement>('.xterm-viewport');
+export function applyViewportBackgrounds(root: ParentNode = document): void {
+  const viewports = root.querySelectorAll<HTMLElement>('.xterm-viewport');
   for (const vp of viewports) {
     if (cachedImageDataUrl) {
       // Layer: semi-transparent backgroundColor on top of image controls effective opacity

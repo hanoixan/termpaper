@@ -9,7 +9,8 @@
  *   leaves, not before.
  * - Dragging the thumb scrolls the pane back; a press beside it pages.
  * - A wheel scroll up leaves the rows the mini split takes over drawn as they
- *   were, to the pixel (it is drawn by the pane's renderer).
+ *   were, to the pixel, with and without a background image (it is drawn by the
+ *   pane's renderer, over the pane's background).
  * - A wheel scroll moves the thumb (xterm says nothing of it but its viewport's
  *   scroll). Its work is bounded per turn, and stops when the wheel stops: in the
  *   second after, no animation frame, no layout, and only the activity glyphs'
@@ -23,7 +24,7 @@ import type { SceneResult } from '../../harness/runner';
 import { cdp, emulateFocus } from '../../harness/input';
 import type { Point } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, sleep } from '../app';
+import { Checks, Ctx, examples, sleep } from '../app';
 import { nth } from '../../bounds';
 import { getSettings, updateSetting } from '../../settings';
 import { LEAVE_MS, MIN_EDGE_INSET_PX, platformScrollBar, SCROLL_LINGER_MS } from '../../scroll-bar';
@@ -44,13 +45,20 @@ async function bottomRows(pane: HTMLElement, rows: number): Promise<ImageData> {
   return g.getImageData(0, 0, bitmap.width, bitmap.height);
 }
 
-function pixelsDiffering(a: ImageData, b: ImageData): number {
-  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
-  let n = 0;
+/** The pixels that differ by more than `tolerance` levels in a channel, and where (x0,y0)-(x1,y1), in device pixels of the clip. */
+function pixelsDiffering(a: ImageData, b: ImageData, tolerance = 0): { count: number; where: string } {
+  if (a.width !== b.width || a.height !== b.height) return { count: a.width * a.height, where: 'sizes differ' };
+  let count = 0, x0 = a.width, y0 = a.height, x1 = -1, y1 = -1, most = 0;
   for (let i = 0; i < a.data.length; i += 4) {
-    if (a.data[i] !== b.data[i] || a.data[i + 1] !== b.data[i + 1] || a.data[i + 2] !== b.data[i + 2]) n++;
+    let differ = 0;
+    for (let k = 0; k < 3; k++) differ = Math.max(differ, Math.abs(a.data[i + k]! - b.data[i + k]!));
+    if (differ <= tolerance) continue;
+    count++;
+    most = Math.max(most, differ);
+    const x = (i / 4) % a.width, y = Math.floor(i / 4 / a.width);
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
   }
-  return n;
+  return { count, where: count ? `(${x0},${y0})-(${x1},${y1}) of ${a.width}x${a.height}, by up to ${most} levels` : '' };
 }
 
 /** The thumb's transition, and slack for a loaded run. */
@@ -61,7 +69,7 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('scrollBar');
   const w = ctx.main;
   const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
-  const keep = { hideScrollbar: getSettings().hideScrollbar, scrollbarWidth: getSettings().scrollbarWidth };
+  const keep = { hideScrollbar: getSettings().hideScrollbar, scrollbarWidth: getSettings().scrollbarWidth, backgroundImagePath: getSettings().backgroundImagePath };
   const track = () => leaf.container.querySelector<HTMLElement>('.pane-scroll-bar')!;
   const thumb = () => track().querySelector<HTMLElement>('.pane-scroll-bar-thumb')!;
   const wide = () => track().classList.contains('pane-scroll-bar-wide');
@@ -130,22 +138,32 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
       leaf.terminal.scrollToBottom();
     });
 
-    await c.step('a wheel scroll up leaves the bottom rows as they were drawn: the mini split draws them as the pane does', async () => {
-      leaf.terminal.scrollToBottom();
-      await until(() => buffer().viewportY === buffer().baseY || null, 'the pane at the bottom', 2000, 10);
-      // The prompt is on the last row, so the mini split shows the rows the pane showed there.
-      c.ok(buffer().cursorY === leaf.terminal.rows - 1, `the cursor is on row ${buffer().cursorY} of ${leaf.terminal.rows}, not the last`);
-      await sleep(300);
-      const before = await bottomRows(leaf.container, leaf.terminal.rows);
-      await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: middle.x, y: middle.y, deltaX: 0, deltaY: -100, button: 'none', buttons: 0 });
-      await until(() => leaf.miniSplit.isOpen || null, 'the mini split to open', 2000, 10);
-      await sleep(300);
-      const after = await bottomRows(leaf.container, leaf.terminal.rows);
-      const differ = pixelsDiffering(before, after);
-      c.note(`the three rows above the prompt: ${differ} of ${before.width * before.height} pixels differ after the wheel scrolled the pane back`);
-      c.ok(differ === 0, `the rows the mini split took over are drawn differently: ${differ} pixels differ`);
-      leaf.terminal.scrollToBottom();
-    });
+    for (const image of [false, true]) {
+      const over = image ? ', over the background image' : '';
+      await c.step(`a wheel scroll up leaves the bottom rows as they were drawn${over}: the mini split draws them as the pane does`, async () => {
+        if (image) {
+          updateSetting('backgroundImagePath', `${examples()}\\..\\art\\termpaper_icon.png`);
+          const viewport = leaf.container.querySelector<HTMLElement>('.xterm-viewport')!;
+          await until(() => viewport.style.backgroundImage.includes('url(') || null, 'the background image on the pane', 5000, 20);
+        }
+        leaf.terminal.scrollToBottom();
+        await until(() => buffer().viewportY === buffer().baseY || null, 'the pane at the bottom', 2000, 10);
+        // The prompt is on the last row, so the mini split shows the rows the pane showed there.
+        c.ok(buffer().cursorY === leaf.terminal.rows - 1, `the cursor is on row ${buffer().cursorY} of ${leaf.terminal.rows}, not the last`);
+        await sleep(300);
+        const before = await bottomRows(leaf.container, leaf.terminal.rows);
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: middle.x, y: middle.y, deltaX: 0, deltaY: -100, button: 'none', buttons: 0 });
+        await until(() => leaf.miniSplit.isOpen || null, 'the mini split to open', 2000, 10);
+        await sleep(300);
+        const after = await bottomRows(leaf.container, leaf.terminal.rows);
+        // The image is painted again for the strip's layer: its scaling may round a pixel a level apart.
+        const differ = pixelsDiffering(before, after, image ? 2 : 0);
+        c.note(`the three rows above the prompt${over}: ${differ.count} of ${before.width * before.height} pixels differ${image ? ' by more than 2 levels' : ''} after the wheel scrolled the pane back ${differ.where}`);
+        c.ok(differ.count === 0, `the rows the mini split took over${over} are drawn differently: ${differ.count} pixels differ ${differ.where}`);
+        leaf.terminal.scrollToBottom();
+        if (image) updateSetting('backgroundImagePath', keep.backgroundImagePath);
+      });
+    }
 
     await c.step('a wheel scroll moves the thumb, and its work is bounded and stops when the wheel stops', async () => {
       leaf.terminal.scrollToBottom();
@@ -235,6 +253,7 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
   } finally {
     updateSetting('hideScrollbar', keep.hideScrollbar);
     updateSetting('scrollbarWidth', keep.scrollbarWidth);
+    updateSetting('backgroundImagePath', keep.backgroundImagePath);
     leaf.terminal.scrollToBottom();
     await w.run(0, 'cls');
     await w.prompt(0);
