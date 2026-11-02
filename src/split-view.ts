@@ -22,7 +22,7 @@ import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneActivity } from './pane-header';
 import type { PaneHeader } from './pane-header';
 import { openPaneConfig } from './pane-config';
-import { MiniSplit } from './mini-split';
+import { MiniSplit, miniSplitPageKey } from './mini-split';
 import { PaneScrollBar, scrollBarLook } from './scroll-bar';
 import { appendAudioSection } from './audio/menu';
 import { getWindowAudio } from './audio/window-audio';
@@ -488,6 +488,7 @@ export class SplitViewTree {
         this._focusedIframeId = null;
         withLeaf((leaf) => { this._focusedLeaf = leaf; }, undefined);
       },
+      selection: () => withLeaf((leaf) => leaf.selectionCursor.getRectText() ?? (leaf.terminal.getSelection() || null), null),
       // Over the background image as the pane's text is (main.ts sets both when it changes).
       renderer: (term) => attachRenderer(term, { transparent: !!getSettings().backgroundImagePath }),
     });
@@ -1001,19 +1002,23 @@ export class SplitViewTree {
    * closes the strip and scrolls the pane to the bottom; other Alt keys work
    * as they do in the pane. Returns true when the key must not reach the shell.
    */
+  /**
+   * A key in the mini split, which has the pane's keyboard while the pane is scrolled back: true when
+   * it was handled here and goes no further. Everything else is typed to the shell.
+   */
   private handleMiniSplitKey(event: KeyboardEvent, leaf: ViewLeaf): boolean {
-    const plainAlt = event.altKey && !event.ctrlKey && !event.shiftKey;
-    if (event.type === 'keydown' && plainAlt && event.key === 'ArrowUp') {
-      leaf.terminal.focus();
+    // Shift+PageUp and Shift+PageDown page the scrolled view; at the bottom the strip closes.
+    const page = miniSplitPageKey(event);
+    if (page !== null) {
+      leaf.terminal.scrollPages(page);
       return true;
     }
-    if (event.type === 'keydown' && event.key === 'Escape' && !event.altKey && !event.ctrlKey && !event.shiftKey) {
-      leaf.miniSplit.close();
-      leaf.terminal.scrollToBottom();
-      leaf.terminal.focus();
-      return true;
+    // Ctrl+C copies the scrolled view's selection, as it does in the pane; with none it goes to the shell.
+    if (event.type === 'keydown' && event.ctrlKey && event.key === 'c' && !event.shiftKey && !event.altKey) {
+      if (copySelection(leaf.selectionCursor.getRectText(), leaf.terminal)) return true;
     }
-    if (!event.altKey || event.key === '`') return false;
+    // The selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
+    if (!event.altKey && !leaf.selectionCursor.active) return false;
     return this.handleKeyAccelerator(event, leaf);
   }
 
@@ -1075,9 +1080,6 @@ export class SplitViewTree {
 
       // Alt+Shift+Arrow → resize
       this.resizeInDirection(leaf, dir);
-    } else if (dir === 'down' && leaf.miniSplit.isOpen) {
-      // Alt+Down from a scrolled-back pane goes to its mini split.
-      leaf.miniSplit.focus();
     } else {
       // Alt+Arrow → navigate
       this.navigator.move(leaf, null, dir);

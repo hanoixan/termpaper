@@ -1,9 +1,32 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import { SerializeAddon } from '@xterm/addon-serialize';
-import { MiniSplit, setMiniSplitOff } from '../src/mini-split';
+import { MiniSplit, miniSplitPageKey, setMiniSplitOff } from '../src/mini-split';
 
 const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
+
+/** A pane's terminal with 30 lines in an 8-row screen, and its mini split. */
+async function pane(hooks: Partial<ConstructorParameters<typeof MiniSplit>[3]> = {}) {
+  // jsdom has no matchMedia, which xterm's open asks for its pixel ratio.
+  window.matchMedia ??= (() => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })) as never;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const main = new Terminal({ cols: 20, rows: 8, allowProposedApi: true });
+  main.open(host);
+  const serializer = new SerializeAddon();
+  main.loadAddon(serializer as never);
+  await write(main, Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\r\n'));
+  const typed: string[] = [];
+  const mini = new MiniSplit(main, host, serializer, { input: (d) => typed.push(d), onKey: () => false, onFocus: () => {}, ...hooks });
+  const done = () => {
+    mini.dispose();
+    main.dispose();
+    host.remove();
+  };
+  return { host, main, mini, typed, done };
+}
+
+const strip = (mini: MiniSplit) => mini.terminal!.textarea!;
 
 describe('MiniSplit renderer', () => {
   it('gives the terminal it opens the renderer the pane has, and follows the pane\'s background', async () => {
@@ -36,5 +59,75 @@ describe('MiniSplit renderer', () => {
     setMiniSplitOff(false);
     mini.dispose();
     main.dispose();
+  });
+});
+
+describe('MiniSplit keyboard', () => {
+  it("takes the pane's focus when it opens, keeps it, and gives it back when it closes", async () => {
+    const { main, mini, done } = await pane();
+    main.focus();
+    expect(document.activeElement).toBe(main.textarea);
+    main.scrollLines(-5);
+    mini.update();
+    expect(mini.isOpen).toBe(true);
+    expect(document.activeElement).toBe(strip(mini));
+    // A focus given to the pane's own terminal (a click in the scrolled view, a move from another pane).
+    main.focus();
+    expect(document.activeElement).toBe(strip(mini));
+    main.scrollToBottom();
+    mini.update();
+    expect(mini.isOpen).toBe(false);
+    expect(document.activeElement).toBe(main.textarea);
+    done();
+  });
+
+  it('leaves the focus where it was when the pane had none', async () => {
+    const { main, mini, done } = await pane();
+    const elsewhere = document.createElement('input');
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    main.scrollLines(-5);
+    mini.update();
+    expect(mini.isOpen).toBe(true);
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+    done();
+  });
+
+  it("stops input scrolling the pane's view while open, and gives it back after", async () => {
+    const { main, mini, done } = await pane();
+    expect(main.options.scrollOnUserInput).toBe(true);
+    main.scrollLines(-5);
+    mini.update();
+    expect(main.options.scrollOnUserInput).toBe(false);
+    const y = main.buffer.active.viewportY;
+    main.paste('typed while scrolled back');
+    expect(main.buffer.active.viewportY).toBe(y);
+    mini.close();
+    expect(main.options.scrollOnUserInput).toBe(true);
+    done();
+  });
+
+  it("copies the scrolled view's selection from the strip", async () => {
+    const { main, mini, done } = await pane({ selection: () => 'line 12' });
+    main.scrollLines(-5);
+    mini.update();
+    const data = new Map<string, string>();
+    const event = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(event, 'clipboardData', { value: { setData: (k: string, v: string) => data.set(k, v) } });
+    strip(mini).dispatchEvent(event);
+    expect(data.get('text/plain')).toBe('line 12');
+    expect(event.defaultPrevented).toBe(true);
+    done();
+  });
+
+  it('takes Shift+PageUp and Shift+PageDown for the scrolled view, and nothing else', () => {
+    const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({ type: 'keydown', key: k, shiftKey: true, altKey: false, ctrlKey: false, metaKey: false, ...mods });
+    expect(miniSplitPageKey(key('PageUp'))).toBe(-1);
+    expect(miniSplitPageKey(key('PageDown'))).toBe(1);
+    expect(miniSplitPageKey(key('PageUp', { shiftKey: false }))).toBeNull();
+    expect(miniSplitPageKey(key('PageDown', { ctrlKey: true }))).toBeNull();
+    expect(miniSplitPageKey(key('PageUp', { type: 'keyup' }))).toBeNull();
+    expect(miniSplitPageKey(key('a'))).toBeNull();
   });
 });

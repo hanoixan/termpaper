@@ -84,13 +84,16 @@ export class Probe {
     return { rows, cursor: [b.cursorX, b.cursorY] };
   }
 
-  /** Gives pane `pane` of the active tab the keyboard (an element focus inside the page: no OS activation). */
+  /**
+   * Gives pane `pane` of the active tab the keyboard (an element focus inside the page: no OS activation):
+   * its terminal, or its mini split while it is scrolled back, which takes the pane's keyboard then.
+   */
   focus(pane = 0): boolean {
     const leaf = this.leaves()[pane];
     if (!leaf) return false;
     this.tm.treeOf(this.tm.activeTab!)?.focusPane(leaf.paneId);
     leaf.terminal.focus();
-    return document.activeElement === leaf.terminal.textarea;
+    return document.activeElement === leaf.terminal.textarea || leaf.miniSplit.hasFocus();
   }
 
   /** Tab `i`'s rectangle in the tab bar, in client pixels. */

@@ -85,7 +85,7 @@ Each pane has a bar along its top showing its title (the title its shell set, el
 
 ### Mini Split
 
-While a pane is scrolled back, by the mouse wheel or by moving the cursor up in [selection cursor mode](#selection-cursor-mode), a strip under a blue line at the bottom of the pane shows the bottom of the terminal, live, with the command line in view. Press **Alt+Down** to move into it and type commands there; the scrolled view stays where it is. **Alt+Up** goes back to the scrolled view, and **Escape** closes the strip and scrolls the pane to the bottom. The strip also closes whenever the pane is back at the bottom: wheeling down, leaving selection mode, or typing in the scrolled view. Wheeling over the strip scrolls the pane behind it. Its height is set in Settings (**Mini split rows**, 2-20, or Off).
+While a pane is scrolled back, by the mouse wheel or by moving the cursor up in [selection cursor mode](#selection-cursor-mode), a strip under a blue line at the bottom of the pane shows the bottom of the terminal, live, with the command line in view. It has the pane's keyboard: what you type goes to the shell there, and the scrolled view stays where it is, as it does when new output arrives. A click or drag in the scrolled view selects text there, and Ctrl+C (or the system's copy) copies it; typing still goes to the strip. **Shift+PageUp** and **Shift+PageDown** page the scrolled view. The strip closes when the view is back at the bottom (wheeling or paging down, or leaving selection mode), and the pane has its keyboard again. Wheeling over the strip scrolls the pane behind it. Its height is set in Settings (**Mini split rows**, 2-20, or Off).
 
 ### Pane Settings
 
@@ -276,7 +276,7 @@ Navigate focus between panes using **Alt + Arrow Keys**.
 | `Alt+Left` | Focus pane to the left |
 | `Alt+Right` | Focus pane to the right |
 | `Alt+Up` | Focus pane above, or focus the bottom-most iframe in the current pane |
-| `Alt+Down` | Focus pane below, or the [mini split](#mini-split) while the pane is scrolled back |
+| `Alt+Down` | Focus pane below |
 
 If there is no neighbor pane in the given direction, `Alt+Up` enters [Tab Focus Mode](#tab-focus-mode).
 

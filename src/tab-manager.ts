@@ -404,13 +404,11 @@ export class TabManager {
         this.leafToTabId.set(leaf.sessionId, tabId);
         // Made in a tab not shown (restoring, or a new tab before it is switched to): no context until shown.
         if (tabId !== this.activeTabId) leaf.renderer.release();
-        // Exit tab focus mode when any terminal receives focus
-        const textarea = leaf.terminal.textarea;
-        if (textarea) {
-          textarea.addEventListener('focus', () => {
-            if (this.focusMode.isActive) this.exitTabFocusMode();
-          });
-        }
+        // Exit tab focus mode when any terminal receives focus: the pane's, or its mini split's.
+        leaf.container.addEventListener('focusin', (e) => {
+          const terminalInput = e.target instanceof HTMLTextAreaElement && e.target.classList.contains('xterm-helper-textarea');
+          if (terminalInput && this.focusMode.isActive) this.exitTabFocusMode();
+        });
       },
       onLeafRemoved: (leaf) => {
         this.sessionMap.delete(leaf.sessionId);

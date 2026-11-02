@@ -11,6 +11,9 @@
  * - A wheel scroll up leaves the rows the mini split takes over drawn as they
  *   were, to the pixel, with and without a background image (it is drawn by the
  *   pane's renderer, over the pane's background).
+ * - Typing while scrolled back goes to the shell through the mini split, which
+ *   has the pane's keyboard, and leaves the scrolled view where it is; wheeling
+ *   back to the bottom closes it and gives the pane its keyboard back.
  * - A wheel scroll moves the thumb (xterm says nothing of it but its viewport's
  *   scroll). Its work is bounded per turn, and stops when the wheel stops: in the
  *   second after, no animation frame, no layout, and only the activity glyphs'
@@ -164,6 +167,27 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
         if (image) updateSetting('backgroundImagePath', keep.backgroundImagePath);
       });
     }
+
+    await c.step('typing while scrolled back goes to the shell through the mini split and leaves the view where it is; wheeling to the bottom closes it', async () => {
+      leaf.terminal.scrollToBottom();
+      await w.focus(0);
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: middle.x, y: middle.y, deltaX: 0, deltaY: -300, button: 'none', buttons: 0 });
+      await until(() => leaf.miniSplit.isOpen || null, 'the mini split to open', 2000, 10);
+      c.ok(leaf.miniSplit.hasFocus(), "the mini split did not take the pane's keyboard");
+      const y = buffer().viewportY;
+      await w.input.text('echo minisplit-typed');
+      await w.input.key('Enter');
+      await w.waitForBuffer(0, /^minisplit-typed$/m);
+      await w.prompt(0);
+      c.ok(buffer().viewportY === y, `typing moved the scrolled view from line ${y} to ${buffer().viewportY}`);
+      c.ok(leaf.miniSplit.isOpen && leaf.miniSplit.hasFocus(), 'the mini split closed, or lost the keyboard, as the shell answered');
+      for (let i = 0; i < 60 && leaf.miniSplit.isOpen; i++) {
+        await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: middle.x, y: middle.y, deltaX: 0, deltaY: 300, button: 'none', buttons: 0 });
+        await sleep(30);
+      }
+      await until(() => !leaf.miniSplit.isOpen || null, 'the mini split to close at the bottom', 2000, 10);
+      c.ok(document.activeElement === leaf.terminal.textarea, 'the pane did not get the keyboard back when the mini split closed');
+    });
 
     await c.step('a wheel scroll moves the thumb, and its work is bounded and stops when the wheel stops', async () => {
       leaf.terminal.scrollToBottom();

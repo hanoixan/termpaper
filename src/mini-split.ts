@@ -34,6 +34,14 @@ export function miniSplitTopRow(cursorY: number, shown: number, rows: number): n
   return Math.max(0, Math.min(cursorY + 1 - shown, rows - shown));
 }
 
+/** A key the mini split takes for the pane behind it: Shift+PageUp and Shift+PageDown page that view. */
+export function miniSplitPageKey(e: Pick<KeyboardEvent, 'type' | 'key' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>): -1 | 1 | null {
+  if (e.type !== 'keydown' || !e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return null;
+  if (e.key === 'PageUp') return -1;
+  if (e.key === 'PageDown') return 1;
+  return null;
+}
+
 /** What the mini split needs of its renderer (pane-renderer.ts's PaneRenderer). */
 interface MiniSplitRenderer {
   setTransparentBackground(on: boolean): void;
@@ -48,6 +56,8 @@ interface MiniSplitHooks {
   onKey: (event: KeyboardEvent) => boolean;
   /** The mini split took the keyboard focus. */
   onFocus: () => void;
+  /** The text selected in the pane behind it (a rectangle's, else xterm's), for a copy made in the strip; null for none. */
+  selection?: () => string | null;
   /**
    * Give the mini split's terminal, just opened, the renderer the pane's own has (the WebGL addon,
    * terminal.ts's attachRenderer), so its rows are drawn as the pane's: xterm's DOM renderer, its
@@ -64,6 +74,14 @@ interface MiniSplitHooks {
  * pane's screen and then fed the same output, and drawn by the renderer the
  * pane's is, so the rows it takes over look as they did; it never resizes
  * the shell.
+ *
+ * While it is open the pane's keyboard is the strip's: the pane's focus moves
+ * to it (and back when it closes), a focus given to the pane's own terminal
+ * (a click there, a move from another pane) goes on to it, and the pane's
+ * terminal does not scroll to the bottom for input (its paste included), so
+ * typing never moves the scrolled view. A selection made in that view is
+ * still copied from the strip. The strip closes only when the view is back at
+ * the bottom.
  */
 export class MiniSplit {
   private term: Terminal | null = null;
@@ -83,6 +101,10 @@ export class MiniSplit {
       main.onScroll(() => this.update()),
       main.onResize(() => { if (this.term) { this.close(); this.update(); } }),
     );
+    // The pane's terminal never has the keyboard while the strip is open.
+    const onMainFocus = () => { if (this.term) this.term.focus(); };
+    main.textarea?.addEventListener('focus', onMainFocus);
+    this.disposables.push({ dispose: () => main.textarea?.removeEventListener('focus', onMainFocus) });
     const viewport = host.querySelector('.xterm-viewport');
     const onViewportScroll = () => requestAnimationFrame(() => this.update());
     viewport?.addEventListener('scroll', onViewportScroll);
@@ -152,6 +174,7 @@ export class MiniSplit {
   private shut(): void {
     if (!this.term) return;
     const hadFocus = this.hasFocus();
+    this.main.options.scrollOnUserInput = true;
     this.term.dispose();
     this.box?.remove();
     this.term = null;
@@ -191,6 +214,15 @@ export class MiniSplit {
       e.stopPropagation();
       this.main.scrollLines(Math.sign(e.deltaY) * 3);
     }), { passive: false });
+    // A copy in the strip (the system's copy key, the engine's copy command) takes the scrolled view's
+    // selection, before the strip's own terminal copies its own (none).
+    box.addEventListener('copy', (e) => {
+      const text = this.hooks.selection?.();
+      if (!text || !e.clipboardData) return;
+      e.clipboardData.setData('text/plain', text);
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
 
     const term = new Terminal({
       fontFamily: this.main.options.fontFamily,
@@ -214,6 +246,10 @@ export class MiniSplit {
     this.box = box;
     this.inner = inner;
 
+    // The keyboard comes with the pane's focus, and input no longer scrolls the pane's view.
+    const hadFocus = !!this.main.textarea && document.activeElement === this.main.textarea;
+    this.main.options.scrollOnUserInput = false;
+    if (hadFocus) term.focus();
     this.place();
     timed('miniFill', () => term.write(this.serializer.serialize({ scrollback: 0 }), () => this.place()));
   }
