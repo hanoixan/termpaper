@@ -22,6 +22,7 @@
  * report to a program reading the mouse), and the keyboard stays where it was.
  */
 import type { Terminal } from '@xterm/xterm';
+import { timed } from './frame-trace';
 
 /** The scroll bar width's range in Settings, in px. */
 export const MIN_WIDTH_PX = 2;
@@ -431,11 +432,11 @@ export class PaneScrollBar {
   private schedule(place: boolean): void {
     this.placeDue ||= place;
     if (this.frame !== null) return;
-    this.frame = requestAnimationFrame(() => {
+    this.frame = requestAnimationFrame(() => timed('scrollBar', () => {
       this.frame = null;
       if (this.placeDue) this.place();
       this.draw();
-    });
+    }));
   }
 
   /**

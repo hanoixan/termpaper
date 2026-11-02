@@ -19,6 +19,9 @@ import { dropOldCarries } from './old-carries';
 import { configureWindows } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
 import { log, warnWith } from './log';
+import { startFrameTrace } from './frame-trace';
+import { miniSplitOff, setMiniSplitOff } from './mini-split';
+import type { Terminal } from '@xterm/xterm';
 import { spawnTokenToRun } from './spawn-token';
 import { bandFollowsMaximized, scrollBarLook, setPlatformScrollBar, setWindowMaximized, watchScale } from './scroll-bar';
 import type { PlatformScrollBar } from './scroll-bar';
@@ -71,16 +74,42 @@ async function main() {
 
   // What this window can do: Window opacity where it shows (not on a Linux desktop with no compositor),
   // and Linux's primary selection in the panes.
-  const platform = await invoke<{ windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar }>('window_platform').catch((e) => {
+  const platform = await invoke<{ windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
-    return { windowOpacity: true, primarySelection: false, scrollbar: undefined };
+    return { windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false };
   });
   setWindowOpacitySupported(platform.windowOpacity);
   setPrimarySelection(platform.primarySelection);
   // The panes' scroll bar as the platform's own, before the first pane (scroll-bar.ts).
   setPlatformScrollBar(platform.scrollbar);
+  // TERMPAPER_NO_MINI_SPLIT=1: none, to tell the mini split's part in a stall (with TERMPAPER_TRACE_FRAMES).
+  setMiniSplitOff(!!platform.noMiniSplit);
 
   const tabManager = new TabManager(root, tabBar);
+  // TERMPAPER_TRACE_FRAMES=1: a line a second of frame timings in termpaper.log while the window draws.
+  if (platform.traceFrames) {
+    startFrameTrace({
+      terminals: () => {
+        const all: Terminal[] = [];
+        tabManager.forEachTerminal((terminal, leaf) => {
+          all.push(terminal);
+          if (leaf.miniSplit.terminal) all.push(leaf.miniSplit.terminal);
+        });
+        return all;
+      },
+      renderers: () => {
+        const shown: string[] = [];
+        tabManager.forEachTerminal((_, leaf) => {
+          if (leaf.container.offsetParent === null) return;
+          shown.push(leaf.renderer.mode);
+          if (leaf.miniSplit.isOpen) shown.push(`mini split ${leaf.miniSplit.rendererMode ?? 'dom'}`);
+        });
+        return shown;
+      },
+      backgroundImage: () => !!getSettings().backgroundImagePath,
+      miniSplitOff,
+    });
+  }
 
   // Settings panel
   const settingsButton = document.getElementById('titlebar-settings');

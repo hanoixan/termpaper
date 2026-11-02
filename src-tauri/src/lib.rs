@@ -247,6 +247,15 @@ struct WindowPlatform {
     primary_selection: bool,
     /// The panes' scroll bar as the platform has its own (src/scroll-bar.ts).
     scrollbar: scrollbar::Metrics,
+    /// `TERMPAPER_TRACE_FRAMES=1` in the app's environment: the frame-timing log (src/frame-trace.ts).
+    trace_frames: bool,
+    /// `TERMPAPER_NO_MINI_SPLIT=1`: no mini split, to tell its part in a stall (src/mini-split.ts).
+    no_mini_split: bool,
+}
+
+/// Whether `name` is set to 1 in the app's environment.
+fn env_is_one(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| v == "1")
 }
 
 /// Runs on the main thread (a command that is not async), where GTK is.
@@ -261,6 +270,8 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
                 .is_ok_and(|w| window_opacity::supported(w.upcast_ref())),
             primary_selection: true,
             scrollbar: scrollbar::metrics(&window),
+            trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
+            no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -269,6 +280,8 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             window_opacity: true,
             primary_selection: false,
             scrollbar: scrollbar::metrics(&window),
+            trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
+            no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
         }
     }
 }

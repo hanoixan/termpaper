@@ -7,6 +7,7 @@ import { ContextBudget, loadOrDispose, PaneRenderer } from './pane-renderer';
 import { copySelection } from './clipboard';
 import { log } from './log';
 import { TEXT_GUTTER_PX } from './scroll-bar';
+import { timed } from './frame-trace';
 
 const DEFAULT_FONT_FAMILY = 'Cascadia Code';
 const DEFAULT_FONT_SIZE = 14;
@@ -95,7 +96,7 @@ export function attachRenderer(
   options: { transparent: boolean; preserveDrawingBuffer?: boolean; budget?: ContextBudget; log?: (line: string) => void },
 ): PaneRenderer<ITextureProvider> {
   const renderer = new PaneRenderer<ITextureProvider>({
-    create: () => loadOrDispose((a) => terminal.loadAddon(a), new WebglAddon(options.preserveDrawingBuffer)),
+    create: () => timed('context', () => loadOrDispose((a) => terminal.loadAddon(a), new WebglAddon(options.preserveDrawingBuffer))),
     // A new addon starts with no canvas textures: draw every row, which uploads each canvas again.
     reupload: () => terminal.refresh(0, terminal.rows - 1),
     changed: (mode, why, notable) => {

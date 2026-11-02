@@ -1,6 +1,19 @@
 import { Terminal } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
 import { applyViewportBackgrounds, getSettings } from './settings';
+import { timed } from './frame-trace';
+
+/** TERMPAPER_NO_MINI_SPLIT=1 (window_platform): no mini split, whatever the setting, to tell its part in a stall. */
+let off = false;
+
+export function setMiniSplitOff(on: boolean): void {
+  off = on;
+}
+
+/** Whether TERMPAPER_NO_MINI_SPLIT turned the mini split off. */
+export function miniSplitOff(): boolean {
+  return off;
+}
 
 /**
  * Whether a pane scrolled to `viewportY` (of `baseY`, the bottom) shows the
@@ -21,6 +34,13 @@ export function miniSplitTopRow(cursorY: number, shown: number, rows: number): n
   return Math.max(0, Math.min(cursorY + 1 - shown, rows - shown));
 }
 
+/** What the mini split needs of its renderer (pane-renderer.ts's PaneRenderer). */
+interface MiniSplitRenderer {
+  setTransparentBackground(on: boolean): void;
+  /** webgl, dom and the rest (PaneRenderer's mode), for the frame-timing log. */
+  readonly mode: string;
+}
+
 interface MiniSplitHooks {
   /** Keys typed into the mini split, to send to the pane's shell. */
   input: (data: string) => void;
@@ -34,7 +54,7 @@ interface MiniSplitHooks {
    * default, spaces and shapes the text otherwise (it keeps the font's fractional advance, which the
    * WebGL renderer rounds down). Disposed with the terminal.
    */
-  renderer?: (term: Terminal) => { setTransparentBackground(on: boolean): void };
+  renderer?: (term: Terminal) => MiniSplitRenderer;
 }
 
 /**
@@ -50,7 +70,7 @@ export class MiniSplit {
   private box: HTMLElement | null = null;
   private inner: HTMLElement | null = null;
   private shownRows = 0;
-  private renderer: { setTransparentBackground(on: boolean): void } | null = null;
+  private renderer: MiniSplitRenderer | null = null;
   private disposables: { dispose(): void }[] = [];
 
   constructor(
@@ -73,8 +93,23 @@ export class MiniSplit {
     return this.term !== null;
   }
 
+  /** The strip's renderer's mode while it is open, null without one (xterm's DOM renderer). */
+  get rendererMode(): string | null {
+    return this.renderer?.mode ?? null;
+  }
+
+  /** The strip's terminal while it is open (frame-trace.ts times its renders). */
+  get terminal(): Terminal | null {
+    return this.term;
+  }
+
   /** Open or close it to match the pane's scroll position and the setting; an open one takes the pane's font and colours. */
   update(): void {
+    timed('miniSplit', () => this.follow());
+  }
+
+  /** `update`'s work. */
+  private follow(): void {
     if (this.term) {
       // xterm ignores an option set to the value it has.
       const own = this.term.options;
@@ -83,7 +118,7 @@ export class MiniSplit {
       own.fontSize = main.fontSize;
       own.theme = main.theme;
     }
-    const setting = getSettings().miniSplitRows;
+    const setting = off ? 0 : getSettings().miniSplitRows;
     const rows = setting <= 0 ? 0 : Math.min(Math.max(2, setting), this.main.rows - 1);
     const buf = this.main.buffer.active;
     const wanted = wantsMiniSplit(buf.type, buf.viewportY, buf.baseY, rows);
@@ -93,7 +128,7 @@ export class MiniSplit {
 
   /** Output the pane's terminal was given. */
   write(data: Uint8Array): void {
-    this.term?.write(data, () => this.place());
+    this.term?.write(data, () => timed('miniSplit', () => this.place()));
   }
 
   focus(): void {
