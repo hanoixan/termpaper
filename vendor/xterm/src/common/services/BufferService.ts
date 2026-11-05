@@ -127,13 +127,19 @@ export class BufferService extends Disposable implements IBufferService {
    */
   public scrollLines(disp: number, suppressScrollEvent?: boolean, source?: ScrollSource): void {
     const buffer = this.buffer;
-    if (disp < 0) {
-      if (buffer.ydisp === 0) {
-        return;
+    // Termpaper: the alternate buffer has no scrollback, so it is never scrolled back, and a scroll
+    // there (its viewport's scroll event, whose scroll area shrank to the screen) said nothing of the
+    // normal buffer's: it cleared isUserScrolling, and the first output after a full-screen program
+    // ended moved a view the user had scrolled back to the bottom. The flag is the normal buffer's.
+    if (buffer !== this.buffers.alt) {
+      if (disp < 0) {
+        if (buffer.ydisp === 0) {
+          return;
+        }
+        this.isUserScrolling = true;
+      } else if (disp + buffer.ydisp >= buffer.ybase) {
+        this.isUserScrolling = false;
       }
-      this.isUserScrolling = true;
-    } else if (disp + buffer.ydisp >= buffer.ybase) {
-      this.isUserScrolling = false;
     }
 
     const oldYdisp = buffer.ydisp;
