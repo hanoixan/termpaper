@@ -60,6 +60,8 @@ export interface IMouseService {
 export const IRenderService = createDecorator<IRenderService>('RenderService');
 export interface IRenderService extends IDisposable {
   serviceBrand: undefined;
+  /** Termpaper: hold rendering, or let it go on with a full redraw. */
+  hold(on: boolean): void;
 
   onDimensionsChange: IEvent<IRenderDimensions>;
   /**

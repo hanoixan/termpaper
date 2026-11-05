@@ -125,6 +125,10 @@ export class Terminal extends Disposable implements ITerminalApi {
   public cellSize(): { css: IDimensions, device: IDimensions } | undefined {
     return this._core.cellSize();
   }
+  // Termpaper
+  public holdRendering(on: boolean): void {
+    this._core.holdRendering(on);
+  }
   // Termpaper (RFC 8.1)
   public deleteLines(start: number, count: number): boolean {
     return this._core.deleteLines(start, count);

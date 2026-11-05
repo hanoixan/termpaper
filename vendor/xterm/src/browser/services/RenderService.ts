@@ -27,6 +27,8 @@ export class RenderService extends Disposable implements IRenderService {
   private _observerDisposable = this.register(new MutableDisposable());
 
   private _isPaused: boolean = false;
+  /** Termpaper: rendering held by the embedder (`hold`): the canvas keeps the last frame drawn. */
+  private _isHeld: boolean = false;
   private _needsFullRefresh: boolean = false;
   private _isNextRenderRedrawOnly: boolean = true;
   private _needsSelectionRefresh: boolean = false;
@@ -125,15 +127,28 @@ export class RenderService extends Disposable implements IRenderService {
       this._charSizeService.measure();
     }
 
-    if (!this._isPaused && this._needsFullRefresh) {
+    if (!this._isPaused && !this._isHeld && this._needsFullRefresh) {
       this._pausedResizeTask.flush();
       this.refreshRows(0, this._rowCount - 1);
       this._needsFullRefresh = false;
     }
   }
 
+  /**
+   * Termpaper: hold rendering (the canvas keeps showing the last frame drawn), or let it go on with a
+   * full redraw of what changed meanwhile.
+   */
+  public hold(on: boolean): void {
+    if (on === this._isHeld) return;
+    this._isHeld = on;
+    if (!on && !this._isPaused && this._needsFullRefresh) {
+      this._needsFullRefresh = false;
+      this.refreshRows(0, this._rowCount - 1);
+    }
+  }
+
   public refreshRows(start: number, end: number, isRedrawOnly: boolean = false): void {
-    if (this._isPaused) {
+    if (this._isPaused || this._isHeld) {
       this._needsFullRefresh = true;
       return;
     }
@@ -145,6 +160,11 @@ export class RenderService extends Disposable implements IRenderService {
 
   private _renderRows(start: number, end: number): void {
     if (!this._renderer.value) {
+      return;
+    }
+    // Termpaper: a refresh asked for before the hold began draws nothing either.
+    if (this._isHeld) {
+      this._needsFullRefresh = true;
       return;
     }
 

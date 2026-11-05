@@ -270,6 +270,11 @@ export class Terminal extends CoreTerminal implements ITerminal {
     return { css: { width: css.cell.width, height: css.cell.height }, device: { width: device.cell.width, height: device.cell.height } };
   }
 
+  /** Termpaper: hold rendering (the screen keeps the last frame drawn), or let it go on with a full redraw. */
+  public holdRendering(on: boolean): void {
+    this._renderService?.hold(on);
+  }
+
   // Termpaper (RFC 8.1)
   /**
    * Termpaper (RFC 8.1): CoreTerminal.deleteLines, then a redraw and the scroll

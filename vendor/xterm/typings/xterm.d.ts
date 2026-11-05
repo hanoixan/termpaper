@@ -791,6 +791,8 @@ declare module '@xterm/xterm' {
     cellAt(clientX: number, clientY: number): { line: number; col: number; x: number; y: number; width: number; height: number } | undefined;
     // Termpaper: the cell size in CSS and in device pixels, undefined before the terminal is opened
     cellSize(): { css: { width: number; height: number }; device: { width: number; height: number } } | undefined;
+    // Termpaper: hold rendering (the screen keeps the last frame drawn), or let it go on with a full redraw
+    holdRendering(on: boolean): void;
     // Termpaper (RFC 8.1)
     deleteLines(start: number, count: number): boolean;
     // Termpaper canvas mode (RFC 9.8)

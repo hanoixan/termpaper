@@ -28,6 +28,7 @@ export interface ITerminal extends InternalPassthroughApis, ICoreTerminal {
   boundRowsBack(): Map<number, number>;  // Termpaper (RFC 3.8)
   cellAt(clientX: number, clientY: number): ICellHit | undefined;  // Termpaper canvas mode (RFC 9.11)
   cellSize(): { css: IDimensions, device: IDimensions } | undefined;  // Termpaper
+  holdRendering(on: boolean): void;  // Termpaper
   deleteLines(start: number, count: number): boolean;  // Termpaper (RFC 8.1)
   eraseBound(handles: ReadonlySet<number>): number[];  // Termpaper canvas mode (RFC 9.8)
   eraseLines(start: number, count: number): void;  // Termpaper (RFC 8.1)
