@@ -8,7 +8,9 @@
 //! repaints on resize and reorders OSC sequences; logging the host makes that
 //! fallback visible.
 
-use std::path::{Path, PathBuf};
+#[cfg(any(windows, test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostProcess {
@@ -54,7 +56,8 @@ pub fn with_new_host<T>(open: impl FnOnce() -> T) -> (T, Option<HostProcess>) {
     (out, after.into_iter().find(|h| !before.contains(&h.pid)))
 }
 
-/// Startup line: whether the bundled ConPTY files sit beside the exe.
+/// Startup line: whether the bundled ConPTY files sit beside the exe (logged on Windows only).
+#[cfg(any(windows, test))]
 pub fn startup_report(exe_dir: &Path) -> String {
     let dll = exe_dir.join("conpty.dll");
     let host = exe_dir.join("OpenConsole.exe");
@@ -74,7 +77,8 @@ pub fn startup_report(exe_dir: &Path) -> String {
     }
 }
 
-/// Per-pane line naming the console host and where conpty.dll came from.
+/// Per-pane line naming the console host and where conpty.dll came from (logged on Windows only).
+#[cfg(any(windows, test))]
 pub fn pane_report(session_id: &str, host: Option<&HostProcess>, dll: Option<&Path>) -> String {
     let dll = match dll {
         Some(path) => format!("conpty.dll loaded from {}", path.display()),
@@ -239,11 +243,6 @@ pub fn harden_dll_search() -> Result<(), DllSearchError> {
 #[cfg(not(windows))]
 pub fn child_hosts() -> Vec<HostProcess> {
     Vec::new()
-}
-
-#[cfg(not(windows))]
-pub fn loaded_conpty_dll() -> Option<PathBuf> {
-    None
 }
 
 #[cfg(test)]

@@ -386,7 +386,8 @@ async fn create_session(
         }
     };
     // A missing OpenConsole.exe or conpty.dll falls back to the inbox conhost
-    // without an error; say which host this pane got.
+    // without an error; say which host this pane got (Windows: elsewhere there is none).
+    #[cfg(windows)]
     applog::log(&conpty_host::pane_report(
         &session_id,
         session.host.as_ref(),
@@ -1385,16 +1386,24 @@ pub fn run() {
                     self_test::webview_dir(profile).display()
                 ));
             }
-            if let Some(exe_dir) = std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(|d| d.to_path_buf()))
+            // ConPTY and the DLL search are Windows' alone: elsewhere their lines would only mislead.
+            #[cfg(windows)]
             {
-                applog::log(&conpty_host::startup_report(&exe_dir));
+                if let Some(exe_dir) = std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| exe.parent().map(|d| d.to_path_buf()))
+                {
+                    applog::log(&conpty_host::startup_report(&exe_dir));
+                }
+                match &dll_search {
+                    Ok(()) => applog::log("DLL search: current directory excluded"),
+                    Err(e) => {
+                        applog::log(&format!("DLL search: current directory not excluded: {e}"))
+                    }
+                }
             }
-            match &dll_search {
-                Ok(()) => applog::log("DLL search: current directory excluded"),
-                Err(e) => applog::log(&format!("DLL search: current directory not excluded: {e}")),
-            }
+            #[cfg(not(windows))]
+            let _ = &dll_search;
             #[cfg(target_os = "macos")]
             dock_icon();
             #[cfg(target_os = "linux")]
