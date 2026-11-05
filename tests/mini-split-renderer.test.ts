@@ -62,6 +62,56 @@ describe('MiniSplit renderer', () => {
   });
 });
 
+describe('MiniSplit and a full-screen program', () => {
+  it('stays open on the program\'s screen, holds the scrolled view above, and lets it go after', async () => {
+    const { main, mini, done } = await pane();
+    const hold = vi.spyOn(main, 'holdRendering');
+    main.focus();
+    main.scrollLines(-5);
+    mini.update();
+    const y = main.buffer.normal.viewportY;
+    const both = async (d: string) => {
+      mini.write(new TextEncoder().encode(d));
+      await write(main, d);
+    };
+    await both('\x1b[?1049h\x1b[Hfull screen');
+    expect(main.buffer.active.type).toBe('alternate');
+    expect(mini.isOpen).toBe(true);
+    expect(mini.hasFocus()).toBe(true);
+    expect(mini.terminal!.buffer.active.type).toBe('alternate');
+    expect(hold).toHaveBeenLastCalledWith(true);
+    // A scroll on the program's screen (its viewport's, whose scroll area shrank to the screen).
+    main.scrollLines(1);
+    await both('\x1b[?1049l\r\nmore output\r\n');
+    expect(main.buffer.active.type).toBe('normal');
+    expect(main.buffer.active.viewportY).toBe(y);
+    expect(mini.isOpen).toBe(true);
+    expect(hold).toHaveBeenLastCalledWith(false);
+    done();
+  });
+
+  it('does not open for a full-screen program started at the bottom', async () => {
+    const { main, mini, done } = await pane();
+    await write(main, '\x1b[?1049h\x1b[Hfull screen');
+    mini.update();
+    expect(mini.isOpen).toBe(false);
+    done();
+  });
+});
+
+describe('xterm (vendored): a scrolled-back view and the alternate screen', () => {
+  it('keeps the normal buffer scrolled back through a scroll on the alternate screen (PATCHES.md 22)', async () => {
+    const { main, done } = await pane();
+    main.scrollLines(-5);
+    const y = main.buffer.active.viewportY;
+    await write(main, '\x1b[?1049h');
+    main.scrollLines(1);
+    await write(main, '\x1b[?1049l\r\nnew line after the program\r\n');
+    expect(main.buffer.active.viewportY).toBe(y);
+    done();
+  });
+});
+
 describe('MiniSplit keyboard', () => {
   it("takes the pane's focus when it opens, keeps it, and gives it back when it closes", async () => {
     const { main, mini, done } = await pane();

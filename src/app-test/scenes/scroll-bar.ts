@@ -27,7 +27,7 @@ import type { SceneResult } from '../../harness/runner';
 import { cdp, emulateFocus } from '../../harness/input';
 import type { Point } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, examples, sleep } from '../app';
+import { Checks, Ctx, examples, sleep, writeFile } from '../app';
 import { nth } from '../../bounds';
 import { getSettings, updateSetting } from '../../settings';
 import { LEAVE_MS, MIN_EDGE_INSET_PX, platformScrollBar, SCROLL_LINGER_MS } from '../../scroll-bar';
@@ -40,6 +40,19 @@ async function bottomRows(pane: HTMLElement, rows: number): Promise<ImageData> {
   const screen = pane.querySelector('.xterm-screen')!.getBoundingClientRect();
   const cell = screen.height / rows;
   const clip = { x: screen.left, y: screen.bottom - 4 * cell, width: screen.width, height: 3 * cell, scale: 1 };
+  const { data } = await cdp<{ data: string }>('Page.captureScreenshot', { format: 'png', clip });
+  const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], { type: 'image/png' }));
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const g = canvas.getContext('2d')!;
+  g.drawImage(bitmap, 0, 0);
+  return g.getImageData(0, 0, bitmap.width, bitmap.height);
+}
+
+/** The pane's top ten rows, as the window draws them (a screenshot, device pixels): the view above the mini split. */
+async function upperRows(pane: HTMLElement, rows: number): Promise<ImageData> {
+  const screen = pane.querySelector('.xterm-screen')!.getBoundingClientRect();
+  const cell = screen.height / rows;
+  const clip = { x: screen.left, y: screen.top, width: screen.width, height: 10 * cell, scale: 1 };
   const { data } = await cdp<{ data: string }>('Page.captureScreenshot', { format: 'png', clip });
   const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], { type: 'image/png' }));
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
@@ -187,6 +200,52 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
       }
       await until(() => !leaf.miniSplit.isOpen || null, 'the mini split to close at the bottom', 2000, 10);
       c.ok(document.activeElement === leaf.terminal.textarea, 'the pane did not get the keyboard back when the mini split closed');
+    });
+
+    await c.step('a full-screen program started from the mini split runs at the pane\'s size, the strip showing its bottom rows and the view above held where it was', async () => {
+      // A program on the alternate screen that says the size it was given, then waits for Enter.
+      const program = await writeFile('alt-size.py', String.raw`import shutil, sys
+sys.stdout.write('\x1b[?1049h\x1b[H')
+size = shutil.get_terminal_size()
+sys.stdout.write('ALT-SIZE %dx%d\r\n' % (size.columns, size.lines))
+sys.stdout.flush()
+sys.stdin.readline()
+sys.stdout.write('\x1b[?1049l')
+sys.stdout.flush()
+`);
+      leaf.terminal.scrollToBottom();
+      await w.focus(0);
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: middle.x, y: middle.y, deltaX: 0, deltaY: -300, button: 'none', buttons: 0 });
+      await until(() => leaf.miniSplit.isOpen && leaf.miniSplit.hasFocus() || null, 'the mini split to open with the keyboard', 2000, 10);
+      const y = buffer().viewportY;
+      await sleep(300);
+      const viewBefore = await upperRows(leaf.container, leaf.terminal.rows);
+      await w.input.text(`python "${program}"`);
+      await w.input.key('Enter');
+      const said = await until(() => {
+        const b = leaf.terminal.buffer.alternate;
+        for (let i = 0; i < b.length; i++) {
+          const m = b.getLine(i)?.translateToString(true).match(/ALT-SIZE (\d+)x(\d+)/);
+          if (m) return m;
+        }
+        return null;
+      }, 'the program on the alternate screen', 15000, 20);
+      c.ok(Number(said[1]) === leaf.terminal.cols && Number(said[2]) === leaf.terminal.rows, `the program was given ${said[1]}x${said[2]}, the pane is ${leaf.terminal.cols}x${leaf.terminal.rows}`);
+      await sleep(300);
+      c.ok(leaf.miniSplit.isOpen && leaf.miniSplit.hasFocus(), 'the mini split closed, or lost the keyboard, as the program started');
+      c.ok(leaf.terminal.buffer.normal.viewportY === y, `the scrolled view moved from line ${y} to ${leaf.terminal.buffer.normal.viewportY} as the program started`);
+      const held = pixelsDiffering(viewBefore, await upperRows(leaf.container, leaf.terminal.rows));
+      c.ok(held.count === 0, `the view above the strip changed as the program started: ${held.count} pixels ${held.where}`);
+      await w.input.key('Enter');
+      await until(() => buffer().type === 'normal' || null, 'the program to leave the alternate screen', 10000, 20);
+      await w.prompt(0);
+      await sleep(300);
+      c.ok(buffer().viewportY === y, `the scrolled view is at line ${buffer().viewportY} after the program, not ${y}`);
+      c.ok(leaf.miniSplit.isOpen && leaf.miniSplit.hasFocus(), 'the mini split closed, or lost the keyboard, as the program ended');
+      const after = pixelsDiffering(viewBefore, await upperRows(leaf.container, leaf.terminal.rows));
+      c.ok(after.count === 0, `the view above the strip changed after the program: ${after.count} pixels ${after.where}`);
+      leaf.terminal.scrollToBottom();
+      await until(() => !leaf.miniSplit.isOpen || null, 'the mini split to close at the bottom', 2000, 10);
     });
 
     await c.step('a wheel scroll moves the thumb, and its work is bounded and stops when the wheel stops', async () => {

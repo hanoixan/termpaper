@@ -16,13 +16,13 @@ export function miniSplitOff(): boolean {
 }
 
 /**
- * Whether a pane scrolled to `viewportY` (of `baseY`, the bottom) shows the
- * mini split. Only the normal buffer scrolls back, so the alternate screen of
- * full-screen programs never does.
+ * Whether a pane whose normal buffer is scrolled to `viewportY` (of `baseY`, the bottom) shows the
+ * mini split. Only the normal buffer scrolls back. A full-screen program (the alternate screen) started
+ * while it is scrolled back leaves it so: the strip stays, showing the bottom of the program's screen.
  * @internal Exported for its tests.
  */
-export function wantsMiniSplit(bufferType: 'normal' | 'alternate', viewportY: number, baseY: number, rows: number): boolean {
-  return rows > 0 && bufferType === 'normal' && viewportY < baseY;
+export function wantsMiniSplit(viewportY: number, baseY: number, rows: number): boolean {
+  return rows > 0 && viewportY < baseY;
 }
 
 /**
@@ -99,6 +99,8 @@ export class MiniSplit {
   ) {
     this.disposables.push(
       main.onScroll(() => this.update()),
+      // A full-screen program started or ended while the strip is open (the view above is held).
+      main.buffer.onBufferChange(() => this.update()),
       main.onResize(() => { if (this.term) { this.close(); this.update(); } }),
     );
     // The pane's terminal never has the keyboard while the strip is open.
@@ -142,10 +144,13 @@ export class MiniSplit {
     }
     const setting = off ? 0 : getSettings().miniSplitRows;
     const rows = setting <= 0 ? 0 : Math.min(Math.max(2, setting), this.main.rows - 1);
-    const buf = this.main.buffer.active;
-    const wanted = wantsMiniSplit(buf.type, buf.viewportY, buf.baseY, rows);
+    const normal = this.main.buffer.normal;
+    const wanted = wantsMiniSplit(normal.viewportY, normal.baseY, rows);
     if (this.term && (!wanted || rows !== this.shownRows)) this.close();
     if (wanted && !this.term) this.open(rows);
+    // While a full-screen program runs from the strip, the pane above keeps showing the scrolled-back
+    // view (its last frame): the pane's terminal is on the program's screen, which the strip shows.
+    this.main.holdRendering(!!this.term && this.main.buffer.active.type === 'alternate');
   }
 
   /** Output the pane's terminal was given. */
@@ -175,6 +180,7 @@ export class MiniSplit {
     if (!this.term) return;
     const hadFocus = this.hasFocus();
     this.main.options.scrollOnUserInput = true;
+    this.main.holdRendering(false);
     this.term.dispose();
     this.box?.remove();
     this.term = null;
@@ -271,7 +277,9 @@ export class MiniSplit {
     this.box.style.width = `${rect.width}px`;
     this.box.style.top = `${rect.bottom - hostRect.top - height}px`;
     this.box.style.height = `${height}px`;
-    const top = miniSplitTopRow(this.term.buffer.active.cursorY, this.shownRows, this.term.rows);
+    // A full-screen program's screen: its bottom rows; else the rows that end at the command line.
+    const own = this.term.buffer.active;
+    const top = own.type === 'alternate' ? this.term.rows - this.shownRows : miniSplitTopRow(own.cursorY, this.shownRows, this.term.rows);
     this.inner.style.top = `${-top * cell}px`;
   }
 }

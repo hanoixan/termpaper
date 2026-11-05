@@ -4,16 +4,15 @@ import { miniSplitTopRow, wantsMiniSplit } from '../src/mini-split';
 
 describe('wantsMiniSplit', () => {
   it('shows while the normal buffer is scrolled back', () => {
-    expect(wantsMiniSplit('normal', 10, 50, 6)).toBe(true);
+    expect(wantsMiniSplit(10, 50, 6)).toBe(true);
   });
 
   it('hides at the bottom', () => {
-    expect(wantsMiniSplit('normal', 50, 50, 6)).toBe(false);
+    expect(wantsMiniSplit(50, 50, 6)).toBe(false);
   });
 
-  it('never shows on the alternate screen or when off', () => {
-    expect(wantsMiniSplit('alternate', 0, 50, 6)).toBe(false);
-    expect(wantsMiniSplit('normal', 10, 50, 0)).toBe(false);
+  it('never shows when off', () => {
+    expect(wantsMiniSplit(10, 50, 0)).toBe(false);
   });
 });
 
