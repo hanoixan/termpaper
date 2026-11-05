@@ -27,7 +27,7 @@ import type { SceneResult } from '../../harness/runner';
 import { cdp, emulateFocus } from '../../harness/input';
 import type { Point } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, examples, sleep, writeFile } from '../app';
+import { Checks, Ctx, examples, sleep } from '../app';
 import { nth } from '../../bounds';
 import { getSettings, updateSetting } from '../../settings';
 import { LEAVE_MS, MIN_EDGE_INSET_PX, platformScrollBar, SCROLL_LINGER_MS } from '../../scroll-bar';
@@ -187,47 +187,6 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
       }
       await until(() => !leaf.miniSplit.isOpen || null, 'the mini split to close at the bottom', 2000, 10);
       c.ok(document.activeElement === leaf.terminal.textarea, 'the pane did not get the keyboard back when the mini split closed');
-    });
-
-    await c.step('a full-screen program started from the mini split takes the whole pane; when it ends, the scrolled view and the mini split come back', async () => {
-      // A program on the alternate screen that says the size it was given, then waits for Enter.
-      const program = await writeFile('alt-size.py', String.raw`import shutil, sys
-sys.stdout.write('\x1b[?1049h\x1b[H')
-size = shutil.get_terminal_size()
-sys.stdout.write('ALT-SIZE %dx%d\r\n' % (size.columns, size.lines))
-sys.stdout.flush()
-sys.stdin.readline()
-sys.stdout.write('\x1b[?1049l')
-sys.stdout.flush()
-`);
-      leaf.terminal.scrollToBottom();
-      await w.focus(0);
-      await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: middle.x, y: middle.y, deltaX: 0, deltaY: -300, button: 'none', buttons: 0 });
-      await until(() => leaf.miniSplit.isOpen && leaf.miniSplit.hasFocus() || null, 'the mini split to open with the keyboard', 2000, 10);
-      const y = buffer().viewportY;
-      await w.input.text(`python "${program}"`);
-      await w.input.key('Enter');
-      const said = await until(() => {
-        const b = leaf.terminal.buffer.alternate;
-        for (let i = 0; i < b.length; i++) {
-          const m = b.getLine(i)?.translateToString(true).match(/ALT-SIZE (\d+)x(\d+)/);
-          if (m) return m;
-        }
-        return null;
-      }, 'the program on the alternate screen', 15000, 20);
-      c.ok(buffer().type === 'alternate', 'the pane is not showing the program\'s alternate screen');
-      c.ok(Number(said[1]) === leaf.terminal.cols && Number(said[2]) === leaf.terminal.rows, `the program was given ${said[1]}x${said[2]}, the pane is ${leaf.terminal.cols}x${leaf.terminal.rows}`);
-      await until(() => !leaf.miniSplit.isOpen || null, 'the mini split to give the whole pane to the program', 2000, 10);
-      c.ok(document.activeElement === leaf.terminal.textarea, 'the program\'s pane does not have the keyboard');
-      await w.input.key('Enter');
-      await until(() => buffer().type === 'normal' || null, 'the program to leave the alternate screen', 10000, 20);
-      await w.prompt(0);
-      const bs = (leaf.terminal as unknown as { _core: { _bufferService: { isUserScrolling: boolean } } })._core._bufferService;
-      await until(() => leaf.miniSplit.isOpen || null, 'the mini split to come back', 2000, 10);
-      c.ok(buffer().viewportY === y, `the scrolled view came back at line ${buffer().viewportY}, not ${y}`);
-      c.ok(leaf.miniSplit.hasFocus(), 'the mini split came back without the keyboard');
-      leaf.terminal.scrollToBottom();
-      await until(() => !leaf.miniSplit.isOpen || null, 'the mini split to close at the bottom', 2000, 10);
     });
 
     await c.step('a wheel scroll moves the thumb, and its work is bounded and stops when the wheel stops', async () => {

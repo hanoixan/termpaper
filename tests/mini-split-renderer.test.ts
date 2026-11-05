@@ -62,43 +62,6 @@ describe('MiniSplit renderer', () => {
   });
 });
 
-describe('MiniSplit and a full-screen program', () => {
-  it('gives the whole pane and the keyboard to a program on the alternate screen, and comes back over the scrolled view after', async () => {
-    const { main, mini, done } = await pane();
-    main.focus();
-    main.scrollLines(-5);
-    mini.update();
-    expect(mini.hasFocus()).toBe(true);
-    const y = main.buffer.active.viewportY;
-    await write(main, '\x1b[?1049h\x1b[Hfull screen');
-    expect(main.buffer.active.type).toBe('alternate');
-    expect(mini.isOpen).toBe(false);
-    expect(document.activeElement).toBe(main.textarea);
-    // A scroll on the alternate screen (its viewport's, whose scroll area shrank to the screen).
-    main.scrollLines(1);
-    await write(main, '\x1b[?1049lC:\\>');
-    await write(main, '\r\nmore output\r\nC:\\>');
-    expect(main.buffer.active.type).toBe('normal');
-    expect(main.buffer.active.viewportY).toBe(y);
-    expect(mini.isOpen).toBe(true);
-    expect(mini.hasFocus()).toBe(true);
-    done();
-  });
-});
-
-describe('xterm (vendored): a scrolled-back view and the alternate screen', () => {
-  it('keeps the normal buffer scrolled back through a scroll on the alternate screen (PATCHES.md 22)', async () => {
-    const { main, done } = await pane();
-    main.scrollLines(-5);
-    const y = main.buffer.active.viewportY;
-    await write(main, '\x1b[?1049h');
-    main.scrollLines(1);
-    await write(main, '\x1b[?1049l\r\nnew line after the program\r\n');
-    expect(main.buffer.active.viewportY).toBe(y);
-    done();
-  });
-});
-
 describe('MiniSplit keyboard', () => {
   it("takes the pane's focus when it opens, keeps it, and gives it back when it closes", async () => {
     const { main, mini, done } = await pane();

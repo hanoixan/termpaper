@@ -99,9 +99,6 @@ export class MiniSplit {
   ) {
     this.disposables.push(
       main.onScroll(() => this.update()),
-      // A full-screen program (the alternate screen) has the whole pane, and the keyboard: the strip
-      // closes; when it ends, the strip comes back over the view as it was scrolled back.
-      main.buffer.onBufferChange(() => this.update()),
       main.onResize(() => { if (this.term) { this.close(); this.update(); } }),
     );
     // The pane's terminal never has the keyboard while the strip is open.
