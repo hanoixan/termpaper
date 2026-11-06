@@ -2,14 +2,18 @@
  * windowChrome: the title bar row's colour (Settings' Window chrome color, src/chrome.ts) and the window's
  * corners.
  *
- * - The row starts in the platform's chrome colour, as window_platform reads it, with the text on it
- *   readable (WCAG's 4.5:1).
- * - A change of the platform's colour (`platform-chrome`, sent here as the app sends it) recolours the row
- *   at once while the setting is unset, and the pane bars keep Termpaper's palette.
- * - The setting recolours it at once, and holds against a platform change; System gives it back.
- * - The page rounds no corner on Windows (DWM rounds Windows 11's; Windows 10's are square). Where it
- *   rounds them (a radius mocked as Linux has it) the clip is on the page, and square while maximized
- *   (the maximized state mocked too: maximizing would activate the window).
+ * - The row starts in the platform's chrome colour as window_platform reads it (an active window's, or
+ *   an inactive one's: a test window has no focus), with the text on it readable (WCAG's 4.5:1).
+ * - A change of the platform's colours (`platform-chrome`, sent here as the app sends it) recolours the
+ *   row at once while the setting is unset, and the pane bars keep Termpaper's palette; the row takes the
+ *   inactive colour while the window is inactive and the active one while it is active (the focus mocked:
+ *   giving it the window would take it from the user).
+ * - The setting recolours it at once, active or not, and holds against a platform change; System gives it
+ *   back.
+ * - The page clips its corners exactly where window_platform gives a radius (Linux's desktops), never on
+ *   Windows (DWM rounds Windows 11's; Windows 10's are square). With a radius (mocked where there is none)
+ *   the clip is square while the window is maximized (mocked too: maximizing would activate the window).
+ *   The radius and the corners are as they were after.
  */
 import { emit } from '@tauri-apps/api/event';
 import { invoke } from '../../invoke';
@@ -17,7 +21,10 @@ import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, sleep, SETTLE } from '../app';
 import { getSettings, updateSetting } from '../../settings';
-import { contrast, MIN_TEXT_CONTRAST, parseHex, platformChrome, setWindowRadius, setWindowSquare, windowRadiusNow } from '../../chrome';
+import {
+  applyChrome, contrast, MIN_TEXT_CONTRAST, parseHex, platformChrome, setWindowActive, setWindowRadius, setWindowSquare, windowRadiusNow,
+} from '../../chrome';
+import type { PlatformChrome } from '../../chrome';
 
 /** `rgb(r, g, b)` (a computed colour) as `#rrggbb`. */
 function hexOf(computed: string): string {
@@ -26,62 +33,89 @@ function hexOf(computed: string): string {
 }
 
 const barColour = () => hexOf(getComputedStyle(document.getElementById('titlebar')!).backgroundColor);
+const bodyClip = () => getComputedStyle(document.body).clipPath;
+
+/** The active tab's text reads on it. */
+function tabReads(): number {
+  const tab = document.querySelector<HTMLElement>('.titlebar-tab.active')!;
+  return contrast(parseHex(hexOf(getComputedStyle(tab).color))!, parseHex(hexOf(getComputedStyle(tab).backgroundColor))!);
+}
 
 export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('windowChrome');
   const keep = { set: getSettings().windowChromeColor, platform: platformChrome() };
-  const sendPlatform = (colour: string) => emit('platform-chrome', colour);
+  const platform = await invoke<{ chrome: PlatformChrome; windowRadius: number }>('window_platform');
+  const radius = platform.windowRadius;
+  // Square now where the page rounds the window (it is maximized): so it is left.
+  const wasSquare = radius > 0 && windowRadiusNow() === 0;
+  const send = (colours: PlatformChrome) => emit('platform-chrome', colours);
+  const setActive = (on: boolean) => {
+    setWindowActive(on);
+    applyChrome(getSettings());
+  };
   try {
     await c.step('the row starts in the platform\'s colour, its text readable', async () => {
-      const platform = await invoke<{ chrome: string }>('window_platform');
-      c.note(`the platform's chrome colour: ${platform.chrome}`);
-      c.ok(/^#[0-9a-f]{6}$/.test(platform.chrome), `window_platform's chrome colour is ${platform.chrome}`);
+      c.note(`the platform's chrome colours: ${platform.chrome.active} active, ${platform.chrome.inactive} inactive; a corner radius of ${radius} px`);
+      c.ok(/^#[0-9a-f]{6}$/.test(platform.chrome.active) && /^#[0-9a-f]{6}$/.test(platform.chrome.inactive), `window_platform's chrome colours are ${JSON.stringify(platform.chrome)}`);
       if (getSettings().windowChromeColor !== undefined) updateSetting('windowChromeColor', undefined);
-      c.ok(barColour() === platform.chrome, `the title bar is ${barColour()}, not the platform's ${platform.chrome}`);
-      const tab = document.querySelector<HTMLElement>('.titlebar-tab.active')!;
-      const text = parseHex(hexOf(getComputedStyle(tab).color))!;
-      const back = parseHex(hexOf(getComputedStyle(tab).backgroundColor))!;
-      c.ok(contrast(text, back) >= MIN_TEXT_CONTRAST, `the active tab's text has ${contrast(text, back).toFixed(2)}:1 on it`);
+      const expected = document.hasFocus() ? platform.chrome.active : platform.chrome.inactive;
+      c.ok(barColour() === expected, `the title bar is ${barColour()}, not the platform's ${expected}`);
+      c.ok(tabReads() >= MIN_TEXT_CONTRAST, `the active tab's text has ${tabReads().toFixed(2)}:1 on it`);
     });
 
     await c.step('a platform change recolours the row at once, and the pane bars keep theirs', async () => {
       const header = document.querySelector<HTMLElement>('.pane-header');
       const headerWas = header ? getComputedStyle(header).backgroundColor : null;
-      await sendPlatform('#f3f3f3');
+      setActive(true);
+      await send({ active: '#f3f3f3', inactive: '#f3f3f3' });
       await until(() => barColour() === '#f3f3f3' || null, 'the title bar in the platform\'s new colour', 3000, 20);
-      const tab = document.querySelector<HTMLElement>('.titlebar-tab.active')!;
-      const text = parseHex(hexOf(getComputedStyle(tab).color))!;
-      c.ok(contrast(text, parseHex(hexOf(getComputedStyle(tab).backgroundColor))!) >= MIN_TEXT_CONTRAST, 'the active tab\'s text does not read on a light row');
+      c.ok(tabReads() >= MIN_TEXT_CONTRAST, 'the active tab\'s text does not read on a light row');
       if (header) c.ok(getComputedStyle(header).backgroundColor === headerWas, 'the pane bar took the chrome colour');
+    });
+
+    await c.step('an inactive window takes the platform\'s inactive colour, an active one the active', async () => {
+      await send({ active: '#0078d4', inactive: '#202020' });
+      await until(() => barColour() === '#0078d4' || null, 'the active window\'s accent', 3000, 20);
+      setActive(false);
+      c.ok(barColour() === '#202020', `inactive, the title bar is ${barColour()}, not the inactive colour`);
+      setActive(true);
+      c.ok(barColour() === '#0078d4', `active again, the title bar is ${barColour()}`);
     });
 
     await c.step('the setting recolours it, holds against the platform, and System gives it back', async () => {
       updateSetting('windowChromeColor', '#336699');
       c.ok(barColour() === '#336699', `the title bar is ${barColour()} after the setting`);
-      await sendPlatform('#202020');
+      setActive(false);
+      c.ok(barColour() === '#336699', `inactive, the set colour gave way to ${barColour()}`);
+      setActive(true);
+      await send({ active: '#202020', inactive: '#202020' });
       await sleep(SETTLE.nothingHappens);
       c.ok(barColour() === '#336699', `a platform change took the row from the setting (${barColour()})`);
       updateSetting('windowChromeColor', undefined);
       c.ok(barColour() === '#202020', `the title bar is ${barColour()}, not the platform's, after System`);
     });
 
-    await c.step('the page rounds no corner here, and squares those it rounds while maximized', async () => {
-      const body = () => getComputedStyle(document.body).clipPath;
-      c.ok(windowRadiusNow() === 0 && body() === 'none', `the page rounds the window by ${windowRadiusNow()} px (clip ${body()}): the system rounds Windows'`);
-      setWindowRadius(15);
-      c.ok(/round 15px/.test(body()), `with the desktop's 15 px the page's clip is ${body()}`);
-      setWindowSquare(true);
-      c.ok(body() === 'none', `maximized, the page's clip is ${body()}`);
+    await c.step('the page clips its corners where the platform gives a radius, square while maximized', async () => {
+      if (/^Win/.test(navigator.platform)) c.ok(radius === 0, `the page rounds a Windows window by ${radius} px: DWM rounds it`);
+      const rounded = radius > 0 && !wasSquare;
+      c.ok(rounded === /round/.test(bodyClip()), `a radius of ${radius} px${wasSquare ? ' (maximized)' : ''}, and the page's clip is ${bodyClip()}`);
+      const mocked = radius > 0 ? radius : 15;
+      setWindowRadius(mocked);
       setWindowSquare(false);
-      c.ok(/round 15px/.test(body()), `restored, the page's clip is ${body()}`);
-      c.ok(!(await invoke<boolean>('window_is_maximized')), 'the window is maximized');
+      c.ok(new RegExp(`round ${mocked}px`).test(bodyClip()), `with a ${mocked} px radius the page's clip is ${bodyClip()}`);
+      setWindowSquare(true);
+      c.ok(bodyClip() === 'none', `maximized, the page's clip is ${bodyClip()}`);
+      setWindowSquare(false);
+      c.ok(new RegExp(`round ${mocked}px`).test(bodyClip()), `restored, the page's clip is ${bodyClip()}`);
     });
   } finally {
-    setWindowSquare(false);
-    setWindowRadius(0);
-    await sendPlatform(keep.platform).catch(() => {});
-    await until(() => platformChrome() === keep.platform || null, 'the platform\'s colour back', 3000, 20).catch(() => {});
+    setWindowRadius(radius);
+    setWindowSquare(wasSquare);
+    setWindowActive(document.hasFocus());
+    await send(keep.platform).catch(() => {});
+    await until(() => platformChrome().active === keep.platform.active || null, 'the platform\'s colour back', 3000, 20).catch(() => {});
     if (getSettings().windowChromeColor !== keep.set) updateSetting('windowChromeColor', keep.set);
+    applyChrome(getSettings());
   }
   return c.result();
 }

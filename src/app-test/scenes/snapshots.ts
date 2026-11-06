@@ -39,7 +39,7 @@ import { nth } from '../../bounds';
 import { edgeBox } from '../../edge-split';
 import { warnWith } from '../../log';
 import { getSettings, updateSetting } from '../../settings';
-import { applyChrome, platformChrome, setPlatformChrome } from '../../chrome';
+import { applyChrome, pinPlatformChrome } from '../../chrome';
 
 type Folder = 'baseline' | 'current' | 'diff';
 
@@ -268,9 +268,10 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   const hideScrollbar = getSettings().hideScrollbar;
   updateSetting('hideScrollbar', false);
   // The title bar row in Windows 11's dark title bar colour, whatever the machine's theme and accent
-  // (chrome.ts), and not a colour of the user's: the scratch profile has none.
-  const chrome = { platform: platformChrome(), set: getSettings().windowChromeColor };
-  setPlatformChrome(SNAPSHOT_CHROME);
+  // (chrome.ts), pinned against the platform's changes during the run, and not a colour of the user's:
+  // the scratch profile has none.
+  const chrome = { set: getSettings().windowChromeColor };
+  pinPlatformChrome(SNAPSHOT_CHROME);
   if (chrome.set !== undefined) updateSetting('windowChromeColor', undefined);
   applyChrome(getSettings());
 
@@ -608,7 +609,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await hover(neutral).catch(() => {});
     pins.remove();
     updateSetting('hideScrollbar', hideScrollbar);
-    setPlatformChrome(chrome.platform);
+    pinPlatformChrome(null);
     updateSetting('windowChromeColor', chrome.set);
     closeEverything(ctx);
   }
