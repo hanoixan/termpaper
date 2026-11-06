@@ -794,20 +794,25 @@ pub fn forget(label: &str) {
     if let Some(rounded) = crate::session::lock(&ROUNDED).as_mut() {
         rounded.remove(label);
     }
+    if let Some(resizes) = crate::session::lock(&RESIZES).as_mut() {
+        resizes.remove(label);
+    }
 }
 
 /// macOS: rounds `window`'s content view (and so the web view in it) to AppKit's window radius, or squares
-/// it (`rounded` false: full screen), and gives the window the system's shadow, drawn again from the
-/// window's alpha (it is transparent and borderless: the shadow follows the rounded content);
+/// it (`rounded` false: full screen), and gives the window the system's shadow, drawn from the window's
+/// alpha (it is transparent and borderless: the shadow follows the rounded content, `refresh_shadow`);
 /// nothing where its corners are already so (a resize asks at each step). On the main thread.
 #[cfg(target_os = "macos")]
 pub fn round_corners(window: &tauri::WebviewWindow, rounded: bool) {
     use objc2::msg_send;
     use objc2::runtime::{AnyObject, Bool};
-    let was = crate::session::lock(&ROUNDED)
-        .get_or_insert_with(Default::default)
-        .insert(window.label().to_string(), rounded);
-    if was == Some(rounded) {
+    let label = window.label().to_string();
+    if crate::session::lock(&ROUNDED)
+        .as_ref()
+        .and_then(|r| r.get(&label))
+        == Some(&rounded)
+    {
         return;
     }
     let Ok(ns_window) = window.ns_window() else {
@@ -829,8 +834,68 @@ pub fn round_corners(window: &tauri::WebviewWindow, rounded: bool) {
         let _: () = msg_send![layer, setMasksToBounds: Bool::new(radius > 0.0)];
         // Built shadowless (tauri.conf.json, `open_window`): macOS's own windows have one.
         let _: () = msg_send![ns_window, setHasShadow: Bool::YES];
-        let _: () = msg_send![ns_window, invalidateShadow];
     }
+    // Recorded once applied: a window whose view was not there yet is rounded at its next call.
+    crate::session::lock(&ROUNDED)
+        .get_or_insert_with(Default::default)
+        .insert(label, rounded);
+    refresh_shadow(window);
+}
+
+/// macOS: the window's shadow drawn again from its alpha once its new shape is on screen: the layer's
+/// change is committed (`CATransaction flush`) and the shadow redrawn on the main loop's next turn, not in
+/// the turn that changed it (which would draw it from the shape before). A window gone meanwhile is left.
+#[cfg(target_os = "macos")]
+pub fn refresh_shadow(window: &tauri::WebviewWindow) {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    unsafe {
+        let _: () = msg_send![class!(CATransaction), flush];
+    }
+    let later = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        if let Ok(ns_window) = later.ns_window() {
+            let _: () = unsafe { msg_send![ns_window as *mut AnyObject, invalidateShadow] };
+        }
+    });
+}
+
+/// macOS: each window's latest resize, by label: the shadow is drawn again once the latest has settled.
+#[cfg(target_os = "macos")]
+static RESIZES: std::sync::Mutex<Option<std::collections::HashMap<String, u64>>> =
+    std::sync::Mutex::new(None);
+
+/// How long after a window's last resize (or its page's load) its shadow is drawn again: the steps of a
+/// live resize, the full-screen animation's end, the page's first paint have come by then.
+#[cfg(target_os = "macos")]
+const SHADOW_SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// macOS: the shadow drawn again (`refresh_shadow`) SHADOW_SETTLE after the last of a run of calls for
+/// `window`: at each resize, and when its page has loaded (a transparent window's shadow is its content's,
+/// which the first paint makes). Each call costs a timer, which only the last acts on.
+#[cfg(target_os = "macos")]
+pub fn refresh_shadow_when_settled(window: &tauri::WebviewWindow) {
+    let label = window.label().to_string();
+    let turn = {
+        let mut resizes = crate::session::lock(&RESIZES);
+        let turn = resizes
+            .get_or_insert_with(Default::default)
+            .entry(label.clone())
+            .or_insert(0);
+        *turn += 1;
+        *turn
+    };
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SHADOW_SETTLE).await;
+        let latest = crate::session::lock(&RESIZES)
+            .as_ref()
+            .and_then(|r| r.get(&label).copied());
+        if latest == Some(turn) {
+            let main = window.clone();
+            let _ = window.run_on_main_thread(move || refresh_shadow(&main));
+        }
+    });
 }
 
 #[cfg(test)]

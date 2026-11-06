@@ -1392,6 +1392,14 @@ pub fn run() {
                 capture::watch(webview);
                 crash::watch(webview);
             }
+            // macOS: a transparent window's shadow is drawn from its content, which its page paints.
+            #[cfg(target_os = "macos")]
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                use tauri::Manager;
+                if let Some(window) = webview.app_handle().get_webview_window(webview.label()) {
+                    chrome::refresh_shadow_when_settled(&window);
+                }
+            }
         })
         .on_window_event(|window, event| {
             // macOS: dark or light mode changed, and the window background's colour with it.
@@ -1406,6 +1414,8 @@ pub fn run() {
                 use tauri::Manager;
                 if let Some(webview) = window.get_webview_window(window.label()) {
                     chrome::round_corners(&webview, !mac_zoom::square(&webview));
+                    // Its shadow drawn again for its new size, once the resize has settled.
+                    chrome::refresh_shadow_when_settled(&webview);
                 }
             }
             if let tauri::WindowEvent::Destroyed = event {
