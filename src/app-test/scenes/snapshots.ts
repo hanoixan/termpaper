@@ -14,7 +14,8 @@
  * scale, its Windows build (cmd.exe's banner).
  *
  * Deterministic: a fixed window size, the shells' own output (cmd.exe at its prompt), no animation,
- * transition or text caret, and the activity glyphs (which show a checksum of the output) pinned; the
+ * transition or text caret, the title bar row's colour (the platform's otherwise: the machine's theme
+ * and accent) and the activity glyphs (which show a checksum of the output) pinned; the
  * mouse moves only where a hover is shot; menus and keys go to the app's own listeners as untrusted
  * events, so nothing takes the focus and no engine behaviour runs.
  */
@@ -38,6 +39,7 @@ import { nth } from '../../bounds';
 import { edgeBox } from '../../edge-split';
 import { warnWith } from '../../log';
 import { getSettings, updateSetting } from '../../settings';
+import { applyChrome, platformChrome, setPlatformChrome } from '../../chrome';
 
 type Folder = 'baseline' | 'current' | 'diff';
 
@@ -62,6 +64,9 @@ const PINS = `
 *, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }
 .tab-activity, .pane-header-activity { color: rgb(127, 127, 150) !important; }
 `;
+
+/** The platform's chrome colour the screenshots are taken in: Windows 11's dark title bar (chrome.rs). */
+const SNAPSHOT_CHROME = '#202020';
 
 /** What the activity glyphs show while pinned (they show a checksum of the pane's output, which varies). */
 const PINNED_GLYPH = '\u28ff';
@@ -262,6 +267,12 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   // The panes' scroll bars shown at rest, whatever the machine's own setting (scroll-bar.ts).
   const hideScrollbar = getSettings().hideScrollbar;
   updateSetting('hideScrollbar', false);
+  // The title bar row in Windows 11's dark title bar colour, whatever the machine's theme and accent
+  // (chrome.ts), and not a colour of the user's: the scratch profile has none.
+  const chrome = { platform: platformChrome(), set: getSettings().windowChromeColor };
+  setPlatformChrome(SNAPSHOT_CHROME);
+  if (chrome.set !== undefined) updateSetting('windowChromeColor', undefined);
+  applyChrome(getSettings());
 
   let shots = 0;
   let written = 0;
@@ -597,6 +608,8 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await hover(neutral).catch(() => {});
     pins.remove();
     updateSetting('hideScrollbar', hideScrollbar);
+    setPlatformChrome(chrome.platform);
+    updateSetting('windowChromeColor', chrome.set);
     closeEverything(ctx);
   }
   c.ok(missing.length === 0, `no baseline for ${missing.join(', ')} (take it with scripts/self-test.ps1 -UpdateSnapshots)`);
