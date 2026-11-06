@@ -409,15 +409,13 @@ export class SettingsPanel {
     const lbl = document.createElement('span');
     lbl.textContent = 'Window chrome color';
     lbl.className = 'settings-label settings-label-wide';
-    const hexLabel = document.createElement('span');
-    hexLabel.className = 'settings-mono';
-    this.labels[key] = hexLabel;
+    // Its value is the picker's title, not a label beside it: the row has the System button too.
     const input = document.createElement('input');
     input.type = 'color';
     input.className = 'settings-color';
     this.controls[key] = input;
     input.addEventListener('input', () => {
-      hexLabel.textContent = input.value;
+      input.title = input.value;
       this.onChanged(key, input.value);
     });
     const system = document.createElement('button');
@@ -425,7 +423,7 @@ export class SettingsPanel {
     system.className = 'settings-button settings-system';
     system.addEventListener('click', () => this.onChanged(key, undefined));
     this.systemButtons[key] = system;
-    row.append(lbl, hexLabel, input, system);
+    row.append(lbl, input, system);
     parent.appendChild(row);
   }
 
@@ -563,11 +561,12 @@ export class SettingsPanel {
     this.setColor('defaultTextColor', settings.defaultTextColor);
     // The chrome's: the platform's while unset, its System button dim; that button goes back to it once set.
     const chrome = this.controls.windowChromeColor;
-    const chromeLabel = this.labels.windowChromeColor;
     const chromeSystem = this.systemButtons.windowChromeColor;
     const chromeUnset = settings.windowChromeColor === undefined;
-    if (chrome) chrome.value = settings.windowChromeColor ?? platformChrome();
-    if (chromeLabel) chromeLabel.textContent = settings.windowChromeColor ?? platformChrome();
+    if (chrome) {
+      chrome.value = settings.windowChromeColor ?? platformChrome();
+      chrome.title = chrome.value;
+    }
     if (chromeSystem) {
       chromeSystem.textContent = 'System';
       chromeSystem.title = `The system's: ${platformChrome()}`;

@@ -120,7 +120,7 @@ describe('the Window chrome color setting', () => {
     const picker = row.querySelector<HTMLInputElement>('input[type="color"]')!;
     const system = row.querySelector<HTMLButtonElement>('button')!;
     expect(picker.value).toBe('#202020');
-    expect(row.querySelector('.settings-mono')!.textContent).toBe('#202020');
+    expect(picker.title).toBe('#202020');
     expect(system.disabled).toBe(true);
 
     picker.value = '#336699';
