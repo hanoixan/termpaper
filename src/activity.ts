@@ -1,8 +1,8 @@
 /**
  * A tab's or a pane bar's activity glyph: bright when output arrives, fading back over
- * half a minute. Its two colours are the palette's (--tp-activity-bright and
- * --tp-activity-idle in src/styles/tokens.css); the fade between them is
- * worked out a step every quarter second (tab-manager.ts, pane-header.ts).
+ * half a minute. A pane bar's two colours are the palette's (--tp-activity-bright and
+ * --tp-activity-idle in src/styles/tokens.css), a tab's the chrome's (chrome.ts); the
+ * fade between them is worked out a step every quarter second (tab-manager.ts, pane-header.ts).
  */
 
 type Rgb = [number, number, number];

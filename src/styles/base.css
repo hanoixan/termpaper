@@ -2,6 +2,9 @@
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body { height: 100%; background: transparent; overflow: hidden; }
+/* The window's corners, where the page rounds them (src/chrome.ts: the Linux desktop's radius, none while
+   maximized). A clip, so what is fixed over the page (the Settings panel, a dialog's overlay) is clipped too. */
+html.tp-rounded body { clip-path: inset(0 round var(--tp-window-radius)); }
 
 /* The panes' scroll bar is Termpaper's own (scroll-bar.ts): the viewport still scrolls, with none of its own. */
 .xterm-viewport { scrollbar-width: none; }

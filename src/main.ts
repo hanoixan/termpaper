@@ -25,6 +25,7 @@ import type { Terminal } from '@xterm/xterm';
 import { spawnTokenToRun } from './spawn-token';
 import { bandFollowsMaximized, scrollBarLook, setPlatformScrollBar, setWindowMaximized, watchScale } from './scroll-bar';
 import type { PlatformScrollBar } from './scroll-bar';
+import { applyChrome, roundsCorners, setPlatformChrome, setWindowRadius, setWindowSquare } from './chrome';
 
 /** How long after a window resize its maximized state is asked (once the resize has settled). */
 const MAXIMIZED_ASK_MS = 150;
@@ -74,14 +75,21 @@ async function main() {
 
   // What this window can do: Window opacity where it shows (not on a Linux desktop with no compositor),
   // and Linux's primary selection in the panes.
-  const platform = await invoke<{ windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean }>('window_platform').catch((e) => {
+  const platform = await invoke<{
+    windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean;
+    chrome?: string; windowRadius?: number;
+  }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
-    return { windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false };
+    return { windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, chrome: undefined, windowRadius: 0 };
   });
   setWindowOpacitySupported(platform.windowOpacity);
   setPrimarySelection(platform.primarySelection);
   // The panes' scroll bar as the platform's own, before the first pane (scroll-bar.ts).
   setPlatformScrollBar(platform.scrollbar);
+  // The platform's chrome colour, for the title bar row while Settings has none of its own, and the
+  // corners the page rounds (Linux; chrome.ts).
+  setPlatformChrome(platform.chrome);
+  setWindowRadius(platform.windowRadius);
   // TERMPAPER_NO_MINI_SPLIT=1: none, to tell the mini split's part in a stall (with TERMPAPER_TRACE_FRAMES).
   setMiniSplitOff(!!platform.noMiniSplit);
 
@@ -149,6 +157,7 @@ async function main() {
       leaf.protocol.setAlwaysAllow(settings.alwaysAllowContent);
     });
     tabManager.applyTabActivityVisibility(settings.showTabActivity);
+    tabManager.recolourActivity();
     tabManager.applyFocusSizes();
     settingsPanel.loadValues(settings);
   });
@@ -176,13 +185,24 @@ async function main() {
   // Window controls
   const win = getCurrentWindow();
 
-  // A maximized window has no resize band: its scroll bars go to the screen's edge (scroll-bar.ts). Asked
-  // once a resize has settled, where the platform has a band at all.
-  if (bandFollowsMaximized()) {
+  // The platform's chrome colour changed (its theme, its accent): the title bar row takes it, unless set.
+  await listen<string>('platform-chrome', (event) => {
+    setPlatformChrome(event.payload);
+    applyChrome(getSettings());
+    tabManager.recolourActivity();
+    settingsPanel.loadValues(getSettings());
+  });
+
+  // A maximized window has no resize band: its scroll bars go to the screen's edge (scroll-bar.ts); and no
+  // rounded corners (chrome.ts). Asked once a resize has settled, where the platform has either at all.
+  if (bandFollowsMaximized() || roundsCorners()) {
     let asking: ReturnType<typeof setTimeout> | null = null;
     const askMaximized = () => {
       invoke<boolean>('window_is_maximized')
-        .then((on) => { if (setWindowMaximized(on)) placeScrollBars(); })
+        .then((on) => {
+          const corners = setWindowSquare(on);
+          if (setWindowMaximized(on) || corners) placeScrollBars();
+        })
         .catch(warnWith('window', 'window_is_maximized failed:'));
     };
     askMaximized();

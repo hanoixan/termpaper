@@ -23,6 +23,7 @@
  */
 import type { Terminal } from '@xterm/xterm';
 import { timed } from './frame-trace';
+import { windowRadiusNow } from './chrome';
 
 /** The scroll bar width's range in Settings, in px. */
 export const MIN_WIDTH_PX = 2;
@@ -173,11 +174,13 @@ interface ScrollBarLook {
   width: number;
   hide: boolean;
   inset: number;
+  /** The window's corner radius, where the page rounds it (chrome.ts), else 0. */
+  corner: number;
 }
 
 export function scrollBarLook(settings: { hideScrollbar?: boolean; scrollbarWidth?: number }): ScrollBarLook {
   const width = typeof settings.scrollbarWidth === 'number' && Number.isFinite(settings.scrollbarWidth) ? settings.scrollbarWidth : platform.width;
-  return { width: clampWidth(width), hide: settings.hideScrollbar ?? platform.hide, inset: resizeInset() };
+  return { width: clampWidth(width), hide: settings.hideScrollbar ?? platform.hide, inset: resizeInset(), corner: windowRadiusNow() };
 }
 
 /**
@@ -185,21 +188,26 @@ export function scrollBarLook(settings: { hideScrollbar?: boolean; scrollbarWidt
  * - `right` and `bottom`: how far its right and bottom keep inside the host, out of the band `inset` px
  *   inside the window's edges (a host away from the window's edge keeps none);
  * - `edgeRight` and `edgeBottom`: how far the drawn thumb keeps inside the track besides, so that it is
- *   MIN_EDGE_INSET_PX from the window's edge at least, the track (the mouse's) running on to the edge.
+ *   MIN_EDGE_INSET_PX from the window's edge at least, the track (the mouse's) running on to the edge;
+ *   and, in a window whose corners are rounded by `corner` px (chrome.ts), so that a thumb within that of
+ *   the window's right edge ends above the corner's curve.
  * @internal Exported for its tests.
  */
 export function trackInsets(
   host: { right: number; bottom: number },
   win: { width: number; height: number },
   inset: number,
+  corner = 0,
 ): { right: number; bottom: number; edgeRight: number; edgeBottom: number } {
   const right = Math.max(0, Math.ceil(inset - (win.width - host.right)));
   const bottom = Math.max(0, Math.ceil(inset - (win.height - host.bottom)));
+  const fromRight = win.width - host.right + right;
+  const fromBottom = win.height - host.bottom + bottom;
   return {
     right,
     bottom,
-    edgeRight: Math.max(0, Math.ceil(MIN_EDGE_INSET_PX - (win.width - host.right + right))),
-    edgeBottom: Math.max(0, Math.ceil(MIN_EDGE_INSET_PX - (win.height - host.bottom + bottom))),
+    edgeRight: Math.max(0, Math.ceil(MIN_EDGE_INSET_PX - fromRight)),
+    edgeBottom: Math.max(0, Math.ceil(MIN_EDGE_INSET_PX - fromBottom), fromRight < corner ? Math.ceil(corner - fromBottom) : 0),
   };
 }
 
@@ -403,7 +411,7 @@ export class PaneScrollBar {
    * change reads no layout per pane (a font or padding change resizes the host, which places it again).
    */
   apply(look: ScrollBarLook): void {
-    const moved = look.width !== this.look.width || look.inset !== this.look.inset;
+    const moved = look.width !== this.look.width || look.inset !== this.look.inset || look.corner !== this.look.corner;
     this.look = look;
     this.state.setHides(look.hide);
     if (!moved) {
@@ -448,7 +456,7 @@ export class PaneScrollBar {
     this.placeDue = false;
     const host = this.terminal.element;
     if (!host) return;
-    const insets = trackInsets(host.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, this.look.inset);
+    const insets = trackInsets(host.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, this.look.inset, this.look.corner);
     const style = this.element.style;
     // The track runs on past the thumb to the window's edge where the thumb keeps off it.
     style.width = `${this.look.width + insets.edgeRight}px`;

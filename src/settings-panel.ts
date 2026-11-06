@@ -4,12 +4,13 @@ import { defaultSetting, onSettingsUnreadable, replaceUnreadableSettings, settin
 import { isDragging, wireSlider } from './slider';
 import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from './scroll-bar';
 import { fontStack } from './terminal';
+import { platformChrome } from './chrome';
 import { log, warnWith } from './log';
 
 /** The settings whose value is of type `T`. */
 type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
 /** The settings whose default is the platform's: absent from settings.json until set here. */
-type PlatformKey = 'hideScrollbar' | 'scrollbarWidth';
+type PlatformKey = 'hideScrollbar' | 'scrollbarWidth' | 'windowChromeColor';
 
 /** A setting changed in the panel: its key, and its new value. */
 type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => void;
@@ -101,12 +102,11 @@ export class SettingsPanel {
 
     this.addSeparator(body);
 
-    // Window opacity, where the window can be made see-through
-    if (platform.windowOpacity) {
-      this.addSlider(body, 'windowOpacity', 'Window opacity', 10, 100, 1, percent);
+    // The window: its opacity, where it can be made see-through, and its chrome's colour (the platform's until set here).
+    if (platform.windowOpacity) this.addSlider(body, 'windowOpacity', 'Window opacity', 10, 100, 1, percent);
+    this.addChromeColorPicker(body);
 
-      this.addSeparator(body);
-    }
+    this.addSeparator(body);
 
     this.addFontSelect(body);
     this.addSlider(body, 'fontSize', 'Font size', 8, 32, 1, px);
@@ -398,6 +398,37 @@ export class SettingsPanel {
     parent.appendChild(row);
   }
 
+  /**
+   * The title bar row's colour (`windowChromeColor`, src/chrome.ts): while it is not set the picker shows
+   * the platform's, its System button dim; once set, that button gives it the platform's back (unset).
+   */
+  private addChromeColorPicker(parent: HTMLElement): void {
+    const key = 'windowChromeColor';
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const lbl = document.createElement('span');
+    lbl.textContent = 'Window chrome color';
+    lbl.className = 'settings-label settings-label-wide';
+    const hexLabel = document.createElement('span');
+    hexLabel.className = 'settings-mono';
+    this.labels[key] = hexLabel;
+    const input = document.createElement('input');
+    input.type = 'color';
+    input.className = 'settings-color';
+    this.controls[key] = input;
+    input.addEventListener('input', () => {
+      hexLabel.textContent = input.value;
+      this.onChanged(key, input.value);
+    });
+    const system = document.createElement('button');
+    system.type = 'button';
+    system.className = 'settings-button settings-system';
+    system.addEventListener('click', () => this.onChanged(key, undefined));
+    this.systemButtons[key] = system;
+    row.append(lbl, hexLabel, input, system);
+    parent.appendChild(row);
+  }
+
   private addFilePicker(parent: HTMLElement, key: KeysOf<string>, label: string): void {
     const row = document.createElement('div');
     row.className = 'settings-block';
@@ -530,6 +561,18 @@ export class SettingsPanel {
     // Color pickers
     this.setColor('backgroundColor', settings.backgroundColor);
     this.setColor('defaultTextColor', settings.defaultTextColor);
+    // The chrome's: the platform's while unset, its System button dim; that button goes back to it once set.
+    const chrome = this.controls.windowChromeColor;
+    const chromeLabel = this.labels.windowChromeColor;
+    const chromeSystem = this.systemButtons.windowChromeColor;
+    const chromeUnset = settings.windowChromeColor === undefined;
+    if (chrome) chrome.value = settings.windowChromeColor ?? platformChrome();
+    if (chromeLabel) chromeLabel.textContent = settings.windowChromeColor ?? platformChrome();
+    if (chromeSystem) {
+      chromeSystem.textContent = 'System';
+      chromeSystem.title = `The system's: ${platformChrome()}`;
+      chromeSystem.disabled = chromeUnset;
+    }
 
     // Background image
     this.displayFilename(settings.backgroundImagePath);

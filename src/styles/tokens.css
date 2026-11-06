@@ -35,6 +35,17 @@
   --tp-content-button-border: rgba(205, 214, 244, 0.2);
   --tp-page-focus: rgba(137, 180, 250, 0.9);
   --tp-speaker: rgba(30, 30, 46, 0.85);
+  /* The chrome (the title bar row): its colour and what is worked out from it (src/chrome.ts sets them
+     from Settings' Window chrome color or the platform's; these are for a page before it does) */
+  --tp-chrome-bar: var(--tp-mantle);
+  --tp-chrome-tab: var(--tp-crust);
+  --tp-chrome-tab-active: var(--tp-base);
+  --tp-chrome-tab-hover: var(--tp-base);
+  --tp-chrome-button-hover: var(--tp-surface0);
+  --tp-chrome-text: var(--tp-text);
+  --tp-chrome-text-dim: var(--tp-overlay0);
+  --tp-chrome-text-hover: var(--tp-subtext1);
+  --tp-chrome-focus: var(--tp-faint);
   /* The selection cursor and a rectangle selection (selection-cursor.ts) */
   --tp-selection-cursor: yellow;
   --tp-selection-rect: rgba(255, 255, 0, 0.25);
@@ -48,4 +59,6 @@
   --tp-divider-width: 4px;
   /* An edge handle's width: how near a pane's edge the mouse is near it (NEAR_PX, tests/edge-split.test.ts). */
   --tp-edge-pull-width: 8px;
+  /* The window's corner radius, where the page rounds them (src/chrome.ts; Linux) */
+  --tp-window-radius: 0px;
 }

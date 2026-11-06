@@ -1,0 +1,233 @@
+/**
+ * The window's chrome, its title bar and tab strip, in the platform's colour, and the window's corners as
+ * the platform rounds them (src-tauri/src/chrome.rs).
+ *
+ * The colour is Settings' Window chrome color, or while that is not set the platform's own: Windows'
+ * title bar colour for its theme and accent, macOS's window background, the GTK theme's header bar or
+ * KDE's Header colour (`window_platform`, then each change the platform makes, `platform-chrome`). It
+ * colours the title bar row alone: the pane bars, dividers and the Settings panel keep Termpaper's
+ * palette. The tabs, their hover and the active tab are worked out from it, and the text and icons on it
+ * take a colour that reads on each (WCAG's contrast ratio, `MIN_TEXT_CONTRAST`), as the `--tp-chrome-*`
+ * tokens (src/styles/tokens.css).
+ *
+ * The corners: Windows 11 and macOS round the window themselves. On Linux the page rounds itself by the
+ * desktop's radius (`windowRadius` from window_platform), and is square while the window is maximized.
+ */
+import type { Settings } from './settings';
+
+type Rgb = [number, number, number];
+
+/**
+ * The least contrast ratio of text on the chrome: WCAG 2's for normal text (1.4.3, level AA).
+ * @internal Exported for its tests.
+ */
+export const MIN_TEXT_CONTRAST = 4.5;
+/** The least of a focus ring and the activity glyph: WCAG 2's for what is not text (1.4.11). */
+const MIN_MARK_CONTRAST = 3;
+
+/** The platform's chrome colour until window_platform says (and where it cannot): Windows 11's dark title bar. */
+const FALLBACK = '#202020';
+
+const WHITE: Rgb = [255, 255, 255];
+const BLACK: Rgb = [0, 0, 0];
+/** The activity glyph's bright colour, as the palette has it (--tp-activity-bright). */
+const ACTIVITY_BRIGHT: Rgb = [255, 255, 127];
+
+/**
+ * `#rrggbb` (or `#rgb`) as numbers, or null.
+ */
+export function parseHex(value: string): Rgb | null {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
+  if (!m) return null;
+  const hex = m[1]!.length === 3 ? [...m[1]!].map((c) => c + c).join('') : m[1]!;
+  return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
+}
+
+function toHex(rgb: Rgb): string {
+  return `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** `a` moved `t` of the way to `b`. */
+function mix(a: Rgb, b: Rgb, t: number): Rgb {
+  return a.map((c, i) => Math.round(c + (b[i]! - c) * t)) as Rgb;
+}
+
+/** WCAG 2's relative luminance. */
+function luminance(rgb: Rgb): number {
+  const [r, g, b] = rgb.map((c) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  }) as Rgb;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * WCAG 2's contrast ratio of two colours, 1 to 21.
+ * @internal Exported for its tests.
+ */
+export function contrast(a: Rgb, b: Rgb): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * The colour nearest `from` on its way to `to` that has `min` contrast with every one of `on`; `to` where
+ * none does.
+ */
+function reading(from: Rgb, to: Rgb, min: number, on: Rgb[]): Rgb {
+  const reads = (c: Rgb) => on.every((bg) => contrast(c, bg) >= min);
+  if (reads(from)) return from;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 16; i++) {
+    const t = (lo + hi) / 2;
+    if (reads(mix(from, to, t))) hi = t;
+    else lo = t;
+  }
+  return mix(from, to, hi);
+}
+
+/**
+ * `bar` moved `amount` toward `toward`, else, where text in `strong` would not read on that, the other way
+ * (black's way for white's, white's for black's), else `bar` itself.
+ */
+function shade(bar: Rgb, toward: Rgb, amount: number, strong: Rgb): Rgb {
+  const other = toward === WHITE ? BLACK : WHITE;
+  for (const c of [mix(bar, toward, amount), mix(bar, other, amount)]) {
+    if (contrast(c, strong) >= MIN_TEXT_CONTRAST) return c;
+  }
+  return bar;
+}
+
+/** The chrome's colours, each `#rrggbb`. */
+export interface ChromePalette {
+  /** The title bar row. */
+  bar: string;
+  /** A tab, and the active tab, and a tab under the mouse. */
+  tab: string;
+  tabActive: string;
+  tabHover: string;
+  /** A button under the mouse (new tab, new window, settings, the window buttons). */
+  buttonHover: string;
+  /** The active tab's text, and a hovered button's icon. */
+  text: string;
+  /** A tab's text, and the buttons' icons. */
+  textDim: string;
+  /** A tab's text under the mouse. */
+  textHover: string;
+  /** The ring of a tab or button with the keyboard (tab focus mode). */
+  focus: string;
+  /** A tab's activity glyph, just after output and faded (activity.ts). */
+  activityBright: string;
+  activityIdle: string;
+}
+
+/**
+ * The chrome's colours for a title bar of `colour` (`#rrggbb`; an unreadable one, the fallback's). Text is
+ * white where white reads on the bar, as on Windows' dark and accent title bars, else black; a tab is
+ * a little darker than the bar, the active tab lighter (the other way where the text would not read on
+ * it), and every text and icon colour has MIN_TEXT_CONTRAST on what it is drawn on.
+ * @internal Exported for its tests.
+ */
+export function chromePalette(colour: string): ChromePalette {
+  const bar = parseHex(colour) ?? parseHex(FALLBACK)!;
+  const strong = contrast(WHITE, bar) >= MIN_TEXT_CONTRAST ? WHITE : BLACK;
+  const dark = strong === WHITE;
+  const tab = shade(bar, BLACK, dark ? 0.25 : 0.05, strong);
+  const tabActive = shade(bar, WHITE, dark ? 0.08 : 0.6, strong);
+  const tabHover = mix(tab, tabActive, 0.6);
+  const buttonHover = shade(bar, strong, 0.12, strong);
+  const text = reading(mix(strong, bar, 0.1), strong, MIN_TEXT_CONTRAST, [tabActive, tabHover, buttonHover, bar]);
+  // As far toward the bar as it reads on the bar and on a tab.
+  const textDim = reading(bar, strong, MIN_TEXT_CONTRAST, [bar, tab]);
+  const textHover = reading(mix(textDim, text, 0.5), strong, MIN_TEXT_CONTRAST, [tabHover]);
+  const focus = reading(bar, strong, MIN_MARK_CONTRAST, [bar, tab, tabActive]);
+  const activityBright = reading(ACTIVITY_BRIGHT, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
+  return {
+    bar: toHex(bar), tab: toHex(tab), tabActive: toHex(tabActive), tabHover: toHex(tabHover), buttonHover: toHex(buttonHover),
+    text: toHex(text), textDim: toHex(textDim), textHover: toHex(textHover), focus: toHex(focus),
+    activityBright: toHex(activityBright), activityIdle: toHex(textDim),
+  };
+}
+
+/** The platform's chrome colour (window_platform, then `platform-chrome`). */
+let platform = FALLBACK;
+
+/** Take the platform's chrome colour; one that is not `#rrggbb` is not taken. */
+export function setPlatformChrome(colour: unknown): void {
+  if (typeof colour === 'string' && parseHex(colour)) platform = colour.toLowerCase();
+}
+
+export function platformChrome(): string {
+  return platform;
+}
+
+/**
+ * The chrome's colour: the setting's, else the platform's.
+ * @internal Exported for its tests.
+ */
+export function chromeColour(settings: Pick<Settings, 'windowChromeColor'>): string {
+  const set = settings.windowChromeColor;
+  return set !== undefined && parseHex(set) ? set : platform;
+}
+
+/** The palette in use (`applyChrome`): the activity glyphs fade in its colours. */
+let current: ChromePalette = chromePalette(FALLBACK);
+
+/** The tokens the palette sets, by its colours. */
+const TOKENS: Record<keyof ChromePalette, string> = {
+  bar: '--tp-chrome-bar', tab: '--tp-chrome-tab', tabActive: '--tp-chrome-tab-active', tabHover: '--tp-chrome-tab-hover',
+  buttonHover: '--tp-chrome-button-hover', text: '--tp-chrome-text', textDim: '--tp-chrome-text-dim',
+  textHover: '--tp-chrome-text-hover', focus: '--tp-chrome-focus', activityBright: '--tp-chrome-activity-bright',
+  activityIdle: '--tp-chrome-activity-idle',
+};
+
+/** Colour the chrome as `settings` have it: the `--tp-chrome-*` tokens, on the document's root. */
+export function applyChrome(settings: Pick<Settings, 'windowChromeColor'>, root: HTMLElement = document.documentElement): void {
+  current = chromePalette(chromeColour(settings));
+  for (const [key, token] of Object.entries(TOKENS) as [keyof ChromePalette, string][]) root.style.setProperty(token, current[key]);
+}
+
+/** The activity glyph's two colours on the tabs, as activity.ts takes them. */
+export function chromeActivityColours(): { bright: Rgb; idle: Rgb } {
+  return { bright: parseHex(current.activityBright)!, idle: parseHex(current.activityIdle)! };
+}
+
+/** The desktop's corner radius, which the page rounds the window by (Linux; 0 elsewhere), in CSS px. */
+let radius = 0;
+/** The window is maximized: square. */
+let square = false;
+
+/** Take the radius window_platform gives (absent, or not a length: none). */
+export function setWindowRadius(px: unknown): void {
+  radius = typeof px === 'number' && Number.isFinite(px) && px > 0 ? px : 0;
+  showCorners();
+}
+
+/** Whether the page rounds the window's corners at all: then its maximized state matters. */
+export function roundsCorners(): boolean {
+  return radius > 0;
+}
+
+/** Say whether the window is maximized; true if that changed its corners. */
+export function setWindowSquare(on: boolean): boolean {
+  if (on === square || radius === 0) {
+    square = on;
+    return false;
+  }
+  square = on;
+  showCorners();
+  return true;
+}
+
+/** The corners' radius now: 0 while square. */
+export function windowRadiusNow(): number {
+  return square ? 0 : radius;
+}
+
+/** The radius as `--tp-window-radius`, and `tp-rounded` on the root while there is one (base.css). */
+function showCorners(): void {
+  const root = document.documentElement;
+  root.style.setProperty('--tp-window-radius', `${windowRadiusNow()}px`);
+  root.classList.toggle('tp-rounded', windowRadiusNow() > 0);
+}

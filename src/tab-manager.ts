@@ -20,6 +20,7 @@ import type { TearOffPayload } from './tear-off';
 import type { PaneSession } from './failed-pane';
 import { TabFocusMode } from './tab-focus-mode';
 import { activityColour } from './activity';
+import { chromeActivityColours } from './chrome';
 import { log, errorKind, warnWith } from './log';
 import { BELL_ICON } from './icons';
 
@@ -427,7 +428,7 @@ export class TabManager {
         for (const byte of data) tab.activityXor ^= byte;
         tab.activityEl.textContent = String.fromCharCode(0x2800 + tab.activityXor);
         tab.lastActivityTime = performance.now();
-        const bright = activityColour(0).colour;
+        const bright = activityColour(0, chromeActivityColours()).colour;
         if (this.activityShown.get(tab.activityEl) !== bright) {
           this.activityShown.set(tab.activityEl, bright);
           tab.activityEl.style.color = bright;
@@ -976,7 +977,7 @@ export class TabManager {
       let anyActive = false;
       for (const [, tab] of this.tabs) {
         if (tab.lastActivityTime === 0) continue;
-        const { colour, fading } = activityColour(now - tab.lastActivityTime);
+        const { colour, fading } = activityColour(now - tab.lastActivityTime, chromeActivityColours());
         if (this.activityShown.get(tab.activityEl) !== colour) {
           this.activityShown.set(tab.activityEl, colour);
           tab.activityEl.style.color = colour;
@@ -990,6 +991,21 @@ export class TabManager {
       }
     };
     setTimeout(tick, ACTIVITY_STEP_MS);
+  }
+
+  /**
+   * The tabs' activity glyphs in the chrome's colours now (chrome.ts: they changed), at once: a glyph
+   * done fading keeps its colour until the next output otherwise.
+   */
+  recolourActivity(): void {
+    const now = performance.now();
+    for (const [, tab] of this.tabs) {
+      if (tab.lastActivityTime === 0) continue;
+      const { colour } = activityColour(now - tab.lastActivityTime, chromeActivityColours());
+      if (this.activityShown.get(tab.activityEl) === colour) continue;
+      this.activityShown.set(tab.activityEl, colour);
+      tab.activityEl.style.color = colour;
+    }
   }
 
   forEachTerminal(fn: (terminal: import('@xterm/xterm').Terminal, leaf: ViewLeaf) => void): void {

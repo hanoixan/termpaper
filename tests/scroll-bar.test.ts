@@ -15,8 +15,8 @@ describe('the scroll bar width', () => {
   it('is the platform\'s until set, clamped; hiding too', () => {
     setPlatformScrollBar({ width: 17, inset: 4.5, hide: true });
     expect(platformScrollBar()).toEqual({ width: 16, inset: 5, insetPerScale: null, hide: true });
-    expect(scrollBarLook({})).toEqual({ width: 16, hide: true, inset: 5 });
-    expect(scrollBarLook({ scrollbarWidth: 9, hideScrollbar: false })).toEqual({ width: 9, hide: false, inset: 5 });
+    expect(scrollBarLook({})).toEqual({ width: 16, hide: true, inset: 5, corner: 0 });
+    expect(scrollBarLook({ scrollbarWidth: 9, hideScrollbar: false })).toEqual({ width: 9, hide: false, inset: 5, corner: 0 });
     expect(scrollBarLook({ scrollbarWidth: 40 }).width).toBe(16);
     expect(document.documentElement.style.getPropertyValue('--tp-resize-inset')).toBe('5px');
   });
@@ -284,7 +284,7 @@ describe('a pane\'s scroll bar', () => {
       return this.classList.contains('xterm') ? 400 : 0;
     });
     fake = fakeTerminal(25, 75);
-    bar = new PaneScrollBar(fake.terminal as unknown as Terminal, { width: 12, hide: false, inset: 0 });
+    bar = new PaneScrollBar(fake.terminal as unknown as Terminal, { width: 12, hide: false, inset: 0, corner: 0 });
   });
   afterEach(() => {
     bar.dispose();
@@ -300,7 +300,7 @@ describe('a pane\'s scroll bar', () => {
     expect(bar.element.style.width).toBe('12px');
     expect(thumb().style.top).toBe('300px');
     expect(thumb().style.height).toBe('100px');
-    bar.apply({ width: 6, hide: false, inset: 0 });
+    bar.apply({ width: 6, hide: false, inset: 0, corner: 0 });
     expect(bar.element.style.width).toBe('6px');
   });
 
@@ -361,14 +361,14 @@ describe('a pane\'s scroll bar', () => {
     expect(fake.terminal.scrollPages).toHaveBeenLastCalledWith(-1);
     fake.active.viewportY = 0;
     // A look that moves nothing draws at the next frame.
-    bar.apply({ width: 12, hide: false, inset: 0 });
+    bar.apply({ width: 12, hide: false, inset: 0, corner: 0 });
     vi.advanceTimersByTime(0);
     bar.element.dispatchEvent(pointer('pointerdown', { clientY: 300, buttons: 1 }));
     expect(fake.terminal.scrollPages).toHaveBeenLastCalledWith(1);
   });
 
   it('hidden, shows while the view moves and fades after', () => {
-    bar.apply({ width: 12, hide: true, inset: 0 });
+    bar.apply({ width: 12, hide: true, inset: 0, corner: 0 });
     expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(false);
     fake.active.viewportY = 70;
     for (const fn of [...fake.listeners]) fn();
@@ -380,7 +380,7 @@ describe('a pane\'s scroll bar', () => {
   });
 
   it('hidden, shows while output scrolls a full scrollback, the view at the same line', () => {
-    bar.apply({ width: 12, hide: true, inset: 0 });
+    bar.apply({ width: 12, hide: true, inset: 0, corner: 0 });
     expect(bar.element.classList.contains('pane-scroll-bar-shown')).toBe(false);
     // Once a line at the bottom: taken once, at the frame's draw.
     for (let i = 0; i < 100; i++) for (const fn of [...fake.scrolls]) fn();
@@ -418,12 +418,12 @@ describe('a pane\'s scroll bar', () => {
 
   it('measures its place on a settings change only when its width or band changed', () => {
     const measured = vi.spyOn(fake.terminal.element, 'getBoundingClientRect');
-    bar.apply({ width: 12, hide: true, inset: 0 });
+    bar.apply({ width: 12, hide: true, inset: 0, corner: 0 });
     vi.advanceTimersByTime(0);
     expect(measured).not.toHaveBeenCalled();
-    bar.apply({ width: 12, hide: true, inset: 5 });
+    bar.apply({ width: 12, hide: true, inset: 5, corner: 0 });
     expect(measured).toHaveBeenCalledTimes(1);
-    bar.apply({ width: 8, hide: true, inset: 5 });
+    bar.apply({ width: 8, hide: true, inset: 5, corner: 0 });
     expect(measured).toHaveBeenCalledTimes(2);
   });
 
@@ -439,7 +439,7 @@ describe('a pane\'s scroll bar', () => {
     // The thumb runs 4 px short of the window's bottom too: 396 of the track's 400 px.
     const height = (396 * 25) / 100;
     expect(thumb().style.top).toBe(`${396 - height}px`);
-    bar.apply({ width: 12, hide: false, inset: 5 });
+    bar.apply({ width: 12, hide: false, inset: 5, corner: 0 });
     expect(bar.element.style.right).toBe('5px');
     expect(bar.element.style.width).toBe('12px');
     expect(bar.element.style.getPropertyValue('--pane-scroll-bar-edge')).toBe('0px');

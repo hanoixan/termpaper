@@ -3,6 +3,7 @@ import type { ITheme } from '@xterm/xterm';
 import { stableStringify } from './layout';
 import { type CaptureMethod, parseCaptureMethod } from './freeze/policy';
 import { describeError, log, warnWith } from './log';
+import { applyChrome, parseHex } from './chrome';
 
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
@@ -51,6 +52,11 @@ export interface Settings {
   hideScrollbar?: boolean;
   /** The panes' scroll bar width in px, 2 to 16. Absent (the default), the platform's, clamped to that range. */
   scrollbarWidth?: number;
+  /**
+   * The title bar row's colour, `#rrggbb` (src/chrome.ts). Absent (the default), the platform's own chrome
+   * colour, read at each start and followed as it changes.
+   */
+  windowChromeColor?: string;
 }
 
 const DEFAULTS: Readonly<Settings> = {
@@ -111,9 +117,10 @@ export function parseSettings(raw: string): Settings {
   }
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
-  const { hideScrollbar, scrollbarWidth } = parsed as Record<string, unknown>;
+  const { hideScrollbar, scrollbarWidth, windowChromeColor } = parsed as Record<string, unknown>;
   if (typeof hideScrollbar === 'boolean') merged.hideScrollbar = hideScrollbar;
   if (typeof scrollbarWidth === 'number' && Number.isFinite(scrollbarWidth)) merged.scrollbarWidth = scrollbarWidth;
+  if (typeof windowChromeColor === 'string' && parseHex(windowChromeColor)) merged.windowChromeColor = windowChromeColor.toLowerCase();
   return merged;
 }
 
@@ -231,6 +238,7 @@ export function setOnSettingsChanged(cb: (settings: Settings) => void): void {
 
 function applyAll(): void {
   applyWindowOpacity();
+  applyChrome(current);
   applyBackgroundColor();
   applyBackgroundImage();
   if (onSettingsChanged) onSettingsChanged(current);

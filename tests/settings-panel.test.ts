@@ -5,6 +5,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 import { SettingsPanel } from '../src/settings-panel';
 import { parseSettings } from '../src/settings';
 import { setPlatformScrollBar } from '../src/scroll-bar';
+import { setPlatformChrome } from '../src/chrome';
 
 const settings = () => parseSettings('{}');
 /** The nearest element around a setting's label that holds its control. */
@@ -106,5 +107,34 @@ describe('parseSettings', () => {
     expect(s.showTabActivity).toBe(true);
     expect(s.spawnBehavior).toBe('newTab');
     expect('unknown' in s).toBe(false);
+  });
+});
+
+describe('the Window chrome color setting', () => {
+  it('shows the platform\'s colour while unset, and goes back to it', () => {
+    setPlatformChrome('#202020');
+    const changed = vi.fn();
+    const panel = new SettingsPanel(changed);
+    panel.loadValues(settings());
+    const row = rowOf(panel, 'Window chrome color');
+    const picker = row.querySelector<HTMLInputElement>('input[type="color"]')!;
+    const system = row.querySelector<HTMLButtonElement>('button')!;
+    expect(picker.value).toBe('#202020');
+    expect(row.querySelector('.settings-mono')!.textContent).toBe('#202020');
+    expect(system.disabled).toBe(true);
+
+    picker.value = '#336699';
+    picker.dispatchEvent(new Event('input'));
+    expect(changed).toHaveBeenLastCalledWith('windowChromeColor', '#336699');
+    panel.loadValues({ ...settings(), windowChromeColor: '#336699' });
+    expect(system.disabled).toBe(false);
+    expect(system.title).toBe('The system\'s: #202020');
+    system.click();
+    expect(changed).toHaveBeenLastCalledWith('windowChromeColor', undefined);
+  });
+
+  it('is offered whether or not Window opacity is', () => {
+    const panel = new SettingsPanel(vi.fn(), { windowOpacity: false });
+    expect(panel.element.textContent).toContain('Window chrome color');
   });
 });

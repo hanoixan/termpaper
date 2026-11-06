@@ -1,13 +1,13 @@
 /* The title bar: tabs, the + and [+] buttons and their shell list, the shell picker, tooltips, window buttons, tab drags. */
 
-/* Custom title bar. A window button's width, which the settings button's gap matches too. */
+/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A window button's width, which the settings button's gap matches too. */
 #titlebar {
   --tp-window-button-width: 46px;
   display: flex;
   flex-direction: row;
   align-items: center;
   height: 36px;
-  background: var(--tp-mantle);
+  background: var(--tp-chrome-bar);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -27,8 +27,8 @@
   gap: 6px;
   padding: 0 12px;
   height: 100%;
-  background: var(--tp-crust);
-  color: var(--tp-overlay0);
+  background: var(--tp-chrome-tab);
+  color: var(--tp-chrome-text-dim);
   font-family: var(--tp-font-ui);
   font-size: 12px;
   cursor: pointer;
@@ -37,12 +37,12 @@
   white-space: nowrap;
   min-width: 80px;
   max-width: 180px;
-  border-right: 1px solid var(--tp-mantle);
+  border-right: 1px solid var(--tp-chrome-bar);
   transition: background 0.1s, color 0.1s;
 }
-.titlebar-tab:hover { background: var(--tp-base); color: var(--tp-subtext1); }
-.titlebar-tab.active { background: var(--tp-base); color: var(--tp-text); }
-.titlebar-tab.tab-focused { outline: 2px dotted var(--tp-faint); outline-offset: -2px; }
+.titlebar-tab:hover { background: var(--tp-chrome-tab-hover); color: var(--tp-chrome-text-hover); }
+.titlebar-tab.active { background: var(--tp-chrome-tab-active); color: var(--tp-chrome-text); }
+.titlebar-tab.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }
 
 .titlebar-tab .tab-close {
   display: flex;
@@ -53,7 +53,7 @@
   border-radius: 3px;
   border: none;
   background: transparent;
-  color: var(--tp-overlay0);
+  color: var(--tp-chrome-text-dim);
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
@@ -81,14 +81,14 @@
   border: none;
   border-radius: 4px;
   background: transparent;
-  color: var(--tp-overlay0);
+  color: var(--tp-chrome-text-dim);
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
 }
 #titlebar-new-window { margin-left: 0; }
 #titlebar-new-tab svg, #titlebar-new-window svg { width: 16px; height: 16px; }
-#titlebar-new-tab:hover, #titlebar-new-window:hover { background: var(--tp-surface0); color: var(--tp-text); }
-#titlebar-new-tab.tab-focused, #titlebar-new-window.tab-focused { outline: 2px dotted var(--tp-faint); outline-offset: -2px; }
+#titlebar-new-tab:hover, #titlebar-new-window:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
+#titlebar-new-tab.tab-focused, #titlebar-new-window.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }
 
 #titlebar-settings {
   display: flex;
@@ -100,11 +100,11 @@
   border: none;
   border-radius: 4px;
   background: transparent;
-  color: var(--tp-overlay0);
+  color: var(--tp-chrome-text-dim);
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
 }
-#titlebar-settings:hover { background: var(--tp-surface0); color: var(--tp-text); }
+#titlebar-settings:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
 #titlebar-settings svg { width: 16px; height: 16px; }
 /* The settings button sits one window button's width left of the window buttons; the gap drags the window. */
 #titlebar-settings-gap { flex: none; width: var(--tp-window-button-width); height: 100%; }
@@ -199,11 +199,11 @@
   height: 100%;
   border: none;
   background: transparent;
-  color: var(--tp-overlay0);
+  color: var(--tp-chrome-text-dim);
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
 }
-.titlebar-btn:hover { background: var(--tp-surface0); color: var(--tp-text); }
+.titlebar-btn:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
 .titlebar-btn.close:hover { background: var(--tp-close-red); color: var(--tp-text); }
 .titlebar-btn svg { width: 16px; height: 16px; }
 
