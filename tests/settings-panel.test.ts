@@ -112,7 +112,7 @@ describe('parseSettings', () => {
 
 describe('the Window chrome color setting', () => {
   it('shows the platform\'s colour while unset, and goes back to it', () => {
-    setPlatformChrome('#202020');
+    setPlatformChrome({ active: '#202020', inactive: '#202020' });
     const changed = vi.fn();
     const panel = new SettingsPanel(changed);
     panel.loadValues(settings());

@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 
 import {
-  applyChrome, chromeColour, chromePalette, contrast, MIN_TEXT_CONTRAST, parseHex, platformChrome, setPlatformChrome,
+  applyChrome, chromeColour, chromePalette, contrast, MIN_TEXT_CONTRAST, parseHex, pinPlatformChrome, platformChrome, setPlatformChrome,
+  setWindowActive,
   setWindowRadius, setWindowSquare, windowRadiusNow,
 } from '../src/chrome';
 import type { ChromePalette } from '../src/chrome';
@@ -34,7 +35,10 @@ describe('the chrome\'s palette', () => {
     }
     // The focus ring and the activity glyph, which are not text: WCAG's 3:1.
     for (const back of ['bar', 'tab'] as const) expect(ratio(p.focus, p[back])).toBeGreaterThanOrEqual(3);
-    for (const back of ['tab', 'tabActive'] as const) expect(ratio(p.activityBright, p[back])).toBeGreaterThanOrEqual(3);
+    for (const back of ['tab', 'tabActive'] as const) {
+      expect(ratio(p.activityBright, p[back])).toBeGreaterThanOrEqual(3);
+      expect(ratio(p.activityIdle, p[back])).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it('writes white on a dark or accent bar and black on a light one, as Windows does', () => {
@@ -60,26 +64,50 @@ describe('the chrome\'s palette', () => {
 
 describe('the chrome\'s colour', () => {
   it('is the setting\'s, else the platform\'s', () => {
-    setPlatformChrome('#F3F3F3');
-    expect(platformChrome()).toBe('#f3f3f3');
+    setPlatformChrome({ active: '#F3F3F3' });
+    expect(platformChrome()).toEqual({ active: '#f3f3f3', inactive: '#f3f3f3' });
     expect(chromeColour({})).toBe('#f3f3f3');
     expect(chromeColour({ windowChromeColor: '#123456' })).toBe('#123456');
-    // What is not a colour is not taken, from the platform or the setting.
-    setPlatformChrome('nonsense');
+    // What is not a colour is not taken, from the platform or the setting; nor three digits, which a
+    // colour picker cannot show.
+    setPlatformChrome({ active: 'nonsense' });
+    setPlatformChrome({ active: '#abc' });
+    setPlatformChrome('#123456');
     setPlatformChrome(undefined);
     expect(chromeColour({ windowChromeColor: 'blue' })).toBe('#f3f3f3');
+    expect(chromeColour({ windowChromeColor: '#abc' })).toBe('#f3f3f3');
+  });
+
+  it('is the platform\'s inactive colour while the window is inactive, and the setting\'s either way', () => {
+    setPlatformChrome({ active: '#0078d4', inactive: '#202020' });
+    setWindowActive(false);
+    expect(chromeColour({})).toBe('#202020');
+    expect(chromeColour({ windowChromeColor: '#123456' })).toBe('#123456');
+    setWindowActive(true);
+    expect(chromeColour({})).toBe('#0078d4');
+  });
+
+  it('holds a pinned colour against the platform\'s changes, and takes the last of them after', () => {
+    setPlatformChrome({ active: '#202020' });
+    pinPlatformChrome('#111111');
+    expect(chromeColour({})).toBe('#111111');
+    setPlatformChrome({ active: '#f3f3f3' });
+    expect(chromeColour({})).toBe('#111111');
+    pinPlatformChrome(null);
+    expect(chromeColour({})).toBe('#f3f3f3');
   });
 
   it('is stored only when set: settings.json without it has the platform\'s', () => {
     expect(parseSettings('{}').windowChromeColor).toBeUndefined();
     expect(parseSettings('{"windowChromeColor":"#ABCDEF"}').windowChromeColor).toBe('#abcdef');
     expect(parseSettings('{"windowChromeColor":"teal"}').windowChromeColor).toBeUndefined();
+    expect(parseSettings('{"windowChromeColor":"#abc"}').windowChromeColor).toBeUndefined();
     expect(parseSettings('{"windowChromeColor":7}').windowChromeColor).toBeUndefined();
   });
 
   it('colours the title bar row through its tokens, live', () => {
     const root = document.createElement('div');
-    setPlatformChrome('#202020');
+    setPlatformChrome({ active: '#202020', inactive: '#202020' });
     applyChrome({}, root);
     expect(root.style.getPropertyValue('--tp-chrome-bar')).toBe('#202020');
     applyChrome({ windowChromeColor: '#f3f3f3' }, root);

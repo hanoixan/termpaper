@@ -25,7 +25,7 @@ import type { Terminal } from '@xterm/xterm';
 import { spawnTokenToRun } from './spawn-token';
 import { bandFollowsMaximized, scrollBarLook, setPlatformScrollBar, setWindowMaximized, watchScale } from './scroll-bar';
 import type { PlatformScrollBar } from './scroll-bar';
-import { applyChrome, roundsCorners, setPlatformChrome, setWindowRadius, setWindowSquare } from './chrome';
+import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
 
 /** How long after a window resize its maximized state is asked (once the resize has settled). */
 const MAXIMIZED_ASK_MS = 150;
@@ -68,27 +68,32 @@ async function main() {
     log.warn('startup', 'Could not drop old torn-off tab state:', e);
   }
 
-  // Load settings before creating tabs
-  await loadSettings();
-  // Window audio (spec 4.4): mute per the setting, and hear when the window plays audio.
-  getWindowAudio().start(getSettings().windowAudioStartsMuted).catch((err) => log.warn('audio', 'Could not start watching the window\'s audio:', err));
-
   // What this window can do: Window opacity where it shows (not on a Linux desktop with no compositor),
-  // and Linux's primary selection in the panes.
-  const platform = await invoke<{
+  // and Linux's primary selection in the panes. Asked while the settings load: the title bar's colour
+  // needs both, and the window shows the row from the start.
+  const platformAsked = invoke<{
     windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean;
-    chrome?: string; windowRadius?: number;
+    chrome?: unknown; windowRadius?: number;
   }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
     return { windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, chrome: undefined, windowRadius: 0 };
   });
+  // Load settings before creating tabs
+  await loadSettings();
+  const platform = await platformAsked;
+  // The platform's chrome colours, for the title bar row while Settings has none of its own: at once, so
+  // the row never shows Termpaper's own colour first (chrome.ts).
+  setPlatformChrome(platform.chrome);
+  setWindowActive(document.hasFocus());
+  applyChrome(getSettings());
+  // Window audio (spec 4.4): mute per the setting, and hear when the window plays audio.
+  getWindowAudio().start(getSettings().windowAudioStartsMuted).catch((err) => log.warn('audio', 'Could not start watching the window\'s audio:', err));
+
   setWindowOpacitySupported(platform.windowOpacity);
   setPrimarySelection(platform.primarySelection);
   // The panes' scroll bar as the platform's own, before the first pane (scroll-bar.ts).
   setPlatformScrollBar(platform.scrollbar);
-  // The platform's chrome colour, for the title bar row while Settings has none of its own, and the
-  // corners the page rounds (Linux; chrome.ts).
-  setPlatformChrome(platform.chrome);
+  // The corners the page rounds (Linux; chrome.ts).
   setWindowRadius(platform.windowRadius);
   // TERMPAPER_NO_MINI_SPLIT=1: none, to tell the mini split's part in a stall (with TERMPAPER_TRACE_FRAMES).
   setMiniSplitOff(!!platform.noMiniSplit);
@@ -185,25 +190,33 @@ async function main() {
   // Window controls
   const win = getCurrentWindow();
 
-  // The platform's chrome colour changed (its theme, its accent): the title bar row takes it, unless set.
-  await listen<string>('platform-chrome', (event) => {
+  // The platform's chrome colours changed (its theme, its accent): the title bar row takes them, unless set.
+  await listen<unknown>('platform-chrome', (event) => {
     setPlatformChrome(event.payload);
     applyChrome(getSettings());
     tabManager.recolourActivity();
     settingsPanel.loadValues(getSettings());
   });
+  // An inactive window's row is in the platform's colour for one (Windows' accent, KDE's Inactive group).
+  win.onFocusChanged(({ payload: focused }) => {
+    setWindowActive(focused);
+    applyChrome(getSettings());
+    tabManager.recolourActivity();
+  }).catch(warnWith('window', 'Could not watch the window\'s focus:'));
 
-  // A maximized window has no resize band: its scroll bars go to the screen's edge (scroll-bar.ts); and no
-  // rounded corners (chrome.ts). Asked once a resize has settled, where the platform has either at all.
+  // A maximized window has no resize band: its scroll bars go to the screen's edge (scroll-bar.ts); and a
+  // maximized, full-screen or tiled one no rounded corners (chrome.ts). Asked once a resize has settled,
+  // where the platform has either at all.
   if (bandFollowsMaximized() || roundsCorners()) {
     let asking: ReturnType<typeof setTimeout> | null = null;
     const askMaximized = () => {
       invoke<boolean>('window_is_maximized')
-        .then((on) => {
-          const corners = setWindowSquare(on);
-          if (setWindowMaximized(on) || corners) placeScrollBars();
-        })
+        .then((on) => { if (setWindowMaximized(on)) placeScrollBars(); })
         .catch(warnWith('window', 'window_is_maximized failed:'));
+      if (!roundsCorners()) return;
+      invoke<boolean>('window_corners_square')
+        .then((on) => { if (setWindowSquare(on)) placeScrollBars(); })
+        .catch(warnWith('window', 'window_corners_square failed:'));
     };
     askMaximized();
     win.onResized(() => {

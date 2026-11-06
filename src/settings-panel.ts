@@ -564,12 +564,12 @@ export class SettingsPanel {
     const chromeSystem = this.systemButtons.windowChromeColor;
     const chromeUnset = settings.windowChromeColor === undefined;
     if (chrome) {
-      chrome.value = settings.windowChromeColor ?? platformChrome();
+      chrome.value = settings.windowChromeColor ?? platformChrome().active;
       chrome.title = chrome.value;
     }
     if (chromeSystem) {
       chromeSystem.textContent = 'System';
-      chromeSystem.title = `The system's: ${platformChrome()}`;
+      chromeSystem.title = `The system's: ${platformChrome().active}`;
       chromeSystem.disabled = chromeUnset;
     }
 

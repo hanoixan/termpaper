@@ -4,7 +4,8 @@
  *
  * The colour is Settings' Window chrome color, or while that is not set the platform's own: Windows'
  * title bar colour for its theme and accent, macOS's window background, the GTK theme's header bar or
- * KDE's Header colour (`window_platform`, then each change the platform makes, `platform-chrome`). It
+ * KDE's Header colour (`window_platform`, then each change the platform makes, `platform-chrome`), an
+ * inactive window's where the platform has one of its own (Windows' accent, KDE's Inactive group). It
  * colours the title bar row alone: the pane bars, dividers and the Settings panel keep Termpaper's
  * palette. The tabs, their hover and the active tab are worked out from it, and the text and icons on it
  * take a colour that reads on each (WCAG's contrast ratio, `MIN_TEXT_CONTRAST`), as the `--tp-chrome-*`
@@ -34,13 +35,12 @@ const BLACK: Rgb = [0, 0, 0];
 const ACTIVITY_BRIGHT: Rgb = [255, 255, 127];
 
 /**
- * `#rrggbb` (or `#rgb`) as numbers, or null.
+ * `#rrggbb` as numbers, or null. Six digits only: a colour picker shows no other.
  */
 export function parseHex(value: string): Rgb | null {
-  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
+  const m = /^#([0-9a-f]{6})$/i.exec(value.trim());
   if (!m) return null;
-  const hex = m[1]!.length === 3 ? [...m[1]!].map((c) => c + c).join('') : m[1]!;
-  return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
+  return [0, 2, 4].map((i) => parseInt(m[1]!.slice(i, i + 2), 16)) as Rgb;
 }
 
 function toHex(rgb: Rgb): string {
@@ -143,32 +143,81 @@ export function chromePalette(colour: string): ChromePalette {
   const textHover = reading(mix(textDim, text, 0.5), strong, MIN_TEXT_CONTRAST, [tabHover]);
   const focus = reading(bar, strong, MIN_MARK_CONTRAST, [bar, tab, tabActive]);
   const activityBright = reading(ACTIVITY_BRIGHT, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
+  // A tab's text colour, but on the active tab too.
+  const activityIdle = reading(textDim, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
   return {
     bar: toHex(bar), tab: toHex(tab), tabActive: toHex(tabActive), tabHover: toHex(tabHover), buttonHover: toHex(buttonHover),
     text: toHex(text), textDim: toHex(textDim), textHover: toHex(textHover), focus: toHex(focus),
-    activityBright: toHex(activityBright), activityIdle: toHex(textDim),
+    activityBright: toHex(activityBright), activityIdle: toHex(activityIdle),
   };
 }
 
-/** The platform's chrome colour (window_platform, then `platform-chrome`). */
-let platform = FALLBACK;
-
-/** Take the platform's chrome colour; one that is not `#rrggbb` is not taken. */
-export function setPlatformChrome(colour: unknown): void {
-  if (typeof colour === 'string' && parseHex(colour)) platform = colour.toLowerCase();
+/** The platform's chrome colours: an active window's title bar, and an inactive one's. */
+export interface PlatformChrome {
+  active: string;
+  inactive: string;
 }
 
-export function platformChrome(): string {
-  return platform;
+/** The platform's chrome colours (window_platform, then `platform-chrome`). */
+let platform: PlatformChrome = { active: FALLBACK, inactive: FALLBACK };
+/**
+ * The platform's colours while the snapshots pin theirs (`pinPlatformChrome`): the platform's changes go
+ * here meanwhile, and are in use again once the pin is off. Null while nothing is pinned.
+ */
+let held: PlatformChrome | null = null;
+/** The window is the active one (it has the focus): its chrome is in the active colour. */
+let windowActive = true;
+
+/** `colour` lower case where it is `#rrggbb`, else null. */
+function hexOrNull(colour: unknown): string | null {
+  return typeof colour === 'string' && parseHex(colour) ? colour.trim().toLowerCase() : null;
 }
 
 /**
- * The chrome's colour: the setting's, else the platform's.
+ * Take the platform's chrome colours, `{ active, inactive }` (an inactive one missing, the active one's);
+ * what is not `#rrggbb` is not taken. While the colour is pinned they wait for the pin to come off.
+ */
+export function setPlatformChrome(colours: unknown): void {
+  if (!colours || typeof colours !== 'object') return;
+  const { active, inactive } = colours as Record<string, unknown>;
+  const a = hexOrNull(active);
+  if (a === null) return;
+  const taken = { active: a, inactive: hexOrNull(inactive) ?? a };
+  if (held !== null) held = taken;
+  else platform = taken;
+}
+
+export function platformChrome(): PlatformChrome {
+  return { ...platform };
+}
+
+/**
+ * Hold the platform's colour at `colour`, active and inactive alike, whatever the platform says until the
+ * pin comes off (null: the platform's colours again). For the snapshots, whose shots it must not change.
+ */
+export function pinPlatformChrome(colour: string | null): void {
+  if (colour === null) {
+    if (held !== null) platform = held;
+    held = null;
+    return;
+  }
+  held ??= platform;
+  platform = { active: colour, inactive: colour };
+}
+
+/** Say whether the window is the active one (its focus): its chrome takes the platform's colour for it. */
+export function setWindowActive(on: boolean): void {
+  windowActive = on;
+}
+
+/**
+ * The chrome's colour: the setting's, else the platform's for the window active or not.
  * @internal Exported for its tests.
  */
 export function chromeColour(settings: Pick<Settings, 'windowChromeColor'>): string {
   const set = settings.windowChromeColor;
-  return set !== undefined && parseHex(set) ? set : platform;
+  if (set !== undefined && parseHex(set)) return set;
+  return windowActive ? platform.active : platform.inactive;
 }
 
 /** The palette in use (`applyChrome`): the activity glyphs fade in its colours. */
