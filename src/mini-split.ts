@@ -2,6 +2,7 @@ import { Terminal } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
 import { applyViewportBackgrounds, getSettings } from './settings';
 import { timed, traceTerminal } from './frame-trace';
+import { copySelection } from './clipboard';
 
 /** TERMPAPER_NO_MINI_SPLIT=1 (window_platform): no mini split, whatever the setting, to tell its part in a stall. */
 let off = false;
@@ -45,6 +46,9 @@ export function miniSplitPageKey(e: Pick<KeyboardEvent, 'type' | 'key' | 'shiftK
 /** What the mini split needs of its renderer (pane-renderer.ts's PaneRenderer). */
 interface MiniSplitRenderer {
   setTransparentBackground(on: boolean): void;
+  /** Its tab is hidden: give the context back; shown: take one again (PaneRenderer's). */
+  release?(): void;
+  restore?(): void;
   /** webgl, dom and the rest (PaneRenderer's mode), for the frame-timing log. */
   readonly mode: string;
 }
@@ -89,6 +93,12 @@ export class MiniSplit {
   private inner: HTMLElement | null = null;
   private shownRows = 0;
   private renderer: MiniSplitRenderer | null = null;
+  /** The pane's rendering is held: a full-screen program runs from the strip. */
+  private held = false;
+  /** Over the held view: takes the mouse, which would act on the program's hidden screen. */
+  private cover: HTMLElement | null = null;
+  /** Opening it again after a resize closed it, whatever the pane's buffer. */
+  private reopening = false;
   private disposables: { dispose(): void }[] = [];
 
   constructor(
@@ -101,7 +111,13 @@ export class MiniSplit {
       main.onScroll(() => this.update()),
       // A full-screen program started or ended while the strip is open (the view above is held).
       main.buffer.onBufferChange(() => this.update()),
-      main.onResize(() => { if (this.term) { this.close(); this.update(); } }),
+      main.onResize(() => {
+        if (!this.term) return;
+        this.close();
+        this.reopening = true;
+        this.update();
+        this.reopening = false;
+      }),
     );
     // The pane's terminal never has the keyboard while the strip is open.
     const onMainFocus = () => { if (this.term) this.term.focus(); };
@@ -120,6 +136,26 @@ export class MiniSplit {
   /** The strip's renderer's mode while it is open, null without one (xterm's DOM renderer). */
   get rendererMode(): string | null {
     return this.renderer?.mode ?? null;
+  }
+
+  /** Whether the pane's rendering is held for a full-screen program run from the strip. */
+  get holding(): boolean {
+    return this.held;
+  }
+
+  /** The pane's tab is hidden: the strip gives its WebGL context back. */
+  release(): void {
+    this.renderer?.release?.();
+  }
+
+  /** The pane's tab is shown again. */
+  restore(): void {
+    this.renderer?.restore?.();
+  }
+
+  /** Copies the strip's own selection (made in its rows), then clears it; whether there was one. */
+  copySelection(): boolean {
+    return !!this.term?.hasSelection() && copySelection(null, this.term);
   }
 
   /** The strip's terminal while it is open (frame-trace.ts times its renders). */
@@ -147,10 +183,38 @@ export class MiniSplit {
     const normal = this.main.buffer.normal;
     const wanted = wantsMiniSplit(normal.viewportY, normal.baseY, rows);
     if (this.term && (!wanted || rows !== this.shownRows)) this.close();
-    if (wanted && !this.term) this.open(rows);
+    // It opens from the normal buffer only (a program already on the alternate screen keeps the pane),
+    // and stays open across a switch to the alternate screen, and across a resize there.
+    const fromNormal = this.main.buffer.active.type === 'normal' || this.reopening;
+    if (wanted && !this.term && fromNormal) this.open(rows);
     // While a full-screen program runs from the strip, the pane above keeps showing the scrolled-back
     // view (its last frame): the pane's terminal is on the program's screen, which the strip shows.
-    this.main.holdRendering(!!this.term && this.main.buffer.active.type === 'alternate');
+    this.setHeld(!!this.term && this.main.buffer.active.type === 'alternate');
+  }
+
+  /** Hold the pane's view or let it go, with the cover that keeps the mouse off the program's screen. */
+  private setHeld(on: boolean): void {
+    if (on === this.held) return;
+    this.held = on;
+    this.main.holdRendering(on);
+    if (on) {
+      const cover = document.createElement('div');
+      cover.className = 'mini-split-held';
+      const swallow = (e: Event) => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      for (const type of ['mousedown', 'mouseup', 'mousemove', 'click', 'dblclick', 'auxclick', 'contextmenu'] as const) {
+        cover.addEventListener(type, swallow);
+      }
+      cover.addEventListener('wheel', swallow, { passive: false });
+      this.host.appendChild(cover);
+      this.cover = cover;
+      this.place();
+    } else {
+      this.cover?.remove();
+      this.cover = null;
+    }
   }
 
   /** Output the pane's terminal was given. */
@@ -180,7 +244,7 @@ export class MiniSplit {
     if (!this.term) return;
     const hadFocus = this.hasFocus();
     this.main.options.scrollOnUserInput = true;
-    this.main.holdRendering(false);
+    this.setHeld(false);
     this.term.dispose();
     this.box?.remove();
     this.term = null;
@@ -257,7 +321,12 @@ export class MiniSplit {
     this.main.options.scrollOnUserInput = false;
     if (hadFocus) term.focus();
     this.place();
-    timed('miniFill', () => term.write(this.serializer.serialize({ scrollback: 0 }), () => this.place()));
+    timed('miniFill', () => term.write(this.serializer.serialize({ scrollback: 0 }), () => {
+      this.place();
+      // The pane's terminal told a program reading focus (ESC[?1004h) it lost it as the strip took the
+      // keyboard; the strip's own report could not, its modes coming with this fill. It has it now.
+      if (this.hasFocus() && term.modes.sendFocusMode) this.hooks.input('\x1b[I');
+    }));
   }
 
   /** Lay the strip over the pane's bottom rows and show the rows that end at the cursor. */

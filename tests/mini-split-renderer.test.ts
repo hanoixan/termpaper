@@ -99,6 +99,133 @@ describe('MiniSplit and a full-screen program', () => {
   });
 });
 
+describe('MiniSplit while a full-screen program runs from it', () => {
+  const both = async (main: Terminal, mini: MiniSplit, d: string) => {
+    mini.write(new TextEncoder().encode(d));
+    await write(main, d);
+  };
+  /** The pane scrolled back with the strip open and a program on the alternate screen. */
+  async function held(hooks: Partial<ConstructorParameters<typeof MiniSplit>[3]> = {}) {
+    const p = await pane(hooks);
+    p.main.focus();
+    p.main.scrollLines(-5);
+    p.mini.update();
+    await both(p.main, p.mini, '\x1b[?1049h\x1b[Hfull screen');
+    return p;
+  }
+
+  it('covers the held view: a press, drag and wheel there reach neither the program nor a selection', async () => {
+    const { main, mini, host, done } = await held();
+    expect(mini.holding).toBe(true);
+    const cover = host.querySelector<HTMLElement>('.mini-split-held')!;
+    expect(cover).not.toBeNull();
+    const sent: string[] = [];
+    main.onData((d) => sent.push(d));
+    const at = { clientX: 5, clientY: 5, bubbles: true, cancelable: true };
+    for (const type of ['mousedown', 'mousemove', 'mouseup'] as const) {
+      const e = new MouseEvent(type, at);
+      cover.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(true);
+    }
+    const wheel = new WheelEvent('wheel', { ...at, deltaY: -100 });
+    cover.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(sent).toEqual([]);
+    expect(main.hasSelection()).toBe(false);
+    await both(main, mini, '\x1b[?1049l');
+    expect(mini.holding).toBe(false);
+    expect(host.querySelector('.mini-split-held')).toBeNull();
+    done();
+  });
+
+  it('stays open and held across a resize on the program\'s screen', async () => {
+    const { main, mini, done } = await held();
+    main.resize(main.cols + 2, main.rows);
+    expect(mini.isOpen).toBe(true);
+    expect(mini.holding).toBe(true);
+    done();
+  });
+
+  it('does not open over a program that was already on the alternate screen', async () => {
+    const { main, mini, done } = await pane();
+    setMiniSplitOff(true);
+    main.scrollLines(-5);
+    mini.update();
+    await write(main, '\x1b[?1049h\x1b[Hstarted on its own');
+    setMiniSplitOff(false);
+    mini.update();
+    expect(mini.isOpen).toBe(false);
+    expect(mini.holding).toBe(false);
+    done();
+  });
+
+  it('gives the strip\'s WebGL context back with its tab, and takes one again', async () => {
+    const release = vi.fn();
+    const restore = vi.fn();
+    const { main, mini, done } = await pane({ renderer: () => ({ setTransparentBackground: () => {}, mode: 'webgl', release, restore }) });
+    main.scrollLines(-5);
+    mini.update();
+    mini.release();
+    mini.restore();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(restore).toHaveBeenCalledTimes(1);
+    done();
+  });
+});
+
+describe('MiniSplit and a program reading focus (ESC[?1004h)', () => {
+  it('tells it the focus is back once the strip has it', async () => {
+    const { main, mini, typed, done } = await pane();
+    await write(main, '\x1b[?1004h');
+    main.focus();
+    main.scrollLines(-5);
+    mini.update();
+    expect(mini.hasFocus()).toBe(true);
+    await vi.waitFor(() => expect(typed).toContain('\x1b[I'));
+    done();
+  });
+});
+
+describe('MiniSplit copy', () => {
+  it('Ctrl+C\'s copy takes a selection made in the strip\'s own rows', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { main, mini, done } = await pane();
+    main.scrollLines(-5);
+    mini.update();
+    await vi.waitFor(() => expect(mini.terminal!.buffer.active.getLine(0)?.translateToString(true)).toMatch(/line/));
+    expect(mini.copySelection()).toBe(false);
+    mini.terminal!.select(0, 0, 4);
+    expect(mini.copySelection()).toBe(true);
+    expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^line$/));
+    expect(mini.terminal!.hasSelection()).toBe(false);
+    done();
+  });
+});
+
+describe('xterm (vendored): a held DOM-rendered view across a buffer switch (PATCHES.md 23)', () => {
+  it('keeps its rows: the switch\'s clear waits for the next real render', async () => {
+    // Renders in jsdom: animation frames as timers.
+    const raf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 0) as unknown as number;
+    try {
+      const { main, host, done } = await pane();
+      const rows = () => host.querySelector('.xterm-rows')?.textContent ?? '';
+      await vi.waitFor(() => expect(rows()).toMatch(/line 29/));
+      main.holdRendering(true);
+      await write(main, '\x1b[?1049h\x1b[Hfull screen');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(rows()).toMatch(/line 29/);
+      expect(rows()).not.toMatch(/full screen/);
+      main.holdRendering(false);
+      await vi.waitFor(() => expect(rows()).toMatch(/full screen/));
+      done();
+    } finally {
+      window.requestAnimationFrame = raf;
+    }
+  });
+});
+
 describe('xterm (vendored): a scrolled-back view and the alternate screen', () => {
   it('keeps the normal buffer scrolled back through a scroll on the alternate screen (PATCHES.md 22)', async () => {
     const { main, done } = await pane();

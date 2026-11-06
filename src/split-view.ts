@@ -998,11 +998,6 @@ export class SplitViewTree {
   // -------------------------------------------------------------------------
 
   /**
-   * A key typed in a pane's mini split. Alt+Up goes back to the pane, Escape
-   * closes the strip and scrolls the pane to the bottom; other Alt keys work
-   * as they do in the pane. Returns true when the key must not reach the shell.
-   */
-  /**
    * A key in the mini split, which has the pane's keyboard while the pane is scrolled back: true when
    * it was handled here and goes no further. Everything else is typed to the shell.
    */
@@ -1016,6 +1011,8 @@ export class SplitViewTree {
     // Ctrl+C copies the scrolled view's selection, as it does in the pane; with none it goes to the shell.
     if (event.type === 'keydown' && event.ctrlKey && event.key === 'c' && !event.shiftKey && !event.altKey) {
       if (copySelection(leaf.selectionCursor.getRectText(), leaf.terminal)) return true;
+      // Else a selection made in the strip's own rows, as the pane at the bottom copies its own.
+      if (leaf.miniSplit.copySelection()) return true;
     }
     // The selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
     if (!event.altKey && !leaf.selectionCursor.active) return false;
@@ -1217,8 +1214,9 @@ export class SplitViewTree {
       // Clipboard actions
       menu.item('Copy', () => {
         const rectText = leaf.selectionCursor.getRectText();
-        // A selection of blank cells (no text) copies nothing from here.
+        // A selection of blank cells (no text) copies nothing from here; with none, the mini split's own.
         if (rectText !== null || leaf.terminal.getSelection()) copySelection(rectText, leaf.terminal);
+        else leaf.miniSplit.copySelection();
       });
       menu.item('Paste', () => {
         navigator.clipboard.readText().then((text) => {

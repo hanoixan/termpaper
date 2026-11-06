@@ -873,15 +873,24 @@ export class TabManager {
     for (const [, t] of this.tabs) {
       t.container.style.display = 'none';
       t.tabElement.classList.remove('active');
-      // A hidden tab's panes give their WebGL contexts back (the webview keeps about 16).
-      if (t !== tab) for (const leaf of t.viewTree.getAllLeaves()) leaf.renderer.release();
+      // A hidden tab's panes give their WebGL contexts back (the webview keeps about 16), and their mini
+      // splits too; a pane whose view a mini split holds keeps its own, which still shows that view.
+      if (t !== tab) {
+        for (const leaf of t.viewTree.getAllLeaves()) {
+          if (!leaf.miniSplit.holding) leaf.renderer.release();
+          leaf.miniSplit.release();
+        }
+      }
     }
 
     tab.container.style.display = 'flex';
     tab.tabElement.classList.add('active');
     this.activeTabId = tabId;
     // Shown again: new contexts, their canvas textures uploaded again.
-    for (const leaf of tab.viewTree.getAllLeaves()) leaf.renderer.restore();
+    for (const leaf of tab.viewTree.getAllLeaves()) {
+      leaf.renderer.restore();
+      leaf.miniSplit.restore();
+    }
     // Pages of a tab hidden now left the screen now, and those of the tab shown reached it (RFC 3.8).
     for (const [, t] of this.tabs) for (const leaf of t.viewTree.getAllLeaves()) leaf.protocol.pages.refresh();
 

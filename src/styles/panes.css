@@ -109,6 +109,13 @@
   overflow: hidden;
   box-shadow: 0 -2px 0 var(--tp-blue);
 }
+/* Over a scrolled-back pane's held view while a full-screen program runs from its mini split: the mouse
+   there would reach the program's hidden screen (mini-split.ts). */
+.mini-split-held {
+  position: absolute;
+  z-index: 19;
+  cursor: default;
+}
 .mini-split-inner {
   position: absolute;
   left: 0;

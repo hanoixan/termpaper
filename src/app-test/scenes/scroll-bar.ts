@@ -27,7 +27,7 @@ import type { SceneResult } from '../../harness/runner';
 import { cdp, emulateFocus } from '../../harness/input';
 import type { Point } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, examples, sleep, writeFile } from '../app';
+import { Checks, Ctx, examples, newTab, sleep, writeFile } from '../app';
 import { nth } from '../../bounds';
 import { getSettings, updateSetting } from '../../settings';
 import { LEAVE_MS, MIN_EDGE_INSET_PX, platformScrollBar, SCROLL_LINGER_MS } from '../../scroll-bar';
@@ -236,6 +236,14 @@ sys.stdout.flush()
       c.ok(leaf.terminal.buffer.normal.viewportY === y, `the scrolled view moved from line ${y} to ${leaf.terminal.buffer.normal.viewportY} as the program started`);
       const held = pixelsDiffering(viewBefore, await upperRows(leaf.container, leaf.terminal.rows));
       c.ok(held.count === 0, `the view above the strip changed as the program started: ${held.count} pixels ${held.where}`);
+      // Another tab shown and this one shown again: the held view is still there.
+      const thisTab = ctx.tm.activeTab!;
+      await newTab(ctx);
+      ctx.tm.switchTab(thisTab);
+      await sleep(500);
+      const shownAgain = pixelsDiffering(viewBefore, await upperRows(leaf.container, leaf.terminal.rows));
+      c.ok(shownAgain.count === 0, `the held view changed after a tab switch: ${shownAgain.count} pixels ${shownAgain.where}`);
+      await until(() => leaf.miniSplit.hasFocus() || null, 'the mini split to have the keyboard after the tab switch', 2000, 10);
       await w.input.key('Enter');
       await until(() => buffer().type === 'normal' || null, 'the program to leave the alternate screen', 10000, 20);
       await w.prompt(0);

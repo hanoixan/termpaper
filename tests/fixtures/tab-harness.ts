@@ -86,7 +86,7 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
     },
     startOutput: vi.fn(),
     selectionCursor: { dispose: () => {} },
-    miniSplit: { dispose: () => {}, update: () => {} },
+    miniSplit: { dispose: () => {}, update: () => {}, holding: false, release: () => {}, restore: () => {} },
     segmentManager: { dispose: () => {} },
   } as unknown as FakeLeaf;
   // Released as a real pane's are (disposeLeafParts), in the same order.
