@@ -40,6 +40,7 @@ export const APP_COMMANDS = [
   'primary_selection_write',
   'window_is_maximized',
   'window_set_maximized',
+  'window_corners_square',
   'create_session',
   'start_session_output',
   'ack_pty_output',

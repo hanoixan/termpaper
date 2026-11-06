@@ -81,6 +81,24 @@ fn window_is_maximized(window: tauri::WebviewWindow) -> Result<bool, String> {
     keeping_keyboard(&window, |w| w.is_maximized()).map_err(|e| e.to_string())
 }
 
+/// Whether the corners the page rounds (Linux, src/chrome.ts) are square now: the window is maximized,
+/// full screen, or tiled (snapped to half the screen, where GNOME's own windows are square, libadwaita's
+/// `.tiled`). Elsewhere the system rounds the corners, and this is `window_is_maximized`.
+#[tauri::command]
+fn window_corners_square(window: tauri::WebviewWindow) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::gdk::WindowState;
+        use gtk::prelude::{GtkWindowExt, WidgetExt};
+        let gtk_window = window.gtk_window().map_err(|e| e.to_string())?;
+        let edges = WindowState::FULLSCREEN | WindowState::TILED;
+        let state = gtk_window.window().map(|w| w.state());
+        Ok(gtk_window.is_maximized() || state.is_some_and(|s| s.intersects(edges)))
+    }
+    #[cfg(not(target_os = "linux"))]
+    window_is_maximized(window)
+}
+
 /// Maximizes the window, or gives it its size back. The frontend does this, not Tauri's
 /// `maximize`/`unmaximize`: on macOS by its frame alone (`zoom`), never its style mask.
 #[tauri::command]
@@ -159,9 +177,20 @@ mod mac_zoom {
                 msg_send![ns_window, setFrame: to, display: Bool::YES, animate: Bool::YES]
             };
         }
-        // Square while it fills the screen, as macOS's own windows are.
-        crate::chrome::round_corners(window, !maximized);
         Ok(())
+    }
+
+    /// Whether the window's corners are square: while it is full screen (the green button's, View > Enter
+    /// Full Screen, Ctrl+Cmd+F), and while its frame fills the screen however it came to (this maximize,
+    /// a restored frame, Window > Fill). The latter is Termpaper's choice, square whenever maximized on
+    /// every platform: macOS's own zoomed and filled windows keep their round corners.
+    pub fn square(window: &tauri::WebviewWindow) -> bool {
+        const NS_WINDOW_STYLE_MASK_FULL_SCREEN: u64 = 1 << 14;
+        let Ok((ns_window, frame, visible)) = frames(window) else {
+            return false;
+        };
+        let mask: u64 = unsafe { msg_send![ns_window, styleMask] };
+        mask & NS_WINDOW_STYLE_MASK_FULL_SCREEN != 0 || zoom::fills(frame, visible)
     }
 }
 
@@ -254,8 +283,9 @@ struct WindowPlatform {
     trace_frames: bool,
     /// `TERMPAPER_NO_MINI_SPLIT=1`: no mini split, to tell its part in a stall (src/mini-split.ts).
     no_mini_split: bool,
-    /// The platform's chrome colour, `#rrggbb`: the title bar's (src/chrome.ts; `chrome::colour`).
-    chrome: String,
+    /// The platform's chrome colours, an active window's and an inactive one's, `{ active, inactive }`
+    /// (src/chrome.ts; `chrome::colours`).
+    chrome: serde_json::Value,
     /// The corner radius the page rounds the window by, in CSS px: the Linux desktop's where its
     /// transparent corners show, else 0 (the system rounds them, or they are square; `chrome::page_radius`).
     window_radius: f64,
@@ -282,7 +312,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             scrollbar: scrollbar::metrics(&window),
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
-            chrome: chrome::colour(&window),
+            chrome: chrome::colours(&window).payload(),
             window_radius: chrome::page_radius(window_opacity),
         }
     }
@@ -294,7 +324,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             scrollbar: scrollbar::metrics(&window),
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
-            chrome: chrome::colour(&window),
+            chrome: chrome::colours(&window).payload(),
             window_radius: chrome::page_radius(false),
         }
     }
@@ -1118,6 +1148,7 @@ fn app_commands() -> (
         primary_selection_write,
         window_is_maximized,
         window_set_maximized,
+        window_corners_square,
         create_session,
         start_session_output,
         ack_pty_output,
@@ -1369,8 +1400,19 @@ pub fn run() {
             if let tauri::WindowEvent::ThemeChanged(_) = event {
                 chrome::appearance_changed(window);
             }
+            // macOS: its corners square while it fills the screen or is full screen, round otherwise
+            // (`mac_zoom::square`), followed at each resize, whatever made it.
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::Resized(_) = event {
+                use tauri::Manager;
+                if let Some(webview) = window.get_webview_window(window.label()) {
+                    chrome::round_corners(&webview, !mac_zoom::square(&webview));
+                }
+            }
             if let tauri::WindowEvent::Destroyed = event {
                 use tauri::Manager;
+                #[cfg(target_os = "macos")]
+                chrome::forget(window.label());
                 window.state::<capture::Windows>().forget(window.label());
                 // Its sessions have no pane left (torn-off ones aside, on their way elsewhere),
                 // nor do the torn-off ones it was opened for and had not adopted.
