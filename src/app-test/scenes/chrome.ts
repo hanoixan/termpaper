@@ -4,6 +4,8 @@
  *
  * - The row starts in the platform's chrome colour as window_platform reads it (an active window's, or
  *   an inactive one's: a test window has no focus), with the text on it readable (WCAG's 4.5:1).
+ * - With the accent on title bars (mocked: an active and an inactive colour that differ), the row is the
+ *   colour for the OS window's own focus, not the page's (DevTools' focus emulation makes the page focused).
  * - A change of the platform's colours (`platform-chrome`, sent here as the app sends it) recolours the
  *   row at once while the setting is unset, and the pane bars keep Termpaper's palette; the row takes the
  *   inactive colour while the window is inactive and the active one while it is active (the focus mocked:
@@ -16,13 +18,15 @@
  *   The radius and the corners are as they were after.
  */
 import { emit } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, sleep, SETTLE } from '../app';
 import { getSettings, updateSetting } from '../../settings';
 import {
-  applyChrome, contrast, MIN_TEXT_CONTRAST, parseHex, platformChrome, setWindowActive, setWindowRadius, setWindowSquare, windowRadiusNow,
+  applyChrome, contrast, MIN_TEXT_CONTRAST, parseHex, platformChrome, setWindowActive, setWindowRadius, setWindowSquare, windowActiveNow,
+  windowRadiusNow,
 } from '../../chrome';
 import type { PlatformChrome } from '../../chrome';
 
@@ -48,6 +52,10 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
   const radius = platform.windowRadius;
   // Square now where the page rounds the window (it is maximized): so it is left.
   const wasSquare = radius > 0 && windowRadiusNow() === 0;
+  // The OS window's focus (a test window has none), not the page's: DevTools' focus emulation, on in the
+  // app suite, makes the page focused while the window stays inactive.
+  const focused = await getCurrentWindow().isFocused();
+  const wasActive = windowActiveNow();
   const send = (colours: PlatformChrome) => emit('platform-chrome', colours);
   const setActive = (on: boolean) => {
     setWindowActive(on);
@@ -58,9 +66,17 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
       c.note(`the platform's chrome colours: ${platform.chrome.active} active, ${platform.chrome.inactive} inactive; a corner radius of ${radius} px`);
       c.ok(/^#[0-9a-f]{6}$/.test(platform.chrome.active) && /^#[0-9a-f]{6}$/.test(platform.chrome.inactive), `window_platform's chrome colours are ${JSON.stringify(platform.chrome)}`);
       if (getSettings().windowChromeColor !== undefined) updateSetting('windowChromeColor', undefined);
-      const expected = document.hasFocus() ? platform.chrome.active : platform.chrome.inactive;
+      c.ok(wasActive === focused, `the row takes the window as ${wasActive ? 'active' : 'inactive'}, but the window is ${focused ? 'focused' : 'not focused'}`);
+      const expected = focused ? platform.chrome.active : platform.chrome.inactive;
       c.ok(barColour() === expected, `the title bar is ${barColour()}, not the platform's ${expected}`);
       c.ok(tabReads() >= MIN_TEXT_CONTRAST, `the active tab's text has ${tabReads().toFixed(2)}:1 on it`);
+    });
+
+    await c.step('with the accent on title bars (mocked), the row is the colour for the window\'s own focus', async () => {
+      // Windows' accent and its inactive colour, as chrome.rs sends them: they differ, as on most machines.
+      await send({ active: '#0078d4', inactive: '#202020' });
+      const expected = focused ? '#0078d4' : '#202020';
+      await until(() => barColour() === expected || null, `the title bar in the ${focused ? 'active' : 'inactive'} colour ${expected} (it is ${barColour()})`, 3000, 20);
     });
 
     await c.step('a platform change recolours the row at once, and the pane bars keep theirs', async () => {
@@ -111,7 +127,7 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
   } finally {
     setWindowRadius(radius);
     setWindowSquare(wasSquare);
-    setWindowActive(document.hasFocus());
+    setWindowActive(wasActive);
     await send(keep.platform).catch(() => {});
     await until(() => platformChrome().active === keep.platform.active || null, 'the platform\'s colour back', 3000, 20).catch(() => {});
     if (getSettings().windowChromeColor !== keep.set) updateSetting('windowChromeColor', keep.set);

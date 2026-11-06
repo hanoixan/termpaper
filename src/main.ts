@@ -2,6 +2,7 @@ import { invoke } from './invoke';
 import { isDoubleClickOnDragRegion } from './drag-region';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial, setWindowOpacitySupported } from './settings';
@@ -82,9 +83,22 @@ async function main() {
   await loadSettings();
   const platform = await platformAsked;
   // The platform's chrome colours, for the title bar row while Settings has none of its own: at once, so
-  // the row never shows Termpaper's own colour first (chrome.ts).
+  // the row never shows Termpaper's own colour first (chrome.ts). An inactive window's row is in the
+  // platform's colour for one (Windows' accent, KDE's Inactive group): the OS window's focus, heard from
+  // here on, then asked, so no change between is missed. Each change the platform makes reaches this
+  // window alone (its own target: another window's macOS appearance is that window's).
+  const win = getCurrentWindow();
+  let chromeChanged = () => applyChrome(getSettings());
+  await win.onFocusChanged(({ payload: focused }) => {
+    setWindowActive(focused);
+    chromeChanged();
+  }).catch(warnWith('window', 'Could not watch the window\'s focus:'));
+  await getCurrentWebviewWindow().listen<unknown>('platform-chrome', (event) => {
+    setPlatformChrome(event.payload);
+    chromeChanged();
+  }).catch(warnWith('window', 'Could not hear the platform\'s chrome colours:'));
   setPlatformChrome(platform.chrome);
-  setWindowActive(document.hasFocus());
+  setWindowActive(await win.isFocused().catch(() => true));
   applyChrome(getSettings());
   // Window audio (spec 4.4): mute per the setting, and hear when the window plays audio.
   getWindowAudio().start(getSettings().windowAudioStartsMuted).catch((err) => log.warn('audio', 'Could not start watching the window\'s audio:', err));
@@ -188,21 +202,15 @@ async function main() {
   // Each pane takes its session's output, exit and the rest through a channel of its own (output-flow.ts).
 
   // Window controls
-  const win = getCurrentWindow();
 
-  // The platform's chrome colours changed (its theme, its accent): the title bar row takes them, unless set.
-  await listen<unknown>('platform-chrome', (event) => {
-    setPlatformChrome(event.payload);
+  // The chrome's colours changed (the platform's, the window's focus): the tabs' activity glyphs and the
+  // Settings panel's System colour with the row.
+  chromeChanged = () => {
     applyChrome(getSettings());
     tabManager.recolourActivity();
     settingsPanel.loadValues(getSettings());
-  });
-  // An inactive window's row is in the platform's colour for one (Windows' accent, KDE's Inactive group).
-  win.onFocusChanged(({ payload: focused }) => {
-    setWindowActive(focused);
-    applyChrome(getSettings());
-    tabManager.recolourActivity();
-  }).catch(warnWith('window', 'Could not watch the window\'s focus:'));
+  };
+
 
   // A maximized window has no resize band: its scroll bars go to the screen's edge (scroll-bar.ts); and a
   // maximized, full-screen or tiled one no rounded corners (chrome.ts). Asked once a resize has settled,

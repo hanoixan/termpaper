@@ -210,6 +210,11 @@ export function setWindowActive(on: boolean): void {
   windowActive = on;
 }
 
+/** Whether the window is taken as the active one (`setWindowActive`). */
+export function windowActiveNow(): boolean {
+  return windowActive;
+}
+
 /**
  * The chrome's colour: the setting's, else the platform's for the window active or not.
  * @internal Exported for its tests.
