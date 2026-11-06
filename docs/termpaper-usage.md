@@ -19,7 +19,7 @@ The empty space between the tabs and the gear, and the gap between the gear and 
 
 On Linux the outer 5 px of the window (10 px at 200% scale) is its resize border: a press there resizes the window, even over the title bar's tabs and buttons, and a double click there does not maximize it. A maximized window has no such border.
 
-The title bar takes the system's own title bar colour until you set **Window chrome color** in Settings. The window's corners are rounded as the system's own windows are: by Windows 11 itself (Windows 10's are square), by macOS's window radius, and on Linux by the desktop's (KDE Plasma's Breeze, 5 px; GNOME's, 15 px, or 12 px before GNOME 48) where a compositor shows the window's transparent corners; elsewhere they are square. A maximized or full-screen window's corners are square, and on Linux a tiled one's (snapped to half the screen). On macOS this is Termpaper's own: macOS's zoomed windows keep their rounded corners.
+The title bar takes the system's own title bar colour until you set **Window chrome color** in Settings. The window's corners are rounded as the system's own windows are: by Windows 11 itself (Windows 10's are square), by macOS's window radius, and on Linux by the desktop's (KDE Plasma's Breeze, 5 px; GNOME's, 15 px, or 12 px before GNOME 48) where a compositor shows the window's transparent corners; elsewhere they are square. A full-screen window's corners are square. On Windows and Linux a maximized window's are too, and on Linux a tiled one's (snapped to half the screen); on macOS a maximized window keeps its rounded corners, as macOS's own zoomed windows do. On macOS the window has the system's shadow, which follows its rounded corners.
 
 ---
 

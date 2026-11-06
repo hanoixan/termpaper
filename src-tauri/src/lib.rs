@@ -180,17 +180,16 @@ mod mac_zoom {
         Ok(())
     }
 
-    /// Whether the window's corners are square: while it is full screen (the green button's, View > Enter
-    /// Full Screen, Ctrl+Cmd+F), and while its frame fills the screen however it came to (this maximize,
-    /// a restored frame, Window > Fill). The latter is Termpaper's choice, square whenever maximized on
-    /// every platform: macOS's own zoomed and filled windows keep their round corners.
+    /// Whether the window's corners are square: only while it is full screen (the green button's, View >
+    /// Enter Full Screen, Ctrl+Cmd+F), as macOS's own windows are. One that fills the screen (this
+    /// maximize, Window > Fill) keeps its round corners, as macOS's zoomed windows do.
     pub fn square(window: &tauri::WebviewWindow) -> bool {
         const NS_WINDOW_STYLE_MASK_FULL_SCREEN: u64 = 1 << 14;
-        let Ok((ns_window, frame, visible)) = frames(window) else {
+        let Ok(ns_window) = window.ns_window() else {
             return false;
         };
-        let mask: u64 = unsafe { msg_send![ns_window, styleMask] };
-        mask & NS_WINDOW_STYLE_MASK_FULL_SCREEN != 0 || zoom::fills(frame, visible)
+        let mask: u64 = unsafe { msg_send![ns_window as *mut AnyObject, styleMask] };
+        mask & NS_WINDOW_STYLE_MASK_FULL_SCREEN != 0
     }
 }
 
@@ -1400,7 +1399,7 @@ pub fn run() {
             if let tauri::WindowEvent::ThemeChanged(_) = event {
                 chrome::appearance_changed(window);
             }
-            // macOS: its corners square while it fills the screen or is full screen, round otherwise
+            // macOS: its corners square while it is full screen, round otherwise
             // (`mac_zoom::square`), followed at each resize, whatever made it.
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::Resized(_) = event {

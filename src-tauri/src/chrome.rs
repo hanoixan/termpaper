@@ -10,8 +10,10 @@
 //!
 //! The corners: Windows 11 rounds them itself (DWM, `apply_rounded_corners` in lib.rs), and squares them
 //! when the window is maximized; Windows 10 has square corners. On macOS the window's content view is
-//! rounded to AppKit's own window radius (`round_corners`), and squared while the window fills the screen
-//! or is full screen (`mac_zoom::square` in lib.rs, at each resize). On Linux no window manager rounds an
+//! rounded to AppKit's own window radius (`round_corners`), with the system's shadow drawn from that
+//! shape, and squared only while the window is full screen, as macOS's own windows are: a zoomed or
+//! filled one keeps its round corners (`mac_zoom::square` in lib.rs, at each resize). On Linux no window
+//! manager rounds an
 //! undecorated window: the page rounds itself (src/chrome.ts) by the desktop's radius (`linux_radius`).
 
 /// The event that tells the windows the platform's chrome colours changed: its payload is `Chrome::payload`.
@@ -795,7 +797,8 @@ pub fn forget(label: &str) {
 }
 
 /// macOS: rounds `window`'s content view (and so the web view in it) to AppKit's window radius, or squares
-/// it (`rounded` false: it fills the screen, or is full screen), and has the window's shadow follow;
+/// it (`rounded` false: full screen), and gives the window the system's shadow, drawn again from the
+/// window's alpha (it is transparent and borderless: the shadow follows the rounded content);
 /// nothing where its corners are already so (a resize asks at each step). On the main thread.
 #[cfg(target_os = "macos")]
 pub fn round_corners(window: &tauri::WebviewWindow, rounded: bool) {
@@ -824,6 +827,8 @@ pub fn round_corners(window: &tauri::WebviewWindow, rounded: bool) {
         }
         let _: () = msg_send![layer, setCornerRadius: radius];
         let _: () = msg_send![layer, setMasksToBounds: Bool::new(radius > 0.0)];
+        // Built shadowless (tauri.conf.json, `open_window`): macOS's own windows have one.
+        let _: () = msg_send![ns_window, setHasShadow: Bool::YES];
         let _: () = msg_send![ns_window, invalidateShadow];
     }
 }
