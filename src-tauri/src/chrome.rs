@@ -13,8 +13,8 @@
 //! rounded to AppKit's own window radius (`round_corners`), with the system's shadow drawn from that
 //! shape, and squared only while the window is full screen, as macOS's own windows are: a zoomed or
 //! filled one keeps its round corners (`mac_zoom::square` in lib.rs, at each resize). On Linux no window
-//! manager rounds an
-//! undecorated window: the page rounds itself (src/chrome.ts) by the desktop's radius (`linux_radius`).
+//! manager rounds an undecorated window: the page rounds itself (src/chrome.ts) by the desktop's radius
+//! (`linux_radius`).
 
 /// The event that tells the windows the platform's chrome colours changed: its payload is `Chrome::payload`.
 pub const EVENT: &str = "platform-chrome";
