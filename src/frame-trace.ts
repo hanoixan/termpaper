@@ -1,7 +1,7 @@
 /**
  * A frame-timing log for finding a stall (TERMPAPER_TRACE_FRAMES=1 in the app's environment;
- * window_platform says so at start). Off by default: then nothing here runs but a check of a flag
- * where the timed code runs. On, each second in which the window drew a frame, or its main thread
+ * window_platform says so at start). Off by default: then nothing here runs but a flag check (and a
+ * closure) where the timed code runs. On, each second in which the window drew a frame, or its main thread
  * was held, writes one line to termpaper.log:
  *
  * - frames: those in which any animation-frame callback ran (xterm draws in one; a frame with none is
@@ -24,6 +24,7 @@
  *   capture (src/freeze, the macOS snapshot included);
  * - WebGL contexts lost, wheel and scroll events;
  * - each shown pane's renderer, and the mini splits open; whether a background image is set; whether
+ *   the window was hidden (its timers throttled: no hold is counted then) or focused; whether
  *   the mini split is off by TERMPAPER_NO_MINI_SPLIT.
  *
  * A quiet second writes nothing, so the log grows only while the window draws.
@@ -179,9 +180,11 @@ export function startFrameTrace(traced: Traced, write: (line: string) => void = 
   const probe = setInterval(() => {
     const now = performance.now();
     const late = now - expected;
+    expected = now + PROBE_MS;
+    // A hidden window's timers are throttled (WebView2's occlusion, App Nap): its lateness is no stall.
+    if (document.visibilityState === 'hidden') return;
     held = Math.max(held, late);
     if (late >= LONG_HOLD_MS) write(`main thread held ${late.toFixed(0)} ms, until ${Math.round(now)}; before it: ${trail.join(' ')}`);
-    expected = now + PROBE_MS;
   }, PROBE_MS);
 
   /** xterm's parts of a terminal, as its current renderer has them (a new WebGL addon has a new one). */
@@ -211,7 +214,8 @@ export function startFrameTrace(traced: Traced, write: (line: string) => void = 
     write(`${frames} frames, longest ${ms(longestFrame)} ms, longest gap ${ms(longestGap)} ms; rendering after a frame up to ${ms(afterFrame)} ms; `
       + `main thread held up to ${ms(held)} ms; `
       + `${parts}; ${contextsLost} contexts lost; ${wheels} wheel, ${scrolls} scroll events; `
-      + `renderers: ${renderers.length ? renderers.join(', ') : 'none shown'}; background image ${traced.backgroundImage() ? 'set' : 'none'}`
+      + `renderers: ${renderers.length ? renderers.join(', ') : 'none shown'}; background image ${traced.backgroundImage() ? 'set' : 'none'}; `
+      + `window ${document.visibilityState === 'hidden' ? 'hidden' : document.hasFocus() ? 'focused' : 'not focused'}`
       + `${traced.miniSplitOff() ? '; mini split off (TERMPAPER_NO_MINI_SPLIT)' : ''}`);
     frames = 0;
     longestFrame = 0;
