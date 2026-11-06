@@ -29,6 +29,10 @@ export class RenderService extends Disposable implements IRenderService {
   private _isPaused: boolean = false;
   /** Termpaper: rendering held by the embedder (`hold`): the canvas keeps the last frame drawn. */
   private _isHeld: boolean = false;
+  /** Termpaper: a buffer switch's clear, done at the next render. */
+  private _clearOnNextRender: boolean = false;
+  /** Termpaper: the last focus change while held, given to the renderer when let go. */
+  private _heldFocus: 'focus' | 'blur' | undefined;
   private _needsFullRefresh: boolean = false;
   private _isNextRenderRedrawOnly: boolean = true;
   private _needsSelectionRefresh: boolean = false;
@@ -69,7 +73,9 @@ export class RenderService extends Disposable implements IRenderService {
     this.register(coreBrowserService.onDprChange(() => this.handleDevicePixelRatioChange()));
 
     this.register(bufferService.onResize(() => this._fullRefresh()));
-    this.register(bufferService.buffers.onBufferActivate(() => this._renderer.value?.clear()));
+    // Termpaper: the renderer is cleared for a buffer switch at the next render, not at once, so a
+    // hold set in the same parse keeps the screen drawn (the DOM renderer empties its rows on clear).
+    this.register(bufferService.buffers.onBufferActivate(() => { this._clearOnNextRender = true; }));
     this.register(optionsService.onOptionChange(() => this._handleOptionsChanged()));
     this.register(this._charSizeService.onCharSizeChange(() => this.handleCharSizeChanged()));
 
@@ -141,7 +147,14 @@ export class RenderService extends Disposable implements IRenderService {
   public hold(on: boolean): void {
     if (on === this._isHeld) return;
     this._isHeld = on;
+    if (!on && this._heldFocus) {
+      const focus = this._heldFocus;
+      this._heldFocus = undefined;
+      if (focus === 'focus') this._renderer.value?.handleFocus();
+      else this._renderer.value?.handleBlur();
+    }
     if (!on && !this._isPaused && this._needsFullRefresh) {
+      this._pausedResizeTask.flush();
       this._needsFullRefresh = false;
       this.refreshRows(0, this._rowCount - 1);
     }
@@ -166,6 +179,10 @@ export class RenderService extends Disposable implements IRenderService {
     if (this._isHeld) {
       this._needsFullRefresh = true;
       return;
+    }
+    if (this._clearOnNextRender) {
+      this._clearOnNextRender = false;
+      this._renderer.value.clear();
     }
 
     // Since this is debounced, a resize event could have happened between the time a refresh was
@@ -280,11 +297,21 @@ export class RenderService extends Disposable implements IRenderService {
     this._renderer.value?.handleCharSizeChanged();
   }
 
+  // Termpaper: while held, the focus, selection, cursor and clear calls below, which renderers draw on
+  // at once (the DOM renderer redraws every row for them), wait for the hold to end.
   public handleBlur(): void {
+    if (this._isHeld) {
+      this._heldFocus = 'blur';
+      return;
+    }
     this._renderer.value?.handleBlur();
   }
 
   public handleFocus(): void {
+    if (this._isHeld) {
+      this._heldFocus = 'focus';
+      return;
+    }
     this._renderer.value?.handleFocus();
   }
 
@@ -292,14 +319,24 @@ export class RenderService extends Disposable implements IRenderService {
     this._selectionState.start = start;
     this._selectionState.end = end;
     this._selectionState.columnSelectMode = columnSelectMode;
+    if (this._isHeld) {
+      this._needsSelectionRefresh = true;
+      this._needsFullRefresh = true;
+      return;
+    }
     this._renderer.value?.handleSelectionChanged(start, end, columnSelectMode);
   }
 
   public handleCursorMove(): void {
+    if (this._isHeld) return;
     this._renderer.value?.handleCursorMove();
   }
 
   public clear(): void {
+    if (this._isHeld) {
+      this._clearOnNextRender = true;
+      return;
+    }
     this._renderer.value?.clear();
   }
 }
