@@ -41,8 +41,8 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSDictionary", "NSError", "NSGeometry"] }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSResponder", "NSImage", "NSImageRep", "NSBitmapImageRep"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSProcessInfo"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSResponder", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSWindow", "NSGraphics"] }
 objc2-web-kit = { version = "0.3", features = ["objc2-app-kit", "block2", "WKWebView", "WKSnapshotConfiguration"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -78,4 +78,8 @@ harness = false
 
 [[test]]
 name = "gtk_file_dialog"
+harness = false
+
+[[test]]
+name = "gtk_chrome"
 harness = false

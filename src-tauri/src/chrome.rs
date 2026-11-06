@@ -1,0 +1,767 @@
+//! The window's chrome (its title bar and tab strip) in the colour the platform gives its own, and the
+//! window's corners as the platform rounds them (Settings > Window chrome color, src/chrome.ts;
+//! `window_platform` in lib.rs).
+//!
+//! The colour is read from the platform at start, and again when the platform says it changed: then the
+//! app tells every window (`EVENT`). On Windows a thread waits on the registry keys of the theme and the
+//! accent; on macOS a window hears its appearance change (tao's `ThemeChanged`); on Linux GTK's theme
+//! settings, GNOME's colour scheme and KDE's `kdeglobals` are watched on GTK's thread.
+//!
+//! The corners: Windows 11 rounds them itself (DWM, `apply_rounded_corners` in lib.rs), and squares them
+//! when the window is maximized; Windows 10 has square corners. On macOS the window's content view is
+//! rounded to AppKit's own window radius (`round_corners`), and squared while maximized
+//! (`mac_zoom::set_maximized` in lib.rs). On Linux no window manager rounds an undecorated window: the
+//! page rounds itself (src/chrome.ts) by the desktop's radius (`linux_radius`).
+
+/// The event that tells every window the platform's chrome colour changed: its payload is the colour.
+pub const EVENT: &str = "platform-chrome";
+
+/// A colour, 8 bits a channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rgb(pub u8, pub u8, pub u8);
+
+impl Rgb {
+    /// As CSS has it: `#rrggbb`.
+    pub fn hex(self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.0, self.1, self.2)
+    }
+
+    /// From channels of 0 to 1 (AppKit's).
+    #[cfg(any(target_os = "macos", test))]
+    fn from_unit(r: f64, g: f64, b: f64) -> Rgb {
+        let level = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Rgb(level(r), level(g), level(b))
+    }
+}
+
+/// Windows 11's title bar for each theme: its apps' window background, which Mica falls back to,
+/// `SolidBackgroundFillColorBase` (dark #202020, light #F3F3F3; microsoft-ui-xaml,
+/// controls/dev/CommonStyles/Common_themeresources_any.xaml).
+#[cfg(any(windows, test))]
+const WINDOWS_DARK: Rgb = Rgb(0x20, 0x20, 0x20);
+#[cfg(any(windows, test))]
+const WINDOWS_11_LIGHT: Rgb = Rgb(0xf3, 0xf3, 0xf3);
+/// Windows 10's light title bar is white; its dark one is Windows 11's.
+#[cfg(any(windows, test))]
+const WINDOWS_10_LIGHT: Rgb = Rgb(0xff, 0xff, 0xff);
+
+/// The title bar colour Windows gives a window, from the registry: the accent colour where "Show accent
+/// colour on title bars and window borders" is on (`ColorPrevalence` 1 under
+/// HKCU\Software\Microsoft\Windows\DWM, the colour its `AccentColor`, 0xAABBGGRR), else the theme's for
+/// apps (`AppsUseLightTheme` under ...\CurrentVersion\Themes\Personalize; absent, light, Windows'
+/// default).
+#[cfg(any(windows, test))]
+fn windows_colour(
+    prevalence: Option<u32>,
+    accent: Option<u32>,
+    apps_light: Option<u32>,
+    windows_11: bool,
+) -> Rgb {
+    if let (Some(1), Some(abgr)) = (prevalence, accent) {
+        return Rgb(abgr as u8, (abgr >> 8) as u8, (abgr >> 16) as u8);
+    }
+    match (apps_light != Some(0), windows_11) {
+        (false, _) => WINDOWS_DARK,
+        (true, true) => WINDOWS_11_LIGHT,
+        (true, false) => WINDOWS_10_LIGHT,
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::Rgb;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            key: isize,
+            subkey: *const u16,
+            value: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut core::ffi::c_void,
+            size: *mut u32,
+        ) -> u32;
+        fn RegOpenKeyExW(
+            key: isize,
+            subkey: *const u16,
+            options: u32,
+            access: u32,
+            result: *mut isize,
+        ) -> u32;
+        fn RegNotifyChangeKeyValue(
+            key: isize,
+            subtree: i32,
+            filter: u32,
+            event: isize,
+            asynchronous: i32,
+        ) -> u32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateEventW(
+            attributes: *const u8,
+            manual: i32,
+            initial: i32,
+            name: *const u16,
+        ) -> isize;
+        fn WaitForMultipleObjects(count: u32, handles: *const isize, all: i32, ms: u32) -> u32;
+    }
+    #[repr(C)]
+    struct OsVersion {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        service_pack: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(info: *mut OsVersion) -> i32;
+    }
+
+    const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+    const RRF_RT_REG_DWORD: u32 = 0x10;
+    const KEY_NOTIFY: u32 = 0x10;
+    const REG_NOTIFY_CHANGE_LAST_SET: u32 = 0x4;
+    const INFINITE: u32 = u32::MAX;
+    const WAIT_OBJECT_0: u32 = 0;
+    pub const DWM: &str = "Software\\Microsoft\\Windows\\DWM";
+    pub const PERSONALIZE: &str =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    /// A DWORD value under HKCU, or None where it is not there.
+    fn dword(subkey: &str, value: &str) -> Option<u32> {
+        let (subkey, value) = (wide(subkey), wide(value));
+        let mut data = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let read = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut data as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        (read == 0).then_some(data)
+    }
+
+    /// Windows 11 is build 22000 and later.
+    fn windows_11() -> bool {
+        let mut info = OsVersion {
+            size: std::mem::size_of::<OsVersion>() as u32,
+            major: 0,
+            minor: 0,
+            build: 0,
+            platform: 0,
+            service_pack: [0; 128],
+        };
+        unsafe { RtlGetVersion(&mut info) == 0 && info.build >= 22000 }
+    }
+
+    pub fn colour() -> Rgb {
+        super::windows_colour(
+            dword(DWM, "ColorPrevalence"),
+            dword(DWM, "AccentColor"),
+            dword(PERSONALIZE, "AppsUseLightTheme"),
+            windows_11(),
+        )
+    }
+
+    /// Calls `changed` with the colour each time a write to the theme's or the accent's key changes it,
+    /// on a thread of its own that waits on the keys (`RegNotifyChangeKeyValue`); nothing runs between.
+    pub fn watch(changed: impl Fn(Rgb) + Send + 'static) {
+        std::thread::spawn(move || {
+            let mut keys = [0isize; 2];
+            for (key, name) in keys.iter_mut().zip([DWM, PERSONALIZE]) {
+                let name = wide(name);
+                if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, name.as_ptr(), 0, KEY_NOTIFY, key) }
+                    != 0
+                {
+                    crate::applog::log("chrome colour: its registry keys cannot be watched");
+                    return;
+                }
+            }
+            let events =
+                keys.map(|_| unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) });
+            if events.contains(&0) {
+                return;
+            }
+            let arm = |i: usize| unsafe {
+                RegNotifyChangeKeyValue(keys[i], 0, REG_NOTIFY_CHANGE_LAST_SET, events[i], 1) == 0
+            };
+            if !(arm(0) && arm(1)) {
+                return;
+            }
+            let mut last = colour();
+            loop {
+                let i = unsafe { WaitForMultipleObjects(2, events.as_ptr(), 0, INFINITE) };
+                if i >= WAIT_OBJECT_0 + 2 {
+                    return;
+                }
+                // A theme change writes several values: they are read once it has written them.
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                if !arm(i as usize) {
+                    return;
+                }
+                let now = colour();
+                if now != last {
+                    last = now;
+                    changed(now);
+                }
+            }
+        });
+    }
+}
+
+/// macOS's window background (`NSColor.windowBackgroundColor`) as macOS 26 has it, for a window it cannot
+/// be read for: dark (50, 50, 50) and light (236, 236, 236).
+#[cfg(target_os = "macos")]
+const MAC_DARK: Rgb = Rgb(50, 50, 50);
+#[cfg(target_os = "macos")]
+const MAC_LIGHT: Rgb = Rgb(236, 236, 236);
+
+/// `NSColor.windowBackgroundColor` in the window's appearance (its dark or light mode), in sRGB. On the
+/// main thread.
+#[cfg(target_os = "macos")]
+fn mac_colour(window: &tauri::WebviewWindow) -> Rgb {
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send, sel};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let fallback = match window.theme() {
+        Ok(tauri::Theme::Light) => MAC_LIGHT,
+        _ => MAC_DARK,
+    };
+    let Ok(ns_window) = window.ns_window() else {
+        return fallback;
+    };
+    let ns_window = ns_window as *mut AnyObject;
+    let read = || -> Option<Rgb> {
+        unsafe {
+            let colour: *mut AnyObject = msg_send![class!(NSColor), windowBackgroundColor];
+            let space: *mut AnyObject = msg_send![class!(NSColorSpace), sRGBColorSpace];
+            if colour.is_null() || space.is_null() {
+                return None;
+            }
+            let srgb: *mut AnyObject = msg_send![colour, colorUsingColorSpace: space];
+            if srgb.is_null() {
+                return None;
+            }
+            let r: f64 = msg_send![srgb, redComponent];
+            let g: f64 = msg_send![srgb, greenComponent];
+            let b: f64 = msg_send![srgb, blueComponent];
+            Some(Rgb::from_unit(r, g, b))
+        }
+    };
+    let appearance: *mut AnyObject = unsafe { msg_send![ns_window, effectiveAppearance] };
+    let in_appearance: Bool = if appearance.is_null() {
+        Bool::NO
+    } else {
+        unsafe {
+            msg_send![appearance, respondsToSelector: sel!(performAsCurrentDrawingAppearance:)]
+        }
+    };
+    if !in_appearance.as_bool() {
+        return read().unwrap_or(fallback);
+    }
+    // A dynamic colour resolves in the drawing appearance: the window's, for the block's length (macOS 11).
+    let out = Rc::new(Cell::new(None));
+    let into = out.clone();
+    let block = block2::RcBlock::new(move || into.set(read()));
+    unsafe {
+        let _: () = msg_send![appearance, performAsCurrentDrawingAppearance: &*block];
+    }
+    out.get().unwrap_or(fallback)
+}
+
+/// The platform's chrome colour for `window`, `#rrggbb`. On the main thread: AppKit's and GTK's are read
+/// there.
+pub fn colour(window: &tauri::WebviewWindow) -> String {
+    #[cfg(windows)]
+    let rgb = {
+        let _ = window;
+        windows::colour()
+    };
+    #[cfg(target_os = "macos")]
+    let rgb = mac_colour(window);
+    #[cfg(target_os = "linux")]
+    let rgb = {
+        let _ = window;
+        linux::colour()
+    };
+    rgb.hex()
+}
+
+/// Tells every window of the app the platform's chrome colour each time it changes. On Windows and Linux,
+/// at setup (on the main thread, where GTK is); macOS's windows say so themselves (`appearance_changed`).
+pub fn watch(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    {
+        use tauri::Emitter;
+        let app = app.clone();
+        windows::watch(move |rgb| {
+            let _ = app.emit(EVENT, rgb.hex());
+        });
+    }
+    #[cfg(target_os = "linux")]
+    linux::watch(app);
+    #[cfg(target_os = "macos")]
+    let _ = app;
+}
+
+/// macOS: `window`'s appearance changed (dark or light mode, tao's `ThemeChanged`): every window gets the
+/// colour in it. On the main thread.
+#[cfg(target_os = "macos")]
+pub fn appearance_changed(window: &tauri::Window) {
+    use tauri::{Emitter, Manager};
+    if let Some(webview) = window.get_webview_window(window.label()) {
+        let _ = window.app_handle().emit(EVENT, mac_colour(&webview).hex());
+    }
+}
+
+/// Breeze's window corner radius: its decoration's `Frame_FrameRadius` (2.5) times the decoration's small
+/// spacing, 2 (kdecoration/breeze.h and breezedecoration.cpp, Plasma 6.4). It rounds all four corners
+/// where it draws borders (Plasma's default), and none while maximized.
+#[cfg(any(target_os = "linux", test))]
+const BREEZE_RADIUS: f64 = 5.0;
+/// libadwaita's window radius, `--window-radius`: 15 px from libadwaita 1.7 (GNOME 48; `$button_radius`
+/// 9 + 6), 12 px before (6 + 6; src/stylesheet/_common.scss).
+#[cfg(any(target_os = "linux", test))]
+const ADWAITA_RADIUS: f64 = 15.0;
+#[cfg(any(target_os = "linux", test))]
+const ADWAITA_RADIUS_BEFORE_48: f64 = 12.0;
+
+/// Whether the Linux desktop the user sees is KDE Plasma: `XDG_CURRENT_DESKTOP` names KDE, or
+/// `KDE_FULL_SESSION` is true.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn is_kde(current_desktop: Option<&str>, kde_full_session: Option<&str>) -> bool {
+    names(current_desktop, "KDE")
+        || kde_full_session.is_some_and(|v| v.eq_ignore_ascii_case("true"))
+}
+
+/// Whether `XDG_CURRENT_DESKTOP` (a list, `:` between) names `desktop`.
+#[cfg(any(target_os = "linux", test))]
+fn names(current_desktop: Option<&str>, desktop: &str) -> bool {
+    current_desktop.is_some_and(|d| d.split(':').any(|name| name.eq_ignore_ascii_case(desktop)))
+}
+
+/// The corner radius of the Linux desktop's own windows, in CSS px, or 0 where it has none Termpaper
+/// knows: KDE Plasma's (Breeze's), GNOME's (libadwaita's, by GNOME's version, `gnome_platform` from
+/// /usr/share/gnome/gnome-version.xml; unknown, the current one's).
+#[cfg(any(target_os = "linux", test))]
+fn linux_radius(kde: bool, current_desktop: Option<&str>, gnome_platform: Option<u32>) -> f64 {
+    if kde {
+        BREEZE_RADIUS
+    } else if names(current_desktop, "GNOME") {
+        match gnome_platform {
+            Some(v) if v < 48 => ADWAITA_RADIUS_BEFORE_48,
+            _ => ADWAITA_RADIUS,
+        }
+    } else {
+        0.0
+    }
+}
+
+/// The GNOME platform version in gnome-version.xml's text (`<platform>48</platform>`).
+#[cfg(any(target_os = "linux", test))]
+fn gnome_platform(xml: &str) -> Option<u32> {
+    let start = xml.find("<platform>")? + "<platform>".len();
+    let end = start + xml[start..].find('<')?;
+    xml[start..end].trim().parse().ok()
+}
+
+/// KDE's title bar colour in a `kdeglobals`: the Header colour group's background (`[Colors:Header]`
+/// `BackgroundNormal`), which KWin gives the decoration where the colour scheme has the group
+/// (src/decorations/decorationpalette.cpp), else the legacy `[WM]` `activeBackground`.
+#[cfg(any(target_os = "linux", test))]
+fn kde_title_bar(kdeglobals: &str) -> Option<Rgb> {
+    let entry = |group: &str, key: &str| -> Option<Rgb> {
+        let mut inside = false;
+        for line in kdeglobals.lines().map(str::trim) {
+            if line.starts_with('[') {
+                inside = line == group;
+            } else if inside {
+                let Some((k, v)) = line.split_once('=') else {
+                    continue;
+                };
+                if k.trim() != key {
+                    continue;
+                }
+                let mut parts = v.split(',').map(|p| p.trim().parse::<u8>());
+                return match (parts.next(), parts.next(), parts.next()) {
+                    (Some(Ok(r)), Some(Ok(g)), Some(Ok(b))) => Some(Rgb(r, g, b)),
+                    _ => None,
+                };
+            }
+        }
+        None
+    };
+    entry("[Colors:Header]", "BackgroundNormal").or_else(|| entry("[WM]", "activeBackground"))
+}
+
+/// Breeze Light's Header background, KDE's default colour scheme (/usr/share/color-schemes/BreezeLight.colors).
+#[cfg(target_os = "linux")]
+const BREEZE_LIGHT_HEADER: Rgb = Rgb(222, 224, 226);
+
+#[cfg(target_os = "linux")]
+pub mod linux {
+    use super::Rgb;
+    use gtk::prelude::*;
+
+    fn env(name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
+    fn kde() -> bool {
+        super::is_kde(
+            env("XDG_CURRENT_DESKTOP").as_deref(),
+            env("KDE_FULL_SESSION").as_deref(),
+        )
+    }
+
+    /// The user's kdeglobals ($XDG_CONFIG_HOME, else ~/.config).
+    fn kdeglobals() -> Option<std::path::PathBuf> {
+        let config = env("XDG_CONFIG_HOME")
+            .filter(|d| !d.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| env("HOME").map(|h| std::path::Path::new(&h).join(".config")))?;
+        Some(config.join("kdeglobals"))
+    }
+
+    /// GNOME's colour scheme preference (org.gnome.desktop.interface `color-scheme`, GNOME 42 on) is dark,
+    /// where its schema is installed.
+    fn gnome_prefers_dark() -> bool {
+        let Some(schema) = gtk::gio::SettingsSchemaSource::default()
+            .and_then(|s| s.lookup("org.gnome.desktop.interface", true))
+        else {
+            return false;
+        };
+        if !schema.has_key("color-scheme") {
+            return false;
+        }
+        gtk::gio::Settings::new("org.gnome.desktop.interface")
+            .string("color-scheme")
+            .as_str()
+            == "prefer-dark"
+    }
+
+    /// The GTK theme's title bar: a header bar set as an unshown window's title bar, its background drawn
+    /// into an image and its middle read (a theme may draw it with a gradient or an image). Where GNOME
+    /// prefers dark and GTK's theme is not its dark variant (GTK 3 does not follow GNOME's preference),
+    /// the theme's dark variant's.
+    pub fn gtk_title_bar() -> Option<Rgb> {
+        let settings = gtk::Settings::default()?;
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        let bar = gtk::HeaderBar::new();
+        window.set_titlebar(Some(&bar));
+        let context = bar.style_context();
+        let theme = settings.gtk_theme_name().map(|n| n.to_string());
+        let dark_already = settings.is_gtk_application_prefer_dark_theme()
+            || theme
+                .as_deref()
+                .is_some_and(|n| n.to_lowercase().ends_with("-dark"));
+        if !dark_already && gnome_prefers_dark() {
+            if let Some(provider) =
+                gtk::CssProvider::named(theme.as_deref().unwrap_or("Adwaita"), Some("dark"))
+            {
+                context.add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_THEME + 1);
+            }
+        }
+        const SIZE: i32 = 32;
+        let mut surface =
+            gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, SIZE, SIZE).ok()?;
+        {
+            let cr = gtk::cairo::Context::new(&surface).ok()?;
+            context.save();
+            // Unshown, the window is not active: its title bar would be drawn as a window's in the back.
+            context.set_state(gtk::StateFlags::NORMAL);
+            gtk::render_background(&context, &cr, 0.0, 0.0, f64::from(SIZE), f64::from(SIZE));
+            context.restore();
+        }
+        surface.flush();
+        let stride = surface.stride() as usize;
+        let data = surface.data().ok()?;
+        let at = (SIZE as usize / 2) * stride + (SIZE as usize / 2) * 4;
+        // Cairo's ARGB32 is native-endian, premultiplied: B, G, R, A on a little-endian machine.
+        let (b, g, r, a) = (data[at], data[at + 1], data[at + 2], data[at + 3]);
+        drop(data);
+        unsafe { window.destroy() };
+        let unpremultiply =
+            |c: u8| ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8;
+        (a == 255).then_some(Rgb(r, g, b)).or_else(|| {
+            // A translucent title bar (a theme for a compositor): its colour as if opaque.
+            (a > 0).then(|| Rgb(unpremultiply(r), unpremultiply(g), unpremultiply(b)))
+        })
+    }
+
+    /// GTK's theme background, for a theme whose header bar draws nothing.
+    fn gtk_window_bg() -> Option<Rgb> {
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        let colour = window.style_context().lookup_color("theme_bg_color");
+        unsafe { window.destroy() };
+        let c = colour?;
+        let level = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Some(Rgb(level(c.red()), level(c.green()), level(c.blue())))
+    }
+
+    /// For a theme that gives none: GTK 3 Adwaita's light title bar.
+    const GTK_FALLBACK: Rgb = Rgb(0xeb, 0xeb, 0xeb);
+
+    pub fn colour() -> Rgb {
+        if kde() {
+            return kdeglobals()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|text| super::kde_title_bar(&text))
+                .unwrap_or(super::BREEZE_LIGHT_HEADER);
+        }
+        gtk_title_bar()
+            .or_else(gtk_window_bg)
+            .unwrap_or(GTK_FALLBACK)
+    }
+
+    /// The desktop's window corner radius (`linux_radius`).
+    pub fn radius() -> f64 {
+        let platform = std::fs::read_to_string("/usr/share/gnome/gnome-version.xml")
+            .ok()
+            .and_then(|xml| super::gnome_platform(&xml));
+        super::linux_radius(kde(), env("XDG_CURRENT_DESKTOP").as_deref(), platform)
+    }
+
+    /// Tells every window the colour whenever GTK's theme, GNOME's colour scheme or KDE's kdeglobals
+    /// changes it. On GTK's thread; the watches live as long as the app.
+    pub fn watch(app: &tauri::AppHandle) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use tauri::Emitter;
+        let last = Rc::new(RefCell::new(colour()));
+        let app = app.clone();
+        let changed: Rc<dyn Fn()> = Rc::new(move || {
+            let now = colour();
+            if *last.borrow() != now {
+                *last.borrow_mut() = now;
+                let _ = app.emit(super::EVENT, now.hex());
+            }
+        });
+        if let Some(settings) = gtk::Settings::default() {
+            for property in ["gtk-theme-name", "gtk-application-prefer-dark-theme"] {
+                let changed = changed.clone();
+                settings.connect_notify_local(Some(property), move |_, _| changed());
+            }
+        }
+        if kde() {
+            if let Some(path) = kdeglobals() {
+                // KDE writes kdeglobals anew (a rename): the file's folder is watched, for that file.
+                let folder = path.parent().map(gtk::gio::File::for_path);
+                if let Some(Ok(monitor)) = folder.map(|f| {
+                    f.monitor_directory(
+                        gtk::gio::FileMonitorFlags::WATCH_MOVES,
+                        gtk::gio::Cancellable::NONE,
+                    )
+                }) {
+                    let changed = changed.clone();
+                    monitor.connect_changed(move |_, file, other, _| {
+                        let ours = |f: Option<&gtk::gio::File>| {
+                            f.and_then(|f| f.path()).as_deref() == Some(path.as_path())
+                        };
+                        if ours(Some(file)) || ours(other) {
+                            changed();
+                        }
+                    });
+                    std::mem::forget(monitor);
+                }
+            }
+        } else if gtk::gio::SettingsSchemaSource::default()
+            .and_then(|s| s.lookup("org.gnome.desktop.interface", true))
+            .is_some_and(|s| s.has_key("color-scheme"))
+        {
+            let gnome = gtk::gio::Settings::new("org.gnome.desktop.interface");
+            gnome.connect_changed(Some("color-scheme"), move |_, _| changed());
+            std::mem::forget(gnome);
+        }
+    }
+}
+
+/// The corner radius the page rounds itself by, in CSS px: the Linux desktop's where a compositor shows
+/// the window's transparent corners (`transparent_shows`), else 0. Windows' and macOS' corners are the
+/// system's (`apply_rounded_corners` in lib.rs, `round_corners`), so the page draws none there.
+pub fn page_radius(transparent_shows: bool) -> f64 {
+    #[cfg(target_os = "linux")]
+    if transparent_shows {
+        return linux::radius();
+    }
+    let _ = transparent_shows;
+    0.0
+}
+
+/// macOS's window corner radius, before macOS 26 (Big Sur's 10 pt), for where AppKit's cannot be read.
+#[cfg(target_os = "macos")]
+const MAC_RADIUS_BEFORE_26: f64 = 10.0;
+/// macOS 26's, as `-[NSWindow _cornerRadius]` gives it for a titled window on 26.2.
+#[cfg(target_os = "macos")]
+const MAC_RADIUS_26: f64 = 12.0;
+
+/// The corner radius AppKit gives a titled window here, in points: its private `_cornerRadius`, read from
+/// one made for it and never shown; where it is not there, the radius of the macOS version. On the main
+/// thread.
+#[cfg(target_os = "macos")]
+fn mac_radius() -> f64 {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSBackingStoreType, NSWindow, NSWindowStyleMask};
+    use objc2_foundation::{NSPoint, NSProcessInfo, NSRect, NSSize};
+    static RADIUS: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *RADIUS.get_or_init(|| {
+        let major = NSProcessInfo::processInfo()
+            .operatingSystemVersion()
+            .majorVersion;
+        let by_version = if major >= 26 {
+            MAC_RADIUS_26
+        } else {
+            MAC_RADIUS_BEFORE_26
+        };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return by_version;
+        };
+        let style = NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Miniaturizable
+            | NSWindowStyleMask::Resizable;
+        let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 300.0));
+        let window: Retained<NSWindow> = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                rect,
+                style,
+                NSBackingStoreType::Buffered,
+                true,
+            )
+        };
+        unsafe { window.setReleasedWhenClosed(false) };
+        let object: &AnyObject = &window;
+        let responds: bool = unsafe { msg_send![object, respondsToSelector: sel!(_cornerRadius)] };
+        let read: f64 = if responds {
+            unsafe { msg_send![object, _cornerRadius] }
+        } else {
+            0.0
+        };
+        if read > 0.0 && read < 64.0 {
+            read
+        } else {
+            by_version
+        }
+    })
+}
+
+/// macOS: rounds `window`'s content view (and so the web view in it) to AppKit's window radius, or squares
+/// it (`rounded` false: maximized), and has the window's shadow follow. On the main thread.
+#[cfg(target_os = "macos")]
+pub fn round_corners(window: &tauri::WebviewWindow, rounded: bool) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    let ns_window = ns_window as *mut AnyObject;
+    let radius = if rounded { mac_radius() } else { 0.0 };
+    unsafe {
+        let view: *mut AnyObject = msg_send![ns_window, contentView];
+        if view.is_null() {
+            return;
+        }
+        let _: () = msg_send![view, setWantsLayer: Bool::YES];
+        let layer: *mut AnyObject = msg_send![view, layer];
+        if layer.is_null() {
+            return;
+        }
+        let _: () = msg_send![layer, setCornerRadius: radius];
+        let _: () = msg_send![layer, setMasksToBounds: Bool::new(radius > 0.0)];
+        let _: () = msg_send![ns_window, invalidateShadow];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_colour_is_written_as_css_has_it() {
+        assert_eq!(Rgb(0x20, 0x20, 0x20).hex(), "#202020");
+        assert_eq!(Rgb(0, 120, 215).hex(), "#0078d7");
+        assert_eq!(Rgb::from_unit(50.0 / 255.0, 1.2, -0.1), Rgb(50, 255, 0));
+    }
+
+    #[test]
+    fn windows_title_bars_are_the_accent_where_it_is_on_else_the_theme() {
+        // AccentColor is 0xAABBGGRR: 0xFFD77800 is (0, 120, 215).
+        assert_eq!(
+            windows_colour(Some(1), Some(0xffd7_7800), Some(0), true),
+            Rgb(0, 120, 215)
+        );
+        // The accent kept but not shown on title bars: the theme's.
+        assert_eq!(
+            windows_colour(Some(0), Some(0xffd7_7800), Some(0), true),
+            WINDOWS_DARK
+        );
+        assert_eq!(windows_colour(None, None, Some(1), true), WINDOWS_11_LIGHT);
+        assert_eq!(windows_colour(None, None, Some(1), false), WINDOWS_10_LIGHT);
+        assert_eq!(windows_colour(None, None, Some(0), false), WINDOWS_DARK);
+        // No theme value: light, Windows' default. On, with no accent colour: the theme's.
+        assert_eq!(windows_colour(Some(1), None, None, true), WINDOWS_11_LIGHT);
+    }
+
+    #[test]
+    fn kde_title_bars_are_the_header_colour_else_the_window_managers() {
+        let plasma6 = "[ColorEffects:Disabled]\nColor=56,56,56\n\n[Colors:Header]\nBackgroundAlternate=51,51,51\nBackgroundNormal=44,44,44\n\n[Colors:Header][Inactive]\nBackgroundNormal=42,42,42\n\n[WM]\nactiveBackground=40,40,40\n";
+        assert_eq!(kde_title_bar(plasma6), Some(Rgb(44, 44, 44)));
+        // The Inactive group is not the Header group.
+        let inactive_first = "[Colors:Header][Inactive]\nBackgroundNormal=42,42,42\n[Colors:Header]\nBackgroundNormal = 41, 44, 48\n";
+        assert_eq!(kde_title_bar(inactive_first), Some(Rgb(41, 44, 48)));
+        // A scheme of before the Header group (Plasma 5.20): the window manager's.
+        assert_eq!(
+            kde_title_bar("[WM]\nactiveBackground=227,229,231\n"),
+            Some(Rgb(227, 229, 231))
+        );
+        assert_eq!(
+            kde_title_bar("[Colors:Header]\nBackgroundNormal=oops\n"),
+            None
+        );
+        assert_eq!(kde_title_bar(""), None);
+    }
+
+    #[test]
+    fn linux_corners_are_the_desktops() {
+        assert!(is_kde(Some("KDE"), None));
+        assert!(is_kde(None, Some("true")));
+        assert!(!is_kde(Some("ubuntu:GNOME"), None));
+        assert_eq!(linux_radius(true, Some("KDE"), None), BREEZE_RADIUS);
+        assert_eq!(
+            linux_radius(false, Some("ubuntu:GNOME"), None),
+            ADWAITA_RADIUS
+        );
+        assert_eq!(linux_radius(false, Some("GNOME"), Some(48)), ADWAITA_RADIUS);
+        assert_eq!(
+            linux_radius(false, Some("GNOME"), Some(46)),
+            ADWAITA_RADIUS_BEFORE_48
+        );
+        // A desktop Termpaper knows no radius of (XFCE, WSLg's, none): square.
+        assert_eq!(linux_radius(false, Some("XFCE"), None), 0.0);
+        assert_eq!(linux_radius(false, None, None), 0.0);
+        assert_eq!(
+            gnome_platform(
+                "<gnome-version>\n  <platform>48</platform>\n  <minor>2</minor>\n</gnome-version>"
+            ),
+            Some(48)
+        );
+        assert_eq!(gnome_platform("<gnome-version/>"), None);
+    }
+}

@@ -198,9 +198,7 @@ fn linux_hides(
     gtk_overlay_env: Option<&str>,
     gtk_overlay: impl FnOnce() -> bool,
 ) -> bool {
-    let kde = current_desktop
-        .is_some_and(|d| d.split(':').any(|name| name.eq_ignore_ascii_case("KDE")))
-        || kde_full_session.is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    let kde = crate::chrome::is_kde(current_desktop, kde_full_session);
     !kde && gtk_overlay_env != Some("0") && gtk_overlay()
 }
 

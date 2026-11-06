@@ -13,6 +13,7 @@ mod audio;
 mod bench;
 pub mod capture;
 mod channel_post;
+pub mod chrome;
 mod cli;
 mod config;
 mod conpty_host;
@@ -158,6 +159,8 @@ mod mac_zoom {
                 msg_send![ns_window, setFrame: to, display: Bool::YES, animate: Bool::YES]
             };
         }
+        // Square while it fills the screen, as macOS's own windows are.
+        crate::chrome::round_corners(window, !maximized);
         Ok(())
     }
 }
@@ -251,6 +254,11 @@ struct WindowPlatform {
     trace_frames: bool,
     /// `TERMPAPER_NO_MINI_SPLIT=1`: no mini split, to tell its part in a stall (src/mini-split.ts).
     no_mini_split: bool,
+    /// The platform's chrome colour, `#rrggbb`: the title bar's (src/chrome.ts; `chrome::colour`).
+    chrome: String,
+    /// The corner radius the page rounds the window by, in CSS px: the Linux desktop's where its
+    /// transparent corners show, else 0 (the system rounds them, or they are square; `chrome::page_radius`).
+    window_radius: f64,
 }
 
 /// Whether `name` is set to 1 in the app's environment.
@@ -264,14 +272,18 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::Cast;
+        // The window's opacity shows where its transparent parts do: so do rounded corners.
+        let window_opacity = window
+            .gtk_window()
+            .is_ok_and(|w| window_opacity::supported(w.upcast_ref()));
         WindowPlatform {
-            window_opacity: window
-                .gtk_window()
-                .is_ok_and(|w| window_opacity::supported(w.upcast_ref())),
+            window_opacity,
             primary_selection: true,
             scrollbar: scrollbar::metrics(&window),
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
+            chrome: chrome::colour(&window),
+            window_radius: chrome::page_radius(window_opacity),
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -282,6 +294,8 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             scrollbar: scrollbar::metrics(&window),
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
+            chrome: chrome::colour(&window),
+            window_radius: chrome::page_radius(false),
         }
     }
 }
@@ -683,8 +697,24 @@ fn list_shells() -> Vec<serde_json::Value> {
         .collect()
 }
 
-#[cfg(windows)]
+/// Rounds the window's corners as the platform's own windows are (src-tauri/src/chrome.rs). Windows 11:
+/// DWM's rounding, which squares them while the window is maximized; Windows 10 has no such preference
+/// (the call fails) and its corners stay square. macOS: AppKit's window radius (`chrome::round_corners`),
+/// on the main thread. Linux: the page rounds itself (src/chrome.ts).
 pub(crate) fn apply_rounded_corners(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let rounded = window.clone();
+        let _ = window.run_on_main_thread(move || chrome::round_corners(&rounded, true));
+    }
+    #[cfg(windows)]
+    round_with_dwm(window);
+    #[cfg(target_os = "linux")]
+    let _ = window;
+}
+
+#[cfg(windows)]
+fn round_with_dwm(window: &tauri::WebviewWindow) {
     extern "system" {
         fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const u32, size: u32) -> i32;
     }
@@ -989,9 +1019,8 @@ fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
             main = main.position(x, y);
         }
     }
-    let _window = main.build()?;
-    #[cfg(windows)]
-    apply_rounded_corners(&_window);
+    let window = main.build()?;
+    apply_rounded_corners(&window);
     Ok(())
 }
 
@@ -1036,7 +1065,6 @@ pub(crate) fn open_window(
         builder = builder.data_directory(self_test::webview_dir(profile));
     }
     let win = builder.build()?;
-    #[cfg(windows)]
     apply_rounded_corners(&win);
     if focus {
         let _ = win.set_focus();
@@ -1336,6 +1364,11 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| {
+            // macOS: dark or light mode changed, and the window background's colour with it.
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::ThemeChanged(_) = event {
+                chrome::appearance_changed(window);
+            }
             if let tauri::WindowEvent::Destroyed = event {
                 use tauri::Manager;
                 window.state::<capture::Windows>().forget(window.label());
@@ -1452,6 +1485,8 @@ pub fn run() {
                 });
             }
             config::start_watcher(app.handle().clone());
+            // The platform's chrome colour, told to every window as it changes.
+            chrome::watch(app.handle());
             // Up, its first window open: a terminal's launch waiting for it may go.
             spawn::app::up();
             Ok(())
