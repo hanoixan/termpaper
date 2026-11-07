@@ -233,7 +233,7 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - **Patch 22 with the mini split off**: a program that starts on its own while the user is scrolled back now ends on that old view, the prompt below it, until the first key. Decide whether to clear the flag when no strip is open, or say it in the docs.
 - **The 8 px wide thumb**: Windows 11 draws an 8 px thumb in its 12 px bar; ours fills the track (nov1 re-review, Minor 3). A question to the user.
 - **Hand checks**: the GTK dialog on WSLg, and that perfbox keeps KDE's portal dialog; top, vim and less run from the strip on the Mac.
-- **The macOS scroll-up stall's cause** is unknown: it stopped without a change aimed at it (the 312bb37 traced run held the main thread at most 17 ms). TERMPAPER_TRACE_FRAMES stays.
+- **The macOS scroll-up stall's cause** was most likely the split pane wheel-up runaway found in look-nov5 (below): a wheel on a mini split opened that moment. TERMPAPER_TRACE_FRAMES stays.
 - **`vimAfterPaste`** fails about half its runs, before this branch too (its Esc races the paste's drain).
 - **Vendored xterm patches 21, 22 and 23** go to the fork with the rest (vendor/xterm/PATCHES.md; release blocker above).
 
@@ -270,3 +270,10 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
     - the presenting of a window the user opens;
     - the default frame's corners on a second window;
     - the body clip-path's frame cost (`TERMPAPER_TRACE_FRAMES=1`, rounded against maximized).
+
+## From look-nov5 (the split pane wheel-up runaway; tmp-reports/runaway-report.md)
+
+- **The perfbox and Mac runs** of `scripts/repro/split-wheel-linux.sh` and `split-wheel-macos.sh`, before (2c0dacd) and after the fix: JavaScriptCore's string limit is 4x V8's, so the runaway there is extrapolated (about 23 GB at the 32 bytes a step measured in WSL), not seen.
+- **A first round of panes opened and closed keeps 114 DOM nodes and 26 listeners** (Windows, `memoryFootprint`); later rounds add none, and the heap creeps 0.3-0.4 MB a round. Find what holds the last round (a last-closed leaf, a focus record).
+- **Vendored xterm patch 24** goes to the fork with the rest (vendor/xterm/PATCHES.md; release blocker above).
+- **`TERMPAPER_REPRO_SPLIT_WHEEL=1`** (`src/repro-split-wheel.ts`) is a test hook in the shipped app, read at start like `TERMPAPER_TRACE_FRAMES`; it makes a split and sends wheel events. Keep it, or move it behind a debug build, before release.
