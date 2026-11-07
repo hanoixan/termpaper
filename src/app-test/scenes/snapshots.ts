@@ -40,6 +40,7 @@ import { edgeBox } from '../../edge-split';
 import { warnWith } from '../../log';
 import { getSettings, updateSetting } from '../../settings';
 import { applyChrome, pinPlatformChrome } from '../../chrome';
+import { systemFrame } from '../../frame';
 
 type Folder = 'baseline' | 'current' | 'diff';
 
@@ -280,8 +281,11 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   let compared = 0;
   const missing: string[] = [];
   const differing: string[] = [];
+  // The system's frame (a run of its own, self-test.ps1 -WindowFrame system) has baselines of its own.
+  const prefix = systemFrame() ? 'system-' : '';
   /** Shoots the window as it is now, and compares the picture and the styles with the baseline's. */
-  const shot = async (name: string) => {
+  const shot = async (shotName: string) => {
+    const name = `${prefix}${shotName}`;
     for (const glyph of document.querySelectorAll('.tab-activity, .pane-header-activity')) glyph.textContent = PINNED_GLYPH;
     await frames(2);
     const png = fromBase64(await settledScreenshot());
@@ -395,10 +399,13 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await until(() => !tooltip(), 'the tooltip to go', 2000, 50);
     await hoverForTooltip(nth(tabs, 1).querySelector('.tab-close')!);
     await shot('tab-close-hover');
-    await hover(document.getElementById('btn-close')!);
-    await until(() => !tooltip(), 'the tooltip to go', 5000, 50);
-    await shot('close-button-hover');
-    await hover(neutral);
+    // The system's frame has the system's window buttons, which a page screenshot does not show.
+    if (!systemFrame()) {
+      await hover(document.getElementById('btn-close')!);
+      await until(() => !tooltip(), 'the tooltip to go', 5000, 50);
+      await shot('close-button-hover');
+      await hover(neutral);
+    }
 
     // Tab focus mode: the tab, the + and [+] buttons, the shell dropdown of each.
     ctx.tm.enterTabFocusMode();

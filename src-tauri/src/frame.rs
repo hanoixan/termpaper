@@ -601,27 +601,28 @@ mod windows {
 
     /// The window a press at `screen` goes to, and its hit-test code, as `WindowFromPoint` and the system
     /// find them but within `top` alone (another app's window over it changes nothing): the deepest
-    /// visible child there whose region holds the point, then up past each that answers HTTRANSPARENT.
-    fn hit_at(top: isize, screen: Point) -> (String, isize) {
+    /// visible child there whose region holds the point (WS_EX_TRANSPARENT ones too: WebView2's render
+    /// widget is one), then up past each that answers HTTRANSPARENT; and the windows it went through.
+    fn hit_at(top: isize, screen: Point) -> (String, isize, Vec<String>) {
         const CWP_SKIPINVISIBLE: u32 = 0x1;
-        const CWP_SKIPTRANSPARENT: u32 = 0x4;
         const HTTRANSPARENT: isize = -1;
         let mut window = top;
+        let mut chain = Vec::new();
         loop {
             let mut p = screen;
             unsafe { ScreenToClient(window, &mut p) };
-            let child = unsafe {
-                ChildWindowFromPointEx(window, p, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT)
-            };
+            let child = unsafe { ChildWindowFromPointEx(window, p, CWP_SKIPINVISIBLE) };
             if child == 0 || child == window || !in_region(child, screen) {
                 break;
             }
             window = child;
+            chain.push(class_of(window));
         }
         loop {
             let code = hit_test(window, screen);
+            chain.push(format!("{}={code}", class_of(window)));
             if code != HTTRANSPARENT || window == top {
-                return (class_of(window), code);
+                return (class_of(window), code, chain);
             }
             window = unsafe { GetParent(window) };
         }
@@ -659,8 +660,8 @@ mod windows {
             .iter()
             .map(|[x, y]| {
                 let p = screen((x * scale).round() as i32, (y * scale).round() as i32);
-                let (class, code) = hit_at(hwnd, p);
-                serde_json::json!({ "class": class, "code": code })
+                let (class, code, chain) = hit_at(hwnd, p);
+                serde_json::json!({ "class": class, "code": code, "chain": chain })
             })
             .collect();
         serde_json::json!({

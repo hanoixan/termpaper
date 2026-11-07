@@ -33,6 +33,7 @@ import { edgeSplit } from './scenes/edge-split';
 import { scrollBar } from './scenes/scroll-bar';
 import { settingsPanel } from './scenes/settings';
 import { windowChrome } from './scenes/chrome';
+import { windowFrame } from './scenes/frame';
 import { paneSettings } from './scenes/pane-settings';
 import { heldEnterWsl } from './scenes/held-enter';
 import { frontendLog } from './scenes/log';
@@ -70,6 +71,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'scrollBar', run: scrollBar, timeoutMs: 60000 },
   { name: 'settingsPanel', run: settingsPanel, timeoutMs: 60000 },
   { name: 'windowChrome', run: windowChrome },
+  { name: 'windowFrame', run: windowFrame, timeoutMs: 60000 },
   { name: 'paneSettings', run: paneSettings, timeoutMs: 120000 },
   { name: 'heldEnterWsl', run: heldEnterWsl, timeoutMs: 90000 },
   { name: 'shorterThenType', run: shorterThenType, timeoutMs: 60000 },

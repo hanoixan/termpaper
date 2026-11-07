@@ -22,7 +22,11 @@ param(
   # get the run's. None by default: the scene is skipped.
   [string]$Snapshots = '',
   # Take the baselines missing from -Snapshots (a missing one fails the scene otherwise).
-  [switch]$UpdateSnapshots
+  [switch]$UpdateSnapshots,
+  # The run's window frame (Settings > Window frame), written to the profile's settings before the start,
+  # where the app reads it: the system's for its own scenes (systemFrame, systemSnapshots); every other
+  # scene runs in Termpaper's, the default.
+  [ValidateSet('termpaper', 'system')][string]$WindowFrame = 'termpaper'
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -77,6 +81,12 @@ $userApps = @(Get-Process termpaper -ErrorAction SilentlyContinue | Where-Object
 "start $(Get-Date -Format o) suite=$Suite exe=$Exe profile=$profileDir" | Out-File -Encoding utf8 $watchLog
 for ($i = 0; $i -lt 20; $i++) { [void](Poll 0); Start-Sleep -Milliseconds 100 }
 
+if ($WindowFrame -eq 'system') {
+  $dataDir = Join-Path $profileDir 'data'
+  New-Item -ItemType Directory -Force $dataDir | Out-Null
+  [IO.File]::WriteAllText((Join-Path $dataDir 'settings.json'), '{"windowFrame":"system"}')
+}
+$env:TERMPAPER_SELFTEST_WINDOW_FRAME = $WindowFrame
 $env:PYTHONPATH = Join-Path $repo 'clients\python\src'
 # The app suite's shells find the examples here (they start in the home folder).
 $env:TERMPAPER_SELFTEST_ROOT = $repo
