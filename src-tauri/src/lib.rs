@@ -357,7 +357,7 @@ fn window_set_mica(window: tauri::WebviewWindow, on: bool) {
 /// (`AppleActionOnDoubleClick`: "Maximize", "Fill", "Minimize" or "None"); absent, macOS's default
 /// (Maximize). None elsewhere.
 #[tauri::command]
-fn title_bar_double_click() -> Option<String> {
+fn title_bar_action() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         use objc2::msg_send;
@@ -1256,7 +1256,7 @@ fn app_commands() -> (
         window_corners_square,
         window_frame,
         window_set_mica,
-        title_bar_double_click,
+        title_bar_action,
         create_session,
         start_session_output,
         ack_pty_output,

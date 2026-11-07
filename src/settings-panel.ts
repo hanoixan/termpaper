@@ -19,6 +19,13 @@ type SettingChanged = <K extends keyof Settings>(key: K, value: Settings[K]) => 
 interface PanelPlatform {
   /** The window's opacity can be set and shows (window_platform): its slider is left out otherwise. */
   windowOpacity: boolean;
+  /**
+   * The window has the system's frame (src/frame.ts): its strip is in the system's colour, so Window
+   * chrome color is off.
+   */
+  systemFrame?: boolean;
+  /** Windows, in the system's frame: Mica can go under the strip (window_platform's `mica`). */
+  mica?: boolean;
   /** The button that opens and closes the panel: a press on it is not a press outside the panel. */
   opener?: HTMLElement;
   /**
@@ -102,9 +109,17 @@ export class SettingsPanel {
 
     this.addSeparator(body);
 
-    // The window: its opacity, where it can be made see-through, and its chrome's colour (the platform's until set here).
+    // The window: its opacity, where it can be made see-through, its frame (Termpaper's or the system's,
+    // read at start), and its chrome's colour (the platform's until set here; always, in the system's frame).
     if (platform.windowOpacity) this.addSlider(body, 'windowOpacity', 'Window opacity', 10, 100, 1, percent);
+    this.addSelect(body, 'windowFrame', 'Window frame', [
+      { value: 'termpaper', label: 'Termpaper' },
+      { value: 'system', label: 'System' },
+    ]);
+    this.addHint(body, 'Applies at the next start.');
+    if (platform.mica) this.addCheckbox(body, 'windowMica', 'Mica backdrop', false);
     this.addChromeColorPicker(body);
+    if (platform.systemFrame) this.addHint(body, "In the system frame, the title bar is the system's color.");
 
     this.addSeparator(body);
 
@@ -413,6 +428,10 @@ export class SettingsPanel {
     const input = document.createElement('input');
     input.type = 'color';
     input.className = 'settings-color';
+    // Off in the system's frame, whose strip has the system's colour.
+    const off = !!this.platform.systemFrame;
+    input.disabled = off;
+    if (off) lbl.classList.add('settings-dimmed');
     this.controls[key] = input;
     input.addEventListener('input', () => {
       input.title = input.value;
@@ -518,7 +537,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'restoreSession', 'paneHeaderHoverOnly', 'alwaysAllowContent'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'restoreSession', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {
@@ -564,13 +583,13 @@ export class SettingsPanel {
     const chromeSystem = this.systemButtons.windowChromeColor;
     const chromeUnset = settings.windowChromeColor === undefined;
     if (chrome) {
-      chrome.value = settings.windowChromeColor ?? platformChrome().active;
+      chrome.value = (!this.platform.systemFrame && settings.windowChromeColor) || platformChrome().active;
       chrome.title = chrome.value;
     }
     if (chromeSystem) {
       chromeSystem.textContent = 'System';
       chromeSystem.title = `The system's: ${platformChrome().active}`;
-      chromeSystem.disabled = chromeUnset;
+      chromeSystem.disabled = chromeUnset || !!this.platform.systemFrame;
     }
 
     // Background image
@@ -578,7 +597,7 @@ export class SettingsPanel {
     this.updateBgOpacityEnabled(!!settings.backgroundImagePath);
 
     // Select controls
-    for (const key of ['spawnBehavior', 'frozenContentCapture'] as const) {
+    for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame'] as const) {
       const select = this.selects[key];
       if (select) select.value = settings[key];
     }

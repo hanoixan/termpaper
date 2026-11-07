@@ -43,7 +43,7 @@ export const APP_COMMANDS = [
   'window_corners_square',
   'window_frame',
   'window_set_mica',
-  'title_bar_double_click',
+  'title_bar_action',
   'create_session',
   'start_session_output',
   'ack_pty_output',

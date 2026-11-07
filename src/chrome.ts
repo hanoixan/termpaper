@@ -15,6 +15,7 @@
  * desktop's radius (`windowRadius` from window_platform), and is square while the window is maximized.
  */
 import type { Settings } from './settings';
+import { systemFrame } from './frame';
 
 type Rgb = [number, number, number];
 
@@ -216,12 +217,13 @@ export function windowActiveNow(): boolean {
 }
 
 /**
- * The chrome's colour: the setting's, else the platform's for the window active or not.
+ * The chrome's colour: the setting's, else the platform's for the window active or not. In the system's
+ * frame (frame.ts) always the platform's: the strip is the system's title bar's colour, as its frame is.
  * @internal Exported for its tests.
  */
 export function chromeColour(settings: Pick<Settings, 'windowChromeColor'>): string {
   const set = settings.windowChromeColor;
-  if (set !== undefined && parseHex(set)) return set;
+  if (set !== undefined && parseHex(set) && !systemFrame()) return set;
   return windowActive ? platform.active : platform.inactive;
 }
 

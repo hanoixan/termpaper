@@ -80,6 +80,8 @@ pub const STRIP_HEIGHT: f64 = 36.0;
 pub struct Metrics {
     /// "termpaper" or "system" (`Frame::name`).
     pub mode: &'static str,
+    /// The platform the frame is drawn by: "windows", "macos" or "linux" (Rust's `std::env::consts::OS`).
+    pub platform: &'static str,
     /// The strip's height: macOS's title bar height in System mode, else STRIP_HEIGHT.
     pub strip_height: f64,
     /// Room on the strip's left (macOS: the traffic lights), right (Windows: DWM's caption buttons) and
@@ -93,6 +95,7 @@ impl Metrics {
     fn termpaper() -> Metrics {
         Metrics {
             mode: Frame::Termpaper.name(),
+            platform: std::env::consts::OS,
             strip_height: STRIP_HEIGHT,
             left: 0.0,
             right: 0.0,
@@ -104,6 +107,7 @@ impl Metrics {
     fn system(strip_height: f64, left: f64, right: f64, top: f64) -> Metrics {
         Metrics {
             mode: Frame::System.name(),
+            platform: std::env::consts::OS,
             strip_height,
             left,
             right,

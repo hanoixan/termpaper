@@ -57,7 +57,17 @@ export interface Settings {
    * colour, read at each start and followed as it changes.
    */
   windowChromeColor?: string;
+  /**
+   * The windows' frame (src/frame.ts): Termpaper's own title bar, or the system's frame and window buttons
+   * with the tab strip beside or below them. Read by the app at start: a change applies at the next start.
+   */
+  windowFrame: WindowFrame;
+  /** Windows, in the system's frame: Mica under the tab strip, else the frame's colour. */
+  windowMica: boolean;
 }
+
+/** The windows' frame: Termpaper's (today's look) or the system's. */
+export type WindowFrame = 'termpaper' | 'system';
 
 const DEFAULTS: Readonly<Settings> = {
   windowAudioStartsMuted: true,
@@ -83,6 +93,8 @@ const DEFAULTS: Readonly<Settings> = {
   focusMinHeight: 0,
   miniSplitRows: 6,
   alwaysAllowContent: false,
+  windowFrame: 'termpaper',
+  windowMica: false,
   frozenContentCapture: 'page',
 };
 
@@ -116,6 +128,8 @@ export function parseSettings(raw: string): Settings {
     merged.overrideBrightnessLevel = 50 + Math.max(0, Math.min(100, old)) / 2;
   }
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
+  // As the app reads it at start (frame.rs): the system's for "system" alone.
+  if (merged.windowFrame !== 'system') merged.windowFrame = 'termpaper';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
   const { hideScrollbar, scrollbarWidth, windowChromeColor } = parsed as Record<string, unknown>;
   if (typeof hideScrollbar === 'boolean') merged.hideScrollbar = hideScrollbar;

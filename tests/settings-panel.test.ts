@@ -137,4 +137,44 @@ describe('the Window chrome color setting', () => {
     const panel = new SettingsPanel(vi.fn(), { windowOpacity: false });
     expect(panel.element.textContent).toContain('Window chrome color');
   });
+
+  it('is off in the system\'s frame, which has the system\'s colour, and says so', () => {
+    setPlatformChrome({ active: '#202020', inactive: '#202020' });
+    const panel = new SettingsPanel(vi.fn(), { windowOpacity: true, systemFrame: true });
+    panel.loadValues({ ...settings(), windowChromeColor: '#336699' });
+    const row = rowOf(panel, 'Window chrome color');
+    expect(row.querySelector<HTMLInputElement>('input[type="color"]')!.disabled).toBe(true);
+    expect(row.querySelector<HTMLInputElement>('input[type="color"]')!.value).toBe('#202020');
+    expect(row.querySelector<HTMLButtonElement>('button')!.disabled).toBe(true);
+    expect(panel.element.textContent).toContain('In the system frame, the title bar is the system\'s color.');
+  });
+});
+
+describe('the Window frame setting', () => {
+  it('is Termpaper or System, said to apply at the next start', () => {
+    const changed = vi.fn();
+    const panel = new SettingsPanel(changed);
+    panel.loadValues(settings());
+    const select = rowOf(panel, 'Window frame').querySelector('select')!;
+    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([['termpaper', 'Termpaper'], ['system', 'System']]);
+    expect(select.value).toBe('termpaper');
+    expect(rowOf(panel, 'Window frame').nextElementSibling!.textContent).toBe('Applies at the next start.');
+    select.value = 'system';
+    select.dispatchEvent(new Event('change'));
+    expect(changed).toHaveBeenLastCalledWith('windowFrame', 'system');
+    // The window keeps its frame (read at start): the chrome colour stays on.
+    expect(rowOf(panel, 'Window chrome color').querySelector<HTMLInputElement>('input')!.disabled).toBe(false);
+  });
+
+  it('offers Mica only where the frame can have it', () => {
+    expect(new SettingsPanel(vi.fn()).element.textContent).not.toContain('Mica backdrop');
+    const changed = vi.fn();
+    const panel = new SettingsPanel(changed, { windowOpacity: true, systemFrame: true, mica: true });
+    panel.loadValues(settings());
+    const box = rowOf(panel, 'Mica backdrop').querySelector<HTMLInputElement>('input')!;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    expect(changed).toHaveBeenLastCalledWith('windowMica', true);
+  });
 });

@@ -27,6 +27,7 @@ import { spawnTokenToRun } from './spawn-token';
 import { bandFollowsMaximized, scrollBarLook, setPlatformScrollBar, setWindowMaximized, watchScale } from './scroll-bar';
 import type { PlatformScrollBar } from './scroll-bar';
 import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
+import { doubleClickAction, setFrame, systemFrame, systemFrameOn } from './frame';
 
 /** How long after a window resize its maximized state is asked (once the resize has settled). */
 const MAXIMIZED_ASK_MS = 150;
@@ -74,14 +75,19 @@ async function main() {
   // needs both, and the window shows the row from the start.
   const platformAsked = invoke<{
     windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean;
-    chrome?: unknown; windowRadius?: number;
+    chrome?: unknown; windowRadius?: number; frame?: unknown; mica?: boolean;
   }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
-    return { windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, chrome: undefined, windowRadius: 0 };
+    return {
+      windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, chrome: undefined, windowRadius: 0,
+      frame: undefined, mica: false,
+    };
   });
   // Load settings before creating tabs
   await loadSettings();
   const platform = await platformAsked;
+  // The run's window frame (frame.ts), before the row is coloured: the system's has the system's colour.
+  setFrame(platform.frame);
   // The platform's chrome colours, for the title bar row while Settings has none of its own: at once, so
   // the row never shows Termpaper's own colour first (chrome.ts). An inactive window's row is in the
   // platform's colour for one (Windows' accent, KDE's Inactive group): the OS window's focus, heard from
@@ -142,6 +148,8 @@ async function main() {
   const settingsButton = document.getElementById('titlebar-settings');
   const settingsPanel = new SettingsPanel(updateSetting, {
     windowOpacity: platform.windowOpacity,
+    systemFrame: systemFrame(),
+    mica: !!platform.mica,
     opener: settingsButton ?? undefined,
     focusPaneOf: (el) => tabManager.forEachTerminal((terminal, leaf) => { if (leaf.container.contains(el)) terminal.focus(); }),
   });
@@ -150,7 +158,16 @@ async function main() {
 
   // When settings change, update all terminal themes and toggle the transparent background
   let prevHadImage = !!getSettings().backgroundImagePath;
+  // Windows, in the system's frame: Mica under the strip as Settings has it.
+  let micaOn: boolean | null = null;
+  const applyMica = (on: boolean) => {
+    if (!platform.mica || on === micaOn) return;
+    micaOn = on;
+    invoke('window_set_mica', { on }).catch(warnWith('window', 'window_set_mica failed:'));
+  };
+  applyMica(getSettings().windowMica);
   setOnSettingsChanged((settings) => {
+    applyMica(settings.windowMica);
     const theme = computeTerminalTheme();
     const hasImage = !!settings.backgroundImagePath;
     const imageToggled = hasImage !== prevHadImage;
@@ -236,19 +253,43 @@ async function main() {
     }).catch(warnWith('window', 'Could not watch the window size:'));
   }
 
+  // The system's frame leaves the strip room that changes with the window: macOS's full screen,
+  // Windows' maximize (no resize band) and DPI. Asked again once a resize has settled.
+  if (systemFrame()) {
+    let asking: ReturnType<typeof setTimeout> | null = null;
+    const askFrame = () => {
+      if (asking !== null) clearTimeout(asking);
+      asking = setTimeout(() => {
+        asking = null;
+        invoke<unknown>('window_frame').then(setFrame).catch(warnWith('window', 'window_frame failed:'));
+      }, MAXIMIZED_ASK_MS);
+    };
+    win.onResized(askFrame).catch(warnWith('window', 'Could not watch the window size:'));
+    win.onScaleChanged(askFrame).catch(warnWith('window', 'Could not watch the window scale:'));
+  }
+
   // Through Termpaper's commands, not the window's: on macOS Tauri's own take the keyboard (window_is_maximized in lib.rs).
   const toggleMaximized = async () => {
     await invoke('window_set_maximized', { maximized: !(await invoke<boolean>('window_is_maximized')) });
   };
 
-  // A double-click on the title bar maximizes through toggleMaximized too: Tauri's drag region (its
-  // document listeners) would toggle it with the window's own calls. Dragging stays Tauri's.
+  // A double click on the title bar. On macOS in the system's frame, what System Settings says
+  // (frame.ts); else it maximizes.
+  const titleBarDoubleClicked = async () => {
+    const action = systemFrameOn('macos') ? doubleClickAction(await invoke<string | null>('title_bar_action')) : 'maximize';
+    if (action === 'maximize') await toggleMaximized();
+    else if (action === 'minimize') await win.minimize();
+  };
+
+  // A double-click on the title bar goes through titleBarDoubleClicked too: Tauri's drag region (its
+  // document listeners) would toggle it with the window's own calls. Dragging stays Tauri's. (On Windows
+  // in the system's frame the strip is a real caption: the system has its double click.)
   for (const type of ['mousedown', 'mouseup'] as const) {
     window.addEventListener(type, (e) => {
       if (!isDoubleClickOnDragRegion(e)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (type === 'mousedown') toggleMaximized().catch(warnWith('window', 'maximize failed:'));
+      if (type === 'mousedown') titleBarDoubleClicked().catch(warnWith('window', 'maximize failed:'));
     }, true);
   }
 
