@@ -19,7 +19,7 @@
 
 import { newWindowOptions } from './window-options';
 import { invoke } from './invoke';
-import { getCurrentWindow, availableMonitors, LogicalPosition, LogicalSize } from '@tauri-apps/api/window';
+import { getCurrentWindow, availableMonitors, LogicalPosition } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { asPreset, closedAt, isValidPresetName, keptAtStart, lastActive, parseTemplate, runIdOf, parseWindowLayout, stableStringify, withFreshIds } from './layout';
 import { chooseStart, chooseWindowsToRestore } from './restore-dialog';
@@ -27,7 +27,7 @@ import type { SavedWindow } from './restore-dialog';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
 import { log, errorKind, LogThrottle, warnWith } from './log';
-import { windowSize } from './window-options';
+import { setWindowSize, windowSize } from './window-options';
 
 const layoutPath = (id: string) => `session/${id}.json`;
 const scrollbackPath = (id: string) => `session/${id}.scrollback.json`;
@@ -95,7 +95,8 @@ async function applyBounds(b: WindowBounds | null): Promise<void> {
   if (!b) return;
   const win = getCurrentWindow();
   if (await onScreen(b)) {
-    await win.setSize(new LogicalSize(b.width, b.height));
+    // Its inner size, as saved (windowSize), with no caption added in Windows' system frame.
+    await setWindowSize(b.width, b.height);
     await win.setPosition(new LogicalPosition(b.x, b.y));
   }
   if (b.maximized) await invoke('window_set_maximized', { maximized: true });

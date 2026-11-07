@@ -8,9 +8,9 @@ import { configureWindows, newWindowOptions } from '../src/window-options';
 describe('newWindowOptions', () => {
   beforeEach(() => configureWindows({ selfTest: null, webviewDataDir: null }));
 
-  it('adds the shared browser arguments and nothing else in a normal run', () => {
+  it("adds the shared browser arguments, transparent and shadowless as the app's own windows, in a normal run", () => {
     const o = newWindowOptions({ url: 'index.html', width: 800 });
-    expect(o).toEqual({ url: 'index.html', width: 800, additionalBrowserArgs: BROWSER_ARGS, dragDropEnabled: false });
+    expect(o).toEqual({ url: 'index.html', width: 800, additionalBrowserArgs: BROWSER_ARGS, dragDropEnabled: false, transparent: true, shadow: false });
   });
 
   it('makes every window of a self-test run unfocused, in the run profile', () => {

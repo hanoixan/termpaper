@@ -8,6 +8,7 @@
  * the app's own.
  */
 import { withBrowserArgs } from './audio/policy';
+import { invoke } from './invoke';
 import type { PhysicalSize, Window } from '@tauri-apps/api/window';
 import { frameQuery, systemFrame, systemFrameOn } from './frame';
 
@@ -35,6 +36,14 @@ export function windowSize(win: Pick<Window, 'innerSize'>): Promise<PhysicalSize
   return win.innerSize();
 }
 
+/**
+ * Sizes this window (CSS px) to the size it is saved at (`windowSize`): window_set_inner_size, which in
+ * Windows' system frame leaves out the caption Tauri's own setter would add (it is client area there).
+ */
+export function setWindowSize(width: number, height: number): Promise<void> {
+  return invoke('window_set_inner_size', { width, height });
+}
+
 /** `options` for a new window, as this run makes them. */
 export function newWindowOptions<T extends object>(options: T): T {
   // Tauri's drop handler takes every drop from the desktop for an event the app does not use, and keeps
@@ -42,11 +51,13 @@ export function newWindowOptions<T extends object>(options: T): T {
   const out = { ...withBrowserArgs(options), dragDropEnabled: false } as Record<string, unknown>;
   if (launch.webviewDataDir) out.dataDirectory = launch.webviewDataDir;
   if (launch.selfTest !== null) out.focus = false;
+  // Transparent and shadowless, as the app's own windows are (open_window, tauri.conf.json): the corners
+  // the platform rounds (apply_rounded_corners, the page's on Linux) show, and in the system's frame on
+  // Windows DWM's frame shows through the strip (its colour, or Mica).
+  out.transparent = true;
+  out.shadow = false;
   if (systemFrame()) {
-    // Transparent, as the app's own windows are (frame.rs, tauri.conf.json): the system's frame shows
-    // through the strip on Windows (its colour, or Mica).
     out.decorations = true;
-    out.transparent = true;
     // Its page in the frame from its first paint (index.html).
     const query = frameQuery();
     if (query && typeof out.url === 'string') out.url = `${out.url}${out.url.includes('?') ? '&' : '?'}${query}`;

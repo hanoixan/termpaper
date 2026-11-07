@@ -85,7 +85,8 @@ describe('the windows the frontend opens', () => {
   it('are Termpaper\'s in Termpaper\'s frame, and built for the system\'s in it, per platform', () => {
     const o = (options: object = { decorations: false }) => newWindowOptions(options) as Record<string, unknown>;
     expect(o().decorations).toBe(false);
-    expect('transparent' in o()).toBe(false);
+    // Transparent and shadowless in either frame, as the app's own windows (the platform's corners show).
+    expect(o()).toMatchObject({ transparent: true, shadow: false });
     expect(o({ url: 'index.html' }).url).toBe('index.html');
     setFrame({ mode: 'system', platform: 'windows', stripHeight: 36, left: 0, right: 138, top: 8 });
     // Transparent, as the app's own: DWM's frame shows through the strip.
