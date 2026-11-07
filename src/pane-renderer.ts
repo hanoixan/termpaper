@@ -126,8 +126,13 @@ export class ContextBudget {
   private readonly holders = new Set<BudgetMember>();
   private readonly waiting = new Set<BudgetMember>();
   private clock = 0;
-  /** Recent new contexts: when, and whose. */
-  private created: { at: number; by: BudgetMember }[] = [];
+  /**
+   * Recent new contexts: when, and whose (its id: a member gone meanwhile, a closed mini split's or
+   * pane's renderer, is not kept alive by the record, with its terminal).
+   */
+  private created: { at: number; by: number }[] = [];
+  private readonly ids = new WeakMap<BudgetMember, number>();
+  private lastId = 0;
 
   constructor(readonly cap: number = MAX_LIVE_CONTEXTS) {}
 
@@ -179,12 +184,22 @@ export class ContextBudget {
   /** `m` made a new context at `at`. */
   noteCreated(m: BudgetMember, at: number): void {
     this.created = this.created.filter((c) => c.at > at - STABLE_MS);
-    this.created.push({ at, by: m });
+    this.created.push({ at, by: this.idOf(m) });
   }
 
   /** Whether a pane other than `m` made a context between `from` and `to`. */
   otherCreatedBetween(m: BudgetMember, from: number, to: number): boolean {
-    return this.created.some((c) => c.by !== m && c.at >= from && c.at <= to);
+    const id = this.idOf(m);
+    return this.created.some((c) => c.by !== id && c.at >= from && c.at <= to);
+  }
+
+  private idOf(m: BudgetMember): number {
+    let id = this.ids.get(m);
+    if (id === undefined) {
+      id = ++this.lastId;
+      this.ids.set(m, id);
+    }
+    return id;
   }
 }
 

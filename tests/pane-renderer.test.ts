@@ -336,6 +336,15 @@ describe('a pane renderer', () => {
       expect(r1.failures).toBe(1);
     });
 
+    it('keeps no pane alive in its record of new contexts (a closed mini split\'s terminal goes)', () => {
+      const budget = new ContextBudget(Infinity);
+      const r1 = make(false, budget);
+      r1.dispose();
+      const record = (budget as unknown as { created: { by: unknown }[] }).created;
+      expect(record).toHaveLength(1);
+      expect(record.some((c) => c.by === r1)).toBe(false);
+    });
+
     it('does not count a loss when no other pane made a context then', () => {
       const budget = new ContextBudget(Infinity);
       const r1 = make(false, budget);

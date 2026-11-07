@@ -78,6 +78,7 @@ const CYCLES = 6;
 const LONGEST_HOLD_MS = 1000;
 const HEAP_GROWTH_MB = 64;
 const HEAP_KEPT_MB = 16;
+const NODES_KEPT = 30;
 
 async function metrics(): Promise<Record<string, number>> {
   const { metrics: list } = await cdp<{ metrics: { name: string; value: number }[] }>('Performance.getMetrics');
@@ -153,20 +154,19 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
       longestAll = Math.max(longestAll, longest);
       last = now;
     }, 100);
-    // Disposed renderers the window's context budget still holds (its record of recent new contexts).
-    const disposedInBudget = () => (windowContexts as unknown as { created: { by: { mode?: string } }[] }).created.filter((x) => x.by.mode === 'disposed').length;
     const heap = async () => (await metrics()).JSHeapUsedSize! / 1048576;
     const sample = async (label: string) => {
       const m = await metrics();
       samples.push(`${label} t=${((performance.now() - start) / 1000).toFixed(1)}s heap=${(m.JSHeapUsedSize! / 1048576).toFixed(1)}MB `
         + `nodes=${m.Nodes} listeners=${m.JSEventListeners} canvases=${document.querySelectorAll('canvas').length} `
         + `contexts=${counters.contexts} lost=${counters.lost} live=${windowContexts.live} opens=${counters.opens} closes=${counters.closes} `
-        + `open=${leaf.miniSplit.isOpen} y=${buffer().viewportY}/${buffer().baseY} held=${Math.round(longest)}ms disposedInBudget=${disposedInBudget()}`);
+        + `open=${leaf.miniSplit.isOpen} y=${buffer().viewportY}/${buffer().baseY} held=${Math.round(longest)}ms`);
       longest = 0;
     };
     const wheelAt = (p: { x: number; y: number }) => cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: 0, deltaY: -100, button: 'none', buttons: 0 });
     await cdp('HeapProfiler.collectGarbage').catch(() => {});
     const heapBefore = await heap();
+    const nodesBefore = (await metrics()).Nodes!;
     await sample('before');
     const contextsBefore = counters.contexts;
 
@@ -230,6 +230,9 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
       c.ok(counters.opens === counters.closes, `${counters.opens} strip opens, ${counters.closes} closes`);
       c.ok(windowContexts.live === 2, `${windowContexts.live} WebGL contexts live after the strip closed, with two panes`);
       c.ok(kept < HEAP_KEPT_MB, `the page kept ${kept.toFixed(1)} MB of heap after the strip closed (at most ${HEAP_KEPT_MB})`);
+      // The strips' terminals are gone with them: a closed one kept its DOM (some 40 nodes) for a while.
+      const nodes = (await metrics()).Nodes! - nodesBefore;
+      c.ok(nodes <= NODES_KEPT, `the page kept ${nodes} more DOM nodes after ${counters.opens} strips closed (at most ${NODES_KEPT})`);
     }
   } finally {
     undo();
