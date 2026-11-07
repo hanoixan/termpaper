@@ -295,6 +295,16 @@ export async function memoryFootprint(ctx: Ctx): Promise<SceneResult> {
   for (const l of tree.getAllLeaves().slice(1)) tree.closePane(l);
   await sleep(3000);
   await mark('three panes closed, one left');
+  // Again, twice: what a pane keeps after it closes shows as growth from one round to the next.
+  for (let round = 2; round <= 3; round++) {
+    for (const [pane, direction] of [[0, 'vertical'], [0, 'horizontal'], [1, 'horizontal']] as const) {
+      const made = await tree.split(nth(tree.getAllLeaves(), pane), direction, CMD);
+      await w.prompt(tree.getAllLeaves().indexOf(made));
+    }
+    for (const l of tree.getAllLeaves().slice(1)) tree.closePane(l);
+    await sleep(3000);
+    await mark(`round ${round}: three panes opened and closed`);
+  }
   c.note(marks.join(' | '));
   return c.result();
 }
