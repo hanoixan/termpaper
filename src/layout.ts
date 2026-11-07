@@ -16,6 +16,8 @@ export interface PaneLayout {
   cwd: string | null;
   /** Command typed into the shell once it starts, or null. */
   command: string | null;
+  /** The last command sent from the shell's prompt (last-command.ts): typed, never run, when the pane is restored. */
+  lastCommand?: string | null;
 }
 
 export interface SplitLayout {
@@ -93,7 +95,11 @@ function parseLayoutNode(raw: unknown): LayoutNode | null {
   if (r.type === 'pane') {
     const id = str(r.id);
     if (!id) return null;
-    return { type: 'pane', id, shell: str(r.shell), startCwd: str(r.startCwd), cwd: str(r.cwd), command: str(r.command) };
+    const lastCommand = str(r.lastCommand);
+    return {
+      type: 'pane', id, shell: str(r.shell), startCwd: str(r.startCwd), cwd: str(r.cwd), command: str(r.command),
+      ...(lastCommand ? { lastCommand } : {}),
+    };
   }
   if (r.type === 'split' && (r.direction === 'horizontal' || r.direction === 'vertical') && Array.isArray(r.children)) {
     const kept: { node: LayoutNode; size: unknown }[] = [];
@@ -180,13 +186,15 @@ export function withFreshIds(tabs: TabLayout[], newId: () => string): TabLayout[
 
 /**
  * The layout as a preset keeps it: each pane starts where it is now unless it
- * has its own starting folder, and the transient last-folder is dropped.
+ * has its own starting folder, and the transient last-folder and last command
+ * are dropped.
  */
 export function asPreset(tabs: TabLayout[]): TabLayout[] {
-  const strip = (node: LayoutNode): LayoutNode =>
-    node.type === 'split'
-      ? { ...node, children: node.children.map(strip) }
-      : { ...node, startCwd: node.startCwd ?? node.cwd, cwd: null };
+  const strip = (node: LayoutNode): LayoutNode => {
+    if (node.type === 'split') return { ...node, children: node.children.map(strip) };
+    const { lastCommand: _lastCommand, ...pane } = node;
+    return { ...pane, startCwd: node.startCwd ?? node.cwd, cwd: null };
+  };
   return tabs.map(({ title: _title, ...tab }) => ({ ...tab, root: strip(tab.root) }));
 }
 

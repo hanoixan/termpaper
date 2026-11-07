@@ -93,6 +93,18 @@ describe('presets', () => {
     expect(b).toMatchObject({ startCwd: '/fixed', cwd: null, command: 'make' });
   });
 
+  it("drops each pane's last command: a preset types nothing", () => {
+    const withLast: TabLayout[] = [{ shellName: 'cmd', focusedPane: null, root: pane('a', { lastCommand: 'dir' }) }];
+    expect('lastCommand' in paneLayouts(asPreset(withLast)[0].root)[0]).toBe(false);
+  });
+
+  it("reads a pane's last command, and leaves an empty one out", () => {
+    const read = (lastCommand: unknown) => parseWindowLayout({ tabs: [{ root: { type: 'pane', id: 'a', lastCommand } }] })!.tabs[0].root;
+    expect(read('git log')).toMatchObject({ lastCommand: 'git log' });
+    expect('lastCommand' in read('')).toBe(false);
+    expect('lastCommand' in read(7)).toBe(false);
+  });
+
   it('gives fresh ids when opened, keeping focus on the same pane', () => {
     let n = 0;
     const fresh = withFreshIds(tabs, () => `new${++n}`);

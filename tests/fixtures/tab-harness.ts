@@ -50,6 +50,8 @@ export function fakeLeaf(sessionId: string, opts: LeafOptions = {}, shellPath: s
     initialCommand: opts.command ?? null,
     fontOffset: 0,
     outputSinceSnapshot: false,
+    // As a real leaf's: the command it was made with (last-command.ts).
+    lastCommand: { command: opts.lastCommand ?? null, input: () => {}, typedAtPrompt: () => {}, dispose: () => {} },
     disposables: [],
     renderer: { release: vi.fn(), restore: vi.fn(), setTransparentBackground: vi.fn(), setTextureProvider: vi.fn(), dispose: vi.fn() },
     written,

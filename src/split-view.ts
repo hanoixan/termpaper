@@ -17,6 +17,7 @@ import { normalizeSizes, spawnCwd } from './layout';
 import { focusSizes } from './focus-size';
 import type { PathStep } from './focus-size';
 import { restoredScrollback, SCROLLBACK_LINES } from './scrollback';
+import { LastCommand } from './last-command';
 import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneActivity } from './pane-header';
@@ -98,6 +99,8 @@ export interface ViewLeaf extends PaneMeta {
   serializer: SerializeAddon;
   /** True when output arrived since the scrollback was last saved. */
   outputSinceSnapshot: boolean;
+  /** The last command sent from the shell's prompt, saved with the pane (last-command.ts). */
+  lastCommand: LastCommand;
   /** A placeholder's (its shell failed to start): the history it was restored with, saved as is. */
   keptScrollback?: string | null;
   /** A placeholder's: what failed to start, and why. */
@@ -137,6 +140,10 @@ export interface LeafOptions {
   cwd?: string | null;
   /** Serialized buffer from the last session, written above the new prompt. */
   scrollback?: string | null;
+  /** The pane's last command, kept with it (last-command.ts). */
+  lastCommand?: string | null;
+  /** Type `lastCommand` at the shell's first prompt, without Enter (a restore). */
+  typeLastCommand?: boolean;
   /** The user's Allow or Deny, carried with a pane torn off from another window: not asked again. */
   consent?: 'y' | 'n' | null;
   /** A pane torn off from another window: its buffer, written back as it was (no restored marker). */
@@ -430,18 +437,26 @@ export class SplitViewTree {
     const { protocol, resizer } = services;
     renderer.setTextureProvider(services.canvas.provider);
 
+    const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null);
+
     // The pane's initial command is typed once the shell's startup output has
-    // gone quiet, so it lands at the prompt rather than racing the shell.
+    // gone quiet, so it lands at the prompt rather than racing the shell; then,
+    // for a restore, its last command, without Enter, at the prompt after it.
     let pendingCommand = opts.runCommand ? opts.command ?? null : null;
+    let pendingTyped = opts.typeLastCommand && !opts.failed ? opts.lastCommand ?? null : null;
     let commandTimer: ReturnType<typeof setTimeout> | null = null;
 
     const processOutput = (data: Uint8Array) => {
       protocol.feed(data);
-      if (pendingCommand !== null) {
+      if (pendingCommand !== null || pendingTyped !== null) {
         if (commandTimer) clearTimeout(commandTimer);
         commandTimer = setTimeout(() => {
           if (pendingCommand !== null) send(pendingCommand + '\r');
+          // At this prompt, its line starts here; after the initial command, at the next one.
+          else if (pendingTyped !== null) lastCommand.typedAtPrompt();
+          if (pendingTyped !== null) send(pendingTyped);
           pendingCommand = null;
+          pendingTyped = null;
         }, INITIAL_COMMAND_QUIET_MS);
       }
     };
@@ -452,6 +467,7 @@ export class SplitViewTree {
         if (isEnter(data)) withLeaf((leaf) => { this.startDefaultShell(leaf).catch(warnWith('split', 'Could not start a shell:')); }, undefined);
         return;
       }
+      lastCommand.input(data);
       send(data);
     });
 
@@ -482,7 +498,10 @@ export class SplitViewTree {
 
     const selectionCursor = new SelectionCursor(terminal, container);
     const miniSplit = new MiniSplit(terminal, container, serializer, {
-      input: (data) => send(data),
+      input: (data) => {
+        lastCommand.input(data);
+        send(data);
+      },
       onKey: (e) => withLeaf((leaf) => this.handleMiniSplitKey(e, leaf), false),
       onFocus: () => {
         this._focusedIframeId = null;
@@ -517,6 +536,7 @@ export class SplitViewTree {
       initialCommand: opts.command ?? null,
       serializer,
       outputSinceSnapshot: false,
+      lastCommand,
       ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
       header,
       miniSplit,
@@ -541,6 +561,7 @@ export class SplitViewTree {
       ...services.early,
       { dispose: () => listening.abort() },
       ...titleHandlers,
+      lastCommand,
       protocol,
       services.dprWatch,
       selectionCursor,
@@ -773,7 +794,10 @@ export class SplitViewTree {
   /** The tree as saved in session and preset files. */
   captureLayout(): LayoutNode | null {
     const capture = (node: ViewNode): LayoutNode => node.kind === 'leaf'
-      ? { type: 'pane', id: node.paneId, shell: node.shellPath, startCwd: node.startCwd, cwd: node.cwd, command: node.initialCommand }
+      ? {
+        type: 'pane', id: node.paneId, shell: node.shellPath, startCwd: node.startCwd, cwd: node.cwd, command: node.initialCommand,
+        ...(node.lastCommand.command ? { lastCommand: node.lastCommand.command } : {}),
+      }
       : { type: 'split', direction: node.direction, sizes: normalizeSizes(node.sizes, node.children.length), children: node.children.map(capture) };
     return this._root ? capture(this._root) : null;
   }
@@ -791,6 +815,7 @@ export class SplitViewTree {
         const leaf = this.createLeaf(session.sessionId, parentEl, node.shell, {
           paneId: node.id, startCwd: node.startCwd, command: node.command, runCommand: runCommands,
           cwd: node.cwd, scrollback: scrollback[node.id] ?? null, failed: session.failed,
+          lastCommand: node.lastCommand ?? null, typeLastCommand: runCommands,
           ...(carried?.(node.id) ?? {}),
         });
         leaf.parent = parent;
@@ -842,6 +867,8 @@ export class SplitViewTree {
       const history = paneHistory(placeholder);
       this.replaceLeaf(placeholder, this.createLeaf(sessionId, placeholder.container.parentElement!, null, {
         paneId: placeholder.paneId, startCwd: placeholder.startCwd, cwd: placeholder.cwd, scrollback: history,
+        // The command the restore could not type: typed at the default shell's prompt.
+        lastCommand: placeholder.lastCommand.command, typeLastCommand: true,
       }));
     } finally {
       this._startingDefault.delete(placeholder);
@@ -880,6 +907,7 @@ export class SplitViewTree {
       const made = this.createLeaf(sessionId, leaf.container.parentElement!, shellPath, {
         // Shown until the shell reports its folder: the pane's, not the one asked for (it may not exist).
         paneId: leaf.paneId, startCwd: leaf.startCwd, command: leaf.initialCommand, runCommand: true, cwd: leaf.cwd, scrollback: history,
+        lastCommand: leaf.lastCommand.command,
       });
       // Its history (none, or the old one marked restored) is saved anew.
       made.outputSinceSnapshot = true;
