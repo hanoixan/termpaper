@@ -2,8 +2,15 @@
  * splitWheel: a wheel scroll up in the lower pane of an H split, after a listing (the user's runaway of
  * nov7: a 10 s hang on Windows, the memory of the machine taken on Linux).
  *
- * Diagnostic for now: a sample a second of the page's heap, DOM nodes, canvases, WebGL contexts made and
- * lost, and the mini split's opens and closes, written into the scene's notes.
+ * Bursts of trusted notches at the strip's rows, a pane put back at the bottom between them, under bounds:
+ * the main thread's longest hold, keys reaching the shell, the pane scrolled back, WebGL contexts made and
+ * lost, the heap's peak during the wheel and what is kept after, and the DOM given back. Each cycle's
+ * sample of the heap, DOM nodes, canvases, contexts and the strip's opens and closes goes in the notes.
+ * The TERMPAPER_SELFTEST_WHEEL_* variables make it a diagnostic run instead (scripts/repro/split-wheel-windows.ps1).
+ *
+ * Windows only, as the app suite is (cmd.exe): WebKit's side of the wheel is guarded by the jsdom tests
+ * (tests/mini-split-renderer.test.ts, tests/wheel-unmeasured.test.ts) and the perfbox and Mac runs
+ * (scripts/repro/split-wheel-linux.sh, split-wheel-macos.sh), which are not in CI.
  */
 import type { SceneResult } from '../../harness/runner';
 import { cdp, emulateFocus } from '../../harness/input';
@@ -149,15 +156,20 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
     let last = start;
     let longest = 0;
     let longestAll = 0;
+    let peakHeap = 0;
     const probe = setInterval(() => {
       const now = performance.now();
       longest = Math.max(longest, now - last - 100);
       longestAll = Math.max(longestAll, longest);
       last = now;
+      // The heap's peak, without a GC: the runaway's string is garbage once its handler throws.
+      const used = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
+      if (used) peakHeap = Math.max(peakHeap, used / 1048576);
     }, 100);
     const heap = async () => (await metrics()).JSHeapUsedSize! / 1048576;
     const sample = async (label: string) => {
       const m = await metrics();
+      peakHeap = Math.max(peakHeap, m.JSHeapUsedSize! / 1048576);
       samples.push(`${label} t=${((performance.now() - start) / 1000).toFixed(1)}s heap=${(m.JSHeapUsedSize! / 1048576).toFixed(1)}MB `
         + `nodes=${m.Nodes} listeners=${m.JSEventListeners} canvases=${document.querySelectorAll('canvas').length} `
         + `contexts=${counters.contexts} lost=${counters.lost} live=${windowContexts.live} opens=${counters.opens} closes=${counters.closes} `
@@ -213,9 +225,8 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
       c.ok(counters.lost === 0, `${counters.lost} WebGL contexts lost`);
       c.ok(counters.contexts - contextsBefore <= counters.opens, `${counters.contexts - contextsBefore} WebGL contexts made for ${counters.opens} strip opens`);
       c.ok(windowContexts.live <= 3, `${windowContexts.live} WebGL contexts live with two panes and a strip`);
-      await cdp('HeapProfiler.collectGarbage').catch(() => {});
-      const grown = await heap() - heapBefore;
-      c.ok(grown < HEAP_GROWTH_MB, `the page's heap grew ${grown.toFixed(1)} MB during the wheel (at most ${HEAP_GROWTH_MB})`);
+      const grown = peakHeap - heapBefore;
+      c.ok(grown < HEAP_GROWTH_MB, `the page's heap peaked ${grown.toFixed(1)} MB above its start during the wheel (at most ${HEAP_GROWTH_MB})`);
     }
     clearInterval(probe);
     c.note(samples.join(' | '));
