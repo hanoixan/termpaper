@@ -7,7 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 import { doubleClickAction, frameNow, setFrame, systemFrame, systemFrameOn } from '../src/frame';
 import { chromeColour, setPlatformChrome, setWindowActive } from '../src/chrome';
 import { parseSettings } from '../src/settings';
-import { newWindowOptions } from '../src/window-options';
+import { newWindowOptions, windowSize } from '../src/window-options';
 
 const root = () => document.documentElement;
 const token = (name: string) => root().style.getPropertyValue(name);
@@ -76,7 +76,8 @@ describe('the frame the window has', () => {
     expect(css).toContain('html.tp-frame-system #titlebar-controls { display: none; }');
     expect(css).toMatch(/#titlebar \{[^}]*height: var\(--tp-strip-height, 36px\)/);
     expect(css).toContain('#termpaper-root { height: calc(100vh - var(--tp-strip-height, 36px))');
-    expect(css).toMatch(/html\.tp-frame-windows #titlebar-spacer[^{]*\{[^}]*app-region: drag/);
+    expect(css).toMatch(/html\.tp-frame-windows #titlebar > #titlebar-spacer[^{]*\{[^}]*app-region: drag/);
+    expect(css).toMatch(/html\.tp-frame-windows #titlebar > \* \{[^}]*app-region: no-drag/);
   });
 });
 
@@ -84,13 +85,44 @@ describe('the windows the frontend opens', () => {
   it('are Termpaper\'s in Termpaper\'s frame, and built for the system\'s in it, per platform', () => {
     const o = (options: object = { decorations: false }) => newWindowOptions(options) as Record<string, unknown>;
     expect(o().decorations).toBe(false);
+    expect('transparent' in o()).toBe(false);
+    expect(o({ url: 'index.html' }).url).toBe('index.html');
     setFrame({ mode: 'system', platform: 'windows', stripHeight: 36, left: 0, right: 138, top: 8 });
-    expect(o()).toMatchObject({ decorations: true });
+    // Transparent, as the app's own: DWM's frame shows through the strip.
+    expect(o()).toMatchObject({ decorations: true, transparent: true });
     expect('titleBarStyle' in o()).toBe(false);
+    // In the frame from the first paint (index.html).
+    expect(o({ url: 'index.html' }).url).toBe('index.html?tpFrame=system-windows');
+    expect(o({ url: 'index.html?claim=x' }).url).toBe('index.html?claim=x&tpFrame=system-windows');
     setFrame({ mode: 'system', platform: 'macos', stripHeight: 38, left: 78, right: 0, top: 0 });
     expect(o()).toMatchObject({ decorations: true, titleBarStyle: 'overlay', hiddenTitle: true, shadow: true, acceptFirstMouse: true });
     setFrame({ mode: 'system', platform: 'linux', stripHeight: 36, left: 0, right: 0, top: 0 });
     expect(o()).toMatchObject({ decorations: true, visible: false });
+  });
+});
+
+describe('the size a window is saved and opened again at', () => {
+  it('is its inner size, in either frame (a new window\'s width and height are)', async () => {
+    const win = { innerSize: vi.fn(async () => 'inner'), outerSize: vi.fn(async () => 'outer') } as never;
+    expect(await windowSize(win)).toBe('inner');
+    setFrame({ mode: 'system', platform: 'linux', stripHeight: 36, left: 0, right: 0, top: 0 });
+    expect(await windowSize(win)).toBe('inner');
+  });
+});
+
+describe('the page\'s first paint (index.html)', () => {
+  it('takes the frame from its query', () => {
+    const html = readFileSync(resolve(__dirname, '../index.html'), 'utf8');
+    const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+    const run = (search: string) => {
+      document.documentElement.className = '';
+      new Function('location', script)({ search });
+      return document.documentElement.className;
+    };
+    expect(run('?tpFrame=system-windows')).toBe('tp-frame-system tp-frame-windows');
+    expect(run('?claim=x&tpFrame=system-macos')).toBe('tp-frame-system tp-frame-macos');
+    expect(run('?shell=x')).toBe('');
+    expect(run('?tpFrame=system-windowsx')).toBe('');
   });
 });
 

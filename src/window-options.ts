@@ -8,7 +8,8 @@
  * the app's own.
  */
 import { withBrowserArgs } from './audio/policy';
-import { systemFrame, systemFrameOn } from './frame';
+import type { PhysicalSize, Window } from '@tauri-apps/api/window';
+import { frameQuery, systemFrame, systemFrameOn } from './frame';
 
 interface WindowLaunch {
   /** The self-test suite being run, if any. */
@@ -24,6 +25,16 @@ export function configureWindows(next: WindowLaunch): void {
   launch = { selfTest: next.selfTest ?? null, webviewDataDir: next.webviewDataDir ?? null };
 }
 
+/**
+ * The size a window is saved at and opened again at: its inner size, which a new window's width and
+ * height are. Not its outer size, which has what the system adds round it (the system's frame; Windows'
+ * borders round an undecorated window with a shadow, as Tauri's JS API makes them by default), and grows
+ * at each save and reopen by that much.
+ */
+export function windowSize(win: Pick<Window, 'innerSize'>): Promise<PhysicalSize> {
+  return win.innerSize();
+}
+
 /** `options` for a new window, as this run makes them. */
 export function newWindowOptions<T extends object>(options: T): T {
   // Tauri's drop handler takes every drop from the desktop for an event the app does not use, and keeps
@@ -32,7 +43,13 @@ export function newWindowOptions<T extends object>(options: T): T {
   if (launch.webviewDataDir) out.dataDirectory = launch.webviewDataDir;
   if (launch.selfTest !== null) out.focus = false;
   if (systemFrame()) {
+    // Transparent, as the app's own windows are (frame.rs, tauri.conf.json): the system's frame shows
+    // through the strip on Windows (its colour, or Mica).
     out.decorations = true;
+    out.transparent = true;
+    // Its page in the frame from its first paint (index.html).
+    const query = frameQuery();
+    if (query && typeof out.url === 'string') out.url = `${out.url}${out.url.includes('?') ? '&' : '?'}${query}`;
     // macOS: a titled window, its title bar over the page (frame.rs adds the compact toolbar); a first
     // click acts.
     if (systemFrameOn('macos')) Object.assign(out, { titleBarStyle: 'overlay', hiddenTitle: true, shadow: true, acceptFirstMouse: true });

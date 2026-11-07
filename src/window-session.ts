@@ -27,6 +27,7 @@ import type { SavedWindow } from './restore-dialog';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
 import { log, errorKind, LogThrottle, warnWith } from './log';
+import { windowSize } from './window-options';
 
 const layoutPath = (id: string) => `session/${id}.json`;
 const scrollbackPath = (id: string) => `session/${id}.scrollback.json`;
@@ -69,7 +70,7 @@ async function currentBounds(): Promise<WindowBounds> {
   const win = getCurrentWindow();
   const scale = await win.scaleFactor();
   const pos = (await win.outerPosition()).toLogical(scale);
-  const size = (await win.outerSize()).toLogical(scale);
+  const size = (await windowSize(win)).toLogical(scale);
   const maximized = await invoke<boolean>('window_is_maximized');
   const round = (n: number) => Math.round(n);
   return { x: round(pos.x), y: round(pos.y), width: round(size.width), height: round(size.height), maximized };
@@ -348,7 +349,7 @@ export async function openPresetWindow(name: string): Promise<void> {
   const win = getCurrentWindow();
   const scale = await win.scaleFactor();
   const pos = (await win.outerPosition()).toLogical(scale);
-  const current = (await win.outerSize()).toLogical(scale);
+  const current = (await windowSize(win)).toLogical(scale);
   const dim = (v: unknown, fallback: number) => (typeof v === 'number' && v >= 100 ? v : fallback);
   new WebviewWindow(`termpaper-${Date.now()}`, newWindowOptions({
     url: `index.html?${new URLSearchParams({ preset: name })}`,
@@ -407,7 +408,7 @@ export async function openTemplateWindow(name: string): Promise<void> {
   const win = getCurrentWindow();
   const scale = await win.scaleFactor();
   const pos = (await win.outerPosition()).toLogical(scale);
-  const size = (await win.outerSize()).toLogical(scale);
+  const size = (await windowSize(win)).toLogical(scale);
   new WebviewWindow(`termpaper-${Date.now()}`, newWindowOptions({
     url: `index.html?${new URLSearchParams({ template: name })}`,
     title: 'Termpaper',

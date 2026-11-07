@@ -96,6 +96,14 @@ function showFrame(root: HTMLElement): void {
   }
 }
 
+/**
+ * The query that gives a new window's page the system's frame from its first paint (index.html), as
+ * `tpFrame=system-<platform>`; null in Termpaper's frame.
+ */
+export function frameQuery(): string | null {
+  return systemFrame() && current.platform ? `tpFrame=system-${current.platform}` : null;
+}
+
 /** What a double click on the strip does. */
 type DoubleClickAction = 'maximize' | 'minimize' | 'none';
 

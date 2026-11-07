@@ -23,6 +23,7 @@ import { activityColour } from './activity';
 import { chromeActivityColours } from './chrome';
 import { log, errorKind, warnWith } from './log';
 import { BELL_ICON } from './icons';
+import { windowSize } from './window-options';
 
 export { setNewDropdownMode } from './tab-focus-mode';
 export type { NewButtonMode } from './tab-focus-mode';
@@ -757,7 +758,7 @@ export class TabManager {
     const win = getCurrentWindow();
     const scale = await win.scaleFactor();
     const pos = await win.outerPosition();
-    const size = await win.outerSize();
+    const size = await windowSize(win);
     const params = new URLSearchParams({ shell: shellPath, shellName });
     new WebviewWindow(`termpaper-${Date.now()}`, newWindowOptions({
       url: `index.html?${params}`,

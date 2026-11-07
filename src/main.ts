@@ -158,8 +158,9 @@ async function main() {
 
   // When settings change, update all terminal themes and toggle the transparent background
   let prevHadImage = !!getSettings().backgroundImagePath;
-  // Windows, in the system's frame: Mica under the strip as Settings has it.
-  let micaOn: boolean | null = null;
+  // Windows, in the system's frame: Mica under the strip as Settings has it. Off, nothing is set: the
+  // backdrop is the system's choice until Mica is turned on.
+  let micaOn = false;
   const applyMica = (on: boolean) => {
     if (!platform.mica || on === micaOn) return;
     micaOn = on;
@@ -266,6 +267,8 @@ async function main() {
     };
     win.onResized(askFrame).catch(warnWith('window', 'Could not watch the window size:'));
     win.onScaleChanged(askFrame).catch(warnWith('window', 'Could not watch the window scale:'));
+    // Windows' theme or settings moved DWM's buttons, with no resize (frame.rs).
+    getCurrentWebviewWindow().listen('window-frame', askFrame).catch(warnWith('window', 'Could not hear the window frame:'));
     // Once more now: macOS's toolbar (frame.rs) may have come after window_platform's answer.
     askFrame();
   }

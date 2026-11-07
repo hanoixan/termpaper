@@ -17,7 +17,7 @@ vi.mock('@tauri-apps/api/window', () => ({
     onCloseRequested: async () => () => {},
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
-    outerSize: async () => logical(800, 600),
+    innerSize: async () => logical(800, 600),
     setSize: async () => {},
     setPosition: async () => {},
     // No maximize, isMaximized or unmaximize: on macOS Tauri's own take the keyboard (window_is_maximized in lib.rs).

@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Termpaper</title>
+    <!-- The system's window frame from the first paint: a window opened in it says so in its query
+         (frame.rs `page_url`, src/window-options.ts); src/frame.ts keeps it from then on. -->
+    <script>
+      (function () {
+        var m = /[?&]tpFrame=system-(windows|macos|linux)(&|$)/.exec(location.search);
+        if (m) document.documentElement.classList.add('tp-frame-system', 'tp-frame-' + m[1]);
+      })();
+    </script>
     <!-- Termpaper's styles before xterm's, deliberately: the built page has them in this order (Vite puts
          xterm.css after them), so the development page cascades as the app does. -->
     <link rel="stylesheet" href="/src/styles/index.css" />

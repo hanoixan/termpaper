@@ -19,7 +19,7 @@ vi.mock('@tauri-apps/api/window', () => ({
     onCloseRequested: async (h: () => Promise<void>) => { closeHandlers.push(h); return () => {}; },
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
-    outerSize: async () => logical(800, 600),
+    innerSize: async () => logical(800, 600),
   }),
   availableMonitors: async () => [],
   LogicalPosition: class {},
