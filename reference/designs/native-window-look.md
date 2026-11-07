@@ -458,3 +458,83 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
 8. **The default:** today's look (Termpaper), with System opt-in. Today's look moves closer to the platform with two additions:
    - **Window chrome colour:** a setting whose default is the platform's own chrome colour (Windows' title bar colour for the theme and accent, macOS's window background, the GTK or KDE header colour), read from the platform, not hard-coded. The user can set their own.
    - **Rounded corners:** the window's corners are rounded to the platform's own corner radius (Windows 11's DWM rounding, macOS's window radius, the desktop's on Linux where it has one), and square where the platform's are square (Windows 10, a maximized window).
+
+## Spike results (2026-11-06)
+
+The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:
+
+- copland: `screencapture -l` says "could not create image from window", because an ssh session has no Screen Recording.
+- perfbox: KWin's CaptureScreen gave no reply to a process started over ssh.
+
+So everything below comes from the windows' own measurements. What they cannot show is a hand check.
+
+### copland (macOS 26.2)
+
+The app was an Accessory app that never activated, and the window was unfocused.
+
+| Variant | Title bar height | Traffic lights (left, top; 14 x 16 each, 20 apart) | Their centre |
+|---|---|---|---|
+| Overlay, nothing else | 28 pt | 7, 6 | 14 |
+| `trafficLightPosition` x=12, y = 8, 10, 12, 14 | 28 pt | 7, 6 (unchanged) | 14 |
+| Empty `NSToolbar`, `.unifiedCompact` | **38 pt** | **12, 11** | **19** |
+
+- **`trafficLightPosition` did nothing.** tao applies it only in its own view's `drawRect` (view.rs:342-350). That view never draws while wry's WKWebView covers it, so the position is never set.
+- **The compact toolbar works.** AppKit makes the title bar 38 pt and centres the lights in it, with nothing set by hand. The lights end at 66 pt, and their left margin is 12. So a strip needs 78 pt on its left.
+- **`zoom:`:**
+  - AppKit's own (the green button's Option-click) filled the visible frame (`fillsVisibleFrame` true), then gave the frame back.
+  - The lights and their container followed it.
+  - The style mask was untouched.
+- **The keyboard:** `firstResponder` stayed `WryWebView` through `zoom:`, its undo and 70 % alpha. `isKeyWindow` stayed false throughout, so the window never took the focus.
+- **First click:** with wry's `accept_first_mouse(true)`, the web view's `acceptsFirstMouse:` is YES.
+- **`AppleActionOnDoubleClick`** is `Maximize` on copland.
+- **Full screen was not entered.** `toggleFullScreen:` on an Accessory app's window that was never activated did nothing (the full-screen bit stayed 0). Full screen is a hand check.
+- **The shadow at 70 % alpha** could not be seen without a screenshot. It is a hand check.
+
+### perfbox (KDE Plasma 6.4.5, KWin 6.4.5, a Wayland session; GTK 3.24.50)
+
+| Client | Who drew the title bar | Measured |
+|---|---|---|
+| Wayland (`GDK_BACKEND=wayland`) | **GTK, client-side** (style class `csd`; the window is 772 x 492 for a 720 x 440 page, which is GTK's shadow margins) | unfocused; maximize from the program did not take (`maximized` false after 1.2 s) |
+| X11 through Xwayland (`GDK_BACKEND=x11`) | **KWin**, server-side (`_NET_FRAME_EXTENTS` 4, 4, 38, 6; no `_GTK_FRAME_EXTENTS`) | **took the focus** (tao's `accept_focus` false until the first draw does not stop KWin focusing a new X11 window); maximize from the program did not take either |
+
+- **Why GTK drew the Wayland title bar:**
+  - It was neither GTK's choice nor KWin's. tao gives every Wayland window a GtkHeaderBar of its own as its titlebar (`WlHeader::setup`, platform_impl/linux/window.rs:97-99 and wayland/header.rs), with a fixed layout, "menu:minimize,maximize,close". A titlebar widget forces client-side decorations.
+  - KWin offers both `zxdg_decoration_manager_v1` and `org_kde_kwin_server_decoration_manager` (`wayland-info` on perfbox).
+  - GTK 3 asks for server-side decorations through the second one when the window has no titlebar of its own (`gtk_window_should_use_csd`, `gdk_wayland_display_prefers_ssd`).
+  - So the CSD seen was tao's header bar, not KDE's look and not GTK's own default.
+- **X11 and focus:** an X11 test window must also keep focus on map off and `_NET_WM_USER_TIME` at 0 (`gtk_window_set_focus_on_map(FALSE)`). Any further window on that desktop needs the user's approval first.
+- **Maximize from the program,** on both clients, did not take within 1.2 s. The spike's window was unfocused, and tao's `set_maximized` goes through its request channel. This is not looked into further here, because Termpaper's maximize is its own command and has worked in Termpaper mode. Maximize in System mode, from KWin's title bar, is a hand check.
+
+## The designs as built (System mode)
+
+### Linux on Wayland: whose title bar
+
+The goal is the platform's own drawing of the title bar, with nothing emulated. On KDE that is KWin's decoration (Breeze, or the user's theme). On GNOME it is GTK's own client-side title bar, which is how GNOME draws every GTK 3 app.
+
+- Options:
+  - (a) **Take tao's header bar off before the window is first shown.** The window is built hidden, then `gtk_window_set_titlebar(NULL)` runs while the window is unrealized, then it is shown. GTK then decides as for any GTK 3 app:
+    - KDE: server-side, so KWin draws it.
+    - GNOME (no server-side decorations): GTK's own CSD title bar, in the user's button layout.
+    - It costs the hidden build and a show after it.
+  - (b) **Keep tao's header bar.** It is drawn by GTK, but in tao's fixed layout, and on KDE it replaces KWin's decoration. That is a stand-in for the platform's title bar, which the goal rules out.
+  - (c) **Run under Xwayland in System mode** (`GDK_BACKEND=x11` from the start). KWin draws the title bar (seen in the spike). But the app then loses native Wayland (fractional scaling, input methods), and the spike's X11 window took the focus.
+  - (d) **Patch tao so it never makes the header bar for a decorated window.** The effect is (a)'s, but it is a fork of tao for something a call after build can do.
+- **Decided: (a).**
+  - If GTK still draws client-side under KWin, the fallback is what (a) gives anyway: GTK's own default title bar, the toolkit's own drawing, not tao's.
+  - The perfbox check of (a), whether KWin draws the Wayland title bar, needs a new approval. Until then, KDE Wayland's title bar is a hand check.
+- On X11, `decorations(true)` gives the window manager's decoration (KWin's, seen in the spike; Mutter's on GNOME).
+
+### macOS
+
+- **Title bar:** Overlay with the title hidden, plus an empty `NSToolbar` in `.unifiedCompact` style (decision 6).
+  - AppKit sizes the title bar and places the lights itself. That is 38 pt on macOS 26, not 36.
+  - The strip takes AppKit's title bar height rather than the other way round. The height is read from the window (frame height less `contentLayoutRect`'s), so the strip follows macOS's own layout as it changes between releases.
+  - The strip's left padding is the lights' right edge plus their left margin, also read from the window (78 pt on 26). In full screen the padding is 0, because AppKit's revealed bar holds the lights.
+- **First click:** `accept_first_mouse(true)` (decision 5). It is safe for the keyboard, as the spike shows. Whether a first click on a pane in an inactive window behaves is a hand check.
+- **Maximize** stays frame-based (`mac_zoom`), and tao's zoom is never called.
+  - A double-click on the strip follows `AppleActionOnDoubleClick`: Maximize (and Fill) zooms through `mac_zoom`, Minimize miniaturizes, and None does nothing.
+
+### Windows
+
+- As designed, with decision 1 (a): DWM's own buttons in the extended frame, and a window region cut out of the web view's host.
+- The fallback, the standard title bar with the strip below it, applies only if the hand checks fail.
