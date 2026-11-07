@@ -16,19 +16,24 @@
  *   Windows (DWM rounds Windows 11's; Windows 10's are square). With a radius (mocked where there is none)
  *   the clip is square while the window is maximized (mocked too: maximizing would activate the window).
  *   The radius and the corners are as they were after.
+ * - A window the frontend opens is built as the app's own: its web view's background clear (Windows), and
+ *   its corners clipped by the page exactly where this window's are.
  */
 import { emit } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, sleep, SETTLE } from '../app';
+import { Checks, Ctx, openWindow, sleep, SETTLE } from '../app';
+import { evalIn } from '../../harness/input';
+import { SIDE } from './windows';
 import { getSettings, updateSetting } from '../../settings';
 import {
   applyChrome, contrast, MIN_TEXT_CONTRAST, parseHex, platformChrome, setWindowActive, setWindowRadius, setWindowSquare, windowActiveNow,
   windowRadiusNow,
 } from '../../chrome';
 import type { PlatformChrome } from '../../chrome';
+import { systemFrame } from '../../frame';
 
 /** `rgb(r, g, b)` (a computed colour) as `#rrggbb`. */
 function hexOf(computed: string): string {
@@ -47,6 +52,8 @@ function tabReads(): number {
 
 export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('windowChrome');
+  // Termpaper's frame's row: the system's frame has the system's (windowFrame checks it).
+  if (systemFrame()) return c.skip("the system's frame: its strip is the system's colour (windowFrame)");
   const keep = { set: getSettings().windowChromeColor, platform: platformChrome() };
   const platform = await invoke<{ chrome: PlatformChrome; windowRadius: number }>('window_platform');
   const radius = platform.windowRadius;
@@ -109,6 +116,18 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
       c.ok(barColour() === '#336699', `a platform change took the row from the setting (${barColour()})`);
       updateSetting('windowChromeColor', undefined);
       c.ok(barColour() === '#202020', `the title bar is ${barColour()}, not the platform's, after System`);
+    });
+
+    await c.step('a window the frontend opens is built as the app\'s own: transparent, its corners the platform\'s', async () => {
+      await openWindow('chrome-2', SIDE);
+      // Its web view's own background is clear (Windows; elsewhere the engine has no such setting here).
+      const s = await invoke<{ defaultBackgroundAlpha?: number | null }>('selftest_engine', { label: 'chrome-2' });
+      if (s?.defaultBackgroundAlpha !== undefined) {
+        c.ok(s.defaultBackgroundAlpha === 0, `the second window's web view background has alpha ${s.defaultBackgroundAlpha}: the corners the platform rounds cannot show`);
+      }
+      // The page rounds it as it rounds this one (the radius where the platform gives one: Linux's).
+      const clip = await evalIn<string>('chrome-2', 'getComputedStyle(document.body).clipPath');
+      c.ok((radius > 0) === (clip !== 'none'), `the second window's corner clip is ${clip}, with a radius of ${radius} px`);
     });
 
     await c.step('the page clips its corners where the platform gives a radius, square while maximized', async () => {

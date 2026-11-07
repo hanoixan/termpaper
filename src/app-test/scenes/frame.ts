@@ -5,7 +5,8 @@
  * writes it there): Termpaper's for every other scene, the system's for this scene's own run.
  * - Both: window_platform and the page have the frame the settings had at start. A window opened at a size
  *   is saved at it (window-options.ts `windowSize`, its inner size), and opened again at that it keeps it,
- *   twice over (a session restore, "new window" at a window's size).
+ *   twice over (a session restore, "new window" at a window's size); and sized as a restore sizes the main
+ *   window (`setWindowSize`), it is saved at that size.
  * - Termpaper's: a change of the setting does nothing to the running window (it applies at the next
  *   start): its own window buttons stay, and window_frame still says Termpaper's.
  * - The system's:
@@ -107,6 +108,15 @@ export async function windowFrame(ctx: Ctx): Promise<SceneResult> {
         const now = await again.call<{ width: number; height: number }>('savedSize');
         c.ok(near(now, last), `${label}, opened at ${JSON.stringify(last)}, is saved at ${JSON.stringify(now)}: it grew`);
         last = now;
+      }
+      // Sized as a restore sizes the main window (applyBounds: setWindowSize), twice: it is saved at that.
+      for (const size of [{ width: 760, height: 540 }, { width: 720, height: 480 }]) {
+        await first.call('resizeTo', size.width, size.height);
+        const now = await until(async () => {
+          const saved = await first.call<{ width: number; height: number }>('savedSize');
+          return near(saved, size) ? saved : null;
+        }, `the window resized to ${JSON.stringify(size)}`, 3000, 50).catch(async () => first.call<{ width: number; height: number }>('savedSize'));
+        c.ok(near(now, size), `a window sized to ${JSON.stringify(size)} (as a restore sizes it) is saved at ${JSON.stringify(now)}`);
       }
     });
 

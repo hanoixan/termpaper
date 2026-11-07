@@ -291,6 +291,7 @@ The Mac needs Node, Rust with clippy and rustfmt, Python 3 and Xcode's command l
 | GPU self-test (after `npx tauri build --no-bundle`) | `powershell -File scripts/self-test.ps1 -Suite canvas -Exe src-tauri/target/release/termpaper.exe` |
 | App self-test (the same build) | `powershell -File scripts/self-test.ps1 -Suite app -Exe src-tauri/target/release/termpaper.exe` |
 | UI screenshots (the same build) | `powershell -File scripts/self-test.ps1 -Suite app -Exe src-tauri/target/release/termpaper.exe -Scenes uiSnapshots -Snapshots tmp/ui-snapshots` |
+| System window frame (Windows; the same build) | `powershell -File scripts/self-test.ps1 -Suite app -Exe src-tauri/target/release/termpaper.exe -Scenes windowFrame,uiSnapshots,noBrowserSurface -Snapshots tmp/ui-snapshots -WindowFrame system` |
 
 A self-test (`termpaper.exe --self-test <suite> --report report.json`) exits 0 when every scene passed, 1 when a scene failed or the suite is unknown, and 2 when the report file can't be written. `scripts/self-test.ps1` runs one under a watch of the foreground window (every 100 ms, before, during and after the run; it stops the run if one of its windows ever becomes the foreground window, exit 3) and reports processes the run left and files of your own Termpaper profile that changed meanwhile (there should be none).
 

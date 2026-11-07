@@ -17,7 +17,7 @@ The custom titlebar provides standard window controls on the right side:
 
 The empty space between the tabs and the gear, and the gap between the gear and the window controls, are drag regions for moving the window.
 
-On Linux the outer 5 px of the window (10 px at 200% scale) is its resize border: a press there resizes the window, even over the title bar's tabs and buttons, and a double click there does not maximize it. A maximized window has no such border.
+In Termpaper's frame, on Linux the outer 5 px of the window (10 px at 200% scale) is its resize border: a press there resizes the window, even over the title bar's tabs and buttons, and a double click there does not maximize it. A maximized window has no such border.
 
 The title bar takes the system's own title bar colour until you set **Window chrome color** in Settings. The window's corners are rounded as the system's own windows are: by Windows 11 itself (Windows 10's are square), by macOS's window radius, and on Linux by the desktop's (KDE Plasma's Breeze, 5 px; GNOME's, 15 px, or 12 px before GNOME 48) where a compositor shows the window's transparent corners; elsewhere they are square. A full-screen window's corners are square. On Windows and Linux a maximized window's are too, and on Linux a tiled one's (snapped to half the screen); on macOS a maximized window keeps its rounded corners, as macOS's own zoomed windows do. On macOS the window has the system's shadow, which follows its rounded corners.
 
@@ -27,7 +27,7 @@ With **Window frame** set to **System** in Settings, every window has the system
 
 - **Windows:** the system's minimize, maximize and close buttons are in the tab row, right of the gear. Hovering maximize shows Snap Layouts. The empty space in the row is the window's title bar: drag it to move or snap the window, double-click it to maximize, right-click it for the system's window menu. The row has the system's title bar colour (the accent's where *Show accent color on title bars and window borders* is on), or Mica with **Mica backdrop** on (Windows 11 22H2 and later). A strip above the tabs resizes the window from its top edge.
 - **macOS:** the traffic lights are at the left of the tab row, which is as tall as macOS's own title bar (with a compact toolbar). The green button's full screen, Option-click zoom and tiling menu are macOS's. A double-click on the row's empty space does what System Settings says (Desktop & Dock, *Double-click a window's title bar to*). A first click on a window in the background also acts.
-- **Linux:** the desktop's own title bar (KDE Plasma's window decoration, GNOME's or GTK's), with the tab row below it.
+- **Linux:** the desktop's own title bar (KDE Plasma's window decoration, GNOME's or GTK's), with the tab row below it. The window manager's border, outside the window's content, resizes it.
 
 The tab row then has the system's title bar colour, and **Window chrome color** is greyed out.
 

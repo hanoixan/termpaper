@@ -11,7 +11,7 @@ import { bufferText } from '../harness/wait';
 import { emulateFocus } from '../harness/input';
 import { log } from '../log';
 import { invoke } from '../invoke';
-import { windowSize } from '../window-options';
+import { setWindowSize, windowSize } from '../window-options';
 
 export interface PaneInfo {
   sessionId: string;
@@ -54,6 +54,11 @@ export class Probe {
     };
     const points = [centre(document.getElementById('titlebar-spacer')), centre(document.querySelector('.titlebar-tab.active'))];
     return invoke('selftest_frame_hits', { points });
+  }
+
+  /** Sizes this window as a restore does (window-options.ts `setWindowSize`), in CSS px. */
+  async resizeTo(width: number, height: number): Promise<void> {
+    await setWindowSize(width, height);
   }
 
   /** This window's size as it is saved and opened again (window-options.ts `windowSize`), in CSS px. */

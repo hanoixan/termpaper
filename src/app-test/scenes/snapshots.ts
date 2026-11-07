@@ -11,7 +11,8 @@
  * (-UpdateSnapshots), which writes those missing. current/ gets this run's, diff/ the differences.
  * Without a folder the scene is skipped. It is the suite's first scene, so it starts from the same
  * state whether it runs alone or with the others. Baselines are the machine's own: its fonts, its
- * scale, its Windows build (cmd.exe's banner).
+ * scale, its Windows build (cmd.exe's banner). The system frame's (`system-*`) are its Windows build's in
+ * one more way: its Settings panel offers Mica only on Windows 11 22H2 and later.
  *
  * Deterministic: a fixed window size, the shells' own output (cmd.exe at its prompt), no animation,
  * transition or text caret, the title bar row's colour (the platform's otherwise: the machine's theme

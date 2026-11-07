@@ -24,8 +24,8 @@ param(
   # Take the baselines missing from -Snapshots (a missing one fails the scene otherwise).
   [switch]$UpdateSnapshots,
   # The run's window frame (Settings > Window frame), written to the profile's settings before the start,
-  # where the app reads it: the system's for its own scenes (systemFrame, systemSnapshots); every other
-  # scene runs in Termpaper's, the default.
+  # where the app reads it: the system's for the scenes that check it (windowFrame, uiSnapshots with
+  # system-* baselines, noBrowserSurface); every other scene runs in Termpaper's, the default.
   [ValidateSet('termpaper', 'system')][string]$WindowFrame = 'termpaper'
 )
 $ErrorActionPreference = 'Stop'

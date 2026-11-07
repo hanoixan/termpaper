@@ -241,3 +241,32 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - **A touch in the Linux resize band is not held** (`scrollbar::hold_band_presses` holds mouse presses only). tauri-runtime-wry starts the resize from a touch (`connect_touch_event`) and lets WebKit have the `touchstart`. The compositor's grab cancels the touch sequence, so a `touchcancel` reaches the page and nothing sticks, but the page does see the touch begin. Fix: hold `touch-begin` in the band as the presses are held. Left: no touch screen to check it on, and the terminal and edge splitting work from mouse events.
 - **A pen's press in the Linux resize band goes on to the page** (`scrollbar::in_band` passes a pen's or eraser's press). tauri-runtime-wry's handler checks only the button, so it still calls `begin_resize_drag` for it. Where the window manager takes that resize (X11, where the pen drives the core pointer), the page waits for a release it never gets: the stuck drag, for pen users. On Wayland the compositor likely refuses a resize from the pen's own device, and holding the press would then make a pen tap in the band do nothing. Check with a pen on perfbox (Wayland) and under X11 or WSLg. Fix: hold the pen's press too where the resize is taken, or start the resize for the pen's device (`begin_resize_drag_for_device`) and hold it everywhere.
 - **The wide thumb can cover the last text column, or a content item's right edge** (`src/scroll-bar.ts`, `TEXT_GUTTER_PX` 15 against the track's width plus the band). The text keeps clear to its padding plus 15 px from the pane's right edge, and the track takes its width plus the band: up to 16 + 4 px on Windows and 16 + 10 px on Linux at scale 2. With Terminal padding at 0 to 4 px on Windows, a hovered thumb hides up to 5 px of the last column. With padding 0 the track (z 12) also overlaps a content item's right edge (z 10), its x button included, when there is scrollback. On Linux at scale 2 with a 14 to 16 px theme width, the default padding overlaps by 1 to 3 px. It shows only while the thumb is wide; the 2 px rest thumb is always clear. Fix: take the gutter from the look, `max(15, width + inset - padding)`, and fit the terminals again when it changes. Left: it changes columns with a setting, and shows only while hovered, and only off the default padding on Windows.
+
+## From look-nov5 (native window look: chrome colour, corners, the System window frame)
+
+- **An unfocused window on Wayland** (`src-tauri/src/frame.rs`, `show_without_tao_header`): in the System frame on Linux a window is shown by frame.rs and presented only when it is to have the focus. Not presenting it does not keep it from the focus: GTK's focus-on-map and accept-focus are X11 hints, and KWin activated the perfbox spike's window as it was shown. So a `termpaper -w` window opened unfocused may still take the focus on KDE Wayland. Check by hand on perfbox. No test may ever open a System-mode window on a Linux desktop.
+- **A System-mode window built maximized** would keep the caption's height in its restored size (`windows::install` corrects only an unmaximized window). No path builds one today: maximize comes after the build.
+- **`tell_page` makes a thread per message per window** on `WM_SETTINGCHANGE`, `WM_THEMECHANGED` and `WM_DWMCOMPOSITIONCHANGED`, which come in bursts for unrelated changes. Coalesce them with a flag per window, or emit through the async runtime.
+- **The macOS probes never run**:
+  - Does the empty `.unifiedCompact` toolbar's view take mouse-downs over the 38 pt strip? Check with `[[[w contentView] superview] hitTest:]` at a tab and at the spacer: the WKWebView must answer.
+  - Is `firstResponder` still the WryWebView after `setToolbar:` and `setToolbarStyle:`?
+- **The snapshot baselines** (`system-*`, and the 50 retaken in Termpaper's frame) live in the worktree's git-ignored tmp/ui-snapshots: copy them to the main checkout at merge. The `system-*` Settings shots are build-specific: Mica is offered only on Windows 11 22H2 and later.
+- **A move between monitors of different scales** in the System frame on Windows: the client keeps its size at the new scale (`WM_DPICHANGED`, `resize_client`), seen only in code. A hand check at 150 %.
+- **Hand checks:**
+  - **Windows, System frame:**
+    - the Snap Layouts flyout on maximize, and the buttons' hover and press;
+    - 100/150/200 % and a move between monitors;
+    - maximized: the buttons and tabs stay on screen, and there is no band;
+    - Windows 10;
+    - the system's window menu on a right click on the strip;
+    - Mica on and off;
+    - a restart keeps every window's size.
+  - **macOS:**
+    - the lights centred in the 38 pt strip, full screen in and out, and a first click on a pane;
+    - the System-mode shadow;
+    - in the default frame, the corners and shadow of the main window and of a second one (new window, torn-off tab).
+  - **perfbox (KDE):**
+    - KWin's title bar on Wayland and X11, and maximize from it;
+    - the presenting of a window the user opens;
+    - the default frame's corners on a second window;
+    - the body clip-path's frame cost (`TERMPAPER_TRACE_FRAMES=1`, rounded against maximized).
