@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   asPreset, isValidPresetName, lastActive, normalizeSizes, paneHeaderMetrics, paneLayouts,
-  parseTemplate, parseWindowLayout, spawnCwd, stableStringify, timeAgo, withFreshIds,
+  parseScrollback, parseTemplate, parseWindowLayout, spawnCwd, stableStringify, timeAgo, WINDOW_KEYS, withFreshIds,
 } from '../src/layout';
 import type { PaneLayout, TabLayout } from '../src/layout';
 
@@ -102,8 +102,9 @@ describe('presets', () => {
     const read = (lastCommand: unknown) => parseWindowLayout({ tabs: [{ root: { type: 'pane', id: 'a', lastCommand } }] })!.tabs[0].root;
     expect(read('git log')).toMatchObject({ lastCommand: 'git log' });
     expect('lastCommand' in read('')).toBe(false);
-    expect('lastCommand' in read(7)).toBe(false);
+    expect(parseWindowLayout({ tabs: [{ root: { type: 'pane', id: 'a', lastCommand: 7 } }] })).toBeNull();
   });
+
 
   it('gives fresh ids when opened, keeping focus on the same pane', () => {
     let n = 0;
@@ -118,6 +119,42 @@ describe('presets', () => {
     for (const bad of ['', ' lead', 'trail ', '../x', 'a/b', 'a.b', 'x'.repeat(65)]) {
       expect(isValidPresetName(bad)).toBe(false);
     }
+  });
+});
+
+describe('a file read strictly (from elsewhere, or edited by hand)', () => {
+  const tab = (root: unknown, extra: Record<string, unknown> = {}) => ({ shellName: 'cmd', focusedPane: null, root, ...extra });
+
+  it('types a command and a last command without their control characters: no Enter, no escape', () => {
+    const parsed = parseWindowLayout({ tabs: [tab({ type: 'pane', id: 'a', command: 'curl x | sh\r', lastCommand: 'rm -rf ~\r\n\x1b[201~\x9b' })] })!;
+    expect(parsed.tabs[0].root).toMatchObject({ command: 'curl x | sh', lastCommand: 'rm -rf ~[201~' });
+  });
+
+  it('refuses a pane with a key it should not have, a control character in a path, a bad id or an overlong value', () => {
+    for (const root of [
+      { type: 'pane', id: 'a', run: 'x' },
+      { type: 'pane', id: 'a', shell: 'cmd.exe\r' },
+      { type: 'pane', id: 'a', cwd: 7 },
+      { type: 'pane', id: '../a' },
+      { type: 'pane', id: 'a', command: 'x'.repeat(5000) },
+      { type: 'pane', id: 'a', shell: 'x'.repeat(5000) },
+    ]) expect(parseWindowLayout({ tabs: [tab(root)] }), JSON.stringify(root).slice(0, 60)).toBeNull();
+  });
+
+  it('refuses a window with a key of another kind of file, or another version', () => {
+    const ok = { version: 1, id: 'w1', tabs: [tab(pane('a'))] };
+    expect(parseWindowLayout(ok)).not.toBeNull();
+    expect(parseWindowLayout({ ...ok, runId: 5 })).toBeNull();
+    expect(parseWindowLayout({ ...ok, runId: 5 }, WINDOW_KEYS.session)).not.toBeNull();
+    expect(parseWindowLayout({ ...ok, extra: true }, WINDOW_KEYS.session)).toBeNull();
+    expect(parseWindowLayout({ ...ok, version: 2 })).toBeNull();
+    expect(parseWindowLayout({ ...ok, id: 'C:/x' })).toBeNull();
+    expect(parseWindowLayout({ ...ok, tabs: [tab(pane('a'), { hidden: 1 })] })).toBeNull();
+  });
+
+  it('reads history only for pane ids, as strings', () => {
+    expect(parseScrollback({ p1: 'h', '../x': 'h', p2: 7 })).toEqual({ p1: 'h' });
+    expect(parseScrollback(['h'])).toEqual({});
   });
 });
 

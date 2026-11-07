@@ -13,7 +13,7 @@ import type { SceneResult } from '../../harness/runner';
 import { emulateFocus, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { newWindowOptions } from '../../window-options';
-import { rollCall } from '../../window-sets';
+import { openWindows } from '../../window-sets';
 import { Checks, closeWindow, Ctx, openWindow, sleep, SETTLE, SIDE, Win, windowLabels } from '../app';
 
 const CMD = 'C:\\Windows\\System32\\cmd.exe';
@@ -35,13 +35,13 @@ async function setFile(name: string): Promise<{ autoUpdate: boolean; windows: Se
 
 /** Deletes a set, as the manager does: its windows are freed. */
 async function dropSet(name: string): Promise<void> {
-  await invoke('delete_config', { path: `window-sets/${name}.json` }).catch(() => {});
+  await invoke('window_set_delete', { name }).catch(() => {});
   await emit('window-set-changed', { name, deleted: true });
 }
 
 /** The windows in set `name` open now, by label. */
 async function membersOf(name: string): Promise<Map<string, string>> {
-  return new Map((await rollCall()).filter((w) => w.set?.name === name).map((w) => [w.label, w.set!.member]));
+  return new Map((await openWindows()).filter((w) => w.set?.name === name).map((w) => [w.label, w.set!.member]));
 }
 
 const overlayIn = (label: string) => evalIn<boolean>(label, "!!document.querySelector('.launch-overlay')");
@@ -126,7 +126,11 @@ export async function windowSetUpdate(ctx: Ctx): Promise<SceneResult> {
   const side = await openWindow('set-side', SIDE);
   const name = setName('update');
   try {
-    await ctx.main.run(0, 'echo SET-HISTORY');
+    // Enter once the shell has echoed the line: the last command is what the screen shows.
+    await ctx.main.focus(0);
+    await ctx.main.input.text('echo SET-HISTORY');
+    await ctx.main.waitForBuffer(0, />echo SET-HISTORY$/m);
+    await ctx.main.input.key('Enter');
     await ctx.main.waitForBuffer(0, /^SET-HISTORY$/m);
     await openManager(ctx);
     await ctx.main.input.click('.wsm-actions .wsm-button');
@@ -278,6 +282,39 @@ export async function restoreLastState(_ctx: Ctx): Promise<SceneResult> {
   if (other) {
     await until(() => evalIn<boolean>(other, '!!window.__termpaperTest').catch(() => false), 'its page', 15000, 100);
     await c.step('with its history and its last command', () => new Win(other).waitForBuffer(0, /HISTORY-B[\s\S]*>dir \/b\s*$/, 20000));
+  }
+  return c.result();
+}
+
+/** A set loaded twice at once, its windows still opening the second time: each opens once. */
+export async function windowSetLoadAtOnce(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('windowSetLoadAtOnce');
+  const name = setName('at-once');
+  const window = (member: string, pane: string, x: number) => ({
+    member,
+    layout: { version: 1, id: member, bounds: { x, y: SIDE.y, width: 600, height: 400, maximized: false }, activeTab: 0, tabs: [{ shellName: 'cmd', focusedPane: pane, root: cmdPane(pane) }] },
+  });
+  await invoke('write_config', {
+    path: `window-sets/${name}.json`,
+    data: JSON.stringify({ version: 1, name, autoUpdate: false, lastLoaded: 1, windows: [window('m1', 'pa', SIDE.x - 300), window('m2', 'pb', SIDE.x)] }),
+  });
+  const before = await windowLabels();
+  try {
+    for (let i = 0; i < 2; i++) {
+      await openManager(ctx);
+      const row = `.wsm-row[data-set="${name}"]`;
+      await until(() => document.querySelector(row), 'the set in the manager', 5000, 50);
+      // No wait between the two: the first load's windows are still opening.
+      await ctx.main.input.click(row, { count: 2 });
+    }
+    await c.step('its two windows open', () => until(async () => (await windowLabels()).filter((l) => !before.includes(l)).length >= 2, 'two windows', 20000, 100));
+    // The time a second copy would take to open, and more.
+    await sleep(5000);
+    const made = (await windowLabels()).filter((l) => !before.includes(l));
+    c.ok(made.length === 2, `${made.length} windows opened for a set of two`);
+  } finally {
+    closeManager();
+    await dropSet(name);
   }
   return c.result();
 }

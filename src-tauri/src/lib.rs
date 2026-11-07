@@ -1341,6 +1341,11 @@ fn app_commands() -> (
         window_sets::window_set_put_window,
         window_sets::window_set_fields,
         window_sets::pick_window_set,
+        window_sets::window_set_import,
+        window_sets::window_set_delete,
+        window_sets::window_sets_assign,
+        window_sets::window_sets_titles,
+        window_sets::window_sets_open,
         frontend_log::log,
     ]
 }
@@ -1542,6 +1547,7 @@ pub fn run() {
         .manage(capture::Windows::default())
         .manage(session::ReadyWindows::default())
         .manage(window_files::WindowFiles::default())
+        .manage(window_sets::Members::default())
         .manage(tear_off::TearOffs::default())
         .manage(self_test::Store::default())
         .manage(frontend_log::FrontendLog::default())
@@ -1591,6 +1597,9 @@ pub fn run() {
                 window
                     .state::<window_files::WindowFiles>()
                     .take(window.label());
+                window
+                    .state::<window_sets::Members>()
+                    .forget(window.label());
                 let sessions = window.state::<SessionManager>();
                 sessions.close_owned_by(window.label());
                 sessions.close_moving_to(window.label());

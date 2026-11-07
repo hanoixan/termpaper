@@ -33,6 +33,8 @@ vi.mock('@tauri-apps/api/window', () => ({
   LogicalSize: class {},
 }));
 const opened: string[] = [];
+/** The windows given a set in the app's register, in order (window_sets_assign). */
+const assigned: [string, unknown][] = [];
 /** The windows open besides this one (a roll call hears them): label, and membership. */
 const others: { label: string; set: { name: string; member: string } | null }[] = [];
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
@@ -45,7 +47,11 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 }));
 vi.mock('../src/window-sets', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/window-sets')>();
-  return { ...real, rollCall: async () => [{ label: 'main', set: null, titles: [] }, ...others.map((o) => ({ ...o, titles: [] }))] };
+  return {
+    ...real,
+    openWindows: async () => [{ label: 'main', set: null, titles: [] }, ...others.map((o) => ({ ...o, titles: [] }))],
+    assignSet: async (label: string, set: unknown) => { assigned.push([label, set]); },
+  };
 });
 
 import { WindowSession } from '../src/window-session';
@@ -83,12 +89,13 @@ function tabs(restore: () => Promise<void>, built = 1) {
   return t as unknown as TabManager & { restoreTabs: typeof t.restoreTabs };
 }
 
-const restoreLast = async (session: WindowSession) => session.restoreLastState(await WindowSession.lastState());
+const restoreLast = async (session: WindowSession) => session.restoreLastState((await WindowSession.lastState()).windows);
 
 beforeEach(() => {
   for (const k of Object.keys(files)) delete files[k];
   opened.length = 0;
   others.length = 0;
+  assigned.length = 0;
 });
 
 describe('restoring the last state', () => {
@@ -136,7 +143,7 @@ describe('restoring the last state', () => {
 
   it('with no window saved, restores nothing', async () => {
     for (const k of Object.keys(files)) delete files[k];
-    expect(await WindowSession.lastState()).toEqual([]);
+    expect(await WindowSession.lastState()).toEqual({ windows: [], drop: [] });
     expect(await new WindowSession(tabs(async () => {}), 'fresh-id').restoreLastState([])).toBe(false);
   });
 });
@@ -163,7 +170,29 @@ describe('a restore in which no tab could be built', () => {
 });
 
 describe('which saved windows are the last state', () => {
-  const ids = async () => (await WindowSession.lastState()).map((w) => w.layout.id);
+  /** The last state's windows, once a choice is made in the launch window (the rest discarded then). */
+  const ids = async () => {
+    const state = await WindowSession.lastState();
+    await WindowSession.discardFiles(state.drop);
+    return state.windows.map((w) => w.layout.id);
+  };
+
+  it('nothing is deleted before a choice is made (the first start after an upgrade too)', async () => {
+    save('old', 50, 500_000, 1);
+    save('new', 300, 5_000_000, 2);
+    files['session/bad.json'] = '{"tabs": 7}';
+    const state = await WindowSession.lastState();
+    expect(state.windows.map((w) => w.layout.id)).toEqual(['new']);
+    expect(Object.keys(files).sort()).toEqual(['session/bad.json', 'session/new.json', 'session/old.json']);
+    expect(state.drop).toEqual(expect.arrayContaining(['session/old.json', 'session/bad.json']));
+  });
+
+  it('with no launch window, the files that are not the last state go at start, and the last state stays', async () => {
+    save('old', 50, 500_000, 1);
+    save('new', 300, 5_000_000, 2);
+    await WindowSession.pruneAtStart();
+    expect(Object.keys(files)).toEqual(['session/new.json']);
+  });
 
   it('windows closed together as the app quit all come back, the most recently active first', async () => {
     save('second', 100, 999_000);
@@ -210,7 +239,7 @@ describe('a window the app destroyed after its page kept crashing', () => {
     save('crashed', 50);
     save('quit-a', 200, 5_000_000);
     save('quit-b', 100, 4_999_000);
-    await WindowSession.lastState();
+    await WindowSession.pruneAtStart();
     expect(files['session/quit-a.json']).toBeUndefined();
   });
 
@@ -251,7 +280,7 @@ describe("a set window's last state", () => {
     saveSet('s', [{ member: 'm1', tabs: [tab('p1')] }]);
     save('a', 200, undefined, 2, { set: { name: 's', member: 'm1' } });
     save('b', 100, undefined, 2, { set: { name: 's', member: 'm1' } });
-    expect((await WindowSession.lastState()).map((w) => w.layout.id)).toEqual(['a']);
+    expect((await WindowSession.lastState()).windows.map((w) => w.layout.id)).toEqual(['a']);
   });
 });
 
@@ -283,6 +312,17 @@ describe('loading a window set', () => {
     expect(t.restoreTabs).not.toHaveBeenCalled();
     // m2 of another set is not this set's m2.
     expect(opened).toEqual(['index.html?set=dev&member=m2', 'index.html?set=dev&member=m3']);
+  });
+
+  it("gives each window it opens its set in the app's register before the window is made", async () => {
+    const t = tabs(async () => {});
+    await new WindowSession(t, 'fresh-id').loadSet('dev', true);
+    const given = assigned.map(([label, set]) => [label.startsWith('termpaper-') ? 'new' : label, set]);
+    expect(given).toEqual(expect.arrayContaining([
+      ['main', { name: 'dev', member: 'm1' }],
+      ['new', { name: 'dev', member: 'm2' }],
+      ['new', { name: 'dev', member: 'm3' }],
+    ]));
   });
 
   it('in a window opened for one of its windows, builds that one', async () => {

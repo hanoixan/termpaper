@@ -19,6 +19,7 @@ function actions(sets: SetSummary[] = [
       { label: 'w2', set: null, titles: ['other'] },
       { label: 'main', set: { name: 'servers', member: 'm1' }, titles: ['cmd', 'build'] },
     ]),
+    taken: vi.fn(async (): Promise<string[]> => []),
     thisWindow: 'main',
     create: vi.fn(async (name: string, _labels: string[]) => { sets.push({ name, lastLoaded: 3, autoUpdate: true, windows: [] }); }),
     update: vi.fn(async () => {}),
@@ -116,6 +117,16 @@ describe('the window set manager', () => {
     await vi.waitFor(() => expect(q('.wsm-list')).not.toBeNull());
     expect(a.create).toHaveBeenCalledWith('my set', ['main']);
     expect(q('.wsm-selected .wsm-name')!.textContent).toBe('my set');
+  });
+
+  it("New's default name is none of the folder's files, a set's or not", async () => {
+    const a = actions();
+    const words = ['pane', 'casement', 'portal', 'aperture', 'light', 'frame', 'view', 'vista', 'outlook', 'opening'];
+    a.taken.mockResolvedValue(words.map((w) => `${w} 1`));
+    await new WindowSetManager(a).open();
+    button('New').click();
+    await vi.waitFor(() => expect(q('.wsm-name-input')).not.toBeNull());
+    expect(q<HTMLInputElement>('.wsm-name-input')!.value).toMatch(/ 2$/);
   });
 
   it('refuses a name that is not plain or is taken, saying why', async () => {

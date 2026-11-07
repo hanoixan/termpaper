@@ -280,8 +280,10 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 
 ## From restore-nov7 (the launch window and window sets; tmp-reports/restore-report.md)
 
-- **The last command is read from the screen** (`src/last-command.ts`): from OSC 133;B where the shell sends it, else from the line's first key. Without marks, a REPL's input line (python's, an ssh session's) counts as the shell's last command, and a key typed ahead of the prompt starts the line early. Shell integration for cmd.exe and Windows PowerShell (a prompt that sends 133;B) would make it exact.
+- **The last command is read from the screen** (`src/last-command.ts`): from OSC 133;B where the shell sends it, else from the line's first key to the cursor. Without marks, a REPL's input line (python's, an ssh session's) counts as the shell's last command, and a key typed ahead of the prompt starts the line early. A command pasted with its newline is not recorded (its echo comes after the Enter). Shell integration for cmd.exe and Windows PowerShell (a prompt that sends 133;B) would make it exact, and would let a pane with an initial command type its last command.
+- **The window set manager lists sets by parsing each whole file** (`window_sets.rs` `list_in`), histories included. A small header, or the history in a file of its own per window, would make it cheap.
+- **A second launch's new window while the launch window is up** saves under this run: the next start's last state is then this run's, though the user chose nothing yet. A second launch's new tab waits for the choice.
+- **No scene starts a real second instance** (`handle_new_instance` opens it focused), nor runs the main window's plain-start branch: `noLaunchElsewhere` and the `?launch` window stand in for them.
 - **A set file holds its windows' history** (up to 1,000 lines a pane, with colours), rewritten whole at each change of any of its windows while Auto-update is on: a big set is megabytes a write. Split the history into a file of its own if it shows.
-- **A roll call waits 1.5 s for a window that does not answer** (one still loading): loading a set at that moment could open that window's twin.
 - **Loading a set does not restore a minimized window**: it is focused only (`core:window:allow-unminimize` is not granted).
 - **The snapshot baselines** retaken for the window sets button (every shot's title bar) and the new Settings rows live in the worktree's git-ignored tmp/ui-snapshots: copy them to the main checkout at merge.

@@ -86,25 +86,77 @@ export function normalizeSizes(sizes: unknown, n: number): number[] {
   return nums.map((s) => Math.round((s / total) * 10000) / 10000);
 }
 
-const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
+/**
+ * The saved files are read strictly (they may come from elsewhere: a window set picked with Load...,
+ * a file edited by hand): each object has only the keys of its kind, each value its type, each string
+ * a bounded length. A node that breaks a rule is not used (a split keeps its other children); a window
+ * with a key it should not have is not used at all. A command or last command is kept without its
+ * control characters, so no file can make a pane press Enter, or any other key, it did not type.
+ */
+const LIMITS = { id: 128, path: 4096, command: 4096, title: 1024, shellName: 256, children: 16, depth: 16, tabs: 64 } as const;
+
+/** The keys a window layout may have, by the file it is read from. */
+export const WINDOW_KEYS = {
+  /** A window's session file (window-session.ts). */
+  session: ['version', 'id', 'bounds', 'activeTab', 'tabs', 'runId', 'savedAt', 'closedAt', 'set'],
+  /** A preset's file. */
+  preset: ['version', 'name', 'size', 'activeTab', 'tabs'],
+  /** A window of a window set's file, and a layout made in the app (a template's tab, a carried tab). */
+  layout: ['version', 'id', 'bounds', 'activeTab', 'tabs'],
+} as const;
+
+const PANE_KEYS = new Set(['type', 'id', 'shell', 'startCwd', 'cwd', 'command', 'lastCommand']);
+const SPLIT_KEYS = new Set(['type', 'direction', 'sizes', 'children']);
+const TAB_KEYS = new Set(['shellName', 'title', 'focusedPane', 'root']);
+const BOUNDS_KEYS = new Set(['x', 'y', 'width', 'height', 'maximized']);
+
+/** A plain object whose keys are all in `keys`, or null. */
+function record(raw: unknown, keys: ReadonlySet<string>): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return Object.keys(raw).every((k) => keys.has(k)) ? (raw as Record<string, unknown>) : null;
+}
+
+/** Thrown inside a parse: the value breaks a rule, and what holds it is not used. */
+class Invalid extends Error {}
+
+/** An optional string of at most `max` characters: null for absent, null or empty. A control character is refused, or with `strip`, taken out. */
+function optional(v: unknown, max: number, controls: 'refuse' | 'strip' = 'refuse'): string | null {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v !== 'string' || v.length > max) throw new Invalid();
+  if (controls === 'strip') return v.replace(/[\x00-\x1f\x7f-\x9f]/g, '') || null;
+  if (/[\x00-\x1f\x7f-\x9f]/.test(v)) throw new Invalid();
+  return v;
+}
+
+/** An id: letters, digits, `-` and `_`. */
+function id(v: unknown): string {
+  if (typeof v !== 'string' || !/^[A-Za-z0-9_-]+$/.test(v) || v.length > LIMITS.id) throw new Invalid();
+  return v;
+}
 
 /** A layout node read from a file, or null if it can't be used; bad children are dropped. */
-function parseLayoutNode(raw: unknown): LayoutNode | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>;
-  if (r.type === 'pane') {
-    const id = str(r.id);
-    if (!id) return null;
-    const lastCommand = str(r.lastCommand);
-    return {
-      type: 'pane', id, shell: str(r.shell), startCwd: str(r.startCwd), cwd: str(r.cwd), command: str(r.command),
-      ...(lastCommand ? { lastCommand } : {}),
-    };
+function parseLayoutNode(raw: unknown, depth = 0): LayoutNode | null {
+  if (depth > LIMITS.depth) return null;
+  try {
+    const pane = record(raw, PANE_KEYS);
+    if (pane?.type === 'pane') {
+      const lastCommand = optional(pane.lastCommand, LIMITS.command, 'strip');
+      return {
+        type: 'pane', id: id(pane.id), shell: optional(pane.shell, LIMITS.path), startCwd: optional(pane.startCwd, LIMITS.path),
+        cwd: optional(pane.cwd, LIMITS.path), command: optional(pane.command, LIMITS.command, 'strip'),
+        ...(lastCommand ? { lastCommand } : {}),
+      };
+    }
+  } catch (e) {
+    if (e instanceof Invalid) return null;
+    throw e;
   }
-  if (r.type === 'split' && (r.direction === 'horizontal' || r.direction === 'vertical') && Array.isArray(r.children)) {
+  const r = record(raw, SPLIT_KEYS);
+  if (r?.type === 'split' && (r.direction === 'horizontal' || r.direction === 'vertical') && Array.isArray(r.children)
+    && r.children.length <= LIMITS.children && (r.sizes === undefined || Array.isArray(r.sizes))) {
     const kept: { node: LayoutNode; size: unknown }[] = [];
     r.children.forEach((c, i) => {
-      const node = parseLayoutNode(c);
+      const node = parseLayoutNode(c, depth + 1);
       if (node) kept.push({ node, size: Array.isArray(r.sizes) ? r.sizes[i] : undefined });
     });
     const [only, ...others] = kept;
@@ -117,43 +169,77 @@ function parseLayoutNode(raw: unknown): LayoutNode | null {
 }
 
 function parseBounds(raw: unknown): WindowBounds | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>;
+  const r = record(raw, BOUNDS_KEYS);
+  if (!r) return null;
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const [x, y, width, height] = [num(r.x), num(r.y), num(r.width), num(r.height)];
   if (x === null || y === null || width === null || height === null || width < 100 || height < 80) return null;
   return { x, y, width, height, maximized: r.maximized === true };
 }
 
-/** A window layout read from a file, or null if it holds no usable tab. */
-export function parseWindowLayout(raw: unknown): WindowLayout | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>;
-  const tabs: TabLayout[] = [];
-  for (const t of Array.isArray(r.tabs) ? r.tabs : []) {
-    if (!t || typeof t !== 'object') continue;
-    const tr = t as Record<string, unknown>;
-    const root = parseLayoutNode(tr.root);
-    if (!root) continue;
+/** A tab read from a file, or null if it can't be used. */
+function parseTab(raw: unknown): TabLayout | null {
+  const tr = record(raw, TAB_KEYS);
+  if (!tr) return null;
+  const root = parseLayoutNode(tr.root);
+  if (!root) return null;
+  try {
     const ids = paneLayouts(root).map((p) => p.id);
-    const focused = str(tr.focusedPane);
-    const title = str(tr.title);
-    tabs.push({
-      shellName: str(tr.shellName) ?? 'Terminal',
+    const focused = optional(tr.focusedPane, LIMITS.id);
+    const title = optional(tr.title, LIMITS.title, 'strip');
+    return {
+      shellName: optional(tr.shellName, LIMITS.shellName, 'strip') ?? 'Terminal',
       ...(title ? { title } : {}),
       focusedPane: focused && ids.includes(focused) ? focused : null,
       root,
-    });
+    };
+  } catch (e) {
+    if (e instanceof Invalid) return null;
+    throw e;
   }
+}
+
+/**
+ * A window layout read from a file, or null if it holds no usable tab, has a key not in `keys` (the
+ * file's kind: WINDOW_KEYS), or a version other than 1.
+ */
+export function parseWindowLayout(raw: unknown, keys: readonly string[] = WINDOW_KEYS.layout): WindowLayout | null {
+  const r = record(raw, new Set(keys));
+  if (!r || (r.version !== undefined && r.version !== 1) || (r.tabs !== undefined && !Array.isArray(r.tabs))) return null;
+  const rawTabs = (r.tabs ?? []) as unknown[];
+  if (rawTabs.length > LIMITS.tabs) return null;
+  let windowId = '';
+  try {
+    windowId = r.id === undefined || r.id === null || r.id === '' ? '' : id(r.id);
+  } catch {
+    return null;
+  }
+  const tabs = rawTabs.map(parseTab).filter((t): t is TabLayout => t !== null);
   if (tabs.length === 0) return null;
   const active = typeof r.activeTab === 'number' && Number.isInteger(r.activeTab) ? r.activeTab : 0;
   return {
     version: 1,
-    id: str(r.id) ?? '',
+    id: windowId,
     bounds: parseBounds(r.bounds),
     activeTab: Math.max(0, Math.min(active, tabs.length - 1)),
     tabs,
   };
+}
+
+/** A pane's saved history is at most this long (its 1,000 rows, with colours, are far less). */
+const MAX_HISTORY_CHARS = 8 * 1024 * 1024;
+
+/**
+ * Panes' history read from a file (by pane id), strictly: an entry whose key is not an id or whose value
+ * is not a string of at most MAX_HISTORY_CHARS is left out.
+ */
+export function parseScrollback(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (/^[A-Za-z0-9_-]{1,128}$/.test(k) && typeof v === 'string' && v.length <= MAX_HISTORY_CHARS) out[k] = v;
+  }
+  return out;
 }
 
 /** Every pane in the layout, in order. */
@@ -271,7 +357,9 @@ export function timeAgo(then: number, now: number): string {
  */
 export function parseTemplate(raw: unknown): TabLayout | null {
   if (!raw || typeof raw !== 'object') return null;
-  return parseWindowLayout({ tabs: [(raw as Record<string, unknown>).tab] })?.tabs[0] ?? null;
+  const r = raw as Record<string, unknown>;
+  if (!Object.keys(r).every((k) => k === 'version' || k === 'name' || k === 'tab') || (r.version !== undefined && r.version !== 1)) return null;
+  return parseWindowLayout({ tabs: [r.tab] })?.tabs[0] ?? null;
 }
 
 /** Names a preset or template may have; the name is also its file name. */

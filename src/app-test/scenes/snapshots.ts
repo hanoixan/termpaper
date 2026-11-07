@@ -525,6 +525,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
         { label: 'main', set: null, titles: ['cmd', 'build'] },
         { label: 'w2', set: { name: 'servers', member: 'm1' }, titles: ['web'] },
       ],
+      taken: async () => [],
       thisWindow: 'main',
       create: async () => {},
       update: async () => {},

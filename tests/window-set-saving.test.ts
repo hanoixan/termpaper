@@ -34,9 +34,7 @@ vi.mock('@tauri-apps/api/window', () => ({
 }));
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: class {}, getCurrentWebviewWindow: () => ({ label: 'w1' }) }));
 
-import { emitTo } from '@tauri-apps/api/event';
 import { WindowSession } from '../src/window-session';
-import { listenForRollCalls } from '../src/window-sets';
 import type { TabManager } from '../src/tab-manager';
 
 /** A window's tabs: `title` is its first tab's label (a change of layout); `history` what its panes hold. */
@@ -98,13 +96,17 @@ describe('saving a window of a window set, and a free one', () => {
     calls.length = 0;
     t.title = 'two';
     await tick();
-    expect(puts()).toEqual([{ name: 'dev', window: { member: 'm1', layout: expect.objectContaining({ tabs: [expect.objectContaining({ title: 'two' })] }) } }]);
+    // At most one write every 5 s: the change waits for it.
+    expect(puts()).toEqual([]);
+    t.title = 'three';
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(puts()).toEqual([{ name: 'dev', window: { member: 'm1', layout: expect.objectContaining({ tabs: [expect.objectContaining({ title: 'three' })] }) } }]);
 
     listeners.get('window-set-changed')!({ payload: { name: 'dev', autoUpdate: false } });
     await tick();
     calls.length = 0;
-    t.title = 'three';
-    await tick();
+    t.title = 'four';
+    await vi.advanceTimersByTimeAsync(8000);
     expect(puts()).toEqual([]);
     expect(sessionFiles()).toHaveLength(1);
     // Update writes it all, history too.
@@ -140,15 +142,22 @@ describe('saving a window of a window set, and a free one', () => {
     await tick();
     setThere = false;
     t.title = 'two';
-    await tick();
+    await vi.advanceTimersByTimeAsync(6000);
     expect(session.membership).toBeNull();
   });
 
-  it('answers a roll call with its set and its tabs', async () => {
+  it("gives the app's register its set as it joins and leaves, and its tabs as they change", async () => {
+    await tick();
+    expect(calls.filter((c) => c.cmd === 'window_sets_titles').map((c) => c.args)).toEqual([{ titles: ['one'] }]);
     listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
     await tick();
-    await listenForRollCalls();
-    listeners.get('window-set-roll-call')!({ payload: { replyTo: 'main', nonce: 'n1' } });
-    expect(vi.mocked(emitTo)).toHaveBeenCalledWith('main', 'window-set-here', expect.objectContaining({ nonce: 'n1', set: { name: 'dev', member: 'm1' }, titles: ['one'] }));
+    listeners.get('window-set-changed')!({ payload: { name: 'dev', deleted: true } });
+    t.title = 'two';
+    await tick();
+    expect(calls.filter((c) => c.cmd === 'window_sets_assign').map((c) => c.args)).toEqual([
+      { label: 'w1', name: 'dev', member: 'm1' },
+      { label: 'w1', name: null, member: null },
+    ]);
+    expect(calls.filter((c) => c.cmd === 'window_sets_titles').map((c) => c.args)).toEqual([{ titles: ['one'] }, { titles: ['two'] }]);
   });
 });

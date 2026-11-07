@@ -27,6 +27,8 @@ export interface ManagerActions {
   currentSet(): string | null;
   /** The windows open now; this one is `thisWindow`. */
   windows(): Promise<OpenWindow[]>;
+  /** The names of the files in the sets' folder (sets or not): a new set's default name is none of them. */
+  taken(): Promise<string[]>;
   thisWindow: string;
   create(name: string, labels: string[]): Promise<void>;
   update(name: string): Promise<void>;
@@ -260,7 +262,7 @@ export class WindowSetManager {
 
   /** New: the windows open now, checked; a name; Create and Cancel. */
   private async showNew(): Promise<void> {
-    const windows = await this.actions.windows();
+    const [windows, taken] = await Promise.all([this.actions.windows(), this.actions.taken()]);
     const dialog = this.dialog;
     if (!dialog) return;
     const toList = () => { this.showList().catch((e) => log.warn('window-set', 'Could not list the window sets:', e)); };
@@ -323,7 +325,7 @@ export class WindowSetManager {
     name.className = 'wsm-name-input';
     name.spellcheck = false;
     name.maxLength = 64;
-    name.value = defaultSetName(this.sets.map((s) => s.name));
+    name.value = defaultSetName([...taken, ...this.sets.map((s) => s.name)]);
     name.setAttribute('aria-label', 'Name');
     const hint = document.createElement('div');
     hint.className = 'wsm-hint';

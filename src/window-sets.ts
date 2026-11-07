@@ -7,16 +7,16 @@
  * the manager's Update, and at every change while the set's Auto-update is on. Deleting a set makes its
  * windows free ones.
  *
- * Windows tell each other about sets with events: a roll call (`rollCall`: every window's membership and
- * tabs, to load a set or make one), a join (the windows chosen for a new set), an update, and a change
- * of a set (its Auto-update, or its deletion).
+ * The app keeps each window's set and tabs (`openWindows`): given by the window that opens it before it
+ * is made, or by the window itself, so a set loaded while its windows are still opening opens none twice.
+ * Windows tell each other with events: a join (the windows chosen for a new set), an update, and a
+ * change of a set (its Auto-update, or its deletion).
  */
-import { emit, emitTo, listen } from '@tauri-apps/api/event';
-import { getAllWebviewWindows, getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { emit } from '@tauri-apps/api/event';
 import { invoke } from './invoke';
-import { parseWindowLayout } from './layout';
+import { isValidPresetName, parseScrollback, parseWindowLayout, WINDOW_KEYS } from './layout';
 import type { WindowLayout } from './layout';
-import { log, warnWith } from './log';
+import { log } from './log';
 
 /** Where a set is kept. */
 const setPath = (name: string) => `window-sets/${name}.json`;
@@ -75,37 +75,49 @@ export function byLastLoaded<T extends { name: string; lastLoaded: number }>(set
   return [...sets].sort((a, b) => b.lastLoaded - a.lastLoaded || a.name.localeCompare(b.name));
 }
 
-/** A window's membership as saved, or null. */
+/** A set's name, as the manager and preset names allow (it is also its file's name). */
+const isSetName = (v: unknown): v is string => typeof v === 'string' && isValidPresetName(v);
+/** A window's id in its set. */
+const isMember = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+
+/** A window's membership as saved, or null: both a set's name and an id, and nothing else. */
 export function parseMembership(raw: unknown): SetMembership | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const { name, member } = raw as Record<string, unknown>;
-  return typeof name === 'string' && name && typeof member === 'string' && member ? { name, member } : null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (!Object.keys(r).every((k) => k === 'name' || k === 'member')) return null;
+  return isSetName(r.name) && isMember(r.member) ? { name: r.name, member: r.member } : null;
 }
 
+const SET_KEYS = new Set(['version', 'name', 'autoUpdate', 'lastLoaded', 'windows']);
+const SET_WINDOW_KEYS = new Set(['member', 'layout', 'scrollback']);
+/** A set holds at most this many windows. */
+const MAX_SET_WINDOWS = 64;
+
 /**
- * A set's file as read, or null if it is not a set's; a window that holds no usable tab is left out.
+ * A set's file as read, strictly (it may come from elsewhere: Load...), or null if it is not a set's:
+ * only the keys of a set (version 1), each of its type. A window with a key it should not have, no id,
+ * no usable tab, or the id of one before it is left out; its layout is read as layout.ts reads any
+ * (control characters out of its commands), its history as `parseScrollback` reads it.
  * @internal Exported for its tests.
  */
 export function parseWindowSet(raw: unknown): WindowSetFile | null {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
-  if (!Array.isArray(r.windows)) return null;
+  if (!Object.keys(r).every((k) => SET_KEYS.has(k)) || !Array.isArray(r.windows) || r.windows.length > MAX_SET_WINDOWS) return null;
+  if ((r.version !== undefined && r.version !== 1) || (r.name !== undefined && typeof r.name !== 'string')
+    || (r.autoUpdate !== undefined && typeof r.autoUpdate !== 'boolean') || (r.lastLoaded !== undefined && typeof r.lastLoaded !== 'number')) return null;
   const windows: SetWindow[] = [];
   for (const w of r.windows) {
-    if (!w || typeof w !== 'object') continue;
-    const { member, layout: rawLayout, scrollback: rawScrollback } = w as Record<string, unknown>;
-    const layout = parseWindowLayout(rawLayout);
-    if (typeof member !== 'string' || !member || !layout || windows.some((x) => x.member === member)) continue;
-    const scrollback: Record<string, string> = {};
-    if (rawScrollback && typeof rawScrollback === 'object') {
-      for (const [k, v] of Object.entries(rawScrollback)) if (typeof v === 'string') scrollback[k] = v;
-    }
-    windows.push({ member, layout: { ...layout, id: member }, scrollback });
+    if (!w || typeof w !== 'object' || Array.isArray(w) || !Object.keys(w).every((k) => SET_WINDOW_KEYS.has(k))) continue;
+    const { member, layout: rawLayout, scrollback } = w as Record<string, unknown>;
+    const layout = parseWindowLayout(rawLayout, WINDOW_KEYS.layout);
+    if (!isMember(member) || !layout || windows.some((x) => x.member === member)) continue;
+    windows.push({ member, layout: { ...layout, id: member }, scrollback: parseScrollback(scrollback) });
   }
   return { name: typeof r.name === 'string' ? r.name : '', autoUpdate: r.autoUpdate !== false, windows };
 }
 
-/** A window open now, as it answers a roll call. */
+/** A window open now, as the app's register has it. */
 export interface OpenWindow {
   label: string;
   set: SetMembership | null;
@@ -196,60 +208,57 @@ export function markLoaded(name: string): Promise<boolean> {
 
 /** Deletes the set; its windows open now become free ones. */
 export async function deleteWindowSet(name: string): Promise<void> {
-  await invoke<void>('delete_config', { path: setPath(name) });
+  // Under the lock a window's write takes (window_sets.rs): no write brings the file back after.
+  await invoke<void>('window_set_delete', { name });
   await emit('window-set-changed', { name, deleted: true });
 }
 
-/** A set's file picked in the system's dialog (in the sets' folder): its name, null for a cancel. */
-export function pickWindowSet(): Promise<string | null> {
-  return invoke<string | null>('pick_window_set');
+/** A set picked with Load...: one of the folder's (`name`), or one from elsewhere, not yet taken in. */
+type PickedSet = { name: string } | { stem: string; data: string };
+
+/** A set's file picked in the system's dialog (in the sets' folder); null for a cancel. */
+export function pickWindowSet(): Promise<PickedSet | null> {
+  return invoke<PickedSet | null>('pick_window_set');
+}
+
+/** A set from elsewhere the user said yes to, written to the folder as read here (`set`): its name there. */
+export function importWindowSet(stem: string, set: WindowSetFile): Promise<string> {
+  const data = JSON.stringify({ version: 1, name: stem, autoUpdate: set.autoUpdate, lastLoaded: 0, windows: set.windows });
+  return invoke<string>('window_set_import', { stem, data });
+}
+
+/** The names of the files in the sets' folder, sets or not: a new set's name is none of them. */
+export function setFileNames(): Promise<string[]> {
+  return invoke<string[]>('list_config', { dir: 'window-sets' }).catch((e): string[] => {
+    log.warn('window-set', 'list_config failed:', e);
+    return [];
+  });
 }
 
 // ---------------------------------------------------------------------------
 // Between windows
 // ---------------------------------------------------------------------------
 
-/** How long a roll call waits for windows that do not answer (one still loading, one whose page is gone). */
-const ROLL_CALL_MS = 1500;
-
-/** What this window answers a roll call with; set by its session (window-session.ts). */
-let answer: () => Omit<OpenWindow, 'label'> = () => ({ set: null, titles: [] });
-
-/** The answer this window gives a roll call: its membership and its tabs. */
-export function answerRollCall(fn: () => Omit<OpenWindow, 'label'>): void {
-  answer = fn;
+/**
+ * Every window of the app open now (and those given a set by the window that opens them, still to come),
+ * with its set and tabs, from the app's register (window_sets.rs `Members`): no window is asked, so one
+ * still loading counts as open.
+ */
+export async function openWindows(): Promise<OpenWindow[]> {
+  const all = await invoke<{ label: string; set: unknown; titles: unknown }[]>('window_sets_open');
+  return all.map(({ label, set, titles }) => ({
+    label,
+    set: parseMembership(set),
+    titles: Array.isArray(titles) ? titles.filter((t): t is string => typeof t === 'string') : [],
+  }));
 }
 
-/** Hears roll calls, and answers each to the window that called it. Once per window, at start. */
-export async function listenForRollCalls(): Promise<void> {
-  const label = getCurrentWebviewWindow().label;
-  await listen<{ replyTo: string; nonce: string }>('window-set-roll-call', (event) => {
-    const { replyTo, nonce } = event.payload;
-    emitTo(replyTo, 'window-set-here', { nonce, label, ...answer() }).catch(warnWith('window-set', 'Could not answer a roll call:'));
-  });
+/** Window `label`'s set in the register (null: a free window), before it is made or by itself. */
+export function assignSet(label: string, set: SetMembership | null): Promise<void> {
+  return invoke<void>('window_sets_assign', { label, name: set?.name ?? null, member: set?.member ?? null });
 }
 
-/** Every window of the app open now, with its membership and tabs; this one first. */
-export async function rollCall(): Promise<OpenWindow[]> {
-  const me = getCurrentWebviewWindow().label;
-  const labels = new Set((await getAllWebviewWindows()).map((w) => w.label));
-  const nonce = crypto.randomUUID();
-  const heard = new Map<string, OpenWindow>([[me, { label: me, ...answer() }]]);
-  let done: () => void = () => {};
-  const all = new Promise<void>((resolve) => { done = resolve; });
-  const stop = await listen<OpenWindow & { nonce: string }>('window-set-here', (event) => {
-    const { nonce: n, label, set, titles } = event.payload;
-    if (n !== nonce || heard.has(label)) return;
-    heard.set(label, { label, set: parseMembership(set), titles: Array.isArray(titles) ? titles.filter((t) => typeof t === 'string') : [] });
-    if ([...labels].every((l) => heard.has(l))) done();
-  });
-  try {
-    if (![...labels].every((l) => heard.has(l))) {
-      await emit('window-set-roll-call', { replyTo: me, nonce });
-      await Promise.race([all, new Promise((r) => setTimeout(r, ROLL_CALL_MS))]);
-    }
-  } finally {
-    stop();
-  }
-  return [...heard.values()];
+/** This window's tabs in the register, as New lists them. */
+export function reportTitles(titles: string[]): Promise<void> {
+  return invoke<void>('window_sets_titles', { titles });
 }

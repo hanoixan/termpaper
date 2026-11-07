@@ -7,14 +7,20 @@
 //! A set's file: `{"version": 1, "name", "autoUpdate", "lastLoaded", "windows": [{"member", ...}]}`,
 //! each window's entry its layout and history as a window's session file has them, under the id it has
 //! in the set (`member`). Written with sorted keys and two-space indentation, as the frontend writes
-//! its files.
+//! its files. A file bigger than MAX_SET_BYTES, or of a later version, is not read; one picked with
+//! Load... from another folder is taken in only once the user has seen what it starts (`Picked`).
+//!
+//! It also keeps which set each open window is in (`Members`), given before the window is made, so a
+//! set loaded while its windows are still opening opens none of them twice.
 
 use crate::config::{self, ConfigError};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// The folder under the data folder.
 pub const DIR: &str = "window-sets";
@@ -59,20 +65,50 @@ fn text(value: Value) -> String {
     out
 }
 
-/// A set's file, parsed: None if there is none; an error if it is not a set's.
+/// A set's file is at most this big: a bigger one is not read (its histories are far less).
+const MAX_SET_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The set file version this code reads and writes: a newer one is not taken.
+const VERSION: u64 = 1;
+
+/// `value` as a set's: an object with its windows, of a version this code knows; else why not.
+fn as_set(value: Value, what: &str) -> Result<Map<String, Value>, ConfigError> {
+    let not = |why: &str| ConfigError::InvalidPath(format!("{what} {why}"));
+    let Value::Object(map) = value else {
+        return Err(not("is not a window set"));
+    };
+    if !map.get("windows").is_some_and(Value::is_array) {
+        return Err(not("is not a window set"));
+    }
+    match map.get("version") {
+        None => {}
+        Some(v) if v.as_u64() == Some(VERSION) => {}
+        Some(_) => return Err(not("is a window set of another version")),
+    }
+    Ok(map)
+}
+
+/// A set's file, parsed: None if there is none; an error if it is not a set's, or too big.
 fn read_set(path: &Path) -> Result<Option<Map<String, Value>>, ConfigError> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.len() > MAX_SET_BYTES => {
+            return Err(ConfigError::InvalidPath(format!(
+                "{} is too big for a window set",
+                path.display()
+            )))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        _ => {}
+    }
     let raw = match fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    match serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) {
-        Ok(Value::Object(map)) if map.get("windows").is_some_and(Value::is_array) => Ok(Some(map)),
-        _ => Err(ConfigError::InvalidPath(format!(
-            "{} is not a window set",
-            path.display()
-        ))),
-    }
+    let what = path.display().to_string();
+    let value = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}'))
+        .map_err(|_| ConfigError::InvalidPath(format!("{what} is not a window set")))?;
+    as_set(value, &what).map(Some)
 }
 
 /// A window entry's titles: its tabs' labels (their `title`, else `shellName`).
@@ -208,10 +244,20 @@ fn name_of_file(stem: &str) -> String {
     }
 }
 
-/// The set a picked file is: its name, if the file is in the folder; else the file copied into the
-/// folder (a set brought from elsewhere), under its own name or, if that is taken, the first of
-/// "<name> 2", "<name> 3"... that is not.
-pub fn take_picked_in(dir: &Path, picked: &Path) -> Result<String, ConfigError> {
+/// A set picked with Load...: one of the folder's, by name, or one from elsewhere, not yet taken in.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Picked {
+    /// In the sets' folder: loaded as it is.
+    InFolder { name: String },
+    /// From elsewhere: its contents, shown to the user before anything of it runs (src/launch-popup.ts),
+    /// and taken in (`import_in`) only if they say yes. `stem` is the name it would have.
+    Elsewhere { stem: String, data: String },
+}
+
+/// What a picked file is (`Picked`); an error if it is not a set's, of this version, at most
+/// MAX_SET_BYTES.
+pub fn picked_in(dir: &Path, picked: &Path) -> Result<Picked, ConfigError> {
     let folder = dir.join(DIR);
     let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
@@ -221,14 +267,31 @@ pub fn take_picked_in(dir: &Path, picked: &Path) -> Result<String, ConfigError> 
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let set =
+        read_set(picked)?.ok_or_else(|| ConfigError::InvalidPath(picked.display().to_string()))?;
     if picked.parent().is_some_and(|p| same(p, &folder)) && set_path(dir, &stem).is_ok() {
-        read_set(picked)?.ok_or_else(|| ConfigError::InvalidPath(picked.display().to_string()))?;
-        return Ok(stem);
+        return Ok(Picked::InFolder { name: stem });
     }
-    let mut set =
-        read_set(picked)?.ok_or_else(|| ConfigError::InvalidPath(picked.display().to_string()))?;
+    Ok(Picked::Elsewhere {
+        stem: name_of_file(&stem),
+        data: serde_json::to_string(&Value::Object(set)).unwrap_or_default(),
+    })
+}
+
+/// A set from elsewhere, as the user said yes to (`data`, read again strictly by the frontend), taken
+/// into the folder under `stem`'s name or, if that is taken, the first of "<name> 2", "<name> 3"...
+/// that is not. Its name.
+pub fn import_in(dir: &Path, stem: &str, data: &str) -> Result<String, ConfigError> {
+    if data.len() as u64 > MAX_SET_BYTES {
+        return Err(ConfigError::InvalidPath(
+            "a window set too big to take in".into(),
+        ));
+    }
+    let value = serde_json::from_str::<Value>(data)
+        .map_err(|_| ConfigError::InvalidPath("not a window set".into()))?;
+    let mut set = as_set(value, "the window set taken in")?;
     let _one = crate::session::lock(&CHANGING);
-    let base = name_of_file(&stem);
+    let base = name_of_file(stem);
     let name = (1..1000)
         .map(|n| {
             if n == 1 {
@@ -242,6 +305,16 @@ pub fn take_picked_in(dir: &Path, picked: &Path) -> Result<String, ConfigError> 
     set.insert("name".into(), Value::String(name.clone()));
     config::write_atomic(&set_path(dir, &name)?, &text(Value::Object(set)))?;
     Ok(name)
+}
+
+/// Deletes a set's file, under the lock a window's write takes: a write under way ends first, and none
+/// brings the file back after.
+pub fn delete_in(dir: &Path, name: &str) -> Result<(), ConfigError> {
+    let _one = crate::session::lock(&CHANGING);
+    match fs::remove_file(set_path(dir, name)?) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 fn now_ms() -> u64 {
@@ -297,13 +370,13 @@ pub async fn window_set_fields(
     .await
 }
 
-/// A set's file, picked in the system's dialog (`file_dialog`) in the sets' folder: the set's name
-/// (see `take_picked_in`), or None for a cancel.
+/// A set's file, picked in the system's dialog (`file_dialog`) in the sets' folder (see `Picked`), or
+/// None for a cancel.
 #[tauri::command]
 pub async fn pick_window_set(
     app_handle: tauri::AppHandle,
     window: tauri::WebviewWindow,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Picked>, String> {
     let folder = config::data_dir(&app_handle)?.join(DIR);
     // It opens in the folder, made if there is none yet.
     let _ = fs::create_dir_all(&folder);
@@ -312,9 +385,143 @@ pub async fn pick_window_set(
     else {
         return Ok(None);
     };
-    blocking(&app_handle, move |dir| take_picked_in(dir, &picked))
+    blocking(&app_handle, move |dir| picked_in(dir, &picked))
         .await
         .map(Some)
+}
+
+/// A set from elsewhere the user said yes to, taken into the folder (`import_in`): its name.
+#[tauri::command]
+pub async fn window_set_import(
+    app_handle: tauri::AppHandle,
+    stem: String,
+    data: String,
+) -> Result<String, String> {
+    blocking(&app_handle, move |dir| import_in(dir, &stem, &data)).await
+}
+
+#[tauri::command]
+pub async fn window_set_delete(app_handle: tauri::AppHandle, name: String) -> Result<(), String> {
+    blocking(&app_handle, move |dir| delete_in(dir, &name)).await
+}
+
+// ---------------------------------------------------------------------------
+// The windows open, and their sets
+// ---------------------------------------------------------------------------
+
+/// A window's set and its id there.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Membership {
+    pub name: String,
+    pub member: String,
+}
+
+#[derive(Debug, Default)]
+struct WindowEntry {
+    set: Option<Membership>,
+    titles: Vec<String>,
+    /// When its set was given to it: a window assigned before it was made, and never made, is let go
+    /// after PENDING_FOR.
+    assigned: Option<Instant>,
+}
+
+/// How long a window given its set before it was made counts as open without being there.
+const PENDING_FOR: Duration = Duration::from_secs(30);
+
+/// Each window's set and tabs, by label: given by the window that opens it before it is made (a set
+/// loaded, the last state restored), or by the window itself (a set joined or left; its tabs), and
+/// forgotten when it is destroyed. Loading a set reads it, so a window still loading counts as open.
+#[derive(Default)]
+pub struct Members(Mutex<HashMap<String, WindowEntry>>);
+
+impl Members {
+    pub fn assign(&self, label: &str, set: Option<Membership>, now: Instant) {
+        let mut all = crate::session::lock(&self.0);
+        let entry = all.entry(label.to_string()).or_default();
+        entry.set = set;
+        entry.assigned = Some(now);
+    }
+
+    pub fn titles(&self, label: &str, titles: Vec<String>) {
+        crate::session::lock(&self.0)
+            .entry(label.to_string())
+            .or_default()
+            .titles = titles;
+    }
+
+    pub fn forget(&self, label: &str) {
+        crate::session::lock(&self.0).remove(label);
+    }
+
+    /// The windows open (`labels`, the app's windows now), and those given a set before they were made
+    /// that are still to come, with their sets and tabs.
+    pub fn open(&self, labels: &[String], now: Instant) -> Vec<OpenWindow> {
+        let all = crate::session::lock(&self.0);
+        let mut out: Vec<OpenWindow> = labels
+            .iter()
+            .map(|label| {
+                let entry = all.get(label);
+                OpenWindow {
+                    label: label.clone(),
+                    set: entry.and_then(|e| e.set.clone()),
+                    titles: entry.map(|e| e.titles.clone()).unwrap_or_default(),
+                }
+            })
+            .collect();
+        for (label, entry) in all.iter() {
+            let coming = entry
+                .assigned
+                .is_some_and(|at| now.duration_since(at) < PENDING_FOR);
+            if entry.set.is_some() && coming && !labels.contains(label) {
+                out.push(OpenWindow {
+                    label: label.clone(),
+                    set: entry.set.clone(),
+                    titles: entry.titles.clone(),
+                });
+            }
+        }
+        out
+    }
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct OpenWindow {
+    pub label: String,
+    pub set: Option<Membership>,
+    pub titles: Vec<String>,
+}
+
+/// Window `label`'s set (none: a free window): by the window that opens it, before it is made, or by
+/// itself.
+#[tauri::command]
+pub fn window_sets_assign(
+    members: tauri::State<Members>,
+    label: String,
+    name: Option<String>,
+    member: Option<String>,
+) {
+    let set = name
+        .zip(member)
+        .map(|(name, member)| Membership { name, member });
+    members.assign(&label, set, Instant::now());
+}
+
+/// The calling window's tabs, as New lists it.
+#[tauri::command]
+pub fn window_sets_titles(
+    members: tauri::State<Members>,
+    window: tauri::WebviewWindow,
+    titles: Vec<String>,
+) {
+    members.titles(window.label(), titles);
+}
+
+/// The app's windows (and those given a set, still to come), with their sets and tabs.
+#[tauri::command]
+pub fn window_sets_open(app: tauri::AppHandle, members: tauri::State<Members>) -> Vec<OpenWindow> {
+    use tauri::Manager;
+    let labels: Vec<String> = app.webview_windows().into_keys().collect();
+    members.open(&labels, Instant::now())
 }
 
 #[cfg(test)]
@@ -411,13 +618,15 @@ mod tests {
     }
 
     #[test]
-    fn a_set_picked_in_the_folder_is_itself_and_one_from_elsewhere_is_copied_in_under_a_free_name()
+    fn a_set_picked_in_the_folder_is_itself_and_one_from_elsewhere_is_shown_before_it_is_taken_in()
     {
         let dir = scratch();
         create_in(&dir, "view 1", 1).unwrap();
         assert_eq!(
-            take_picked_in(&dir, &set_path(&dir, "view 1").unwrap()).unwrap(),
-            "view 1"
+            picked_in(&dir, &set_path(&dir, "view 1").unwrap()).unwrap(),
+            Picked::InFolder {
+                name: "view 1".into()
+            }
         );
         let elsewhere = dir.join("elsewhere");
         fs::create_dir_all(&elsewhere).unwrap();
@@ -427,15 +636,80 @@ mod tests {
             r#"{"version":1,"name":"x","windows":[{"member":"a"}]}"#,
         )
         .unwrap();
-        assert_eq!(take_picked_in(&dir, &file).unwrap(), "view 1 2");
+        let Picked::Elsewhere { stem, data } = picked_in(&dir, &file).unwrap() else {
+            panic!("taken as the folder's");
+        };
+        assert_eq!(stem, "view 1");
+        // Nothing is taken in until the user says yes.
+        assert!(!set_path(&dir, "view 1 2").unwrap().exists());
+        assert_eq!(import_in(&dir, &stem, &data).unwrap(), "view 1 2");
         assert_eq!(read(&dir, "view 1 2")["name"], "view 1 2");
         assert_eq!(read(&dir, "view 1 2")["windows"][0]["member"], "a");
         let odd = elsewhere.join("my.set.json");
         fs::write(&odd, r#"{"windows":[]}"#).unwrap();
-        assert_eq!(take_picked_in(&dir, &odd).unwrap(), "my-set");
-        let junk = elsewhere.join("junk.json");
-        fs::write(&junk, "{}").unwrap();
-        assert!(take_picked_in(&dir, &junk).is_err());
+        assert!(
+            matches!(picked_in(&dir, &odd).unwrap(), Picked::Elsewhere { stem, .. } if stem == "my-set")
+        );
+        for (name, text) in [
+            ("junk.json", "{}"),
+            ("newer.json", r#"{"version":2,"windows":[]}"#),
+            ("list.json", "[]"),
+        ] {
+            let path = elsewhere.join(name);
+            fs::write(&path, text).unwrap();
+            assert!(picked_in(&dir, &path).is_err(), "{name}");
+        }
+        assert!(import_in(&dir, "x", r#"{"version":2,"windows":[]}"#).is_err());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_set_deleted_is_gone_and_a_window_writing_after_does_not_bring_it_back() {
+        let dir = scratch();
+        create_in(&dir, "s", 1).unwrap();
+        delete_in(&dir, "s").unwrap();
+        assert!(!put_window_in(&dir, "s", serde_json::json!({ "member": "a" })).unwrap());
+        assert!(!set_path(&dir, "s").unwrap().exists());
+        delete_in(&dir, "s").unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_window_given_its_set_before_it_is_made_counts_as_open_until_it_is_or_a_while_has_passed() {
+        let members = Members::default();
+        let now = Instant::now();
+        let dev = |m: &str| {
+            Some(Membership {
+                name: "dev".into(),
+                member: m.into(),
+            })
+        };
+        members.assign("w-coming", dev("m1"), now);
+        members.assign("main", dev("m2"), now);
+        members.titles("main", vec!["cmd".into()]);
+        let open = members.open(&["main".into(), "other".into()], now);
+        assert_eq!(open.len(), 3);
+        assert_eq!(
+            open[0],
+            OpenWindow {
+                label: "main".into(),
+                set: dev("m2"),
+                titles: vec!["cmd".into()]
+            }
+        );
+        assert_eq!(
+            open[1],
+            OpenWindow {
+                label: "other".into(),
+                set: None,
+                titles: vec![]
+            }
+        );
+        assert_eq!(open[2].label, "w-coming");
+        // Never made: let go.
+        assert_eq!(members.open(&["main".into()], now + PENDING_FOR).len(), 1);
+        // Destroyed: forgotten.
+        members.forget("main");
+        assert_eq!(members.open(&["main".into()], now)[0].set, None);
     }
 }

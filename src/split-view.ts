@@ -18,6 +18,7 @@ import { focusSizes } from './focus-size';
 import type { PathStep } from './focus-size';
 import { restoredScrollback, SCROLLBACK_LINES } from './scrollback';
 import { LastCommand } from './last-command';
+import { StartupInput } from './startup-input';
 import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneActivity } from './pane-header';
@@ -439,26 +440,21 @@ export class SplitViewTree {
 
     const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null);
 
-    // The pane's initial command is typed once the shell's startup output has
-    // gone quiet, so it lands at the prompt rather than racing the shell; then,
-    // for a restore, its last command, without Enter, at the prompt after it.
-    let pendingCommand = opts.runCommand ? opts.command ?? null : null;
-    let pendingTyped = opts.typeLastCommand && !opts.failed ? opts.lastCommand ?? null : null;
-    let commandTimer: ReturnType<typeof setTimeout> | null = null;
+    // The pane's initial command, then, for a restore, its last command without Enter, each at a prompt
+    // (startup-input.ts): the last command after the initial one only at the prompt the shell marks.
+    const startInput = new StartupInput((data) => send(data), {
+      initial: opts.runCommand ? opts.command ?? null : null,
+      typed: opts.typeLastCommand && !opts.failed ? opts.lastCommand ?? null : null,
+      quietMs: INITIAL_COMMAND_QUIET_MS,
+    }, () => lastCommand.typedAtPrompt());
+    const promptMarks = terminal.parser.registerOscHandler(133, (data) => {
+      if (data.startsWith('A') || data.startsWith('B')) startInput.promptMark();
+      return false;
+    });
 
     const processOutput = (data: Uint8Array) => {
       protocol.feed(data);
-      if (pendingCommand !== null || pendingTyped !== null) {
-        if (commandTimer) clearTimeout(commandTimer);
-        commandTimer = setTimeout(() => {
-          if (pendingCommand !== null) send(pendingCommand + '\r');
-          // At this prompt, its line starts here; after the initial command, at the next one.
-          else if (pendingTyped !== null) lastCommand.typedAtPrompt();
-          if (pendingTyped !== null) send(pendingTyped);
-          pendingCommand = null;
-          pendingTyped = null;
-        }, INITIAL_COMMAND_QUIET_MS);
-      }
+      startInput.output();
     };
 
     // Wire terminal input/resize
@@ -561,6 +557,8 @@ export class SplitViewTree {
       ...services.early,
       { dispose: () => listening.abort() },
       ...titleHandlers,
+      startInput,
+      promptMarks,
       lastCommand,
       protocol,
       services.dprWatch,

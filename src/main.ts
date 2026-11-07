@@ -18,7 +18,7 @@ import {
 import { promptPresetName, renderSavedItems } from './preset-ui';
 import { runLaunchWindow } from './launch-popup';
 import { WindowSetManager } from './window-set-manager';
-import { createWindowSet, deleteWindowSet, listenForRollCalls, listWindowSets, rollCall, setAutoUpdate } from './window-sets';
+import { createWindowSet, deleteWindowSet, listWindowSets, openWindows, setAutoUpdate, setFileNames } from './window-sets';
 import { dropOldCarries } from './old-carries';
 import { configureWindows } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
@@ -372,7 +372,8 @@ async function main() {
   const setManager = new WindowSetManager({
     list: listWindowSets,
     currentSet: () => windowSession?.membership?.name ?? null,
-    windows: rollCall,
+    windows: openWindows,
+    taken: setFileNames,
     thisWindow: win.label,
     create: async (name, labels) => {
       await createWindowSet(name);
@@ -395,8 +396,6 @@ async function main() {
     else if (event.payload.kind === 'templates') refreshTemplates().catch(warnWith('template', 'Could not list the templates:'));
     else if (event.payload.kind === 'window-sets') setManager.refresh().catch(warnWith('window-set', 'Could not list the window sets:'));
   });
-  // Every window answers the others' roll calls (window-sets.ts), from its start.
-  await listenForRollCalls().catch(warnWith('window-set', 'Could not listen for roll calls:'));
 
   if (newTabBtn && newWindowBtn && dropdown) {
     for (const shell of await listShells()) {
@@ -524,9 +523,12 @@ async function main() {
     takeDroppedTab(event.payload).catch(warnWith('tab', 'Could not take a dropped tab:'));
   });
 
-  // Listen for new-tab-requested events (a second launch handed over; "New Tab" spawn behavior)
+  // Listen for new-tab-requested events (a second launch handed over; "New Tab" spawn behavior). While the
+  // launch window is up, the tab waits for its choice: it would open under it, behind its overlay.
+  let launching: Promise<unknown> = Promise.resolve();
   await listen<{ shell: string | null }>('new-tab-requested', (event) => {
-    tabManager.createTab(event.payload.shell, event.payload.shell ?? 'Terminal').catch(warnWith('tab', 'Could not open a tab:'));
+    launching.finally(() => tabManager.createTab(event.payload.shell, event.payload.shell ?? 'Terminal'))
+      .catch(warnWith('tab', 'Could not open a tab:'));
   });
 
   // What this window opens with: a torn-off tab (claim), a `termpaper -w`/`-W`
@@ -576,16 +578,24 @@ async function main() {
     } else if (templateName) {
       opened = await openTemplateTab(templateName, tabManager);
     } else if (launchHere) {
-      opened = await runLaunchWindow(session, tabManager);
+      const shown = runLaunchWindow(session, tabManager);
+      launching = shown;
+      opened = await shown;
     } else if (win.label === 'main') {
       // Only the app's first window shows the launch window; a --shell launch asks for a fresh one. In
-      // the app suite it opens with a tab (its scenes open the launch window themselves).
+      // the app suite it opens with a tab (its scenes open the launch window themselves). With no launch
+      // window, the saved files that are not the last state go now (they would after its choice).
       const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
-      if (launchArgs.shell) {
-        await tabManager.createTab(launchArgs.shell, launchArgs.shell);
-        opened = true;
-      } else if (getSettings().showLaunchWindow && !appSuite) {
-        opened = await runLaunchWindow(session, tabManager);
+      if (!launchArgs.shell && getSettings().showLaunchWindow && !appSuite) {
+        const shown = runLaunchWindow(session, tabManager);
+        launching = shown;
+        opened = await shown;
+      } else {
+        await WindowSession.pruneAtStart().catch(warnWith('session', 'Could not discard old windows:'));
+        if (launchArgs.shell) {
+          await tabManager.createTab(launchArgs.shell, launchArgs.shell);
+          opened = true;
+        }
       }
     }
   } catch (e) {

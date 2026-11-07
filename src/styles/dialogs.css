@@ -156,6 +156,13 @@
 .launch-show input, .wsm-auto input, .wsm-check input { margin: 0; accent-color: var(--tp-blue); }
 
 .wsm-dialog { width: min(420px, calc(100% - 32px)); }
+.launch-error { color: var(--tp-red); font-size: 11px; min-height: 0; }
+.launch-error:empty { display: none; }
+/* A set from another folder, shown over the launch window before it is loaded. */
+.launch-confirm { z-index: 101; }
+.launch-confirm-list { padding: 2px 0 4px; }
+.launch-confirm-window { padding: 4px 0; border-top: 1px solid var(--tp-surface0); }
+.launch-confirm-pane { padding: 1px 0 1px 8px; color: var(--tp-text); overflow-wrap: anywhere; }
 .wsm-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; }
 .wsm-title { font-size: 13px; }
 .wsm-close {
