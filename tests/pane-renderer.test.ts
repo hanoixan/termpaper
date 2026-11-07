@@ -340,9 +340,10 @@ describe('a pane renderer', () => {
       const budget = new ContextBudget(Infinity);
       const r1 = make(false, budget);
       r1.dispose();
-      const record = (budget as unknown as { created: { by: unknown }[] }).created;
+      const record = (budget as unknown as { created: Record<string, unknown>[] }).created;
       expect(record).toHaveLength(1);
-      expect(record.some((c) => c.by === r1)).toBe(false);
+      // Numbers only: no renderer, nor anything else that could hold one.
+      expect(record.every((c) => Object.values(c).every((v) => typeof v === 'number'))).toBe(true);
     });
 
     it('does not count a loss when no other pane made a context then', () => {
