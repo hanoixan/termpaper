@@ -10,7 +10,7 @@ import { cdp, emulateFocus } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { invoke } from '../../invoke';
 import { Checks, Ctx, examples, MAIN_BOUNDS, sleep } from '../app';
-import { updateSetting } from '../../settings';
+import { getSettings, updateSetting } from '../../settings';
 import { nth } from '../../bounds';
 import { MiniSplit } from '../../mini-split';
 import { windowContexts } from '../../terminal';
@@ -98,6 +98,8 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
   await cdp('Performance.enable');
   const guard = (await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_GUARD' })) === '1';
   const { counters, undo } = count(guard);
+  const setup = ((await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_SETUP' })) ?? '').split(',');
+  const kept = (['backgroundImagePath', 'backgroundImageOpacity', 'terminalPadding', 'paneHeaderHeight'] as const).map((k) => [k, getSettings()[k]] as const);
   try {
     if ((await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_HOOK' })) === '1') {
       // The app's own repro (TERMPAPER_REPRO_SPLIT_WHEEL on perfbox and the Mac), here for 15 s.
@@ -106,7 +108,6 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
       c.note(`hook: contexts=${counters.contexts} lost=${counters.lost} opens=${counters.opens} closes=${counters.closes}; strip wheel conversions: ${counters.strip.join(', ')}`);
       return c.result();
     }
-    const setup = ((await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_SETUP' })) ?? '').split(',');
     if (setup.includes('image')) {
       updateSetting('backgroundImagePath', `${examples()}\\..\\art\\termpaper_icon.png`);
       updateSetting('backgroundImageOpacity', 10);
@@ -236,13 +237,14 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
     }
   } finally {
     undo();
-    const scale = window.devicePixelRatio;
-    await invoke('selftest_place', {
-      label: null, x: Math.round(MAIN_BOUNDS.x * scale), y: Math.round(MAIN_BOUNDS.y * scale), width: Math.round(MAIN_BOUNDS.width * scale), height: Math.round(MAIN_BOUNDS.height * scale),
-    });
-    updateSetting('backgroundImagePath', '');
-    updateSetting('terminalPadding', 8);
-    updateSetting('paneHeaderHeight', 18);
+    // What the setup changed, back as it was.
+    if (setup.includes('small')) {
+      const scale = window.devicePixelRatio;
+      await invoke('selftest_place', {
+        label: null, x: Math.round(MAIN_BOUNDS.x * scale), y: Math.round(MAIN_BOUNDS.y * scale), width: Math.round(MAIN_BOUNDS.width * scale), height: Math.round(MAIN_BOUNDS.height * scale),
+      });
+    }
+    for (const [key, value] of kept) updateSetting(key, value as never);
   }
   return c.result();
 }
