@@ -266,6 +266,8 @@ async function main() {
     };
     win.onResized(askFrame).catch(warnWith('window', 'Could not watch the window size:'));
     win.onScaleChanged(askFrame).catch(warnWith('window', 'Could not watch the window scale:'));
+    // Once more now: macOS's toolbar (frame.rs) may have come after window_platform's answer.
+    askFrame();
   }
 
   // Through Termpaper's commands, not the window's: on macOS Tauri's own take the keyboard (window_is_maximized in lib.rs).
