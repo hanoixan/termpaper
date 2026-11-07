@@ -283,7 +283,8 @@ struct WindowPlatform {
     trace_frames: bool,
     /// `TERMPAPER_NO_MINI_SPLIT=1`: no mini split, to tell its part in a stall (src/mini-split.ts).
     no_mini_split: bool,
-    /// `TERMPAPER_REPRO_SPLIT_WHEEL=1`: the split pane wheel-up, run by the app (src/repro-split-wheel.ts).
+    /// `TERMPAPER_REPRO_SPLIT_WHEEL=1` in a run with a profile of its own: the split pane wheel-up, run by
+    /// the app (src/repro-split-wheel.ts; `repro_split_wheel`).
     repro_split_wheel: bool,
     /// The platform's chrome colours, an active window's and an inactive one's, `{ active, inactive }`
     /// (src/chrome.ts; `chrome::colours`).
@@ -402,6 +403,22 @@ fn env_is_one(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| v == "1")
 }
 
+/// `TERMPAPER_REPRO_SPLIT_WHEEL=1`, in a run with a profile of its own (`--profile`): the repro splits a tab
+/// and types into its shell, which a user's own session would keep. Without one it is refused, and logged.
+fn repro_split_wheel() -> bool {
+    if !env_is_one("TERMPAPER_REPRO_SPLIT_WHEEL") {
+        return false;
+    }
+    let profile = self_test::profile().is_some();
+    if !profile {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            applog::log("TERMPAPER_REPRO_SPLIT_WHEEL=1 refused: the run has no --profile")
+        });
+    }
+    profile
+}
+
 /// Runs on the main thread (a command that is not async), where GTK is.
 #[tauri::command]
 fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
@@ -418,7 +435,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             scrollbar: scrollbar_metrics(&window),
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
-            repro_split_wheel: env_is_one("TERMPAPER_REPRO_SPLIT_WHEEL"),
+            repro_split_wheel: repro_split_wheel(),
             chrome: chrome::colours(&window).payload(),
             window_radius: chrome::page_radius(window_opacity && !frame::system()),
             frame: frame::metrics(&window),
@@ -433,7 +450,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             scrollbar: scrollbar_metrics(&window),
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
-            repro_split_wheel: env_is_one("TERMPAPER_REPRO_SPLIT_WHEEL"),
+            repro_split_wheel: repro_split_wheel(),
             chrome: chrome::colours(&window).payload(),
             window_radius: chrome::page_radius(false),
             frame: frame::metrics(&window),
@@ -892,7 +909,7 @@ fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
 /// which must never take the focus from the user's own work (its input goes through DevTools), and in
 /// a run of the split pane wheel-up (`TERMPAPER_REPRO_SPLIT_WHEEL=1`), whose input is the page's own.
 pub(crate) fn window_takes_focus(args: &Args) -> bool {
-    args.self_test.is_none() && !env_is_one("TERMPAPER_REPRO_SPLIT_WHEEL")
+    args.self_test.is_none() && !repro_split_wheel()
 }
 
 /// Ends a --self-test run: writes the report and exits, with status 0 when it passed.

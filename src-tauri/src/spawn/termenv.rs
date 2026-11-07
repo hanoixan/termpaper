@@ -52,8 +52,16 @@ pub const PANE_VARIABLES: &[&str] = &[
     "TERMPAPER_DETACHED",
 ];
 
-/// Whether a pane must not inherit variable `name` (another terminal's, or a pane variable of
-/// Termpaper's). Case-insensitive on Windows, as its environment is.
+/// The app's own switches, read at its start (`window_platform`): a Termpaper started from a pane does not
+/// get them (the split pane wheel-up repro would run there too).
+pub const APP_VARIABLES: &[&str] = &[
+    "TERMPAPER_TRACE_FRAMES",
+    "TERMPAPER_NO_MINI_SPLIT",
+    "TERMPAPER_REPRO_SPLIT_WHEEL",
+];
+
+/// Whether a pane must not inherit variable `name` (another terminal's, or a pane variable or a switch
+/// of Termpaper's). Case-insensitive on Windows, as its environment is.
 pub fn not_inherited(name: &str) -> bool {
     let upper;
     let name = if cfg!(windows) {
@@ -65,6 +73,7 @@ pub fn not_inherited(name: &str) -> bool {
     NAMES.contains(&name)
         || PREFIXES.iter().any(|p| name.starts_with(p))
         || PANE_VARIABLES.contains(&name)
+        || APP_VARIABLES.contains(&name)
 }
 
 /// The variables the app set for itself at start (`sessionbus::prepare`: no session bus).
@@ -135,6 +144,13 @@ mod tests {
     #[test]
     fn nor_termpapers_pane_variables() {
         for name in PANE_VARIABLES {
+            assert!(not_inherited(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn nor_the_apps_switches() {
+        for name in APP_VARIABLES {
             assert!(not_inherited(name), "{name}");
         }
     }
