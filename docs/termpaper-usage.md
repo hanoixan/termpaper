@@ -10,6 +10,7 @@ In Termpaper's own frame (Settings > **Window frame** > **Termpaper**), the titl
 
 | Button | Action |
 |--------|--------|
+| **Window sets** (three windows) | Open the [window set manager](#window-sets) |
 | **Gear** | Open or close the [settings panel](#settings-panel) |
 | **--** | Minimize window |
 | **[ ]** | Toggle maximize / restore |
@@ -177,7 +178,8 @@ Click the **gear** at the right of the title bar, left of the window buttons, to
 | Setting | Type | Range | Default |
 |---------|------|-------|---------|
 | Mute at window start | Checkbox | On / Off | On |
-| Restore windows and panes on start | Checkbox | On / Off | On |
+| Show launch window at start | Checkbox | On / Off | On |
+| Default shell | Drop-down | Default, or any shell listed | Default (the first listed) |
 | Always allow content from programs | Checkbox | On / Off | Off |
 | Window opacity | Slider | 10% -- 100% | 100% |
 | Window frame | Drop-down | Termpaper / System | System |
@@ -201,6 +203,8 @@ Click the **gear** at the right of the title bar, left of the window buttons, to
 | Frozen Content Capture | Dropdown | Page render / Screen capture | Page render |
 
 - **Mute at window start**: each new window starts with its sound muted; use **Mute Window Audio** in the pane menu to unmute it.
+- **Show launch window at start** is the [launch window](#the-launch-window)'s **Show this window at start**: off, Termpaper starts with one window in the **Default shell**. A `settings.json` saved with the old **Restore windows and panes on start** off starts with it off.
+- **Default shell** is the shell a new window or tab starts in when none is chosen: the launch window's Escape, a start with the launch window off, a second launch, and a pane saved with the default shell. **Default** is the first shell listed, Termpaper's own default. A shell set here that is no longer installed stays listed; a pane that cannot start it says so, and Enter there starts Termpaper's own default.
 - **Always allow content from programs**: off by default, so the first program to show content in a pane asks first, with **Allow** or **Deny**; after **Allow**, later programs in that pane show content without asking. When on, every program's content shows without asking, including content in output you did not write (a file shown with `cat`, a remote server over SSH), which then runs scripts in sandboxed pages. A `settings.json` that contains `alwaysAllowContent` keeps its value; one without it takes the default, off.
 - **Window opacity** controls the overall window transparency (see through to the desktop). It is offered where the window can be made see-through: Windows, macOS, and Linux with a compositor (every Wayland desktop, and X11 with a compositing manager). On an X11 desktop without one, Settings leaves it out.
 - **Window frame** is the system's frame and window buttons (the default; see [The system's frame](#the-systems-frame)), or Termpaper's own title bar. It applies at the next start: windows already open keep theirs, and so do new ones until every Termpaper window has closed and Termpaper is opened again. Until then, Settings says so under it.
@@ -218,15 +222,30 @@ Settings are saved automatically and persist across sessions.
 
 ## Sessions, Presets, Templates and Config Files
 
-### Restoring the Last Session
+### The Launch Window
 
-With **Restore windows and panes on start** on, Termpaper reopens the windows you had open last time: their positions and sizes, tabs, splits and split sizes, and each pane's shell. Each pane's shell starts again in its starting folder (Pane Settings) if it has one, else in the folder it last reported, runs its initial command if it has one, and shows its saved history (up to 5,000 lines, with colours) above a dim **── restored ──** line. Running programs can't survive a restart, so only their output comes back; content from programs is not restored.
+When Termpaper starts, its first window shows the launch window (unless **Show launch window at start** is off; never for `--shell`, a `termpaper -w` / `-W` window, or a second launch while Termpaper runs):
 
-Closing a window keeps it (closing its last tab discards it). At the next start, a dialog offers three choices:
+- **New Window**, then a button for each shell, by name: the window opens with one pane in that shell. **Escape** is the **Default shell**'s button, which has the keyboard; **Tab** moves between the buttons.
+- **Window Sets**: your [window sets](#window-sets), the one loaded most recently first, in columns of up to eight read down, then across. Click one to load it. **Load...** after them opens the system's file dialog in the window sets' folder, to load a set's file; a set's file picked from another folder is copied into it first (as `<name> 2` if its name is taken).
+- **Restore Last State** brings back every window the last run left, window set windows included (greyed out when there are none): their positions and sizes, tabs, splits and split sizes, each pane's shell, folder and settings, its history, and its last command.
+- **Show this window at start**: the setting of the same name.
 
-- **New Window** opens a fresh window. Saved windows are kept for next time, unless **Clear previous?** beside it is checked (it starts unchecked every time), in which case they are discarded.
-- **Restore Previous Windows** lists every saved window, with its tabs as they were labelled and how long ago it was in use, all checked. Uncheck the ones you no longer want and press **OK** (or Enter); the checked windows reopen and the unchecked ones are discarded.
-- **Cancel** (or Escape) quits Termpaper and leaves the saved windows as they were. Windows left open by a crash are listed too. Launching with `--shell` opens a fresh window instead.
+Each pane comes back in its starting folder (Pane Settings) if it has one, else in the folder it last reported, runs its initial command if it has one, and shows its saved history (its whole scrollback, 1,000 lines, with colours) above a dim **── restored ──** line. The last command sent from its prompt is then typed at the new prompt, without Enter: press Enter to run it again, or Ctrl+C to drop it. Running programs can't survive a restart, so only their output comes back; content from programs is not restored.
+
+The last state is the last run's windows: closing a window keeps it (closing its last tab discards it); the windows open when Termpaper quit come back, or, after a crash, the ones still open. Windows the last run closed while it ran on are discarded at the next start, and so are the windows of earlier runs: a start that opens a new window or a set instead of the last state makes those windows the last state for the next one.
+
+### Window Sets
+
+A window set is a group of windows saved together under a name, loaded together later. The **window sets** button (three windows, left of the gear) opens the window set manager: your sets in a list that scrolls, the one this window is in selected. **New**, **Update** and **Auto-update** are above it.
+
+- **New** lists the windows open now, each with a box (all checked), with a box above them all to check all or none, and a name: a new one each time (a word for a window and a number, `casement 3`), which you can change (letters, digits, spaces, `-` and `_`). **Create** saves the windows checked as a new set; each knows it is in the set from then on. **Cancel** (or Escape) goes back.
+- **Update** saves the selected set's windows open now to its file: their positions and sizes, tabs, splits, each pane's shell, folder and settings, its history and its last command. A window of the set closed since keeps what was saved of it.
+- **Auto-update** (on for a new set) saves every change to a window of the set as it happens, within a few seconds. Off, only **Update** does.
+- Click a set to select it; double-click it (or press Enter) to load it: the set's windows open now come to the front, and the others (closed since, or never opened this run) open as they were saved. A set loaded twice opens no window twice; a window of it you closed comes back at the next load.
+- A set's **X**, shown while the mouse is over it (or press Delete), asks first, then deletes the set. Its windows open now stay open, as free windows.
+
+A window that is not in a set saves its whole layout to the last state as it changes. A window in a set saves only its history and last commands there: its last state is its set's layout, as saved at the last **Update**, or as it changed with **Auto-update** on. If its set is gone, it comes back as it was, a free window.
 
 ### Presets
 
@@ -251,8 +270,9 @@ Everything is kept in the app data folder (`%APPDATA%\com.termpaper.app` on Wind
 | `templates/<name>.json` | One saved tab template |
 | `session/<window id>.json` | A window's layout from the last session |
 | `session/<window id>.scrollback.json` | That window's pane history |
+| `window-sets/<name>.json` | One window set: its windows' layouts, history and last commands |
 
-The files are written with sorted keys and fixed indentation, so the same state always gives the same text and they diff and merge cleanly. `settings.json`, presets and templates can be edited by hand: open windows pick up a saved change within a second. A `settings.json` that doesn't parse is ignored until it does.
+The files are written with sorted keys and fixed indentation, so the same state always gives the same text and they diff and merge cleanly. `settings.json`, presets, templates and window sets can be edited by hand: open windows pick up a saved change within a second. A `settings.json` that doesn't parse is ignored until it does.
 
 ---
 
