@@ -61,6 +61,16 @@ export function setFrame(metrics: unknown, root: HTMLElement = document.document
 }
 
 /**
+ * The frame the page was opened in, as index.html's first paint set it from the window's query (the
+ * system's on a platform, else nothing): what a page goes by where window_platform cannot say.
+ */
+export function pageFrame(root: HTMLElement = document.documentElement): unknown {
+  if (!root.classList.contains('tp-frame-system')) return undefined;
+  const platform = ['windows', 'macos', 'linux'].find((p) => root.classList.contains(`tp-frame-${p}`)) ?? '';
+  return { mode: 'system', platform };
+}
+
+/**
  * The frame's metrics now.
  * @internal Exported for its tests and scenes.
  */

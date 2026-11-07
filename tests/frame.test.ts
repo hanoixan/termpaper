@@ -4,7 +4,7 @@ import { resolve } from 'path';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 
-import { doubleClickAction, frameNow, setFrame, systemFrame, systemFrameOn } from '../src/frame';
+import { doubleClickAction, frameNow, pageFrame, setFrame, systemFrame, systemFrameOn } from '../src/frame';
 import { chromeColour, setPlatformChrome, setWindowActive } from '../src/chrome';
 import { parseSettings } from '../src/settings';
 import { newWindowOptions, windowSize } from '../src/window-options';
@@ -24,10 +24,11 @@ afterEach(() => {
 });
 
 describe('the Window frame setting', () => {
-  it('is Termpaper\'s by default, and the system\'s only for "system"', () => {
-    expect(parseSettings('{}').windowFrame).toBe('termpaper');
+  it("is the system's by default, and Termpaper's only for 'termpaper'", () => {
+    expect(parseSettings('{}').windowFrame).toBe('system');
     expect(parseSettings('{"windowFrame":"system"}').windowFrame).toBe('system');
-    for (const other of ['"System"', 'true', '1', '"native"']) expect(parseSettings(`{"windowFrame":${other}}`).windowFrame).toBe('termpaper');
+    expect(parseSettings('{"windowFrame":"termpaper"}').windowFrame).toBe('termpaper');
+    for (const other of ['"Termpaper"', 'true', '1', '"native"']) expect(parseSettings(`{"windowFrame":${other}}`).windowFrame).toBe('system');
     expect(parseSettings('{}').windowMica).toBe(false);
   });
 });
@@ -108,6 +109,17 @@ describe('the size a window is saved and opened again at', () => {
     expect(await windowSize(win)).toBe('inner');
     setFrame({ mode: 'system', platform: 'linux', stripHeight: 36, left: 0, right: 0, top: 0 });
     expect(await windowSize(win)).toBe('inner');
+  });
+});
+
+describe('the frame a page goes by where window_platform cannot say', () => {
+  it('is the one its first paint took from its query, else none (Termpaper\'s)', () => {
+    const root = document.createElement('html');
+    expect(pageFrame(root)).toBeUndefined();
+    root.classList.add('tp-frame-system', 'tp-frame-macos');
+    expect(pageFrame(root)).toEqual({ mode: 'system', platform: 'macos' });
+    setFrame(pageFrame(root));
+    expect(systemFrameOn('macos')).toBe(true);
   });
 });
 

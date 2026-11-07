@@ -455,7 +455,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
 5. **macOS first click:** it acts as well as activating (`accept_first_mouse(true)`) in System mode, if the copland spike shows panes behave.
 6. **macOS traffic lights:** AppKit lays them out (an empty `.unifiedCompact` toolbar) if its height fits the 36 px strip; otherwise `trafficLightPosition`.
 7. **Linux:** the tab strip goes directly below the native title bar (KWin's or GTK's).
-8. **The default:** today's look (Termpaper), with System opt-in. Today's look moves closer to the platform with two additions:
+8. **The default:** today's look (Termpaper), with System opt-in. Changed later by the user (2026-11-07, after the hand check of look-nov5): **System is the default** on every platform; Termpaper's frame is the opt-in, and settings with no `windowFrame` get the system's frame at their next start. The test suite stays on Termpaper's frame (scripts/self-test.ps1 writes it), with the System frame's own runs. Today's look moves closer to the platform with two additions:
    - **Window chrome colour:** a setting whose default is the platform's own chrome colour (Windows' title bar colour for the theme and accent, macOS's window background, the GTK or KDE header colour), read from the platform, not hard-coded. The user can set their own.
    - **Rounded corners:** the window's corners are rounded to the platform's own corner radius (Windows 11's DWM rounding, macOS's window radius, the desktop's on Linux where it has one), and square where the platform's are square (Windows 10, a maximized window).
 

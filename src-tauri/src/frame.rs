@@ -19,10 +19,10 @@
 /// The window's frame, for the whole run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Frame {
-    /// Termpaper's: undecorated, its title bar the page's (today's look).
-    #[default]
+    /// Termpaper's: undecorated, its title bar the page's.
     Termpaper,
-    /// The system's: the platform's own frame and window buttons.
+    /// The system's: the platform's own frame and window buttons (the default).
+    #[default]
     System,
 }
 
@@ -36,13 +36,15 @@ impl Frame {
     }
 }
 
-/// The frame settings.json asks for (`windowFrame`): System only for "system", else Termpaper's (absent,
-/// unreadable, anything else).
+/// The frame settings.json asks for (`windowFrame`): Termpaper's only for "termpaper", else the system's
+/// (absent, unreadable, anything else).
 pub fn from_settings(json: &str) -> Frame {
     let json = json.strip_prefix('\u{feff}').unwrap_or(json);
     match serde_json::from_str::<serde_json::Value>(json) {
-        Ok(v) if v.get("windowFrame").and_then(|f| f.as_str()) == Some("system") => Frame::System,
-        _ => Frame::Termpaper,
+        Ok(v) if v.get("windowFrame").and_then(|f| f.as_str()) == Some("termpaper") => {
+            Frame::Termpaper
+        }
+        _ => Frame::System,
     }
 }
 
@@ -67,9 +69,10 @@ pub fn init(app: &tauri::AppHandle) {
     }
 }
 
-/// The run's frame (Termpaper's until `init`).
+/// The run's frame: Termpaper's until `init` (nothing is decorated for a frame not yet read), then the
+/// one settings.json had (the system's by default).
 pub fn mode() -> Frame {
-    MODE.get().copied().unwrap_or_default()
+    MODE.get().copied().unwrap_or(Frame::Termpaper)
 }
 
 /// Whether the run's windows have the system's frame.
@@ -1092,7 +1095,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_frame_is_the_systems_only_when_settings_say_so() {
+    fn the_frame_is_termpapers_only_when_settings_say_so() {
         assert_eq!(from_settings(r#"{"windowFrame":"system"}"#), Frame::System);
         assert_eq!(
             from_settings("\u{feff}{\"windowFrame\":\"system\",\"fontSize\":14}"),
@@ -1103,13 +1106,13 @@ mod tests {
             Frame::Termpaper
         );
         assert_eq!(
-            from_settings(r#"{"windowFrame":"System"}"#),
-            Frame::Termpaper
+            from_settings(r#"{"windowFrame":"Termpaper"}"#),
+            Frame::System
         );
-        assert_eq!(from_settings(r#"{"windowFrame":true}"#), Frame::Termpaper);
-        assert_eq!(from_settings("{}"), Frame::Termpaper);
-        assert_eq!(from_settings("not json"), Frame::Termpaper);
-        assert_eq!(Frame::default(), Frame::Termpaper);
+        assert_eq!(from_settings(r#"{"windowFrame":true}"#), Frame::System);
+        assert_eq!(from_settings("{}"), Frame::System);
+        assert_eq!(from_settings("not json"), Frame::System);
+        assert_eq!(Frame::default(), Frame::System);
     }
 
     #[test]

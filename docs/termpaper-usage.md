@@ -6,7 +6,7 @@ Termpaper is a GPU-accelerated terminal emulator built with Tauri and xterm.js. 
 
 ## Window Controls
 
-The custom titlebar provides standard window controls on the right side:
+In Termpaper's own frame (Settings > **Window frame** > **Termpaper**), the title bar provides standard window controls on the right side; the default frame is the system's (see [The system's frame](#the-systems-frame)):
 
 | Button | Action |
 |--------|--------|
@@ -23,7 +23,7 @@ The title bar takes the system's own title bar colour until you set **Window chr
 
 ### The system's frame
 
-With **Window frame** set to **System** in Settings, every window has the system's own frame and window buttons from the next start, and Termpaper's minimize, maximize and close buttons go:
+By default (**Window frame** set to **System** in Settings), every window has the system's own frame and window buttons, and Termpaper draws no minimize, maximize and close buttons of its own. Settings saved before System became the default, which have no Window frame in them, get the system's frame at their next start; set **Window frame** to **Termpaper** for Termpaper's own title bar, from the next start:
 
 - **Windows:** the system's minimize, maximize and close buttons are in the tab row, right of the gear. Hovering maximize shows Snap Layouts. The empty space in the row is the window's title bar: drag it to move or snap the window, double-click it to maximize, right-click it for the system's window menu. The row has the system's title bar colour (the accent's where *Show accent color on title bars and window borders* is on), or Mica with **Mica backdrop** on (Windows 11 22H2 and later). A strip above the tabs resizes the window from its top edge.
 - **macOS:** the traffic lights are at the left of the tab row, which is as tall as macOS's own title bar (with a compact toolbar). The green button's full screen, Option-click zoom and tiling menu are macOS's. A double-click on the row's empty space does what System Settings says (Desktop & Dock, *Double-click a window's title bar to*). A first click on a window in the background also acts.
@@ -180,7 +180,7 @@ Click the **gear** at the right of the title bar, left of the window buttons, to
 | Restore windows and panes on start | Checkbox | On / Off | On |
 | Always allow content from programs | Checkbox | On / Off | Off |
 | Window opacity | Slider | 10% -- 100% | 100% |
-| Window frame | Drop-down | Termpaper / System | Termpaper |
+| Window frame | Drop-down | Termpaper / System | System |
 | Mica backdrop | Checkbox (Windows 11, System frame) | On / Off | Off |
 | Window chrome color | Color picker | Any color | The system's |
 | Default text color | Color picker | Any color | #ffffff |
@@ -203,7 +203,7 @@ Click the **gear** at the right of the title bar, left of the window buttons, to
 - **Mute at window start**: each new window starts with its sound muted; use **Mute Window Audio** in the pane menu to unmute it.
 - **Always allow content from programs**: off by default, so the first program to show content in a pane asks first, with **Allow** or **Deny**; after **Allow**, later programs in that pane show content without asking. When on, every program's content shows without asking, including content in output you did not write (a file shown with `cat`, a remote server over SSH), which then runs scripts in sandboxed pages. A `settings.json` that contains `alwaysAllowContent` keeps its value; one without it takes the default, off.
 - **Window opacity** controls the overall window transparency (see through to the desktop). It is offered where the window can be made see-through: Windows, macOS, and Linux with a compositor (every Wayland desktop, and X11 with a compositing manager). On an X11 desktop without one, Settings leaves it out.
-- **Window frame** is Termpaper's own title bar (the default), or the system's frame and window buttons (see [The system's frame](#the-systems-frame)). It applies at the next start: windows already open keep theirs, and so do new ones until every Termpaper window has closed and Termpaper is opened again. Until then, Settings says so under it.
+- **Window frame** is the system's frame and window buttons (the default; see [The system's frame](#the-systems-frame)), or Termpaper's own title bar. It applies at the next start: windows already open keep theirs, and so do new ones until every Termpaper window has closed and Termpaper is opened again. Until then, Settings says so under it.
 - **Mica backdrop** (Windows 11 22H2 and later, in the system's frame) puts Mica under the tab row instead of the title bar colour.
 - **Window chrome color** colours the title bar row: the tabs and the buttons beside them (the pane bars, dividers and this panel keep Termpaper's colours). Until you set it, it is the system's own title bar colour: on Windows, the accent colour when *Show accent color on title bars and window borders* is on (Personalization, Colors), else the dark or light mode's for apps, and under a contrast theme its title bar colours; on macOS, the window background of dark or light mode; on Linux, the title bar of KDE Plasma's colour scheme, elsewhere the GTK theme's. It follows a change of these as you make it. A window in the background takes the system's colour for an inactive title bar where it has its own (Windows' *AccentColorInactive* with the accent on title bars, KDE's colour scheme's inactive Header colour); a colour you set is the same in both. In a window in the background the text and icons are dimmed too, the set colour's included, as the systems dim an inactive title bar's: the active tab's title still at 4.5:1, the icons and the other tabs' titles at 3:1. The tabs, their hover and the active tab are shades of it, and the text and icons on it are dark or light so they read on it (at least WCAG's 4.5:1 contrast). **System** beside it goes back to the system's colour. In the system's frame it is greyed out: the row has the system's colour.
 - **Background image** is displayed behind the terminal text. The **Background image opacity** slider controls how visible the image is; it is disabled when no image is set.

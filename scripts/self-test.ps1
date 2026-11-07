@@ -25,7 +25,8 @@ param(
   [switch]$UpdateSnapshots,
   # The run's window frame (Settings > Window frame), written to the profile's settings before the start,
   # where the app reads it: the system's for the scenes that check it (windowFrame, uiSnapshots with
-  # system-* baselines, noBrowserSurface); every other scene runs in Termpaper's, the default.
+  # system-* baselines, noBrowserSurface); every other scene runs in Termpaper's, this script's default (the
+  # app's own is the system's, so it is written either way).
   [ValidateSet('termpaper', 'system')][string]$WindowFrame = 'termpaper',
   # Keep the scratch profile after a run that passed too (its termpaper.log, for a look).
   [switch]$KeepProfile

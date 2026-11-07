@@ -154,7 +154,8 @@ describe('the Window frame setting', () => {
   it('is Termpaper or System, said to apply at the next start', () => {
     const changed = vi.fn();
     const panel = new SettingsPanel(changed);
-    panel.loadValues(settings());
+    // A run in Termpaper's frame, with Termpaper chosen (the default is the system's).
+    panel.loadValues({ ...settings(), windowFrame: 'termpaper' });
     const select = rowOf(panel, 'Window frame').querySelector('select')!;
     expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([['termpaper', 'Termpaper'], ['system', 'System']]);
     expect(select.value).toBe('termpaper');

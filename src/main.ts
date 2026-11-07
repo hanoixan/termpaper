@@ -27,7 +27,7 @@ import { spawnTokenToRun } from './spawn-token';
 import { bandFollowsMaximized, scrollBarLook, setPlatformScrollBar, setWindowMaximized, watchScale } from './scroll-bar';
 import type { PlatformScrollBar } from './scroll-bar';
 import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
-import { doubleClickAction, setFrame, systemFrame, systemFrameOn } from './frame';
+import { doubleClickAction, pageFrame, setFrame, systemFrame, systemFrameOn } from './frame';
 
 /** How long after a window resize its maximized state is asked (once the resize has settled). */
 const MAXIMIZED_ASK_MS = 150;
@@ -80,7 +80,8 @@ async function main() {
     log.warn('startup', 'window_platform failed:', e);
     return {
       windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, reproSplitWheel: false, chrome: undefined, windowRadius: 0,
-      frame: undefined, mica: false,
+      // The frame the page was opened in (its first paint's), not Termpaper's: the window's is the run's.
+      frame: pageFrame(), mica: false,
     };
   });
   // Load settings before creating tabs

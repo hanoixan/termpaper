@@ -93,7 +93,7 @@ const DEFAULTS: Readonly<Settings> = {
   focusMinHeight: 0,
   miniSplitRows: 6,
   alwaysAllowContent: false,
-  windowFrame: 'termpaper',
+  windowFrame: 'system',
   windowMica: false,
   frozenContentCapture: 'page',
 };
@@ -128,8 +128,8 @@ export function parseSettings(raw: string): Settings {
     merged.overrideBrightnessLevel = 50 + Math.max(0, Math.min(100, old)) / 2;
   }
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
-  // As the app reads it at start (frame.rs): the system's for "system" alone.
-  if (merged.windowFrame !== 'system') merged.windowFrame = 'termpaper';
+  // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
+  if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';
   // The settings with the platform's default (none in DEFAULTS): taken when of their type, else absent.
   const { hideScrollbar, scrollbarWidth, windowChromeColor } = parsed as Record<string, unknown>;
   if (typeof hideScrollbar === 'boolean') merged.hideScrollbar = hideScrollbar;
