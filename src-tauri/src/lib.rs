@@ -347,6 +347,18 @@ fn window_frame(window: tauri::WebviewWindow) -> frame::Metrics {
     frame::metrics(&window)
 }
 
+/// Sets the window's inner size, in logical px: the size it is saved at (src/window-options.ts), which a
+/// restore gives back. In the system's frame on Windows, without the caption tao would add
+/// (`frame::set_inner_size`). Sync: on the main thread, where the window is.
+#[tauri::command]
+fn window_set_inner_size(
+    window: tauri::WebviewWindow,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    frame::set_inner_size(&window, width, height).map_err(|e| e.to_string())
+}
+
 /// Windows, in the system's frame: Mica under the strip, or the frame's colour (Settings > Mica backdrop).
 #[tauri::command]
 fn window_set_mica(window: tauri::WebviewWindow, on: bool) {
@@ -831,7 +843,7 @@ fn list_shells() -> Vec<serde_json::Value> {
 /// (the call fails) and its corners stay square. macOS: AppKit's window radius (`chrome::round_corners`),
 /// on the main thread; in the system's frame a titled window, which AppKit rounds itself. Linux: the page
 /// rounds itself (src/chrome.ts).
-pub(crate) fn apply_rounded_corners(window: &tauri::WebviewWindow) {
+pub(crate) fn apply_rounded_corners(window: &tauri::Window) {
     #[cfg(target_os = "macos")]
     if !frame::system() {
         let rounded = window.clone();
@@ -844,7 +856,7 @@ pub(crate) fn apply_rounded_corners(window: &tauri::WebviewWindow) {
 }
 
 #[cfg(windows)]
-fn round_with_dwm(window: &tauri::WebviewWindow) {
+fn round_with_dwm(window: &tauri::Window) {
     extern "system" {
         fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const u32, size: u32) -> i32;
     }
@@ -1154,8 +1166,7 @@ fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
             main = main.position(x, y);
         }
     }
-    let window = main.build()?;
-    apply_rounded_corners(&window);
+    main.build()?;
     Ok(())
 }
 
@@ -1209,7 +1220,6 @@ pub(crate) fn open_window(
         builder = builder.data_directory(self_test::webview_dir(profile));
     }
     let win = builder.build()?;
-    apply_rounded_corners(&win);
     if focus {
         let _ = win.set_focus();
     }
@@ -1266,6 +1276,7 @@ fn app_commands() -> (
         window_corners_square,
         window_frame,
         window_set_mica,
+        window_set_inner_size,
         title_bar_action,
         create_session,
         start_session_output,
@@ -1515,10 +1526,7 @@ pub fn run() {
             // macOS: a transparent window's shadow is drawn from its content, which its page paints.
             #[cfg(target_os = "macos")]
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
-                use tauri::Manager;
-                if let Some(window) = webview.app_handle().get_webview_window(webview.label()) {
-                    chrome::refresh_shadow_when_settled(&window);
-                }
+                chrome::refresh_shadow_when_settled(&webview.window());
             }
         })
         .on_window_event(|window, event| {
@@ -1535,10 +1543,10 @@ pub fn run() {
                 use tauri::Manager;
                 if let Some(webview) = window.get_webview_window(window.label()) {
                     if !frame::system() {
-                        chrome::round_corners(&webview, !mac_zoom::square(&webview));
+                        chrome::round_corners(window, !mac_zoom::square(&webview));
                     }
                     // Its shadow drawn again for its new size, once the resize has settled.
-                    chrome::refresh_shadow_when_settled(&webview);
+                    chrome::refresh_shadow_when_settled(window);
                 }
             }
             if let tauri::WindowEvent::Destroyed = event {

@@ -804,7 +804,7 @@ pub fn forget(label: &str) {
 /// alpha (it is transparent and borderless: the shadow follows the rounded content, `refresh_shadow`);
 /// nothing where its corners are already so (a resize asks at each step). On the main thread.
 #[cfg(target_os = "macos")]
-pub fn round_corners(window: &tauri::WebviewWindow, rounded: bool) {
+pub fn round_corners(window: &tauri::Window, rounded: bool) {
     use objc2::msg_send;
     use objc2::runtime::{AnyObject, Bool};
     let label = window.label().to_string();
@@ -846,7 +846,7 @@ pub fn round_corners(window: &tauri::WebviewWindow, rounded: bool) {
 /// change is committed (`CATransaction flush`) and the shadow redrawn on the main loop's next turn, not in
 /// the turn that changed it (which would draw it from the shape before). A window gone meanwhile is left.
 #[cfg(target_os = "macos")]
-pub fn refresh_shadow(window: &tauri::WebviewWindow) {
+pub fn refresh_shadow(window: &tauri::Window) {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     unsafe {
@@ -874,7 +874,7 @@ const SHADOW_SETTLE: std::time::Duration = std::time::Duration::from_millis(250)
 /// `window`: at each resize, and when its page has loaded (a transparent window's shadow is its content's,
 /// which the first paint makes). Each call costs a timer, which only the last acts on.
 #[cfg(target_os = "macos")]
-pub fn refresh_shadow_when_settled(window: &tauri::WebviewWindow) {
+pub fn refresh_shadow_when_settled(window: &tauri::Window) {
     let label = window.label().to_string();
     let turn = {
         let mut resizes = crate::session::lock(&RESIZES);

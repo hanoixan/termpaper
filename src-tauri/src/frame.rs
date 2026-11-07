@@ -157,10 +157,14 @@ pub fn configure<'a>(
 }
 
 /// Every window gets what the system's frame needs once it is made, whoever made it (`open_window`, or the
-/// frontend: src/window-options.ts builds those for the frame as `configure` does).
+/// frontend: src/window-options.ts builds those for the frame as `configure` does), and its corners as
+/// the platform rounds them (`apply_rounded_corners` in lib.rs), in either frame.
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("termpaper-frame")
-        .on_window_ready(|window| after_build(&window))
+        .on_window_ready(|window| {
+            after_build(&window);
+            crate::apply_rounded_corners(&window);
+        })
         .build()
 }
 
@@ -179,20 +183,25 @@ pub fn page_url(url: &str) -> String {
 pub const EVENT: &str = "window-frame";
 
 /// The windows opened not to take the focus (`open_window`'s `focus` false), by label: Linux shows them
-/// without presenting them.
+/// without presenting them. That is all it can do: on Wayland whether a shown window is activated is the
+/// compositor's to decide (KWin activates it), whatever GTK's focus hints say.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 static UNFOCUSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-/// Says window `label` is opened without the focus (Linux shows it without presenting it).
+/// Says window `label` is opened not to be presented (Linux shows it without presenting it; on Wayland
+/// the compositor may still activate it). Kept on Linux alone, where it is taken back.
 pub fn opened_unfocused(label: &str) {
+    #[cfg(target_os = "linux")]
     if system() {
         crate::session::lock(&UNFOCUSED).push(label.to_string());
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = label;
 }
 
-/// Whether a window frame.rs shows takes the focus, as it would have shown by its builder: never in a
-/// self-test run (which must not take the user's focus), nor when opened unfocused; else yes, as any
-/// app's window the user opens.
+/// Whether a window frame.rs shows is presented (asked to have the focus), as its builder would have
+/// focused it: never in a self-test run, nor when opened unfocused; else yes, as any app's window the user
+/// opens. Not presenting it does not keep it from the focus on Wayland (the compositor's choice).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn takes_focus(label: &str) -> bool {
     let mut unfocused = crate::session::lock(&UNFOCUSED);
@@ -243,6 +252,18 @@ fn after_build(window: &tauri::Window) {
                 window.run_on_main_thread(move || linux::show_without_tao_header(&built, focus));
         }
     }
+}
+
+/// Sets `window`'s inner size (logical px), the size it is saved at (src/window-options.ts `windowSize`).
+/// On Windows in the system's frame the window's client is made that size by the window's own frame (its
+/// sides and bottom, the caption being client area): tao's `set_inner_size` adds a caption, which would
+/// make the client that much taller at each restore. A maximized window, and every other, through tao.
+pub fn set_inner_size(window: &tauri::WebviewWindow, width: f64, height: f64) -> tauri::Result<()> {
+    #[cfg(windows)]
+    if system() && windows::set_client_size(window, width, height) {
+        return Ok(());
+    }
+    window.set_size(tauri::LogicalSize::new(width, height))
 }
 
 /// Windows: sets the frame's backdrop under the strip, Mica (`DWMSBT_MAINWINDOW`) or the system's choice
@@ -461,6 +482,47 @@ mod windows {
     struct State {
         window: tauri::Window,
         cut: std::cell::Cell<Option<[isize; 8]>>,
+        /// The window's DPI, as last set (a DPI change scales its client from it).
+        dpi: std::cell::Cell<u32>,
+    }
+
+    /// Makes `hwnd`'s client `width` x `height` physical px, by its window rect less its client (the
+    /// frame round the client as the window has it now); never moving or activating it.
+    fn resize_client(hwnd: isize, width: i32, height: i32) {
+        let (mut w, c) = (Rect::default(), client(hwnd));
+        unsafe {
+            GetWindowRect(hwnd, &mut w);
+            let frame_w = (w.right - w.left) - c.right;
+            let frame_h = (w.bottom - w.top) - c.bottom;
+            SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                width + frame_w,
+                height + frame_h,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    /// The window's client made `width` x `height` logical px (`super::set_inner_size`); false where it
+    /// is maximized, which tao's own setter then handles.
+    pub fn set_client_size(window: &tauri::WebviewWindow, width: f64, height: f64) -> bool {
+        let Ok(hwnd) = window.hwnd() else {
+            return false;
+        };
+        let hwnd = hwnd.0 as isize;
+        if maximized(hwnd) {
+            return false;
+        }
+        let scale = f64::from(dpi(hwnd)) / 96.0;
+        resize_client(
+            hwnd,
+            (width * scale).round() as i32,
+            (height * scale).round() as i32,
+        );
+        true
     }
 
     /// The web view's host gets a region of the whole client area less the top resize band and DWM's
@@ -585,7 +647,26 @@ mod windows {
                 cut_webview(hwnd, state);
                 result
             }
-            WM_DPICHANGED | WM_ACTIVATE => {
+            // A new DPI: tao sizes the window for it with a caption (its inner size's), which is client
+            // area here; the client is then made its old size at the new scale.
+            WM_DPICHANGED => {
+                let before = client(hwnd);
+                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+                let new_dpi = (wparam & 0xffff) as u32;
+                if let Some(state) = state {
+                    let old_dpi = state.dpi.replace(new_dpi);
+                    if old_dpi > 0 && new_dpi > 0 && !maximized(hwnd) {
+                        let scale = |v: i32| {
+                            (i64::from(v) * i64::from(new_dpi) / i64::from(old_dpi)) as i32
+                        };
+                        resize_client(hwnd, scale(before.right), scale(before.bottom));
+                    }
+                }
+                extend_frame(hwnd);
+                cut_webview(hwnd, state);
+                result
+            }
+            WM_ACTIVATE => {
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                 extend_frame(hwnd);
                 cut_webview(hwnd, state);
@@ -630,6 +711,7 @@ mod windows {
         let state = Box::into_raw(Box::new(State {
             window: window.clone(),
             cut: std::cell::Cell::new(None),
+            dpi: std::cell::Cell::new(dpi(hwnd)),
         }));
         unsafe {
             if SetWindowSubclass(hwnd, subclass, SUBCLASS_ID, state as usize) == 0 {
@@ -642,6 +724,8 @@ mod windows {
             // never activating.
             let quiet = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
             SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOSIZE | quiet);
+            // A window built maximized would keep the caption's height in its restored size: none is
+            // (maximize comes after the build, window_set_maximized).
             let grown = client(hwnd).bottom - asked.bottom;
             if grown > 0 && !maximized(hwnd) {
                 let mut w = Rect::default();
@@ -911,9 +995,10 @@ mod linux {
     /// window's decorations itself, in tao's button layout. Taken off before the window is first shown,
     /// GTK decides as for any of its windows: the compositor's decorations where it offers them (KWin),
     /// else GTK's own title bar. Then the window is shown (as tao shows one, `show_all`), and presented
-    /// where it takes the focus (`focus`: a window the user opened; never a self-test's), as its builder
-    /// would have: a window shown later is not focused by being shown, on Wayland least of all (GTK's
-    /// focus-on-map and accept-focus are X11 hints; the compositor decides). On the main thread.
+    /// where it is to have the focus (`focus`: a window the user opened; never a self-test's), as its
+    /// builder would have focused it. Not presenting it does not keep it from the focus on Wayland: GTK's
+    /// focus-on-map and accept-focus are X11 hints, and KWin activates a window as it is shown (seen on
+    /// perfbox). On the main thread.
     pub fn show_without_tao_header(window: &tauri::Window, focus: bool) {
         let Ok(gtk_window) = window.gtk_window() else {
             let _ = window.show();
