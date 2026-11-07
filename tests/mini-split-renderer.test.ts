@@ -308,3 +308,35 @@ describe('MiniSplit keyboard', () => {
     expect(miniSplitPageKey(key('a'))).toBeNull();
   });
 });
+
+describe('MiniSplit and the wheel', () => {
+  it('scrolls the pane behind the strip, and sends the shell nothing', async () => {
+    const { main, mini, typed, done } = await pane();
+    main.scrollLines(-5);
+    mini.update();
+    expect(mini.isOpen).toBe(true);
+    const y = main.buffer.normal.viewportY;
+    // On the strip's own terminal, which has no scrollback (xterm turns a wheel there into arrow keys),
+    // its row measured (jsdom lays nothing out).
+    (mini.terminal as unknown as { _core: { viewport: { _currentRowHeight: number } } })._core.viewport._currentRowHeight = 20;
+    mini.terminal!.element!.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, deltaMode: 0, bubbles: true, cancelable: true }));
+    expect(typed).toEqual([]);
+    expect(main.buffer.normal.viewportY).toBe(y - 3);
+    done();
+  });
+
+  it('gives a full-screen program run from the strip the wheel, as keys', async () => {
+    const { main, mini, typed, done } = await pane();
+    main.scrollLines(-5);
+    mini.update();
+    const program = '\x1b[?1049h\x1b[Hfull screen';
+    mini.write(new TextEncoder().encode(program));
+    await write(main, program);
+    await write(mini.terminal!, '');
+    expect(mini.terminal!.buffer.active.type).toBe('alternate');
+    (mini.terminal as unknown as { _core: { viewport: { _currentRowHeight: number } } })._core.viewport._currentRowHeight = 20;
+    mini.terminal!.element!.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, deltaMode: 0, bubbles: true, cancelable: true }));
+    expect(typed.join('')).toContain('\x1b[A');
+    done();
+  });
+});

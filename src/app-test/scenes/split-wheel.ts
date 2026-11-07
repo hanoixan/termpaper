@@ -73,6 +73,12 @@ function count(guard: boolean): { counters: Counters; undo: () => void } {
   };
 }
 
+/** The bursts of the regression run, and its bounds. */
+const CYCLES = 6;
+const LONGEST_HOLD_MS = 1000;
+const HEAP_GROWTH_MB = 64;
+const HEAP_KEPT_MB = 16;
+
 async function metrics(): Promise<Record<string, number>> {
   const { metrics: list } = await cdp<{ metrics: { name: string; value: number }[] }>('Performance.getMetrics');
   return Object.fromEntries(list.map((m) => [m.name, m.value]));
@@ -82,6 +88,7 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('splitWheel');
   const w = ctx.main;
   const env = async (name: string, fallback: number) => Number(await invoke<string | null>('selftest_env', { name })) || fallback;
+  const notchesAsked = !!(await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_WHEEL_NOTCHES' }));
   const notches = await env('TERMPAPER_SELFTEST_WHEEL_NOTCHES', 40);
   const gapMs = await env('TERMPAPER_SELFTEST_WHEEL_GAP_MS', 16);
   const watchS = await env('TERMPAPER_SELFTEST_WHEEL_WATCH_S', 15);
@@ -139,46 +146,91 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
     const start = performance.now();
     let last = start;
     let longest = 0;
+    let longestAll = 0;
     const probe = setInterval(() => {
       const now = performance.now();
       longest = Math.max(longest, now - last - 100);
+      longestAll = Math.max(longestAll, longest);
       last = now;
     }, 100);
+    // Disposed renderers the window's context budget still holds (its record of recent new contexts).
+    const disposedInBudget = () => (windowContexts as unknown as { created: { by: { mode?: string } }[] }).created.filter((x) => x.by.mode === 'disposed').length;
+    const heap = async () => (await metrics()).JSHeapUsedSize! / 1048576;
     const sample = async (label: string) => {
       const m = await metrics();
-      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
-      samples.push(`${label} t=${((performance.now() - start) / 1000).toFixed(1)}s heap=${((mem?.usedJSHeapSize ?? m.JSHeapUsedSize ?? 0) / 1048576).toFixed(1)}MB `
+      samples.push(`${label} t=${((performance.now() - start) / 1000).toFixed(1)}s heap=${(m.JSHeapUsedSize! / 1048576).toFixed(1)}MB `
         + `nodes=${m.Nodes} listeners=${m.JSEventListeners} canvases=${document.querySelectorAll('canvas').length} `
         + `contexts=${counters.contexts} lost=${counters.lost} live=${windowContexts.live} opens=${counters.opens} closes=${counters.closes} `
-        + `open=${leaf.miniSplit.isOpen} y=${buffer().viewportY}/${buffer().baseY} held=${Math.round(longest)}ms`);
+        + `open=${leaf.miniSplit.isOpen} y=${buffer().viewportY}/${buffer().baseY} held=${Math.round(longest)}ms disposedInBudget=${disposedInBudget()}`);
       longest = 0;
     };
+    const wheelAt = (p: { x: number; y: number }) => cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: 0, deltaY: -100, button: 'none', buttons: 0 });
+    await cdp('HeapProfiler.collectGarbage').catch(() => {});
+    const heapBefore = await heap();
     await sample('before');
-    // The wheel, sent as a hand's notches are (not waiting for each to be handled).
-    const sent: Promise<unknown>[] = [];
-    let nextSample = performance.now() + 1000;
-    for (let i = 0; i < notches; i++) {
-      sent.push(cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: -100, button: 'none', buttons: 0 }).catch(() => {}));
-      await sleep(gapMs);
-      if (performance.now() >= nextSample) {
-        nextSample += 1000;
-        await sample('wheel');
+    const contextsBefore = counters.contexts;
+
+    if (notchesAsked) {
+      // Diagnostic: notches as a hand sends them (not waiting for each to be handled), then a watch.
+      const sent: Promise<unknown>[] = [];
+      let nextSample = performance.now() + 1000;
+      for (let i = 0; i < notches; i++) {
+        sent.push(wheelAt(at).catch(() => {}));
+        await sleep(gapMs);
+        if (performance.now() >= nextSample) {
+          nextSample += 1000;
+          await sample('wheel');
+        }
       }
-    }
-    await Promise.all(sent);
-    for (let s = 0; s < watchS; s++) {
-      await sleep(1000);
-      await sample('after');
+      await Promise.all(sent);
+      for (let s = 0; s < watchS; s++) {
+        await sleep(1000);
+        await sample('after');
+      }
+    } else {
+      // The pane at the bottom, then a wheel at its bottom rows, two notches to a frame as a high-resolution
+      // wheel or a touchpad sends them: the first scrolls the pane back and opens the strip there, the next
+      // lands on the strip before it has drawn. Then more notches on the strip, a frame apart.
+      const strip = { x: at.x, y: Math.round(r.bottom - 30) };
+      const textBefore = await w.text(lower);
+      for (let cycle = 0; cycle < CYCLES; cycle++) {
+        leaf.terminal.scrollToBottom();
+        await until(() => !leaf.miniSplit.isOpen || null, 'the mini split to close at the bottom', 15000, 20);
+        await sleep(200);
+        await Promise.all([wheelAt(strip), wheelAt(strip)]);
+        for (let i = 0; i < 10; i++) {
+          await wheelAt(strip);
+          await sleep(16);
+        }
+        await sample(`cycle ${cycle + 1}`);
+      }
+      await sleep(500);
+      c.ok(longestAll < LONGEST_HOLD_MS, `the main thread was held ${Math.round(longestAll)} ms (at most ${LONGEST_HOLD_MS})`);
+      c.ok(counters.strip.length === 0, `the strip's terminal turned the wheel into keys for the shell ${counters.strip.length} times: ${counters.strip.slice(0, 4).join(', ')}`);
+      c.ok(await w.text(lower) === textBefore, "the pane's buffer changed during the wheel (keys reached the shell)");
+      c.ok(buffer().viewportY < buffer().baseY - 10, `the wheel over the strip did not scroll the pane back (${buffer().viewportY}/${buffer().baseY})`);
+      c.ok(counters.lost === 0, `${counters.lost} WebGL contexts lost`);
+      c.ok(counters.contexts - contextsBefore <= counters.opens, `${counters.contexts - contextsBefore} WebGL contexts made for ${counters.opens} strip opens`);
+      c.ok(windowContexts.live <= 3, `${windowContexts.live} WebGL contexts live with two panes and a strip`);
+      await cdp('HeapProfiler.collectGarbage').catch(() => {});
+      const grown = await heap() - heapBefore;
+      c.ok(grown < HEAP_GROWTH_MB, `the page's heap grew ${grown.toFixed(1)} MB during the wheel (at most ${HEAP_GROWTH_MB})`);
     }
     clearInterval(probe);
     c.note(samples.join(' | '));
     leaf.terminal.scrollToBottom();
     await until(() => !leaf.miniSplit.isOpen || null, 'the mini split to close', 5000, 20);
-    await sleep(2000);
+    await sleep(1000);
     await cdp('HeapProfiler.collectGarbage').catch(() => {});
     await sample('closed+gc');
     c.note(samples[samples.length - 1]!);
     c.note(`strip wheel conversions${guard ? ' (guarded)' : ''}: ${counters.strip.join(', ') || 'none'}`);
+    if (!notchesAsked) {
+      const kept = await heap() - heapBefore;
+      c.ok(counters.opens === counters.closes, `${counters.opens} strip opens, ${counters.closes} closes`);
+      c.ok(windowContexts.live === 2, `${windowContexts.live} WebGL contexts live after the strip closed, with two panes`);
+      c.ok(kept < HEAP_KEPT_MB, `the page kept ${kept.toFixed(1)} MB of heap after the strip closed (at most ${HEAP_KEPT_MB})`);
+    }
   } finally {
     undo();
     const scale = window.devicePixelRatio;
@@ -189,5 +241,57 @@ export async function splitWheel(ctx: Ctx): Promise<SceneResult> {
     updateSetting('terminalPadding', 8);
     updateSetting('paneHeaderHeight', 18);
   }
+  return c.result();
+}
+
+/**
+ * memoryFootprint (diagnostic, with scripts/repro/sample-procs.ps1 sampling the processes): the page at
+ * rest with one pane, with four, with a pane scrolled back (its mini split open), after the strip closes,
+ * and after three panes close, each a mark with the time, for the samples taken meanwhile.
+ */
+export async function memoryFootprint(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('memoryFootprint');
+  // Opt-in (scripts/repro/split-wheel-windows.ps1 -Scenes memoryFootprint): a minute of waits for the sampler.
+  if ((await invoke<string | null>('selftest_env', { name: 'TERMPAPER_SELFTEST_FOOTPRINT' })) !== '1') return c.skip('TERMPAPER_SELFTEST_FOOTPRINT is not 1');
+  const w = ctx.main;
+  await emulateFocus(null);
+  await cdp('Performance.enable');
+  const marks: string[] = [];
+  const mark = async (what: string) => {
+    await cdp('HeapProfiler.collectGarbage').catch(() => {});
+    await sleep(3000);
+    const m = await metrics();
+    marks.push(`${new Date().toISOString().slice(11, 19)} ${what}: heap ${(m.JSHeapUsedSize! / 1048576).toFixed(1)} MB of ${(m.JSHeapTotalSize! / 1048576).toFixed(1)}, nodes ${m.Nodes}, listeners ${m.JSEventListeners}, canvases ${document.querySelectorAll('canvas').length}, contexts ${windowContexts.live}`);
+  };
+  const tree = ctx.tm.treeOf(ctx.tm.activeTab!)!;
+  await sleep(8000);
+  await mark('one pane, at rest');
+  for (const [pane, direction] of [[0, 'vertical'], [0, 'horizontal'], [1, 'horizontal']] as const) {
+    const made = await tree.split(nth(tree.getAllLeaves(), pane), direction, CMD);
+    await w.prompt(tree.getAllLeaves().indexOf(made));
+  }
+  await sleep(8000);
+  await mark('four panes, at rest');
+  const leaf = nth(tree.getAllLeaves(), 0);
+  await w.run(0, 'for /L %i in (1,1,2000) do @echo line %i');
+  await w.waitForBuffer(0, /^line 2000$/m, 30000);
+  await w.prompt(0);
+  await sleep(3000);
+  await mark('four panes, 2000 lines in one');
+  const r = leaf.container.getBoundingClientRect();
+  for (let i = 0; i < 20; i++) {
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 20), deltaX: 0, deltaY: -100, button: 'none', buttons: 0 });
+    await sleep(50);
+  }
+  c.ok(leaf.miniSplit.isOpen, 'the mini split did not open');
+  await mark('scrolled back, the mini split open');
+  leaf.terminal.scrollToBottom();
+  await until(() => !leaf.miniSplit.isOpen || null, 'the mini split to close', 5000, 20);
+  await sleep(2000);
+  await mark('back at the bottom, the mini split closed');
+  for (const l of tree.getAllLeaves().slice(1)) tree.closePane(l);
+  await sleep(3000);
+  await mark('three panes closed, one left');
+  c.note(marks.join(' | '));
   return c.result();
 }

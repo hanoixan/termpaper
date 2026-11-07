@@ -858,7 +858,8 @@ export class Terminal extends CoreTerminal implements ITerminal {
         const amount = this.viewport!.getLinesScrolled(ev);
 
         // Do nothing if there's no vertical scroll
-        if (amount === 0) {
+        // Termpaper: nor for a count that is not finite (the loop below would not end).
+        if (amount === 0 || !Number.isFinite(amount)) {
           return;
         }
 

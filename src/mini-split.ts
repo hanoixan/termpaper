@@ -310,6 +310,10 @@ export class MiniSplit {
     this.renderer = this.hooks.renderer?.(term) ?? null;
     traceTerminal(term);
     term.attachCustomKeyEventHandler((e) => !this.hooks.onKey(e));
+    // A wheel over the strip is the box's, which scrolls the pane: xterm leaves it alone on the normal
+    // buffer, where a terminal without scrollback (this one) turns the wheel into arrow keys for the
+    // shell. A full-screen program run from the strip gets it as xterm gives it (keys, or mouse reports).
+    term.attachCustomWheelEventHandler(() => term.buffer.active.type === 'alternate');
     term.onData((data) => this.hooks.input(data));
     term.textarea?.addEventListener('focus', () => this.hooks.onFocus());
     this.term = term;

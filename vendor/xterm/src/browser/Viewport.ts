@@ -363,6 +363,12 @@ export class Viewport extends Disposable implements IViewport {
     // Fallback to WheelEvent.DOM_DELTA_LINE
     let amount = this._applyScrollModifier(ev.deltaY, ev);
     if (ev.deltaMode === WheelEvent.DOM_DELTA_PIXEL) {
+      // Termpaper: before the first refresh (a terminal just opened) no row has been measured, and the
+      // division made an infinite count, whose keys the caller's loop built until the engine's string
+      // limit (seconds, gigabytes), and left the partial scroll NaN for good. No rows are scrolled then.
+      if (!this._currentRowHeight) {
+        return 0;
+      }
       amount /= this._currentRowHeight + 0.0; // Prevent integer division
       this._wheelPartialScroll += amount;
       amount = Math.floor(Math.abs(this._wheelPartialScroll)) * (this._wheelPartialScroll > 0 ? 1 : -1);
