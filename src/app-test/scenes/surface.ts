@@ -59,9 +59,10 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     const bar = document.getElementById('titlebar-tabs')!.getBoundingClientRect();
     await rightClick('the tab bar', { x: bar.right - 4, y: bar.top + bar.height / 2 }, 'none');
     await rightClick('empty chrome', document.getElementById('titlebar-spacer')!, 'none');
-    // In Windows' system frame the strip's empty space is a real caption: the system's own menu shows
-    // there for a real right click (a hand check), never one of the page's (DevTools' input reaches the page).
-    if (systemFrameOn('windows')) c.note("empty chrome is the system's caption here: its menu is the system's");
+    // In Windows' system frame the strip's empty space is a real caption. DevTools' input reaches the page
+    // past the system's hit test, so what this checks there is that the page shows no menu of its own; the
+    // system's window menu, which a real right click shows there, is a hand check.
+    if (systemFrameOn('windows')) c.note("empty chrome is the system's caption here: checked that the page shows no menu of its own; the system's window menu on a real right click is a hand check");
     const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
     await rightClick('a pane', leaf.container.querySelector('.xterm-screen')!, 'pane');
     // A text field of the app's (the preset name box; the Settings panel has no text field).

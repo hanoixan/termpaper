@@ -81,11 +81,22 @@ $userApps = @(Get-Process termpaper -ErrorAction SilentlyContinue | Where-Object
 "start $(Get-Date -Format o) suite=$Suite exe=$Exe profile=$profileDir" | Out-File -Encoding utf8 $watchLog
 for ($i = 0; $i -lt 20; $i++) { [void](Poll 0); Start-Sleep -Milliseconds 100 }
 
-if ($WindowFrame -eq 'system') {
-  $dataDir = Join-Path $profileDir 'data'
-  New-Item -ItemType Directory -Force $dataDir | Out-Null
-  [IO.File]::WriteAllText((Join-Path $dataDir 'settings.json'), '{"windowFrame":"system"}')
+# The run's frame, set either way in the profile's settings (a -Scratch kept from a run in the other frame
+# keeps its settings): the rest of a settings.json already there is kept.
+$dataDir = Join-Path $profileDir 'data'
+$settingsFile = Join-Path $dataDir 'settings.json'
+$settings = [ordered]@{}
+if (Test-Path $settingsFile) {
+  try {
+    $read = Get-Content -Raw $settingsFile | ConvertFrom-Json
+    foreach ($p in $read.PSObject.Properties) { $settings[$p.Name] = $p.Value }
+  } catch {
+    Write-Warning "the profile's settings.json is not JSON: it is replaced"
+  }
 }
+$settings['windowFrame'] = $WindowFrame
+New-Item -ItemType Directory -Force $dataDir | Out-Null
+[IO.File]::WriteAllText($settingsFile, ($settings | ConvertTo-Json -Depth 20))
 $env:TERMPAPER_SELFTEST_WINDOW_FRAME = $WindowFrame
 $env:PYTHONPATH = Join-Path $repo 'clients\python\src'
 # The app suite's shells find the examples here (they start in the home folder).

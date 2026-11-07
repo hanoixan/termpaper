@@ -10,6 +10,8 @@ import type { ViewLeaf } from '../split-view';
 import { bufferText } from '../harness/wait';
 import { emulateFocus } from '../harness/input';
 import { log } from '../log';
+import { invoke } from '../invoke';
+import { windowSize } from '../window-options';
 
 export interface PaneInfo {
   sessionId: string;
@@ -40,6 +42,26 @@ export class Probe {
   readonly label = getCurrentWindow().label;
 
   constructor(readonly tm: TabManager) {}
+
+  /**
+   * In the system's frame on Windows: what this window's caption buttons, top band, strip's empty space
+   * and active tab hit (`selftest_frame_hits`).
+   */
+  frameHits(): Promise<unknown> {
+    const centre = (el: Element | null) => {
+      const r = el!.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    };
+    const points = [centre(document.getElementById('titlebar-spacer')), centre(document.querySelector('.titlebar-tab.active'))];
+    return invoke('selftest_frame_hits', { points });
+  }
+
+  /** This window's size as it is saved and opened again (window-options.ts `windowSize`), in CSS px. */
+  async savedSize(): Promise<{ width: number; height: number }> {
+    const win = getCurrentWindow();
+    const size = (await windowSize(win)).toLogical(await win.scaleFactor());
+    return { width: Math.round(size.width), height: Math.round(size.height) };
+  }
 
   tabs(): TabInfo[] {
     return this.tm.tabIds().map((id) => ({ id, active: id === this.tm.activeTab, panes: this.leaves(id).length }));

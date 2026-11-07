@@ -43,6 +43,22 @@ mod win {
         unsafe { webview.controller().CoreWebView2()?.Settings() }
     }
 
+    /// The alpha of the view's default background (`ICoreWebView2Controller2`), or None.
+    pub fn background_alpha(webview: &tauri::webview::PlatformWebview) -> Option<u8> {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2Controller2, COREWEBVIEW2_COLOR,
+        };
+        let mut colour = COREWEBVIEW2_COLOR::default();
+        unsafe {
+            webview
+                .controller()
+                .cast::<ICoreWebView2Controller2>()
+                .and_then(|c| c.DefaultBackgroundColor(&mut colour))
+                .ok()
+                .map(|()| colour.A)
+        }
+    }
+
     /// Sets one setting by name; false if this WebView2 does not have it.
     pub fn set(s: &ICoreWebView2Settings, name: &str, on: bool) -> windows::core::Result<bool> {
         unsafe {
@@ -364,7 +380,7 @@ pub async fn read(window: &tauri::WebviewWindow) -> Result<serde_json::Value, We
         let (tx, rx) = std::sync::mpsc::channel();
         window.with_webview(move |platform| {
             let read = win::settings(&platform).map(|s| {
-                SETTINGS
+                let mut map = SETTINGS
                     .iter()
                     .map(|(name, _)| {
                         (
@@ -372,7 +388,14 @@ pub async fn read(window: &tauri::WebviewWindow) -> Result<serde_json::Value, We
                             serde_json::json!(win::get(&s, name).ok().flatten()),
                         )
                     })
-                    .collect::<serde_json::Map<_, _>>()
+                    .collect::<serde_json::Map<_, _>>();
+                // The view's own background's alpha: 0 in a transparent window, where the system's
+                // frame shows through the page's transparent parts.
+                map.insert(
+                    "defaultBackgroundAlpha".into(),
+                    serde_json::json!(win::background_alpha(&platform)),
+                );
+                map
             });
             let _ = tx.send(read.map_err(|e| WebviewError::Platform(e.to_string())));
         })?;
