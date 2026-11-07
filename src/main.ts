@@ -545,6 +545,8 @@ async function main() {
   const setMember = params.get('member');
   const presetName = params.get('preset');
   const templateName = params.get('template');
+  // In the app suite, a window its scenes open to show the launch window, as a plain start does.
+  const launchHere = appSuite && params.has('launch');
   // A fresh id until a saved window is restored into this one.
   const session = new WindowSession(tabManager);
   windowSession = session;
@@ -573,6 +575,8 @@ async function main() {
       opened = await restorePreset(presetName, tabManager);
     } else if (templateName) {
       opened = await openTemplateTab(templateName, tabManager);
+    } else if (launchHere) {
+      opened = await runLaunchWindow(session, tabManager);
     } else if (win.label === 'main') {
       // Only the app's first window shows the launch window; a --shell launch asks for a fresh one. In
       // the app suite it opens with a tab (its scenes open the launch window themselves).

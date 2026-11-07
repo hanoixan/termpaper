@@ -31,6 +31,12 @@ const PROMPT = /^[^>$#%]*[>$#%]\s?/;
 /** Control characters and CSI sequences: keys, not text, in what was typed with the Enter. */
 const NOT_TEXT = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.|[\x00-\x1f\x7f]/g;
 
+/**
+ * What the terminal sends of its own, not the user's keys: a reply to a query (the cursor's place, its
+ * attributes, a status), focus in and out, a mouse report, an OSC or DCS reply.
+ */
+const REPORT = /^(\x1b\[[\d;?>]*[Rcn]|\x1b\[[IO]|\x1b\[M[\s\S]{3}|\x1b\[<[\d;]+[Mm]|\x1b\][\s\S]*(\x07|\x1b\\)|\x1bP[\s\S]*\x1b\\)$/;
+
 interface LineStart {
   marker: IMarker;
   x: number;
@@ -67,8 +73,10 @@ export class LastCommand {
     return this.last;
   }
 
-  /** The user's input to the pane's shell (keys and pastes), before it is sent. */
+  /** The pane's input to its shell (keys and pastes, and the terminal's own replies), before it is sent. */
   input(data: string): void {
+    // The terminal's reply to a query (ConPTY asks where the cursor is as the shell starts) is not a key.
+    if (REPORT.test(data)) return;
     if (this.terminal.buffer.active.type !== 'normal') {
       this.clearStart();
       return;

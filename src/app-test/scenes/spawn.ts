@@ -45,6 +45,7 @@ export async function spawnW(ctx: Ctx): Promise<SceneResult> {
   await c.step('the caller is back at once', () => ctx.main.waitForBuffer(0, /^SPAWN-RETURNED$/m, 15000));
   if (!label) return c.result();
   const w = new Win(label);
+  c.ok(!(await evalIn<boolean>(label, "!!document.querySelector('.launch-overlay')")), 'a termpaper -W window shows the launch window');
   await c.step('its pane has the caller\'s environment', () => w.waitForBuffer(0, new RegExp(`^TP_SPAWN_PROBE=${probe}$`, 'm'), 15000));
   await c.step('and the caller\'s folder', () => w.waitForBuffer(0, new RegExp(`^${escaped(folder)}$`, 'mi'), 5000));
   await c.step('a nonzero exit keeps the pane, saying so', () => w.waitForBuffer(0, /\[Process exited with code 3\]/, 20000));

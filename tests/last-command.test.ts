@@ -65,6 +65,17 @@ describe("a pane's last command", () => {
     expect(last.command).toBe('ver');
   });
 
+  it("does not start the line at the terminal's own reply (the cursor's place, asked as the shell starts)", async () => {
+    const term = new Terminal({ cols: 40, rows: 6, allowProposedApi: true });
+    const last = new LastCommand(term as never, null);
+    // ConPTY asks before the banner: the reply goes as the cursor is at the top.
+    last.input('\x1b[1;1R');
+    last.input('\x1b[I');
+    await write(term, 'Microsoft Windows\r\n\r\nC:\\Users\\me>');
+    await typeLine(term, last, 'dir');
+    expect(last.command).toBe('dir');
+  });
+
   it('takes what was typed with the Enter, before the shell echoed it', async () => {
     const { last } = await pane();
     last.input('cls\r');

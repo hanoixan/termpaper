@@ -181,6 +181,7 @@ export class WindowSetManager {
       const row = document.createElement('div');
       row.className = 'wsm-row';
       row.setAttribute('role', 'option');
+      row.dataset.set = set.name;
       const body = document.createElement('div');
       body.className = 'wsm-row-body';
       const name = document.createElement('div');

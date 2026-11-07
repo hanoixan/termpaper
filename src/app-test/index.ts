@@ -39,6 +39,7 @@ import { paneSettings } from './scenes/pane-settings';
 import { heldEnterWsl } from './scenes/held-enter';
 import { frontendLog } from './scenes/log';
 import { spawnW } from './scenes/spawn';
+import { launchButtons, noLaunchElsewhere, restoreLastState, windowSetDelete, windowSetLoad, windowSetUpdate } from './scenes/window-sets';
 import { describeError, log } from '../log';
 
 export { installProbe } from './probe';
@@ -90,6 +91,12 @@ const APP_SCENES: AppScene[] = [
   { name: 'rendererCrash', run: rendererCrash, timeoutMs: 90000 },
   { name: 'closeNonLastWindow', run: closeNonLastWindow, timeoutMs: 60000 },
   { name: 'restoreMissingShell', run: restoreMissingShell, timeoutMs: 60000 },
+  { name: 'launchButtons', run: launchButtons, timeoutMs: 90000 },
+  { name: 'noLaunchElsewhere', run: noLaunchElsewhere, timeoutMs: 60000 },
+  { name: 'windowSetUpdate', run: windowSetUpdate, timeoutMs: 120000 },
+  { name: 'windowSetLoad', run: windowSetLoad, timeoutMs: 180000 },
+  { name: 'windowSetDelete', run: windowSetDelete, timeoutMs: 60000 },
+  { name: 'restoreLastState', run: restoreLastState, timeoutMs: 120000 },
   { name: 'spawnW', run: spawnW, timeoutMs: 90000 },
   { name: 'tearOff3Pane', run: tearOff3Pane, timeoutMs: 90000 },
   { name: 'tabOntoWindow', run: tabOntoWindow, timeoutMs: 60000 },
