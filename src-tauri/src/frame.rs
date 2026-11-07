@@ -936,7 +936,11 @@ mod mac {
     /// title bar (38 pt on macOS 26) and centres the traffic lights in it. On the main thread.
     pub fn compact_toolbar(window: &tauri::Window) {
         const UNIFIED_COMPACT: isize = 4;
+        let label = window.label();
         let Ok(ns_window) = window.ns_window() else {
+            crate::applog::log(&format!(
+                "window {label}: macOS title bar: no NSWindow, no toolbar made"
+            ));
             return;
         };
         let ns_window = ns_window as *mut AnyObject;
@@ -945,6 +949,9 @@ mod mac {
             let toolbar: *mut AnyObject = msg_send![objc2::class!(NSToolbar), alloc];
             let toolbar: *mut AnyObject = msg_send![toolbar, initWithIdentifier: &*ident];
             if toolbar.is_null() {
+                crate::applog::log(&format!(
+                    "window {label}: macOS title bar: the toolbar was not made"
+                ));
                 return;
             }
             let _: () = msg_send![ns_window, setToolbar: toolbar];
@@ -952,13 +959,27 @@ mod mac {
             // The window keeps it.
             let _: () = msg_send![toolbar, release];
         }
-        log_title_bar(window.label(), ns_window);
+        log_title_bar(label, "before it is shown", ns_window);
+        // Again once AppKit has laid the shown window out: its first move, resize or focus change.
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let shown = window.clone();
+        window.on_window_event(move |event| {
+            use tauri::WindowEvent::{Focused, Moved, Resized};
+            if !matches!(event, Focused(_) | Moved(_) | Resized(_))
+                || done.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                return;
+            }
+            if let Ok(w) = shown.ns_window() {
+                log_title_bar(shown.label(), "shown", w as *mut AnyObject);
+            }
+        });
     }
 
     /// Says in the log what AppKit made of `ns_window`'s title bar: whether it is titled, its height, and
     /// each traffic light's place and whether it is hidden (a hand check reads it; nothing else can see
     /// the window).
-    fn log_title_bar(label: &str, w: *mut AnyObject) {
+    fn log_title_bar(label: &str, when: &str, w: *mut AnyObject) {
         const TITLED: usize = 1;
         const FULL_SIZE_CONTENT_VIEW: usize = 1 << 15;
         unsafe {
@@ -984,7 +1005,7 @@ mod mac {
                 })
                 .collect();
             crate::applog::log(&format!(
-                "window {label}: macOS title bar: titled {}, full-size content {}, {} pt high; traffic lights at {}",
+                "window {label}: macOS title bar ({when}): titled {}, full-size content {}, {} pt high; traffic lights at {}",
                 mask & TITLED != 0,
                 mask & FULL_SIZE_CONTENT_VIEW != 0,
                 frame.size.height - layout.size.height,
