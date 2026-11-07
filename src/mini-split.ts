@@ -3,6 +3,7 @@ import type { SerializeAddon } from '@xterm/addon-serialize';
 import { applyViewportBackgrounds, getSettings } from './settings';
 import { timed, traceTerminal } from './frame-trace';
 import { copySelection } from './clipboard';
+import { cellMetrics } from './cell-metrics';
 
 /** TERMPAPER_NO_MINI_SPLIT=1 (window_platform): no mini split, whatever the setting, to tell its part in a stall. */
 let off = false;
@@ -33,6 +34,22 @@ export function wantsMiniSplit(viewportY: number, baseY: number, rows: number): 
  */
 export function miniSplitTopRow(cursorY: number, shown: number, rows: number): number {
   return Math.max(0, Math.min(cursorY + 1 - shown, rows - shown));
+}
+
+/**
+ * The rows a wheel event over the strip scrolls the pane, as xterm's own wheel over the pane would: its
+ * pixels (a line's or a page's by deltaMode) times `sensitivity`, over a row of `row` px, the part of a row
+ * left over carried to the next event (`carry`, in pixels), so a trackpad's many small events add up.
+ * Shift is a horizontal wheel: no rows.
+ * @internal Exported for its tests.
+ */
+export function wheelRows(e: Pick<WheelEvent, 'deltaY' | 'deltaMode' | 'shiftKey'>, row: number, rows: number, sensitivity: number, carry: number): { rows: number; carry: number } {
+  if (e.deltaY === 0 || e.shiftKey || row <= 0) return { rows: 0, carry };
+  const pixels = e.deltaMode === 1 ? row : e.deltaMode === 2 ? row * rows : 1;
+  const total = carry + e.deltaY * pixels * sensitivity;
+  if (!Number.isFinite(total)) return { rows: 0, carry: 0 };
+  const whole = Math.trunc(total / row);
+  return { rows: whole, carry: total - whole * row };
 }
 
 /** A key the mini split takes for the pane behind it: Shift+PageUp and Shift+PageDown page that view. */
@@ -100,6 +117,8 @@ export class MiniSplit {
   /** Opening it again after a resize closed it, whatever the pane's buffer. */
   private reopening = false;
   private disposables: { dispose(): void }[] = [];
+  /** The pixels of the strip's wheel short of a row, not yet scrolled (pixel wheels). */
+  private wheelCarry = 0;
 
   constructor(
     private main: Terminal,
@@ -269,6 +288,7 @@ export class MiniSplit {
     const screen = this.host.querySelector<HTMLElement>('.xterm-screen');
     if (!screen) return;
     this.shownRows = rows;
+    this.wheelCarry = 0;
 
     const box = document.createElement('div');
     box.className = 'mini-split';
@@ -277,12 +297,18 @@ export class MiniSplit {
     inner.className = 'mini-split-inner';
     box.appendChild(inner);
     this.host.appendChild(box);
-    // Wheeling over the strip scrolls the pane behind it.
+    // Wheeling over the strip scrolls the pane behind it, as far as the same wheel over the pane would.
     box.addEventListener('wheel', (e) => timed('miniWheel', () => {
       if (e.ctrlKey) return;
       e.preventDefault();
       e.stopPropagation();
-      this.main.scrollLines(Math.sign(e.deltaY) * 3);
+      const row = cellMetrics(this.main)?.height;
+      if (!row) return;
+      const o = this.main.options;
+      const sensitivity = (o.scrollSensitivity ?? 1) * (e.altKey && (o.fastScrollModifier ?? 'alt') === 'alt' ? o.fastScrollSensitivity ?? 5 : 1);
+      const step = wheelRows(e, row, this.main.rows, sensitivity, this.wheelCarry);
+      this.wheelCarry = step.carry;
+      if (step.rows) this.main.scrollLines(step.rows);
     }), { passive: false });
     // A copy in the strip (the system's copy key, the engine's copy command) takes the scrolled view's
     // selection, before the strip's own terminal copies its own (none).
@@ -312,8 +338,9 @@ export class MiniSplit {
     term.attachCustomKeyEventHandler((e) => !this.hooks.onKey(e));
     // A wheel over the strip is the box's, which scrolls the pane: xterm leaves it alone on the normal
     // buffer, where a terminal without scrollback (this one) turns the wheel into arrow keys for the
-    // shell. A full-screen program run from the strip gets it as xterm gives it (keys, or mouse reports).
-    term.attachCustomWheelEventHandler(() => term.buffer.active.type === 'alternate');
+    // shell. A full-screen program run from the strip gets it as xterm gives it (keys, or mouse reports),
+    // and so does a program on the normal buffer that reads the mouse (its wheel reports).
+    term.attachCustomWheelEventHandler(() => term.buffer.active.type === 'alternate' || term.modes.mouseTrackingMode !== 'none');
     term.onData((data) => this.hooks.input(data));
     term.textarea?.addEventListener('focus', () => this.hooks.onFocus());
     this.term = term;

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Terminal } from '@xterm/xterm';
 import { SerializeAddon } from '@xterm/addon-serialize';
-import { MiniSplit, miniSplitPageKey, setMiniSplitOff } from '../src/mini-split';
+import { MiniSplit, miniSplitPageKey, setMiniSplitOff, wheelRows } from '../src/mini-split';
 
 const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
 
@@ -310,18 +310,46 @@ describe('MiniSplit keyboard', () => {
 });
 
 describe('MiniSplit and the wheel', () => {
-  it('scrolls the pane behind the strip, and sends the shell nothing', async () => {
-    const { main, mini, typed, done } = await pane();
-    main.scrollLines(-5);
-    mini.update();
-    expect(mini.isOpen).toBe(true);
+  /** The strip open over a pane with 20 px rows, its own row measured too (jsdom lays nothing out). */
+  async function scrolledBack() {
+    const p = await pane();
+    vi.spyOn(p.main, 'cellSize').mockReturnValue({ css: { width: 10, height: 20 }, device: { width: 10, height: 20 } } as never);
+    p.main.scrollLines(-10);
+    p.mini.update();
+    expect(p.mini.isOpen).toBe(true);
+    (p.mini.terminal as unknown as { _core: { viewport: { _currentRowHeight: number } } })._core.viewport._currentRowHeight = 20;
+    const wheel = (deltaY: number, deltaMode = 0) => p.mini.terminal!.element!.dispatchEvent(new WheelEvent('wheel', { deltaY, deltaMode, bubbles: true, cancelable: true }));
+    return { ...p, wheel };
+  }
+
+  it("scrolls the pane behind the strip by the wheel's pixels, and sends the shell nothing", async () => {
+    const { main, typed, wheel, done } = await scrolledBack();
     const y = main.buffer.normal.viewportY;
-    // On the strip's own terminal, which has no scrollback (xterm turns a wheel there into arrow keys),
-    // its row measured (jsdom lays nothing out).
-    (mini.terminal as unknown as { _core: { viewport: { _currentRowHeight: number } } })._core.viewport._currentRowHeight = 20;
-    mini.terminal!.element!.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, deltaMode: 0, bubbles: true, cancelable: true }));
+    // On the strip's own terminal, which has no scrollback (xterm turns a wheel there into arrow keys).
+    wheel(-100);
     expect(typed).toEqual([]);
+    expect(main.buffer.normal.viewportY).toBe(y - 5);
+    done();
+  });
+
+  it("adds up a trackpad's many small pixel events, as the pane does", async () => {
+    const { main, wheel, done } = await scrolledBack();
+    const y = main.buffer.normal.viewportY;
+    // 50 events of 2 px: 100 px, five 20 px rows, not one row (or three) an event.
+    for (let i = 0; i < 50; i++) wheel(-2);
+    expect(main.buffer.normal.viewportY).toBe(y - 5);
+    for (let i = 0; i < 7; i++) wheel(3);
+    expect(main.buffer.normal.viewportY).toBe(y - 4);
+    done();
+  });
+
+  it('scrolls by lines and pages as the wheel gives them', async () => {
+    const { main, wheel, done } = await scrolledBack();
+    const y = main.buffer.normal.viewportY;
+    wheel(-3, WheelEvent.DOM_DELTA_LINE);
     expect(main.buffer.normal.viewportY).toBe(y - 3);
+    wheel(1, WheelEvent.DOM_DELTA_PAGE);
+    expect(main.buffer.normal.viewportY).toBe(y - 3 + main.rows);
     done();
   });
 
@@ -338,5 +366,25 @@ describe('MiniSplit and the wheel', () => {
     mini.terminal!.element!.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, deltaMode: 0, bubbles: true, cancelable: true }));
     expect(typed.join('')).toContain('\x1b[A');
     done();
+  });
+});
+
+describe('wheelRows', () => {
+  it('carries the part of a row over to the next event', () => {
+    let carry = 0;
+    let rows = 0;
+    for (let i = 0; i < 10; i++) {
+      const step = wheelRows({ deltaY: -7, deltaMode: 0, shiftKey: false }, 20, 8, 1, carry);
+      rows += step.rows;
+      carry = step.carry;
+    }
+    expect(rows).toBe(-3);
+    expect(carry).toBe(-10);
+  });
+
+  it('scrolls nothing for a horizontal wheel, an unmeasured row or a count that is not finite', () => {
+    expect(wheelRows({ deltaY: -100, deltaMode: 0, shiftKey: true }, 20, 8, 1, 0).rows).toBe(0);
+    expect(wheelRows({ deltaY: -100, deltaMode: 0, shiftKey: false }, 0, 8, 1, 0).rows).toBe(0);
+    expect(wheelRows({ deltaY: -Infinity, deltaMode: 0, shiftKey: false }, 20, 8, 1, 0)).toEqual({ rows: 0, carry: 0 });
   });
 });
