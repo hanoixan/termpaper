@@ -33,7 +33,8 @@ import { ICON_FULL_MS, SpeakerIcon } from '../../audio/speaker';
 import { hidePaneMenu } from '../../pane-menu';
 import { showConsentBar } from '../../consent-prompt';
 import { InputStrip } from '../../input-progress';
-import { chooseStart, chooseWindowsToRestore } from '../../restore-dialog';
+import { chooseLaunch } from '../../launch-popup';
+import { WindowSetManager } from '../../window-set-manager';
 import { promptPresetName } from '../../preset-ui';
 import type { Terminal } from '@xterm/xterm';
 import { nth } from '../../bounds';
@@ -252,7 +253,7 @@ function closeEverything(ctx: Ctx): void {
   escape(document.querySelector('.preset-name-box input'));
   escape(document.querySelector('.shell-picker'));
   escape(document.querySelector('.pane-config'));
-  for (const overlay of document.querySelectorAll('.restore-dialog-overlay')) overlay.remove();
+  for (const overlay of document.querySelectorAll('.launch-overlay, .wsm-overlay')) overlay.remove();
 }
 
 export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
@@ -490,20 +491,63 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     cursor.exit();
     await w.focus(0);
 
-    // The start-up dialogs (resolved by nobody: removed).
-    chooseStart(2).catch(warnWith('self-test', 'the start dialog failed:'));
-    await shot('restore-start');
-    document.querySelector('.restore-dialog-overlay')?.remove();
-    const pane = (id: string) => ({ type: 'pane' as const, id, shell: null, startCwd: null, cwd: null, command: null });
-    chooseWindowsToRestore([
-      { layout: { version: 1, id: 'w1', bounds: null, activeTab: 1, tabs: [
-        { shellName: 'cmd', title: 'C:\\Users', focusedPane: null, root: pane('p1') },
-        { shellName: 'pwsh', title: 'build', focusedPane: null, root: { type: 'split', direction: 'vertical', sizes: [0.5, 0.5], children: [pane('p2'), pane('p3')] } },
-      ] }, activeAt: 0 },
-      { layout: { version: 1, id: 'w2', bounds: null, activeTab: 0, tabs: [{ shellName: 'wsl', focusedPane: null, root: pane('p4') }] }, activeAt: 0 },
-    ]).catch(warnWith('self-test', 'the restore dialog failed:'));
-    await shot('restore-windows');
-    document.querySelector('.restore-dialog-overlay')?.remove();
+    // The launch window (resolved by nobody: removed): nine sets, so a second column, and one with none.
+    const launchShells = [
+      { name: 'Command Prompt', path: 'C:\\Windows\\System32\\cmd.exe' },
+      { name: 'PowerShell', path: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' },
+      { name: 'Windows PowerShell', path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' },
+      { name: 'WSL', path: 'C:\\Windows\\System32\\wsl.exe' },
+    ];
+    const launch = (sets: string[], lastState: number) => {
+      chooseLaunch({
+        shells: launchShells, defaultShell: launchShells[1]!, sets, lastState, showAtStart: true, onShowAtStart: () => {}, pickSet: async () => null,
+      }).catch(warnWith('self-test', 'the launch window failed:'));
+    };
+    launch(['casement 3', 'build and test', 'logs', 'vista 1', 'docs', 'release', 'pane 2', 'servers', 'portal 1'], 3);
+    await shot('launch');
+    document.querySelector('.launch-overlay')?.remove();
+    launch([], 0);
+    await shot('launch-empty');
+    document.querySelector('.launch-overlay')?.remove();
+    await w.focus(0);
+
+    // The window set manager, with sets of its own (nothing is saved): its list, a set's X under the
+    // mouse, the question before a deletion, and New.
+    const day = 24 * 60 * 60 * 1000;
+    const manager = new WindowSetManager({
+      list: async () => [
+        { name: 'casement 3', lastLoaded: Date.now() - 2 * day, autoUpdate: true, windows: [['build', 'C:\\Users'], ['logs']] },
+        { name: 'servers', lastLoaded: Date.now() - 9 * day, autoUpdate: false, windows: [['web'], ['db'], ['cache']] },
+        { name: 'docs', lastLoaded: 0, autoUpdate: true, windows: [['docs']] },
+      ],
+      currentSet: () => 'casement 3',
+      windows: async () => [
+        { label: 'main', set: null, titles: ['cmd', 'build'] },
+        { label: 'w2', set: { name: 'servers', member: 'm1' }, titles: ['web'] },
+      ],
+      thisWindow: 'main',
+      create: async () => {},
+      update: async () => {},
+      setAutoUpdate: async () => {},
+      remove: async () => {},
+      load: async () => {},
+    });
+    await manager.open();
+    await shot('window-sets');
+    const second = document.querySelectorAll<HTMLElement>('.wsm-row')[1]!;
+    await hover(second);
+    await shot('window-sets-hover');
+    second.querySelector<HTMLElement>('.wsm-delete')!.click();
+    await hover(neutral);
+    await shot('window-sets-delete');
+    key(document.querySelector('.wsm-dialog')!, 'Escape');
+    await until(() => document.querySelector('.wsm-list'), 'the list again', 5000, 50);
+    document.querySelector<HTMLElement>('.wsm-actions .wsm-button')!.click();
+    const nameField = await until(() => document.querySelector<HTMLInputElement>('.wsm-name-input'), 'New', 5000, 50);
+    // Its name is random: a fixed one is shot.
+    nameField.value = 'casement 4';
+    await shot('window-sets-new');
+    manager.close();
     await w.focus(0);
 
     // The preset name box, its error, and Termpaper's menu for its text field.

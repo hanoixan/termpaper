@@ -1,33 +1,41 @@
 /**
  * Saving and restoring windows. Each window has a stable id and keeps its
  * layout in `session/<id>.json` and its panes' history in
- * `session/<id>.scrollback.json`, rewritten as things change. Presets are
- * window layouts saved by name in `presets/<name>.json`, opened as new
- * windows; templates are single tabs saved in `templates/<name>.json`,
+ * `session/<id>.scrollback.json`, rewritten as things change: its last state.
+ * Presets are window layouts saved by name in `presets/<name>.json`, opened as
+ * new windows; templates are single tabs saved in `templates/<name>.json`,
  * opened as a new tab or a new window.
  *
  * Every save is stamped with the run (app start) that made it. Closing a
  * window ends its shells and keeps its files, stamped with the time it
  * closed (a window closed by closing its last tab is discarded). The next
- * start judges the last run's windows only: if all closed, those closed
+ * start's last state is the last run's windows: if all closed, those closed
  * within CLOSED_TOGETHER_MS of the last (the app quitting: one by one, or all
- * at once at shutdown) come back; after a crash, the ones still open do. The
- * others, closed while the app ran on, are discarded silently; windows of
- * earlier runs, which the user kept, stay. Then it asks which saved windows
- * to reopen and discards the rest.
+ * at once at shutdown); after a crash, the ones still open. The others, and
+ * the windows of earlier runs, are discarded. The launch window
+ * (launch-popup.ts) offers to restore them all.
+ *
+ * A window of a window set (window-sets.ts) keeps its membership in its
+ * session file too, and its last state is its set's layout (as of the set's
+ * last Update, or as it changed while the set's Auto-update was on) with the
+ * window's own history and last commands. Its full layout is saved as well,
+ * only for when its set is gone.
  */
 
-import { newWindowOptions } from './window-options';
+import { newWindowOptions, focusWindow } from './window-options';
 import { invoke } from './invoke';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow, availableMonitors, LogicalPosition } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { asPreset, closedAt, isValidPresetName, keptAtStart, lastActive, parseTemplate, runIdOf, parseWindowLayout, stableStringify, withFreshIds } from './layout';
-import { chooseStart, chooseWindowsToRestore } from './restore-dialog';
-import type { SavedWindow } from './restore-dialog';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
 import { log, errorKind, LogThrottle, warnWith } from './log';
 import { setWindowSize, windowSize } from './window-options';
+import {
+  answerRollCall, markLoaded, parseMembership, planLoad, putSetWindow, readWindowSet, rollCall, setWindowFromLastState,
+} from './window-sets';
+import type { SetMembership, SetWindow, WindowSetFile } from './window-sets';
 
 const layoutPath = (id: string) => `session/${id}.json`;
 const scrollbackPath = (id: string) => `session/${id}.scrollback.json`;
@@ -102,6 +110,30 @@ async function applyBounds(b: WindowBounds | null): Promise<void> {
   if (b.maximized) await invoke('window_set_maximized', { maximized: true });
 }
 
+/** Opens a window of the app at `query`, where `bounds` says (the default place and size without). */
+function openWindowAt(query: Record<string, string>, bounds: WindowBounds | null, i = 0): void {
+  new WebviewWindow(`termpaper-${Date.now()}-${i}`, newWindowOptions({
+    url: `index.html?${new URLSearchParams(query)}`,
+    title: 'Termpaper',
+    decorations: false,
+    ...(bounds ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : {}),
+  }));
+}
+
+/** A saved window as the launch window's Restore Last State brings it back. */
+interface LastStateWindow {
+  /** Its layout as it comes back (a set window's, its set's: `setWindowFromLastState`). */
+  layout: WindowLayout;
+  /** When it was last in use (ms since the epoch), 0 if unknown. */
+  activeAt: number;
+  /** Its set, if it is a set window and the set is there. */
+  set: SetMembership | null;
+  autoUpdate: boolean;
+}
+
+/** The window sets read while saved windows are judged, each once, by name. */
+type SetsRead = Map<string, Promise<WindowSetFile | null>>;
+
 export class WindowSession {
   private lastLayout = '';
   private lastScrollbackSave = 0;
@@ -112,11 +144,20 @@ export class WindowSession {
   private readonly saveFailures = new LogThrottle(60000);
   /** The save being written: the next one waits for it, so the last made is the last written. */
   private writing: Promise<void> = Promise.resolve();
+  /** The window set this window is in, and its id there; null for a free window. */
+  private set: SetMembership | null = null;
+  /** The set's Auto-update: each change of the window is written to its set's file too. */
+  private autoUpdate = false;
 
   constructor(private tabs: TabManager, public id: string = crypto.randomUUID()) {}
 
   /** Whether this window is saved for the next start: not one opened for a `termpaper -w`/`-W` request. */
   private persist = true;
+
+  /** The window set this window is in, and its id there; null for a free window. */
+  get membership(): SetMembership | null {
+    return this.set;
+  }
 
   /**
    * Start saving periodically, and save on close (or discard, with no tab left). With `persist`
@@ -136,6 +177,7 @@ export class WindowSession {
       this.closingDone ??= this.closeNow();
       return this.closingDone;
     }).catch(warnWith('session', 'Could not watch for the window closing:'));
+    this.listenForSets().catch(warnWith('window-set', 'Could not listen for window sets:'));
   }
 
   private closingDone: Promise<void> | null = null;
@@ -143,6 +185,50 @@ export class WindowSession {
   /** Saved from now on: a `termpaper -w` window that took a tab from another window is an ordinary one. */
   keep(): void {
     this.persist = true;
+  }
+
+  /**
+   * What the other windows say of sets: a roll call is answered with this window's set and tabs; a new
+   * set this window was chosen for, joined; its set's Update, written; its set's Auto-update, followed;
+   * its set deleted, left.
+   */
+  private async listenForSets(): Promise<void> {
+    answerRollCall(() => ({ set: this.set, titles: this.tabs.captureTabs().tabs.map((t) => t.title || t.shellName) }));
+    const label = getCurrentWindow().label;
+    await listen<{ name: string; members: Record<string, string> }>('window-set-join', (event) => {
+      const member = event.payload.members[label];
+      if (member) this.joinSet({ name: event.payload.name, member }, true).catch(warnWith('window-set', 'Could not join a window set:'));
+    });
+    await listen<{ name: string }>('window-set-update', (event) => {
+      if (this.set?.name === event.payload.name) this.writeToSet(true).catch(warnWith('window-set', 'Could not update a window set:'));
+    });
+    await listen<{ name: string; autoUpdate?: boolean; deleted?: boolean }>('window-set-changed', (event) => {
+      const { name, autoUpdate, deleted } = event.payload;
+      if (this.set?.name !== name) return;
+      if (deleted) {
+        this.leaveSet();
+      } else if (typeof autoUpdate === 'boolean') {
+        this.autoUpdate = autoUpdate;
+        if (autoUpdate) this.writeToSet(true).catch(warnWith('window-set', 'Could not update a window set:'));
+      }
+    });
+  }
+
+  /** In set `set` from now on, as its window `set.member`; this window is written to its file at once. */
+  async joinSet(set: SetMembership, autoUpdate: boolean): Promise<void> {
+    this.set = set;
+    this.autoUpdate = autoUpdate;
+    this.keep();
+    // Its session file says so at the next save.
+    this.lastLayout = '';
+    await this.writeToSet(true);
+  }
+
+  /** A free window from now on (its set deleted); its session file says so at the next save. */
+  private leaveSet(): void {
+    this.set = null;
+    this.autoUpdate = false;
+    this.lastLayout = '';
   }
 
   /**
@@ -182,28 +268,56 @@ export class WindowSession {
     return next;
   }
 
+  /** The window's layout now, under `id`; null with no tab. */
+  private async layoutNow(id: string): Promise<WindowLayout | null> {
+    const { tabs, activeTab } = this.tabs.captureTabs();
+    if (tabs.length === 0) return null;
+    return { version: 1, id, bounds: await currentBounds(), activeTab, tabs };
+  }
+
+  /** The panes' history, collected (`changedOnly`: null if none changed) and saved in the session file. */
+  private async saveScrollback(changedOnly: boolean): Promise<Record<string, string> | null> {
+    const scrollback = this.tabs.collectScrollback(changedOnly);
+    this.lastScrollbackSave = Date.now();
+    if (scrollback) await writeConfig(scrollbackPath(this.id), JSON.stringify(scrollback));
+    return scrollback;
+  }
+
   private async write(final: boolean): Promise<void> {
     if (!this.persist) return;
-    const { tabs, activeTab } = this.tabs.captureTabs();
-    if (tabs.length === 0) return;
-    const layout: WindowLayout = { version: 1, id: this.id, bounds: await currentBounds(), activeTab, tabs };
+    const layout = await this.layoutNow(this.id);
+    if (!layout) return;
     const text = stableStringify(layout);
     // Which run saved it, and when it closed, decide whether it comes back (`keptAtStart`).
     const run = await currentRun();
-    if (final) {
-      // closedAt also tells the restore dialog when the window was last in use.
+    const set = this.set ? { set: this.set } : {};
+    const changed = final || text !== this.lastLayout;
+    if (changed) {
+      // closedAt also says when the window was last in use.
       const now = Date.now();
-      await writeConfig(layoutPath(this.id), stableStringify({ ...layout, ...run, savedAt: now, closedAt: now }));
-      this.lastLayout = text;
-    } else if (text !== this.lastLayout) {
-      await writeConfig(layoutPath(this.id), stableStringify({ ...layout, ...run, savedAt: Date.now() }));
+      await writeConfig(layoutPath(this.id), stableStringify({ ...layout, ...run, ...set, savedAt: now, ...(final ? { closedAt: now } : {}) }));
       this.lastLayout = text;
     }
-    if (final || Date.now() - this.lastScrollbackSave >= SCROLLBACK_INTERVAL_MS) {
-      const scrollback = this.tabs.collectScrollback(!final);
-      this.lastScrollbackSave = Date.now();
-      if (scrollback) await writeConfig(scrollbackPath(this.id), JSON.stringify(scrollback));
-    }
+    let scrollback: Record<string, string> | null = null;
+    if (final || Date.now() - this.lastScrollbackSave >= SCROLLBACK_INTERVAL_MS) scrollback = await this.saveScrollback(!final);
+    // With its set's Auto-update on, every change goes to the set's file too.
+    if (this.set && this.autoUpdate && (changed || scrollback)) await this.putToSet(this.set, { ...layout, id: this.set.member }, scrollback);
+  }
+
+  /** This window as it is now, written to its set's file (with all its history when `withHistory`). */
+  private writeToSet(withHistory: boolean): Promise<void> {
+    return this.after(async () => {
+      const set = this.set;
+      const layout = set && (await this.layoutNow(set.member));
+      if (!set || !layout) return;
+      await this.putToSet(set, layout, withHistory ? await this.saveScrollback(false) : null);
+    });
+  }
+
+  private async putToSet(set: SetMembership, layout: WindowLayout, scrollback: Record<string, string> | null): Promise<void> {
+    const kept = await putSetWindow(set.name, { member: set.member, layout, ...(scrollback ? { scrollback } : {}) });
+    // The set is gone (deleted from another window, or by hand): a free window.
+    if (!kept && this.set === set) this.leaveSet();
   }
 
   private async discard(): Promise<void> {
@@ -211,19 +325,45 @@ export class WindowSession {
     await deleteConfig(scrollbackPath(this.id));
   }
 
+  /**
+   * A saved window's layout as it comes back: a set window's from its set, with its own history and last
+   * commands (`setWindowFromLastState`); its own, a free window's, if its set or its place in it is gone.
+   */
+  private static async asItComesBack(raw: unknown, layout: WindowLayout, sets: SetsRead): Promise<Omit<LastStateWindow, 'activeAt'>> {
+    const set = parseMembership(raw && typeof raw === 'object' ? (raw as Record<string, unknown>).set : null);
+    if (!set) return { layout, set: null, autoUpdate: false };
+    if (!sets.has(set.name)) sets.set(set.name, readWindowSet(set.name).catch((e) => {
+      log.warn('window-set', 'Could not read a window set:', e);
+      return null;
+    }));
+    const file = await sets.get(set.name)!;
+    const entry = file?.windows.find((w) => w.member === set.member);
+    if (!file || !entry) return { layout, set: null, autoUpdate: false };
+    return { layout: setWindowFromLastState(entry, layout), set, autoUpdate: file.autoUpdate };
+  }
+
   /** Rebuild this window from its saved files. False if there is nothing usable. */
   async restoreOwn(id: string): Promise<boolean> {
-    const layout = parseWindowLayout(await readJson(layoutPath(id)));
-    if (!layout) return false;
-    await applyBounds(layout.bounds);
-    await this.restoreTabs(layout);
+    const raw = await readJson(layoutPath(id));
+    const saved = parseWindowLayout(raw);
+    if (!saved) return false;
+    const back = await WindowSession.asItComesBack(raw, saved, new Map());
+    await applyBounds(back.layout.bounds);
+    await this.restoreTabs(back.layout);
     // Only now, and only with a tab built: had the restore failed, saving
     // under its id would overwrite the saved window.
     if (this.tabs.tabCount === 0) return false;
     this.id = id;
+    this.adoptSet(back.set, back.autoUpdate);
     return true;
   }
 
+  private adoptSet(set: SetMembership | null, autoUpdate: boolean): void {
+    this.set = set;
+    this.autoUpdate = !!set && autoUpdate;
+  }
+
+  /** Builds the tabs of `layout`, with its history from the session files of `layout.id`. */
   private async restoreTabs(layout: WindowLayout): Promise<void> {
     const raw = await readJson(scrollbackPath(layout.id));
     const scrollback: Record<string, string> = {};
@@ -234,17 +374,16 @@ export class WindowSession {
   }
 
   /**
-   * At app start: ask whether to start fresh, restore, or quit. Restoring
-   * asks which saved windows to reopen and discards the others; the most
-   * recently active one chosen is rebuilt in this window, the rest open as
-   * new windows. 'fresh' when this window should open a new tab instead.
+   * The last state, at app start: the saved windows the last run left (see `keptAtStart`), the most
+   * recently active first, as they come back. The rest are discarded. A set window twice (a copy of a
+   * crash's) comes back once.
    */
-  async restoreAll(): Promise<'restored' | 'fresh' | 'cancelled'> {
+  static async lastState(): Promise<LastStateWindow[]> {
     const names = await invoke<string[]>('list_config', { dir: 'session' }).catch((e): string[] => {
       log.warn('session', 'list_config failed; no saved window comes back:', e);
       return [];
     });
-    const saved: (SavedWindow & { runId: number; closedAt: number | null })[] = [];
+    const saved: { raw: unknown; layout: WindowLayout; activeAt: number; runId: number; closedAt: number | null }[] = [];
     for (const name of names) {
       if (name.endsWith('.scrollback')) {
         // History whose layout is gone.
@@ -258,62 +397,88 @@ export class WindowSession {
         await deleteConfig(scrollbackPath(name));
         continue;
       }
-      saved.push({ layout, activeAt: lastActive(raw), runId: runIdOf(raw), closedAt: closedAt(raw) });
+      saved.push({ raw, layout, activeAt: lastActive(raw), runId: runIdOf(raw), closedAt: closedAt(raw) });
     }
-    // Windows the last run closed while it ran on are not kept.
+    // Only the last run's windows, and of them those it left open or closed as it quit.
     const recent = keptAtStart(saved, (w) => w);
     for (const { layout } of recent.drop) {
       await deleteConfig(layoutPath(layout.id));
       await deleteConfig(scrollbackPath(layout.id));
     }
-    saved.splice(0, saved.length, ...recent.keep);
-    if (saved.length === 0) return 'fresh';
-    saved.sort((a, b) => b.activeAt - a.activeAt);
-
-    const choice = await chooseStart(saved.length);
-    if (choice === 'cancel') return 'cancelled';
-    if (choice === 'new' || choice === 'new-clear') {
-      if (choice === 'new-clear') await WindowSession.discardAll();
-      return 'fresh';
+    const sets: SetsRead = new Map();
+    const out: LastStateWindow[] = [];
+    const members = new Set<string>();
+    for (const w of recent.keep.sort((a, b) => b.activeAt - a.activeAt)) {
+      const back = await WindowSession.asItComesBack(w.raw, w.layout, sets);
+      const key = back.set && JSON.stringify([back.set.name, back.set.member]);
+      if (key && members.has(key)) continue;
+      if (key) members.add(key);
+      out.push({ ...back, activeAt: w.activeAt });
     }
-    const keep = await chooseWindowsToRestore(saved);
-    for (const { layout } of saved) {
-      if (keep.has(layout.id)) continue;
-      await deleteConfig(layoutPath(layout.id));
-      await deleteConfig(scrollbackPath(layout.id));
-    }
-    const [first, ...rest] = saved.filter(({ layout }) => keep.has(layout.id));
-    if (!first) return 'fresh';
+    return out;
+  }
 
+  /**
+   * Restore Last State: every window of `saved` (`lastState`), the first in this window, the rest as
+   * new windows. False if this window could not be built (it opens a new tab instead).
+   */
+  async restoreLastState(saved: LastStateWindow[]): Promise<boolean> {
+    const [first, ...rest] = saved;
+    if (!first) return false;
     try {
       await applyBounds(first.layout.bounds);
       await this.restoreTabs(first.layout);
       // Only now, and only with a tab built: had the restore failed, saving
       // under its id would overwrite the saved window (kept for the next start).
-      if (this.tabs.tabCount === 0) return 'fresh';
+      if (this.tabs.tabCount === 0) return false;
       this.id = first.layout.id;
+      this.adoptSet(first.set, first.autoUpdate);
     } finally {
       // The other windows open whatever became of this one.
-      rest.forEach(({ layout }, i) => {
-        const b = layout.bounds;
-        new WebviewWindow(`termpaper-${Date.now()}-${i}`, newWindowOptions({
-          url: `index.html?${new URLSearchParams({ restore: layout.id })}`,
-          title: 'Termpaper',
-          decorations: false,
-          ...(b ? { x: b.x, y: b.y, width: b.width, height: b.height } : {}),
-        }));
-      });
+      rest.forEach(({ layout }, i) => openWindowAt({ restore: layout.id }, layout.bounds, i));
     }
-    return 'restored';
+    return true;
   }
 
-  /** At start with restoring turned off: drop what earlier sessions saved. */
-  static async discardAll(): Promise<void> {
-    const names = await invoke<string[]>('list_config', { dir: 'session' }).catch((e) => {
-      log.warn('session', 'list_config failed:', e);
-      return [];
-    });
-    for (const name of names) await deleteConfig(`session/${name}.json`);
+  /**
+   * Load window set `name`: its windows open now are focused, the others restored, the first of them in
+   * this window when `here` (at start), the rest as new windows. True if this window was built from it.
+   */
+  async loadSet(name: string, here: boolean): Promise<boolean> {
+    const file = await readWindowSet(name);
+    if (!file) {
+      log.warn('window-set', 'A window set to load could not be read.');
+      return false;
+    }
+    await markLoaded(name).catch(warnWith('window-set', 'Could not stamp a window set as loaded:'));
+    const { focus, restore } = planLoad(file, await rollCall());
+    for (const label of focus) focusWindow(label).catch(warnWith('window-set', 'Could not focus a window:'));
+    const [first, ...rest] = here ? restore : [null, ...restore];
+    let built = false;
+    try {
+      if (first) built = await this.buildFromSet(name, file.autoUpdate, first);
+    } finally {
+      rest.forEach((w, i) => { if (w) openWindowAt({ set: name, member: w.member }, w.layout.bounds, i); });
+    }
+    return built;
+  }
+
+  /** This (new) window built as window `member` of set `name` (a window opened by `loadSet`). False if it can't be. */
+  async restoreSetWindow(name: string, member: string): Promise<boolean> {
+    const file = await readWindowSet(name);
+    const entry = file?.windows.find((w) => w.member === member);
+    if (!file || !entry) return false;
+    return this.buildFromSet(name, file.autoUpdate, entry);
+  }
+
+  private async buildFromSet(name: string, autoUpdate: boolean, entry: SetWindow): Promise<boolean> {
+    await applyBounds(entry.layout.bounds);
+    await this.tabs.restoreTabs(entry.layout.tabs, entry.layout.activeTab, entry.scrollback, true);
+    if (this.tabs.tabCount === 0) return false;
+    // Its own session (a fresh id): the set's window, in this run.
+    this.adoptSet({ name, member: entry.member }, autoUpdate);
+    this.lastLayout = '';
+    return true;
   }
 }
 

@@ -1,4 +1,4 @@
-/* Dialogs: Pane settings, the start-up dialogs, the preset name box, and saved entries in the shell list. */
+/* Dialogs: Pane settings, the launch window, the window set manager, the preset name box, and saved entries in the shell list. */
 
 /* Pane settings */
 .pane-config {
@@ -87,8 +87,9 @@
 }
 .pane-config-done:hover { background: var(--tp-surface1); }
 
-/* Start-up dialog: which saved windows to restore */
-.restore-dialog-overlay {
+/* The launch window (launch-popup.ts) and the window set manager (window-set-manager.ts): a dialog over
+   the window below its title bar, in the old start-up dialog's look. */
+.launch-overlay, .wsm-overlay {
   position: fixed;
   inset: 36px 0 0 0;
   display: flex;
@@ -97,8 +98,8 @@
   background: var(--tp-dim);
   z-index: 100;
 }
-.restore-dialog {
-  width: min(460px, calc(100% - 32px));
+.launch-dialog, .wsm-dialog {
+  max-width: calc(100% - 32px);
   max-height: calc(100% - 32px);
   display: flex;
   flex-direction: column;
@@ -111,23 +112,106 @@
   color: var(--tp-text);
   font-family: var(--tp-font-ui);
   font-size: 12px;
+  outline: none;
 }
-.restore-dialog-title { font-size: 13px; padding-bottom: 2px; }
-.restore-dialog-note { color: var(--tp-overlay0); font-size: 11px; padding-bottom: 8px; }
-.restore-dialog-list { overflow-y: auto; min-height: 0; }
-.restore-dialog-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 6px 4px;
-  border-top: 1px solid var(--tp-surface0);
+.launch-dialog { min-width: min(420px, calc(100% - 32px)); gap: 8px; overflow: auto; }
+.launch-row { display: flex; align-items: center; gap: 12px; }
+.launch-label { color: var(--tp-subtext0); font-size: 13px; white-space: nowrap; }
+.launch-shells { display: flex; flex-wrap: wrap; gap: 6px; }
+.launch-button, .wsm-button {
+  background: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  border-radius: 4px;
+  color: var(--tp-text);
+  padding: 4px 12px;
+  font-family: inherit;
+  font-size: 12px;
   cursor: pointer;
 }
-.restore-dialog-row:hover { background: var(--tp-row-hover); }
-.restore-dialog-row input { margin: 3px 0 0; accent-color: var(--tp-blue); }
-.restore-dialog-body { min-width: 0; flex: 1; }
-.restore-dialog-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
-.restore-dialog-tab {
+.launch-button:hover, .launch-button:focus-visible, .wsm-button:hover, .wsm-button:focus-visible { background: var(--tp-surface1); }
+.launch-button:disabled, .wsm-button:disabled { color: var(--tp-overlay0); background: var(--tp-surface0); cursor: default; }
+.launch-default { border-color: var(--tp-blue); }
+.launch-last { align-self: flex-start; }
+/* The sets read down each column, then across (gridTemplateRows: up to SET_ROWS). */
+.launch-sets { display: grid; grid-auto-flow: column; grid-auto-columns: max-content; gap: 2px 18px; justify-content: start; padding-left: 2px; }
+.launch-set {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 2px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--tp-blue);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.launch-set:hover, .launch-set:focus-visible { text-decoration: underline; background: var(--tp-row-hover); }
+.launch-load { color: var(--tp-subtext0); }
+.launch-load:disabled { color: var(--tp-overlay0); cursor: default; }
+.launch-show { display: flex; align-items: center; gap: 5px; padding-top: 4px; color: var(--tp-subtext0); cursor: pointer; }
+.launch-show input, .wsm-auto input, .wsm-check input { margin: 0; accent-color: var(--tp-blue); }
+
+.wsm-dialog { width: min(420px, calc(100% - 32px)); }
+.wsm-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; }
+.wsm-title { font-size: 13px; }
+.wsm-close {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tp-subtext0);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.wsm-close:hover, .wsm-close:focus-visible { background: var(--tp-surface1); color: var(--tp-text); }
+.wsm-actions { display: flex; align-items: center; gap: 6px; padding-bottom: 8px; }
+.wsm-auto { display: flex; align-items: center; gap: 5px; padding-left: 4px; color: var(--tp-subtext0); cursor: pointer; }
+.wsm-list { overflow-y: auto; min-height: 60px; max-height: 320px; border-top: 1px solid var(--tp-surface0); outline: none; }
+.wsm-list:focus-visible { box-shadow: inset 0 0 0 1px var(--tp-blue); }
+.wsm-row { display: flex; align-items: center; gap: 8px; padding: 5px 4px; border-bottom: 1px solid var(--tp-surface0); cursor: pointer; }
+.wsm-row:hover { background: var(--tp-row-hover); }
+.wsm-row.wsm-selected { background: var(--tp-surface0); }
+.wsm-row-body { min-width: 0; flex: 1; }
+.wsm-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wsm-meta { color: var(--tp-overlay0); font-size: 11px; padding-top: 2px; }
+/* A set's X shows while the mouse is over its row (or the keyboard is on it). */
+.wsm-delete {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tp-overlay0);
+  cursor: pointer;
+  visibility: hidden;
+}
+.wsm-row:hover .wsm-delete, .wsm-delete:focus-visible { visibility: visible; }
+.wsm-delete:hover { color: var(--tp-red); background: var(--tp-surface1); }
+.wsm-delete svg { width: 14px; height: 14px; }
+.wsm-empty { color: var(--tp-overlay0); padding: 10px 4px; }
+.wsm-text { color: var(--tp-subtext0); line-height: 1.35; padding: 4px 0 6px; }
+.wsm-buttons { display: flex; justify-content: flex-end; gap: 6px; padding-top: 10px; }
+.wsm-danger:hover, .wsm-danger:focus-visible { color: var(--tp-text); background: var(--tp-close-red); }
+/* New: the box above the windows' is in their boxes' column. */
+.wsm-check { display: flex; align-items: flex-start; gap: 8px; padding: 5px 4px; cursor: pointer; }
+.wsm-check input { margin-top: 2px; }
+.wsm-check-all { color: var(--tp-subtext0); border-bottom: 1px solid var(--tp-surface0); }
+.wsm-windows { overflow-y: auto; max-height: 240px; }
+.wsm-windows .wsm-check:hover { background: var(--tp-row-hover); }
+.wsm-window { min-width: 0; flex: 1; }
+.wsm-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.wsm-tab {
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -137,36 +221,23 @@
   background: var(--tp-surface0);
   color: var(--tp-subtext0);
 }
-.restore-dialog-tab.active { color: var(--tp-text); background: var(--tp-surface1); }
-.restore-dialog-meta { color: var(--tp-overlay0); font-size: 11px; padding-top: 3px; }
-.restore-dialog-buttons { display: flex; justify-content: flex-end; padding-top: 10px; }
-.restore-dialog-ok {
+.wsm-name-row { padding-top: 10px; }
+.wsm-name-input {
+  width: 100%;
+  box-sizing: border-box;
   background: var(--tp-surface0);
   border: 1px solid var(--tp-surface1);
   border-radius: 4px;
   color: var(--tp-text);
-  padding: 3px 18px;
-  cursor: pointer;
-}
-.restore-dialog-ok:hover, .restore-dialog-ok:focus-visible { background: var(--tp-surface1); }
-.restore-dialog-choices { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; }
-.restore-dialog-choice { display: flex; align-items: center; gap: 12px; }
-.restore-dialog-button {
-  min-width: 190px;
-  text-align: left;
-  background: var(--tp-surface0);
-  border: 1px solid var(--tp-surface1);
-  border-radius: 4px;
-  color: var(--tp-text);
-  padding: 5px 12px;
+  padding: 4px 6px;
   font-family: inherit;
   font-size: 12px;
-  cursor: pointer;
-  align-self: flex-start;
+  outline: none;
 }
-.restore-dialog-button:hover, .restore-dialog-button:focus-visible { background: var(--tp-surface1); }
-.restore-dialog-clear { display: flex; align-items: center; gap: 5px; color: var(--tp-subtext0); cursor: pointer; }
-.restore-dialog-clear input { margin: 0; accent-color: var(--tp-blue); }
+.wsm-name-input:focus { border-color: var(--tp-blue); }
+.wsm-hint { color: var(--tp-overlay0); font-size: 11px; padding-top: 3px; min-height: 13px; }
+.wsm-error .wsm-name-input { border-color: var(--tp-red); }
+.wsm-error .wsm-hint { color: var(--tp-red); }
 
 /* Preset name box and dropdown entries */
 .preset-name-box {

@@ -10,6 +10,7 @@
 import { withBrowserArgs } from './audio/policy';
 import { invoke } from './invoke';
 import type { PhysicalSize, Window } from '@tauri-apps/api/window';
+import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { frameQuery, systemFrame, systemFrameOn } from './frame';
 
 interface WindowLaunch {
@@ -42,6 +43,15 @@ export function windowSize(win: Pick<Window, 'innerSize'>): Promise<PhysicalSize
  */
 export function setWindowSize(width: number, height: number): Promise<void> {
   return invoke('window_set_inner_size', { width, height });
+}
+
+/**
+ * Brings window `label` of the app to the front (a window set loaded again: its window still open).
+ * Never in a self-test run, which takes the focus from nothing.
+ */
+export async function focusWindow(label: string): Promise<void> {
+  if (launch.selfTest !== null) return;
+  await (await WebviewWindow.getByLabel(label))?.setFocus();
 }
 
 /** `options` for a new window, as this run makes them. */

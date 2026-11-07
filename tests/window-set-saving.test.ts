@@ -1,0 +1,154 @@
+// @vitest-environment node
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+/** What window_set_put_window answers: false once the set is gone. */
+let setThere = true;
+const invoke = vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => {
+  if (cmd === 'window_is_maximized') return false;
+  calls.push({ cmd, args });
+  if (cmd === 'run_id') return 7;
+  if (cmd === 'window_set_put_window') return setThere;
+  return undefined;
+});
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
+/** The listeners of each event, to tell this window what another one said. */
+const listeners = new Map<string, (e: { payload: unknown }) => void>();
+vi.mock('@tauri-apps/api/event', () => ({
+  emit: vi.fn(async () => {}),
+  emitTo: vi.fn(async () => {}),
+  listen: vi.fn(async (name: string, fn: (e: { payload: unknown }) => void) => { listeners.set(name, fn); return () => {}; }),
+}));
+const logical = (a: number, b: number) => ({ toLogical: () => ({ x: a, y: b, width: a, height: b }) });
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({
+    label: 'w1',
+    onCloseRequested: async () => () => {},
+    scaleFactor: async () => 1,
+    outerPosition: async () => logical(0, 0),
+    innerSize: async () => logical(800, 600),
+  }),
+  availableMonitors: async () => [],
+  LogicalPosition: class {},
+  LogicalSize: class {},
+}));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: class {}, getCurrentWebviewWindow: () => ({ label: 'w1' }) }));
+
+import { emitTo } from '@tauri-apps/api/event';
+import { WindowSession } from '../src/window-session';
+import { listenForRollCalls } from '../src/window-sets';
+import type { TabManager } from '../src/tab-manager';
+
+/** A window's tabs: `title` is its first tab's label (a change of layout); `history` what its panes hold. */
+function window() {
+  const t = {
+    tabCount: 1,
+    title: 'one',
+    history: { p1: 'history' } as Record<string, string> | null,
+    captureTabs: () => ({ tabs: [{ shellName: 'cmd', title: t.title, focusedPane: null, root: { type: 'pane', id: 'p1', shell: null, startCwd: null, cwd: null, command: null } }], activeTab: 0 }),
+    collectScrollback: vi.fn((_changedOnly: boolean) => t.history),
+    endSessions: () => {},
+  };
+  return t;
+}
+
+const puts = () => calls.filter((c) => c.cmd === 'window_set_put_window').map((c) => c.args);
+const sessionFiles = () => calls.filter((c) => c.cmd === 'write_config' && c.args.path === 'session/w-id.json').map((c) => JSON.parse(c.args.data as string));
+const tick = () => vi.advanceTimersByTimeAsync(2000);
+
+describe('saving a window of a window set, and a free one', () => {
+  let t: ReturnType<typeof window>;
+  let session: WindowSession;
+
+  beforeEach(async () => {
+    calls.length = 0;
+    listeners.clear();
+    setThere = true;
+    vi.useFakeTimers();
+    t = window();
+    session = new WindowSession(t as unknown as TabManager, 'w-id');
+    session.start();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('a free window saves its whole layout to its last state, and nothing to a set', async () => {
+    await tick();
+    expect(sessionFiles()).toHaveLength(1);
+    expect(sessionFiles()[0]).toMatchObject({ id: 'w-id', runId: 7, tabs: [{ title: 'one' }] });
+    expect('set' in sessionFiles()[0]).toBe(false);
+    expect(puts()).toEqual([]);
+  });
+
+  it('joining a set writes the whole window to it at once, its history in the last state too', async () => {
+    listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1', other: 'm2' } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts()).toEqual([{ name: 'dev', window: { member: 'm1', layout: expect.objectContaining({ id: 'm1', tabs: [expect.objectContaining({ title: 'one' })] }), scrollback: { p1: 'history' } } }]);
+    expect(t.collectScrollback).toHaveBeenCalledWith(false);
+    expect(calls.some((c) => c.cmd === 'write_config' && c.args.path === 'session/w-id.scrollback.json')).toBe(true);
+    expect(session.membership).toEqual({ name: 'dev', member: 'm1' });
+    // Its last state says it is the set's window.
+    await tick();
+    expect(sessionFiles()[sessionFiles().length - 1]).toMatchObject({ set: { name: 'dev', member: 'm1' } });
+  });
+
+  it("with Auto-update on, each change goes to the set's file; off, only to its last state", async () => {
+    listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
+    await tick();
+    calls.length = 0;
+    t.title = 'two';
+    await tick();
+    expect(puts()).toEqual([{ name: 'dev', window: { member: 'm1', layout: expect.objectContaining({ tabs: [expect.objectContaining({ title: 'two' })] }) } }]);
+
+    listeners.get('window-set-changed')!({ payload: { name: 'dev', autoUpdate: false } });
+    await tick();
+    calls.length = 0;
+    t.title = 'three';
+    await tick();
+    expect(puts()).toEqual([]);
+    expect(sessionFiles()).toHaveLength(1);
+    // Update writes it all, history too.
+    listeners.get('window-set-update')!({ payload: { name: 'dev' } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts()).toEqual([{ name: 'dev', window: expect.objectContaining({ member: 'm1', scrollback: { p1: 'history' } }) }]);
+  });
+
+  it("another set's update or change is not this window's", async () => {
+    listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
+    await tick();
+    calls.length = 0;
+    listeners.get('window-set-update')!({ payload: { name: 'other' } });
+    listeners.get('window-set-changed')!({ payload: { name: 'other', deleted: true } });
+    await tick();
+    expect(puts()).toEqual([]);
+    expect(session.membership).toEqual({ name: 'dev', member: 'm1' });
+  });
+
+  it('its set deleted, it is a free window, and its last state says so', async () => {
+    listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
+    await tick();
+    listeners.get('window-set-changed')!({ payload: { name: 'dev', deleted: true } });
+    calls.length = 0;
+    await tick();
+    expect(session.membership).toBeNull();
+    expect('set' in sessionFiles()[0]).toBe(false);
+    expect(puts()).toEqual([]);
+  });
+
+  it('its set gone from the folder (deleted by hand), it is a free window at its next write', async () => {
+    listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
+    await tick();
+    setThere = false;
+    t.title = 'two';
+    await tick();
+    expect(session.membership).toBeNull();
+  });
+
+  it('answers a roll call with its set and its tabs', async () => {
+    listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
+    await tick();
+    await listenForRollCalls();
+    listeners.get('window-set-roll-call')!({ payload: { replyTo: 'main', nonce: 'n1' } });
+    expect(vi.mocked(emitTo)).toHaveBeenCalledWith('main', 'window-set-here', expect.objectContaining({ nonce: 'n1', set: { name: 'dev', member: 'm1' }, titles: ['one'] }));
+  });
+});

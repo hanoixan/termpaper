@@ -13,6 +13,8 @@ const invoke = vi.fn((cmd: string, args?: { path?: string }) => {
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: { path?: string }) => invoke(cmd, args) }));
 
 const closeHandlers: (() => Promise<void>)[] = [];
+// The window set events it listens for (window-session.ts listenForSets).
+vi.mock('@tauri-apps/api/event', () => ({ emit: async () => {}, emitTo: async () => {}, listen: async () => () => {} }));
 const logical = (a: number, b: number) => ({ toLogical: () => ({ x: a, y: b, width: a, height: b }) });
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({

@@ -16,10 +16,10 @@
 import type { IBuffer, IMarker } from '@xterm/xterm';
 
 /** A longer line is not kept (a paste, not a command). */
-export const MAX_COMMAND_CHARS = 4096;
+const MAX_COMMAND_CHARS = 4096;
 
 /** What the tracker reads of a pane's terminal (xterm's Terminal, or @xterm/headless's in tests). */
-export interface CommandTerminal {
+interface CommandTerminal {
   readonly buffer: { readonly active: IBuffer };
   registerMarker(cursorYOffset?: number): IMarker | undefined;
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };

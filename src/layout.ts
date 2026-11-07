@@ -227,13 +227,13 @@ export function runIdOf(raw: unknown): number {
 }
 
 /**
- * The saved windows to keep at start. Only the windows of the newest run (the
- * last time the app ran) are judged: if they all closed, the app quit, and
- * those closed within CLOSED_TOGETHER_MS of the last one went with it; if any
- * did not (a crash, or killed), the ones still open come back and the ones
- * closed while the app ran on do not. Windows of earlier runs were kept by
- * the user (the start dialog's "New", or a restore that built no tab) and
- * stay as they are.
+ * The saved windows to keep at start: the last state, the windows of the
+ * newest run (the last time the app ran). If they all closed, the app quit,
+ * and those closed within CLOSED_TOGETHER_MS of the last one went with it; if
+ * any did not (a crash, or killed), the ones still open come back and the
+ * ones closed while the app ran on do not. Windows of earlier runs (the run
+ * after them started with a new window, or a window set, instead) are not the
+ * last state, and go.
  */
 export function keptAtStart<T>(saved: T[], of: (w: T) => { runId: number; closedAt: number | null }): { keep: T[]; drop: T[] } {
   const newestRun = Math.max(0, ...saved.map((w) => of(w).runId));
@@ -245,8 +245,8 @@ export function keptAtStart<T>(saved: T[], of: (w: T) => { runId: number; closed
   const drop: T[] = [];
   for (const w of saved) {
     const { runId, closedAt } = of(w);
-    const kept = runId !== newestRun
-      || (crashed ? closedAt === null : closedAt !== null && closedAt >= lastClosed - CLOSED_TOGETHER_MS);
+    const kept = runId === newestRun
+      && (crashed ? closedAt === null : closedAt !== null && closedAt >= lastClosed - CLOSED_TOGETHER_MS);
     (kept ? keep : drop).push(w);
   }
   return { keep, drop };

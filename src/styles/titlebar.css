@@ -90,7 +90,7 @@
 #titlebar-new-tab:hover, #titlebar-new-window:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
 #titlebar-new-tab.tab-focused, #titlebar-new-window.tab-focused { outline: 2px dotted var(--tp-chrome-focus); outline-offset: -2px; }
 
-#titlebar-settings {
+#titlebar-window-sets, #titlebar-settings {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -104,8 +104,10 @@
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
 }
-#titlebar-settings:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
-#titlebar-settings svg { width: 16px; height: 16px; }
+#titlebar-window-sets:hover, #titlebar-settings:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
+#titlebar-window-sets svg, #titlebar-settings svg { width: 16px; height: 16px; }
+/* The window sets button, just left of the gear. */
+#titlebar-window-sets { margin-right: 2px; }
 /* The settings button sits one window button's width left of the window buttons; the gap drags the window. */
 #titlebar-settings-gap { flex: none; width: var(--tp-window-button-width); height: 100%; }
 

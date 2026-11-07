@@ -11,6 +11,8 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
 
 let closeHandlers: (() => Promise<void>)[] = [];
+// The window set events it listens for (window-session.ts listenForSets).
+vi.mock('@tauri-apps/api/event', () => ({ emit: async () => {}, emitTo: async () => {}, listen: async () => () => {} }));
 const logical = (a: number, b: number) => ({ toLogical: () => ({ x: a, y: b, width: a, height: b }) });
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({

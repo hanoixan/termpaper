@@ -1,10 +1,10 @@
 import { invoke } from './invoke';
 import { isDoubleClickOnDragRegion } from './drag-region';
-import { emit, listen } from '@tauri-apps/api/event';
+import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
-import { listShells } from './shell-picker';
+import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial, setWindowOpacitySupported } from './settings';
 import { setPrimarySelection } from './primary-selection';
 import { applyTerminalPadding, fontStack, paneFontSize } from './terminal';
@@ -16,6 +16,9 @@ import {
   openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, templateExists,
 } from './window-session';
 import { promptPresetName, renderSavedItems } from './preset-ui';
+import { runLaunchWindow } from './launch-popup';
+import { WindowSetManager } from './window-set-manager';
+import { createWindowSet, deleteWindowSet, listenForRollCalls, listWindowSets, rollCall, setAutoUpdate } from './window-sets';
 import { dropOldCarries } from './old-carries';
 import { configureWindows } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
@@ -362,12 +365,38 @@ async function main() {
     })().catch(warnWith('preset', 'Could not save a preset:'));
   };
 
-  // settings.json, presets/ or templates/ changed on disk: by hand, or from another window.
+  // The window set manager (window-set-manager.ts), opened by the title bar's button beside the gear: its
+  // press takes no keyboard, as the gear's does not.
+  let windowSession: WindowSession | null = null;
+  const setsButton = document.getElementById('titlebar-window-sets');
+  const setManager = new WindowSetManager({
+    list: listWindowSets,
+    currentSet: () => windowSession?.membership?.name ?? null,
+    windows: rollCall,
+    thisWindow: win.label,
+    create: async (name, labels) => {
+      await createWindowSet(name);
+      // Each window chosen joins it, and writes itself into its file.
+      const members = Object.fromEntries(labels.map((label) => [label, crypto.randomUUID()]));
+      await Promise.all(labels.map((label) => emitTo(label, 'window-set-join', { name, members })));
+    },
+    update: (name) => emit('window-set-update', { name }),
+    setAutoUpdate,
+    remove: deleteWindowSet,
+    load: async (name) => { await windowSession?.loadSet(name, false); },
+  });
+  setsButton?.addEventListener('mousedown', (e) => e.preventDefault());
+  setsButton?.addEventListener('click', () => setManager.toggle());
+
+  // settings.json, presets/, templates/ or window-sets/ changed on disk: by hand, or from another window.
   await listen<{ kind: string }>('config-changed', (event) => {
     if (event.payload.kind === 'settings') reloadSettings().catch(warnWith('settings', 'Could not read the settings again:'));
     else if (event.payload.kind === 'presets') refreshPresets().catch(warnWith('preset', 'Could not list the presets:'));
     else if (event.payload.kind === 'templates') refreshTemplates().catch(warnWith('template', 'Could not list the templates:'));
+    else if (event.payload.kind === 'window-sets') setManager.refresh().catch(warnWith('window-set', 'Could not list the window sets:'));
   });
+  // Every window answers the others' roll calls (window-sets.ts), from its start.
+  await listenForRollCalls().catch(warnWith('window-set', 'Could not listen for roll calls:'));
 
   if (newTabBtn && newWindowBtn && dropdown) {
     for (const shell of await listShells()) {
@@ -453,9 +482,8 @@ async function main() {
     tabManager.hideExternalDropPlaceholder();
   });
 
-  // Tab-drop events from other windows (cross-window tab merging)
-  // This window's session, once made below: a dropped tab makes a termpaper -w window a saved one.
-  let windowSession: WindowSession | null = null;
+  // Tab-drop events from other windows (cross-window tab merging). This window's session (windowSession,
+  // made below): a dropped tab makes a termpaper -w window a saved one.
   const takeDroppedTab = async ({ token, screenX, screenY, sourceLabel }: { token: string; screenX: number; screenY: number; sourceLabel: string }) => {
     // Don't adopt our own drop
     if (sourceLabel === win.label) return;
@@ -503,8 +531,9 @@ async function main() {
 
   // What this window opens with: a torn-off tab (claim), a `termpaper -w`/`-W`
   // request (spawn), a shell from [+] or a second instance (shell), a saved
-  // window at app start (restore), a preset (preset), a tab template
-  // (template), or, for the first window, the last session or a new tab.
+  // window at app start (restore), a window set's window (set, member), a
+  // preset (preset), a tab template (template), or, for the first window, the
+  // launch window's choice or a new tab.
   const params = new URLSearchParams(window.location.search);
   const claimToken = params.get('claim');
   // A termpaper -w/-W window: its request, run on the page's first load only (src/spawn-token.ts).
@@ -512,6 +541,8 @@ async function main() {
   const spawnToken = spawnTokenToRun(params.get('spawn'), pageStorage());
   const shellParam = params.get('shell');
   const restoreId = params.get('restore');
+  const setName = params.get('set');
+  const setMember = params.get('member');
   const presetName = params.get('preset');
   const templateName = params.get('template');
   // A fresh id until a saved window is restored into this one.
@@ -536,34 +567,31 @@ async function main() {
       opened = true;
     } else if (restoreId) {
       opened = await session.restoreOwn(restoreId);
+    } else if (setName && setMember) {
+      opened = await session.restoreSetWindow(setName, setMember);
     } else if (presetName) {
       opened = await restorePreset(presetName, tabManager);
     } else if (templateName) {
       opened = await openTemplateTab(templateName, tabManager);
     } else if (win.label === 'main') {
-      // Only the app's first window restores; a --shell launch asks for a fresh one.
+      // Only the app's first window shows the launch window; a --shell launch asks for a fresh one. In
+      // the app suite it opens with a tab (its scenes open the launch window themselves).
       const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
       if (launchArgs.shell) {
         await tabManager.createTab(launchArgs.shell, launchArgs.shell);
         opened = true;
-      } else if (getSettings().showLaunchWindow) {
-        const result = await session.restoreAll();
-        if (result === 'cancelled') {
-          // Cancel at start quits, leaving the saved windows as they were.
-          await win.destroy();
-          return;
-        }
-        opened = result === 'restored';
-      } else {
-        await WindowSession.discardAll();
+      } else if (getSettings().showLaunchWindow && !appSuite) {
+        opened = await runLaunchWindow(session, tabManager);
       }
     }
   } catch (e) {
     log.warn('startup', 'Could not open the saved layout:', e);
   }
   if (!opened && tabManager.tabCount === 0) {
+    // Its shell (none: Settings' Default shell, by its name).
     const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
-    await tabManager.createTab(launchArgs.shell, launchArgs.shell ?? 'Terminal');
+    const name = launchArgs.shell ?? defaultShellOf(await listShells(), getSettings().defaultShell)?.name ?? 'Terminal';
+    await tabManager.createTab(launchArgs.shell, name);
   }
   // A window opened for a termpaper -w/-W request is not kept for the next start.
   session.start({ persist: !spawnWindow });
