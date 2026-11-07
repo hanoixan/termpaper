@@ -271,7 +271,10 @@ pub fn apply(webview: &tauri::Webview) {
         let label = webview.label().to_string();
         if let Err(e) = webview.with_webview(|platform| {
             linux::guard(&platform.inner());
-            crate::scrollbar::hold_band_presses(&platform.inner());
+            // The system's frame has its border outside the page: no band in it to hold presses from.
+            if !crate::frame::system() {
+                crate::scrollbar::hold_band_presses(&platform.inner());
+            }
         }) {
             crate::applog::log(&format!(
                 "window {label}: the engine's keys and menu were not turned off: {e}"

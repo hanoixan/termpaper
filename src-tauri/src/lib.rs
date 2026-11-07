@@ -24,6 +24,7 @@ mod echo_strip;
 pub mod engine;
 pub mod file_dialog;
 mod flow;
+pub mod frame;
 mod frontend_log;
 mod image;
 mod input;
@@ -287,7 +288,99 @@ struct WindowPlatform {
     chrome: serde_json::Value,
     /// The corner radius the page rounds the window by, in CSS px: the Linux desktop's where its
     /// transparent corners show, else 0 (the system rounds them, or they are square; `chrome::page_radius`).
+    /// None in the system's frame: the window manager rounds a decorated window.
     window_radius: f64,
+    /// The run's window frame and the room it leaves the tab strip (`frame::metrics`; again, after a
+    /// resize, `window_frame`).
+    frame: frame::Metrics,
+    /// Windows 11 22H2 and later in the system's frame: the frame can have Mica under the strip
+    /// (`window_set_mica`).
+    mica: bool,
+}
+
+/// Windows 11 22H2 (build 22621) and later, which have DWM's system backdrops (Mica).
+#[cfg(windows)]
+fn has_backdrops() -> bool {
+    #[repr(C)]
+    struct OsVersion {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        service_pack: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(info: *mut OsVersion) -> i32;
+    }
+    let mut info = OsVersion {
+        size: std::mem::size_of::<OsVersion>() as u32,
+        major: 0,
+        minor: 0,
+        build: 0,
+        platform: 0,
+        service_pack: [0; 128],
+    };
+    unsafe { RtlGetVersion(&mut info) == 0 && info.build >= 22621 }
+}
+
+/// The panes' scroll bar metrics, with no resize band in the system's frame: the window's border is
+/// outside its client area there (Windows' top band is in the tab strip, away from the panes).
+fn scrollbar_metrics(window: &tauri::WebviewWindow) -> scrollbar::Metrics {
+    let metrics = scrollbar::metrics(window);
+    if frame::system() {
+        scrollbar::Metrics {
+            inset: 0.0,
+            inset_per_scale: None,
+            ..metrics
+        }
+    } else {
+        metrics
+    }
+}
+
+/// The room the window's frame leaves the tab strip now: asked again after a resize (macOS full screen,
+/// Windows' maximize and DPI). Sync: it runs on the main thread, where AppKit and Win32 are.
+#[tauri::command]
+fn window_frame(window: tauri::WebviewWindow) -> frame::Metrics {
+    frame::metrics(&window)
+}
+
+/// Windows, in the system's frame: Mica under the strip, or the frame's colour (Settings > Mica backdrop).
+#[tauri::command]
+fn window_set_mica(window: tauri::WebviewWindow, on: bool) {
+    frame::set_mica(&window, on);
+}
+
+/// macOS: what a double click on a window's title bar does, as System Settings has it
+/// (`AppleActionOnDoubleClick`: "Maximize", "Fill", "Minimize" or "None"); absent, macOS's default
+/// (Maximize). None elsewhere.
+#[tauri::command]
+fn title_bar_double_click() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::msg_send;
+        use objc2::runtime::AnyObject;
+        use objc2_foundation::NSString;
+        unsafe {
+            let defaults: *mut AnyObject =
+                msg_send![objc2::class!(NSUserDefaults), standardUserDefaults];
+            let key = NSString::from_str("AppleActionOnDoubleClick");
+            let value: *mut AnyObject = msg_send![defaults, stringForKey: &*key];
+            if value.is_null() {
+                return None;
+            }
+            let text: *const std::ffi::c_char = msg_send![value, UTF8String];
+            (!text.is_null()).then(|| {
+                std::ffi::CStr::from_ptr(text)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 /// Whether `name` is set to 1 in the app's environment.
@@ -308,11 +401,13 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
         WindowPlatform {
             window_opacity,
             primary_selection: true,
-            scrollbar: scrollbar::metrics(&window),
+            scrollbar: scrollbar_metrics(&window),
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
             chrome: chrome::colours(&window).payload(),
-            window_radius: chrome::page_radius(window_opacity),
+            window_radius: chrome::page_radius(window_opacity && !frame::system()),
+            frame: frame::metrics(&window),
+            mica: false,
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -320,11 +415,16 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
         WindowPlatform {
             window_opacity: true,
             primary_selection: false,
-            scrollbar: scrollbar::metrics(&window),
+            scrollbar: scrollbar_metrics(&window),
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
             chrome: chrome::colours(&window).payload(),
             window_radius: chrome::page_radius(false),
+            frame: frame::metrics(&window),
+            #[cfg(windows)]
+            mica: frame::system() && has_backdrops(),
+            #[cfg(not(windows))]
+            mica: false,
         }
     }
 }
@@ -729,10 +829,11 @@ fn list_shells() -> Vec<serde_json::Value> {
 /// Rounds the window's corners as the platform's own windows are (src-tauri/src/chrome.rs). Windows 11:
 /// DWM's rounding, which squares them while the window is maximized; Windows 10 has no such preference
 /// (the call fails) and its corners stay square. macOS: AppKit's window radius (`chrome::round_corners`),
-/// on the main thread. Linux: the page rounds itself (src/chrome.ts).
+/// on the main thread; in the system's frame a titled window, which AppKit rounds itself. Linux: the page
+/// rounds itself (src/chrome.ts).
 pub(crate) fn apply_rounded_corners(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "macos")]
-    {
+    if !frame::system() {
         let rounded = window.clone();
         let _ = window.run_on_main_thread(move || chrome::round_corners(&rounded, true));
     }
@@ -1038,7 +1139,8 @@ fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
         .find(|w| w.label == "main")
         .cloned()
         .ok_or("tauri.conf.json has no main window")?;
-    let mut main = tauri::WebviewWindowBuilder::from_config(app, &config)?.focused(focus);
+    let mut main =
+        frame::configure(tauri::WebviewWindowBuilder::from_config(app, &config)?.focused(focus));
     if let Some(profile) = self_test::profile() {
         main = main.data_directory(self_test::webview_dir(profile));
     }
@@ -1049,6 +1151,7 @@ fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
         }
     }
     let window = main.build()?;
+    frame::after_build(&window);
     apply_rounded_corners(&window);
     Ok(())
 }
@@ -1068,7 +1171,7 @@ fn becomes_ordinary(app: &tauri::AppHandle) -> bool {
 }
 
 /// Opens a window of the app at `url`: at `place` (logical; else the default size), focused if
-/// `focus`, its WebView2 data in the run's profile when it has one.
+/// `focus`, its WebView2 data in the run's profile when it has one, in the run's frame (`frame`).
 pub(crate) fn open_window(
     app: &tauri::AppHandle,
     label: &str,
@@ -1077,7 +1180,7 @@ pub(crate) fn open_window(
     focus: bool,
 ) -> tauri::Result<tauri::WebviewWindow> {
     let (width, height) = place.map_or(spawn::app::DEFAULT_SIZE, |r| (r.width, r.height));
-    let mut builder =
+    let mut builder = frame::configure(
         tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))
             .title("Termpaper")
             .inner_size(width, height)
@@ -1086,7 +1189,8 @@ pub(crate) fn open_window(
             .shadow(false)
             .disable_drag_drop_handler()
             .additional_browser_args(audio::BROWSER_ARGS)
-            .focused(focus);
+            .focused(focus),
+    );
     if let Some(r) = place {
         builder = builder.position(r.x, r.y);
     }
@@ -1094,6 +1198,7 @@ pub(crate) fn open_window(
         builder = builder.data_directory(self_test::webview_dir(profile));
     }
     let win = builder.build()?;
+    frame::after_build(&win);
     apply_rounded_corners(&win);
     if focus {
         let _ = win.set_focus();
@@ -1132,6 +1237,7 @@ fn harness_commands() -> (
         self_test::selftest_activations,
         self_test::selftest_engine,
         self_test::selftest_snapshot,
+        self_test::selftest_frame_hits,
     ]
 }
 
@@ -1148,6 +1254,9 @@ fn app_commands() -> (
         window_is_maximized,
         window_set_maximized,
         window_corners_square,
+        window_frame,
+        window_set_mica,
+        title_bar_double_click,
         create_session,
         start_session_output,
         ack_pty_output,
@@ -1409,11 +1518,14 @@ pub fn run() {
             }
             // macOS: its corners square while it is full screen, round otherwise
             // (`mac_zoom::square`), followed at each resize, whatever made it.
+            // In the system's frame AppKit rounds the titled window itself.
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::Resized(_) = event {
                 use tauri::Manager;
                 if let Some(webview) = window.get_webview_window(window.label()) {
-                    chrome::round_corners(&webview, !mac_zoom::square(&webview));
+                    if !frame::system() {
+                        chrome::round_corners(&webview, !mac_zoom::square(&webview));
+                    }
                     // Its shadow drawn again for its new size, once the resize has settled.
                     chrome::refresh_shadow_when_settled(&webview);
                 }
@@ -1521,6 +1633,8 @@ pub fn run() {
             }
             // The main window (tauri.conf.json, create: false), built here so a --self-test run shows it
             // without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
+            // The window frame (Settings > Window frame) for every window of this run.
+            frame::init(app.handle());
             if !app.state::<LaunchArgs>().0.spawn_server {
                 open_main_window(app.handle())?;
             }

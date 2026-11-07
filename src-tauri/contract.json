@@ -56,6 +56,9 @@
       "window_is_maximized",
       "window_set_maximized",
       "window_corners_square",
+      "window_frame",
+      "window_set_mica",
+      "title_bar_double_click",
       "create_session",
       "start_session_output",
       "ack_pty_output",
@@ -107,7 +110,8 @@
       "selftest_env",
       "selftest_activations",
       "selftest_engine",
-      "selftest_snapshot"
+      "selftest_snapshot",
+      "selftest_frame_hits"
     ]
   }
 }
