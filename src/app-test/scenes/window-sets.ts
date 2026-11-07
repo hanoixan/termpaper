@@ -84,7 +84,9 @@ export async function launchButtons(_ctx: Ctx): Promise<SceneResult> {
   const shells = await evalIn<string[]>(label, "[...document.querySelectorAll('.launch-shells button')].map((b) => b.textContent)");
   const sorted = [...shells].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
   c.ok(shells.length > 0 && JSON.stringify(shells) === JSON.stringify(sorted), `the shells are not by name: ${JSON.stringify(shells)}`);
-  c.ok(await evalIn<boolean>(label, "document.activeElement?.classList.contains('launch-default') === true"), 'the Default shell\'s button has no keyboard');
+  // Restore Last State has the keyboard when there is a last state (the run's own windows are one), else the Default shell's button.
+  const keyboard = "(() => { const last = document.querySelector('.launch-last'); const a = document.activeElement; return last.disabled ? a.classList.contains('launch-default') : a === last; })()";
+  c.ok(await evalIn<boolean>(label, keyboard), 'the keyboard is not on Restore Last State (or, with no last state, the Default shell\'s button)');
   const parts = await evalIn<string[]>(label, "[...document.querySelectorAll('.launch-label, .launch-load, .launch-last, .launch-show')].map((e) => e.textContent)");
   c.ok(JSON.stringify(parts) === JSON.stringify(['New Window', 'Window Sets', 'Load...', 'Restore Last State', 'Show this window at start']), `the launch window has ${JSON.stringify(parts)}`);
   c.ok(await evalIn<boolean>(label, "document.querySelector('.launch-show input').checked"), 'Show this window at start is not checked');
@@ -200,6 +202,8 @@ export async function windowSetLoad(ctx: Ctx): Promise<SceneResult> {
     }, 'two windows of the set', 20000, 200));
     if (!first) return c.result();
     const one = [...first].find(([, member]) => member === 'm1')![0];
+    // In the app's register before its page is up: its page, then.
+    for (const label of first.keys()) await probeIn(label);
     const w = new Win(one);
     await c.step('its history comes back above the new prompt', () => w.waitForBuffer(0, /FROM-SET-ONE[\s\S]*restored/, 15000));
     await c.step('and its last command is typed at the prompt, not run', async () => {
@@ -217,7 +221,10 @@ export async function windowSetLoad(ctx: Ctx): Promise<SceneResult> {
     await load();
     await c.step('a window of it closed since comes back', () => until(async () => [...(await membersOf(name)).values()].sort().join() === 'm1,m2', 'm1 again', 20000, 200));
     const back = [...(await membersOf(name))].find(([, m]) => m === 'm1')?.[0];
-    if (back) await c.step('with its history', () => new Win(back).waitForBuffer(0, /FROM-SET-ONE/, 15000));
+    if (back) await c.step('with its history', async () => {
+      await probeIn(back);
+      await new Win(back).waitForBuffer(0, /FROM-SET-ONE/, 15000);
+    });
   } finally {
     closeManager();
     await dropSet(name);
