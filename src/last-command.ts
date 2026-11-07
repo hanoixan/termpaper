@@ -2,12 +2,14 @@
  * A pane's last command: what was at the shell's prompt when Enter sent it. It is saved with the pane
  * (layout.ts `lastCommand`), and a restore types it at the pane's first prompt, never with Enter.
  *
- * The command starts where the shell said its prompt ended (OSC 133;B, FinalTerm's mark, which the shell
- * integrations of PowerShell, fish, zsh and bash send), else where the cursor was at the line's first key.
- * At Enter it is the text from there to the end of its logical line (wrapped rows joined), so a line
- * edited, completed or taken from the history is read as the shell shows it. A line with no known start
- * (Enter its first key: a command a restore typed) is the cursor's line with the prompt cut at its first
- * `>`, `$`, `#` or `%`.
+ * It is only ever what the screen shows of the input line at Enter, never what was typed or pasted: a line
+ * the shell did not echo (a password prompt, echo off) is never recorded. With the shell's marks (OSC
+ * 133;B, FinalTerm's, which the shell integrations of PowerShell, fish, zsh and bash send) it is the text
+ * from where the prompt ended to the end of its logical line (wrapped rows joined); without them, the
+ * echoed text from where the cursor was at the line's first key to the cursor. A line edited, completed
+ * or taken from the history is read as the shell shows it. A line with no known start (Enter its first
+ * key) is not recorded, nor one whose prompt asks for a password, a passphrase, a PIN or a token, nor one
+ * shown masked (`****`). Control characters are never part of it.
  *
  * Nothing is recorded in the alternate screen (a full-screen program's keys). Once the shell has sent a
  * mark, only a line begun at its prompt (a B since its last command's C) is: a program's own input line
@@ -25,11 +27,19 @@ interface CommandTerminal {
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
 }
 
-/** The prompt a line read with no known start is cut after: up to its first `>`, `$`, `#` or `%`. */
-const PROMPT = /^[^>$#%]*[>$#%]\s?/;
+/** A prompt that asks for a secret: the line after it is never recorded. */
+const SECRET_PROMPT = /pass(word|phrase)|\bPIN\b|token|secret/i;
 
-/** Control characters and CSI sequences: keys, not text, in what was typed with the Enter. */
-const NOT_TEXT = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.|[\x00-\x1f\x7f]/g;
+/** A line shown masked. */
+const MASKED = /^[*•●]+$/;
+
+/** C0 and C1 control characters: never part of a command saved or typed. */
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
+
+/** `text` with its control characters taken out: what may be typed at a prompt from any file. */
+export function withoutControls(text: string): string {
+  return text.replace(CONTROL, '');
+}
 
 /**
  * What the terminal sends of its own, not the user's keys: a reply to a query (the cursor's place, its
@@ -88,10 +98,8 @@ export class LastCommand {
       else if (!this.start) this.markStart(false);
       return;
     }
-    const typed = data.slice(0, enter).replace(NOT_TEXT, '');
-    // Typed with the Enter (a paste, a fast key): the shell has not echoed it yet.
-    if (!this.start && typed) this.markStart(false);
-    this.record(typed);
+    // Only what the screen shows now: text sent with the Enter, not yet echoed, is not read.
+    this.record();
     this.clearStart();
   }
 
@@ -105,12 +113,13 @@ export class LastCommand {
     this.clearStart();
   }
 
-  private record(typed: string): void {
-    if (this.marks && !(this.start?.fromMark && this.atPrompt)) return;
-    let text = (this.start && this.lineFrom(this.start)) ?? this.cursorLine().replace(PROMPT, '');
-    if (typed && !text.trimEnd().endsWith(typed)) text = text.trimEnd() + typed;
-    text = text.trim();
-    if (!text || text.length > MAX_COMMAND_CHARS || text === this.last) return;
+  private record(): void {
+    const start = this.start;
+    if (!start || (this.marks && !(start.fromMark && this.atPrompt))) return;
+    if (SECRET_PROMPT.test(this.promptBefore(start))) return;
+    const shown = start.fromMark ? this.lineFrom(start) : this.toCursor(start);
+    const text = shown === null ? '' : withoutControls(shown).trim();
+    if (!text || MASKED.test(text) || text.length > MAX_COMMAND_CHARS || text === this.last) return;
     this.last = text;
     this.changed();
   }
@@ -126,14 +135,24 @@ export class LastCommand {
     return text;
   }
 
-  /** The cursor's logical line, its wrapped rows joined. */
-  private cursorLine(): string {
+  /** The echoed text from `start` to the cursor; null if its row has left the buffer or the cursor is above it. */
+  private toCursor(start: LineStart): string | null {
+    const y = start.marker.line;
     const b = this.terminal.buffer.active;
-    let y = b.baseY + b.cursorY;
-    while (y > 0 && b.getLine(y)?.isWrapped) y--;
-    let text = b.getLine(y)?.translateToString(false) ?? '';
-    for (let row = y + 1; row < b.length && b.getLine(row)?.isWrapped; row++) text += b.getLine(row)!.translateToString(false);
-    return text.trimEnd();
+    const end = b.baseY + b.cursorY;
+    if (start.marker.isDisposed || y < 0 || y > end) return null;
+    let text = '';
+    for (let row = y; row <= end; row++) {
+      const line = b.getLine(row);
+      if (!line) return null;
+      text += line.translateToString(false, row === y ? start.x : 0, row === end ? b.cursorX : undefined);
+    }
+    return text;
+  }
+
+  /** The prompt the line follows: its row up to `start`. */
+  private promptBefore(start: LineStart): string {
+    return this.terminal.buffer.active.getLine(start.marker.line)?.translateToString(true, 0, start.x) ?? '';
   }
 
   private markStart(fromMark: boolean): void {

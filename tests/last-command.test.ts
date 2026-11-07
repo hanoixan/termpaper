@@ -76,10 +76,52 @@ describe("a pane's last command", () => {
     expect(last.command).toBe('dir');
   });
 
-  it('takes what was typed with the Enter, before the shell echoed it', async () => {
+  it('is never what was typed or pasted with the Enter, only what the screen shows', async () => {
     const { last } = await pane();
+    // A paste the shell has not echoed yet: the screen's line is empty.
     last.input('cls\r');
-    expect(last.command).toBe('cls');
+    expect(last.command).toBeNull();
+  });
+
+  it('is never a password pasted at an echo-off prompt, with its newline', async () => {
+    const { term, last } = await pane('');
+    await write(term, 'me@host password: ');
+    last.input('hunter2\r');
+    await write(term, '\r\n');
+    expect(last.command).toBeNull();
+    // Bracketed, the same.
+    await write(term, 'me@host password: ');
+    last.input('\x1b[200~hunter2\r\x1b[201~');
+    expect(last.command).toBeNull();
+  });
+
+  it('is never a line typed with echo off', async () => {
+    const { term, last } = await pane('Enter code: ');
+    for (const k of 's3cret') last.input(k);
+    last.input('\r');
+    await write(term, '\r\n');
+    expect(last.command).toBeNull();
+  });
+
+  it('is never a line after a prompt that asks for a secret, nor one shown masked', async () => {
+    const { term, last } = await pane('Passphrase for key: ');
+    await typeLine(term, last, 'abc');
+    expect(last.command).toBeNull();
+    await write(term, 'Enter value: ');
+    for (const k of 'abc') {
+      last.input(k);
+      await write(term, '*');
+    }
+    last.input('\r');
+    expect(last.command).toBeNull();
+  });
+
+  it('has no control characters', async () => {
+    const { term, last } = await pane();
+    last.input('e');
+    await write(term, 'echo \x1b[31mred\x1b[0m');
+    last.input('\r');
+    expect(last.command).toBe('echo red');
   });
 
   it('is not recorded in the alternate screen', async () => {
@@ -99,11 +141,11 @@ describe("a pane's last command", () => {
     expect(last.command).toBe('python3');
   });
 
-  it('a line with no known start (a command a restore typed) is read after the prompt', async () => {
+  it('a line with no known start (Enter its first key) is not recorded', async () => {
     const { term, last } = await pane();
     await write(term, 'make test');
     last.input('\r');
-    expect(last.command).toBe('make test');
+    expect(last.command).toBeNull();
   });
 
   it('a restore that types at the prompt starts the line there', async () => {
