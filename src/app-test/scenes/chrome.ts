@@ -12,6 +12,8 @@
  *   giving it the window would take it from the user).
  * - The setting recolours it at once, active or not, and holds against a platform change; System gives it
  *   back.
+ * - Where the platform's two colours are one (Windows without the accent on title bars, GTK), an inactive
+ *   window's text and icons dim, as the platforms' own inactive title bars do, still at 3:1.
  * - The page clips its corners exactly where window_platform gives a radius (Linux's desktops), never on
  *   Windows (DWM rounds Windows 11's; Windows 10's are square). With a radius (mocked where there is none)
  *   the clip is square while the window is maximized (mocked too: maximizing would activate the window).
@@ -103,6 +105,23 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
       c.ok(barColour() === '#202020', `inactive, the title bar is ${barColour()}, not the inactive colour`);
       setActive(true);
       c.ok(barColour() === '#0078d4', `active again, the title bar is ${barColour()}`);
+    });
+
+    await c.step('with one colour for both (Windows without the accent, GTK), an inactive window\'s text and icons dim', async () => {
+      await send({ active: '#202020', inactive: '#202020' });
+      setActive(true);
+      await until(() => barColour() === '#202020' || null, 'the title bar in #202020', 3000, 20);
+      const tabText = () => hexOf(getComputedStyle(document.querySelector('.titlebar-tab.active')!).color);
+      const icon = () => hexOf(getComputedStyle(document.getElementById('titlebar-new-tab')!).color);
+      const active = { text: tabText(), icon: icon(), reads: tabReads() };
+      setActive(false);
+      const inactive = { text: tabText(), icon: icon(), reads: tabReads() };
+      c.note(`active ${JSON.stringify(active)}, inactive ${JSON.stringify(inactive)}`);
+      c.ok(inactive.text !== active.text && inactive.reads < active.reads, `inactive, the active tab's text is ${inactive.text}, not dimmer than ${active.text}`);
+      c.ok(inactive.icon !== active.icon, `inactive, the buttons' icons are ${inactive.icon}, as active`);
+      c.ok(inactive.reads >= 3, `inactive, the active tab's text has ${inactive.reads.toFixed(2)}:1, under 3:1`);
+      setActive(true);
+      c.ok(tabText() === active.text, `active again, the tab's text is ${tabText()}, not ${active.text}`);
     });
 
     await c.step('the setting recolours it, holds against the platform, and System gives it back', async () => {

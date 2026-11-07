@@ -21,6 +21,22 @@ const TEXT_ON: [keyof ChromePalette, (keyof ChromePalette)[]][] = [
   ['textHover', ['tabHover']],
 ];
 
+describe('an inactive window\'s chrome', () => {
+  it.each(['#202020', '#f3f3f3', '#2c2c2c', '#dddad6', '#0078d4'])('dims its text and icons on a %s bar, still readable', (colour) => {
+    const on = chromePalette(colour);
+    const off = chromePalette(colour, false);
+    expect(off.bar).toBe(on.bar);
+    expect(off.tabActive).toBe(on.tabActive);
+    for (const [text, backs] of TEXT_ON) {
+      expect(off[text], text).not.toBe(on[text]);
+      for (const back of backs) {
+        expect(ratio(off[text], off[back])).toBeLessThan(ratio(on[text], on[back]));
+        expect(ratio(off[text], off[back])).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+});
+
 describe('the chrome\'s palette', () => {
   // Windows 11 dark and light, Windows 10 light, the default accent and a mid grey one, macOS dark and
   // light, KDE's (perfbox's) and Breeze Light's, GTK Adwaita's, and the extremes a user may pick.

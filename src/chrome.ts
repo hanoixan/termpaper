@@ -26,6 +26,11 @@ type Rgb = [number, number, number];
 export const MIN_TEXT_CONTRAST = 4.5;
 /** The least of a focus ring and the activity glyph: WCAG 2's for what is not text (1.4.11). */
 const MIN_MARK_CONTRAST = 3;
+/**
+ * How far an inactive window's text and icons move toward the bar: about Windows 11's dimming of an
+ * inactive caption's text (white to a mid grey on its dark title bar).
+ */
+const INACTIVE_DIM = 0.5;
 
 /** The platform's chrome colour until window_platform says (and where it cannot): Windows 11's dark title bar. */
 const FALLBACK = '#202020';
@@ -128,9 +133,15 @@ export interface ChromePalette {
  * white where white reads on the bar, as on Windows' dark and accent title bars, else black; a tab is
  * a little darker than the bar, the active tab lighter (the other way where the text would not read on
  * it), and every text and icon colour has MIN_TEXT_CONTRAST on what it is drawn on.
+ *
+ * For an inactive window (`active` false) the text and icons are dimmed, as the platforms dim an inactive
+ * title bar's title and buttons (Windows' inactive caption text, GTK's backdrop state, KDE's inactive
+ * title colour): moved INACTIVE_DIM of the way to the bar, but no further than MIN_MARK_CONTRAST. The
+ * bar is the platform's inactive colour already (often its active one: Windows' without the accent on
+ * title bars, GTK's), so the dimmed text is what shows the window is not the active one.
  * @internal Exported for its tests.
  */
-export function chromePalette(colour: string): ChromePalette {
+export function chromePalette(colour: string, active = true): ChromePalette {
   const bar = parseHex(colour) ?? parseHex(FALLBACK)!;
   const strong = contrast(WHITE, bar) >= MIN_TEXT_CONTRAST ? WHITE : BLACK;
   const dark = strong === WHITE;
@@ -146,9 +157,12 @@ export function chromePalette(colour: string): ChromePalette {
   const activityBright = reading(ACTIVITY_BRIGHT, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
   // A tab's text colour, but on the active tab too.
   const activityIdle = reading(textDim, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
+  // An inactive window's text and icons, dimmed toward the bar (still readable at MIN_MARK_CONTRAST).
+  const dim = (c: Rgb, on: Rgb[]) => (active ? c : reading(mix(c, bar, INACTIVE_DIM), c, MIN_MARK_CONTRAST, on));
   return {
     bar: toHex(bar), tab: toHex(tab), tabActive: toHex(tabActive), tabHover: toHex(tabHover), buttonHover: toHex(buttonHover),
-    text: toHex(text), textDim: toHex(textDim), textHover: toHex(textHover), focus: toHex(focus),
+    text: toHex(dim(text, [tabActive, tabHover, buttonHover, bar])), textDim: toHex(dim(textDim, [bar, tab])),
+    textHover: toHex(dim(textHover, [tabHover])), focus: toHex(focus),
     activityBright: toHex(activityBright), activityIdle: toHex(activityIdle),
   };
 }
@@ -240,7 +254,7 @@ const TOKENS: Record<keyof ChromePalette, string> = {
 
 /** Colour the chrome as `settings` have it: the `--tp-chrome-*` tokens, on the document's root. */
 export function applyChrome(settings: Pick<Settings, 'windowChromeColor'>, root: HTMLElement = document.documentElement): void {
-  current = chromePalette(chromeColour(settings));
+  current = chromePalette(chromeColour(settings), windowActive);
   for (const [key, token] of Object.entries(TOKENS) as [keyof ChromePalette, string][]) root.style.setProperty(token, current[key]);
 }
 

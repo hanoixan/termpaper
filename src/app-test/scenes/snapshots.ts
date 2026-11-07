@@ -40,7 +40,7 @@ import { nth } from '../../bounds';
 import { edgeBox } from '../../edge-split';
 import { warnWith } from '../../log';
 import { getSettings, updateSetting } from '../../settings';
-import { applyChrome, pinPlatformChrome } from '../../chrome';
+import { applyChrome, pinPlatformChrome, setWindowActive, windowActiveNow } from '../../chrome';
 import { systemFrame } from '../../frame';
 
 type Folder = 'baseline' | 'current' | 'diff';
@@ -272,8 +272,10 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   // The title bar row in Windows 11's dark title bar colour, whatever the machine's theme and accent
   // (chrome.ts), pinned against the platform's changes during the run, and not a colour of the user's:
   // the scratch profile has none.
-  const chrome = { set: getSettings().windowChromeColor };
+  // As the active window's (its text not dimmed), though the test window is never focused.
+  const chrome = { set: getSettings().windowChromeColor, active: windowActiveNow() };
   pinPlatformChrome(SNAPSHOT_CHROME);
+  setWindowActive(true);
   if (chrome.set !== undefined) updateSetting('windowChromeColor', undefined);
   applyChrome(getSettings());
 
@@ -618,6 +620,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     pins.remove();
     updateSetting('hideScrollbar', hideScrollbar);
     pinPlatformChrome(null);
+    setWindowActive(chrome.active);
     updateSetting('windowChromeColor', chrome.set);
     closeEverything(ctx);
   }
