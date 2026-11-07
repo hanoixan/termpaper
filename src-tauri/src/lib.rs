@@ -1151,7 +1151,6 @@ fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
         }
     }
     let window = main.build()?;
-    frame::after_build(&window);
     apply_rounded_corners(&window);
     Ok(())
 }
@@ -1198,7 +1197,6 @@ pub(crate) fn open_window(
         builder = builder.data_directory(self_test::webview_dir(profile));
     }
     let win = builder.build()?;
-    frame::after_build(&win);
     apply_rounded_corners(&win);
     if focus {
         let _ = win.set_focus();
@@ -1486,6 +1484,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .channel_interceptor(channel_post::intercept)
         .plugin(engine::guard())
+        .plugin(frame::plugin())
         .manage(SessionManager::new())
         .manage(LaunchArgs(launch_args))
         .manage(audio::Watched::default())

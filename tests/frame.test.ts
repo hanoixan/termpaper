@@ -7,6 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 import { doubleClickAction, frameNow, setFrame, systemFrame, systemFrameOn } from '../src/frame';
 import { chromeColour, setPlatformChrome, setWindowActive } from '../src/chrome';
 import { parseSettings } from '../src/settings';
+import { newWindowOptions } from '../src/window-options';
 
 const root = () => document.documentElement;
 const token = (name: string) => root().style.getPropertyValue(name);
@@ -76,6 +77,20 @@ describe('the frame the window has', () => {
     expect(css).toMatch(/#titlebar \{[^}]*height: var\(--tp-strip-height, 36px\)/);
     expect(css).toContain('#termpaper-root { height: calc(100vh - var(--tp-strip-height, 36px))');
     expect(css).toMatch(/html\.tp-frame-windows #titlebar-spacer[^{]*\{[^}]*app-region: drag/);
+  });
+});
+
+describe('the windows the frontend opens', () => {
+  it('are Termpaper\'s in Termpaper\'s frame, and built for the system\'s in it, per platform', () => {
+    const o = (options: object = { decorations: false }) => newWindowOptions(options) as Record<string, unknown>;
+    expect(o().decorations).toBe(false);
+    setFrame({ mode: 'system', platform: 'windows', stripHeight: 36, left: 0, right: 138, top: 8 });
+    expect(o()).toMatchObject({ decorations: true });
+    expect('titleBarStyle' in o()).toBe(false);
+    setFrame({ mode: 'system', platform: 'macos', stripHeight: 38, left: 78, right: 0, top: 0 });
+    expect(o()).toMatchObject({ decorations: true, titleBarStyle: 'overlay', hiddenTitle: true, shadow: true, acceptFirstMouse: true });
+    setFrame({ mode: 'system', platform: 'linux', stripHeight: 36, left: 0, right: 0, top: 0 });
+    expect(o()).toMatchObject({ decorations: true, visible: false });
   });
 });
 

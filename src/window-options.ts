@@ -3,9 +3,12 @@
  * torn-off tab's, a restored or preset one): the shared browser arguments,
  * and, in a run with a profile of its own, its WebView2 folder. In a
  * self-test run every such window opens unfocused, so the run never takes the
- * focus from the user's own work (src-tauri/src/self_test.rs).
+ * focus from the user's own work (src-tauri/src/self_test.rs). In the system's
+ * frame (src/frame.ts) each is built for it, as frame.rs's `configure` builds
+ * the app's own.
  */
 import { withBrowserArgs } from './audio/policy';
+import { systemFrame, systemFrameOn } from './frame';
 
 interface WindowLaunch {
   /** The self-test suite being run, if any. */
@@ -28,5 +31,13 @@ export function newWindowOptions<T extends object>(options: T): T {
   const out = { ...withBrowserArgs(options), dragDropEnabled: false } as Record<string, unknown>;
   if (launch.webviewDataDir) out.dataDirectory = launch.webviewDataDir;
   if (launch.selfTest !== null) out.focus = false;
+  if (systemFrame()) {
+    out.decorations = true;
+    // macOS: a titled window, its title bar over the page (frame.rs adds the compact toolbar); a first
+    // click acts.
+    if (systemFrameOn('macos')) Object.assign(out, { titleBarStyle: 'overlay', hiddenTitle: true, shadow: true, acceptFirstMouse: true });
+    // Linux: shown by frame.rs, once tao's header bar is off.
+    if (systemFrameOn('linux')) out.visible = false;
+  }
   return out as T;
 }

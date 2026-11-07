@@ -156,10 +156,18 @@ pub fn configure<'a>(
     builder
 }
 
-/// What the system's frame needs once `window` is built: on Windows the caption in the client area and
+/// Every window gets what the system's frame needs once it is made, whoever made it (`open_window`, or the
+/// frontend: src/window-options.ts builds those for the frame as `configure` does).
+pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("termpaper-frame")
+        .on_window_ready(|window| after_build(&window))
+        .build()
+}
+
+/// What the system's frame needs once `window` is made: on Windows the caption in the client area and
 /// DWM's buttons; on macOS the compact toolbar; on Linux tao's header bar off, then the window shown.
 /// Nothing in Termpaper's frame.
-pub fn after_build(window: &tauri::WebviewWindow) {
+fn after_build(window: &tauri::Window) {
     if !system() {
         return;
     }
@@ -484,7 +492,7 @@ mod windows {
 
     /// The window's caption taken into its client area, DWM's frame and buttons under the strip, and
     /// the web view's host cut away from them. On the window's thread (the main one).
-    pub fn install(window: &tauri::WebviewWindow) {
+    pub fn install(window: &tauri::Window) {
         let Ok(hwnd) = window.hwnd() else {
             return;
         };
@@ -689,7 +697,7 @@ mod mac {
 
     /// An empty toolbar in the compact style (NSWindowToolbarStyleUnifiedCompact): AppKit then sizes the
     /// title bar (38 pt on macOS 26) and centres the traffic lights in it. On the main thread.
-    pub fn compact_toolbar(window: &tauri::WebviewWindow) {
+    pub fn compact_toolbar(window: &tauri::Window) {
         const UNIFIED_COMPACT: isize = 4;
         let Ok(ns_window) = window.ns_window() else {
             return;
@@ -757,7 +765,7 @@ mod linux {
     /// window's decorations itself, in tao's button layout. Taken off before the window is first shown,
     /// GTK decides as for any of its windows: the compositor's decorations where it offers them (KWin),
     /// else GTK's own title bar. Then the window is shown. On the main thread.
-    pub fn show_without_tao_header(window: &tauri::WebviewWindow) {
+    pub fn show_without_tao_header(window: &tauri::Window) {
         if let Ok(gtk_window) = window.gtk_window() {
             if gtk_window.titlebar().is_some() {
                 if gtk_window.is_realized() {
