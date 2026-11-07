@@ -70,6 +70,10 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
     setWindowActive(on);
     applyChrome(getSettings());
   };
+  // Colours read as set, not part way through the tabs' and buttons' colour transitions.
+  const still = document.createElement('style');
+  still.textContent = '*, *::before, *::after { transition: none !important; }';
+  document.head.appendChild(still);
   try {
     await c.step('the row starts in the platform\'s colour, its text readable', async () => {
       c.note(`the platform's chrome colours: ${platform.chrome.active} active, ${platform.chrome.inactive} inactive; a corner radius of ${radius} px`);
@@ -78,7 +82,9 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
       c.ok(wasActive === focused, `the row takes the window as ${wasActive ? 'active' : 'inactive'}, but the window is ${focused ? 'focused' : 'not focused'}`);
       const expected = focused ? platform.chrome.active : platform.chrome.inactive;
       c.ok(barColour() === expected, `the title bar is ${barColour()}, not the platform's ${expected}`);
-      c.ok(tabReads() >= MIN_TEXT_CONTRAST, `the active tab's text has ${tabReads().toFixed(2)}:1 on it`);
+      // An inactive window's text is dimmed, as the platforms' (still 3:1).
+      const least = focused ? MIN_TEXT_CONTRAST : 3;
+      c.ok(tabReads() >= least, `the active tab's text has ${tabReads().toFixed(2)}:1 on it, under ${least}:1`);
     });
 
     await c.step('with the accent on title bars (mocked), the row is the colour for the window\'s own focus', async () => {
@@ -163,6 +169,7 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
       c.ok(new RegExp(`round ${mocked}px`).test(bodyClip()), `restored, the page's clip is ${bodyClip()}`);
     });
   } finally {
+    still.remove();
     setWindowRadius(radius);
     setWindowSquare(wasSquare);
     setWindowActive(wasActive);
