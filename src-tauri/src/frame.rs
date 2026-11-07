@@ -164,24 +164,89 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .build()
 }
 
+/// `url` (an app page, `index.html` with or without a query) with the query that gives its page the
+/// system's frame from its first paint (`tpFrame=system-<platform>`, index.html); as it is in Termpaper's.
+pub fn page_url(url: &str) -> String {
+    if !system() {
+        return url.to_string();
+    }
+    let join = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{join}tpFrame=system-{}", std::env::consts::OS)
+}
+
+/// The event that tells a window the room its frame leaves the strip may have changed without a resize
+/// (Windows' theme or settings moved DWM's buttons): its page asks `window_frame` again.
+pub const EVENT: &str = "window-frame";
+
+/// The windows opened not to take the focus (`open_window`'s `focus` false), by label: Linux shows them
+/// without presenting them.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+static UNFOCUSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Says window `label` is opened without the focus (Linux shows it without presenting it).
+pub fn opened_unfocused(label: &str) {
+    if system() {
+        crate::session::lock(&UNFOCUSED).push(label.to_string());
+    }
+}
+
+/// Whether a window frame.rs shows takes the focus, as it would have shown by its builder: never in a
+/// self-test run (which must not take the user's focus), nor when opened unfocused; else yes, as any
+/// app's window the user opens.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn takes_focus(label: &str) -> bool {
+    let mut unfocused = crate::session::lock(&UNFOCUSED);
+    let opened_unfocused = match unfocused.iter().position(|l| l == label) {
+        Some(i) => {
+            unfocused.remove(i);
+            true
+        }
+        None => false,
+    };
+    !crate::self_test::self_test_run() && !opened_unfocused
+}
+
 /// What the system's frame needs once `window` is made: on Windows the caption in the client area and
 /// DWM's buttons; on macOS the compact toolbar; on Linux tao's header bar off, then the window shown.
-/// Nothing in Termpaper's frame.
+/// At once where this is the main thread (no frame of the standard caption first), else on the main
+/// thread's next turn. Nothing in Termpaper's frame.
 fn after_build(window: &tauri::Window) {
     if !system() {
         return;
     }
-    let built = window.clone();
     #[cfg(windows)]
-    let _ = window.run_on_main_thread(move || windows::install(&built));
+    {
+        if windows::on_window_thread(window) {
+            windows::install(window);
+        } else {
+            let built = window.clone();
+            let _ = window.run_on_main_thread(move || windows::install(&built));
+        }
+    }
     #[cfg(target_os = "macos")]
-    let _ = window.run_on_main_thread(move || mac::compact_toolbar(&built));
+    {
+        if objc2::MainThreadMarker::new().is_some() {
+            mac::compact_toolbar(window);
+        } else {
+            let built = window.clone();
+            let _ = window.run_on_main_thread(move || mac::compact_toolbar(&built));
+        }
+    }
     #[cfg(target_os = "linux")]
-    let _ = window.run_on_main_thread(move || linux::show_without_tao_header(&built));
+    {
+        let focus = takes_focus(window.label());
+        if gtk::is_initialized_main_thread() {
+            linux::show_without_tao_header(window, focus);
+        } else {
+            let built = window.clone();
+            let _ =
+                window.run_on_main_thread(move || linux::show_without_tao_header(&built, focus));
+        }
+    }
 }
 
-/// Windows: sets the frame's backdrop under the strip, Mica (`DWMSBT_MAINWINDOW`) or none (the frame's
-/// colour). Nothing in Termpaper's frame, nor elsewhere.
+/// Windows: sets the frame's backdrop under the strip, Mica (`DWMSBT_MAINWINDOW`) or the system's choice
+/// (`DWMSBT_AUTO`: the frame's colour). Nothing in Termpaper's frame, nor elsewhere.
 pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
     #[cfg(windows)]
     if system() {
@@ -233,6 +298,7 @@ mod windows {
     #[link(name = "comctl32")]
     extern "system" {
         fn SetWindowSubclass(hwnd: isize, proc_: SubclassProc, id: usize, data: usize) -> i32;
+        fn RemoveWindowSubclass(hwnd: isize, proc_: SubclassProc, id: usize) -> i32;
         fn DefSubclassProc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
     }
     #[link(name = "dwmapi")]
@@ -251,6 +317,7 @@ mod windows {
     #[link(name = "user32")]
     extern "system" {
         fn GetDpiForWindow(hwnd: isize) -> u32;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
         fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
         fn IsZoomed(hwnd: isize) -> i32;
         fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
@@ -275,6 +342,10 @@ mod windows {
         ) -> i32;
         fn FillRect(dc: isize, rect: *const Rect, brush: isize) -> i32;
     }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
     #[link(name = "gdi32")]
     extern "system" {
         fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> isize;
@@ -286,12 +357,13 @@ mod windows {
     const WM_SIZE: u32 = 0x0005;
     const WM_ACTIVATE: u32 = 0x0006;
     const WM_ERASEBKGND: u32 = 0x0014;
-    const WM_WINDOWPOSCHANGED: u32 = 0x0047;
+    const WM_SETTINGCHANGE: u32 = 0x001A;
+    const WM_NCDESTROY: u32 = 0x0082;
     const WM_NCCALCSIZE: u32 = 0x0083;
     const WM_NCHITTEST: u32 = 0x0084;
     const WM_DPICHANGED: u32 = 0x02E0;
-    const HTCLIENT: isize = 1;
-    const HTCAPTION: isize = 2;
+    const WM_THEMECHANGED: u32 = 0x031A;
+    const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031E;
     const HTTOP: isize = 12;
     const HTTOPLEFT: isize = 13;
     const HTTOPRIGHT: isize = 14;
@@ -300,7 +372,7 @@ mod windows {
     const SM_CXPADDEDBORDER: i32 = 92;
     const DWMWA_CAPTION_BUTTON_BOUNDS: u32 = 5;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-    const DWMSBT_NONE: u32 = 1;
+    const DWMSBT_AUTO: u32 = 0;
     const DWMSBT_MAINWINDOW: u32 = 2;
     const RGN_DIFF: i32 = 4;
     const BLACK_BRUSH: i32 = 4;
@@ -384,17 +456,36 @@ mod windows {
         unsafe { FindWindowExW(hwnd, 0, class.as_ptr(), std::ptr::null()) }
     }
 
+    /// What the subclass keeps of a window (its `dwRefData`, freed at WM_NCDESTROY): the window, to tell
+    /// its page; and what its web view's region was last cut for, so it is not cut again for nothing.
+    struct State {
+        window: tauri::Window,
+        cut: std::cell::Cell<Option<[isize; 8]>>,
+    }
+
     /// The web view's host gets a region of the whole client area less the top resize band and DWM's
-    /// buttons, so both are the window's to hit (a child over them would take the mouse).
-    fn cut_webview(hwnd: isize) {
+    /// buttons, so both are the window's to hit (a child over them would take the mouse). Not again for
+    /// the same host, size, band and buttons as `state` last cut it for (setting a region redraws the
+    /// host).
+    fn cut_webview(hwnd: isize, state: Option<&State>) {
         let host = webview_host(hwnd);
         if host == 0 {
             return;
         }
         let c = client(hwnd);
+        let band = top_band(hwnd);
+        let b = buttons(hwnd).unwrap_or_default();
+        let key = [c.right, c.bottom, band, b.left, b.top, b.right, b.bottom].map(|v| v as isize);
+        let key = [host, key[0], key[1], key[2], key[3], key[4], key[5], key[6]];
+        if let Some(state) = state {
+            if state.cut.get() == Some(key) {
+                return;
+            }
+            state.cut.set(Some(key));
+        }
         unsafe {
-            let region = CreateRectRgn(0, top_band(hwnd), c.right, c.bottom);
-            if let Some(b) = buttons(hwnd) {
+            let region = CreateRectRgn(0, band, c.right, c.bottom);
+            if b.right > b.left {
                 let hole = CreateRectRgn(b.left, b.top, b.right, b.bottom);
                 CombineRgn(region, region, hole, RGN_DIFF);
                 DeleteObject(hole);
@@ -417,15 +508,57 @@ mod windows {
         unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
     }
 
+    /// The top resize band's answer at `lparam` (a screen point), with its corners, over DWM's buttons too,
+    /// as on the system's own windows. None below it, outside the client area, and while maximized.
+    fn band_hit(hwnd: isize, lparam: isize) -> Option<isize> {
+        let top = top_band(hwnd);
+        let mut p = Point {
+            x: (lparam & 0xffff) as i16 as i32,
+            y: ((lparam >> 16) & 0xffff) as i16 as i32,
+        };
+        unsafe { ScreenToClient(hwnd, &mut p) };
+        let width = client(hwnd).right;
+        if p.y < 0 || p.y >= top || p.x < 0 || p.x >= width {
+            return None;
+        }
+        let corner = unsafe { GetSystemMetricsForDpi(SM_CXFRAME, dpi(hwnd)) } * 2;
+        Some(if p.x < corner {
+            HTTOPLEFT
+        } else if p.x >= width - corner {
+            HTTOPRIGHT
+        } else {
+            HTTOP
+        })
+    }
+
+    /// Tells the window's page the room for its strip may have changed (`super::EVENT`), from a thread of
+    /// its own: nothing of Tauri's runs inside the window procedure.
+    fn tell_page(state: Option<&State>) {
+        if let Some(state) = state {
+            let window = state.window.clone();
+            std::thread::spawn(move || {
+                use tauri::Emitter;
+                let _ = window.emit_to(window.label(), super::EVENT, ());
+            });
+        }
+    }
+
     unsafe extern "system" fn subclass(
         hwnd: isize,
         msg: u32,
         wparam: usize,
         lparam: isize,
         _id: usize,
-        _data: usize,
+        data: usize,
     ) -> isize {
-        // DWM's caption buttons first: their hover, press and hit tests (HTMAXBUTTON's Snap Layouts).
+        let state = (data as *const State).as_ref();
+        // The top band first: it resizes over DWM's buttons too.
+        if msg == WM_NCHITTEST {
+            if let Some(hit) = band_hit(hwnd, lparam) {
+                return hit;
+            }
+        }
+        // DWM's caption buttons next: their hover, press and hit tests (HTMAXBUTTON's Snap Layouts).
         let mut dwm = 0isize;
         if DwmDefWindowProc(hwnd, msg, wparam, lparam, &mut dwm) != 0 {
             return dwm;
@@ -440,81 +573,91 @@ mod windows {
                 params.rgrc[0].top = top + if maximized(hwnd) { band(dpi(hwnd)) } else { 0 };
                 result
             }
-            WM_NCHITTEST => {
-                let hit = DefSubclassProc(hwnd, msg, wparam, lparam);
-                if hit != HTCLIENT {
-                    return hit;
-                }
-                // Only where the web view is cut away: the top band, and the strip's room by the buttons.
-                let mut p = Point {
-                    x: (lparam & 0xffff) as i16 as i32,
-                    y: ((lparam >> 16) & 0xffff) as i16 as i32,
-                };
-                ScreenToClient(hwnd, &mut p);
-                let dpi = dpi(hwnd);
-                let top = top_band(hwnd);
-                if p.y < top {
-                    let corner = GetSystemMetricsForDpi(SM_CXFRAME, dpi) * 2;
-                    let width = client(hwnd).right;
-                    return if p.x < corner {
-                        HTTOPLEFT
-                    } else if p.x >= width - corner {
-                        HTTOPRIGHT
-                    } else {
-                        HTTOP
-                    };
-                }
-                if p.y < strip(dpi) {
-                    return HTCAPTION;
-                }
-                hit
-            }
             // Black is DWM's glass: the extended frame shows where nothing else is drawn.
             WM_ERASEBKGND => {
                 let c = client(hwnd);
                 FillRect(wparam as isize, &c, GetStockObject(BLACK_BRUSH));
                 1
             }
-            WM_SIZE | WM_WINDOWPOSCHANGED => {
+            // A resize, maximize and restore (a move alone changes none of the region's parts).
+            WM_SIZE => {
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                cut_webview(hwnd);
+                cut_webview(hwnd, state);
                 result
             }
             WM_DPICHANGED | WM_ACTIVATE => {
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                 extend_frame(hwnd);
-                cut_webview(hwnd);
+                cut_webview(hwnd, state);
                 result
+            }
+            // DWM's buttons may move with no resize: the region follows, and the page is told.
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOMPOSITIONCHANGED => {
+                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+                extend_frame(hwnd);
+                cut_webview(hwnd, state);
+                tell_page(state);
+                result
+            }
+            WM_NCDESTROY => {
+                RemoveWindowSubclass(hwnd, subclass, SUBCLASS_ID);
+                if data != 0 {
+                    drop(Box::from_raw(data as *mut State));
+                }
+                DefSubclassProc(hwnd, msg, wparam, lparam)
             }
             _ => DefSubclassProc(hwnd, msg, wparam, lparam),
         }
     }
 
+    /// Whether this is `window`'s own thread (the main one), where its subclass is set up.
+    pub fn on_window_thread(window: &tauri::Window) -> bool {
+        window.hwnd().is_ok_and(|h| unsafe {
+            GetWindowThreadProcessId(h.0 as isize, std::ptr::null_mut()) == GetCurrentThreadId()
+        })
+    }
+
     /// The window's caption taken into its client area, DWM's frame and buttons under the strip, and
-    /// the web view's host cut away from them. On the window's thread (the main one).
+    /// the web view's host cut away from them. The client area stays the size the window was asked for
+    /// (tao made the window larger by its caption, which is client area now): a window saved and opened
+    /// again at its size is the same size. On the window's thread (the main one).
     pub fn install(window: &tauri::Window) {
         let Ok(hwnd) = window.hwnd() else {
             return;
         };
         let hwnd = hwnd.0 as isize;
+        let asked = client(hwnd);
+        let state = Box::into_raw(Box::new(State {
+            window: window.clone(),
+            cut: std::cell::Cell::new(None),
+        }));
         unsafe {
-            if SetWindowSubclass(hwnd, subclass, SUBCLASS_ID, 0) == 0 {
+            if SetWindowSubclass(hwnd, subclass, SUBCLASS_ID, state as usize) == 0 {
+                drop(Box::from_raw(state));
                 crate::applog::log("window frame: the system's frame could not be set up");
                 return;
             }
             extend_frame(hwnd);
-            // The frame is worked out again with the caption gone; never activating.
-            SetWindowPos(
-                hwnd,
-                0,
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            // The frame worked out again with the caption gone, then the caption's height given back;
+            // never activating.
+            let quiet = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+            SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOSIZE | quiet);
+            let grown = client(hwnd).bottom - asked.bottom;
+            if grown > 0 && !maximized(hwnd) {
+                let mut w = Rect::default();
+                GetWindowRect(hwnd, &mut w);
+                SetWindowPos(
+                    hwnd,
+                    0,
+                    0,
+                    0,
+                    w.right - w.left,
+                    w.bottom - w.top - grown,
+                    quiet,
+                );
+            }
+            cut_webview(hwnd, state.as_ref());
         }
-        cut_webview(hwnd);
     }
 
     pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
@@ -523,7 +666,7 @@ mod windows {
         };
         let hwnd = hwnd.0 as isize;
         // The region follows the window; asked after a resize, it is right for this size too.
-        cut_webview(hwnd);
+        cut_webview(hwnd, None);
         let scale = f64::from(dpi(hwnd)) / 96.0;
         let right = buttons(hwnd).map_or(0, |b| client(hwnd).right - b.left);
         Metrics::system(
@@ -656,6 +799,8 @@ mod windows {
                 .collect::<Vec<_>>()
         });
         let band = screen(client(hwnd).right / 2, top_band(hwnd) / 2);
+        // In the band over DWM's close button: the corner resizes there.
+        let corner = screen(client(hwnd).right - 2, top_band(hwnd) / 2);
         let at: Vec<serde_json::Value> = points
             .iter()
             .map(|[x, y]| {
@@ -666,7 +811,7 @@ mod windows {
             .collect();
         serde_json::json!({
             "buttons": buttons,
-            "band": { "height": top_band(hwnd), "window": hit_test(hwnd, band) },
+            "band": { "height": top_band(hwnd), "window": hit_test(hwnd, band), "corner": hit_test(hwnd, corner) },
             "at": at,
             "maximized": maximized(hwnd),
         })
@@ -676,7 +821,7 @@ mod windows {
         let Ok(hwnd) = window.hwnd() else {
             return;
         };
-        let kind = if on { DWMSBT_MAINWINDOW } else { DWMSBT_NONE };
+        let kind = if on { DWMSBT_MAINWINDOW } else { DWMSBT_AUTO };
         // Fails before Windows 11 22H2 (no backdrops): the frame's colour stays.
         unsafe {
             DwmSetWindowAttribute(
@@ -765,20 +910,28 @@ mod linux {
     /// tao gives every Wayland window a header bar of its own as its title bar, which makes GTK draw the
     /// window's decorations itself, in tao's button layout. Taken off before the window is first shown,
     /// GTK decides as for any of its windows: the compositor's decorations where it offers them (KWin),
-    /// else GTK's own title bar. Then the window is shown. On the main thread.
-    pub fn show_without_tao_header(window: &tauri::Window) {
-        if let Ok(gtk_window) = window.gtk_window() {
-            if gtk_window.titlebar().is_some() {
-                if gtk_window.is_realized() {
-                    crate::applog::log(
-                        "window frame: the window was realized before tao's header bar could go",
-                    );
-                } else {
-                    gtk_window.set_titlebar(None::<&gtk::Widget>);
-                }
+    /// else GTK's own title bar. Then the window is shown (as tao shows one, `show_all`), and presented
+    /// where it takes the focus (`focus`: a window the user opened; never a self-test's), as its builder
+    /// would have: a window shown later is not focused by being shown, on Wayland least of all (GTK's
+    /// focus-on-map and accept-focus are X11 hints; the compositor decides). On the main thread.
+    pub fn show_without_tao_header(window: &tauri::Window, focus: bool) {
+        let Ok(gtk_window) = window.gtk_window() else {
+            let _ = window.show();
+            return;
+        };
+        if gtk_window.titlebar().is_some() {
+            if gtk_window.is_realized() {
+                crate::applog::log(
+                    "window frame: the window was realized before tao's header bar could go",
+                );
+            } else {
+                gtk_window.set_titlebar(None::<&gtk::Widget>);
             }
         }
-        let _ = window.show();
+        gtk_window.show_all();
+        if focus {
+            gtk_window.present();
+        }
     }
 }
 

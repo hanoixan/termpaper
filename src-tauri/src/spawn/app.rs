@@ -414,7 +414,9 @@ impl AppSpawner {
             .and_then(|label| self.app.get_webview_window(label))
             .filter(|w| !w.is_minimized().unwrap_or(false))
             .and_then(|w| {
-                let (p, s) = (w.outer_position().ok()?, w.outer_size().ok()?);
+                // Its size as a window is opened at it, its inner size (window-options.ts
+                // `windowSize`): the outer one has what the system adds round it.
+                let (p, s) = (w.outer_position().ok()?, w.inner_size().ok()?);
                 Some(Source::Physical(Rect {
                     x: p.x as f64,
                     y: p.y as f64,

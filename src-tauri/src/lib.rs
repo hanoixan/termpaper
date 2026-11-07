@@ -1131,7 +1131,7 @@ fn cannot_start(reason: &str, log: Option<&std::path::Path>) -> ! {
 fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let args = &app.state::<LaunchArgs>().0;
     let focus = window_takes_focus(args);
-    let config = app
+    let mut config = app
         .config()
         .app
         .windows
@@ -1139,6 +1139,10 @@ fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
         .find(|w| w.label == "main")
         .cloned()
         .ok_or("tauri.conf.json has no main window")?;
+    // Its page in the run's frame from its first paint (frame.rs).
+    if let tauri::WebviewUrl::App(page) = &config.url {
+        config.url = tauri::WebviewUrl::App(frame::page_url(&page.to_string_lossy()).into());
+    }
     let mut main =
         frame::configure(tauri::WebviewWindowBuilder::from_config(app, &config)?.focused(focus));
     if let Some(profile) = self_test::profile() {
@@ -1180,16 +1184,24 @@ pub(crate) fn open_window(
 ) -> tauri::Result<tauri::WebviewWindow> {
     let (width, height) = place.map_or(spawn::app::DEFAULT_SIZE, |r| (r.width, r.height));
     let mut builder = frame::configure(
-        tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))
-            .title("Termpaper")
-            .inner_size(width, height)
-            .decorations(false)
-            .transparent(true)
-            .shadow(false)
-            .disable_drag_drop_handler()
-            .additional_browser_args(audio::BROWSER_ARGS)
-            .focused(focus),
+        tauri::WebviewWindowBuilder::new(
+            app,
+            label,
+            tauri::WebviewUrl::App(frame::page_url(&url).into()),
+        )
+        .title("Termpaper")
+        .inner_size(width, height)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .disable_drag_drop_handler()
+        .additional_browser_args(audio::BROWSER_ARGS)
+        .focused(focus),
     );
+    // Shown by frame.rs on Linux: without the focus, as asked.
+    if !focus {
+        frame::opened_unfocused(label);
+    }
     if let Some(r) = place {
         builder = builder.position(r.x, r.y);
     }
