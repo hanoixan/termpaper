@@ -865,10 +865,9 @@ export class Terminal extends CoreTerminal implements ITerminal {
 
         // Construct and send sequences
         const sequence = C0.ESC + (this.coreService.decPrivateModes.applicationCursorKeys ? 'O' : '[') + (ev.deltaY < 0 ? 'A' : 'B');
-        let data = '';
-        for (let i = 0; i < Math.abs(amount); i++) {
-          data += sequence;
-        }
+        // Termpaper: at most three screens of keys for one event (a driver's or a tool's huge delta, a
+        // row measured tiny mid-zoom), built at once.
+        const data = sequence.repeat(Math.min(Math.ceil(Math.abs(amount)), this.rows * 3));
         this.coreService.triggerDataEvent(data, true);
         return this.cancel(ev, true);
       }

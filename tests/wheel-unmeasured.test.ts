@@ -30,4 +30,18 @@ describe('the wheel on a terminal whose row is not measured yet (vendored xterm,
     wheel();
     expect(sent).toEqual(['\x1b[A'.repeat(5)]);
   });
+
+  it('sends at most three screens of keys for one event, whatever its delta', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
+    const terminal = new Terminal({ cols: 20, rows: 4, scrollback: 0 });
+    const host = document.createElement('div');
+    document.body.append(host);
+    terminal.open(host);
+    opened.push(terminal);
+    (terminal as unknown as { _core: { viewport: { _currentRowHeight: number } } })._core.viewport._currentRowHeight = 20;
+    const sent: string[] = [];
+    terminal.onData((d) => sent.push(d));
+    terminal.element!.dispatchEvent(new WheelEvent('wheel', { deltaY: 1e7, deltaMode: 0, bubbles: true, cancelable: true }));
+    expect(sent).toEqual(['\x1b[B'.repeat(12)]);
+  });
 });
