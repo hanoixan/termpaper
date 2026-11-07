@@ -41,6 +41,19 @@ interface SliderFormat {
   scale: number;
 }
 
+/** The note under Window frame while the choice is this run's frame. */
+const FRAME_HINT = 'Applies at the next start.';
+
+/**
+ * The note under Window frame: FRAME_HINT, or, while the choice (`chosen`) is not the frame this run
+ * started with (`runningSystem`), what to do for it: Termpaper reads it only as it starts, so every
+ * window must close and Termpaper open again.
+ */
+function frameHintText(chosen: Settings['windowFrame'], runningSystem: boolean): string {
+  if ((chosen === 'system') === runningSystem) return FRAME_HINT;
+  return `${chosen === 'system' ? 'System' : 'Termpaper'} applies at the next start: close every Termpaper window, then open Termpaper again.`;
+}
+
 const percent = (v: number) => `${v}%`;
 const px = (v: number) => `${v}px`;
 const offOrPercent = (v: number) => (v === 0 ? 'Off' : `${v}%`);
@@ -69,6 +82,8 @@ export class SettingsPanel {
   private returnFocus: Element | null = null;
   /** The panel's listeners while it is open. */
   private whileOpen: AbortController | null = null;
+  /** The note under Window frame (`frameHintText`). */
+  private frameHint: HTMLElement | null = null;
 
   constructor(onChanged: SettingChanged, platform: PanelPlatform = { windowOpacity: true }) {
     this.onChanged = onChanged;
@@ -116,7 +131,8 @@ export class SettingsPanel {
       { value: 'termpaper', label: 'Termpaper' },
       { value: 'system', label: 'System' },
     ]);
-    this.addHint(body, 'Applies at the next start.');
+    // Read when Termpaper starts: said, and said plainly while the choice is not this run's frame.
+    this.frameHint = this.addHint(body, FRAME_HINT);
     if (platform.mica) this.addCheckbox(body, 'windowMica', 'Mica backdrop', false);
     this.addChromeColorPicker(body);
     if (platform.systemFrame) this.addHint(body, "In the system frame, the title bar is the system's color.");
@@ -258,11 +274,12 @@ export class SettingsPanel {
   }
 
   /** A line of small text under the control before it. */
-  private addHint(parent: HTMLElement, text: string): void {
+  private addHint(parent: HTMLElement, text: string): HTMLElement {
     const hint = document.createElement('div');
     hint.textContent = text;
     hint.className = 'settings-hint';
     parent.appendChild(hint);
+    return hint;
   }
 
   private addCheckbox(parent: HTMLElement, key: KeysOf<boolean>, label: string, disabled: boolean): void {
@@ -601,6 +618,7 @@ export class SettingsPanel {
       const select = this.selects[key];
       if (select) select.value = settings[key];
     }
+    if (this.frameHint) this.frameHint.textContent = frameHintText(settings.windowFrame, !!this.platform.systemFrame);
   }
 
   /** Show `value` of `key` on its slider; not on one being dragged (its value is the pointer's) unless `always`. */

@@ -55,8 +55,15 @@ pub fn init(app: &tauri::AppHandle) {
     let frame = crate::config::read_settings(app.clone())
         .map(|text| from_settings(&text))
         .unwrap_or_default();
-    if MODE.set(frame).is_ok() && frame == Frame::System {
-        crate::applog::log("window frame: the system's");
+    // Said either way: a run's frame is its start's, which the log tells a hand check.
+    if MODE.set(frame).is_ok() {
+        crate::applog::log(&format!(
+            "window frame: {} (settings.json's windowFrame at this start; a change applies at the next)",
+            match frame {
+                Frame::System => "the system's",
+                Frame::Termpaper => "Termpaper's",
+            }
+        ));
     }
 }
 
@@ -944,6 +951,45 @@ mod mac {
             let _: () = msg_send![ns_window, setToolbarStyle: UNIFIED_COMPACT];
             // The window keeps it.
             let _: () = msg_send![toolbar, release];
+        }
+        log_title_bar(window.label(), ns_window);
+    }
+
+    /// Says in the log what AppKit made of `ns_window`'s title bar: whether it is titled, its height, and
+    /// each traffic light's place and whether it is hidden (a hand check reads it; nothing else can see
+    /// the window).
+    fn log_title_bar(label: &str, w: *mut AnyObject) {
+        const TITLED: usize = 1;
+        const FULL_SIZE_CONTENT_VIEW: usize = 1 << 15;
+        unsafe {
+            let mask: usize = msg_send![w, styleMask];
+            let frame: NSRect = msg_send![w, frame];
+            let layout: NSRect = msg_send![w, contentLayoutRect];
+            let null = std::ptr::null_mut::<AnyObject>();
+            let lights: Vec<String> = (0..3usize)
+                .map(|i| {
+                    let b: *mut AnyObject = msg_send![w, standardWindowButton: i];
+                    if b.is_null() {
+                        return "none".to_string();
+                    }
+                    let bounds: NSRect = msg_send![b, bounds];
+                    let r: NSRect = msg_send![b, convertRect: bounds, toView: null];
+                    let hidden: objc2::runtime::Bool = msg_send![b, isHidden];
+                    format!(
+                        "{}x{}{}",
+                        r.origin.x,
+                        frame.size.height - r.origin.y - r.size.height,
+                        if hidden.as_bool() { " hidden" } else { "" }
+                    )
+                })
+                .collect();
+            crate::applog::log(&format!(
+                "window {label}: macOS title bar: titled {}, full-size content {}, {} pt high; traffic lights at {}",
+                mask & TITLED != 0,
+                mask & FULL_SIZE_CONTENT_VIEW != 0,
+                frame.size.height - layout.size.height,
+                lights.join(", ")
+            ));
         }
     }
 

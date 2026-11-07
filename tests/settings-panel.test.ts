@@ -162,6 +162,17 @@ describe('the Window frame setting', () => {
     select.value = 'system';
     select.dispatchEvent(new Event('change'));
     expect(changed).toHaveBeenLastCalledWith('windowFrame', 'system');
+    // Saved, but not this run's frame: the note says what to do.
+    panel.loadValues({ ...settings(), windowFrame: 'system' });
+    expect(rowOf(panel, 'Window frame').nextElementSibling!.textContent)
+      .toBe('System applies at the next start: close every Termpaper window, then open Termpaper again.');
+    // A run in the system's frame, with Termpaper chosen.
+    const system = new SettingsPanel(vi.fn(), { windowOpacity: true, systemFrame: true });
+    system.loadValues({ ...settings(), windowFrame: 'termpaper' });
+    expect(rowOf(system, 'Window frame').nextElementSibling!.textContent)
+      .toBe('Termpaper applies at the next start: close every Termpaper window, then open Termpaper again.');
+    system.loadValues({ ...settings(), windowFrame: 'system' });
+    expect(rowOf(system, 'Window frame').nextElementSibling!.textContent).toBe('Applies at the next start.');
     // The window keeps its frame (read at start): the chrome colour stays on.
     expect(rowOf(panel, 'Window chrome color').querySelector<HTMLInputElement>('input')!.disabled).toBe(false);
   });
