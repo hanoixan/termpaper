@@ -8,8 +8,14 @@ import { applyChrome, parseHex } from './chrome';
 export interface Settings {
   /** Each new window starts with its audio muted (spec 4.4). */
   windowAudioStartsMuted: boolean;
-  /** Reopen the last windows, tabs and panes (with their scrollback) on start. */
-  restoreSession: boolean;
+  /**
+   * The launch window at a plain start (launch-popup.ts): a new window in a shell, a window set, or the
+   * last state. Off, Termpaper starts in `defaultShell`. A settings.json with only the old
+   * `restoreSession` off is moved once (`parseSettings`): off here too.
+   */
+  showLaunchWindow: boolean;
+  /** The shell a new window or tab starts in when none is chosen: a path from list_shells; '' for the first listed. */
+  defaultShell: string;
   windowOpacity: number;
   backgroundColor: string;
   backgroundImagePath: string;
@@ -71,7 +77,8 @@ export type WindowFrame = 'termpaper' | 'system';
 
 const DEFAULTS: Readonly<Settings> = {
   windowAudioStartsMuted: true,
-  restoreSession: true,
+  showLaunchWindow: true,
+  defaultShell: '',
   windowOpacity: 100,
   backgroundColor: '#1e1e2e',
   backgroundImagePath: '',
@@ -127,6 +134,9 @@ export function parseSettings(raw: string): Settings {
   if (!('overrideBrightnessLevel' in parsed) && typeof old === 'number' && Number.isFinite(old)) {
     merged.overrideBrightnessLevel = 50 + Math.max(0, Math.min(100, old)) / 2;
   }
+  // Restoring turned off before the launch window was (`restoreSession`): Termpaper started in a new
+  // window, as it does with the launch window off. Once: what is saved has the new key only.
+  if (!('showLaunchWindow' in parsed) && (parsed as Record<string, unknown>).restoreSession === false) merged.showLaunchWindow = false;
   merged.frozenContentCapture = parseCaptureMethod(merged.frozenContentCapture);
   // As the app reads it at start (frame.rs): Termpaper's for "termpaper" alone.
   if (merged.windowFrame !== 'termpaper') merged.windowFrame = 'system';

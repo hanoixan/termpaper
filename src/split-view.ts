@@ -829,7 +829,7 @@ export class SplitViewTree {
       const cwd = spawnCwd(placeholder);
       let sessionId: string;
       try {
-        ({ sessionId } = await spawnSession(null, { paneId: placeholder.paneId, cwd, startCwd: placeholder.startCwd }));
+        ({ sessionId } = await spawnSession(null, { paneId: placeholder.paneId, cwd, startCwd: placeholder.startCwd, appDefault: true }));
       } catch (e) {
         placeholder.terminal.write(failedPaneNotice(null, e instanceof Error ? e.message : String(e)));
         return;

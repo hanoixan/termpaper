@@ -53,13 +53,21 @@ describe('restoredScrollback', () => {
 });
 
 describe('parseSettings', () => {
-  it('restores by default and drops the old retain-positions key', () => {
+  it('shows the launch window by default and drops the old retain-positions key', () => {
     const s = parseSettings(JSON.stringify({ retainWindowPositions: false, fontSize: 16 }));
-    expect(s.restoreSession).toBe(true);
+    expect(s.showLaunchWindow).toBe(true);
+    expect(s.defaultShell).toBe('');
     expect(s.fontSize).toBe(16);
     expect('retainWindowPositions' in s).toBe(false);
     expect(s.paneHeaderHeight).toBe(18);
     expect(s.paneHeaderHoverOnly).toBe(false);
+  });
+
+  it('moves restoring turned off (the old restoreSession) to the launch window off, once', () => {
+    expect(parseSettings(JSON.stringify({ restoreSession: false })).showLaunchWindow).toBe(false);
+    expect(parseSettings(JSON.stringify({ restoreSession: true })).showLaunchWindow).toBe(true);
+    expect(parseSettings(JSON.stringify({ restoreSession: false, showLaunchWindow: true })).showLaunchWindow).toBe(true);
+    expect('restoreSession' in parseSettings(JSON.stringify({ restoreSession: false }))).toBe(false);
   });
 
   it('ignores values of the wrong type', () => {

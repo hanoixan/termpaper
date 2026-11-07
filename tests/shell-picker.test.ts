@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
-import { pickShell, pickerEntries, ShellInfo } from '../src/shell-picker';
+import { defaultShellOf, pickShell, pickerEntries, shellsByName, ShellInfo } from '../src/shell-picker';
 
 const SHELLS: ShellInfo[] = [
   { name: 'Windows PowerShell', path: 'powershell.exe' },
@@ -17,6 +17,21 @@ function key(el: Element, k: string) {
 function focusedLabel(host: HTMLElement): string | undefined {
   return host.querySelector('.dropdown-item-focused')?.textContent ?? undefined;
 }
+
+describe('the shells by name, and the default shell', () => {
+  it('sorts by name, ignoring case, and leaves the list as it was', () => {
+    const shells = [...SHELLS, { name: 'cmd (old)', path: 'old.exe' }];
+    expect(shellsByName(shells).map((s) => s.name)).toEqual(['Bash', 'cmd (old)', 'Command Prompt', 'Windows PowerShell']);
+    expect(shells[0]!.name).toBe('Windows PowerShell');
+  });
+
+  it("is Settings' Default shell when it is listed (any case), else the first listed", () => {
+    expect(defaultShellOf(SHELLS, 'BASH.exe')?.name).toBe('Bash');
+    expect(defaultShellOf(SHELLS, '')?.name).toBe('Windows PowerShell');
+    expect(defaultShellOf(SHELLS, 'gone.exe')?.name).toBe('Windows PowerShell');
+    expect(defaultShellOf([], 'bash.exe')).toBeNull();
+  });
+});
 
 describe('pickerEntries', () => {
   it('preselects the current shell, ignoring case', () => {

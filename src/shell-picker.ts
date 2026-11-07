@@ -20,6 +20,20 @@ export function listShells(): Promise<ShellInfo[]> {
   return shellsPromise;
 }
 
+/** The shells in alphabetical order of their names, as the launch window and Settings list them. */
+export function shellsByName(shells: ShellInfo[]): ShellInfo[] {
+  return [...shells].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+}
+
+/**
+ * The shell a new window starts in: Settings' Default shell (`setting`, a path) when it is one of
+ * `shells`, else the first listed (the app's own default); null with none listed.
+ */
+export function defaultShellOf(shells: ShellInfo[], setting: string): ShellInfo | null {
+  const chosen = setting ? shells.find((s) => s.path.toLowerCase() === setting.toLowerCase()) : undefined;
+  return chosen ?? shells[0] ?? null;
+}
+
 /**
  * The picker's entries with `current` preselected. A null `current` means the
  * backend's default shell, which is the first entry. A path that isn't listed

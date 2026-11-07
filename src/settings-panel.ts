@@ -6,6 +6,7 @@ import { MAX_WIDTH_PX, MIN_WIDTH_PX, platformScrollBar } from './scroll-bar';
 import { fontStack } from './terminal';
 import { platformChrome } from './chrome';
 import { log, warnWith } from './log';
+import { listShells, shellsByName } from './shell-picker';
 
 /** The settings whose value is of type `T`. */
 type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
@@ -70,6 +71,8 @@ export class SettingsPanel {
   private bgOpacityRow: HTMLElement | null = null;
   private fontSelect: HTMLSelectElement | null = null;
   private fontPreview: HTMLElement | null = null;
+  /** Default shell's list: the shells listed, and the setting's own path when it is not one of them. */
+  private shellSelect: HTMLSelectElement | null = null;
   /** Each slider's format and scale, by setting. */
   private sliderFormats: Partial<Record<keyof Settings, SliderFormat>> = {};
   /** The platform's settings' buttons that give them the platform's value back, shown while one is set. */
@@ -117,7 +120,8 @@ export class SettingsPanel {
     onSettingsUnreadable((why) => this.showUnreadable(why));
 
     this.addCheckbox(body, 'windowAudioStartsMuted', 'Mute at window start', false);
-    this.addCheckbox(body, 'restoreSession', 'Restore windows and panes on start', false);
+    this.addCheckbox(body, 'showLaunchWindow', 'Show launch window at start', false);
+    this.addShellSelect(body);
     this.addCheckbox(body, 'alwaysAllowContent', 'Always allow content from programs', false);
     // RFC 11: say what turning it on lets output do.
     this.addHint(body, 'Off: each pane asks first. On: any text output can generate content without asking.');
@@ -226,6 +230,42 @@ export class SettingsPanel {
         select.value = current;
       }
     }).catch((err) => log.warn('settings', 'Could not list fonts:', err));
+  }
+
+  /**
+   * Default shell: the shells listed (list_shells), by name, after "Default" (the first listed, the app's
+   * own default). A saved path no longer listed stays, under its file name, until another is chosen.
+   */
+  private addShellSelect(parent: HTMLElement): void {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const lbl = document.createElement('span');
+    lbl.textContent = 'Default shell';
+    lbl.className = 'settings-label settings-label-wide';
+    const select = document.createElement('select');
+    select.className = 'settings-select';
+    this.shellSelect = select;
+    this.ensureShellOption('', 'Default');
+    select.addEventListener('change', () => this.onChanged('defaultShell', select.value));
+    row.appendChild(lbl);
+    row.appendChild(select);
+    parent.appendChild(row);
+
+    listShells().then((shells) => {
+      const current = select.value;
+      for (const shell of shellsByName(shells)) this.ensureShellOption(shell.path, shell.name);
+      if (current) this.ensureShellOption(current);
+      select.value = current;
+    }).catch(warnWith('settings', 'Could not list the shells:'));
+  }
+
+  private ensureShellOption(path: string, name?: string): void {
+    if (!this.shellSelect) return;
+    if (Array.from(this.shellSelect.options).some((o) => o.value === path)) return;
+    const option = document.createElement('option');
+    option.value = path;
+    option.textContent = name ?? (path.replace(/\\/g, '/').split('/').pop() || path);
+    this.shellSelect.appendChild(option);
   }
 
   private ensureFontOption(family: string): void {
@@ -554,7 +594,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'restoreSession', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {
@@ -617,6 +657,10 @@ export class SettingsPanel {
     for (const key of ['spawnBehavior', 'frozenContentCapture', 'windowFrame'] as const) {
       const select = this.selects[key];
       if (select) select.value = settings[key];
+    }
+    if (this.shellSelect) {
+      this.ensureShellOption(settings.defaultShell);
+      this.shellSelect.value = settings.defaultShell;
     }
     if (this.frameHint) this.frameHint.textContent = frameHintText(settings.windowFrame, !!this.platform.systemFrame);
   }
