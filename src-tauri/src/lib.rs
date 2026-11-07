@@ -41,6 +41,7 @@ mod tear_off;
 mod window_files;
 #[cfg(target_os = "linux")]
 pub mod window_opacity;
+mod window_sets;
 #[cfg(any(target_os = "macos", test))]
 mod zoom;
 
@@ -60,7 +61,7 @@ async fn pick_image_file(
     window: tauri::WebviewWindow,
 ) -> Result<Option<String>, String> {
     let default_dir = config::data_dir(&app_handle).ok();
-    let picked = file_dialog::pick_image(window, default_dir).await;
+    let picked = file_dialog::pick_file(window, default_dir, &file_dialog::IMAGES).await;
     Ok(picked.map(|p| p.to_string_lossy().to_string()))
 }
 
@@ -1335,6 +1336,11 @@ fn app_commands() -> (
         config::write_config,
         config::delete_config,
         config::list_config,
+        window_sets::window_sets_list,
+        window_sets::window_set_create,
+        window_sets::window_set_put_window,
+        window_sets::window_set_fields,
+        window_sets::pick_window_set,
         frontend_log::log,
     ]
 }

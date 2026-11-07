@@ -80,6 +80,11 @@ export const APP_COMMANDS = [
   'write_config',
   'delete_config',
   'list_config',
+  'window_sets_list',
+  'window_set_create',
+  'window_set_put_window',
+  'window_set_fields',
+  'pick_window_set',
   'log',
 ] as const;
 export type AppCommand = (typeof APP_COMMANDS)[number];

@@ -1,4 +1,5 @@
-//! The background image's file dialog (Settings' Load).
+//! The system's file-open dialog: the background image's (Settings' Load) and a window set's (the
+//! launch window's Load...).
 //!
 //! rfd's: the system's own on Windows and macOS. On Linux rfd asks the XDG desktop portal over the
 //! session bus, and, when that fails, runs `zenity`; with neither it shows nothing and says nothing
@@ -12,8 +13,34 @@ use std::path::PathBuf;
 /// The files offered, as rfd's filter and GTK's patterns take them.
 pub const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
+/// What a dialog offers: its title (GTK's; rfd's dialogs have the system's), and its filter's name
+/// and extensions.
+pub struct Filter {
+    pub title: &'static str,
+    pub name: &'static str,
+    pub extensions: &'static [&'static str],
+}
+
+/// The background image's.
+pub const IMAGES: Filter = Filter {
+    title: "Background image",
+    name: "Images",
+    extensions: &IMAGE_EXTENSIONS,
+};
+
+/// A window set's file (`window_sets`).
+pub const WINDOW_SETS: Filter = Filter {
+    title: "Load window set",
+    name: "Window sets",
+    extensions: &["json"],
+};
+
 /// A file chosen, or None for a cancel (or, from rfd, a dialog that could not open).
-pub async fn pick_image(window: tauri::WebviewWindow, dir: Option<PathBuf>) -> Option<PathBuf> {
+pub async fn pick_file(
+    window: tauri::WebviewWindow,
+    dir: Option<PathBuf>,
+    filter: &'static Filter,
+) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         let address = std::env::var_os("DBUS_SESSION_BUS_ADDRESS");
@@ -24,12 +51,12 @@ pub async fn pick_image(window: tauri::WebviewWindow, dir: Option<PathBuf>) -> O
         .unwrap_or(false);
         if !portal {
             crate::applog::log("file dialog: no desktop portal's file chooser; GTK's own");
-            return linux::pick(&window, dir).await;
+            return linux::pick(&window, dir, filter).await;
         }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = &window;
-    let mut dialog = rfd::AsyncFileDialog::new().add_filter("Images", &IMAGE_EXTENSIONS);
+    let mut dialog = rfd::AsyncFileDialog::new().add_filter(filter.name, filter.extensions);
     if let Some(dir) = dir {
         dialog = dialog.set_directory(dir);
     }
@@ -38,7 +65,7 @@ pub async fn pick_image(window: tauri::WebviewWindow, dir: Option<PathBuf>) -> O
 
 #[cfg(target_os = "linux")]
 pub mod linux {
-    use super::IMAGE_EXTENSIONS;
+    use super::Filter;
     use gtk::prelude::*;
     use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
@@ -78,13 +105,14 @@ pub mod linux {
         .is_ok()
     }
 
-    /// GTK's file chooser for an image, over `parent`, in `dir`. Not shown.
-    pub fn image_chooser(
+    /// GTK's file chooser for `filter`'s files, over `parent`, in `dir`. Not shown.
+    pub fn chooser(
         parent: Option<&gtk::Window>,
         dir: Option<&Path>,
+        filter: &Filter,
     ) -> gtk::FileChooserDialog {
         let dialog = gtk::FileChooserDialog::with_buttons(
-            Some("Background image"),
+            Some(filter.title),
             parent,
             gtk::FileChooserAction::Open,
             &[
@@ -93,13 +121,13 @@ pub mod linux {
             ],
         );
         dialog.set_modal(true);
-        let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Images"));
-        for ext in IMAGE_EXTENSIONS {
-            filter.add_pattern(&format!("*.{ext}"));
-            filter.add_pattern(&format!("*.{}", ext.to_uppercase()));
+        let files = gtk::FileFilter::new();
+        files.set_name(Some(filter.name));
+        for ext in filter.extensions {
+            files.add_pattern(&format!("*.{ext}"));
+            files.add_pattern(&format!("*.{}", ext.to_uppercase()));
         }
-        dialog.add_filter(filter);
+        dialog.add_filter(files);
         if let Some(dir) = dir {
             dialog.set_current_folder(dir);
         }
@@ -107,12 +135,20 @@ pub mod linux {
     }
 
     /// GTK's dialog, on the main thread; the file chosen, None for a cancel or a dialog closed.
-    pub async fn pick(window: &tauri::WebviewWindow, dir: Option<PathBuf>) -> Option<PathBuf> {
+    pub async fn pick(
+        window: &tauri::WebviewWindow,
+        dir: Option<PathBuf>,
+        filter: &'static Filter,
+    ) -> Option<PathBuf> {
         let (tx, rx) = std::sync::mpsc::channel::<Option<PathBuf>>();
         let target = window.clone();
         let shown = window.run_on_main_thread(move || {
             let parent = target.gtk_window().ok();
-            let dialog = image_chooser(parent.as_ref().map(|w| w.upcast_ref()), dir.as_deref());
+            let dialog = chooser(
+                parent.as_ref().map(|w| w.upcast_ref()),
+                dir.as_deref(),
+                filter,
+            );
             dialog.connect_response(move |dialog, response| {
                 let file = (response == gtk::ResponseType::Accept)
                     .then(|| dialog.filename())

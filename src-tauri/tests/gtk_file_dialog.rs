@@ -1,6 +1,7 @@
-//! Linux: the background image's GTK file chooser, used where no desktop portal draws one
-//! (`file_dialog`). It is made, never shown: nothing appears on the desktop and nothing takes the
-//! focus. It takes images in either case, over a folder it starts in, with Cancel and Open. It runs
+//! Linux: the GTK file chooser, used where no desktop portal draws one (`file_dialog`): the
+//! background image's, and a window set's. It is made, never shown: nothing appears on the desktop
+//! and nothing takes the focus. It takes images in either case (window set files, for a window set),
+//! over a folder it starts in, with Cancel and Open. It runs
 //! as Termpaper does with no session bus (the address `sessionbus.rs` makes up to fail), where
 //! asking for the portal says no at once.
 //!
@@ -20,7 +21,8 @@ fn main() {
 mod checks {
     use gtk::prelude::*;
     use std::time::{Duration, Instant};
-    use termpaper_lib::file_dialog::linux::{image_chooser, portal_file_chooser};
+    use termpaper_lib::file_dialog::linux::{chooser, portal_file_chooser};
+    use termpaper_lib::file_dialog::{IMAGES, WINDOW_SETS};
 
     pub fn run() {
         // As Termpaper starts with no session bus (sessionbus.rs), before GTK: the address made up to
@@ -39,7 +41,7 @@ mod checks {
             return;
         }
         let dir = std::env::temp_dir();
-        let dialog = image_chooser(None, Some(&dir));
+        let dialog = chooser(None, Some(&dir), &IMAGES);
         assert!(!dialog.is_visible(), "the chooser showed");
         assert_eq!(dialog.action(), gtk::FileChooserAction::Open);
         let filter = dialog.filter().expect("an image filter");
@@ -75,6 +77,20 @@ mod checks {
             "not in its folder"
         );
         dialog.close();
+        // A window set's: its files only.
+        let sets = chooser(None, Some(&dir), &WINDOW_SETS);
+        assert!(!sets.is_visible(), "the window set chooser showed");
+        let filter = sets.filter().expect("a window set filter");
+        assert_eq!(filter.name().as_deref(), Some("Window sets"));
+        for (name, taken) in [
+            ("casement 3.json", true),
+            ("b.JSON", true),
+            ("a.png", false),
+        ] {
+            let info = gtk::FileFilterInfo::new(None, None, Some(name), None);
+            assert_eq!(filter.filter(&info), taken, "{name}");
+        }
+        sets.close();
         // The portal question on the made-up bus: no, at once (never a wait for an answer).
         let asked = Instant::now();
         assert!(!portal_file_chooser(), "a portal on a bus that cannot be");

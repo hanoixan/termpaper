@@ -1,5 +1,6 @@
 //! Config and state files under the app data folder: `settings.json`,
-//! `presets/<name>.json` and `session/<window>.json`. The frontend chooses the
+//! `presets/<name>.json`, `templates/<name>.json`, `session/<window>.json` and
+//! `window-sets/<name>.json` (`window_sets`). The frontend chooses the
 //! content and its serialization; this module only resolves paths safely,
 //! writes atomically, and reports when the user's files change on disk.
 
@@ -57,7 +58,7 @@ fn resolve(app: &tauri::AppHandle, rel: &str) -> Result<PathBuf, ConfigError> {
     resolve_in(&data_dir(app)?, rel)
 }
 
-fn resolve_in(dir: &Path, rel: &str) -> Result<PathBuf, ConfigError> {
+pub(crate) fn resolve_in(dir: &Path, rel: &str) -> Result<PathBuf, ConfigError> {
     if !is_safe_relative(rel) {
         return Err(ConfigError::InvalidPath(rel.to_string()));
     }
@@ -318,7 +319,7 @@ pub fn list_config(app_handle: tauri::AppHandle, dir: String) -> Result<Vec<Stri
     Ok(json_names(&data_dir(&app_handle)?.join(dir)))
 }
 
-fn json_names(dir: &Path) -> Vec<String> {
+pub(crate) fn json_names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .map(|entries| {
             entries
@@ -358,8 +359,8 @@ fn signature(path: &Path) -> Option<Signature> {
     Some((mtime, entries))
 }
 
-/// Poll `settings.json`, `presets/` and `templates/` once a second and emit
-/// `config-changed` with `{"kind": "settings" | "presets" | "templates"}` when one changes, whether edited
+/// Poll `settings.json`, `presets/`, `templates/` and `window-sets/` once a second and emit `config-changed`
+/// with `{"kind": "settings" | "presets" | "templates" | "window-sets"}` when one changes, whether edited
 /// by hand or written by any window. Windows ignore changes they already have.
 pub fn start_watcher(app: tauri::AppHandle) {
     std::thread::spawn(move || {
@@ -368,6 +369,7 @@ pub fn start_watcher(app: tauri::AppHandle) {
             ("settings", dir.join(SETTINGS_FILE)),
             ("presets", dir.join("presets")),
             ("templates", dir.join("templates")),
+            ("window-sets", dir.join(crate::window_sets::DIR)),
         ];
         let mut last: Vec<_> = watched.iter().map(|(_, p)| signature(p)).collect();
         loop {
