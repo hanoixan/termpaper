@@ -107,6 +107,9 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
     await w.waitForBuffer(0, /^line 200$/m);
     await w.prompt(0);
     await until(() => !thumb().hidden || null, 'the thumb', 3000, 20);
+    // A pane at the window's edge: where the band is under MIN_EDGE_INSET_PX (none in the system's frame,
+    // nor on macOS) the track runs on to the edge by the rest (scroll-bar.ts `trackInsets`).
+    const runOn = Math.max(0, MIN_EDGE_INSET_PX - Math.ceil(platformScrollBar().inset));
 
     await c.step('it keeps out of the window\'s resize band, the width wide, its thumb 2 px at its right', async () => {
       const k = track().getBoundingClientRect();
@@ -114,7 +117,7 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
       const inset = Math.ceil(system.inset);
       c.note(`the system's: ${system.width} px wide, a ${system.inset} px resize band, ${system.hide ? 'hidden' : 'shown'}; reduced motion ${matchMedia('(prefers-reduced-motion: reduce)').matches ? 'on' : 'off'}`);
       c.ok(k.right <= window.innerWidth - inset, `the track's right is ${k.right}, in the ${inset} px band of a ${window.innerWidth} px window`);
-      c.ok(Math.round(k.width) === 12, `the track is ${k.width} px wide, not 12`);
+      c.ok(Math.round(k.width) === 12 + runOn, `the track is ${k.width} px wide, not ${12 + runOn}`);
       const t = thumb().getBoundingClientRect();
       c.ok(Math.round(t.width) === 2 && t.right <= window.innerWidth - MIN_EDGE_INSET_PX, `the thumb is ${t.width} px wide at ${t.right}, not 2 px and 4 px off the ${window.innerWidth} px window's edge`);
     });
@@ -327,7 +330,7 @@ sys.stdout.flush()
 
     await c.step('the settings apply at once: the width, and Hide scroll bar', async () => {
       updateSetting('scrollbarWidth', 6);
-      c.ok(Math.round(track().getBoundingClientRect().width) === 6, `the track is ${track().getBoundingClientRect().width} px wide after the width was set to 6`);
+      c.ok(Math.round(track().getBoundingClientRect().width) === 6 + runOn, `the track is ${track().getBoundingClientRect().width} px wide after the width was set to 6`);
       await until(() => !wide() || null, 'the thumb narrow', 3000, 20);
       updateSetting('hideScrollbar', true);
       const shown = () => track().classList.contains('pane-scroll-bar-shown');
