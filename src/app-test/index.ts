@@ -31,6 +31,7 @@ import { uiSnapshots } from './scenes/snapshots';
 import { consentHeldAllow, consentHeldBanner, consentHeldDeny, consentHeldFlood } from './scenes/consent';
 import { edgeSplit } from './scenes/edge-split';
 import { scrollBar } from './scenes/scroll-bar';
+import { splitWheel } from './scenes/split-wheel';
 import { settingsPanel } from './scenes/settings';
 import { windowChrome } from './scenes/chrome';
 import { windowFrame } from './scenes/frame';
@@ -69,6 +70,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'dividerDuringOutput', run: dividerDuringOutput, timeoutMs: 60000 },
   { name: 'edgeSplit', run: edgeSplit, timeoutMs: 120000 },
   { name: 'scrollBar', run: scrollBar, timeoutMs: 60000 },
+  { name: 'splitWheel', run: splitWheel, timeoutMs: 120000 },
   { name: 'settingsPanel', run: settingsPanel, timeoutMs: 60000 },
   { name: 'windowChrome', run: windowChrome },
   { name: 'windowFrame', run: windowFrame, timeoutMs: 60000 },

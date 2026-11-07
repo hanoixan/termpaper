@@ -283,6 +283,8 @@ struct WindowPlatform {
     trace_frames: bool,
     /// `TERMPAPER_NO_MINI_SPLIT=1`: no mini split, to tell its part in a stall (src/mini-split.ts).
     no_mini_split: bool,
+    /// `TERMPAPER_REPRO_SPLIT_WHEEL=1`: the split pane wheel-up, run by the app (src/repro-split-wheel.ts).
+    repro_split_wheel: bool,
     /// The platform's chrome colours, an active window's and an inactive one's, `{ active, inactive }`
     /// (src/chrome.ts; `chrome::colours`).
     chrome: serde_json::Value,
@@ -416,6 +418,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             scrollbar: scrollbar_metrics(&window),
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
+            repro_split_wheel: env_is_one("TERMPAPER_REPRO_SPLIT_WHEEL"),
             chrome: chrome::colours(&window).payload(),
             window_radius: chrome::page_radius(window_opacity && !frame::system()),
             frame: frame::metrics(&window),
@@ -430,6 +433,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             scrollbar: scrollbar_metrics(&window),
             trace_frames: env_is_one("TERMPAPER_TRACE_FRAMES"),
             no_mini_split: env_is_one("TERMPAPER_NO_MINI_SPLIT"),
+            repro_split_wheel: env_is_one("TERMPAPER_REPRO_SPLIT_WHEEL"),
             chrome: chrome::colours(&window).payload(),
             window_radius: chrome::page_radius(false),
             frame: frame::metrics(&window),
@@ -885,9 +889,10 @@ fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
 }
 
 /// Whether the main window is shown activated, with the focus: always, except in a --self-test run,
-/// which must never take the focus from the user's own work (its input goes through DevTools).
+/// which must never take the focus from the user's own work (its input goes through DevTools), and in
+/// a run of the split pane wheel-up (`TERMPAPER_REPRO_SPLIT_WHEEL=1`), whose input is the page's own.
 pub(crate) fn window_takes_focus(args: &Args) -> bool {
-    args.self_test.is_none()
+    args.self_test.is_none() && !env_is_one("TERMPAPER_REPRO_SPLIT_WHEEL")
 }
 
 /// Ends a --self-test run: writes the report and exits, with status 0 when it passed.

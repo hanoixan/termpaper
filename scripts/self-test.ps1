@@ -26,7 +26,9 @@ param(
   # The run's window frame (Settings > Window frame), written to the profile's settings before the start,
   # where the app reads it: the system's for the scenes that check it (windowFrame, uiSnapshots with
   # system-* baselines, noBrowserSurface); every other scene runs in Termpaper's, the default.
-  [ValidateSet('termpaper', 'system')][string]$WindowFrame = 'termpaper'
+  [ValidateSet('termpaper', 'system')][string]$WindowFrame = 'termpaper',
+  # Keep the scratch profile after a run that passed too (its termpaper.log, for a look).
+  [switch]$KeepProfile
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -144,7 +146,7 @@ foreach ($f in $changed) { Write-Watch "USER FILE CHANGED $f" }
 $passed = ($code -eq 0) -and -not $stopped -and ($script:alerts -eq 0)
 $resolvedProfile = if (Test-Path $profileDir) { (Resolve-Path $profileDir).Path } else { '' }
 $resolvedScratch = (Resolve-Path $Scratch).Path
-if ($passed -and $resolvedProfile -and $resolvedProfile.StartsWith($resolvedScratch) -and $resolvedProfile -ne $resolvedScratch) {
+if ($passed -and -not $KeepProfile -and $resolvedProfile -and $resolvedProfile.StartsWith($resolvedScratch) -and $resolvedProfile -ne $resolvedScratch) {
   for ($i = 0; $i -lt 20 -and (Test-Path $resolvedProfile); $i++) {
     Remove-Item -LiteralPath $resolvedProfile -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path $resolvedProfile) { Start-Sleep -Milliseconds 500 }

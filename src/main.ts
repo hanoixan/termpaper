@@ -74,12 +74,12 @@ async function main() {
   // and Linux's primary selection in the panes. Asked while the settings load: the title bar's colour
   // needs both, and the window shows the row from the start.
   const platformAsked = invoke<{
-    windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean;
+    windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean; reproSplitWheel?: boolean;
     chrome?: unknown; windowRadius?: number; frame?: unknown; mica?: boolean;
   }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
     return {
-      windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, chrome: undefined, windowRadius: 0,
+      windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, reproSplitWheel: false, chrome: undefined, windowRadius: 0,
       frame: undefined, mica: false,
     };
   });
@@ -571,6 +571,11 @@ async function main() {
     const { installProbe, runAppSuite } = await import('./app-test/index');
     await installProbe(tabManager);
     if (win.label === 'main') runAppSuite(tabManager).catch((e) => log.error('self-test', 'the app suite failed:', e));
+  }
+  // TERMPAPER_REPRO_SPLIT_WHEEL=1: the split pane wheel-up, run by the app (repro-split-wheel.ts).
+  if (platform.reproSplitWheel && win.label === 'main' && !appSuite) {
+    const { reproSplitWheel } = await import('./repro-split-wheel');
+    reproSplitWheel(tabManager).catch((e) => log.error('repro', 'the split pane wheel-up failed:', e));
   }
 }
 
