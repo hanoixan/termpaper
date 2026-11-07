@@ -136,7 +136,8 @@ export interface ChromePalette {
  *
  * For an inactive window (`active` false) the text and icons are dimmed, as the platforms dim an inactive
  * title bar's title and buttons (Windows' inactive caption text, GTK's backdrop state, KDE's inactive
- * title colour): moved INACTIVE_DIM of the way to the bar, but no further than MIN_MARK_CONTRAST. The
+ * title colour): moved INACTIVE_DIM of the way to the bar, but no further than MIN_TEXT_CONTRAST for the
+ * active and hovered tab's title, and MIN_MARK_CONTRAST for the icons and the other tabs' titles. The
  * bar is the platform's inactive colour already (often its active one: Windows' without the accent on
  * title bars, GTK's), so the dimmed text is what shows the window is not the active one.
  * @internal Exported for its tests.
@@ -157,12 +158,13 @@ export function chromePalette(colour: string, active = true): ChromePalette {
   const activityBright = reading(ACTIVITY_BRIGHT, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
   // A tab's text colour, but on the active tab too.
   const activityIdle = reading(textDim, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
-  // An inactive window's text and icons, dimmed toward the bar (still readable at MIN_MARK_CONTRAST).
-  const dim = (c: Rgb, on: Rgb[]) => (active ? c : reading(mix(c, bar, INACTIVE_DIM), c, MIN_MARK_CONTRAST, on));
+  // An inactive window's text and icons, dimmed toward the bar: a tab's title still at MIN_TEXT_CONTRAST,
+  // the icons (and the other tabs' titles, which share their colour) at MIN_MARK_CONTRAST.
+  const dim = (c: Rgb, least: number, on: Rgb[]) => (active ? c : reading(mix(c, bar, INACTIVE_DIM), c, least, on));
   return {
     bar: toHex(bar), tab: toHex(tab), tabActive: toHex(tabActive), tabHover: toHex(tabHover), buttonHover: toHex(buttonHover),
-    text: toHex(dim(text, [tabActive, tabHover, buttonHover, bar])), textDim: toHex(dim(textDim, [bar, tab])),
-    textHover: toHex(dim(textHover, [tabHover])), focus: toHex(focus),
+    text: toHex(dim(text, MIN_TEXT_CONTRAST, [tabActive, tabHover, buttonHover, bar])), textDim: toHex(dim(textDim, MIN_MARK_CONTRAST, [bar, tab])),
+    textHover: toHex(dim(textHover, MIN_TEXT_CONTRAST, [tabHover])), focus: toHex(focus),
     activityBright: toHex(activityBright), activityIdle: toHex(activityIdle),
   };
 }

@@ -31,7 +31,8 @@ describe('an inactive window\'s chrome', () => {
       expect(off[text], text).not.toBe(on[text]);
       for (const back of backs) {
         expect(ratio(off[text], off[back])).toBeLessThan(ratio(on[text], on[back]));
-        expect(ratio(off[text], off[back])).toBeGreaterThanOrEqual(3);
+        // The active and hovered tab's title at 4.5:1 still; the icons and the other tabs' titles at 3:1.
+        expect(ratio(off[text], off[back])).toBeGreaterThanOrEqual(text === 'textDim' ? 3 : MIN_TEXT_CONTRAST);
       }
     }
   });

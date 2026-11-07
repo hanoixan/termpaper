@@ -13,7 +13,7 @@
  * - The setting recolours it at once, active or not, and holds against a platform change; System gives it
  *   back.
  * - Where the platform's two colours are one (Windows without the accent on title bars, GTK), an inactive
- *   window's text and icons dim, as the platforms' own inactive title bars do, still at 3:1.
+ *   window's text and icons dim, as the platforms' own inactive title bars do: the active tab's title still at 4.5:1.
  * - The page clips its corners exactly where window_platform gives a radius (Linux's desktops), never on
  *   Windows (DWM rounds Windows 11's; Windows 10's are square). With a radius (mocked where there is none)
  *   the clip is square while the window is maximized (mocked too: maximizing would activate the window).
@@ -82,9 +82,8 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
       c.ok(wasActive === focused, `the row takes the window as ${wasActive ? 'active' : 'inactive'}, but the window is ${focused ? 'focused' : 'not focused'}`);
       const expected = focused ? platform.chrome.active : platform.chrome.inactive;
       c.ok(barColour() === expected, `the title bar is ${barColour()}, not the platform's ${expected}`);
-      // An inactive window's text is dimmed, as the platforms' (still 3:1).
-      const least = focused ? MIN_TEXT_CONTRAST : 3;
-      c.ok(tabReads() >= least, `the active tab's text has ${tabReads().toFixed(2)}:1 on it, under ${least}:1`);
+      // An inactive window's text is dimmed, as the platforms' (the active tab's title still 4.5:1).
+      c.ok(tabReads() >= MIN_TEXT_CONTRAST, `the active tab's text has ${tabReads().toFixed(2)}:1 on it, under ${MIN_TEXT_CONTRAST}:1`);
     });
 
     await c.step('with the accent on title bars (mocked), the row is the colour for the window\'s own focus', async () => {
@@ -125,7 +124,7 @@ export async function windowChrome(_ctx: Ctx): Promise<SceneResult> {
       c.note(`active ${JSON.stringify(active)}, inactive ${JSON.stringify(inactive)}`);
       c.ok(inactive.text !== active.text && inactive.reads < active.reads, `inactive, the active tab's text is ${inactive.text}, not dimmer than ${active.text}`);
       c.ok(inactive.icon !== active.icon, `inactive, the buttons' icons are ${inactive.icon}, as active`);
-      c.ok(inactive.reads >= 3, `inactive, the active tab's text has ${inactive.reads.toFixed(2)}:1, under 3:1`);
+      c.ok(inactive.reads >= MIN_TEXT_CONTRAST, `inactive, the active tab's text has ${inactive.reads.toFixed(2)}:1, under 4.5:1`);
       setActive(true);
       c.ok(tabText() === active.text, `active again, the tab's text is ${tabText()}, not ${active.text}`);
     });
