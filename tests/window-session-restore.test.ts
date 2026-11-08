@@ -77,7 +77,7 @@ vi.mock('../src/window-sets', async (importOriginal) => {
   };
 });
 
-import { WindowSession } from '../src/window-session';
+import { WindowSession, restoreSteps } from '../src/window-session';
 import type { TabManager } from '../src/tab-manager';
 import type { TabLayout } from '../src/layout';
 import { log } from '../src/log';
@@ -380,5 +380,31 @@ describe('loading a window set', () => {
     expect(t.restoreTabs.mock.calls[0]![0][0]!.root).toMatchObject({ id: 'p3' });
     expect(session.membership).toEqual({ name: 'dev', member: 'm3' });
     expect(await new WindowSession(tabs(async () => {}), 'x').restoreSetWindow('dev', 'gone')).toBe(false);
+  });
+});
+
+describe("putting a restored window back at its place", () => {
+  const b = { x: 120, y: 90, width: 820, height: 520, maximized: false };
+
+  it('sets its size and place where the window can take them, and maximizes it last', () => {
+    expect(restoreSteps(b, false, true)).toEqual(['size', 'position']);
+    expect(restoreSteps({ ...b, maximized: true }, false, true)).toEqual(['size', 'position', 'maximize']);
+    // Off every screen: neither, as before.
+    expect(restoreSteps(b, false, false)).toEqual([]);
+  });
+
+  it('under KWin (KDE on Wayland) never sets a place of its own: KWin is asked, and is the last word', () => {
+    expect(restoreSteps(b, true, true)).toEqual(['size', 'kwin']);
+    for (const placed of [true, false]) {
+      for (const onScreen of [true, false]) {
+        const bounds = placed ? b : { ...b, x: 0, y: 0, placed: false as const };
+        expect(restoreSteps(bounds, true, onScreen)).not.toContain('position');
+      }
+    }
+  });
+
+  it('asks nobody to put a window at a place never known (Wayland read 0, 0): its size only', () => {
+    expect(restoreSteps({ ...b, x: 0, y: 0, placed: false }, true, true)).toEqual(['size']);
+    expect(restoreSteps({ ...b, x: 0, y: 0, placed: false }, false, true)).toEqual(['size']);
   });
 });

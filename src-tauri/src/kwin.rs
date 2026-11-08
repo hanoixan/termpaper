@@ -5,6 +5,11 @@
 //! process) and has this window's token in its title for the moment it takes, to the saved place
 //! and size. Nothing is done without Wayland, without KDE, or without a session bus (the no-bus rule:
 //! `sessionbus`); a call that fails is logged and given up. On X11 tao places the window itself.
+//!
+//! Wayland tells no app where its window is either (GTK reads 0, 0), so a window's place is read back
+//! from KWin the same way (`window_kwin_geometry`): a script that finds the window by its token reports
+//! its frame's place and its client's size to Termpaper over the bus (`callDBus` to a small object
+//! Termpaper serves on its own connection, `GEOMETRY_PATH`). A place never read is never sent to KWin.
 
 /// The address `sessionbus` makes up to fail (its NO_BUS_ADDRESS; a module of Linux's alone).
 #[cfg(any(target_os = "linux", test))]
@@ -29,7 +34,7 @@ pub fn wanted(
 /// The place a window is moved to: logical pixels, its outer position and its inner size (as the
 /// session files save them).
 #[cfg(any(target_os = "linux", test))]
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct Place {
     pub x: f64,
     pub y: f64,
@@ -64,6 +69,105 @@ pub fn script(token: &str, pid: u32, place: Place) -> String {
     )
 }
 
+/// The object KWin's read script reports a window's place to, on Termpaper's own bus connection.
+#[cfg(any(target_os = "linux", test))]
+const GEOMETRY_PATH: &str = "/org/termpaper/Geometry";
+#[cfg(any(target_os = "linux", test))]
+const GEOMETRY_INTERFACE: &str = "org.termpaper.Geometry";
+
+/// The KWin script that reports where the window of process `pid` whose title has `token` is: its
+/// frame's place and its client area's size (as `script` takes them), each as text, to `service`'s
+/// `Report` (`GEOMETRY_PATH`), with the token first.
+#[cfg(any(target_os = "linux", test))]
+pub fn read_script(token: &str, pid: u32, service: &str) -> String {
+    let token = token.replace(|c: char| !c.is_ascii_alphanumeric(), "");
+    let service = service.replace(
+        |c: char| !(c.is_ascii_alphanumeric() || c == ':' || c == '.' || c == '_' || c == '-'),
+        "",
+    );
+    format!(
+        r#"(function () {{
+  const all = workspace.windowList ? workspace.windowList() : workspace.clientList();
+  for (const w of all) {{
+    if (w.pid !== {pid} || String(w.caption).indexOf("{token}") < 0) continue;
+    const frame = w.frameGeometry;
+    const client = w.clientGeometry || frame;
+    callDBus("{service}", "{GEOMETRY_PATH}", "{GEOMETRY_INTERFACE}", "Report", "{token}",
+      String(frame.x), String(frame.y), String(client.width), String(client.height));
+  }}
+}})();
+"#
+    )
+}
+
+/// Runs `job` with `token` in `window`'s title, by which a script finds it, and gives the title back.
+#[cfg(target_os = "linux")]
+async fn with_token<T: Send + 'static>(
+    window: &tauri::WebviewWindow,
+    job: impl FnOnce(String) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let title = window.title().unwrap_or_else(|_| "Termpaper".into());
+    let _ = window.set_title(&format!("{title} {token}"));
+    let done = tauri::async_runtime::spawn_blocking(move || job(token))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+    let _ = window.set_title(&title);
+    done
+}
+
+/// Whether KWin can place and read this process's windows (`wanted`, from the environment).
+#[cfg(target_os = "linux")]
+pub fn here() -> bool {
+    let var = |k: &str| std::env::var(k).ok();
+    wanted(
+        var("WAYLAND_DISPLAY").as_deref(),
+        var("GDK_BACKEND").as_deref(),
+        var("XDG_CURRENT_DESKTOP").as_deref(),
+        var("DBUS_SESSION_BUS_ADDRESS").as_deref(),
+    )
+}
+
+/// Where KWin has `window`: its frame's place and its client area's size, logical px. None where KWin
+/// is not asked (`here`), or it did not answer (logged).
+#[cfg(target_os = "linux")]
+pub async fn geometry(window: &tauri::WebviewWindow) -> Option<Place> {
+    if !here() {
+        return None;
+    }
+    let label = window.label().to_string();
+    let read = with_token(window, |token| {
+        let file = std::env::temp_dir().join(format!("termpaper-kwin-read-{token}.js"));
+        let plugin = format!("termpaper-read-{token}");
+        let place = linux::read(&file, &plugin, &token);
+        let _ = std::fs::remove_file(&file);
+        place
+    })
+    .await;
+    match read {
+        Ok(place) => Some(place),
+        Err(e) => {
+            crate::applog::log(&format!("kwin: window {label}'s place not read ({e})"));
+            None
+        }
+    }
+}
+
+/// Where KWin has this window (`geometry`); null where it cannot be read.
+#[tauri::command]
+pub async fn window_kwin_geometry(window: tauri::WebviewWindow) -> Option<serde_json::Value> {
+    #[cfg(target_os = "linux")]
+    {
+        geometry(&window).await.map(|p| serde_json::json!(p))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use gtk::glib::prelude::*;
@@ -90,6 +194,93 @@ mod linux {
             None::<&gtk::gio::Cancellable>,
         )
         .map_err(|e| e.to_string())
+    }
+
+    /// The places KWin's read scripts reported, by token, and a wake for whoever waits on one.
+    static REPORTS: std::sync::Mutex<Vec<(String, super::Place)>> =
+        std::sync::Mutex::new(Vec::new());
+    static HEARD: std::sync::Condvar = std::sync::Condvar::new();
+    /// The object KWin reports to, served once on the session bus connection.
+    static SERVED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+
+    const GEOMETRY_XML: &str = r#"<node><interface name="org.termpaper.Geometry"><method name="Report"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/></method></interface></node>"#;
+
+    /// Serves `GEOMETRY_PATH` on `bus`: each Report kept under its token. Its calls are answered on
+    /// the main loop's thread (GTK's), not the waiting one.
+    fn serve(bus: &gtk::gio::DBusConnection) -> Result<(), String> {
+        SERVED
+            .get_or_init(|| {
+                let info =
+                    gtk::gio::DBusNodeInfo::for_xml(GEOMETRY_XML).map_err(|e| e.to_string())?;
+                let interface = info
+                    .lookup_interface(super::GEOMETRY_INTERFACE)
+                    .ok_or("no interface in the XML")?;
+                bus.register_object(
+                    super::GEOMETRY_PATH,
+                    &interface,
+                    |_, _, _, _, method, params, invocation| {
+                        if method == "Report" {
+                            if let Some((token, x, y, w, h)) =
+                                params.get::<(String, String, String, String, String)>()
+                            {
+                                let n = |s: &str| s.parse::<f64>().ok();
+                                if let (Some(x), Some(y), Some(width), Some(height)) =
+                                    (n(&x), n(&y), n(&w), n(&h))
+                                {
+                                    crate::session::lock(&REPORTS).push((
+                                        token,
+                                        super::Place {
+                                            x,
+                                            y,
+                                            width,
+                                            height,
+                                        },
+                                    ));
+                                    HEARD.notify_all();
+                                }
+                            }
+                        }
+                        invocation.return_value(None);
+                    },
+                    |_, _, _, _, _| ().to_variant(),
+                    |_, _, _, _, _, _| false,
+                )
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+            })
+            .clone()
+    }
+
+    /// Asks KWin where the window with `token` in its title is (`read_script`, in `file`), and waits
+    /// for its report.
+    pub fn read(file: &std::path::Path, plugin: &str, token: &str) -> Result<super::Place, String> {
+        let bus =
+            gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
+                .map_err(|e| e.to_string())?;
+        serve(&bus)?;
+        let service = bus.unique_name().ok_or("no name on the session bus")?;
+        std::fs::write(
+            file,
+            super::read_script(token, std::process::id(), &service),
+        )
+        .map_err(|e| e.to_string())?;
+        run(file, plugin)?;
+        // callDBus is KWin's own message, sent as the script runs: a moment to arrive.
+        let mut reports = crate::session::lock(&REPORTS);
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        loop {
+            if let Some(i) = reports.iter().position(|(t, _)| t == token) {
+                return Ok(reports.remove(i).1);
+            }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err("KWin did not report it".into());
+            }
+            reports = HEARD
+                .wait_timeout(reports, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
     }
 
     /// Loads, runs and unloads `script` (in `file`) in KWin; what failed, if anything.
@@ -143,37 +334,25 @@ pub async fn window_place(
 ) -> bool {
     #[cfg(target_os = "linux")]
     {
-        let var = |k: &str| std::env::var(k).ok();
-        if !wanted(
-            var("WAYLAND_DISPLAY").as_deref(),
-            var("GDK_BACKEND").as_deref(),
-            var("XDG_CURRENT_DESKTOP").as_deref(),
-            var("DBUS_SESSION_BUS_ADDRESS").as_deref(),
-        ) {
+        if !here() {
             return false;
         }
-        let token = uuid::Uuid::new_v4().simple().to_string();
-        let title = window.title().unwrap_or_else(|_| "Termpaper".into());
-        let _ = window.set_title(&format!("{title} {token}"));
         let place = Place {
             x,
             y,
             width,
             height,
         };
-        let file = std::env::temp_dir().join(format!("termpaper-kwin-{token}.js"));
-        let text = script(&token, std::process::id(), place);
-        let plugin = format!("termpaper-place-{token}");
-        let done = tauri::async_runtime::spawn_blocking(move || {
+        let done = with_token(&window, move |token| {
+            let file = std::env::temp_dir().join(format!("termpaper-kwin-{token}.js"));
+            let text = script(&token, std::process::id(), place);
+            let plugin = format!("termpaper-place-{token}");
             std::fs::write(&file, text).map_err(|e| e.to_string())?;
             let ran = linux::run(&file, &plugin);
             let _ = std::fs::remove_file(&file);
             ran
         })
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|r| r);
-        let _ = window.set_title(&title);
+        .await;
         match done {
             Ok(()) => {
                 crate::applog::log(&format!(
@@ -232,6 +411,20 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn the_made_up_bus_is_sessionbus_own() {
         assert_eq!(NO_BUS, crate::sessionbus::NO_BUS_ADDRESS);
+    }
+
+    #[test]
+    fn the_read_script_reports_only_this_process_window_with_the_token() {
+        let s = read_script("ab12\"; evil()", 4242, ":1.95\"); x()");
+        assert!(s.contains("w.pid !== 4242"), "{s}");
+        assert!(s.contains(r#"indexOf("ab12evil")"#), "{s}");
+        assert!(s.contains(r#"callDBus(":1.95x", "/org/termpaper/Geometry", "org.termpaper.Geometry", "Report", "ab12evil","#), "{s}");
+        assert!(
+            s.contains(
+                "String(frame.x), String(frame.y), String(client.width), String(client.height)"
+            ),
+            "{s}"
+        );
     }
 
     #[test]

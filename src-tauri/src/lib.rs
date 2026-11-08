@@ -331,6 +331,8 @@ struct WindowPlatform {
     /// Windows 11 22H2 and later in the system's frame: the frame can have Mica under the strip
     /// (`window_set_mica`).
     mica: bool,
+    /// KDE on Wayland: KWin places a window and tells its place (`kwin`); the app does neither.
+    kwin: bool,
 }
 
 /// Windows 11 22H2 (build 22621) and later, which have DWM's system backdrops (Mica).
@@ -472,6 +474,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             window_radius: chrome::page_radius(window_opacity && !frame::system()),
             frame: frame::metrics(&window),
             mica: false,
+            kwin: kwin::here(),
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -490,6 +493,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             mica: frame::system() && has_backdrops(),
             #[cfg(not(windows))]
             mica: false,
+            kwin: false,
         }
     }
 }
@@ -1395,6 +1399,7 @@ fn app_commands() -> (
         window_sets::window_sets_open,
         window_sets::window_sets_claim,
         kwin::window_place,
+        kwin::window_kwin_geometry,
         session_history_token,
         frontend_log::log,
     ]

@@ -13,7 +13,7 @@ import { getWindowAudio } from './audio/window-audio';
 import { applyPaneHeaderSettings } from './pane-header';
 import {
   WindowSession, deletePreset, deleteTemplate, listPresets, listTemplates, openPresetWindow, openTemplateTab,
-  openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, templateExists,
+  openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, setKwinPlaces, templateExists,
 } from './window-session';
 import { promptPresetName, renderSavedItems } from './preset-ui';
 import { runLaunchWindow } from './launch-popup';
@@ -81,13 +81,13 @@ async function main() {
   // needs both, and the window shows the row from the start.
   const platformAsked = invoke<{
     windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean; reproSplitWheel?: boolean;
-    chrome?: unknown; windowRadius?: number; frame?: unknown; mica?: boolean;
+    chrome?: unknown; windowRadius?: number; frame?: unknown; mica?: boolean; kwin?: boolean;
   }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
     return {
       windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, reproSplitWheel: false, chrome: undefined, windowRadius: 0,
       // The frame the page was opened in (its first paint's), not Termpaper's: the window's is the run's.
-      frame: pageFrame(), mica: false,
+      frame: pageFrame(), mica: false, kwin: false,
     };
   });
   // Load settings before creating tabs
@@ -95,6 +95,8 @@ async function main() {
   const platform = await platformAsked;
   // The run's window frame (frame.ts), before the row is coloured: the system's has the system's colour.
   setFrame(platform.frame);
+  // KDE on Wayland: KWin places and tells this window's place (window-session.ts).
+  setKwinPlaces(!!platform.kwin);
   // The platform's chrome colours, for the title bar row while Settings has none of its own: at once, so
   // the row never shows Termpaper's own colour first (chrome.ts). An inactive window's row is in the
   // platform's colour for one (Windows' accent, KDE's Inactive group): the OS window's focus, heard from

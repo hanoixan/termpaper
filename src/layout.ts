@@ -47,6 +47,8 @@ export interface WindowBounds {
   width: number;
   height: number;
   maximized: boolean;
+  /** False where the window's place was never known (Wayland, KWin not read): x and y mean nothing. */
+  placed?: false;
 }
 
 export interface WindowLayout {
@@ -168,7 +170,7 @@ function parseBounds(raw: unknown): WindowBounds | null {
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const [x, y, width, height] = [num(r.x), num(r.y), num(r.width), num(r.height)];
   if (x === null || y === null || width === null || height === null || width < 100 || height < 80) return null;
-  return { x, y, width, height, maximized: r.maximized === true };
+  return { x, y, width, height, maximized: r.maximized === true, ...(r.placed === false ? { placed: false as const } : {}) };
 }
 
 /** A tab read from a file, or null if it can't be used. */

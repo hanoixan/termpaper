@@ -94,6 +94,7 @@ export const APP_COMMANDS = [
   'window_sets_open',
   'window_sets_claim',
   'window_place',
+  'window_kwin_geometry',
   'session_history_token',
   'log',
 ] as const;

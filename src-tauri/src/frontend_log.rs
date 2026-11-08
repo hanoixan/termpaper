@@ -58,6 +58,8 @@ pub const MAX_KEYS: usize = 256;
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
+    /// What a step did (a restore's window geometry): kept with the warnings' limits.
+    Info,
     Warn,
     Error,
 }
@@ -65,6 +67,7 @@ pub enum Level {
 impl Level {
     fn name(self) -> &'static str {
         match self {
+            Level::Info => "info",
             Level::Warn => "warn",
             Level::Error => "error",
         }
@@ -179,7 +182,7 @@ impl Budget {
     fn trickle(&mut self, now: Instant, level: Level) -> bool {
         let (last, every) = match level {
             Level::Error => (&mut self.last_error, TRICKLE_ERRORS),
-            Level::Warn => (&mut self.last_warning, TRICKLE_WARNINGS),
+            Level::Info | Level::Warn => (&mut self.last_warning, TRICKLE_WARNINGS),
         };
         if last.is_some_and(|at| now.saturating_duration_since(at) < every) {
             self.dropped += 1;
@@ -277,7 +280,7 @@ impl Limiter {
             return lines;
         }
         let bucket = match level {
-            Level::Warn => &mut s.warn,
+            Level::Info | Level::Warn => &mut s.warn,
             Level::Error => &mut s.error,
         };
         if !bucket.take(now) {

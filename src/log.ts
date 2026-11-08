@@ -17,7 +17,7 @@ import { invoke } from './invoke';
  * @internal Exported for its tests. */
 export const MAX_MESSAGE_CHARS = 4000;
 
-type Level = 'warn' | 'error';
+type Level = 'info' | 'warn' | 'error';
 
 /** An error, or anything thrown or rejected with, as text: `Name: message` for an Error. */
 export function describeError(value: unknown): string {
@@ -58,7 +58,7 @@ function format(parts: unknown[]): string {
 function write(level: Level, source: string, parts: unknown[]): void {
   const message = format(parts);
   // eslint-disable-next-line no-console -- the one place the app's warnings reach the console
-  if (import.meta.env.DEV) console[level](`[${source}] ${message}`);
+  if (import.meta.env.DEV && level !== 'info') console[level](`[${source}] ${message}`);
   try {
     // Nowhere to say a failure to log: the console, in a dev build, has said it already.
     invoke('log', { level, source, message }).catch(() => {});
@@ -68,6 +68,10 @@ function write(level: Level, source: string, parts: unknown[]): void {
 }
 
 export const log = {
+  /** What a step did, for a later look (a restore's window geometry); not a problem. */
+  info(source: string, ...parts: unknown[]): void {
+    write('info', source, parts);
+  },
   warn(source: string, ...parts: unknown[]): void {
     write('warn', source, parts);
   },

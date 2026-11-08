@@ -74,14 +74,48 @@ function currentRun(): Promise<{ runId?: number }> {
   return runPromise;
 }
 
-async function currentBounds(): Promise<WindowBounds> {
+/**
+ * KDE on Wayland (window_platform's `kwin`): Wayland tells no app where its window is (it reads 0, 0)
+ * and lets none place it, so KWin does both (kwin.rs). Elsewhere the window itself.
+ */
+let kwinPlaces = false;
+export function setKwinPlaces(on: boolean): void {
+  kwinPlaces = on;
+}
+/** Where KWin last had this window: read at a final save or an Update, or where a restore asked it. */
+let kwinPlace: { x: number; y: number } | null = null;
+
+/**
+ * The window's place and size now. Under KWin the place is KWin's, read when `read` (a final save, a
+ * set's Update: a moment of the title showing a token), else the last one known; never known, it is
+ * saved as not placed, and nothing places it at a restore.
+ */
+async function currentBounds(read = false): Promise<WindowBounds> {
   const win = getCurrentWindow();
   const scale = await win.scaleFactor();
-  const pos = (await win.outerPosition()).toLogical(scale);
   const size = (await windowSize(win)).toLogical(scale);
   const maximized = await invoke<boolean>('window_is_maximized');
   const round = (n: number) => Math.round(n);
-  return { x: round(pos.x), y: round(pos.y), width: round(size.width), height: round(size.height), maximized };
+  const [width, height] = [round(size.width), round(size.height)];
+  if (kwinPlaces) {
+    if (read) {
+      const got = await invoke<{ x: number; y: number } | null>('window_kwin_geometry').catch(() => null);
+      if (got) kwinPlace = { x: round(got.x), y: round(got.y) };
+    }
+    return kwinPlace ? { ...kwinPlace, width, height, maximized } : { x: 0, y: 0, width, height, maximized, placed: false };
+  }
+  const pos = (await win.outerPosition()).toLogical(scale);
+  return { x: round(pos.x), y: round(pos.y), width, height, maximized };
+}
+
+/** What a restore does to a window to put it back at `b`, in order. @internal Exported for its tests. */
+export function restoreSteps(b: WindowBounds, kwin: boolean, onScreen: boolean): ('size' | 'position' | 'kwin' | 'maximize')[] {
+  const steps: ('size' | 'position' | 'kwin' | 'maximize')[] = [];
+  if (onScreen || (kwin && b.placed === false)) steps.push('size');
+  // Never a position of the app's own under KWin: Wayland cannot honour it, and KWin's is the last word.
+  if (onScreen && b.placed !== false) steps.push(kwin ? 'kwin' : 'position');
+  if (b.maximized) steps.push('maximize');
+  return steps;
 }
 
 /** True if the window's title bar would land on a connected monitor. */
@@ -99,18 +133,27 @@ async function onScreen(b: WindowBounds): Promise<boolean> {
   });
 }
 
+/** Puts the window back at `b` (`restoreSteps`), each step said in the log. */
 async function applyBounds(b: WindowBounds | null): Promise<void> {
   if (!b) return;
   const win = getCurrentWindow();
-  if (await onScreen(b)) {
-    // Its inner size, as saved (windowSize), with no caption added in Windows' system frame.
-    await setWindowSize(b.width, b.height);
-    await win.setPosition(new LogicalPosition(b.x, b.y));
-    // KDE on Wayland, where no app places its own window: KWin asked to (kwin.rs; nothing elsewhere).
-    await invoke<boolean>('window_place', { x: b.x, y: b.y, width: b.width, height: b.height })
-      .catch(warnWith('session', 'window_place failed:'));
+  const steps = restoreSteps(b, kwinPlaces, await onScreen(b));
+  for (const step of steps) {
+    log.info('restore', `window ${win.label}: ${step} ${step === 'size' ? `${b.width}x${b.height}` : step === 'maximize' ? '' : `${b.x},${b.y}`}`.trim());
+    if (step === 'size') {
+      // Its inner size, as saved (windowSize), with no caption added in Windows' system frame.
+      await setWindowSize(b.width, b.height);
+    } else if (step === 'position') {
+      await win.setPosition(new LogicalPosition(b.x, b.y));
+    } else if (step === 'kwin') {
+      // KDE on Wayland, where no app places its own window: KWin asked to (kwin.rs).
+      const placed = await invoke<boolean>('window_place', { x: b.x, y: b.y, width: b.width, height: b.height })
+        .catch((e) => { log.warn('session', 'window_place failed:', e); return false; });
+      if (placed) kwinPlace = { x: b.x, y: b.y };
+    } else {
+      await invoke('window_set_maximized', { maximized: true });
+    }
   }
-  if (b.maximized) await invoke('window_set_maximized', { maximized: true });
 }
 
 /**
@@ -124,11 +167,13 @@ async function openWindowAt(
   // A label the app gave it (a set's window, claimed: in the register already), or one of its own.
   const label = given ?? `termpaper-${Date.now()}-${i}`;
   if (set && !given) await assignSet(label, set).catch(warnWith('window-set', 'Could not register a window\'s set:'));
+  // Its size; its place too where the window can take one (under KWin its page asks KWin: applyBounds).
+  const place = bounds && !kwinPlaces && bounds.placed !== false ? { x: bounds.x, y: bounds.y } : {};
   new WebviewWindow(label, newWindowOptions({
     url: `index.html?${new URLSearchParams(query)}`,
     title: 'Termpaper',
     decorations: false,
-    ...(bounds ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : {}),
+    ...(bounds ? { ...place, width: bounds.width, height: bounds.height } : {}),
   }));
 }
 
@@ -314,11 +359,11 @@ export class WindowSession {
     return next;
   }
 
-  /** The window's layout now, under `id`; null with no tab. */
-  private async layoutNow(id: string): Promise<WindowLayout | null> {
+  /** The window's layout now, under `id`; null with no tab. `read`: its place read where it must be asked (KWin). */
+  private async layoutNow(id: string, read = false): Promise<WindowLayout | null> {
     const { tabs, activeTab } = this.tabs.captureTabs();
     if (tabs.length === 0) return null;
-    return { version: 1, id, bounds: await currentBounds(), activeTab, tabs };
+    return { version: 1, id, bounds: await currentBounds(read), activeTab, tabs };
   }
 
   /** The panes' history, collected (`changedOnly`: null if none changed) and saved in the session file. */
@@ -331,7 +376,7 @@ export class WindowSession {
 
   private async write(final: boolean): Promise<void> {
     if (!this.persist) return;
-    const layout = await this.layoutNow(this.id);
+    const layout = await this.layoutNow(this.id, final);
     if (!layout) return;
     const text = stableStringify(layout);
     // Which run saved it, and when it closed, decide whether it comes back (`keptAtStart`).
@@ -365,7 +410,7 @@ export class WindowSession {
   private writeToSet(withHistory: boolean, left: SetMembership | null = null): Promise<void> {
     return this.after(async () => {
       const set = this.set;
-      const layout = set && (await this.layoutNow(set.member));
+      const layout = set && (await this.layoutNow(set.member, withHistory));
       if (!set || !layout) return;
       this.setPending = null;
       this.lastSetWrite = Date.now();
