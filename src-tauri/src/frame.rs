@@ -1,17 +1,16 @@
 //! The window's frame (Settings > Window frame, src/frame.ts): Termpaper's own (the default, every window
 //! undecorated, its title bar the page's), or the system's, where the platform draws the frame and its
-//! window buttons and the page draws the tab strip beside or below them
+//! window buttons and the page draws the tab strip below them
 //! (reference/designs/native-window-look.md, "The designs as built").
 //!
 //! The setting is read once, at start (`init`), and every window of the run is built for it: a window
 //! is never re-decorated in place. In System mode:
-//! - **Windows:** a decorated window whose caption is taken into its client area (`WM_NCCALCSIZE`), with
-//!   DWM's frame extended under the strip and DWM's own caption buttons (`DwmDefWindowProc`, which
-//!   gives Snap Layouts); the web view's host has a window region without the buttons and the top
-//!   resize band, so they are hit there (`windows`).
-//! - **macOS:** a titled window, its title bar transparent over the page and its title hidden, with an
-//!   empty unified toolbar so AppKit lays the title bar and the traffic lights out as Finder's and
-//!   Safari's (`mac`). A first click on an inactive window acts as well.
+//! - **Windows:** a decorated window: Windows' own standard title bar, painted entirely by Windows (its
+//!   buttons, Snap Layouts, resize and system menu), with the strip below it, as on Linux (the user's
+//!   choice, native-window-look.md).
+//! - **macOS:** a standard titled window: macOS's own title bar at its normal height, the real traffic
+//!   lights, and the strip below it (the user's choice). A first click on an inactive window acts as
+//!   well.
 //! - **Linux:** a decorated window: the window manager's title bar (KWin's, Mutter's), or GTK's own where
 //!   the desktop draws none, with the strip below it. tao's own Wayland header bar is taken off before
 //!   the window is shown (`linux`).
@@ -80,11 +79,7 @@ pub fn system() -> bool {
     mode() == Frame::System
 }
 
-/// The tab strip's height in CSS px in Termpaper's frame, and in the system's where the platform does
-/// not set it (src/styles/titlebar.css).
-pub const STRIP_HEIGHT: f64 = 36.0;
-
-/// Where the platform's frame leaves the tab strip room, for the frontend (`window_frame`), in CSS px.
+/// The run's frame, for the frontend (`window_frame`).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Metrics {
@@ -92,57 +87,25 @@ pub struct Metrics {
     pub mode: &'static str,
     /// The platform the frame is drawn by: "windows", "macos" or "linux" (Rust's `std::env::consts::OS`).
     pub platform: &'static str,
-    /// The strip's height: macOS's title bar height in System mode, else STRIP_HEIGHT.
-    pub strip_height: f64,
-    /// Room on the strip's left (macOS: the traffic lights), right (Windows: DWM's caption buttons) and
-    /// top (Windows: the resize band above the tabs, none when maximized).
-    pub left: f64,
-    pub right: f64,
-    pub top: f64,
 }
 
 impl Metrics {
-    fn termpaper() -> Metrics {
+    fn of(frame: Frame) -> Metrics {
         Metrics {
-            mode: Frame::Termpaper.name(),
+            mode: frame.name(),
             platform: std::env::consts::OS,
-            strip_height: STRIP_HEIGHT,
-            left: 0.0,
-            right: 0.0,
-            top: 0.0,
-        }
-    }
-
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
-    fn system(strip_height: f64, left: f64, right: f64, top: f64) -> Metrics {
-        Metrics {
-            mode: Frame::System.name(),
-            platform: std::env::consts::OS,
-            strip_height,
-            left,
-            right,
-            top,
         }
     }
 }
 
-/// The room the frame leaves `window`'s strip now. On the main thread (AppKit's and Win32's).
+/// The run's frame. The strip is the same in either: below the system's title bar in its frame.
 pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
-    if !system() {
-        return Metrics::termpaper();
-    }
-    #[cfg(windows)]
-    return windows::metrics(window);
-    #[cfg(target_os = "macos")]
-    return mac::metrics(window);
-    #[cfg(target_os = "linux")]
-    {
-        let _ = window;
-        Metrics {
-            mode: Frame::System.name(),
-            ..Metrics::termpaper()
-        }
-    }
+    let _ = window;
+    Metrics::of(if system() {
+        Frame::System
+    } else {
+        Frame::Termpaper
+    })
 }
 
 /// `builder` for the run's frame: Termpaper's as it was given (tauri.conf.json's main window, or
@@ -153,13 +116,11 @@ pub fn configure<'a>(
     if !system() {
         return builder;
     }
-    let builder = builder.decorations(true);
+    // A standard decorated window, its shadow the system's. On macOS a first click on an inactive window
+    // acts as well as activating it (the user's decision, native-window-look.md: the panes behave).
+    let builder = builder.decorations(true).shadow(true);
     #[cfg(target_os = "macos")]
-    let builder = builder
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .shadow(true)
-        .accept_first_mouse(true);
+    let builder = builder.accept_first_mouse(true);
     // Shown once tao's header bar is off (`after_build`).
     #[cfg(target_os = "linux")]
     let builder = builder.visible(false);
@@ -187,10 +148,6 @@ pub fn page_url(url: &str) -> String {
     let join = if url.contains('?') { '&' } else { '?' };
     format!("{url}{join}tpFrame=system-{}", std::env::consts::OS)
 }
-
-/// The event that tells a window the room its frame leaves the strip may have changed without a resize
-/// (Windows' theme or settings moved DWM's buttons): its page asks `window_frame` again.
-pub const EVENT: &str = "window-frame";
 
 /// The windows opened not to take the focus (`open_window`'s `focus` false), by label: Linux shows them
 /// without presenting them. That is all it can do: on Wayland whether a shown window is activated is the
@@ -225,8 +182,8 @@ fn takes_focus(label: &str) -> bool {
     !crate::self_test::self_test_run() && !crate::dev_harness::unfocused() && !opened_unfocused
 }
 
-/// What the system's frame needs once `window` is made: on Windows the caption in the client area and
-/// DWM's buttons; on macOS the unified toolbar; on Linux tao's header bar off, then the window shown.
+/// What the system's frame needs once `window` is made: on Linux tao's header bar off, then the window
+/// shown; on macOS its title bar logged (`mac`); on Windows nothing (its standard frame is the builder's).
 /// At once where this is the main thread (no frame of the standard caption first), else on the main
 /// thread's next turn. Nothing in Termpaper's frame.
 fn after_build(window: &tauri::Window) {
@@ -234,23 +191,9 @@ fn after_build(window: &tauri::Window) {
         return;
     }
     #[cfg(windows)]
-    {
-        if windows::on_window_thread(window) {
-            windows::install(window);
-        } else {
-            let built = window.clone();
-            let _ = window.run_on_main_thread(move || windows::install(&built));
-        }
-    }
+    let _ = window;
     #[cfg(target_os = "macos")]
-    {
-        if objc2::MainThreadMarker::new().is_some() {
-            mac::unified_toolbar(window);
-        } else {
-            let built = window.clone();
-            let _ = window.run_on_main_thread(move || mac::unified_toolbar(&built));
-        }
-    }
+    mac::log_when_shown(window);
     #[cfg(target_os = "linux")]
     {
         let focus = takes_focus(window.label());
@@ -264,772 +207,27 @@ fn after_build(window: &tauri::Window) {
     }
 }
 
-/// Sets `window`'s inner size (logical px), the size it is saved at (src/window-options.ts `windowSize`).
-/// On Windows in the system's frame the window's client is made that size by the window's own frame (its
-/// sides and bottom, the caption being client area): tao's `set_inner_size` adds a caption, which would
-/// make the client that much taller at each restore. A maximized window, and every other, through tao.
+/// Sets `window`'s inner size (logical px), the size it is saved at (src/window-options.ts `windowSize`),
+/// through tao, in either frame.
 pub fn set_inner_size(window: &tauri::WebviewWindow, width: f64, height: f64) -> tauri::Result<()> {
-    #[cfg(windows)]
-    if system() && windows::set_client_size(window, width, height) {
-        return Ok(());
-    }
     window.set_size(tauri::LogicalSize::new(width, height))
-}
-
-/// Windows: sets the frame's backdrop under the strip, Mica Alt (`DWMSBT_TABBEDWINDOW`) or the system's choice
-/// (`DWMSBT_AUTO`: the frame's colour). Nothing in Termpaper's frame, nor elsewhere.
-pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
-    #[cfg(windows)]
-    if system() {
-        windows::set_mica(window, on);
-    }
-    let _ = (window, on);
-}
-
-/// Windows: the title bars' colours changed (the theme, the accent, high contrast): each window's caption
-/// takes them (`windows::paint_caption`), on the main thread. Nothing in Termpaper's frame.
-#[cfg(windows)]
-pub fn caption_colours_changed(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    if !system() {
-        return;
-    }
-    for window in app.webview_windows().into_values() {
-        let shown = window.as_ref().window();
-        let _ = window.run_on_main_thread(move || windows::paint_caption_now(&shown));
-    }
-}
-
-/// For the self-test: what DWM's caption buttons, the top band and `points` (CSS px) hit (Windows).
-#[cfg(windows)]
-pub fn hits(window: &tauri::WebviewWindow, points: &[[f64; 2]]) -> serde_json::Value {
-    windows::hits(window, points)
-}
-
-#[cfg(windows)]
-mod windows {
-    use super::Metrics;
-    use std::ffi::c_void;
-
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    struct Rect {
-        left: i32,
-        top: i32,
-        right: i32,
-        bottom: i32,
-    }
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    struct Point {
-        x: i32,
-        y: i32,
-    }
-    #[repr(C)]
-    struct Margins {
-        left: i32,
-        right: i32,
-        top: i32,
-        bottom: i32,
-    }
-    #[repr(C)]
-    struct NcCalcSizeParams {
-        rgrc: [Rect; 3],
-        lppos: *mut c_void,
-    }
-
-    type SubclassProc = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
-
-    #[link(name = "comctl32")]
-    extern "system" {
-        fn SetWindowSubclass(hwnd: isize, proc_: SubclassProc, id: usize, data: usize) -> i32;
-        fn RemoveWindowSubclass(hwnd: isize, proc_: SubclassProc, id: usize) -> i32;
-        fn DefSubclassProc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
-    }
-    #[link(name = "dwmapi")]
-    extern "system" {
-        fn DwmDefWindowProc(
-            hwnd: isize,
-            msg: u32,
-            wparam: usize,
-            lparam: isize,
-            result: *mut isize,
-        ) -> i32;
-        fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
-        fn DwmGetWindowAttribute(hwnd: isize, attr: u32, value: *mut Rect, size: u32) -> i32;
-        fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const u32, size: u32) -> i32;
-    }
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetDpiForWindow(hwnd: isize) -> u32;
-        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
-        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
-        fn IsZoomed(hwnd: isize) -> i32;
-        fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
-        fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
-        fn ClientToScreen(hwnd: isize, point: *mut Point) -> i32;
-        fn ScreenToClient(hwnd: isize, point: *mut Point) -> i32;
-        fn FindWindowExW(
-            parent: isize,
-            after: isize,
-            class: *const u16,
-            title: *const u16,
-        ) -> isize;
-        fn SetWindowRgn(hwnd: isize, region: isize, redraw: i32) -> i32;
-        fn SetWindowPos(
-            hwnd: isize,
-            after: isize,
-            x: i32,
-            y: i32,
-            cx: i32,
-            cy: i32,
-            flags: u32,
-        ) -> i32;
-        fn FillRect(dc: isize, rect: *const Rect, brush: isize) -> i32;
-        fn GetForegroundWindow() -> isize;
-    }
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetCurrentThreadId() -> u32;
-    }
-    #[link(name = "gdi32")]
-    extern "system" {
-        fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> isize;
-        fn CombineRgn(dest: isize, a: isize, b: isize, mode: i32) -> i32;
-        fn DeleteObject(object: isize) -> i32;
-        fn GetStockObject(index: i32) -> isize;
-    }
-
-    const WM_SIZE: u32 = 0x0005;
-    const WM_ACTIVATE: u32 = 0x0006;
-    const WM_NCACTIVATE: u32 = 0x0086;
-    const WM_ERASEBKGND: u32 = 0x0014;
-    const WM_SETTINGCHANGE: u32 = 0x001A;
-    const WM_NCDESTROY: u32 = 0x0082;
-    const WM_NCCALCSIZE: u32 = 0x0083;
-    const WM_NCHITTEST: u32 = 0x0084;
-    const WM_DPICHANGED: u32 = 0x02E0;
-    const WM_THEMECHANGED: u32 = 0x031A;
-    const WM_DWMCOMPOSITIONCHANGED: u32 = 0x031E;
-    const HTTOP: isize = 12;
-    const HTTOPLEFT: isize = 13;
-    const HTTOPRIGHT: isize = 14;
-    const SM_CXFRAME: i32 = 32;
-    const SM_CYFRAME: i32 = 33;
-    const SM_CXPADDEDBORDER: i32 = 92;
-    const DWMWA_CAPTION_BUTTON_BOUNDS: u32 = 5;
-    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-    const DWMWA_CAPTION_COLOR: u32 = 35;
-    const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
-    const DWMSBT_AUTO: u32 = 0;
-    /// Mica Alt, Windows 11's backdrop for a tabbed title bar (File Explorer's, Terminal's): the wallpaper's
-    /// tint stronger than Mica's while the window is active, the theme's solid colour while it is not.
-    const DWMSBT_TABBEDWINDOW: u32 = 4;
-    const RGN_DIFF: i32 = 4;
-    const BLACK_BRUSH: i32 = 4;
-    const SWP_NOSIZE: u32 = 0x0001;
-    const SWP_NOMOVE: u32 = 0x0002;
-    const SWP_NOZORDER: u32 = 0x0004;
-    const SWP_NOACTIVATE: u32 = 0x0010;
-    const SWP_FRAMECHANGED: u32 = 0x0020;
-    /// Mica under the strip (Settings' Mica backdrop, one setting for every window): DWM's caption keeps
-    /// its own colour, Mica's.
-    static MICA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    /// The subclass's id: one per window.
-    const SUBCLASS_ID: usize = 0x7470_6672;
-
-    /// The strip's height in physical px at `dpi`, which the frame is extended by.
-    fn strip(dpi: u32) -> i32 {
-        (super::STRIP_HEIGHT * f64::from(dpi) / 96.0).round() as i32
-    }
-
-    /// The resizing border's thickness at `dpi`: the frame and its padding, as DefWindowProc's sides.
-    fn band(dpi: u32) -> i32 {
-        unsafe {
-            GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
-        }
-    }
-
-    fn dpi(hwnd: isize) -> u32 {
-        match unsafe { GetDpiForWindow(hwnd) } {
-            0 => 96,
-            d => d,
-        }
-    }
-
-    fn maximized(hwnd: isize) -> bool {
-        unsafe { IsZoomed(hwnd) != 0 }
-    }
-
-    /// The top resize band inside the client area: none while maximized (no border to resize from).
-    fn top_band(hwnd: isize) -> i32 {
-        if maximized(hwnd) {
-            0
-        } else {
-            band(dpi(hwnd))
-        }
-    }
-
-    /// DWM's caption buttons, in `hwnd`'s client coordinates (DWM gives them in the window's).
-    fn buttons(hwnd: isize) -> Option<Rect> {
-        let mut bounds = Rect::default();
-        let read = unsafe {
-            DwmGetWindowAttribute(
-                hwnd,
-                DWMWA_CAPTION_BUTTON_BOUNDS,
-                &mut bounds,
-                std::mem::size_of::<Rect>() as u32,
-            )
-        };
-        if read != 0 || bounds.right <= bounds.left {
-            return None;
-        }
-        let (mut window, mut origin) = (Rect::default(), Point::default());
-        unsafe {
-            GetWindowRect(hwnd, &mut window);
-            ClientToScreen(hwnd, &mut origin);
-        }
-        let (dx, dy) = (window.left - origin.x, window.top - origin.y);
-        Some(Rect {
-            left: bounds.left + dx,
-            top: bounds.top + dy,
-            right: bounds.right + dx,
-            bottom: bounds.bottom + dy,
-        })
-    }
-
-    fn client(hwnd: isize) -> Rect {
-        let mut r = Rect::default();
-        unsafe { GetClientRect(hwnd, &mut r) };
-        r
-    }
-
-    /// wry's host window of the web view, a child of the window.
-    fn webview_host(hwnd: isize) -> isize {
-        let class: Vec<u16> = "WRY_WEBVIEW".encode_utf16().chain([0]).collect();
-        unsafe { FindWindowExW(hwnd, 0, class.as_ptr(), std::ptr::null()) }
-    }
-
-    /// What the subclass keeps of a window (its `dwRefData`, freed at WM_NCDESTROY): the window, to tell
-    /// its page; and what its web view's region was last cut for, so it is not cut again for nothing.
-    struct State {
-        window: tauri::Window,
-        cut: std::cell::Cell<Option<[isize; 8]>>,
-        /// The window's DPI, as last set (a DPI change scales its client from it).
-        dpi: std::cell::Cell<u32>,
-    }
-
-    /// Makes `hwnd`'s client `width` x `height` physical px, by its window rect less its client (the
-    /// frame round the client as the window has it now); never moving or activating it.
-    fn resize_client(hwnd: isize, width: i32, height: i32) {
-        let (mut w, c) = (Rect::default(), client(hwnd));
-        unsafe {
-            GetWindowRect(hwnd, &mut w);
-            let frame_w = (w.right - w.left) - c.right;
-            let frame_h = (w.bottom - w.top) - c.bottom;
-            SetWindowPos(
-                hwnd,
-                0,
-                0,
-                0,
-                width + frame_w,
-                height + frame_h,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-        }
-    }
-
-    /// The window's client made `width` x `height` logical px (`super::set_inner_size`); false where it
-    /// is maximized, which tao's own setter then handles.
-    pub fn set_client_size(window: &tauri::WebviewWindow, width: f64, height: f64) -> bool {
-        let Ok(hwnd) = window.hwnd() else {
-            return false;
-        };
-        let hwnd = hwnd.0 as isize;
-        if maximized(hwnd) {
-            return false;
-        }
-        let scale = f64::from(dpi(hwnd)) / 96.0;
-        resize_client(
-            hwnd,
-            (width * scale).round() as i32,
-            (height * scale).round() as i32,
-        );
-        true
-    }
-
-    /// The web view's host gets a region of the whole client area less the top resize band and DWM's
-    /// buttons, so both are the window's to hit (a child over them would take the mouse). Not again for
-    /// the same host, size, band and buttons as `state` last cut it for (setting a region redraws the
-    /// host).
-    fn cut_webview(hwnd: isize, state: Option<&State>) {
-        let host = webview_host(hwnd);
-        if host == 0 {
-            return;
-        }
-        let c = client(hwnd);
-        let band = top_band(hwnd);
-        let b = buttons(hwnd).unwrap_or_default();
-        let key = [c.right, c.bottom, band, b.left, b.top, b.right, b.bottom].map(|v| v as isize);
-        let key = [host, key[0], key[1], key[2], key[3], key[4], key[5], key[6]];
-        if let Some(state) = state {
-            if state.cut.get() == Some(key) {
-                return;
-            }
-            state.cut.set(Some(key));
-        }
-        unsafe {
-            let region = CreateRectRgn(0, band, c.right, c.bottom);
-            if b.right > b.left {
-                let hole = CreateRectRgn(b.left, b.top, b.right, b.bottom);
-                CombineRgn(region, region, hole, RGN_DIFF);
-                DeleteObject(hole);
-            }
-            // The system owns the region from here (and deletes the one before).
-            if SetWindowRgn(host, region, 1) == 0 {
-                DeleteObject(region);
-            }
-        }
-    }
-
-    /// Gives DWM's caption, which shows under the strip, the colour Windows gives other apps' title bars
-    /// (chrome.rs `windows_colours`), active or not; Mica's own with Mica. Left to itself DWM draws a
-    /// window in dark mode (tao's DWMWA_USE_IMMERSIVE_DARK_MODE) with no backdrop in its Windows 10 caption
-    /// colours: black while active, #2B2B2B while not. Fails before Windows 11 (no caption colour), where
-    /// DWM's own stays.
-    fn paint_caption(hwnd: isize, active: bool) {
-        let colour = if MICA.load(std::sync::atomic::Ordering::Relaxed) {
-            DWMWA_COLOR_DEFAULT
-        } else {
-            let bars = crate::chrome::windows_title_bars();
-            let crate::chrome::Rgb(r, g, b) = if active { bars.active } else { bars.inactive };
-            // A COLORREF: 0x00BBGGRR.
-            u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16
-        };
-        unsafe {
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_CAPTION_COLOR,
-                &colour,
-                std::mem::size_of::<u32>() as u32,
-            );
-        }
-    }
-
-    /// `paint_caption` for `window` as it is now: active where it is the foreground window.
-    pub fn paint_caption_now(window: &tauri::Window) {
-        if let Ok(hwnd) = window.hwnd() {
-            let hwnd = hwnd.0 as isize;
-            paint_caption(hwnd, unsafe { GetForegroundWindow() } == hwnd);
-        }
-    }
-
-    /// DWM's frame under the strip, in physical px for the window's DPI.
-    fn extend_frame(hwnd: isize) {
-        let margins = Margins {
-            left: 0,
-            right: 0,
-            top: strip(dpi(hwnd)),
-            bottom: 0,
-        };
-        unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
-    }
-
-    /// The top resize band's answer at `lparam` (a screen point), with its corners, over DWM's buttons too,
-    /// as on the system's own windows. None below it, outside the client area, and while maximized.
-    fn band_hit(hwnd: isize, lparam: isize) -> Option<isize> {
-        let top = top_band(hwnd);
-        let mut p = Point {
-            x: (lparam & 0xffff) as i16 as i32,
-            y: ((lparam >> 16) & 0xffff) as i16 as i32,
-        };
-        unsafe { ScreenToClient(hwnd, &mut p) };
-        let width = client(hwnd).right;
-        if p.y < 0 || p.y >= top || p.x < 0 || p.x >= width {
-            return None;
-        }
-        let corner = unsafe { GetSystemMetricsForDpi(SM_CXFRAME, dpi(hwnd)) } * 2;
-        Some(if p.x < corner {
-            HTTOPLEFT
-        } else if p.x >= width - corner {
-            HTTOPRIGHT
-        } else {
-            HTTOP
-        })
-    }
-
-    /// Tells the window's page the room for its strip may have changed (`super::EVENT`), from a thread of
-    /// its own: nothing of Tauri's runs inside the window procedure.
-    fn tell_page(state: Option<&State>) {
-        if let Some(state) = state {
-            let window = state.window.clone();
-            std::thread::spawn(move || {
-                use tauri::Emitter;
-                let _ = window.emit_to(window.label(), super::EVENT, ());
-            });
-        }
-    }
-
-    unsafe extern "system" fn subclass(
-        hwnd: isize,
-        msg: u32,
-        wparam: usize,
-        lparam: isize,
-        _id: usize,
-        data: usize,
-    ) -> isize {
-        let state = (data as *const State).as_ref();
-        // The top band first: it resizes over DWM's buttons too.
-        if msg == WM_NCHITTEST {
-            if let Some(hit) = band_hit(hwnd, lparam) {
-                return hit;
-            }
-        }
-        // DWM's caption buttons next: their hover, press and hit tests (HTMAXBUTTON's Snap Layouts).
-        let mut dwm = 0isize;
-        if DwmDefWindowProc(hwnd, msg, wparam, lparam, &mut dwm) != 0 {
-            return dwm;
-        }
-        match msg {
-            // The frame's sides and bottom as DefWindowProc has them; the caption is client area. A
-            // maximized window hangs its border off the screen: its top is kept on it.
-            WM_NCCALCSIZE if wparam != 0 => {
-                let params = &mut *(lparam as *mut NcCalcSizeParams);
-                let top = params.rgrc[0].top;
-                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                params.rgrc[0].top = top + if maximized(hwnd) { band(dpi(hwnd)) } else { 0 };
-                result
-            }
-            // Black is DWM's glass: the extended frame shows where nothing else is drawn.
-            WM_ERASEBKGND => {
-                let c = client(hwnd);
-                FillRect(wparam as isize, &c, GetStockObject(BLACK_BRUSH));
-                1
-            }
-            // A resize, maximize and restore (a move alone changes none of the region's parts).
-            WM_SIZE => {
-                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                cut_webview(hwnd, state);
-                result
-            }
-            // A new DPI: tao sizes the window for it with a caption (its inner size's), which is client
-            // area here; the client is then made its old size at the new scale.
-            WM_DPICHANGED => {
-                let before = client(hwnd);
-                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                let new_dpi = (wparam & 0xffff) as u32;
-                if let Some(state) = state {
-                    let old_dpi = state.dpi.replace(new_dpi);
-                    if old_dpi > 0 && new_dpi > 0 && !maximized(hwnd) {
-                        let scale = |v: i32| {
-                            (i64::from(v) * i64::from(new_dpi) / i64::from(old_dpi)) as i32
-                        };
-                        resize_client(hwnd, scale(before.right), scale(before.bottom));
-                    }
-                }
-                extend_frame(hwnd);
-                cut_webview(hwnd, state);
-                result
-            }
-            // The caption's colour before DWM draws it active or not (wparam).
-            WM_NCACTIVATE => {
-                paint_caption(hwnd, wparam != 0);
-                DefSubclassProc(hwnd, msg, wparam, lparam)
-            }
-            WM_ACTIVATE => {
-                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                extend_frame(hwnd);
-                cut_webview(hwnd, state);
-                result
-            }
-            // DWM's buttons may move with no resize: the region follows, and the page is told.
-            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOMPOSITIONCHANGED => {
-                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                extend_frame(hwnd);
-                cut_webview(hwnd, state);
-                tell_page(state);
-                result
-            }
-            WM_NCDESTROY => {
-                RemoveWindowSubclass(hwnd, subclass, SUBCLASS_ID);
-                if data != 0 {
-                    drop(Box::from_raw(data as *mut State));
-                }
-                DefSubclassProc(hwnd, msg, wparam, lparam)
-            }
-            _ => DefSubclassProc(hwnd, msg, wparam, lparam),
-        }
-    }
-
-    /// Whether this is `window`'s own thread (the main one), where its subclass is set up.
-    pub fn on_window_thread(window: &tauri::Window) -> bool {
-        window.hwnd().is_ok_and(|h| unsafe {
-            GetWindowThreadProcessId(h.0 as isize, std::ptr::null_mut()) == GetCurrentThreadId()
-        })
-    }
-
-    /// The window's caption taken into its client area, DWM's frame and buttons under the strip, and
-    /// the web view's host cut away from them. The client area stays the size the window was asked for
-    /// (tao made the window larger by its caption, which is client area now): a window saved and opened
-    /// again at its size is the same size. On the window's thread (the main one).
-    pub fn install(window: &tauri::Window) {
-        let Ok(hwnd) = window.hwnd() else {
-            return;
-        };
-        let hwnd = hwnd.0 as isize;
-        let asked = client(hwnd);
-        let state = Box::into_raw(Box::new(State {
-            window: window.clone(),
-            cut: std::cell::Cell::new(None),
-            dpi: std::cell::Cell::new(dpi(hwnd)),
-        }));
-        unsafe {
-            if SetWindowSubclass(hwnd, subclass, SUBCLASS_ID, state as usize) == 0 {
-                drop(Box::from_raw(state));
-                crate::applog::log("window frame: the system's frame could not be set up");
-                return;
-            }
-            extend_frame(hwnd);
-            paint_caption(hwnd, GetForegroundWindow() == hwnd);
-            // The frame worked out again with the caption gone, then the caption's height given back;
-            // never activating.
-            let quiet = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
-            SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOSIZE | quiet);
-            // A window built maximized would keep the caption's height in its restored size: none is
-            // (maximize comes after the build, window_set_maximized).
-            let grown = client(hwnd).bottom - asked.bottom;
-            if grown > 0 && !maximized(hwnd) {
-                let mut w = Rect::default();
-                GetWindowRect(hwnd, &mut w);
-                SetWindowPos(
-                    hwnd,
-                    0,
-                    0,
-                    0,
-                    w.right - w.left,
-                    w.bottom - w.top - grown,
-                    quiet,
-                );
-            }
-            cut_webview(hwnd, state.as_ref());
-        }
-    }
-
-    pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
-        let Ok(hwnd) = window.hwnd() else {
-            return Metrics::system(super::STRIP_HEIGHT, 0.0, 0.0, 0.0);
-        };
-        let hwnd = hwnd.0 as isize;
-        // The region follows the window; asked after a resize, it is right for this size too.
-        cut_webview(hwnd, None);
-        let scale = f64::from(dpi(hwnd)) / 96.0;
-        let right = buttons(hwnd).map_or(0, |b| client(hwnd).right - b.left);
-        Metrics::system(
-            super::STRIP_HEIGHT,
-            0.0,
-            f64::from(right.max(0)) / scale,
-            f64::from(top_band(hwnd)) / scale,
-        )
-    }
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn ChildWindowFromPointEx(parent: isize, point: Point, flags: u32) -> isize;
-        fn GetParent(hwnd: isize) -> isize;
-        fn GetWindowRgn(hwnd: isize, region: isize) -> i32;
-        fn GetClassNameW(hwnd: isize, name: *mut u16, len: i32) -> i32;
-        fn SendMessageTimeoutW(
-            hwnd: isize,
-            msg: u32,
-            wparam: usize,
-            lparam: isize,
-            flags: u32,
-            timeout: u32,
-            result: *mut isize,
-        ) -> isize;
-    }
-    #[link(name = "gdi32")]
-    extern "system" {
-        fn PtInRegion(region: isize, x: i32, y: i32) -> i32;
-    }
-
-    /// `hwnd`'s answer to WM_NCHITTEST at `screen` (it may be WebView2's, in its own process: not waited
-    /// on if that one hangs).
-    fn hit_test(hwnd: isize, screen: Point) -> isize {
-        const SMTO_ABORTIFHUNG: u32 = 0x2;
-        let lparam = ((screen.y as u16 as isize) << 16) | (screen.x as u16 as isize);
-        let mut code = 0isize;
-        let sent = unsafe {
-            SendMessageTimeoutW(
-                hwnd,
-                WM_NCHITTEST,
-                0,
-                lparam,
-                SMTO_ABORTIFHUNG,
-                1000,
-                &mut code,
-            )
-        };
-        if sent == 0 {
-            -99
-        } else {
-            code
-        }
-    }
-
-    /// Whether `screen` is in `hwnd`'s window region (everywhere in it when it has none).
-    fn in_region(hwnd: isize, screen: Point) -> bool {
-        const ERROR: i32 = 0;
-        let mut r = Rect::default();
-        unsafe {
-            GetWindowRect(hwnd, &mut r);
-            let region = CreateRectRgn(0, 0, 0, 0);
-            let inside = GetWindowRgn(hwnd, region) == ERROR
-                || PtInRegion(region, screen.x - r.left, screen.y - r.top) != 0;
-            DeleteObject(region);
-            inside
-        }
-    }
-
-    fn class_of(hwnd: isize) -> String {
-        let mut buf = [0u16; 128];
-        let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
-        String::from_utf16_lossy(&buf[..n.max(0) as usize])
-    }
-
-    /// The window a press at `screen` goes to, and its hit-test code, as `WindowFromPoint` and the system
-    /// find them but within `top` alone (another app's window over it changes nothing): the deepest
-    /// visible child there whose region holds the point (WS_EX_TRANSPARENT ones too: WebView2's render
-    /// widget is one), then up past each that answers HTTRANSPARENT; and the windows it went through.
-    fn hit_at(top: isize, screen: Point) -> (String, isize, Vec<String>) {
-        const CWP_SKIPINVISIBLE: u32 = 0x1;
-        const HTTRANSPARENT: isize = -1;
-        let mut window = top;
-        let mut chain = Vec::new();
-        loop {
-            let mut p = screen;
-            unsafe { ScreenToClient(window, &mut p) };
-            let child = unsafe { ChildWindowFromPointEx(window, p, CWP_SKIPINVISIBLE) };
-            if child == 0 || child == window || !in_region(child, screen) {
-                break;
-            }
-            window = child;
-            chain.push(class_of(window));
-        }
-        loop {
-            let code = hit_test(window, screen);
-            chain.push(format!("{}={code}", class_of(window)));
-            if code != HTTRANSPARENT || window == top {
-                return (class_of(window), code, chain);
-            }
-            window = unsafe { GetParent(window) };
-        }
-    }
-
-    /// For the self-test (`selftest_frame_hits`): DWM's caption buttons (each one's middle, what the
-    /// window answers there, and whether the web view is cut away there), the top band's middle, and
-    /// what is hit at each of `points` (CSS px in the client area).
-    pub fn hits(window: &tauri::WebviewWindow, points: &[[f64; 2]]) -> serde_json::Value {
-        let Ok(hwnd) = window.hwnd() else {
-            return serde_json::Value::Null;
-        };
-        let hwnd = hwnd.0 as isize;
-        let host = webview_host(hwnd);
-        let scale = f64::from(dpi(hwnd)) / 96.0;
-        let screen = |x: i32, y: i32| {
-            let mut p = Point { x, y };
-            unsafe { ClientToScreen(hwnd, &mut p) };
-            p
-        };
-        let buttons = buttons(hwnd).map(|b| {
-            let third = (b.right - b.left) / 3;
-            (0..3)
-                .map(|i| {
-                    let p = screen(b.left + third * i + third / 2, (b.top + b.bottom) / 2);
-                    serde_json::json!({
-                        "window": hit_test(hwnd, p),
-                        "cut": host != 0 && !in_region(host, p),
-                    })
-                })
-                .collect::<Vec<_>>()
-        });
-        let band = screen(client(hwnd).right / 2, top_band(hwnd) / 2);
-        // In the band over DWM's close button: the corner resizes there.
-        let corner = screen(client(hwnd).right - 2, top_band(hwnd) / 2);
-        let at: Vec<serde_json::Value> = points
-            .iter()
-            .map(|[x, y]| {
-                let p = screen((x * scale).round() as i32, (y * scale).round() as i32);
-                let (class, code, chain) = hit_at(hwnd, p);
-                serde_json::json!({ "class": class, "code": code, "chain": chain })
-            })
-            .collect();
-        serde_json::json!({
-            "buttons": buttons,
-            "band": { "height": top_band(hwnd), "window": hit_test(hwnd, band), "corner": hit_test(hwnd, corner) },
-            "at": at,
-            "maximized": maximized(hwnd),
-        })
-    }
-
-    pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
-        let Ok(hwnd) = window.hwnd() else {
-            return;
-        };
-        let kind = if on { DWMSBT_TABBEDWINDOW } else { DWMSBT_AUTO };
-        MICA.store(on, std::sync::atomic::Ordering::Relaxed);
-        paint_caption_now(&window.as_ref().window());
-        // Fails before Windows 11 22H2 (no backdrops): the frame's colour stays.
-        unsafe {
-            DwmSetWindowAttribute(
-                hwnd.0 as isize,
-                DWMWA_SYSTEMBACKDROP_TYPE,
-                &kind,
-                std::mem::size_of::<u32>() as u32,
-            );
-        }
-    }
 }
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::Metrics;
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
-    use objc2_foundation::{NSRect, NSString};
+    use objc2_foundation::NSRect;
 
-    /// An empty toolbar in the unified style (NSWindowToolbarStyleUnified), Finder's and Safari's: AppKit
-    /// then sizes the title bar (52 pt on macOS 26) and places the traffic lights in it as theirs, at their
-    /// standard size, 19 pt in and centred. The compact style's (38 pt, 12 pt in) looks smaller and out of
-    /// place beside them; no toolbar's (28 pt, 7 pt in) is too low for the strip's tabs. On the main thread.
-    pub fn unified_toolbar(window: &tauri::Window) {
-        const UNIFIED: isize = 3;
+    /// The window's title bar is macOS's own, as any titled window has it: logged as it is made, and
+    /// again two seconds after its first move, resize or focus change, on the main thread (a run's log
+    /// then says what was shown: nothing else can see the window).
+    pub fn log_when_shown(window: &tauri::Window) {
         let label = window.label();
-        let Ok(ns_window) = window.ns_window() else {
-            crate::applog::log(&format!(
-                "window {label}: macOS title bar: no NSWindow, no toolbar made"
-            ));
-            return;
-        };
-        let ns_window = ns_window as *mut AnyObject;
-        unsafe {
-            let ident = NSString::from_str("termpaper-title-bar");
-            let toolbar: *mut AnyObject = msg_send![objc2::class!(NSToolbar), alloc];
-            let toolbar: *mut AnyObject = msg_send![toolbar, initWithIdentifier: &*ident];
-            if toolbar.is_null() {
-                crate::applog::log(&format!(
-                    "window {label}: macOS title bar: the toolbar was not made"
-                ));
-                return;
-            }
-            let _: () = msg_send![ns_window, setToolbar: toolbar];
-            let _: () = msg_send![ns_window, setToolbarStyle: UNIFIED];
-            // The window keeps it.
-            let _: () = msg_send![toolbar, release];
+        match window.ns_window() {
+            Ok(w) => log_title_bar(label, "before it is shown", w as *mut AnyObject),
+            Err(_) => crate::applog::log(&format!("window {label}: macOS title bar: no NSWindow")),
         }
-        log_title_bar(label, "before it is shown", ns_window);
-        // Again once the window is on screen and AppKit has laid it out: two seconds after its first
-        // move, resize or focus change, on the main thread (a run's log then says what was shown).
         let done = std::sync::atomic::AtomicBool::new(false);
         let shown = window.clone();
         window.on_window_event(move |event| {
@@ -1097,45 +295,6 @@ mod mac {
             ));
         }
     }
-
-    /// The title bar's height as AppKit lays it out, kept from outside full screen (where it is hidden).
-    static HEIGHT: std::sync::Mutex<f64> = std::sync::Mutex::new(super::STRIP_HEIGHT);
-
-    /// The strip takes the title bar's height, and leaves the traffic lights their room (their right edge
-    /// and their margin on the left again); in full screen AppKit's revealed bar holds them: no room.
-    pub fn metrics(window: &tauri::WebviewWindow) -> Metrics {
-        const FULL_SCREEN: usize = 1 << 14;
-        let Ok(ns_window) = window.ns_window() else {
-            return Metrics::system(super::STRIP_HEIGHT, 0.0, 0.0, 0.0);
-        };
-        let w = ns_window as *mut AnyObject;
-        unsafe {
-            let mask: usize = msg_send![w, styleMask];
-            let mut height = crate::session::lock(&HEIGHT);
-            if mask & FULL_SCREEN != 0 {
-                return Metrics::system(*height, 0.0, 0.0, 0.0);
-            }
-            let frame: NSRect = msg_send![w, frame];
-            let layout: NSRect = msg_send![w, contentLayoutRect];
-            let bar = frame.size.height - layout.size.height;
-            if bar > 0.0 {
-                *height = bar.max(super::STRIP_HEIGHT);
-            }
-            let close: *mut AnyObject = msg_send![w, standardWindowButton: 0usize];
-            let zoom: *mut AnyObject = msg_send![w, standardWindowButton: 2usize];
-            let null = std::ptr::null_mut::<AnyObject>();
-            let left = if close.is_null() || zoom.is_null() {
-                0.0
-            } else {
-                let cb: NSRect = msg_send![close, bounds];
-                let zb: NSRect = msg_send![zoom, bounds];
-                let c: NSRect = msg_send![close, convertRect: cb, toView: null];
-                let z: NSRect = msg_send![zoom, convertRect: zb, toView: null];
-                z.origin.x + z.size.width + c.origin.x
-            };
-            Metrics::system(*height, left, 0.0, 0.0)
-        }
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1197,11 +356,9 @@ mod tests {
     }
 
     #[test]
-    fn termpapers_frame_leaves_the_strip_as_it_is() {
-        let m = Metrics::termpaper();
-        assert_eq!(
-            (m.mode, m.strip_height, m.left, m.right, m.top),
-            ("termpaper", 36.0, 0.0, 0.0, 0.0)
-        );
+    fn the_metrics_name_the_frame_and_the_platform() {
+        let m = Metrics::of(Frame::Termpaper);
+        assert_eq!((m.mode, m.platform), ("termpaper", std::env::consts::OS));
+        assert_eq!(Metrics::of(Frame::System).mode, "system");
     }
 }

@@ -485,6 +485,32 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - Settings files that already hold `windowMica: false` keep it.
     - Hand check 2's runs: with Mica the bar still changed little on focus. The backdrop is now Mica Alt (`DWMSBT_TABBEDWINDOW`), Microsoft's backdrop for a tabbed title bar, as File Explorer's tab row and Windows Terminal have: a stronger tint while active, the theme's solid colour while inactive. Its active look cannot be read without taking the focus, so the Windows hand step judges it.
 
+13. **Standard title bars on Windows and macOS (2026-11-08, by the user, after hand check 2).** In System mode
+    every platform's window is a standard decorated one: the system's own title bar, painted entirely by the
+    system at its normal height, with its own buttons, drag, double click, snap, resize and menu, and
+    Termpaper's tab strip directly below it with no window buttons, as on Linux. This replaces items 1
+    (DWM's buttons in the tab row) and 6 (laid-out traffic lights), and the 38 pt (9), 52 pt (11) and Mica
+    (12) decisions.
+    - Windows: no `WM_NCCALCSIZE` caption in the client, no extended frame, no web view region, no
+      `DwmDefWindowProc` hit testing, no caption colour, no backdrop. The Mica setting is gone (nothing
+      else used it). A restore sizes a window by its inner size through tao, as on the other platforms.
+    - macOS: no full-size content view, no toolbar of Termpaper's, no hidden title, no
+      `trafficLightPosition`; the strip has no room laid out for the lights. Maximize stays frame-based,
+      never tao's zoom. A double click on the title bar is macOS's own, so `title_bar_action` went; a
+      double click on the strip maximizes, as on the other platforms.
+    - `accept_first_mouse` stays (decision / options / why): kept / dropped with the overlay / decision 10
+      was the user's for the panes (a first click on an inactive window acts as well), and has nothing
+      to do with the title bar's style.
+    - The shown macOS window's title bar and lights are logged two seconds after it shows (`frame.rs`
+      `mac`), so a run proves what was on screen.
+14. **The look in each frame (2026-11-08, by the user, clarifying 13).**
+    - Termpaper's frame: rounded corners at the platform's radius, and the platform's general chrome colour
+      as the Window chrome colour's default, as before.
+    - System frame: the host's own frame entirely. The corners are whatever the OS gives a standard
+      window (no corner preference forced on Windows: DWM's default for a decorated window). The strip
+      below the title bar takes the system's colour, and Window chrome colour is greyed out there, as
+      before.
+
 ## Spike results (2026-11-06)
 
 The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:
@@ -565,15 +591,11 @@ The goal is the platform's own drawing of the title bar, with nothing emulated. 
 
 ### macOS
 
-- **Title bar:** Overlay with the title hidden, plus an empty `NSToolbar` in `.unifiedCompact` style (decision 6).
-  - AppKit sizes the title bar and places the lights itself. That is 38 pt on macOS 26, not 36.
-  - The strip takes AppKit's title bar height rather than the other way round. The height is read from the window (frame height less `contentLayoutRect`'s), so the strip follows macOS's own layout as it changes between releases.
-  - The strip's left padding is the lights' right edge plus their left margin, also read from the window (78 pt on 26). In full screen the padding is 0, because AppKit's revealed bar holds the lights.
-- **First click:** `accept_first_mouse(true)` (decision 5). It is safe for the keyboard, as the spike shows. Whether a first click on a pane in an inactive window behaves is a hand check.
+- **Title bar:** a standard titled window (decision 13): macOS's own title bar and traffic lights at their normal height and place, the strip below it.
+- **First click:** `accept_first_mouse(true)` (decisions 5 and 10).
 - **Maximize** stays frame-based (`mac_zoom`), and tao's zoom is never called.
-  - A double-click on the strip follows `AppleActionOnDoubleClick`: Maximize (and Fill) zooms through `mac_zoom`, Minimize miniaturizes, and None does nothing.
 
 ### Windows
 
-- As designed, with decision 1 (a): DWM's own buttons in the extended frame, and a window region cut out of the web view's host.
-- The fallback, the standard title bar with the strip below it, applies only if the hand checks fail.
+- The standard title bar with the strip below it (decision 13, the design's documented fallback): a decorated window, Windows' own caption, buttons, Snap Layouts, resize and system menu.
+

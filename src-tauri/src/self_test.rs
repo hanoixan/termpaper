@@ -573,25 +573,6 @@ pub fn selftest_snapshot(
     }
 }
 
-/// The system's frame (Windows): what DWM's caption buttons and the top band answer, and what each of
-/// `points` (CSS px in the caller's client area) hits, found without the pointer (`frame::hits`). Sync,
-/// on the main thread, where the window is.
-#[tauri::command]
-pub fn selftest_frame_hits(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    points: Vec<[f64; 2]>,
-) -> Result<Value, String> {
-    require(&launch(&app))?;
-    #[cfg(windows)]
-    return Ok(crate::frame::hits(&window, &points));
-    #[cfg(not(windows))]
-    {
-        let _ = (window, points);
-        Err("windows only".into())
-    }
-}
-
 /// Whether a scene may read environment variable `name`: only the self-test's own (TERMPAPER_SELFTEST_*).
 pub fn env_allowed(name: &str) -> bool {
     name.starts_with("TERMPAPER_SELFTEST_") && name.len() > "TERMPAPER_SELFTEST_".len()

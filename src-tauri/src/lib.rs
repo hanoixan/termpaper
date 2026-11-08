@@ -325,41 +325,10 @@ struct WindowPlatform {
     /// transparent corners show, else 0 (the system rounds them, or they are square; `chrome::page_radius`).
     /// None in the system's frame: the window manager rounds a decorated window.
     window_radius: f64,
-    /// The run's window frame and the room it leaves the tab strip (`frame::metrics`; again, after a
-    /// resize, `window_frame`).
+    /// The run's window frame (`frame::metrics`).
     frame: frame::Metrics,
-    /// Windows 11 22H2 and later in the system's frame: the frame can have Mica under the strip
-    /// (`window_set_mica`).
-    mica: bool,
     /// KDE on Wayland: KWin places a window and tells its place (`kwin`); the app does neither.
     kwin: bool,
-}
-
-/// Windows 11 22H2 (build 22621) and later, which have DWM's system backdrops (Mica).
-#[cfg(windows)]
-fn has_backdrops() -> bool {
-    #[repr(C)]
-    struct OsVersion {
-        size: u32,
-        major: u32,
-        minor: u32,
-        build: u32,
-        platform: u32,
-        service_pack: [u16; 128],
-    }
-    #[link(name = "ntdll")]
-    extern "system" {
-        fn RtlGetVersion(info: *mut OsVersion) -> i32;
-    }
-    let mut info = OsVersion {
-        size: std::mem::size_of::<OsVersion>() as u32,
-        major: 0,
-        minor: 0,
-        build: 0,
-        platform: 0,
-        service_pack: [0; 128],
-    };
-    unsafe { RtlGetVersion(&mut info) == 0 && info.build >= 22621 }
 }
 
 /// The panes' scroll bar metrics, with no resize band in the system's frame: the window's border is
@@ -377,16 +346,14 @@ fn scrollbar_metrics(window: &tauri::WebviewWindow) -> scrollbar::Metrics {
     }
 }
 
-/// The room the window's frame leaves the tab strip now: asked again after a resize (macOS full screen,
-/// Windows' maximize and DPI). Sync: it runs on the main thread, where AppKit and Win32 are.
+/// The run's window frame (`frame::metrics`).
 #[tauri::command]
 fn window_frame(window: tauri::WebviewWindow) -> frame::Metrics {
     frame::metrics(&window)
 }
 
 /// Sets the window's inner size, in logical px: the size it is saved at (src/window-options.ts), which a
-/// restore gives back. In the system's frame on Windows, without the caption tao would add
-/// (`frame::set_inner_size`). Sync: on the main thread, where the window is.
+/// restore gives back (`frame::set_inner_size`). Sync: on the main thread, where the window is.
 #[tauri::command]
 fn window_set_inner_size(
     window: tauri::WebviewWindow,
@@ -394,42 +361,6 @@ fn window_set_inner_size(
     height: f64,
 ) -> Result<(), String> {
     frame::set_inner_size(&window, width, height).map_err(|e| e.to_string())
-}
-
-/// Windows, in the system's frame: Mica under the strip, or the frame's colour (Settings > Mica backdrop).
-#[tauri::command]
-fn window_set_mica(window: tauri::WebviewWindow, on: bool) {
-    frame::set_mica(&window, on);
-}
-
-/// macOS: what a double click on a window's title bar does, as System Settings has it
-/// (`AppleActionOnDoubleClick`: "Maximize", "Fill", "Minimize" or "None"); absent, macOS's default
-/// (Maximize). None elsewhere.
-#[tauri::command]
-fn title_bar_action() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        use objc2::msg_send;
-        use objc2::runtime::AnyObject;
-        use objc2_foundation::NSString;
-        unsafe {
-            let defaults: *mut AnyObject =
-                msg_send![objc2::class!(NSUserDefaults), standardUserDefaults];
-            let key = NSString::from_str("AppleActionOnDoubleClick");
-            let value: *mut AnyObject = msg_send![defaults, stringForKey: &*key];
-            if value.is_null() {
-                return None;
-            }
-            let text: *const std::ffi::c_char = msg_send![value, UTF8String];
-            (!text.is_null()).then(|| {
-                std::ffi::CStr::from_ptr(text)
-                    .to_string_lossy()
-                    .into_owned()
-            })
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    None
 }
 
 /// Whether `name` is set to 1 in the app's environment.
@@ -473,7 +404,6 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             chrome: chrome::colours(&window).payload(),
             window_radius: chrome::page_radius(window_opacity && !frame::system()),
             frame: frame::metrics(&window),
-            mica: false,
             kwin: kwin::here(),
         }
     }
@@ -489,10 +419,6 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             chrome: chrome::colours(&window).payload(),
             window_radius: chrome::page_radius(false),
             frame: frame::metrics(&window),
-            #[cfg(windows)]
-            mica: frame::system() && has_backdrops(),
-            #[cfg(not(windows))]
-            mica: false,
             kwin: false,
         }
     }
@@ -903,7 +829,7 @@ fn list_shells() -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// Rounds the window's corners as the platform's own windows are (src-tauri/src/chrome.rs). Windows 11:
+/// Rounds the window's corners as the platform's own windows are (src-tauri/src/chrome.rs). Windows 11, in Termpaper's frame:
 /// DWM's rounding, which squares them while the window is maximized; Windows 10 has no such preference
 /// (the call fails) and its corners stay square. macOS: AppKit's window radius (`chrome::round_corners`),
 /// on the main thread; in the system's frame a titled window, which AppKit rounds itself. Linux: the page
@@ -914,8 +840,12 @@ pub(crate) fn apply_rounded_corners(window: &tauri::Window) {
         let rounded = window.clone();
         let _ = window.run_on_main_thread(move || chrome::round_corners(&rounded, true));
     }
+    // In the system's frame a standard window's corners are the OS's own: no preference forced (the
+    // user's decision, native-window-look.md).
     #[cfg(windows)]
-    round_with_dwm(window);
+    if !frame::system() {
+        round_with_dwm(window);
+    }
     #[cfg(target_os = "linux")]
     let _ = window;
 }
@@ -1329,7 +1259,6 @@ fn harness_commands() -> (
         self_test::selftest_activations,
         self_test::selftest_engine,
         self_test::selftest_snapshot,
-        self_test::selftest_frame_hits,
     ]
 }
 
@@ -1347,9 +1276,7 @@ fn app_commands() -> (
         window_set_maximized,
         window_corners_square,
         window_frame,
-        window_set_mica,
         window_set_inner_size,
-        title_bar_action,
         create_session,
         start_session_output,
         ack_pty_output,
