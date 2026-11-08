@@ -4,9 +4,9 @@
   "description": "Hand check of restore-nov7 on each platform: the launch window, Restore Last State (buffers, folders, shells, and each pane's last command typed but not run, a TUI's input never), window positions, window sets, Load..., the Settings, and the look. The harness does nearly all of it; a hand step is only what needs your eye on the system itself. Each step sets up what it needs, and one that does not apply here skips itself.",
   "steps": [
     {
-      "id": "launch-first",
-      "title": "The launch window at the first start",
-      "text": "The harness started Termpaper from an empty profile and reads its launch window.",
+      "id": "launch-window",
+      "title": "The launch window",
+      "text": "At the first start: the launch window and its marked Default shell; Esc at its focus and on the page beside its buttons; Enter restoring the last state; a shell's button; Show this window at start off, then on again.",
       "kind": "auto",
       "run": [
         { "method": "harness.waitReady", "params": { "window": "main" } },
@@ -15,32 +15,11 @@
         { "method": "ui.query", "params": { "selector": ".launch-last" }, "expect": "\"disabled\":true[^{}]*Restore Last State" },
         { "method": "ui.query", "params": { "selector": ".launch-sets .launch-load" }, "expect": "Load\\.\\.\\." },
         { "method": "ui.query", "params": { "selector": ".launch-show input" }, "expect": "\"checked\":true" },
-        { "method": "ui.query", "params": { "selector": "#titlebar-window-sets, #titlebar-settings" }, "expect": "^\\[\\{[^{}]*\"disabled\":true[^{}]*\\},\\{[^{}]*\"disabled\":true[^{}]*\\}\\]$" }
-      ],
-      "verify": "The launch window: New Window with a button for each shell (the Default shell's marked), Window Sets with Load..., Restore Last State greyed out, Show this window at start ticked; the title bar's window sets icon and gear greyed out.",
-      "shots": { "windows": "main" },
-      "record": ["state"]
-    },
-    {
-      "id": "launch-escape",
-      "title": "Esc opens the Default shell",
-      "text": "The harness presses Esc in the launch window.",
-      "kind": "auto",
-      "run": [
+        { "method": "ui.query", "params": { "selector": "#titlebar-window-sets, #titlebar-settings" }, "expect": "^\\[\\{[^{}]*\"disabled\":true[^{}]*\\},\\{[^{}]*\"disabled\":true[^{}]*\\}\\]$" },
         { "method": "ui.key", "params": { "key": "Escape" } },
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
-        { "method": "ui.query", "params": { "selector": "#titlebar-window-sets, #titlebar-settings" }, "expect": "^\\[\\{[^{}]*\"disabled\":false[^{}]*\\},\\{[^{}]*\"disabled\":false[^{}]*\\}\\]$" }
-      ],
-      "verify": "The launch window closed and a tab opened in the Default shell; the title bar's buttons work again.",
-      "shots": { "windows": "main" }
-    },
-    {
-      "id": "launch-escape-outside",
-      "title": "Esc with the keyboard outside the launch window's buttons",
-      "text": "The harness runs a marker, restarts Termpaper, and presses Esc on the window's page itself (as after a click beside the buttons).",
-      "kind": "auto",
-      "run": [
+        { "method": "ui.query", "params": { "selector": "#titlebar-window-sets, #titlebar-settings" }, "expect": "^\\[\\{[^{}]*\"disabled\":false[^{}]*\\},\\{[^{}]*\"disabled\":false[^{}]*\\}\\]$" },
         { "method": "pane.run", "params": { "command": "echo esc-marker-{{run}}" } },
         { "method": "pane.waitFor", "params": { "pattern": "^esc-marker-{{run}}\\s*$", "timeoutMs": 15000 } },
         { "method": "harness.restart" },
@@ -49,51 +28,20 @@
         { "method": "ui.key", "params": { "key": "Escape", "selector": "body" } },
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$" }
-      ],
-      "verify": "A new tab in the Default shell, with no marker in it: Esc opened a new window, not the last state.",
-      "shots": { "windows": "main" }
-    },
-    {
-      "id": "launch-enter",
-      "title": "Enter restores the last state",
-      "text": "The harness runs a marker, restarts Termpaper, and presses Enter: Restore Last State has the keyboard.",
-      "kind": "auto",
-      "run": [
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$" },
         { "method": "pane.run", "params": { "command": "echo enter-marker-{{run}}" } },
         { "method": "pane.waitFor", "params": { "pattern": "^enter-marker-{{run}}\\s*$", "timeoutMs": 15000 } },
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
         { "method": "ui.key", "params": { "key": "Enter" } },
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
-        { "method": "pane.waitFor", "params": { "pattern": "^enter-marker-{{run}}\\s*$", "timeoutMs": 20000 } }
-      ],
-      "verify": "The last window came back, its scrollback with the enter-marker line.",
-      "shots": { "windows": "main" }
-    },
-    {
-      "id": "launch-shell-button",
-      "title": "A shell's button",
-      "text": "The harness restarts Termpaper and presses the launch window's last New Window button.",
-      "kind": "auto",
-      "run": [
+        { "method": "pane.waitFor", "params": { "pattern": "^enter-marker-{{run}}\\s*$", "timeoutMs": 20000 } },
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-button", "timeoutMs": 15000 } },
         { "method": "ui.click", "params": { "selector": ".launch-shells .launch-button:last-child" } },
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$" }
-      ],
-      "verify": "One window, its tab in the last shell listed.",
-      "shots": { "windows": "main" },
-      "record": ["state"]
-    },
-    {
-      "id": "launch-show-box",
-      "title": "Show this window at start, off and on",
-      "text": "The harness makes sure the setting is on, restarts Termpaper, clears Show this window at start, presses the Default shell's button, and restarts again: no launch window. It then turns the setting back on.",
-      "kind": "auto",
-      "run": [
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$" },
         { "method": "settings.set", "params": { "key": "showLaunchWindow", "value": true }, "expect": "true" },
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-show input", "timeoutMs": 15000 } },
@@ -105,13 +53,14 @@
         { "method": "ui.query", "params": { "selector": ".launch-overlay" }, "expect": "^\\[\\]$" },
         { "method": "settings.set", "params": { "key": "showLaunchWindow", "value": true }, "expect": "true" }
       ],
-      "verify": "Termpaper started straight into a window in the Default shell, with no launch window.",
-      "shots": { "windows": "main" }
+      "verify": "The captures: a window in the shell chosen, each time with no launch window left over.",
+      "shots": { "windows": "main" },
+      "record": ["state"]
     },
     {
-      "id": "settings-show-launch",
-      "title": "Settings: Show launch window at start",
-      "text": "Through Settings' own checkbox the harness turns Show launch window at start off (a restart: no launch window), then on again (a restart: it is back).",
+      "id": "settings",
+      "title": "Settings: Show launch window and the Default shell",
+      "text": "Through Settings' own controls: Show launch window at start off (a restart: none) and on (a restart: it is back); the Default shell made Command Prompt (Windows), Bash (Linux) or Zsh (macOS), marked in the launch window, opened by Esc and by a new tab; then Default again.",
       "kind": "auto",
       "run": [
         { "method": "ui.click", "params": { "selector": "#titlebar-settings" } },
@@ -129,37 +78,31 @@
         { "method": "ui.click", "params": { "selector": ".settings-close" } },
         { "method": "settings.get", "expect": "\"showLaunchWindow\":true" },
         { "method": "harness.restart" },
-        { "method": "ui.waitFor", "params": { "selector": ".launch-dialog", "timeoutMs": 15000 } }
-      ],
-      "verify": "The Settings capture shows the box cleared; the start after it had no launch window; with it ticked again the launch window is back.",
-      "shots": { "windows": "main" }
-    },
-    {
-      "id": "settings-default-shell",
-      "title": "Settings: the Default shell",
-      "text": "Through Settings' own list the harness makes the Default shell Command Prompt (Windows) or Zsh (Linux and macOS, where it is installed), restarts Termpaper, reads the launch window's marked button, presses Esc (the Default shell), opens a tab, and sets Default back.",
-      "kind": "auto",
-      "run": [
-        { "method": "app.which", "params": { "program": "/bin/zsh" }, "platforms": ["linux", "macos"], "require": true },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-dialog", "timeoutMs": 15000 } },
         { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
         { "method": "ui.click", "params": { "selector": "#titlebar-settings" } },
         { "method": "ui.waitFor", "params": { "selector": "[data-setting=\"defaultShell\"]" } },
         { "method": "ui.set", "params": { "selector": "[data-setting=\"defaultShell\"]", "value": "cmd.exe" }, "platforms": ["windows"] },
-        { "method": "ui.set", "params": { "selector": "[data-setting=\"defaultShell\"]", "value": "/bin/zsh" }, "platforms": ["linux", "macos"] },
+        { "method": "ui.set", "params": { "selector": "[data-setting=\"defaultShell\"]", "value": "/bin/bash" }, "platforms": ["linux"] },
+        { "method": "ui.set", "params": { "selector": "[data-setting=\"defaultShell\"]", "value": "/bin/zsh" }, "platforms": ["macos"] },
         { "method": "harness.shot" },
         { "method": "ui.click", "params": { "selector": ".settings-close" } },
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
         { "method": "ui.query", "params": { "selector": ".launch-shells .launch-default" }, "expect": "Command Prompt", "platforms": ["windows"] },
-        { "method": "ui.query", "params": { "selector": ".launch-shells .launch-default" }, "expect": "Zsh", "platforms": ["linux", "macos"] },
+        { "method": "ui.query", "params": { "selector": ".launch-shells .launch-default" }, "expect": "Bash", "platforms": ["linux"] },
+        { "method": "ui.query", "params": { "selector": ".launch-shells .launch-default" }, "expect": "Zsh", "platforms": ["macos"] },
         { "method": "ui.key", "params": { "key": "Escape" } },
         { "method": "pane.waitFor", "params": { "pattern": "^[A-Z]:\\\\[^>]*>", "timeoutMs": 20000 }, "platforms": ["windows"] },
         { "method": "tab.new", "expect": "\"tabs\":2" },
         { "method": "pane.waitFor", "params": { "pattern": "^[A-Z]:\\\\[^>]*>", "timeoutMs": 20000 }, "platforms": ["windows"] },
-        { "method": "harness.wait", "params": { "ms": 2000 }, "platforms": ["linux", "macos"] },
-        { "method": "pane.run", "params": { "command": "echo shell:$0" }, "platforms": ["linux", "macos"] },
-        { "method": "pane.waitFor", "params": { "pattern": "^shell:.*zsh\\s*$", "timeoutMs": 15000 }, "platforms": ["linux", "macos"] },
+        { "method": "harness.wait", "params": { "ms": 2000 }, "platforms": ["linux"] },
+        { "method": "harness.wait", "params": { "ms": 2000 }, "platforms": ["macos"] },
+        { "method": "pane.run", "params": { "command": "echo shell:$0" }, "platforms": ["linux"] },
+        { "method": "pane.run", "params": { "command": "echo shell:$0" }, "platforms": ["macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^shell:.*bash\\s*$", "timeoutMs": 15000 }, "platforms": ["linux"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^shell:.*zsh\\s*$", "timeoutMs": 15000 }, "platforms": ["macos"] },
         { "method": "ui.click", "params": { "selector": "#titlebar-settings" } },
         { "method": "ui.waitFor", "params": { "selector": "[data-setting=\"defaultShell\"]" } },
         { "method": "ui.set", "params": { "selector": "[data-setting=\"defaultShell\"]", "value": "" } },
@@ -168,13 +111,13 @@
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-dialog", "timeoutMs": 15000 } }
       ],
-      "verify": "The Settings capture shows Command Prompt or Zsh chosen. The launch window marked it, Esc opened it, and the new tab too.",
+      "verify": "The captures show the Settings changed and the shell in use.",
       "shots": { "windows": "main" }
     },
     {
-      "id": "last-first",
-      "title": "Last state: the Default shell in a folder",
-      "text": "The harness opens the Default shell from the launch window, goes to the temp folder, and runs an echo.",
+      "id": "last-state",
+      "title": "Restore Last State: folders, scrollback, the last command typed",
+      "text": "The Default shell in the temp folder with an echo; Command Prompt (Windows) with one; symbols every font lacks (Claude Code's ⏵⏵, Braille, a check mark); then a restart and Restore Last State. Each tab is back with its scrollback and folder; the Default shell's last command is typed at its prompt and not run (none under macOS's Bash 3.2, none in Command Prompt).",
       "kind": "auto",
       "run": [
         { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
@@ -182,59 +125,61 @@
         { "method": "pane.run", "params": { "tab": 0, "command": "cd $env:TEMP" }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "tab": 0, "command": "cd /tmp" }, "platforms": ["linux", "macos"] },
         { "method": "pane.run", "params": { "tab": 0, "command": "echo last-first-{{run}}" } },
-        { "method": "pane.waitFor", "params": { "tab": 0, "pattern": "^last-first-{{run}}\\s*$", "timeoutMs": 15000 } }
+        { "method": "pane.waitFor", "params": { "tab": 0, "pattern": "^last-first-{{run}}\\s*$", "timeoutMs": 15000 } },
+        { "method": "tab.new", "params": { "shell": "cmd.exe" }, "platforms": ["windows"] },
+        { "method": "pane.waitFor", "params": { "pattern": ">", "timeoutMs": 20000 }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "echo last-cmd-{{run}}" }, "platforms": ["windows"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^last-cmd-{{run}}\\s*$", "timeoutMs": 15000 }, "platforms": ["windows"] },
+        { "method": "tab.new" },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.run", "params": { "command": "echo '⏵⏵ ⏸ ⏺ ✓ ✗ ▶ ● ⠿⠇ → ↵ ⎿'" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^⏵⏵ ⏸", "timeoutMs": 15000 } },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-last" } },
+        { "method": "pane.waitFor", "params": { "match": "^last-first-{{run}}$", "pattern": "^last-first-{{run}}\\s*$", "timeoutMs": 20000 } },
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "ui.state", "expect": "\"cwd\":\"[^\"]*([Tt]emp|tmp)" },
+        { "method": "pane.waitFor", "params": { "match": "^last-first-{{run}}$", "pattern": "echo last-first-{{run}}\\s*$", "flags": "", "timeoutMs": 15000 }, "platforms": ["windows", "linux"] },
+        { "method": "pane.waitFor", "params": { "match": "^last-first-{{run}}$", "pattern": "(\\$|echo last-first-{{run}})\\s*$", "flags": "", "timeoutMs": 15000 }, "platforms": ["macos"] },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.text", "params": { "match": "^last-first-{{run}}$" }, "expect": "echo last-first-\\S+\\s*$", "platforms": ["windows", "linux"] },
+        { "method": "harness.wait", "params": { "ms": 2000 }, "platforms": ["windows"] },
+        { "method": "pane.text", "params": { "match": "^last-cmd-{{run}}$" }, "expect": ">\\s*$", "platforms": ["windows"] }
       ],
-      "verify": "The first tab ran its echo in the temp folder.",
+      "verify": "In the captures every symbol on the echoed line is drawn (no box), and the restored tabs end with their typed command.",
+      "shots": { "windows": "main" },
+      "record": ["state", "panes"]
+    },
+    {
+      "id": "last-more-shell",
+      "title": "The last command in Git Bash or Zsh",
+      "text": "Where Git Bash (Windows) or Zsh (Linux, macOS) is installed: a tab of it with an echo, a restart and Restore Last State; the echo is typed again and not run.",
+      "kind": "auto",
+      "run": [
+        { "method": "app.which", "params": { "program": "C:\\Program Files\\Git\\bin\\bash.exe" }, "platforms": ["windows"], "require": true },
+        { "method": "app.which", "params": { "program": "/bin/zsh" }, "platforms": ["linux", "macos"], "require": true },
+        { "method": "tab.new", "params": { "shell": "C:\\Program Files\\Git\\bin\\bash.exe" }, "platforms": ["windows"] },
+        { "method": "tab.new", "params": { "shell": "/bin/zsh" }, "platforms": ["linux", "macos"] },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.run", "params": { "command": "echo last-more-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^last-more-{{run}}\\s*$", "timeoutMs": 15000 } },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-last" } },
+        { "method": "pane.waitFor", "params": { "match": "^last-more-{{run}}$", "pattern": "echo last-more-{{run}}\\s*$", "flags": "", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.text", "params": { "match": "^last-more-{{run}}$" }, "expect": "echo last-more-\\S+\\s*$" }
+      ],
+      "verify": "Nothing to see: the automatic checks are the test.",
       "shots": { "windows": "main" }
     },
     {
-      "id": "last-cmd",
-      "title": "Last state: Command Prompt",
-      "text": "A Command Prompt tab with an echo (it keeps no last command).",
-      "kind": "auto",
-      "platforms": ["windows"],
-      "run": [
-        { "method": "tab.new", "params": { "shell": "cmd.exe" } },
-        { "method": "pane.waitFor", "params": { "pattern": ">", "timeoutMs": 20000 } },
-        { "method": "pane.run", "params": { "command": "echo last-cmd-{{run}}" } },
-        { "method": "pane.waitFor", "params": { "pattern": "^last-cmd-{{run}}\\s*$", "timeoutMs": 15000 } }
-      ],
-      "verify": "A Command Prompt tab ran its echo."
-    },
-    {
-      "id": "last-gitbash",
-      "title": "Last state: Git Bash",
-      "text": "A Git Bash tab with an echo, where Git Bash is installed.",
-      "kind": "auto",
-      "platforms": ["windows"],
-      "run": [
-        { "method": "app.which", "params": { "program": "C:\\Program Files\\Git\\bin\\bash.exe" }, "require": true },
-        { "method": "tab.new", "params": { "shell": "C:\\Program Files\\Git\\bin\\bash.exe" } },
-        { "method": "pane.waitFor", "params": { "pattern": "\\$", "timeoutMs": 20000 } },
-        { "method": "pane.run", "params": { "command": "echo last-gitbash-{{run}}" } },
-        { "method": "pane.waitFor", "params": { "pattern": "^last-gitbash-{{run}}\\s*$", "timeoutMs": 15000 } }
-      ],
-      "verify": "A Git Bash tab ran its echo."
-    },
-    {
-      "id": "last-zsh",
-      "title": "Last state: Zsh",
-      "text": "A Zsh tab with an echo, where Zsh is installed.",
-      "kind": "auto",
-      "platforms": ["linux", "macos"],
-      "run": [
-        { "method": "app.which", "params": { "program": "/bin/zsh" }, "require": true },
-        { "method": "tab.new", "params": { "shell": "/bin/zsh" } },
-        { "method": "harness.wait", "params": { "ms": 2000 } },
-        { "method": "pane.run", "params": { "command": "echo last-zsh-{{run}}" } },
-        { "method": "pane.waitFor", "params": { "pattern": "^last-zsh-{{run}}\\s*$", "timeoutMs": 15000 } }
-      ],
-      "verify": "A Zsh tab ran its echo."
-    },
-    {
       "id": "tui-vim",
-      "title": "A TUI's input: vim",
-      "text": "Where vim is installed: a tab (Bash on Linux, Zsh on macOS) runs an echo, then vim, types text into vim, and quits it without saving. vim's text is never a command.",
+      "title": "vim's input is never a last command",
+      "text": "Where vim is installed: vim started, text typed into it, vim quit; after a restart and Restore Last State the tab has vim's command line typed, never the text.",
       "kind": "auto",
       "run": [
         { "method": "app.which", "params": { "program": "vim" }, "require": true },
@@ -247,14 +192,21 @@
         { "method": "pane.run", "params": { "command": "vim -u NONE -N" } },
         { "method": "harness.wait", "params": { "ms": 2000 } },
         { "method": "pane.send", "params": { "text": "isecret-vim-{{run}}\u001b:q!\r" } },
-        { "method": "harness.wait", "params": { "ms": 1500 } }
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-last" } },
+        { "method": "pane.waitFor", "params": { "match": "^before-vim-{{run}}$", "pattern": "vim -u NONE -N\\s*$", "flags": "", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.text", "params": { "match": "^before-vim-{{run}}$" }, "expect": "vim -u NONE -N\\s*$" }
       ],
-      "verify": "vim opened with the typed text, then quit back to the prompt."
+      "verify": "Nothing to see: the automatic checks are the test."
     },
     {
       "id": "tui-python",
-      "title": "A TUI's input: Python's prompt",
-      "text": "Where Python is installed (py on Windows, python3 elsewhere): a tab runs an echo, then Python's interactive prompt, a print in it, and exit().",
+      "title": "Python's input is never a last command",
+      "text": "Where Python is installed (py on Windows, python3 elsewhere): its prompt, a print in it, exit(); after a restart and Restore Last State the tab has the command that started Python typed, never what was typed at its prompt.",
       "kind": "auto",
       "run": [
         { "method": "app.which", "params": { "program": "py" }, "platforms": ["windows"], "require": true },
@@ -271,121 +223,16 @@
         { "method": "pane.run", "params": { "command": "print('secret-py-' + '{{run}}')" } },
         { "method": "pane.waitFor", "params": { "pattern": "^secret-py-{{run}}\\s*$", "timeoutMs": 15000 } },
         { "method": "pane.run", "params": { "command": "exit()" } },
-        { "method": "harness.wait", "params": { "ms": 1500 } }
-      ],
-      "verify": "Python's prompt printed the line, then gave the shell its prompt back."
-    },
-    {
-      "id": "symbols",
-      "title": "Symbols every font lacks",
-      "text": "The harness opens a tab and prints arrows, technical symbols (Claude Code's ⏵⏵), shapes, a check mark and Braille.",
-      "kind": "auto",
-      "run": [
-        { "method": "tab.new" },
-        { "method": "harness.wait", "params": { "ms": 2000 } },
-        { "method": "pane.run", "params": { "command": "echo '⏵⏵ ⏸ ⏺ ✓ ✗ ▶ ● ⠿⠇ → ↵ ⎿'" } },
-        { "method": "pane.waitFor", "params": { "pattern": "^⏵⏵ ⏸", "timeoutMs": 15000 } }
-      ],
-      "verify": "In the capture, every symbol on the echoed line is drawn: no box, no question mark.",
-      "shots": { "windows": "main" }
-    },
-    {
-      "id": "last-restore",
-      "title": "Restore Last State",
-      "text": "The harness quits Termpaper, starts it again, and presses Restore Last State.",
-      "kind": "auto",
-      "run": [
+        { "method": "harness.wait", "params": { "ms": 1500 } },
         { "method": "harness.wait", "params": { "ms": 3000 } },
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
         { "method": "ui.click", "params": { "selector": ".launch-last" } },
-        { "method": "pane.waitFor", "params": { "match": "^last-first-{{run}}$", "pattern": "^last-first-{{run}}\\s*$", "timeoutMs": 20000 } },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$" },
-        { "method": "ui.state", "expect": "\"cwd\":\"[^\"]*([Tt]emp|tmp)" }
-      ],
-      "verify": "The window came back with each tab, in its shell, with its scrollback; the first tab in the temp folder.",
-      "shots": { "windows": "main" },
-      "record": ["state", "panes"]
-    },
-    {
-      "id": "typed-first",
-      "title": "Typed, not run: the Default shell",
-      "text": "The first tab's last command is typed at its new prompt and not run, still so two seconds later. macOS's Bash 3.2 keeps none.",
-      "kind": "auto",
-      "run": [
-        { "method": "pane.waitFor", "params": { "match": "^last-first-{{run}}$", "pattern": "echo last-first-{{run}}\\s*$", "flags": "", "timeoutMs": 15000 }, "platforms": ["windows", "linux"] },
-        { "method": "pane.waitFor", "params": { "match": "^last-first-{{run}}$", "pattern": "(\\$|echo last-first-{{run}})\\s*$", "flags": "", "timeoutMs": 15000 }, "platforms": ["macos"] },
-        { "method": "harness.wait", "params": { "ms": 2000 } },
-        { "method": "pane.text", "params": { "match": "^last-first-{{run}}$" }, "expect": "echo last-first-\\S+\\s*$", "platforms": ["windows", "linux"] }
-      ],
-      "verify": "The first tab ends with echo last-first-... at its prompt (nothing under Bash 3.2), with no output under it."
-    },
-    {
-      "id": "typed-cmd",
-      "title": "Typed, not run: Command Prompt keeps none",
-      "text": "The Command Prompt tab's new prompt has nothing typed.",
-      "kind": "auto",
-      "platforms": ["windows"],
-      "run": [
-        { "method": "harness.wait", "params": { "ms": 2000 } },
-        { "method": "pane.text", "params": { "match": "^last-cmd-{{run}}$" }, "expect": ">\\s*$" }
-      ],
-      "verify": "Nothing to see: pass it if the automatic check passed."
-    },
-    {
-      "id": "typed-gitbash",
-      "title": "Typed, not run: Git Bash",
-      "text": "The Git Bash tab's last command is typed and not run.",
-      "kind": "auto",
-      "platforms": ["windows"],
-      "run": [
-        { "method": "app.which", "params": { "program": "C:\\Program Files\\Git\\bin\\bash.exe" }, "require": true },
-        { "method": "pane.waitFor", "params": { "match": "^last-gitbash-{{run}}$", "pattern": "echo last-gitbash-{{run}}\\s*$", "flags": "", "timeoutMs": 15000 } },
-        { "method": "harness.wait", "params": { "ms": 2000 } },
-        { "method": "pane.text", "params": { "match": "^last-gitbash-{{run}}$" }, "expect": "echo last-gitbash-\\S+\\s*$" }
-      ],
-      "verify": "Nothing to see: pass it if the automatic check passed."
-    },
-    {
-      "id": "typed-zsh",
-      "title": "Typed, not run: Zsh",
-      "text": "The Zsh tab's last command is typed and not run.",
-      "kind": "auto",
-      "platforms": ["linux", "macos"],
-      "run": [
-        { "method": "app.which", "params": { "program": "/bin/zsh" }, "require": true },
-        { "method": "pane.waitFor", "params": { "match": "^last-zsh-{{run}}$", "pattern": "echo last-zsh-{{run}}\\s*$", "flags": "", "timeoutMs": 15000 } },
-        { "method": "harness.wait", "params": { "ms": 2000 } },
-        { "method": "pane.text", "params": { "match": "^last-zsh-{{run}}$" }, "expect": "echo last-zsh-\\S+\\s*$" }
-      ],
-      "verify": "Nothing to see: pass it if the automatic check passed."
-    },
-    {
-      "id": "typed-vim",
-      "title": "Typed, not run: vim itself, never its text",
-      "text": "The vim tab's last command is the vim command line, not the text typed into vim.",
-      "kind": "auto",
-      "run": [
-        { "method": "app.which", "params": { "program": "vim" }, "require": true },
-        { "method": "pane.waitFor", "params": { "match": "^before-vim-{{run}}$", "pattern": "vim -u NONE -N\\s*$", "flags": "", "timeoutMs": 15000 } },
-        { "method": "harness.wait", "params": { "ms": 2000 } },
-        { "method": "pane.text", "params": { "match": "^before-vim-{{run}}$" }, "expect": "vim -u NONE -N\\s*$" }
-      ],
-      "verify": "Nothing to see: pass it if the automatic check passed."
-    },
-    {
-      "id": "typed-python",
-      "title": "Typed, not run: Python itself, never its input",
-      "text": "The Python tab's last command is the one that started Python, not what was typed at Python's prompt.",
-      "kind": "auto",
-      "run": [
-        { "method": "app.which", "params": { "program": "py" }, "platforms": ["windows"], "require": true },
-        { "method": "app.which", "params": { "program": "python3" }, "platforms": ["linux", "macos"], "require": true },
-        { "method": "pane.waitFor", "params": { "match": "^before-python-{{run}}$", "pattern": "(py|python3) -q\\s*$", "flags": "", "timeoutMs": 15000 } },
+        { "method": "pane.waitFor", "params": { "match": "^before-python-{{run}}$", "pattern": "(py|python3) -q\\s*$", "flags": "", "timeoutMs": 20000 } },
         { "method": "harness.wait", "params": { "ms": 2000 } },
         { "method": "pane.text", "params": { "match": "^before-python-{{run}}$" }, "expect": "(py|python3) -q\\s*$" }
       ],
-      "verify": "Nothing to see: pass it if the automatic check passed."
+      "verify": "Nothing to see: the automatic checks are the test."
     },
     {
       "id": "positions",
@@ -415,49 +262,9 @@
       "record": ["state"]
     },
     {
-      "id": "positions-wayland-setup",
-      "title": "KDE Wayland: two windows to place",
-      "text": "On KDE Wayland (where Wayland tells no app where its windows are), the harness opens a second window.",
-      "kind": "auto",
-      "platforms": ["linux"],
-      "run": [
-        { "method": "app.info", "expect": "\"positions\":false", "require": true },
-        { "method": "window.new" },
-        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" }
-      ],
-      "verify": "Two windows.",
-      "shots": { "windows": "all" }
-    },
-    {
-      "id": "positions-wayland",
-      "title": "Window positions on KDE Wayland",
-      "text": "Only on KDE Wayland (perfbox), when the step above has opened two windows: move both to places you will know, and give one a new size. Elsewhere (WSL included), press Skip.",
-      "kind": "manual",
-      "platforms": ["linux"],
-      "answer": { "type": "choice", "options": ["Moved", "Not on KDE Wayland"] }
-    },
-    {
-      "id": "positions-wayland-restore",
-      "title": "KDE Wayland: the windows back where you put them",
-      "text": "On KDE Wayland: the harness restarts Termpaper and presses Restore Last State; KWin is asked to place each window.",
-      "kind": "auto",
-      "platforms": ["linux"],
-      "run": [
-        { "method": "app.info", "expect": "\"positions\":false", "require": true },
-        { "method": "harness.restart" },
-        { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
-        { "method": "ui.click", "params": { "selector": ".launch-last" } },
-        { "method": "harness.wait", "params": { "ms": 4000 } },
-        { "method": "log.read", "params": { "from": 0 }, "expect": "kwin: asked to place window" }
-      ],
-      "verify": "Both windows came back where you put them, at their sizes.",
-      "shots": { "windows": "all" }
-    },
-    {
-      "id": "sets-setup",
-      "title": "Window sets: two windows",
-      "text": "The harness restarts Termpaper into one window in the Default shell and opens a second one.",
+      "id": "sets-make",
+      "title": "Window sets: New, Auto-update, Update",
+      "text": "Two windows; the manager's New with both ticked, a name with a slash refused (its hint), then Hand Check, listed at once. Auto-update off keeps a later tab out; Update writes it; Auto-update on writes by itself. Each checked after a restart and a load from the launch window.",
       "kind": "auto",
       "run": [
         { "method": "harness.restart" },
@@ -467,17 +274,7 @@
         { "method": "window.new" },
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" }
-      ],
-      "verify": "Two windows, each with a prompt.",
-      "shots": { "windows": "all" }
-    },
-    {
-      "id": "sets-new",
-      "title": "New: the windows checked, a name, the list at once",
-      "text": "The harness opens the window sets manager, presses New, types a name with a slash (refused, with a hint), then Hand Check, and presses Create.",
-      "kind": "auto",
-      "run": [
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-empty" }, "expect": "No window sets yet" },
         { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
@@ -491,17 +288,7 @@
         { "method": "ui.type", "params": { "selector": ".wsm-name-input", "text": "Hand Check" } },
         { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Create" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" }, "expect": "2 windows · loaded" },
-        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "^\\[\\{[^{}]*\\}\\]$" }
-      ],
-      "verify": "The first capture shows the hint under the name; then the list shows Hand Check with 2 windows.",
-      "shots": { "windows": "main" }
-    },
-    {
-      "id": "sets-auto-off",
-      "title": "Auto-update off keeps the set as it was",
-      "text": "The harness clears Hand Check's Auto-update, opens a tab, waits past the set's write delay, restarts Termpaper and loads Hand Check from the launch window.",
-      "kind": "auto",
-      "run": [
+        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
         { "method": "ui.click", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" } },
         { "method": "ui.set", "params": { "selector": ".wsm-auto input", "value": false } },
         { "method": "ui.click", "params": { "selector": ".wsm-close" } },
@@ -513,17 +300,7 @@
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 2000 } },
         { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
-        { "method": "ui.query", "params": { "selector": ".titlebar-tab" }, "expect": "^\\[\\{[^{}]*\\}\\]$" }
-      ],
-      "verify": "The set's two windows, the first with one tab: the tab opened with Auto-update off was not kept.",
-      "shots": { "windows": "all" }
-    },
-    {
-      "id": "sets-update",
-      "title": "Update writes the windows now",
-      "text": "The harness opens a tab in a folder named update-..., presses Update, restarts Termpaper and loads Hand Check.",
-      "kind": "auto",
-      "run": [
+        { "method": "ui.query", "params": { "selector": ".titlebar-tab" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
         { "method": "tab.new" },
         { "method": "harness.wait", "params": { "ms": 2000 } },
         { "method": "pane.run", "params": { "command": "New-Item -ItemType Directory -Force \"$env:TEMP\\update-{{run}}\" | Out-Null; cd \"$env:TEMP\\update-{{run}}\"" }, "platforms": ["windows"] },
@@ -540,17 +317,7 @@
         { "method": "ui.click", "params": { "selector": ".launch-set", "text": "Hand Check" } },
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 2000 } },
-        { "method": "ui.state", "expect": "\"cwd\":\"[^\"]*update-{{run}}\"" }
-      ],
-      "verify": "The set's first window has two tabs, the second in update-....",
-      "shots": { "windows": "all" }
-    },
-    {
-      "id": "sets-auto-on",
-      "title": "Auto-update on writes by itself",
-      "text": "The harness ticks Auto-update, opens a tab in a folder named auto-on-..., waits past the write delay, restarts Termpaper and loads Hand Check.",
-      "kind": "auto",
-      "run": [
+        { "method": "ui.state", "expect": "\"cwd\":\"[^\"]*update-{{run}}\"" },
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" } },
         { "method": "ui.click", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" } },
@@ -568,13 +335,13 @@
         { "method": "harness.wait", "params": { "ms": 2000 } },
         { "method": "ui.state", "expect": "\"cwd\":\"[^\"]*auto-on-{{run}}\"" }
       ],
-      "verify": "The set's first window has a tab in auto-on-..., written by Auto-update alone.",
+      "verify": "The captures show the hint, then the set loaded each time.",
       "shots": { "windows": "all" }
     },
     {
-      "id": "sets-load-twice",
-      "title": "Loading an open set opens nothing new",
-      "text": "The harness double-clicks Hand Check in the manager of each window in turn, and counts the windows.",
+      "id": "sets-use",
+      "title": "Window sets: loading, closing, leaving, deleting",
+      "text": "A double-click in each window's manager opens nothing new; a closed window comes back; a window that makes a set of its own (Solo) leaves Hand Check, whose count drops at once; X asks first, deletes Solo and leaves its window open and free; deleting Hand Check frees both windows.",
       "kind": "auto",
       "run": [
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
@@ -586,17 +353,7 @@
         { "method": "ui.waitFor", "params": { "window": "{{newestWindow}}", "selector": ".wsm-row[data-set=\"Hand Check\"]" } },
         { "method": "ui.dblclick", "params": { "window": "{{newestWindow}}", "selector": ".wsm-row[data-set=\"Hand Check\"]" } },
         { "method": "harness.wait", "params": { "ms": 3000 } },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" }
-      ],
-      "verify": "Still two windows, none twice.",
-      "shots": { "windows": "all" }
-    },
-    {
-      "id": "sets-closed-window-back",
-      "title": "A closed window comes back",
-      "text": "The harness closes the set's second window, then loads Hand Check from the first window's manager.",
-      "kind": "auto",
-      "run": [
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
         { "method": "window.close", "params": { "window": "{{newestWindow}}" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
         { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$" },
@@ -605,17 +362,7 @@
         { "method": "ui.dblclick", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" } },
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 2000 } },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" }
-      ],
-      "verify": "Both of the set's windows are open again, the closed one with its tabs and scrollback.",
-      "shots": { "windows": "all" }
-    },
-    {
-      "id": "sets-leave-old",
-      "title": "A window that joins a new set leaves its old one",
-      "text": "The harness makes a set Solo of this window alone: Hand Check then lists 1 window at once, and loading it opens nothing new.",
-      "kind": "auto",
-      "run": [
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" } },
         { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
@@ -627,17 +374,7 @@
         { "method": "ui.query", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" }, "expect": "1 window · loaded" },
         { "method": "ui.dblclick", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" } },
         { "method": "harness.wait", "params": { "ms": 3000 } },
-        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" }
-      ],
-      "verify": "Solo and Hand Check each with 1 window; loading Hand Check opened no third window.",
-      "shots": { "windows": "all" }
-    },
-    {
-      "id": "sets-delete",
-      "title": "X deletes a set, asking first; its windows stay, free",
-      "text": "The harness presses Solo's X, reads the question, presses Yes, then opens New: this window is in no set.",
-      "kind": "auto",
-      "run": [
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-row[data-set=\"Solo\"]" } },
         { "method": "ui.click", "params": { "selector": ".wsm-row[data-set=\"Solo\"] .wsm-delete" } },
@@ -650,17 +387,7 @@
         { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-windows .wsm-meta" } },
         { "method": "ui.query", "params": { "selector": ".wsm-windows .wsm-meta" }, "expect": "\"text\":\"\\d+ tabs? · this window\"\\}" },
-        { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Cancel" } }
-      ],
-      "verify": "The question (in the capture) named Solo and said its windows stay open; the list lost it at once and no window closed.",
-      "shots": { "windows": "main" }
-    },
-    {
-      "id": "sets-delete-last",
-      "title": "Deleting the last set frees its windows",
-      "text": "The harness deletes Hand Check, then opens New: neither window is in a set.",
-      "kind": "auto",
-      "run": [
+        { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Cancel" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" } },
         { "method": "ui.click", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"] .wsm-delete" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Yes" } },
@@ -672,13 +399,13 @@
         { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Cancel" } },
         { "method": "ui.click", "params": { "selector": ".wsm-close" } }
       ],
-      "verify": "The list is empty, both windows open, neither in a set.",
-      "shots": { "windows": "main" }
+      "verify": "The capture of the delete question names Solo.",
+      "shots": { "windows": "all" }
     },
     {
       "id": "load-file",
-      "title": "Load...: a set file from another folder, with its confirmation",
-      "text": "The harness makes a set Copy Me, restarts Termpaper, copies the set's file to a folder outside the sets' folder as Copied.json, and presses Load... with that file as the dialog's answer. It reads the confirmation, presses No (nothing loads), then Load... again and Yes.",
+      "title": "Load...: a set file from another folder",
+      "text": "A set Copy Me copied outside the sets' folder; Load... gets that file as the dialog's answer. The confirmation tells the windows and panes and lists the programs and commands; No loads nothing; Yes opens it as Copied. Then the log is read, and Termpaper restarts to its launch window for the next step.",
       "kind": "auto",
       "run": [
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
@@ -710,21 +437,13 @@
         { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
         { "method": "ui.waitFor", "params": { "selector": ".wsm-row[data-set=\"Copied\"]" } },
-        { "method": "ui.click", "params": { "selector": ".wsm-close" } }
-      ],
-      "verify": "The confirmation (in the capture) said how many windows and panes the file opens and listed the programs and commands; No left the launch window up, Yes opened the two windows, and the manager lists Copied.",
-      "shots": { "windows": "all" }
-    },
-    {
-      "id": "dialog-prepare",
-      "title": "The system's file dialog: ready",
-      "text": "The harness restarts Termpaper and leaves its launch window up for the next step.",
-      "kind": "auto",
-      "run": [
+        { "method": "ui.click", "params": { "selector": ".wsm-close" } },
+        { "method": "log.read", "params": { "from": 0 }, "expect": "dev harness: connected to ws://127\\.0\\.0\\.1:" },
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-load", "timeoutMs": 15000 } }
       ],
-      "verify": "The launch window is up."
+      "verify": "The confirmation's capture lists what the file starts.",
+      "shots": { "windows": "all" }
     },
     {
       "id": "dialog-glance",
@@ -733,6 +452,34 @@
       "kind": "manual",
       "answer": { "type": "choice", "options": ["The system's dialog, in the sets' folder", "Something else (say what in the note)"] },
       "shots": { "windows": "main" }
+    },
+    {
+      "id": "wayland-move",
+      "title": "KDE Wayland: two windows to place",
+      "kind": "manual",
+      "platforms": ["linux"],
+      "text": "Only on KDE Wayland, where Wayland tells no app where its windows are (elsewhere this step skips itself). Press Restore Last State in Termpaper's launch window: two windows come back. Move both to places you will know, give one a new size, then answer. The harness then restarts Termpaper and restores them.",
+      "run": [
+        { "method": "app.info", "expect": "\"positions\":false", "require": true }
+      ],
+      "answer": { "type": "choice", "options": ["Moved", "Something is off (say what in the note)"] }
+    },
+    {
+      "id": "positions-wayland-restore",
+      "title": "KDE Wayland: the windows back where you put them",
+      "text": "On KDE Wayland: the harness restarts Termpaper and presses Restore Last State; KWin is asked to place each window where you left it.",
+      "kind": "auto",
+      "platforms": ["linux"],
+      "run": [
+        { "method": "app.info", "expect": "\"positions\":false", "require": true },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-last" } },
+        { "method": "harness.wait", "params": { "ms": 4000 } },
+        { "method": "log.read", "params": { "from": 0 }, "expect": "kwin: asked to place window" }
+      ],
+      "verify": "Both windows came back where you put them, at their sizes.",
+      "shots": { "windows": "all" }
     },
     {
       "id": "look-windows-title-bar",
@@ -751,16 +498,6 @@
       "platforms": ["macos"],
       "answer": { "type": "choice", "options": ["Same as Finder's", "Different (say how in the note)"] },
       "shots": { "windows": "main" }
-    },
-    {
-      "id": "log",
-      "title": "Termpaper's log",
-      "text": "The harness reads Termpaper's log from the start of this run.",
-      "kind": "auto",
-      "run": [
-        { "method": "log.read", "params": { "from": 0 }, "expect": "dev harness: connected to ws://127\\.0\\.0\\.1:" }
-      ],
-      "verify": "Pass it if the automatic check passed."
     }
   ]
 }

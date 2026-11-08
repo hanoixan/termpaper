@@ -1,9 +1,24 @@
 {
-  "default": { "verdict": "pass", "note": "scripted user" },
+  "default": {
+    "verdict": "pass",
+    "note": "scripted user"
+  },
   "steps": {
-    "positions-wayland": { "verdict": "skip", "choice": "Not on KDE Wayland", "note": "a scripted user does not move windows" },
-    "dialog-glance": { "verdict": "skip", "note": "the system's dialog would need the focus" },
-    "look-windows-title-bar": { "verdict": "skip", "note": "a scripted user cannot compare with another app's window" },
-    "look-mac-traffic-lights": { "verdict": "skip", "note": "a scripted user cannot compare with Finder" }
+    "dialog-glance": {
+      "verdict": "skip",
+      "note": "the system's dialog would need the focus"
+    },
+    "look-windows-title-bar": {
+      "verdict": "skip",
+      "note": "a scripted user cannot compare with another app's window"
+    },
+    "look-mac-traffic-lights": {
+      "verdict": "skip",
+      "note": "a scripted user cannot compare with Finder"
+    },
+    "wayland-move": {
+      "verdict": "skip",
+      "note": "a scripted user does not move windows"
+    }
   }
 }
