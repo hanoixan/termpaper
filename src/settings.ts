@@ -101,7 +101,7 @@ const DEFAULTS: Readonly<Settings> = {
   miniSplitRows: 6,
   alwaysAllowContent: false,
   windowFrame: 'system',
-  windowMica: false,
+  windowMica: true,
   frozenContentCapture: 'page',
 };
 

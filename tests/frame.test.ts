@@ -29,7 +29,8 @@ describe('the Window frame setting', () => {
     expect(parseSettings('{"windowFrame":"system"}').windowFrame).toBe('system');
     expect(parseSettings('{"windowFrame":"termpaper"}').windowFrame).toBe('termpaper');
     for (const other of ['"Termpaper"', 'true', '1', '"native"']) expect(parseSettings(`{"windowFrame":${other}}`).windowFrame).toBe('system');
-    expect(parseSettings('{}').windowMica).toBe(false);
+    // Mica, as Windows draws its own apps' title bars, active and not.
+    expect(parseSettings('{}').windowMica).toBe(true);
   });
 });
 

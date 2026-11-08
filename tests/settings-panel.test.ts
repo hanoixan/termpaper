@@ -184,9 +184,9 @@ describe('the Window frame setting', () => {
     const panel = new SettingsPanel(changed, { windowOpacity: true, systemFrame: true, mica: true });
     panel.loadValues(settings());
     const box = rowOf(panel, 'Mica backdrop').querySelector<HTMLInputElement>('input')!;
-    expect(box.checked).toBe(false);
-    box.checked = true;
+    expect(box.checked).toBe(true);
+    box.checked = false;
     box.dispatchEvent(new Event('change'));
-    expect(changed).toHaveBeenLastCalledWith('windowMica', true);
+    expect(changed).toHaveBeenLastCalledWith('windowMica', false);
   });
 });

@@ -478,6 +478,11 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - Why: `.unified` is what Finder and Safari show, the lights at their standard size and place. A 28 pt
       strip cannot hold a tab's two lines, and in a taller strip the default lights sit at its top.
     - The strip follows the title bar's height as before: 52 pt. Never tao's zoom.
+12. **Windows title bar in the System frame (2026-11-08, hand check 2):** Mica is on by default (the `windowMica` setting, still offered).
+    - The user's finding: Termpaper's title bar changed far less on focus than other windows'. With the theme's colour set as DWM's caption colour (79c7e8e), active and inactive were the same #202020.
+    - Options: DWM's own caption with no backdrop (black when active, #2B2B2B inactive in dark mode: the first finding), fixed colours of Termpaper's for each state, or Mica.
+    - Why: Mica is what Windows 11's own apps (File Explorer, Settings) have, and DWM draws its active and inactive states itself, in light and dark mode, with the accent where the user turned it on. Fixed colours could match no wallpaper-tinted Mica. With Mica off, the theme's colour stays (decision 3's (a)).
+    - Settings files that already hold `windowMica: false` keep it.
 
 ## Spike results (2026-11-06)
 
