@@ -253,7 +253,9 @@ function closeEverything(ctx: Ctx): void {
   escape(document.querySelector('.preset-name-box input'));
   escape(document.querySelector('.shell-picker'));
   escape(document.querySelector('.pane-config'));
-  for (const overlay of document.querySelectorAll('.launch-overlay, .wsm-overlay')) overlay.remove();
+  // The launch window closed as Escape closes it (its title bar buttons back), then anything left.
+  escape(document.querySelector('.launch-overlay'));
+  for (const overlay of document.querySelectorAll('.launch-overlay, .launch-confirm, .wsm-overlay')) overlay.remove();
 }
 
 export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
@@ -505,10 +507,10 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     };
     launch(['casement 3', 'build and test', 'logs', 'vista 1', 'docs', 'release', 'pane 2', 'servers', 'portal 1'], 3);
     await shot('launch');
-    document.querySelector('.launch-overlay')?.remove();
+    key(document.querySelector('.launch-overlay')!, 'Escape');
     launch([], 0);
     await shot('launch-empty');
-    document.querySelector('.launch-overlay')?.remove();
+    key(document.querySelector('.launch-overlay')!, 'Escape');
     await w.focus(0);
 
     // The window set manager, with sets of its own (nothing is saved): its list, a set's X under the
