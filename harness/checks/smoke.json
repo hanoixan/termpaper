@@ -46,7 +46,7 @@
     {
       "id": "type",
       "title": "Typing by hand",
-      "text": "Click in Termpaper's pane, type: echo typed by hand, and press Enter.",
+      "text": "Click in Termpaper's pane, type: echo \"typed by hand\" (with the quotes, so every shell prints it on one line), and press Enter.",
       "kind": "manual",
       "answer": { "type": "text", "prompt": "What did the pane print on the line after your command?" },
       "shots": { "windows": "main" },
