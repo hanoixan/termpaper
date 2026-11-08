@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { answerFor, play, type FakeUser } from '../harness/ui/fake-user';
+import { decide } from '../harness/ui/finish';
 
 describe("the harness's scripted user", () => {
   const user: FakeUser = {
@@ -44,9 +45,28 @@ describe("the harness's scripted user", () => {
     }
     const finish = document.getElementById('finish') as HTMLButtonElement;
     finish.addEventListener('click', () => { done.push('finish'); document.body.classList.add('finished'); });
-    let exited = false;
-    await play({ ...user, delayMs: 0 }, { rows: () => rows, finish, exit: async () => { exited = true; }, picture: async () => {} });
+    await play({ ...user, delayMs: 0 }, { rows: () => rows, finish, picture: async () => {} });
     expect(done).toEqual(['run echo', 'echo pass scripted', 'look pass Wrong scripted', 'finish']);
-    expect(exited).toBe(true);
+  });
+});
+
+describe("the harness's Finish", () => {
+  const idle = { restarting: false, busy: [], open: [], named: '' };
+
+  it('finishes at once when nothing is pending', () => {
+    expect(decide(idle)).toEqual({ finish: true });
+  });
+
+  it('waits for a restart, a step running or an answer being taken, and says so', () => {
+    expect(decide({ ...idle, restarting: true })).toMatchObject({ finish: false, say: expect.stringContaining('restarting') });
+    expect(decide({ ...idle, busy: ['echo'], open: ['echo'] })).toMatchObject({ finish: false, say: expect.stringContaining('Still in progress: echo') });
+  });
+
+  it('names the steps not answered, and finishes at a second press with the same ones open', () => {
+    const first = decide({ ...idle, open: ['type', 'look'] });
+    expect(first).toEqual({ finish: false, say: expect.stringContaining('Not answered yet: type, look'), named: 'type, look' });
+    expect(decide({ ...idle, open: ['type', 'look'], named: 'type, look' })).toEqual({ finish: true });
+    // Another step left open since is named again.
+    expect(decide({ ...idle, open: ['type'], named: 'type, look' })).toMatchObject({ finish: false, named: 'type' });
   });
 });

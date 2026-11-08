@@ -2,7 +2,7 @@
  * A scripted user (--fake-user harness/checks/<name>.fake.json), for the harness's own test: it works
  * through the check list as a person would, through the same controls. It presses an auto step's run
  * button and waits for the run, picks the step's answer, writes its note, presses its verdict, and
- * at the end presses Finish. It types nothing into Termpaper: that would need the focus.
+ * at the end presses Finish, which closes the harness as it does for a person. It types nothing into Termpaper: that would need the focus.
  *
  *   { "default": { "verdict": "pass" }, "steps": { "<id>": { "verdict": "skip", "choice": "...", "text": "...", "note": "..." } } }
  */
@@ -52,8 +52,6 @@ async function until(test: () => boolean, what: string, ms = STEP_WAIT_MS): Prom
 interface Page {
   rows(): HTMLElement[];
   finish: HTMLButtonElement;
-  /** Quits the harness once the run is finished (--exit-when-done); null to stay. */
-  exit: (() => Promise<unknown>) | null;
   /** Keeps a picture of the harness's window as it is, before a step's answer (where the platform can). */
   picture: (name: string) => Promise<unknown>;
 }
@@ -95,5 +93,4 @@ export async function play(user: FakeUser, page: Page): Promise<void> {
   await pause(delay);
   page.finish.click();
   await until(() => document.body.classList.contains('finished'), 'the run to finish');
-  if (page.exit) await page.exit();
 }

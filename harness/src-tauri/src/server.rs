@@ -25,6 +25,8 @@ struct State {
     hello: Option<Value>,
     /// The windows whose page listens, in the order they became ready.
     ready: Vec<String>,
+    /// The newest connection's number: what an older one tells changes nothing here.
+    current: u64,
 }
 
 pub struct Link {
@@ -124,6 +126,17 @@ impl Link {
         }
     }
 
+    /// A new connection, which is the current one from now on: its number.
+    fn begin(&self) -> u64 {
+        let mut state = lock(&self.state);
+        state.current += 1;
+        state.current
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        lock(&self.state).current == generation
+    }
+
     fn connected_now(&self, peer: Peer) {
         let mut state = lock(&self.state);
         // Its pump already runs: what it has told is kept (`reset` forgets the last run's before a start).
@@ -147,7 +160,7 @@ fn accept_all(listener: TcpListener, link: Weak<Link>) {
         // The upgrade (with its token check) is read off this thread, so a slow client holds up no other.
         std::thread::spawn(move || match wire::accept(stream, &link.token) {
             Ok(socket) => {
-                let from = Arc::new(FromTermpaper(Arc::downgrade(&link)));
+                let from = Arc::new(FromTermpaper(Arc::downgrade(&link), link.begin()));
                 match Peer::start(socket, from) {
                     Ok(peer) => link.connected_now(peer),
                     Err(e) => (link.sink)("termpaper.refused", json!({ "why": e })),
@@ -158,13 +171,19 @@ fn accept_all(listener: TcpListener, link: Weak<Link>) {
     }
 }
 
-/// What a Termpaper's connection tells.
-struct FromTermpaper(Weak<Link>);
+/// What a Termpaper's connection tells, and the connection's number. What a connection no longer the
+/// newest tells (a Termpaper on its way out, as a restart replaces it) is logged as such and changes
+/// nothing: not the windows ready, not the hello, not whether Termpaper is connected.
+struct FromTermpaper(Weak<Link>, u64);
 
 impl Handler for FromTermpaper {
     fn request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         let link = self.0.upgrade().ok_or("the harness is going")?;
         match method {
+            "hello" if !link.is_current(self.1) => {
+                (link.sink)("termpaper.previous.hello", params);
+                Ok(link.welcome.clone())
+            }
             "hello" => {
                 lock(&link.state).hello = Some(params.clone());
                 (link.sink)("termpaper.hello", params);
@@ -181,6 +200,10 @@ impl Handler for FromTermpaper {
         let label = params["label"].as_str().map(str::to_string);
         match (method, label) {
             ("log", _) => (link.sink)("termpaper.log", params),
+            (other, _) if !link.is_current(self.1) => (link.sink)(
+                "termpaper.previous.notification",
+                json!({ "method": other, "params": params }),
+            ),
             ("window.ready", Some(label)) => {
                 let mut state = lock(&link.state);
                 state.ready.retain(|l| *l != label);
@@ -203,7 +226,12 @@ impl Handler for FromTermpaper {
 
     fn closed(&self) {
         if let Some(link) = self.0.upgrade() {
-            (link.sink)("termpaper.disconnected", json!({}));
+            let kind = if link.is_current(self.1) {
+                "termpaper.disconnected"
+            } else {
+                "termpaper.previous.disconnected"
+            };
+            (link.sink)(kind, json!({}));
         }
     }
 }
@@ -300,6 +328,29 @@ mod tests {
             || lock(&heard).contains(&"termpaper.refused".to_string())
         ));
         assert!(!link.connected());
+    }
+
+    #[test]
+    fn what_an_older_connection_tells_changes_nothing() {
+        let (link, heard) = link();
+        let old = FromTermpaper(Arc::downgrade(&link), link.begin());
+        let new = FromTermpaper(Arc::downgrade(&link), link.begin());
+        new.notification("window.ready", json!({ "label": "main" }));
+        old.notification("window.closed", json!({ "label": "main" }));
+        old.notification("window.ready", json!({ "label": "termpaper-3" }));
+        assert_eq!(link.ready(), ["main"]);
+        assert_eq!(
+            old.request("hello", json!({ "pid": 1 })),
+            Ok(json!({ "check": "smoke" }))
+        );
+        assert_eq!(link.hello(), None);
+        old.closed();
+        let heard = lock(&heard).clone();
+        assert!(
+            !heard.contains(&"termpaper.disconnected".to_string()),
+            "{heard:?}"
+        );
+        assert!(heard.contains(&"termpaper.previous.disconnected".to_string()));
     }
 
     #[test]

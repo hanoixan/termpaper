@@ -49,9 +49,10 @@ pub struct Args {
     /// A scripted user's answers (harness/checks/<name>.fake.json): the harness answers its own steps
     #[arg(long)]
     pub fake_user: Option<PathBuf>,
-    /// Quit once the run is finished (with --fake-user)
+    /// Keep the profile the harness made for Termpaper once the run is finished (it is removed otherwise;
+    /// one given with --profile is always kept)
     #[arg(long)]
-    pub exit_when_done: bool,
+    pub keep_profile: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -83,6 +84,9 @@ pub struct Session {
     lines: Mutex<Vec<StepLine>>,
     fake_user: Option<Value>,
     finished: Mutex<bool>,
+    /// Held by each of the run's actions (a step's run, an answer, a restart, Finish): one at a time, so
+    /// Finish waits for what is in flight, and nothing starts Termpaper again after it.
+    actions: Mutex<()>,
     harness_bounds: termpaper_harness_protocol::Bounds,
 }
 
@@ -176,6 +180,7 @@ impl Session {
             lines: Mutex::new(lines),
             fake_user,
             finished: Mutex::new(false),
+            actions: Mutex::new(()),
             harness_bounds,
         })
     }
@@ -188,7 +193,21 @@ impl Session {
         lock(&self.results).dir().to_path_buf()
     }
 
+    /// One of the run's actions, once the one before it is done; none once the run is finished.
+    fn action<T>(&self, f: impl FnOnce(&Session) -> Result<T, String>) -> Result<T, String> {
+        let _turn = lock(&self.actions);
+        if *lock(&self.finished) {
+            return Err("the run is finished".into());
+        }
+        f(self)
+    }
+
     fn start_termpaper(&self, app: &tauri::AppHandle) -> Result<u32, String> {
+        // Held while it starts, so a Finish (or the harness's exit) and a start never cross.
+        let finished = lock(&self.finished);
+        if *finished {
+            return Err("the run is finished: Termpaper is not started again".into());
+        }
         self.link.reset();
         let results = self.results.clone();
         let app = app.clone();
@@ -204,6 +223,7 @@ impl Session {
         started["pid"] = json!(pid);
         self.event("termpaper.start", started);
         *lock(&self.process) = Some(process);
+        drop(finished);
         Ok(pid)
     }
 
@@ -331,9 +351,15 @@ impl Session {
         let _ = lock(&self.results).write("summary.md", &text);
     }
 
-    /// Ends the run: Termpaper quits, its log is copied, and the summary written. Once. From the window's
-    /// Finish (off the main thread) the harness's own window is pictured too, where the platform can.
+    /// Ends the run: Termpaper quits, its log is copied, the profile the harness made is removed, and the
+    /// summary written. Once. From the window's Finish (off the main thread) it waits for the action in
+    /// flight, and the harness's own window is pictured too, where the platform can; at the harness's exit
+    /// it waits for nothing.
     fn finish(&self, picture: Option<&tauri::WebviewWindow>) -> PathBuf {
+        let _turn = match picture {
+            Some(_) => Some(lock(&self.actions)),
+            None => self.actions.try_lock().ok(),
+        };
         let mut finished = lock(&self.finished);
         if !*finished {
             *finished = true;
@@ -348,10 +374,42 @@ impl Session {
             self.stop_termpaper();
             let log = termpaper::log_of(&self.launch.profile);
             let copied = lock(&self.results).copy(&log, "termpaper.log");
-            self.event("run.end", json!({ "termpaperLog": copied.err() }));
+            let profile = self.remove_profile();
+            self.event(
+                "run.end",
+                json!({ "termpaperLog": copied.err(), "profile": profile }),
+            );
             self.write_summary();
         }
         self.dir()
+    }
+
+    /// Removes the profile the harness made for Termpaper, unless asked to keep it (--keep-profile) or
+    /// given one (--profile); what became of it. Only a folder of the temp folder named as the harness
+    /// names them, which exists and holds something. WebView2 may hold its files a moment after the exit.
+    fn remove_profile(&self) -> String {
+        let profile = &self.launch.profile;
+        if self.args.profile.is_some() || self.args.keep_profile {
+            return format!("kept: {}", profile.display());
+        }
+        let ours = profile.parent() == Some(std::env::temp_dir().as_path())
+            && profile
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("termpaper-harness-"));
+        let holds = std::fs::read_dir(profile).is_ok_and(|mut d| d.next().is_some());
+        if !ours || !profile.is_absolute() || !holds {
+            return format!(
+                "kept (not the harness's own, or empty): {}",
+                profile.display()
+            );
+        }
+        for _ in 0..20 {
+            if std::fs::remove_dir_all(profile).is_ok() || !profile.exists() {
+                return format!("removed: {}", profile.display());
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        format!("not removed (in use): {}", profile.display())
     }
 }
 
@@ -417,13 +475,15 @@ fn harness_init(session: State) -> Value {
         "ready": session.link.ready(),
         "hello": session.link.hello(),
         "fakeUser": session.fake_user,
-        "exitWhenDone": session.args.exit_when_done,
     })
 }
 
 #[tauri::command]
 async fn harness_run_step(session: State<'_>, id: String) -> Result<runner::Outcome, String> {
-    blocking(session.inner().clone(), move |s| s.run_step(&id)).await
+    blocking(session.inner().clone(), move |s| {
+        s.action(|s| s.run_step(&id))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -432,12 +492,18 @@ async fn harness_record(
     id: String,
     answer: Answer,
 ) -> Result<Vec<String>, String> {
-    blocking(session.inner().clone(), move |s| s.record(&id, answer)).await
+    blocking(session.inner().clone(), move |s| {
+        s.action(|s| s.record(&id, answer))
+    })
+    .await
 }
 
 #[tauri::command]
 async fn harness_restart(session: State<'_>) -> Result<Value, String> {
-    blocking(session.inner().clone(), runner::Target::restart).await
+    blocking(session.inner().clone(), |s| {
+        s.action(runner::Target::restart)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -660,12 +726,12 @@ mod tests {
             "--unfocused",
             "--fake-user",
             "f.json",
-            "--exit-when-done",
+            "--keep-profile",
         ])
         .unwrap();
         assert_eq!(args.check, PathBuf::from("harness/checks/smoke.json"));
         assert_eq!(args.platform.as_deref(), Some("perfbox"));
-        assert!(args.unfocused && args.exit_when_done);
+        assert!(args.unfocused && args.keep_profile);
         let plain = Args::try_parse_from([
             "termpaper-harness",
             "--check",

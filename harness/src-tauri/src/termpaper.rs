@@ -2,7 +2,10 @@
 //! touches the user's own settings, sessions or running Termpaper), the harness's address and token,
 //! its main window's bounds, and, in the harness's own test, no focus. Its output goes nowhere: its log
 //! is termpaper.log, in the profile. It is only ever stopped through the handle this harness holds of
-//! the process it started (asked to quit first): no other process is looked up or stopped.
+//! the process it started (asked to quit first): no other process is looked up or stopped. It runs with
+//! everything it starts (its web views, its shells) in a group of its own: a Windows job object that
+//! ends with the harness (so a harness that dies takes them with it), a process group on Linux and
+//! macOS. Stopping it stops the group.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -49,6 +52,9 @@ impl Launch {
         if let Some(dir) = self.program.parent() {
             command.current_dir(dir);
         }
+        // A process group of its own, which its shells join: stopped as one (`Process::kill`).
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         command
     }
 
@@ -73,6 +79,64 @@ pub fn log_of(profile: &Path) -> PathBuf {
 pub struct Process {
     child: Arc<Mutex<Option<Child>>>,
     pub pid: u32,
+    /// Windows: the job it and what it starts are in; closed with this, which ends them.
+    #[cfg(windows)]
+    job: Option<job::Job>,
+}
+
+/// Windows: a job object that ends every process in it when its last handle closes.
+#[cfg(windows)]
+mod job {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    pub struct Job(HANDLE);
+
+    // The handle is only ever used to end the job and to close it, from any thread.
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        /// A new job holding `child` (its processes from here on are in it too).
+        pub fn holding(child: &std::process::Child) -> Result<Job, String> {
+            use std::os::windows::io::AsRawHandle;
+            unsafe {
+                let job = Job(CreateJobObjectW(None, windows::core::PCWSTR::null())
+                    .map_err(|e| e.to_string())?);
+                let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                SetInformationJobObject(
+                    job.0,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as *const std::ffi::c_void,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+                .map_err(|e| e.to_string())?;
+                AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle()))
+                    .map_err(|e| e.to_string())?;
+                Ok(job)
+            }
+        }
+
+        /// Ends every process in the job.
+        pub fn end(&self) {
+            unsafe {
+                let _ = TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
 }
 
 impl Process {
@@ -85,7 +149,17 @@ impl Process {
             .command()
             .spawn()
             .map_err(|e| format!("{}: {e}", launch.program.display()))?;
-        Ok(Process::watch(child, exited))
+        #[cfg(windows)]
+        let job = job::Job::holding(&child);
+        #[allow(unused_mut)]
+        let mut process = Process::watch(child, exited);
+        #[cfg(windows)]
+        match job {
+            Ok(job) => process.job = Some(job),
+            // Without one it is still stopped through its own handle, its children aside.
+            Err(e) => eprintln!("termpaper-harness: no job object for Termpaper: {e}"),
+        }
+        Ok(process)
     }
 
     /// Watches `child` until it exits (a look four times a second), then tells `exited`.
@@ -110,7 +184,12 @@ impl Process {
                 Err(_) => return,
             }
         });
-        Process { child, pid }
+        Process {
+            child,
+            pid,
+            #[cfg(windows)]
+            job: None,
+        }
     }
 
     pub fn running(&self) -> bool {
@@ -129,10 +208,20 @@ impl Process {
         true
     }
 
-    /// Stops the process this harness started, through its own handle (never by name or by a pid
-    /// looked up), when it has not exited by itself.
+    /// Stops the process this harness started, and everything it started, through the harness's own
+    /// handles (never by name or by a pid looked up), when it has not exited by itself: its job on
+    /// Windows, its process group elsewhere (the group's id is its own pid, still its while it is
+    /// unreaped or any process of the group lives).
     pub fn kill(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.end();
+        }
         if let Some(child) = lock(&self.child).as_mut() {
+            #[cfg(unix)]
+            unsafe {
+                libc::killpg(self.pid as libc::pid_t, libc::SIGKILL);
+            }
             let _ = child.kill();
         }
     }

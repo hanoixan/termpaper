@@ -10,6 +10,9 @@
 #
 #   powershell -File scripts\harness\self-test.ps1 [-Check smoke] [-NoBuild]
 #
+# The scripted user ends with Finish, which must close the harness by itself, leave nothing running and
+# remove the profile it made for Termpaper.
+#
 # Exit status: 0 the loop holds, 1 a check of the results failed, 3 the watch stopped the run, 4 a timeout.
 param(
   [string]$Check = 'smoke',
@@ -19,6 +22,7 @@ param(
   [int]$TimeoutSec = 600
 )
 $ErrorActionPreference = 'Stop'
+if ($Check -notmatch '^[a-z0-9][a-z0-9-]*$') { Write-Error "-Check '$Check': a check list's name is lower-case letters, digits and -" }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Results) { $Results = Join-Path $repo 'tmp\harness-selftest' }
 if (-not $NoBuild) {
@@ -74,7 +78,7 @@ $userApps = @(Get-Process termpaper -ErrorAction SilentlyContinue | Where-Object
 for ($i = 0; $i -lt 20; $i++) { [void](Poll); Start-Sleep -Milliseconds 100 }
 
 $argList = @('--check', "`"$checkFile`"", '--termpaper', "`"$termpaper`"", '--results', "`"$Results`"", '--platform', 'windows',
-  '--unfocused', '--fake-user', "`"$fake`"", '--exit-when-done')
+  '--unfocused', '--fake-user', "`"$fake`"")
 $launchedAt = Get-Date
 $proc = Start-Process -FilePath $harness -ArgumentList $argList -WorkingDirectory $repo -PassThru
 $script:runPids = @($proc.Id)
@@ -131,6 +135,12 @@ if (-not $run) {
   foreach ($f in @('summary.md', 'termpaper.log')) { if (-not (Test-Path (Join-Path $run.FullName $f))) { $failures.Add("no $f") } }
 }
 if ($stillUser.Count -ne $userApps.Count) { $failures.Add("a Termpaper of the user's is gone") }
+# Finish leaves nothing of the run behind: no process, and not the profile the harness made.
+if ($left.Count -gt 0) { $failures.Add("the run left $($left.Count) process(es) running") }
+if ($run) {
+  $end = $events | Where-Object { $_.type -eq 'run.end' } | Select-Object -Last 1
+  if ($end -and $end.profile -notlike 'removed:*') { $failures.Add("the profile was not removed: $($end.profile)") }
+}
 
 Get-Content $watchLog | Select-Object -Last 8
 if ($run) {

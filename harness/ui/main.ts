@@ -8,6 +8,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { play, type FakeUser } from './fake-user';
+import { decide } from './finish';
 
 interface Command {
   method: string;
@@ -35,7 +36,6 @@ interface Init {
   connected: boolean;
   hello: { pid?: number; version?: string } | null;
   fakeUser: FakeUser | null;
-  exitWhenDone: boolean;
 }
 
 interface Outcome {
@@ -217,6 +217,7 @@ class Row {
     if (this.recorded) return;
     for (const b of this.verdicts) b.disabled = true;
     this.problem.textContent = '';
+    this.li.classList.add('answering');
     const answer = {
       verdict,
       choice: this.choice ?? undefined,
@@ -233,6 +234,7 @@ class Row {
     } catch (e) {
       this.problem.textContent = String(e);
     }
+    this.li.classList.remove('answering');
     this.update();
   }
 }
@@ -274,30 +276,33 @@ async function start(): Promise<void> {
   }
 
   const restart = $<HTMLButtonElement>('restart');
+  let restarting = false;
   restart.addEventListener('click', () => {
     restart.disabled = true;
+    restarting = true;
     setStatus('waiting', 'Restarting Termpaper');
     invoke('harness_restart')
       .catch((e: unknown) => setStatus('gone', `Restart failed: ${String(e)}`))
-      .finally(() => { restart.disabled = finished; });
+      .finally(() => { restarting = false; restart.disabled = finished; });
   });
 
   const finish = $<HTMLButtonElement>('finish');
   const banner = $('banner');
   // Finish writes the results, quits Termpaper and closes the harness. What is still pending is said
-  // first: a step running holds it back; steps not answered take a second press.
-  let unansweredSeen = '';
+  // first (finish.ts): a restart, a step running or an answer being taken holds it back; steps not
+  // answered take a second press.
+  let named = '';
   finish.addEventListener('click', () => {
     banner.hidden = false;
-    const running = rows.filter((r) => r.li.classList.contains('running')).map((r) => r.step.id);
-    if (running.length) {
-      banner.textContent = `Still running: ${running.join(', ')}. Finish once it is done.`;
-      return;
-    }
-    const open = rows.filter((r) => !r.recorded).map((r) => r.step.id).join(', ');
-    if (open && open !== unansweredSeen) {
-      unansweredSeen = open;
-      banner.textContent = `Not answered yet: ${open}. Press Finish again to finish without them.`;
+    const decision = decide({
+      restarting,
+      busy: rows.filter((r) => r.li.classList.contains('running') || r.li.classList.contains('answering')).map((r) => r.step.id),
+      open: rows.filter((r) => !r.recorded).map((r) => r.step.id),
+      named,
+    });
+    if (!decision.finish) {
+      banner.textContent = decision.say;
+      named = decision.named;
       return;
     }
     finish.disabled = true;
@@ -324,7 +329,6 @@ async function start(): Promise<void> {
     await play(init.fakeUser, {
       rows: () => rows.map((r) => r.li),
       finish,
-      exit: init.exitWhenDone ? () => invoke('harness_quit') : null,
       picture: (name) => invoke('harness_picture', { name }),
     });
   }
