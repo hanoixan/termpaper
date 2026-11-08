@@ -7,15 +7,21 @@
 #
 # The frontends are built with npm where there is Node; where there is none (WSL, perfbox) they must have
 # been built already, on Windows (npm run build:dev-harness and npm run build:harness-ui), and copied here
-# (scripts/harness/remote.ps1 -Action push does it). Cargo builds off the repository (TERMPAPER_HARNESS_TARGET,
-# ~/termpaper-harness-target by default): on WSL the Windows drive is slow to build on. As tauri build
+# (scripts/harness/remote.ps1 -Action push does it). Cargo builds into the repository's target-harness, or
+# under WSL into ~/termpaper-harness-target, off the Windows drive, which is slow to build on
+# (TERMPAPER_HARNESS_TARGET names another). As tauri build
 # would, through TAURI_CONFIG and tauri's custom-protocol feature, so no Tauri CLI is needed.
 #
 # The programs: <target>/termpaper/release/termpaper and <target>/harness/release/termpaper-harness, and on
 # macOS <target>/harness/release/bundle/macos/Termpaper Harness.app (started with open: scripts/harness/run.sh).
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-target="${TERMPAPER_HARNESS_TARGET:-$HOME/termpaper-harness-target}"
+# The builds go in the repository's target-harness (ignored by git, kept by a checkout), except under
+# WSL, where the repository is on the Windows drive and builds there are slow: ~/termpaper-harness-target.
+case "$repo" in
+  /mnt/*) target="${TERMPAPER_HARNESS_TARGET:-$HOME/termpaper-harness-target}" ;;
+  *) target="${TERMPAPER_HARNESS_TARGET:-$repo/target-harness}" ;;
+esac
 # Over ssh or `wsl bash` there is no login shell: rustup's and Homebrew's PATH.
 if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"

@@ -17,6 +17,7 @@ harness/target/
 harness/dist/
 harness/src-tauri/gen/
 harness-results/
+target-harness/
 
 # Python
 __pycache__/

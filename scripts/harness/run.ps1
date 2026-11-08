@@ -14,6 +14,7 @@ param(
   [string]$Results = ''
 )
 $ErrorActionPreference = 'Stop'
+if ($Check -notmatch '^[a-z0-9][a-z0-9-]*$') { Write-Error "-Check '$Check': a check list's name is lower-case letters, digits and -" }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Results) { $Results = Join-Path $repo 'harness-results' }
 if (-not $NoBuild) {

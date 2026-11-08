@@ -17,7 +17,12 @@
 # and the harness's own output, should it fail to start, in <results>/<platform>/harness-output.txt.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-target="${TERMPAPER_HARNESS_TARGET:-$HOME/termpaper-harness-target}"
+# The builds go in the repository's target-harness (ignored by git, kept by a checkout), except under
+# WSL, where the repository is on the Windows drive and builds there are slow: ~/termpaper-harness-target.
+case "$repo" in
+  /mnt/*) target="${TERMPAPER_HARNESS_TARGET:-$HOME/termpaper-harness-target}" ;;
+  *) target="${TERMPAPER_HARNESS_TARGET:-$repo/target-harness}" ;;
+esac
 check=smoke
 platform=''
 results="$repo/harness-results"
@@ -33,6 +38,9 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+case "$check" in
+  "" | -* | *[!a-z0-9-]*) echo "--check $check: a check list's name is lower-case letters, digits and -" >&2; exit 2 ;;
+esac
 os="$(uname -s)"
 if [ -z "$platform" ]; then
   if [ "$os" = Darwin ]; then platform=macos

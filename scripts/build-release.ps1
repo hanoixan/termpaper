@@ -7,7 +7,8 @@ try {
     npm run tauri build
     if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
     # A release has none of the dev harness (harness/): neither its feature nor its page side.
-    node scripts/check-no-harness.mjs --exe src-tauri/target/release/termpaper.exe --dist dist
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'src-tauri/target' }
+    node scripts/check-no-harness.mjs --exe (Join-Path $target 'release/termpaper.exe') --dist dist
     if ($LASTEXITCODE -ne 0) { throw 'The release build has the dev harness in it' }
     Write-Host "`nBuild complete. Binary: src-tauri/target/release/termpaper.exe"
 } finally {

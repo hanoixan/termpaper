@@ -4,6 +4,7 @@
 #
 #   push     HEAD's commit to a clone kept for the harness alone (~/termpaper-harness, made on the first
 #            push), checked out there by force (detached; untracked files such as target folders are kept).
+#            Everything the harness writes there stays in that clone: its builds (target-harness) and results.
 #            perfbox has no Node: the pages built here (dist-dev-harness, harness/dist; scripts\harness\build.ps1
 #            builds them) are copied with it.
 #   build    scripts/harness/build.sh there. It opens no window.
@@ -24,6 +25,8 @@ param(
   [string]$PerfboxHost = 'perfbox'
 )
 $ErrorActionPreference = 'Stop'
+# It goes into a command line run on the other machine: a name, nothing else.
+if ($Check -notmatch '^[a-z0-9][a-z0-9-]*$') { throw "-Check '$Check': a check list's name is lower-case letters, digits and -" }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $dir = 'termpaper-harness'
 # Git for Windows' ssh, as git push uses (scripts\ci.ps1 says why).

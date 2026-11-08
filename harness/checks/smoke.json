@@ -102,9 +102,9 @@
     {
       "id": "settings",
       "title": "Settings opens and closes",
-      "text": "Open Settings with the gear in Termpaper's tab strip, look it over, then close it.",
+      "text": "Open Settings with the gear in Termpaper's tab strip and look it over. Leave it open and answer: the harness captures the window as you answer. Then close it.",
       "kind": "manual",
-      "answer": { "type": "choice", "options": ["Opened and closed", "Did not open", "Did not close"] },
+      "answer": { "type": "choice", "options": ["It opened", "It did not open"] },
       "shots": { "windows": "main" }
     },
     {
