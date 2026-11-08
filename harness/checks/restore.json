@@ -179,14 +179,17 @@
     {
       "id": "tui-vim",
       "title": "vim's input is never a last command",
-      "text": "Where vim is installed: vim started, text typed into it, vim quit; after a restart and Restore Last State the tab has vim's command line typed, never the text.",
+      "text": "Where the pane's own shell finds vim (Get-Command vim, command -v vim; else this step skips itself): vim started, text typed into it, vim quit; after a restart and Restore Last State the tab has vim's command line typed, never the text.",
       "kind": "auto",
       "run": [
-        { "method": "app.which", "params": { "program": "vim" }, "require": true },
         { "method": "tab.new", "platforms": ["windows"] },
         { "method": "tab.new", "params": { "shell": "/bin/bash" }, "platforms": ["linux"] },
         { "method": "tab.new", "params": { "shell": "/bin/zsh" }, "platforms": ["macos"] },
         { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.run", "params": { "command": "if (Get-Command vim -ErrorAction SilentlyContinue) { 'vim' + ':here' } else { 'vim' + ':none' }" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "if command -v vim >/dev/null 2>&1; then echo \"vim\"\":here\"; else echo \"vim\"\":none\"; fi" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^vim:(here|none)\\s*$", "timeoutMs": 15000 } },
+        { "method": "pane.text", "expect": "(?m)^vim:here\\s*$", "require": true },
         { "method": "pane.run", "params": { "command": "echo before-vim-{{run}}" } },
         { "method": "pane.waitFor", "params": { "pattern": "^before-vim-{{run}}\\s*$", "timeoutMs": 15000 } },
         { "method": "pane.run", "params": { "command": "vim -u NONE -N" } },
@@ -496,20 +499,20 @@
     },
     {
       "id": "look-windows-title-bar",
-      "title": "Windows: the title bar against other apps'",
-      "text": "Put Termpaper beside File Explorer or Settings. Click each in turn and compare Termpaper's title bar, active and inactive, with theirs. If you can, do it in Light and Dark mode, and with Show accent colour on title bars on and off (Settings, Personalisation, Colours): Termpaper follows without a restart.",
+      "title": "Windows' own title bar: the same as other apps', active and inactive",
+      "text": "Termpaper's System frame is Windows' standard title bar, painted by Windows, with the tab strip below it. Put Termpaper beside File Explorer or Notepad, click each in turn, and compare the title bars, active and inactive.",
       "kind": "manual",
       "platforms": ["windows"],
-      "answer": { "type": "choice", "options": ["Matches", "Differs (say how in the note)"] },
+      "answer": { "type": "choice", "options": ["The same as other apps'", "Different (say how in the note)"] },
       "shots": { "windows": "main" }
     },
     {
       "id": "look-mac-traffic-lights",
-      "title": "macOS: the traffic lights against Finder's",
-      "text": "Put Termpaper beside a Finder window. Compare the traffic lights: size, distance from the left edge and the top, centred in the tab strip.",
+      "title": "macOS's own title bar and traffic lights: the same as other apps'",
+      "text": "Termpaper's System frame is macOS's standard title bar with the tab strip below it. Put Termpaper beside another app's standard window (TextEdit, Terminal) and compare the title bar and its traffic lights: height, size, place.",
       "kind": "manual",
       "platforms": ["macos"],
-      "answer": { "type": "choice", "options": ["Same as Finder's", "Different (say how in the note)"] },
+      "answer": { "type": "choice", "options": ["The same as other apps'", "Different (say how in the note)"] },
       "shots": { "windows": "main" }
     }
   ]
