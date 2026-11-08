@@ -483,6 +483,7 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - Options: DWM's own caption with no backdrop (black when active, #2B2B2B inactive in dark mode: the first finding), fixed colours of Termpaper's for each state, or Mica.
     - Why: Mica is what Windows 11's own apps (File Explorer, Settings) have, and DWM draws its active and inactive states itself, in light and dark mode, with the accent where the user turned it on. Fixed colours could match no wallpaper-tinted Mica. With Mica off, the theme's colour stays (decision 3's (a)).
     - Settings files that already hold `windowMica: false` keep it.
+    - Hand check 2's runs: with Mica the bar still changed little on focus. The backdrop is now Mica Alt (`DWMSBT_TABBEDWINDOW`), Microsoft's backdrop for a tabbed title bar, as File Explorer's tab row and Windows Terminal have: a stronger tint while active, the theme's solid colour while inactive. Its active look cannot be read without taking the focus, so the Windows hand step judges it.
 
 ## Spike results (2026-11-06)
 

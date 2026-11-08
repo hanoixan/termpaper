@@ -276,7 +276,7 @@ pub fn set_inner_size(window: &tauri::WebviewWindow, width: f64, height: f64) ->
     window.set_size(tauri::LogicalSize::new(width, height))
 }
 
-/// Windows: sets the frame's backdrop under the strip, Mica (`DWMSBT_MAINWINDOW`) or the system's choice
+/// Windows: sets the frame's backdrop under the strip, Mica Alt (`DWMSBT_TABBEDWINDOW`) or the system's choice
 /// (`DWMSBT_AUTO`: the frame's colour). Nothing in Termpaper's frame, nor elsewhere.
 pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
     #[cfg(windows)]
@@ -422,7 +422,9 @@ mod windows {
     const DWMWA_CAPTION_COLOR: u32 = 35;
     const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
     const DWMSBT_AUTO: u32 = 0;
-    const DWMSBT_MAINWINDOW: u32 = 2;
+    /// Mica Alt, Windows 11's backdrop for a tabbed title bar (File Explorer's, Terminal's): the wallpaper's
+    /// tint stronger than Mica's while the window is active, the theme's solid colour while it is not.
+    const DWMSBT_TABBEDWINDOW: u32 = 4;
     const RGN_DIFF: i32 = 4;
     const BLACK_BRUSH: i32 = 4;
     const SWP_NOSIZE: u32 = 0x0001;
@@ -974,7 +976,7 @@ mod windows {
         let Ok(hwnd) = window.hwnd() else {
             return;
         };
-        let kind = if on { DWMSBT_MAINWINDOW } else { DWMSBT_AUTO };
+        let kind = if on { DWMSBT_TABBEDWINDOW } else { DWMSBT_AUTO };
         MICA.store(on, std::sync::atomic::Ordering::Relaxed);
         paint_caption_now(&window.as_ref().window());
         // Fails before Windows 11 22H2 (no backdrops): the frame's colour stays.
