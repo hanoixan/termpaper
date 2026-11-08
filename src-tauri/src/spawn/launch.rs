@@ -230,7 +230,9 @@ if [[ -o interactive ]]; then
   precmd_functions+=(__termpaper_cwd)
   # The last command (OSC 1339, as src-tauri/src/pty.rs BASH_LAST_COMMAND): the line the line editor adds to
   # the history (never one with a leading space, never a program's input), reported at the next prompt,
-  # its control characters made spaces.
+  # its control characters made spaces, with the pane's token, which no program the shell runs sees.
+  typeset -g __termpaper_tk=${TERMPAPER_HISTORY_TOKEN-}
+  unset TERMPAPER_HISTORY_TOKEN
   __termpaper_addhistory() {
     emulate -L zsh
     [[ $1 == [[:space:]]* ]] || typeset -g __termpaper_line=$1
@@ -244,7 +246,7 @@ if [[ -o interactive ]]; then
       h=${__termpaper_line//[[:cntrl:]]/ }
       unset __termpaper_line
       h=${${h##[[:space:]]#}%%[[:space:]]#}
-      [[ -n $h ]] && builtin printf '\e]1339;last-command;%s\e\\' "$h"
+      [[ -n $h ]] && builtin printf '\e]1339;last-command;%s;%s\e\\' "$__termpaper_tk" "$h"
     fi
     return $s
   }

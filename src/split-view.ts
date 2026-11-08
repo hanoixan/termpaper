@@ -438,7 +438,9 @@ export class SplitViewTree {
     const { protocol, resizer } = services;
     renderer.setTextureProvider(services.canvas.provider);
 
-    const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null);
+    // Its shell's last-command reports carry the session's token (pty.rs HISTORY_TOKEN), asked once.
+    const historyToken = invoke<string | null>('session_history_token', { sessionId }).catch(() => null);
+    const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null, historyToken);
 
     // The pane's initial command, then, for a restore, its last command without Enter, each at a prompt
     // (startup-input.ts): the last command after the initial one only at the next prompt the shell marks.

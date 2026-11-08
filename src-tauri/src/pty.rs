@@ -29,16 +29,20 @@ pub struct PtySession {
     /// Who waits for its exit (a `termpaper -w`/`-W` caller): told when the child exits, or, if
     /// the session ends with its output never started, told the exit is unknown.
     pub exit_notice: Option<crate::spawn::server::ExitNotice>,
+    /// The token its shell's last-command reports carry (`HISTORY_TOKEN`); None for a shell given none.
+    pub history_token: Option<String>,
 }
 
 /// PowerShell prompt wrapper that prefixes each prompt with OSC 9;9 and the
 /// current filesystem path, and, when the history has a new entry, the pane's last
-/// command (OSC 1339, as `BASH_LAST_COMMAND`): the entry's line, its control characters made
-/// spaces, never one typed with a leading space, never at the first prompt (whose entry is this
-/// script's own). It runs
+/// command (OSC 1339 with the pane's token, as `BASH_LAST_COMMAND`, the token taken out of the
+/// environment first): the entry's line, its control characters made spaces, never one typed with
+/// a leading space, never at the first prompt (whose entry is this script's own). It runs
 /// after the profile, so it wraps whatever prompt the profile set, and does nothing
 /// if the profile already did this.
 const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
+  $global:__termpaperToken = $env:TERMPAPER_HISTORY_TOKEN
+  Remove-Item Env:\TERMPAPER_HISTORY_TOKEN -ErrorAction SilentlyContinue
   $global:__termpaperPrompt = $function:prompt
   function global:prompt {
     $loc = $executionContext.SessionState.Path.CurrentLocation
@@ -50,24 +54,36 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
     } elseif ($h -and $h.Id -ne $global:__termpaperHistoryId) {
       $global:__termpaperHistoryId = $h.Id
       $c = ($h.CommandLine -replace '\p{Cc}', ' ').Trim()
-      if ($c -and -not $h.CommandLine.StartsWith(' ')) { $osc += "$([char]27)]1339;last-command;$c$([char]27)\" }
+      if ($c -and -not $h.CommandLine.StartsWith(' ')) { $osc += "$([char]27)]1339;last-command;$($global:__termpaperToken);$c$([char]27)\" }
     }
     $osc + (& $global:__termpaperPrompt)
   }
 }"#;
 
 /// bash `PROMPT_COMMAND` that reports the pane's last command when the history has a new entry, as
-/// `ESC ] 1339 ; last-command ; <line> ST` (src/last-command.ts reads it): only what the shell took
-/// as a command, never what a program it runs reads (vim's, less's, a REPL's). A new entry is told by
-/// the number `fc -l -1` gives the last one (`HISTCMD` does not move in PROMPT_COMMAND under macOS's
-/// bash 3.2): a line typed with a leading space under `HISTCONTROL=ignorespace`, or a repeat under
-/// `ignoredups`, adds none, so none is reported. The first prompt only notes where the history is (its
-/// last entry is an earlier session's), and makes the shell's own scratch file (`mktemp`, looked for in
-/// /usr/bin too: Git Bash's bash may start with only Windows' PATH). The entry goes through that file,
-/// never a subshell (`$(fc ...)`): Git Bash's subshell sees the history as the shell started, and a
-/// subshell at every prompt is a process started (slow under Windows). bash before 4 (macOS's
-/// /bin/bash, 3.2) adds a line to its history only once the next one is read, so it reports none.
-const BASH_LAST_COMMAND: &str = r#"[ "${BASH_VERSINFO-0}" -lt 4 ] || [ -n "${__termpaper_hf-}" ] || __termpaper_hf=$(PATH=$PATH:/usr/bin mktemp 2>/dev/null); if [ -n "${__termpaper_hf-}" ]; then __termpaper_h=; builtin fc -l -1 >| "$__termpaper_hf" 2>/dev/null && IFS= builtin read -r -d '' __termpaper_h < "$__termpaper_hf"; __termpaper_n=${__termpaper_h%%$'\t'*}; __termpaper_n=${__termpaper_n//[!0-9]/}; if [ -z "${__termpaper_hn+x}" ]; then __termpaper_hn=$__termpaper_n; elif [ -n "$__termpaper_n" ] && [ "$__termpaper_n" != "$__termpaper_hn" ]; then __termpaper_hn=$__termpaper_n; __termpaper_h=${__termpaper_h#*$'\t'}; __termpaper_h=${__termpaper_h//[[:cntrl:]]/ }; __termpaper_h=${__termpaper_h#"${__termpaper_h%%[![:space:]]*}"}; __termpaper_h=${__termpaper_h%"${__termpaper_h##*[![:space:]]}"}; [ -n "$__termpaper_h" ] && builtin printf '\e]1339;last-command;%s\e\' "$__termpaper_h"; fi; unset __termpaper_h __termpaper_n; fi"#;
+/// `ESC ] 1339 ; last-command ; <token> ; <line> ST` (src/last-command.ts reads it, and takes it only
+/// with its pane's token, `HISTORY_TOKEN`): only what the shell took as a command, never what a program
+/// it runs reads (vim's, less's, a REPL's). A new entry is told by the number `fc -l -1` gives the last
+/// one (`HISTCMD` does not move in PROMPT_COMMAND under macOS's bash 3.2): a line typed with a leading
+/// space under `HISTCONTROL=ignorespace`, or a repeat under `ignoredups`, adds none, so none is reported.
+///
+/// The first prompt sets it up and reports nothing (the history's last entry is an earlier session's):
+/// it keeps the token in a shell variable and takes it out of the environment (no program the shell
+/// runs sees it); it removes the scratch files of shells that died (theirs: their process is gone); and
+/// it makes its own, `termpaper-history.<pid>.XXXXXX` in the user's runtime folder (else the temp
+/// folder), the user's alone (`mktemp`, looked for in /usr/bin too: Git Bash's bash may start with only
+/// Windows' PATH), removed as the shell exits (its `EXIT` trap, ahead of the one the user's startup files
+/// set; one set later replaces it, and the file is then removed by the next shell's setup). The entry
+/// goes through that file, never a subshell (`$(fc ...)`): Git Bash's subshell sees the history as the
+/// shell started, and a subshell at every prompt is a process started (slow under Windows). bash before
+/// 4 (macOS's /bin/bash, 3.2) adds a line to its history only once the next one is read, so it reports
+/// none.
+const BASH_LAST_COMMAND: &str = r#"[ "${BASH_VERSINFO-0}" -lt 4 ] || [ -n "${__termpaper_hf+x}" ] || { __termpaper_tk=${TERMPAPER_HISTORY_TOKEN-}; unset TERMPAPER_HISTORY_TOKEN; __termpaper_d=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}; for __termpaper_f in "$__termpaper_d"/termpaper-history.*.*; do __termpaper_p=${__termpaper_f##*/termpaper-history.}; __termpaper_p=${__termpaper_p%%.*}; [ -f "$__termpaper_f" ] && [ -O "$__termpaper_f" ] && ! builtin kill -0 "$__termpaper_p" 2>/dev/null && PATH=$PATH:/usr/bin command rm -f -- "$__termpaper_f"; done; __termpaper_hf=$(PATH=$PATH:/usr/bin mktemp "$__termpaper_d/termpaper-history.$$.XXXXXX" 2>/dev/null); if [ -n "$__termpaper_hf" ]; then __termpaper_old=$(builtin trap -p EXIT); __termpaper_old=${__termpaper_old#trap -- }; __termpaper_old=${__termpaper_old% EXIT}; eval "__termpaper_old=${__termpaper_old:-''}"; builtin trap -- "PATH=\$PATH:/usr/bin command rm -f -- \"\$__termpaper_hf\"${__termpaper_old:+; $__termpaper_old}" EXIT; fi; unset __termpaper_d __termpaper_f __termpaper_p __termpaper_old; }; if [ -n "${__termpaper_hf-}" ]; then __termpaper_h=; builtin fc -l -1 >| "$__termpaper_hf" 2>/dev/null && IFS= builtin read -r -d '' __termpaper_h < "$__termpaper_hf"; __termpaper_n=${__termpaper_h%%$'\t'*}; __termpaper_n=${__termpaper_n//[!0-9]/}; if [ -z "${__termpaper_hn+x}" ]; then __termpaper_hn=$__termpaper_n; elif [ -n "$__termpaper_n" ] && [ "$__termpaper_n" != "$__termpaper_hn" ]; then __termpaper_hn=$__termpaper_n; __termpaper_h=${__termpaper_h#*$'\t'}; __termpaper_h=${__termpaper_h//[[:cntrl:]]/ }; __termpaper_h=${__termpaper_h#"${__termpaper_h%%[![:space:]]*}"}; __termpaper_h=${__termpaper_h%"${__termpaper_h##*[![:space:]]}"}; [ -n "$__termpaper_h" ] && builtin printf '\e]1339;last-command;%s;%s\e\\' "$__termpaper_tk" "$__termpaper_h"; fi; unset __termpaper_h __termpaper_n; fi"#;
+
+/// The variable a pane's shell is given its token in (`spawn_shell`): its hook sends it with each
+/// last-command report, and src/last-command.ts takes a report only with its pane's token, so a program
+/// in the pane cannot forge one. The hooks take it out of the environment at the first prompt.
+pub const HISTORY_TOKEN: &str = "TERMPAPER_HISTORY_TOKEN";
 
 /// bash's hooks, ahead of an `inherited` `PROMPT_COMMAND`: `cwd` (the folder report) unless the
 /// inherited one reports the folder already (`has_cwd`), and the last command unless it reports
@@ -185,16 +201,16 @@ fn cwd_report_setup_on(
             else {
                 return (Vec::new(), Vec::new());
             };
-            let wslenv = match wslenv.filter(|w| !w.is_empty()) {
-                None => "PROMPT_COMMAND".to_string(),
-                Some(w)
-                    if w.split(':')
-                        .any(|e| e.split('/').next() == Some("PROMPT_COMMAND")) =>
-                {
-                    w.to_string()
+            // Into WSL too: the hooks, and the pane's token for its last-command report.
+            let mut wslenv = wslenv.filter(|w| !w.is_empty()).unwrap_or("").to_string();
+            for name in ["PROMPT_COMMAND", HISTORY_TOKEN] {
+                if !wslenv.split(':').any(|e| e.split('/').next() == Some(name)) {
+                    if !wslenv.is_empty() {
+                        wslenv.push(':');
+                    }
+                    wslenv.push_str(name);
                 }
-                Some(w) => format!("{w}:PROMPT_COMMAND"),
-            };
+            }
             (
                 Vec::new(),
                 vec![
@@ -249,7 +265,7 @@ fn with_bash_start_dir(
     let mut list = take(&mut env, "WSLENV")
         .or(wslenv.map(str::to_string))
         .unwrap_or_default();
-    for name in ["PROMPT_COMMAND", "TERMPAPER_START_DIR"] {
+    for name in ["PROMPT_COMMAND", "TERMPAPER_START_DIR", HISTORY_TOKEN] {
         if !list.split(':').any(|e| e.split('/').next() == Some(name)) {
             if !list.is_empty() {
                 list.push(':');
@@ -391,6 +407,7 @@ pub fn spawn(
             resized: 0,
             host,
             exit_notice: None,
+            history_token: None,
         },
         reader,
     ))
@@ -797,7 +814,7 @@ mod tests {
         );
         assert_eq!(
             env_of(&env, "WSLENV").as_deref(),
-            Some("PROMPT_COMMAND:TERMPAPER_START_DIR")
+            Some("PROMPT_COMMAND:TERMPAPER_HISTORY_TOKEN:TERMPAPER_START_DIR")
         );
         assert_eq!(
             env_of(&env, "TERMPAPER_START_DIR").as_deref(),
@@ -811,7 +828,7 @@ mod tests {
         );
         assert_eq!(
             env_of(&env, "WSLENV").as_deref(),
-            Some("A/p:PROMPT_COMMAND:TERMPAPER_START_DIR")
+            Some("A/p:PROMPT_COMMAND:TERMPAPER_START_DIR:TERMPAPER_HISTORY_TOKEN")
         );
     }
 
@@ -953,7 +970,10 @@ mod tests {
         assert!(pc.contains("cygpath -w"), "{pc}");
         assert!(pc.contains("wslpath -w"), "{pc}");
         assert!(!pc.ends_with(';'), "{pc}");
-        assert_eq!(env_of(&env, "WSLENV").as_deref(), Some("PROMPT_COMMAND"));
+        assert_eq!(
+            env_of(&env, "WSLENV").as_deref(),
+            Some("PROMPT_COMMAND:TERMPAPER_HISTORY_TOKEN")
+        );
         // Also picked by full path and for the Git Bash launcher name.
         let (_, env) = cwd_report_setup_on(
             true,
@@ -1096,11 +1116,14 @@ mod tests {
         assert!(pc.ends_with(";history -a"), "{pc}");
         assert_eq!(
             env_of(&env, "WSLENV").as_deref(),
-            Some("FOO/p:BAR:PROMPT_COMMAND")
+            Some("FOO/p:BAR:PROMPT_COMMAND:TERMPAPER_HISTORY_TOKEN")
         );
         // Already listed (with or without a flag): not duplicated.
         let (_, env) = cwd_report_setup_on(true, "bash.exe", None, None, Some("A:PROMPT_COMMAND"));
-        assert_eq!(env_of(&env, "WSLENV").as_deref(), Some("A:PROMPT_COMMAND"));
+        assert_eq!(
+            env_of(&env, "WSLENV").as_deref(),
+            Some("A:PROMPT_COMMAND:TERMPAPER_HISTORY_TOKEN")
+        );
         // Already reporting: left alone.
         let (_, env) =
             cwd_report_setup_on(true, "bash.exe", None, Some(&pc), Some("PROMPT_COMMAND"));
@@ -1756,8 +1779,11 @@ mod last_command_tests {
 
     impl Pane {
         fn start(shell: &str, env: &[(String, String)], zsh_dotdir: Option<&Path>) -> Pane {
+            // The pane's token, as create_session gives it (here a fixed one).
+            let mut env = env.to_vec();
+            env.push((HISTORY_TOKEN.to_string(), "tp-tok".to_string()));
             let (session, mut reader) =
-                spawn_shell(shell, 24, 200, None, env, zsh_dotdir).expect("spawn");
+                spawn_shell(shell, 24, 200, None, &env, zsh_dotdir).expect("spawn");
             let out = Arc::new(Mutex::new(Vec::<u8>::new()));
             let out_reader = out.clone();
             std::thread::spawn(move || {
@@ -1809,12 +1835,18 @@ mod last_command_tests {
             self
         }
 
-        /// Every last command reported, in order.
+        /// Every last command reported, in order, each with the pane's token (one without fails).
         fn reported(&self) -> Vec<String> {
             let text = self.text();
             text.split("\x1b]1339;last-command;")
                 .skip(1)
-                .filter_map(|rest| rest.split("\x1b\\").next().map(str::to_string))
+                .filter_map(|rest| rest.split("\x1b\\").next())
+                .map(|report| {
+                    report
+                        .strip_prefix("tp-tok;")
+                        .unwrap_or_else(|| panic!("a report without the token: {report:?}"))
+                        .to_string()
+                })
                 .collect()
         }
     }
@@ -1855,31 +1887,36 @@ mod last_command_tests {
     /// programs that read their own input (python's REPL, vim, less), each followed by a command.
     fn posix_run(pane: &mut Pane, first: &str) -> Vec<String> {
         pane.then(first, "echo tp-one\r")
-            .then("]1339;last-command;echo tp-one", " echo tp-sec\"\"ret\r")
+            .then("last-command;tp-tok;echo tp-one", " echo tp-sec\"\"ret\r")
             .then("tp-secret", "cat\r")
             .then("cat", "tp-input\r\x04")
             .then("tp-input", "echo tp-a\"\"fter\r")
-            .then("last-command;echo tp-a\"\"fter", "");
+            .then("last-command;tp-tok;echo tp-a\"\"fter", "");
         let mut want = vec!["echo tp-one", "cat", "echo tp-a\"\"fter"];
         if has("python3") {
             pane.then("", "python3 -q\r")
                 .then(">>> ", "print(6*7)\r")
                 .then("42", "exit()\r")
-                .then("last-command;python3 -q", "");
+                .then("last-command;tp-tok;python3 -q", "");
             want.push("python3 -q");
         }
         if has("vim") {
             pane.then("", "vim -u NONE -N -n\r")
                 .then("~", ":echo 'tp'\r:q!\r")
-                .then("last-command;vim -u NONE -N -n", "");
+                .then("last-command;tp-tok;vim -u NONE -N -n", "");
             want.push("vim -u NONE -N -n");
         }
         if has("less") {
             pane.then("", "echo tp-page | less\r")
                 .then("tp-page", "q")
-                .then("last-command;echo tp-page | less", "");
+                .then("last-command;tp-tok;echo tp-page | less", "");
             want.push("echo tp-page | less");
         }
+        // The token is the hook's alone: gone from the environment programs get.
+        pane.then("", "echo \"tp-env=[${TERMPAPER_HISTORY_TOKEN-gone}]\"\r")
+            .then("tp-env=[gone]", "")
+            .then("last-command;tp-tok;echo \"tp-env", "");
+        want.push("echo \"tp-env=[${TERMPAPER_HISTORY_TOKEN-gone}]\"");
         let got = pane.reported();
         assert_eq!(got, want, "{:?}", pane.text());
         got
@@ -1911,6 +1948,16 @@ mod last_command_tests {
                     .unwrap_or(0)
             })
             .unwrap_or(0);
+        // A dead shell's scratch file (no process 999999), and the test's own (alive): only the first goes.
+        let stale = home.join("termpaper-history.999999.abcdef");
+        let alive = home.join(format!("termpaper-history.{}.keep", std::process::id()));
+        std::fs::write(&stale, "").unwrap();
+        std::fs::write(&alive, "").unwrap();
+        let mut env = env;
+        env.push((
+            "XDG_RUNTIME_DIR".to_string(),
+            home.to_string_lossy().into_owned(),
+        ));
         let mut pane = Pane::start("bash", &env, None);
         if major < 4 {
             pane.then("\x1b]7;", "echo tp-one\r")
@@ -1925,6 +1972,31 @@ mod last_command_tests {
             return;
         }
         posix_run(&mut pane, "\x1b]7;");
+        assert!(!stale.exists(), "a dead shell's scratch file was left");
+        assert!(alive.exists(), "a live process's scratch file was removed");
+        let scratch = |home: &Path| {
+            std::fs::read_dir(home)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with("termpaper-history.") && !n.ends_with(".keep"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            scratch(&home).len(),
+            1,
+            "its own scratch file, in the runtime folder"
+        );
+        // As it exits, its scratch file goes (its EXIT trap).
+        pane.then("", "exit\r");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !scratch(&home).is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(
+            scratch(&home).is_empty(),
+            "its scratch file was left at exit"
+        );
         drop(pane);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -1988,13 +2060,16 @@ mod last_command_tests {
             None,
         );
         pane.then("\x1b]9;9;", "echo tp-one\r")
-            .then("]1339;last-command;echo tp-one", " echo tp-sec\"\"ret\r")
+            .then("last-command;tp-tok;echo tp-one", " echo tp-sec\"\"ret\r")
             .then("tp-secret", "cat\r")
             .then("cat\r\n", "tp-input\r\x04")
             .then("tp-input", "echo tp-page | less\r")
             .then("tp-page", "q")
-            .then("last-command;echo tp-page | less", "echo tp-a\"\"fter\r")
-            .then("last-command;echo tp-a\"\"fter", "");
+            .then(
+                "last-command;tp-tok;echo tp-page | less",
+                "echo tp-a\"\"fter\r",
+            )
+            .then("last-command;tp-tok;echo tp-a\"\"fter", "");
         assert_eq!(
             pane.reported(),
             [
@@ -2020,10 +2095,10 @@ mod last_command_tests {
             .unwrap_or_else(|e| e.into_inner());
         let mut pane = Pane::start(&shell, &[], None);
         pane.then("\x1b]9;9;", "echo tp-one\r")
-            .then("]1339;last-command;echo tp-one", "cat\r")
+            .then("last-command;tp-tok;echo tp-one", "cat\r")
             .then("cat\r\n", "tp-input\r\x04")
             .then("tp-input", "echo tp-a\"\"fter\r")
-            .then("last-command;echo tp-a\"\"fter", "");
+            .then("last-command;tp-tok;echo tp-a\"\"fter", "");
         assert_eq!(
             pane.reported(),
             ["echo tp-one", "cat", "echo tp-a\"\"fter"],
@@ -2040,17 +2115,20 @@ mod last_command_tests {
             .unwrap_or_else(|e| e.into_inner());
         let mut pane = Pane::start("powershell.exe", &[], None);
         pane.then("\x1b]9;9;", "echo tp-one\r")
-            .then("]1339;last-command;echo tp-one", " echo tp-sec\"\"ret\r")
+            .then("last-command;tp-tok;echo tp-one", " echo tp-sec\"\"ret\r")
             .then("tp-secret", "Read-Host tp-ask\r")
             .then("tp-ask: ", "tp-input\r")
-            .then("last-command;Read-Host tp-ask", "echo tp-a\"\"fter\r")
-            .then("last-command;echo tp-a\"\"fter", "");
+            .then(
+                "last-command;tp-tok;Read-Host tp-ask",
+                "echo tp-a\"\"fter\r",
+            )
+            .then("last-command;tp-tok;echo tp-a\"\"fter", "");
         let mut want = vec!["echo tp-one", "Read-Host tp-ask", "echo tp-a\"\"fter"];
         if first_existing(&["C:/Python314/python.exe"]).is_some() || has_windows("python") {
             pane.then("", "python -q\r")
                 .then(">>> ", "print(6*7)\r")
                 .then("42", "exit()\r")
-                .then("last-command;python -q", "");
+                .then("last-command;tp-tok;python -q", "");
             want.push("python -q");
         }
         assert_eq!(pane.reported(), want, "{:?}", pane.text());

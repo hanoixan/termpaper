@@ -71,6 +71,19 @@ fn launch_pending(pending: Option<bool>) -> bool {
     LAUNCH_PENDING.load(Ordering::SeqCst)
 }
 
+/// Session `session_id`'s last-command token (pty.rs `HISTORY_TOKEN`), for its pane alone to check its
+/// shell's reports with; null for a session with none. Never logged.
+#[tauri::command]
+fn session_history_token(
+    state: tauri::State<SessionManager>,
+    session_id: String,
+) -> Option<String> {
+    state
+        .with_session(&session_id, |s| s.history_token.clone())
+        .ok()
+        .flatten()
+}
+
 /// The background image's file, picked in the system's dialog (`file_dialog`); None for a cancel.
 #[tauri::command]
 async fn pick_image_file(
@@ -551,7 +564,15 @@ async fn create_session(
             let zsh = spawn::launch::kind_of(&shell_path) == spawn::launch::ShellKind::Zsh;
             let scripts = zsh.then(|| spawn::app::scripts(&app_handle)).flatten();
             let zdotdir = scripts.as_ref().map(|s| s.zdotdir.as_path());
+            // Its last-command reports' token (pty.rs `HISTORY_TOKEN`), random for each pane.
+            let token = uuid::Uuid::new_v4().simple().to_string();
+            let mut env = env;
+            env.push((pty::HISTORY_TOKEN.to_string(), token.clone()));
             pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env, zdotdir)
+                .map(|(mut session, reader)| {
+                    session.history_token = Some(token);
+                    (session, reader)
+                })
                 .map_err(|e| e.to_string())
         }
     })
@@ -1367,6 +1388,7 @@ fn app_commands() -> (
         window_sets::window_sets_open,
         window_sets::window_sets_claim,
         kwin::window_place,
+        session_history_token,
         frontend_log::log,
     ]
 }
