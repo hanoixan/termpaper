@@ -175,10 +175,24 @@ pub fn create_in(dir: &Path, name: &str, now: u64) -> Result<(), ConfigError> {
     Ok(config::write_atomic(&path, &text(set))?)
 }
 
+/// The set a window leaves as it joins another (`put_window_in`): its name, and the window's id there.
+#[derive(Debug, serde::Deserialize)]
+pub struct Left {
+    pub name: String,
+    pub member: String,
+}
+
 /// Window `window` (an object with its `member` id) into the set: its entry's fields replaced by those
 /// it has (the rest kept: a layout saved without its history keeps the history saved before), or a new
-/// entry. False if the set is gone (deleted: the window is a free one now).
-pub fn put_window_in(dir: &Path, name: &str, window: Value) -> Result<bool, ConfigError> {
+/// entry. False if the set is gone (deleted: the window is a free one now). A window joining this set from
+/// another (`left`) is first taken out of that one's file, under the same lock: loading the old set
+/// neither opens it again nor counts it. Its old set gone, there is nothing to take it out of.
+pub fn put_window_in(
+    dir: &Path,
+    name: &str,
+    window: Value,
+    left: Option<&Left>,
+) -> Result<bool, ConfigError> {
     let Value::Object(fields) = window else {
         return Err(ConfigError::InvalidPath(
             "a window set's window is not an object".into(),
@@ -194,6 +208,20 @@ pub fn put_window_in(dir: &Path, name: &str, window: Value) -> Result<bool, Conf
         ));
     };
     let _one = crate::session::lock(&CHANGING);
+    if let Some(left) = left.filter(|l| l.name != name || l.member != member) {
+        let old_path = set_path(dir, &left.name)?;
+        if let Some(mut old) = read_set(&old_path)? {
+            let windows = old
+                .get_mut("windows")
+                .and_then(Value::as_array_mut)
+                .expect("read_set: windows");
+            let before = windows.len();
+            windows.retain(|w| w.get("member").and_then(Value::as_str) != Some(&left.member));
+            if windows.len() != before {
+                config::write_atomic(&old_path, &text(Value::Object(old)))?;
+            }
+        }
+    }
     let path = set_path(dir, name)?;
     let Some(mut set) = read_set(&path)? else {
         return Ok(false);
@@ -366,8 +394,12 @@ pub async fn window_set_put_window(
     app_handle: tauri::AppHandle,
     name: String,
     window: Value,
+    left: Option<Left>,
 ) -> Result<bool, String> {
-    blocking(&app_handle, move |dir| put_window_in(dir, &name, window)).await
+    blocking(&app_handle, move |dir| {
+        put_window_in(dir, &name, window, left.as_ref())
+    })
+    .await
 }
 
 /// Auto-update turned on or off; `loaded` stamps the set as loaded now.
@@ -673,18 +705,20 @@ mod tests {
         let dir = scratch();
         create_in(&dir, "s", 1).unwrap();
         let a = serde_json::json!({ "member": "a", "layout": { "tabs": [{ "title": "build", "shellName": "cmd" }] }, "scrollback": { "p1": "old" } });
-        assert!(put_window_in(&dir, "s", a).unwrap());
+        assert!(put_window_in(&dir, "s", a, None).unwrap());
         assert!(put_window_in(
             &dir,
             "s",
-            serde_json::json!({ "member": "b", "layout": { "tabs": [{ "shellName": "bash" }] } })
+            serde_json::json!({ "member": "b", "layout": { "tabs": [{ "shellName": "bash" }] } }),
+            None
         )
         .unwrap());
         // A's layout again, without its history: the history saved before stays.
         assert!(put_window_in(
             &dir,
             "s",
-            serde_json::json!({ "member": "a", "layout": { "tabs": [] } })
+            serde_json::json!({ "member": "a", "layout": { "tabs": [] } }),
+            None
         )
         .unwrap());
         let set = read(&dir, "s");
@@ -693,14 +727,45 @@ mod tests {
         assert_eq!(windows[0]["layout"]["tabs"], serde_json::json!([]));
         assert_eq!(windows[0]["scrollback"]["p1"], "old");
         assert_eq!(windows[1]["member"], "b");
-        assert!(put_window_in(&dir, "s", serde_json::json!({ "layout": {} })).is_err());
+        assert!(put_window_in(&dir, "s", serde_json::json!({ "layout": {} }), None).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_window_joining_another_set_leaves_its_old_one_in_the_same_change() {
+        let dir = scratch();
+        create_in(&dir, "old", 1).unwrap();
+        create_in(&dir, "new", 1).unwrap();
+        for member in ["a", "b"] {
+            let w = serde_json::json!({ "member": member, "layout": { "tabs": [] } });
+            assert!(put_window_in(&dir, "old", w, None).unwrap());
+        }
+        let left = Left {
+            name: "old".into(),
+            member: "a".into(),
+        };
+        let a = serde_json::json!({ "member": "n1", "layout": { "tabs": [] } });
+        assert!(put_window_in(&dir, "new", a, Some(&left)).unwrap());
+        let old = read(&dir, "old");
+        assert_eq!(old["windows"].as_array().unwrap().len(), 1);
+        assert_eq!(old["windows"][0]["member"], "b");
+        assert_eq!(read(&dir, "new")["windows"][0]["member"], "n1");
+        // Listed at once with one window fewer.
+        let listed = list_in(&dir);
+        let count = |n: &str| listed.iter().find(|s| s.name == n).unwrap().windows.len();
+        assert_eq!((count("old"), count("new")), (1, 1));
+        // An old set gone leaves nothing to take out; the new one is written still.
+        delete_in(&dir, "old").unwrap();
+        let a = serde_json::json!({ "member": "n1", "layout": { "tabs": [{ "title": "t" }] } });
+        assert!(put_window_in(&dir, "new", a, Some(&left)).unwrap());
+        assert!(!set_path(&dir, "old").unwrap().exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_window_of_a_deleted_set_writes_nothing() {
         let dir = scratch();
-        assert!(!put_window_in(&dir, "gone", serde_json::json!({ "member": "a" })).unwrap());
+        assert!(!put_window_in(&dir, "gone", serde_json::json!({ "member": "a" }), None).unwrap());
         assert!(!set_fields_in(&dir, "gone", Some(false), None).unwrap());
         assert!(!set_path(&dir, "gone").unwrap().exists());
         fs::remove_dir_all(&dir).unwrap();
@@ -710,7 +775,7 @@ mod tests {
     fn its_fields_change_and_it_is_listed_with_its_windows_titles() {
         let dir = scratch();
         create_in(&dir, "pane 1", 10).unwrap();
-        put_window_in(&dir, "pane 1", serde_json::json!({ "member": "a", "layout": { "tabs": [{ "title": "build", "shellName": "cmd" }, { "shellName": "bash" }] } })).unwrap();
+        put_window_in(&dir, "pane 1", serde_json::json!({ "member": "a", "layout": { "tabs": [{ "title": "build", "shellName": "cmd" }, { "shellName": "bash" }] } }), None).unwrap();
         set_fields_in(&dir, "pane 1", Some(false), Some(99)).unwrap();
         fs::write(dir.join(DIR).join("not a set.json"), "[]").unwrap();
         assert_eq!(
@@ -776,7 +841,7 @@ mod tests {
         let dir = scratch();
         create_in(&dir, "s", 1).unwrap();
         delete_in(&dir, "s").unwrap();
-        assert!(!put_window_in(&dir, "s", serde_json::json!({ "member": "a" })).unwrap());
+        assert!(!put_window_in(&dir, "s", serde_json::json!({ "member": "a" }), None).unwrap());
         assert!(!set_path(&dir, "s").unwrap().exists());
         delete_in(&dir, "s").unwrap();
         fs::remove_dir_all(&dir).unwrap();

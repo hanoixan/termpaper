@@ -240,13 +240,17 @@ export class WindowSession {
     });
   }
 
-  /** In set `set` from now on, as its window `set.member`; this window is written to its file at once. */
+  /**
+   * In set `set` from now on, as its window `set.member`; this window is written to its file at once, and
+   * taken out of the set it was in (a window is in one set at most).
+   */
   async joinSet(set: SetMembership, autoUpdate: boolean): Promise<void> {
+    const left = this.set;
     this.adoptSet(set, autoUpdate);
     this.keep();
     // Its session file says so at the next save.
     this.lastLayout = '';
-    await this.writeToSet(true);
+    await this.writeToSet(true, left);
   }
 
   /** A free window from now on (its set deleted); its session file says so at the next save. */
@@ -354,20 +358,23 @@ export class WindowSession {
     }
   }
 
-  /** This window as it is now, written to its set's file (with all its history when `withHistory`). */
-  private writeToSet(withHistory: boolean): Promise<void> {
+  /**
+   * This window as it is now, written to its set's file (with all its history when `withHistory`), and
+   * taken out of set `left`'s in the same change.
+   */
+  private writeToSet(withHistory: boolean, left: SetMembership | null = null): Promise<void> {
     return this.after(async () => {
       const set = this.set;
       const layout = set && (await this.layoutNow(set.member));
       if (!set || !layout) return;
       this.setPending = null;
       this.lastSetWrite = Date.now();
-      await this.putToSet(set, layout, withHistory ? await this.saveScrollback(false) : null);
+      await this.putToSet(set, layout, withHistory ? await this.saveScrollback(false) : null, left);
     });
   }
 
-  private async putToSet(set: SetMembership, layout: WindowLayout, scrollback: Record<string, string> | null): Promise<void> {
-    const kept = await putSetWindow(set.name, { member: set.member, layout, ...(scrollback ? { scrollback } : {}) });
+  private async putToSet(set: SetMembership, layout: WindowLayout, scrollback: Record<string, string> | null, left: SetMembership | null = null): Promise<void> {
+    const kept = await putSetWindow(set.name, { member: set.member, layout, ...(scrollback ? { scrollback } : {}) }, left);
     // The set is gone (deleted from another window, or by hand): a free window.
     if (!kept && this.set === set) this.leaveSet();
   }

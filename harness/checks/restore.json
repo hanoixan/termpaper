@@ -379,7 +379,7 @@
     {
       "id": "sets-one-window",
       "title": "New with one window",
-      "text": "The harness opens the manager, presses New, clears the second window's box and presses Create.",
+      "text": "The harness opens the manager, presses New, clears the second window's box and presses Create. This window leaves the first set as it joins the new one.",
       "kind": "auto",
       "run": [
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
@@ -389,48 +389,68 @@
         { "method": "ui.click", "params": { "selector": ".wsm-windows label.wsm-check:nth-child(2) input" } },
         { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Create" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
-        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "1 window · loaded" }
+        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "^\\[\\{[^{}]*1 window · loaded[^{}]*\\},\\{[^{}]*1 window · loaded[^{}]*\\}\\]$" },
+        { "method": "ui.click", "params": { "selector": ".wsm-close" } }
       ],
-      "verify": "The list shows two sets at once: the first with 2 windows, the new one with 1.",
+      "verify": "The list shows two sets at once, each with 1 window: the new one, and the first set less this window.",
       "shots": { "windows": "main" }
+    },
+    {
+      "id": "sets-old-set-load",
+      "title": "The old set without the window that left",
+      "text": "The harness restarts Termpaper and loads the first set (the second in the launch window: sets are listed newest first).",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.restart" },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "ui.query", "params": { "selector": ".launch-sets .launch-set:not(.launch-load)" }, "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
+        { "method": "ui.click", "params": { "selector": ".launch-sets .launch-set:nth-child(2)" } },
+        { "method": "harness.wait", "params": { "ms": 4000 } },
+        { "method": "window.list", "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } }
+      ],
+      "verify": "One window opened: the first set's other window, with its tabs. The window that left the set was neither opened again nor restored.",
+      "shots": { "windows": "all" },
+      "record": ["state"]
     },
     {
       "id": "sets-delete",
       "title": "Deleting a set",
-      "text": "The harness selects the one-window set, presses its X, reads the question and presses Yes. New then shows this window free (making that set took it out of the first one: a window is in one set at most) and the second window still in the first set.",
+      "text": "The harness opens the manager, selects the one-window set it made (listed second now: the first set was just loaded), presses its X, reads the question and presses Yes. New then shows this window still in the first set.",
       "kind": "auto",
       "run": [
-        { "method": "ui.click", "params": { "selector": ".wsm-row", "text": "1 window" } },
+        { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "ui.click", "params": { "selector": ".wsm-row:nth-child(2)" } },
         { "method": "ui.click", "params": { "selector": ".wsm-row.wsm-selected .wsm-delete" } },
         { "method": "harness.wait", "params": { "ms": 500 } },
         { "method": "ui.query", "params": { "selector": ".wsm-text" }, "expect": "Delete window set \\\\?\"[^\"\\\\]+\\\\?\"\\? Its windows open now stay open, as free windows\\." },
         { "method": "harness.shot" },
         { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Yes" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "^\\[\\{[^{}]*2 windows · loaded[^{}]*\\}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "^\\[\\{[^{}]*1 window · loaded[^{}]*\\}\\]$" },
         { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "ui.query", "params": { "selector": ".wsm-windows .wsm-meta" }, "expect": "^\\[\\{[^{}]*\"text\":\"\\d+ tabs? · this window\"\\},\\{[^{}]*\"text\":\"\\d+ tabs? · in [^\"]+\"\\}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".wsm-windows .wsm-meta" }, "expect": "^\\[\\{[^{}]*\"text\":\"\\d+ tabs? · this window · in [^\"]+\"\\}\\]$" },
         { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Cancel" } },
         { "method": "harness.wait", "params": { "ms": 500 } },
         { "method": "ui.click", "params": { "selector": ".wsm-close" } }
       ],
-      "verify": "The question named the one-window set and said its windows stay open. After Yes the list lost it at once and no window closed. New showed this window in no set, and the second window still in the first.",
+      "verify": "The question named the one-window set and said its windows stay open. After Yes the list lost it at once, the first set still listed with 1 window. New showed this window in the first set.",
       "shots": { "windows": "main" }
     },
     {
       "id": "sets-name",
       "title": "A name of your own",
-      "text": "Open the manager, press New, untick the second window, and type the name Hand/Check: a hint says what a name may hold. Change it to Hand Check and press Create. Then press Hand Check's X and answer Yes, and close the manager.",
+      "text": "Open the manager, press New, and type the name Hand/Check: a hint says what a name may hold. Change it to Hand Check and press Create. Then press Hand Check's X and answer Yes, and close the manager.",
       "kind": "manual",
-      "answer": { "type": "choice", "options": ["The hint showed; Hand Check was listed with 1 window, then deleted", "Something is off (say what in the note)"] },
+      "answer": { "type": "choice", "options": ["The hint showed; Hand Check was listed, then deleted", "Something is off (say what in the note)"] },
       "shots": { "windows": "main" }
     },
     {
       "id": "sets-delete-last",
       "title": "Deleting the last set frees its windows",
-      "text": "The harness deletes the remaining set, then opens New: neither window is in a set.",
+      "text": "The harness deletes the remaining set, then opens New: the window is in no set.",
       "kind": "auto",
       "run": [
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
@@ -443,18 +463,18 @@
         { "method": "ui.query", "params": { "selector": ".wsm-empty" }, "expect": "No window sets yet" },
         { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "ui.query", "params": { "selector": ".wsm-windows .wsm-meta" }, "expect": "^\\[\\{[^{}]*\"text\":\"\\d+ tabs? · this window\"\\},\\{[^{}]*\"text\":\"\\d+ tabs?\"\\}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".wsm-windows .wsm-meta" }, "expect": "^\\[\\{[^{}]*\"text\":\"\\d+ tabs? · this window\"\\}\\]$" },
         { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Cancel" } },
         { "method": "harness.wait", "params": { "ms": 500 } },
         { "method": "ui.click", "params": { "selector": ".wsm-close" } }
       ],
-      "verify": "The list is empty and both windows stayed open; New showed neither in a set.",
+      "verify": "The list is empty and the window stayed open; New showed it in no set.",
       "shots": { "windows": "main" }
     },
     {
       "id": "sets-file-prepare",
       "title": "A set file for Load...",
-      "text": "The harness makes a set of both windows again (as in New) and reads where the scratch profile is.",
+      "text": "The harness makes a set of the window again (as in New) and reads where the scratch profile is.",
       "kind": "auto",
       "run": [
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
@@ -463,11 +483,11 @@
         { "method": "harness.wait", "params": { "ms": 1500 } },
         { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Create" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "2 windows" },
+        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "1 window" },
         { "method": "ui.click", "params": { "selector": ".wsm-close" } },
         { "method": "app.info", "expect": "\"profile\":\"[^\"]+\"" }
       ],
-      "verify": "A set of two windows is listed. The app.info result in this step's log gives the profile folder; its window-sets folder holds the set's .json file.",
+      "verify": "A set of one window is listed. The app.info result in this step's log gives the profile folder; its window-sets folder holds the set's .json file.",
       "shots": { "windows": "main" }
     },
     {

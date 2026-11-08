@@ -81,13 +81,25 @@ describe('saving a window of a window set, and a free one', () => {
   it('joining a set writes the whole window to it at once, its history in the last state too', async () => {
     listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1', other: 'm2' } } });
     await vi.advanceTimersByTimeAsync(0);
-    expect(puts()).toEqual([{ name: 'dev', window: { member: 'm1', layout: expect.objectContaining({ id: 'm1', tabs: [expect.objectContaining({ title: 'one' })] }), scrollback: { p1: 'history' } } }]);
+    expect(puts()).toEqual([{ name: 'dev', window: { member: 'm1', layout: expect.objectContaining({ id: 'm1', tabs: [expect.objectContaining({ title: 'one' })] }), scrollback: { p1: 'history' } }, left: null }]);
     expect(t.collectScrollback).toHaveBeenCalledWith(false);
     expect(calls.some((c) => c.cmd === 'write_config' && c.args.path === 'session/w-id.scrollback.json')).toBe(true);
     expect(session.membership).toEqual({ name: 'dev', member: 'm1' });
     // Its last state says it is the set's window.
     await tick();
     expect(sessionFiles()[sessionFiles().length - 1]).toMatchObject({ set: { name: 'dev', member: 'm1' } });
+  });
+
+  it('joining another set takes it out of the one it was in, in the same write', async () => {
+    listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
+    await vi.advanceTimersByTimeAsync(0);
+    listeners.get('window-set-join')!({ payload: { name: 'next', members: { w1: 'n1' } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts().map((p) => [p.name, (p.window as { member: string }).member, p.left])).toEqual([
+      ['dev', 'm1', null],
+      ['next', 'n1', { name: 'dev', member: 'm1' }],
+    ]);
+    expect(session.membership).toEqual({ name: 'next', member: 'n1' });
   });
 
   it("with Auto-update on, each change goes to the set's file; off, only to its last state", async () => {
@@ -100,7 +112,7 @@ describe('saving a window of a window set, and a free one', () => {
     expect(puts()).toEqual([]);
     t.title = 'three';
     await vi.advanceTimersByTimeAsync(4000);
-    expect(puts()).toEqual([{ name: 'dev', window: { member: 'm1', layout: expect.objectContaining({ tabs: [expect.objectContaining({ title: 'three' })] }) } }]);
+    expect(puts()).toEqual([{ name: 'dev', window: { member: 'm1', layout: expect.objectContaining({ tabs: [expect.objectContaining({ title: 'three' })] }) }, left: null }]);
 
     listeners.get('window-set-changed')!({ payload: { name: 'dev', autoUpdate: false } });
     await tick();
@@ -112,7 +124,7 @@ describe('saving a window of a window set, and a free one', () => {
     // Update writes it all, history too.
     listeners.get('window-set-update')!({ payload: { name: 'dev' } });
     await vi.advanceTimersByTimeAsync(0);
-    expect(puts()).toEqual([{ name: 'dev', window: expect.objectContaining({ member: 'm1', scrollback: { p1: 'history' } }) }]);
+    expect(puts()).toEqual([{ name: 'dev', window: expect.objectContaining({ member: 'm1', scrollback: { p1: 'history' } }), left: null }]);
   });
 
   it("another set's update or change is not this window's", async () => {

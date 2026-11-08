@@ -175,9 +175,12 @@ export function createWindowSet(name: string): Promise<void> {
   return invoke<void>('window_set_create', { name });
 }
 
-/** Writes one window's entry (its fields over those saved). False if the set is gone. */
-export function putSetWindow(name: string, window: { member: string; layout: WindowLayout; scrollback?: Record<string, string> }): Promise<boolean> {
-  return invoke<boolean>('window_set_put_window', { name, window });
+/**
+ * Writes one window's entry (its fields over those saved). False if the set is gone. A window joining the
+ * set from another (`left`) is taken out of that one's file in the same change (window_sets.rs).
+ */
+export function putSetWindow(name: string, window: { member: string; layout: WindowLayout; scrollback?: Record<string, string> }, left: SetMembership | null = null): Promise<boolean> {
+  return invoke<boolean>('window_set_put_window', { name, window, left });
 }
 
 /** Auto-update on or off, and its windows told. */
