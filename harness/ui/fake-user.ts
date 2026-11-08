@@ -1,8 +1,9 @@
 /**
- * A scripted user (--fake-user harness/checks/<name>.fake.json), for the harness's own test: it works
- * through the check list as a person would, through the same controls. It presses an auto step's run
- * button and waits for the run, picks the step's answer, writes its note, presses its verdict, and
- * at the end presses Finish, which closes the harness as it does for a person. It types nothing into Termpaper: that would need the focus.
+ * A scripted user (--fake-user harness/checks/<name>.fake.json), for the harness's own test: it answers
+ * the manual steps as a person would, through the same controls, while the harness runs the automatic
+ * ones by itself. At each manual step the run waits for, it picks the step's answer, writes its note and
+ * presses its verdict; at the end it presses Finish, which closes the harness as it does for a person. It
+ * types nothing into Termpaper: that would need the focus.
  *
  *   { "default": { "verdict": "pass" }, "steps": { "<id>": { "verdict": "skip", "choice": "...", "text": "...", "note": "..." } } }
  */
@@ -56,21 +57,15 @@ interface Page {
   picture: (name: string) => Promise<unknown>;
 }
 
-/** Works through every step not yet answered, then finishes the run. */
+/** Answers each manual step as the run reaches it, then finishes the run once Finish is offered. */
 export async function play(user: FakeUser, page: Page): Promise<void> {
   const delay = user.delayMs ?? 300;
   for (const row of page.rows()) {
+    // An automatic step runs by itself; a manual one waits for its answer (or skips itself).
+    await until(() => row.classList.contains('recorded') || row.classList.contains('asking'), `step ${row.dataset.id ?? ''}`);
     if (row.classList.contains('recorded')) continue;
     const id = row.dataset.id ?? '';
     await pause(delay);
-    const run = row.querySelector<HTMLButtonElement>('button.run');
-    if (run) {
-      run.click();
-      await until(() => row.classList.contains('ran'), `step ${id} to run`);
-      await pause(delay);
-      // A step that does not apply here skipped itself.
-      if (row.classList.contains('recorded')) continue;
-    }
     const radios = [...row.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     const text = row.querySelector<HTMLInputElement | HTMLTextAreaElement>('.answer input[type="text"], .answer textarea');
     const answer = answerFor(user, id, radios.length ? radios.map((r) => r.value) : null, !!text);
@@ -92,6 +87,7 @@ export async function play(user: FakeUser, page: Page): Promise<void> {
     verdict.click();
     await until(() => row.classList.contains('recorded') || !!row.querySelector('.problem')?.textContent, `step ${id}'s answer to be taken`);
   }
+  await until(() => !page.finish.hidden && !page.finish.disabled, 'Finish to be offered');
   await pause(delay);
   page.finish.click();
   await until(() => document.body.classList.contains('finished'), 'the run to finish');

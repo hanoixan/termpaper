@@ -274,7 +274,8 @@ impl Session {
 
     fn run_step(&self, id: &str) -> Result<runner::Outcome, String> {
         let (index, step) = self.line_of(id)?;
-        if step.kind != Kind::Auto {
+        // A manual step runs only what says whether it applies here.
+        if step.kind != Kind::Auto && step.run.is_empty() {
             return Err(format!("step {id} is a manual one"));
         }
         let outcome = self.runner().run(step);

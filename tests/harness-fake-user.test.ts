@@ -20,20 +20,17 @@ describe("the harness's scripted user", () => {
     expect(answerFor(user, 'other', null, true).text).toBe('(scripted user)');
   });
 
-  it('runs an auto step, answers each step with its controls, then finishes', async () => {
+  it('leaves the automatic steps to the run, answers each manual step as it is asked, then finishes', async () => {
     document.body.innerHTML = `
       <ol>
-        <li class="step" data-id="echo"><button class="run"></button><input class="note">
-          <button data-verdict="pass"></button><button data-verdict="skip"></button></li>
-        <li class="step" data-id="look"><div class="answer"><input type="radio" value="Right"><input type="radio" value="Wrong"></div>
+        <li class="step auto" data-id="echo"></li>
+        <li class="step manual" data-id="look"><div class="answer"><input type="radio" value="Right"><input type="radio" value="Wrong"></div>
           <input class="note"><button data-verdict="pass"></button></li>
-        <li class="step recorded" data-id="mac-only"><button class="run"></button></li>
+        <li class="step manual recorded" data-id="mac-only"><button data-verdict="pass"></button></li>
       </ol>
-      <button id="finish"></button>`;
+      <button id="finish" hidden></button>`;
     const rows = [...document.querySelectorAll<HTMLElement>('li')];
     const done: string[] = [];
-    rows[0]!.querySelector('button.run')!.addEventListener('click', () => { done.push('run echo'); rows[0]!.classList.add('ran'); });
-    rows[2]!.querySelector('button.run')!.addEventListener('click', () => done.push('run mac-only'));
     for (const row of rows) {
       for (const b of row.querySelectorAll<HTMLButtonElement>('[data-verdict]')) {
         b.addEventListener('click', () => {
@@ -45,8 +42,17 @@ describe("the harness's scripted user", () => {
     }
     const finish = document.getElementById('finish') as HTMLButtonElement;
     finish.addEventListener('click', () => { done.push('finish'); document.body.classList.add('finished'); });
-    await play({ ...user, delayMs: 0 }, { rows: () => rows, finish, picture: async () => {} });
-    expect(done).toEqual(['run echo', 'echo pass scripted', 'look pass Wrong scripted', 'finish']);
+    const playing = play({ ...user, delayMs: 0 }, { rows: () => rows, finish, picture: async () => {} });
+    // The run: the automatic step done by itself, then the manual one asked, then Finish offered.
+    await new Promise((r) => setTimeout(r, 150));
+    rows[0]!.classList.add('recorded');
+    await new Promise((r) => setTimeout(r, 150));
+    expect(done).toEqual([]);
+    rows[1]!.classList.add('asking');
+    await new Promise((r) => setTimeout(r, 150));
+    finish.hidden = false;
+    await playing;
+    expect(done).toEqual(['look pass Wrong scripted', 'finish']);
   });
 });
 

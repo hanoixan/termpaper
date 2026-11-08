@@ -1,9 +1,10 @@
 /**
- * The harness's window (harness/src-tauri/src/lib.rs): the check list, a row per step. An auto step has
- * a run button on its left: the harness runs its commands, shows how each went, and the user verifies.
- * A manual step has a hand there instead: the user does it. Either may ask for a choice or a text, and
- * each ends with the user's verdict (pass, fail or skip) and a note. With --fake-user a scripted user
- * (fake-user.ts) works through the list the same way, through the same buttons.
+ * The harness's window (harness/src-tauri/src/lib.rs): the check list, a line per step. The harness runs
+ * every automatic step by itself, in order, from the start: its verdict is its own checks' (pass when
+ * every one passes, fail otherwise, skip when the step does not apply here), and its line ticks. Only a
+ * manual step, when the run reaches it, asks the user: its hand, its answer and Pass, Fail or Skip. At the
+ * end the window lists any automatic failures, each with Retry, and offers Finish. With --fake-user a
+ * scripted user (fake-user.ts) answers the manual steps through the same controls.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -52,10 +53,13 @@ interface HarnessEvent {
   fields: Record<string, unknown>;
 }
 
+type Verdict = 'pass' | 'fail' | 'skip';
+
 const HAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 7.5V20a4 4 0 0 1-4 4h-5.3a4 4 0 0 1-2.9-1.2L1.3 15.1l1.3-1.3a1.6 1.6 0 0 1 2.1-.2L8 15.9V4.5a1.5 1.5 0 0 1 3 0V11h1V2.5a1.5 1.5 0 0 1 3 0V11h1V3.5a1.5 1.5 0 0 1 3 0V11h1V7.5a1.5 1.5 0 0 1 3 0z"/></svg>';
-const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>';
 /** How many of Termpaper's log lines the footer shows. */
 const TAIL_LINES = 6;
+/** What an automatic step's line shows for its verdict. */
+const MARK: Record<Verdict, string> = { pass: '✓', fail: '✗', skip: '–' };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -81,7 +85,7 @@ function showTail(line: string): void {
   $('tail').textContent = tail.join('\n');
 }
 
-/** A step's row, and what its controls do. */
+/** A step's line, and what its controls do. */
 class Row {
   readonly li = el('li', 'step');
   private readonly details = el('div', 'details');
@@ -92,9 +96,12 @@ class Row {
   private readonly verdicts: HTMLButtonElement[] = [];
   private choice: string | null = null;
   private text: HTMLInputElement | HTMLTextAreaElement | null = null;
-  private runButton: HTMLButtonElement | null = null;
-  ran = false;
+  /** Set while a manual step waits for its answer: called once it is recorded. */
+  private answered: (() => void) | null = null;
   recorded = false;
+  verdict: Verdict | null = null;
+  /** An automatic step's failed checks, for the list at the end. */
+  failures: string[] = [];
 
   constructor(readonly step: Step, index: number, readonly here: boolean, private readonly changed: () => void) {
     const li = this.li;
@@ -102,19 +109,13 @@ class Row {
     li.classList.add(step.kind);
     if (!here) li.classList.add('not-here');
     const gutter = el('div', 'gutter');
-    if (step.kind === 'auto') {
-      const run = el('button', 'run');
-      run.type = 'button';
-      run.title = 'Run this step';
-      run.innerHTML = PLAY;
-      run.addEventListener('click', () => { void this.run(); });
-      this.runButton = run;
-      gutter.append(run);
-    } else {
+    if (step.kind === 'manual') {
       const hand = el('span', 'hand');
       hand.title = 'Do this step by hand';
       hand.innerHTML = HAND;
       gutter.append(hand);
+    } else {
+      gutter.append(el('span', 'mark'));
     }
     const body = el('div', 'body');
     const head = el('div', 'head');
@@ -123,26 +124,30 @@ class Row {
     this.details.append(el('p', 'text', step.text));
     if (step.verify) this.details.append(el('p', 'verify', step.verify));
     this.details.append(this.outcome);
-    if (step.answer) this.details.append(this.answerBox(step.answer));
-    this.note.type = 'text';
-    this.note.placeholder = 'Note (optional)';
-    const verdicts = el('div', 'verdicts');
-    for (const verdict of ['pass', 'fail', 'skip'] as const) {
-      const b = el('button', undefined, verdict === 'pass' ? 'Pass' : verdict === 'fail' ? 'Fail' : 'Skip');
-      b.type = 'button';
-      b.dataset.verdict = verdict;
-      b.addEventListener('click', () => { void this.record(verdict); });
-      this.verdicts.push(b);
-      verdicts.append(b);
+    if (step.kind === 'manual') {
+      if (step.answer) this.details.append(this.answerBox(step.answer));
+      this.note.type = 'text';
+      this.note.placeholder = 'Note (optional)';
+      const verdicts = el('div', 'verdicts');
+      for (const verdict of ['pass', 'fail', 'skip'] as const) {
+        const b = el('button', undefined, verdict === 'pass' ? 'Pass' : verdict === 'fail' ? 'Fail' : 'Skip');
+        b.type = 'button';
+        b.dataset.verdict = verdict;
+        b.addEventListener('click', () => { void this.record(verdict); });
+        this.verdicts.push(b);
+        verdicts.append(b);
+      }
+      this.details.append(this.note, verdicts, this.problem);
+    } else {
+      // An automatic step is one line; its outcome opens with a click on it.
+      head.addEventListener('click', () => li.classList.toggle('open'));
     }
-    this.details.append(this.note, verdicts, this.problem);
     li.append(gutter, body);
     if (!here) {
       this.badge.textContent = 'not on this platform';
       this.badge.classList.add('here');
       this.recorded = true;
       li.classList.add('recorded');
-      if (this.runButton) this.runButton.disabled = true;
     }
     this.update();
   }
@@ -171,39 +176,53 @@ class Row {
     return box;
   }
 
-  /** What the verdict buttons may do now. */
+  /** What a manual step's buttons may do now: only while the run waits for it. */
   update(): void {
-    const waiting = this.step.kind === 'auto' && !this.ran;
     const answered = !this.step.answer || (this.step.answer.type === 'choice' ? this.choice !== null : !!this.text?.value.trim());
     for (const b of this.verdicts) {
-      // Skip is always there; pass and fail once the step has run and has its answer.
-      b.disabled = finished || this.recorded || (b.dataset.verdict !== 'skip' && (waiting || !answered));
+      b.disabled = finished || this.recorded || !this.answered || (b.dataset.verdict !== 'skip' && !answered);
     }
-    if (this.runButton) this.runButton.disabled = finished || this.recorded || !this.here;
   }
 
-  async run(): Promise<void> {
-    if (!this.runButton || this.runButton.disabled) return;
-    this.runButton.disabled = true;
+  /**
+   * An automatic step run, and its verdict recorded from its own checks: skip when it does not apply here,
+   * pass when every check passed, else fail with what failed.
+   */
+  async runAuto(): Promise<void> {
     this.li.classList.add('running');
-    this.outcome.replaceChildren(el('li', undefined, 'Running...'));
+    this.recorded = false;
+    this.li.classList.remove('recorded', 'pass', 'fail', 'skip');
+    this.badge.textContent = 'running';
+    let outcome: Outcome;
     try {
-      const outcome = await invoke<Outcome>('harness_run_step', { id: this.step.id });
-      this.showOutcome(outcome);
-      if (outcome.notHere) {
-        this.note.value = `not here: ${outcome.notHere}`;
-        this.ran = true;
-        await this.record('skip');
-      }
+      outcome = await invoke<Outcome>('harness_run_step', { id: this.step.id });
     } catch (e) {
-      this.outcome.replaceChildren(el('li', 'error', String(e)));
-    } finally {
-      this.ran = true;
-      this.li.classList.remove('running');
-      this.li.classList.add('ran');
-      this.runButton.disabled = false;
-      this.update();
+      outcome = { commands: [], shots: [], checks: [0, 0], failures: [String(e)] };
     }
+    this.showOutcome(outcome);
+    this.li.classList.remove('running');
+    const verdict: Verdict = outcome.notHere ? 'skip' : outcome.failures.length ? 'fail' : 'pass';
+    this.failures = outcome.failures;
+    const note = outcome.notHere ? `not here: ${outcome.notHere}` : outcome.failures.join('; ') || undefined;
+    await this.store(verdict, { note });
+  }
+
+  /** A manual step: shown open until it is answered (resolves then). Skipped by itself where it does not apply. */
+  async ask(): Promise<void> {
+    if (this.step.run?.length) {
+      // What it needs here, checked first (its run is only `require` commands).
+      const outcome = await invoke<Outcome>('harness_run_step', { id: this.step.id }).catch((e: unknown) => ({ notHere: String(e) }) as Outcome);
+      if (outcome.notHere) {
+        await this.store('skip', { note: `not here: ${outcome.notHere}` });
+        return;
+      }
+    }
+    this.li.classList.add('asking');
+    await new Promise<void>((resolve) => {
+      this.answered = resolve;
+      this.update();
+    });
+    this.li.classList.remove('asking');
   }
 
   private showOutcome(o: Outcome): void {
@@ -215,35 +234,42 @@ class Row {
       else if (c.expected === false) li.append(el('div', 'error', 'the result is not what was expected'));
       return li;
     });
-    const [ok, all] = o.checks;
     if (o.notHere) items.push(el('li', 'ok', `Not here, so skipped: ${o.notHere}`));
+    const [ok, all] = o.checks;
     items.push(el('li', ok === all ? 'ok' : 'bad', `${ok} of ${all} automatic checks passed${o.shots.length ? `, ${o.shots.length} window capture(s)` : ''}`));
     this.outcome.replaceChildren(...items);
   }
 
-  async record(verdict: 'pass' | 'fail' | 'skip'): Promise<void> {
-    if (this.recorded) return;
+  /** The user's answer to a manual step. */
+  async record(verdict: Verdict): Promise<void> {
+    if (this.recorded || !this.answered) return;
     for (const b of this.verdicts) b.disabled = true;
     this.problem.textContent = '';
     this.li.classList.add('answering');
-    const answer = {
-      verdict,
-      choice: this.choice ?? undefined,
-      text: this.text?.value.trim() || undefined,
-      note: this.note.value.trim() || undefined,
-    };
     try {
-      await invoke('harness_record', { id: this.step.id, answer });
-      this.recorded = true;
-      this.badge.textContent = verdict;
-      this.badge.classList.add(verdict);
-      this.li.classList.add('recorded');
-      this.changed();
+      await this.store(verdict, {
+        choice: this.choice ?? undefined,
+        text: this.text?.value.trim() || undefined,
+        note: this.note.value.trim() || undefined,
+      });
+      const done = this.answered;
+      this.answered = null;
+      done?.();
     } catch (e) {
       this.problem.textContent = String(e);
     }
     this.li.classList.remove('answering');
     this.update();
+  }
+
+  private async store(verdict: Verdict, answer: { choice?: string; text?: string; note?: string }): Promise<void> {
+    await invoke('harness_record', { id: this.step.id, answer: { verdict, ...answer } });
+    this.recorded = true;
+    this.verdict = verdict;
+    this.badge.textContent = this.step.kind === 'auto' ? MARK[verdict] : verdict;
+    this.badge.className = `badge ${verdict}`;
+    this.li.classList.add('recorded', verdict);
+    this.changed();
   }
 }
 
@@ -267,12 +293,11 @@ async function start(): Promise<void> {
   $('title').textContent = `${init.check.title} (${init.platform})`;
   $('title').title = init.check.description;
   const rows: Row[] = [];
+  const progress = $('progress');
+  const autos = () => rows.filter((r) => r.step.kind === 'auto' && r.here);
   const changed = () => {
-    const current = rows.find((r) => !r.recorded);
-    for (const r of rows) r.li.classList.toggle('current', r === current);
-    const done = rows.filter((r) => r.recorded && r.here).length;
-    $('progress').textContent = `${done} / ${rows.filter((r) => r.here).length}`;
-    current?.li.scrollIntoView({ block: 'nearest' });
+    const done = autos().filter((r) => r.recorded).length;
+    progress.textContent = `Running automatic checks: ${done} of ${autos().length}`;
   };
   init.check.steps.forEach((step, i) => rows.push(new Row(step, i, init.here[i] ?? true, changed)));
   $('steps').replaceChildren(...rows.map((r) => r.li));
@@ -283,27 +308,58 @@ async function start(): Promise<void> {
     setStatus('connected', init.hello ? `Termpaper ${String(init.hello.version)} connected (pid ${String(init.hello.pid)})` : 'Termpaper connected');
   }
 
-  const restart = $<HTMLButtonElement>('restart');
-  let restarting = false;
-  restart.addEventListener('click', () => {
-    restart.disabled = true;
-    restarting = true;
-    setStatus('waiting', 'Restarting Termpaper');
-    invoke('harness_restart')
-      .catch((e: unknown) => setStatus('gone', `Restart failed: ${String(e)}`))
-      .finally(() => { restarting = false; restart.disabled = finished; });
-  });
-
   const finish = $<HTMLButtonElement>('finish');
   const banner = $('banner');
-  // Finish writes the results, quits Termpaper and closes the harness. What is still pending is said
-  // first (finish.ts): a restart, a step running or an answer being taken holds it back; steps not
-  // answered take a second press.
+  const failures = $('failures');
+  finish.hidden = true;
+
+  /** The run: every step in order, the automatic ones by themselves, a manual one waiting for its answer. */
+  const runAll = async () => {
+    for (const row of rows) {
+      if (row.recorded) continue;
+      for (const r of rows) r.li.classList.toggle('current', r === row);
+      row.li.scrollIntoView({ block: 'nearest' });
+      if (row.step.kind === 'auto') {
+        await row.runAuto();
+      } else {
+        banner.hidden = false;
+        banner.textContent = `Your turn: step ${rows.indexOf(row) + 1}, ${row.step.title}.`;
+        await row.ask();
+        banner.hidden = true;
+      }
+    }
+    for (const r of rows) r.li.classList.remove('current');
+  };
+
+  /** The end: what failed, each with Retry, and Finish. */
+  const showEnd = () => {
+    const failed = autos().filter((r) => r.verdict === 'fail');
+    progress.textContent = failed.length
+      ? `Automatic checks done: ${failed.length} of ${autos().length} failed`
+      : `Automatic checks done: all ${autos().length} passed or did not apply`;
+    failures.replaceChildren(...failed.map((r) => {
+      const li = el('li');
+      const retry = el('button', 'retry', 'Retry');
+      retry.type = 'button';
+      retry.addEventListener('click', () => {
+        retry.disabled = true;
+        finish.disabled = true;
+        r.runAuto().catch(() => undefined).finally(() => { finish.disabled = false; showEnd(); });
+      });
+      li.append(el('span', 'title', `${r.step.title}: `), el('span', 'error', r.failures.join('; ')), retry);
+      return li;
+    }));
+    failures.hidden = failed.length === 0;
+    finish.hidden = false;
+  };
+
+  // Finish writes the results, quits Termpaper and closes the harness (finish.ts says what still holds
+  // it back).
   let named = '';
   finish.addEventListener('click', () => {
     banner.hidden = false;
     const decision = decide({
-      restarting,
+      restarting: false,
       busy: rows.filter((r) => r.li.classList.contains('running') || r.li.classList.contains('answering')).map((r) => r.step.id),
       open: rows.filter((r) => !r.recorded).map((r) => r.step.id),
       named,
@@ -314,7 +370,6 @@ async function start(): Promise<void> {
       return;
     }
     finish.disabled = true;
-    restart.disabled = true;
     banner.textContent = 'Writing the results and quitting Termpaper...';
     invoke<string>('harness_finish')
       .then((dir) => {
@@ -331,15 +386,12 @@ async function start(): Promise<void> {
       .catch((e: unknown) => { banner.textContent = `Finish failed, the window stays open: ${String(e)}`; finish.disabled = false; });
   });
 
-  if (init.fakeUser) {
-    banner.hidden = false;
-    banner.textContent = 'A scripted user is answering this check list (--fake-user).';
-    await play(init.fakeUser, {
-      rows: () => rows.map((r) => r.li),
-      finish,
-      picture: (name) => invoke('harness_picture', { name }),
-    });
-  }
+  const scripted = init.fakeUser
+    ? play(init.fakeUser, { rows: () => rows.map((r) => r.li), finish, picture: (name) => invoke('harness_picture', { name }) })
+    : null;
+  await runAll();
+  showEnd();
+  await scripted;
 }
 
 start().catch((e: unknown) => {
