@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Termpaper harness</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="row">
+        <h1 id="title">Termpaper harness</h1>
+        <span id="progress" class="progress"></span>
+      </div>
+      <div class="row">
+        <span id="status" class="status" data-state="waiting"><span class="dot"></span><span id="status-text">Starting Termpaper</span></span>
+        <span class="spacer"></span>
+        <button id="restart" type="button" title="Quit Termpaper and start it again with the same profile">Restart Termpaper</button>
+        <button id="finish" type="button" title="Quit Termpaper and write the results">Finish</button>
+      </div>
+      <div id="banner" class="banner" hidden></div>
+    </header>
+    <main>
+      <ol id="steps" class="steps"></ol>
+    </main>
+    <footer>
+      <div class="tail-head">Termpaper's log</div>
+      <pre id="tail" class="tail"></pre>
+    </footer>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

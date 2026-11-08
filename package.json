@@ -9,6 +9,7 @@
     "pretest": "npm run build:xterm",
     "dev": "vite --config vite/vite.config.ts",
     "build": "npm run build:xterm && tsc -p tsconfig.build.json && vite build --config vite/vite.config.ts",
+    "build:harness-ui": "vite build --config harness/vite.config.ts",
     "build:dev-harness": "npm run build:xterm && tsc -p tsconfig.build.json && vite build --config vite/vite.config.ts --mode dev-harness --outDir dist-dev-harness --emptyOutDir",
     "preview": "vite preview --config vite/vite.config.ts",
     "tauri": "tauri",
