@@ -289,3 +289,8 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - **A set file holds its windows' history** (up to 1,000 lines a pane, with colours), rewritten whole at each change of any of its windows while Auto-update is on: a big set is megabytes a write. Split the history into a file of its own if it shows.
 - **Loading a set does not restore a minimized window**: it is focused only (`core:window:allow-unminimize` is not granted).
 - **The snapshot baselines** retaken for the window sets button (every shot's title bar) and the new Settings rows live in the worktree's git-ignored tmp/ui-snapshots: copy them to the main checkout at merge.
+
+## From the dev harness (branch `harness`; tmp-reports/harness-review.md)
+
+- **The Mac's release program is not checked for the harness in CI.** `scripts/ci-mac.sh` checks the release frontend (`dist`), but not the program: a release build there (`npx tauri build`) would add minutes to every Mac CI run, near its per-step limit. `scripts/build-release.sh` checks both on every Mac release build, so a release from the script cannot ship it. Add the program's check to Mac CI if it ever builds a release anyway.
+- **Termpaper joins its Windows job a moment after it starts** (the harness assigns the process once spawned). A process it starts in that moment is outside the job; Termpaper starts its web views and shells later. A suspended start would close the gap, but the standard library's `Command` cannot resume one.

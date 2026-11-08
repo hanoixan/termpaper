@@ -1,0 +1,723 @@
+//! Running a step: an auto step's commands in order (Termpaper's methods over the connection, the
+//! harness's own here), each logged with its result and its automatic check (`expect`); then the
+//! windows the step names captured, and what it records logged. A command that fails stops the step's
+//! later commands, unless it is optional.
+
+use crate::checklist::{self, Command, Record, ShotWindows, Step};
+use crate::results::{loggable, Results};
+use base64::Engine;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use termpaper_harness_protocol::RpcError;
+
+/// How long a command's response is waited for, by default.
+pub const COMMAND_WAIT: Duration = Duration::from_secs(30);
+/// What a command that waits itself (timeoutMs) is given beyond its own wait.
+pub const COMMAND_GRACE: Duration = Duration::from_secs(15);
+/// How long harness.waitReady and a restart wait for a window's page, by default.
+pub const READY_WAIT: Duration = Duration::from_secs(60);
+
+/// What the runner drives: Termpaper over the connection, and the harness's own actions.
+pub trait Target: Sync {
+    fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, RpcError>;
+    /// Quits Termpaper, starts it again with the same profile, and waits for its main window.
+    fn restart(&self) -> Result<Value, String>;
+    fn wait_ready(&self, label: &str, timeout: Duration) -> bool;
+    /// The window that became ready last, other than the main one.
+    fn newest_window(&self) -> Option<String>;
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandOutcome {
+    pub method: String,
+    pub ok: bool,
+    pub ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Whether the result matched `expect`, when the command has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    pub commands: Vec<CommandOutcome>,
+    pub shots: Vec<String>,
+    /// Automatic checks passed, and how many there were (each command's success and each expect).
+    pub checks: (usize, usize),
+    pub failures: Vec<String>,
+}
+
+impl Outcome {
+    pub fn ok(&self) -> bool {
+        self.failures.is_empty()
+    }
+}
+
+/// Why `text` cannot be sent: a `{{name}}` in it that has no value now.
+fn unfilled(text: &str) -> Option<String> {
+    let start = text.find("{{")?;
+    let end = text[start..].find("}}")? + start + 2;
+    let name = &text[start..end];
+    Some(if name == "{{newestWindow}}" {
+        "no window has opened in this run ({{newestWindow}} has no value)".to_string()
+    } else {
+        format!("{name} has no value")
+    })
+}
+
+/// The text an `expect` is matched against: a string result, else its `text` or `match`, else the JSON.
+pub fn text_of(result: &Value) -> String {
+    match result {
+        Value::String(s) => s.clone(),
+        _ => ["text", "match"]
+            .iter()
+            .find_map(|k| result[*k].as_str().map(str::to_string))
+            .unwrap_or_else(|| result.to_string()),
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub struct Runner<'a> {
+    pub target: &'a dyn Target,
+    pub results: &'a Mutex<Results>,
+    pub platform: &'a checklist::Platform,
+    /// `{{run}}`, `{{platform}}` and the like, for commands' params and expects.
+    pub vars: Vec<(&'static str, String)>,
+}
+
+impl Runner<'_> {
+    /// The names filled into commands. `newestWindow` has a value only once a window other than the main
+    /// one has opened: a command naming it before then fails, never reaching another window.
+    fn vars(&self) -> Vec<(&str, String)> {
+        let mut vars: Vec<(&str, String)> = self.vars.clone();
+        if let Some(newest) = self.target.newest_window() {
+            vars.push(("newestWindow", newest));
+        }
+        vars
+    }
+
+    fn event(&self, kind: &str, fields: Value) {
+        lock(self.results).event(kind, fields);
+    }
+
+    /// An auto step's run: its commands, and its captures before and after.
+    pub fn run(&self, step: &Step) -> Outcome {
+        let mut outcome = Outcome::default();
+        self.event("step.run", json!({ "step": step.id }));
+        // A window the step opens is one newer than this.
+        let known = self.target.newest_window();
+        if let Some(shots) = step.shots.as_ref().filter(|s| s.before) {
+            self.shoot(step, &shots.windows, "before", &mut outcome);
+        }
+        for command in step.run.iter().filter(|c| c.applies(self.platform)) {
+            let done = self.command(step, command, &known, &mut outcome);
+            if !done && !command.optional {
+                break;
+            }
+        }
+        self.finish(step, &mut outcome);
+        self.event(
+            "step.ran",
+            json!({ "step": step.id, "ok": outcome.ok(), "checks": [outcome.checks.0, outcome.checks.1], "failures": outcome.failures }),
+        );
+        outcome
+    }
+
+    /// A step done (an auto step run, or a manual step answered): its captures after, and what it records.
+    pub fn finish(&self, step: &Step, outcome: &mut Outcome) {
+        if let Some(shots) = &step.shots {
+            self.shoot(step, &shots.windows, "after", outcome);
+        }
+        for record in &step.record {
+            self.record(step, *record);
+        }
+    }
+
+    /// One command; whether it succeeded (its expect included).
+    fn command(
+        &self,
+        step: &Step,
+        command: &Command,
+        known: &Option<String>,
+        outcome: &mut Outcome,
+    ) -> bool {
+        let vars = self.vars();
+        let params = checklist::interpolate(&command.params, &vars);
+        let started = Instant::now();
+        let unfilled = unfilled(&params.to_string()).or_else(|| {
+            command
+                .expect
+                .as_deref()
+                .and_then(|e| unfilled(&checklist::interpolate_text(e, &vars)))
+        });
+        let result = match unfilled {
+            Some(why) => Err(why),
+            None => self.call(
+                step,
+                &command.method,
+                &params,
+                command.timeout_ms,
+                known,
+                outcome,
+            ),
+        };
+        let ms = started.elapsed().as_millis() as u64;
+        let mut done = CommandOutcome {
+            method: command.method.clone(),
+            ok: result.is_ok(),
+            ms,
+            ..CommandOutcome::default()
+        };
+        outcome.checks.1 += 1;
+        match &result {
+            Ok(value) => {
+                outcome.checks.0 += 1;
+                if let Some(expect) = &command.expect {
+                    let pattern = checklist::interpolate_text(expect, &vars);
+                    let matched =
+                        regex::Regex::new(&pattern).is_ok_and(|re| re.is_match(&text_of(value)));
+                    outcome.checks.1 += 1;
+                    if matched {
+                        outcome.checks.0 += 1;
+                    } else {
+                        outcome.failures.push(format!(
+                            "{}: the result does not match /{pattern}/",
+                            command.method
+                        ));
+                    }
+                    done.expected = Some(matched);
+                }
+            }
+            Err(e) => {
+                done.error = Some(e.clone());
+                outcome.failures.push(format!("{}: {e}", command.method));
+            }
+        }
+        self.event(
+            "command",
+            json!({
+                "step": step.id,
+                "method": command.method,
+                "params": params,
+                "ok": done.ok,
+                "ms": ms,
+                "result": result.as_ref().map(loggable).unwrap_or(Value::Null),
+                "error": done.error,
+                "expect": command.expect,
+                "expected": done.expected,
+            }),
+        );
+        let succeeded = done.ok && done.expected != Some(false);
+        outcome.commands.push(done);
+        succeeded
+    }
+
+    fn call(
+        &self,
+        step: &Step,
+        method: &str,
+        params: &Value,
+        timeout_ms: Option<u64>,
+        known: &Option<String>,
+        outcome: &mut Outcome,
+    ) -> Result<Value, String> {
+        let own_wait = params["timeoutMs"].as_u64().map(Duration::from_millis);
+        let timeout = timeout_ms
+            .map(Duration::from_millis)
+            .unwrap_or_else(|| own_wait.map_or(COMMAND_WAIT, |w| w + COMMAND_GRACE));
+        match method {
+            "harness.restart" => self.target.restart(),
+            "harness.wait" => {
+                std::thread::sleep(Duration::from_millis(params["ms"].as_u64().unwrap_or(1000)));
+                Ok(Value::Null)
+            }
+            // newWindow: a window opened since the step began, whatever its label.
+            "harness.waitReady" if params["newWindow"] == json!(true) => {
+                let wait = own_wait.unwrap_or(READY_WAIT);
+                let until = Instant::now() + wait;
+                loop {
+                    match self.target.newest_window() {
+                        Some(label) if Some(&label) != known.as_ref() => {
+                            return Ok(json!({ "ready": label }))
+                        }
+                        _ if Instant::now() >= until => {
+                            return Err(format!(
+                                "no new window's page was ready in {} ms",
+                                wait.as_millis()
+                            ))
+                        }
+                        _ => std::thread::sleep(Duration::from_millis(100)),
+                    }
+                }
+            }
+            "harness.waitReady" => {
+                let label = params["window"].as_str().unwrap_or("main");
+                let wait = own_wait.unwrap_or(READY_WAIT);
+                if self.target.wait_ready(label, wait) {
+                    Ok(json!({ "ready": label }))
+                } else {
+                    Err(format!(
+                        "window {label}'s page was not ready in {} ms",
+                        wait.as_millis()
+                    ))
+                }
+            }
+            "harness.shot" => {
+                let label = params["window"].as_str().unwrap_or("main").to_string();
+                let before = outcome.shots.len();
+                self.shoot(step, &ShotWindows::One(label), "now", outcome);
+                match outcome.shots.get(before) {
+                    Some(path) => Ok(json!({ "shot": path })),
+                    None => Err("no capture".into()),
+                }
+            }
+            // Termpaper's last window goes only when the step says so (`last`): it would quit Termpaper.
+            "window.close" if params["last"] != json!(true) => {
+                let label = params["window"].as_str().unwrap_or("main");
+                let open = self
+                    .target
+                    .request("window.list", json!({}), COMMAND_WAIT)
+                    .map_err(|e| e.message)?;
+                let others = open.as_array().map_or(0, |ws| {
+                    ws.iter().filter(|w| w["label"] != json!(label)).count()
+                });
+                if others == 0 {
+                    return Err(format!(
+                        "window {label} is Termpaper's last window: not closed (a step that means to close it says \"last\": true)"
+                    ));
+                }
+                self.target
+                    .request(method, params.clone(), timeout)
+                    .map_err(|e| e.message)
+            }
+            _ => self
+                .target
+                .request(method, params.clone(), timeout)
+                .map_err(|e| e.message),
+        }
+    }
+
+    /// The labels `windows` names: "all" is every window Termpaper has now.
+    fn labels(&self, windows: &ShotWindows) -> Vec<String> {
+        let vars = self.vars();
+        match windows {
+            ShotWindows::One(all) if all == "all" => self
+                .target
+                .request("window.list", json!({}), COMMAND_WAIT)
+                .ok()
+                .and_then(|list| {
+                    list.as_array().map(|ws| {
+                        ws.iter()
+                            .filter_map(|w| w["label"].as_str().map(str::to_string))
+                            .collect()
+                    })
+                })
+                .unwrap_or_else(|| vec!["main".into()]),
+            ShotWindows::One(label) => vec![checklist::interpolate_text(label, &vars)],
+            ShotWindows::Some(labels) => labels
+                .iter()
+                .map(|l| checklist::interpolate_text(l, &vars))
+                .collect(),
+        }
+    }
+
+    /// Captures each window `windows` names into shots/; a capture that fails is logged, not fatal.
+    fn shoot(&self, step: &Step, windows: &ShotWindows, when: &str, outcome: &mut Outcome) {
+        for label in self.labels(windows) {
+            if let Some(why) = unfilled(&label) {
+                self.event(
+                    "shot.failed",
+                    json!({ "step": step.id, "window": label, "when": when, "error": why }),
+                );
+                continue;
+            }
+            let shot = self
+                .target
+                .request("window.capture", json!({ "window": label }), COMMAND_WAIT)
+                .map_err(|e| e.to_string())
+                .and_then(|r| {
+                    let png = base64::engine::general_purpose::STANDARD
+                        .decode(r["png"].as_str().unwrap_or_default())
+                        .map_err(|e| e.to_string())?;
+                    let path = lock(self.results).shot(&step.id, &label, &png)?;
+                    Ok((path, r["width"].clone(), r["height"].clone()))
+                });
+            match shot {
+                Ok((path, width, height)) => {
+                    self.event(
+                        "shot",
+                        json!({ "step": step.id, "window": label, "when": when, "path": path, "width": width, "height": height }),
+                    );
+                    outcome.shots.push(path);
+                }
+                Err(e) => self.event(
+                    "shot.failed",
+                    json!({ "step": step.id, "window": label, "when": when, "error": e }),
+                ),
+            }
+        }
+    }
+
+    fn record(&self, step: &Step, record: Record) {
+        let windows: Vec<Value> = self
+            .target
+            .request("window.list", json!({}), COMMAND_WAIT)
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        for window in windows.iter().filter_map(|w| w["label"].as_str()) {
+            let state = self
+                .target
+                .request("ui.state", json!({ "window": window }), COMMAND_WAIT);
+            match record {
+                Record::State => self.event(
+                    "record.state",
+                    json!({ "step": step.id, "window": window, "state": state.as_ref().map(loggable).unwrap_or(Value::Null), "error": state.as_ref().err().map(|e| e.to_string()) }),
+                ),
+                Record::Panes => {
+                    let tabs = state
+                        .ok()
+                        .and_then(|s| s["tabs"].as_array().cloned())
+                        .unwrap_or_default();
+                    for tab in &tabs {
+                        let panes = tab["panes"].as_array().map_or(0, Vec::len);
+                        for pane in 0..panes {
+                            let params = json!({ "window": window, "tab": tab["index"], "pane": pane });
+                            let text = self.target.request("pane.text", params, COMMAND_WAIT);
+                            self.event(
+                                "record.pane",
+                                json!({ "step": step.id, "window": window, "tab": tab["index"], "pane": pane,
+                                        "text": text.as_ref().ok().map(text_of), "error": text.as_ref().err().map(|e| e.to_string()) }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if record == Record::State {
+            self.event(
+                "record.windows",
+                json!({ "step": step.id, "windows": windows }),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checklist::CheckList;
+    use std::path::PathBuf;
+
+    /// Termpaper as a script: answers by method, and keeps what it was asked.
+    #[derive(Default)]
+    struct Fake {
+        asked: Mutex<Vec<(String, Value)>>,
+        restarts: Mutex<u32>,
+        /// Set once window.new is asked.
+        opened: Mutex<bool>,
+        /// Termpaper has its main window alone, and none has opened in the run.
+        alone: bool,
+    }
+
+    /// A 1 × 1 PNG.
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    impl Target for Fake {
+        fn request(&self, method: &str, params: Value, _: Duration) -> Result<Value, RpcError> {
+            lock(&self.asked).push((method.to_string(), params.clone()));
+            match method {
+                "pane.text" => Ok(json!({ "text": "$ echo smoke-R1\nsmoke-R1" })),
+                "pane.run" => Ok(json!({ "bytes": 3 })),
+                "window.list" if self.alone => Ok(json!([{ "label": "main" }])),
+                "window.list" => Ok(json!([{ "label": "main" }, { "label": "termpaper-2" }])),
+                "window.capture" => Ok(json!({ "png": PNG, "width": 1, "height": 1 })),
+                "ui.state" => Ok(json!({ "tabs": [{ "index": 0, "panes": [{}, {}] }] })),
+                "window.new" => {
+                    *lock(&self.opened) = true;
+                    Ok(json!({ "shell": "bash" }))
+                }
+                _ => Err(RpcError::failed(format!("{method} failed"))),
+            }
+        }
+        fn restart(&self) -> Result<Value, String> {
+            *lock(&self.restarts) += 1;
+            Ok(json!({ "pid": 2 }))
+        }
+        fn wait_ready(&self, label: &str, _: Duration) -> bool {
+            label == "main"
+        }
+        fn newest_window(&self) -> Option<String> {
+            if self.alone {
+                return None;
+            }
+            Some(
+                if *lock(&self.opened) {
+                    "termpaper-3"
+                } else {
+                    "termpaper-2"
+                }
+                .into(),
+            )
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "termpaper-harness-runner-{name}-{}-{}",
+            std::process::id(),
+            crate::results::stamp(std::time::SystemTime::now())
+        ))
+    }
+
+    fn step(json: Value) -> Step {
+        let list = json!({ "name": "t", "title": "T", "steps": [json] }).to_string();
+        CheckList::parse(&list).unwrap().steps.remove(0)
+    }
+
+    fn with_runner<T>(name: &str, f: impl FnOnce(&Runner, &Fake) -> T) -> (T, Vec<Value>) {
+        with_fake(name, Fake::default(), f)
+    }
+
+    fn with_fake<T>(
+        name: &str,
+        fake: Fake,
+        f: impl FnOnce(&Runner, &Fake) -> T,
+    ) -> (T, Vec<Value>) {
+        let dir = scratch(name);
+        let results = Mutex::new(Results::create(&dir).unwrap());
+        let platform = checklist::Platform {
+            os: "windows".into(),
+            wsl: false,
+        };
+        let runner = Runner {
+            target: &fake,
+            results: &results,
+            platform: &platform,
+            vars: vec![("run", "R1".into())],
+        };
+        let out = f(&runner, &fake);
+        drop(results);
+        let log = std::fs::read_to_string(dir.join("log.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        (out, log)
+    }
+
+    #[test]
+    fn an_auto_step_runs_its_commands_checks_and_captures() {
+        let s = step(json!({
+            "id": "echo", "title": "Echo", "text": "x", "kind": "auto",
+            "run": [
+                { "method": "pane.run", "params": { "command": "echo smoke-{{run}}" } },
+                { "method": "pane.text", "expect": "(?m)^smoke-{{run}}$" },
+                { "method": "pane.text", "expect": "absent", "platforms": ["macos"] },
+            ],
+            "shots": { "windows": "all" },
+        }));
+        let ((outcome, asked), log) = with_runner("auto", |runner, fake| {
+            (runner.run(&s), lock(&fake.asked).clone())
+        });
+        assert!(outcome.ok(), "{:?}", outcome.failures);
+        assert_eq!(outcome.checks, (3, 3));
+        assert_eq!(
+            asked[0],
+            (
+                "pane.run".to_string(),
+                json!({ "command": "echo smoke-R1" })
+            )
+        );
+        // The macOS-only command is not run here; "all" is both windows.
+        assert_eq!(asked.iter().filter(|(m, _)| m == "pane.text").count(), 1);
+        assert_eq!(
+            outcome.shots,
+            ["shots/001-echo-main.png", "shots/002-echo-termpaper-2.png"]
+        );
+        let kinds: Vec<&str> = log.iter().map(|l| l["type"].as_str().unwrap()).collect();
+        assert_eq!(
+            kinds,
+            ["step.run", "command", "command", "shot", "shot", "step.ran"]
+        );
+        assert_eq!(log[2]["expected"], json!(true));
+        assert_eq!(log[3]["path"], "shots/001-echo-main.png");
+    }
+
+    #[test]
+    fn a_failure_stops_the_step_unless_the_command_is_optional() {
+        let s = step(json!({
+            "id": "f", "title": "F", "text": "x", "kind": "auto",
+            "run": [
+                { "method": "tab.new", "optional": true },
+                { "method": "pane.text", "expect": "nothing like it" },
+                { "method": "pane.run", "params": { "command": "never" } },
+            ],
+        }));
+        let ((outcome, asked), log) = with_runner("fail", |runner, fake| {
+            (runner.run(&s), lock(&fake.asked).len())
+        });
+        assert!(!outcome.ok());
+        assert_eq!(outcome.failures.len(), 2);
+        assert!(outcome.failures[0].starts_with("tab.new: tab.new failed"));
+        assert!(outcome.failures[1].contains("does not match"));
+        assert_eq!(asked, 2);
+        assert_eq!(outcome.checks, (1, 3));
+        assert_eq!(log.last().unwrap()["ok"], json!(false));
+    }
+
+    #[test]
+    fn the_harness_does_its_own_methods() {
+        let s = step(json!({
+            "id": "restart", "title": "R", "text": "x", "kind": "auto",
+            "run": [
+                { "method": "harness.restart" },
+                { "method": "harness.waitReady" },
+                { "method": "harness.wait", "params": { "ms": 1 } },
+                { "method": "harness.shot", "params": { "window": "{{newestWindow}}" } },
+                { "method": "harness.waitReady", "params": { "window": "w9", "timeoutMs": 1 } },
+            ],
+        }));
+        let ((outcome, restarts), _) = with_runner("own", |runner, fake| {
+            (runner.run(&s), *lock(&fake.restarts))
+        });
+        assert_eq!(restarts, 1);
+        assert_eq!(outcome.shots, ["shots/001-restart-termpaper-2.png"]);
+        assert_eq!(
+            outcome.failures,
+            ["harness.waitReady: window w9's page was not ready in 1 ms"]
+        );
+    }
+
+    #[test]
+    fn a_new_window_is_one_newer_than_the_step() {
+        let s = step(json!({
+            "id": "w", "title": "W", "text": "x", "kind": "auto",
+            "run": [
+                { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 50 } },
+                { "method": "window.new" },
+                { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 2000 } },
+                { "method": "window.close", "params": { "window": "{{newestWindow}}" }, "optional": true },
+            ],
+        }));
+        let ((outcome, asked), log) = with_runner("new", |runner, fake| {
+            (runner.run(&s), lock(&fake.asked).clone())
+        });
+        // The first wait, before any window opened, fails and stops the step.
+        assert_eq!(
+            outcome.failures,
+            ["harness.waitReady: no new window's page was ready in 50 ms"]
+        );
+        assert!(asked.is_empty());
+        let s = Step {
+            run: s.run[1..].to_vec(),
+            ..s
+        };
+        let ((outcome, asked), _) = with_runner("new2", |runner, fake| {
+            (runner.run(&s), lock(&fake.asked).clone())
+        });
+        assert_eq!(outcome.failures, ["window.close: window.close failed"]);
+        // The window.close is checked against the open windows first (not the last one).
+        assert_eq!(asked[1].0, "window.list");
+        assert_eq!(
+            asked[2],
+            (
+                "window.close".to_string(),
+                json!({ "window": "termpaper-3" })
+            )
+        );
+        assert_eq!(log[1]["result"], Value::Null);
+    }
+
+    #[test]
+    fn a_step_naming_the_newest_window_before_one_opened_fails_and_sends_nothing() {
+        let s = step(json!({
+            "id": "close-window", "title": "C", "text": "x", "kind": "auto",
+            "run": [{ "method": "window.close", "params": { "window": "{{newestWindow}}" } }],
+            "shots": { "windows": "{{newestWindow}}" },
+        }));
+        let alone = Fake {
+            alone: true,
+            ..Fake::default()
+        };
+        let ((outcome, asked), log) = with_fake("unfilled", alone, |runner, fake| {
+            (runner.run(&s), lock(&fake.asked).clone())
+        });
+        assert_eq!(
+            outcome.failures,
+            ["window.close: no window has opened in this run ({{newestWindow}} has no value)"]
+        );
+        assert!(asked.is_empty(), "{asked:?}");
+        assert!(log.iter().any(|l| l["type"] == "shot.failed"));
+    }
+
+    #[test]
+    fn termpapers_last_window_is_closed_only_by_a_step_that_says_so() {
+        let s = step(json!({
+            "id": "close", "title": "C", "text": "x", "kind": "auto",
+            "run": [
+                { "method": "window.close", "params": { "window": "main" }, "optional": true },
+                { "method": "window.close", "params": { "window": "main", "last": true } },
+            ],
+        }));
+        let alone = Fake {
+            alone: true,
+            ..Fake::default()
+        };
+        let ((outcome, asked), _) = with_fake("last", alone, |runner, fake| {
+            (runner.run(&s), lock(&fake.asked).clone())
+        });
+        assert!(
+            outcome.failures[0].contains("is Termpaper's last window: not closed"),
+            "{:?}",
+            outcome.failures
+        );
+        let closes: Vec<_> = asked.iter().filter(|(m, _)| m == "window.close").collect();
+        assert_eq!(closes.len(), 1);
+        assert_eq!(closes[0].1["last"], json!(true));
+    }
+
+    #[test]
+    fn a_step_records_its_windows_state_and_panes() {
+        let s = step(json!({
+            "id": "look", "title": "L", "text": "x", "kind": "manual", "record": ["panes", "state"],
+        }));
+        let (_, log) = with_runner("record", |runner, _| {
+            let mut outcome = Outcome::default();
+            runner.finish(&s, &mut outcome);
+        });
+        let kinds: Vec<&str> = log.iter().map(|l| l["type"].as_str().unwrap()).collect();
+        assert_eq!(
+            kinds,
+            [
+                "record.pane",
+                "record.pane",
+                "record.pane",
+                "record.pane",
+                "record.state",
+                "record.state",
+                "record.windows"
+            ]
+        );
+        assert_eq!(log[0]["text"], "$ echo smoke-R1\nsmoke-R1");
+    }
+
+    #[test]
+    fn an_expect_reads_the_text_of_a_result() {
+        assert_eq!(text_of(&json!("a")), "a");
+        assert_eq!(text_of(&json!({ "text": "t" })), "t");
+        assert_eq!(text_of(&json!({ "match": "m", "groups": [] })), "m");
+        assert_eq!(text_of(&json!({ "tabs": 2 })), r#"{"tabs":2}"#);
+    }
+}

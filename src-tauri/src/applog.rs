@@ -104,6 +104,8 @@ fn write_line(file: &mut Option<File>, message: &str) {
         let _ = file.write_all(line.as_bytes());
         let _ = file.flush();
     }
+    // The dev harness hears each line as it is written (nothing without the dev-harness feature).
+    crate::dev_harness::log_line(line.trim_end());
 }
 
 /// `YYYY-MM-DD HH:MM:SS.mmmZ` in UTC; a clock before 1970 counts as 1970, and one past the year 9999

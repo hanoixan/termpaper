@@ -1,0 +1,6 @@
+{
+  "build": {
+    "frontendDist": "../dist-dev-harness",
+    "beforeBuildCommand": "npm run build:dev-harness"
+  }
+}

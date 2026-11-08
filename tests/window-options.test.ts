@@ -19,6 +19,11 @@ describe('newWindowOptions', () => {
     expect(o).toMatchObject({ url: 'index.html?claim=x', focus: false, dataDirectory: 'C:/p/webview2', additionalBrowserArgs: BROWSER_ARGS });
   });
 
+  it("makes every window of a run that takes no focus unfocused (the dev harness's own test)", () => {
+    configureWindows({ selfTest: null, webviewDataDir: 'C:/p/webview2', unfocused: true });
+    expect(newWindowOptions({ url: 'index.html', focus: true })).toMatchObject({ focus: false });
+  });
+
   it('keeps a profile run (not a self-test) focused as usual, in its profile', () => {
     configureWindows({ selfTest: null, webviewDataDir: 'C:/p/webview2' });
     const o = newWindowOptions({ url: 'index.html' }) as Record<string, unknown>;

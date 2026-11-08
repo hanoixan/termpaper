@@ -750,6 +750,39 @@ pub mod mac {
             }
             config.setAfterScreenUpdates(false);
         }
+        shoot(webview, &config, true, done);
+    }
+
+    /// The window's web view as it is shown, nothing hidden (the dev harness's capture): its visible
+    /// part, over a transparent background where this macOS offers one. On the main thread; `done` once.
+    #[cfg(feature = "dev-harness")]
+    pub fn snapshot_as_shown(
+        webview: &WKWebView,
+        done: impl FnOnce(Result<Vec<u8>, String>) + 'static,
+    ) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            done(Err("not on the main thread".into()));
+            return;
+        };
+        let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+        unsafe {
+            let transparent: bool =
+                msg_send![&*config, respondsToSelector: sel!(_setUsesTransparentBackground:)];
+            if transparent {
+                let _: () = msg_send![&*config, _setUsesTransparentBackground: Bool::YES];
+            }
+            config.setAfterScreenUpdates(false);
+        }
+        shoot(webview, &config, false, done);
+    }
+
+    /// Takes the snapshot `config` says, with the terminal hidden around it when `hide`.
+    fn shoot(
+        webview: &WKWebView,
+        config: &WKSnapshotConfiguration,
+        hide: bool,
+        done: impl FnOnce(Result<Vec<u8>, String>) + 'static,
+    ) {
         let done = RefCell::new(Some(done));
         let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
             let failed = || match unsafe { error.as_ref() } {
@@ -763,17 +796,22 @@ pub mod mac {
                 done(result);
             }
         });
-        // One run-loop turn: the web process applies the hide, paints the snapshot from the DOM, then restores.
+        // One run-loop turn: the web process applies the hide (when asked), paints the snapshot from the DOM,
+        // then restores.
         unsafe {
-            webview.evaluateJavaScript_completionHandler(
-                &NSString::from_str(HIDE_SCRIPT),
-                None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
-            );
-            webview.takeSnapshotWithConfiguration_completionHandler(Some(&config), &block);
-            webview.evaluateJavaScript_completionHandler(
-                &NSString::from_str(SHOW_SCRIPT),
-                None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
-            );
+            if hide {
+                webview.evaluateJavaScript_completionHandler(
+                    &NSString::from_str(HIDE_SCRIPT),
+                    None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
+                );
+            }
+            webview.takeSnapshotWithConfiguration_completionHandler(Some(config), &block);
+            if hide {
+                webview.evaluateJavaScript_completionHandler(
+                    &NSString::from_str(SHOW_SCRIPT),
+                    None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>,
+                );
+            }
         }
     }
 }
@@ -817,6 +855,21 @@ pub mod linux {
                 },
             );
         });
+    }
+
+    /// The window's web view as it is shown, nothing hidden (the dev harness's capture): its visible
+    /// part, over a transparent background. On the GTK main thread; `done` once, there.
+    #[cfg(feature = "dev-harness")]
+    pub fn snapshot_as_shown(
+        webview: &webkit2gtk::WebView,
+        done: impl FnOnce(Result<Vec<u8>, String>) + 'static,
+    ) {
+        webview.snapshot(
+            SnapshotRegion::Visible,
+            SnapshotOptions::TRANSPARENT_BACKGROUND,
+            None::<&gio::Cancellable>,
+            move |result| done(result.map_err(|e| e.to_string()).and_then(png_of)),
+        );
     }
 }
 

@@ -67,8 +67,10 @@ pub enum ShellEnv {
 /// themselves, in a run that set none, is theirs and stays. Nor does it get Termpaper's pane variables the
 /// app itself was started with (from a pane of another run): the pane sets its own. Nor what the app set
 /// for itself at start (`kept`: `termenv::kept_from_panes`), such as the session bus address it made up.
+/// Nor the dev harness's own variables (`dev_harness::is_variable`).
 pub fn shell_env(name: &str, run_set: bool, original: Option<&str>, kept: &[String]) -> ShellEnv {
     if name.starts_with("TERMPAPER_SELFTEST_")
+        || crate::dev_harness::is_variable(name)
         || crate::spawn::termenv::not_inherited(name)
         || kept.iter().any(|k| k == name)
     {

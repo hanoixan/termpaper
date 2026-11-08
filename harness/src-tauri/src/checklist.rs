@@ -1,0 +1,480 @@
+//! A check list (harness/checks/<name>.json): the steps of one hand check, in order. A step is either
+//! automatable (`auto`: the harness runs its commands, then the user verifies what they did) or manual
+//! (`manual`: the user does it, then answers). Either may ask for an answer (a choice or a text) and
+//! name the windows to capture once it is done. Commands are Termpaper's JSON-RPC methods
+//! (src-tauri/src/dev_harness.rs, src/dev-harness/bridge.ts) or the harness's own (`harness.*`).
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::Path;
+
+/// The methods Termpaper answers.
+pub const TERMPAPER_METHODS: [&str; 19] = [
+    "app.info",
+    "window.list",
+    "window.capture",
+    "window.close",
+    "log.read",
+    "app.quit",
+    "ui.state",
+    "ui.query",
+    "ui.click",
+    "pane.text",
+    "pane.send",
+    "pane.run",
+    "pane.waitFor",
+    "tab.new",
+    "tab.close",
+    "tab.select",
+    "window.new",
+    "settings.get",
+    "settings.set",
+];
+
+/// The harness's own: restart Termpaper (its profile kept), wait, wait for a window's page, capture now.
+pub const HARNESS_METHODS: [&str; 4] = [
+    "harness.restart",
+    "harness.wait",
+    "harness.waitReady",
+    "harness.shot",
+];
+
+/// The platforms a step may be kept to: an OS, or WSL (Linux under WSLg).
+pub const PLATFORMS: [&str; 4] = ["windows", "linux", "macos", "wsl"];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CheckList {
+    pub name: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Auto,
+    Manual,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Step {
+    pub id: String,
+    pub title: String,
+    /// What the step does, or what the user is to do.
+    pub text: String,
+    pub kind: Kind,
+    /// An auto step's commands, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub run: Vec<Command>,
+    /// What the user checks once an auto step has run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<Answer>,
+    /// The windows captured once the step is done (an auto step's run, a manual step's answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shots: Option<Shots>,
+    /// What else is logged once the step is done.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub record: Vec<Record>,
+    /// Only on these platforms (all by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platforms: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Command {
+    pub method: String,
+    #[serde(default = "empty_object")]
+    pub params: Value,
+    /// A regular expression the result must match (its text: `text`, `match`, a string result, or the
+    /// result as JSON), else the step's automatic check fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<String>,
+    /// How long the harness waits for the response (30 s by default; more for pane.waitFor's own wait).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// Only on these platforms (all by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platforms: Option<Vec<String>>,
+    /// A failure does not stop the step's later commands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
+}
+
+fn empty_object() -> Value {
+    Value::Object(Default::default())
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Answer {
+    Choice {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+        options: Vec<String>,
+    },
+    Text {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        multiline: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Shots {
+    /// "main", "all", or a list of window labels.
+    #[serde(default = "main_window")]
+    pub windows: ShotWindows,
+    /// An auto step is captured before its commands too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub before: bool,
+}
+
+fn main_window() -> ShotWindows {
+    ShotWindows::One("main".into())
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ShotWindows {
+    /// "all" or one label.
+    One(String),
+    Some(Vec<String>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Record {
+    /// Every pane's text, in every window.
+    Panes,
+    /// The windows (window.list) and each one's tabs and panes (ui.state).
+    State,
+}
+
+impl Step {
+    pub fn applies(&self, platform: &Platform) -> bool {
+        platform.is_in(self.platforms.as_deref())
+    }
+}
+
+impl Command {
+    pub fn applies(&self, platform: &Platform) -> bool {
+        platform.is_in(self.platforms.as_deref())
+    }
+}
+
+/// Where the run is: the OS, and whether it is Linux under WSL.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Platform {
+    pub os: String,
+    pub wsl: bool,
+}
+
+impl Platform {
+    pub fn here() -> Platform {
+        Platform {
+            os: std::env::consts::OS.to_string(),
+            wsl: cfg!(target_os = "linux")
+                && (std::env::var_os("WSL_DISTRO_NAME").is_some()
+                    || Path::new("/mnt/wslg").exists()),
+        }
+    }
+
+    fn is_in(&self, only: Option<&[String]>) -> bool {
+        only.is_none_or(|list| {
+            list.iter()
+                .any(|p| *p == self.os || (self.wsl && p == "wsl"))
+        })
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && id.len() <= 48
+}
+
+fn check_platforms(what: &str, list: &Option<Vec<String>>) -> Result<(), String> {
+    match list {
+        Some(list) if list.is_empty() => Err(format!("{what}: platforms is empty")),
+        Some(list) => match list.iter().find(|p| !PLATFORMS.contains(&p.as_str())) {
+            Some(p) => Err(format!("{what}: no platform {p} (one of {PLATFORMS:?})")),
+            None => Ok(()),
+        },
+        None => Ok(()),
+    }
+}
+
+impl CheckList {
+    /// Reads and checks a check list.
+    pub fn load(path: &Path) -> Result<CheckList, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        CheckList::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    pub fn parse(text: &str) -> Result<CheckList, String> {
+        let list: CheckList = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        list.validate()?;
+        Ok(list)
+    }
+
+    /// What JSON cannot say: unique ids, known methods and platforms, and each kind's parts.
+    pub fn validate(&self) -> Result<(), String> {
+        if !valid_id(&self.name) {
+            return Err(format!(
+                "name {:?}: lower-case letters, digits and -",
+                self.name
+            ));
+        }
+        if self.steps.is_empty() {
+            return Err("no steps".into());
+        }
+        let mut seen = HashSet::new();
+        // A {{name}} in an expect, filled in when the step runs.
+        let names = regex::Regex::new(r"\{\{[A-Za-z]+\}\}").map_err(|e| e.to_string())?;
+        for step in &self.steps {
+            let what = format!("step {}", step.id);
+            if !valid_id(&step.id) {
+                return Err(format!("{what}: an id is lower-case letters, digits and -"));
+            }
+            if !seen.insert(step.id.as_str()) {
+                return Err(format!("{what}: a second step with this id"));
+            }
+            if step.title.trim().is_empty() || step.text.trim().is_empty() {
+                return Err(format!("{what}: no title or no text"));
+            }
+            match step.kind {
+                Kind::Auto if step.run.is_empty() => {
+                    return Err(format!("{what}: an auto step runs at least one command"))
+                }
+                Kind::Manual if !step.run.is_empty() => {
+                    return Err(format!("{what}: a manual step runs no commands"))
+                }
+                _ => {}
+            }
+            if step.kind == Kind::Manual && step.shots.as_ref().is_some_and(|s| s.before) {
+                return Err(format!("{what}: only an auto step is captured before"));
+            }
+            if let Some(Answer::Choice { options, .. }) = &step.answer {
+                if options.len() < 2 || options.iter().any(|o| o.trim().is_empty()) {
+                    return Err(format!(
+                        "{what}: a choice has at least two options, none empty"
+                    ));
+                }
+            }
+            if let Some(Shots {
+                windows: ShotWindows::Some(labels),
+                ..
+            }) = &step.shots
+            {
+                if labels.is_empty() {
+                    return Err(format!("{what}: shots names no window"));
+                }
+            }
+            check_platforms(&what, &step.platforms)?;
+            for command in &step.run {
+                let method = command.method.as_str();
+                if !TERMPAPER_METHODS.contains(&method) && !HARNESS_METHODS.contains(&method) {
+                    return Err(format!("{what}: no method {method}"));
+                }
+                if !command.params.is_object() {
+                    return Err(format!("{what}: {method}'s params are not an object"));
+                }
+                if let Some(expect) = &command.expect {
+                    // Checked with each {{name}} as a plain word, as it is once filled in.
+                    let filled = names.replace_all(expect, "x");
+                    regex::Regex::new(&filled)
+                        .map_err(|e| format!("{what}: {method}'s expect: {e}"))?;
+                }
+                check_platforms(&format!("{what}: {method}"), &command.platforms)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `value` with `{{name}}` in each of its strings replaced by `vars`' value for it (others are left).
+pub fn interpolate(value: &Value, vars: &[(&str, String)]) -> Value {
+    match value {
+        Value::String(s) => Value::String(interpolate_text(s, vars)),
+        Value::Array(items) => Value::Array(items.iter().map(|v| interpolate(v, vars)).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), interpolate(v, vars)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+pub fn interpolate_text(text: &str, vars: &[(&str, String)]) -> String {
+    vars.iter().fold(text.to_string(), |s, (name, value)| {
+        s.replace(&format!("{{{{{name}}}}}"), value)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn list(steps: Value) -> String {
+        json!({ "name": "smoke", "title": "Smoke", "steps": steps }).to_string()
+    }
+
+    fn auto(id: &str) -> Value {
+        json!({ "id": id, "title": "T", "text": "x", "kind": "auto", "run": [{ "method": "app.info" }] })
+    }
+
+    #[test]
+    fn a_check_list_reads_with_its_defaults() {
+        let parsed = CheckList::parse(&list(json!([
+            auto("connected"),
+            { "id": "look", "title": "Look", "text": "Look at it", "kind": "manual",
+              "answer": { "type": "choice", "options": ["Right", "Wrong"] }, "shots": {} },
+        ])))
+        .unwrap();
+        assert_eq!(parsed.steps[0].kind, Kind::Auto);
+        assert_eq!(parsed.steps[0].run[0].params, json!({}));
+        assert_eq!(parsed.steps[1].kind, Kind::Manual);
+        assert_eq!(
+            parsed.steps[1].shots,
+            Some(Shots {
+                windows: ShotWindows::One("main".into()),
+                before: false
+            })
+        );
+        assert!(matches!(
+            parsed.steps[1].answer,
+            Some(Answer::Choice { .. })
+        ));
+    }
+
+    #[test]
+    fn the_repositorys_check_lists_are_valid() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../checks");
+        let mut read = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name.ends_with(".json") && !name.ends_with(".fake.json") {
+                let list = CheckList::load(&path).unwrap();
+                assert_eq!(format!("{}.json", list.name), name);
+                read += 1;
+            }
+        }
+        assert!(read >= 1);
+    }
+
+    #[test]
+    fn mistakes_are_named() {
+        let cases = [
+            (list(json!([])), "no steps"),
+            (list(json!([auto("a"), auto("a")])), "a second step"),
+            (list(json!([auto("Bad Id")])), "an id is"),
+            (
+                list(json!([{ "id": "a", "title": "T", "text": "x", "kind": "auto" }])),
+                "at least one command",
+            ),
+            (
+                list(
+                    json!([{ "id": "a", "title": "T", "text": "x", "kind": "manual",
+                              "run": [{ "method": "app.info" }] }]),
+                ),
+                "runs no commands",
+            ),
+            (
+                list(
+                    json!([{ "id": "a", "title": "T", "text": "x", "kind": "auto",
+                              "run": [{ "method": "pane.typo" }] }]),
+                ),
+                "no method pane.typo",
+            ),
+            (
+                list(
+                    json!([{ "id": "a", "title": "T", "text": "x", "kind": "auto",
+                              "run": [{ "method": "pane.text", "expect": "(" }] }]),
+                ),
+                "expect",
+            ),
+            (
+                list(
+                    json!([{ "id": "a", "title": "T", "text": "x", "kind": "manual",
+                              "answer": { "type": "choice", "options": ["only"] } }]),
+                ),
+                "at least two options",
+            ),
+            (
+                list(
+                    json!([{ "id": "a", "title": "T", "text": "x", "kind": "manual",
+                              "platforms": ["beos"] }]),
+                ),
+                "no platform beos",
+            ),
+            (
+                list(
+                    json!([{ "id": "a", "title": "T", "text": "x", "kind": "manual",
+                              "shots": { "before": true } }]),
+                ),
+                "only an auto step",
+            ),
+            (
+                list(
+                    json!([{ "id": "a", "title": "T", "text": "x", "kind": "manual", "colour": 1 }]),
+                ),
+                "unknown field",
+            ),
+        ];
+        for (text, want) in cases {
+            let err = CheckList::parse(&text).unwrap_err();
+            assert!(err.contains(want), "{err} (wanted {want})");
+        }
+    }
+
+    #[test]
+    fn a_step_is_kept_to_its_platforms() {
+        let windows = Platform {
+            os: "windows".into(),
+            wsl: false,
+        };
+        let wsl = Platform {
+            os: "linux".into(),
+            wsl: true,
+        };
+        let linux = Platform {
+            os: "linux".into(),
+            wsl: false,
+        };
+        assert!(windows.is_in(None));
+        let only_wsl = Some(vec!["wsl".to_string()]);
+        assert!(wsl.is_in(only_wsl.as_deref()));
+        assert!(!linux.is_in(only_wsl.as_deref()));
+        let only_linux = Some(vec!["linux".to_string()]);
+        assert!(wsl.is_in(only_linux.as_deref()));
+        assert!(!windows.is_in(only_linux.as_deref()));
+    }
+
+    #[test]
+    fn names_in_braces_are_replaced_in_every_string() {
+        let vars = [("run", "R7".to_string()), ("window", "w2".to_string())];
+        assert_eq!(
+            interpolate(
+                &json!({ "command": "echo smoke-{{run}}", "list": ["{{window}}", 3], "keep": "{{other}}" }),
+                &vars
+            ),
+            json!({ "command": "echo smoke-R7", "list": ["w2", 3], "keep": "{{other}}" })
+        );
+    }
+}

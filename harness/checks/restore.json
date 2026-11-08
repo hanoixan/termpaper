@@ -32,9 +32,12 @@
     {
       "id": "launch-enter-prepare",
       "title": "Ready for Enter: a marker, then a restart",
-      "text": "The harness runs an echo in the pane, then quits Termpaper and starts it again. Then go back to the step above and press Enter in the launch window.",
+      "text": "The harness restarts Termpaper, opens the Default shell from the launch window, runs an echo, then quits Termpaper and starts it again. Press Enter in the launch window in the next step.",
       "kind": "auto",
       "run": [
+        { "method": "harness.restart" },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
         { "method": "pane.run", "params": { "command": "echo enter-marker-{{run}}" } },
         { "method": "pane.waitFor", "params": { "pattern": "^enter-marker-{{run}}\\s*$", "timeoutMs": 15000 } },
@@ -101,21 +104,26 @@
     },
     {
       "id": "settings-show-launch-check",
-      "title": "The setting took",
-      "text": "The harness reads the setting, then makes sure it is on for the steps that follow.",
+      "title": "The launch window is back",
+      "text": "The harness logs the setting, makes sure it is on, restarts Termpaper, and reads the launch window.",
       "kind": "auto",
       "run": [
-        { "method": "settings.get", "expect": "\"showLaunchWindow\":true" },
-        { "method": "settings.set", "params": { "key": "showLaunchWindow", "value": true }, "expect": "true" }
+        { "method": "settings.get", "expect": "\"showLaunchWindow\":(true|false)" },
+        { "method": "settings.set", "params": { "key": "showLaunchWindow", "value": true }, "expect": "true" },
+        { "method": "harness.restart" },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "ui.query", "params": { "selector": ".launch-dialog" }, "expect": "\"className\":\"launch-dialog\"" }
       ],
-      "verify": "Nothing to see: pass it if the first automatic check passed (the second only makes sure)."
+      "verify": "The launch window is back. The setting's value before the harness set it is in this step's log: true if your tick took.",
+      "shots": { "windows": "main" }
     },
     {
       "id": "last-state-prepare",
       "title": "Shells, folders and last commands",
-      "text": "The harness changes the first tab's folder and runs an echo in it, then opens more tabs: Windows: Command Prompt, and Git Bash where it is installed; Linux and WSL: Bash for vim, and Zsh where it is installed; macOS: Zsh for vim, and Zsh again. Each runs an echo. In the vim tab it starts vim, types text into it, and quits without saving.",
+      "text": "The harness opens the Default shell from the launch window, changes the first tab's folder and runs an echo in it, then opens more tabs: Windows: Command Prompt, and Git Bash; Linux and WSL: Bash for vim, and Zsh; macOS: Zsh for vim, and Zsh again. Each runs an echo. In the vim tab it starts vim, types text into it, and quits without saving.",
       "kind": "auto",
       "run": [
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
         { "method": "pane.waitFor", "params": { "tab": 0, "pattern": "\\S", "timeoutMs": 20000 } },
         { "method": "pane.run", "params": { "tab": 0, "command": "cd $env:TEMP" }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "tab": 0, "command": "cd /tmp" }, "platforms": ["linux", "macos"] },
@@ -140,7 +148,7 @@
         { "method": "pane.run", "params": { "tab": 2, "command": "echo last-third-{{run}}" }, "optional": true },
         { "method": "pane.waitFor", "params": { "tab": 2, "pattern": "^last-third-{{run}}\\s*$", "timeoutMs": 15000 }, "optional": true }
       ],
-      "verify": "Two or three tabs, each with its echo's output. The first tab is in the temp folder. On Linux and macOS the second tab went into vim, showed the typed text, and came back to its prompt. A third tab where its shell is installed (an optional command failing here only means it is not).",
+      "verify": "Two or three tabs, each with its echo's output. The first tab is in the temp folder. On Linux and macOS the second tab went into vim, showed the typed text, and came back to its prompt. A third tab where its shell is installed: where Git Bash (Windows) or Zsh (Linux) is not, its optional commands fail, and that alone fails this step.",
       "shots": { "windows": "main" },
       "record": ["panes"]
     },
@@ -299,7 +307,7 @@
         { "method": "ui.click", "params": { "selector": ".launch-sets .launch-set:not(.launch-load)" } },
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 3000 } },
-        { "method": "ui.query", "params": { "selector": ".titlebar-tab" }, "expect": "update-{{run}}" }
+        { "method": "ui.state", "expect": "\"cwd\":\"[^\"]*update-{{run}}\"" }
       ],
       "verify": "The set's first window has the update-... tab (and still no auto-off-... tab).",
       "shots": { "windows": "all" }
@@ -325,7 +333,7 @@
         { "method": "ui.click", "params": { "selector": ".launch-sets .launch-set:not(.launch-load)" } },
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 3000 } },
-        { "method": "ui.query", "params": { "selector": ".titlebar-tab" }, "expect": "auto-on-{{run}}" }
+        { "method": "ui.state", "expect": "\"cwd\":\"[^\"]*auto-on-{{run}}\"" }
       ],
       "verify": "The set's first window has the auto-on-... tab, written by Auto-update alone.",
       "shots": { "windows": "all" }
@@ -369,67 +377,79 @@
       "shots": { "windows": "all" }
     },
     {
-      "id": "sets-name",
-      "title": "New with a name, and one window",
-      "text": "Open the manager, press New, untick the second window, and type the name Hand/Check: a hint says what a name may hold. Change it to Hand Check and press Create.",
-      "kind": "manual",
-      "answer": { "type": "choice", "options": ["The hint showed, and Hand Check is listed with 1 window", "Something is off (say what in the note)"] },
-      "shots": { "windows": "main" }
-    },
-    {
-      "id": "sets-name-check",
-      "title": "Hand Check is listed",
-      "text": "The harness reads the manager's list.",
+      "id": "sets-one-window",
+      "title": "New with one window",
+      "text": "The harness opens the manager, presses New, clears the second window's box and presses Create.",
       "kind": "auto",
       "run": [
-        { "method": "ui.query", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" }, "expect": "Hand Check1 window · loaded" }
+        { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.click", "params": { "selector": ".wsm-windows label.wsm-check:nth-child(2) input" } },
+        { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Create" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
+        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "1 window · loaded" }
       ],
-      "verify": "Nothing to see: pass it if the automatic check passed (the manager must still be open).",
+      "verify": "The list shows two sets at once: the first with 2 windows, the new one with 1.",
       "shots": { "windows": "main" }
     },
     {
       "id": "sets-delete",
       "title": "Deleting a set",
-      "text": "The harness presses Hand Check's X, reads the question, presses Yes, then opens New to see whether this window is still in a set.",
+      "text": "The harness selects the one-window set, presses its X, reads the question and presses Yes. New then shows this window free (making that set took it out of the first one: a window is in one set at most) and the second window still in the first set.",
       "kind": "auto",
       "run": [
-        { "method": "ui.click", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"] .wsm-delete" } },
+        { "method": "ui.click", "params": { "selector": ".wsm-row", "text": "1 window" } },
+        { "method": "ui.click", "params": { "selector": ".wsm-row.wsm-selected .wsm-delete" } },
         { "method": "harness.wait", "params": { "ms": 500 } },
-        { "method": "ui.query", "params": { "selector": ".wsm-text" }, "expect": "Delete window set \\\\?\"Hand Check\\\\?\"\\? Its windows open now stay open, as free windows\\." },
+        { "method": "ui.query", "params": { "selector": ".wsm-text" }, "expect": "Delete window set \\\\?\"[^\"\\\\]+\\\\?\"\\? Its windows open now stay open, as free windows\\." },
         { "method": "harness.shot" },
         { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Yes" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "ui.query", "params": { "selector": ".wsm-row[data-set=\"Hand Check\"]" }, "expect": "^\\[\\]$" },
+        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "^\\[\\{[^{}]*2 windows · loaded[^{}]*\\}\\]$" },
         { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
-        { "method": "ui.query", "params": { "selector": ".wsm-windows .wsm-meta" }, "expect": "\"text\":\"\\d+ tabs? · this window · in [^\"]+\"" },
+        { "method": "ui.query", "params": { "selector": ".wsm-windows .wsm-meta" }, "expect": "^\\[\\{[^{}]*\"text\":\"\\d+ tabs? · this window\"\\},\\{[^{}]*\"text\":\"\\d+ tabs? · in [^\"]+\"\\}\\]$" },
         { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Cancel" } },
         { "method": "harness.wait", "params": { "ms": 500 } },
         { "method": "ui.click", "params": { "selector": ".wsm-close" } }
       ],
-      "verify": "The question named Hand Check and said its windows stay open. After Yes the list lost it at once, and the window stayed open. This window is now in the first set only (New said so before Cancel).",
+      "verify": "The question named the one-window set and said its windows stay open. After Yes the list lost it at once and no window closed. New showed this window in no set, and the second window still in the first.",
       "shots": { "windows": "main" }
     },
     {
-      "id": "sets-delete-all",
-      "title": "Deleting the last set frees its windows",
-      "text": "Open the manager, press the first set's X, and answer Yes. Then press New: neither window says it is in a set. Press Cancel and close the manager.",
+      "id": "sets-name",
+      "title": "A name of your own",
+      "text": "Open the manager, press New, untick the second window, and type the name Hand/Check: a hint says what a name may hold. Change it to Hand Check and press Create. Then press Hand Check's X and answer Yes, and close the manager.",
       "kind": "manual",
-      "answer": { "type": "choice", "options": ["The list is empty and New shows no set on either window", "Something is off (say what in the note)"] },
+      "answer": { "type": "choice", "options": ["The hint showed; Hand Check was listed with 1 window, then deleted", "Something is off (say what in the note)"] },
       "shots": { "windows": "main" }
     },
     {
-      "id": "sets-delete-all-check",
-      "title": "No sets left",
-      "text": "The harness opens the manager and reads its list.",
+      "id": "sets-delete-last",
+      "title": "Deleting the last set frees its windows",
+      "text": "The harness deletes the remaining set, then opens New: neither window is in a set.",
       "kind": "auto",
       "run": [
         { "method": "ui.click", "params": { "selector": "#titlebar-window-sets" } },
         { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "ui.query", "params": { "selector": ".wsm-row" }, "expect": "^\\[\\{[^{}]*\\}\\]$" },
+        { "method": "ui.click", "params": { "selector": ".wsm-row .wsm-delete" } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Yes" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
         { "method": "ui.query", "params": { "selector": ".wsm-empty" }, "expect": "No window sets yet" },
+        { "method": "ui.click", "params": { "selector": ".wsm-actions .wsm-button", "text": "New" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.query", "params": { "selector": ".wsm-windows .wsm-meta" }, "expect": "^\\[\\{[^{}]*\"text\":\"\\d+ tabs? · this window\"\\},\\{[^{}]*\"text\":\"\\d+ tabs?\"\\}\\]$" },
+        { "method": "ui.click", "params": { "selector": ".wsm-buttons .wsm-button", "text": "Cancel" } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
         { "method": "ui.click", "params": { "selector": ".wsm-close" } }
       ],
-      "verify": "Nothing to see: pass it if the automatic check passed."
+      "verify": "The list is empty and both windows stayed open; New showed neither in a set.",
+      "shots": { "windows": "main" }
     },
     {
       "id": "sets-file-prepare",

@@ -1,6 +1,7 @@
 # Runs every check a CI run would, on this machine: the frontend (types, tests, lint), Rust (format,
-# clippy, tests, the generated contract), Python (ruff, pytest) and C (the client's vectors, the
-# examples' builds and their parity with the Python ones). Each step runs even when one before it
+# clippy, tests, the generated contract), the dev harness (harness/, and Termpaper's dev-harness
+# feature), a release build with none of the harness in it, Python (ruff, pytest) and C (the client's
+# vectors, the examples' builds and their parity with the Python ones). Each step runs even when one before it
 # failed; a summary follows, and the exit status is 1 if any step failed.
 #
 #   powershell -File scripts\ci.ps1 [-NpmCi] [-Wsl] [-Mac] [-TargetDir <dir>]
@@ -63,6 +64,15 @@ try {
   Step 'cargo fmt --check' { cargo fmt --manifest-path $manifest --check }
   Step 'cargo clippy --all-targets -D warnings' { cargo clippy --manifest-path $manifest --all-targets -- -D warnings }
   Step 'cargo test' { cargo test --manifest-path $manifest }
+  # The dev harness's side in Termpaper (src-tauri/src/dev_harness.rs), which only the dev-harness feature builds.
+  Step 'cargo clippy --features dev-harness -D warnings' { cargo clippy --manifest-path $manifest --all-targets --features dev-harness -- -D warnings }
+  Step 'cargo test --features dev-harness (dev_harness)' { cargo test --manifest-path $manifest --features dev-harness --lib dev_harness }
+  # The harness app and its wire (harness/), its page first (tauri::generate_context! embeds harness/dist).
+  $harnessManifest = Join-Path $repo 'harness\Cargo.toml'
+  Step 'harness: page build (npm run build:harness-ui)' { npm run build:harness-ui }
+  Step 'harness: cargo fmt --check' { cargo fmt --manifest-path $harnessManifest --all --check }
+  Step 'harness: cargo clippy -D warnings' { cargo clippy --manifest-path $harnessManifest --workspace --all-targets -- -D warnings }
+  Step 'harness: cargo test' { cargo test --manifest-path $harnessManifest --workspace }
   # build.rs rewrote src/generated from src-tauri/contract.json during the cargo steps: it must be as committed.
   Step 'src/generated is up to date with src-tauri/contract.json' {
     git diff --exit-code --stat -- src/generated
@@ -80,10 +90,18 @@ try {
   }
   Step 'C client vectors (clients/c/tests)' { cmd /c (Join-Path $repo 'clients\c\tests\build.bat') }
   Step 'C examples: build and parity (examples/c)' { cmd /c (Join-Path $repo 'examples\c\build.bat') }
+  # A release build, as scripts/build-release.ps1 makes it, has none of the dev harness: not in the program,
+  # nor in the frontend it embeds.
+  Step 'release build has no dev harness' {
+    npx tauri build --no-bundle
+    if ($LASTEXITCODE -ne 0) { return }
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'src-tauri\target' }
+    node scripts/check-no-harness.mjs --exe (Join-Path $target 'release\termpaper.exe') --dist dist
+  }
 
   if ($Wsl) {
-    # WSL has no Node: the frontend it embeds (tauri::generate_context!, ../dist) is built here.
-    Step 'frontend build for WSL (npm run build)' { npm run build }
+    # WSL has no Node: the frontends it embeds (tauri::generate_context!: ../dist, and the harness's) are built here.
+    Step 'frontend build for WSL (npm run build, build:harness-ui)' { npm run build; if ($LASTEXITCODE -eq 0) { npm run build:harness-ui } }
     Step 'Linux checks in WSL (scripts/ci-wsl.sh)' {
       $wslRepo = (wsl -- wslpath -a ($repo -replace '\\', '/')).Trim()
       wsl -- bash "$wslRepo/scripts/ci-wsl.sh"

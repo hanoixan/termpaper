@@ -222,7 +222,7 @@ fn takes_focus(label: &str) -> bool {
         }
         None => false,
     };
-    !crate::self_test::self_test_run() && !opened_unfocused
+    !crate::self_test::self_test_run() && !crate::dev_harness::unfocused() && !opened_unfocused
 }
 
 /// What the system's frame needs once `window` is made: on Windows the caption in the client area and

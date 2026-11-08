@@ -22,6 +22,7 @@ mod conpty_host;
 mod crash;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
+mod dev_harness;
 mod echo_strip;
 pub mod engine;
 pub mod file_dialog;
@@ -941,14 +942,16 @@ fn round_with_dwm(window: &tauri::Window) {
 fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
     let webview =
         self_test::profile().map(|p| self_test::webview_dir(p).to_string_lossy().into_owned());
-    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "webviewDataDir": webview })
+    // `unfocused`: the windows the frontend opens take no focus either (`window_takes_focus`).
+    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "webviewDataDir": webview, "unfocused": !window_takes_focus(&state.0) })
 }
 
 /// Whether the main window is shown activated, with the focus: always, except in a --self-test run,
 /// which must never take the focus from the user's own work (its input goes through DevTools), and in
-/// a run of the split pane wheel-up (`TERMPAPER_REPRO_SPLIT_WHEEL=1`), whose input is the page's own.
+/// a run of the split pane wheel-up (`TERMPAPER_REPRO_SPLIT_WHEEL=1`), whose input is the page's own,
+/// and in a run of the dev harness's own test (`dev_harness::unfocused`).
 pub(crate) fn window_takes_focus(args: &Args) -> bool {
-    args.self_test.is_none() && !repro_split_wheel()
+    args.self_test.is_none() && !repro_split_wheel() && !dev_harness::unfocused()
 }
 
 /// Ends a --self-test run: writes the report and exits, with status 0 when it passed.
@@ -1226,6 +1229,10 @@ fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
         if let Some((x, y)) = self_test::lower_right(app, config.width, config.height) {
             main = main.position(x, y);
         }
+    }
+    // The dev harness lays it out beside its own window.
+    if let Some((x, y, width, height)) = dev_harness::main_bounds() {
+        main = main.position(x, y).inner_size(width, height);
     }
     main.build()?;
     Ok(())
@@ -1505,6 +1512,8 @@ pub fn run() {
     if let Some(profile) = self_test::choose_profile(&launch_args, &std::env::temp_dir(), *RUN_ID) {
         self_test::set_profile(profile);
     }
+    // The dev harness's variables, read and taken out of the environment before any thread starts.
+    dev_harness::take_environment();
     let self_test_run = launch_args.self_test.is_some();
     if self_test_run {
         self_test::mark_self_test_run();
@@ -1654,6 +1663,7 @@ pub fn run() {
                 window
                     .state::<spawn::app::Spawns>()
                     .forget_window(window.label());
+                dev_harness::window_destroyed(window.label());
             }
         })
         .setup(move |app| {
@@ -1705,9 +1715,13 @@ pub fn run() {
             dock_icon();
             #[cfg(target_os = "linux")]
             desktop_entry_at_start();
-            // A self-test run never activates a window of its own (setup runs on the UI thread).
+            // The dev harness that started this run, if one did and may: heard before the first page loads,
+            // and before what its own test asks of the windows (`dev_harness::unfocused`) is read.
+            dev_harness::start(app.handle());
+            // A self-test run, or the dev harness's own test, never activates a window of its own (setup runs
+            // on the UI thread).
             #[cfg(windows)]
-            if app.state::<LaunchArgs>().0.self_test.is_some() {
+            if app.state::<LaunchArgs>().0.self_test.is_some() || dev_harness::unfocused() {
                 self_test::refuse_activation();
             }
             // termpaper -w / -W reach this run here (the profile's channel, else the user's).

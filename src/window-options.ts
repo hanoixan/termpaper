@@ -3,7 +3,8 @@
  * torn-off tab's, a restored or preset one): the shared browser arguments,
  * and, in a run with a profile of its own, its WebView2 folder. In a
  * self-test run every such window opens unfocused, so the run never takes the
- * focus from the user's own work (src-tauri/src/self_test.rs). In the system's
+ * focus from the user's own work (src-tauri/src/self_test.rs), as in any run
+ * whose windows take none (`unfocused`: the dev harness's own test). In the system's
  * frame (src/frame.ts) each is built for it, as frame.rs's `configure` builds
  * the app's own.
  */
@@ -18,13 +19,15 @@ interface WindowLaunch {
   selfTest: string | null;
   /** The profile's WebView2 folder; null for WebView2's default. */
   webviewDataDir: string | null;
+  /** The run's windows take no focus (lib.rs `window_takes_focus`). */
+  unfocused?: boolean;
 }
 
-let launch: WindowLaunch = { selfTest: null, webviewDataDir: null };
+let launch: WindowLaunch = { selfTest: null, webviewDataDir: null, unfocused: false };
 
 /** Called once at start, with what get_launch_args said. */
 export function configureWindows(next: WindowLaunch): void {
-  launch = { selfTest: next.selfTest ?? null, webviewDataDir: next.webviewDataDir ?? null };
+  launch = { selfTest: next.selfTest ?? null, webviewDataDir: next.webviewDataDir ?? null, unfocused: !!next.unfocused };
 }
 
 /**
@@ -60,7 +63,7 @@ export function newWindowOptions<T extends object>(options: T): T {
   // it from the page: off, the drop reaches the content it is dropped on (drop_demo, imgdrop).
   const out = { ...withBrowserArgs(options), dragDropEnabled: false } as Record<string, unknown>;
   if (launch.webviewDataDir) out.dataDirectory = launch.webviewDataDir;
-  if (launch.selfTest !== null) out.focus = false;
+  if (launch.selfTest !== null || launch.unfocused) out.focus = false;
   // Transparent and shadowless, as the app's own windows are (open_window, tauri.conf.json): the corners
   // the platform rounds (apply_rounded_corners, the page's on Linux) show, and in the system's frame on
   // Windows DWM's frame shows through the strip (its colour, or Mica).

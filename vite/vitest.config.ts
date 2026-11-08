@@ -3,6 +3,7 @@ import { xtermAlias } from './xterm-alias';
 
 export default defineConfig({
   resolve: { alias: xtermAlias },
+  define: { __DEV_HARNESS__: 'false' },
   test: {
     environment: 'jsdom',
     include: ['tests/**/*.test.ts'],

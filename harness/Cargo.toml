@@ -1,0 +1,5 @@
+# The dev harness (README.md, "Dev harness"): the app (src-tauri) and the wire it shares with Termpaper's
+# dev-harness feature (protocol). Never part of a release build.
+[workspace]
+resolver = "2"
+members = ["protocol", "src-tauri"]

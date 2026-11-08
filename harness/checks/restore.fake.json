@@ -1,0 +1,16 @@
+{
+  "default": { "verdict": "pass", "note": "scripted user" },
+  "steps": {
+    "launch-escape": { "verdict": "skip", "note": "a scripted user does not press keys: they would need the focus" },
+    "launch-enter-restores": { "verdict": "skip", "note": "a scripted user does not press keys: they would need the focus" },
+    "settings-show-launch": { "verdict": "skip", "note": "a scripted user does not click Termpaper" },
+    "last-state-claude": { "verdict": "skip", "choice": "Claude Code is not installed here", "note": "a scripted user does not type" },
+    "positions-move": { "verdict": "skip", "text": "(not moved)", "note": "a scripted user does not move windows" },
+    "sets-load-twice": { "verdict": "skip", "note": "a scripted user does not double-click" },
+    "sets-name": { "verdict": "skip", "note": "a scripted user does not type" },
+    "sets-load-dialog": { "verdict": "skip", "note": "a scripted user does not copy files" },
+    "sets-load-dialog-answer": { "verdict": "skip", "note": "the system's dialog would need the focus" },
+    "look-windows-title-bar": { "verdict": "skip", "note": "a scripted user cannot compare with another app's window" },
+    "look-mac-traffic-lights": { "verdict": "skip", "note": "a scripted user cannot compare with Finder" }
+  }
+}

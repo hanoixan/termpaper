@@ -1,0 +1,37 @@
+[package]
+name = "termpaper-harness"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+description = "Termpaper's dev harness: a check list beside a Termpaper it starts and drives (development only)"
+
+[[bin]]
+name = "termpaper-harness"
+path = "src/main.rs"
+
+[lib]
+name = "termpaper_harness"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+base64 = "0.22"
+regex = "1"
+time = "0.3"
+termpaper-harness-protocol = { path = "../protocol" }
+
+# Windows: a picture of the harness's own window at the end of a run (its web view's DevTools screenshot).
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38"
+# Termpaper and what it starts in a job object that ends with the harness.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+# Linux and macOS: Termpaper's process group, stopped as one.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
