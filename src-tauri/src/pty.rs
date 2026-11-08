@@ -65,8 +65,9 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
 /// last entry is an earlier session's), and makes the shell's own scratch file (`mktemp`, looked for in
 /// /usr/bin too: Git Bash's bash may start with only Windows' PATH). The entry goes through that file,
 /// never a subshell (`$(fc ...)`): Git Bash's subshell sees the history as the shell started, and a
-/// subshell at every prompt is a process started (slow under Windows).
-const BASH_LAST_COMMAND: &str = r#"[ -n "${__termpaper_hf-}" ] || __termpaper_hf=$(PATH=$PATH:/usr/bin mktemp 2>/dev/null); if [ -n "$__termpaper_hf" ]; then __termpaper_h=; builtin fc -l -1 >| "$__termpaper_hf" 2>/dev/null && IFS= builtin read -r -d '' __termpaper_h < "$__termpaper_hf"; __termpaper_n=${__termpaper_h%%$'\t'*}; __termpaper_n=${__termpaper_n//[!0-9]/}; if [ -z "${__termpaper_hn+x}" ]; then __termpaper_hn=$__termpaper_n; elif [ -n "$__termpaper_n" ] && [ "$__termpaper_n" != "$__termpaper_hn" ]; then __termpaper_hn=$__termpaper_n; __termpaper_h=${__termpaper_h#*$'\t'}; __termpaper_h=${__termpaper_h//[[:cntrl:]]/ }; __termpaper_h=${__termpaper_h#"${__termpaper_h%%[![:space:]]*}"}; __termpaper_h=${__termpaper_h%"${__termpaper_h##*[![:space:]]}"}; [ -n "$__termpaper_h" ] && builtin printf '\e]1339;last-command;%s\e\' "$__termpaper_h"; fi; unset __termpaper_h __termpaper_n; fi"#;
+/// subshell at every prompt is a process started (slow under Windows). bash before 4 (macOS's
+/// /bin/bash, 3.2) adds a line to its history only once the next one is read, so it reports none.
+const BASH_LAST_COMMAND: &str = r#"[ "${BASH_VERSINFO-0}" -lt 4 ] || [ -n "${__termpaper_hf-}" ] || __termpaper_hf=$(PATH=$PATH:/usr/bin mktemp 2>/dev/null); if [ -n "${__termpaper_hf-}" ]; then __termpaper_h=; builtin fc -l -1 >| "$__termpaper_hf" 2>/dev/null && IFS= builtin read -r -d '' __termpaper_h < "$__termpaper_hf"; __termpaper_n=${__termpaper_h%%$'\t'*}; __termpaper_n=${__termpaper_n//[!0-9]/}; if [ -z "${__termpaper_hn+x}" ]; then __termpaper_hn=$__termpaper_n; elif [ -n "$__termpaper_n" ] && [ "$__termpaper_n" != "$__termpaper_hn" ]; then __termpaper_hn=$__termpaper_n; __termpaper_h=${__termpaper_h#*$'\t'}; __termpaper_h=${__termpaper_h//[[:cntrl:]]/ }; __termpaper_h=${__termpaper_h#"${__termpaper_h%%[![:space:]]*}"}; __termpaper_h=${__termpaper_h%"${__termpaper_h##*[![:space:]]}"}; [ -n "$__termpaper_h" ] && builtin printf '\e]1339;last-command;%s\e\' "$__termpaper_h"; fi; unset __termpaper_h __termpaper_n; fi"#;
 
 /// bash's hooks, ahead of an `inherited` `PROMPT_COMMAND`: `cwd` (the folder report) unless the
 /// inherited one reports the folder already (`has_cwd`), and the last command unless it reports
@@ -1899,7 +1900,30 @@ mod last_command_tests {
                 home.join(".bash_history").to_string_lossy().into_owned(),
             ),
         ];
+        // bash before 4 (macOS's /bin/bash) adds a line to its history only as it reads the next: no hook.
+        let major = std::process::Command::new("bash")
+            .args(["-c", "echo ${BASH_VERSINFO[0]}"])
+            .output()
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .parse::<u32>()
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0);
         let mut pane = Pane::start("bash", &env, None);
+        if major < 4 {
+            pane.then("\x1b]7;", "echo tp-one\r")
+                .then("tp-one\r\n", "echo tp-two\r")
+                .then("tp-two\r\n", "");
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(
+                pane.reported().is_empty(),
+                "bash {major}: {:?}",
+                pane.text()
+            );
+            return;
+        }
         posix_run(&mut pane, "\x1b]7;");
         drop(pane);
         let _ = std::fs::remove_dir_all(&home);
