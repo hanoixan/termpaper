@@ -84,6 +84,49 @@ pub fn text_of(result: &Value) -> String {
     }
 }
 
+/// The windows' places and sizes as `harness.rememberWindows` read them (x, y, width, height), for a
+/// later `harness.windowsAsRemembered`: across Termpaper's restarts, whoever moved them last.
+static REMEMBERED: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
+
+/// Each window's place and size in a window.list result.
+fn places(list: &Value) -> Vec<[f64; 4]> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| {
+            Some([
+                w["x"].as_f64()?,
+                w["y"].as_f64()?,
+                w["width"].as_f64()?,
+                w["height"].as_f64()?,
+            ])
+        })
+        .collect()
+}
+
+/// Whether every remembered place has a window of its own within `tolerance` of it, each side.
+fn as_remembered(remembered: &[[f64; 4]], now: &[[f64; 4]], tolerance: f64) -> Result<(), String> {
+    let mut free: Vec<[f64; 4]> = now.to_vec();
+    for want in remembered {
+        let near = |got: &[f64; 4]| {
+            got.iter()
+                .zip(want)
+                .all(|(g, w)| (g - w).abs() <= tolerance)
+        };
+        match free.iter().position(near) {
+            Some(i) => {
+                free.remove(i);
+            }
+            None => {
+                return Err(format!(
+                    "no window at {want:?} (within {tolerance}); the windows are at {now:?}"
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
@@ -247,6 +290,37 @@ impl Runner<'_> {
             .unwrap_or_else(|| own_wait.map_or(COMMAND_WAIT, |w| w + COMMAND_GRACE));
         match method {
             "harness.restart" => self.target.restart(),
+            // Where the windows are now, kept for harness.windowsAsRemembered.
+            "harness.rememberWindows" => {
+                let list = self
+                    .target
+                    .request("window.list", json!({}), timeout)
+                    .map_err(|e| e.to_string())?;
+                let now = places(&list);
+                if now.is_empty() {
+                    return Err("no window's place could be read".into());
+                }
+                *lock(&REMEMBERED) = now.clone();
+                Ok(json!({ "remembered": now }))
+            }
+            // The windows where harness.rememberWindows found them, each within `tolerance` (24 px).
+            "harness.windowsAsRemembered" => {
+                let remembered = lock(&REMEMBERED).clone();
+                if remembered.is_empty() {
+                    return Err("nothing remembered (harness.rememberWindows first)".into());
+                }
+                let list = self
+                    .target
+                    .request("window.list", json!({}), timeout)
+                    .map_err(|e| e.to_string())?;
+                let now = places(&list);
+                as_remembered(
+                    &remembered,
+                    &now,
+                    params["tolerance"].as_f64().unwrap_or(24.0),
+                )?;
+                Ok(json!({ "windows": now }))
+            }
             "harness.wait" => {
                 std::thread::sleep(Duration::from_millis(params["ms"].as_u64().unwrap_or(1000)));
                 Ok(Value::Null)
@@ -563,6 +637,23 @@ mod tests {
         );
         assert_eq!(log[2]["expected"], json!(true));
         assert_eq!(log[3]["path"], "shots/001-echo-main.png");
+    }
+
+    #[test]
+    fn windows_are_as_remembered_each_near_one_of_its_own() {
+        let a = [100.0, 90.0, 800.0, 500.0];
+        let b = [380.0, 300.0, 760.0, 480.0];
+        assert!(as_remembered(
+            &[a, b],
+            &[[382.0, 298.0, 760.0, 481.0], [100.0, 90.0, 800.0, 500.0]],
+            24.0
+        )
+        .is_ok());
+        // One window cannot stand for both.
+        assert!(as_remembered(&[a, a], &[a], 24.0).is_err());
+        assert!(as_remembered(&[a], &[[200.0, 90.0, 800.0, 500.0]], 24.0).is_err());
+        let list = json!([{ "x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0 }, { "x": null }]);
+        assert_eq!(places(&list), vec![[1.0, 2.0, 3.0, 4.0]]);
     }
 
     #[test]

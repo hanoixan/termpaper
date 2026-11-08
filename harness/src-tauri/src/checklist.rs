@@ -41,9 +41,12 @@ pub const TERMPAPER_METHODS: [&str; 28] = [
     "settings.set",
 ];
 
-/// The harness's own: restart Termpaper (its profile kept), wait, wait for a window's page, capture now.
-pub const HARNESS_METHODS: [&str; 4] = [
+/// The harness's own: restart Termpaper (its profile kept), remember the windows' places and find them
+/// there again, wait, wait for a window's page, capture now.
+pub const HARNESS_METHODS: [&str; 6] = [
     "harness.restart",
+    "harness.rememberWindows",
+    "harness.windowsAsRemembered",
     "harness.wait",
     "harness.waitReady",
     "harness.shot",

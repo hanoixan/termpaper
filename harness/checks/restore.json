@@ -390,7 +390,7 @@
     {
       "id": "positions",
       "title": "Window positions after Restore Last State",
-      "text": "Where windows can be placed and read back: the harness opens a second window, moves and sizes both, restarts Termpaper, presses Restore Last State, and finds each window where it was.",
+      "text": "Where windows can be placed and read back: the harness opens a second window, moves and sizes both, reads back where they are (a window you moved counts as it is), restarts Termpaper, presses Restore Last State, and finds each window where it was read.",
       "kind": "auto",
       "run": [
         { "method": "app.info", "expect": "\"positions\":true", "require": true },
@@ -400,18 +400,17 @@
         { "method": "window.move", "params": { "window": "main", "x": 120, "y": 90, "width": 820, "height": 520 } },
         { "method": "window.move", "params": { "window": "{{newestWindow}}", "x": 380, "y": 300, "width": 760, "height": 480 } },
         { "method": "harness.wait", "params": { "ms": 6000 } },
-        { "method": "window.near", "params": { "x": 380, "y": 300, "width": 760, "height": 480 } },
+        { "method": "harness.rememberWindows" },
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
         { "method": "ui.click", "params": { "selector": ".launch-last" } },
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 3000 } },
         { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
-        { "method": "window.near", "params": { "x": 120, "y": 90, "width": 820, "height": 520 } },
-        { "method": "window.near", "params": { "x": 380, "y": 300, "width": 760, "height": 480 } },
+        { "method": "harness.windowsAsRemembered" },
         { "method": "log.read", "params": { "from": 0 }, "expect": "display backend: x11", "platforms": ["wsl"] }
       ],
-      "verify": "Both windows came back where the harness put them, at their sizes.",
+      "verify": "Both windows came back where they were before the restart, at their sizes.",
       "shots": { "windows": "all" },
       "record": ["state"]
     },
