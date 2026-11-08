@@ -7,7 +7,7 @@
 #
 # The frontends are built with npm where there is Node; where there is none (WSL, perfbox) they must have
 # been built already, on Windows (npm run build:dev-harness and npm run build:harness-ui), and copied here
-# (scripts/harness/push.ps1 does it). Cargo builds off the repository (TERMPAPER_HARNESS_TARGET,
+# (scripts/harness/remote.ps1 -Action push does it). Cargo builds off the repository (TERMPAPER_HARNESS_TARGET,
 # ~/termpaper-harness-target by default): on WSL the Windows drive is slow to build on. As tauri build
 # would, through TAURI_CONFIG and tauri's custom-protocol feature, so no Tauri CLI is needed.
 #
@@ -22,13 +22,15 @@ export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 command -v cargo >/dev/null || { echo "missing: cargo (rustup)" >&2; exit 2; }
 
 cd "$repo"
-if command -v npm >/dev/null; then
+# Node of this system's own: under WSL, PATH also reaches Windows' (/mnt/c/...), which cannot run here.
+native() { case "$(command -v "$1" 2>/dev/null)" in "" | /mnt/*) return 1 ;; esac; }
+if native npm; then
   [ -d node_modules ] || npm ci --no-audit --no-fund
   npm run build:dev-harness
   npm run build:harness-ui
 fi
 for page in dist-dev-harness/index.html harness/dist/index.html; do
-  [ -f "$page" ] || { echo "missing: $repo/$page (no Node here: build it on Windows, npm run build:dev-harness and npm run build:harness-ui, then copy it: scripts/harness/push.ps1)" >&2; exit 2; }
+  [ -f "$page" ] || { echo "missing: $repo/$page (no Node here: build it on Windows, npm run build:dev-harness and npm run build:harness-ui, then copy it: scripts/harness/remote.ps1 -Action push)" >&2; exit 2; }
 done
 
 TAURI_CONFIG='{"build":{"frontendDist":"../dist-dev-harness"}}' CARGO_TARGET_DIR="$target/termpaper" \
@@ -39,7 +41,7 @@ CARGO_TARGET_DIR="$target/harness" \
 harness="$target/harness/release/termpaper-harness"
 
 # The dev-harness build has the harness (the marks the release check looks for are the ones it has).
-if command -v node >/dev/null; then
+if native node; then
   node scripts/check-no-harness.mjs --expect --exe "$termpaper" --dist dist-dev-harness
 elif ! grep -q 'devharness-request' "$termpaper"; then
   echo "$termpaper lacks the harness: not a dev-harness build" >&2

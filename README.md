@@ -76,6 +76,11 @@ termpaper/
 ├── fixtures/1338/           # Shared conformance vectors
 ├── reference/designs/       # The protocol RFC and design documents
 ├── e2e/                     # E2E test scenarios
+├── harness/                 # The dev harness (development only; see "Dev harness")
+│   ├── src-tauri/           #   The harness app: check lists, runner, results, listener
+│   ├── protocol/            #   Its wire, shared with Termpaper's dev-harness feature
+│   ├── ui/                  #   Its window: a row per step, and the scripted user
+│   └── checks/              #   Check lists (<name>.json) and scripted users' answers
 ├── vite/                    # Vite/Vitest config
 └── index.html               # App shell
 ```
@@ -294,6 +299,9 @@ The Mac needs Node, Rust with clippy and rustfmt, Python 3 and Xcode's command l
 | App self-test (the same build) | `powershell -File scripts/self-test.ps1 -Suite app -Exe src-tauri/target/release/termpaper.exe` |
 | UI screenshots (the same build) | `powershell -File scripts/self-test.ps1 -Suite app -Exe src-tauri/target/release/termpaper.exe -Scenes uiSnapshots -Snapshots tmp/ui-snapshots` |
 | System window frame (Windows; the same build) | `powershell -File scripts/self-test.ps1 -Suite app -Exe src-tauri/target/release/termpaper.exe -Scenes windowFrame,uiSnapshots,noBrowserSurface -Snapshots tmp/ui-snapshots -WindowFrame system` |
+| Dev harness (Rust) | `cargo test --manifest-path harness/Cargo.toml --workspace` (after `npm run build:harness-ui`) |
+| Dev harness, end to end (Windows; unfocused, a scripted user) | `powershell -File scripts/harness/self-test.ps1` |
+| A release build has none of the dev harness | `node scripts/check-no-harness.mjs --exe src-tauri/target/release/termpaper.exe --dist dist` |
 
 Termpaper's windows have the system's frame by default (Settings > Window frame). `scripts/self-test.ps1` writes the frame into its scratch profile: Termpaper's own unless given `-WindowFrame system`, so the suites and their baselines stay on Termpaper's frame, and the System frame has runs of its own (the row above).
 
@@ -313,6 +321,27 @@ E2E tests in `e2e/terminal.spec.ts` require a built Tauri binary and `tauri-driv
 npx tauri build
 # then run with a WebDriver-compatible runner
 ```
+
+## Dev harness
+
+A hand check runs through the dev harness: a window of its own with the check list, beside a Termpaper it starts and drives. It is a development tool only. Its side in Termpaper compiles only into a development build: the `dev-harness` cargo feature (`src-tauri/src/dev_harness.rs`) and the frontend built in Vite's `dev-harness` mode (`src/dev-harness/`, behind `__DEV_HARNESS__`). No release script enables either; `scripts/build-release.*` and `scripts/ci.ps1` check that a release build has none of it (`scripts/check-no-harness.mjs`).
+
+| Platform | Build | Start, for the user at that desktop |
+|---|---|---|
+| Windows | `powershell -File scripts/harness/build.ps1` | `powershell -File scripts/harness/run.ps1 [-Check smoke]` |
+| WSL (WSLg) | `scripts/harness/build.ps1` on Windows first (WSL has no Node), then `wsl bash scripts/harness/build.sh` | `wsl bash scripts/harness/run.sh --no-build [--check smoke]` |
+| Linux, macOS | `bash scripts/harness/build.sh` | `bash scripts/harness/run.sh --no-build [--check smoke]` |
+| perfbox, the Mac, from Windows | `scripts/harness/remote.ps1 -Target perfbox -Action push` (or `-Target mac`), then `-Action build` | `-Action start`; `-Action collect` copies the results back |
+
+The harness listens on 127.0.0.1, on a free port, with a random token, and starts Termpaper from a scratch profile (`--profile`: never your settings, sessions or running Termpaper) with the address and token in its environment. Termpaper connects back over a WebSocket and authenticates with the token; JSON-RPC 2.0 goes both ways (`harness/protocol`). Loopback needs no privileges anywhere, and Windows asks nothing of a bind to 127.0.0.1. The harness's window opens in the lower right of the primary screen, Termpaper's to its left (on Wayland the compositor places them).
+
+A check list is `harness/checks/<name>.json`, its steps in order. An automatable step (`auto`) has a run button on its left: the harness runs its commands, shows each one's outcome and its automatic checks (`expect`, a regular expression the result must match; a result's JSON has its keys in alphabetical order), and the user verifies what it says to (`verify`). A manual step has a hand there instead: the user does it. Either may ask for a choice or a text (`answer`), captures the windows it names once it is done (`shots`: `main`, `all`, or labels; `before` too for an auto step), and logs every pane's text or the windows' state (`record`). A step or a command may be kept to some platforms (`platforms`: `windows`, `linux`, `macos`, `wsl`). Each step ends with Pass, Fail or Skip and a note. `{{run}}` (the run's stamp), `{{platform}}`, `{{os}}` and `{{newestWindow}}` are filled into commands.
+
+Termpaper answers `app.info`, `window.list`, `window.capture` (the window's contents, by its web view's own snapshot: no screen capture, and the system's frame is not in it), `window.close`, `log.read`, `app.quit`, and through each window's page `ui.state`, `ui.query`, `ui.click`, `pane.text`, `pane.send`, `pane.run`, `pane.waitFor`, `tab.new`, `tab.close`, `tab.select`, `window.new`, `settings.get` and `settings.set`; it tells the harness each log line and each window ready or gone. The harness's own are `harness.restart` (Termpaper quits as a user would and starts again with the same profile), `harness.wait`, `harness.waitReady` and `harness.shot`.
+
+A run's results are in `harness-results/<platform>/<check>/<stamp>/`: `log.jsonl` (every step, command and result, automatic check, answer, capture, and Termpaper's log lines and windows, each timed), `shots/`, `summary.md` (written again after each answer), Termpaper's `termpaper.log` (copied at the end), and on Windows `harness.png`, the harness's own window at the end. The harness only ever stops the Termpaper it started, through its own process handle, after asking it to quit.
+
+`scripts/harness/self-test.ps1` proves the loop on Windows without the focus: both windows unfocused (activation refused, as in a self-test), a scripted user (`harness/checks/<name>.fake.json`) working through the list with the same buttons, under the self-test's foreground watch; it then checks the results folder.
 
 ## Security Model
 

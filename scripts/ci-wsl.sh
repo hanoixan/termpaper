@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Linux checks, in WSL (or on Linux): the Rust crate's Linux build (clippy and its tests, which
-# compile capture.rs's Linux module and pty.rs's foreground watch), the Python client's tests, the C
-# client's vectors and the C examples' builds and parity. Each step runs even when one before it
+# compile capture.rs's Linux module and pty.rs's foreground watch), with the dev-harness feature too,
+# the dev harness's own crates (harness/), the Python client's tests, the C client's vectors and the C
+# examples' builds and parity. Each step runs even when one before it
 # failed; the exit status is 1 if any failed, 2 if something it needs is missing.
 #
 # The crate embeds the frontend (tauri::generate_context!, ../dist), and WSL has no Node: build it on
@@ -31,6 +32,10 @@ if [ ! -f "$repo/dist/index.html" ]; then
   echo "missing: $repo/dist (build the frontend on Windows: npm run build)" >&2
   missing=1
 fi
+if [ ! -f "$repo/harness/dist/index.html" ]; then
+  echo "missing: $repo/harness/dist (build the harness's page on Windows: npm run build:harness-ui)" >&2
+  missing=1
+fi
 if [ "$missing" -ne 0 ]; then
   echo "install: rustup component add clippy; sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev python3-pytest build-essential" >&2
   exit 2
@@ -48,6 +53,9 @@ step() {
 
 step 'cargo clippy --all-targets -D warnings (Linux)' cargo clippy --manifest-path "$manifest" --all-targets -- -D warnings
 step 'cargo test (Linux)' env TERMPAPER_REQUIRE_DISPLAY=1 cargo test --manifest-path "$manifest"
+step 'cargo clippy --features dev-harness -D warnings (Linux)' cargo clippy --manifest-path "$manifest" --all-targets --features dev-harness -- -D warnings
+step 'harness: cargo clippy -D warnings (Linux)' cargo clippy --manifest-path "$repo/harness/Cargo.toml" --workspace --all-targets -- -D warnings
+step 'harness: cargo test (Linux)' cargo test --manifest-path "$repo/harness/Cargo.toml" --workspace
 step 'pytest (clients/python)' bash -c "cd '$repo/clients/python' && python3 -m pytest -q -p no:cacheprovider"
 step 'C client vectors (clients/c/tests)' sh "$repo/clients/c/tests/build.sh"
 step 'C examples: build and parity (examples/c)' sh "$repo/examples/c/build.sh"

@@ -12,7 +12,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** What only the harness's Rust side puts in the program (termpaper_harness_protocol, dev_harness.rs). */
-const PROGRAM_MARKS = ['TERMPAPER_DEV_HARNESS', 'devharness-request', 'harness-pump', 'dev harness: connected'];
+const PROGRAM_MARKS = ['TERMPAPER_DEV_HARNESS', 'devharness-request', 'devharness-reply', 'dev harness: connected'];
 /** What only the harness's page side puts in the frontend (src/dev-harness/bridge.ts). */
 const PAGE_MARKS = ['devharness-request', 'devharness-reply', 'devharness-ready'];
 
