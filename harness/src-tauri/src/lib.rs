@@ -259,6 +259,11 @@ impl Session {
         let outcome = self.runner().run(step);
         let mut lines = lock(&self.lines);
         let line = &mut lines[index];
+        // A step run again keeps its earlier runs for the summary.
+        if let Some(checks) = line.checks {
+            let failures = std::mem::take(&mut line.failures);
+            line.earlier.push((checks, failures));
+        }
         line.checks = Some(outcome.checks);
         line.failures = outcome.failures.clone();
         line.shots.extend(outcome.shots.iter().cloned());

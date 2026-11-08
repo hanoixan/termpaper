@@ -58,6 +58,18 @@ impl Outcome {
     }
 }
 
+/// Why `text` cannot be sent: a `{{name}}` in it that has no value now.
+fn unfilled(text: &str) -> Option<String> {
+    let start = text.find("{{")?;
+    let end = text[start..].find("}}")? + start + 2;
+    let name = &text[start..end];
+    Some(if name == "{{newestWindow}}" {
+        "no window has opened in this run ({{newestWindow}} has no value)".to_string()
+    } else {
+        format!("{name} has no value")
+    })
+}
+
 /// The text an `expect` is matched against: a string result, else its `text` or `match`, else the JSON.
 pub fn text_of(result: &Value) -> String {
     match result {
@@ -84,14 +96,13 @@ pub struct Runner<'a> {
 }
 
 impl Runner<'_> {
+    /// The names filled into commands. `newestWindow` has a value only once a window other than the main
+    /// one has opened: a command naming it before then fails, never reaching another window.
     fn vars(&self) -> Vec<(&str, String)> {
         let mut vars: Vec<(&str, String)> = self.vars.clone();
-        vars.push((
-            "newestWindow",
-            self.target
-                .newest_window()
-                .unwrap_or_else(|| "main".to_string()),
-        ));
+        if let Some(newest) = self.target.newest_window() {
+            vars.push(("newestWindow", newest));
+        }
         vars
     }
 
@@ -143,14 +154,23 @@ impl Runner<'_> {
         let vars = self.vars();
         let params = checklist::interpolate(&command.params, &vars);
         let started = Instant::now();
-        let result = self.call(
-            step,
-            &command.method,
-            &params,
-            command.timeout_ms,
-            known,
-            outcome,
-        );
+        let unfilled = unfilled(&params.to_string()).or_else(|| {
+            command
+                .expect
+                .as_deref()
+                .and_then(|e| unfilled(&checklist::interpolate_text(e, &vars)))
+        });
+        let result = match unfilled {
+            Some(why) => Err(why),
+            None => self.call(
+                step,
+                &command.method,
+                &params,
+                command.timeout_ms,
+                known,
+                outcome,
+            ),
+        };
         let ms = started.elapsed().as_millis() as u64;
         let mut done = CommandOutcome {
             method: command.method.clone(),
@@ -261,6 +281,25 @@ impl Runner<'_> {
                     None => Err("no capture".into()),
                 }
             }
+            // Termpaper's last window goes only when the step says so (`last`): it would quit Termpaper.
+            "window.close" if params["last"] != json!(true) => {
+                let label = params["window"].as_str().unwrap_or("main");
+                let open = self
+                    .target
+                    .request("window.list", json!({}), COMMAND_WAIT)
+                    .map_err(|e| e.message)?;
+                let others = open.as_array().map_or(0, |ws| {
+                    ws.iter().filter(|w| w["label"] != json!(label)).count()
+                });
+                if others == 0 {
+                    return Err(format!(
+                        "window {label} is Termpaper's last window: not closed (a step that means to close it says \"last\": true)"
+                    ));
+                }
+                self.target
+                    .request(method, params.clone(), timeout)
+                    .map_err(|e| e.message)
+            }
             _ => self
                 .target
                 .request(method, params.clone(), timeout)
@@ -295,6 +334,13 @@ impl Runner<'_> {
     /// Captures each window `windows` names into shots/; a capture that fails is logged, not fatal.
     fn shoot(&self, step: &Step, windows: &ShotWindows, when: &str, outcome: &mut Outcome) {
         for label in self.labels(windows) {
+            if let Some(why) = unfilled(&label) {
+                self.event(
+                    "shot.failed",
+                    json!({ "step": step.id, "window": label, "when": when, "error": why }),
+                );
+                continue;
+            }
             let shot = self
                 .target
                 .request("window.capture", json!({ "window": label }), COMMAND_WAIT)
@@ -380,6 +426,8 @@ mod tests {
         restarts: Mutex<u32>,
         /// Set once window.new is asked.
         opened: Mutex<bool>,
+        /// Termpaper has its main window alone, and none has opened in the run.
+        alone: bool,
     }
 
     /// A 1 × 1 PNG.
@@ -391,6 +439,7 @@ mod tests {
             match method {
                 "pane.text" => Ok(json!({ "text": "$ echo smoke-R1\nsmoke-R1" })),
                 "pane.run" => Ok(json!({ "bytes": 3 })),
+                "window.list" if self.alone => Ok(json!([{ "label": "main" }])),
                 "window.list" => Ok(json!([{ "label": "main" }, { "label": "termpaper-2" }])),
                 "window.capture" => Ok(json!({ "png": PNG, "width": 1, "height": 1 })),
                 "ui.state" => Ok(json!({ "tabs": [{ "index": 0, "panes": [{}, {}] }] })),
@@ -409,6 +458,9 @@ mod tests {
             label == "main"
         }
         fn newest_window(&self) -> Option<String> {
+            if self.alone {
+                return None;
+            }
             Some(
                 if *lock(&self.opened) {
                     "termpaper-3"
@@ -434,9 +486,16 @@ mod tests {
     }
 
     fn with_runner<T>(name: &str, f: impl FnOnce(&Runner, &Fake) -> T) -> (T, Vec<Value>) {
+        with_fake(name, Fake::default(), f)
+    }
+
+    fn with_fake<T>(
+        name: &str,
+        fake: Fake,
+        f: impl FnOnce(&Runner, &Fake) -> T,
+    ) -> (T, Vec<Value>) {
         let dir = scratch(name);
         let results = Mutex::new(Results::create(&dir).unwrap());
-        let fake = Fake::default();
         let platform = checklist::Platform {
             os: "windows".into(),
             wsl: false,
@@ -569,14 +628,64 @@ mod tests {
             (runner.run(&s), lock(&fake.asked).clone())
         });
         assert_eq!(outcome.failures, ["window.close: window.close failed"]);
+        // The window.close is checked against the open windows first (not the last one).
+        assert_eq!(asked[1].0, "window.list");
         assert_eq!(
-            asked[1],
+            asked[2],
             (
                 "window.close".to_string(),
                 json!({ "window": "termpaper-3" })
             )
         );
         assert_eq!(log[1]["result"], Value::Null);
+    }
+
+    #[test]
+    fn a_step_naming_the_newest_window_before_one_opened_fails_and_sends_nothing() {
+        let s = step(json!({
+            "id": "close-window", "title": "C", "text": "x", "kind": "auto",
+            "run": [{ "method": "window.close", "params": { "window": "{{newestWindow}}" } }],
+            "shots": { "windows": "{{newestWindow}}" },
+        }));
+        let alone = Fake {
+            alone: true,
+            ..Fake::default()
+        };
+        let ((outcome, asked), log) = with_fake("unfilled", alone, |runner, fake| {
+            (runner.run(&s), lock(&fake.asked).clone())
+        });
+        assert_eq!(
+            outcome.failures,
+            ["window.close: no window has opened in this run ({{newestWindow}} has no value)"]
+        );
+        assert!(asked.is_empty(), "{asked:?}");
+        assert!(log.iter().any(|l| l["type"] == "shot.failed"));
+    }
+
+    #[test]
+    fn termpapers_last_window_is_closed_only_by_a_step_that_says_so() {
+        let s = step(json!({
+            "id": "close", "title": "C", "text": "x", "kind": "auto",
+            "run": [
+                { "method": "window.close", "params": { "window": "main" }, "optional": true },
+                { "method": "window.close", "params": { "window": "main", "last": true } },
+            ],
+        }));
+        let alone = Fake {
+            alone: true,
+            ..Fake::default()
+        };
+        let ((outcome, asked), _) = with_fake("last", alone, |runner, fake| {
+            (runner.run(&s), lock(&fake.asked).clone())
+        });
+        assert!(
+            outcome.failures[0].contains("is Termpaper's last window: not closed"),
+            "{:?}",
+            outcome.failures
+        );
+        let closes: Vec<_> = asked.iter().filter(|(m, _)| m == "window.close").collect();
+        assert_eq!(closes.len(), 1);
+        assert_eq!(closes[0].1["last"], json!(true));
     }
 
     #[test]

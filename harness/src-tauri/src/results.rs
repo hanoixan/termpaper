@@ -187,6 +187,8 @@ pub struct StepLine {
     pub checks: Option<(usize, usize)>,
     /// The commands that failed, with why.
     pub failures: Vec<String>,
+    /// The runs before the last, in order: each one's checks and failures.
+    pub earlier: Vec<((usize, usize), Vec<String>)>,
     pub shots: Vec<String>,
     pub answer: Option<Answer>,
     /// Not on this platform.
@@ -233,9 +235,22 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
                 .as_ref()
                 .map_or("-".to_string(), |a| a.verdict.clone())
         };
-        let checks = s
+        let mut checks = s
             .checks
             .map_or("-".to_string(), |(ok, all)| format!("{ok}/{all}"));
+        if !s.earlier.is_empty() {
+            let runs: Vec<String> = s
+                .earlier
+                .iter()
+                .enumerate()
+                .map(|(i, ((ok, all), _))| format!("run {}: {ok}/{all}", i + 1))
+                .collect();
+            checks.push_str(&format!(
+                " (run {}; {})",
+                s.earlier.len() + 1,
+                runs.join("; ")
+            ));
+        }
         let answer = s
             .answer
             .as_ref()
@@ -259,12 +274,30 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
             s.shots.join(", ")
         ));
     }
-    let failing: Vec<&StepLine> = steps.iter().filter(|s| !s.failures.is_empty()).collect();
+    let failing: Vec<&StepLine> = steps
+        .iter()
+        .filter(|s| !s.failures.is_empty() || s.earlier.iter().any(|(_, f)| !f.is_empty()))
+        .collect();
     if !failing.is_empty() {
         out.push_str("\n## Commands that failed\n\n");
         for s in failing {
-            for f in &s.failures {
-                out.push_str(&format!("- {}: {}\n", s.id, cell(f)));
+            // Every run of the step, the earlier ones by number.
+            let runs = s.earlier.len() + 1;
+            let all = s
+                .earlier
+                .iter()
+                .map(|(_, f)| f)
+                .chain(std::iter::once(&s.failures))
+                .enumerate();
+            for (i, failures) in all {
+                for f in failures {
+                    let which = if runs > 1 {
+                        format!(" (run {})", i + 1)
+                    } else {
+                        String::new()
+                    };
+                    out.push_str(&format!("- {}{which}: {}\n", s.id, cell(f)));
+                }
             }
         }
     }
@@ -361,6 +394,7 @@ mod tests {
                 shots: vec!["shots/001-echo-main.png".into()],
                 answer: Some(answer("fail")),
                 skipped_here: false,
+                earlier: Vec::new(),
             },
             StepLine {
                 id: "look".into(),
@@ -383,7 +417,18 @@ mod tests {
                 ..StepLine::default()
             },
         ];
+        let mut steps = steps;
+        steps[1].earlier = vec![((1, 2), vec!["window.close: not connected".into()])];
+        steps[1].checks = Some((2, 2));
         let text = summary("Smoke: windows", &[("Platform", "windows".into())], &steps);
+        assert!(
+            text.contains("| 2 | Look (look) | manual | pass | 2/2 (run 2; run 1: 1/2) |"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- look (run 1): window.close: not connected"),
+            "{text}"
+        );
         assert!(text.starts_with("# Smoke: windows\n"));
         assert!(text.contains("- **Platform:** windows"));
         assert!(text.contains(
