@@ -10,6 +10,7 @@
       "kind": "auto",
       "run": [
         { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
         { "method": "app.info", "expect": "\"profile\":\"[^\"]+\"" },
         { "method": "window.list", "expect": "\"label\":\"main\"" }
       ],
@@ -101,9 +102,10 @@
       "kind": "auto",
       "run": [
         { "method": "harness.restart" },
-        { "method": "app.info", "expect": "\"profile\":\"[^\"]+\"" }
+        { "method": "app.info", "expect": "\"profile\":\"[^\"]+\"" },
+        { "method": "ui.query", "params": { "selector": ".restore-dialog" }, "optional": true }
       ],
-      "verify": "Termpaper came back to the left of this window. If it offered to restore the last windows, say in the note what it offered and what you chose.",
+      "verify": "Termpaper came back to the left of this window. If it offers to restore the last windows, answer it as you like, and say in the note what it offered and what you chose.",
       "shots": { "windows": "main" },
       "record": ["state"]
     },

@@ -100,6 +100,21 @@ describe('the dev harness bridge', () => {
     await expect(answer(tabs, 'main', 'window.new', { shell: 'fish' }, out)).rejects.toThrow('no shell fish');
   });
 
+  it('tells what the page shows, and clicks the element named', async () => {
+    const { tabs, out } = fixture();
+    const root = document.createElement('div');
+    root.innerHTML = '<div class="dialog"><button class="b">New  Window</button><button class="b">Restore</button></div>';
+    const clicked: string[] = [];
+    root.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => clicked.push(b.textContent ?? '')));
+    expect(await answer(tabs, 'main', 'ui.query', { selector: '.b' }, out, root)).toEqual([
+      { tag: 'button', id: undefined, className: 'b', text: 'New Window', shown: false },
+      { tag: 'button', id: undefined, className: 'b', text: 'Restore', shown: false },
+    ]);
+    expect(await answer(tabs, 'main', 'ui.click', { selector: '.b', text: 'Restore' }, out, root)).toEqual({ clicked: 'Restore' });
+    expect(clicked).toEqual(['Restore']);
+    await expect(answer(tabs, 'main', 'ui.click', { selector: '.none' }, out, root)).rejects.toThrow('nothing matches .none');
+  });
+
   it('reads and sets a setting it has, and refuses one it has not', async () => {
     const { tabs, out } = fixture();
     expect(await answer(tabs, 'main', 'settings.get', {}, out)).toEqual({ fontSize: 14 });

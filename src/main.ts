@@ -120,6 +120,12 @@ async function main() {
   setMiniSplitOff(!!platform.noMiniSplit);
 
   const tabManager = new TabManager(root, tabBar);
+  // A development build's side of the dev harness (dev-harness/bridge.ts), before anything waits on the user
+  // (the restore prompt): a release build defines __DEV_HARNESS__ false, so its bundle has none of it.
+  if (__DEV_HARNESS__ && !launch.selfTest) {
+    const { startDevHarness } = await import('./dev-harness/bridge');
+    await startDevHarness(tabManager).catch((e) => log.warn('dev-harness', 'the bridge did not start:', e));
+  }
   // TERMPAPER_TRACE_FRAMES=1: a line a second of frame timings in termpaper.log while the window draws.
   if (platform.traceFrames) {
     startFrameTrace({
@@ -572,12 +578,6 @@ async function main() {
     const { installProbe, runAppSuite } = await import('./app-test/index');
     await installProbe(tabManager);
     if (win.label === 'main') runAppSuite(tabManager).catch((e) => log.error('self-test', 'the app suite failed:', e));
-  }
-  // A development build's side of the dev harness (dev-harness/bridge.ts): a release build defines
-  // __DEV_HARNESS__ false, so its bundle has none of it.
-  if (__DEV_HARNESS__ && !launch.selfTest) {
-    const { startDevHarness } = await import('./dev-harness/bridge');
-    startDevHarness(tabManager).catch((e) => log.warn('dev-harness', 'the bridge did not start:', e));
   }
   // TERMPAPER_REPRO_SPLIT_WHEEL=1: the split pane wheel-up, run by the app (repro-split-wheel.ts).
   if (platform.reproSplitWheel && win.label === 'main' && !appSuite) {

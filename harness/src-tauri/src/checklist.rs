@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The methods Termpaper answers.
-pub const TERMPAPER_METHODS: [&str; 17] = [
+pub const TERMPAPER_METHODS: [&str; 19] = [
     "app.info",
     "window.list",
     "window.capture",
@@ -18,6 +18,8 @@ pub const TERMPAPER_METHODS: [&str; 17] = [
     "log.read",
     "app.quit",
     "ui.state",
+    "ui.query",
+    "ui.click",
     "pane.text",
     "pane.send",
     "pane.run",

@@ -5,7 +5,7 @@
  *
  * src-tauri/src/dev_harness.rs sends this window's page the harness's requests for what only the page
  * knows (REQUEST_EVENT): its tabs and panes, a pane's text, input to a pane's shell, new tabs and
- * windows, and the settings. The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
+ * windows, the settings, and what the page shows (its elements by selector, and a click on one). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
  */
@@ -107,6 +107,29 @@ function state(tabs: Tabs, label: string) {
   };
 }
 
+/** The most elements ui.query tells, and the most of each one's text. */
+const QUERY_LIMIT = 50;
+const TEXT_LIMIT = 200;
+
+/** The page's elements `selector` matches: their tag, id, class, text and whether they show. */
+function query(root: ParentNode, selector: string) {
+  return [...root.querySelectorAll<HTMLElement>(selector)].slice(0, QUERY_LIMIT).map((e) => ({
+    tag: e.tagName.toLowerCase(),
+    id: e.id || undefined,
+    className: typeof e.className === 'string' && e.className ? e.className : undefined,
+    text: (e.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, TEXT_LIMIT),
+    shown: e.getClientRects().length > 0,
+  }));
+}
+
+/** Clicks the first element `selector` matches whose text has `text` (any, without it). */
+function click(root: ParentNode, selector: string, text: string | undefined) {
+  const target = [...root.querySelectorAll<HTMLElement>(selector)].find((e) => text === undefined || (e.textContent ?? '').includes(text));
+  if (!target) throw new Error(`nothing matches ${selector}${text === undefined ? '' : ` with "${text}"`}`);
+  target.click();
+  return { clicked: (target.textContent ?? '').trim().slice(0, TEXT_LIMIT) };
+}
+
 /** A pane's screen as shown: each viewport row, and the cursor. */
 function screen(leaf: ViewLeaf) {
   const t = leaf.terminal;
@@ -128,10 +151,14 @@ async function send(tabs: Tabs, params: Params, text: string, out: Outside) {
  * What a request asks of this page, answered; throws with what went wrong.
  * @internal Exported for its tests.
  */
-export async function answer(tabs: Tabs, label: string, method: string, params: Params, out: Outside = outside): Promise<unknown> {
+export async function answer(tabs: Tabs, label: string, method: string, params: Params, out: Outside = outside, root: ParentNode = document): Promise<unknown> {
   switch (method) {
     case 'ui.state':
       return state(tabs, label);
+    case 'ui.query':
+      return query(root, textOf(params, 'selector'));
+    case 'ui.click':
+      return click(root, textOf(params, 'selector'), typeof params.text === 'string' ? params.text : undefined);
     case 'pane.text': {
       const leaf = leafOf(tabs, params);
       return params.screen ? screen(leaf) : { text: bufferText(leaf.terminal) };
@@ -142,10 +169,17 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       // A command line, then Enter (a carriage return, as a key press sends).
       return send(tabs, params, `${textOf(params, 'command')}\r`, out);
     case 'pane.waitFor': {
-      const leaf = leafOf(tabs, params);
       const re = new RegExp(textOf(params, 'pattern'), typeof params.flags === 'string' ? params.flags : 'm');
       const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : WAIT_MS;
-      const found = await until(() => bufferText(leaf.terminal).match(re), `/${re.source}/ in the pane`, ms);
+      // The pane too may still be on its way (the window's first tab).
+      const text = () => {
+        try {
+          return bufferText(leafOf(tabs, params).terminal);
+        } catch {
+          return '';
+        }
+      };
+      const found = await until(() => text().match(re), `/${re.source}/ in the pane`, ms);
       return { match: found[0], groups: found.slice(1) };
     }
     case 'tab.new': {
