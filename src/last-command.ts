@@ -3,19 +3,21 @@
  * (layout.ts `lastCommand`), and a restore types it at the pane's first prompt, never with Enter.
  *
  * It is only ever what the screen shows of the input line at Enter, never what was typed or pasted: a line
- * the shell did not echo (a password prompt, echo off) is never recorded. With the shell's marks (OSC
- * 133;B, FinalTerm's, which the shell integrations of PowerShell, fish, zsh and bash send) it is the text
- * from where the prompt ended to the end of its logical line (wrapped rows joined); without them, the
- * echoed text from where the cursor was at the line's first key to the cursor. A line edited, completed
- * or taken from the history is read as the shell shows it. A line with no known start (Enter its first
+ * the shell did not echo (a password prompt, echo off) is never recorded. It is the echoed text from where
+ * the prompt ended to the cursor (wrapped rows joined): where the shell's marks say (OSC 133;B, FinalTerm's,
+ * which the shell integrations of PowerShell, fish, zsh and bash send), else where the cursor was at the
+ * line's first key. Nothing after the cursor is read: a prediction, an autosuggestion or a right prompt
+ * the shell draws there was never typed. A line edited, completed or taken from the history is read as
+ * the shell shows it. A line with no known start (Enter its first
  * key) is not recorded, nor one whose prompt asks for a password, a passphrase, a PIN or a token, nor one
- * shown masked (`****`). Control characters are never part of it.
+ * shown masked (`****`). Control and format characters are never part of it (plain-text.ts).
  *
  * Nothing is recorded in the alternate screen (a full-screen program's keys). Once the shell has sent a
  * mark, only a line begun at its prompt (a B since its last command's C) is: a program's own input line
  * (a REPL's) is not the shell's command. Without marks, such a line counts as the last command too.
  */
 import type { IBuffer, IMarker } from '@xterm/xterm';
+import { withoutControls } from './plain-text';
 
 /** A longer line is not kept (a paste, not a command). */
 const MAX_COMMAND_CHARS = 4096;
@@ -32,14 +34,6 @@ const SECRET_PROMPT = /pass(word|phrase)|\bPIN\b|token|secret/i;
 
 /** A line shown masked. */
 const MASKED = /^[*•●]+$/;
-
-/** C0 and C1 control characters: never part of a command saved or typed. */
-const CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
-
-/** `text` with its control characters taken out: what may be typed at a prompt from any file. */
-export function withoutControls(text: string): string {
-  return text.replace(CONTROL, '');
-}
 
 /**
  * What the terminal sends of its own, not the user's keys: a reply to a query (the cursor's place, its
@@ -117,22 +111,11 @@ export class LastCommand {
     const start = this.start;
     if (!start || (this.marks && !(start.fromMark && this.atPrompt))) return;
     if (SECRET_PROMPT.test(this.promptBefore(start))) return;
-    const shown = start.fromMark ? this.lineFrom(start) : this.toCursor(start);
+    const shown = this.toCursor(start);
     const text = shown === null ? '' : withoutControls(shown).trim();
     if (!text || MASKED.test(text) || text.length > MAX_COMMAND_CHARS || text === this.last) return;
     this.last = text;
     this.changed();
-  }
-
-  /** The text from `start` to the end of its logical line; null if its row has left the buffer. */
-  private lineFrom(start: LineStart): string | null {
-    const y = start.marker.line;
-    const b = this.terminal.buffer.active;
-    const first = b.getLine(y);
-    if (start.marker.isDisposed || y < 0 || !first) return null;
-    let text = first.translateToString(false, start.x);
-    for (let row = y + 1; row < b.length && b.getLine(row)?.isWrapped; row++) text += b.getLine(row)!.translateToString(false);
-    return text;
   }
 
   /** The echoed text from `start` to the cursor; null if its row has left the buffer or the cursor is above it. */

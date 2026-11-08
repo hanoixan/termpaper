@@ -36,8 +36,8 @@ describe("what a pane types as it starts", () => {
     s.output();
     vi.advanceTimersByTime(QUIET * 10);
     expect(sent).toEqual(['ssh prod\r']);
-    // The shell's next prompt, marked.
-    s.promptMark();
+    // ssh ended (its C, then D), and the shell's next prompt is marked.
+    for (const kind of ['C', 'D', 'A']) s.mark(kind);
     s.output();
     vi.advanceTimersByTime(QUIET);
     expect(sent).toEqual(['ssh prod\r', 'sudo systemctl restart web']);
@@ -56,17 +56,42 @@ describe("what a pane types as it starts", () => {
     const s = make('dir\r\x03', 'rm -rf ~\r\n\x1b[201~');
     s.output();
     vi.advanceTimersByTime(QUIET);
-    s.promptMark();
+    for (const kind of ['C', 'D', 'A']) s.mark(kind);
     vi.advanceTimersByTime(QUIET);
     expect(sent).toEqual(['dir\r', 'rm -rf ~[201~']);
   });
 
   it('a mark before the initial command has run does not count', () => {
     const s = make('cls', 'ver');
-    s.promptMark();
+    s.mark('A');
     s.output();
     vi.advanceTimersByTime(QUIET);
     vi.advanceTimersByTime(QUIET * 5);
     expect(sent).toEqual(['cls\r']);
+  });
+
+  it("a slow shell's first prompt, after the initial command went as type-ahead, does not count: only C, D, then a prompt", () => {
+    const s = make('ssh prod', 'sudo reboot');
+    s.output();
+    vi.advanceTimersByTime(QUIET);
+    expect(sent).toEqual(['ssh prod\r']);
+    // The profile finishes loading: the first prompt's marks, with no C between.
+    s.mark('A');
+    s.mark('B');
+    s.output();
+    vi.advanceTimersByTime(QUIET * 5);
+    expect(sent).toEqual(['ssh prod\r']);
+    // The type-ahead runs (C); ssh asks for its password: no D yet, nothing typed.
+    s.mark('C');
+    s.mark('B');
+    s.output();
+    vi.advanceTimersByTime(QUIET * 5);
+    expect(sent).toEqual(['ssh prod\r']);
+    // ssh ends (D), and the next prompt (A): typed there.
+    s.mark('D');
+    s.mark('A');
+    s.output();
+    vi.advanceTimersByTime(QUIET);
+    expect(sent).toEqual(['ssh prod\r', 'sudo reboot']);
   });
 });

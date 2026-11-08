@@ -40,6 +40,17 @@ pub struct SetSummary {
     pub windows: Vec<Vec<String>>,
 }
 
+/// Whether `name` is a set's name: as src/layout.ts `isValidPresetName` has it (letters, digits, spaces,
+/// `-` and `_`, a letter or digit first, at most 64, no space last). A file in the folder with another
+/// name is not listed, and Load... takes it as one from elsewhere (renamed by `name_of_file`).
+pub fn is_set_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= 64
+        && chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-'))
+        && !name.ends_with(' ')
+}
+
 /// `window-sets/<name>.json`, for a name that is a plain one (`config::is_safe_relative`).
 fn set_path(dir: &Path, name: &str) -> Result<PathBuf, ConfigError> {
     config::resolve_in(dir, &format!("{DIR}/{name}.json"))
@@ -133,6 +144,7 @@ fn titles(window: &Value) -> Vec<String> {
 pub fn list_in(dir: &Path) -> Vec<SetSummary> {
     config::json_names(&dir.join(DIR))
         .into_iter()
+        .filter(|name| is_set_name(name))
         .filter_map(|name| {
             let map = read_set(&set_path(dir, &name).ok()?).ok()??;
             let windows = map["windows"]
@@ -236,7 +248,10 @@ fn name_of_file(stem: &str) -> String {
         })
         .take(64)
         .collect();
-    let plain = plain.trim().trim_start_matches(['-', '_']).to_string();
+    let plain = plain
+        .trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
+        .trim_end()
+        .to_string();
     if plain.is_empty() {
         "window set".to_string()
     } else {
@@ -269,7 +284,7 @@ pub fn picked_in(dir: &Path, picked: &Path) -> Result<Picked, ConfigError> {
         .unwrap_or_default();
     let set =
         read_set(picked)?.ok_or_else(|| ConfigError::InvalidPath(picked.display().to_string()))?;
-    if picked.parent().is_some_and(|p| same(p, &folder)) && set_path(dir, &stem).is_ok() {
+    if picked.parent().is_some_and(|p| same(p, &folder)) && is_set_name(&stem) {
         return Ok(Picked::InFolder { name: stem });
     }
     Ok(Picked::Elsewhere {
@@ -456,32 +471,125 @@ impl Members {
     /// The windows open (`labels`, the app's windows now), and those given a set before they were made
     /// that are still to come, with their sets and tabs.
     pub fn open(&self, labels: &[String], now: Instant) -> Vec<OpenWindow> {
-        let all = crate::session::lock(&self.0);
-        let mut out: Vec<OpenWindow> = labels
-            .iter()
-            .map(|label| {
-                let entry = all.get(label);
-                OpenWindow {
-                    label: label.clone(),
-                    set: entry.and_then(|e| e.set.clone()),
-                    titles: entry.map(|e| e.titles.clone()).unwrap_or_default(),
-                }
-            })
-            .collect();
-        for (label, entry) in all.iter() {
-            let coming = entry
-                .assigned
-                .is_some_and(|at| now.duration_since(at) < PENDING_FOR);
-            if entry.set.is_some() && coming && !labels.contains(label) {
-                out.push(OpenWindow {
-                    label: label.clone(),
-                    set: entry.set.clone(),
-                    titles: entry.titles.clone(),
-                });
-            }
-        }
-        out
+        open_in(&crate::session::lock(&self.0), labels, now)
     }
+
+    /// Loading set `name` (its windows' ids, `members`): under one lock, so two loads at once never open
+    /// a window twice, each member is either open (or still opening: its label, to focus) or given a
+    /// window now, before it is made. `here` (the window loading it at start) takes the first of those;
+    /// the others get new labels, for the caller to open.
+    pub fn claim(
+        &self,
+        name: &str,
+        members: &[String],
+        here: Option<&str>,
+        labels: &[String],
+        now: Instant,
+    ) -> Claim {
+        let mut all = crate::session::lock(&self.0);
+        let open = open_in(&all, labels, now);
+        let mut claim = Claim::default();
+        for (i, member) in members.iter().enumerate() {
+            let found = open.iter().find(|w| {
+                w.set
+                    .as_ref()
+                    .is_some_and(|s| s.name == name && &s.member == member)
+            });
+            if let Some(w) = found {
+                claim.focus.push(w.label.clone());
+                continue;
+            }
+            let label = match here {
+                Some(here) if claim.here.is_none() => {
+                    claim.here = Some(member.clone());
+                    here.to_string()
+                }
+                _ => {
+                    let label = format!(
+                        "termpaper-set-{}-{i}",
+                        &uuid::Uuid::new_v4().simple().to_string()[..12]
+                    );
+                    claim.open.push(Opening {
+                        member: member.clone(),
+                        label: label.clone(),
+                    });
+                    label
+                }
+            };
+            let entry = all.entry(label).or_default();
+            entry.set = Some(Membership {
+                name: name.to_string(),
+                member: member.clone(),
+            });
+            entry.assigned = Some(now);
+        }
+        claim
+    }
+}
+
+/// The windows open, and those still to come (`Members::open`), from the register as it is.
+fn open_in(all: &HashMap<String, WindowEntry>, labels: &[String], now: Instant) -> Vec<OpenWindow> {
+    let mut out: Vec<OpenWindow> = labels
+        .iter()
+        .map(|label| {
+            let entry = all.get(label);
+            OpenWindow {
+                label: label.clone(),
+                set: entry.and_then(|e| e.set.clone()),
+                titles: entry.map(|e| e.titles.clone()).unwrap_or_default(),
+            }
+        })
+        .collect();
+    for (label, entry) in all.iter() {
+        let coming = entry
+            .assigned
+            .is_some_and(|at| now.duration_since(at) < PENDING_FOR);
+        if entry.set.is_some() && coming && !labels.contains(label) {
+            out.push(OpenWindow {
+                label: label.clone(),
+                set: entry.set.clone(),
+                titles: entry.titles.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// What loading a set does (`Members::claim`): the windows to focus, the member built in the loading
+/// window, and the windows to open, each with the label it was given.
+#[derive(Debug, Default, Serialize, PartialEq)]
+pub struct Claim {
+    pub focus: Vec<String>,
+    pub here: Option<String>,
+    pub open: Vec<Opening>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Opening {
+    pub member: String,
+    pub label: String,
+}
+
+/// Loading set `name` (`Members::claim`), from the window that calls it (`here`: it takes a member).
+#[tauri::command]
+pub fn window_sets_claim(
+    app: tauri::AppHandle,
+    members: tauri::State<Members>,
+    window: tauri::WebviewWindow,
+    name: String,
+    ids: Vec<String>,
+    here: bool,
+) -> Claim {
+    use tauri::Manager;
+    let labels: Vec<String> = app.webview_windows().into_keys().collect();
+    let caller = window.label().to_string();
+    members.claim(
+        &name,
+        &ids,
+        here.then_some(caller.as_str()),
+        &labels,
+        Instant::now(),
+    )
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -671,6 +779,49 @@ mod tests {
         assert!(!put_window_in(&dir, "s", serde_json::json!({ "member": "a" })).unwrap());
         assert!(!set_path(&dir, "s").unwrap().exists());
         delete_in(&dir, "s").unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn loading_a_set_claims_its_windows_under_one_lock_so_two_loads_at_once_open_each_once() {
+        let members = Members::default();
+        let now = Instant::now();
+        let ids = vec!["m1".to_string(), "m2".to_string()];
+        let first = members.claim("dev", &ids, Some("main"), &["main".into()], now);
+        assert_eq!(first.focus, Vec::<String>::new());
+        assert_eq!(first.here.as_deref(), Some("m1"));
+        assert_eq!(first.open.len(), 1);
+        assert_eq!(first.open[0].member, "m2");
+        // A second load at once, from another window: m1 is the main window's, m2's is still to come.
+        let second = members.claim(
+            "dev",
+            &ids,
+            Some("other"),
+            &["main".into(), "other".into()],
+            now,
+        );
+        assert_eq!(second.here, None);
+        assert!(second.open.is_empty());
+        assert_eq!(
+            second.focus,
+            vec!["main".to_string(), first.open[0].label.clone()]
+        );
+    }
+
+    #[test]
+    fn only_set_names_are_listed_and_taken_as_the_folders() {
+        for ok in ["casement 3", "dev-2", "A_b"] {
+            assert!(is_set_name(ok), "{ok}");
+        }
+        for bad in ["work.v2", "-dev", " x", "x ", "", &"x".repeat(65)] {
+            assert!(!is_set_name(bad), "{bad}");
+        }
+        let dir = scratch();
+        fs::create_dir_all(dir.join(DIR)).unwrap();
+        fs::write(dir.join(DIR).join("work.v2.json"), r#"{"windows":[]}"#).unwrap();
+        assert!(list_in(&dir).is_empty());
+        let picked = picked_in(&dir, &dir.join(DIR).join("work.v2.json")).unwrap();
+        assert!(matches!(picked, Picked::Elsewhere { stem, .. } if stem == "work-v2"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

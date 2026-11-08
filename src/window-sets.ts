@@ -14,7 +14,7 @@
  */
 import { emit } from '@tauri-apps/api/event';
 import { invoke } from './invoke';
-import { isValidPresetName, parseScrollback, parseWindowLayout, WINDOW_KEYS } from './layout';
+import { isLaterVersion, isValidPresetName, parseScrollback, parseWindowLayout } from './layout';
 import type { WindowLayout } from './layout';
 import { log } from './log';
 
@@ -80,37 +80,32 @@ const isSetName = (v: unknown): v is string => typeof v === 'string' && isValidP
 /** A window's id in its set. */
 const isMember = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
 
-/** A window's membership as saved, or null: both a set's name and an id, and nothing else. */
+/** A window's membership as saved, or null: both a set's name and an id (other keys ignored). */
 export function parseMembership(raw: unknown): SetMembership | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
-  if (!Object.keys(r).every((k) => k === 'name' || k === 'member')) return null;
   return isSetName(r.name) && isMember(r.member) ? { name: r.name, member: r.member } : null;
 }
 
-const SET_KEYS = new Set(['version', 'name', 'autoUpdate', 'lastLoaded', 'windows']);
-const SET_WINDOW_KEYS = new Set(['member', 'layout', 'scrollback']);
-/** A set holds at most this many windows. */
-const MAX_SET_WINDOWS = 64;
+/** A set holds at most this many windows: the rest of a bigger one are not read. */
+const MAX_SET_WINDOWS = 256;
 
 /**
- * A set's file as read, strictly (it may come from elsewhere: Load...), or null if it is not a set's:
- * only the keys of a set (version 1), each of its type. A window with a key it should not have, no id,
- * no usable tab, or the id of one before it is left out; its layout is read as layout.ts reads any
- * (control characters out of its commands), its history as `parseScrollback` reads it.
+ * A set's file as read (it may come from elsewhere: Load..., or a later build), or null if it is not a
+ * set's or is of a later version: only the keys this code knows are read, the rest ignored. A window
+ * with no id, no usable tab, or the id of one before it is left out; its layout is read as layout.ts
+ * reads any (no control or format character in its commands), its history as `parseScrollback` reads it.
  * @internal Exported for its tests.
  */
 export function parseWindowSet(raw: unknown): WindowSetFile | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || isLaterVersion(raw)) return null;
   const r = raw as Record<string, unknown>;
-  if (!Object.keys(r).every((k) => SET_KEYS.has(k)) || !Array.isArray(r.windows) || r.windows.length > MAX_SET_WINDOWS) return null;
-  if ((r.version !== undefined && r.version !== 1) || (r.name !== undefined && typeof r.name !== 'string')
-    || (r.autoUpdate !== undefined && typeof r.autoUpdate !== 'boolean') || (r.lastLoaded !== undefined && typeof r.lastLoaded !== 'number')) return null;
+  if (!Array.isArray(r.windows)) return null;
   const windows: SetWindow[] = [];
-  for (const w of r.windows) {
-    if (!w || typeof w !== 'object' || Array.isArray(w) || !Object.keys(w).every((k) => SET_WINDOW_KEYS.has(k))) continue;
+  for (const w of r.windows.slice(0, MAX_SET_WINDOWS)) {
+    if (!w || typeof w !== 'object' || Array.isArray(w)) continue;
     const { member, layout: rawLayout, scrollback } = w as Record<string, unknown>;
-    const layout = parseWindowLayout(rawLayout, WINDOW_KEYS.layout);
+    const layout = parseWindowLayout(rawLayout);
     if (!isMember(member) || !layout || windows.some((x) => x.member === member)) continue;
     windows.push({ member, layout: { ...layout, id: member }, scrollback: parseScrollback(scrollback) });
   }
@@ -123,22 +118,6 @@ export interface OpenWindow {
   set: SetMembership | null;
   /** Its tabs' labels, in tab-bar order. */
   titles: string[];
-}
-
-/**
- * Loading a set: the labels of its windows open now (`open`), to focus, and its windows to restore, in
- * the set's order (those not open: closed or deleted since it was saved).
- */
-export function planLoad(set: Pick<WindowSetFile, 'name' | 'windows'>, open: OpenWindow[]): { focus: string[]; restore: SetWindow[] } {
-  const openHere = new Map(open.filter((w) => w.set?.name === set.name).map((w) => [w.set!.member, w.label]));
-  const focus: string[] = [];
-  const restore: SetWindow[] = [];
-  for (const w of set.windows) {
-    const label = openHere.get(w.member);
-    if (label) focus.push(label);
-    else restore.push(w);
-  }
-  return { focus, restore };
 }
 
 /**
@@ -175,15 +154,21 @@ export async function listWindowSets(): Promise<SetSummary[]> {
   return byLastLoaded(sets);
 }
 
+/**
+ * Set `name`'s file as read; null if there is none (deleted). One that cannot be read (it does not parse,
+ * or is of a later version) throws: it is kept as it is, and its windows keep their membership.
+ */
 export async function readWindowSet(name: string): Promise<WindowSetFile | null> {
   const raw = await invoke<string | null>('read_config', { path: setPath(name) });
   if (raw === null) return null;
+  let set: WindowSetFile | null = null;
   try {
-    return parseWindowSet(JSON.parse(raw));
+    set = parseWindowSet(JSON.parse(raw));
   } catch (e) {
-    log.warn('window-set', `the window set ${name} does not parse:`, e instanceof Error ? e.name : 'Error');
-    return null;
+    throw new Error(`the window set ${name} does not parse (${e instanceof Error ? e.name : 'Error'})`);
   }
+  if (!set) throw new Error(`the window set ${name} cannot be read (not a set, or of a later version)`);
+  return set;
 }
 
 export function createWindowSet(name: string): Promise<void> {
@@ -256,6 +241,24 @@ export async function openWindows(): Promise<OpenWindow[]> {
 /** Window `label`'s set in the register (null: a free window), before it is made or by itself. */
 export function assignSet(label: string, set: SetMembership | null): Promise<void> {
   return invoke<void>('window_sets_assign', { label, name: set?.name ?? null, member: set?.member ?? null });
+}
+
+/** What loading a set does (window_sets.rs `Members::claim`). */
+interface SetClaim {
+  /** Its windows open now, or still opening: to focus. */
+  focus: string[];
+  /** The member the loading window builds (with `here`), or null. */
+  here: string | null;
+  /** Its windows to open, each with the label the app gave it (in the register already). */
+  open: { member: string; label: string }[];
+}
+
+/**
+ * Loading set `name`: the app checks which of its windows (`ids`) are open and gives the others windows,
+ * under one lock, so two loads at once never open one twice. With `here`, the calling window takes one.
+ */
+export function claimSet(name: string, ids: string[], here: boolean): Promise<SetClaim> {
+  return invoke<SetClaim>('window_sets_claim', { name, ids, here });
 }
 
 /** This window's tabs in the register, as New lists them. */

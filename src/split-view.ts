@@ -441,14 +441,14 @@ export class SplitViewTree {
     const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null);
 
     // The pane's initial command, then, for a restore, its last command without Enter, each at a prompt
-    // (startup-input.ts): the last command after the initial one only at the prompt the shell marks.
+    // (startup-input.ts): the last command after the initial one only at the next prompt the shell marks.
     const startInput = new StartupInput((data) => send(data), {
       initial: opts.runCommand ? opts.command ?? null : null,
       typed: opts.typeLastCommand && !opts.failed ? opts.lastCommand ?? null : null,
       quietMs: INITIAL_COMMAND_QUIET_MS,
     }, () => lastCommand.typedAtPrompt());
     const promptMarks = terminal.parser.registerOscHandler(133, (data) => {
-      if (data.startsWith('A') || data.startsWith('B')) startInput.promptMark();
+      startInput.mark(data.charAt(0));
       return false;
     });
 

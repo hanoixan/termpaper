@@ -54,6 +54,20 @@ use tauri::{Emitter, Manager};
 
 pub(crate) struct LaunchArgs(pub(crate) Args);
 
+/// The first window's launch window is up: a window opened meanwhile (a second launch's) saves nothing
+/// until a choice is made in it, so it never becomes the last state in the launch window's stead.
+static LAUNCH_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the launch window is up; `pending` sets it (the first window, as it shows it and as it closes).
+#[tauri::command]
+fn launch_pending(pending: Option<bool>) -> bool {
+    use std::sync::atomic::Ordering;
+    if let Some(on) = pending {
+        LAUNCH_PENDING.store(on, Ordering::SeqCst);
+    }
+    LAUNCH_PENDING.load(Ordering::SeqCst)
+}
+
 /// The background image's file, picked in the system's dialog (`file_dialog`); None for a cancel.
 #[tauri::command]
 async fn pick_image_file(
@@ -1325,6 +1339,7 @@ fn app_commands() -> (
         pick_image_file,
         read_image_base64,
         get_launch_args,
+        launch_pending,
         finish_self_test,
         audio::window_audio_state,
         audio::set_window_muted,
@@ -1336,6 +1351,7 @@ fn app_commands() -> (
         config::write_config,
         config::delete_config,
         config::list_config,
+        config::set_aside_config,
         window_sets::window_sets_list,
         window_sets::window_set_create,
         window_sets::window_set_put_window,
@@ -1346,6 +1362,7 @@ fn app_commands() -> (
         window_sets::window_sets_assign,
         window_sets::window_sets_titles,
         window_sets::window_sets_open,
+        window_sets::window_sets_claim,
         frontend_log::log,
     ]
 }

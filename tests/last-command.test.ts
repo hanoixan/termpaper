@@ -160,4 +160,39 @@ describe("a pane's last command", () => {
     const term = new Terminal({ cols: 40, rows: 6, allowProposedApi: true });
     expect(new LastCommand(term as never, 'ls -la').command).toBe('ls -la');
   });
+
+  it("ends at the cursor: PSReadLine's prediction after it was never typed", async () => {
+    const { term, last } = await pane('');
+    await write(term, '\x1b]133;A\x07PS C:\\> \x1b]133;B\x07');
+    for (const k of 'git c') {
+      last.input(k);
+      // The shell echoes the key, then draws its prediction (dim, italic) after the cursor, and steps back.
+      await write(term, `${k}\x1b[97;2;3mheckout release\x1b[0m\x1b[15D`);
+    }
+    last.input('\r');
+    expect(last.command).toBe('git c');
+  });
+
+  it("ends at the cursor: a fish autosuggestion and a right prompt are left out", async () => {
+    const { term, last } = await pane('~> ', 60);
+    for (const k of 'ls') {
+      last.input(k);
+      await write(term, k);
+    }
+    // fish's suggestion, and a right prompt at the row's end, both drawn after the cursor.
+    await write(term, '\x1b[90m -la\x1b[0m\x1b[4D\x1b7\x1b[50G~/proj 10:32\x1b8');
+    last.input('\r');
+    expect(last.command).toBe('ls');
+  });
+
+  it("with the shell's marks, is the prompt's end to the cursor, a right prompt left out", async () => {
+    const { term, last } = await pane('');
+    await write(term, '\x1b]133;A\x07% \x1b]133;B\x07\x1b7\x1b[30G~/proj\x1b8');
+    for (const k of 'make') {
+      last.input(k);
+      await write(term, k);
+    }
+    last.input('\r');
+    expect(last.command).toBe('make');
+  });
 });

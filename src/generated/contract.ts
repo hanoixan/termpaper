@@ -69,6 +69,7 @@ export const APP_COMMANDS = [
   'pick_image_file',
   'read_image_base64',
   'get_launch_args',
+  'launch_pending',
   'finish_self_test',
   'window_audio_state',
   'set_window_muted',
@@ -80,6 +81,7 @@ export const APP_COMMANDS = [
   'write_config',
   'delete_config',
   'list_config',
+  'set_aside_config',
   'window_sets_list',
   'window_set_create',
   'window_set_put_window',
@@ -90,6 +92,7 @@ export const APP_COMMANDS = [
   'window_sets_assign',
   'window_sets_titles',
   'window_sets_open',
+  'window_sets_claim',
   'log',
 ] as const;
 export type AppCommand = (typeof APP_COMMANDS)[number];

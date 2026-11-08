@@ -27,13 +27,13 @@ import { invoke } from './invoke';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow, availableMonitors, LogicalPosition } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { asPreset, closedAt, isValidPresetName, keptAtStart, lastActive, parseScrollback, parseTemplate, runIdOf, parseWindowLayout, stableStringify, WINDOW_KEYS, withFreshIds } from './layout';
+import { asPreset, closedAt, isValidPresetName, keptAtStart, lastActive, parseScrollback, parseTemplate, runIdOf, parseWindowLayout, stableStringify, withFreshIds } from './layout';
 import type { TabLayout, WindowBounds, WindowLayout } from './layout';
 import type { TabManager } from './tab-manager';
 import { log, errorKind, LogThrottle, warnWith } from './log';
 import { setWindowSize, windowSize } from './window-options';
 import {
-  assignSet, markLoaded, openWindows, parseMembership, planLoad, putSetWindow, readWindowSet, reportTitles, setWindowFromLastState,
+  assignSet, claimSet, markLoaded, parseMembership, putSetWindow, readWindowSet, reportTitles, setWindowFromLastState,
 } from './window-sets';
 import type { SetMembership, SetWindow, WindowSetFile } from './window-sets';
 
@@ -115,9 +115,12 @@ async function applyBounds(b: WindowBounds | null): Promise<void> {
  * window is given its set in the app's register first (`assignSet`), so a set loaded meanwhile counts it
  * as open while its page loads.
  */
-async function openWindowAt(query: Record<string, string>, bounds: WindowBounds | null, i = 0, set: SetMembership | null = null): Promise<void> {
-  const label = `termpaper-${Date.now()}-${i}`;
-  if (set) await assignSet(label, set).catch(warnWith('window-set', 'Could not register a window\'s set:'));
+async function openWindowAt(
+  query: Record<string, string>, bounds: WindowBounds | null, i = 0, set: SetMembership | null = null, given: string | null = null,
+): Promise<void> {
+  // A label the app gave it (a set's window, claimed: in the register already), or one of its own.
+  const label = given ?? `termpaper-${Date.now()}-${i}`;
+  if (set && !given) await assignSet(label, set).catch(warnWith('window-set', 'Could not register a window\'s set:'));
   new WebviewWindow(label, newWindowOptions({
     url: `index.html?${new URLSearchParams(query)}`,
     title: 'Termpaper',
@@ -145,7 +148,7 @@ interface LastState {
 }
 
 /** The window sets read while saved windows are judged, each once, by name. */
-type SetsRead = Map<string, Promise<WindowSetFile | null>>;
+type SetsRead = Map<string, Promise<WindowSetFile | null | 'unreadable'>>;
 
 /** At most one write of a window to its set's file this often, while Auto-update is on. */
 const SET_WRITE_MS = 5000;
@@ -373,16 +376,19 @@ export class WindowSession {
 
   /**
    * A saved window's layout as it comes back: a set window's from its set, with its own history and last
-   * commands (`setWindowFromLastState`); its own, a free window's, if its set or its place in it is gone.
+   * commands (`setWindowFromLastState`); its own, a free window's, if its set or its place in it is gone;
+   * its own, still in its set, if the set's file cannot be read (it does not parse, or a later build's).
    */
   private static async asItComesBack(raw: unknown, layout: WindowLayout, sets: SetsRead): Promise<Omit<LastStateWindow, 'activeAt'>> {
     const set = parseMembership(raw && typeof raw === 'object' ? (raw as Record<string, unknown>).set : null);
     if (!set) return { layout, set: null, autoUpdate: false };
-    if (!sets.has(set.name)) sets.set(set.name, readWindowSet(set.name).catch((e) => {
-      log.warn('window-set', 'Could not read a window set:', e);
-      return null;
+    if (!sets.has(set.name)) sets.set(set.name, readWindowSet(set.name).catch((e): 'unreadable' => {
+      log.warn('window-set', 'Could not read a window set; its windows stay in it:', e);
+      return 'unreadable';
     }));
     const file = await sets.get(set.name)!;
+    // A set that cannot be read keeps its window (as saved), never its membership's loss.
+    if (file === 'unreadable') return { layout, set, autoUpdate: false };
     const entry = file?.windows.find((w) => w.member === set.member);
     if (!file || !entry) return { layout, set: null, autoUpdate: false };
     return { layout: setWindowFromLastState(entry, layout), set, autoUpdate: file.autoUpdate };
@@ -391,7 +397,7 @@ export class WindowSession {
   /** Rebuild this window from its saved files. False if there is nothing usable. */
   async restoreOwn(id: string): Promise<boolean> {
     const raw = await readJson(layoutPath(id));
-    const saved = parseWindowLayout(raw, WINDOW_KEYS.session);
+    const saved = parseWindowLayout(raw);
     if (!saved) return false;
     const back = await WindowSession.asItComesBack(raw, saved, new Map());
     // In the register before its tabs are built: a set loaded meanwhile counts it as open.
@@ -436,9 +442,10 @@ export class WindowSession {
         continue;
       }
       const raw = await readJson(layoutPath(name));
-      const layout = parseWindowLayout(raw, WINDOW_KEYS.session);
+      const layout = parseWindowLayout(raw);
       if (!layout || layout.id !== name) {
-        drop.push(layoutPath(name), scrollbackPath(name));
+        // Never deleted: a later build's, or one damaged, is set aside, out of the last state.
+        await WindowSession.setAside(name);
         continue;
       }
       saved.push({ raw, layout, activeAt: lastActive(raw), runId: runIdOf(raw), closedAt: closedAt(raw) });
@@ -457,6 +464,17 @@ export class WindowSession {
       windows.push({ ...back, activeAt: w.activeAt });
     }
     return { windows, drop };
+  }
+
+  /** A session file that cannot be read (and its history), set aside under `.unreadable`, and logged. */
+  private static async setAside(name: string): Promise<void> {
+    for (const path of [layoutPath(name), scrollbackPath(name)]) {
+      const aside = await invoke<string | null>('set_aside_config', { path }).catch((e) => {
+        log.warn('session', `${path} cannot be read, nor set aside:`, e);
+        return null;
+      });
+      if (aside) log.warn('session', `${path} cannot be read (damaged, or a later build's); it is kept as ${aside}`);
+    }
   }
 
   /** Deletes session files (`LastState.drop`). */
@@ -504,31 +522,33 @@ export class WindowSession {
    * built from it.
    */
   async loadSet(name: string, here: boolean): Promise<boolean> {
-    const file = await readWindowSet(name);
-    if (!file) {
-      log.warn('window-set', 'A window set to load could not be read.');
-      return false;
-    }
+    const file = await readWindowSet(name).catch((e) => {
+      log.warn('window-set', 'A window set to load could not be read:', e);
+      return null;
+    });
+    if (!file) return false;
     await markLoaded(name).catch(warnWith('window-set', 'Could not stamp a window set as loaded:'));
-    const { focus, restore } = planLoad(file, await openWindows());
-    for (const label of focus) focusWindow(label).catch(warnWith('window-set', 'Could not focus a window:'));
-    const [first, ...rest] = here ? restore : [null, ...restore];
-    // Each window to open is in the register before anything is built: a second load at once sees them.
-    if (first) await assignSet(getCurrentWindow().label, { name, member: first.member }).catch(warnWith('window-set', 'Could not register this window\'s set:'));
-    const opening = rest.filter((w): w is SetWindow => w !== null);
+    // Which windows are open, and the others given windows, at once in the app (no load at the same
+    // time from another window opens one twice).
+    const claim = await claimSet(name, file.windows.map((w) => w.member), here);
+    for (const label of claim.focus) focusWindow(label).catch(warnWith('window-set', 'Could not focus a window:'));
+    const entry = (member: string) => file.windows.find((w) => w.member === member)!;
     let built = false;
     try {
-      await Promise.all(opening.map((w, i) => openWindowAt({ set: name, member: w.member }, w.layout.bounds, i, { name, member: w.member })));
-      if (first) built = await this.buildFromSet(name, file.autoUpdate, first);
+      await Promise.all(claim.open.map(({ member, label }, i) => openWindowAt({ set: name, member }, entry(member).layout.bounds, i, { name, member }, label)));
+      if (claim.here) built = await this.buildFromSet(name, file.autoUpdate, entry(claim.here));
     } finally {
-      if (first && !built) this.adoptSet(this.set, this.autoUpdate);
+      if (claim.here && !built) this.adoptSet(this.set, this.autoUpdate);
     }
     return built;
   }
 
   /** This (new) window built as window `member` of set `name` (a window opened by `loadSet`). False if it can't be. */
   async restoreSetWindow(name: string, member: string): Promise<boolean> {
-    const file = await readWindowSet(name);
+    const file = await readWindowSet(name).catch((e) => {
+      log.warn('window-set', 'A window set to load could not be read:', e);
+      return null;
+    });
     const entry = file?.windows.find((w) => w.member === member);
     if (!file || !entry) {
       this.adoptSet(null, false);
@@ -598,7 +618,7 @@ export async function openPresetWindow(name: string): Promise<void> {
 
 /** Build this (new) window's tabs from a preset, with fresh pane ids. False if it can't be read. */
 export async function restorePreset(name: string, tabs: TabManager): Promise<boolean> {
-  const layout = parseWindowLayout(await readJson(presetPath(name)), WINDOW_KEYS.preset);
+  const layout = parseWindowLayout(await readJson(presetPath(name)));
   if (!layout) return false;
   await tabs.restoreTabs(withFreshIds(layout.tabs, () => crypto.randomUUID()), layout.activeTab, {}, true);
   return true;

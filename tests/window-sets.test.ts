@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { byLastLoaded, defaultSetName, parseMembership, parseWindowSet, planLoad, setWindowFromLastState, WINDOW_SYNONYMS } from '../src/window-sets';
+import { byLastLoaded, defaultSetName, parseMembership, parseWindowSet, setWindowFromLastState, WINDOW_SYNONYMS } from '../src/window-sets';
 import type { WindowLayout } from '../src/layout';
 
 const pane = (id: string, lastCommand?: string) => ({ type: 'pane' as const, id, shell: null, startCwd: null, cwd: null, command: null, ...(lastCommand ? { lastCommand } : {}) });
@@ -46,13 +46,12 @@ describe("a window set's file", () => {
     expect(set.windows[0]!.scrollback).toEqual({ p1: 'history' });
   });
 
-  it('is read strictly: a key it should not have, another version, or a window with one, is not used', () => {
+  it("ignores keys it does not know (a later build's), and is not read when of a later version", () => {
     const ok = { version: 1, name: 'dev', windows: [{ member: 'm1', layout: layout('m1', 'p1') }] };
     expect(parseWindowSet(ok)!.windows).toHaveLength(1);
-    expect(parseWindowSet({ ...ok, run: 'calc.exe' })).toBeNull();
+    expect(parseWindowSet({ ...ok, run: 'calc.exe' })!.windows).toHaveLength(1);
+    expect(parseWindowSet({ ...ok, windows: [{ member: 'm1', layout: layout('m1', 'p1'), onLoad: 'x' }] })!.windows).toHaveLength(1);
     expect(parseWindowSet({ ...ok, version: 2 })).toBeNull();
-    expect(parseWindowSet({ ...ok, autoUpdate: 'yes' })).toBeNull();
-    expect(parseWindowSet({ ...ok, windows: [{ member: 'm1', layout: layout('m1', 'p1'), onLoad: 'x' }] })!.windows).toEqual([]);
     expect(parseWindowSet({ ...ok, windows: [{ member: 'm 1/..', layout: layout('m1', 'p1') }] })!.windows).toEqual([]);
   });
 
@@ -74,25 +73,6 @@ describe("a window set's file", () => {
     expect(parseMembership({ name: 'dev' })).toBeNull();
     expect(parseMembership({ name: '', member: 'm1' })).toBeNull();
     expect(parseMembership('dev')).toBeNull();
-  });
-});
-
-describe('loading a window set', () => {
-  const set = parseWindowSet({ name: 'dev', windows: ['m1', 'm2', 'm3'].map((m) => ({ member: m, layout: layout(m, `p-${m}`) })) })!;
-
-  it('focuses its windows open now, and restores the others (closed or deleted since) in its order', () => {
-    const plan = planLoad(set, [
-      { label: 'main', set: null, titles: [] },
-      { label: 'w2', set: { name: 'dev', member: 'm2' }, titles: [] },
-      { label: 'w3', set: { name: 'other', member: 'm3' }, titles: [] },
-    ]);
-    expect(plan.focus).toEqual(['w2']);
-    expect(plan.restore.map((w) => w.member)).toEqual(['m1', 'm3']);
-  });
-
-  it('a second time, with all its windows open, opens none', () => {
-    const open = set.windows.map((w, i) => ({ label: `w${i}`, set: { name: 'dev', member: w.member }, titles: [] }));
-    expect(planLoad(set, open)).toEqual({ focus: ['w0', 'w1', 'w2'], restore: [] });
   });
 });
 

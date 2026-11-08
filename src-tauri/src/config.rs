@@ -278,6 +278,42 @@ pub fn sweep_temporary_files(dir: &Path) -> usize {
     swept
 }
 
+/// Sets a saved file that cannot be read aside, never deleting it: `<path>.unreadable` (`-2`, `-3`... if
+/// that is taken), out of its folder's listing (`json_names`), for a later build or by hand. Its new
+/// name; None if there was no file.
+fn set_aside_in(dir: &Path, rel: &str) -> Result<Option<String>, ConfigError> {
+    let from = resolve_in(dir, rel)?;
+    if !from.exists() {
+        return Ok(None);
+    }
+    for n in 1..100 {
+        let name = if n == 1 {
+            format!("{rel}.unreadable")
+        } else {
+            format!("{rel}.unreadable-{n}")
+        };
+        let to = dir.join(&name);
+        if to.exists() {
+            continue;
+        }
+        rename_retrying(&from, &to)?;
+        return Ok(Some(name));
+    }
+    Err(ConfigError::Io(std::io::Error::from(
+        std::io::ErrorKind::AlreadyExists,
+    )))
+}
+
+/// Sets a saved file aside (`set_aside_in`): its new name, or null if there was none.
+#[tauri::command]
+pub async fn set_aside_config(
+    app_handle: tauri::AppHandle,
+    path: String,
+) -> Result<Option<String>, String> {
+    let dir = data_dir(&app_handle)?;
+    off_main_thread(move || set_aside_in(&dir, &path)).await
+}
+
 /// The file's contents, or None if it does not exist.
 #[tauri::command]
 pub async fn read_config(
@@ -414,6 +450,31 @@ mod tests {
         ] {
             assert!(!is_safe_relative(bad), "{bad:?} should be refused");
         }
+    }
+
+    #[test]
+    fn a_file_set_aside_is_kept_under_a_name_its_folder_does_not_list() {
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-aside-test-{}", uuid::Uuid::new_v4()));
+        write_in(&dir, "session/w1.json", "{\"version\":2}").unwrap();
+        write_in(&dir, "session/w2.json", "{}").unwrap();
+        assert_eq!(
+            set_aside_in(&dir, "session/w1.json").unwrap().as_deref(),
+            Some("session/w1.json.unreadable")
+        );
+        write_in(&dir, "session/w1.json", "x").unwrap();
+        assert_eq!(
+            set_aside_in(&dir, "session/w1.json").unwrap().as_deref(),
+            Some("session/w1.json.unreadable-2")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("session/w1.json.unreadable")).unwrap(),
+            "{\"version\":2}"
+        );
+        assert_eq!(json_names(&dir.join("session")), vec!["w2".to_string()]);
+        assert_eq!(set_aside_in(&dir, "session/gone.json").unwrap(), None);
+        assert!(set_aside_in(&dir, "../x.json").is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

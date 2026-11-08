@@ -6,11 +6,19 @@ const invoke = vi.fn(async (cmd: string, args?: { path?: string; dir?: string; n
   if (cmd === 'window_is_maximized') return false;
   if (cmd === 'list_config') {
     const dir = `${args!.dir}/`;
-    return Object.keys(files).filter((p) => p.startsWith(dir)).map((p) => p.slice(dir.length).replace(/\.json$/, ''));
+    return Object.keys(files).filter((p) => p.startsWith(dir) && p.endsWith('.json')).map((p) => p.slice(dir.length).replace(/\.json$/, ''));
   }
   if (cmd === 'read_config') return files[args!.path!] ?? null;
   if (cmd === 'delete_config') delete files[args!.path!];
   if (cmd === 'window_set_fields') return true;
+  if (cmd === 'set_aside_config') {
+    // As config.rs's: renamed, out of the folder's listing, never deleted.
+    const path = args!.path!;
+    if (!(path in files)) return null;
+    files[`${path}.unreadable`] = files[path]!;
+    delete files[path];
+    return `${path}.unreadable`;
+  }
   return undefined;
 });
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: { path?: string }) => invoke(cmd, args) }));
@@ -33,13 +41,17 @@ vi.mock('@tauri-apps/api/window', () => ({
   LogicalSize: class {},
 }));
 const opened: string[] = [];
+/** The labels the windows opened were made with. */
+const openedLabels: string[] = [];
 /** The windows given a set in the app's register, in order (window_sets_assign). */
 const assigned: [string, unknown][] = [];
+/** Each set's load as the app was asked to claim it. */
+const claims: { name: string; ids: string[]; here: boolean }[] = [];
 /** The windows open besides this one (a roll call hears them): label, and membership. */
 const others: { label: string; set: { name: string; member: string } | null }[] = [];
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
   WebviewWindow: class {
-    constructor(_label: string, opts: { url: string }) { opened.push(opts.url); }
+    constructor(label: string, opts: { url: string }) { opened.push(opts.url); openedLabels.push(label); }
     static getByLabel = async () => null;
   },
   getCurrentWebviewWindow: () => ({ label: 'main' }),
@@ -49,14 +61,26 @@ vi.mock('../src/window-sets', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/window-sets')>();
   return {
     ...real,
-    openWindows: async () => [{ label: 'main', set: null, titles: [] }, ...others.map((o) => ({ ...o, titles: [] }))],
     assignSet: async (label: string, set: unknown) => { assigned.push([label, set]); },
+    // As window_sets.rs `Members::claim`: the members open are focused, the first other one is here's.
+    claimSet: async (name: string, ids: string[], here: boolean) => {
+      claims.push({ name, ids, here });
+      const claim = { focus: [] as string[], here: null as string | null, open: [] as { member: string; label: string }[] };
+      ids.forEach((member, i) => {
+        const open = others.find((o) => o.set?.name === name && o.set.member === member);
+        if (open) claim.focus.push(open.label);
+        else if (here && claim.here === null) claim.here = member;
+        else claim.open.push({ member, label: `termpaper-set-x-${i}` });
+      });
+      return claim;
+    },
   };
 });
 
 import { WindowSession } from '../src/window-session';
 import type { TabManager } from '../src/tab-manager';
 import type { TabLayout } from '../src/layout';
+import { log } from '../src/log';
 
 const tab = (paneId: string, extra: Record<string, unknown> = {}) =>
   ({ shellName: 'cmd', focusedPane: null, root: { type: 'pane', id: paneId, shell: 'cmd.exe', startCwd: null, cwd: null, command: null, ...extra } });
@@ -94,8 +118,10 @@ const restoreLast = async (session: WindowSession) => session.restoreLastState((
 beforeEach(() => {
   for (const k of Object.keys(files)) delete files[k];
   opened.length = 0;
+  openedLabels.length = 0;
   others.length = 0;
   assigned.length = 0;
+  claims.length = 0;
 });
 
 describe('restoring the last state', () => {
@@ -180,11 +206,36 @@ describe('which saved windows are the last state', () => {
   it('nothing is deleted before a choice is made (the first start after an upgrade too)', async () => {
     save('old', 50, 500_000, 1);
     save('new', 300, 5_000_000, 2);
-    files['session/bad.json'] = '{"tabs": 7}';
     const state = await WindowSession.lastState();
     expect(state.windows.map((w) => w.layout.id)).toEqual(['new']);
-    expect(Object.keys(files).sort()).toEqual(['session/bad.json', 'session/new.json', 'session/old.json']);
-    expect(state.drop).toEqual(expect.arrayContaining(['session/old.json', 'session/bad.json']));
+    expect(Object.keys(files).sort()).toEqual(['session/new.json', 'session/old.json']);
+    expect(state.drop).toEqual(expect.arrayContaining(['session/old.json']));
+  });
+
+  it("never deletes a file it cannot read (damaged, or a later build's): it is set aside, kept and said", async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    save('new', 300, 5_000_000, 2);
+    files['session/bad.json'] = '{"tabs": 7';
+    save('later', 200, 5_000_000, 2, { version: 2 });
+    files['session/later.scrollback.json'] = '{}';
+    const state = await WindowSession.lastState();
+    await WindowSession.discardFiles(state.drop);
+    expect(state.windows.map((w) => w.layout.id)).toEqual(['new']);
+    expect(Object.keys(files).sort()).toEqual([
+      'session/bad.json.unreadable', 'session/later.json.unreadable', 'session/later.scrollback.json.unreadable', 'session/new.json',
+    ]);
+    expect(warn.mock.calls.some((c) => String(c[1]).includes('kept as session/later.json.unreadable'))).toBe(true);
+    warn.mockRestore();
+  });
+
+  it('keeps a window of a set that cannot be read in its set, as it was saved', async () => {
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    files['window-sets/dev.json'] = JSON.stringify({ version: 2, windows: [] });
+    save('s1', 200, 1000, 2, { set: { name: 'dev', member: 'm1' }, tabs: [tab('own')] });
+    const [w] = (await WindowSession.lastState()).windows;
+    expect(w!.set).toEqual({ name: 'dev', member: 'm1' });
+    expect(w!.layout.tabs[0]!.root).toMatchObject({ id: 'own' });
+    warn.mockRestore();
   });
 
   it('with no launch window, the files that are not the last state go at start, and the last state stays', async () => {
@@ -314,15 +365,12 @@ describe('loading a window set', () => {
     expect(opened).toEqual(['index.html?set=dev&member=m2', 'index.html?set=dev&member=m3']);
   });
 
-  it("gives each window it opens its set in the app's register before the window is made", async () => {
+  it('asks the app to claim its windows at once, and opens each under the label the app gave it', async () => {
     const t = tabs(async () => {});
     await new WindowSession(t, 'fresh-id').loadSet('dev', true);
-    const given = assigned.map(([label, set]) => [label.startsWith('termpaper-') ? 'new' : label, set]);
-    expect(given).toEqual(expect.arrayContaining([
-      ['main', { name: 'dev', member: 'm1' }],
-      ['new', { name: 'dev', member: 'm2' }],
-      ['new', { name: 'dev', member: 'm3' }],
-    ]));
+    expect(claims).toEqual([{ name: 'dev', ids: ['m1', 'm2', 'm3'], here: true }]);
+    expect(opened).toEqual(['index.html?set=dev&member=m2', 'index.html?set=dev&member=m3']);
+    expect(openedLabels).toEqual(['termpaper-set-x-1', 'termpaper-set-x-2']);
   });
 
   it('in a window opened for one of its windows, builds that one', async () => {

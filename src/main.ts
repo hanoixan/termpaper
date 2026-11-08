@@ -35,6 +35,9 @@ import { doubleClickAction, pageFrame, setFrame, systemFrame, systemFrameOn } fr
 /** How long after a window resize its maximized state is asked (once the resize has settled). */
 const MAXIMIZED_ASK_MS = 150;
 
+/** Where a page keeps its window session's id across a reload (`pageStorage`). */
+const SESSION_KEY = 'termpaper.windowSession';
+
 /** The page's session storage, if it may be used (it survives a reload of this window). */
 function pageStorage(): Storage | null {
   try {
@@ -552,10 +555,32 @@ async function main() {
   // A fresh id until a saved window is restored into this one.
   const session = new WindowSession(tabManager);
   windowSession = session;
+  /** The launch window, in this window: other windows hold their saves until its choice (`launch-chosen`). */
+  const showLaunchWindow = async (): Promise<boolean> => {
+    await invoke('launch_pending', { pending: true }).catch(warnWith('startup', 'launch_pending failed:'));
+    const shown = runLaunchWindow(session, tabManager, () => {
+      invoke('launch_pending', { pending: false }).catch(warnWith('startup', 'launch_pending failed:'));
+      emit('launch-chosen', {}).catch(warnWith('startup', 'Could not say the launch window\'s choice:'));
+    });
+    launching = shown;
+    return shown;
+  };
+
+  // This page's window session, kept across a reload of the page (a renderer crash): a reload comes back
+  // as the window was, from its own files, never as a fresh start (no launch window, no second session).
+  const storage = pageStorage();
+  let reloadedId: string | null = null;
+  try {
+    reloadedId = spawnWindow ? null : storage?.getItem(SESSION_KEY) ?? null;
+  } catch {
+    reloadedId = null;
+  }
 
   let opened = false;
   try {
-    if (claimToken) {
+    if (reloadedId) {
+      opened = await session.restoreOwn(reloadedId);
+    } else if (claimToken) {
       opened = await tabManager.adoptTab(claimToken);
       if (!opened) {
         // Opened for a tab another window took (one it was dropped on, answering late): not needed.
@@ -578,18 +603,14 @@ async function main() {
     } else if (templateName) {
       opened = await openTemplateTab(templateName, tabManager);
     } else if (launchHere) {
-      const shown = runLaunchWindow(session, tabManager);
-      launching = shown;
-      opened = await shown;
+      opened = await showLaunchWindow();
     } else if (win.label === 'main') {
       // Only the app's first window shows the launch window; a --shell launch asks for a fresh one. In
       // the app suite it opens with a tab (its scenes open the launch window themselves). With no launch
       // window, the saved files that are not the last state go now (they would after its choice).
       const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
       if (!launchArgs.shell && getSettings().showLaunchWindow && !appSuite) {
-        const shown = runLaunchWindow(session, tabManager);
-        launching = shown;
-        opened = await shown;
+        opened = await showLaunchWindow();
       } else {
         await WindowSession.pruneAtStart().catch(warnWith('session', 'Could not discard old windows:'));
         if (launchArgs.shell) {
@@ -607,8 +628,25 @@ async function main() {
     const name = launchArgs.shell ?? defaultShellOf(await listShells(), getSettings().defaultShell)?.name ?? 'Terminal';
     await tabManager.createTab(launchArgs.shell, name);
   }
-  // A window opened for a termpaper -w/-W request is not kept for the next start.
-  session.start({ persist: !spawnWindow });
+  // A window opened for a termpaper -w/-W request is not kept for the next start. One opened while the
+  // first window's launch window is up (a second launch's) saves nothing until a choice is made there:
+  // it would become the last state in its stead.
+  const held = !spawnWindow && !launchHere && win.label !== 'main'
+    && await invoke<boolean>('launch_pending', { pending: null }).catch(() => false);
+  session.start({ persist: !spawnWindow && !held });
+  if (held) {
+    const unlisten = await listen('launch-chosen', () => {
+      session.keep();
+      unlisten();
+    });
+    // Chosen meanwhile.
+    if (!(await invoke<boolean>('launch_pending', { pending: null }).catch(() => false))) session.keep();
+  }
+  try {
+    storage?.setItem(SESSION_KEY, session.id);
+  } catch {
+    // No page storage: a reload starts afresh.
+  }
   if (appSuite) {
     // Every window of the run can be read by the suite; the main window runs it.
     const { installProbe, runAppSuite } = await import('./app-test/index');

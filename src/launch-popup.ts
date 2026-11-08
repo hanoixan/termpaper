@@ -25,6 +25,7 @@ import { paneLayouts } from './layout';
 import { WindowSession } from './window-session';
 import type { TabManager } from './tab-manager';
 import { log } from './log';
+import { withoutControls } from './plain-text';
 
 /**
  * The window sets' rows in a column: a ninth set starts the next column.
@@ -65,8 +66,15 @@ export function chooseLaunch(o: LaunchOptions): Promise<LaunchChoice> {
     // Keys meant for it never reach a terminal behind it.
     overlay.addEventListener('keyup', (e) => e.stopPropagation());
 
+    // The title bar's window sets button and gear wait for the choice: the keyboard stays in here.
+    const titleButtons = ['titlebar-window-sets', 'titlebar-settings']
+      .map((id) => document.getElementById(id))
+      .filter((b): b is HTMLButtonElement => b instanceof HTMLButtonElement && !b.disabled);
+    for (const b of titleButtons) b.disabled = true;
     const finish = (choice: LaunchChoice) => {
+      if (!overlay.isConnected) return;
       overlay.remove();
+      for (const b of titleButtons) b.disabled = false;
       resolve(choice);
     };
     const button = (text: string, cls: string, onClick: () => void) => {
@@ -141,6 +149,7 @@ export function chooseLaunch(o: LaunchOptions): Promise<LaunchChoice> {
     const escape = () => finish({ kind: 'shell', shell: o.defaultShell });
     overlay.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      trapTab(overlay, e);
       if (e.key === 'Escape') {
         e.preventDefault();
         escape();
@@ -154,13 +163,37 @@ export function chooseLaunch(o: LaunchOptions): Promise<LaunchChoice> {
   });
 }
 
+/** A string as the confirmation shows it: plain (plain-text.ts), and cut with an ellipsis past SHOWN_CHARS. */
+const SHOWN_CHARS = 160;
+function shown(text: string): string {
+  const plain = withoutControls(text);
+  return plain.length > SHOWN_CHARS ? `${plain.slice(0, SHOWN_CHARS)}…` : plain;
+}
+
 /**
- * A window set from another folder, before anything of it runs: each window's shells, folders and
- * initial commands, as read strictly (window-sets.ts `parseWindowSet`). Yes takes it into the sets'
- * folder and loads it; No (the keyboard's, and Escape) does nothing.
+ * Keyboard focus kept within `overlay` (its buttons, boxes and fields): Tab and Shift+Tab go round them,
+ * and never reach what is behind it.
+ */
+function trapTab(overlay: HTMLElement, e: KeyboardEvent): void {
+  if (e.key !== 'Tab') return;
+  const stops = Array.from(overlay.querySelectorAll<HTMLElement>('button, input, [tabindex="0"]'))
+    .filter((el) => !(el as HTMLButtonElement).disabled);
+  if (stops.length === 0) return;
+  e.preventDefault();
+  const at = stops.indexOf(document.activeElement as HTMLElement);
+  const next = at < 0 ? 0 : (at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
+  stops[next]!.focus();
+}
+
+/**
+ * A window set from another folder, before anything of it runs: how many windows and panes it opens,
+ * then each program it starts (marked when it is not an installed shell, `installed`), each command it
+ * runs, each command it types at a prompt, and each folder, once each, in a list that scrolls. Every
+ * string is shown plain and cut (`shown`). Yes takes it into the sets' folder and loads it; No (the
+ * keyboard's, and Escape) does nothing.
  * @internal Exported for its tests.
  */
-export function confirmForeignSet(stem: string, set: WindowSetFile): Promise<boolean> {
+export function confirmForeignSet(stem: string, set: WindowSetFile, installed: string[]): Promise<boolean> {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'wsm-overlay launch-confirm';
@@ -176,43 +209,49 @@ export function confirmForeignSet(stem: string, set: WindowSetFile): Promise<boo
     overlay.addEventListener('keyup', (e) => e.stopPropagation());
     overlay.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      trapTab(overlay, e);
       if (e.key === 'Escape') {
         e.preventDefault();
         finish(false);
       }
     });
 
+    const panes = set.windows.flatMap((w) => w.layout.tabs.flatMap((t) => paneLayouts(t.root)));
+    const known = new Set(installed.map((p) => p.toLowerCase()));
+    const unique = (items: (string | null | undefined)[]) => [...new Set(items.filter((i): i is string => !!i))];
+    const programs = unique(panes.map((p) => p.shell));
+    const sections: [string, string[], (item: string) => string][] = [
+      ['Programs it starts', panes.some((p) => !p.shell) ? [...programs, ''] : programs,
+        (p) => (p ? `${shown(p)}${known.has(p.toLowerCase()) ? '' : ' — not an installed shell'}` : 'the Default shell')],
+      ['Commands it runs', unique(panes.map((p) => p.command)), shown],
+      ['Commands it types at a prompt', unique(panes.map((p) => p.lastCommand)), shown],
+      ['Folders', unique(panes.map((p) => p.startCwd ?? p.cwd)), shown],
+    ];
+
     const title = document.createElement('div');
     title.className = 'wsm-title';
-    title.textContent = `Load "${stem}" from another folder?`;
-    const text = document.createElement('div');
-    text.className = 'wsm-text';
-    text.textContent = 'It opens these windows, and starts these shells in these folders, with these commands:';
+    title.textContent = `Load "${shown(stem)}" from another folder?`;
+    const count = document.createElement('div');
+    count.className = 'wsm-text launch-confirm-count';
+    const n = (k: number, what: string) => `${k} ${what}${k === 1 ? '' : 's'}`;
+    count.textContent = `It opens ${n(set.windows.length, 'window')} with ${n(panes.length, 'pane')}, and does what is listed below.`;
     const list = document.createElement('div');
     list.className = 'wsm-windows launch-confirm-list';
-    set.windows.forEach((w, i) => {
-      const block = document.createElement('div');
-      block.className = 'launch-confirm-window';
+    list.tabIndex = 0;
+    for (const [heading, items, text] of sections) {
+      if (items.length === 0) continue;
       const head = document.createElement('div');
-      head.className = 'wsm-meta';
-      head.textContent = `Window ${i + 1}`;
-      block.appendChild(head);
-      for (const tab of w.layout.tabs) {
-        for (const pane of paneLayouts(tab.root)) {
-          const row = document.createElement('div');
-          row.className = 'launch-confirm-pane';
-          const folder = pane.startCwd ?? pane.cwd;
-          row.textContent = [
-            pane.shell ?? 'the Default shell',
-            folder ? `in ${folder}` : null,
-            pane.command ? `runs: ${pane.command}` : null,
-          ].filter(Boolean).join(' · ');
-          block.appendChild(row);
-        }
+      head.className = 'wsm-meta launch-confirm-head';
+      head.textContent = `${heading} (${items.length})`;
+      list.appendChild(head);
+      for (const item of items) {
+        const row = document.createElement('div');
+        row.className = 'launch-confirm-pane';
+        row.textContent = text(item);
+        if (item && heading === 'Programs it starts' && !known.has(item.toLowerCase())) row.classList.add('launch-confirm-unknown');
+        list.appendChild(row);
       }
-      list.appendChild(block);
-    });
-    if (set.windows.length === 0) list.textContent = 'No window.';
+    }
     const buttons = document.createElement('div');
     buttons.className = 'wsm-buttons';
     const yes = document.createElement('button');
@@ -224,7 +263,7 @@ export function confirmForeignSet(stem: string, set: WindowSetFile): Promise<boo
     no.textContent = 'No';
     no.addEventListener('click', () => finish(false));
     buttons.append(yes, no);
-    dialog.append(title, text, list, buttons);
+    dialog.append(title, count, list, buttons);
     document.body.appendChild(overlay);
     no.focus();
   });
@@ -232,8 +271,8 @@ export function confirmForeignSet(stem: string, set: WindowSetFile): Promise<boo
 
 /**
  * Load...: the set picked in the system's dialog, as a set's name to load. One of the folder's is loaded
- * as it is; one from elsewhere is read strictly, shown (`confirmForeignSet`), and taken in only on Yes.
- * Null for a cancel or a No; a file that is not a set throws.
+ * as it is; one from elsewhere is read, shown (`confirmForeignSet`), and taken in only on Yes. Null for a
+ * cancel or a No; a file that is not a set throws.
  */
 async function pickSet(): Promise<string | null> {
   const picked = await pickWindowSet();
@@ -246,7 +285,8 @@ async function pickSet(): Promise<string | null> {
     set = null;
   }
   if (!set) throw new Error('not a window set');
-  if (!(await confirmForeignSet(picked.stem, set))) return null;
+  const installed = (await listShells()).map((s) => s.path);
+  if (!(await confirmForeignSet(picked.stem, set, installed))) return null;
   return importWindowSet(picked.stem, set);
 }
 
@@ -257,7 +297,7 @@ async function pickSet(): Promise<string | null> {
  * the last state go only once a choice is made; the last state's own stay until this run's windows have
  * saved theirs (the next start judges the newest run).
  */
-export async function runLaunchWindow(session: WindowSession, tabs: TabManager): Promise<boolean> {
+export async function runLaunchWindow(session: WindowSession, tabs: TabManager, chosen: () => void = () => {}): Promise<boolean> {
   const [saved, sets, shells] = await Promise.all([WindowSession.lastState(), listWindowSets(), listShells()]);
   const choice = await chooseLaunch({
     shells: shellsByName(shells),
@@ -268,6 +308,7 @@ export async function runLaunchWindow(session: WindowSession, tabs: TabManager):
     onShowAtStart: (on) => updateSetting('showLaunchWindow', on),
     pickSet,
   });
+  chosen();
   WindowSession.discardFiles(saved.drop).catch((e) => log.warn('session', 'Could not discard old windows:', e));
   if (choice.kind === 'shell') {
     await tabs.createTab(choice.shell?.path ?? null, choice.shell?.name ?? 'Terminal');
