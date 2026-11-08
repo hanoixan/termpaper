@@ -32,6 +32,18 @@
       "shots": { "windows": "main" }
     },
     {
+      "id": "no-token",
+      "title": "The harness's token stays out of the panes",
+      "text": "The harness asks the pane's shell for the token Termpaper was started with: a pane's shell never gets the harness's variables.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.run", "params": { "command": "echo \"token:[$env:TERMPAPER_DEV_HARNESS_TOKEN]\"" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "echo \"token:[$TERMPAPER_DEV_HARNESS_TOKEN]\"" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^token:\\[\\]\\s*$", "timeoutMs": 15000 } }
+      ],
+      "verify": "The pane shows token:[] with nothing between the brackets."
+    },
+    {
       "id": "type",
       "title": "Typing by hand",
       "text": "Click in Termpaper's pane, type: echo typed by hand, and press Enter.",
