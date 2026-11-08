@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Starts the dev harness with a check list on this machine's desktop, for the user at it: Linux (WSL
+# under WSLg included) or macOS. The harness's window opens in the lower right of the primary screen and
+# Termpaper (its dev-harness build, from a scratch profile) to its left; on Wayland the compositor places
+# them itself. Both take the focus, as any app the user starts. Builds both first unless --no-build.
+#
+#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach]
+#
+# --platform names the results' folder (wsl, linux or macos by default). --detach returns once the harness
+# is started, leaving it to the user (for a start over ssh); otherwise this waits until the harness quits.
+#
+# Linux over ssh (no DISPLAY or WAYLAND_DISPLAY here): the graphical session's environment is taken from
+# its plasmashell (KDE), as scripts/repro/split-wheel-linux.sh does. macOS: the harness is started with
+# open (LaunchServices), so it runs in the user's session; it starts Termpaper itself.
+#
+# The run's results: <results>/<platform>/<check>/<stamp>/ (harness-results in the repository by default),
+# and the harness's own output, should it fail to start, in <results>/<platform>/harness-output.txt.
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+target="${TERMPAPER_HARNESS_TARGET:-$HOME/termpaper-harness-target}"
+check=smoke
+platform=''
+results="$repo/harness-results"
+build=1
+detach=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check) check="${2:?--check needs a name}"; shift 2 ;;
+    --platform) platform="${2:?--platform needs a name}"; shift 2 ;;
+    --results) results="${2:?--results needs a folder}"; shift 2 ;;
+    --no-build) build=0; shift ;;
+    --detach) detach=1; shift ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+os="$(uname -s)"
+if [ -z "$platform" ]; then
+  if [ "$os" = Darwin ]; then platform=macos
+  elif [ -n "${WSL_DISTRO_NAME:-}" ] || [ -d /mnt/wslg ]; then platform=wsl
+  else platform=linux
+  fi
+fi
+[ "$build" -eq 0 ] || bash "$repo/scripts/harness/build.sh"
+
+check_file="$repo/harness/checks/$check.json"
+termpaper="$target/termpaper/release/termpaper"
+harness="$target/harness/release/termpaper-harness"
+for f in "$check_file" "$termpaper" "$harness"; do
+  [ -f "$f" ] || { echo "missing: $f (build with scripts/harness/build.sh)" >&2; exit 2; }
+done
+mkdir -p "$results/$platform"
+results="$(cd "$results" && pwd)"
+output="$results/$platform/harness-output.txt"
+args=(--check "$check_file" --termpaper "$termpaper" --results "$results" --platform "$platform")
+echo "starting the harness on $platform with $check_file"
+echo "results: $results/$platform/$check/<stamp>/"
+
+if [ "$os" = Darwin ]; then
+  app="$target/harness/release/bundle/macos/Termpaper Harness.app"
+  [ -d "$app" ] || { echo "missing: $app (build with scripts/harness/build.sh)" >&2; exit 2; }
+  # -n: a new instance even if one runs; --stdout/--stderr: its output, should it fail to start.
+  if [ "$detach" -eq 1 ]; then
+    open -n --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
+  else
+    open -n -W --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
+  fi
+else
+  if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+    # Over ssh: the graphical session's environment, from its plasmashell.
+    pid="$(pgrep -u "$(id -u)" -x plasmashell | head -1 || true)"
+    [ -n "$pid" ] || { echo "no display, and no plasmashell to take a graphical session's environment from" >&2; exit 2; }
+    while IFS= read -r -d '' kv; do
+      case "$kv" in
+        WAYLAND_DISPLAY=*|DISPLAY=*|XAUTHORITY=*|XDG_RUNTIME_DIR=*|DBUS_SESSION_BUS_ADDRESS=*|XDG_CURRENT_DESKTOP=*|XDG_SESSION_TYPE=*|KDE_FULL_SESSION=*|XDG_SESSION_DESKTOP=*) export "$kv" ;;
+      esac
+    done < "/proc/$pid/environ"
+  fi
+  if [ "$detach" -eq 1 ]; then
+    setsid nohup "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null &
+  else
+    "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null
+  fi
+fi
+if [ "$detach" -eq 1 ]; then echo "started: it runs until the user finishes it"; else echo "the harness quit"; fi

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Builds the dev harness on Linux (WSL included) or macOS: Termpaper's development build with the
+# harness's side in it (the dev-harness cargo feature, its frontend from dist-dev-harness), then the
+# harness app (its page from harness/dist). Never a release: the release scripts build neither.
+#
+#   bash scripts/harness/build.sh
+#
+# The frontends are built with npm where there is Node; where there is none (WSL, perfbox) they must have
+# been built already, on Windows (npm run build:dev-harness and npm run build:harness-ui), and copied here
+# (scripts/harness/push.ps1 does it). Cargo builds off the repository (TERMPAPER_HARNESS_TARGET,
+# ~/termpaper-harness-target by default): on WSL the Windows drive is slow to build on. As tauri build
+# would, through TAURI_CONFIG and tauri's custom-protocol feature, so no Tauri CLI is needed.
+#
+# The programs: <target>/termpaper/release/termpaper and <target>/harness/release/termpaper-harness, and on
+# macOS <target>/harness/release/bundle/macos/Termpaper Harness.app (started with open: scripts/harness/run.sh).
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+target="${TERMPAPER_HARNESS_TARGET:-$HOME/termpaper-harness-target}"
+# Over ssh or `wsl bash` there is no login shell: rustup's and Homebrew's PATH.
+if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+command -v cargo >/dev/null || { echo "missing: cargo (rustup)" >&2; exit 2; }
+
+cd "$repo"
+if command -v npm >/dev/null; then
+  [ -d node_modules ] || npm ci --no-audit --no-fund
+  npm run build:dev-harness
+  npm run build:harness-ui
+fi
+for page in dist-dev-harness/index.html harness/dist/index.html; do
+  [ -f "$page" ] || { echo "missing: $repo/$page (no Node here: build it on Windows, npm run build:dev-harness and npm run build:harness-ui, then copy it: scripts/harness/push.ps1)" >&2; exit 2; }
+done
+
+TAURI_CONFIG='{"build":{"frontendDist":"../dist-dev-harness"}}' CARGO_TARGET_DIR="$target/termpaper" \
+  cargo build --release --features dev-harness,tauri/custom-protocol --manifest-path "$repo/src-tauri/Cargo.toml"
+termpaper="$target/termpaper/release/termpaper"
+CARGO_TARGET_DIR="$target/harness" \
+  cargo build --release --features tauri/custom-protocol --manifest-path "$repo/harness/src-tauri/Cargo.toml"
+harness="$target/harness/release/termpaper-harness"
+
+# The dev-harness build has the harness (the marks the release check looks for are the ones it has).
+if command -v node >/dev/null; then
+  node scripts/check-no-harness.mjs --expect --exe "$termpaper" --dist dist-dev-harness
+elif ! grep -q 'devharness-request' "$termpaper"; then
+  echo "$termpaper lacks the harness: not a dev-harness build" >&2
+  exit 1
+fi
+
+# macOS: the harness as an app, so `open` starts it in the user's session (LaunchServices).
+if [ "$(uname -s)" = Darwin ]; then
+  app="$target/harness/release/bundle/macos/Termpaper Harness.app"
+  rm_app() { if [ -n "$app" ] && [ -d "$app/Contents" ]; then rm -r -- "$app"; fi; }
+  rm_app
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+  cp "$harness" "$app/Contents/MacOS/termpaper-harness"
+  cp "$repo/src-tauri/icons/icon.icns" "$app/Contents/Resources/icon.icns"
+  cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>termpaper-harness</string>
+  <key>CFBundleIdentifier</key><string>com.termpaper.harness</string>
+  <key>CFBundleName</key><string>Termpaper Harness</string>
+  <key>CFBundleIconFile</key><string>icon.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+  echo "Harness app: $app"
+fi
+echo "Termpaper (dev harness): $termpaper"
+echo "Harness: $harness"
