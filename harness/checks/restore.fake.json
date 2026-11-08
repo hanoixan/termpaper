@@ -19,6 +19,10 @@
     "wayland-move": {
       "verdict": "skip",
       "note": "a scripted user does not move windows"
+    },
+    "wayland-verdict": {
+      "verdict": "skip",
+      "note": "a scripted user does not look at windows"
     }
   }
 }

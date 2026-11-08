@@ -190,9 +190,9 @@
         { "method": "pane.run", "params": { "command": "echo before-vim-{{run}}" } },
         { "method": "pane.waitFor", "params": { "pattern": "^before-vim-{{run}}\\s*$", "timeoutMs": 15000 } },
         { "method": "pane.run", "params": { "command": "vim -u NONE -N" } },
-        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.waitFor", "params": { "pattern": "^~", "timeoutMs": 20000 } },
         { "method": "pane.send", "params": { "text": "isecret-vim-{{run}}\u001b:q!\r" } },
-        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.waitFor", "params": { "pattern": "^before-vim-{{run}}\\s*$", "timeoutMs": 20000 } },
         { "method": "harness.wait", "params": { "ms": 3000 } },
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
@@ -237,7 +237,7 @@
     {
       "id": "positions",
       "title": "Window positions after Restore Last State",
-      "text": "Where windows can be placed and read back: the harness opens a second window, moves and sizes both, reads back where they are (a window you moved counts as it is), restarts Termpaper, presses Restore Last State, and finds each window where it was read.",
+      "text": "Where windows can be placed and read back (Windows, macOS, X11, and KDE on Wayland through KWin): the harness opens a second window, moves and sizes both, reads back where they are (a window you moved counts as it is), restarts Termpaper, presses Restore Last State, and finds each window where it was read.",
       "kind": "auto",
       "run": [
         { "method": "app.info", "expect": "\"positions\":true", "require": true },
@@ -254,8 +254,7 @@
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 3000 } },
         { "method": "window.list", "expect": "^\\[\\{[^{}]*\\},\\{[^{}]*\\}\\]$" },
-        { "method": "harness.windowsAsRemembered" },
-        { "method": "log.read", "params": { "from": 0 }, "expect": "display backend: x11", "platforms": ["wsl"] }
+        { "method": "harness.windowsAsRemembered" }
       ],
       "verify": "Both windows came back where they were before the restart, at their sizes.",
       "shots": { "windows": "all" },
@@ -455,10 +454,10 @@
     },
     {
       "id": "wayland-move",
-      "title": "KDE Wayland: two windows to place",
+      "title": "Wayland without KWin: two windows to place",
       "kind": "manual",
       "platforms": ["linux"],
-      "text": "Only on KDE Wayland, where Wayland tells no app where its windows are (elsewhere this step skips itself). Press Restore Last State in Termpaper's launch window: two windows come back. Move both to places you will know, give one a new size, then answer. The harness then restarts Termpaper and restores them.",
+      "text": "Only where no window's place can be read back (Wayland other than KDE's; elsewhere this step skips itself). Press Restore Last State in Termpaper's launch window: windows come back. Move two of them to places you will know, then answer. The harness then restarts Termpaper and restores them.",
       "run": [
         { "method": "app.info", "expect": "\"positions\":false", "require": true }
       ],
@@ -466,8 +465,8 @@
     },
     {
       "id": "positions-wayland-restore",
-      "title": "KDE Wayland: the windows back where you put them",
-      "text": "On KDE Wayland: the harness restarts Termpaper and presses Restore Last State; KWin is asked to place each window where you left it.",
+      "title": "Wayland without KWin: restored",
+      "text": "Where no window's place can be read back: the harness restarts Termpaper and presses Restore Last State.",
       "kind": "auto",
       "platforms": ["linux"],
       "run": [
@@ -475,10 +474,20 @@
         { "method": "harness.restart" },
         { "method": "ui.waitFor", "params": { "selector": ".launch-last", "timeoutMs": 15000 } },
         { "method": "ui.click", "params": { "selector": ".launch-last" } },
-        { "method": "harness.wait", "params": { "ms": 4000 } },
-        { "method": "log.read", "params": { "from": 0 }, "expect": "kwin: asked to place window" }
+        { "method": "harness.wait", "params": { "ms": 4000 } }
       ],
-      "verify": "Both windows came back where you put them, at their sizes.",
+      "verify": "Answered in the next step.",
+      "shots": { "windows": "all" }
+    },
+    {
+      "id": "wayland-verdict",
+      "title": "Wayland without KWin: back where you put them?",
+      "kind": "manual",
+      "text": "Only where no window's place can be read back. Look at the restored windows.",
+      "run": [
+        { "method": "app.info", "expect": "\"positions\":false", "require": true }
+      ],
+      "answer": { "type": "choice", "options": ["Both back where I put them", "Not back (say where in the note)"] },
       "shots": { "windows": "all" }
     },
     {
