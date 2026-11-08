@@ -6,10 +6,12 @@
     {
       "id": "connected",
       "title": "Termpaper connects",
-      "text": "The harness started Termpaper from a scratch profile. This asks Termpaper what it is and which windows it has.",
+      "text": "The harness started Termpaper from a scratch profile, and opens the Default shell from its launch window. This asks Termpaper what it is and which windows it has.",
       "kind": "auto",
       "run": [
         { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
         { "method": "app.info", "expect": "\"profile\":\"[^\"]+\"" },
         { "method": "window.list", "expect": "\"label\":\"main\"" }
