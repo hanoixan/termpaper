@@ -269,6 +269,8 @@ pub fn accept(stream: TcpStream, token: &str) -> Result<WebSocket<TcpStream>, St
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .map_err(|e| e.to_string())?;
+    // Its error is tungstenite's ErrorResponse, as its Callback trait has it: it cannot be boxed.
+    #[allow(clippy::result_large_err)]
     let check = |request: &tungstenite::handshake::server::Request,
                  response: tungstenite::handshake::server::Response| {
         let given = request
