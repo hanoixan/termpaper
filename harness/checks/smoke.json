@@ -1,0 +1,128 @@
+{
+  "name": "smoke",
+  "title": "Smoke check",
+  "description": "The harness's own first run, on each platform: Termpaper starts from a scratch profile beside the check list, connects back, takes commands, shows its windows and log, and starts again with the same profile.",
+  "steps": [
+    {
+      "id": "connected",
+      "title": "Termpaper connects",
+      "text": "The harness started Termpaper from a scratch profile. This asks Termpaper what it is and which windows it has.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "app.info", "expect": "\"profile\":\"[^\"]+\"" },
+        { "method": "window.list", "expect": "\"label\":\"main\"" }
+      ],
+      "verify": "Termpaper's window is open to the left of this one, with a shell prompt in its pane.",
+      "shots": { "windows": "main" },
+      "record": ["state"]
+    },
+    {
+      "id": "echo",
+      "title": "A command runs in the pane",
+      "text": "The harness types an echo command into Termpaper's pane, then waits for its output.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.run", "params": { "command": "echo harness-smoke-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^harness-smoke-{{run}}\\s*$", "timeoutMs": 15000 } },
+        { "method": "pane.text", "expect": "(?m)^harness-smoke-{{run}}\\s*$" }
+      ],
+      "verify": "The pane shows the echo command, and the line harness-smoke-... below it.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "type",
+      "title": "Typing by hand",
+      "text": "Click in Termpaper's pane, type: echo typed by hand, and press Enter.",
+      "kind": "manual",
+      "answer": { "type": "text", "prompt": "What did the pane print on the line after your command?" },
+      "shots": { "windows": "main" },
+      "record": ["panes"]
+    },
+    {
+      "id": "new-tab",
+      "title": "A new tab",
+      "text": "The harness opens a second tab in Termpaper's window.",
+      "kind": "auto",
+      "run": [
+        { "method": "tab.new", "expect": "\"tabs\":2" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.state", "expect": "\"active\":true,\"id\":\"[^\"]+\",\"index\":1" }
+      ],
+      "verify": "A second tab opened and is the active one, with a prompt in its pane.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "look",
+      "title": "The window's look",
+      "text": "Look over Termpaper's window: the tab strip, the window buttons, the pane's text and colours, and its corners.",
+      "kind": "manual",
+      "answer": { "type": "choice", "options": ["Looks right", "Something is off (say what in the note)"] },
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "new-window",
+      "title": "A new window",
+      "text": "The harness opens a second Termpaper window.",
+      "kind": "auto",
+      "run": [
+        { "method": "window.new" },
+        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
+        { "method": "window.list", "expect": "\"label\":\"termpaper-" }
+      ],
+      "verify": "A second Termpaper window opened, with a prompt. It may open over the first.",
+      "shots": { "windows": "all" }
+    },
+    {
+      "id": "close-window",
+      "title": "Closing the new window",
+      "text": "The harness closes the window it just opened.",
+      "kind": "auto",
+      "run": [
+        { "method": "window.close", "params": { "window": "{{newestWindow}}" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "window.list", "expect": "^\\[\\{[^\\[\\]]*\"label\":\"main\"[^\\[\\]]*\\}\\]$" }
+      ],
+      "verify": "The second window closed; the first is still open.",
+      "shots": { "windows": "all" }
+    },
+    {
+      "id": "settings",
+      "title": "Settings opens and closes",
+      "text": "Open Settings with the gear in Termpaper's tab strip, look it over, then close it.",
+      "kind": "manual",
+      "answer": { "type": "choice", "options": ["Opened and closed", "Did not open", "Did not close"] },
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "restart",
+      "title": "Termpaper starts again",
+      "text": "The harness quits Termpaper as a user would, and starts it again with the same profile.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.restart" },
+        { "method": "app.info", "expect": "\"profile\":\"[^\"]+\"" }
+      ],
+      "verify": "Termpaper came back to the left of this window. If it offered to restore the last windows, say in the note what it offered and what you chose.",
+      "shots": { "windows": "main" },
+      "record": ["state"]
+    },
+    {
+      "id": "log",
+      "title": "Termpaper's log",
+      "text": "The harness reads Termpaper's log from the start of this run.",
+      "kind": "auto",
+      "run": [
+        { "method": "log.read", "params": { "from": 0 }, "expect": "dev harness: connected to ws://127\\.0\\.0\\.1:" }
+      ],
+      "verify": "Nothing to see: pass it if the automatic check passed."
+    },
+    {
+      "id": "harness",
+      "title": "The harness itself",
+      "text": "Think back over this run: the buttons, the hand icons, the answers, where the windows opened.",
+      "kind": "manual",
+      "answer": { "type": "choice", "options": ["Nothing was wrong", "Something was wrong or awkward (say what in the note)"] }
+    }
+  ]
+}

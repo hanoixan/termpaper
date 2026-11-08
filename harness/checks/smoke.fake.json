@@ -1,0 +1,9 @@
+{
+  "default": { "verdict": "pass", "note": "scripted user" },
+  "steps": {
+    "type": { "verdict": "skip", "text": "(not typed)", "note": "a scripted user does not type: its input would need the focus" },
+    "look": { "verdict": "pass", "choice": "Looks right", "note": "scripted user: see the shots" },
+    "settings": { "verdict": "skip", "choice": "Opened and closed", "note": "a scripted user does not click Termpaper" },
+    "harness": { "verdict": "pass", "choice": "Nothing was wrong", "note": "scripted user" }
+  }
+}

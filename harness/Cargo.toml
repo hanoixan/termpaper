@@ -2,4 +2,4 @@
 # dev-harness feature (protocol). Never part of a release build.
 [workspace]
 resolver = "2"
-members = ["protocol"]
+members = ["protocol", "src-tauri"]

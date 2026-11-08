@@ -1,0 +1,600 @@
+//! The dev harness (README.md "Dev harness"): a window with a check list beside a Termpaper it starts
+//! from a scratch profile. Termpaper connects back over a WebSocket on 127.0.0.1 (server.rs), and the
+//! harness runs each auto step's commands through it (runner.rs) and keeps every step, answer,
+//! command result, Termpaper log line and capture in the run's results folder (results.rs). A
+//! development tool only: no release script builds it.
+
+mod checklist;
+mod layout;
+mod results;
+mod runner;
+mod server;
+mod termpaper;
+
+use checklist::{CheckList, Kind, Platform};
+use clap::Parser;
+use results::{Answer, Results, StepLine};
+use serde_json::{json, Value};
+use server::{Link, Sink};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
+use tauri::{Emitter, Manager};
+use termpaper::{Launch, Process};
+
+#[derive(Parser, Debug, Clone)]
+#[command(
+    name = "termpaper-harness",
+    about = "Termpaper's dev harness: a check list beside a Termpaper it starts"
+)]
+pub struct Args {
+    /// The check list (harness/checks/<name>.json)
+    #[arg(long)]
+    pub check: PathBuf,
+    /// The Termpaper program to start: a dev-harness build (scripts/harness/build-termpaper.*)
+    #[arg(long)]
+    pub termpaper: PathBuf,
+    /// Where results go: <results>/<platform>/<check>/<stamp>/ (harness-results in the current folder by default)
+    #[arg(long, default_value = "harness-results")]
+    pub results: PathBuf,
+    /// The platform's name in the results (windows, wsl, linux or macos by default)
+    #[arg(long)]
+    pub platform: Option<String>,
+    /// Termpaper's profile, kept across its restarts in the run (a new one under the temp folder by default)
+    #[arg(long)]
+    pub profile: Option<PathBuf>,
+    /// Neither window takes the focus, nor is activated (the harness's own test)
+    #[arg(long)]
+    pub unfocused: bool,
+    /// A scripted user's answers (harness/checks/<name>.fake.json): the harness answers its own steps
+    #[arg(long)]
+    pub fake_user: Option<PathBuf>,
+    /// Quit once the run is finished (with --fake-user)
+    #[arg(long)]
+    pub exit_when_done: bool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The platform's name in the results: given, else the OS's (WSL told apart).
+fn platform_label(given: Option<&str>, platform: &Platform) -> String {
+    match given {
+        Some(label) => results::file_part(label),
+        None if platform.wsl => "wsl".into(),
+        None => platform.os.clone(),
+    }
+}
+
+/// A run of one check list.
+pub struct Session {
+    args: Args,
+    check: CheckList,
+    platform: Platform,
+    label: String,
+    stamp: String,
+    results: Arc<Mutex<Results>>,
+    link: Arc<Link>,
+    launch: Launch,
+    process: Mutex<Option<Process>>,
+    lines: Mutex<Vec<StepLine>>,
+    fake_user: Option<Value>,
+    finished: Mutex<bool>,
+    harness_bounds: termpaper_harness_protocol::Bounds,
+}
+
+impl Session {
+    fn new(
+        args: Args,
+        app: Arc<OnceLock<tauri::AppHandle>>,
+        area: Option<(f64, f64, f64, f64)>,
+    ) -> Result<Session, String> {
+        let check = CheckList::load(&args.check)?;
+        let platform = Platform::here();
+        let label = platform_label(args.platform.as_deref(), &platform);
+        let stamp = results::stamp(SystemTime::now());
+        let dir = args.results.join(&label).join(&check.name).join(&stamp);
+        let results = Arc::new(Mutex::new(Results::create(&dir)?));
+        let fake_user = match &args.fake_user {
+            Some(path) => Some(
+                std::fs::read_to_string(path)
+                    .map_err(|e| format!("{}: {e}", path.display()))
+                    .and_then(|t| {
+                        serde_json::from_str::<Value>(&t)
+                            .map_err(|e| format!("{}: {e}", path.display()))
+                    })?,
+            ),
+            None => None,
+        };
+        let sink: Sink = {
+            let results = results.clone();
+            Arc::new(move |kind: &str, fields: Value| {
+                lock(&results).event(kind, fields.clone());
+                if let Some(app) = app.get() {
+                    let _ = app.emit("harness-event", json!({ "type": kind, "fields": fields }));
+                }
+            })
+        };
+        let link = Link::listen(
+            sink,
+            json!({ "check": check.name, "run": dir.to_string_lossy() }),
+        )?;
+        let (harness_bounds, termpaper_bounds) =
+            layout::side_by_side(area.unwrap_or((0.0, 0.0, 1920.0, 1040.0)));
+        let profile = args.profile.clone().unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("termpaper-harness-{}-{label}-{stamp}", check.name))
+        });
+        let program =
+            std::path::absolute(&args.termpaper).unwrap_or_else(|_| args.termpaper.clone());
+        let launch = Launch {
+            program,
+            profile: std::path::absolute(&profile).unwrap_or(profile),
+            url: link.url.clone(),
+            token: link.token.clone(),
+            bounds: termpaper_bounds,
+            unfocused: args.unfocused,
+        };
+        let lines = check
+            .steps
+            .iter()
+            .map(|s| StepLine {
+                id: s.id.clone(),
+                title: s.title.clone(),
+                kind: if s.kind == Kind::Auto {
+                    "auto"
+                } else {
+                    "manual"
+                }
+                .into(),
+                skipped_here: !s.applies(&platform),
+                ..StepLine::default()
+            })
+            .collect();
+        lock(&results).event(
+            "run.start",
+            json!({
+                "check": check.name, "checkFile": args.check.to_string_lossy(), "title": check.title,
+                "platform": label, "os": platform.os, "wsl": platform.wsl,
+                "harness": env!("CARGO_PKG_VERSION"), "unfocused": args.unfocused,
+                "fakeUser": args.fake_user.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                "steps": check.steps.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "here": s.applies(&platform) })).collect::<Vec<_>>(),
+            }),
+        );
+        Ok(Session {
+            args,
+            check,
+            platform,
+            label,
+            stamp,
+            results,
+            link,
+            launch,
+            process: Mutex::new(None),
+            lines: Mutex::new(lines),
+            fake_user,
+            finished: Mutex::new(false),
+            harness_bounds,
+        })
+    }
+
+    fn event(&self, kind: &str, fields: Value) {
+        lock(&self.results).event(kind, fields);
+    }
+
+    fn dir(&self) -> PathBuf {
+        lock(&self.results).dir().to_path_buf()
+    }
+
+    fn start_termpaper(&self, app: &tauri::AppHandle) -> Result<u32, String> {
+        self.link.reset();
+        let results = self.results.clone();
+        let app = app.clone();
+        let process = Process::start(&self.launch, move |code| {
+            lock(&results).event("termpaper.exited", json!({ "code": code }));
+            let _ = app.emit(
+                "harness-event",
+                json!({ "type": "termpaper.exited", "fields": { "code": code } }),
+            );
+        })?;
+        let pid = process.pid;
+        let mut started = self.launch.describe();
+        started["pid"] = json!(pid);
+        self.event("termpaper.start", started);
+        *lock(&self.process) = Some(process);
+        Ok(pid)
+    }
+
+    /// Asks Termpaper to quit, and stops the process it started if it has not gone after a while.
+    fn stop_termpaper(&self) {
+        let Some(process) = lock(&self.process).take() else {
+            return;
+        };
+        if !process.running() {
+            return;
+        }
+        let asked = self
+            .link
+            .request("app.quit", json!({}), Duration::from_secs(5));
+        let quit = process.wait(Duration::from_secs(15));
+        if !quit {
+            process.kill();
+            process.wait(Duration::from_secs(5));
+        }
+        self.event(
+            "termpaper.stop",
+            json!({ "asked": asked.is_ok(), "quit": quit, "killed": !quit, "pid": process.pid }),
+        );
+    }
+
+    fn line_of(&self, id: &str) -> Result<(usize, &checklist::Step), String> {
+        self.check
+            .steps
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.id == id)
+            .ok_or_else(|| format!("no step {id}"))
+    }
+
+    fn runner(&self) -> runner::Runner<'_> {
+        runner::Runner {
+            target: self,
+            results: &self.results,
+            platform: &self.platform,
+            vars: vec![
+                ("run", self.stamp.clone()),
+                ("platform", self.label.clone()),
+                ("os", self.platform.os.clone()),
+            ],
+        }
+    }
+
+    fn run_step(&self, id: &str) -> Result<runner::Outcome, String> {
+        let (index, step) = self.line_of(id)?;
+        if step.kind != Kind::Auto {
+            return Err(format!("step {id} is a manual one"));
+        }
+        let outcome = self.runner().run(step);
+        let mut lines = lock(&self.lines);
+        let line = &mut lines[index];
+        line.checks = Some(outcome.checks);
+        line.failures = outcome.failures.clone();
+        line.shots.extend(outcome.shots.iter().cloned());
+        drop(lines);
+        self.write_summary();
+        Ok(outcome)
+    }
+
+    fn record(&self, id: &str, answer: Answer) -> Result<Vec<String>, String> {
+        answer.check()?;
+        let (index, step) = self.line_of(id)?;
+        let mut outcome = runner::Outcome::default();
+        // A manual step is captured, and records, once the user has done it; an auto step did at its run.
+        if step.kind == Kind::Manual && answer.verdict != "skip" {
+            self.runner().finish(step, &mut outcome);
+        }
+        self.event("answer", json!({ "step": id, "answer": answer }));
+        let mut lines = lock(&self.lines);
+        lines[index].shots.extend(outcome.shots.iter().cloned());
+        lines[index].answer = Some(answer);
+        drop(lines);
+        self.write_summary();
+        Ok(outcome.shots)
+    }
+
+    fn write_summary(&self) {
+        let hello = self.link.hello().unwrap_or(Value::Null);
+        let termpaper = format!(
+            "{} (version {}, pid {})",
+            self.launch.program.display(),
+            hello["version"].as_str().unwrap_or("?"),
+            hello["pid"].as_u64().map_or("?".into(), |p| p.to_string())
+        );
+        let header = [
+            (
+                "Platform",
+                format!(
+                    "{} ({}{})",
+                    self.label,
+                    self.platform.os,
+                    if self.platform.wsl { ", WSL" } else { "" }
+                ),
+            ),
+            (
+                "Check list",
+                format!("{} ({})", self.check.name, self.args.check.display()),
+            ),
+            ("Run", self.stamp.clone()),
+            ("Termpaper", termpaper),
+            ("Profile", self.launch.profile.display().to_string()),
+            (
+                "User",
+                if self.fake_user.is_some() {
+                    "scripted (--fake-user)".into()
+                } else {
+                    "by hand".to_string()
+                },
+            ),
+        ];
+        let text = results::summary(
+            &format!("{}: {}", self.check.title, self.label),
+            &header,
+            &lock(&self.lines),
+        );
+        let _ = lock(&self.results).write("summary.md", &text);
+    }
+
+    /// Ends the run: Termpaper quits, its log is copied, and the summary written. Once.
+    fn finish(&self) -> PathBuf {
+        let mut finished = lock(&self.finished);
+        if !*finished {
+            *finished = true;
+            self.stop_termpaper();
+            let log = termpaper::log_of(&self.launch.profile);
+            let copied = lock(&self.results).copy(&log, "termpaper.log");
+            self.event("run.end", json!({ "termpaperLog": copied.err() }));
+            self.write_summary();
+        }
+        self.dir()
+    }
+}
+
+impl runner::Target for Session {
+    fn request(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, termpaper_harness_protocol::RpcError> {
+        self.link.request(method, params, timeout)
+    }
+
+    fn restart(&self) -> Result<Value, String> {
+        let app = APP.get().ok_or("the harness is not up")?;
+        self.stop_termpaper();
+        let pid = self.start_termpaper(app)?;
+        if self.link.wait_ready("main", runner::READY_WAIT) {
+            Ok(json!({ "pid": pid }))
+        } else {
+            Err(format!(
+                "Termpaper (pid {pid}) started, but its main window's page was not ready"
+            ))
+        }
+    }
+
+    fn wait_ready(&self, label: &str, timeout: Duration) -> bool {
+        self.link.wait_ready(label, timeout)
+    }
+
+    fn newest_window(&self) -> Option<String> {
+        self.link.newest_window()
+    }
+}
+
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+type State<'a> = tauri::State<'a, Arc<Session>>;
+
+/// Runs `f` off the main thread (a step waits on Termpaper), and gives its answer.
+async fn blocking<T: Send + 'static>(
+    session: Arc<Session>,
+    f: impl FnOnce(&Session) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || f(&session))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// What the page starts with: the check list, where the run is, and the scripted user, if any.
+#[tauri::command]
+fn harness_init(session: State) -> Value {
+    json!({
+        "check": session.check,
+        "platform": session.label,
+        "os": session.platform.os,
+        "wsl": session.platform.wsl,
+        "here": session.check.steps.iter().map(|s| s.applies(&session.platform)).collect::<Vec<_>>(),
+        "runDir": session.dir().to_string_lossy(),
+        "termpaper": session.launch.program.to_string_lossy(),
+        "profile": session.launch.profile.to_string_lossy(),
+        "connected": session.link.connected(),
+        "ready": session.link.ready(),
+        "hello": session.link.hello(),
+        "fakeUser": session.fake_user,
+        "exitWhenDone": session.args.exit_when_done,
+    })
+}
+
+#[tauri::command]
+async fn harness_run_step(session: State<'_>, id: String) -> Result<runner::Outcome, String> {
+    blocking(session.inner().clone(), move |s| s.run_step(&id)).await
+}
+
+#[tauri::command]
+async fn harness_record(
+    session: State<'_>,
+    id: String,
+    answer: Answer,
+) -> Result<Vec<String>, String> {
+    blocking(session.inner().clone(), move |s| s.record(&id, answer)).await
+}
+
+#[tauri::command]
+async fn harness_restart(session: State<'_>) -> Result<Value, String> {
+    blocking(session.inner().clone(), runner::Target::restart).await
+}
+
+#[tauri::command]
+async fn harness_finish(session: State<'_>) -> Result<String, String> {
+    blocking(session.inner().clone(), |s| {
+        Ok(s.finish().to_string_lossy().into_owned())
+    })
+    .await
+}
+
+#[tauri::command]
+fn harness_quit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+/// Windows: no window of the harness's UI thread is activated, by anyone (as a self-test run's, in
+/// src-tauri/src/self_test.rs): a CBT hook refuses each activation. Only in an --unfocused run.
+#[cfg(windows)]
+fn refuse_activation() {
+    extern "system" {
+        fn SetWindowsHookExW(
+            id: i32,
+            proc_: unsafe extern "system" fn(i32, usize, isize) -> isize,
+            module: isize,
+            thread: u32,
+        ) -> isize;
+        fn CallNextHookEx(hook: isize, code: i32, wparam: usize, lparam: isize) -> isize;
+        fn GetCurrentThreadId() -> u32;
+    }
+    const WH_CBT: i32 = 5;
+    const HCBT_ACTIVATE: i32 = 5;
+    unsafe extern "system" fn hook(code: i32, wparam: usize, lparam: isize) -> isize {
+        if code == HCBT_ACTIVATE {
+            return 1;
+        }
+        CallNextHookEx(0, code, wparam, lparam)
+    }
+    unsafe {
+        SetWindowsHookExW(WH_CBT, hook, 0, GetCurrentThreadId());
+    }
+}
+
+/// The primary screen's work area, in logical pixels.
+fn work_area(app: &tauri::AppHandle) -> Option<(f64, f64, f64, f64)> {
+    let monitor = app.primary_monitor().ok().flatten()?;
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    Some((
+        area.position.x as f64 / scale,
+        area.position.y as f64 / scale,
+        area.size.width as f64 / scale,
+        area.size.height as f64 / scale,
+    ))
+}
+
+fn fail(why: &str) -> ! {
+    eprintln!("termpaper-harness: {why}");
+    std::process::exit(2);
+}
+
+pub fn run() {
+    let args = Args::parse();
+    for (what, path) in [("check list", &args.check), ("Termpaper", &args.termpaper)] {
+        if !Path::new(path).is_file() {
+            fail(&format!("no {what} at {}", path.display()));
+        }
+    }
+    let app_slot: Arc<OnceLock<tauri::AppHandle>> = Arc::default();
+    let slot = app_slot.clone();
+    let app = tauri::Builder::default()
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let _ = APP.set(handle.clone());
+            let _ = slot.set(handle.clone());
+            let session = Arc::new(Session::new(
+                args.clone(),
+                slot.clone(),
+                work_area(&handle),
+            )?);
+            #[cfg(windows)]
+            if args.unfocused {
+                refuse_activation();
+            }
+            let b = session.harness_bounds;
+            tauri::WebviewWindowBuilder::new(
+                app,
+                "harness",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .title(format!(
+                "Termpaper harness: {} ({})",
+                session.check.title, session.label
+            ))
+            .inner_size(b.width, b.height)
+            .position(b.x, b.y)
+            .focused(!args.unfocused)
+            .build()?;
+            session.start_termpaper(&handle)?;
+            app.manage(session);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            harness_init,
+            harness_run_step,
+            harness_record,
+            harness_restart,
+            harness_finish,
+            harness_quit
+        ])
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|e| fail(&e.to_string()));
+    app.run(|app, event| {
+        // However the harness ends, the Termpaper it started does too, and the run is written up.
+        if let tauri::RunEvent::Exit = event {
+            if let Some(session) = app.try_state::<Arc<Session>>() {
+                session.finish();
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_platform_is_named_as_given_or_by_its_os() {
+        let wsl = Platform {
+            os: "linux".into(),
+            wsl: true,
+        };
+        let mac = Platform {
+            os: "macos".into(),
+            wsl: false,
+        };
+        assert_eq!(platform_label(None, &wsl), "wsl");
+        assert_eq!(platform_label(None, &mac), "macos");
+        assert_eq!(platform_label(Some("perfbox"), &wsl), "perfbox");
+        assert_eq!(platform_label(Some("../x"), &mac), "___x");
+    }
+
+    #[test]
+    fn the_arguments_read_as_the_launch_scripts_give_them() {
+        let args = Args::try_parse_from([
+            "termpaper-harness",
+            "--check",
+            "harness/checks/smoke.json",
+            "--termpaper",
+            "tp.exe",
+            "--results",
+            "out",
+            "--platform",
+            "perfbox",
+            "--unfocused",
+            "--fake-user",
+            "f.json",
+            "--exit-when-done",
+        ])
+        .unwrap();
+        assert_eq!(args.check, PathBuf::from("harness/checks/smoke.json"));
+        assert_eq!(args.platform.as_deref(), Some("perfbox"));
+        assert!(args.unfocused && args.exit_when_done);
+        let plain = Args::try_parse_from([
+            "termpaper-harness",
+            "--check",
+            "c.json",
+            "--termpaper",
+            "tp",
+        ])
+        .unwrap();
+        assert_eq!(plain.results, PathBuf::from("harness-results"));
+        assert!(!plain.unfocused && plain.fake_user.is_none());
+    }
+}

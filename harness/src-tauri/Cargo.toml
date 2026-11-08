@@ -1,0 +1,27 @@
+[package]
+name = "termpaper-harness"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+description = "Termpaper's dev harness: a check list beside a Termpaper it starts and drives (development only)"
+
+[[bin]]
+name = "termpaper-harness"
+path = "src/main.rs"
+
+[lib]
+name = "termpaper_harness"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+base64 = "0.22"
+regex = "1"
+time = "0.3"
+termpaper-harness-protocol = { path = "../protocol" }

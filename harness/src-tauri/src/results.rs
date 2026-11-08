@@ -1,0 +1,415 @@
+//! A run's results folder (`harness-results/<platform>/<check>/<stamp>/`): `log.jsonl`, a line per event
+//! (each step, its commands and their results, each answer, Termpaper's log lines and windows), the
+//! captures in `shots/`, Termpaper's own log copied at the end, and `summary.md`, written again after
+//! each answer so a run cut short still has one.
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// The most of a command's result kept in the log; the rest is cut, saying so.
+pub const RESULT_LIMIT: usize = 20_000;
+
+/// A time as `YYYY-MM-DDTHH:MM:SS.mmmZ` (UTC).
+pub fn timestamp(time: SystemTime) -> String {
+    let t = time::OffsetDateTime::from(time);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        t.year(),
+        u8::from(t.month()),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second(),
+        t.millisecond()
+    )
+}
+
+/// A run's folder name: `YYYYMMDD-HHMMSSZ` (UTC), which sorts in time order.
+pub fn stamp(time: SystemTime) -> String {
+    let t = time::OffsetDateTime::from(time);
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}Z",
+        t.year(),
+        u8::from(t.month()),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
+}
+
+/// `value`, as it goes in the log: a capture's PNG is left out (it is in shots/), and a long text cut.
+pub fn loggable(value: &Value) -> Value {
+    let mut value = value.clone();
+    if let Some(png) = value.get_mut("png") {
+        let len = png.as_str().map_or(0, str::len);
+        *png = Value::String(format!("<{len} bytes of Base64, saved in shots/>"));
+    }
+    let text = value.to_string();
+    if text.len() > RESULT_LIMIT {
+        let mut end = RESULT_LIMIT;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        return json!({ "cut": true, "length": text.len(), "start": &text[..end] });
+    }
+    value
+}
+
+/// A file name part made of `text`: letters, digits, `-` and `_`.
+pub fn file_part(text: &str) -> String {
+    let part: String = text
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    if part.is_empty() {
+        "_".into()
+    } else {
+        part
+    }
+}
+
+pub struct Results {
+    dir: PathBuf,
+    log: File,
+    shots: u32,
+}
+
+impl Results {
+    /// Makes the folder (which must not hold a run already) and opens its log.
+    pub fn create(dir: &Path) -> Result<Results, String> {
+        if dir.join("log.jsonl").exists() {
+            return Err(format!("{} already holds a run", dir.display()));
+        }
+        std::fs::create_dir_all(dir.join("shots"))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("log.jsonl"))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(Results {
+            dir: dir.to_path_buf(),
+            log,
+            shots: 0,
+        })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// One line of log.jsonl: the time, the event's type, and its fields.
+    pub fn event(&mut self, kind: &str, fields: Value) {
+        let mut line = json!({ "t": timestamp(SystemTime::now()), "type": kind });
+        if let (Some(line), Value::Object(fields)) = (line.as_object_mut(), fields) {
+            for (k, v) in fields {
+                line.insert(k, v);
+            }
+        }
+        let _ = writeln!(self.log, "{line}");
+        let _ = self.log.flush();
+    }
+
+    /// Saves a capture of `window` for `step` as shots/<n>-<step>-<window>.png; its path in the folder.
+    pub fn shot(&mut self, step: &str, window: &str, png: &[u8]) -> Result<String, String> {
+        self.shots += 1;
+        let name = format!(
+            "shots/{:03}-{}-{}.png",
+            self.shots,
+            file_part(step),
+            file_part(window)
+        );
+        std::fs::write(self.dir.join(&name), png).map_err(|e| format!("{name}: {e}"))?;
+        Ok(name)
+    }
+
+    /// Writes `name` in the folder.
+    pub fn write(&self, name: &str, text: &str) -> Result<(), String> {
+        std::fs::write(self.dir.join(name), text).map_err(|e| format!("{name}: {e}"))
+    }
+
+    /// Copies `from` into the folder as `name`.
+    pub fn copy(&self, from: &Path, name: &str) -> Result<(), String> {
+        std::fs::copy(from, self.dir.join(name))
+            .map(|_| ())
+            .map_err(|e| format!("{}: {e}", from.display()))
+    }
+}
+
+/// What the user said of a step.
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Answer {
+    /// pass, fail or skip.
+    pub verdict: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl Answer {
+    pub fn check(&self) -> Result<(), String> {
+        if matches!(self.verdict.as_str(), "pass" | "fail" | "skip") {
+            Ok(())
+        } else {
+            Err(format!("no verdict {}", self.verdict))
+        }
+    }
+}
+
+/// One step as the summary shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StepLine {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+    /// The automatic checks' outcome, for an auto step that ran: passed, of all.
+    pub checks: Option<(usize, usize)>,
+    /// The commands that failed, with why.
+    pub failures: Vec<String>,
+    pub shots: Vec<String>,
+    pub answer: Option<Answer>,
+    /// Not on this platform.
+    pub skipped_here: bool,
+}
+
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|").replace(['\r', '\n'], " ")
+}
+
+/// The run's summary.md.
+pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> String {
+    let here: Vec<&StepLine> = steps.iter().filter(|s| !s.skipped_here).collect();
+    let count = |verdict: &str| {
+        here.iter()
+            .filter(|s| s.answer.as_ref().is_some_and(|a| a.verdict == verdict))
+            .count()
+    };
+    let open = here.iter().filter(|s| s.answer.is_none()).count();
+    let mut out = format!("# {title}\n\n");
+    for (name, value) in header {
+        out.push_str(&format!("- **{name}:** {value}\n"));
+    }
+    out.push_str(&format!(
+        "- **Result:** {} passed, {} failed, {} skipped, {} not answered, of {}{}\n\n",
+        count("pass"),
+        count("fail"),
+        count("skip"),
+        open,
+        here.len(),
+        if here.len() < steps.len() {
+            format!(" ({} not on this platform)", steps.len() - here.len())
+        } else {
+            String::new()
+        }
+    ));
+    out.push_str("| # | Step | Kind | Verdict | Auto checks | Answer | Note | Shots |\n");
+    out.push_str("|---|---|---|---|---|---|---|---|\n");
+    for (i, s) in steps.iter().enumerate() {
+        let verdict = if s.skipped_here {
+            "not here".to_string()
+        } else {
+            s.answer
+                .as_ref()
+                .map_or("-".to_string(), |a| a.verdict.clone())
+        };
+        let checks = s
+            .checks
+            .map_or("-".to_string(), |(ok, all)| format!("{ok}/{all}"));
+        let answer = s
+            .answer
+            .as_ref()
+            .and_then(|a| a.choice.clone().or_else(|| a.text.clone()))
+            .unwrap_or_default();
+        let note = s
+            .answer
+            .as_ref()
+            .and_then(|a| a.note.clone())
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "| {} | {} ({}) | {} | {} | {} | {} | {} | {} |\n",
+            i + 1,
+            cell(&s.title),
+            s.id,
+            s.kind,
+            verdict,
+            checks,
+            cell(&answer),
+            cell(&note),
+            s.shots.join(", ")
+        ));
+    }
+    let failing: Vec<&StepLine> = steps.iter().filter(|s| !s.failures.is_empty()).collect();
+    if !failing.is_empty() {
+        out.push_str("\n## Commands that failed\n\n");
+        for s in failing {
+            for f in &s.failures {
+                out.push_str(&format!("- {}: {}\n", s.id, cell(f)));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "termpaper-harness-test-{name}-{}-{}",
+            std::process::id(),
+            stamp(SystemTime::now())
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn times_are_utc_and_sortable() {
+        let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_762_628_405_123);
+        assert_eq!(timestamp(t), "2025-11-08T19:00:05.123Z");
+        assert_eq!(stamp(t), "20251108-190005Z");
+    }
+
+    #[test]
+    fn a_capture_is_left_out_of_the_log_and_a_long_result_cut() {
+        assert_eq!(
+            loggable(&json!({ "png": "abcd", "width": 9 })),
+            json!({ "png": "<4 bytes of Base64, saved in shots/>", "width": 9 })
+        );
+        let long = loggable(&json!({ "text": "é".repeat(RESULT_LIMIT) }));
+        assert_eq!(long["cut"], json!(true));
+        assert!(long["start"].as_str().unwrap().len() <= RESULT_LIMIT);
+        assert_eq!(loggable(&json!([1, 2])), json!([1, 2]));
+    }
+
+    #[test]
+    fn file_parts_are_plain() {
+        assert_eq!(file_part("termpaper-17/../x"), "termpaper-17____x");
+        assert_eq!(file_part(""), "_");
+    }
+
+    #[test]
+    fn the_folder_gets_the_log_lines_shots_and_files() {
+        let dir = scratch("folder");
+        let mut results = Results::create(&dir).unwrap();
+        results.event("step.start", json!({ "step": "echo" }));
+        results.event("answer", json!({ "step": "echo", "verdict": "pass" }));
+        assert_eq!(
+            results.shot("echo", "main", b"png").unwrap(),
+            "shots/001-echo-main.png"
+        );
+        assert_eq!(
+            results.shot("echo", "termpaper-1", b"png").unwrap(),
+            "shots/002-echo-termpaper-1.png"
+        );
+        results.write("summary.md", "# x\n").unwrap();
+        let lines: Vec<Value> = std::fs::read_to_string(dir.join("log.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["type"], "step.start");
+        assert_eq!(lines[1]["verdict"], "pass");
+        assert!(lines[0]["t"].as_str().unwrap().ends_with('Z'));
+        assert_eq!(
+            std::fs::read(dir.join("shots/001-echo-main.png")).unwrap(),
+            b"png"
+        );
+        // A folder that holds a run is never written over.
+        assert!(Results::create(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_summary_counts_verdicts_and_lists_failures() {
+        let answer = |verdict: &str| Answer {
+            verdict: verdict.into(),
+            choice: Some("Looks right".into()),
+            text: None,
+            note: Some("a|b".into()),
+        };
+        let steps = vec![
+            StepLine {
+                id: "echo".into(),
+                title: "Echo".into(),
+                kind: "auto".into(),
+                checks: Some((1, 2)),
+                failures: vec!["pane.waitFor: timed out".into()],
+                shots: vec!["shots/001-echo-main.png".into()],
+                answer: Some(answer("fail")),
+                skipped_here: false,
+            },
+            StepLine {
+                id: "look".into(),
+                title: "Look".into(),
+                kind: "manual".into(),
+                answer: Some(answer("pass")),
+                ..StepLine::default()
+            },
+            StepLine {
+                id: "later".into(),
+                title: "Later".into(),
+                kind: "manual".into(),
+                ..StepLine::default()
+            },
+            StepLine {
+                id: "mac-only".into(),
+                title: "Mac".into(),
+                kind: "manual".into(),
+                skipped_here: true,
+                ..StepLine::default()
+            },
+        ];
+        let text = summary("Smoke: windows", &[("Platform", "windows".into())], &steps);
+        assert!(text.starts_with("# Smoke: windows\n"));
+        assert!(text.contains("- **Platform:** windows"));
+        assert!(text.contains(
+            "1 passed, 1 failed, 0 skipped, 1 not answered, of 3 (1 not on this platform)"
+        ));
+        assert!(text.contains(
+            "| 1 | Echo (echo) | auto | fail | 1/2 | Looks right | a\\|b | shots/001-echo-main.png |"
+        ));
+        assert!(text.contains("| 4 | Mac (mac-only) | manual | not here |"));
+        assert!(text.contains("- echo: pane.waitFor: timed out"));
+    }
+
+    #[test]
+    fn only_the_three_verdicts_are_taken() {
+        for v in ["pass", "fail", "skip"] {
+            assert!(Answer {
+                verdict: v.into(),
+                choice: None,
+                text: None,
+                note: None
+            }
+            .check()
+            .is_ok());
+        }
+        assert!(Answer {
+            verdict: "maybe".into(),
+            choice: None,
+            text: None,
+            note: None
+        }
+        .check()
+        .is_err());
+    }
+}
