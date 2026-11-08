@@ -326,11 +326,20 @@ impl Session {
         let _ = lock(&self.results).write("summary.md", &text);
     }
 
-    /// Ends the run: Termpaper quits, its log is copied, and the summary written. Once.
-    fn finish(&self) -> PathBuf {
+    /// Ends the run: Termpaper quits, its log is copied, and the summary written. Once. From the window's
+    /// Finish (off the main thread) the harness's own window is pictured too, where the platform can.
+    fn finish(&self, picture: Option<&tauri::WebviewWindow>) -> PathBuf {
         let mut finished = lock(&self.finished);
         if !*finished {
             *finished = true;
+            if let Some(window) = picture {
+                match own_picture(window)
+                    .and_then(|png| lock(&self.results).write_bytes("harness.png", &png))
+                {
+                    Ok(()) => self.event("harness.picture", json!({ "path": "harness.png" })),
+                    Err(e) => self.event("harness.picture", json!({ "error": e })),
+                }
+            }
             self.stop_termpaper();
             let log = termpaper::log_of(&self.launch.profile);
             let copied = lock(&self.results).copy(&log, "termpaper.log");
@@ -427,9 +436,74 @@ async fn harness_restart(session: State<'_>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn harness_finish(session: State<'_>) -> Result<String, String> {
-    blocking(session.inner().clone(), |s| {
-        Ok(s.finish().to_string_lossy().into_owned())
+async fn harness_finish(
+    session: State<'_>,
+    window: tauri::WebviewWindow,
+) -> Result<String, String> {
+    blocking(session.inner().clone(), move |s| {
+        Ok(s.finish(Some(&window)).to_string_lossy().into_owned())
+    })
+    .await
+}
+
+/// The harness's own window as it shows, a PNG: on Windows its web view's DevTools screenshot. Not on
+/// the main thread, which answers it.
+#[cfg(windows)]
+fn own_picture(window: &tauri::WebviewWindow) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows::core::HSTRING;
+    let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+    window
+        .with_webview(move |webview| {
+            let done = tx.clone();
+            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                move |result, json| {
+                    let _ = done.send(result.map(|_| json).map_err(|e| e.to_string()));
+                    Ok(())
+                },
+            ));
+            let sent = unsafe {
+                webview.controller().CoreWebView2().and_then(|core| {
+                    core.CallDevToolsProtocolMethod(
+                        &HSTRING::from("Page.captureScreenshot"),
+                        &HSTRING::from(r#"{"format":"png"}"#),
+                        &handler,
+                    )
+                })
+            };
+            if let Err(e) = sent {
+                let _ = tx.send(Err(e.to_string()));
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    let json = rx
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "the web view did not answer".to_string())??;
+    let shot: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    base64::engine::general_purpose::STANDARD
+        .decode(shot["data"].as_str().unwrap_or_default())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn own_picture(_: &tauri::WebviewWindow) -> Result<Vec<u8>, String> {
+    Err("only on Windows".into())
+}
+
+/// A picture of the harness's window as it is now, as harness-<name>.png in the results (the scripted
+/// user's, before each answer).
+#[tauri::command]
+async fn harness_picture(
+    session: State<'_>,
+    window: tauri::WebviewWindow,
+    name: String,
+) -> Result<String, String> {
+    blocking(session.inner().clone(), move |s| {
+        let file = format!("harness-{}.png", results::file_part(&name));
+        let png = own_picture(&window)?;
+        lock(&s.results).write_bytes(&file, &png)?;
+        Ok(file)
     })
     .await
 }
@@ -531,6 +605,7 @@ pub fn run() {
             harness_record,
             harness_restart,
             harness_finish,
+            harness_picture,
             harness_quit
         ])
         .build(tauri::generate_context!())
@@ -539,7 +614,7 @@ pub fn run() {
         // However the harness ends, the Termpaper it started does too, and the run is written up.
         if let tauri::RunEvent::Exit = event {
             if let Some(session) = app.try_state::<Arc<Session>>() {
-                session.finish();
+                session.finish(None);
             }
         }
     });

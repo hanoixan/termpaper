@@ -140,6 +140,11 @@ impl Results {
         std::fs::write(self.dir.join(name), text).map_err(|e| format!("{name}: {e}"))
     }
 
+    /// Writes `bytes` in the folder as `name`.
+    pub fn write_bytes(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        std::fs::write(self.dir.join(name), bytes).map_err(|e| format!("{name}: {e}"))
+    }
+
     /// Copies `from` into the folder as `name`.
     pub fn copy(&self, from: &Path, name: &str) -> Result<(), String> {
         std::fs::copy(from, self.dir.join(name))

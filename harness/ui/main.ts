@@ -238,6 +238,20 @@ class Row {
 }
 
 async function start(): Promise<void> {
+  // Heard from before the first question, so no change of Termpaper's between is missed.
+  let heard = false;
+  await listen<HarnessEvent>('harness-event', ({ payload }) => {
+    const f = payload.fields;
+    heard ||= payload.type.startsWith('termpaper.') && payload.type !== 'termpaper.log';
+    switch (payload.type) {
+      case 'termpaper.start': setStatus('waiting', `Starting Termpaper (pid ${String(f.pid)})`); break;
+      case 'termpaper.connected': setStatus('connected', 'Termpaper connected'); break;
+      case 'termpaper.hello': setStatus('connected', `Termpaper ${String(f.version)} connected (pid ${String(f.pid)})`); break;
+      case 'termpaper.disconnected': setStatus('gone', 'Termpaper disconnected'); break;
+      case 'termpaper.exited': setStatus('gone', `Termpaper exited (code ${String(f.code)})`); break;
+      case 'termpaper.log': if (typeof f.line === 'string') showTail(f.line); break;
+    }
+  });
   const init = await invoke<Init>('harness_init');
   document.title = `Harness: ${init.check.title} (${init.platform})`;
   $('title').textContent = `${init.check.title} (${init.platform})`;
@@ -254,18 +268,10 @@ async function start(): Promise<void> {
   $('steps').replaceChildren(...rows.map((r) => r.li));
   changed();
 
-  if (init.connected) setStatus('connected', `Termpaper connected${init.hello?.pid ? ` (pid ${init.hello.pid})` : ''}`);
-  await listen<HarnessEvent>('harness-event', ({ payload }) => {
-    const f = payload.fields;
-    switch (payload.type) {
-      case 'termpaper.start': setStatus('waiting', `Starting Termpaper (pid ${String(f.pid)})`); break;
-      case 'termpaper.connected': setStatus('connected', 'Termpaper connected'); break;
-      case 'termpaper.hello': setStatus('connected', `Termpaper ${String(f.version)} connected (pid ${String(f.pid)})`); break;
-      case 'termpaper.disconnected': setStatus('gone', 'Termpaper disconnected'); break;
-      case 'termpaper.exited': setStatus('gone', `Termpaper exited (code ${String(f.code)})`); break;
-      case 'termpaper.log': if (typeof f.line === 'string') showTail(f.line); break;
-    }
-  });
+  // What came before the page listened.
+  if (!heard && init.connected) {
+    setStatus('connected', init.hello ? `Termpaper ${String(init.hello.version)} connected (pid ${String(init.hello.pid)})` : 'Termpaper connected');
+  }
 
   const restart = $<HTMLButtonElement>('restart');
   restart.addEventListener('click', () => {
@@ -297,7 +303,12 @@ async function start(): Promise<void> {
   if (init.fakeUser) {
     banner.hidden = false;
     banner.textContent = 'A scripted user is answering this check list (--fake-user).';
-    await play(init.fakeUser, { rows: () => rows.map((r) => r.li), finish, exit: init.exitWhenDone ? () => invoke('harness_quit') : null });
+    await play(init.fakeUser, {
+      rows: () => rows.map((r) => r.li),
+      finish,
+      exit: init.exitWhenDone ? () => invoke('harness_quit') : null,
+      picture: (name) => invoke('harness_picture', { name }),
+    });
   }
 }
 

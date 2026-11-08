@@ -3585,6 +3585,8 @@ dependencies = [
  "tauri-build",
  "termpaper-harness-protocol",
  "time",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

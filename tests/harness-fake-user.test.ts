@@ -45,7 +45,7 @@ describe("the harness's scripted user", () => {
     const finish = document.getElementById('finish') as HTMLButtonElement;
     finish.addEventListener('click', () => { done.push('finish'); document.body.classList.add('finished'); });
     let exited = false;
-    await play({ ...user, delayMs: 0 }, { rows: () => rows, finish, exit: async () => { exited = true; } });
+    await play({ ...user, delayMs: 0 }, { rows: () => rows, finish, exit: async () => { exited = true; }, picture: async () => {} });
     expect(done).toEqual(['run echo', 'echo pass scripted', 'look pass Wrong scripted', 'finish']);
     expect(exited).toBe(true);
   });

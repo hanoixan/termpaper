@@ -54,6 +54,8 @@ interface Page {
   finish: HTMLButtonElement;
   /** Quits the harness once the run is finished (--exit-when-done); null to stay. */
   exit: (() => Promise<unknown>) | null;
+  /** Keeps a picture of the harness's window as it is, before a step's answer (where the platform can). */
+  picture: (name: string) => Promise<unknown>;
 }
 
 /** Works through every step not yet answered, then finishes the run. */
@@ -83,6 +85,8 @@ export async function play(user: FakeUser, page: Page): Promise<void> {
     }
     const note = row.querySelector<HTMLInputElement>('input.note');
     if (note && answer.note) note.value = answer.note;
+    // What a person would have seen before answering.
+    await page.picture(id).catch(() => undefined);
     const verdict = row.querySelector<HTMLButtonElement>(`button[data-verdict="${answer.verdict}"]`);
     if (!verdict || verdict.disabled) throw new Error(`the scripted user cannot answer step ${id} ${answer.verdict}`);
     verdict.click();
