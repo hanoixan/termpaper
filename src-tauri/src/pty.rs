@@ -58,14 +58,15 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
 
 /// bash `PROMPT_COMMAND` that reports the pane's last command when the history has a new entry, as
 /// `ESC ] 1339 ; last-command ; <line> ST` (src/last-command.ts reads it): only what the shell took
-/// as a command, never what a program it runs reads (vim's, less's, a REPL's). It reports when
-/// `HISTCMD` moved: a line typed with a leading space under `HISTCONTROL=ignorespace`, or a repeat
-/// under `ignoredups`, adds none, so none is reported. The first prompt only notes where the history
-/// is (the entry before it is an earlier session's), and makes the shell's own scratch file (/tmp/tmp.4CrdJAyQs0,
-/// looked for in /usr/bin too: Git Bash's bash may start with only Windows' PATH). The entry
-/// goes through that file, not a subshell (`$(fc ...)`): Git Bash's subshell sees the history as the
-/// shell started, and a subshell at every command is a process started (slow under Windows).
-const BASH_LAST_COMMAND: &str = r#"if [ -z "${__termpaper_hn+x}" ]; then __termpaper_hn=${HISTCMD-}; __termpaper_hf=$(PATH=$PATH:/usr/bin mktemp 2>/dev/null); elif [ "${HISTCMD-}" != "$__termpaper_hn" ] && [ -n "${__termpaper_hf-}" ]; then __termpaper_hn=${HISTCMD-}; __termpaper_h=; builtin fc -ln -1 >| "$__termpaper_hf" 2>/dev/null && IFS= builtin read -r -d '' __termpaper_h < "$__termpaper_hf"; __termpaper_h=${__termpaper_h//[[:cntrl:]]/ }; __termpaper_h=${__termpaper_h#"${__termpaper_h%%[![:space:]]*}"}; __termpaper_h=${__termpaper_h%"${__termpaper_h##*[![:space:]]}"}; [ -n "$__termpaper_h" ] && builtin printf '\e]1339;last-command;%s\e\\' "$__termpaper_h"; unset __termpaper_h; fi"#;
+/// as a command, never what a program it runs reads (vim's, less's, a REPL's). A new entry is told by
+/// the number `fc -l -1` gives the last one (`HISTCMD` does not move in PROMPT_COMMAND under macOS's
+/// bash 3.2): a line typed with a leading space under `HISTCONTROL=ignorespace`, or a repeat under
+/// `ignoredups`, adds none, so none is reported. The first prompt only notes where the history is (its
+/// last entry is an earlier session's), and makes the shell's own scratch file (`mktemp`, looked for in
+/// /usr/bin too: Git Bash's bash may start with only Windows' PATH). The entry goes through that file,
+/// never a subshell (`$(fc ...)`): Git Bash's subshell sees the history as the shell started, and a
+/// subshell at every prompt is a process started (slow under Windows).
+const BASH_LAST_COMMAND: &str = r#"[ -n "${__termpaper_hf-}" ] || __termpaper_hf=$(PATH=$PATH:/usr/bin mktemp 2>/dev/null); if [ -n "$__termpaper_hf" ]; then __termpaper_h=; builtin fc -l -1 >| "$__termpaper_hf" 2>/dev/null && IFS= builtin read -r -d '' __termpaper_h < "$__termpaper_hf"; __termpaper_n=${__termpaper_h%%$'\t'*}; __termpaper_n=${__termpaper_n//[!0-9]/}; if [ -z "${__termpaper_hn+x}" ]; then __termpaper_hn=$__termpaper_n; elif [ -n "$__termpaper_n" ] && [ "$__termpaper_n" != "$__termpaper_hn" ]; then __termpaper_hn=$__termpaper_n; __termpaper_h=${__termpaper_h#*$'\t'}; __termpaper_h=${__termpaper_h//[[:cntrl:]]/ }; __termpaper_h=${__termpaper_h#"${__termpaper_h%%[![:space:]]*}"}; __termpaper_h=${__termpaper_h%"${__termpaper_h##*[![:space:]]}"}; [ -n "$__termpaper_h" ] && builtin printf '\e]1339;last-command;%s\e\' "$__termpaper_h"; fi; unset __termpaper_h __termpaper_n; fi"#;
 
 /// bash's hooks, ahead of an `inherited` `PROMPT_COMMAND`: `cwd` (the folder report) unless the
 /// inherited one reports the folder already (`has_cwd`), and the last command unless it reports
@@ -1855,7 +1856,7 @@ mod last_command_tests {
         pane.then(first, "echo tp-one\r")
             .then("]1339;last-command;echo tp-one", " echo tp-sec\"\"ret\r")
             .then("tp-secret", "cat\r")
-            .then("cat\r\n", "tp-input\r\x04")
+            .then("cat", "tp-input\r\x04")
             .then("tp-input", "echo tp-a\"\"fter\r")
             .then("last-command;echo tp-a\"\"fter", "");
         let mut want = vec!["echo tp-one", "cat", "echo tp-a\"\"fter"];
