@@ -45,8 +45,10 @@ pub fn choose(
 
 /// Applies `choose` for this process, before GTK starts and before any other thread: the variable
 /// set (also kept from the panes: programs there see the system as it is), for `keep_from_panes`.
+/// Xlib is made safe for threads first (`xlib_threads`).
 #[cfg(target_os = "linux")]
 pub fn prepare() -> Vec<String> {
+    xlib_threads();
     let var = |k: &str| std::env::var(k).ok();
     let choice = choose(
         var("GDK_BACKEND").as_deref(),
@@ -65,6 +67,32 @@ pub fn prepare() -> Vec<String> {
             vec!["GDK_BACKEND".to_string()]
         }
         None => Vec::new(),
+    }
+}
+
+/// Xlib made safe for threads (`XInitThreads`), before anything uses it. On X11 GDK's display connection
+/// is used from more than GTK's thread: WebKitGTK's rendering (and the GL driver under it, WSLg's
+/// d3d12 among them) uses it from its own. Without this, two threads' requests can cross and Xlib
+/// aborts ("[xcb] Unknown sequence number while processing queue ... XInitThreads has not been
+/// called"), ending Termpaper with nothing in its log. Harmless where no X11 is used. libX11 is
+/// opened, not linked: a system without it skips this (and has no X11 to protect).
+#[cfg(target_os = "linux")]
+fn xlib_threads() {
+    match x11_dl::xlib::Xlib::open() {
+        Ok(xlib) => {
+            let on = unsafe { (xlib.XInitThreads)() } != 0;
+            crate::applog::log(&format!(
+                "Xlib: {}",
+                if on {
+                    "safe for threads (XInitThreads)"
+                } else {
+                    "XInitThreads failed"
+                }
+            ));
+        }
+        Err(e) => crate::applog::log(&format!(
+            "Xlib: not here ({e}); no X11 to make safe for threads"
+        )),
     }
 }
 

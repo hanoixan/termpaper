@@ -60,6 +60,8 @@ gio = "0.18"
 # engine.rs: WebKitGTK's key bindings are GTK's (as wry's, through tauri).
 gtk = "0.18"
 cairo-rs = { version = "0.18", features = ["png"] }
+# backend.rs: XInitThreads before GTK (libX11 opened, as tao opens it; the version tao already has).
+x11-dl = "2.21"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 tokio = { version = "1", features = ["time"] }
