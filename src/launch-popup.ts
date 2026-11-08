@@ -74,6 +74,7 @@ export function chooseLaunch(o: LaunchOptions): Promise<LaunchChoice> {
     const finish = (choice: LaunchChoice) => {
       if (!overlay.isConnected) return;
       overlay.remove();
+      document.removeEventListener('keydown', outside, true);
       for (const b of titleButtons) b.disabled = false;
       resolve(choice);
     };
@@ -147,6 +148,8 @@ export function chooseLaunch(o: LaunchOptions): Promise<LaunchChoice> {
     dialog.append(newRow, setsTitle, sets, error, last, show);
 
     const escape = () => finish({ kind: 'shell', shell: o.defaultShell });
+    // What Enter starts with the keyboard nowhere in the window: as with its first focus.
+    const enterDefault = () => (o.lastState > 0 ? last : first ?? shells.querySelector<HTMLButtonElement>('button'))?.click();
     overlay.addEventListener('keydown', (e) => {
       e.stopPropagation();
       trapTab(overlay, e);
@@ -155,6 +158,27 @@ export function chooseLaunch(o: LaunchOptions): Promise<LaunchChoice> {
         escape();
       }
     });
+    // A click on the window outside the buttons leaves the keyboard with the page's body, outside the
+    // overlay: its keys are taken here, before anything else hears them.
+    function outside(e: KeyboardEvent): void {
+      // Taken off the page some other way: it hears nothing more.
+      if (!overlay.isConnected) {
+        document.removeEventListener('keydown', outside, true);
+        return;
+      }
+      if (e.target instanceof Node && overlay.contains(e.target)) return;
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        escape();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        enterDefault();
+      } else if (e.key === 'Tab') {
+        trapTab(overlay, e);
+      }
+    }
+    document.addEventListener('keydown', outside, true);
 
     document.body.appendChild(overlay);
     // Enter restores the last state when there is one (as the old start dialog did), else opens the

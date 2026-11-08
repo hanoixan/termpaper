@@ -68,6 +68,25 @@ describe('the launch window', () => {
     expect(gear.disabled).toBe(false);
   });
 
+  it('with the keyboard outside it (a click on the window, not a button), Escape and Enter still choose', async () => {
+    const terminal = vi.fn();
+    window.addEventListener('keydown', terminal);
+    const chosen = chooseLaunch(options({ lastState: 0 }));
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    press('Escape');
+    expect(await chosen).toEqual({ kind: 'shell', shell: SHELLS[2] });
+    const restored = chooseLaunch(options());
+    (document.activeElement as HTMLElement).blur();
+    press('Enter');
+    expect(await restored).toEqual({ kind: 'last' });
+    expect(terminal).not.toHaveBeenCalled();
+    // Gone with its choice: a later Escape is not its.
+    press('Escape');
+    expect(terminal).toHaveBeenCalledTimes(1);
+    window.removeEventListener('keydown', terminal);
+  });
+
   it('Escape is the Default shell, and goes no further', async () => {
     const heard = vi.fn();
     document.addEventListener('keydown', heard);
