@@ -446,7 +446,7 @@ export class SplitViewTree {
       initial: opts.runCommand ? opts.command ?? null : null,
       typed: opts.typeLastCommand && !opts.failed ? opts.lastCommand ?? null : null,
       quietMs: INITIAL_COMMAND_QUIET_MS,
-    }, () => lastCommand.typedAtPrompt());
+    });
     const promptMarks = terminal.parser.registerOscHandler(133, (data) => {
       startInput.mark(data.charAt(0));
       return false;
@@ -463,7 +463,6 @@ export class SplitViewTree {
         if (isEnter(data)) withLeaf((leaf) => { this.startDefaultShell(leaf).catch(warnWith('split', 'Could not start a shell:')); }, undefined);
         return;
       }
-      lastCommand.input(data);
       send(data);
     });
 
@@ -494,10 +493,7 @@ export class SplitViewTree {
 
     const selectionCursor = new SelectionCursor(terminal, container);
     const miniSplit = new MiniSplit(terminal, container, serializer, {
-      input: (data) => {
-        lastCommand.input(data);
-        send(data);
-      },
+      input: (data) => send(data),
       onKey: (e) => withLeaf((leaf) => this.handleMiniSplitKey(e, leaf), false),
       onFocus: () => {
         this._focusedIframeId = null;

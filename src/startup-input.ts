@@ -23,8 +23,6 @@ export class StartupInput {
   constructor(
     private readonly send: (data: string) => void,
     opts: { initial: string | null; typed: string | null; quietMs: number },
-    /** Called just before the last command is typed (last-command.ts `typedAtPrompt`). */
-    private readonly atPrompt: () => void = () => {},
   ) {
     this.initial = opts.initial ? withoutControls(opts.initial) || null : null;
     this.typed = opts.typed ? withoutControls(opts.typed) || null : null;
@@ -63,7 +61,6 @@ export class StartupInput {
         this.send(`${this.initial}\r`);
         this.phase = this.typed ? 'awaiting-start' : 'done';
       } else if (this.phase === 'typed') {
-        this.atPrompt();
         this.send(this.typed!);
         this.phase = 'done';
       }

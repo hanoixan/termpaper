@@ -383,6 +383,13 @@ async function main() {
       // Each window chosen joins it, and writes itself into its file.
       const members = Object.fromEntries(labels.map((label) => [label, crypto.randomUUID()]));
       await Promise.all(labels.map((label) => emitTo(label, 'window-set-join', { name, members })));
+      // Done once each window has written itself in (or a while has passed): the list then shows them all.
+      const until = Date.now() + 5000;
+      while (Date.now() < until) {
+        const made = (await listWindowSets()).find((set) => set.name === name);
+        if ((made?.windows.length ?? 0) >= labels.length) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
     },
     update: (name) => emit('window-set-update', { name }),
     setAutoUpdate,

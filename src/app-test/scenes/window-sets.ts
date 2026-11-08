@@ -148,9 +148,15 @@ export async function windowSetUpdate(ctx: Ctx): Promise<SceneResult> {
     }, 'the set with two windows', 10000, 100));
     const members = await membersOf(name);
     c.ok(members.size === 2, `${members.size} windows know they are in the set`);
+    // The manager's list shows the new set with both windows, without being opened again.
+    await c.step('the list shows the new set with its two windows', () => until(
+      () => /^2 windows/.test(document.querySelector(`.wsm-row[data-set="${name}"] .wsm-meta`)?.textContent ?? ''),
+      'two windows in the list', 2000, 50,
+    ));
     const mainEntry = made?.windows.find((w) => w.member === members.get('main'));
     c.ok(!!mainEntry && Object.values(mainEntry.scrollback ?? {}).some((h) => h.includes('SET-HISTORY')), 'the set has not the main window\'s history');
-    c.ok(mainEntry?.layout.tabs[0]?.root.lastCommand === 'echo SET-HISTORY', `the set's last command is ${mainEntry?.layout.tabs[0]?.root.lastCommand}`);
+    // cmd.exe has no history hook: no last command (lastCommandFromHistory has PowerShell's).
+    c.ok(mainEntry?.layout.tabs[0]?.root.lastCommand === undefined, `cmd.exe's last command is ${mainEntry?.layout.tabs[0]?.root.lastCommand}`);
     const sideTabs = async () => (await setFile(name))?.windows.find((w) => w.member === members.get('set-side'))?.layout.tabs.length ?? 0;
 
     // Auto-update (on for a new set): a tab opened is written within a save or two.
@@ -322,6 +328,39 @@ export async function windowSetLoadAtOnce(ctx: Ctx): Promise<SceneResult> {
   } finally {
     closeManager();
     await dropSet(name);
+  }
+  return c.result();
+}
+
+/**
+ * A PowerShell pane's last command, as its prompt hook reports it from its history: a command, then
+ * none for a line typed with a leading space, nor for what Read-Host and python's REPL read.
+ */
+export async function lastCommandFromHistory(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('lastCommandFromHistory');
+  const ps = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  await ctx.tm.createTab(ps, 'powershell');
+  const w = ctx.main;
+  const leaf = () => ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves()[0]!;
+  const atPrompt = () => w.waitForBuffer(0, /PS [A-Za-z]:\\[^\n]*>\s*$/, 20000);
+  const last = (want: string) => until(() => leaf().lastCommand.command === want, `the last command ${want}`, 10000, 50);
+  await c.step('PowerShell starts', atPrompt);
+  await w.run(0, 'echo tp-one');
+  await c.step('a command is its last command', () => last('echo tp-one'));
+  await w.run(0, ' echo tp-hidden');
+  await w.waitForBuffer(0, /^tp-hidden$/m);
+  await atPrompt();
+  c.ok(leaf().lastCommand.command === 'echo tp-one', `a line with a leading space became ${leaf().lastCommand.command}`);
+  await w.run(0, 'Read-Host tp-ask');
+  await c.step('Read-Host asks', () => w.waitForBuffer(0, /tp-ask: $/m));
+  await w.run(0, 'tp-answer');
+  await c.step('what it read is not the last command', () => last('Read-Host tp-ask'));
+  await w.run(0, 'python -q');
+  if (await c.step('python starts', () => w.waitForBuffer(0, />>> $/m, 20000))) {
+    await w.run(0, 'print(6*7)');
+    await w.waitForBuffer(0, /^42$/m);
+    await w.run(0, 'exit()');
+    await c.step("python's REPL lines are not the last command", () => last('python -q'));
   }
   return c.result();
 }

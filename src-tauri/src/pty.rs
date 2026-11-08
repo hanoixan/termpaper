@@ -32,16 +32,60 @@ pub struct PtySession {
 }
 
 /// PowerShell prompt wrapper that prefixes each prompt with OSC 9;9 and the
-/// current filesystem path. It runs after the profile, so it wraps whatever
-/// prompt the profile set, and does nothing if the profile already did this.
+/// current filesystem path, and, when the history has a new entry, the pane's last
+/// command (OSC 1339, as `BASH_LAST_COMMAND`): the entry's line, its control characters made
+/// spaces, never one typed with a leading space, never at the first prompt (whose entry is this
+/// script's own). It runs
+/// after the profile, so it wraps whatever prompt the profile set, and does nothing
+/// if the profile already did this.
 const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
   $global:__termpaperPrompt = $function:prompt
   function global:prompt {
     $loc = $executionContext.SessionState.Path.CurrentLocation
     $osc = if ($loc.Provider.Name -eq 'FileSystem') { "$([char]27)]9;9;`"$($loc.ProviderPath)`"$([char]27)\" } else { '' }
+    $h = Get-History -Count 1
+    if ($null -eq $global:__termpaperHistoryId) {
+      # The first prompt: where the history is (its entry is Termpaper's own setup), nothing reported.
+      $global:__termpaperHistoryId = if ($h) { $h.Id } else { 0 }
+    } elseif ($h -and $h.Id -ne $global:__termpaperHistoryId) {
+      $global:__termpaperHistoryId = $h.Id
+      $c = ($h.CommandLine -replace '\p{Cc}', ' ').Trim()
+      if ($c -and -not $h.CommandLine.StartsWith(' ')) { $osc += "$([char]27)]1339;last-command;$c$([char]27)\" }
+    }
     $osc + (& $global:__termpaperPrompt)
   }
 }"#;
+
+/// bash `PROMPT_COMMAND` that reports the pane's last command when the history has a new entry, as
+/// `ESC ] 1339 ; last-command ; <line> ST` (src/last-command.ts reads it): only what the shell took
+/// as a command, never what a program it runs reads (vim's, less's, a REPL's). It reports when
+/// `HISTCMD` moved: a line typed with a leading space under `HISTCONTROL=ignorespace`, or a repeat
+/// under `ignoredups`, adds none, so none is reported. The first prompt only notes where the history
+/// is (the entry before it is an earlier session's), and makes the shell's own scratch file (/tmp/tmp.4CrdJAyQs0,
+/// looked for in /usr/bin too: Git Bash's bash may start with only Windows' PATH). The entry
+/// goes through that file, not a subshell (`$(fc ...)`): Git Bash's subshell sees the history as the
+/// shell started, and a subshell at every command is a process started (slow under Windows).
+const BASH_LAST_COMMAND: &str = r#"if [ -z "${__termpaper_hn+x}" ]; then __termpaper_hn=${HISTCMD-}; __termpaper_hf=$(PATH=$PATH:/usr/bin mktemp 2>/dev/null); elif [ "${HISTCMD-}" != "$__termpaper_hn" ] && [ -n "${__termpaper_hf-}" ]; then __termpaper_hn=${HISTCMD-}; __termpaper_h=; builtin fc -ln -1 >| "$__termpaper_hf" 2>/dev/null && IFS= builtin read -r -d '' __termpaper_h < "$__termpaper_hf"; __termpaper_h=${__termpaper_h//[[:cntrl:]]/ }; __termpaper_h=${__termpaper_h#"${__termpaper_h%%[![:space:]]*}"}; __termpaper_h=${__termpaper_h%"${__termpaper_h##*[![:space:]]}"}; [ -n "$__termpaper_h" ] && builtin printf '\e]1339;last-command;%s\e\\' "$__termpaper_h"; unset __termpaper_h; fi"#;
+
+/// bash's hooks, ahead of an `inherited` `PROMPT_COMMAND`: `cwd` (the folder report) unless the
+/// inherited one reports the folder already (`has_cwd`), and the last command unless it reports
+/// that already (a Termpaper inside a Termpaper's pane).
+fn bash_hooks(cwd: &str, has_cwd: bool, inherited: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    if !has_cwd {
+        parts.push(cwd);
+    }
+    if !inherited.contains("]1339;") {
+        parts.push(BASH_LAST_COMMAND);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    if !inherited.is_empty() {
+        parts.push(inherited);
+    }
+    Some(parts.join(";"))
+}
 
 /// bash `PROMPT_COMMAND` that reports the working directory as a Windows path
 /// (OSC 9;9): `cygpath -w` under Git Bash, `wslpath -w` under WSL, run only when
@@ -127,25 +171,17 @@ fn cwd_report_setup_on(
         }
         "bash" if !windows => {
             let inherited = prompt_command.unwrap_or("");
-            if inherited.contains("]7;") || inherited.contains("]9;9;") {
+            let has_cwd = inherited.contains("]7;") || inherited.contains("]9;9;");
+            let Some(command) = bash_hooks(BASH_CWD_REPORT_POSIX, has_cwd, inherited) else {
                 return (Vec::new(), Vec::new());
-            }
-            let command = if inherited.is_empty() {
-                BASH_CWD_REPORT_POSIX.to_string()
-            } else {
-                format!("{BASH_CWD_REPORT_POSIX};{inherited}")
             };
             (Vec::new(), vec![("PROMPT_COMMAND".to_string(), command)])
         }
         "bash" => {
             let inherited = prompt_command.unwrap_or("");
-            if inherited.contains("]9;9;") {
+            let Some(command) = bash_hooks(BASH_CWD_REPORT, inherited.contains("]9;9;"), inherited)
+            else {
                 return (Vec::new(), Vec::new());
-            }
-            let command = if inherited.is_empty() {
-                BASH_CWD_REPORT.to_string()
-            } else {
-                format!("{BASH_CWD_REPORT};{inherited}")
             };
             let wslenv = match wslenv.filter(|w| !w.is_empty()) {
                 None => "PROMPT_COMMAND".to_string(),
@@ -941,13 +977,13 @@ mod tests {
         assert!(env_of(&env, "PROMPT_COMMAND")
             .unwrap()
             .ends_with(";history -a"));
-        let (_, env) = cwd_report_setup_on(
-            false,
-            "/bin/bash",
-            None,
-            Some(r#"printf "\e]7;file://h/x\e\\""#),
-            None,
-        );
+        // One reporting the folder already gets the last command's report alone; one reporting both, nothing.
+        let inherited = r#"printf "\e]7;file://h/x\e\\""#;
+        let (_, env) = cwd_report_setup_on(false, "/bin/bash", None, Some(inherited), None);
+        let pc = env_of(&env, "PROMPT_COMMAND").expect("PROMPT_COMMAND");
+        assert_eq!(pc, format!("{BASH_LAST_COMMAND};{inherited}"));
+        let both = format!("{inherited}; printf '\\e]1339;last-command;x\\e\\\\'");
+        let (_, env) = cwd_report_setup_on(false, "/bin/bash", None, Some(&both), None);
         assert!(env.is_empty());
     }
 
@@ -1692,5 +1728,315 @@ mod zsh_cwd_report_tests {
             "no OSC 7 at the first prompt: {text:?}"
         );
         assert_ran(&zsh, &s, &text, "yes,yes,unset,unset,");
+    }
+}
+
+/// End-to-end, with each real shell installed here (skipped where not): a pane's shell reports its
+/// last command from its own history (OSC 1339, `BASH_LAST_COMMAND`, the PowerShell prompt, zsh's
+/// `ZSH_ENV`), and never a line a program it runs reads (cat's, a REPL's, vim's, less's), nor one typed
+/// with a leading space, nor anything at its first prompt.
+#[cfg(test)]
+mod last_command_tests {
+    use super::*;
+    use std::path::Path;
+    #[cfg(unix)]
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// A pane's shell, its output collected; ConPTY's cursor queries answered.
+    struct Pane {
+        session: PtySession,
+        out: Arc<Mutex<Vec<u8>>>,
+        answered: usize,
+        seen: usize,
+    }
+
+    impl Pane {
+        fn start(shell: &str, env: &[(String, String)], zsh_dotdir: Option<&Path>) -> Pane {
+            let (session, mut reader) =
+                spawn_shell(shell, 24, 200, None, env, zsh_dotdir).expect("spawn");
+            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let out_reader = out.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = reader.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    out_reader.lock().unwrap().extend_from_slice(&buf[..n]);
+                }
+            });
+            Pane {
+                session,
+                out,
+                answered: 0,
+                seen: 0,
+            }
+        }
+
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.out.lock().unwrap()).into_owned()
+        }
+
+        /// Waits for `needle` in what came after the last wait, then types `keys`.
+        fn then(&mut self, needle: &str, keys: &str) -> &mut Self {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let text = self.text();
+                let asked = text.matches("\x1b[6n").count();
+                while self.answered < asked {
+                    self.session.writer.write_all(b"\x1b[1;1R").unwrap();
+                    self.answered += 1;
+                }
+                if let Some(at) = text[self.seen.min(text.len())..].find(needle) {
+                    self.seen += at + needle.len();
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "no {needle:?} after {}: {text:?}",
+                    self.seen
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            // A moment for the line editor to take the terminal (bash runs PROMPT_COMMAND first).
+            std::thread::sleep(Duration::from_millis(200));
+            self.session.writer.write_all(keys.as_bytes()).unwrap();
+            self.session.writer.flush().unwrap();
+            self
+        }
+
+        /// Every last command reported, in order.
+        fn reported(&self) -> Vec<String> {
+            let text = self.text();
+            text.split("\x1b]1339;last-command;")
+                .skip(1)
+                .filter_map(|rest| rest.split("\x1b\\").next().map(str::to_string))
+                .collect()
+        }
+    }
+
+    impl Drop for Pane {
+        fn drop(&mut self) {
+            self.session.killer.kill();
+        }
+    }
+
+    fn first_existing(paths: &[&str]) -> Option<String> {
+        paths
+            .iter()
+            .find(|p| Path::new(p).is_file())
+            .map(|p| p.to_string())
+    }
+
+    #[cfg(unix)]
+    /// Whether `program` runs from the shell's PATH (`which` in a POSIX shell).
+    fn has(program: &str) -> bool {
+        std::process::Command::new("sh")
+            .args(["-c", &format!("command -v {program}")])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    #[cfg(unix)]
+    /// A scratch HOME (with an empty .zshenv, so zsh's new-user wizard never starts) and its history.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tp-last-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".zshenv"), "").unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    /// A POSIX shell's run: a command, one with a leading space, cat reading a line, then optional
+    /// programs that read their own input (python's REPL, vim, less), each followed by a command.
+    fn posix_run(pane: &mut Pane, first: &str) -> Vec<String> {
+        pane.then(first, "echo tp-one\r")
+            .then("]1339;last-command;echo tp-one", " echo tp-sec\"\"ret\r")
+            .then("tp-secret", "cat\r")
+            .then("cat\r\n", "tp-input\r\x04")
+            .then("tp-input", "echo tp-a\"\"fter\r")
+            .then("last-command;echo tp-a\"\"fter", "");
+        let mut want = vec!["echo tp-one", "cat", "echo tp-a\"\"fter"];
+        if has("python3") {
+            pane.then("", "python3 -q\r")
+                .then(">>> ", "print(6*7)\r")
+                .then("42", "exit()\r")
+                .then("last-command;python3 -q", "");
+            want.push("python3 -q");
+        }
+        if has("vim") {
+            pane.then("", "vim -u NONE -N -n\r")
+                .then("~", ":echo 'tp'\r:q!\r")
+                .then("last-command;vim -u NONE -N -n", "");
+            want.push("vim -u NONE -N -n");
+        }
+        if has("less") {
+            pane.then("", "echo tp-page | less\r")
+                .then("tp-page", "q")
+                .then("last-command;echo tp-page | less", "");
+            want.push("echo tp-page | less");
+        }
+        let got = pane.reported();
+        assert_eq!(got, want, "{:?}", pane.text());
+        got
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn bash_reports_its_last_command_from_its_history_and_nothing_a_program_reads() {
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = scratch("bash");
+        let env = vec![
+            ("HOME".to_string(), home.to_string_lossy().into_owned()),
+            ("HISTCONTROL".to_string(), "ignorespace".to_string()),
+            (
+                "HISTFILE".to_string(),
+                home.join(".bash_history").to_string_lossy().into_owned(),
+            ),
+        ];
+        let mut pane = Pane::start("bash", &env, None);
+        posix_run(&mut pane, "\x1b]7;");
+        drop(pane);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn zsh_reports_its_last_command_from_its_history_and_nothing_a_program_reads() {
+        let Some(zsh) = first_existing(&[
+            "/bin/zsh",
+            "/usr/bin/zsh",
+            "/usr/local/bin/zsh",
+            "/opt/homebrew/bin/zsh",
+        ]) else {
+            eprintln!("skipped: zsh is not installed");
+            return;
+        };
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = scratch("zsh");
+        let zdotdir = crate::spawn::launch::install_scripts(&home.join("shell"))
+            .unwrap()
+            .zdotdir;
+        let env = vec![("HOME".to_string(), home.to_string_lossy().into_owned())];
+        let mut pane = Pane::start(&zsh, &env, Some(&zdotdir));
+        posix_run(&mut pane, "\x1b]7;");
+        drop(pane);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn git_bash_reports_its_last_command_from_its_history_and_nothing_a_program_reads() {
+        let Some(shell) = first_existing(&[
+            "C:/Program Files/Git/usr/bin/bash.exe",
+            "C:/Program Files/Git/bin/bash.exe",
+        ]) else {
+            eprintln!("skipped: Git Bash is not installed");
+            return;
+        };
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // Git's own programs (cat, less) on the PATH, as its login shell has them.
+        let usr_bin = Path::new(&shell)
+            .ancestors()
+            .find(|a| a.join("usr").join("bin").join("cat.exe").is_file())
+            .map(|git| git.join("usr").join("bin"))
+            .expect("Git's usr/bin");
+        let path = format!(
+            "{};{}",
+            usr_bin.to_string_lossy(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut pane = Pane::start(
+            &shell,
+            &[
+                ("HISTCONTROL".to_string(), "ignorespace".to_string()),
+                ("PATH".to_string(), path),
+            ],
+            None,
+        );
+        pane.then("\x1b]9;9;", "echo tp-one\r")
+            .then("]1339;last-command;echo tp-one", " echo tp-sec\"\"ret\r")
+            .then("tp-secret", "cat\r")
+            .then("cat\r\n", "tp-input\r\x04")
+            .then("tp-input", "echo tp-page | less\r")
+            .then("tp-page", "q")
+            .then("last-command;echo tp-page | less", "echo tp-a\"\"fter\r")
+            .then("last-command;echo tp-a\"\"fter", "");
+        assert_eq!(
+            pane.reported(),
+            [
+                "echo tp-one",
+                "cat",
+                "echo tp-page | less",
+                "echo tp-a\"\"fter"
+            ],
+            "{:?}",
+            pane.text()
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn wsl_bash_reports_its_last_command() {
+        let Some(shell) = first_existing(&["C:/Windows/System32/bash.exe"]) else {
+            eprintln!("skipped: WSL is not installed");
+            return;
+        };
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut pane = Pane::start(&shell, &[], None);
+        pane.then("\x1b]9;9;", "echo tp-one\r")
+            .then("]1339;last-command;echo tp-one", "cat\r")
+            .then("cat\r\n", "tp-input\r\x04")
+            .then("tp-input", "echo tp-a\"\"fter\r")
+            .then("last-command;echo tp-a\"\"fter", "");
+        assert_eq!(
+            pane.reported(),
+            ["echo tp-one", "cat", "echo tp-a\"\"fter"],
+            "{:?}",
+            pane.text()
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn powershell_reports_its_last_command_from_its_history_and_nothing_a_program_reads() {
+        let _serial = crate::session::SPAWN_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut pane = Pane::start("powershell.exe", &[], None);
+        pane.then("\x1b]9;9;", "echo tp-one\r")
+            .then("]1339;last-command;echo tp-one", " echo tp-sec\"\"ret\r")
+            .then("tp-secret", "Read-Host tp-ask\r")
+            .then("tp-ask: ", "tp-input\r")
+            .then("last-command;Read-Host tp-ask", "echo tp-a\"\"fter\r")
+            .then("last-command;echo tp-a\"\"fter", "");
+        let mut want = vec!["echo tp-one", "Read-Host tp-ask", "echo tp-a\"\"fter"];
+        if first_existing(&["C:/Python314/python.exe"]).is_some() || has_windows("python") {
+            pane.then("", "python -q\r")
+                .then(">>> ", "print(6*7)\r")
+                .then("42", "exit()\r")
+                .then("last-command;python -q", "");
+            want.push("python -q");
+        }
+        assert_eq!(pane.reported(), want, "{:?}", pane.text());
+    }
+
+    /// Whether `program` is on Windows' PATH (`where`).
+    #[cfg(windows)]
+    fn has_windows(program: &str) -> bool {
+        std::process::Command::new("where")
+            .arg(program)
+            .output()
+            .is_ok_and(|o| o.status.success())
     }
 }

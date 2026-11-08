@@ -1,75 +1,43 @@
 /**
- * A pane's last command: what was at the shell's prompt when Enter sent it. It is saved with the pane
- * (layout.ts `lastCommand`), and a restore types it at the pane's first prompt, never with Enter.
+ * A pane's last command, as its shell reports it from its own history: Termpaper's hooks (bash's
+ * `PROMPT_COMMAND` and PowerShell's prompt in src-tauri/src/pty.rs, zsh's in spawn/launch.rs `ZSH_ENV`)
+ * send `ESC ] 1339 ; last-command ; <line> ST` at the prompt after each command the shell adds to its
+ * history. So it is only ever what the shell took as a command: never what a program it runs reads
+ * (vim's, less's, a REPL's, a password prompt's), never a line typed with a leading space where the
+ * shell keeps those out of its history, and nothing at all from a shell with no hook (cmd.exe). It is
+ * saved with the pane (layout.ts `lastCommand`), and a restore types it at the pane's first prompt,
+ * never with Enter (startup-input.ts).
  *
- * It is only ever what the screen shows of the input line at Enter, never what was typed or pasted: a line
- * the shell did not echo (a password prompt, echo off) is never recorded. It is the echoed text from where
- * the prompt ended to the cursor (wrapped rows joined): where the shell's marks say (OSC 133;B, FinalTerm's,
- * which the shell integrations of PowerShell, fish, zsh and bash send), else where the cursor was at the
- * line's first key. Nothing after the cursor is read: a prediction, an autosuggestion or a right prompt
- * the shell draws there was never typed. A line edited, completed or taken from the history is read as
- * the shell shows it. A line with no known start (Enter its first
- * key) is not recorded, nor one whose prompt asks for a password, a passphrase, a PIN or a token, nor one
- * shown masked (`****`). Control and format characters are never part of it (plain-text.ts).
- *
- * Nothing is recorded in the alternate screen (a full-screen program's keys). Once the shell has sent a
- * mark, only a line begun at its prompt (a B since its last command's C) is: a program's own input line
- * (a REPL's) is not the shell's command. Without marks, such a line counts as the last command too.
+ * A report is taken only in the normal screen (a full-screen program's output is not the shell's), as
+ * plain text (plain-text.ts), and only up to MAX_COMMAND_CHARS.
  */
-import type { IBuffer, IMarker } from '@xterm/xterm';
+import type { IBuffer } from '@xterm/xterm';
 import { withoutControls } from './plain-text';
 
-/** A longer line is not kept (a paste, not a command). */
+/** A longer line is not kept. */
 const MAX_COMMAND_CHARS = 4096;
+
+/** The report's OSC, and what its data starts with. */
+const OSC = 1339;
+const PREFIX = 'last-command;';
 
 /** What the tracker reads of a pane's terminal (xterm's Terminal, or @xterm/headless's in tests). */
 interface CommandTerminal {
-  readonly buffer: { readonly active: IBuffer };
-  registerMarker(cursorYOffset?: number): IMarker | undefined;
+  readonly buffer: { readonly active: Pick<IBuffer, 'type'> };
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
 }
 
-/** A prompt that asks for a secret: the line after it is never recorded. */
-const SECRET_PROMPT = /pass(word|phrase)|\bPIN\b|token|secret/i;
-
-/** A line shown masked. */
-const MASKED = /^[*•●]+$/;
-
-/**
- * What the terminal sends of its own, not the user's keys: a reply to a query (the cursor's place, its
- * attributes, a status), focus in and out, a mouse report, an OSC or DCS reply.
- */
-const REPORT = /^(\x1b\[[\d;?>]*[Rcn]|\x1b\[[IO]|\x1b\[M[\s\S]{3}|\x1b\[<[\d;]+[Mm]|\x1b\][\s\S]*(\x07|\x1b\\)|\x1bP[\s\S]*\x1b\\)$/;
-
-interface LineStart {
-  marker: IMarker;
-  x: number;
-  /** Set by the shell's mark (OSC 133;B), not by a key. */
-  fromMark: boolean;
-}
-
 export class LastCommand {
-  private start: LineStart | null = null;
-  /** The shell has sent OSC 133 marks. */
-  private marks = false;
-  /** Between a B and the C after it: the shell's line editor has the line. */
-  private atPrompt = false;
   private readonly osc: { dispose(): void };
 
-  constructor(private readonly terminal: CommandTerminal, private last: string | null, private readonly changed: () => void = () => {}) {
-    // False: the pane's other handlers (prompt marks, collapse.ts) see the mark too.
-    this.osc = terminal.parser.registerOscHandler(133, (data) => {
-      const kind = data.charAt(0);
-      if (kind === 'B') {
-        this.marks = true;
-        this.atPrompt = true;
-        this.markStart(true);
-      } else if (kind === 'C') {
-        this.atPrompt = false;
-      } else if (kind === 'A') {
-        this.marks = true;
-      }
-      return false;
+  constructor(private readonly terminal: CommandTerminal, private last: string | null) {
+    this.osc = terminal.parser.registerOscHandler(OSC, (data) => {
+      if (!data.startsWith(PREFIX)) return false;
+      if (this.terminal.buffer.active.type !== 'normal') return true;
+      const text = withoutControls(data.slice(PREFIX.length)).trim();
+      if (text && text.length <= MAX_COMMAND_CHARS) this.last = text;
+      // Taken: the report never shows.
+      return true;
     });
   }
 
@@ -77,75 +45,7 @@ export class LastCommand {
     return this.last;
   }
 
-  /** The pane's input to its shell (keys and pastes, and the terminal's own replies), before it is sent. */
-  input(data: string): void {
-    // The terminal's reply to a query (ConPTY asks where the cursor is as the shell starts) is not a key.
-    if (REPORT.test(data)) return;
-    if (this.terminal.buffer.active.type !== 'normal') {
-      this.clearStart();
-      return;
-    }
-    const enter = data.indexOf('\r');
-    if (enter < 0) {
-      // Ctrl+C gives the line up; the shell starts another.
-      if (data === '\x03') this.clearStart();
-      else if (!this.start) this.markStart(false);
-      return;
-    }
-    // Only what the screen shows now: text sent with the Enter, not yet echoed, is not read.
-    this.record();
-    this.clearStart();
-  }
-
-  /** A restore is about to type at the prompt: the line starts here. */
-  typedAtPrompt(): void {
-    this.markStart(this.marks && this.atPrompt);
-  }
-
   dispose(): void {
     this.osc.dispose();
-    this.clearStart();
-  }
-
-  private record(): void {
-    const start = this.start;
-    if (!start || (this.marks && !(start.fromMark && this.atPrompt))) return;
-    if (SECRET_PROMPT.test(this.promptBefore(start))) return;
-    const shown = this.toCursor(start);
-    const text = shown === null ? '' : withoutControls(shown).trim();
-    if (!text || MASKED.test(text) || text.length > MAX_COMMAND_CHARS || text === this.last) return;
-    this.last = text;
-    this.changed();
-  }
-
-  /** The echoed text from `start` to the cursor; null if its row has left the buffer or the cursor is above it. */
-  private toCursor(start: LineStart): string | null {
-    const y = start.marker.line;
-    const b = this.terminal.buffer.active;
-    const end = b.baseY + b.cursorY;
-    if (start.marker.isDisposed || y < 0 || y > end) return null;
-    let text = '';
-    for (let row = y; row <= end; row++) {
-      const line = b.getLine(row);
-      if (!line) return null;
-      text += line.translateToString(false, row === y ? start.x : 0, row === end ? b.cursorX : undefined);
-    }
-    return text;
-  }
-
-  /** The prompt the line follows: its row up to `start`. */
-  private promptBefore(start: LineStart): string {
-    return this.terminal.buffer.active.getLine(start.marker.line)?.translateToString(true, 0, start.x) ?? '';
-  }
-
-  private markStart(fromMark: boolean): void {
-    this.clearStart();
-    const marker = this.terminal.registerMarker(0);
-    if (marker) this.start = { marker, x: this.terminal.buffer.active.cursorX, fromMark };
-  }
-
-  private clearStart(): void {
-    this.start?.marker.dispose();
-    this.start = null;
   }
 }

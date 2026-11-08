@@ -39,7 +39,7 @@ import { paneSettings } from './scenes/pane-settings';
 import { heldEnterWsl } from './scenes/held-enter';
 import { frontendLog } from './scenes/log';
 import { spawnW } from './scenes/spawn';
-import { launchButtons, noLaunchElsewhere, restoreLastState, windowSetDelete, windowSetLoad, windowSetLoadAtOnce, windowSetUpdate } from './scenes/window-sets';
+import { launchButtons, noLaunchElsewhere, restoreLastState, windowSetDelete, windowSetLoad, windowSetLoadAtOnce, windowSetUpdate, lastCommandFromHistory } from './scenes/window-sets';
 import { describeError, log } from '../log';
 
 export { installProbe } from './probe';
@@ -98,6 +98,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'windowSetLoadAtOnce', run: windowSetLoadAtOnce, timeoutMs: 90000 },
   { name: 'windowSetDelete', run: windowSetDelete, timeoutMs: 60000 },
   { name: 'restoreLastState', run: restoreLastState, timeoutMs: 120000 },
+  { name: 'lastCommandFromHistory', run: lastCommandFromHistory, timeoutMs: 120000 },
   { name: 'spawnW', run: spawnW, timeoutMs: 90000 },
   { name: 'tearOff3Pane', run: tearOff3Pane, timeoutMs: 90000 },
   { name: 'tabOntoWindow', run: tabOntoWindow, timeoutMs: 60000 },

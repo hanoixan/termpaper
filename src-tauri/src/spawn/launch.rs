@@ -228,9 +228,33 @@ if [[ -o interactive ]]; then
     return $s
   }
   precmd_functions+=(__termpaper_cwd)
-  # At the first prompt, after the user's .zshrc: the hook again if that set precmd_functions afresh.
+  # The last command (OSC 1339, as src-tauri/src/pty.rs BASH_LAST_COMMAND): the line the line editor adds to
+  # the history (never one with a leading space, never a program's input), reported at the next prompt,
+  # its control characters made spaces.
+  __termpaper_addhistory() {
+    emulate -L zsh
+    [[ $1 == [[:space:]]* ]] || typeset -g __termpaper_line=$1
+    return 0
+  }
+  __termpaper_last() {
+    local s=$? h
+    emulate -L zsh
+    setopt extendedglob
+    if [[ -n ${__termpaper_line+x} ]]; then
+      h=${__termpaper_line//[[:cntrl:]]/ }
+      unset __termpaper_line
+      h=${${h##[[:space:]]#}%%[[:space:]]#}
+      [[ -n $h ]] && builtin printf '\e]1339;last-command;%s\e\\' "$h"
+    fi
+    return $s
+  }
+  zshaddhistory_functions+=(__termpaper_addhistory)
+  precmd_functions+=(__termpaper_last)
+  # At the first prompt, after the user's .zshrc: the hooks again if that set their lists afresh.
   __termpaper_rehook() {
     emulate -L zsh
+    (( ${zshaddhistory_functions[(Ie)__termpaper_addhistory]} )) || zshaddhistory_functions+=(__termpaper_addhistory)
+    (( ${precmd_functions[(Ie)__termpaper_last]} )) || precmd_functions+=(__termpaper_last)
     (( ${precmd_functions[(Ie)__termpaper_cwd]} )) && return
     precmd_functions+=(__termpaper_cwd)
     __termpaper_cwd

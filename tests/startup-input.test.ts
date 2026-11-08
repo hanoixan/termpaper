@@ -6,13 +6,11 @@ const QUIET = 300;
 
 describe("what a pane types as it starts", () => {
   let sent: string[];
-  let atPrompt: ReturnType<typeof vi.fn>;
-  const make = (initial: string | null, typed: string | null) => new StartupInput((d) => sent.push(d), { initial, typed, quietMs: QUIET }, atPrompt);
+  const make = (initial: string | null, typed: string | null) => new StartupInput((d) => sent.push(d), { initial, typed, quietMs: QUIET });
 
   beforeEach(() => {
     vi.useFakeTimers();
     sent = [];
-    atPrompt = vi.fn();
   });
   afterEach(() => vi.useRealTimers());
 
@@ -24,7 +22,6 @@ describe("what a pane types as it starts", () => {
     s.output();
     vi.advanceTimersByTime(QUIET);
     expect(sent).toEqual(['git status']);
-    expect(atPrompt).toHaveBeenCalledOnce();
   });
 
   it('runs the initial command first, and the last command only at the prompt the shell marks after it', () => {
