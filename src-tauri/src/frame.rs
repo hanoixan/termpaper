@@ -286,6 +286,20 @@ pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
     let _ = (window, on);
 }
 
+/// Windows: the title bars' colours changed (the theme, the accent, high contrast): each window's caption
+/// takes them (`windows::paint_caption`), on the main thread. Nothing in Termpaper's frame.
+#[cfg(windows)]
+pub fn caption_colours_changed(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if !system() {
+        return;
+    }
+    for window in app.webview_windows().into_values() {
+        let shown = window.as_ref().window();
+        let _ = window.run_on_main_thread(move || windows::paint_caption_now(&shown));
+    }
+}
+
 /// For the self-test: what DWM's caption buttons, the top band and `points` (CSS px) hit (Windows).
 #[cfg(windows)]
 pub fn hits(window: &tauri::WebviewWindow, points: &[[f64; 2]]) -> serde_json::Value {
@@ -372,6 +386,7 @@ mod windows {
             flags: u32,
         ) -> i32;
         fn FillRect(dc: isize, rect: *const Rect, brush: isize) -> i32;
+        fn GetForegroundWindow() -> isize;
     }
     #[link(name = "kernel32")]
     extern "system" {
@@ -387,6 +402,7 @@ mod windows {
 
     const WM_SIZE: u32 = 0x0005;
     const WM_ACTIVATE: u32 = 0x0006;
+    const WM_NCACTIVATE: u32 = 0x0086;
     const WM_ERASEBKGND: u32 = 0x0014;
     const WM_SETTINGCHANGE: u32 = 0x001A;
     const WM_NCDESTROY: u32 = 0x0082;
@@ -403,6 +419,8 @@ mod windows {
     const SM_CXPADDEDBORDER: i32 = 92;
     const DWMWA_CAPTION_BUTTON_BOUNDS: u32 = 5;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+    const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
     const DWMSBT_AUTO: u32 = 0;
     const DWMSBT_MAINWINDOW: u32 = 2;
     const RGN_DIFF: i32 = 4;
@@ -412,6 +430,9 @@ mod windows {
     const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
     const SWP_FRAMECHANGED: u32 = 0x0020;
+    /// Mica under the strip (Settings' Mica backdrop, one setting for every window): DWM's caption keeps
+    /// its own colour, Mica's.
+    static MICA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// The subclass's id: one per window.
     const SUBCLASS_ID: usize = 0x7470_6672;
 
@@ -569,6 +590,38 @@ mod windows {
         }
     }
 
+    /// Gives DWM's caption, which shows under the strip, the colour Windows gives other apps' title bars
+    /// (chrome.rs `windows_colours`), active or not; Mica's own with Mica. Left to itself DWM draws a
+    /// window in dark mode (tao's DWMWA_USE_IMMERSIVE_DARK_MODE) with no backdrop in its Windows 10 caption
+    /// colours: black while active, #2B2B2B while not. Fails before Windows 11 (no caption colour), where
+    /// DWM's own stays.
+    fn paint_caption(hwnd: isize, active: bool) {
+        let colour = if MICA.load(std::sync::atomic::Ordering::Relaxed) {
+            DWMWA_COLOR_DEFAULT
+        } else {
+            let bars = crate::chrome::windows_title_bars();
+            let crate::chrome::Rgb(r, g, b) = if active { bars.active } else { bars.inactive };
+            // A COLORREF: 0x00BBGGRR.
+            u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16
+        };
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                &colour,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+
+    /// `paint_caption` for `window` as it is now: active where it is the foreground window.
+    pub fn paint_caption_now(window: &tauri::Window) {
+        if let Ok(hwnd) = window.hwnd() {
+            let hwnd = hwnd.0 as isize;
+            paint_caption(hwnd, unsafe { GetForegroundWindow() } == hwnd);
+        }
+    }
+
     /// DWM's frame under the strip, in physical px for the window's DPI.
     fn extend_frame(hwnd: isize) {
         let margins = Margins {
@@ -676,6 +729,11 @@ mod windows {
                 cut_webview(hwnd, state);
                 result
             }
+            // The caption's colour before DWM draws it active or not (wparam).
+            WM_NCACTIVATE => {
+                paint_caption(hwnd, wparam != 0);
+                DefSubclassProc(hwnd, msg, wparam, lparam)
+            }
             WM_ACTIVATE => {
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                 extend_frame(hwnd);
@@ -730,6 +788,7 @@ mod windows {
                 return;
             }
             extend_frame(hwnd);
+            paint_caption(hwnd, GetForegroundWindow() == hwnd);
             // The frame worked out again with the caption gone, then the caption's height given back;
             // never activating.
             let quiet = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
@@ -916,6 +975,8 @@ mod windows {
             return;
         };
         let kind = if on { DWMSBT_MAINWINDOW } else { DWMSBT_AUTO };
+        MICA.store(on, std::sync::atomic::Ordering::Relaxed);
+        paint_caption_now(&window.as_ref().window());
         // Fails before Windows 11 22H2 (no backdrops): the frame's colour stays.
         unsafe {
             DwmSetWindowAttribute(

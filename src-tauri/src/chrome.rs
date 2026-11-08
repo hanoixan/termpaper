@@ -16,6 +16,13 @@
 //! manager rounds an undecorated window: the page rounds itself (src/chrome.ts) by the desktop's radius
 //! (`linux_radius`).
 
+/// Windows: its title bars' colours now (`windows_colours`), which the system's frame gives DWM's
+/// caption (frame.rs).
+#[cfg(windows)]
+pub fn windows_title_bars() -> Chrome {
+    windows::colours()
+}
+
 /// The event that tells the windows the platform's chrome colours changed: its payload is `Chrome::payload`.
 pub const EVENT: &str = "platform-chrome";
 
@@ -414,6 +421,7 @@ pub fn watch(app: &tauri::AppHandle) {
         let app = app.clone();
         windows::watch(move |chrome| {
             let _ = app.emit(EVENT, chrome.payload());
+            crate::frame::caption_colours_changed(&app);
         });
     }
     #[cfg(target_os = "linux")]
