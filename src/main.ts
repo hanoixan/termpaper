@@ -53,7 +53,7 @@ async function main() {
 
   // First: after a reload, the sessions of the page before this one end (they have no pane now).
   await invoke('window_ready').catch((e) => log.warn('startup', 'window_ready failed:', e));
-  const launch = await invoke<{ selfTest: string | null; webviewDataDir: string | null }>('get_launch_args');
+  const launch = await invoke<{ selfTest: string | null; webviewDataDir: string | null; unfocused?: boolean }>('get_launch_args');
   // Every window this one opens: in the run's profile, and in a self-test run unfocused.
   configureWindows(launch);
   // The app suite runs the app as launched; the other suites run in this window alone.
@@ -572,6 +572,12 @@ async function main() {
     const { installProbe, runAppSuite } = await import('./app-test/index');
     await installProbe(tabManager);
     if (win.label === 'main') runAppSuite(tabManager).catch((e) => log.error('self-test', 'the app suite failed:', e));
+  }
+  // A development build's side of the dev harness (dev-harness/bridge.ts): a release build defines
+  // __DEV_HARNESS__ false, so its bundle has none of it.
+  if (__DEV_HARNESS__ && !launch.selfTest) {
+    const { startDevHarness } = await import('./dev-harness/bridge');
+    startDevHarness(tabManager).catch((e) => log.warn('dev-harness', 'the bridge did not start:', e));
   }
   // TERMPAPER_REPRO_SPLIT_WHEEL=1: the split pane wheel-up, run by the app (repro-split-wheel.ts).
   if (platform.reproSplitWheel && win.label === 'main' && !appSuite) {

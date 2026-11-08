@@ -15,6 +15,11 @@ tauri-build = { version = "2", features = [] }
 # build.rs reads contract.json (already a dependency of the app and of tauri-build)
 serde_json = "1"
 
+[features]
+# Termpaper's side of the dev harness (src/dev_harness.rs, harness/): development builds only
+# (scripts/harness), never a release (scripts/check-no-harness.mjs).
+dev-harness = ["dep:termpaper-harness-protocol"]
+
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api"] }
 portable-pty = "0.9"
@@ -30,6 +35,7 @@ fontdb = "0.24.0"
 # Module errors and the log's UTC dates (both already in the tree through tauri)
 thiserror = "2"
 time = "0.3"
+termpaper-harness-protocol = { path = "../harness/protocol", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"
