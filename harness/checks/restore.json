@@ -237,10 +237,14 @@
     {
       "id": "positions",
       "title": "Window positions after Restore Last State",
-      "text": "Where windows can be placed and read back (Windows, macOS, X11, and KDE on Wayland through KWin): the harness opens a second window, moves and sizes both, reads back where they are (a window you moved counts as it is), restarts Termpaper, presses Restore Last State, and finds each window where it was read.",
+      "text": "Where windows can be placed and read back (Windows, macOS, X11, and KDE on Wayland through KWin): the harness restarts Termpaper into one free window (no set's), opens a second window, moves and sizes both, reads back where they are (a window you moved counts as it is), restarts Termpaper, presses Restore Last State, and finds each window where it was read.",
       "kind": "auto",
       "run": [
         { "method": "app.info", "expect": "\"positions\":true", "require": true },
+        { "method": "harness.restart" },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-shells .launch-default", "timeoutMs": 15000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
         { "method": "window.new" },
         { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
         { "method": "harness.wait", "params": { "ms": 1500 } },

@@ -77,7 +77,7 @@ vi.mock('../src/window-sets', async (importOriginal) => {
   };
 });
 
-import { WindowSession, restoreSteps } from '../src/window-session';
+import { WindowSession, correctedPosition, restoreSteps } from '../src/window-session';
 import type { TabManager } from '../src/tab-manager';
 import type { TabLayout } from '../src/layout';
 import { log } from '../src/log';
@@ -406,5 +406,12 @@ describe("putting a restored window back at its place", () => {
   it('asks nobody to put a window at a place never known (Wayland read 0, 0): its size only', () => {
     expect(restoreSteps({ ...b, x: 0, y: 0, placed: false }, true, true)).toEqual(['size']);
     expect(restoreSteps({ ...b, x: 0, y: 0, placed: false }, false, true)).toEqual(['size']);
+  });
+});
+
+describe('a window put somewhere other than asked', () => {
+  it("is asked again, offset the other way, once (WSLg's window manager counts its frame's 32 px shadow)", () => {
+    expect(correctedPosition({ x: 88, y: 58 }, { x: 56, y: 26 })).toEqual({ x: 120, y: 90 });
+    expect(correctedPosition({ x: 88, y: 58 }, { x: 88.4, y: 57.6 })).toBeNull();
   });
 });

@@ -108,6 +108,20 @@ async function currentBounds(read = false): Promise<WindowBounds> {
   return { x: round(pos.x), y: round(pos.y), width, height, maximized };
 }
 
+/** How long a window manager is given to place a window before its place is read back. */
+const POSITION_SETTLE_MS = 150;
+
+/**
+ * Where to ask again for a window asked to be at `asked` and read back at `got`: off by the same amount
+ * the other way, so it lands where asked; null when it is there already (within a pixel).
+ * @internal Exported for its tests.
+ */
+export function correctedPosition(asked: { x: number; y: number }, got: { x: number; y: number }): { x: number; y: number } | null {
+  const [dx, dy] = [asked.x - got.x, asked.y - got.y];
+  if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) return null;
+  return { x: Math.round(asked.x + dx), y: Math.round(asked.y + dy) };
+}
+
 /** What a restore does to a window to put it back at `b`, in order. @internal Exported for its tests. */
 export function restoreSteps(b: WindowBounds, kwin: boolean, onScreen: boolean): ('size' | 'position' | 'kwin' | 'maximize')[] {
   const steps: ('size' | 'position' | 'kwin' | 'maximize')[] = [];
@@ -145,6 +159,16 @@ async function applyBounds(b: WindowBounds | null): Promise<void> {
       await setWindowSize(b.width, b.height);
     } else if (step === 'position') {
       await win.setPosition(new LogicalPosition(b.x, b.y));
+      // Read back once: a window manager may put it elsewhere than asked (WSLg's counts its frame's
+      // 32 px shadow, so each save and restore moved a window 32 px up and left). Asked again, offset.
+      await new Promise((r) => setTimeout(r, POSITION_SETTLE_MS));
+      const scale = await win.scaleFactor();
+      const got = (await win.outerPosition()).toLogical(scale);
+      const again = correctedPosition(b, got);
+      if (again) {
+        log.info('restore', `window ${win.label}: position read back at ${Math.round(got.x)},${Math.round(got.y)}; asked again at ${again.x},${again.y}`);
+        await win.setPosition(new LogicalPosition(again.x, again.y));
+      }
     } else if (step === 'kwin') {
       // KDE on Wayland, where no app places its own window: KWin asked to (kwin.rs).
       const placed = await invoke<boolean>('window_place', { x: b.x, y: b.y, width: b.width, height: b.height })
