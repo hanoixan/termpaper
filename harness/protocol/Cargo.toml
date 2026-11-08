@@ -1,0 +1,18 @@
+[package]
+name = "termpaper-harness-protocol"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+description = "The dev harness's wire: JSON-RPC 2.0 over a WebSocket on 127.0.0.1, shared by the harness and Termpaper's dev-harness feature"
+
+[lib]
+name = "termpaper_harness_protocol"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+getrandom = "0.3"
+hmac = "0.12"
+sha2 = "0.10"

@@ -2,7 +2,8 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "vite": {
     "config": [
-      "vite/vite.config.ts"
+      "vite/vite.config.ts",
+      "harness/vite.config.ts"
     ]
   },
   "vitest": {
@@ -13,7 +14,8 @@
   "project": [
     "src/**/*.ts",
     "tests/**/*.ts",
-    "vite/**/*.ts"
+    "vite/**/*.ts",
+    "harness/ui/**/*.ts"
   ],
   "ignoreDependencies": [
     "xterm-webgl"

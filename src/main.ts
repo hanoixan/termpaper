@@ -53,7 +53,7 @@ async function main() {
 
   // First: after a reload, the sessions of the page before this one end (they have no pane now).
   await invoke('window_ready').catch((e) => log.warn('startup', 'window_ready failed:', e));
-  const launch = await invoke<{ selfTest: string | null; webviewDataDir: string | null }>('get_launch_args');
+  const launch = await invoke<{ selfTest: string | null; webviewDataDir: string | null; unfocused?: boolean }>('get_launch_args');
   // Every window this one opens: in the run's profile, and in a self-test run unfocused.
   configureWindows(launch);
   // The app suite runs the app as launched; the other suites run in this window alone.
@@ -120,6 +120,12 @@ async function main() {
   setMiniSplitOff(!!platform.noMiniSplit);
 
   const tabManager = new TabManager(root, tabBar);
+  // A development build's side of the dev harness (dev-harness/bridge.ts), before anything waits on the user
+  // (the restore prompt): a release build defines __DEV_HARNESS__ false, so its bundle has none of it.
+  if (__DEV_HARNESS__ && !launch.selfTest) {
+    const { startDevHarness } = await import('./dev-harness/bridge');
+    await startDevHarness(tabManager).catch((e) => log.warn('dev-harness', 'the bridge did not start:', e));
+  }
   // TERMPAPER_TRACE_FRAMES=1: a line a second of frame timings in termpaper.log while the window draws.
   if (platform.traceFrames) {
     startFrameTrace({

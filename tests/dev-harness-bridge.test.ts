@@ -1,0 +1,125 @@
+import { describe, expect, it, vi } from 'vitest';
+import { answer, type Outside, type Tabs } from '../src/dev-harness/bridge';
+import type { Settings } from '../src/settings';
+
+vi.mock('@tauri-apps/api/event', () => ({ emit: vi.fn(), listen: vi.fn() }));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: vi.fn() }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+
+/** A pane whose buffer holds `lines`, as the bridge reads a terminal. */
+function leaf(sessionId: string, lines: string[]) {
+  const line = (text: string) => ({ isWrapped: false, translateToString: () => text });
+  return {
+    paneId: `p-${sessionId}`,
+    sessionId,
+    windowTitle: null,
+    tabTitle: `t-${sessionId}`,
+    cwd: '/home',
+    terminal: {
+      rows: 2,
+      cols: 80,
+      buffer: { active: { length: lines.length, viewportY: 0, cursorX: 3, cursorY: 1, getLine: (i: number) => (i < lines.length ? line(lines[i]!) : undefined) } },
+    },
+  };
+}
+
+/** Two tabs: the first with panes a and b (b focused), the second, active, with c. */
+function fixture() {
+  const a = leaf('a', ['one', 'two']);
+  const b = leaf('b', ['$ echo hi', 'hi']);
+  const c = leaf('c', ['c']);
+  const trees: Record<string, { getAllLeaves(): unknown[]; focusedLeaf: unknown }> = {
+    t1: { getAllLeaves: () => [a, b], focusedLeaf: b },
+    t2: { getAllLeaves: () => [c], focusedLeaf: c },
+  };
+  const ids = ['t1', 't2'];
+  const tabs = {
+    tabIds: () => [...ids],
+    activeTab: 't2',
+    treeOf: (id: string) => trees[id] ?? null,
+    createTab: vi.fn(async () => { ids.push('t3'); }),
+    closeTab: vi.fn(async (id: string) => { ids.splice(ids.indexOf(id), 1); }),
+    switchTab: vi.fn(),
+    createWindow: vi.fn(async () => {}),
+  } as unknown as Tabs;
+  const settings = { fontSize: 14 } as unknown as Settings;
+  const out: Outside & { sent: [string, string][] } = {
+    sent: [],
+    send: async (id, data) => out.sent.push([id, new TextDecoder().decode(data)]),
+    shells: async () => [{ name: 'bash', path: '/bin/bash' }, { name: 'zsh', path: '/bin/zsh' }],
+    settings: () => settings,
+    setSetting: (key, value) => { (settings as unknown as Record<string, unknown>)[key] = value; },
+  };
+  return { tabs, out };
+}
+
+describe('the dev harness bridge', () => {
+  it("tells the window's tabs and panes, the focused and active ones marked", async () => {
+    const { tabs, out } = fixture();
+    const s = (await answer(tabs, 'main', 'ui.state', {}, out)) as { label: string; tabs: { active: boolean; panes: { sessionId: string; focused: boolean }[] }[] };
+    expect(s.label).toBe('main');
+    expect(s.tabs.map((t) => t.active)).toEqual([false, true]);
+    expect(s.tabs[0]!.panes.map((p) => [p.sessionId, p.focused])).toEqual([['a', false], ['b', true]]);
+  });
+
+  it('reads the focused pane of the active tab by default, or the pane and tab named', async () => {
+    const { tabs, out } = fixture();
+    expect(await answer(tabs, 'main', 'pane.text', {}, out)).toEqual({ text: 'c' });
+    expect(await answer(tabs, 'main', 'pane.text', { tab: 0 }, out)).toEqual({ text: '$ echo hi\nhi' });
+    expect(await answer(tabs, 'main', 'pane.text', { tab: 0, pane: 0 }, out)).toEqual({ text: 'one\ntwo' });
+    expect(await answer(tabs, 'main', 'pane.text', { tab: 0, pane: 0, screen: true }, out)).toEqual({ rows: ['one', 'two'], cursor: [3, 1] });
+    await expect(answer(tabs, 'main', 'pane.text', { tab: 5 }, out)).rejects.toThrow('no tab 5');
+    await expect(answer(tabs, 'main', 'pane.text', { tab: 0, pane: 2 }, out)).rejects.toThrow('no pane 2');
+    await expect(answer(tabs, 'main', 'pane.text', { pane: -1 }, out)).rejects.toThrow('pane is not an index');
+  });
+
+  it("sends text, and a command with Enter, to the pane's shell", async () => {
+    const { tabs, out } = fixture();
+    expect(await answer(tabs, 'main', 'pane.send', { text: 'ab' }, out)).toEqual({ sessionId: 'c', bytes: 2 });
+    await answer(tabs, 'main', 'pane.run', { command: 'echo hi', tab: 0 }, out);
+    expect(out.sent).toEqual([['c', 'ab'], ['b', 'echo hi\r']]);
+    await expect(answer(tabs, 'main', 'pane.send', {}, out)).rejects.toThrow('text is not a string');
+  });
+
+  it('waits for a pattern in the pane, and says what it waited for when it is not there', async () => {
+    const { tabs, out } = fixture();
+    expect(await answer(tabs, 'main', 'pane.waitFor', { tab: 0, pattern: '^(h)i$' }, out)).toEqual({ match: 'hi', groups: ['h'] });
+    await expect(answer(tabs, 'main', 'pane.waitFor', { pattern: 'nothing', timeoutMs: 60 }, out)).rejects.toThrow('timed out waiting for /nothing/ in the pane');
+  });
+
+  it('opens, selects and closes tabs, and opens a window with the shell named or the first', async () => {
+    const { tabs, out } = fixture();
+    expect(await answer(tabs, 'main', 'tab.new', {}, out)).toEqual({ tabs: 3 });
+    expect(tabs.createTab).toHaveBeenCalledWith(null, 'Terminal');
+    await answer(tabs, 'main', 'tab.select', { tab: 0 }, out);
+    expect(tabs.switchTab).toHaveBeenCalledWith('t1');
+    expect(await answer(tabs, 'main', 'tab.close', { tab: 2 }, out)).toEqual({ tabs: 2 });
+    expect(await answer(tabs, 'main', 'window.new', {}, out)).toEqual({ shell: 'bash' });
+    expect(await answer(tabs, 'main', 'window.new', { shell: 'zsh' }, out)).toEqual({ shell: 'zsh' });
+    expect(tabs.createWindow).toHaveBeenLastCalledWith('/bin/zsh', 'zsh');
+    await expect(answer(tabs, 'main', 'window.new', { shell: 'fish' }, out)).rejects.toThrow('no shell fish');
+  });
+
+  it('tells what the page shows, and clicks the element named', async () => {
+    const { tabs, out } = fixture();
+    const root = document.createElement('div');
+    root.innerHTML = '<div class="dialog"><button class="b">New  Window</button><button class="b">Restore</button></div>';
+    const clicked: string[] = [];
+    root.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => clicked.push(b.textContent ?? '')));
+    expect(await answer(tabs, 'main', 'ui.query', { selector: '.b' }, out, root)).toEqual([
+      { tag: 'button', id: undefined, className: 'b', text: 'New Window', shown: false },
+      { tag: 'button', id: undefined, className: 'b', text: 'Restore', shown: false },
+    ]);
+    expect(await answer(tabs, 'main', 'ui.click', { selector: '.b', text: 'Restore' }, out, root)).toEqual({ clicked: 'Restore' });
+    expect(clicked).toEqual(['Restore']);
+    await expect(answer(tabs, 'main', 'ui.click', { selector: '.none' }, out, root)).rejects.toThrow('nothing matches .none');
+  });
+
+  it('reads and sets a setting it has, and refuses one it has not', async () => {
+    const { tabs, out } = fixture();
+    expect(await answer(tabs, 'main', 'settings.get', {}, out)).toEqual({ fontSize: 14 });
+    expect(await answer(tabs, 'main', 'settings.set', { key: 'fontSize', value: 16 }, out)).toBe(16);
+    await expect(answer(tabs, 'main', 'settings.set', { key: 'nope', value: 1 }, out)).rejects.toThrow('no setting nope');
+    await expect(answer(tabs, 'main', 'nope', {}, out)).rejects.toThrow('no method nope');
+  });
+});

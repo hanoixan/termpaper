@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The harness's window: its own commands and Tauri's events",
+  "windows": ["harness"],
+  "permissions": ["core:default"]
+}

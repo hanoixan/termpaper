@@ -277,3 +277,8 @@ Items the B2 reviews deferred to the cleanup sub-project, each judged not worth 
 - **A first round of panes opened and closed keeps 114 DOM nodes and 26 listeners** (Windows, `memoryFootprint`); later rounds add none, and the heap creeps 0.3-0.4 MB a round. Find what holds the last round (a last-closed leaf, a focus record).
 - **Vendored xterm patch 24** goes to the fork with the rest (vendor/xterm/PATCHES.md; release blocker above).
 - **`TERMPAPER_REPRO_SPLIT_WHEEL=1`** (`src/repro-split-wheel.ts`) is a test hook in the shipped app, read at start like `TERMPAPER_TRACE_FRAMES`; it makes a split and sends wheel events. Keep it, or move it behind a debug build, before release.
+
+## From the dev harness (branch `harness`; tmp-reports/harness-review.md)
+
+- **The Mac's release program is not checked for the harness in CI.** `scripts/ci-mac.sh` checks the release frontend (`dist`), but not the program: a release build there (`npx tauri build`) would add minutes to every Mac CI run, near its per-step limit. `scripts/build-release.sh` checks both on every Mac release build, so a release from the script cannot ship it. Add the program's check to Mac CI if it ever builds a release anyway.
+- **Termpaper joins its Windows job a moment after it starts** (the harness assigns the process once spawned). A process it starts in that moment is outside the job; Termpaper starts its web views and shells later. A suspended start would close the gap, but the standard library's `Command` cannot resume one.
