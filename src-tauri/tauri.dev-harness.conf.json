@@ -1,5 +1,4 @@
 {
-  "$comment": "The dev harness's development build of Termpaper (scripts/harness/build-termpaper.*): merged over tauri.conf.json with --config, with the dev-harness feature. Its frontend (npm run build:dev-harness) goes to a folder of its own, so a release build never embeds it.",
   "build": {
     "frontendDist": "../dist-dev-harness",
     "beforeBuildCommand": "npm run build:dev-harness"
