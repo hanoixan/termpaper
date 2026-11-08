@@ -19,10 +19,10 @@ describe('paneFontSize', () => {
 
 describe('fontStack', () => {
   it('puts the chosen family first with fallbacks', () => {
-    expect(fontStack('Consolas')).toBe('"Consolas", "Cascadia Code", "Fira Code", monospace');
+    expect(fontStack('Consolas')).toBe('"Consolas", "Cascadia Code", "Fira Code", "Termpaper Symbols", monospace');
   });
 
   it('falls back when no family is set', () => {
-    expect(fontStack('')).toBe('"Cascadia Code", "Fira Code", monospace');
+    expect(fontStack('')).toBe('"Cascadia Code", "Fira Code", "Termpaper Symbols", monospace');
   });
 });

@@ -7,7 +7,7 @@ import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial, setWindowOpacitySupported } from './settings';
 import { setPrimarySelection } from './primary-selection';
-import { applyTerminalPadding, fontStack, paneFontSize } from './terminal';
+import { applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
 import { applyPaneHeaderSettings } from './pane-header';
@@ -125,6 +125,8 @@ async function main() {
   // TERMPAPER_NO_MINI_SPLIT=1: none, to tell the mini split's part in a stall (with TERMPAPER_TRACE_FRAMES).
   setMiniSplitOff(!!platform.noMiniSplit);
 
+  // The symbol font before the first pane draws (terminal.ts).
+  await loadSymbolFont();
   const tabManager = new TabManager(root, tabBar);
   // A development build's side of the dev harness (dev-harness/bridge.ts), before anything waits on the user
   // (the launch window): a release build defines __DEV_HARNESS__ false, so its bundle has none of it.

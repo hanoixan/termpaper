@@ -1,6 +1,15 @@
 /* Base: no margins, a transparent window (its tabs paint it), no engine scroll bar on the panes. */
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
+
+/* Termpaper's symbol font (src/terminal.ts SYMBOLS_FAMILY): Noto Sans Symbols 2 (SIL OFL 1.1,
+   THIRD_PARTY_NOTICES.md), cut to these blocks. Only their glyphs come from it. */
+@font-face {
+  font-family: 'Termpaper Symbols';
+  src: url('../fonts/termpaper-symbols.woff') format('woff');
+  unicode-range: U+2190-21FF, U+2300-23FF, U+2460-24FF, U+25A0-25FF, U+2600-26FF, U+2700-27BF, U+27F0-27FF,
+    U+2800-28FF, U+2900-297F, U+2B00-2BFF;
+}
 html, body { height: 100%; background: transparent; overflow: hidden; }
 /* The window's corners, where the page rounds them (src/chrome.ts: the Linux desktop's radius, none while
    maximized). A clip, so what is fixed over the page (the Settings panel, a dialog's overlay) is clipped too. */

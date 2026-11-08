@@ -16,10 +16,27 @@ export const MIN_FONT_SIZE = 6;
 /** @internal Exported for its tests. */
 export const MAX_FONT_SIZE = 48;
 
-/** The chosen family, with fallbacks in case it isn't installed. */
+/**
+ * Termpaper's own symbol font (styles/base.css): arrows, technical symbols such as Claude Code's ⏵,
+ * shapes, dingbats and Braille, from Noto Sans Symbols 2. Every stack ends with it before the generic
+ * family, so a glyph no font of the system has still shows.
+ */
+const SYMBOLS_FAMILY = 'Termpaper Symbols';
+
+/** The chosen family, with fallbacks in case it isn't installed, then the symbols. */
 export function fontStack(family: string): string {
   const quoted = family ? `"${family.replace(/"/g, '')}", ` : '';
-  return `${quoted}"Cascadia Code", "Fira Code", monospace`;
+  return `${quoted}"Cascadia Code", "Fira Code", "${SYMBOLS_FAMILY}", monospace`;
+}
+
+/**
+ * The symbol font, loaded before the first pane draws: a canvas draws a glyph in whatever font is loaded
+ * at the time, and draws it again only when its row changes. At most `ms`, then without it.
+ */
+export function loadSymbolFont(ms = 1000): Promise<void> {
+  const loaded = document.fonts.load(`16px "${SYMBOLS_FAMILY}"`, '\u23f5').then(() => undefined);
+  const late = new Promise<void>((resolve) => setTimeout(resolve, ms));
+  return Promise.race([loaded, late]).catch((e) => log.warn('font', 'the symbol font did not load:', e));
 }
 
 /**
