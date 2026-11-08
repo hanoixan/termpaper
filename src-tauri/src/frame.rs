@@ -1028,7 +1028,8 @@ mod mac {
             let _: () = msg_send![toolbar, release];
         }
         log_title_bar(label, "before it is shown", ns_window);
-        // Again once AppKit has laid the shown window out: its first move, resize or focus change.
+        // Again once the window is on screen and AppKit has laid it out: two seconds after its first
+        // move, resize or focus change, on the main thread (a run's log then says what was shown).
         let done = std::sync::atomic::AtomicBool::new(false);
         let shown = window.clone();
         window.on_window_event(move |event| {
@@ -1038,9 +1039,16 @@ mod mac {
             {
                 return;
             }
-            if let Ok(w) = shown.ns_window() {
-                log_title_bar(shown.label(), "shown", w as *mut AnyObject);
-            }
+            let later = shown.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                let on_main = later.clone();
+                let _ = later.run_on_main_thread(move || {
+                    if let Ok(w) = on_main.ns_window() {
+                        log_title_bar(on_main.label(), "shown, 2 s on", w as *mut AnyObject);
+                    }
+                });
+            });
         });
     }
 
@@ -1065,17 +1073,25 @@ mod mac {
                     let r: NSRect = msg_send![b, convertRect: bounds, toView: null];
                     let hidden: objc2::runtime::Bool = msg_send![b, isHidden];
                     format!(
-                        "{}x{}{}",
+                        "{}x{} {}x{}{}",
                         r.origin.x,
                         frame.size.height - r.origin.y - r.size.height,
+                        r.size.width,
+                        r.size.height,
                         if hidden.as_bool() { " hidden" } else { "" }
                     )
                 })
                 .collect();
+            // The toolbar and its style (3 unified, 4 compact): what lays the bar out.
+            let toolbar: *mut AnyObject = msg_send![w, toolbar];
+            let style: isize = msg_send![w, toolbarStyle];
+            let visible: objc2::runtime::Bool = msg_send![w, isVisible];
+            let visible = visible.as_bool();
             crate::applog::log(&format!(
-                "window {label}: macOS title bar ({when}): titled {}, full-size content {}, {} pt high; traffic lights at {}",
+                "window {label}: macOS title bar ({when}): visible {visible}, titled {}, full-size content {}, toolbar {} (style {style}), {} pt high; traffic lights at {}",
                 mask & TITLED != 0,
                 mask & FULL_SIZE_CONTENT_VIEW != 0,
+                !toolbar.is_null(),
                 frame.size.height - layout.size.height,
                 lights.join(", ")
             ));
