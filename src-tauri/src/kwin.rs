@@ -7,11 +7,13 @@
 //! `sessionbus`); a call that fails is logged and given up. On X11 tao places the window itself.
 
 /// The address `sessionbus` makes up to fail (its NO_BUS_ADDRESS; a module of Linux's alone).
+#[cfg(any(target_os = "linux", test))]
 const NO_BUS: &str = "unix:path=/dev/null/termpaper-no-session-bus";
 
 /// Whether KWin can be asked to place a window here: a Wayland session (`wayland_display`, and GDK
 /// not told to use X11, `gdk_backend`), KDE's (`desktop`, `XDG_CURRENT_DESKTOP`), and a session bus
 /// that is not the one `sessionbus` made up to fail (`bus`).
+#[cfg(any(target_os = "linux", test))]
 pub fn wanted(
     wayland_display: Option<&str>,
     gdk_backend: Option<&str>,
@@ -19,13 +21,14 @@ pub fn wanted(
     bus: Option<&str>,
 ) -> bool {
     wayland_display.is_some_and(|d| !d.is_empty())
-        && !gdk_backend.is_some_and(|b| b.split(',').next() == Some("x11"))
+        && gdk_backend.is_none_or(|b| b.split(',').next() != Some("x11"))
         && desktop.is_some_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("KDE")))
         && bus.is_some_and(|b| !b.is_empty() && b != NO_BUS)
 }
 
 /// The place a window is moved to: logical pixels, its outer position and its inner size (as the
 /// session files save them).
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
     pub x: f64,
@@ -37,6 +40,7 @@ pub struct Place {
 /// The KWin script that moves the window of process `pid` whose title has `token` to `place`: its
 /// frame at the saved position, its client area the saved size (the frame's decoration added).
 /// KWin 6's `workspace.windowList()`, else KWin 5's `clientList()`.
+#[cfg(any(target_os = "linux", test))]
 pub fn script(token: &str, pid: u32, place: Place) -> String {
     let token = token.replace(|c: char| !c.is_ascii_alphanumeric(), "");
     format!(
@@ -62,7 +66,6 @@ pub fn script(token: &str, pid: u32, place: Place) -> String {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::*;
     use gtk::glib::prelude::*;
     use gtk::glib::Variant;
 
