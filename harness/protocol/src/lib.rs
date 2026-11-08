@@ -2,10 +2,13 @@
 //! feature (src-tauri/src/dev_harness.rs): JSON-RPC 2.0 over a WebSocket on 127.0.0.1.
 //!
 //! The harness listens on a random free port of 127.0.0.1 and starts Termpaper with the address
-//! (`ENV_URL`) and a random token (`ENV_TOKEN`). Termpaper connects back and sends the token in its
-//! upgrade request's Authorization header; the harness refuses any other connection before it becomes
-//! a WebSocket. Both ends then send requests, responses and notifications as JSON-RPC 2.0 text
-//! messages, through a `Peer`. Loopback TCP needs no privileges on any platform, and a bind to
+//! (`ENV_URL`) and a random token (`ENV_TOKEN`). Neither end ever sends the token: each proves it
+//! holds it. Termpaper's upgrade request carries a random nonce, and the harness's 101 response carries
+//! HMAC-SHA256(token, "harness:" + that nonce) and a nonce of its own; Termpaper drops a connection
+//! whose proof is wrong, so a listener that is not the harness learns nothing and gets nothing. Its
+//! first message then proves it holds the token too, HMAC-SHA256(token, "termpaper:" + the harness's
+//! nonce), and the harness drops a connection without it. Both ends then send requests, responses and
+//! notifications as JSON-RPC 2.0 text messages, through a `Peer`. Loopback TCP needs no privileges on any platform, and a bind to
 //! 127.0.0.1 brings no firewall prompt on Windows.
 
 use serde_json::{json, Value};
@@ -193,14 +196,41 @@ pub fn token_matches(expected: &str, given: &str) -> bool {
     a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
-/// The Authorization header's value for `token`.
-pub fn bearer(token: &str) -> String {
-    format!("Bearer {token}")
+/// The upgrade request's header with Termpaper's nonce, and the response's with the harness's.
+pub const NONCE_HEADER: &str = "x-termpaper-harness-nonce";
+/// The response's header with the harness's proof.
+pub const PROOF_HEADER: &str = "x-termpaper-harness-proof";
+/// What `connect` says of a listener that could not prove it holds the token (it is not asked again).
+pub const NOT_THE_HARNESS: &str = "did not prove it is the harness";
+/// The notification Termpaper's proof comes in, its first message.
+pub const PROOF_METHOD: &str = "proof";
+
+/// HMAC-SHA256 of `message` keyed with `token`, as hex.
+pub fn proof(token: &str, message: &str) -> String {
+    use hmac::Mac;
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(token.as_bytes())
+        .expect("HMAC takes a key of any length");
+    mac.update(message.as_bytes());
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
-/// The token in an Authorization header's value, if it is a bearer one.
-pub fn token_of(authorization: &str) -> Option<&str> {
-    authorization.strip_prefix("Bearer ").map(str::trim)
+/// The harness's proof for Termpaper's nonce.
+pub fn harness_proof(token: &str, nonce: &str) -> String {
+    proof(token, &format!("harness:{nonce}"))
+}
+
+/// Termpaper's proof for the harness's nonce.
+pub fn termpaper_proof(token: &str, nonce: &str) -> String {
+    proof(token, &format!("termpaper:{nonce}"))
+}
+
+/// Whether `nonce` is one: 64 hex digits.
+pub fn is_nonce(nonce: &str) -> bool {
+    nonce.len() == TOKEN_BYTES * 2 && nonce.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The loopback address in a `ws://127.0.0.1:PORT/` URL; None for anything else (another host, TLS, no port).
@@ -259,41 +289,75 @@ fn config() -> WebSocketConfig {
         .max_frame_size(Some(MAX_MESSAGE))
 }
 
-/// The harness's side of a connection: the upgrade, taken only from a loopback peer with the token.
+fn header<'a>(headers: &'a tungstenite::http::HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+}
+
+/// The harness's side of a connection: the upgrade, taken only from a loopback peer that sends a nonce;
+/// the response proves the harness holds the token. The connection is the harness's only once Termpaper's
+/// first message has proved it holds the token too.
 pub fn accept(stream: TcpStream, token: &str) -> Result<WebSocket<TcpStream>, String> {
     let peer = stream.peer_addr().map_err(|e| e.to_string())?;
     if !peer.ip().is_loopback() {
         return Err(format!("{peer} is not a loopback address"));
     }
-    // The handshake is read without the pump's short timeout, but never waits for ever.
+    // The handshake and the proof are read without the pump's short timeout, but never wait for ever.
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .map_err(|e| e.to_string())?;
+    let ours = new_token()?;
     // Its error is tungstenite's ErrorResponse, as its Callback trait has it: it cannot be boxed.
     #[allow(clippy::result_large_err)]
-    let check = |request: &tungstenite::handshake::server::Request,
-                 response: tungstenite::handshake::server::Response| {
-        let given = request
-            .headers()
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .and_then(token_of)
-            .unwrap_or("");
-        if token_matches(token, given) {
-            Ok(response)
-        } else {
+    let answer = |request: &tungstenite::handshake::server::Request,
+                  mut response: tungstenite::handshake::server::Response| {
+        let theirs = header(request.headers(), NONCE_HEADER);
+        if !is_nonce(theirs) {
             let mut refused = tungstenite::handshake::server::ErrorResponse::new(Some(
-                "the harness's token is needed".to_string(),
+                "a nonce is needed".to_string(),
             ));
-            *refused.status_mut() = tungstenite::http::StatusCode::UNAUTHORIZED;
-            Err(refused)
+            *refused.status_mut() = tungstenite::http::StatusCode::BAD_REQUEST;
+            return Err(refused);
         }
+        let headers = response.headers_mut();
+        for (name, value) in [
+            (PROOF_HEADER, harness_proof(token, theirs)),
+            (NONCE_HEADER, ours.clone()),
+        ] {
+            if let Ok(value) = value.parse() {
+                headers.insert(name, value);
+            }
+        }
+        Ok(response)
     };
-    tungstenite::accept_hdr_with_config(stream, check, Some(config()))
-        .map_err(|e| format!("refused a connection from {peer}: {e}"))
+    let mut socket = tungstenite::accept_hdr_with_config(stream, answer, Some(config()))
+        .map_err(|e| format!("refused a connection from {peer}: {e}"))?;
+    let proved = match socket.read() {
+        Ok(Message::Text(text)) => match parse(text.as_str()) {
+            Ok(Incoming::Notification { method, params }) if method == PROOF_METHOD => {
+                token_matches(
+                    &termpaper_proof(token, &ours),
+                    params["proof"].as_str().unwrap_or(""),
+                )
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    if !proved {
+        let _ = socket.close(None);
+        let _ = socket.flush();
+        return Err(format!(
+            "refused a connection from {peer}: it did not prove it holds the token"
+        ));
+    }
+    Ok(socket)
 }
 
-/// Termpaper's side: connects to the harness at `url` (loopback only) with `token`.
+/// Termpaper's side: connects to the harness at `url` (loopback only) and checks it holds `token`,
+/// then proves it holds it too. The token itself is never sent.
 pub fn connect(url: &str, token: &str) -> Result<WebSocket<TcpStream>, String> {
     use tungstenite::client::IntoClientRequest;
     let address =
@@ -304,16 +368,33 @@ pub fn connect(url: &str, token: &str) -> Result<WebSocket<TcpStream>, String> {
         .set_read_timeout(Some(Duration::from_secs(10)))
         .map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
+    let ours = new_token()?;
     let mut request = url.into_client_request().map_err(|e| e.to_string())?;
     request.headers_mut().insert(
-        "authorization",
-        bearer(token)
-            .parse()
-            .map_err(|_| "the token is not a header value")?,
+        NONCE_HEADER,
+        ours.parse()
+            .map_err(|_| "the nonce is not a header value")?,
     );
-    tungstenite::client::client_with_config(request, stream, Some(config()))
-        .map(|(socket, _)| socket)
-        .map_err(|e| format!("the harness at {url} refused the connection: {e}"))
+    let (mut socket, response) =
+        tungstenite::client::client_with_config(request, stream, Some(config()))
+            .map_err(|e| format!("the harness at {url} refused the connection: {e}"))?;
+    let theirs = header(response.headers(), NONCE_HEADER).to_string();
+    if !token_matches(
+        &harness_proof(token, &ours),
+        header(response.headers(), PROOF_HEADER),
+    ) || !is_nonce(&theirs)
+    {
+        let _ = socket.close(None);
+        let _ = socket.flush();
+        return Err(format!("{url} {NOT_THE_HARNESS}: not connected"));
+    }
+    socket
+        .send(Message::text(notification(
+            PROOF_METHOD,
+            &json!({ "proof": termpaper_proof(token, &theirs) }),
+        )))
+        .map_err(|e| e.to_string())?;
+    Ok(socket)
 }
 
 /// What a `Peer` does with what the other end sends.
@@ -610,8 +691,18 @@ mod tests {
         assert!(!token_matches(&a, &b));
         assert!(!token_matches(&a, &a[..10]));
         assert!(!token_matches("", ""));
-        assert_eq!(token_of(&bearer(&a)), Some(a.as_str()));
-        assert_eq!(token_of("Basic abc"), None);
+        // Each end's proof is the token's HMAC of its own message, and differs from the other's.
+        let nonce = new_token().unwrap();
+        assert!(is_nonce(&nonce));
+        assert!(!is_nonce("xyz") && !is_nonce(&nonce[1..]));
+        assert_eq!(harness_proof(&a, &nonce).len(), 64);
+        assert_ne!(harness_proof(&a, &nonce), termpaper_proof(&a, &nonce));
+        assert_ne!(harness_proof(&a, &nonce), harness_proof(&b, &nonce));
+        // RFC 4231, test case 2.
+        assert_eq!(
+            proof("Jefe", "what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
     }
 
     #[test]
@@ -780,6 +871,102 @@ mod tests {
                 .code,
             code::CLOSED
         );
+    }
+
+    /// A listener that is not the harness: it answers the upgrade with `proof`, and gives back the request
+    /// it was sent.
+    fn impostor(proof: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{BufRead, Write};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = url_of(listener.local_addr().unwrap());
+        let heard = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            let mut key = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                if line.to_ascii_lowercase().starts_with("sec-websocket-key:") {
+                    key = line.split_once(':').unwrap().1.trim().to_string();
+                }
+                request.push_str(&line);
+            }
+            let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n{PROOF_HEADER}: {proof}\r\n{NONCE_HEADER}: {}\r\n\r\n",
+                "0".repeat(64)
+            );
+            std::thread::sleep(Duration::from_millis(200));
+            request
+        });
+        (url, heard)
+    }
+
+    #[test]
+    fn a_listener_that_cannot_prove_the_token_is_dropped_and_learns_nothing() {
+        let token = new_token().unwrap();
+        for answer in ["", "not-a-proof"] {
+            let (url, heard) = impostor(answer);
+            let err = connect(&url, &token).unwrap_err();
+            assert!(err.contains(NOT_THE_HARNESS), "{err}");
+            let request = heard.join().unwrap();
+            assert!(
+                request.to_ascii_lowercase().contains(NONCE_HEADER),
+                "{request}"
+            );
+            assert!(!request.contains(&token), "the token was sent: {request}");
+            assert!(
+                !request.to_ascii_lowercase().contains("authorization"),
+                "{request}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_client_that_cannot_prove_the_token_never_becomes_termpaper() {
+        use tungstenite::client::IntoClientRequest;
+        let token = new_token().unwrap();
+        for proof in [None, Some("0".repeat(64))] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = url_of(listener.local_addr().unwrap());
+            let t = token.clone();
+            let server = std::thread::spawn(move || accept(listener.accept().unwrap().0, &t));
+            let stream = TcpStream::connect(loopback_address(&url).unwrap()).unwrap();
+            let mut request = url.as_str().into_client_request().unwrap();
+            request
+                .headers_mut()
+                .insert(NONCE_HEADER, new_token().unwrap().parse().unwrap());
+            let (mut socket, _) = tungstenite::client::client(request, stream).unwrap();
+            match &proof {
+                Some(p) => socket
+                    .send(Message::text(notification(
+                        PROOF_METHOD,
+                        &json!({ "proof": p }),
+                    )))
+                    .unwrap(),
+                None => socket.send(Message::text(request_text())).unwrap(),
+            }
+            let err = server.join().unwrap().unwrap_err();
+            assert!(err.contains("did not prove"), "{err}");
+        }
+        // No nonce at all: refused at the upgrade.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = url_of(listener.local_addr().unwrap());
+        let t = token.clone();
+        let server = std::thread::spawn(move || accept(listener.accept().unwrap().0, &t));
+        let stream = TcpStream::connect(loopback_address(&url).unwrap()).unwrap();
+        assert!(tungstenite::client::client(url.as_str(), stream).is_err());
+        assert!(server.join().unwrap().is_err());
+    }
+
+    /// A request in place of the proof.
+    fn request_text() -> String {
+        request(1, "app.info", &json!({}))
     }
 
     #[test]

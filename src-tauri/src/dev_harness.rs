@@ -3,17 +3,28 @@
 //! Without it every function here is an empty stub.
 //!
 //! The harness starts Termpaper with its address and a token in the environment
-//! (termpaper_harness_protocol's ENV_URL and ENV_TOKEN). At setup the app connects back over a
-//! WebSocket on 127.0.0.1 and answers the harness's JSON-RPC requests: what the app and its windows
+//! (termpaper_harness_protocol's ENV_URL and ENV_TOKEN), and a profile of its own (`--profile`). The
+//! variables are read once, at start, and taken out of the process, so nothing it starts inherits them.
+//! At setup the app connects back over a WebSocket on 127.0.0.1, only when it was given an explicit
+//! profile that is not the user's own folders, and only to a listener that proves it holds the token
+//! (the token itself is never sent); otherwise it says so once in the log and runs as a normal dev
+//! build. Connected, it answers the harness's JSON-RPC requests: what the app and its windows
 //! are, a window's contents as a PNG (its web view's own snapshot), the log, closing windows and
 //! quitting. What a window's page knows (its tabs, panes, their text and input) is asked of that
 //! page (src/dev-harness/bridge.ts) through an event, and its answer comes back through another.
-//! The app tells the harness of each log line, each window ready and each window gone.
+//! The app tells the harness of each log line, each window ready and each window gone. Should the
+//! harness go away without asking it to quit, it quits too.
+
+/// At start, before any other thread: the harness's variables, read and taken out of the environment.
+pub fn take_environment() {
+    #[cfg(feature = "dev-harness")]
+    live::take_environment();
+}
 
 /// Whether the harness asked for windows that never take the focus (its own test, ENV_UNFOCUSED).
 pub fn unfocused() -> bool {
     #[cfg(feature = "dev-harness")]
-    return live::configured().is_some() && live::env_is("1", wire::ENV_UNFOCUSED);
+    return live::allowed().is_some_and(|c| c.unfocused);
     #[cfg(not(feature = "dev-harness"))]
     false
 }
@@ -21,11 +32,46 @@ pub fn unfocused() -> bool {
 /// Where the harness asked the main window to open (ENV_BOUNDS): logical x, y, width, height.
 pub fn main_bounds() -> Option<(f64, f64, f64, f64)> {
     #[cfg(feature = "dev-harness")]
-    return live::configured()
-        .and(std::env::var(wire::ENV_BOUNDS).ok())
-        .and_then(|b| wire::Bounds::parse(&b))
+    return live::allowed()
+        .and_then(|c| c.bounds)
         .map(|b| (b.x, b.y, b.width, b.height));
     #[cfg(not(feature = "dev-harness"))]
+    None
+}
+
+/// Why a run given the harness's variables does not connect, if it does not: it needs `--profile`
+/// (`given`), a folder neither inside nor holding any of the user's own (`defaults`).
+#[cfg(any(test, feature = "dev-harness"))]
+pub fn refusal(given: Option<&std::path::Path>, defaults: &[std::path::PathBuf]) -> Option<String> {
+    let Some(given) = given else {
+        return Some("the run has no --profile".into());
+    };
+    // Compared as text, case aside on Windows and macOS, whose file systems mostly ignore it.
+    let text = |p: &std::path::Path| {
+        let t = std::path::absolute(p)
+            .unwrap_or_else(|_| p.to_path_buf())
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_string();
+        if cfg!(any(windows, target_os = "macos")) {
+            t.to_lowercase()
+        } else {
+            t
+        }
+    };
+    let profile = text(given);
+    for default in defaults {
+        let own = text(default);
+        let inside = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/"));
+        if inside(&profile, &own) || inside(&own, &profile) {
+            return Some(format!(
+                "its profile {} is the user's own folders ({})",
+                given.display(),
+                default.display()
+            ));
+        }
+    }
     None
 }
 
@@ -73,6 +119,7 @@ mod live {
     use super::wire::{self, Handler, Peer, RpcError};
     use serde_json::{json, Value};
     use std::collections::{HashMap, HashSet};
+    use std::sync::atomic::AtomicBool;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc::{self, Sender};
     use std::sync::{Arc, Mutex, OnceLock};
@@ -126,16 +173,49 @@ mod live {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub fn env_is(value: &str, name: &str) -> bool {
-        std::env::var(name).is_ok_and(|v| v.trim() == value)
+    /// What the harness gave this run (its variables, read once at start).
+    pub struct Config {
+        url: String,
+        token: String,
+        pub unfocused: bool,
+        pub bounds: Option<wire::Bounds>,
     }
 
-    /// The harness's address and token, when one started this run.
-    pub fn configured() -> Option<(String, String)> {
-        let url = std::env::var(wire::ENV_URL).ok()?;
-        let token = std::env::var(wire::ENV_TOKEN).ok()?;
-        (!url.trim().is_empty() && !token.trim().is_empty())
-            .then(|| (url.trim().to_string(), token.trim().to_string()))
+    static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
+    /// Whether the run may connect: decided at setup (`start`), where the user's own folders are known.
+    static ALLOWED: AtomicBool = AtomicBool::new(false);
+    /// The harness asked this run to quit (so a closed connection is no surprise).
+    static QUIT_ASKED: AtomicBool = AtomicBool::new(false);
+
+    pub fn take_environment() {
+        let read = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let config = match (read(wire::ENV_URL), read(wire::ENV_TOKEN)) {
+            (Some(url), Some(token)) => Some(Config {
+                url,
+                token,
+                unfocused: read(wire::ENV_UNFOCUSED).as_deref() == Some("1"),
+                bounds: read(wire::ENV_BOUNDS).and_then(|b| wire::Bounds::parse(&b)),
+            }),
+            _ => None,
+        };
+        // Before any thread is started: nothing this process starts inherits them.
+        for name in wire::ENV_ALL {
+            std::env::remove_var(name);
+        }
+        let _ = CONFIG.set(config);
+    }
+
+    /// The harness's settings, once the run is allowed to connect.
+    pub fn allowed() -> Option<&'static Config> {
+        if !ALLOWED.load(Ordering::SeqCst) {
+            return None;
+        }
+        CONFIG.get().and_then(Option::as_ref)
     }
 
     pub fn notify(method: &str, params: Value) {
@@ -152,9 +232,30 @@ mod live {
     }
 
     pub fn start(app: &tauri::AppHandle) {
-        let Some((url, token)) = configured() else {
+        let Some(config) = CONFIG.get().and_then(Option::as_ref) else {
             return;
         };
+        let paths = app.path();
+        let defaults: Vec<_> = [
+            paths.app_data_dir(),
+            paths.app_local_data_dir(),
+            paths.app_config_dir(),
+            paths.app_cache_dir(),
+            paths.app_log_dir(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let given = app.state::<crate::LaunchArgs>().0.profile.clone();
+        let profile = given.as_ref().and(crate::self_test::profile());
+        if let Some(why) = super::refusal(profile, &defaults) {
+            crate::applog::log(&format!(
+                "dev harness: not connecting: {why}; this is a normal dev build"
+            ));
+            return;
+        }
+        ALLOWED.store(true, Ordering::SeqCst);
+        let (url, token) = (config.url.clone(), config.token.clone());
         let _ = APP.set(app.clone());
         app.listen_any(REPLY_EVENT, |event| answered(event.payload()));
         app.listen_any(READY_EVENT, |event| {
@@ -173,8 +274,15 @@ mod live {
             let socket = loop {
                 match wire::connect(&url, &token) {
                     Ok(socket) => break socket,
-                    Err(e) if started.elapsed() > CONNECT_WAIT => {
-                        crate::applog::log(&format!("dev harness: not connected to {url}: {e}"));
+                    // A listener that cannot prove it holds the token is not asked again.
+                    Err(e)
+                        if started.elapsed() > CONNECT_WAIT
+                            || e.contains(wire::NOT_THE_HARNESS) =>
+                    {
+                        ALLOWED.store(false, Ordering::SeqCst);
+                        crate::applog::log(&format!(
+                            "dev harness: not connected to {url}: {e}; this is a normal dev build"
+                        ));
                         return;
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(250)),
@@ -238,7 +346,13 @@ mod live {
 
         fn closed(&self) {
             *lock(&PEER) = None;
-            crate::applog::log("dev harness: the connection closed");
+            if QUIT_ASKED.load(Ordering::SeqCst) {
+                crate::applog::log("dev harness: the connection closed");
+            } else if let Some(app) = APP.get() {
+                // The harness went away (it crashed, or was stopped): its Termpaper goes with it.
+                crate::applog::log("dev harness: the harness went away: quitting");
+                let _ = quit(app);
+            }
         }
     }
 
@@ -299,7 +413,9 @@ mod live {
     /// Closes every window as the user would (each page saves as it closes), then quits; after a while
     /// the app goes whatever its windows did. Answered first, so the harness hears it.
     fn quit(app: &tauri::AppHandle) -> Result<Value, RpcError> {
-        crate::applog::log("dev harness: asked to quit");
+        if !QUIT_ASKED.swap(true, Ordering::SeqCst) {
+            crate::applog::log("dev harness: asked to quit");
+        }
         let app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));
@@ -442,13 +558,14 @@ mod live {
         window: tauri::WebviewWindow,
         turn: Arc<tauri::async_runtime::Mutex<()>>,
     ) -> Result<Vec<u8>, RpcError> {
-        let turn = tauri::async_runtime::block_on(turn.lock_owned());
+        // The turn is held here, and given back when the snapshot is in or has been given up on: a
+        // snapshot WebKit never finishes holds no later capture up.
+        let _turn = tauri::async_runtime::block_on(turn.lock_owned());
         let (tx, rx) = mpsc::channel::<Result<Vec<u8>, String>>();
         window
             .with_webview(move |webview| {
                 let done = move |result| {
                     let _ = tx.send(result);
-                    drop(turn);
                 };
                 #[cfg(target_os = "macos")]
                 {
@@ -471,6 +588,45 @@ mod live {
         _: Arc<tauri::async_runtime::Mutex<()>>,
     ) -> Result<Vec<u8>, RpcError> {
         Err(RpcError::failed("no snapshot on this platform"))
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::refusal;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_run_connects_only_with_a_profile_apart_from_the_users_own() {
+        let home = std::env::temp_dir().join("tp-home");
+        let defaults = [
+            home.join("com.termpaper.app"),
+            home.join("Local").join("com.termpaper.app"),
+        ];
+        assert!(refusal(None, &defaults).unwrap().contains("no --profile"));
+        // The user's own folder, one inside it, or one holding it.
+        for profile in [defaults[0].clone(), defaults[1].join("data"), home.clone()] {
+            assert!(
+                refusal(Some(&profile), &defaults)
+                    .unwrap()
+                    .contains("the user's own"),
+                "{profile:?}"
+            );
+        }
+        let scratch: PathBuf = std::env::temp_dir().join("termpaper-harness-smoke-1");
+        assert_eq!(refusal(Some(&scratch), &defaults), None);
+        // A neighbour whose name only starts the same is apart.
+        assert_eq!(
+            refusal(
+                Some(Path::new(&format!("{}-2", defaults[0].display()))),
+                &defaults
+            ),
+            None
+        );
+        if cfg!(windows) {
+            let shouted = PathBuf::from(defaults[0].to_string_lossy().to_uppercase());
+            assert!(refusal(Some(&shouted), &defaults).is_some());
+        }
     }
 }
 

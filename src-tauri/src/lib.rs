@@ -1458,6 +1458,8 @@ pub fn run() {
     if let Some(profile) = self_test::choose_profile(&launch_args, &std::env::temp_dir(), *RUN_ID) {
         self_test::set_profile(profile);
     }
+    // The dev harness's variables, read and taken out of the environment before any thread starts.
+    dev_harness::take_environment();
     let self_test_run = launch_args.self_test.is_some();
     if self_test_run {
         self_test::mark_self_test_run();
@@ -1653,6 +1655,9 @@ pub fn run() {
             dock_icon();
             #[cfg(target_os = "linux")]
             desktop_entry_at_start();
+            // The dev harness that started this run, if one did and may: heard before the first page loads,
+            // and before what its own test asks of the windows (`dev_harness::unfocused`) is read.
+            dev_harness::start(app.handle());
             // A self-test run, or the dev harness's own test, never activates a window of its own (setup runs
             // on the UI thread).
             #[cfg(windows)]
@@ -1685,8 +1690,6 @@ pub fn run() {
             // without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
             // The window frame (Settings > Window frame) for every window of this run.
             frame::init(app.handle());
-            // The dev harness that started this run, if one did: heard before the first page loads.
-            dev_harness::start(app.handle());
             if !app.state::<LaunchArgs>().0.spawn_server {
                 open_main_window(app.handle())?;
             }
