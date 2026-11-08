@@ -71,7 +71,7 @@ export function newWindowOptions<T extends object>(options: T): T {
     // Its page in the frame from its first paint (index.html).
     const query = frameQuery();
     if (query && typeof out.url === 'string') out.url = `${out.url}${out.url.includes('?') ? '&' : '?'}${query}`;
-    // macOS: a titled window, its title bar over the page (frame.rs adds the compact toolbar); a first
+    // macOS: a titled window, its title bar over the page (frame.rs adds the unified toolbar); a first
     // click acts.
     if (systemFrameOn('macos')) Object.assign(out, { titleBarStyle: 'overlay', hiddenTitle: true, shadow: true, acceptFirstMouse: true });
     // Linux: shown by frame.rs, once tao's header bar is off.

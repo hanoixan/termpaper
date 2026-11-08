@@ -10,8 +10,8 @@
 //!   gives Snap Layouts); the web view's host has a window region without the buttons and the top
 //!   resize band, so they are hit there (`windows`).
 //! - **macOS:** a titled window, its title bar transparent over the page and its title hidden, with an
-//!   empty compact toolbar so AppKit lays the title bar and the traffic lights out (`mac`). A first click
-//!   on an inactive window acts as well.
+//!   empty unified toolbar so AppKit lays the title bar and the traffic lights out as Finder's and
+//!   Safari's (`mac`). A first click on an inactive window acts as well.
 //! - **Linux:** a decorated window: the window manager's title bar (KWin's, Mutter's), or GTK's own where
 //!   the desktop draws none, with the strip below it. tao's own Wayland header bar is taken off before
 //!   the window is shown (`linux`).
@@ -226,7 +226,7 @@ fn takes_focus(label: &str) -> bool {
 }
 
 /// What the system's frame needs once `window` is made: on Windows the caption in the client area and
-/// DWM's buttons; on macOS the compact toolbar; on Linux tao's header bar off, then the window shown.
+/// DWM's buttons; on macOS the unified toolbar; on Linux tao's header bar off, then the window shown.
 /// At once where this is the main thread (no frame of the standard caption first), else on the main
 /// thread's next turn. Nothing in Termpaper's frame.
 fn after_build(window: &tauri::Window) {
@@ -245,10 +245,10 @@ fn after_build(window: &tauri::Window) {
     #[cfg(target_os = "macos")]
     {
         if objc2::MainThreadMarker::new().is_some() {
-            mac::compact_toolbar(window);
+            mac::unified_toolbar(window);
         } else {
             let built = window.clone();
-            let _ = window.run_on_main_thread(move || mac::compact_toolbar(&built));
+            let _ = window.run_on_main_thread(move || mac::unified_toolbar(&built));
         }
     }
     #[cfg(target_os = "linux")]
@@ -996,10 +996,12 @@ mod mac {
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSRect, NSString};
 
-    /// An empty toolbar in the compact style (NSWindowToolbarStyleUnifiedCompact): AppKit then sizes the
-    /// title bar (38 pt on macOS 26) and centres the traffic lights in it. On the main thread.
-    pub fn compact_toolbar(window: &tauri::Window) {
-        const UNIFIED_COMPACT: isize = 4;
+    /// An empty toolbar in the unified style (NSWindowToolbarStyleUnified), Finder's and Safari's: AppKit
+    /// then sizes the title bar (52 pt on macOS 26) and places the traffic lights in it as theirs, at their
+    /// standard size, 19 pt in and centred. The compact style's (38 pt, 12 pt in) looks smaller and out of
+    /// place beside them; no toolbar's (28 pt, 7 pt in) is too low for the strip's tabs. On the main thread.
+    pub fn unified_toolbar(window: &tauri::Window) {
+        const UNIFIED: isize = 3;
         let label = window.label();
         let Ok(ns_window) = window.ns_window() else {
             crate::applog::log(&format!(
@@ -1019,7 +1021,7 @@ mod mac {
                 return;
             }
             let _: () = msg_send![ns_window, setToolbar: toolbar];
-            let _: () = msg_send![ns_window, setToolbarStyle: UNIFIED_COMPACT];
+            let _: () = msg_send![ns_window, setToolbarStyle: UNIFIED];
             // The window keeps it.
             let _: () = msg_send![toolbar, release];
         }

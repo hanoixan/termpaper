@@ -464,6 +464,20 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
    nothing under the web view). The strip follows AppKit's height as measured from the window.
 10. **macOS first click (2026-11-07, by the user):** it acts as well as activating (`accept_first_mouse(true)`)
     in System mode. The user's hand check on the Mac confirms the panes behave.
+11. **macOS title bar (2026-11-08, after the user's smoke run):** the empty toolbar is `.unified`, not
+    `.unifiedCompact` (decisions 6 and 9). With the compact style the traffic lights looked smaller than real
+    windows' and out of place (the buttons' frames are 14 x 16 pt in every style). AppKit's layouts on copland (macOS 26.2), measured on windows never shown:
+
+    | Layout | Title bar | Lights (left, top) |
+    |---|---|---|
+    | No toolbar (also `.expanded`'s lights) | 28 pt | 7, 6 |
+    | `.unified` (Finder, Safari) | 52 pt | 19, 18 |
+    | `.unifiedCompact` | 38 pt | 12, 11 |
+
+    - Options: no toolbar (AppKit's default place in a 28 pt bar), `.unified`.
+    - Why: `.unified` is what Finder and Safari show, the lights at their standard size and place. A 28 pt
+      strip cannot hold a tab's two lines, and in a taller strip the default lights sit at its top.
+    - The strip follows the title bar's height as before: 52 pt. Never tao's zoom.
 
 ## Spike results (2026-11-06)
 
