@@ -50,6 +50,9 @@ pub struct Outcome {
     /// Automatic checks passed, and how many there were (each command's success and each expect).
     pub checks: (usize, usize),
     pub failures: Vec<String>,
+    /// Why the step does not apply here: a `require` command failed. It is skipped, not failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_here: Option<String>,
 }
 
 impl Outcome {
@@ -120,7 +123,14 @@ impl Runner<'_> {
             self.shoot(step, &shots.windows, "before", &mut outcome);
         }
         for command in step.run.iter().filter(|c| c.applies(self.platform)) {
+            let before = outcome.checks;
             let done = self.command(step, command, &known, &mut outcome);
+            if !done && command.require {
+                // Not a failure: what the step needs is not on this machine.
+                outcome.checks = before;
+                outcome.not_here = outcome.failures.pop();
+                break;
+            }
             if !done && !command.optional {
                 break;
             }
@@ -128,7 +138,7 @@ impl Runner<'_> {
         self.finish(step, &mut outcome);
         self.event(
             "step.ran",
-            json!({ "step": step.id, "ok": outcome.ok(), "checks": [outcome.checks.0, outcome.checks.1], "failures": outcome.failures }),
+            json!({ "step": step.id, "ok": outcome.ok(), "checks": [outcome.checks.0, outcome.checks.1], "failures": outcome.failures, "notHere": outcome.not_here }),
         );
         outcome
     }
@@ -553,6 +563,29 @@ mod tests {
         );
         assert_eq!(log[2]["expected"], json!(true));
         assert_eq!(log[3]["path"], "shots/001-echo-main.png");
+    }
+
+    #[test]
+    fn a_step_whose_requirement_fails_is_not_here_not_failed() {
+        let s = step(json!({
+            "id": "z", "title": "Z", "text": "x", "kind": "auto",
+            "run": [
+                { "method": "pane.run", "params": { "command": "first" } },
+                { "method": "app.which", "params": { "program": "zsh" }, "require": true },
+                { "method": "pane.run", "params": { "command": "never" } },
+            ],
+        }));
+        let ((outcome, asked), _) = with_runner("req", |runner, fake| {
+            (runner.run(&s), lock(&fake.asked).len())
+        });
+        assert!(outcome.ok(), "{:?}", outcome.failures);
+        assert_eq!(
+            outcome.not_here.as_deref(),
+            Some("app.which: app.which failed")
+        );
+        // The command before it counts; the requirement and what follows do not.
+        assert_eq!(outcome.checks, (1, 1));
+        assert_eq!(asked, 2);
     }
 
     #[test]

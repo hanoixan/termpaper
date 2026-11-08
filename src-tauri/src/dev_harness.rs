@@ -111,6 +111,15 @@ pub fn window_destroyed(label: &str) {
     let _ = label;
 }
 
+/// The file the harness chose for the next file dialog (`dialog.answer`), taken once: the dialog is not
+/// shown, and the code gets the file as if the user had picked it. None in every other build.
+pub fn take_dialog_answer() -> Option<std::path::PathBuf> {
+    #[cfg(feature = "dev-harness")]
+    return live::take_dialog_answer();
+    #[cfg(not(feature = "dev-harness"))]
+    None
+}
+
 #[cfg(feature = "dev-harness")]
 use termpaper_harness_protocol as wire;
 
@@ -134,10 +143,15 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 13] = [
+    const PAGE_METHODS: [&str; 18] = [
         "ui.state",
         "ui.query",
+        "ui.waitFor",
         "ui.click",
+        "ui.dblclick",
+        "ui.key",
+        "ui.type",
+        "ui.set",
         "pane.text",
         "pane.send",
         "pane.run",
@@ -186,6 +200,13 @@ mod live {
     static ALLOWED: AtomicBool = AtomicBool::new(false);
     /// The harness asked this run to quit (so a closed connection is no surprise).
     static QUIT_ASKED: AtomicBool = AtomicBool::new(false);
+    /// The next file dialog's answer (`dialog.answer`).
+    static DIALOG_ANSWER: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+    pub fn take_dialog_answer() -> Option<std::path::PathBuf> {
+        allowed()?;
+        lock(&DIALOG_ANSWER).take()
+    }
 
     pub fn take_environment() {
         let read = |name: &str| {
@@ -314,8 +335,18 @@ mod live {
             "exe": std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned()),
             "profile": crate::self_test::profile().map(|p| p.to_string_lossy().into_owned()),
             "frame": if crate::frame::system() { "system" } else { "termpaper" },
+            // Whether a window's place can be set and read back: not on Wayland, where the compositor
+            // places windows and tells no app where they are.
+            "positions": !wayland(),
             "unfocused": super::unfocused(),
         })
+    }
+
+    /// Whether the app's windows are Wayland ones (Linux with a Wayland display, GDK not made X11).
+    fn wayland() -> bool {
+        cfg!(target_os = "linux")
+            && std::env::var("GDK_BACKEND").map_or(true, |b| b != "x11")
+            && std::env::var("WAYLAND_DISPLAY").is_ok_and(|d| !d.is_empty())
     }
 
     struct Answers;
@@ -337,6 +368,10 @@ mod live {
                         .map_err(|e| RpcError::failed(e.to_string()))?;
                     Ok(Value::Null)
                 }
+                "window.move" => move_window(app, &params),
+                "window.near" => window_near(app, &params),
+                "app.which" => which(&params),
+                "dialog.answer" => dialog_answer(app, &params),
                 "log.read" => log_read(&params),
                 "app.quit" => quit(app),
                 m if PAGE_METHODS.contains(&m) => ask_page(app, m, params),
@@ -394,6 +429,105 @@ mod live {
                 })
                 .collect(),
         )
+    }
+
+    fn number(params: &Value, key: &str) -> Result<f64, RpcError> {
+        params[key]
+            .as_f64()
+            .ok_or_else(|| RpcError::failed(format!("{key} is not a number")))
+    }
+
+    /// Moves and sizes a window (logical px, its outer place and its inner size, as a saved window is
+    /// put back), never activating it; then every window, as window.list has them.
+    fn move_window(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let (x, y) = (number(params, "x")?, number(params, "y")?);
+        let (width, height) = (number(params, "width")?, number(params, "height")?);
+        crate::frame::set_inner_size(&window, width, height)
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        window
+            .set_position(tauri::LogicalPosition::new(x, y))
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        std::thread::sleep(Duration::from_millis(300));
+        Ok(windows(app))
+    }
+
+    /// The window at `x`, `y` with `width` x `height` (logical px, each within `tolerance`, 24 by
+    /// default): `{"found": label}`; an error, with every window's place, when none is.
+    fn window_near(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let want = [
+            number(params, "x")?,
+            number(params, "y")?,
+            number(params, "width")?,
+            number(params, "height")?,
+        ];
+        let tolerance = params["tolerance"].as_f64().unwrap_or(24.0);
+        let all = windows(app);
+        let found = all.as_array().into_iter().flatten().find(|w| {
+            ["x", "y", "width", "height"]
+                .iter()
+                .zip(want)
+                .all(|(k, v)| {
+                    w[*k]
+                        .as_f64()
+                        .is_some_and(|got| (got - v).abs() <= tolerance)
+                })
+        });
+        match found {
+            Some(w) => Ok(json!({ "found": w["label"] })),
+            None => Err(RpcError::failed(format!(
+                "no window at {want:?} (within {tolerance}): {all}"
+            ))),
+        }
+    }
+
+    /// Where `program` is: a path that exists, or a name found on PATH; an error saying it is not here.
+    fn which(params: &Value) -> Result<Value, RpcError> {
+        let program = params["program"]
+            .as_str()
+            .ok_or("program is not a string")?;
+        let path = std::path::Path::new(program);
+        let found = if path.is_absolute() {
+            path.is_file().then(|| path.to_path_buf())
+        } else {
+            which::which(program).ok()
+        };
+        match found {
+            Some(p) => Ok(json!({ "path": p.to_string_lossy() })),
+            None => Err(RpcError::failed(format!("{program} is not here"))),
+        }
+    }
+
+    /// The next file dialog's answer: `path`, or with `copySet` a copy of that window set's file (the
+    /// first listed when `true`) in a folder of the profile's own, outside the sets' folder, named
+    /// `copyAs` (Copied.json by default). Answers with the file.
+    fn dialog_answer(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let file = if let Some(path) = params["path"].as_str() {
+            std::path::PathBuf::from(path)
+        } else if !params["copySet"].is_null() {
+            let sets = crate::config::data_dir(app)
+                .map_err(RpcError::failed)?
+                .join(crate::window_sets::DIR);
+            let name = match params["copySet"].as_str() {
+                Some(name) => name.to_string(),
+                None => crate::window_sets::list_in(&sets)
+                    .into_iter()
+                    .next()
+                    .map(|s| s.name)
+                    .ok_or("there is no window set to copy")?,
+            };
+            let profile = crate::self_test::profile().ok_or("the run has no profile")?;
+            let elsewhere = profile.join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).map_err(|e| RpcError::failed(e.to_string()))?;
+            let to = elsewhere.join(params["copyAs"].as_str().unwrap_or("Copied.json"));
+            std::fs::copy(sets.join(format!("{name}.json")), &to)
+                .map_err(|e| RpcError::failed(format!("{name}: {e}")))?;
+            to
+        } else {
+            return Err(RpcError::failed("give path or copySet"));
+        };
+        *lock(&DIALOG_ANSWER) = Some(file.clone());
+        Ok(json!({ "path": file.to_string_lossy() }))
     }
 
     /// The log from byte `from` on, and where it ends now (the next call's `from`).

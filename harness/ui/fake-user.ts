@@ -68,6 +68,8 @@ export async function play(user: FakeUser, page: Page): Promise<void> {
       run.click();
       await until(() => row.classList.contains('ran'), `step ${id} to run`);
       await pause(delay);
+      // A step that does not apply here skipped itself.
+      if (row.classList.contains('recorded')) continue;
     }
     const radios = [...row.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     const text = row.querySelector<HTMLInputElement | HTMLTextAreaElement>('.answer input[type="text"], .answer textarea');

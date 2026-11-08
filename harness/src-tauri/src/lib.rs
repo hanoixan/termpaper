@@ -140,6 +140,7 @@ impl Session {
             token: link.token.clone(),
             bounds: termpaper_bounds,
             unfocused: args.unfocused,
+            output: Some(dir.join("termpaper-output.txt")),
         };
         let lines = check
             .steps

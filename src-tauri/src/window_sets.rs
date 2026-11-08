@@ -427,9 +427,16 @@ pub async fn pick_window_set(
     let folder = config::data_dir(&app_handle)?.join(DIR);
     // It opens in the folder, made if there is none yet.
     let _ = fs::create_dir_all(&folder);
-    let Some(picked) =
-        crate::file_dialog::pick_file(window, Some(folder), &crate::file_dialog::WINDOW_SETS).await
-    else {
+    // The dev harness's answer instead of the dialog (dev_harness.rs; none in any other build).
+    let answered = crate::dev_harness::take_dialog_answer();
+    let picked = match answered {
+        Some(file) => Some(file),
+        None => {
+            crate::file_dialog::pick_file(window, Some(folder), &crate::file_dialog::WINDOW_SETS)
+                .await
+        }
+    };
+    let Some(picked) = picked else {
         return Ok(None);
     };
     blocking(&app_handle, move |dir| picked_in(dir, &picked))

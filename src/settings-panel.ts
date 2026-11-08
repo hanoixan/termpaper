@@ -244,6 +244,7 @@ export class SettingsPanel {
     lbl.className = 'settings-label settings-label-wide';
     const select = document.createElement('select');
     select.className = 'settings-select';
+    select.dataset.setting = 'defaultShell';
     this.shellSelect = select;
     this.ensureShellOption('', 'Default');
     select.addEventListener('change', () => this.onChanged('defaultShell', select.value));
@@ -330,6 +331,8 @@ export class SettingsPanel {
     input.type = 'checkbox';
     input.disabled = disabled;
     input.className = 'settings-checkbox';
+    // Named by its setting, as the dev harness finds it.
+    input.dataset.setting = key;
     this.controls[key] = input;
 
     const lbl = document.createElement('span');

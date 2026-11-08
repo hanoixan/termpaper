@@ -29,6 +29,9 @@ pub struct Launch {
     pub token: String,
     pub bounds: Bounds,
     pub unfocused: bool,
+    /// Where its standard output and errors go, added to at each start: what it says outside its log
+    /// (GTK's and the system's messages, a crash's last words). Nowhere when None.
+    pub output: Option<PathBuf>,
 }
 
 impl Launch {
@@ -41,9 +44,18 @@ impl Launch {
             .env(wire::ENV_URL, &self.url)
             .env(wire::ENV_TOKEN, &self.token)
             .env(wire::ENV_BOUNDS, self.bounds.to_env())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stdin(Stdio::null());
+        let output = self.output.as_ref().and_then(|path| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .ok()
+        });
+        match output.and_then(|file| Some((file.try_clone().ok()?, file))) {
+            Some((out, err)) => command.stdout(out).stderr(err),
+            None => command.stdout(Stdio::null()).stderr(Stdio::null()),
+        };
         if self.unfocused {
             command.env(wire::ENV_UNFOCUSED, "1");
         } else {
@@ -244,6 +256,7 @@ mod tests {
                 height: 600.0,
             },
             unfocused,
+            output: None,
         }
     }
 

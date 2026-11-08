@@ -107,12 +107,50 @@ describe('the dev harness bridge', () => {
     const clicked: string[] = [];
     root.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => clicked.push(b.textContent ?? '')));
     expect(await answer(tabs, 'main', 'ui.query', { selector: '.b' }, out, root)).toEqual([
-      { tag: 'button', id: undefined, className: 'b', text: 'New Window', shown: false },
-      { tag: 'button', id: undefined, className: 'b', text: 'Restore', shown: false },
+      { tag: 'button', id: undefined, className: 'b', text: 'New Window', shown: false, disabled: false },
+      { tag: 'button', id: undefined, className: 'b', text: 'Restore', shown: false, disabled: false },
     ]);
     expect(await answer(tabs, 'main', 'ui.click', { selector: '.b', text: 'Restore' }, out, root)).toEqual({ clicked: 'Restore' });
     expect(clicked).toEqual(['Restore']);
     await expect(answer(tabs, 'main', 'ui.click', { selector: '.none' }, out, root)).rejects.toThrow('nothing matches .none');
+  });
+
+  it('presses keys, types, sets controls and double-clicks as the page hears them', async () => {
+    const { tabs, out } = fixture();
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    root.innerHTML = '<input class="name" value="old"><input type="checkbox" class="box"><select class="pick"><option value="a">A</option><option value="b">B</option></select><div class="row">set 1</div>';
+    const heard: string[] = [];
+    root.addEventListener('keydown', (e) => heard.push(`key ${e.key}`));
+    root.addEventListener('input', (e) => heard.push(`input ${(e.target as HTMLElement).className}`));
+    root.addEventListener('change', (e) => heard.push(`change ${(e.target as HTMLElement).className}`));
+    root.addEventListener('dblclick', (e) => heard.push(`dblclick ${(e.target as HTMLElement).textContent ?? ''}`));
+    expect(await answer(tabs, 'main', 'ui.type', { selector: '.name', text: 'Hand Check' }, out, root)).toEqual({ value: 'Hand Check' });
+    // Typing leaves the field with the keyboard: a key goes to it.
+    expect(await answer(tabs, 'main', 'ui.key', { key: 'Enter' }, out, root)).toEqual({ at: 'input', prevented: false });
+    expect(await answer(tabs, 'main', 'ui.set', { selector: '.box', value: true }, out, root)).toEqual({ value: true });
+    expect(await answer(tabs, 'main', 'ui.set', { selector: '.pick', value: 'b' }, out, root)).toEqual({ value: 'b' });
+    await expect(answer(tabs, 'main', 'ui.set', { selector: '.pick', value: 'z' }, out, root)).rejects.toThrow('has no choice z');
+    expect(await answer(tabs, 'main', 'ui.dblclick', { selector: '.row', text: 'set' }, out, root)).toEqual({ clicked: 'set 1' });
+    expect(heard).toEqual(['input name', 'key Enter', 'input box', 'change box', 'input pick', 'change pick', 'dblclick set 1']);
+    // Enter on a button no handler took presses it, as the browser would.
+    const button = document.createElement('button');
+    root.appendChild(button);
+    const pressed = vi.fn();
+    button.addEventListener('click', pressed);
+    button.focus();
+    expect(await answer(tabs, 'main', 'ui.key', { key: 'Enter' }, out, root)).toEqual({ at: 'button', prevented: false });
+    expect(pressed).toHaveBeenCalledTimes(1);
+    expect(await answer(tabs, 'main', 'ui.query', { selector: '.box' }, out, root)).toEqual([
+      { tag: 'input', id: undefined, className: 'box', text: '', shown: false, disabled: false, checked: true, value: 'on' },
+    ]);
+    root.remove();
+  });
+
+  it('finds a pane by what it shows', async () => {
+    const { tabs, out } = fixture();
+    expect(await answer(tabs, 'main', 'pane.text', { match: '^hi$' }, out)).toEqual({ text: '$ echo hi\nhi' });
+    await expect(answer(tabs, 'main', 'pane.text', { match: 'nowhere' }, out)).rejects.toThrow('no pane shows /nowhere/');
   });
 
   it('reads and sets a setting it has, and refuses one it has not', async () => {

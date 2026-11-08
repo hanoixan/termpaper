@@ -10,16 +10,25 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The methods Termpaper answers.
-pub const TERMPAPER_METHODS: [&str; 19] = [
+pub const TERMPAPER_METHODS: [&str; 28] = [
     "app.info",
+    "app.which",
+    "dialog.answer",
     "window.list",
     "window.capture",
     "window.close",
+    "window.move",
+    "window.near",
     "log.read",
     "app.quit",
     "ui.state",
     "ui.query",
     "ui.click",
+    "ui.waitFor",
+    "ui.dblclick",
+    "ui.key",
+    "ui.type",
+    "ui.set",
     "pane.text",
     "pane.send",
     "pane.run",
@@ -106,6 +115,10 @@ pub struct Command {
     /// A failure does not stop the step's later commands.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub optional: bool,
+    /// What the step needs here (a program, say: `app.which`): its failure means the step does not
+    /// apply on this machine. The step stops there and is skipped ("not here"), never failed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require: bool,
 }
 
 fn empty_object() -> Value {

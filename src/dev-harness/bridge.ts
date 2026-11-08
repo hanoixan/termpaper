@@ -62,16 +62,31 @@ function textOf(params: Params, key: string): string {
   return value;
 }
 
-/** The id of tab `params.tab` (an index), or of the active tab. */
+/** The first pane, in tab order, whose text matches `params.match` (a regular expression), and its tab. */
+function matching(tabs: Tabs, params: Params): { tab: string; leaf: ViewLeaf } | null {
+  if (typeof params.match !== 'string') return null;
+  const re = new RegExp(params.match, 'm');
+  for (const tab of tabs.tabIds()) {
+    const leaf = tabs.treeOf(tab)?.getAllLeaves().find((l) => re.test(bufferText(l.terminal)));
+    if (leaf) return { tab, leaf };
+  }
+  throw new Error(`no pane shows /${params.match}/`);
+}
+
+/** The id of the tab of the pane `params.match` finds, of tab `params.tab` (an index), or of the active tab. */
 function tabOf(tabs: Tabs, params: Params): string {
+  const found = matching(tabs, params);
+  if (found) return found.tab;
   const index = numberOf(params, 'tab');
   const id = index === undefined ? tabs.activeTab : tabs.tabIds()[index];
   if (!id) throw new Error(index === undefined ? 'no active tab' : `no tab ${index}`);
   return id;
 }
 
-/** Pane `params.pane` (an index) of the tab `params` names, or its focused pane. */
+/** The pane `params.match` finds, pane `params.pane` (an index) of the tab `params` names, or its focused pane. */
 function leafOf(tabs: Tabs, params: Params): ViewLeaf {
+  const found = matching(tabs, params);
+  if (found) return found.leaf;
   const tree = tabs.treeOf(tabOf(tabs, params));
   const leaves = tree?.getAllLeaves() ?? [];
   const index = numberOf(params, 'pane');
@@ -119,7 +134,74 @@ function query(root: ParentNode, selector: string) {
     className: typeof e.className === 'string' && e.className ? e.className : undefined,
     text: (e.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, TEXT_LIMIT),
     shown: e.getClientRects().length > 0,
+    // A control's state: whether it is off, ticked, and what it holds.
+    disabled: 'disabled' in e ? !!(e as HTMLButtonElement).disabled : undefined,
+    checked: e instanceof HTMLInputElement && (e.type === 'checkbox' || e.type === 'radio') ? e.checked : undefined,
+    value: e instanceof HTMLInputElement || e instanceof HTMLSelectElement ? e.value : undefined,
   }));
+}
+
+/** The first element `selector` matches whose text has `text` (any, without it). */
+function first(root: ParentNode, selector: string, text: string | undefined): HTMLElement {
+  const target = [...root.querySelectorAll<HTMLElement>(selector)].find((e) => text === undefined || (e.textContent ?? '').includes(text));
+  if (!target) throw new Error(`nothing matches ${selector}${text === undefined ? '' : ` with "${text}"`}`);
+  return target;
+}
+
+/** The element focused now: the body when none is. */
+function focused(root: ParentNode): Element {
+  const doc = root instanceof Document ? root : (root as Node).ownerDocument ?? document;
+  return doc.activeElement ?? doc.body;
+}
+
+/**
+ * Key `key` (a KeyboardEvent key: Escape, Enter, Tab...) pressed and let go at element `selector`, or at
+ * whatever has the keyboard: as the page hears a key, though no window gets the focus for it. Enter or
+ * Space on a button no handler took presses it, as the browser does.
+ */
+function key(root: ParentNode, params: Params) {
+  const target = typeof params.selector === 'string' ? first(root, params.selector, undefined) : focused(root);
+  const init = { key: textOf(params, 'key'), shiftKey: params.shift === true, ctrlKey: params.ctrl === true, bubbles: true, cancelable: true };
+  const heard = target.dispatchEvent(new KeyboardEvent('keydown', init));
+  // The browser's own default for a key nobody took: Enter (and Space) press a button. A key made
+  // here has no default of its own, so it is done here.
+  const presses = (init.key === 'Enter' || init.key === ' ') && target instanceof HTMLButtonElement && !target.disabled;
+  if (heard && presses) target.click();
+  target.dispatchEvent(new KeyboardEvent('keyup', init));
+  return { at: target.tagName.toLowerCase(), prevented: !heard };
+}
+
+/** Text `text` typed into field `selector`, in place of what it held, as a person's typing tells it. */
+function type(root: ParentNode, selector: string, text: string) {
+  const field = first(root, selector, undefined);
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) throw new Error(`${selector} is not a text field`);
+  field.focus();
+  field.value = text;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  return { value: field.value };
+}
+
+/** Control `selector` set to `value`: a box ticked or not, a list's choice, a field's text; then changed. */
+function set(root: ParentNode, selector: string, value: unknown) {
+  const control = first(root, selector, undefined);
+  if (control instanceof HTMLInputElement && (control.type === 'checkbox' || control.type === 'radio')) {
+    control.checked = value === true;
+  } else if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement) {
+    control.value = String(value);
+    if (control instanceof HTMLSelectElement && control.value !== String(value)) throw new Error(`${selector} has no choice ${String(value)}`);
+  } else {
+    throw new Error(`${selector} is not a control`);
+  }
+  control.dispatchEvent(new Event('input', { bubbles: true }));
+  control.dispatchEvent(new Event('change', { bubbles: true }));
+  return { value: control instanceof HTMLInputElement && control.type === 'checkbox' ? control.checked : control.value };
+}
+
+/** A double click on the first element `selector` matches whose text has `text`. */
+function doubleClick(root: ParentNode, selector: string, text: string | undefined) {
+  const target = first(root, selector, text);
+  target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }));
+  return { clicked: (target.textContent ?? '').trim().slice(0, TEXT_LIMIT) };
 }
 
 /** Clicks the first element `selector` matches whose text has `text` (any, without it). */
@@ -159,6 +241,23 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return query(root, textOf(params, 'selector'));
     case 'ui.click':
       return click(root, textOf(params, 'selector'), typeof params.text === 'string' ? params.text : undefined);
+    case 'ui.waitFor': {
+      // An element `selector` matches (with `text`, when given), or none with `gone`.
+      const selector = textOf(params, 'selector');
+      const text = typeof params.text === 'string' ? params.text : undefined;
+      const ms = typeof params.timeoutMs === 'number' ? params.timeoutMs : WAIT_MS;
+      const there = () => [...root.querySelectorAll<HTMLElement>(selector)].some((e) => text === undefined || (e.textContent ?? '').includes(text));
+      await until(() => (params.gone === true ? !there() : there()) || null, `${selector}${params.gone === true ? ' gone' : ''}`, ms);
+      return query(root, selector);
+    }
+    case 'ui.dblclick':
+      return doubleClick(root, textOf(params, 'selector'), typeof params.text === 'string' ? params.text : undefined);
+    case 'ui.key':
+      return key(root, params);
+    case 'ui.type':
+      return type(root, textOf(params, 'selector'), textOf(params, 'text'));
+    case 'ui.set':
+      return set(root, textOf(params, 'selector'), params.value);
     case 'pane.text': {
       const leaf = leafOf(tabs, params);
       return params.screen ? screen(leaf) : { text: bufferText(leaf.terminal) };

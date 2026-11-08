@@ -43,6 +43,8 @@ interface Outcome {
   shots: string[];
   checks: [number, number];
   failures: string[];
+  /** The step does not apply here (a `require` command failed): skipped by itself. */
+  notHere?: string;
 }
 
 interface HarnessEvent {
@@ -188,6 +190,11 @@ class Row {
     try {
       const outcome = await invoke<Outcome>('harness_run_step', { id: this.step.id });
       this.showOutcome(outcome);
+      if (outcome.notHere) {
+        this.note.value = `not here: ${outcome.notHere}`;
+        this.ran = true;
+        await this.record('skip');
+      }
     } catch (e) {
       this.outcome.replaceChildren(el('li', 'error', String(e)));
     } finally {
@@ -209,6 +216,7 @@ class Row {
       return li;
     });
     const [ok, all] = o.checks;
+    if (o.notHere) items.push(el('li', 'ok', `Not here, so skipped: ${o.notHere}`));
     items.push(el('li', ok === all ? 'ok' : 'bad', `${ok} of ${all} automatic checks passed${o.shots.length ? `, ${o.shots.length} window capture(s)` : ''}`));
     this.outcome.replaceChildren(...items);
   }
