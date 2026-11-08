@@ -336,8 +336,8 @@ mod live {
             "profile": crate::self_test::profile().map(|p| p.to_string_lossy().into_owned()),
             "frame": if crate::frame::system() { "system" } else { "termpaper" },
             // Whether a window's place can be set and read back: not on Wayland, where the compositor
-            // places windows and tells no app where they are.
-            "positions": !wayland(),
+            // places windows and tells no app where they are, unless it is KWin (asked: kwin.rs).
+            "positions": !wayland() || kwin_here(),
             "unfocused": super::unfocused(),
         })
     }
@@ -347,6 +347,23 @@ mod live {
         cfg!(target_os = "linux")
             && std::env::var("GDK_BACKEND").map_or(true, |b| b != "x11")
             && std::env::var("WAYLAND_DISPLAY").is_ok_and(|d| !d.is_empty())
+    }
+
+    /// KDE on Wayland: KWin places windows and reads their places back (kwin.rs).
+    fn kwin_here() -> bool {
+        #[cfg(target_os = "linux")]
+        return crate::kwin::here();
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+
+    /// Where KWin has `window`, logical px (KDE on Wayland only).
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    fn kwin_place(window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+        #[cfg(target_os = "linux")]
+        return tauri::async_runtime::block_on(crate::kwin::geometry(window)).map(|p| (p.x, p.y));
+        #[cfg(not(target_os = "linux"))]
+        None
     }
 
     struct Answers;
@@ -410,7 +427,12 @@ mod live {
             all.iter()
                 .map(|w| {
                     let scale = w.scale_factor().unwrap_or(1.0);
-                    let position = w.outer_position().ok().map(|p| p.to_logical::<f64>(scale));
+                    // Under KWin its place is KWin's to tell (Wayland reads 0, 0).
+                    let position = if kwin_here() {
+                        kwin_place(w).map(|(x, y)| tauri::LogicalPosition::new(x, y))
+                    } else {
+                        w.outer_position().ok().map(|p| p.to_logical::<f64>(scale))
+                    };
                     let size = w.inner_size().ok().map(|s| s.to_logical::<f64>(scale));
                     json!({
                         "label": w.label(),
@@ -445,9 +467,23 @@ mod live {
         let (width, height) = (number(params, "width")?, number(params, "height")?);
         crate::frame::set_inner_size(&window, width, height)
             .map_err(|e| RpcError::failed(e.to_string()))?;
-        window
-            .set_position(tauri::LogicalPosition::new(x, y))
-            .map_err(|e| RpcError::failed(e.to_string()))?;
+        if kwin_here() {
+            // Wayland: KWin moves it, as a restore asks it to.
+            #[cfg(target_os = "linux")]
+            if !tauri::async_runtime::block_on(crate::kwin::window_place(
+                window.clone(),
+                x,
+                y,
+                width,
+                height,
+            )) {
+                return Err(RpcError::failed("KWin did not place the window"));
+            }
+        } else {
+            window
+                .set_position(tauri::LogicalPosition::new(x, y))
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+        }
         std::thread::sleep(Duration::from_millis(300));
         Ok(windows(app))
     }

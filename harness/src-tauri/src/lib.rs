@@ -212,11 +212,12 @@ impl Session {
         self.link.reset();
         let results = self.results.clone();
         let app = app.clone();
-        let process = Process::start(&self.launch, move |code| {
-            lock(&results).event("termpaper.exited", json!({ "code": code }));
+        let process = Process::start(&self.launch, move |code, signal| {
+            let fields = json!({ "code": code, "signal": signal });
+            lock(&results).event("termpaper.exited", fields.clone());
             let _ = app.emit(
                 "harness-event",
-                json!({ "type": "termpaper.exited", "fields": { "code": code } }),
+                json!({ "type": "termpaper.exited", "fields": fields }),
             );
         })?;
         let pid = process.pid;
@@ -277,6 +278,17 @@ impl Session {
         // A manual step runs only what says whether it applies here.
         if step.kind != Kind::Auto && step.run.is_empty() {
             return Err(format!("step {id} is a manual one"));
+        }
+        // Termpaper gone mid-run (it crashed, or quit by itself): started again with the same profile,
+        // so one exit fails one step, not every one after it.
+        if !self.link.connected() && !*lock(&self.finished) {
+            self.event("termpaper.revive", json!({ "before": id }));
+            if let Err(e) = runner::Target::restart(self) {
+                self.event(
+                    "termpaper.revive.failed",
+                    json!({ "before": id, "error": e }),
+                );
+            }
         }
         let outcome = self.runner().run(step);
         let mut lines = lock(&self.lines);

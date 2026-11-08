@@ -168,7 +168,11 @@ impl Runner<'_> {
         for command in step.run.iter().filter(|c| c.applies(self.platform)) {
             let before = outcome.checks;
             let done = self.command(step, command, &known, &mut outcome);
-            if !done && command.require {
+            // Termpaper not there to ask is a failure, not a requirement unmet.
+            let unreachable = outcome.failures.last().is_some_and(|f| {
+                f.contains("not connected") || f.contains("the connection closed")
+            });
+            if !done && command.require && !unreachable {
                 // Not a failure: what the step needs is not on this machine.
                 outcome.checks = before;
                 outcome.not_here = outcome.failures.pop();

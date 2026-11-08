@@ -44,6 +44,8 @@ impl Launch {
             .env(wire::ENV_URL, &self.url)
             .env(wire::ENV_TOKEN, &self.token)
             .env(wire::ENV_BOUNDS, self.bounds.to_env())
+            // A panic's backtrace, in termpaper-output.txt.
+            .env("RUST_BACKTRACE", "1")
             .stdin(Stdio::null());
         let output = self.output.as_ref().and_then(|path| {
             std::fs::OpenOptions::new()
@@ -152,10 +154,10 @@ mod job {
 }
 
 impl Process {
-    /// Starts it; `exited` hears its exit status once it ends.
+    /// Starts it; `exited` hears its exit status once it ends: its code, or the signal that ended it.
     pub fn start(
         launch: &Launch,
-        exited: impl Fn(Option<i32>) + Send + 'static,
+        exited: impl Fn(Option<i32>, Option<i32>) + Send + 'static,
     ) -> Result<Process, String> {
         let child = launch
             .command()
@@ -175,7 +177,7 @@ impl Process {
     }
 
     /// Watches `child` until it exits (a look four times a second), then tells `exited`.
-    fn watch(child: Child, exited: impl Fn(Option<i32>) + Send + 'static) -> Process {
+    fn watch(child: Child, exited: impl Fn(Option<i32>, Option<i32>) + Send + 'static) -> Process {
         let pid = child.id();
         let child = Arc::new(Mutex::new(Some(child)));
         let watched = child.clone();
@@ -190,7 +192,11 @@ impl Process {
                 Ok(Some(status)) => {
                     *slot = None;
                     drop(slot);
-                    exited(status.code());
+                    #[cfg(unix)]
+                    let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+                    #[cfg(not(unix))]
+                    let signal = None;
+                    exited(status.code(), signal);
                     return;
                 }
                 Err(_) => return,
@@ -310,7 +316,7 @@ mod tests {
         let heard = Arc::new(Mutex::new(None));
         let into = heard.clone();
         let child = Command::new(program).args(args).spawn().unwrap();
-        let process = Process::watch(child, move |code| *lock(&into) = Some(code));
+        let process = Process::watch(child, move |code, _| *lock(&into) = Some(code));
         assert!(process.wait(Duration::from_secs(10)));
         assert!(!process.running());
         // Told just after the slot empties.
@@ -322,6 +328,6 @@ mod tests {
             program: PathBuf::from("/no/such/termpaper"),
             ..launch(false)
         };
-        assert!(Process::start(&missing, |_| {}).is_err());
+        assert!(Process::start(&missing, |_, _| {}).is_err());
     }
 }
