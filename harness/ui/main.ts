@@ -284,20 +284,38 @@ async function start(): Promise<void> {
 
   const finish = $<HTMLButtonElement>('finish');
   const banner = $('banner');
+  // Finish writes the results, quits Termpaper and closes the harness. What is still pending is said
+  // first: a step running holds it back; steps not answered take a second press.
+  let unansweredSeen = '';
   finish.addEventListener('click', () => {
+    banner.hidden = false;
+    const running = rows.filter((r) => r.li.classList.contains('running')).map((r) => r.step.id);
+    if (running.length) {
+      banner.textContent = `Still running: ${running.join(', ')}. Finish once it is done.`;
+      return;
+    }
+    const open = rows.filter((r) => !r.recorded).map((r) => r.step.id).join(', ');
+    if (open && open !== unansweredSeen) {
+      unansweredSeen = open;
+      banner.textContent = `Not answered yet: ${open}. Press Finish again to finish without them.`;
+      return;
+    }
     finish.disabled = true;
     restart.disabled = true;
-    banner.hidden = false;
-    banner.textContent = 'Writing the results...';
+    banner.textContent = 'Writing the results and quitting Termpaper...';
     invoke<string>('harness_finish')
       .then((dir) => {
         finished = true;
         document.body.classList.add('finished');
         for (const r of rows) r.update();
-        banner.textContent = `Done. Results: ${dir}`;
+        banner.textContent = `Done. Results: ${dir}. Closing...`;
         setStatus('gone', 'Termpaper quit');
+        // A moment to read where the results are, then the harness goes too.
+        setTimeout(() => {
+          invoke('harness_quit').catch((e: unknown) => { banner.textContent = `Done. Results: ${dir}. The harness did not close: ${String(e)}`; });
+        }, 1500);
       })
-      .catch((e: unknown) => { banner.textContent = `Finish failed: ${String(e)}`; finish.disabled = false; });
+      .catch((e: unknown) => { banner.textContent = `Finish failed, the window stays open: ${String(e)}`; finish.disabled = false; });
   });
 
   if (init.fakeUser) {
