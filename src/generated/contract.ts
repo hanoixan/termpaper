@@ -93,6 +93,7 @@ export const APP_COMMANDS = [
   'window_sets_titles',
   'window_sets_open',
   'window_sets_claim',
+  'window_place',
   'log',
 ] as const;
 export type AppCommand = (typeof APP_COMMANDS)[number];

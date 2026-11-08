@@ -106,6 +106,9 @@ async function applyBounds(b: WindowBounds | null): Promise<void> {
     // Its inner size, as saved (windowSize), with no caption added in Windows' system frame.
     await setWindowSize(b.width, b.height);
     await win.setPosition(new LogicalPosition(b.x, b.y));
+    // KDE on Wayland, where no app places its own window: KWin asked to (kwin.rs; nothing elsewhere).
+    await invoke<boolean>('window_place', { x: b.x, y: b.y, width: b.width, height: b.height })
+      .catch(warnWith('session', 'window_place failed:'));
   }
   if (b.maximized) await invoke('window_set_maximized', { maximized: true });
 }

@@ -9,6 +9,8 @@ mod contract {
 
 mod applog;
 mod audio;
+#[cfg(any(target_os = "linux", test))]
+mod backend;
 #[cfg(test)]
 mod bench;
 pub mod capture;
@@ -28,6 +30,7 @@ pub mod frame;
 mod frontend_log;
 mod image;
 mod input;
+mod kwin;
 mod pty;
 pub mod scrollbar;
 mod self_test;
@@ -1363,6 +1366,7 @@ fn app_commands() -> (
         window_sets::window_sets_titles,
         window_sets::window_sets_open,
         window_sets::window_sets_claim,
+        kwin::window_place,
         frontend_log::log,
     ]
 }
@@ -1504,7 +1508,9 @@ pub fn run() {
     // Linux: no session bus, none needed (before GTK starts, and before any other thread).
     #[cfg(target_os = "linux")]
     {
-        let no_bus = sessionbus::prepare();
+        // Its display backend first (X11 under WSLg: `backend`), then its bus.
+        let backend_set = backend::prepare();
+        let no_bus = sessionbus::prepare(backend_set);
         if !no_bus.is_empty() {
             let set: Vec<String> = no_bus.iter().map(|(k, v)| format!("{k}={v}")).collect();
             let dead = no_bus.iter().any(|(_, v)| v == sessionbus::NO_BUS_ADDRESS);

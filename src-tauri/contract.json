@@ -108,6 +108,7 @@
       "window_sets_titles",
       "window_sets_open",
       "window_sets_claim",
+      "window_place",
       "log"
     ],
     "selfTest": [

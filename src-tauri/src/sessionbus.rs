@@ -107,9 +107,10 @@ pub fn socket_owner(path: &Path) -> Option<u32> {
 }
 
 /// Sets `plan`'s variables for this process, before GTK starts and before any other thread does,
-/// and keeps the made-up ones from the panes; what it set, for the log.
+/// and keeps the made-up ones (and `also_kept`, others the app set for itself) from the panes; what
+/// it set, for the log.
 #[cfg(target_os = "linux")]
-pub fn prepare() -> Vec<(&'static str, String)> {
+pub fn prepare(also_kept: Vec<String>) -> Vec<(&'static str, String)> {
     let var = std::env::var_os;
     let (address, runtime_dir, cache_home, home, at_bridge) = (
         var("DBUS_SESSION_BUS_ADDRESS"),
@@ -131,7 +132,11 @@ pub fn prepare() -> Vec<(&'static str, String)> {
         std::env::set_var(name, value);
     }
     crate::spawn::termenv::keep_from_panes(
-        plan.kept_from_panes.iter().map(|k| k.to_string()).collect(),
+        plan.kept_from_panes
+            .iter()
+            .map(|k| k.to_string())
+            .chain(also_kept)
+            .collect(),
     );
     plan.set
 }
