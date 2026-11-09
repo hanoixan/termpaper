@@ -254,7 +254,10 @@ async function edgeHandles(leaf: ViewLeaf) {
     moveTo(middle.x, middle.y);
     await new Promise((done) => setTimeout(done, FADE_MS));
     moveTo(near.x, near.y);
-    const h = await until(() => shown(edge), `the ${edge} edge handle`, DWELL_MS + 3000, 10);
+    // Not shown: what was under the mouse, and the pane's box, say why.
+    const under = document.elementFromPoint(near.x, near.y);
+    const why = `under (${Math.round(near.x)}, ${Math.round(near.y)}): ${under ? `${under.tagName.toLowerCase()}.${String(under.className).trim().replace(/\s+/g, '.')}` : 'nothing'}; pane ${JSON.stringify(edgeBox(pane))}`;
+    const h = await until(() => shown(edge), `the ${edge} edge handle (${why})`, DWELL_MS + 3000, 10);
     const at = h.getBoundingClientRect();
     const over = await opacity(near.x, near.y, edge);
     const beyond = gap ? await opacity(gap.x, gap.y, edge) : null;

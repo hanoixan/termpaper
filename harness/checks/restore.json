@@ -500,9 +500,11 @@
     {
       "id": "edge-handles",
       "title": "A pane's edge handles: just below the pane bar and at the scroll bar, at half over them",
-      "text": "In a new tab with a screenful of lines (so the scroll bar shows), the harness moves the page's own mouse near the top and right edges of the pane, waits for each handle, and reads where it is drawn and its opacity with the mouse over the pane bar or the scroll bar, over the handle, and inside the pane past it.",
+      "text": "With the launch window closed (Esc), in a new tab with a screenful of lines (so the scroll bar shows), the harness moves the page's own mouse near the top and right edges of the pane, waits for each handle, and reads where it is drawn and its opacity with the mouse over the pane bar or the scroll bar, over the handle, and inside the pane past it.",
       "kind": "auto",
       "run": [
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
         { "method": "tab.new", "expect": "\"tabs\":\\d+" },
         { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
         { "method": "harness.wait", "params": { "ms": 1500 } },
@@ -514,6 +516,7 @@
         { "method": "tab.close" }
       ],
       "verify": "The top handle's top at the pane bar's bottom, the right handle's right at the scroll bar's left, both 6 px, at full opacity over themselves, half over the bar and the scroll bar, gone inside the pane.",
+      "shots": { "windows": "main" },
       "record": ["state"]
     },
     {
