@@ -158,6 +158,14 @@ const GLYPH_TICK_MS = 250;
 const changed = new Set<PaneGlyph>();
 let ticking: ReturnType<typeof setTimeout> | null = null;
 
+/**
+ * Whether no pane has a glyph still to compute (none got output since its last tick).
+ * @internal Exported for the app suite's snapshots, which pin the glyphs once they are still.
+ */
+export function glyphsSettled(): boolean {
+  return changed.size === 0;
+}
+
 function tick(): void {
   ticking = null;
   const due = [...changed];

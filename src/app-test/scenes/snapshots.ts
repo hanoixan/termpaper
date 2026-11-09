@@ -39,6 +39,7 @@ import { promptPresetName } from '../../preset-ui';
 import type { Terminal } from '@xterm/xterm';
 import { nth } from '../../bounds';
 import { edgeBox } from '../../edge-split';
+import { glyphsSettled } from '../../activity-glyph';
 import { warnWith } from '../../log';
 import { getSettings, updateSetting } from '../../settings';
 import { applyChrome, pinPlatformChrome, setWindowActive, windowActiveNow } from '../../chrome';
@@ -298,6 +299,8 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
   /** Shoots the window as it is now, and compares the picture and the styles with the baseline's. */
   const shot = async (shotName: string) => {
     const name = `${prefix}${shotName}`;
+    // The glyphs are computed a quarter second after output: pinned once none is still to come.
+    await until(() => glyphsSettled() || null, 'the activity glyphs to settle', 5000, 20);
     for (const glyph of document.querySelectorAll('.tab-activity, .pane-header-activity')) glyph.textContent = PINNED_GLYPH;
     await frames(2);
     const png = fromBase64(await settledScreenshot());
