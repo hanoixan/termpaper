@@ -65,18 +65,17 @@ export function newWindowOptions<T extends object>(options: T): T {
   if (launch.webviewDataDir) out.dataDirectory = launch.webviewDataDir;
   if (launch.selfTest !== null || launch.unfocused) out.focus = false;
   // Transparent and shadowless, as the app's own windows are (open_window, tauri.conf.json): the corners
-  // the platform rounds (apply_rounded_corners, the page's on Linux) show.
+  // the platform rounds (apply_rounded_corners, the page's on Linux) show, and in the system's frame on
+  // Windows DWM's frame shows through the strip (its colour, or Mica).
   out.transparent = true;
   out.shadow = false;
   if (systemFrame()) {
-    // A standard decorated window, its shadow the system's (frame.rs `configure`).
     out.decorations = true;
-    out.shadow = true;
     // Its page in the frame from its first paint (index.html).
     const query = frameQuery();
     if (query && typeof out.url === 'string') out.url = `${out.url}${out.url.includes('?') ? '&' : '?'}${query}`;
-    // macOS: a first click on an inactive window acts as well.
-    if (systemFrameOn('macos')) out.acceptFirstMouse = true;
+    // macOS: a standard titled window with the system's shadow; a first click acts.
+    if (systemFrameOn('macos')) Object.assign(out, { shadow: true, acceptFirstMouse: true });
     // Linux: shown by frame.rs, once tao's header bar is off.
     if (systemFrameOn('linux')) out.visible = false;
   }

@@ -42,6 +42,7 @@ export const APP_COMMANDS = [
   'window_set_maximized',
   'window_corners_square',
   'window_frame',
+  'window_set_mica',
   'window_set_inner_size',
   'create_session',
   'start_session_output',
@@ -114,6 +115,7 @@ export const SELF_TEST_COMMANDS = [
   'selftest_activations',
   'selftest_engine',
   'selftest_snapshot',
+  'selftest_frame_hits',
 ] as const;
 export type SelfTestCommand = (typeof SELF_TEST_COMMANDS)[number];
 

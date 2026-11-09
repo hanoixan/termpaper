@@ -43,6 +43,19 @@ export class Probe {
 
   constructor(readonly tm: TabManager) {}
 
+  /**
+   * In the system's frame on Windows: what this window's caption buttons, top band, strip's empty space
+   * and active tab hit (`selftest_frame_hits`).
+   */
+  frameHits(): Promise<unknown> {
+    const centre = (el: Element | null) => {
+      const r = el!.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    };
+    const points = [centre(document.getElementById('titlebar-spacer')), centre(document.querySelector('.titlebar-tab.active'))];
+    return invoke('selftest_frame_hits', { points });
+  }
+
   /** Sizes this window as a restore does (window-options.ts `setWindowSize`), in CSS px. */
   async resizeTo(width: number, height: number): Promise<void> {
     await setWindowSize(width, height);

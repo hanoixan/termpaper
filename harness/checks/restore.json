@@ -499,8 +499,8 @@
     },
     {
       "id": "look-windows-title-bar",
-      "title": "Windows' own title bar: the same as other apps', active and inactive",
-      "text": "Termpaper's System frame is Windows' standard title bar, painted by Windows, with the tab strip below it. Put Termpaper beside File Explorer or Notepad, click each in turn, and compare the title bars, active and inactive.",
+      "title": "The title row with the tabs: the same as a normal Windows title bar (it doesn't change colour on focus)",
+      "text": "Termpaper's System frame on Windows has the tabs in the title row with Windows' own buttons. Put Termpaper beside Notepad or File Explorer, click each in turn, and compare the title rows, active and inactive: a normal Windows title bar keeps its colour on focus.",
       "kind": "manual",
       "platforms": ["windows"],
       "answer": { "type": "choice", "options": ["The same as other apps'", "Different (say how in the note)"] },

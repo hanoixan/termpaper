@@ -81,13 +81,13 @@ async function main() {
   // needs both, and the window shows the row from the start.
   const platformAsked = invoke<{
     windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean; reproSplitWheel?: boolean;
-    chrome?: unknown; windowRadius?: number; frame?: unknown; kwin?: boolean;
+    chrome?: unknown; windowRadius?: number; frame?: unknown; mica?: boolean; kwin?: boolean;
   }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
     return {
       windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, reproSplitWheel: false, chrome: undefined, windowRadius: 0,
       // The frame the page was opened in (its first paint's), not Termpaper's: the window's is the run's.
-      frame: pageFrame(), kwin: false,
+      frame: pageFrame(), mica: false, kwin: false,
     };
   });
   // Load settings before creating tabs
@@ -166,6 +166,7 @@ async function main() {
   const settingsPanel = new SettingsPanel(updateSetting, {
     windowOpacity: platform.windowOpacity,
     systemFrame: systemFrame(),
+    mica: !!platform.mica,
     opener: settingsButton ?? undefined,
     focusPaneOf: (el) => tabManager.forEachTerminal((terminal, leaf) => { if (leaf.container.contains(el)) terminal.focus(); }),
   });
@@ -174,7 +175,17 @@ async function main() {
 
   // When settings change, update all terminal themes and toggle the transparent background
   let prevHadImage = !!getSettings().backgroundImagePath;
+  // Windows, in the system's frame: Mica under the strip as Settings has it. Off, nothing is set: the
+  // backdrop is the system's choice until Mica is turned on.
+  let micaOn = false;
+  const applyMica = (on: boolean) => {
+    if (!platform.mica || on === micaOn) return;
+    micaOn = on;
+    invoke('window_set_mica', { on }).catch(warnWith('window', 'window_set_mica failed:'));
+  };
+  applyMica(getSettings().windowMica);
   setOnSettingsChanged((settings) => {
+    applyMica(settings.windowMica);
     const theme = computeTerminalTheme();
     const hasImage = !!settings.backgroundImagePath;
     const imageToggled = hasImage !== prevHadImage;
@@ -260,18 +271,38 @@ async function main() {
     }).catch(warnWith('window', 'Could not watch the window size:'));
   }
 
+  // The system's frame leaves the strip room that changes with the window: macOS's full screen,
+  // Windows' maximize (no resize band) and DPI. Asked again once a resize has settled.
+  if (systemFrame()) {
+    let asking: ReturnType<typeof setTimeout> | null = null;
+    const askFrame = () => {
+      if (asking !== null) clearTimeout(asking);
+      asking = setTimeout(() => {
+        asking = null;
+        invoke<unknown>('window_frame').then(setFrame).catch(warnWith('window', 'window_frame failed:'));
+      }, MAXIMIZED_ASK_MS);
+    };
+    win.onResized(askFrame).catch(warnWith('window', 'Could not watch the window size:'));
+    win.onScaleChanged(askFrame).catch(warnWith('window', 'Could not watch the window scale:'));
+    // Windows' theme or settings moved DWM's buttons, with no resize (frame.rs).
+    getCurrentWebviewWindow().listen('window-frame', askFrame).catch(warnWith('window', 'Could not hear the window frame:'));
+    // Once more now: macOS's toolbar (frame.rs) may have come after window_platform's answer.
+    askFrame();
+  }
+
   // Through Termpaper's commands, not the window's: on macOS Tauri's own take the keyboard (window_is_maximized in lib.rs).
   const toggleMaximized = async () => {
     await invoke('window_set_maximized', { maximized: !(await invoke<boolean>('window_is_maximized')) });
   };
 
-  // A double click on the strip maximizes (in the system's frame the title bar above it is the system's own).
+  // A double click on the strip maximizes (macOS's title bar, in the system's frame, is macOS's own).
   const titleBarDoubleClicked = async () => {
     await toggleMaximized();
   };
 
-  // A double-click on the strip goes through titleBarDoubleClicked too: Tauri's drag region (its
-  // document listeners) would toggle it with the window's own calls. Dragging stays Tauri's.
+  // A double-click on the title bar goes through titleBarDoubleClicked too: Tauri's drag region (its
+  // document listeners) would toggle it with the window's own calls. Dragging stays Tauri's. (On Windows
+  // in the system's frame the strip is a real caption: the system has its double click.)
   for (const type of ['mousedown', 'mouseup'] as const) {
     window.addEventListener(type, (e) => {
       if (!isDoubleClickOnDragRegion(e)) return;

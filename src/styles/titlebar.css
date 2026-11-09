@@ -211,8 +211,23 @@
 
 #termpaper-root { height: calc(100vh - var(--tp-strip-height, 36px)); position: relative; }
 
-/* The system's frame (src/frame.ts): its title bar above the strip, with its own window buttons, not these. */
+/*
+ * The system's frame (src/frame.ts): the system's window buttons, not these, and the strip in the room the
+ * frame leaves it (macOS's traffic lights on its left, DWM's caption buttons on its right).
+ */
 html.tp-frame-system #titlebar-controls { display: none; }
+html.tp-frame-system #titlebar { box-sizing: border-box; padding-left: var(--tp-frame-left, 0px); padding-right: var(--tp-frame-right, 0px); }
+/*
+ * Windows: DWM's frame (its colour, or Mica) behind the strip and its tabs, the active tab Termpaper's; the
+ * tabs below the resize band at the top; the empty space a real caption (the strip's own, its padding under
+ * DWM's buttons included; what it holds is the page's, the spacer and the settings gap aside).
+ */
+html.tp-frame-windows #titlebar { background: transparent; }
+html.tp-frame-windows .titlebar-tab { margin-top: var(--tp-frame-top, 0px); height: calc(100% - var(--tp-frame-top, 0px)); border-right-color: transparent; }
+html.tp-frame-windows .titlebar-tab:not(.active):not(:hover) { background: transparent; }
+html.tp-frame-windows #titlebar { -webkit-app-region: drag; app-region: drag; }
+html.tp-frame-windows #titlebar > * { -webkit-app-region: no-drag; app-region: no-drag; }
+html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #titlebar > #titlebar-settings-gap { -webkit-app-region: drag; app-region: drag; }
 /* Tab drag feedback */
 .tab-drag-ghost { position: fixed; opacity: 0.7; pointer-events: none; z-index: 10000; box-shadow: 0 2px 8px var(--tp-shadow-light); }
 .tab-drag-ghost.tearing { transform: scale(1.05); box-shadow: 0 4px 16px var(--tp-shadow-deep); }

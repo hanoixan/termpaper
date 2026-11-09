@@ -478,38 +478,34 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - Why: `.unified` is what Finder and Safari show, the lights at their standard size and place. A 28 pt
       strip cannot hold a tab's two lines, and in a taller strip the default lights sit at its top.
     - The strip follows the title bar's height as before: 52 pt. Never tao's zoom.
-12. **Windows title bar in the System frame (2026-11-08, hand check 2):** Mica is on by default (the `windowMica` setting, still offered).
-    - The user's finding: Termpaper's title bar changed far less on focus than other windows'. With the theme's colour set as DWM's caption colour (79c7e8e), active and inactive were the same #202020.
-    - Options: DWM's own caption with no backdrop (black when active, #2B2B2B inactive in dark mode: the first finding), fixed colours of Termpaper's for each state, or Mica.
-    - Why: Mica is what Windows 11's own apps (File Explorer, Settings) have, and DWM draws its active and inactive states itself, in light and dark mode, with the accent where the user turned it on. Fixed colours could match no wallpaper-tinted Mica. With Mica off, the theme's colour stays (decision 3's (a)).
-    - Settings files that already hold `windowMica: false` keep it.
-    - Hand check 2's runs: with Mica the bar still changed little on focus. The backdrop is now Mica Alt (`DWMSBT_TABBEDWINDOW`), Microsoft's backdrop for a tabbed title bar, as File Explorer's tab row and Windows Terminal have: a stronger tint while active, the theme's solid colour while inactive. Its active look cannot be read without taking the focus, so the Windows hand step judges it.
 
-13. **Standard title bars on Windows and macOS (2026-11-08, by the user, after hand check 2).** In System mode
-    every platform's window is a standard decorated one: the system's own title bar, painted entirely by the
-    system at its normal height, with its own buttons, drag, double click, snap, resize and menu, and
-    Termpaper's tab strip directly below it with no window buttons, as on Linux. This replaces items 1
-    (DWM's buttons in the tab row) and 6 (laid-out traffic lights), and the 38 pt (9), 52 pt (11) and Mica
-    (12) decisions.
-    - Windows: no `WM_NCCALCSIZE` caption in the client, no extended frame, no web view region, no
-      `DwmDefWindowProc` hit testing, no caption colour, no backdrop. The Mica setting is gone (nothing
-      else used it). A restore sizes a window by its inner size through tao, as on the other platforms.
-    - macOS: no full-size content view, no toolbar of Termpaper's, no hidden title, no
-      `trafficLightPosition`; the strip has no room laid out for the lights. Maximize stays frame-based,
-      never tao's zoom. A double click on the title bar is macOS's own, so `title_bar_action` went; a
-      double click on the strip maximizes, as on the other platforms.
-    - `accept_first_mouse` stays (decision / options / why): kept / dropped with the overlay / decision 10
-      was the user's for the panes (a first click on an inactive window acts as well), and has nothing
-      to do with the title bar's style.
-    - The shown macOS window's title bar and lights are logged two seconds after it shows (`frame.rs`
-      `mac`), so a run proves what was on screen.
-14. **The look in each frame (2026-11-08, by the user, clarifying 13).**
+12. **The title bar's colour on Windows (2026-11-08, hand check 2, then by the user).** After hand check 2 the
+    caption was given the theme's colour (79c7e8e), then Mica, then Mica Alt, to make the bar change on
+    focus as the user saw other windows do. The user then found it was Windows Terminal they had compared
+    with, which draws its own; a normal Windows title bar does not change colour on focus. Those changes
+    are undone: DWM paints the caption and the extended frame as it does for any window (no caption colour,
+    no backdrop set), and Mica stays an option, off by default (decision 3).
+    - Measured with a probe window in dark mode that never takes the focus: DWM's normal caption reads
+      #202020 inactive and active, the extended frame #181818 inactive and active. No black when active
+      (the first finding is no longer seen on this machine).
+13. **Standard title bars on macOS; Windows back to the tabs in the title row (2026-11-08, by the user).**
+    - macOS: a standard titled window, macOS's own title bar at its normal height with the real traffic
+      lights, and the strip directly below it, as on Linux. No full-size content view, no toolbar of
+      Termpaper's, no hidden title, no `trafficLightPosition`, no room on the strip for the lights.
+      Replaces items 6, 9 and 11. Maximize stays frame-based, never tao's zoom. The title bar's double
+      click is macOS's own, so `title_bar_action` went; a double click on the strip maximizes.
+      `accept_first_mouse` stays (decision / options / why): kept / dropped with the overlay / decision 10
+      was the user's for the panes and has nothing to do with the title bar's style. The shown window's
+      title bar and lights are logged two seconds after it shows (`frame.rs` `mac`).
+    - Windows: the user first chose the standard title bar with the strip below (15b295a), then reversed it:
+      the tabs are in the title row again with DWM's own caption buttons (item 1, as built), with nothing
+      done to change the colour on focus (decision 12).
+14. **The look in each frame (2026-11-08, by the user).**
     - Termpaper's frame: rounded corners at the platform's radius, and the platform's general chrome colour
-      as the Window chrome colour's default, as before.
-    - System frame: the host's own frame entirely. The corners are whatever the OS gives a standard
-      window (no corner preference forced on Windows: DWM's default for a decorated window). The strip
-      below the title bar takes the system's colour, and Window chrome colour is greyed out there, as
-      before.
+      as the Window chrome colour's default.
+    - System frame: the host's own frame. The corners are whatever the OS gives the window (no corner
+      preference forced on Windows); the strip takes the system's colour, and Window chrome colour is
+      greyed out there.
 
 ## Spike results (2026-11-06)
 
@@ -597,5 +593,5 @@ The goal is the platform's own drawing of the title bar, with nothing emulated. 
 
 ### Windows
 
-- The standard title bar with the strip below it (decision 13, the design's documented fallback): a decorated window, Windows' own caption, buttons, Snap Layouts, resize and system menu.
-
+- As designed, with decision 1 (a): DWM's own buttons in the extended frame, and a window region cut out of the web view's host.
+- The fallback, the standard title bar with the strip below it, applies only if the hand checks fail.

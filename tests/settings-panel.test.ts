@@ -178,7 +178,15 @@ describe('the Window frame setting', () => {
     expect(rowOf(panel, 'Window chrome color').querySelector<HTMLInputElement>('input')!.disabled).toBe(false);
   });
 
-  it('offers no Mica backdrop: the standard title bar is the system\'s', () => {
-    expect(new SettingsPanel(vi.fn(), { windowOpacity: true, systemFrame: true }).element.textContent).not.toContain('Mica');
+  it('offers Mica only where the frame can have it', () => {
+    expect(new SettingsPanel(vi.fn()).element.textContent).not.toContain('Mica backdrop');
+    const changed = vi.fn();
+    const panel = new SettingsPanel(changed, { windowOpacity: true, systemFrame: true, mica: true });
+    panel.loadValues(settings());
+    const box = rowOf(panel, 'Mica backdrop').querySelector<HTMLInputElement>('input')!;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+    expect(changed).toHaveBeenLastCalledWith('windowMica', true);
   });
 });

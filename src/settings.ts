@@ -64,10 +64,12 @@ export interface Settings {
    */
   windowChromeColor?: string;
   /**
-   * The windows' frame (src/frame.ts): Termpaper's own title bar, or the system's standard title bar with
-   * the tab strip below it. Read by the app at start: a change applies at the next start.
+   * The windows' frame (src/frame.ts): Termpaper's own title bar, or the system's frame and window buttons
+   * with the tab strip beside or below them. Read by the app at start: a change applies at the next start.
    */
   windowFrame: WindowFrame;
+  /** Windows, in the system's frame: Mica under the tab strip, else the frame's colour. */
+  windowMica: boolean;
 }
 
 /** The windows' frame: Termpaper's (today's look) or the system's. */
@@ -99,6 +101,7 @@ const DEFAULTS: Readonly<Settings> = {
   miniSplitRows: 6,
   alwaysAllowContent: false,
   windowFrame: 'system',
+  windowMica: false,
   frozenContentCapture: 'page',
 };
 

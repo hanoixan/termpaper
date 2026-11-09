@@ -25,6 +25,8 @@ interface PanelPlatform {
    * chrome color is off.
    */
   systemFrame?: boolean;
+  /** Windows, in the system's frame: Mica can go under the strip (window_platform's `mica`). */
+  mica?: boolean;
   /** The button that opens and closes the panel: a press on it is not a press outside the panel. */
   opener?: HTMLElement;
   /**
@@ -135,6 +137,7 @@ export class SettingsPanel {
     ]);
     // Read when Termpaper starts: said, and said plainly while the choice is not this run's frame.
     this.frameHint = this.addHint(body, FRAME_HINT);
+    if (platform.mica) this.addCheckbox(body, 'windowMica', 'Mica backdrop', false);
     this.addChromeColorPicker(body);
     if (platform.systemFrame) this.addHint(body, "In the system frame, the title bar is the system's color.");
 
@@ -594,7 +597,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {
