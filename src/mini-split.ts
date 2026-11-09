@@ -1,6 +1,6 @@
 import { Terminal } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
-import { applyViewportBackgrounds, getSettings } from './settings';
+import { applyPaneBackgrounds, getSettings } from './settings';
 import { timed, traceTerminal } from './frame-trace';
 import { copySelection } from './clipboard';
 import { cellMetrics } from './cell-metrics';
@@ -331,8 +331,9 @@ export class MiniSplit {
     });
     term.open(inner);
     // The pane's background image, as the pane lays it (fixed to the window, so the strip shows the
-    // same part of it), under text drawn as the pane's is.
-    applyViewportBackgrounds(inner);
+    // same part of it), under text drawn as the pane's is: on the whole strip, which hides the pane's
+    // text behind it.
+    applyPaneBackgrounds(box);
     this.renderer = this.hooks.renderer?.(term) ?? null;
     traceTerminal(term);
     term.attachCustomKeyEventHandler((e) => !this.hooks.onKey(e));

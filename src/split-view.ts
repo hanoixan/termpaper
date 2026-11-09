@@ -11,7 +11,7 @@ import type { LineFeedHandler } from './protocol/handlers/line-feed';
 import type { CanvasMode } from './canvas/attach';
 import { SelectionCursor } from './selection-cursor';
 import { ON_WINDOWS } from './collapse';
-import { computeTerminalTheme, getSettings, applyViewportBackgrounds } from './settings';
+import { computeTerminalTheme, getSettings, applyPaneBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { normalizeSizes, spawnCwd } from './layout';
 import { focusSizes } from './focus-size';
@@ -415,9 +415,9 @@ export class SplitViewTree {
     const serializer = new SerializeAddon();
     terminal.loadAddon(serializer);
 
-    // Apply background image to the new terminal's viewport
+    // The background image on the new pane.
     if (hasBackgroundImage) {
-      requestAnimationFrame(() => applyViewportBackgrounds());
+      requestAnimationFrame(() => applyPaneBackgrounds());
     }
 
     const services = createPaneServices({

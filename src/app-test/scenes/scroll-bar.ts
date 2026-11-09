@@ -8,6 +8,8 @@
  *   system's reduced motion setting; it narrows half a second after the mouse
  *   leaves, not before.
  * - Dragging the thumb scrolls the pane back; a press beside it pages.
+ * - A background image fills the pane to its bottom, below the terminal's last
+ *   row too (a solid image's colour in the pane's bottom 3 px rows).
  * - A wheel scroll up leaves the rows the mini split takes over drawn as they
  *   were, to the pixel, with and without a background image (it is drawn by the
  *   pane's renderer, over the pane's background).
@@ -46,6 +48,34 @@ async function bottomRows(pane: HTMLElement, rows: number): Promise<ImageData> {
   const g = canvas.getContext('2d')!;
   g.drawImage(bitmap, 0, 0);
   return g.getImageData(0, 0, bitmap.width, bitmap.height);
+}
+
+/** A `size` px square PNG all of one colour. */
+async function solidPng(rgb: [number, number, number], size = 64): Promise<Uint8Array> {
+  const canvas = new OffscreenCanvas(size, size);
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = `rgb(${rgb.join(',')})`;
+  g.fillRect(0, 0, size, size);
+  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+}
+
+/** The window's pixels in `rect` (CSS px), as drawn (a screenshot, device pixels). */
+async function pixelsIn(rect: { x: number; y: number; width: number; height: number }): Promise<ImageData> {
+  const { data } = await cdp<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { ...rect, scale: 1 } });
+  const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], { type: 'image/png' }));
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const g = canvas.getContext('2d')!;
+  g.drawImage(bitmap, 0, 0);
+  return g.getImageData(0, 0, bitmap.width, bitmap.height);
+}
+
+/** How many of `img`'s pixels are more than `tolerance` levels from `rgb`. */
+function pixelsNot(img: ImageData, rgb: [number, number, number], tolerance: number): number {
+  let count = 0;
+  for (let i = 0; i < img.data.length; i += 4) {
+    if (Math.max(...rgb.map((v, k) => Math.abs(img.data[i + k]! - v))) > tolerance) count++;
+  }
+  return count;
 }
 
 /** The pane's top ten rows, as the window draws them (a screenshot, device pixels): the view above the mini split. */
@@ -157,13 +187,37 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
       leaf.terminal.scrollToBottom();
     });
 
+    await c.step('the background image fills the pane to its bottom, below the last row too', async () => {
+      const keepOpacity = getSettings().backgroundImageOpacity;
+      const magenta: [number, number, number] = [200, 0, 200];
+      const file = await writeFile('background-solid.png', await solidPng(magenta));
+      updateSetting('backgroundImageOpacity', 100);
+      updateSetting('backgroundImagePath', file);
+      try {
+        await until(() => leaf.container.style.backgroundImage.includes('url(') || null, 'the background image on the pane', 5000, 20);
+        await sleep(300);
+        const pane = leaf.container.getBoundingClientRect();
+        const screen = leaf.container.querySelector('.xterm-screen')!.getBoundingClientRect();
+        const track = leaf.container.querySelector('.pane-scroll-bar')?.getBoundingClientRect();
+        const right = Math.min(pane.right, track && track.width > 0 ? track.left : pane.right) - 2;
+        c.note(`the pane's bottom at ${pane.bottom}, its terminal's rows end at ${screen.bottom}`);
+        // The pane's last 3 px rows (below the terminal's last row where it leaves room), on its right half:
+        // the prompt is on the left.
+        const bottom = await pixelsIn({ x: Math.round(pane.left + pane.width / 2), y: Math.round(pane.bottom - 3), width: Math.round(right - pane.left - pane.width / 2), height: 3 });
+        const off = pixelsNot(bottom, magenta, 8);
+        c.ok(off === 0, `${off} of ${bottom.width * bottom.height} pixels in the pane's bottom 3 rows are not the image's colour`);
+      } finally {
+        updateSetting('backgroundImagePath', keep.backgroundImagePath);
+        updateSetting('backgroundImageOpacity', keepOpacity);
+      }
+    });
+
     for (const image of [false, true]) {
       const over = image ? ', over the background image' : '';
       await c.step(`a wheel scroll up leaves the bottom rows as they were drawn${over}: the mini split draws them as the pane does`, async () => {
         if (image) {
           updateSetting('backgroundImagePath', `${examples()}\\..\\art\\termpaper_icon.png`);
-          const viewport = leaf.container.querySelector<HTMLElement>('.xterm-viewport')!;
-          await until(() => viewport.style.backgroundImage.includes('url(') || null, 'the background image on the pane', 5000, 20);
+          await until(() => leaf.container.style.backgroundImage.includes('url(') || null, 'the background image on the pane', 5000, 20);
         }
         leaf.terminal.scrollToBottom();
         await until(() => buffer().viewportY === buffer().baseY || null, 'the pane at the bottom', 2000, 10);

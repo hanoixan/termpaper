@@ -360,48 +360,55 @@ function applyBackgroundImage(): void {
       invoke<string>('read_image_base64', { path: current.backgroundImagePath })
         .then((dataUrl) => {
           cachedImageDataUrl = dataUrl;
-          applyViewportBackgrounds();
+          applyPaneBackgrounds();
         })
         .catch((e) => {
           log.warn('settings', 'Could not read the background image:', e);
           loadedImagePath = '';
           cachedImageDataUrl = '';
-          applyViewportBackgrounds();
+          applyPaneBackgrounds();
         });
     } else {
-      applyViewportBackgrounds();
+      applyPaneBackgrounds();
     }
   } else {
     loadedImagePath = '';
     cachedImageDataUrl = '';
-    applyViewportBackgrounds();
+    applyPaneBackgrounds();
   }
 }
 
+/** What draws the background image: each pane, and each mini split's strip, whole. */
+const IMAGE_LAYERS = '.split-view-leaf, .mini-split';
+
 /**
- * Sets the background image directly on every .xterm-viewport element (under `root`, the whole page by
- * default: a mini split's terminal, opened later, gets its own the same way).
- * The viewport sits behind .xterm-screen in the DOM, so the image shows
- * behind terminal text without requiring any transparency hacks.
+ * Sets the background image on every pane and every mini split's strip (`IMAGE_LAYERS`, `root` itself
+ * among them, under `root`: the whole page by default; a mini split opened later gets its own the same
+ * way), fixed to the window, so the panes and the strips show one picture. It fills the whole pane, to
+ * its bottom: on the terminal's viewport, as it was, it ended where the terminal's rows do, short of the
+ * pane's bottom by up to a row and the padding (hand check 4). The viewports are transparent meanwhile
+ * (`tp-background-image` on the root, panes.css), so the image shows behind the terminal's text.
  */
-export function applyViewportBackgrounds(root: ParentNode = document): void {
-  const viewports = root.querySelectorAll<HTMLElement>('.xterm-viewport');
-  for (const vp of viewports) {
+export function applyPaneBackgrounds(root: ParentNode = document): void {
+  document.documentElement.classList.toggle('tp-background-image', !!cachedImageDataUrl);
+  const layers = [...root.querySelectorAll<HTMLElement>(IMAGE_LAYERS)];
+  if (root instanceof HTMLElement && root.matches(IMAGE_LAYERS)) layers.unshift(root);
+  for (const layer of layers) {
     if (cachedImageDataUrl) {
       // Layer: semi-transparent backgroundColor on top of image controls effective opacity
       const [r, g, b] = hexToRgb(current.backgroundColor);
       const overlayAlpha = 1 - current.backgroundImageOpacity / 100;
-      vp.style.backgroundImage = `linear-gradient(rgba(${r},${g},${b},${overlayAlpha}), rgba(${r},${g},${b},${overlayAlpha})), url(${cachedImageDataUrl})`;
-      vp.style.backgroundSize = 'cover';
-      vp.style.backgroundPosition = 'center';
-      vp.style.backgroundRepeat = 'no-repeat';
-      vp.style.backgroundAttachment = 'fixed';
+      layer.style.backgroundImage = `linear-gradient(rgba(${r},${g},${b},${overlayAlpha}), rgba(${r},${g},${b},${overlayAlpha})), url(${cachedImageDataUrl})`;
+      layer.style.backgroundSize = 'cover';
+      layer.style.backgroundPosition = 'center';
+      layer.style.backgroundRepeat = 'no-repeat';
+      layer.style.backgroundAttachment = 'fixed';
     } else {
-      vp.style.backgroundImage = '';
-      vp.style.backgroundSize = '';
-      vp.style.backgroundPosition = '';
-      vp.style.backgroundRepeat = '';
-      vp.style.backgroundAttachment = '';
+      layer.style.backgroundImage = '';
+      layer.style.backgroundSize = '';
+      layer.style.backgroundPosition = '';
+      layer.style.backgroundRepeat = '';
+      layer.style.backgroundAttachment = '';
     }
   }
 }

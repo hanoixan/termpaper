@@ -235,3 +235,7 @@
   height: 16px;
   margin: 4px;
 }
+
+/* A background image is drawn by the pane and the mini split's strip, whole (settings.ts applyPaneBackgrounds):
+   the terminals' viewports, which xterm gives the theme's colour, let it through. */
+html.tp-background-image .xterm-viewport { background-color: transparent !important; }
