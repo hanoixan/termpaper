@@ -172,7 +172,8 @@ export class SettingsPanel {
     this.addCheckbox(body, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
     this.addSlider(body, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, offOrPercent);
     this.addSlider(body, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, offOrPercent);
-    this.addSlider(body, 'miniSplitRows', 'Mini split rows', 0, 20, 1, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
+    // Dragging the strip's top edge sets it too, up to a pane's rows less 2 (mini-split.ts).
+    this.addSlider(body, 'miniSplitRows', 'Mini split rows', 0, 60, 1, (v) => (v === 0 ? 'Off' : `${Math.max(2, v)} rows`));
 
     this.addSeparator(body);
 

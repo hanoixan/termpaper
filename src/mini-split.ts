@@ -1,6 +1,8 @@
 import { Terminal } from '@xterm/xterm';
 import type { SerializeAddon } from '@xterm/addon-serialize';
-import { applyPaneBackgrounds, getSettings } from './settings';
+import { applyPaneBackgrounds, getSettings, updateSetting } from './settings';
+import { holdDragCursor } from './drag-cursor';
+import { log } from './log';
 import { timed, traceTerminal } from './frame-trace';
 import { copySelection } from './clipboard';
 import { cellMetrics } from './cell-metrics';
@@ -25,6 +27,32 @@ export function miniSplitOff(): boolean {
  */
 export function wantsMiniSplit(viewportY: number, baseY: number, rows: number): boolean {
   return rows > 0 && viewportY < baseY;
+}
+
+/**
+ * The mini split's rows for the setting (`miniSplitRows`, 0 off) in a pane of `rows` rows: at least 2, at
+ * most the pane's rows less 2; 0 off.
+ * @internal Exported for its tests.
+ */
+export function miniSplitRowsFor(setting: number, rows: number): number {
+  if (setting <= 0) return 0;
+  return Math.max(0, Math.min(Math.max(2, setting), rows - 2));
+}
+
+/**
+ * The rows a drag of the strip's top edge to `y` makes, the strip ending at `bottom`, rows `cell` px high,
+ * in a pane of `rows` rows: whole rows from its bottom, at most the pane's rows less 2. Released short of
+ * 2 rows, the mini split is off (`releasedRows`).
+ * @internal Exported for its tests.
+ */
+export function draggedRows(bottom: number, y: number, cell: number, rows: number): number {
+  if (!(cell > 0)) return 0;
+  return Math.max(0, Math.min(Math.round((bottom - y) / cell), rows - 2));
+}
+
+/** The setting a drag released at `dragged` rows leaves: 0 (off) short of 2 rows. */
+export function releasedRows(dragged: number): number {
+  return dragged < 2 ? 0 : dragged;
 }
 
 /**
@@ -103,6 +131,12 @@ interface MiniSplitHooks {
  * typing never moves the scrolled view. A selection made in that view is
  * still copied from the strip. The strip closes only when the view is back at
  * the bottom.
+ *
+ * Its top edge drags it taller or shorter, a row at a time, up to the pane's
+ * rows less 2; released shorter than 2 rows, it is off. The rows dragged to are
+ * the Mini split rows setting (one for every pane, as Settings has it; logged).
+ * Off, a scrolled-back pane still shows it, 1 row high, while the mouse is over
+ * its last row, so it can be dragged open again.
  */
 export class MiniSplit {
   private term: Terminal | null = null;
@@ -119,6 +153,10 @@ export class MiniSplit {
   private disposables: { dispose(): void }[] = [];
   /** The pixels of the strip's wheel short of a row, not yet scrolled (pixel wheels). */
   private wheelCarry = 0;
+  /** The rows of a drag of the strip's top edge under way, else null. */
+  private dragRows: number | null = null;
+  /** The mouse is over the pane's last row (where the strip shows, 1 row high, while it is off). */
+  private hovering = false;
 
   constructor(
     private main: Terminal,
@@ -142,6 +180,12 @@ export class MiniSplit {
     const onMainFocus = () => { if (this.term) this.term.focus(); };
     main.textarea?.addEventListener('focus', onMainFocus);
     this.disposables.push({ dispose: () => main.textarea?.removeEventListener('focus', onMainFocus) });
+    // Off, the strip shows 1 row high while the mouse is over the pane's last row.
+    const onHostMove = (e: MouseEvent) => this.hover(this.overLastRow(e.clientX, e.clientY));
+    const onHostLeave = () => this.hover(false);
+    host.addEventListener('mousemove', onHostMove, { passive: true });
+    host.addEventListener('mouseleave', onHostLeave);
+    this.disposables.push({ dispose: () => { host.removeEventListener('mousemove', onHostMove); host.removeEventListener('mouseleave', onHostLeave); } });
     const viewport = host.querySelector('.xterm-viewport');
     const onViewportScroll = () => requestAnimationFrame(() => this.update());
     viewport?.addEventListener('scroll', onViewportScroll);
@@ -177,6 +221,27 @@ export class MiniSplit {
     return !!this.term?.hasSelection() && copySelection(null, this.term);
   }
 
+  /** The strip's rows while it is open, else 0. */
+  get rowsShown(): number {
+    return this.term ? this.shownRows : 0;
+  }
+
+  /** Whether the point is over the pane's last row (its screen's). */
+  private overLastRow(x: number, y: number): boolean {
+    const screen = this.host.querySelector<HTMLElement>('.xterm-screen');
+    if (!screen || this.main.rows <= 0) return false;
+    const r = screen.getBoundingClientRect();
+    const cell = r.height / this.main.rows;
+    return x >= r.left && x < r.right && y >= r.bottom - cell && y < r.bottom;
+  }
+
+  /** The mouse came over the pane's last row or left it: with the strip off, it shows or goes. */
+  private hover(over: boolean): void {
+    if (over === this.hovering) return;
+    this.hovering = over;
+    if (this.dragRows === null && !off && getSettings().miniSplitRows <= 0) this.update();
+  }
+
   /** The strip's terminal while it is open (frame-trace.ts times its renders). */
   get terminal(): Terminal | null {
     return this.term;
@@ -198,10 +263,19 @@ export class MiniSplit {
       own.theme = main.theme;
     }
     const setting = off ? 0 : getSettings().miniSplitRows;
-    const rows = setting <= 0 ? 0 : Math.min(Math.max(2, setting), this.main.rows - 1);
+    let rows = miniSplitRowsFor(setting, this.main.rows);
+    // A drag under way has its own rows (1 at the least, so it stays to be dragged); off, the strip
+    // shows 1 row high under the mouse.
+    if (this.dragRows !== null) rows = Math.max(1, this.dragRows);
+    else if (rows === 0 && this.hovering && !off) rows = 1;
     const normal = this.main.buffer.normal;
     const wanted = wantsMiniSplit(normal.viewportY, normal.baseY, rows);
-    if (this.term && (!wanted || rows !== this.shownRows)) this.close();
+    if (this.term && !wanted) this.close();
+    // Taller or shorter: the same strip, laid again (it is a terminal of the pane's size).
+    if (this.term && rows !== this.shownRows) {
+      this.shownRows = rows;
+      this.place();
+    }
     // It opens from the normal buffer only (a program already on the alternate screen keeps the pane),
     // and stays open across a switch to the alternate screen, and across a resize there.
     const fromNormal = this.main.buffer.active.type === 'normal' || this.reopening;
@@ -296,6 +370,11 @@ export class MiniSplit {
     const inner = document.createElement('div');
     inner.className = 'mini-split-inner';
     box.appendChild(inner);
+    // Its top edge, which drags it taller or shorter.
+    const grip = document.createElement('div');
+    grip.className = 'mini-split-grip';
+    grip.addEventListener('mousedown', (e) => this.drag(e));
+    box.appendChild(grip);
     this.host.appendChild(box);
     // Wheeling over the strip scrolls the pane behind it, as far as the same wheel over the pane would.
     box.addEventListener('wheel', (e) => timed('miniWheel', () => {
@@ -359,6 +438,61 @@ export class MiniSplit {
       // keyboard; the strip's own report could not, its modes coming with this fill. It has it now.
       if (this.hasFocus() && term.modes.sendFocusMode) this.hooks.input('\x1b[I');
     }));
+  }
+
+  /**
+   * A press on the strip's top edge: the strip follows the mouse a row at a time until the release, which
+   * keeps its rows as the setting (off short of 2 rows). Esc puts it back as it was.
+   */
+  private drag(down: MouseEvent): void {
+    if (down.button !== 0 || this.dragRows !== null) return;
+    down.preventDefault();
+    down.stopPropagation();
+    const screen = this.host.querySelector<HTMLElement>('.xterm-screen');
+    if (!screen) return;
+    const releaseCursor = holdDragCursor('row-resize');
+    const ends = new AbortController();
+    const listen = { capture: true, signal: ends.signal };
+    const at = (y: number) => {
+      const r = screen.getBoundingClientRect();
+      return draggedRows(r.bottom, y, r.height / this.main.rows, this.main.rows);
+    };
+    const end = (keep: boolean) => {
+      const dragged = this.dragRows;
+      ends.abort();
+      releaseCursor();
+      this.dragRows = null;
+      if (keep && dragged !== null) {
+        const rows = releasedRows(dragged);
+        if (rows !== getSettings().miniSplitRows) {
+          log.info('mini split', rows ? `${rows} rows, as dragged (Mini split rows, every pane)` : 'off, dragged shorter than 2 rows (Mini split rows)');
+          updateSetting('miniSplitRows', rows);
+        }
+      }
+      this.update();
+    };
+    this.dragRows = at(down.clientY);
+    document.addEventListener('mousemove', (e) => {
+      if ((e.buttons & 1) === 0) return end(true);
+      e.preventDefault();
+      const rows = at(e.clientY);
+      if (rows === this.dragRows) return;
+      this.dragRows = rows;
+      this.update();
+    }, listen);
+    document.addEventListener('mouseup', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      end(true);
+    }, listen);
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      end(false);
+    }, listen);
+    window.addEventListener('blur', () => end(false), listen);
   }
 
   /** Lay the strip over the pane's bottom rows and show the rows that end at the cursor. */

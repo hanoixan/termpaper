@@ -520,6 +520,59 @@
       "record": ["state"]
     },
     {
+      "id": "titlebar-buttons",
+      "title": "The title bar's buttons: the gear's spacing and the window buttons' width",
+      "text": "The harness reads the title bar: the gap from the gear to the strip's right end, and the window buttons' width.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
+        { "method": "titlebar.metrics", "expect": "\"buttonsOk\":true.*\"gearGapOk\":true" }
+      ],
+      "verify": "Each window button 40 px wide (three 18 px narrower than 46 px ones). The gear one window button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "background-bottom",
+      "title": "The background image drawn to the pane's bottom",
+      "text": "With a solid background image set, the harness reads what is drawn along the pane's last 2 px rows, below the terminal's last row too, then clears the image.",
+      "kind": "auto",
+      "run": [
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
+        { "method": "settings.set", "params": { "key": "backgroundImagePath", "value": "{{checks}}/assets/background-check.png" } },
+        { "method": "harness.wait", "params": { "ms": 1000 } },
+        { "method": "harness.shot" },
+        { "method": "pane.backgroundFill", "expect": "\"toBottom\":true" },
+        { "method": "settings.set", "params": { "key": "backgroundImagePath", "value": "" } }
+      ],
+      "verify": "The capture shows the image (magenta) to the pane's bottom edge, with no strip of the plain background below the last row.",
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "mini-split-drag",
+      "title": "The mini split dragged by its top edge: its limits, off, and the 1-row strip under the mouse",
+      "text": "In a new tab with 200 lines, scrolled back, the harness drags the mini split's top edge with the page's own mouse: to the pane's top, to its bottom (off), then hovers the last row and drags the 1-row strip up 4 rows. The setting and the view are put back.",
+      "kind": "auto",
+      "run": [
+        { "method": "settings.set", "params": { "key": "backgroundImagePath", "value": "" } },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
+        { "method": "tab.new", "expect": "\"tabs\":\\d+" },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.run", "params": { "command": "1..200 | % { \"mini-line $_\" }" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "seq 200 | sed 's/^/mini-line /'" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^mini-line 200\\s*$", "timeoutMs": 15000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "pane.miniSplitDrag", "expect": "\"ok\":true" },
+        { "method": "tab.close" }
+      ],
+      "verify": "Dragged to the top: the pane's rows less 2. Dragged to the bottom: off. Off: 1 row high while the mouse is over the last row, gone when it leaves. Dragged up 4 rows from there: 4 rows, kept as Mini split rows.",
+      "shots": { "windows": "main" },
+      "record": ["state"]
+    },
+    {
       "id": "look-windows-title-bar",
       "title": "The title row with the tabs: the same as a normal Windows title bar (it doesn't change colour on focus)",
       "text": "Termpaper's System frame on Windows has the tabs in the title row with Windows' own buttons. Put Termpaper beside Notepad or File Explorer, click each in turn, and compare the title rows, active and inactive: a normal Windows title bar keeps its colour on focus.",

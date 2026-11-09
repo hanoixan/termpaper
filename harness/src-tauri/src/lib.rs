@@ -269,6 +269,14 @@ impl Session {
                 ("run", self.stamp.clone()),
                 ("platform", self.label.clone()),
                 ("os", self.platform.os.clone()),
+                // The check list's folder (its files beside it: harness/checks/assets/).
+                (
+                    "checks",
+                    std::path::absolute(&self.args.check)
+                        .ok()
+                        .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
+                        .unwrap_or_default(),
+                ),
             ],
         }
     }

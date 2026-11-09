@@ -5,8 +5,9 @@
  *
  * src-tauri/src/dev_harness.rs sends this window's page the harness's requests for what only the page
  * knows (REQUEST_EVENT): its tabs and panes, a pane's text, input to a pane's shell, new tabs and
- * windows, the settings, what the page shows (its elements by selector, and a click on one), and a pane's
- * edge handles (pane.edgeHandles). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
+ * windows, the settings, what the page shows (its elements by selector, and a click on one), a pane's
+ * edge handles (pane.edgeHandles), its background image to its bottom (pane.backgroundFill), its mini
+ * split's drag (pane.miniSplitDrag), and the title bar's buttons (titlebar.metrics). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
  */
@@ -20,6 +21,7 @@ import { listShells } from '../shell-picker';
 import { getSettings, updateSetting, type Settings } from '../settings';
 import { log } from '../log';
 import { DWELL_MS, edgeBox } from '../edge-split';
+import { frameNow } from '../frame';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -293,6 +295,131 @@ async function edgeHandles(leaf: ViewLeaf) {
   };
 }
 
+/** Waits `ms`. */
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * The title bar's buttons: the gear's gap to the strip's right end (the room the frame keeps there aside),
+ * and the window buttons' width, Termpaper's three (their CSS width where the system's frame hides them).
+ * `gearGapOk`: the gap is the window button's width with Termpaper's buttons or DWM's, else 4 px at most
+ * (macOS and Linux in the system's frame). `buttonsOk`: three of 40 px.
+ */
+function titlebarMetrics() {
+  const f = frameNow();
+  const gear = document.getElementById('titlebar-settings')!.getBoundingClientRect();
+  const bar = document.getElementById('titlebar')!.getBoundingClientRect();
+  const controls = document.getElementById('titlebar-controls')!;
+  const buttonWidth = parseFloat(getComputedStyle(document.getElementById('titlebar')!).getPropertyValue('--tp-window-button-width'));
+  const shown = controls.getClientRects().length > 0 ? controls.getBoundingClientRect().width : 0;
+  const gearGap = Math.round((bar.right - (f.mode === 'system' ? f.right : 0) - shown - gear.right) * 10) / 10;
+  const kept = f.mode === 'termpaper' || f.platform === 'windows';
+  return {
+    frame: `${f.mode} ${f.platform}`,
+    gearGap,
+    buttonWidth,
+    buttonsWidth: shown || buttonWidth * 3,
+    gearGapOk: kept ? Math.abs(gearGap - buttonWidth) < 0.6 : gearGap <= 4.5,
+    buttonsOk: buttonWidth === 40 && (shown === 0 || Math.abs(shown - 120) < 0.6),
+  };
+}
+
+/**
+ * Whether the pane's background image is what is drawn along its bottom: at points in its last 2 px rows,
+ * the first of the elements there (top first) that paints anything paints the image, the terminal's own
+ * canvases (drawn transparent over an image) aside. Waits for the image on the pane first.
+ */
+async function backgroundFill(leaf: ViewLeaf) {
+  const pane = leaf.container;
+  await until(() => pane.style.backgroundImage.includes('url(') || null, 'the background image on the pane', WAIT_MS);
+  await pause(300);
+  const r = pane.getBoundingClientRect();
+  const screen = pane.querySelector('.xterm-screen')?.getBoundingClientRect();
+  const y = r.bottom - 1.5;
+  const painters: string[] = [];
+  let drawn = 0;
+  const xs = [0.3, 0.5, 0.7].map((f) => r.left + r.width * f);
+  for (const x of xs) {
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (el instanceof HTMLCanvasElement) continue;
+      const s = getComputedStyle(el);
+      const image = s.backgroundImage.includes('url(');
+      const colour = s.backgroundColor !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(s.backgroundColor);
+      if (!image && !colour) continue;
+      painters.push(`${el.tagName.toLowerCase()}.${String(el.className).trim().split(/\s+/)[0] ?? ''}`);
+      if (image) drawn++;
+      break;
+    }
+  }
+  return {
+    paneBottom: Math.round(r.bottom * 10) / 10,
+    rowsBottom: screen ? Math.round(screen.bottom * 10) / 10 : null,
+    painters,
+    toBottom: drawn === xs.length,
+  };
+}
+
+/**
+ * A pane's mini split dragged by its top edge (mini-split.ts), with the page's own mouse: scrolled back,
+ * the strip at the setting's rows; dragged to the pane's top, at most its rows less 2 (the setting too);
+ * dragged to its bottom, off (the setting 0, the strip gone); off, the strip 1 row high while the mouse is
+ * over the last row and gone when it leaves; dragged up 4 rows from there, 4 rows. The setting and the
+ * pane's view are put back after.
+ */
+async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
+  const before = out.settings().miniSplitRows;
+  const t = leaf.terminal;
+  const pane = leaf.container;
+  const mini = leaf.miniSplit;
+  const result: Record<string, unknown> = { paneRows: t.rows };
+  const screen = () => pane.querySelector('.xterm-screen')!.getBoundingClientRect();
+  const cell = () => screen().height / t.rows;
+  const grip = () => pane.querySelector<HTMLElement>('.mini-split-grip');
+  const fire = (target: EventTarget, type: string, x: number, y: number, buttons: number) =>
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons }));
+  const dragTo = async (y: number) => {
+    const g = grip();
+    if (!g) throw new Error('no mini split to drag');
+    const at = g.getBoundingClientRect();
+    const x = at.left + at.width / 2;
+    fire(g, 'mousedown', x, at.top + 2, 1);
+    for (let i = 1; i <= 4; i++) fire(document, 'mousemove', x, at.top + 2 + (y - at.top - 2) * i / 4, 1);
+    fire(document, 'mouseup', x, y, 0);
+    await pause(100);
+  };
+  try {
+    if (before <= 0) out.setSetting('miniSplitRows', 6);
+    const setting = out.settings().miniSplitRows;
+    t.scrollToBottom();
+    t.scrollLines(-Math.max(5, t.rows));
+    await until(() => (mini.isOpen ? true : null), 'the mini split, the pane scrolled back', WAIT_MS);
+    result.opened = mini.rowsShown === Math.min(Math.max(2, setting), t.rows - 2);
+    await dragTo(screen().top - 50);
+    result.tallest = mini.rowsShown;
+    result.tallestOk = mini.rowsShown === t.rows - 2 && out.settings().miniSplitRows === t.rows - 2;
+    await dragTo(screen().bottom + 50);
+    result.offOk = !mini.isOpen && out.settings().miniSplitRows === 0;
+    // Off: the strip 1 row high under the mouse over the last row, gone when it leaves.
+    const last = { x: screen().left + screen().width / 2, y: screen().bottom - cell() / 2 };
+    fire(document.elementFromPoint(last.x, last.y) ?? pane, 'mousemove', last.x, last.y, 0);
+    await pause(100);
+    result.hoverOk = mini.isOpen && mini.rowsShown === 1;
+    await dragTo(screen().bottom - 4.5 * cell());
+    result.draggedOpen = out.settings().miniSplitRows;
+    result.draggedOpenOk = out.settings().miniSplitRows === 4 && mini.rowsShown === 4;
+    out.setSetting('miniSplitRows', 0);
+    await pause(50);
+    const middle = { x: last.x, y: screen().top + screen().height / 2 };
+    fire(document.elementFromPoint(middle.x, middle.y) ?? pane, 'mousemove', middle.x, middle.y, 0);
+    await pause(100);
+    result.hoverGoneOk = !mini.isOpen;
+  } finally {
+    out.setSetting('miniSplitRows', before);
+    t.scrollToBottom();
+  }
+  result.ok = ['opened', 'tallestOk', 'offOk', 'hoverOk', 'draggedOpenOk', 'hoverGoneOk'].every((k) => result[k] === true);
+  return result;
+}
+
 const encoder = new TextEncoder();
 
 async function send(tabs: Tabs, params: Params, text: string, out: Outside) {
@@ -356,6 +483,12 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     }
     case 'pane.edgeHandles':
       return edgeHandles(leafOf(tabs, params));
+    case 'pane.backgroundFill':
+      return backgroundFill(leafOf(tabs, params));
+    case 'pane.miniSplitDrag':
+      return miniSplitDrag(leafOf(tabs, params), out);
+    case 'titlebar.metrics':
+      return titlebarMetrics();
     case 'tab.new': {
       const shell = typeof params.shell === 'string' ? params.shell : null;
       await tabs.createTab(shell, shell ?? 'Terminal');
