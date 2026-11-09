@@ -8,9 +8,13 @@
  *   held no handle shows.
  * - Over the handle a link opens at a click, a drag along it selects, and a
  *   right click opens the pane's menu.
- * - The handle shows after half a second near the right edge, measured from
- *   the scroll bar's inner edge, not before, and goes when the mouse moves off.
- * - The scroll bar never gets a handle, and dragging its thumb scrolls.
+ * - The handle shows after a quarter of a second near the right edge, measured
+ *   from the scroll bar's inner edge, not before, and goes when the mouse moves off.
+ * - The right handle is drawn at the scroll bar's inner edge, 6 px wide; over the
+ *   scroll bar it shows at half its opacity, over itself at its own; the scroll
+ *   bar keeps its mouse, and dragging its thumb scrolls.
+ * - The top handle is drawn just below the pane's bar, at half its opacity over
+ *   the bar, at its own over itself.
  * - A pull cancelled by Esc makes nothing, and the Esc does not reach the shell.
  * - A released pull asks which shell, as a split from the menu does, the pane's
  *   own chosen; Esc there makes nothing.
@@ -37,6 +41,8 @@ const ACROSS_PX = 150;
 const PULL_SLACK_PX = 12;
 /** How late the handle may show after the dwell, under a loaded run. */
 const DWELL_LATE_MS = 400;
+/** The handle's width (tokens.css --tp-edge-pull-width), in CSS px. */
+const HANDLE_PX = 6;
 
 /** A program that turns on the mouse reports (any motion, SGR coordinates) until Ctrl+C. */
 const MOUSE_PROGRAM = `import sys, time
@@ -65,6 +71,13 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
   const anyHandle = () => leaf.container.querySelector('.edge-pull');
   const r = leaf.container.getBoundingClientRect();
   const middle: Point = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  /** The shown handle's opacity once its fade is done. */
+  const settled = async (h: HTMLElement, opacity: number, what: string) => {
+    await until(() => Math.abs(Number(getComputedStyle(h).opacity) - opacity) < 0.02 || null, what, 2000, 20)
+      .catch(() => undefined);
+    const now = Number(getComputedStyle(h).opacity);
+    c.ok(Math.abs(now - opacity) < 0.02, `${what}: opacity ${now}`);
+  };
   await emulateFocus(null);
 
   await c.step('a program reading the mouse gets clicks at the edge, before the handle shows and after', async () => {
@@ -193,7 +206,29 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
     await w.prompt(0);
   });
 
-  await c.step('the scroll bar gets no handle, and its thumb drags', async () => {
+  await c.step('the top handle is just below the pane bar, at half its opacity over the bar', async () => {
+    const header = leaf.container.querySelector<HTMLElement>(':scope > .pane-header');
+    const bar = header?.getBoundingClientRect();
+    if (!header || !bar || bar.height <= 0 || getComputedStyle(header).position === 'absolute') {
+      c.ok(edgeBox(leaf.container).top === r.top, 'with no pane bar the top edge is not the pane\'s top');
+      return;
+    }
+    c.ok(Math.abs(edgeBox(leaf.container).top - bar.bottom) < 0.5, `the top edge at ${edgeBox(leaf.container).top}, the bar's bottom at ${bar.bottom}`);
+    const x = Math.round(r.left + r.width / 3);
+    await w.input.moveTo(middle, false);
+    await w.input.moveTo({ x, y: Math.round(bar.bottom + 2) }, false);
+    const h = await until(() => handle('top'), 'the top edge handle', DWELL_MS + 2000, 10);
+    const at = h.getBoundingClientRect();
+    c.ok(Math.abs(at.top - bar.bottom) < 0.5 && Math.abs(at.height - HANDLE_PX) < 0.5,
+      `the top handle at ${at.top}, ${at.height} high, the bar's bottom at ${bar.bottom}`);
+    await settled(h, 1, 'the top handle over itself');
+    await w.input.moveTo({ x, y: Math.round(bar.top + bar.height / 2) }, false);
+    await settled(h, 0.5, 'the top handle with the mouse over the bar');
+    await w.input.moveTo(middle, false);
+    await until(() => !anyHandle(), 'the handle to go', 2000, 20);
+  });
+
+  await c.step('the right handle is at the scroll bar\'s inner edge, at half its opacity over it; the scroll bar keeps its mouse, and its thumb drags', async () => {
     await w.run(0, 'for /L %i in (1,1,200) do @echo line %i');
     await w.waitForBuffer(0, /^line 200$/m);
     await w.prompt(0);
@@ -202,9 +237,14 @@ export async function edgeSplit(ctx: Ctx): Promise<SceneResult> {
     const t = leaf.container.querySelector<HTMLElement>('.pane-scroll-bar-thumb')!.getBoundingClientRect();
     const thumb: Point = { x: Math.round(track.left + track.width / 2), y: Math.round(t.top + t.height / 2) };
     await w.input.moveTo(middle, false);
+    await w.input.moveTo({ x: Math.round(track.left - 2), y: thumb.y }, false);
+    const h = await until(() => handle('right'), 'the right edge handle', DWELL_MS + 2000, 10);
+    const at = h.getBoundingClientRect();
+    c.ok(Math.abs(at.right - track.left) < 0.5 && Math.abs(at.width - HANDLE_PX) < 0.5,
+      `the right handle ends at ${at.right}, ${at.width} wide, the scroll bar starts at ${track.left}`);
+    await settled(h, 1, 'the right handle over itself');
     await w.input.moveTo(thumb, false);
-    await sleep(DWELL_MS + 200);
-    c.ok(!anyHandle(), 'a handle showed over the scroll bar');
+    await settled(h, 0.5, 'the right handle with the mouse over the scroll bar');
     const b = leaf.terminal.buffer.active;
     c.ok(b.viewportY === b.baseY, 'the pane was not at the bottom before the drag');
     await w.input.press(thumb);

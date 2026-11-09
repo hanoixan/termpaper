@@ -1,8 +1,12 @@
 /**
- * Splitting a pane by pulling from its edge. The mouse held for half a second
- * within 8 px inside a pane's edge (not on a divider: that is outside the
+ * Splitting a pane by pulling from its edge. The mouse held for a quarter of a
+ * second within 6 px inside a pane's edge (not on a divider: that is outside the
  * pane) shows a handle along that edge; pressed and pulled, it opens a new
- * pane on that side, like a drawer, as big as the pull. A side edge makes a
+ * pane on that side, like a drawer, as big as the pull. The top edge is the
+ * bottom of the pane's bar (its title area), and the right edge the inner edge
+ * of its scroll bar: between a handle and the pane's own edge (over the bar, or
+ * over the scroll bar) the handle shows at half its opacity, and those keep
+ * their mouse. A side edge makes a
  * vertical splitter (panes side by side), the top or bottom edge a horizontal
  * one. The handle is in the page only while it shows or fades: hidden, it
  * takes no events, so a program reading the mouse gets every one.
@@ -23,12 +27,12 @@ import { holdDragCursor } from './drag-cursor';
  * How far inside a pane's edge the mouse is near it, in px: the handle's width (--tp-edge-pull-width).
  * @internal Exported for its tests.
  */
-export const NEAR_PX = 8;
+export const NEAR_PX = 6;
 /**
  * How long the mouse stays near an edge before its handle shows.
  * @internal Exported for its tests.
  */
-export const DWELL_MS = 500;
+export const DWELL_MS = 250;
 /**
  * How long the handle takes to appear, and to disappear (the transitions on .edge-pull in panes.css).
  * @internal Exported for its tests.
@@ -178,16 +182,35 @@ const SURFACE = [
 ].join(', ');
 
 /**
- * The box a pane's edges are measured in: the pane's, its right edge at the inner edge of the
- * terminal's scroll bar (scroll-bar.ts) when it has one (the scroll bar keeps the mouse).
+ * The box a pane's edges are measured in: the pane's, its top edge at the bottom of the pane's bar
+ * (pane-header.ts: its title area, as high as Settings has it; the pane's top where it is hidden or 0
+ * high), its right edge at the inner edge of the terminal's scroll bar (scroll-bar.ts) when it has one.
+ * The bar and the scroll bar keep the mouse.
  * @internal Exported for its tests and the app suite's scenes.
  */
 export function edgeBox(container: HTMLElement): Box {
   const r = container.getBoundingClientRect();
   const box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  const header = container.querySelector<HTMLElement>(':scope > .pane-header');
+  if (header && header.getClientRects().length > 0) {
+    const h = header.getBoundingClientRect();
+    if (h.height > 0) box.top = Math.max(box.top, Math.min(h.bottom, box.bottom));
+  }
   const bar = container.querySelector<HTMLElement>('.pane-scroll-bar');
   if (bar && bar.getClientRects().length > 0) box.right = Math.min(box.right, bar.getBoundingClientRect().left);
   return box;
+}
+
+/**
+ * The edge whose handle the mouse at (x, y) is beyond, between the handle and the pane's own edge: over
+ * the pane's bar above the top handle, over the scroll bar right of the right handle. None elsewhere.
+ * @internal Exported for its tests.
+ */
+export function gapEdgeAt(pane: Box, box: Box, x: number, y: number): Edge | null {
+  if (x < pane.left || x >= pane.right || y < pane.top || y >= pane.bottom) return null;
+  if (y < box.top) return 'top';
+  if (x >= box.right) return 'right';
+  return null;
 }
 
 /** What is under the point below the elements in `skip`: what an event there would go to without them. */
@@ -272,14 +295,39 @@ export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): voi
     unleft = [];
   };
 
+  /**
+   * Whether the mouse at (x, y) is beyond a handle, between it and the pane's own edge (`gapEdgeAt`), on
+   * the bar or the scroll bar itself and on no control of theirs: the handle shows there at half its
+   * opacity, and they keep the mouse.
+   */
+  const gapFor = (el: Element | null, x: number, y: number): Edge | null => {
+    if (!el || shiftHeld || container.getClientRects().length === 0) return null;
+    const r = container.getBoundingClientRect();
+    const edge = gapEdgeAt({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }, edgeBox(container), x, y);
+    if (!edge || !container.contains(el)) return null;
+    for (let at: Element | null = el; at && at !== container; at = at.parentElement) {
+      if (at.matches(CONTROLS)) return null;
+    }
+    return opts.minShare(edge) <= 0.5 ? edge : null;
+  };
+
   /** The edge whose handle may show for the mouse at (x, y) over `target` (over the handle: what is under it), or none. */
   const edgeFor = (target: EventTarget | null, x: number, y: number): Edge | null => {
     let el = target instanceof Element ? target : null;
     if (el && el === handle) el = elementUnder(x, y, [el], container);
+    const gap = gapFor(el, x, y);
+    if (gap) return gap;
     if (!el || shiftHeld || !onSurface(el, container) || container.getClientRects().length === 0) return null;
     if (opts.pageAt?.(x, y)) return null;
     const edge = edgeAt(edgeBox(container), x, y);
     return edge && opts.minShare(edge) <= 0.5 ? edge : null;
+  };
+
+  /** The handle at half its opacity while the mouse is beyond it (`gapFor`), at its own over it or inside. */
+  const dimFor = (target: EventTarget | null, x: number, y: number) => {
+    if (!handle) return;
+    const el = target === handle ? null : target instanceof Element ? target : null;
+    handle.classList.toggle('edge-pull-dim', gapFor(el, x, y) !== null);
   };
 
   const dwell = new EdgeDwell((edge) => {
@@ -294,12 +342,16 @@ export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): voi
     removeHandle();
     const el = document.createElement('div');
     el.className = `edge-pull ${edge} ${edgeDirection(edge)}`;
-    const scrollbar = container.getBoundingClientRect().right - edgeBox(container).right;
-    if (edge === 'right' && scrollbar > 0) el.style.right = `${scrollbar}px`;
+    // Drawn where its zone is: the right handle at the scroll bar's inner edge, the top one below the bar.
+    const pane = container.getBoundingClientRect();
+    const box = edgeBox(container);
+    if (edge === 'right' && pane.right - box.right > 0) el.style.right = `${pane.right - box.right}px`;
+    if (edge === 'top' && box.top - pane.top > 0) el.style.top = `${box.top - pane.top}px`;
     container.appendChild(el);
     // Laid out hidden first, so the change to shown is a transition.
     void el.offsetWidth;
     el.classList.add('edge-pull-shown');
+    if (gapFor(under, at.x, at.y) === edge) el.classList.add('edge-pull-dim');
     el.addEventListener('pointerdown', (e) => { pointerId = e.pointerId; });
     el.addEventListener('mousedown', (e) => press(e, edge, el));
     el.addEventListener('mouseleave', (e) => leaveFor(e.relatedTarget));
@@ -330,6 +382,7 @@ export function wireEdgePull(container: HTMLElement, opts: EdgePullOptions): voi
     }
     const over = e.target === handle ? handle : null;
     dwell.at(edgeFor(e.target, e.clientX, e.clientY));
+    dimFor(e.target, e.clientX, e.clientY);
     // Over the handle, the terminal under it still follows the mouse (its links, a program's any-motion reports).
     if (over && e.type === 'mousemove') elementUnder(e.clientX, e.clientY, [over], container).dispatchEvent(replay(e, 'mousemove'));
   };

@@ -58,7 +58,7 @@
   /* A divider's thickness: split-view.ts lays panes out with the same (DIVIDER_PX, tests/divider-width.test.ts). */
   --tp-divider-width: 4px;
   /* An edge handle's width: how near a pane's edge the mouse is near it (NEAR_PX, tests/edge-split.test.ts). */
-  --tp-edge-pull-width: 8px;
+  --tp-edge-pull-width: 6px;
   /* The window's corner radius, where the page rounds them (src/chrome.ts; Linux) */
   --tp-window-radius: 0px;
 }

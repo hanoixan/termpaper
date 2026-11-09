@@ -45,6 +45,8 @@
   pointer-events: auto;
   transition: opacity 0.25s;
 }
+/* The mouse beyond the handle, between it and the pane's edge (over the pane's bar, or its scroll bar). */
+.edge-pull.edge-pull-shown.edge-pull-dim { opacity: 0.5; }
 .edge-pull.vertical { top: 0; bottom: 0; width: var(--tp-edge-pull-width); cursor: col-resize; }
 .edge-pull.horizontal { left: 0; right: 0; height: var(--tp-edge-pull-width); cursor: row-resize; }
 .edge-pull.left, .edge-pull-preview.left { left: 0; }

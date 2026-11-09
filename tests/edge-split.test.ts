@@ -7,27 +7,44 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import {
-  APPEAR_MS, DISAPPEAR_MS, DWELL_MS, EdgeDwell, edgeAt, edgeBox, edgeDirection, NEAR_PX, newPaneFirst, PULL_START_PX, pulledShare, wireEdgePull,
+  APPEAR_MS, DISAPPEAR_MS, DWELL_MS, EdgeDwell, edgeAt, gapEdgeAt, edgeBox, edgeDirection, NEAR_PX, newPaneFirst, PULL_START_PX, pulledShare, wireEdgePull,
 } from '../src/edge-split';
 import type { Edge } from '../src/edge-split';
 
 const RECT = { left: 100, top: 50, right: 500, bottom: 350 };
 
 describe('the edge the mouse is near', () => {
-  it('is the edge within 8 px inside the pane', () => {
-    expect(NEAR_PX).toBe(8);
+  it('is the edge within 6 px inside the pane', () => {
+    expect(NEAR_PX).toBe(6);
     expect(edgeAt(RECT, 100, 200)).toBe('left');
-    expect(edgeAt(RECT, 107, 200)).toBe('left');
-    expect(edgeAt(RECT, 108, 200)).toBeNull();
+    expect(edgeAt(RECT, 105, 200)).toBe('left');
+    expect(edgeAt(RECT, 106, 200)).toBeNull();
     expect(edgeAt(RECT, 499, 200)).toBe('right');
-    expect(edgeAt(RECT, 492, 200)).toBe('right');
-    expect(edgeAt(RECT, 491, 200)).toBeNull();
+    expect(edgeAt(RECT, 494, 200)).toBe('right');
+    expect(edgeAt(RECT, 493, 200)).toBeNull();
     expect(edgeAt(RECT, 300, 50)).toBe('top');
-    expect(edgeAt(RECT, 300, 57)).toBe('top');
-    expect(edgeAt(RECT, 300, 58)).toBeNull();
+    expect(edgeAt(RECT, 300, 55)).toBe('top');
+    expect(edgeAt(RECT, 300, 56)).toBeNull();
     expect(edgeAt(RECT, 300, 349)).toBe('bottom');
-    expect(edgeAt(RECT, 300, 342)).toBe('bottom');
-    expect(edgeAt(RECT, 300, 341)).toBeNull();
+    expect(edgeAt(RECT, 300, 344)).toBe('bottom');
+    expect(edgeAt(RECT, 300, 343)).toBeNull();
+  });
+
+  it('beyond a handle, between it and the pane\'s edge: over the bar above the top one, over the scroll bar right of the right one', () => {
+    // The pane, its bar 20 px high, its scroll bar 10 px wide.
+    const box = { left: 100, top: 70, right: 490, bottom: 350 };
+    expect(gapEdgeAt(RECT, box, 300, 50)).toBe('top');
+    expect(gapEdgeAt(RECT, box, 300, 69)).toBe('top');
+    expect(gapEdgeAt(RECT, box, 300, 70)).toBeNull();
+    expect(gapEdgeAt(RECT, box, 495, 200)).toBe('right');
+    expect(gapEdgeAt(RECT, box, 490, 200)).toBe('right');
+    expect(gapEdgeAt(RECT, box, 489, 200)).toBeNull();
+    // Outside the pane: none.
+    expect(gapEdgeAt(RECT, box, 300, 49)).toBeNull();
+    expect(gapEdgeAt(RECT, box, 500, 200)).toBeNull();
+    // With no bar and no scroll bar there is no gap.
+    expect(gapEdgeAt(RECT, RECT, 300, 50)).toBeNull();
+    expect(gapEdgeAt(RECT, RECT, 499, 200)).toBeNull();
   });
 
   it('is none outside the pane', () => {
@@ -91,13 +108,13 @@ describe('the dwell before the handle shows', () => {
     return { d, shown };
   };
 
-  it('shows the handle after half a second near the same edge', () => {
-    expect(DWELL_MS).toBe(500);
+  it('shows the handle after a quarter of a second near the same edge', () => {
+    expect(DWELL_MS).toBe(250);
     const { d, shown } = dwell();
     d.at('right');
-    vi.advanceTimersByTime(250);
+    vi.advanceTimersByTime(125);
     d.at('right');
-    vi.advanceTimersByTime(249);
+    vi.advanceTimersByTime(124);
     expect(shown).toEqual([]);
     vi.advanceTimersByTime(1);
     expect(shown).toEqual(['right']);
@@ -110,11 +127,11 @@ describe('the dwell before the handle shows', () => {
   it('starts again when the mouse moves to another edge', () => {
     const { d, shown } = dwell();
     d.at('right');
-    vi.advanceTimersByTime(400);
+    vi.advanceTimersByTime(200);
     d.at('bottom');
-    vi.advanceTimersByTime(400);
+    vi.advanceTimersByTime(200);
     expect(shown).toEqual([]);
-    vi.advanceTimersByTime(100);
+    vi.advanceTimersByTime(50);
     expect(shown).toEqual(['bottom']);
     d.at('left');
     expect(shown).toEqual(['bottom', null]);
@@ -125,7 +142,7 @@ describe('the dwell before the handle shows', () => {
   it('shows nothing when the mouse leaves first, and hides the handle when it leaves after', () => {
     const { d, shown } = dwell();
     d.at('top');
-    vi.advanceTimersByTime(499);
+    vi.advanceTimersByTime(DWELL_MS - 1);
     d.at(null);
     vi.advanceTimersByTime(DWELL_MS);
     expect(shown).toEqual([]);
@@ -345,7 +362,7 @@ describe('a pane\'s edge handle and its pull', () => {
       expect(h.classList.contains('edge-pull-shown')).toBe(false);
     });
 
-    it('measures the right edge from the scroll bar\'s inner edge, and never shows over the scroll bar', () => {
+    it('measures the right edge from the scroll bar\'s inner edge, the handle drawn there, at half its opacity over the scroll bar', () => {
       // A 7 px scroll bar at the pane's right edge (scroll-bar.ts).
       const bar = document.createElement('div');
       bar.className = 'pane-scroll-bar';
@@ -353,23 +370,49 @@ describe('a pane\'s edge handle and its pull', () => {
       bar.getClientRects = () => [bar.getBoundingClientRect()] as unknown as DOMRectList;
       surface.appendChild(bar);
       expect(edgeBox(container)).toEqual({ ...RECT, right: 493 });
-      move(496, 200);
-      vi.advanceTimersByTime(DWELL_MS);
-      expect(handle(), 'over the scroll bar').toBeNull();
-      const h = showAt(487, 200);
-      expect(h.classList.contains('right')).toBe(true);
-      expect(h.style.right).toBe('7px');
-      move(492, 200);
-      vi.advanceTimersByTime(DWELL_MS);
-      expect(handle()!.classList.contains('edge-pull-shown')).toBe(true);
+      // Over the scroll bar, beyond the handle: it shows, at half its opacity.
+      const dim = showAt(496, 200);
+      expect(dim.classList.contains('right')).toBe(true);
+      expect(dim.style.right).toBe('7px');
+      expect(dim.classList.contains('edge-pull-dim')).toBe(true);
+      // Over the handle's own place (its zone, inside the scroll bar's inner edge): its own opacity.
+      move(490, 200);
+      expect(dim.classList.contains('edge-pull-dim')).toBe(false);
+      // Back over the scroll bar, past the handle: still seen, at half again.
       move(493, 200);
-      expect(h.classList.contains('edge-pull-shown')).toBe(false);
+      expect(dim.classList.contains('edge-pull-shown')).toBe(true);
+      expect(dim.classList.contains('edge-pull-dim')).toBe(true);
+      // Inside the pane beyond the zone: gone, as before.
+      move(486, 200);
+      expect(dim.classList.contains('edge-pull-shown')).toBe(false);
       // The pull is still measured from the pane's edge.
       const again = showAt(490, 200);
       press(again, 490, 200);
       drag(400, 200);
       release(400, 200);
       expect(pulls).toEqual([['right', 0.25]]);
+    });
+
+    it('puts the top handle just below the pane\'s bar, at half its opacity over the bar, and at the pane\'s top with no bar', () => {
+      // A 20 px bar at the pane's top (pane-header.ts).
+      const header = document.createElement('div');
+      header.className = 'pane-header';
+      header.getBoundingClientRect = rect({ ...RECT, bottom: RECT.top + 20 });
+      header.getClientRects = () => [header.getBoundingClientRect()] as unknown as DOMRectList;
+      container.prepend(header);
+      expect(edgeBox(container)).toEqual({ ...RECT, top: RECT.top + 20 });
+      const h = showAt(300, RECT.top + 22);
+      expect(h.classList.contains('top')).toBe(true);
+      expect(h.style.top).toBe('20px');
+      expect(h.classList.contains('edge-pull-dim')).toBe(false);
+      move(300, RECT.top + 10, header);
+      expect(h.classList.contains('edge-pull-shown')).toBe(true);
+      expect(h.classList.contains('edge-pull-dim')).toBe(true);
+      header.remove();
+      move(300, 250);
+      vi.advanceTimersByTime(DWELL_MS);
+      const top = showAt(300, RECT.top + 2);
+      expect(top.style.top).toBe('');
     });
 
     it('does not come on an edge too small to split that way (the new pane and the pane under the least share)', () => {
@@ -516,7 +559,7 @@ describe('a pane\'s edge handle and its pull', () => {
       vi.advanceTimersByTime(DWELL_MS);
       expect(handle(), 'hidden').toBeNull();
       container.getClientRects = () => [container.getBoundingClientRect()] as unknown as DOMRectList;
-      move(493, 200);
+      move(497, 200);
       vi.advanceTimersByTime(DWELL_MS);
       expect(handle(), 'all clear again').not.toBeNull();
     });
