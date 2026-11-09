@@ -1156,6 +1156,8 @@ fn open_log_early() -> Result<std::path::PathBuf, String> {
         env!("CARGO_PKG_VERSION"),
         path.display()
     ));
+    #[cfg(target_os = "macos")]
+    frame::log_sdk();
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         applog::log(&format!("{}{info}", spawn::detach::PANICKED));

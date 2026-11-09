@@ -514,6 +514,16 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     the System frame before the window shows, keeping what has the keyboard; Termpaper's frame is unchanged.
     The title bar line in the log says which it is, two seconds after the window shows.
 
+16. **Hand check 3 (2026-11-09, by the user).**
+    - Windows: the title row is one constant colour, the theme's normal title bar colour, active or not:
+      the strip is painted opaque in it and DWM's caption (behind its buttons) is given the same
+      (`DWMWA_CAPTION_COLOR`), since an active window's extended frame showed black in dark mode. With
+      Mica on, Mica shows instead. The tabs start at the window's top, their middle at DWM's buttons'
+      middle (the strip as tall as twice that); the top resize band lies over them.
+    - macOS: the traffic lights were small because Termpaper is built with the macOS 14.4 SDK; macOS 26
+      gives its larger controls only to apps built with its own SDK (TextEdit's is 26.2). No code fix:
+      a Mac release must be built with the macOS 26 SDK (README), and the log says the SDK at start.
+
 ## Spike results (2026-11-06)
 
 The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:
