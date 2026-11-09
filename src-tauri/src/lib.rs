@@ -1570,6 +1570,12 @@ pub fn run() {
             log_path.as_deref(),
         );
     }
+    // GTK on the backend chosen, falling back to Wayland where X11 was chosen and fails (`backend`);
+    // said, rather than a panic in tao, where it starts on nothing.
+    #[cfg(target_os = "linux")]
+    if let Err(why) = backend::start_gtk() {
+        cannot_start(&why, log_path.as_deref());
+    }
 
     let app = tauri::Builder::default()
         .channel_interceptor(channel_post::intercept)

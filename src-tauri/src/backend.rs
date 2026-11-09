@@ -1,45 +1,119 @@
 //! Linux: which display backend GTK gives Termpaper's windows. Under WSLg (WSL's own Wayland and X11
 //! server) Termpaper is an X11 client (`GDK_BACKEND=x11`): Wayland lets no app place its windows, and
 //! WSLg's compositor has no way to ask (KDE's has, `kwin`), so a restored window would land wherever
-//! the compositor puts it. Everywhere else it stays as GTK chooses (Wayland where there is one). A
-//! `GDK_BACKEND` the user set is kept. Decided before GTK starts, and logged.
+//! the compositor puts it. Only when its X11 display is really there, though (`x11_usable`): a
+//! `DISPLAY` left pointing at an X server on the Windows host that is not running (a `.bashrc`'s
+//! `$(ip route ...):0`) kept GTK waiting two minutes, then failing, and tao panicked (hand check 4);
+//! there it is Wayland. And should GTK still not start on X11, Wayland is tried before giving up
+//! (`start_gtk`). Everywhere else it stays as GTK chooses (Wayland where there is one). A
+//! `GDK_BACKEND` the user set is kept. Decided before GTK starts, and logged with the reason.
+
+/// How long a display on another host has to take the connection.
+#[cfg(target_os = "linux")]
+const TCP_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// What `choose` decided: the backend set (None: GTK's own choice), and why, for the log.
 #[derive(Debug, PartialEq)]
 pub struct Choice {
     pub set: Option<&'static str>,
-    pub why: &'static str,
+    pub why: String,
 }
 
 /// The backend for these surroundings: the user's `GDK_BACKEND` (`gdk_backend`) if set; X11 under
-/// WSLg (`WSL_DISTRO_NAME`, or WSLg's `/mnt/wslg` folder, with a Wayland display); else GTK's own.
+/// WSLg (`WSL_DISTRO_NAME`, or WSLg's `/mnt/wslg` folder, with a Wayland display) when its X11 display
+/// is usable (`x11`: Ok, or why not); else GTK's own.
 pub fn choose(
     gdk_backend: Option<&str>,
     wsl_distro: Option<&str>,
     wslg_folder: bool,
     wayland_display: Option<&str>,
+    x11: Result<(), String>,
 ) -> Choice {
     if gdk_backend.is_some_and(|b| !b.is_empty()) {
         return Choice {
             set: None,
-            why: "GDK_BACKEND set by the user: kept",
+            why: "GDK_BACKEND set by the user: kept".into(),
         };
     }
     let wayland = wayland_display.is_some_and(|d| !d.is_empty());
     let wsl = wsl_distro.is_some_and(|d| !d.is_empty()) || wslg_folder;
-    match (wayland, wsl) {
-        (true, true) => Choice {
+    match (wayland, wsl, x11) {
+        (true, true, Ok(())) => Choice {
             set: Some("x11"),
-            why: "WSLg: X11, where a window can be placed (Wayland lets no app place its own)",
+            why: "WSLg: X11, where a window can be placed (Wayland lets no app place its own)".into(),
         },
-        (true, false) => Choice {
+        (true, true, Err(why)) => Choice {
+            set: Some("wayland"),
+            why: format!("WSLg: Wayland, since X11 is not usable ({why}); restored windows are placed by WSLg"),
+        },
+        (true, false, _) => Choice {
             set: None,
-            why: "Wayland (KDE's KWin places restored windows)",
+            why: "Wayland (KDE's KWin places restored windows)".into(),
         },
-        (false, _) => Choice {
+        (false, _, _) => Choice {
             set: None,
-            why: "X11 (no Wayland display)",
+            why: "X11 (no Wayland display)".into(),
         },
+    }
+}
+
+/// Where an X11 `DISPLAY` is: a local display's socket (`:0`, `unix:0`, `:1.0`), or a host and its
+/// TCP port (`172.23.0.1:0` is port 6000). Err with why for none or one not understood.
+#[derive(Debug, PartialEq)]
+pub enum X11At {
+    Socket(std::path::PathBuf),
+    Tcp(String, u16),
+}
+
+pub fn x11_at(display: Option<&str>) -> Result<X11At, String> {
+    let display = display
+        .filter(|d| !d.is_empty())
+        .ok_or_else(|| "DISPLAY not set".to_string())?;
+    let (host, rest) = display
+        .rsplit_once(':')
+        .ok_or_else(|| format!("DISPLAY={display} not understood"))?;
+    let number: u16 = rest
+        .split('.')
+        .next()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| format!("DISPLAY={display} not understood"))?;
+    match host {
+        "" | "unix" => Ok(X11At::Socket(format!("/tmp/.X11-unix/X{number}").into())),
+        // launchd's and others' own socket path.
+        h if h.starts_with('/') => Ok(X11At::Socket(h.into())),
+        h => Ok(X11At::Tcp(h.to_string(), 6000 + number)),
+    }
+}
+
+/// Whether the X11 display `DISPLAY` names is there to take a connection: its socket a socket, or its
+/// host's port taking one within TCP_WAIT. Err with why not.
+#[cfg(target_os = "linux")]
+fn x11_usable(display: Option<&str>) -> Result<(), String> {
+    use std::os::unix::fs::FileTypeExt;
+    let shown = display.unwrap_or("");
+    match x11_at(display)? {
+        X11At::Socket(path) => {
+            if std::fs::metadata(&path).is_ok_and(|m| m.file_type().is_socket()) {
+                Ok(())
+            } else {
+                Err(format!("DISPLAY={shown}: no socket {}", path.display()))
+            }
+        }
+        X11At::Tcp(host, port) => {
+            use std::net::ToSocketAddrs;
+            let addrs = (host.as_str(), port)
+                .to_socket_addrs()
+                .map_err(|e| format!("DISPLAY={shown}: {host} not found ({e})"))?;
+            for addr in addrs {
+                if std::net::TcpStream::connect_timeout(&addr, TCP_WAIT).is_ok() {
+                    return Ok(());
+                }
+            }
+            Err(format!(
+                "DISPLAY={shown}: nothing answers on {host}:{port} within {} ms",
+                TCP_WAIT.as_millis()
+            ))
+        }
     }
 }
 
@@ -50,11 +124,13 @@ pub fn choose(
 pub fn prepare() -> Vec<String> {
     xlib_threads();
     let var = |k: &str| std::env::var(k).ok();
+    let display = var("DISPLAY");
     let choice = choose(
         var("GDK_BACKEND").as_deref(),
         var("WSL_DISTRO_NAME").as_deref(),
         std::path::Path::new("/mnt/wslg").is_dir(),
         var("WAYLAND_DISPLAY").as_deref(),
+        x11_usable(display.as_deref()),
     );
     crate::applog::log(&format!(
         "display backend: {} ({})",
@@ -67,6 +143,34 @@ pub fn prepare() -> Vec<String> {
             vec!["GDK_BACKEND".to_string()]
         }
         None => Vec::new(),
+    }
+}
+
+/// GTK started here, on the main thread, before tao's event loop asks for it (where a failure is a
+/// panic; a GTK started here is the one tao gets). When X11 was chosen (`prepare`) and GTK cannot start
+/// on it, Wayland is tried, and the log says so. Err with why when GTK starts on nothing, for the
+/// caller to say instead of a panic.
+#[cfg(target_os = "linux")]
+pub fn start_gtk() -> Result<(), String> {
+    let Err(e) = gtk::init() else {
+        return Ok(());
+    };
+    let backend = std::env::var("GDK_BACKEND").unwrap_or_default();
+    let wayland = std::env::var("WAYLAND_DISPLAY").is_ok_and(|d| !d.is_empty());
+    if backend != "x11" || !wayland {
+        return Err(format!("GTK could not start ({e})"));
+    }
+    std::env::set_var("GDK_BACKEND", "wayland");
+    match gtk::init() {
+        Ok(()) => {
+            crate::applog::log(&format!(
+                "display backend: wayland (GTK did not start on X11: {e})"
+            ));
+            Ok(())
+        }
+        Err(again) => Err(format!(
+            "GTK could start on neither X11 ({e}) nor Wayland ({again})"
+        )),
     }
 }
 
@@ -102,22 +206,69 @@ mod tests {
 
     #[test]
     fn x11_under_wslg_only_and_never_over_the_users_choice() {
+        let ok = || Ok(());
         assert_eq!(
-            choose(None, Some("Ubuntu-22.04"), true, Some("wayland-0")).set,
+            choose(None, Some("Ubuntu-22.04"), true, Some("wayland-0"), ok()).set,
             Some("x11")
         );
-        assert_eq!(choose(None, None, true, Some("wayland-0")).set, Some("x11"));
         assert_eq!(
-            choose(None, Some("Ubuntu-22.04"), false, Some("wayland-0")).set,
+            choose(None, None, true, Some("wayland-0"), ok()).set,
+            Some("x11")
+        );
+        assert_eq!(
+            choose(None, Some("Ubuntu-22.04"), false, Some("wayland-0"), ok()).set,
             Some("x11")
         );
         // KDE or GNOME on Wayland, and X11 anywhere: GTK's own.
-        assert_eq!(choose(None, None, false, Some("wayland-0")).set, None);
-        assert_eq!(choose(None, Some("Ubuntu"), true, None).set, None);
+        assert_eq!(choose(None, None, false, Some("wayland-0"), ok()).set, None);
+        assert_eq!(choose(None, Some("Ubuntu"), true, None, ok()).set, None);
         // The user's.
         assert_eq!(
-            choose(Some("wayland"), Some("Ubuntu"), true, Some("wayland-0")).set,
+            choose(
+                Some("wayland"),
+                Some("Ubuntu"),
+                true,
+                Some("wayland-0"),
+                ok()
+            )
+            .set,
             None
         );
+    }
+
+    #[test]
+    fn wslg_without_a_usable_x11_display_is_wayland_and_says_why() {
+        let c = choose(
+            None,
+            Some("Ubuntu"),
+            true,
+            Some("wayland-0"),
+            Err("DISPLAY=172.23.0.1:0: nothing answers on 172.23.0.1:6000 within 1500 ms".into()),
+        );
+        assert_eq!(c.set, Some("wayland"));
+        assert!(c.why.contains("172.23.0.1:6000"), "{}", c.why);
+    }
+
+    #[test]
+    fn a_display_is_a_local_socket_or_a_hosts_port() {
+        let socket = |p: &str| Ok(X11At::Socket(p.into()));
+        assert_eq!(x11_at(Some(":0")), socket("/tmp/.X11-unix/X0"));
+        assert_eq!(x11_at(Some(":1.0")), socket("/tmp/.X11-unix/X1"));
+        assert_eq!(x11_at(Some("unix:2")), socket("/tmp/.X11-unix/X2"));
+        assert_eq!(
+            x11_at(Some("/private/tmp/com.apple.launchd.x/org.xquartz:0")),
+            socket("/private/tmp/com.apple.launchd.x/org.xquartz")
+        );
+        assert_eq!(
+            x11_at(Some("172.23.0.1:0")),
+            Ok(X11At::Tcp("172.23.0.1".into(), 6000))
+        );
+        assert_eq!(
+            x11_at(Some("localhost:10.0")),
+            Ok(X11At::Tcp("localhost".into(), 6010))
+        );
+        assert!(x11_at(None).is_err());
+        assert!(x11_at(Some("")).is_err());
+        assert!(x11_at(Some("nonsense")).is_err());
     }
 }
