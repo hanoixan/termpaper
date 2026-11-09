@@ -50,7 +50,10 @@ export function draggedRows(bottom: number, y: number, cell: number, rows: numbe
   return Math.max(0, Math.min(Math.round((bottom - y) / cell), rows - 2));
 }
 
-/** The setting a drag released at `dragged` rows leaves: 0 (off) short of 2 rows. */
+/**
+ * The setting a drag released at `dragged` rows leaves: 0 (off) short of 2 rows.
+ * @internal Exported for its tests.
+ */
 export function releasedRows(dragged: number): number {
   return dragged < 2 ? 0 : dragged;
 }
