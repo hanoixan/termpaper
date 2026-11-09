@@ -222,8 +222,11 @@ html.tp-frame-system #titlebar { box-sizing: border-box; padding-left: var(--tp-
  * tabs below the resize band at the top; the empty space a real caption (the strip's own, its padding under
  * DWM's buttons included; what it holds is the page's, the spacer and the settings gap aside).
  */
-html.tp-frame-windows #titlebar { background: transparent; }
-html.tp-frame-windows .titlebar-tab { margin-top: var(--tp-frame-top, 0px); height: calc(100% - var(--tp-frame-top, 0px)); border-right-color: transparent; }
+/* The title row is one colour, the theme's title bar's, active or not (DWM's caption under the buttons is
+   given the same, frame.rs); with Mica, Mica shows through it. The tabs from the window's top: the band
+   that resizes from the top edge lies over them, never pushes them down. */
+html.tp-frame-windows.tp-mica #titlebar { background: transparent; }
+html.tp-frame-windows .titlebar-tab { border-right-color: transparent; }
 html.tp-frame-windows .titlebar-tab:not(.active):not(:hover) { background: transparent; }
 html.tp-frame-windows #titlebar { -webkit-app-region: drag; app-region: drag; }
 html.tp-frame-windows #titlebar > * { -webkit-app-region: no-drag; app-region: no-drag; }

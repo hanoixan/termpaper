@@ -95,6 +95,32 @@ struct WindowsValues {
     high_contrast: Option<(u32, u32)>,
 }
 
+/// Windows' normal title bar colour for the theme, the same active or not: under a contrast theme its
+/// active caption colour, else the theme's for apps (the accent aside). The System frame's title row is
+/// this one colour (hand check 3: no change on focus).
+#[cfg(any(windows, test))]
+fn windows_title_row(v: &WindowsValues) -> Chrome {
+    let quiet = WindowsValues {
+        prevalence: None,
+        accent: None,
+        accent_inactive: None,
+        apps_light: v.apps_light,
+        windows_11: v.windows_11,
+        high_contrast: v.high_contrast,
+    };
+    let c = windows_colours(&quiet);
+    Chrome {
+        active: c.active,
+        inactive: c.active,
+    }
+}
+
+/// The title row's colour now (`windows_title_row`), for DWM's caption (frame.rs).
+#[cfg(windows)]
+pub fn windows_title_row_now() -> Rgb {
+    windows::title_row()
+}
+
 /// The title bar colours Windows gives a window: under a contrast theme, its caption colours; else where
 /// the accent shows on title bars, the accent (an inactive window's `AccentColorInactive`, else the
 /// theme's); else the theme's for apps, active and inactive alike.
@@ -261,15 +287,35 @@ mod windows {
         })
     }
 
+    /// The title row's one colour, as `colours` gives it in the System frame.
+    pub fn title_row() -> super::Rgb {
+        super::windows_title_row(&super::WindowsValues {
+            prevalence: None,
+            accent: None,
+            accent_inactive: None,
+            apps_light: dword(PERSONALIZE, "AppsUseLightTheme"),
+            windows_11: windows_11(),
+            high_contrast: high_contrast(),
+        })
+        .active
+    }
+
+    /// The title bar colours: in the System frame the title row's one colour (`windows_title_row`),
+    /// in Termpaper's frame Windows' own for a window active and not (`windows_colours`).
     pub fn colours() -> Chrome {
-        super::windows_colours(&super::WindowsValues {
+        let values = super::WindowsValues {
             prevalence: dword(DWM, "ColorPrevalence"),
             accent: dword(DWM, "AccentColor"),
             accent_inactive: dword(DWM, "AccentColorInactive"),
             apps_light: dword(PERSONALIZE, "AppsUseLightTheme"),
             windows_11: windows_11(),
             high_contrast: high_contrast(),
-        })
+        };
+        if crate::frame::system() {
+            super::windows_title_row(&values)
+        } else {
+            super::windows_colours(&values)
+        }
     }
 
     /// Calls `changed` with the colours each time a write to the theme's, the accent's or high contrast's
@@ -414,6 +460,7 @@ pub fn watch(app: &tauri::AppHandle) {
         let app = app.clone();
         windows::watch(move |chrome| {
             let _ = app.emit(EVENT, chrome.payload());
+            crate::frame::title_row_changed(&app);
         });
     }
     #[cfg(target_os = "linux")]
@@ -907,6 +954,32 @@ mod tests {
         assert_eq!(Rgb(0x20, 0x20, 0x20).hex(), "#202020");
         assert_eq!(Rgb(0, 120, 215).hex(), "#0078d7");
         assert_eq!(Rgb::from_unit(50.0 / 255.0, 1.2, -0.1), Rgb(50, 255, 0));
+    }
+
+    #[test]
+    fn the_system_frames_title_row_is_one_colour_the_themes_whatever_the_accent() {
+        let accent_on = WindowsValues {
+            prevalence: Some(1),
+            accent: Some(0xffd7_7800),
+            accent_inactive: Some(0xff40_3020),
+            apps_light: Some(0),
+            windows_11: true,
+            high_contrast: None,
+        };
+        let row = windows_title_row(&accent_on);
+        assert_eq!((row.active, row.inactive), (WINDOWS_DARK, WINDOWS_DARK));
+        let light = WindowsValues {
+            apps_light: Some(1),
+            ..accent_on
+        };
+        assert_eq!(windows_title_row(&light).inactive, WINDOWS_11_LIGHT);
+        // Under a contrast theme: its active caption colour, for both.
+        let contrast = WindowsValues {
+            high_contrast: Some((0x0000_ff00, 0x0000_0000)),
+            ..WindowsValues::default()
+        };
+        let row = windows_title_row(&contrast);
+        assert_eq!((row.active, row.inactive), (Rgb(0, 255, 0), Rgb(0, 255, 0)));
     }
 
     #[test]

@@ -181,6 +181,8 @@ async function main() {
   const applyMica = (on: boolean) => {
     if (!platform.mica || on === micaOn) return;
     micaOn = on;
+    // The title row lets Mica through (titlebar.css), else it is one opaque colour.
+    document.documentElement.classList.toggle('tp-mica', on);
     invoke('window_set_mica', { on }).catch(warnWith('window', 'window_set_mica failed:'));
   };
   applyMica(getSettings().windowMica);

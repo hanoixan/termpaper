@@ -285,6 +285,73 @@ pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
     let _ = (window, on);
 }
 
+/// Windows: the theme changed: each window's caption takes the title row's colour again
+/// (`windows::paint_caption`), on the main thread. Nothing in Termpaper's frame.
+#[cfg(windows)]
+pub fn title_row_changed(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if !system() {
+        return;
+    }
+    for window in app.webview_windows().into_values() {
+        let w = window.as_ref().window();
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(hwnd) = w.hwnd() {
+                windows::paint_caption(hwnd.0 as isize);
+            }
+        });
+    }
+}
+
+/// The macOS SDK and the least macOS a Mach-O image was built for (its `LC_BUILD_VERSION`), as
+/// "major.minor[.patch]" each; None for anything but a thin 64-bit image with that load command.
+/// macOS 26 gives its larger window controls only to an app built with its own SDK (hand check 3).
+#[cfg(any(target_os = "macos", test))]
+pub fn build_version(image: &[u8]) -> Option<(String, String)> {
+    const MH_MAGIC_64: u32 = 0xfeed_facf;
+    const LC_BUILD_VERSION: u32 = 0x32;
+    let word = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(image.get(at..at + 4)?.try_into().ok()?))
+    };
+    if word(0)? != MH_MAGIC_64 {
+        return None;
+    }
+    let commands = word(16)? as usize;
+    let mut at = 32;
+    for _ in 0..commands {
+        let (cmd, size) = (word(at)?, word(at + 4)? as usize);
+        if cmd == LC_BUILD_VERSION {
+            // platform, minos, sdk: each version xxxx.yy.zz in nibbles.
+            let version = |v: u32| {
+                let (major, minor, patch) = (v >> 16, (v >> 8) & 0xff, v & 0xff);
+                if patch == 0 {
+                    format!("{major}.{minor}")
+                } else {
+                    format!("{major}.{minor}.{patch}")
+                }
+            };
+            return Some((version(word(at + 16)?), version(word(at + 12)?)));
+        }
+        if size == 0 {
+            return None;
+        }
+        at += size;
+    }
+    None
+}
+
+/// macOS: says in the log which SDK this program was built with, and the least macOS it runs on.
+#[cfg(target_os = "macos")]
+pub fn log_sdk() {
+    let read = std::env::current_exe().and_then(std::fs::read);
+    match read.ok().as_deref().and_then(build_version) {
+        Some((sdk, min)) => crate::applog::log(&format!(
+            "macOS SDK: built with {sdk} (runs on {min} and later); macOS 26's window controls need the 26 SDK"
+        )),
+        None => crate::applog::log("macOS SDK: not read from this program"),
+    }
+}
+
 /// For the self-test: what DWM's caption buttons, the top band and `points` (CSS px) hit (Windows).
 #[cfg(windows)]
 pub fn hits(window: &tauri::WebviewWindow, points: &[[f64; 2]]) -> serde_json::Value {
@@ -402,6 +469,8 @@ mod windows {
     const SM_CXPADDEDBORDER: i32 = 92;
     const DWMWA_CAPTION_BUTTON_BOUNDS: u32 = 5;
     const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+    const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
     const DWMSBT_AUTO: u32 = 0;
     const DWMSBT_MAINWINDOW: u32 = 2;
     const RGN_DIFF: i32 = 4;
@@ -411,6 +480,9 @@ mod windows {
     const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
     const SWP_FRAMECHANGED: u32 = 0x0020;
+    /// Mica under the strip (Settings' Mica backdrop, one setting for every window): DWM's caption keeps
+    /// its own look then.
+    static MICA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// The subclass's id: one per window.
     const SUBCLASS_ID: usize = 0x7470_6672;
 
@@ -565,6 +637,28 @@ mod windows {
             if SetWindowRgn(host, region, 1) == 0 {
                 DeleteObject(region);
             }
+        }
+    }
+
+    /// Gives DWM's caption, which shows under the strip and behind DWM's buttons, the title row's one
+    /// colour (chrome.rs `windows_title_row`), whether the window is active or not: left to itself, an
+    /// active window's extended frame showed black in dark mode (hand check 3). With Mica, DWM's own.
+    /// Fails before Windows 11 (no caption colour), where DWM's own stays.
+    pub fn paint_caption(hwnd: isize) {
+        let colour = if MICA.load(std::sync::atomic::Ordering::Relaxed) {
+            DWMWA_COLOR_DEFAULT
+        } else {
+            let crate::chrome::Rgb(r, g, b) = crate::chrome::windows_title_row_now();
+            // A COLORREF: 0x00BBGGRR.
+            u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16
+        };
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                &colour,
+                std::mem::size_of::<u32>() as u32,
+            );
         }
     }
 
@@ -729,6 +823,7 @@ mod windows {
                 return;
             }
             extend_frame(hwnd);
+            paint_caption(hwnd);
             // The frame worked out again with the caption gone, then the caption's height given back;
             // never activating.
             let quiet = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
@@ -761,9 +856,16 @@ mod windows {
         // The region follows the window; asked after a resize, it is right for this size too.
         cut_webview(hwnd, None);
         let scale = f64::from(dpi(hwnd)) / 96.0;
-        let right = buttons(hwnd).map_or(0, |b| client(hwnd).right - b.left);
+        let bounds = buttons(hwnd);
+        let right = bounds.map_or(0, |b| client(hwnd).right - b.left);
+        // The tabs from the window's top, their middle at DWM's buttons' middle (hand check 3): the strip
+        // is as tall as twice the buttons' middle. The top band still resizes over the tabs' top.
+        let strip = bounds
+            .map(|b| f64::from(b.top + b.bottom) / scale)
+            .filter(|h| *h >= 28.0)
+            .unwrap_or(super::STRIP_HEIGHT);
         Metrics::system(
-            super::STRIP_HEIGHT,
+            strip,
             0.0,
             f64::from(right.max(0)) / scale,
             f64::from(top_band(hwnd)) / scale,
@@ -915,6 +1017,8 @@ mod windows {
             return;
         };
         let kind = if on { DWMSBT_MAINWINDOW } else { DWMSBT_AUTO };
+        MICA.store(on, std::sync::atomic::Ordering::Relaxed);
+        paint_caption(hwnd.0 as isize);
         // Fails before Windows 11 22H2 (no backdrops): the frame's colour stays.
         unsafe {
             DwmSetWindowAttribute(
@@ -1070,6 +1174,26 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mach_o_images_sdk_and_least_macos_are_read_from_its_build_version() {
+        let mut image = Vec::new();
+        let put = |image: &mut Vec<u8>, v: u32| image.extend_from_slice(&v.to_le_bytes());
+        // A 64-bit header: magic, cpu, subtype, filetype, 2 commands, their size, flags, reserved.
+        for v in [0xfeed_facf, 0x0100_000c, 0, 2, 2, 40, 0, 0] {
+            put(&mut image, v);
+        }
+        // Another command first (LC_UUID, 24 bytes), then LC_BUILD_VERSION: macOS, 11.0, SDK 14.4.
+        for v in [0x1b, 24, 0, 0, 0, 0] {
+            put(&mut image, v);
+        }
+        for v in [0x32, 24, 1, 0x000b_0000, 0x000e_0400, 0] {
+            put(&mut image, v);
+        }
+        assert_eq!(build_version(&image), Some(("14.4".into(), "11.0".into())));
+        assert_eq!(build_version(b"not a program"), None);
+        assert_eq!(build_version(&image[..40]), None);
+    }
 
     #[test]
     fn the_frame_is_termpapers_only_when_settings_say_so() {
