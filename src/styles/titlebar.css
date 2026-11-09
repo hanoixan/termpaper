@@ -228,6 +228,19 @@ html.tp-frame-system #titlebar { box-sizing: border-box; padding-left: var(--tp-
 html.tp-frame-windows.tp-mica #titlebar { background: transparent; }
 html.tp-frame-windows .titlebar-tab { border-right-color: transparent; }
 html.tp-frame-windows .titlebar-tab:not(.active):not(:hover) { background: transparent; }
+/* The top resize band over the tabs (frame.ts showTopBand): a press there resizes the window. */
+#titlebar-resize-top {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: var(--tp-frame-right, 0px);
+  height: var(--tp-frame-top, 0px);
+  z-index: 300;
+  cursor: n-resize;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.titlebar-resize-corner { position: absolute; top: 0; left: 0; bottom: 0; width: 16px; cursor: nw-resize; }
 html.tp-frame-windows #titlebar { -webkit-app-region: drag; app-region: drag; }
 html.tp-frame-windows #titlebar > * { -webkit-app-region: no-drag; app-region: no-drag; }
 html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #titlebar > #titlebar-settings-gap { -webkit-app-region: drag; app-region: drag; }

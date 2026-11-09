@@ -43,6 +43,7 @@ export const APP_COMMANDS = [
   'window_corners_square',
   'window_frame',
   'window_set_mica',
+  'window_resize_from_top',
   'window_set_inner_size',
   'create_session',
   'start_session_output',

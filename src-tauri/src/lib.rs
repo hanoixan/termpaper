@@ -396,6 +396,13 @@ fn window_set_inner_size(
     frame::set_inner_size(&window, width, height).map_err(|e| e.to_string())
 }
 
+/// Windows, in the system's frame: the system's resize from the window's top (its top left `corner`),
+/// for a press in the page's top band, which lies over the tabs (frame.ts).
+#[tauri::command]
+fn window_resize_from_top(window: tauri::WebviewWindow, corner: bool) {
+    frame::resize_from_top(&window, corner);
+}
+
 /// Windows, in the system's frame: Mica under the strip, or the frame's colour (Settings > Mica backdrop).
 #[tauri::command]
 fn window_set_mica(window: tauri::WebviewWindow, on: bool) {
@@ -1324,6 +1331,7 @@ fn app_commands() -> (
         window_corners_square,
         window_frame,
         window_set_mica,
+        window_resize_from_top,
         window_set_inner_size,
         create_session,
         start_session_output,

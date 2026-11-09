@@ -6,9 +6,11 @@
  * `frame`). In the system's frame the page hides its own window buttons and gives the strip the room the
  * frame leaves it (`--tp-strip-height` and `--tp-frame-{left,right,top}`, src/styles/titlebar.css), asked
  * again after each resize (`window_frame`):
- * - Windows: DWM's caption buttons on the strip's right, the resize band above the tabs, DWM's frame
- *   (its colour, or Mica) behind the strip; the strip's empty space is a real caption (`app-region: drag`:
- *   the system's drag, snapping, double click and menu).
+ * - Windows: DWM's caption buttons on the strip's right, DWM's frame (its colour, or Mica) behind the
+ *   strip; the strip's empty space is a real caption (`app-region: drag`: the system's drag, snapping,
+ *   double click and menu). The resize band at the window's top lies over the tabs, which show whole:
+ *   the page draws there, and a press in the band (`#titlebar-resize-top`) starts the system's resize
+ *   from the top (`onTopBandPress`); over DWM's buttons the band is the window's own (frame.rs).
  * - macOS: macOS's own standard title bar above the strip.
  * - Linux: the window manager's title bar above the strip, which keeps only its tabs and buttons.
  */
@@ -22,6 +24,16 @@ interface FrameMetrics {
   left: number;
   right: number;
   top: number;
+}
+
+/** Which part of the top band a press was in: its top left corner, or the edge. */
+export type TopBandPart = 'left' | 'top';
+
+let topBandPress: ((part: TopBandPart) => void) | null = null;
+
+/** What a press in the top band (Windows, the system's frame) does: main.ts starts the system's resize. */
+export function onTopBandPress(press: (part: TopBandPart) => void): void {
+  topBandPress = press;
 }
 
 /** The strip's height in Termpaper's frame (titlebar.css). */
@@ -103,6 +115,33 @@ function showFrame(root: HTMLElement): void {
   if (systemFrameOn('windows')) {
     for (const id of ['titlebar-spacer', 'titlebar-settings-gap']) root.ownerDocument.getElementById(id)?.removeAttribute('data-tauri-drag-region');
   }
+  showTopBand(root);
+}
+
+/**
+ * Windows, the system's frame: the band at the window's top (`--tp-frame-top` high, up to DWM's buttons)
+ * that resizes the window from the top over the tabs, with its top left corner; gone elsewhere.
+ */
+function showTopBand(root: HTMLElement): void {
+  const doc = root.ownerDocument;
+  let band = doc.getElementById('titlebar-resize-top');
+  if (!systemFrameOn('windows')) {
+    band?.remove();
+    return;
+  }
+  if (band || !doc.body) return;
+  band = doc.createElement('div');
+  band.id = 'titlebar-resize-top';
+  const corner = doc.createElement('div');
+  corner.className = 'titlebar-resize-corner';
+  band.appendChild(corner);
+  band.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    topBandPress?.(e.target === corner ? 'left' : 'top');
+  });
+  doc.body.appendChild(band);
 }
 
 /**

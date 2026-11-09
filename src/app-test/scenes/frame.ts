@@ -16,7 +16,9 @@
  *     minimize, maximize and close (8, 9, 20) on the window itself, where the web view is cut away; the top
  *     band resizes (HTTOP, 12), over the close button too (HTTOPRIGHT, 14); the strip's empty space is a
  *     caption (2), its own `app-region: drag`, and a tab is the page's (1). The web view's own background
- *     is transparent (alpha 0), so DWM's frame shows through the strip.
+ *     is transparent (alpha 0), so DWM's frame shows through the strip. The tabs start at the window's top
+ *     and show whole: the page draws the top band, where its own band (`#titlebar-resize-top`, as high as
+ *     the frame's band, up to DWM's buttons) lies over the tabs' top to resize the window.
  *   - A second window, which the frontend opens (Tauri's JS API), is in the system's frame too: its page,
  *     and on Windows its transparency and the same hits.
  */
@@ -162,6 +164,16 @@ export async function windowFrame(ctx: Ctx): Promise<SceneResult> {
         c.ok(region === 'drag', `the strip's empty space has app-region ${region || 'none'}`);
         c.ok(!document.querySelector('#titlebar [data-tauri-drag-region]'), 'Termpaper\'s drag region is still on the strip');
         c.ok(await backgroundAlpha(null) === 0, 'the main window\'s web view is not transparent');
+        // The tabs whole from the window's top, the page's resize band over their top.
+        const f = frameNow();
+        const tab = document.querySelector<HTMLElement>('.titlebar-tab')!.getBoundingClientRect();
+        c.ok(Math.abs(tab.top) < 0.5, `the first tab's top is at ${tab.top}, not the window's top`);
+        const band = document.getElementById('titlebar-resize-top')?.getBoundingClientRect();
+        c.ok(!!band && Math.abs(band.top) < 0.5 && Math.abs(band.height - f.top) < 0.5 && Math.abs(window.innerWidth - f.right - band.right) < 0.5,
+          `the page's top band is ${JSON.stringify(band)}, not ${f.top} px high up to ${window.innerWidth - f.right}`);
+        const x = Math.round(tab.left + tab.width / 2);
+        c.ok(document.elementFromPoint(x, 1)?.id === 'titlebar-resize-top', `over the tab's top is ${document.elementFromPoint(x, 1)?.className}, not the band`);
+        c.ok(!!document.elementFromPoint(x, Math.round(f.top) + 2)?.closest('.titlebar-tab'), 'below the band is not the tab');
       });
     }
 

@@ -4,7 +4,7 @@ import { resolve } from 'path';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => []) }));
 
-import { frameNow, pageFrame, setFrame, systemFrame, systemFrameOn } from '../src/frame';
+import { frameNow, onTopBandPress, pageFrame, setFrame, systemFrame, systemFrameOn } from '../src/frame';
 import { chromeColour, setPlatformChrome, setWindowActive } from '../src/chrome';
 import { parseSettings } from '../src/settings';
 import { newWindowOptions, windowSize } from '../src/window-options';
@@ -57,6 +57,27 @@ describe('the frame the window has', () => {
     expect(setFrame({ mode: 'system', platform: 'windows', stripHeight: 36, left: 0, right: 138, top: 8 })).toBe(false);
     // Maximized: no band.
     expect(setFrame({ mode: 'system', platform: 'windows', stripHeight: 36, left: 0, right: 138, top: 0 })).toBe(true);
+  });
+
+  it('on Windows: a top band over the tabs whose press starts the resize from the top, its corner from the top left', () => {
+    strip();
+    const presses: string[] = [];
+    onTopBandPress((part) => presses.push(part));
+    setFrame({ mode: 'system', platform: 'windows', stripHeight: 30, left: 0, right: 138, top: 8 });
+    const band = document.getElementById('titlebar-resize-top')!;
+    expect(band).not.toBeNull();
+    band.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    band.querySelector('.titlebar-resize-corner')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    band.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2 }));
+    expect(presses).toEqual(['top', 'left']);
+    // One band, however often the frame is asked; none in another frame.
+    setFrame({ mode: 'system', platform: 'windows', stripHeight: 30, left: 0, right: 140, top: 8 });
+    expect(document.querySelectorAll('#titlebar-resize-top').length).toBe(1);
+    setFrame({ mode: 'system', platform: 'macos', stripHeight: 28, left: 0, right: 0, top: 0 });
+    expect(document.getElementById('titlebar-resize-top')).toBeNull();
+    const css = readFileSync(resolve(__dirname, '../src/styles/titlebar.css'), 'utf8');
+    expect(css).toMatch(/#titlebar-resize-top \{[^}]*height: var\(--tp-frame-top/);
+    expect(css).not.toMatch(/titlebar-tab \{[^}]*margin-top: var\(--tp-frame-top/);
   });
 
   it('on macOS: the standard title bar above the strip, which keeps its height and has no room laid out; Termpaper\'s drag kept', () => {

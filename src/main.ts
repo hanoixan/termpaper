@@ -30,7 +30,7 @@ import { spawnTokenToRun } from './spawn-token';
 import { bandFollowsMaximized, scrollBarLook, setPlatformScrollBar, setWindowMaximized, watchScale } from './scroll-bar';
 import type { PlatformScrollBar } from './scroll-bar';
 import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
-import { pageFrame, setFrame, systemFrame } from './frame';
+import { onTopBandPress, pageFrame, setFrame, systemFrame } from './frame';
 
 /** How long after a window resize its maximized state is asked (once the resize has settled). */
 const MAXIMIZED_ASK_MS = 150;
@@ -178,6 +178,10 @@ async function main() {
   // Windows, in the system's frame: Mica under the strip as Settings has it. Off, nothing is set: the
   // backdrop is the system's choice until Mica is turned on.
   let micaOn = false;
+  // Windows, the system's frame: a press in the top band over the tabs resizes the window (frame.ts).
+  onTopBandPress((part) => {
+    invoke('window_resize_from_top', { corner: part === 'left' }).catch(warnWith('window', 'window_resize_from_top failed:'));
+  });
   const applyMica = (on: boolean) => {
     if (!platform.mica || on === micaOn) return;
     micaOn = on;

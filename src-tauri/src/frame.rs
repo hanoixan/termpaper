@@ -285,6 +285,16 @@ pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
     let _ = (window, on);
 }
 
+/// Windows, the system's frame: the system's resize from the window's top (`windows::resize_from_top`);
+/// nothing elsewhere.
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn resize_from_top(window: &tauri::WebviewWindow, corner: bool) {
+    #[cfg(windows)]
+    if system() {
+        windows::resize_from_top(window, corner);
+    }
+}
+
 /// Windows: the theme changed: each window's caption takes the title row's colour again
 /// (`windows::paint_caption`), on the main thread. Nothing in Termpaper's frame.
 #[cfg(windows)]
@@ -438,6 +448,9 @@ mod windows {
             flags: u32,
         ) -> i32;
         fn FillRect(dc: isize, rect: *const Rect, brush: isize) -> i32;
+        fn ReleaseCapture() -> i32;
+        fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+        fn GetCursorPos(point: *mut Point) -> i32;
     }
     #[link(name = "kernel32")]
     extern "system" {
@@ -612,10 +625,12 @@ mod windows {
         true
     }
 
-    /// The web view's host gets a region of the whole client area less the top resize band and DWM's
-    /// buttons, so both are the window's to hit (a child over them would take the mouse). Not again for
-    /// the same host, size, band and buttons as `state` last cut it for (setting a region redraws the
-    /// host).
+    /// The web view's host gets a region of the whole client area less DWM's buttons, so they are the
+    /// window's to hit (a child over them would take the mouse). The top resize band elsewhere is the
+    /// page's: it draws the tabs whole there, and a press in its band starts the resize (frame.ts,
+    /// `window_resize_from_top`; hand check 4: cut out, the band hid the tabs' top 8 px). Not again
+    /// for the same host, size, band and buttons as `state` last cut it for (setting a region redraws
+    /// the host).
     fn cut_webview(hwnd: isize, state: Option<&State>) {
         let host = webview_host(hwnd);
         if host == 0 {
@@ -633,7 +648,7 @@ mod windows {
             state.cut.set(Some(key));
         }
         unsafe {
-            let region = CreateRectRgn(0, band, c.right, c.bottom);
+            let region = CreateRectRgn(0, 0, c.right, c.bottom);
             if b.right > b.left {
                 let hole = CreateRectRgn(b.left, b.top, b.right, b.bottom);
                 CombineRgn(region, region, hole, RGN_DIFF);
@@ -1010,6 +1025,28 @@ mod windows {
             "at": at,
             "maximized": maximized(hwnd),
         })
+    }
+
+    /// The system's resize from the window's top (its top left corner with `corner`), from where the
+    /// mouse is: as a press on the top border would start it.
+    pub fn resize_from_top(window: &tauri::WebviewWindow, corner: bool) {
+        const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
+        let hwnd = hwnd.0 as isize;
+        let _ = window.run_on_main_thread(move || unsafe {
+            let mut at = Point::default();
+            GetCursorPos(&mut at);
+            let lparam = ((at.y as u16 as isize) << 16) | (at.x as u16 as isize);
+            ReleaseCapture();
+            PostMessageW(
+                hwnd,
+                WM_NCLBUTTONDOWN,
+                (if corner { HTTOPLEFT } else { HTTOP }) as usize,
+                lparam,
+            );
+        });
     }
 
     pub fn set_mica(window: &tauri::WebviewWindow, on: bool) {
