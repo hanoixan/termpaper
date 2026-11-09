@@ -113,7 +113,7 @@ impl Metrics {
         }
     }
 
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn system(strip_height: f64, left: f64, right: f64, top: f64) -> Metrics {
         Metrics {
             mode: Frame::System.name(),
