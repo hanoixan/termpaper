@@ -9,7 +9,8 @@
  *   leaves, not before.
  * - Dragging the thumb scrolls the pane back; a press beside it pages.
  * - A background image fills the pane to its bottom, below the terminal's last
- *   row too (a solid image's colour in the pane's bottom 3 px rows).
+ *   row too (a solid image's colour in the pane's bottom 3 px rows, above its
+ *   focus outline).
  * - A wheel scroll up leaves the rows the mini split takes over drawn as they
  *   were, to the pixel, with and without a background image (it is drawn by the
  *   pane's renderer, over the pane's background).
@@ -199,13 +200,14 @@ export async function scrollBar(ctx: Ctx): Promise<SceneResult> {
         const pane = leaf.container.getBoundingClientRect();
         const screen = leaf.container.querySelector('.xterm-screen')!.getBoundingClientRect();
         const track = leaf.container.querySelector('.pane-scroll-bar')?.getBoundingClientRect();
-        const right = Math.min(pane.right, track && track.width > 0 ? track.left : pane.right) - 2;
+        // Short of its scroll bar, its right outline (2 px) and the window's rounded corner.
+        const right = Math.min(pane.right, track && track.width > 0 ? track.left : pane.right) - 12;
         c.note(`the pane's bottom at ${pane.bottom}, its terminal's rows end at ${screen.bottom}`);
-        // The pane's last 3 px rows (below the terminal's last row where it leaves room), on its right half:
-        // the prompt is on the left.
-        const bottom = await pixelsIn({ x: Math.round(pane.left + pane.width / 2), y: Math.round(pane.bottom - 3), width: Math.round(right - pane.left - pane.width / 2), height: 3 });
+        // The pane's last 3 px rows above its focus outline (2 px), below the terminal's last row where it
+        // leaves room, on its right half: the prompt is on the left.
+        const bottom = await pixelsIn({ x: Math.round(pane.left + pane.width / 2), y: Math.round(pane.bottom - 5), width: Math.round(right - pane.left - pane.width / 2), height: 3 });
         const off = pixelsNot(bottom, magenta, 8);
-        c.ok(off === 0, `${off} of ${bottom.width * bottom.height} pixels in the pane's bottom 3 rows are not the image's colour`);
+        c.ok(off === 0, `${off} of ${bottom.width * bottom.height} pixels in the pane's bottom 3 rows (above its outline) are not the image's colour`);
       } finally {
         updateSetting('backgroundImagePath', keep.backgroundImagePath);
         updateSetting('backgroundImageOpacity', keepOpacity);
