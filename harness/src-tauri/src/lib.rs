@@ -437,17 +437,28 @@ impl runner::Target for Session {
         self.link.request(method, params, timeout)
     }
 
+    /// Quits Termpaper and starts it again. A start whose main window's page is never ready (seen on
+    /// Windows: the page did not load in a minute, as if the last run's WebView2 still held the profile's
+    /// folder) is stopped and tried once more, after a moment, before the step fails.
     fn restart(&self) -> Result<Value, String> {
         let app = APP.get().ok_or("the harness is not up")?;
-        self.stop_termpaper();
-        let pid = self.start_termpaper(app)?;
-        if self.link.wait_ready("main", runner::READY_WAIT) {
-            Ok(json!({ "pid": pid }))
-        } else {
-            Err(format!(
-                "Termpaper (pid {pid}) started, but its main window's page was not ready"
-            ))
+        let mut tries = Vec::new();
+        for attempt in 1..=2 {
+            self.stop_termpaper();
+            if attempt > 1 {
+                std::thread::sleep(Duration::from_secs(3));
+            }
+            let pid = self.start_termpaper(app)?;
+            if self.link.wait_ready("main", runner::READY_WAIT) {
+                return Ok(json!({ "pid": pid, "tries": attempt }));
+            }
+            self.event("termpaper.not-ready", json!({ "pid": pid, "try": attempt }));
+            tries.push(pid.to_string());
         }
+        Err(format!(
+            "Termpaper started twice (pids {}), and its main window's page was ready neither time",
+            tries.join(", ")
+        ))
     }
 
     fn wait_ready(&self, label: &str, timeout: Duration) -> bool {
