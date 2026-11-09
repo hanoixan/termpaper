@@ -143,7 +143,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 18] = [
+    const PAGE_METHODS: [&str; 19] = [
         "ui.state",
         "ui.query",
         "ui.waitFor",
@@ -156,6 +156,7 @@ mod live {
         "pane.send",
         "pane.run",
         "pane.waitFor",
+        "pane.edgeHandles",
         "tab.new",
         "tab.close",
         "tab.select",

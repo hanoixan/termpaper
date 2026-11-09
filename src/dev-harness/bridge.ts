@@ -5,7 +5,8 @@
  *
  * src-tauri/src/dev_harness.rs sends this window's page the harness's requests for what only the page
  * knows (REQUEST_EVENT): its tabs and panes, a pane's text, input to a pane's shell, new tabs and
- * windows, the settings, and what the page shows (its elements by selector, and a click on one). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
+ * windows, the settings, what the page shows (its elements by selector, and a click on one), and a pane's
+ * edge handles (pane.edgeHandles). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
  */
@@ -18,6 +19,7 @@ import { sendInput } from '../input-progress';
 import { listShells } from '../shell-picker';
 import { getSettings, updateSetting, type Settings } from '../settings';
 import { log } from '../log';
+import { DWELL_MS, edgeBox } from '../edge-split';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -220,6 +222,74 @@ function screen(leaf: ViewLeaf) {
   return { rows, cursor: [b.cursorX, b.cursorY] };
 }
 
+/** How long a handle's fade takes at most (panes.css .edge-pull), and a margin. */
+const FADE_MS = 400;
+
+/** A mouse move at (x, y), to what is there, as edge-split.ts hears it. */
+function moveTo(x: number, y: number) {
+  const target = document.elementFromPoint(x, y) ?? document.body;
+  target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: 0 }));
+}
+
+const round = (n: number) => Math.round(n * 10) / 10;
+
+/**
+ * A pane's top and right edge handles (edge-split.ts), shown by moves of the page's own: where each is
+ * drawn against the pane's bar and its scroll bar, and its opacity with the mouse beyond it (over the bar,
+ * over the scroll bar), over it, and inside the pane past it. A pane with no bar or no scroll bar shown
+ * says so for that edge (`bar`/`scrollBar` false), and its handle is measured from the pane's edge.
+ */
+async function edgeHandles(leaf: ViewLeaf) {
+  const pane = leaf.container;
+  const r = pane.getBoundingClientRect();
+  const middle = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  const shown = (edge: string) => pane.querySelector<HTMLElement>(`.edge-pull.${edge}.edge-pull-shown`);
+  const opacity = async (x: number, y: number, edge: string) => {
+    moveTo(x, y);
+    await new Promise((done) => setTimeout(done, FADE_MS));
+    const h = shown(edge);
+    return h ? round(Number(getComputedStyle(h).opacity)) : 0;
+  };
+  const measure = async (edge: 'top' | 'right', near: { x: number; y: number }, gap: { x: number; y: number } | null, inside: { x: number; y: number }) => {
+    moveTo(middle.x, middle.y);
+    await new Promise((done) => setTimeout(done, FADE_MS));
+    moveTo(near.x, near.y);
+    const h = await until(() => shown(edge), `the ${edge} edge handle`, DWELL_MS + 3000, 10);
+    const at = h.getBoundingClientRect();
+    const over = await opacity(near.x, near.y, edge);
+    const beyond = gap ? await opacity(gap.x, gap.y, edge) : null;
+    // Back over the handle, then into the pane past it.
+    await opacity(near.x, near.y, edge);
+    const past = await opacity(inside.x, inside.y, edge);
+    return { at: { left: round(at.left), top: round(at.top), right: round(at.right), bottom: round(at.bottom) }, over, beyond, past };
+  };
+  const box = edgeBox(pane);
+  const header = pane.querySelector<HTMLElement>(':scope > .pane-header');
+  const h = header && header.getClientRects().length > 0 ? header.getBoundingClientRect() : null;
+  const bar = !!h && h.height > 0 && getComputedStyle(header!).position !== 'absolute';
+  const scroll = pane.querySelector<HTMLElement>('.pane-scroll-bar');
+  const s = scroll && scroll.getClientRects().length > 0 ? scroll.getBoundingClientRect() : null;
+  const x = r.left + r.width / 3;
+  const top = await measure('top', { x, y: box.top + 2 }, bar ? { x, y: h!.top + h!.height / 2 } : null, { x, y: box.top + 20 });
+  const y = s ? s.top + s.height / 2 : middle.y;
+  const right = await measure('right', { x: box.right - 2, y }, s ? { x: s.left + s.width / 2, y } : null, { x: box.right - 20, y });
+  moveTo(middle.x, middle.y);
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.6;
+  return {
+    pane: { top: round(r.top), right: round(r.right) },
+    bar: bar ? { bottom: round(h!.bottom) } : false,
+    scrollBar: s ? { left: round(s.left) } : false,
+    top,
+    right,
+    // The verdicts the check list asks for.
+    topAtBar: near(top.at.top, bar ? h!.bottom : r.top),
+    rightAtScrollBar: near(right.at.right, s ? s.left : r.right),
+    width: near(top.at.bottom - top.at.top, 6) && near(right.at.right - right.at.left, 6),
+    opacities: top.over === 1 && right.over === 1 && top.past === 0 && right.past === 0
+      && (top.beyond === null || top.beyond === 0.5) && (right.beyond === null || right.beyond === 0.5),
+  };
+}
+
 const encoder = new TextEncoder();
 
 async function send(tabs: Tabs, params: Params, text: string, out: Outside) {
@@ -281,6 +351,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       const found = await until(() => text().match(re), `/${re.source}/ in the pane`, ms);
       return { match: found[0], groups: found.slice(1) };
     }
+    case 'pane.edgeHandles':
+      return edgeHandles(leafOf(tabs, params));
     case 'tab.new': {
       const shell = typeof params.shell === 'string' ? params.shell : null;
       await tabs.createTab(shell, shell ?? 'Terminal');

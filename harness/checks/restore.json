@@ -498,6 +498,25 @@
       "shots": { "windows": "all" }
     },
     {
+      "id": "edge-handles",
+      "title": "A pane's edge handles: just below the pane bar and at the scroll bar, at half over them",
+      "text": "In a new tab with a screenful of lines (so the scroll bar shows), the harness moves the page's own mouse near the top and right edges of the pane, waits for each handle, and reads where it is drawn and its opacity with the mouse over the pane bar or the scroll bar, over the handle, and inside the pane past it.",
+      "kind": "auto",
+      "run": [
+        { "method": "tab.new", "expect": "\"tabs\":\\d+" },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.run", "params": { "command": "1..200 | % { \"edge-line $_\" }" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "seq 200 | sed 's/^/edge-line /'" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^edge-line 200\\s*$", "timeoutMs": 15000 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "pane.edgeHandles", "expect": "\"opacities\":true.*\"rightAtScrollBar\":true.*\"topAtBar\":true,\"width\":true" },
+        { "method": "tab.close" }
+      ],
+      "verify": "The top handle's top at the pane bar's bottom, the right handle's right at the scroll bar's left, both 6 px, at full opacity over themselves, half over the bar and the scroll bar, gone inside the pane.",
+      "record": ["state"]
+    },
+    {
       "id": "look-windows-title-bar",
       "title": "The title row with the tabs: the same as a normal Windows title bar (it doesn't change colour on focus)",
       "text": "Termpaper's System frame on Windows has the tabs in the title row with Windows' own buttons. Put Termpaper beside Notepad or File Explorer, click each in turn, and compare the title rows, active and inactive: a normal Windows title bar keeps its colour on focus.",
