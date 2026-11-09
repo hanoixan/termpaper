@@ -7,7 +7,9 @@
  * text: columns [X * W, (X + 1) * W) and rows [Y * Hd4 + n, (Y + 1) * Hd4 + n), rows counted upward from
  * the screen's bottom row (0), where n is the pane's row counter (the lines it has scrolled up, modulo
  * Hd4): rows from H up are the scrollback lines just above the screen, none where there are none. A dot
- * is on when the sum of the character codes of the non-whitespace characters in its rectangle is odd.
+ * with non-whitespace characters in its rectangle is on when the sum of their character codes, plus its
+ * X and Y, plus the pane's flipflop, is odd; a dot with none is off, so an empty screen shows U+2800. The
+ * flipflop (0 or 1) turns over each time the row counter wraps from Hd4 - 1 to 0.
  * The pattern is drawn in the terminal's text colour, yellow where any of those characters is drawn in
  * ANSI yellow, red where any is in ANSI red (red before yellow).
  *
@@ -69,17 +71,18 @@ const RED = new Set([1, 9]);
 const YELLOW = new Set([3, 11]);
 
 /**
- * The glyph for the screen `src` holds, its row counter at `counter` (any count of lines scrolled:
- * taken modulo Hd4 here).
+ * The glyph for the screen `src` holds, its row counter at `counter` (taken modulo Hd4 here) and its
+ * flipflop at `flipflop` (0 or 1).
  * @internal Exported for its tests.
  */
-export function computeGlyph(src: GlyphSource, counter: number): Glyph {
+export function computeGlyph(src: GlyphSource, counter: number, flipflop = 0): Glyph {
   const band = Math.floor(src.rows / 4);
   const half = Math.floor(src.cols / 2);
   if (band <= 0 || half <= 0) return EMPTY_GLYPH;
   const n = ((counter % band) + band) % band;
-  // The parity of each dot's sum, by its X and Y.
+  // The parity of each dot's sum, and whether it has any character, by its X and Y.
   const odd = [0, 0, 0, 0, 0, 0, 0, 0];
+  const any = [0, 0, 0, 0, 0, 0, 0, 0];
   let yellow = false;
   let red = false;
   for (let row = n; row < n + 4 * band; row++) {
@@ -90,6 +93,7 @@ export function computeGlyph(src: GlyphSource, counter: number): Glyph {
       if (code === 0 || isSpace(code)) continue;
       const dot = (col < half ? 0 : 4) + y;
       odd[dot] = (odd[dot] ?? 0) ^ (code & 1);
+      any[dot] = 1;
       if (!red) {
         const p = src.palette(col);
         if (RED.has(p)) red = true;
@@ -99,7 +103,11 @@ export function computeGlyph(src: GlyphSource, counter: number): Glyph {
   }
   let bits = 0;
   for (let x = 0; x < 2; x++) {
-    for (let y = 0; y < 4; y++) if (odd[x * 4 + y]) bits |= DOT_BITS[x]![y]!;
+    // show_dot = sum_of_characters > 0 ? ((sum_of_characters + X + Y + flipflop) & 1) : 0
+    for (let y = 0; y < 4; y++) {
+      const dot = x * 4 + y;
+      if (any[dot] && ((odd[dot] ?? 0) + x + y + (flipflop & 1)) & 1) bits |= DOT_BITS[x]![y]!;
+    }
   }
   return { code: 0x2800 + bits, colour: red ? 'red' : yellow ? 'yellow' : 'text' };
 }
@@ -179,8 +187,13 @@ function tick(): void {
  * goes on. `show` gets each new glyph.
  */
 export class PaneGlyph {
-  /** Lines the buffer scrolled up (new lines at its bottom); a clear or a reset leaves it. */
+  /**
+   * The row counter: lines the buffer scrolled up (new lines at its bottom), modulo Hd4; a clear or a
+   * reset leaves it. The flipflop turns over at each of its wraps from Hd4 - 1 to 0.
+   */
   private counter = 0;
+  /** The counter's wraps: the flipflop is their count's parity. */
+  private wrapped = 0;
   private base = 0;
   private viewport = 0;
   private bufferType = '';
@@ -203,9 +216,30 @@ export class PaneGlyph {
     return this.glyph;
   }
 
-  /** The row counter (for its tests and the scenes). */
+  /** The row counter (for the scenes and the harness). */
   get rowCounter(): number {
     return this.counter;
+  }
+
+  /** The flipflop, 0 or 1. */
+  get flipflop(): number {
+    return this.wrapped & 1;
+  }
+
+  /** How many times the row counter wrapped (for the scenes). */
+  get wraps(): number {
+    return this.wrapped;
+  }
+
+  /** One more line scrolled up: the counter on, wrapping at Hd4 and turning the flipflop over. */
+  private step(): void {
+    const band = Math.floor(this.term.rows / 4);
+    if (band <= 0) return;
+    this.counter = (this.counter % band) + 1;
+    if (this.counter >= band) {
+      this.counter = 0;
+      this.wrapped++;
+    }
   }
 
   private remember(): void {
@@ -224,7 +258,9 @@ export class PaneGlyph {
     const b = this.term.buffer.active;
     if (b.type === this.bufferType) {
       const added = b.baseY - this.base;
-      if (added > 0 || (added === 0 && b.viewportY === this.viewport)) this.counter += Math.max(added, 1);
+      if (added > 0 || (added === 0 && b.viewportY === this.viewport)) {
+        for (let i = Math.max(added, 1); i > 0; i--) this.step();
+      }
     }
     this.remember();
   }
@@ -237,7 +273,7 @@ export class PaneGlyph {
 
   /** Computes the glyph now, and shows it where it changed. */
   compute(): void {
-    const next = computeGlyph(this.source, this.counter);
+    const next = computeGlyph(this.source, this.counter, this.flipflop);
     if (next.code === this.glyph.code && next.colour === this.glyph.colour) return;
     this.glyph = next;
     this.show(next);

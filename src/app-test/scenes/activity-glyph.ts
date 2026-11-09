@@ -3,11 +3,13 @@
  * (src/activity-glyph.ts).
  *
  * - A program on the alternate screen, cleared, writes one red "a" (code 97: odd) in the screen's bottom
- *   left cell, and waits: the bar's and the tab's glyph is U+2840 (dot 7, the bottom left dot alone), the
+ *   left cell, and waits: the bar's and the tab's glyph is dot 7 alone, the bottom left (97 + 0 + 0 +
+ *   flipflop odd: U+2840 at flipflop 0; at 1, U+2800), the
  *   bar's in the terminal's red, the tab's in the chrome's; it comes a quarter second or so after the
  *   output, at full opacity.
- * - The same in yellow: U+2840 in yellow. With a red character beside it: red.
- * - The row counter counts the lines the buffer scrolls up, and a clear (cls) leaves it as it was.
+ * - The same in yellow, in yellow. With a red character beside it: red.
+ * - The row counter counts the lines scrolled up modulo Hd4, the flipflop turning over at each wrap,
+ *   and a clear (cls) leaves both as they were.
  */
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
@@ -49,11 +51,12 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
     const t0 = performance.now();
     await w.run(0, `python "${file}"`);
     try {
-      const want = String.fromCodePoint(0x2840);
+      // The bottom left dot alone, as (97 + 0 + 0 + flipflop) & 1 has it; the other dots have no characters.
+      const want = String.fromCodePoint(leaf.glyph.flipflop ? 0x2800 : 0x2840);
       await until(() => (bar.textContent === want && bar.style.color === css(theme[colour] ?? '') ? true : null), `the bar's glyph ${want} in ${colour}`, 10000, 20)
         .catch(() => undefined);
       c.note(`${name}: the bar shows U+${(bar.textContent?.codePointAt(0) ?? 0).toString(16)} in ${bar.style.color} after ${Math.round(performance.now() - t0)} ms (opacity ${bar.style.opacity})`);
-      c.ok(bar.textContent === want, `${name}: the bar's glyph is U+${(bar.textContent?.codePointAt(0) ?? 0).toString(16)}, not U+2840`);
+      c.ok(bar.textContent === want, `${name}: the bar's glyph is U+${(bar.textContent?.codePointAt(0) ?? 0).toString(16)}, not U+${want.codePointAt(0)!.toString(16)}`);
       c.ok(bar.style.color === css(theme[colour] ?? ''), `${name}: the bar's glyph is ${bar.style.color}, not the terminal's ${colour} ${theme[colour]}`);
       c.ok(tab().textContent === want, `${name}: the tab's glyph is U+${(tab().textContent?.codePointAt(0) ?? 0).toString(16)}, not the pane's`);
       c.ok(tab().style.color === css(chromeGlyphColours()[colour]), `${name}: the tab's glyph is ${tab().style.color}, not the chrome's ${colour}`);
@@ -64,7 +67,7 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
     }
   };
 
-  await c.step('one red character in the bottom left cell: U+2840 in red, on the bar and the tab', async () => {
+  await c.step('one red character in the bottom left cell: its dot alone, in red, on the bar and the tab', async () => {
     await shows('red', '\\x1b[999;1H\\x1b[31ma', 'red');
   });
 
@@ -74,20 +77,26 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
     await shows('both', '\\x1b[999;1H\\x1b[33ma\\x1b[31mb', 'red');
   });
 
-  await c.step('the row counter counts the lines scrolled up, and a clear leaves it', async () => {
-    const before = leaf.glyph.rowCounter;
+  await c.step('the row counter counts the lines scrolled up modulo Hd4, the flipflop turning at each wrap; a clear leaves them', async () => {
+    const g = leaf.glyph;
+    const band = Math.floor(leaf.terminal.rows / 4);
+    const before = { counter: g.rowCounter, wraps: g.wraps };
     const n = leaf.terminal.rows * 2;
     await w.run(0, `for /L %i in (1,1,${n}) do @echo glyph line %i`);
     await w.waitForBuffer(0, new RegExp(`^glyph line ${n}$`, 'm'));
     await w.prompt(0);
-    const after = leaf.glyph.rowCounter;
-    c.note(`the row counter went from ${before} to ${after} for ${n} lines`);
-    // The first lines may fill rows still empty: at least the lines past a screenful scroll.
-    c.ok(after - before >= n - leaf.terminal.rows, `the row counter went up ${after - before} for ${n} lines echoed`);
+    const after = { counter: g.rowCounter, wraps: g.wraps };
+    // The lines scrolled, from the counter and its wraps: the first lines may fill rows still empty, so
+    // at least those past a screenful.
+    const scrolled = (after.wraps - before.wraps) * band + after.counter - before.counter;
+    c.note(`Hd4 ${band}: the row counter went from ${JSON.stringify(before)} to ${JSON.stringify(after)} for ${n} lines (${scrolled} scrolled)`);
+    c.ok(after.counter >= 0 && after.counter < band, `the row counter is ${after.counter}, outside 0..${band - 1}`);
+    c.ok(scrolled >= n - leaf.terminal.rows, `${scrolled} lines counted for ${n} lines echoed`);
+    c.ok(g.flipflop === (after.wraps & 1), `the flipflop is ${g.flipflop} after ${after.wraps} wraps`);
     await w.run(0, 'cls');
     await w.prompt(0);
     await sleep(300);
-    c.ok(leaf.glyph.rowCounter - after <= 2, `cls moved the row counter from ${after} to ${leaf.glyph.rowCounter}`);
+    c.ok(g.rowCounter === after.counter && g.wraps === after.wraps, `cls moved the row counter from ${JSON.stringify(after)} to ${JSON.stringify({ counter: g.rowCounter, wraps: g.wraps })}`);
   });
 
   return c.result();

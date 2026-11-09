@@ -575,7 +575,7 @@
     {
       "id": "activity-glyph",
       "title": "The activity glyph from the screen's text, on the pane bar and the tab",
-      "text": "In a new tab, a command clears the alternate screen, writes one red \"a\" in its bottom left cell and waits; the harness reads the pane bar's and the tab's glyphs. Then the same in yellow.",
+      "text": "In a new tab, a command clears the alternate screen, writes one red \"a\" in its bottom left cell and waits; the harness reads the pane bar's and the tab's glyphs. Then the same in yellow. Only the bottom left dot has a character: it shows where 97 + X + Y + flipflop is odd.",
       "kind": "auto",
       "run": [
         { "method": "ui.key", "params": { "key": "Escape" } },
@@ -587,16 +587,16 @@
         { "method": "pane.run", "params": { "command": "printf '\\033[?1049h\\033[2J\\033[999;1H\\033[31ma\\033[0m'; sleep 6; printf '\\033[?1049l'" }, "platforms": ["linux", "macos"] },
         { "method": "harness.wait", "params": { "ms": 2000 } },
         { "method": "harness.shot" },
-        { "method": "pane.glyph", "expect": "\"pane\":\\{\"code\":10304,\"colour\":\"red\"\\}.*\"tab\":\\{\"code\":10304,\"colour\":\"red\"\\}" },
+        { "method": "pane.glyph", "expect": "\"flipflop\":0,\"pane\":\\{\"code\":10304,\"colour\":\"red\"\\},\"rowCounter\":\\d+,\"tab\":\\{\"code\":10304,\"colour\":\"red\"\\}|\"flipflop\":1,\"pane\":\\{\"code\":10240,\"colour\":\"red\"\\},\"rowCounter\":\\d+,\"tab\":\\{\"code\":10240,\"colour\":\"red\"\\}" },
         { "method": "harness.wait", "params": { "ms": 6000 } },
         { "method": "pane.run", "params": { "command": "$e=[char]27; Write-Host -NoNewline \"$e[?1049h$e[2J$e[999;1H$e[33ma$e[0m\"; Start-Sleep 6; Write-Host -NoNewline \"$e[?1049l\"" }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "command": "printf '\\033[?1049h\\033[2J\\033[999;1H\\033[33ma\\033[0m'; sleep 6; printf '\\033[?1049l'" }, "platforms": ["linux", "macos"] },
         { "method": "harness.wait", "params": { "ms": 2000 } },
-        { "method": "pane.glyph", "expect": "\"pane\":\\{\"code\":10304,\"colour\":\"yellow\"\\}.*\"tab\":\\{\"code\":10304,\"colour\":\"yellow\"\\}" },
+        { "method": "pane.glyph", "expect": "\"flipflop\":0,\"pane\":\\{\"code\":10304,\"colour\":\"yellow\"\\},\"rowCounter\":\\d+,\"tab\":\\{\"code\":10304,\"colour\":\"yellow\"\\}|\"flipflop\":1,\"pane\":\\{\"code\":10240,\"colour\":\"yellow\"\\},\"rowCounter\":\\d+,\"tab\":\\{\"code\":10240,\"colour\":\"yellow\"\\}" },
         { "method": "harness.wait", "params": { "ms": 6000 } },
         { "method": "tab.close" }
       ],
-      "verify": "Both glyphs ⡀ (U+2840, the bottom left dot alone): red, then yellow; the bar's in the terminal's colours, the tab's in the title bar's.",
+      "verify": "Both glyphs the bottom left dot alone (U+2840; U+2800 at flipflop 1): red, then yellow; the bar's in the terminal's colours, the tab's in the title bar's.",
       "shots": { "windows": "main" }
     },
     {

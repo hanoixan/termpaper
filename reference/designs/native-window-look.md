@@ -538,7 +538,9 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
 18. **The activity glyph from the screen (2026-11-09, the user's design; `src/activity-glyph.ts`).** It
     replaces the XOR of output bytes on pane bars and tabs, on every platform. The user's words and answers
     are in `tmp-reports/activity-glyph.md`. A 2 x 4 braille grid, each dot a rectangle of the screen's
-    text, lit when the sum of its non-whitespace character codes is odd. The rulings for the gaps, as built:
+    text, lit when `sum > 0 ? ((sum + X + Y + flipflop) & 1) : 0`, the sum being of its non-whitespace
+    character codes (the user's change and correction during the work): a dot with no characters is off,
+    so an empty screen shows U+2800. The rulings for the gaps, as built:
     - **W** is the column count / 2, truncated: the two dot columns split the screen, and an odd last
       column is in neither. **Hd4** is the row count / 4, truncated.
     - **Rows:** row 0 is the bottom row of the viewport as shown, on the active buffer (the alternate
@@ -550,6 +552,8 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       screen), taken modulo Hd4. A user's scroll of the view and a clear or reset count nothing. One case is
       missed: with the scrollback full and the view scrolled back, xterm moves the view up a line for a new
       line, which reads as a user's scroll.
+    - **flipflop:** per pane, starting at 0, and turned over each time the row counter wraps from Hd4 - 1
+      to 0. With Hd4 = 0 the glyph is U+2800.
     - **Tick:** a pane computes again a quarter second after output reaches its screen (onWriteParsed),
       then each quarter second while output goes on; nothing while it is idle. Hidden panes and background
       tabs compute too.

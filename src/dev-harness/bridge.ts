@@ -425,7 +425,7 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
 
 /**
  * A pane's activity glyph on its bar and its tab's (activity-glyph.ts): each one's code point and colour
- * ("text", "yellow" or "red", by the colours it is drawn in), and the pane's row counter.
+ * ("text", "yellow" or "red", by the colours it is drawn in), and the pane's row counter and flipflop.
  */
 function paneGlyph(tabs: Tabs, leaf: ViewLeaf) {
   const kind = (el: HTMLElement | null, colours: Record<string, string>) => {
@@ -446,6 +446,7 @@ function paneGlyph(tabs: Tabs, leaf: ViewLeaf) {
     pane: { code: header.textContent?.codePointAt(0) ?? 0, colour: kind(header, { text: t.foreground ?? '', yellow: t.yellow ?? '', red: t.red ?? '' }) },
     tab: { code: tabEl?.textContent?.codePointAt(0) ?? 0, colour: kind(tabEl, chromeGlyphColours()) },
     rowCounter: leaf.glyph.rowCounter,
+    flipflop: leaf.glyph.flipflop,
   };
 }
 
