@@ -507,6 +507,13 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       preference forced on Windows); the strip takes the system's colour, and Window chrome colour is
       greyed out there.
 
+15. **macOS: the plain titled window, its page below the title bar (2026-11-09, by the user).** The System frame
+    window stays a plain titled one, like Terminal's and TextEdit's (28 pt title bar, no toolbar). The user's
+    run logged "full-size content true": Tauri's default title bar style (`Visible`) sets
+    NSWindowStyleMaskFullSizeContentView, which lays the page under the title bar. `frame.rs` clears it for
+    the System frame before the window shows, keeping what has the keyboard; Termpaper's frame is unchanged.
+    The title bar line in the log says which it is, two seconds after the window shows.
+
 ## Spike results (2026-11-06)
 
 The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:

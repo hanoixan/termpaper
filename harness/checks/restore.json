@@ -508,8 +508,8 @@
     },
     {
       "id": "look-mac-traffic-lights",
-      "title": "macOS's own title bar and traffic lights: the same as other apps'",
-      "text": "Termpaper's System frame is macOS's standard title bar with the tab strip below it. Put Termpaper beside another app's standard window (TextEdit, Terminal) and compare the title bar and its traffic lights: height, size, place.",
+      "title": "macOS's own title bar: like Terminal's and TextEdit's",
+      "text": "Termpaper's System frame is macOS's plain title bar, with the tab strip below it and nothing of the page under it. Put Termpaper beside Terminal or TextEdit and compare the title bar and its traffic lights: height, size, place.",
       "kind": "manual",
       "platforms": ["macos"],
       "answer": { "type": "choice", "options": ["The same as other apps'", "Different (say how in the note)"] },

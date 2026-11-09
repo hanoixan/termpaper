@@ -241,7 +241,15 @@ fn after_build(window: &tauri::Window) {
         }
     }
     #[cfg(target_os = "macos")]
-    mac::log_when_shown(window);
+    {
+        if objc2::MainThreadMarker::new().is_some() {
+            mac::content_below_title_bar(window);
+        } else {
+            let built = window.clone();
+            let _ = window.run_on_main_thread(move || mac::content_below_title_bar(&built));
+        }
+        mac::log_when_shown(window);
+    }
     #[cfg(target_os = "linux")]
     {
         let focus = takes_focus(window.label());
@@ -928,6 +936,29 @@ mod mac {
     /// The window's title bar is macOS's own, as any titled window has it: logged as it is made, and
     /// again two seconds after its first move, resize or focus change, on the main thread (a run's log
     /// then says what was shown: nothing else can see the window).
+    /// The page entirely below the title bar, as a plain titled window has it (Terminal's, TextEdit's):
+    /// Tauri's default title bar style (`Visible`) sets NSWindowStyleMaskFullSizeContentView, which puts
+    /// the content under the title bar. Cleared here, keeping what has the keyboard (a new style mask can
+    /// take it, as tao says). On the main thread, before the window is shown.
+    pub fn content_below_title_bar(window: &tauri::Window) {
+        const FULL_SIZE_CONTENT_VIEW: usize = 1 << 15;
+        let Ok(w) = window.ns_window() else {
+            return;
+        };
+        let w = w as *mut AnyObject;
+        unsafe {
+            let mask: usize = msg_send![w, styleMask];
+            if mask & FULL_SIZE_CONTENT_VIEW == 0 {
+                return;
+            }
+            let keyboard: *mut AnyObject = msg_send![w, firstResponder];
+            let _: () = msg_send![w, setStyleMask: mask & !FULL_SIZE_CONTENT_VIEW];
+            if !keyboard.is_null() {
+                let _: objc2::runtime::Bool = msg_send![w, makeFirstResponder: keyboard];
+            }
+        }
+    }
+
     pub fn log_when_shown(window: &tauri::Window) {
         let label = window.label();
         match window.ns_window() {
