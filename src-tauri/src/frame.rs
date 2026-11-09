@@ -486,9 +486,15 @@ mod windows {
     /// The subclass's id: one per window.
     const SUBCLASS_ID: usize = 0x7470_6672;
 
-    /// The strip's height in physical px at `dpi`, which the frame is extended by.
-    fn strip(dpi: u32) -> i32 {
-        (super::STRIP_HEIGHT * f64::from(dpi) / 96.0).round() as i32
+    /// The strip's height in physical px, which the frame is extended by: twice the middle of DWM's
+    /// buttons, so the tabs from the window's top have their middle at the buttons' middle (hand check 3);
+    /// STRIP_HEIGHT where DWM gives no buttons or implausibly small ones.
+    fn strip(hwnd: isize) -> i32 {
+        let scale = f64::from(dpi(hwnd)) / 96.0;
+        buttons(hwnd)
+            .map(|b| b.top + b.bottom)
+            .filter(|h| f64::from(*h) >= 28.0 * scale)
+            .unwrap_or_else(|| (super::STRIP_HEIGHT * scale).round() as i32)
     }
 
     /// The resizing border's thickness at `dpi`: the frame and its padding, as DefWindowProc's sides.
@@ -667,7 +673,7 @@ mod windows {
         let margins = Margins {
             left: 0,
             right: 0,
-            top: strip(dpi(hwnd)),
+            top: strip(hwnd),
             bottom: 0,
         };
         unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
@@ -856,16 +862,10 @@ mod windows {
         // The region follows the window; asked after a resize, it is right for this size too.
         cut_webview(hwnd, None);
         let scale = f64::from(dpi(hwnd)) / 96.0;
-        let bounds = buttons(hwnd);
-        let right = bounds.map_or(0, |b| client(hwnd).right - b.left);
-        // The tabs from the window's top, their middle at DWM's buttons' middle (hand check 3): the strip
-        // is as tall as twice the buttons' middle. The top band still resizes over the tabs' top.
-        let strip = bounds
-            .map(|b| f64::from(b.top + b.bottom) / scale)
-            .filter(|h| *h >= 28.0)
-            .unwrap_or(super::STRIP_HEIGHT);
+        let right = buttons(hwnd).map_or(0, |b| client(hwnd).right - b.left);
+        // The top band still resizes over the tabs' top (band_hit).
         Metrics::system(
-            strip,
+            f64::from(strip(hwnd)) / scale,
             0.0,
             f64::from(right.max(0)) / scale,
             f64::from(top_band(hwnd)) / scale,
