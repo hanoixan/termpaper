@@ -27,7 +27,7 @@ interface FrameMetrics {
 }
 
 /** Which part of the top band a press was in: its top left corner, or the edge. */
-export type TopBandPart = 'left' | 'top';
+type TopBandPart = 'left' | 'top';
 
 let topBandPress: ((part: TopBandPart) => void) | null = null;
 
