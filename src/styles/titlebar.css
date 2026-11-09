@@ -1,8 +1,9 @@
 /* The title bar: tabs, the + and [+] buttons and their shell list, the shell picker, tooltips, window buttons, tab drags. */
 
-/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A window button's width, which the settings button's gap matches too. */
+/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A window button's width, which the settings button's gap matches too:
+   40 px, the three buttons 18 px narrower than Windows' own 46 (hand check 4), on every platform alike. */
 #titlebar {
-  --tp-window-button-width: 46px;
+  --tp-window-button-width: 40px;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -110,6 +111,10 @@
 #titlebar-window-sets { margin-right: 2px; }
 /* The settings button sits one window button's width left of the window buttons; the gap drags the window. */
 #titlebar-settings-gap { flex: none; width: var(--tp-window-button-width); height: 100%; }
+/* macOS and Linux in the system's frame: no window buttons of Termpaper's to keep the gear from, so only a
+   small margin at the strip's right (hand check 4). On Windows the gap stays: it keeps the gear from DWM's
+   buttons and drags the window. */
+html.tp-frame-macos #titlebar-settings-gap, html.tp-frame-linux #titlebar-settings-gap { width: 4px; }
 
 #titlebar-new-dropdown {
   display: none;
@@ -218,9 +223,9 @@
 html.tp-frame-system #titlebar-controls { display: none; }
 html.tp-frame-system #titlebar { box-sizing: border-box; padding-left: var(--tp-frame-left, 0px); padding-right: var(--tp-frame-right, 0px); }
 /*
- * Windows: DWM's frame (its colour, or Mica) behind the strip and its tabs, the active tab Termpaper's; the
- * tabs below the resize band at the top; the empty space a real caption (the strip's own, its padding under
- * DWM's buttons included; what it holds is the page's, the spacer and the settings gap aside).
+ * Windows: the strip in the title row's colour (or Mica), the active tab Termpaper's; the tabs from the
+ * window's top, under the page's resize band; the empty space a real caption (the strip's own, its padding
+ * under DWM's buttons included; what it holds is the page's, the spacer and the settings gap aside).
  */
 /* The title row is one colour, the theme's title bar's, active or not (DWM's caption under the buttons is
    given the same, frame.rs); with Mica, Mica shows through it. The tabs from the window's top: the band
