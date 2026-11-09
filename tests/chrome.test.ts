@@ -53,8 +53,8 @@ describe('the chrome\'s palette', () => {
     // The focus ring and the activity glyph, which are not text: WCAG's 3:1.
     for (const back of ['bar', 'tab'] as const) expect(ratio(p.focus, p[back])).toBeGreaterThanOrEqual(3);
     for (const back of ['tab', 'tabActive'] as const) {
-      expect(ratio(p.activityBright, p[back])).toBeGreaterThanOrEqual(3);
-      expect(ratio(p.activityIdle, p[back])).toBeGreaterThanOrEqual(3);
+      expect(ratio(p.activityYellow, p[back])).toBeGreaterThanOrEqual(3);
+      expect(ratio(p.activityRed, p[back])).toBeGreaterThanOrEqual(3);
     }
   });
 

@@ -58,7 +58,7 @@ describe('a pane\'s shell switched or restarted', () => {
     document.body.appendChild(root);
     const callbacks: SplitViewCallbacks = {
       onLeafCreated: (leaf) => created.push(leaf), onLeafRemoved: (leaf) => removed.push(leaf), onLeafTitleChanged: () => {},
-      onFocusedLeafChanged: () => {}, onLeafActivity: () => {}, onLeafBell: () => {}, onLeafHeld: () => {}, onLeafExit: () => {},
+      onFocusedLeafChanged: () => {}, onLeafActivity: () => {}, onLeafGlyph: () => {}, onLeafBell: () => {}, onLeafHeld: () => {}, onLeafExit: () => {},
     };
     tree = new SplitViewTree(root, callbacks);
     first = tree.createLeaf('s0', root, SHELL, { paneId: 'pane-1' });

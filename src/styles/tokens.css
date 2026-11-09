@@ -28,8 +28,6 @@
   --tp-shadow-deep: rgba(0, 0, 0, 0.5);
   --tp-dim: rgba(17, 17, 27, 0.6);
   /* Activity glyphs: just now, and faded (pane-header.ts, tab-manager.ts) */
-  --tp-activity-bright: rgb(255, 255, 127);
-  --tp-activity-idle: rgb(127, 127, 150);
   /* Over pages: a content item's buttons, the outline of a pane whose page has the keyboard, the speaker icon */
   --tp-content-button: rgba(30, 30, 46, 0.7);
   --tp-content-button-border: rgba(205, 214, 244, 0.2);

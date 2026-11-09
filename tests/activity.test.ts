@@ -1,27 +1,20 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'fs';
-import { resolve } from 'path';
-import { ACTIVITY_FALLBACK, activityColour, parseRgb } from '../src/activity';
+import { ACTIVITY_IDLE_OPACITY, activityOpacity } from '../src/activity';
 
-const tokens = readFileSync(resolve(__dirname, '../src/styles/tokens.css'), 'utf8');
-const token = (name: string) => parseRgb(tokens.match(new RegExp(`--tp-${name}:\\s*([^;]+);`))?.[1] ?? '');
-
-describe('a tab\'s activity glyph', () => {
-  it('has the palette\'s colours where the styles are not loaded', () => {
-    expect(ACTIVITY_FALLBACK.bright).toEqual(token('activity-bright'));
-    expect(ACTIVITY_FALLBACK.idle).toEqual(token('activity-idle'));
-  });
-
-  it('fades from bright to idle over 30 s, as it always did', () => {
-    const old = (elapsed: number) => {
-      const t = Math.min(elapsed / 30000, 1);
-      return `rgb(${Math.round(255 - 128 * t)},${Math.round(255 - 128 * t)},${Math.round(127 + 23 * t)})`;
-    };
-    for (const ms of [0, 1, 999, 7500, 15000, 22222, 29999, 30000, 45000]) {
-      expect(activityColour(ms, ACTIVITY_FALLBACK).colour).toBe(old(ms));
+describe('the activity glyph\'s fade', () => {
+  it('is of its opacity, from full to the idle level over 30 s', () => {
+    expect(activityOpacity(0)).toEqual({ opacity: 1, fading: true });
+    expect(activityOpacity(15000).opacity).toBeCloseTo((1 + ACTIVITY_IDLE_OPACITY) / 2, 1);
+    expect(activityOpacity(29999).fading).toBe(true);
+    expect(activityOpacity(30000)).toEqual({ opacity: ACTIVITY_IDLE_OPACITY, fading: false });
+    expect(activityOpacity(45000)).toEqual({ opacity: ACTIVITY_IDLE_OPACITY, fading: false });
+    // Never brighter than full, never dimmer than idle, and down all the way.
+    let last = 1;
+    for (let ms = 0; ms <= 30000; ms += 250) {
+      const { opacity } = activityOpacity(ms);
+      expect(opacity).toBeLessThanOrEqual(last);
+      last = opacity;
     }
-    expect(activityColour(29999, ACTIVITY_FALLBACK).fading).toBe(true);
-    expect(activityColour(30000, ACTIVITY_FALLBACK).fading).toBe(false);
   });
 });

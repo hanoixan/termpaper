@@ -535,6 +535,40 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       no spacing of its own to match (every platform used Windows' 46 px).
     - macOS's small traffic lights are accepted for v1.0 (the 14.4 SDK, decision 16).
 
+18. **The activity glyph from the screen (2026-11-09, the user's design; `src/activity-glyph.ts`).** It
+    replaces the XOR of output bytes on pane bars and tabs, on every platform. The user's words and answers
+    are in `tmp-reports/activity-glyph.md`. A 2 x 4 braille grid, each dot a rectangle of the screen's
+    text, lit when the sum of its non-whitespace character codes is odd. The rulings for the gaps, as built:
+    - **W** is the column count / 2, truncated: the two dot columns split the screen, and an odd last
+      column is in neither. **Hd4** is the row count / 4, truncated.
+    - **Rows:** row 0 is the bottom row of the viewport as shown, on the active buffer (the alternate
+      screen while a full-screen program runs), counting upward. A rectangle's rows are [Bottom, Top).
+      Rows at H and above are the buffer's lines just above the viewport, or nothing where there are none.
+      Where H is not a multiple of 4, the top H mod 4 rows are in no rectangle at row counter 0.
+    - **row_counter:** per pane, plus one for each line the buffer scrolls up (xterm's onScroll when the
+      base moves down, or when neither the base nor the view moves: a full scrollback, or the alternate
+      screen), taken modulo Hd4. A user's scroll of the view and a clear or reset count nothing. One case is
+      missed: with the scrollback full and the view scrolled back, xterm moves the view up a line for a new
+      line, which reads as a user's scroll.
+    - **Tick:** a pane computes again a quarter second after output reaches its screen (onWriteParsed),
+      then each quarter second while output goes on; nothing while it is idle. Hidden panes and background
+      tabs compute too.
+    - **Fade:** the opacity, from 1 to 0.55 over 30 s, restarting on output. The colour is the meaning.
+    - **Colours:** on the pane bar, the terminal's default foreground, its yellow and its red (the theme
+      with the colour overrides). Yellow is any non-whitespace character in the grid's area in palette 3
+      or 11, red in 1 or 9. Red wins. 256-colour and true-colour cells don't count, and only foregrounds do.
+    - **Non-whitespace** is not empty and not Unicode White_Space. A wide character counts once, in its
+      first cell. The character code is the cell's first code point: xterm's getCode for a single code
+      point; the cell's text when the code is a surrogate, a combining mark, a variation selector or a ZWJ
+      (what xterm keeps combined), so no string is made for an ordinary cell.
+    - **Small panes:** Hd4 or W of 0 gives U+2800.
+    - **Bits:** (0,3)=dot 1, (0,2)=dot 2, (0,1)=dot 3, (1,3)=dot 4, (1,2)=dot 5, (1,1)=dot 6, (0,0)=dot 7,
+      (1,0)=dot 8.
+    - **The tab** shows the glyph of the pane that last got output. A ruling changed in the code: on a tab
+      the colours are the title bar's own, not the terminal's. "Text" is the tab's text colour, and yellow
+      and red are ANSI's moved until they read at 3:1 on a tab and on the active tab (chrome.ts). The
+      terminal's white would vanish on a light title bar (Windows' light theme, GTK's).
+
 ## Spike results (2026-11-06)
 
 The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:

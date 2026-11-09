@@ -37,8 +37,9 @@ const FALLBACK = '#202020';
 
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
-/** The activity glyph's bright colour, as the palette has it (--tp-activity-bright). */
-const ACTIVITY_BRIGHT: Rgb = [255, 255, 127];
+/** The activity glyph's yellow and red (activity-glyph.ts): ANSI's, as the default theme has them. */
+const ANSI_YELLOW: Rgb = [0xcd, 0xcd, 0x00];
+const ANSI_RED: Rgb = [0xcd, 0x00, 0x00];
 
 /**
  * `#rrggbb` as numbers, or null. Six digits only: a colour picker shows no other.
@@ -123,9 +124,9 @@ export interface ChromePalette {
   textHover: string;
   /** The ring of a tab or button with the keyboard (tab focus mode). */
   focus: string;
-  /** A tab's activity glyph, just after output and faded (activity.ts). */
-  activityBright: string;
-  activityIdle: string;
+  /** A tab's activity glyph in yellow and in red (activity-glyph.ts; in the text colour it is `text`). */
+  activityYellow: string;
+  activityRed: string;
 }
 
 /**
@@ -155,9 +156,9 @@ export function chromePalette(colour: string, active = true): ChromePalette {
   const textDim = reading(bar, strong, MIN_TEXT_CONTRAST, [bar, tab]);
   const textHover = reading(mix(textDim, text, 0.5), strong, MIN_TEXT_CONTRAST, [tabHover]);
   const focus = reading(bar, strong, MIN_MARK_CONTRAST, [bar, tab, tabActive]);
-  const activityBright = reading(ACTIVITY_BRIGHT, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
-  // A tab's text colour, but on the active tab too.
-  const activityIdle = reading(textDim, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
+  // The glyph's yellow and red, as near ANSI's as reads on a tab and on the active tab.
+  const activityYellow = reading(ANSI_YELLOW, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
+  const activityRed = reading(ANSI_RED, strong, MIN_MARK_CONTRAST, [tab, tabActive]);
   // An inactive window's text and icons, dimmed toward the bar: a tab's title still at MIN_TEXT_CONTRAST,
   // the icons (and the other tabs' titles, which share their colour) at MIN_MARK_CONTRAST.
   const dim = (c: Rgb, least: number, on: Rgb[]) => (active ? c : reading(mix(c, bar, INACTIVE_DIM), c, least, on));
@@ -165,7 +166,7 @@ export function chromePalette(colour: string, active = true): ChromePalette {
     bar: toHex(bar), tab: toHex(tab), tabActive: toHex(tabActive), tabHover: toHex(tabHover), buttonHover: toHex(buttonHover),
     text: toHex(dim(text, MIN_TEXT_CONTRAST, [tabActive, tabHover, buttonHover, bar])), textDim: toHex(dim(textDim, MIN_MARK_CONTRAST, [bar, tab])),
     textHover: toHex(dim(textHover, MIN_TEXT_CONTRAST, [tabHover])), focus: toHex(focus),
-    activityBright: toHex(activityBright), activityIdle: toHex(activityIdle),
+    activityYellow: toHex(activityYellow), activityRed: toHex(activityRed),
   };
 }
 
@@ -250,8 +251,8 @@ let current: ChromePalette = chromePalette(FALLBACK);
 const TOKENS: Record<keyof ChromePalette, string> = {
   bar: '--tp-chrome-bar', tab: '--tp-chrome-tab', tabActive: '--tp-chrome-tab-active', tabHover: '--tp-chrome-tab-hover',
   buttonHover: '--tp-chrome-button-hover', text: '--tp-chrome-text', textDim: '--tp-chrome-text-dim',
-  textHover: '--tp-chrome-text-hover', focus: '--tp-chrome-focus', activityBright: '--tp-chrome-activity-bright',
-  activityIdle: '--tp-chrome-activity-idle',
+  textHover: '--tp-chrome-text-hover', focus: '--tp-chrome-focus', activityYellow: '--tp-chrome-activity-yellow',
+  activityRed: '--tp-chrome-activity-red',
 };
 
 /** Colour the chrome as `settings` have it: the `--tp-chrome-*` tokens, on the document's root. */
@@ -260,9 +261,9 @@ export function applyChrome(settings: Pick<Settings, 'windowChromeColor'>, root:
   for (const [key, token] of Object.entries(TOKENS) as [keyof ChromePalette, string][]) root.style.setProperty(token, current[key]);
 }
 
-/** The activity glyph's two colours on the tabs, as activity.ts takes them. */
-export function chromeActivityColours(): { bright: Rgb; idle: Rgb } {
-  return { bright: parseHex(current.activityBright)!, idle: parseHex(current.activityIdle)! };
+/** The activity glyph's colours on the tabs (activity-glyph.ts): the tabs' text colour, yellow and red. */
+export function chromeGlyphColours(): { text: string; yellow: string; red: string } {
+  return { text: current.text, yellow: current.activityYellow, red: current.activityRed };
 }
 
 /** The desktop's corner radius, which the page rounds the window by (Linux; 0 elsewhere), in CSS px. */

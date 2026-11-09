@@ -30,6 +30,7 @@ import { consentCarried, consentHeldCarried, tabOntoOverlap, tabOntoWindow, tear
 import { uiSnapshots } from './scenes/snapshots';
 import { consentHeldAllow, consentHeldBanner, consentHeldDeny, consentHeldFlood } from './scenes/consent';
 import { edgeSplit } from './scenes/edge-split';
+import { activityGlyph } from './scenes/activity-glyph';
 import { scrollBar } from './scenes/scroll-bar';
 import { memoryFootprint, splitWheel } from './scenes/split-wheel';
 import { settingsPanel } from './scenes/settings';
@@ -70,6 +71,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'typingDuringFlood', run: typingDuringFlood, timeoutMs: 60000 },
   { name: 'dividerDuringOutput', run: dividerDuringOutput, timeoutMs: 60000 },
   { name: 'edgeSplit', run: edgeSplit, timeoutMs: 120000 },
+  { name: 'activityGlyph', run: activityGlyph, timeoutMs: 90000 },
   { name: 'scrollBar', run: scrollBar, timeoutMs: 60000 },
   { name: 'splitWheel', run: splitWheel, timeoutMs: 120000 },
   { name: 'memoryFootprint', run: memoryFootprint, timeoutMs: 180000 },

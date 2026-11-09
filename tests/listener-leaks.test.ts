@@ -92,7 +92,7 @@ const observing = () => observers.filter((o) => o.observing > 0 && !o.disconnect
 function callbacks(): SplitViewCallbacks {
   return {
     onLeafCreated: () => {}, onLeafRemoved: () => {}, onLeafTitleChanged: () => {}, onFocusedLeafChanged: () => {},
-    onLeafActivity: () => {}, onLeafBell: () => {}, onLeafHeld: () => {}, onLeafExit: () => {},
+    onLeafActivity: () => {}, onLeafGlyph: () => {}, onLeafBell: () => {}, onLeafHeld: () => {}, onLeafExit: () => {},
   };
 }
 

@@ -19,8 +19,9 @@ import { carriedOptions, carryTab, liveSessions, parseTearOff } from './tear-off
 import type { TearOffPayload } from './tear-off';
 import type { PaneSession } from './failed-pane';
 import { TabFocusMode } from './tab-focus-mode';
-import { activityColour } from './activity';
-import { chromeActivityColours } from './chrome';
+import { activityOpacity } from './activity';
+import { EMPTY_GLYPH, type Glyph } from './activity-glyph';
+import { chromeGlyphColours } from './chrome';
 import { log, errorKind, warnWith } from './log';
 import { BELL_ICON } from './icons';
 import { windowSize } from './window-options';
@@ -131,7 +132,9 @@ interface TabSession {
   tabLabel: HTMLSpanElement;
   tabShellLabel: HTMLSpanElement;
   viewTree: SplitViewTree;
-  activityXor: number;
+  /** The pane that last got output: the tab shows its glyph (activity-glyph.ts). */
+  activityLeaf: ViewLeaf | null;
+  glyph: Glyph;
   activityEl: HTMLSpanElement;
   lastActivityTime: number;
   bellEl: HTMLSpanElement;
@@ -413,6 +416,9 @@ export class TabManager {
         });
       },
       onLeafRemoved: (leaf) => {
+        // Its glyph stays on the tab until another pane gets output.
+        const tab = this.tabs.get(tabId);
+        if (tab?.activityLeaf === leaf) tab.activityLeaf = null;
         this.sessionMap.delete(leaf.sessionId);
         this.leafToTabId.delete(leaf.sessionId);
         this.updateTabTitle(tabId);
@@ -423,18 +429,24 @@ export class TabManager {
       onFocusedLeafChanged: () => {
         this.updateTabTitle(tabId);
       },
-      onLeafActivity: (_leaf, data) => {
+      onLeafActivity: (leaf) => {
         const tab = this.tabs.get(tabId);
         if (!tab) return;
-        for (const byte of data) tab.activityXor ^= byte;
-        tab.activityEl.textContent = String.fromCharCode(0x2800 + tab.activityXor);
-        tab.lastActivityTime = performance.now();
-        const bright = activityColour(0, chromeActivityColours()).colour;
-        if (this.activityShown.get(tab.activityEl) !== bright) {
-          this.activityShown.set(tab.activityEl, bright);
-          tab.activityEl.style.color = bright;
+        // The tab's glyph is the glyph of the pane that last got output: this one's, as it is now.
+        if (tab.activityLeaf !== leaf) {
+          tab.activityLeaf = leaf;
+          this.showTabGlyph(tab, leaf.glyph.current);
         }
-        this.startActivityColorLoop();
+        tab.lastActivityTime = performance.now();
+        if (this.activityShown.get(tab.activityEl) !== 1) {
+          this.activityShown.set(tab.activityEl, 1);
+          tab.activityEl.style.opacity = '1';
+        }
+        this.startActivityFade();
+      },
+      onLeafGlyph: (leaf, glyph) => {
+        const tab = this.tabs.get(tabId);
+        if (tab && tab.activityLeaf === leaf) this.showTabGlyph(tab, glyph);
       },
       onLeafHeld: (leaf) => this.routeHeld(leaf.sessionId),
       onLeafExit: (leaf, code) => this.routeExit(leaf.sessionId, code),
@@ -516,7 +528,8 @@ export class TabManager {
       tabElement: tabEl,
       tabLabel,
       viewTree,
-      activityXor: 0,
+      activityLeaf: null,
+      glyph: EMPTY_GLYPH,
       activityEl,
       lastActivityTime: 0,
       bellEl,
@@ -962,15 +975,22 @@ export class TabManager {
     }
   }
 
-  /** Each glyph's colour as last written by the fade. */
-  private activityShown = new WeakMap<HTMLElement, string>();
+  /** Each glyph's opacity as last written by the fade. */
+  private activityShown = new WeakMap<HTMLElement, number>();
+
+  /** A tab's glyph: its pane's (activity-glyph.ts), in the chrome's colours. */
+  private showTabGlyph(tab: TabSession, glyph: Glyph): void {
+    tab.glyph = glyph;
+    tab.activityEl.textContent = String.fromCodePoint(glyph.code);
+    tab.activityEl.style.color = chromeGlyphColours()[glyph.colour];
+  }
 
   /**
-   * Fades the tabs' activity glyphs, ACTIVITY_STEP_MS a step (the fade's colour moves by about one level
-   * of a channel a step), writing a glyph's colour only when it changed: a frame-by-frame loop restyled
-   * the tab bar 60 times a second for the half minute after any output.
+   * Fades the tabs' activity glyphs' opacity, ACTIVITY_STEP_MS a step, writing a glyph's opacity only when
+   * it changed: a frame-by-frame loop restyled the tab bar 60 times a second for the half minute after
+   * any output.
    */
-  private startActivityColorLoop(): void {
+  private startActivityFade(): void {
     if (this.activityAnimating) return;
     this.activityAnimating = true;
     const tick = () => {
@@ -978,10 +998,10 @@ export class TabManager {
       let anyActive = false;
       for (const [, tab] of this.tabs) {
         if (tab.lastActivityTime === 0) continue;
-        const { colour, fading } = activityColour(now - tab.lastActivityTime, chromeActivityColours());
-        if (this.activityShown.get(tab.activityEl) !== colour) {
-          this.activityShown.set(tab.activityEl, colour);
-          tab.activityEl.style.color = colour;
+        const { opacity, fading } = activityOpacity(now - tab.lastActivityTime);
+        if (this.activityShown.get(tab.activityEl) !== opacity) {
+          this.activityShown.set(tab.activityEl, opacity);
+          tab.activityEl.style.opacity = String(opacity);
         }
         if (fading) anyActive = true;
       }
@@ -994,18 +1014,11 @@ export class TabManager {
     setTimeout(tick, ACTIVITY_STEP_MS);
   }
 
-  /**
-   * The tabs' activity glyphs in the chrome's colours now (chrome.ts: they changed), at once: a glyph
-   * done fading keeps its colour until the next output otherwise.
-   */
+  /** The tabs' activity glyphs in the chrome's colours now (chrome.ts: they changed). */
   recolourActivity(): void {
-    const now = performance.now();
+    const colours = chromeGlyphColours();
     for (const [, tab] of this.tabs) {
-      if (tab.lastActivityTime === 0) continue;
-      const { colour } = activityColour(now - tab.lastActivityTime, chromeActivityColours());
-      if (this.activityShown.get(tab.activityEl) === colour) continue;
-      this.activityShown.set(tab.activityEl, colour);
-      tab.activityEl.style.color = colour;
+      if (tab.lastActivityTime !== 0) tab.activityEl.style.color = colours[tab.glyph.colour];
     }
   }
 

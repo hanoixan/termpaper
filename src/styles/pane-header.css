@@ -20,7 +20,7 @@
 }
 .split-view-leaf-focused > .pane-header { color: var(--tp-text); background: var(--tp-base); }
 .pane-header-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pane-header-activity { flex-shrink: 0; color: var(--tp-activity-idle); }
+.pane-header-activity { flex-shrink: 0; }
 /* Too short for text: just a line */
 .pane-header-bare { padding: 0; border-bottom: none; background: var(--tp-surface0); }
 .pane-header-bare > * { display: none; }

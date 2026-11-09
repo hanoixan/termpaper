@@ -7,7 +7,8 @@
  * knows (REQUEST_EVENT): its tabs and panes, a pane's text, input to a pane's shell, new tabs and
  * windows, the settings, what the page shows (its elements by selector, and a click on one), a pane's
  * edge handles (pane.edgeHandles), its background image to its bottom (pane.backgroundFill), its mini
- * split's drag (pane.miniSplitDrag), and the title bar's buttons (titlebar.metrics). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
+ * split's drag (pane.miniSplitDrag), the title bar's buttons (titlebar.metrics), and a pane's and its
+ * tab's activity glyphs (pane.glyph). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
  */
@@ -22,6 +23,7 @@ import { getSettings, updateSetting, type Settings } from '../settings';
 import { log } from '../log';
 import { DWELL_MS, edgeBox } from '../edge-split';
 import { frameNow } from '../frame';
+import { chromeGlyphColours } from '../chrome';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -421,6 +423,32 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
   return result;
 }
 
+/**
+ * A pane's activity glyph on its bar and its tab's (activity-glyph.ts): each one's code point and colour
+ * ("text", "yellow" or "red", by the colours it is drawn in), and the pane's row counter.
+ */
+function paneGlyph(tabs: Tabs, leaf: ViewLeaf) {
+  const kind = (el: HTMLElement | null, colours: Record<string, string>) => {
+    const colour = el?.style.color ?? '';
+    const probe = document.createElement('span');
+    const norm = (c: string) => {
+      probe.style.color = c;
+      return probe.style.color;
+    };
+    return Object.keys(colours).find((k) => norm(colours[k]!) === colour) ?? colour;
+  };
+  const header = leaf.header.activity;
+  const tabEl = tabs.treeOf(tabOf(tabs, {}))?.getAllLeaves().includes(leaf)
+    ? document.querySelector<HTMLElement>('.titlebar-tab.active .tab-activity')
+    : null;
+  const t = leaf.terminal.options.theme ?? {};
+  return {
+    pane: { code: header.textContent?.codePointAt(0) ?? 0, colour: kind(header, { text: t.foreground ?? '', yellow: t.yellow ?? '', red: t.red ?? '' }) },
+    tab: { code: tabEl?.textContent?.codePointAt(0) ?? 0, colour: kind(tabEl, chromeGlyphColours()) },
+    rowCounter: leaf.glyph.rowCounter,
+  };
+}
+
 const encoder = new TextEncoder();
 
 async function send(tabs: Tabs, params: Params, text: string, out: Outside) {
@@ -490,6 +518,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return miniSplitDrag(leafOf(tabs, params), out);
     case 'titlebar.metrics':
       return titlebarMetrics();
+    case 'pane.glyph':
+      return paneGlyph(tabs, leafOf(tabs, params));
     case 'tab.new': {
       const shell = typeof params.shell === 'string' ? params.shell : null;
       await tabs.createTab(shell, shell ?? 'Terminal');

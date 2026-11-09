@@ -10,7 +10,8 @@ import { setPrimarySelection } from './primary-selection';
 import { applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
-import { applyPaneHeaderSettings } from './pane-header';
+import { applyPaneHeaderSettings, recolourPaneGlyph } from './pane-header';
+import { glyphColours } from './split-view';
 import {
   WindowSession, deletePreset, deleteTemplate, listPresets, listTemplates, openPresetWindow, openTemplateTab,
   openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, setKwinPlaces, templateExists,
@@ -211,6 +212,7 @@ async function main() {
       const { size } = paneFontSize(settings.fontSize, leaf.fontOffset);
       if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
       applyPaneHeaderSettings(leaf.header, settings);
+      recolourPaneGlyph(leaf.header, glyphColours(terminal));
       leaf.miniSplit.update();
       leaf.fit();
       leaf.protocol.resized();

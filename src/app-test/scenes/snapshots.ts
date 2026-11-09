@@ -16,7 +16,7 @@
  *
  * Deterministic: a fixed window size, the shells' own output (cmd.exe at its prompt), no animation,
  * transition or text caret, the title bar row's colour (the platform's otherwise: the machine's theme
- * and accent) and the activity glyphs (which show a checksum of the output) pinned; the
+ * and accent) and the activity glyphs (a pattern of the screen's text, fading) pinned; the
  * mouse moves only where a hover is shot; menus and keys go to the app's own listeners as untrusted
  * events, so nothing takes the focus and no engine behaviour runs.
  */
@@ -65,13 +65,13 @@ function fromBase64(base64: string): Uint8Array {
 /** The style that holds still what would move between two screenshots. */
 const PINS = `
 *, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }
-.tab-activity, .pane-header-activity { color: rgb(127, 127, 150) !important; }
+.tab-activity, .pane-header-activity { color: rgb(127, 127, 150) !important; opacity: 1 !important; }
 `;
 
 /** The platform's chrome colour the screenshots are taken in: Windows 11's dark title bar (chrome.rs). */
 const SNAPSHOT_CHROME = '#202020';
 
-/** What the activity glyphs show while pinned (they show a checksum of the pane's output, which varies). */
+/** What the activity glyphs show while pinned (a pattern of the screen's text, which varies with timing). */
 const PINNED_GLYPH = '\u28ff';
 
 /** The computed properties compared, for every element of the chrome. */
@@ -94,9 +94,12 @@ const PROPERTIES = [
 function computedStyles(pins: HTMLStyleElement, inside = false): Record<string, string> {
   const out: Record<string, string> = {};
   // Read without the pins: the transitions and animations are the app's. The activity glyphs (a tab's, a
-  // pane bar's) fade by a colour set on them step by step, pinned while read.
-  const glyphs = Array.from(document.querySelectorAll<HTMLElement>('.tab-activity, .pane-header-activity')).map((el) => [el, el.style.color] as const);
-  for (const [el] of glyphs) el.style.color = 'rgb(127, 127, 150)';
+  // pane bar's) have a colour from the screen and fade by an opacity set on them step by step, pinned while read.
+  const glyphs = Array.from(document.querySelectorAll<HTMLElement>('.tab-activity, .pane-header-activity')).map((el) => [el, el.style.color, el.style.opacity] as const);
+  for (const [el] of glyphs) {
+    el.style.color = 'rgb(127, 127, 150)';
+    el.style.opacity = '1';
+  }
   pins.sheet!.disabled = true;
   try {
     const walk = (el: Element, path: string, skip: (child: Element) => boolean) => {
@@ -115,7 +118,10 @@ function computedStyles(pins: HTMLStyleElement, inside = false): Record<string, 
     }
   } finally {
     pins.sheet!.disabled = false;
-    for (const [el, color] of glyphs) el.style.color = color;
+    for (const [el, color, opacity] of glyphs) {
+      el.style.color = color;
+      el.style.opacity = opacity;
+    }
   }
   return out;
 }
