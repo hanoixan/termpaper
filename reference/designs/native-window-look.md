@@ -524,6 +524,17 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       gives its larger controls only to apps built with its own SDK (TextEdit's is 26.2). No code fix:
       a Mac release must be built with the macOS 26 SDK (README), and the log says the SDK at start.
 
+17. **Hand check 4 (2026-11-09, by the user).**
+    - Windows: the web view is no longer cut away under the top resize band, which hid the tabs' top 8 px.
+      The page draws there, and its own band over the tabs (`#titlebar-resize-top`) starts the system's
+      resize from the top (WM_NCLBUTTONDOWN with HTTOP, HTTOPLEFT at its left corner). Over DWM's buttons
+      the band is still the window's own.
+    - macOS and Linux, the system's frame: no gap right of the gear (4 px from the strip's end); on Windows
+      the gap stays, one window button wide, beside DWM's buttons.
+    - Termpaper's frame: window buttons 40 px wide, the three 18 px narrower. Termpaper's frame on Linux had
+      no spacing of its own to match (every platform used Windows' 46 px).
+    - macOS's small traffic lights are accepted for v1.0 (the 14.4 SDK, decision 16).
+
 ## Spike results (2026-11-06)
 
 The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:
