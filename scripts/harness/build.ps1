@@ -3,16 +3,19 @@
 # folder of its own so it never replaces a release build's program; then the harness app. Never a release:
 # the release scripts build neither (scripts/check-no-harness.mjs checks their output).
 #
-#   powershell -File scripts\harness\build.ps1
+#   powershell -File scripts\harness\build.ps1 [-Target <folder>]
 #
 # The programs: src-tauri\target\dev-harness\release\termpaper.exe and harness\target\release\termpaper-harness.exe.
+# -Target builds Termpaper into another folder (relative to the repository), leaving a dev-harness Termpaper
+# that is running from the usual one alone (its program cannot be replaced while it runs).
+param([string]$Target = 'src-tauri\target\dev-harness')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Push-Location $repo
 $saved = $env:CARGO_TARGET_DIR
 try {
   if (-not (Test-Path (Join-Path $repo 'node_modules'))) { npm ci; if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' } }
-  $env:CARGO_TARGET_DIR = Join-Path $repo 'src-tauri\target\dev-harness'
+  $env:CARGO_TARGET_DIR = Join-Path $repo $Target
   # tauri.dev-harness.conf.json: the frontend from npm run build:dev-harness, in dist-dev-harness.
   npx tauri build --no-bundle --features dev-harness --config src-tauri/tauri.dev-harness.conf.json
   if ($LASTEXITCODE -ne 0) { throw "Termpaper's dev-harness build failed ($LASTEXITCODE)" }

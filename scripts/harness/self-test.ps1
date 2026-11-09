@@ -8,7 +8,9 @@
 # so and stops the harness (by its PID; nothing else is ever stopped). The user's own termpaper.exe, any
 # whose path is not this run's, is never touched. Afterwards the results folder is checked.
 #
-#   powershell -File scripts\harness\self-test.ps1 [-Check smoke] [-NoBuild]
+#   powershell -File scripts\harness\self-test.ps1 [-Check smoke] [-NoBuild] [-Target <folder>]
+#
+# -Target is where Termpaper's dev-harness build goes and runs from (build.ps1's -Target).
 #
 # The scripted user ends with Finish, which must close the harness by itself, leave nothing running and
 # remove the profile it made for Termpaper.
@@ -19,18 +21,19 @@ param(
   [switch]$NoBuild,
   # Where the run's results go (a folder under tmp\ by default, apart from the user's own runs).
   [string]$Results = '',
-  [int]$TimeoutSec = 600
+  [int]$TimeoutSec = 600,
+  [string]$Target = 'src-tauri\target\dev-harness'
 )
 $ErrorActionPreference = 'Stop'
 if ($Check -notmatch '^[a-z0-9][a-z0-9-]*$') { Write-Error "-Check '$Check': a check list's name is lower-case letters, digits and -" }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Results) { $Results = Join-Path $repo 'tmp\harness-selftest' }
 if (-not $NoBuild) {
-  & (Join-Path $PSScriptRoot 'build.ps1')
+  & (Join-Path $PSScriptRoot 'build.ps1') -Target $Target
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 $harness = Join-Path $repo 'harness\target\release\termpaper-harness.exe'
-$termpaper = Join-Path $repo 'src-tauri\target\dev-harness\release\termpaper.exe'
+$termpaper = Join-Path $repo (Join-Path $Target 'release\termpaper.exe')
 $checkFile = Join-Path $repo "harness\checks\$Check.json"
 $fake = Join-Path $repo "harness\checks\$Check.fake.json"
 foreach ($f in @($harness, $termpaper, $checkFile, $fake)) { if (-not (Test-Path $f)) { Write-Error "missing: $f" } }

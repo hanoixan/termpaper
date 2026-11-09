@@ -403,7 +403,8 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
     fire(document.elementFromPoint(last.x, last.y) ?? pane, 'mousemove', last.x, last.y, 0);
     await pause(100);
     result.hoverOk = mini.isOpen && mini.rowsShown === 1;
-    await dragTo(screen().bottom - 4.5 * cell());
+    // The strip's top 4 rows up, a little past (a row is taken at its nearest).
+    await dragTo(screen().bottom - 4 * cell() - 2);
     result.draggedOpen = out.settings().miniSplitRows;
     result.draggedOpenOk = out.settings().miniSplitRows === 4 && mini.rowsShown === 4;
     out.setSetting('miniSplitRows', 0);
