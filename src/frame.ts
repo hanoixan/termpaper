@@ -113,7 +113,7 @@ function showFrame(root: HTMLElement): void {
   root.style.setProperty('--tp-frame-right', `${current.right}px`);
   root.style.setProperty('--tp-frame-top', `${current.top}px`);
   if (systemFrameOn('windows')) {
-    for (const id of ['titlebar-spacer', 'titlebar-settings-gap']) root.ownerDocument.getElementById(id)?.removeAttribute('data-tauri-drag-region');
+    for (const id of ['titlebar-spacer', 'titlebar-settings-gap', 'titlebar-edge']) root.ownerDocument.getElementById(id)?.removeAttribute('data-tauri-drag-region');
   }
   showTopBand(root);
 }
