@@ -12,7 +12,7 @@
  * at full strength.
  */
 import type { IBufferCell, IBufferLine, Terminal } from '@xterm/xterm';
-import { DEFAULT_COLOUR, higher, summarizePlaced, TRUE_COLOUR, type PlacedScreen, type ScreenSource, type SummaryCell, type SummaryColour } from './screen-summary';
+import { DEFAULT_COLOUR, higher, summarize, summarizePlaced, TRUE_COLOUR, type PlacedScreen, type ScreenSource, type SummaryCell, type SummaryColour } from './screen-summary';
 
 /** What the glyph is drawn in: none (the idle colour), other (the text colour), yellow or red. */
 export type GlyphColour = SummaryColour;
@@ -185,6 +185,28 @@ export function glyphsSettled(): boolean {
   return active.size === 0;
 }
 
+/**
+ * A tab's panes summed up as its glyph's 4 x 2 grid (decision 21). One pane alone: its rows and columns
+ * split as decision 20 split them (row edges at floor(r * rows / 4), the column edge at floor(cols / 2)),
+ * so the glyph is version 2's to the bit. Several: the grid over the bounding box of their terminals'
+ * boxes (the text areas), split by pixels, each character in the cell that holds its centre; pane bars,
+ * dividers and padding inside that box hold no characters.
+ * @internal Exported for its tests.
+ */
+export function summarizeTab(screens: PlacedScreen[]): SummaryCell[] {
+  if (screens.length === 1) return summarize(screens[0]!.source, ROWS, COLS);
+  if (screens.length === 0) return summarizePlaced([], 0, 0, ROWS, COLS);
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const s of screens) {
+    left = Math.min(left, s.left);
+    top = Math.min(top, s.top);
+    right = Math.max(right, s.left + s.source.cols * s.cellWidth);
+    bottom = Math.max(bottom, s.top + s.source.rows * s.cellHeight);
+  }
+  const inBox = screens.map((s) => ({ ...s, left: s.left - left, top: s.top - top }));
+  return summarizePlaced(inBox, right - left, bottom - top, ROWS, COLS);
+}
+
 /** What a tab's glyph needs of one of its panes. */
 interface GlyphPane {
   paneId: string;
@@ -301,7 +323,7 @@ export class TabGlyph {
   }
 
   /** The panes placed in the tab's area now: laid out, as last shown, or by the tree's sizes. */
-  private placed(): { screens: PlacedScreen[]; width: number; height: number } {
+  private placed(): PlacedScreen[] {
     const panes = this.layout.panes();
     for (const id of [...this.sources.keys()]) if (!panes.some((p) => p.paneId === id)) this.sources.delete(id);
     const area = this.layout.area.getBoundingClientRect();
@@ -337,7 +359,7 @@ export class TabGlyph {
       const at = places.get(pane.paneId);
       if (at) screens.push({ source: this.sourceOf(pane), id: idHash(pane.paneId), ...at });
     }
-    return { screens, width, height };
+    return screens;
   }
 
   /** This tab's frame; whether it wants another. */
@@ -345,8 +367,7 @@ export class TabGlyph {
     let grid: SummaryCell[] | null = null;
     const all = this.changed && this.relaid;
     if (this.changed) {
-      const { screens, width, height } = this.placed();
-      grid = summarizePlaced(screens, width, height, ROWS, COLS);
+      grid = summarizeTab(this.placed());
     }
     this.changed = false;
     if (all) this.relaid = false;

@@ -647,10 +647,14 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     `src/activity-glyph.ts` `TabGlyph`, `src/screen-summary.ts` `summarizePlaced`, `src/pane-header.ts`).**
     This builds on decision 20. The user's words and answers are in `tmp-reports/activity-glyph-3.md`.
     - **The tab's glyph:** one per tab, over all its panes; the per-pane glyph is gone.
-      - The tab's pane area (the split view's box) is one 4 x 2 grid, split evenly by pixels.
-      - Each pane's live screen is placed in it by its terminal's box (the `.xterm-screen`, its cell size
-        from that box over the pane's columns and rows). Each character counts once, in the cell that
-        holds its centre. Pane bars, dividers, scroll bars and padding hold no characters.
+      - One pane alone: its rows and columns are split exactly as decision 20 split them (row edges at
+        floor(r * rows / 4), the column edge at floor(cols / 2)), so its glyph is version 2's to the bit
+        (the user: "for a single pane, it will look the same as presently does"; a unit test checks it
+        for several odd row and column counts).
+      - Several panes: one 4 x 2 grid over the bounding box of their terminals' boxes (the text areas,
+        `.xterm-screen`, each cell's size from that box over its columns and rows), split evenly by
+        pixels. Each character counts once, in the cell that holds its centre. Pane bars, dividers,
+        scroll bars and padding inside the box hold no characters.
       - The hash takes each character's pane id (its FNV-1a) and its row and column in that pane. The
         colour rules are decision 20's.
       - A change is bytes received by any of the tab's panes (`onLeafActivity`). A resize of any pane's
@@ -665,12 +669,10 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       - It is in the bar's text colour and font, and centred like the title.
       - It is redrawn when it changes, and by a minute timer so a time takes the date form at 24 hours.
       - It is saved with the pane (`changedAt` in the layout), so a restored pane shows its saved time.
-    - **A ruling that looks off in the code:** "a single pane gives the same result as v2" holds only
-      where the terminal fills the tab's area. Since the grid is split by pixels over the whole pane area,
-      the pane bar and the padding hold no characters, and a pane's rows are not split exactly as v2
-      split them (e.g. the top grid row has a few fewer terminal rows). The unit test shows the equality
-      with a terminal filling the area; with a pane bar the bottom-left and similar cells still match in
-      the scene and the harness.
+    - **Corrected (the coordinator, on the user's words):** a first build cut the grid by pixels over the
+      split view's whole box, which put the pane bar and padding in the grid, so a single pane's rows were
+      split unlike version 2's. The grid now covers the terminals' bounding box, and a single pane is cut
+      by its rows and columns.
     - **The pane's start before any bytes:** a pane restored or recreated without a saved time takes the
       time it was made. A pane restarted in place starts its time again.
     - Background tabs and hidden panes are computed too, from the boxes above.

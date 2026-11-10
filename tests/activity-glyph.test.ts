@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { DOT_BITS, GlyphFrames, layoutBoxes } from '../src/activity-glyph';
-import type { SummaryCell, SummaryColour } from '../src/screen-summary';
+import { DOT_BITS, GlyphFrames, layoutBoxes, summarizeTab } from '../src/activity-glyph';
+import { DEFAULT_COLOUR, summarize, type ScreenSource, type SummaryCell, type SummaryColour } from '../src/screen-summary';
 
 /** The bit of dot (X, Y), Y = 0 at the top. */
 const bit = (x: number, y: number) => DOT_BITS[x]![y]!;
@@ -74,4 +74,50 @@ describe('a hidden tab laid out by its tree\'s sizes', () => {
     expect(boxes.get('b')).toEqual({ left: 200, top: 0, width: 600, height: 100 });
     expect(boxes.get('c')).toEqual({ left: 200, top: 100, width: 600, height: 300 });
   });
+});
+
+describe('a tab\'s grid', () => {
+  /** A screen of `rows` x `cols`, a character in each cell where (row * 7 + col * 3) % 5 is 0. */
+  const screen = (rows: number, cols: number): ScreenSource => {
+    let r = -1;
+    return {
+      rows, cols,
+      load: (row) => { r = row; return row < rows; },
+      code: (col) => ((r * 7 + col * 3) % 5 === 0 ? 0x41 + ((r + col) % 26) : 0),
+      rest: () => null,
+      fg: () => DEFAULT_COLOUR,
+      bg: () => DEFAULT_COLOUR,
+    };
+  };
+
+  it('with one pane is version 2\'s summary to the bit, whatever its rows and columns, wherever it sits', () => {
+    for (const [rows, cols] of [[5, 7], [7, 3], [9, 11], [13, 5], [23, 81], [3, 1]] as const) {
+      const src = screen(rows, cols);
+      const placed = { source: src, id: 42, left: 13, top: 37, cellWidth: 7.5, cellHeight: 15 };
+      expect(summarizeTab([placed]), `${rows} x ${cols}`).toEqual(summarize(src, 4, 2));
+    }
+  });
+
+  it('with several panes covers the bounding box of their terminals, not what lies around them', () => {
+    /** A 4 x 4 screen with one character at (row, col), or none. */
+    const one = (at: [number, number] | null): ScreenSource => {
+      let r = -1;
+      return {
+        rows: 4, cols: 4,
+        load: (row) => { r = row; return row < 4; },
+        code: (col) => (at && r === at[0] && col === at[1] ? 0x41 : 0),
+        rest: () => null, fg: () => DEFAULT_COLOUR, bg: () => DEFAULT_COLOUR,
+      };
+    };
+    const lit = (screens: Parameters<typeof summarizeTab>[0]) => summarizeTab(screens).map((c) => (c.hash ? 1 : 0));
+    // Two 4 x 4 terminals of 10 px cells side by side at (100, 50) and (150, 50): the box is 90 x 40.
+    const at = (src: ScreenSource, id: number, left: number) => ({ source: src, id, left, top: 50, cellWidth: 10, cellHeight: 10 });
+    // The left one's top left character: the top left cell (the 100 px before the box count for nothing).
+    expect(lit([at(one([0, 0]), 1, 100), at(one(null), 2, 150)])).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    // The right one's bottom right character: the bottom right cell.
+    expect(lit([at(one(null), 1, 100), at(one([3, 3]), 2, 150)])).toEqual([0, 0, 0, 0, 0, 0, 0, 1]);
+    // The right one's top left (centre at 155 px, 55 px into the box, past its middle at 45): the right column.
+    expect(lit([at(one(null), 1, 100), at(one([0, 0]), 2, 150)])).toEqual([0, 1, 0, 0, 0, 0, 0, 0]);
+  });
+
 });
