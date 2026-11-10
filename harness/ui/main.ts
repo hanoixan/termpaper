@@ -209,13 +209,21 @@ class Row {
     await this.store(verdict, { note });
   }
 
-  /** A manual step: shown open until it is answered (resolves then). Skipped by itself where it does not apply. */
+  /**
+   * A manual step: shown open until it is answered (resolves then). Its commands run first: skipped by
+   * itself where a `require` one says it does not apply, failed unasked where a check fails (the look
+   * steps' frame: the System frame, or the look would be of the other).
+   */
   async ask(): Promise<void> {
     if (this.step.run?.length) {
-      // What it needs here, checked first (its run is only `require` commands).
       const outcome = await invoke<Outcome>('harness_run_step', { id: this.step.id }).catch((e: unknown) => ({ notHere: String(e) }) as Outcome);
       if (outcome.notHere) {
         await this.store('skip', { note: `not here: ${outcome.notHere}` });
+        return;
+      }
+      if (outcome.failures?.length) {
+        this.failures = outcome.failures;
+        await this.store('fail', { note: `not asked: ${outcome.failures.join('; ')}` });
         return;
       }
     }

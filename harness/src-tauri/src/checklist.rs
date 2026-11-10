@@ -85,7 +85,8 @@ pub struct Step {
     /// What the step does, or what the user is to do.
     pub text: String,
     pub kind: Kind,
-    /// An auto step's commands, in order; a manual step's `require` ones (whether it applies here).
+    /// An auto step's commands, in order; a manual step's, run before it is asked: `require` ones (whether
+    /// it applies here) and checks (one that fails fails the step, unasked).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub run: Vec<Command>,
     /// What the user checks once an auto step has run.
@@ -288,12 +289,6 @@ impl CheckList {
                 Kind::Auto if step.run.is_empty() => {
                     return Err(format!("{what}: an auto step runs at least one command"))
                 }
-                // A manual step's commands only say whether it applies here.
-                Kind::Manual if step.run.iter().any(|c| !c.require) => {
-                    return Err(format!(
-                        "{what}: a manual step runs only require commands (whether it applies here)"
-                    ))
-                }
                 _ => {}
             }
             if step.kind == Kind::Manual && step.shots.as_ref().is_some_and(|s| s.before) {
@@ -419,13 +414,6 @@ mod tests {
             (
                 list(json!([{ "id": "a", "title": "T", "text": "x", "kind": "auto" }])),
                 "at least one command",
-            ),
-            (
-                list(
-                    json!([{ "id": "a", "title": "T", "text": "x", "kind": "manual",
-                              "run": [{ "method": "app.info" }] }]),
-                ),
-                "runs only require commands",
             ),
             (
                 list(

@@ -121,7 +121,8 @@ if (-not $run) {
     if (-not ($events | Where-Object { $_.type -eq $type })) { $failures.Add("log.jsonl has no $type") }
   }
   # A step kept to other platforms is not this run's.
-  foreach ($step in @($list.steps | Where-Object { -not $_.platforms -or $_.platforms -contains 'windows' })) {
+  # A step for the release tests only is skipped in a run without -Release (this is none).
+  foreach ($step in @($list.steps | Where-Object { (-not $_.platforms -or $_.platforms -contains 'windows') -and -not $_.release })) {
     if (-not ($events | Where-Object { $_.type -eq 'answer' -and $_.step -eq $step.id })) { $failures.Add("step $($step.id) has no answer") }
     if ($step.kind -eq 'auto') {
       $ran = $events | Where-Object { $_.type -eq 'step.ran' -and $_.step -eq $step.id } | Select-Object -Last 1

@@ -4,6 +4,20 @@
   "description": "Hand check of restore-nov7 on each platform: the launch window, Restore Last State (buffers, folders, shells, and each pane's last command typed but not run, a TUI's input never), window positions, window sets, Load..., the Settings, and the look. The harness does nearly all of it; a hand step is only what needs your eye on the system itself. Each step sets up what it needs, and one that does not apply here skips itself.",
   "steps": [
     {
+      "id": "frame-system",
+      "title": "Termpaper in the System frame for the whole run",
+      "text": "The harness sets Window frame to System (Settings), starts Termpaper again so it takes it (the frame applies at a start), and reads the live frame from the page.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "settings.set", "params": { "key": "windowFrame", "value": "system" }, "expect": "system" },
+        { "method": "harness.restart" },
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "titlebar.metrics", "expect": "\"frame\":\"system " }
+      ],
+      "verify": "The live frame is the system's: on Windows the tabs in the title row with Windows' buttons, on macOS and Linux the system's own title bar above the tabs."
+    },
+    {
       "id": "launch-window",
       "title": "The launch window",
       "text": "At the first start: the launch window and its marked Default shell; Esc at its focus and on the page beside its buttons; Enter restoring the last state; a shell's button; Show this window at start off, then on again.",
@@ -603,8 +617,11 @@
     {
       "id": "look-windows-title-bar",
       "title": "The title row with the tabs: the same as a normal Windows title bar (it doesn't change colour on focus)",
-      "text": "Termpaper's System frame on Windows has the tabs in the title row with Windows' own buttons. Put Termpaper beside Notepad or File Explorer, click each in turn, and compare the title rows, active and inactive: a normal Windows title bar keeps its colour on focus.",
+      "text": "Termpaper's System frame on Windows has the tabs in the title row with Windows' own buttons. Put Termpaper beside Notepad or File Explorer, click each in turn, and compare the title rows, active and inactive: a normal Windows title bar keeps its colour on focus. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
       "kind": "manual",
+      "run": [
+        { "method": "titlebar.metrics", "expect": "\"frame\":\"system windows\"" }
+      ],
       "platforms": ["windows"],
       "answer": { "type": "choice", "options": ["The same as other apps'", "Different (say how in the note)"] },
       "shots": { "windows": "main" }
@@ -612,9 +629,24 @@
     {
       "id": "look-mac-traffic-lights",
       "title": "macOS's own title bar: like Terminal's and TextEdit's",
-      "text": "Termpaper's System frame is macOS's plain title bar, with the tab strip below it and nothing of the page under it. Put Termpaper beside Terminal or TextEdit and compare the title bar and its traffic lights: height, size, place.",
+      "text": "Termpaper's System frame is macOS's plain title bar, with the tab strip below it and nothing of the page under it. Put Termpaper beside Terminal or TextEdit and compare the title bar and its traffic lights: height, size, place. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
       "kind": "manual",
+      "run": [
+        { "method": "titlebar.metrics", "expect": "\"frame\":\"system macos\"" }
+      ],
       "platforms": ["macos"],
+      "answer": { "type": "choice", "options": ["The same as other apps'", "Different (say how in the note)"] },
+      "shots": { "windows": "main" }
+    },
+    {
+      "id": "look-linux-title-bar",
+      "title": "The desktop's own title bar: like Dolphin's or Konsole's (KDE), or another app's on WSLg",
+      "text": "Termpaper's System frame on Linux is the desktop's own title bar (its window manager's decorations), with the tab strip below it. Put Termpaper beside Dolphin or Konsole (KDE), or another app on WSLg, and compare the title bar: height, buttons, colours, active and inactive. The harness checks first that Termpaper is in the System frame. Its capture of the window is the page alone: the system's title bar is not in it, so look at the window itself.",
+      "kind": "manual",
+      "platforms": ["linux"],
+      "run": [
+        { "method": "titlebar.metrics", "expect": "\"frame\":\"system linux\"" }
+      ],
       "answer": { "type": "choice", "options": ["The same as other apps'", "Different (say how in the note)"] },
       "shots": { "windows": "main" }
     }
