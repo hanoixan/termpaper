@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capCentreShift } from '../src/pane-header';
+import { capCentreShift } from '../src/text-centre';
 
 describe('the pane bar title centred by its capitals', () => {
   it('moves the text down by what a font\'s tall ascent and descent put it up (WSL\'s fallback, hand check 6)', () => {

@@ -7,6 +7,7 @@
 import { activityOpacity } from './activity';
 import { EMPTY_GLYPH, type Glyph, type GlyphColour } from './activity-glyph';
 import { paneHeaderMetrics } from './layout';
+import { shiftFor } from './text-centre';
 import type { Settings } from './settings';
 
 export interface PaneHeader {
@@ -29,45 +30,13 @@ export function createPaneHeader(): PaneHeader {
   return { el, title, activity, glyph: EMPTY_GLYPH, lastFlash: 0 };
 }
 
-/**
- * How far to move a line of text `fontSize` px high (line-height 1) in `family` so its capitals' ink is
- * centred in the line, not its font's ascent and descent: a font whose ascent and descent are tall for
- * its capitals (WSL's sans-serif fallback for Segoe UI: 21 px for 12 px) drew the bar's text 2 to 4 px
- * high (hand check 6). From the font's own metrics, measured on a canvas: 0 where they cannot be.
- * @internal Exported for its tests.
- */
-export function capCentreShift(fontSize: number, family: string, measure = measureCap): number {
-  const m = measure(fontSize, family);
-  if (!m) return 0;
-  const baseline = (fontSize - (m.ascent + m.descent)) / 2 + m.ascent;
-  return Math.round((fontSize / 2 - baseline + m.cap / 2) * 2) / 2;
-}
-
-/** A font's ascent, descent and capital height at `fontSize`, from a canvas; null without one. */
-function measureCap(fontSize: number, family: string): { ascent: number; descent: number; cap: number } | null {
-  const g = typeof document !== 'undefined' ? document.createElement('canvas').getContext?.('2d') : null;
-  if (!g) return null;
-  g.font = `${fontSize}px ${family}`;
-  const m = g.measureText('H');
-  if (!Number.isFinite(m.fontBoundingBoxAscent) || !Number.isFinite(m.actualBoundingBoxAscent)) return null;
-  return { ascent: m.fontBoundingBoxAscent, descent: m.fontBoundingBoxDescent, cap: m.actualBoundingBoxAscent };
-}
-
-/** The shifts worked out, by size and font. */
-const shifts = new Map<string, number>();
-
 export function applyPaneHeaderSettings(header: PaneHeader, settings: Settings): void {
   const { height, fontSize, showText } = paneHeaderMetrics(settings.paneHeaderHeight);
   header.el.style.height = `${height}px`;
   header.el.style.fontSize = `${fontSize}px`;
   // The title's capitals centred in the bar, whatever the font's ascent and descent.
   const family = typeof document !== 'undefined' ? getComputedStyle(document.documentElement).getPropertyValue('--tp-font-ui').trim() : '';
-  const key = `${fontSize} ${family}`;
-  let shift = shifts.get(key);
-  if (shift === undefined) {
-    shift = family ? capCentreShift(fontSize, family) : 0;
-    shifts.set(key, shift);
-  }
+  const shift = shiftFor(fontSize, family);
   header.title.style.transform = shift ? `translateY(${shift}px)` : '';
   header.el.classList.toggle('pane-header-bare', !showText);
   header.el.classList.toggle('pane-header-hover', settings.paneHeaderHoverOnly);

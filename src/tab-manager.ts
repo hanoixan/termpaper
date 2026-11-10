@@ -20,6 +20,7 @@ import type { TearOffPayload } from './tear-off';
 import type { PaneSession } from './failed-pane';
 import { TabFocusMode } from './tab-focus-mode';
 import { activityOpacity } from './activity';
+import { centreCaps } from './text-centre';
 import { EMPTY_GLYPH, type Glyph } from './activity-glyph';
 import { chromeGlyphColours } from './chrome';
 import { log, errorKind, warnWith } from './log';
@@ -518,6 +519,9 @@ export class TabManager {
     } else {
       this.tabBar.appendChild(tabEl);
     }
+    // Its text's capitals centred in their lines, whatever the font's ascent and descent (text-centre.ts).
+    centreCaps(tabLabel);
+    centreCaps(tabShellLabel);
     this.dragController.attachTab(tabEl);
 
     const tab: TabSession = {
