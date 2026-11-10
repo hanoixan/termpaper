@@ -10,6 +10,7 @@
  *   checkerboard turns with the flipflop).
  * - The pane bar shows the time its pane last changed (h:mm am/pm), on by default, nothing with the
  *   setting off; no glyph of its own.
+ * - A resize compares the cells as usual: never all 8 dots for text that did not move.
  * - Two panes side by side: the right pane's bottom left cell lights the tab's bottom right dot (U+2880).
  */
 import type { SceneResult } from '../../harness/runner';
@@ -18,6 +19,8 @@ import { Checks, Ctx, split, writeFile } from '../app';
 import { getSettings, updateSetting } from '../../settings';
 import { nth } from '../../bounds';
 import { chromeGlyphColours } from '../../chrome';
+import { glyphsSettled } from '../../activity-glyph';
+import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 
 /** Clears the alternate screen, waits, writes `cells` (ESC sequences and text), then waits for Ctrl+C. */
 const program = (cells: string) => `import sys, time
@@ -114,6 +117,23 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
       c.ok(time.hidden, 'the bar\'s time is shown with the setting off');
     } finally {
       updateSetting('paneShowsChangeTime', true);
+    }
+  });
+
+  await c.step('a resize compares as usual: the screen\'s text where it was lights nothing, never all 8 dots', async () => {
+    await w.run(0, 'cls');
+    await w.prompt(0);
+    await until(() => (glyphsSettled() ? true : null), 'the glyph to settle', 5000, 20);
+    const win = getCurrentWindow();
+    const scale = await win.scaleFactor();
+    const size = (await win.innerSize()).toLogical(scale);
+    try {
+      await win.setSize(new LogicalSize(size.width - 60, size.height - 40));
+      await until(() => (glyphsSettled() ? true : null), 'the glyph to settle after the resize', 5000, 20);
+      c.note(`after a resize: the tab shows ${code(tab())}`);
+      c.ok(tab().textContent !== String.fromCodePoint(0x28ff), 'a resize lit all 8 dots');
+    } finally {
+      await win.setSize(new LogicalSize(size.width, size.height));
     }
   });
 

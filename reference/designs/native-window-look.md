@@ -637,9 +637,9 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - **The clock:** one 125 ms clock for all panes, running while any pane had output this frame or the
       last. A pane leaves it at its first quiet frame after a changed one, once that frame has shown its
       dots, which is the "two quiet frames" of the ruling. The clock stops when no pane needs it.
-    - **A ruling taken in the code:** a resize marks the next frame changed even without output, so its
-      all-changed frame happens. The user's text has "in the first frame after a resize" but no output
-      in it; without this, a resize with no output would wait for the next output.
+    - **A ruling taken in the code:** a resize marks the next frame changed even without output. (Its
+      all-changed frame is gone since decision 21's "compare as usual"; the frame stays, compared as
+      usual.)
     - Removed with version 1: the row counter, the flipflop at its wraps, the scrollback rows, and the
       30 s fade.
 
@@ -657,9 +657,14 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
         scroll bars and padding inside the box hold no characters.
       - The hash takes each character's pane id (its FNV-1a) and its row and column in that pane. The
         colour rules are decision 20's.
-      - A change is bytes received by any of the tab's panes (`onLeafActivity`). A resize of any pane's
-        terminal (the window, a divider, the focused pane enlarged), a pane made or closed, makes the
-        next frame all-changed.
+      - A change is bytes received by any of the tab's panes (`onLeafActivity`), a resize of any pane's
+        terminal (the window, a divider, the focused pane enlarged, a new tab's first fit, a hidden tab
+        fitted when shown), or a pane made or closed. Each starts a frame, and the frame compares the
+        cells' hashes like any other, against the grid kept from before: only cells whose text moved (a
+        reflow) light. The user's reversal (hand check 7, "compare as usual") of their earlier answer
+        that every cell counts as changed after a resize: that made the quiet frame after it show all 8
+        dots, kept until the next output, on a screen of little text. The log has a `glyph:` line for
+        each frame that shows 7 or 8 dots (its sums, its changed cells, its flipflop).
       - A hidden tab is laid out as it was last shown. One never shown is laid out by its tree's sizes
         (the shown sizes where the focused pane is enlarged) over the window's size.
       - One 125 ms clock serves all tabs.

@@ -59,16 +59,17 @@ export class GlyphFrames {
   }
 
   /**
-   * One frame: `grid` the screen's sums where it changed (output in the frame), else null; `all` every
-   * cell counted as changed (the first frame after a resize). The glyph to show, or null to keep the one
-   * shown. Whether frames are still wanted: `active`.
+   * One frame: `grid` the screen's sums where it changed (output, or a resize or a change of the layout,
+   * in the frame), else null. Each cell is compared with the last sums, a resize's frame too: only cells
+   * whose text moved light (the user's "compare as usual", hand check 7). The glyph to show, or null to
+   * keep the one shown. Whether frames are still wanted: `active`.
    */
-  frame(grid: SummaryCell[] | null, all = false): Glyph | null {
+  frame(grid: SummaryCell[] | null): Glyph | null {
     if (grid) {
       this.colour = 'none';
       this.flip ^= 1;
       for (let i = 0; i < ROWS * COLS; i++) {
-        this.dots[i] = all || grid[i]!.hash !== this.previous[i];
+        this.dots[i] = grid[i]!.hash !== this.previous[i];
         this.previous[i] = grid[i]!.hash;
         this.colour = higher(this.colour, grid[i]!.colour);
       }
@@ -283,9 +284,10 @@ export function layoutBoxes(node: GlyphNode | null, left: number, top: number, w
 /**
  * A tab's glyph, over all its panes (version 3, decision 21): the tab's pane area as one 4 x 2 grid, each
  * pane's live screen placed in it by its terminal's box, each character in the cell that holds its
- * centre. Bytes any pane receives make the next frame a changed one; a resize or a change of the layout
- * makes it count every cell as changed. A hidden tab is laid out as it was last shown, or by its tree's
- * sizes where it never was. `show` gets each new glyph.
+ * centre. Bytes any pane receives, a resize or a change of the layout make the next frame a changed one,
+ * its cells compared with the last as always (after a resize, only the cells whose text moved light). A
+ * hidden tab is laid out as it was last shown, or by its tree's sizes where it never was. `show` gets
+ * each new glyph.
  */
 export class TabGlyph {
   private readonly frames = new GlyphFrames();
@@ -293,9 +295,6 @@ export class TabGlyph {
   /** Where each pane was when the tab was last shown, and the area's size then. */
   private shown: { width: number; height: number; places: Map<string, Placement> } | null = null;
   private changed = false;
-  private relaid = false;
-  /** Why the next frame counts every cell as changed (for the log). */
-  private reasons: string[] = [];
   private glyph: Glyph = EMPTY_GLYPH;
 
   constructor(private readonly layout: GlyphLayout, private readonly show: (glyph: Glyph) => void, private readonly name = '') {}
@@ -316,10 +315,8 @@ export class TabGlyph {
     this.wake();
   }
 
-  /** A resize or a change of the layout (a split, a close, a divider, the window): every cell counts as changed. */
-  relayout(reason: string): void {
-    this.reasons.push(reason);
-    this.relaid = true;
+  /** A resize or a change of the layout (a split, a close, a divider, the window): a frame, compared as usual. */
+  relayout(): void {
     this.changed = true;
     this.wake();
   }
@@ -381,20 +378,17 @@ export class TabGlyph {
   /** This tab's frame; whether it wants another. */
   frame(): boolean {
     let grid: SummaryCell[] | null = null;
-    const all = this.changed && this.relaid;
     if (this.changed) {
       grid = summarizeTab(this.placed());
     }
     this.changed = false;
-    const reasons = all ? this.reasons.splice(0) : [];
-    if (all) this.relaid = false;
-    const next = this.frames.frame(grid, all);
-    // The log: each frame that counted every cell as changed, and each that shows 7 or 8 dots, with its
-    // sums, which cells changed, the flipflop and why (hand check 7: all 8 dots on a screen of little text).
+    const next = this.frames.frame(grid);
+    // The log: each frame that shows 7 or 8 dots, with its sums, which cells changed and the flipflop
+    // (hand check 7: all 8 dots on a screen of little text).
     const dots = next ? popCount(next.code - 0x2800) : 0;
-    if (all || dots >= 7) {
+    if (dots >= 7) {
       log.info('glyph', `tab ${this.name}: ${grid ? 'changed' : 'quiet'} frame, ${next ? `U+${next.code.toString(16)}` : 'kept'}`
-        + `, flipflop ${this.frames.flipflop}, changed ${this.frames.changedMask()}${all ? `, every cell (${reasons.join('; ') || '?'})` : ''}`
+        + `, flipflop ${this.frames.flipflop}, changed ${this.frames.changedMask()}`
         + `${grid ? `; sums ${grid.map((c) => (c.hash >>> 0).toString(16)).join(' ')}` : ''}`);
     }
     if (next && (next.code !== this.glyph.code || next.colour !== this.glyph.colour)) {

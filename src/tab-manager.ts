@@ -417,8 +417,8 @@ export class TabManager {
         // Made in a tab not shown (restoring, or a new tab before it is switched to): no context until shown.
         if (tabId !== this.activeTabId) leaf.renderer.release();
         // The tab's glyph: its layout changed; and again whenever this pane's terminal resizes.
-        this.tabs.get(tabId)?.tabGlyph.relayout(`pane ${leaf.paneId.slice(0, 8)} made`);
-        leaf.terminal.onResize?.(({ cols, rows }) => this.tabs.get(tabId)?.tabGlyph.relayout(`pane ${leaf.paneId.slice(0, 8)} resized to ${cols}x${rows}`));
+        this.tabs.get(tabId)?.tabGlyph.relayout();
+        leaf.terminal.onResize?.(() => this.tabs.get(tabId)?.tabGlyph.relayout());
         // Exit tab focus mode when any terminal receives focus: the pane's, or its mini split's.
         leaf.container.addEventListener('focusin', (e) => {
           const terminalInput = e.target instanceof HTMLTextAreaElement && e.target.classList.contains('xterm-helper-textarea');
@@ -426,7 +426,7 @@ export class TabManager {
         });
       },
       onLeafRemoved: (leaf) => {
-        this.tabs.get(tabId)?.tabGlyph.relayout(`pane ${leaf.paneId.slice(0, 8)} closed`);
+        this.tabs.get(tabId)?.tabGlyph.relayout();
         this.sessionMap.delete(leaf.sessionId);
         this.leafToTabId.delete(leaf.sessionId);
         this.updateTabTitle(tabId);

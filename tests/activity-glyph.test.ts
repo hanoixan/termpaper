@@ -41,16 +41,18 @@ describe('the activity glyph, version 2: where the screen changed', () => {
     expect(f.frame(grid([5, 0, 0, 0, 0, 0, 0, 8]))!.code).toBe(0x2800 + checker(1));
   });
 
-  it('after a resize every cell counts as changed, then as usual', () => {
+  it('a resize compares as usual: unchanged text lights nothing, a reflow only the cells it moved', () => {
     const f = new GlyphFrames();
-    f.frame(grid([1, 1, 1, 1, 1, 1, 1, 1]));
+    f.frame(grid([1, 0, 2, 0, 0, 0, 0, 0]));
     f.frame(null);
-    const resized = f.frame(grid([1, 1, 1, 1, 1, 1, 1, 1]), true)!;
-    expect(resized.code).toBe(0x2800 + (0xff ^ checker(f.flipflop)));
-    expect(f.frame(null)!.code).toBe(0x28ff);
-    // Then as usual: the same screen again, nothing changed.
-    expect(f.frame(grid([1, 1, 1, 1, 1, 1, 1, 1]))!.code).toBe(0x2800 + checker(f.flipflop));
+    // A resize with the text where it was: a frame, nothing changed, and nothing once quiet.
+    expect(f.frame(grid([1, 0, 2, 0, 0, 0, 0, 0]))!.code).toBe(0x2800 + checker(f.flipflop));
+    expect(f.frame(null)!.code).toBe(0x2800);
+    // A reflow that moved the text of the second row's left cell to its right cell: those two alone.
+    f.frame(grid([1, 0, 0, 3, 0, 0, 0, 0]));
+    expect(f.frame(null)!.code).toBe(0x2800 + (bit(0, 1) | bit(1, 1)));
   });
+
 
   it('is in the colour of most precedence over the grid: red, yellow, other, none', () => {
     const f = new GlyphFrames();

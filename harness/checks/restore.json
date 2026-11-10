@@ -623,9 +623,15 @@
         {"method": "settings.set", "params": {"key": "paneShowsChangeTime", "value": false}},
         {"method": "pane.glyph", "expect": "\"time\":\\{\"shown\":false"},
         {"method": "settings.set", "params": {"key": "paneShowsChangeTime", "value": true}},
+        {"method": "pane.run", "params": {"command": "clear"}, "platforms": ["linux", "macos"]},
+        {"method": "pane.run", "params": {"command": "cls"}, "platforms": ["windows"]},
+        {"method": "harness.wait", "params": {"ms": 1500}},
+        {"method": "window.move", "params": {"window": "main", "x": 200, "y": 140, "width": 860, "height": 560}},
+        {"method": "harness.wait", "params": {"ms": 2000}},
+        {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":(102[4-9]\\d|103\\d\\d|104[0-8]\\d|1049[0-4]),"},
         {"method": "tab.close"}
       ],
-      "verify": "The tab's glyph ⡀ (U+2840, the bottom left dot alone): red, then yellow, in the title bar's colours. The pane bar shows the time it last changed, as 3:07pm, and nothing with Pane shows change time off; no glyph on the pane bar.",
+      "verify": "The tab's glyph ⡀ (U+2840, the bottom left dot alone): red, then yellow, in the title bar's colours. The pane bar shows the time it last changed, as 3:07pm, and nothing with Pane shows change time off; no glyph on the pane bar. After a resize of the window, the glyph is not all 8 dots: the cells are compared as usual.",
       "shots": { "windows": "main" }
     },
     {
