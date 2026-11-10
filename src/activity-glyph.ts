@@ -12,6 +12,7 @@
  * at full strength.
  */
 import type { IBufferCell, IBufferLine, Terminal } from '@xterm/xterm';
+import { log } from './log';
 import { DEFAULT_COLOUR, higher, summarize, summarizePlaced, TRUE_COLOUR, type PlacedScreen, type ScreenSource, type SummaryCell, type SummaryColour } from './screen-summary';
 
 /** What the glyph is drawn in: none (the idle colour), other (the text colour), yellow or red. */
@@ -79,6 +80,11 @@ export class GlyphFrames {
       return this.glyph(false);
     }
     return null;
+  }
+
+  /** The last changed frame's dots, cell by cell (row by row, top first), as 0s and 1s. */
+  changedMask(): string {
+    return this.dots.map((d) => (d ? 1 : 0)).join('');
   }
 
   /** Whether another frame may change the glyph. */
@@ -160,6 +166,13 @@ class TerminalSource implements ScreenSource {
     if (!c || c.isBgDefault()) return DEFAULT_COLOUR;
     return c.isBgRGB() ? TRUE_COLOUR + c.getBgColor() : c.getBgColor();
   }
+}
+
+/** How many dots a pattern has on. */
+function popCount(bits: number): number {
+  let n = 0;
+  for (let b = bits; b; b &= b - 1) n++;
+  return n;
 }
 
 /** How often the tabs' frames are. */
@@ -281,9 +294,11 @@ export class TabGlyph {
   private shown: { width: number; height: number; places: Map<string, Placement> } | null = null;
   private changed = false;
   private relaid = false;
+  /** Why the next frame counts every cell as changed (for the log). */
+  private reasons: string[] = [];
   private glyph: Glyph = EMPTY_GLYPH;
 
-  constructor(private readonly layout: GlyphLayout, private readonly show: (glyph: Glyph) => void) {}
+  constructor(private readonly layout: GlyphLayout, private readonly show: (glyph: Glyph) => void, private readonly name = '') {}
 
   /** The glyph last shown. */
   get current(): Glyph {
@@ -302,7 +317,8 @@ export class TabGlyph {
   }
 
   /** A resize or a change of the layout (a split, a close, a divider, the window): every cell counts as changed. */
-  relayout(): void {
+  relayout(reason: string): void {
+    this.reasons.push(reason);
     this.relaid = true;
     this.changed = true;
     this.wake();
@@ -370,8 +386,17 @@ export class TabGlyph {
       grid = summarizeTab(this.placed());
     }
     this.changed = false;
+    const reasons = all ? this.reasons.splice(0) : [];
     if (all) this.relaid = false;
     const next = this.frames.frame(grid, all);
+    // The log: each frame that counted every cell as changed, and each that shows 7 or 8 dots, with its
+    // sums, which cells changed, the flipflop and why (hand check 7: all 8 dots on a screen of little text).
+    const dots = next ? popCount(next.code - 0x2800) : 0;
+    if (all || dots >= 7) {
+      log.info('glyph', `tab ${this.name}: ${grid ? 'changed' : 'quiet'} frame, ${next ? `U+${next.code.toString(16)}` : 'kept'}`
+        + `, flipflop ${this.frames.flipflop}, changed ${this.frames.changedMask()}${all ? `, every cell (${reasons.join('; ') || '?'})` : ''}`
+        + `${grid ? `; sums ${grid.map((c) => (c.hash >>> 0).toString(16)).join(' ')}` : ''}`);
+    }
     if (next && (next.code !== this.glyph.code || next.colour !== this.glyph.colour)) {
       this.glyph = next;
       this.show(next);
