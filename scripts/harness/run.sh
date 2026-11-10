@@ -84,7 +84,10 @@ else
     done < "/proc/$pid/environ"
   fi
   if [ "$detach" -eq 1 ]; then
-    setsid nohup "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null &
+    # setsid -f: forked and in a session of its own before this shell ends. Started with "&", it was still
+    # this shell's child when the shell ended, and under WSL the session's relay (what `wsl -e` runs it in)
+    # then ends every process it started, so the harness went with `wsl -e bash -lc ...`.
+    setsid -f nohup "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null
   else
     "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null
   fi
