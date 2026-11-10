@@ -193,6 +193,8 @@ pub struct StepLine {
     pub answer: Option<Answer>,
     /// Not on this platform.
     pub skipped_here: bool,
+    /// For the release tests only (the step's "release"), and this run is not one (no --release).
+    pub release_only: bool,
 }
 
 fn cell(text: &str) -> String {
@@ -201,7 +203,12 @@ fn cell(text: &str) -> String {
 
 /// The run's summary.md.
 pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> String {
-    let here: Vec<&StepLine> = steps.iter().filter(|s| !s.skipped_here).collect();
+    let here: Vec<&StepLine> = steps
+        .iter()
+        .filter(|s| !s.skipped_here && !s.release_only)
+        .collect();
+    let release = steps.iter().filter(|s| s.release_only).count();
+    let elsewhere = steps.iter().filter(|s| s.skipped_here).count();
     let count = |verdict: &str| {
         here.iter()
             .filter(|s| s.answer.as_ref().is_some_and(|a| a.verdict == verdict))
@@ -219,10 +226,12 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
         count("skip"),
         open,
         here.len(),
-        if here.len() < steps.len() {
-            format!(" ({} not on this platform)", steps.len() - here.len())
-        } else {
-            String::new()
+        match (elsewhere, release) {
+            (0, 0) => String::new(),
+            (n, 0) => format!(" ({n} not on this platform)"),
+            (0, r) => format!(" ({r} for the release tests only: --release)"),
+            (n, r) =>
+                format!(" ({n} not on this platform, {r} for the release tests only: --release)"),
         }
     ));
     out.push_str("| # | Step | Kind | Verdict | Auto checks | Answer | Note | Shots |\n");
@@ -230,6 +239,8 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
     for (i, s) in steps.iter().enumerate() {
         let verdict = if s.skipped_here {
             "not here".to_string()
+        } else if s.release_only {
+            "release tests only".to_string()
         } else {
             s.answer
                 .as_ref()
@@ -394,6 +405,7 @@ mod tests {
                 shots: vec!["shots/001-echo-main.png".into()],
                 answer: Some(answer("fail")),
                 skipped_here: false,
+                release_only: false,
                 earlier: Vec::new(),
             },
             StepLine {

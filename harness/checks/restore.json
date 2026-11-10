@@ -456,6 +456,7 @@
       "title": "The system's file dialog appears",
       "text": "Press Load... in Termpaper's launch window. Your system's own open dialog appears (Explorer's, the Mac's, the desktop's), in the window sets' folder, showing window sets. Press Cancel.",
       "kind": "manual",
+      "release": true,
       "answer": { "type": "choice", "options": ["The system's dialog, in the sets' folder", "Something else (say what in the note)"] },
       "shots": { "windows": "main" }
     },

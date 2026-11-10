@@ -53,6 +53,9 @@ pub struct Args {
     /// one given with --profile is always kept)
     #[arg(long)]
     pub keep_profile: bool,
+    /// The release tests: the steps marked "release" run too (they are skipped otherwise)
+    #[arg(long)]
+    pub release: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -155,6 +158,7 @@ impl Session {
                 }
                 .into(),
                 skipped_here: !s.applies(&platform),
+                release_only: s.applies(&platform) && !s.here(&platform, args.release),
                 ..StepLine::default()
             })
             .collect();
@@ -165,7 +169,8 @@ impl Session {
                 "platform": label, "os": platform.os, "wsl": platform.wsl,
                 "harness": env!("CARGO_PKG_VERSION"), "unfocused": args.unfocused,
                 "fakeUser": args.fake_user.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                "steps": check.steps.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "here": s.applies(&platform) })).collect::<Vec<_>>(),
+                "release": args.release,
+                "steps": check.steps.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "here": s.here(&platform, args.release) })).collect::<Vec<_>>(),
             }),
         );
         Ok(Session {
@@ -500,7 +505,7 @@ fn harness_init(session: State) -> Value {
         "platform": session.label,
         "os": session.platform.os,
         "wsl": session.platform.wsl,
-        "here": session.check.steps.iter().map(|s| s.applies(&session.platform)).collect::<Vec<_>>(),
+        "here": session.check.steps.iter().map(|s| s.here(&session.platform, session.args.release)).collect::<Vec<_>>(),
         "runDir": session.dir().to_string_lossy(),
         "termpaper": session.launch.program.to_string_lossy(),
         "profile": session.launch.profile.to_string_lossy(),

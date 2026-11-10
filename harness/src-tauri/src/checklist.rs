@@ -102,6 +102,9 @@ pub struct Step {
     /// Only on these platforms (all by default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platforms: Option<Vec<String>>,
+    /// Only in the release tests: skipped unless the harness is started with --release.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub release: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -184,6 +187,11 @@ pub enum Record {
 impl Step {
     pub fn applies(&self, platform: &Platform) -> bool {
         platform.is_in(self.platforms.as_deref())
+    }
+
+    /// Whether the step runs in this run: on its platforms, and a release step only in a `--release` run.
+    pub fn here(&self, platform: &Platform, release: bool) -> bool {
+        self.applies(platform) && (release || !self.release)
     }
 }
 
@@ -465,6 +473,30 @@ mod tests {
             let err = CheckList::parse(&text).unwrap_err();
             assert!(err.contains(want), "{err} (wanted {want})");
         }
+    }
+
+    #[test]
+    fn a_release_step_runs_only_in_a_release_run() {
+        let list: CheckList = serde_json::from_value(json!({
+            "name": "r", "title": "R",
+            "steps": [
+                { "id": "always", "title": "A", "text": "a", "kind": "manual" },
+                { "id": "release", "title": "B", "text": "b", "kind": "manual", "release": true }
+            ]
+        }))
+        .unwrap();
+        let here = Platform {
+            os: "windows".into(),
+            wsl: false,
+        };
+        let runs = |release: bool| {
+            list.steps
+                .iter()
+                .map(|s| s.here(&here, release))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(runs(false), [true, false]);
+        assert_eq!(runs(true), [true, true]);
     }
 
     #[test]

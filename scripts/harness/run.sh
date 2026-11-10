@@ -4,7 +4,10 @@
 # Termpaper (its dev-harness build, from a scratch profile) to its left; on Wayland the compositor places
 # them itself. Both take the focus, as any app the user starts. Builds both first unless --no-build.
 #
-#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach]
+#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach] [--release]
+#
+# --release runs the steps kept for the release tests too (a step's "release": the file dialog's, for
+# now), which are skipped otherwise.
 #
 # --platform names the results' folder (wsl, linux or macos by default). --detach returns once the harness
 # is started, leaving it to the user (for a start over ssh); otherwise this waits until the harness quits.
@@ -28,6 +31,7 @@ platform=''
 results="$repo/harness-results"
 build=1
 detach=0
+release=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check="${2:?--check needs a name}"; shift 2 ;;
@@ -35,6 +39,7 @@ while [ $# -gt 0 ]; do
     --results) results="${2:?--results needs a folder}"; shift 2 ;;
     --no-build) build=0; shift ;;
     --detach) detach=1; shift ;;
+    --release) release=(--release); shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -59,7 +64,7 @@ done
 mkdir -p "$results/$platform"
 results="$(cd "$results" && pwd)"
 output="$results/$platform/harness-output.txt"
-args=(--check "$check_file" --termpaper "$termpaper" --results "$results" --platform "$platform")
+args=(--check "$check_file" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"})
 echo "starting the harness on $platform with $check_file"
 echo "results: $results/$platform/$check/<stamp>/"
 
