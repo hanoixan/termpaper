@@ -6,10 +6,12 @@
 #   powershell -File scripts\harness\build.ps1 [-Target <folder>]
 #
 # The programs: src-tauri\target\dev-harness\release\termpaper.exe and harness\target\release\termpaper-harness.exe.
-# -Target builds Termpaper into another folder (relative to the repository), leaving a dev-harness Termpaper
-# that is running from the usual one alone (its program cannot be replaced while it runs).
+# -Target builds Termpaper into another folder of src-tauri\target (as src-tauri\target\dev-harness-check),
+# leaving a dev-harness Termpaper that is running from the usual one alone (its program cannot be replaced
+# while it runs). Anything else is refused.
 param([string]$Target = 'src-tauri\target\dev-harness')
 $ErrorActionPreference = 'Stop'
+if ($Target -notmatch '^src-tauri[\\/]target[\\/][A-Za-z0-9._-]+$') { Write-Error "-Target '$Target': a folder in src-tauri\target, as src-tauri\target\dev-harness-check (a bare name would land at the repository's root)" }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Push-Location $repo
 $saved = $env:CARGO_TARGET_DIR

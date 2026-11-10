@@ -10,7 +10,8 @@
 #
 #   powershell -File scripts\harness\self-test.ps1 [-Check smoke] [-NoBuild] [-Target <folder>]
 #
-# -Target is where Termpaper's dev-harness build goes and runs from (build.ps1's -Target).
+# -Target is where Termpaper's dev-harness build goes and runs from: a folder of src-tauri\target
+# (build.ps1's -Target).
 #
 # The scripted user ends with Finish, which must close the harness by itself, leave nothing running and
 # remove the profile it made for Termpaper.
@@ -25,6 +26,7 @@ param(
   [string]$Target = 'src-tauri\target\dev-harness'
 )
 $ErrorActionPreference = 'Stop'
+if ($Target -notmatch '^src-tauri[\\/]target[\\/][A-Za-z0-9._-]+$') { Write-Error "-Target '$Target': a folder in src-tauri\target, as src-tauri\target\dev-harness-check (a bare name would land at the repository's root)" }
 if ($Check -notmatch '^[a-z0-9][a-z0-9-]*$') { Write-Error "-Check '$Check': a check list's name is lower-case letters, digits and -" }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Results) { $Results = Join-Path $repo 'tmp\harness-selftest' }
