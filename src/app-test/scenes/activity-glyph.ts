@@ -103,6 +103,9 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
   await c.step('the pane bar shows when its pane last changed (on by default), and nothing with the setting off', async () => {
     const time = leaf.header.time;
     c.ok(getSettings().paneShowsChangeTime === true, 'Pane shows change time is not on by default');
+    const box = [...document.querySelectorAll<HTMLInputElement>('.settings-panel input[type="checkbox"]')]
+      .find((i) => i.parentElement?.textContent?.includes('Pane shows change time'));
+    c.ok(!!box?.checked, 'Settings\' Pane shows change time box is not ticked');
     c.ok(/^\d{1,2}:\d{2}(am|pm)$/.test(time.textContent ?? ''), `the bar's time reads "${time.textContent}"`);
     c.ok(!time.hidden && time.getClientRects().length > 0, 'the bar\'s time is not shown');
     c.ok(!leaf.header.el.querySelector('.pane-header-activity'), 'the bar still has a glyph');
