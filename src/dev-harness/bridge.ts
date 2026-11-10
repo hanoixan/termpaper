@@ -24,6 +24,7 @@ import { log } from '../log';
 import { DWELL_MS, edgeBox } from '../edge-split';
 import { frameNow } from '../frame';
 import { chromeGlyphColours } from '../chrome';
+import { glyphColours } from '../split-view';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -488,7 +489,7 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
 
 /**
  * A pane's activity glyph on its bar and its tab's (activity-glyph.ts): each one's code point and colour
- * ("text", "yellow" or "red", by the colours it is drawn in), and the pane's row counter and flipflop.
+ * ("none", "other", "yellow" or "red", by the colours it is drawn in), and the pane's flipflop.
  */
 function paneGlyph(tabs: Tabs, leaf: ViewLeaf) {
   const kind = (el: HTMLElement | null, colours: Record<string, string>) => {
@@ -504,11 +505,9 @@ function paneGlyph(tabs: Tabs, leaf: ViewLeaf) {
   const tabEl = tabs.treeOf(tabOf(tabs, {}))?.getAllLeaves().includes(leaf)
     ? document.querySelector<HTMLElement>('.titlebar-tab.active .tab-activity')
     : null;
-  const t = leaf.terminal.options.theme ?? {};
   return {
-    pane: { code: header.textContent?.codePointAt(0) ?? 0, colour: kind(header, { text: t.foreground ?? '', yellow: t.yellow ?? '', red: t.red ?? '' }) },
+    pane: { code: header.textContent?.codePointAt(0) ?? 0, colour: kind(header, glyphColours(leaf.terminal)) },
     tab: { code: tabEl?.textContent?.codePointAt(0) ?? 0, colour: kind(tabEl, chromeGlyphColours()) },
-    rowCounter: leaf.glyph.rowCounter,
     flipflop: leaf.glyph.flipflop,
   };
 }

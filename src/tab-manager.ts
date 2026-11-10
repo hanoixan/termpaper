@@ -19,7 +19,6 @@ import { carriedOptions, carryTab, liveSessions, parseTearOff } from './tear-off
 import type { TearOffPayload } from './tear-off';
 import type { PaneSession } from './failed-pane';
 import { TabFocusMode } from './tab-focus-mode';
-import { activityOpacity } from './activity';
 import { centreCaps } from './text-centre';
 import { EMPTY_GLYPH, type Glyph } from './activity-glyph';
 import { chromeGlyphColours } from './chrome';
@@ -39,8 +38,6 @@ const PARSE_WAIT_MS = 500;
 const DROP_ANSWER_MS = 300;
 /** How long the mouse rests on a tab before its tooltip shows. */
 const TOOLTIP_DELAY_MS = 400;
-/** How often the tabs' activity glyphs take their next colour while they fade. */
-const ACTIVITY_STEP_MS = 250;
 
 /** What a tab's element does: close, switch to it, its tooltip on hover. */
 interface TabElementActions {
@@ -137,7 +134,6 @@ interface TabSession {
   activityLeaf: ViewLeaf | null;
   glyph: Glyph;
   activityEl: HTMLSpanElement;
-  lastActivityTime: number;
   bellEl: HTMLSpanElement;
   bellPending: boolean;
 }
@@ -438,12 +434,6 @@ export class TabManager {
           tab.activityLeaf = leaf;
           this.showTabGlyph(tab, leaf.glyph.current);
         }
-        tab.lastActivityTime = performance.now();
-        if (this.activityShown.get(tab.activityEl) !== 1) {
-          this.activityShown.set(tab.activityEl, 1);
-          tab.activityEl.style.opacity = '1';
-        }
-        this.startActivityFade();
       },
       onLeafGlyph: (leaf, glyph) => {
         const tab = this.tabs.get(tabId);
@@ -535,7 +525,6 @@ export class TabManager {
       activityLeaf: null,
       glyph: EMPTY_GLYPH,
       activityEl,
-      lastActivityTime: 0,
       bellEl,
       bellPending: false,
     };
@@ -979,9 +968,6 @@ export class TabManager {
     }
   }
 
-  /** Each glyph's opacity as last written by the fade. */
-  private activityShown = new WeakMap<HTMLElement, number>();
-
   /** A tab's glyph: its pane's (activity-glyph.ts), in the chrome's colours. */
   private showTabGlyph(tab: TabSession, glyph: Glyph): void {
     tab.glyph = glyph;
@@ -989,40 +975,11 @@ export class TabManager {
     tab.activityEl.style.color = chromeGlyphColours()[glyph.colour];
   }
 
-  /**
-   * Fades the tabs' activity glyphs' opacity, ACTIVITY_STEP_MS a step, writing a glyph's opacity only when
-   * it changed: a frame-by-frame loop restyled the tab bar 60 times a second for the half minute after
-   * any output.
-   */
-  private startActivityFade(): void {
-    if (this.activityAnimating) return;
-    this.activityAnimating = true;
-    const tick = () => {
-      const now = performance.now();
-      let anyActive = false;
-      for (const [, tab] of this.tabs) {
-        if (tab.lastActivityTime === 0) continue;
-        const { opacity, fading } = activityOpacity(now - tab.lastActivityTime);
-        if (this.activityShown.get(tab.activityEl) !== opacity) {
-          this.activityShown.set(tab.activityEl, opacity);
-          tab.activityEl.style.opacity = String(opacity);
-        }
-        if (fading) anyActive = true;
-      }
-      if (anyActive) {
-        setTimeout(tick, ACTIVITY_STEP_MS);
-      } else {
-        this.activityAnimating = false;
-      }
-    };
-    setTimeout(tick, ACTIVITY_STEP_MS);
-  }
-
   /** The tabs' activity glyphs in the chrome's colours now (chrome.ts: they changed). */
   recolourActivity(): void {
     const colours = chromeGlyphColours();
     for (const [, tab] of this.tabs) {
-      if (tab.lastActivityTime !== 0) tab.activityEl.style.color = colours[tab.glyph.colour];
+      if (tab.activityLeaf) tab.activityEl.style.color = colours[tab.glyph.colour];
     }
   }
 

@@ -261,9 +261,12 @@ export function applyChrome(settings: Pick<Settings, 'windowChromeColor'>, root:
   for (const [key, token] of Object.entries(TOKENS) as [keyof ChromePalette, string][]) root.style.setProperty(token, current[key]);
 }
 
-/** The activity glyph's colours on the tabs (activity-glyph.ts): the tabs' text colour, yellow and red. */
-export function chromeGlyphColours(): { text: string; yellow: string; red: string } {
-  return { text: current.text, yellow: current.activityYellow, red: current.activityRed };
+/**
+ * The activity glyph's colours on the tabs (activity-glyph.ts): the tabs' dim text colour where the screen
+ * has no text, their text colour, yellow and red.
+ */
+export function chromeGlyphColours(): { none: string; other: string; yellow: string; red: string } {
+  return { none: current.textDim, other: current.text, yellow: current.activityYellow, red: current.activityRed };
 }
 
 /** The desktop's corner radius, which the page rounds the window by (Linux; 0 elsewhere), in CSS px. */

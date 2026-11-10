@@ -21,7 +21,7 @@ import { LastCommand } from './last-command';
 import { StartupInput } from './startup-input';
 import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
-import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneActivity, showPaneGlyph, type GlyphColours } from './pane-header';
+import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, showPaneGlyph, type GlyphColours } from './pane-header';
 import { PaneGlyph, type Glyph } from './activity-glyph';
 import type { PaneHeader } from './pane-header';
 import { openPaneConfig } from './pane-config';
@@ -229,12 +229,12 @@ export function equalSizes(n: number): number[] {
 }
 
 /**
- * The colours a pane's glyph is drawn in: its terminal's text colour, yellow and red (as the theme has
- * them, the colour overrides applied).
+ * The colours a pane's glyph is drawn in: the idle colour where the screen has no text, its terminal's
+ * text colour, yellow and red (as the theme has them, the colour overrides applied).
  */
 export function glyphColours(terminal: Terminal): GlyphColours {
   const t = terminal.options.theme ?? {};
-  return { text: t.foreground ?? '#ffffff', yellow: t.yellow ?? '#cdcd00', red: t.red ?? '#cd0000' };
+  return { none: 'var(--tp-activity-idle)', other: t.foreground ?? '#ffffff', yellow: t.yellow ?? '#cdcd00', red: t.red ?? '#cd0000' };
 }
 
 export interface SplitViewCallbacks {
@@ -440,7 +440,6 @@ export class SplitViewTree {
       container,
       segmentManager,
       writeTerminal: (data) => {
-        notePaneActivity(header);
         withLeaf((leaf) => this.callbacks.onLeafActivity(leaf, data), undefined);
         terminal.write(data);
         withLeaf((leaf) => leaf.miniSplit.write(data), undefined);

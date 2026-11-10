@@ -4,7 +4,6 @@
  * heights it is a bare line, and it can be shown only while hovered.
  */
 
-import { activityOpacity } from './activity';
 import { EMPTY_GLYPH, type Glyph, type GlyphColour } from './activity-glyph';
 import { paneHeaderMetrics } from './layout';
 import { shiftFor } from './text-centre';
@@ -16,7 +15,6 @@ export interface PaneHeader {
   activity: HTMLElement;
   /** The glyph shown (activity-glyph.ts). */
   glyph: Glyph;
-  lastFlash: number;
 }
 
 export function createPaneHeader(): PaneHeader {
@@ -27,7 +25,7 @@ export function createPaneHeader(): PaneHeader {
   const activity = document.createElement('span');
   activity.className = 'pane-header-activity';
   el.append(title, activity);
-  return { el, title, activity, glyph: EMPTY_GLYPH, lastFlash: 0 };
+  return { el, title, activity, glyph: EMPTY_GLYPH };
 }
 
 export function applyPaneHeaderSettings(header: PaneHeader, settings: Settings): void {
@@ -47,7 +45,7 @@ export function setPaneHeaderTitle(header: PaneHeader, title: string): void {
   header.el.title = title;
 }
 
-/** The colours a glyph is drawn in: the terminal's text colour, its yellow and its red. */
+/** The colours a glyph is drawn in: the idle colour (none), the terminal's text colour (other), its yellow and its red. */
 export type GlyphColours = Record<GlyphColour, string>;
 
 /** The pane's glyph (activity-glyph.ts), in its colour. */
@@ -60,39 +58,4 @@ export function showPaneGlyph(header: PaneHeader, glyph: Glyph, colours: GlyphCo
 /** The glyph in the terminal's colours now (they changed). */
 export function recolourPaneGlyph(header: PaneHeader, colours: GlyphColours): void {
   header.activity.style.color = colours[header.glyph.colour];
-}
-
-/** Output arrived: the glyph at full opacity, fading to idle over half a minute (`fadeGlyphs`). */
-export function notePaneActivity(header: PaneHeader): void {
-  header.lastFlash = performance.now();
-  fading.add(header);
-  showOpacity(header.activity, activityOpacity(0).opacity);
-  if (fadeTimer === null) fadeTimer = setTimeout(fadeGlyphs, FADE_STEP_MS);
-}
-
-/** How often the fading glyphs take their next opacity. */
-const FADE_STEP_MS = 250;
-/** The pane bars whose glyph is fading, and the step to come. */
-const fading = new Set<PaneHeader>();
-let fadeTimer: ReturnType<typeof setTimeout> | null = null;
-/** Each glyph's opacity as last written: it is written again only when it changes. */
-const shown = new WeakMap<HTMLElement, number>();
-
-function showOpacity(glyph: HTMLElement, opacity: number): void {
-  if (shown.get(glyph) === opacity) return;
-  shown.set(glyph, opacity);
-  glyph.style.opacity = String(opacity);
-}
-
-/** One step of every fading glyph's fade; the steps go on while any fades. */
-function fadeGlyphs(): void {
-  fadeTimer = null;
-  const now = performance.now();
-  for (const header of fading) {
-    const { opacity, fading: still } = activityOpacity(now - header.lastFlash);
-    showOpacity(header.activity, opacity);
-    // Done, or gone with its pane: no more steps for it.
-    if (!still || !header.el.isConnected) fading.delete(header);
-  }
-  if (fading.size > 0) fadeTimer = setTimeout(fadeGlyphs, FADE_STEP_MS);
 }

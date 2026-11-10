@@ -597,6 +597,52 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       run now starts by setting the System frame, restarting, and reading the live frame, and each look
       step checks the frame first. Linux has a look step.
 
+20. **The activity glyph, version 2: where the screen changed (2026-11-10, the user's design;
+    `src/screen-summary.ts`, `src/activity-glyph.ts`).** This replaces decision 18. The user's words and
+    answers are in `tmp-reports/activity-glyph-2.md`.
+    - **The summary:** a general function, with no DOM, that sums a screen up as H x W cells, each a
+      (colour, hash) pair.
+      - Cell edges at floor(r * rows / H) and floor(c * cols / W).
+      - The hash is 32-bit FNV-1a over each non-whitespace character's code points (a combined
+        character's all), with its row and column in the cell. Whitespace alone hashes to 0; a hash that
+        comes out 0 otherwise becomes 1.
+      - The colour is the one of most precedence among the non-whitespace characters' foregrounds and
+        backgrounds: red, then yellow, then other. A background behind spaces doesn't count, and a cell
+        with no text has none.
+      - Red and yellow are judged by hue (red 345 to 15 degrees, yellow 40 to 70; saturation at least 50%,
+        lightness 25 to 85%) on the colour asked for, before the configuration adjusts it. Palette
+        indices go by the standard xterm palette's RGB, and true colour as given. The theme, minimum
+        contrast, bold-as-bright, dim and inverse are all ignored, and the default colours are other.
+      - It reads the live screen: the bottom `rows` lines of the active buffer, whatever the view shows,
+        never the scrollback or the mini split.
+      - It allocates nothing per character: one reused cell, and a cell's text is read only for a
+        combined character.
+    - **The glyph:**
+      - Every 125 ms, a pane that got output (onWriteParsed: any output counts, even output that changes
+        nothing) sums its screen as 4 x 2 cells.
+      - A dot for each cell whose hash changed; the first frame's previous sums are all 0, and after a
+        resize every cell counts as changed.
+      - The pane's flipflop (starting at 0) turns over, and the glyph is the dots crossed with
+        (X + Y + flipflop) % 2, in the colour of most precedence over the 8 cells:
+        red > yellow > other > none.
+      - The first quiet frame after a changed one shows that frame's dots alone; after that the glyph
+        stays.
+      - Dot bits, with Y from the top: left column 0x01, 0x02, 0x04, 0x40; right column 0x08, 0x10,
+        0x20, 0x80.
+      - None is drawn in the idle colour (pane bar `--tp-activity-idle`, tab: the tab's dim text);
+        other in the text colour (the terminal's foreground, or the tab's text). Red and yellow are the
+        terminal's on the pane bar, and on tabs adjusted to 3:1.
+      - No fade: the glyph is always at full strength.
+      - A tab shows the glyph of the pane that last got output.
+    - **The clock:** one 125 ms clock for all panes, running while any pane had output this frame or the
+      last. A pane leaves it at its first quiet frame after a changed one, once that frame has shown its
+      dots, which is the "two quiet frames" of the ruling. The clock stops when no pane needs it.
+    - **A ruling taken in the code:** a resize marks the next frame changed even without output, so its
+      all-changed frame happens. The user's text has "in the first frame after a resize" but no output
+      in it; without this, a resize with no output would wait for the next output.
+    - Removed with version 1: the row counter, the flipflop at its wraps, the scrollback rows, and the
+      30 s fade.
+
 ## Spike results (2026-11-06)
 
 The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:

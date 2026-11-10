@@ -51,6 +51,8 @@
   --tp-edge-pull: rgba(137, 180, 250, 0.3);
   --tp-edge-pull-preview: rgba(137, 180, 250, 0.12);
 
+  /* The activity glyph where the pane's screen has no text (activity-glyph.ts). */
+  --tp-activity-idle: rgb(127, 127, 150);
   --tp-font-ui: 'Segoe UI', 'Termpaper Symbols', sans-serif;
   --tp-font-mono: "Cascadia Code", 'Termpaper Symbols', monospace;
   /* A divider's thickness: split-view.ts lays panes out with the same (DIVIDER_PX, tests/divider-width.test.ts). */
