@@ -20,6 +20,8 @@ export interface PaneLayout {
   command: string | null;
   /** The last command sent from the shell's prompt (last-command.ts): typed, never run, when the pane is restored. */
   lastCommand?: string | null;
+  /** When the pane last received bytes (ms since the epoch): its bar's change time once restored. */
+  changedAt?: number;
 }
 
 export interface SplitLayout {
@@ -144,9 +146,11 @@ function parseLayoutNode(raw: unknown, depth = 0): LayoutNode | null {
     const paneId = id(r.id);
     if (!paneId) return null;
     const lastCommand = command(r.lastCommand);
+    const changedAt = typeof r.changedAt === 'number' && Number.isFinite(r.changedAt) && r.changedAt > 0 ? r.changedAt : undefined;
     return {
       type: 'pane', id: paneId, shell: path(r.shell), startCwd: path(r.startCwd), cwd: path(r.cwd), command: command(r.command),
       ...(lastCommand ? { lastCommand } : {}),
+      ...(changedAt !== undefined ? { changedAt } : {}),
     };
   }
   if (r.type === 'split' && (r.direction === 'horizontal' || r.direction === 'vertical') && Array.isArray(r.children)) {

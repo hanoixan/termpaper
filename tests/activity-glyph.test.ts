@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { DOT_BITS, GlyphFrames } from '../src/activity-glyph';
+import { DOT_BITS, GlyphFrames, layoutBoxes } from '../src/activity-glyph';
 import type { SummaryCell, SummaryColour } from '../src/screen-summary';
 
 /** The bit of dot (X, Y), Y = 0 at the top. */
@@ -61,5 +61,17 @@ describe('the activity glyph, version 2: where the screen changed', () => {
     expect(f.frame(grid([0, 0, 0, 0, 0, 0, 0, 0]))!.colour).toBe('none');
     // The quiet frame keeps the last changed frame's colour.
     expect(f.frame(null)!.colour).toBe('none');
+  });
+});
+
+describe('a hidden tab laid out by its tree\'s sizes', () => {
+  it('splits the area by the sizes, side by side for vertical, stacked for horizontal, the shown sizes first', () => {
+    const boxes = layoutBoxes({
+      kind: 'split', direction: 'vertical', sizes: [0.25, 0.75],
+      children: [{ kind: 'leaf', paneId: 'a' }, { kind: 'split', direction: 'horizontal', sizes: [0.5, 0.5], shown: [0.25, 0.75], children: [{ kind: 'leaf', paneId: 'b' }, { kind: 'leaf', paneId: 'c' }] }],
+    }, 0, 0, 800, 400);
+    expect(boxes.get('a')).toEqual({ left: 0, top: 0, width: 200, height: 400 });
+    expect(boxes.get('b')).toEqual({ left: 200, top: 0, width: 600, height: 100 });
+    expect(boxes.get('c')).toEqual({ left: 200, top: 100, width: 600, height: 300 });
   });
 });

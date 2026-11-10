@@ -40,7 +40,7 @@ class FakeResizeObserver {
 
 const callbacks = (): SplitViewCallbacks => ({
   onLeafCreated: () => {}, onLeafRemoved: () => {}, onLeafTitleChanged: () => {}, onFocusedLeafChanged: () => {},
-  onLeafActivity: () => {}, onLeafGlyph: () => {}, onLeafBell: () => {}, onLeafHeld: () => {}, onLeafExit: () => {},
+  onLeafActivity: () => {}, onLeafBell: () => {}, onLeafHeld: () => {}, onLeafExit: () => {},
 });
 
 describe('createLeaf', () => {

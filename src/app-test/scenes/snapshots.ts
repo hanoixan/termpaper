@@ -66,7 +66,7 @@ function fromBase64(base64: string): Uint8Array {
 /** The style that holds still what would move between two screenshots. */
 const PINS = `
 *, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }
-.tab-activity, .pane-header-activity { color: rgb(127, 127, 150) !important; opacity: 1 !important; }
+.tab-activity { color: rgb(127, 127, 150) !important; opacity: 1 !important; }
 `;
 
 /** The platform's chrome colour the screenshots are taken in: Windows 11's dark title bar (chrome.rs). */
@@ -74,6 +74,8 @@ const SNAPSHOT_CHROME = '#202020';
 
 /** What the activity glyphs show while pinned (a pattern of the screen's text, which varies with timing). */
 const PINNED_GLYPH = '\u28ff';
+/** What the panes' change times show while pinned (the time of day varies). */
+const PINNED_TIME = '3:07pm';
 
 /** The computed properties compared, for every element of the chrome. */
 const PROPERTIES = [
@@ -96,7 +98,7 @@ function computedStyles(pins: HTMLStyleElement, inside = false): Record<string, 
   const out: Record<string, string> = {};
   // Read without the pins: the transitions and animations are the app's. The activity glyphs (a tab's, a
   // pane bar's) have a colour from the screen and fade by an opacity set on them step by step, pinned while read.
-  const glyphs = Array.from(document.querySelectorAll<HTMLElement>('.tab-activity, .pane-header-activity')).map((el) => [el, el.style.color, el.style.opacity] as const);
+  const glyphs = Array.from(document.querySelectorAll<HTMLElement>('.tab-activity')).map((el) => [el, el.style.color, el.style.opacity] as const);
   for (const [el] of glyphs) {
     el.style.color = 'rgb(127, 127, 150)';
     el.style.opacity = '1';
@@ -301,7 +303,9 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     const name = `${prefix}${shotName}`;
     // The glyphs are computed a quarter second after output: pinned once none is still to come.
     await until(() => glyphsSettled() || null, 'the activity glyphs to settle', 5000, 20);
-    for (const glyph of document.querySelectorAll('.tab-activity, .pane-header-activity')) glyph.textContent = PINNED_GLYPH;
+    for (const glyph of document.querySelectorAll('.tab-activity')) glyph.textContent = PINNED_GLYPH;
+    // The panes' change times (the clock's): one time for every shot.
+    for (const time of document.querySelectorAll('.pane-header-time')) time.textContent = PINNED_TIME;
     await frames(2);
     const png = fromBase64(await settledScreenshot());
     const styles = new TextEncoder().encode(JSON.stringify(computedStyles(pins), null, 1));

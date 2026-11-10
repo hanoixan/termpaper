@@ -3,7 +3,7 @@ import { invoke } from './invoke';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { SplitViewTree, ViewLeaf, paneHistory } from './split-view';
+import { SplitViewTree, ViewLeaf, paneHistory, type ViewNode } from './split-view';
 import type { SplitViewCallbacks } from './split-view';
 import { spawnSession } from './session';
 import type { SpawnedSession } from './session';
@@ -20,7 +20,7 @@ import type { TearOffPayload } from './tear-off';
 import type { PaneSession } from './failed-pane';
 import { TabFocusMode } from './tab-focus-mode';
 import { centreCaps } from './text-centre';
-import { EMPTY_GLYPH, type Glyph } from './activity-glyph';
+import { EMPTY_GLYPH, TabGlyph, type Glyph, type GlyphNode } from './activity-glyph';
 import { chromeGlyphColours } from './chrome';
 import { log, errorKind, warnWith } from './log';
 import { BELL_ICON } from './icons';
@@ -130,12 +130,22 @@ interface TabSession {
   tabLabel: HTMLSpanElement;
   tabShellLabel: HTMLSpanElement;
   viewTree: SplitViewTree;
-  /** The pane that last got output: the tab shows its glyph (activity-glyph.ts). */
-  activityLeaf: ViewLeaf | null;
+  /** The tab's activity glyph, over all its panes (activity-glyph.ts, decision 21). */
+  tabGlyph: TabGlyph;
   glyph: Glyph;
   activityEl: HTMLSpanElement;
   bellEl: HTMLSpanElement;
   bellPending: boolean;
+}
+
+/** A tab's tree as its glyph lays a hidden tab out. */
+function glyphNode(node: ViewNode | null): GlyphNode | null {
+  if (!node) return null;
+  if (node.kind === 'leaf') return { kind: 'leaf', paneId: node.paneId };
+  return {
+    kind: 'split', direction: node.direction, sizes: node.sizes, ...(node.shown ? { shown: node.shown } : {}),
+    children: node.children.map((c) => glyphNode(c)!),
+  };
 }
 
 export class TabManager {
@@ -406,6 +416,9 @@ export class TabManager {
         this.leafToTabId.set(leaf.sessionId, tabId);
         // Made in a tab not shown (restoring, or a new tab before it is switched to): no context until shown.
         if (tabId !== this.activeTabId) leaf.renderer.release();
+        // The tab's glyph: its layout changed; and again whenever this pane's terminal resizes.
+        this.tabs.get(tabId)?.tabGlyph.relayout();
+        leaf.terminal.onResize?.(() => this.tabs.get(tabId)?.tabGlyph.relayout());
         // Exit tab focus mode when any terminal receives focus: the pane's, or its mini split's.
         leaf.container.addEventListener('focusin', (e) => {
           const terminalInput = e.target instanceof HTMLTextAreaElement && e.target.classList.contains('xterm-helper-textarea');
@@ -413,9 +426,7 @@ export class TabManager {
         });
       },
       onLeafRemoved: (leaf) => {
-        // Its glyph stays on the tab until another pane gets output.
-        const tab = this.tabs.get(tabId);
-        if (tab?.activityLeaf === leaf) tab.activityLeaf = null;
+        this.tabs.get(tabId)?.tabGlyph.relayout();
         this.sessionMap.delete(leaf.sessionId);
         this.leafToTabId.delete(leaf.sessionId);
         this.updateTabTitle(tabId);
@@ -426,19 +437,8 @@ export class TabManager {
       onFocusedLeafChanged: () => {
         this.updateTabTitle(tabId);
       },
-      onLeafActivity: (leaf) => {
-        const tab = this.tabs.get(tabId);
-        if (!tab) return;
-        // The tab's glyph is the glyph of the pane that last got output: this one's, as it is now.
-        if (tab.activityLeaf !== leaf) {
-          tab.activityLeaf = leaf;
-          this.showTabGlyph(tab, leaf.glyph.current);
-        }
-      },
-      onLeafGlyph: (leaf, glyph) => {
-        const tab = this.tabs.get(tabId);
-        if (tab && tab.activityLeaf === leaf) this.showTabGlyph(tab, glyph);
-      },
+      // Bytes any pane received: the tab's glyph's next frame is a changed one.
+      onLeafActivity: () => this.tabs.get(tabId)?.tabGlyph.output(),
       onLeafHeld: (leaf) => this.routeHeld(leaf.sessionId),
       onLeafExit: (leaf, code) => this.routeExit(leaf.sessionId, code),
       onLeafBell: (_leaf) => {
@@ -522,7 +522,15 @@ export class TabManager {
       tabElement: tabEl,
       tabLabel,
       viewTree,
-      activityLeaf: null,
+      // Over the tab's pane area: each pane's terminal by its box, or the tree's sizes while never shown.
+      tabGlyph: new TabGlyph({
+        area: container,
+        panes: () => viewTree.getAllLeaves().map((l) => ({ paneId: l.paneId, terminal: l.terminal, container: l.container })),
+        root: () => glyphNode(viewTree.root),
+      }, (g) => {
+        const shown = this.tabs.get(tabId);
+        if (shown) this.showTabGlyph(shown, g);
+      }),
       glyph: EMPTY_GLYPH,
       activityEl,
       bellEl,
@@ -923,6 +931,7 @@ export class TabManager {
     if (!tab) return;
 
     // Dispose the entire view tree (closes all PTY sessions)
+    tab.tabGlyph.dispose();
     tab.viewTree.dispose();
 
     // Remove DOM
@@ -968,7 +977,7 @@ export class TabManager {
     }
   }
 
-  /** A tab's glyph: its pane's (activity-glyph.ts), in the chrome's colours. */
+  /** A tab's glyph (activity-glyph.ts), in the chrome's colours. */
   private showTabGlyph(tab: TabSession, glyph: Glyph): void {
     tab.glyph = glyph;
     tab.activityEl.textContent = String.fromCodePoint(glyph.code);
@@ -979,7 +988,7 @@ export class TabManager {
   recolourActivity(): void {
     const colours = chromeGlyphColours();
     for (const [, tab] of this.tabs) {
-      if (tab.activityLeaf) tab.activityEl.style.color = colours[tab.glyph.colour];
+      if (tab.glyph !== EMPTY_GLYPH) tab.activityEl.style.color = colours[tab.glyph.colour];
     }
   }
 

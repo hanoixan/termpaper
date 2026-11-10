@@ -7,8 +7,8 @@
  * knows (REQUEST_EVENT): its tabs and panes, a pane's text, input to a pane's shell, new tabs and
  * windows, the settings, what the page shows (its elements by selector, and a click on one), a pane's
  * edge handles (pane.edgeHandles), its background image to its bottom (pane.backgroundFill), its mini
- * split's drag (pane.miniSplitDrag), the title bar's buttons (titlebar.metrics), and a pane's and its
- * tab's activity glyphs (pane.glyph). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
+ * split's drag (pane.miniSplitDrag), the title bar's buttons (titlebar.metrics), and a tab's activity
+ * glyph and a pane's change time (pane.glyph). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
  */
@@ -24,7 +24,6 @@ import { log } from '../log';
 import { DWELL_MS, edgeBox } from '../edge-split';
 import { frameNow } from '../frame';
 import { chromeGlyphColours } from '../chrome';
-import { glyphColours } from '../split-view';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -488,8 +487,9 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
 }
 
 /**
- * A pane's activity glyph on its bar and its tab's (activity-glyph.ts): each one's code point and colour
- * ("none", "other", "yellow" or "red", by the colours it is drawn in), and the pane's flipflop.
+ * A tab's activity glyph (activity-glyph.ts, over all its panes: the active tab's, where the pane is) as
+ * its code point and colour ("none", "other", "yellow" or "red", by the colours it is drawn in), and the
+ * pane's change time on its bar: its text and whether it is shown (Settings' Pane shows change time).
  */
 function paneGlyph(tabs: Tabs, leaf: ViewLeaf) {
   const kind = (el: HTMLElement | null, colours: Record<string, string>) => {
@@ -501,14 +501,13 @@ function paneGlyph(tabs: Tabs, leaf: ViewLeaf) {
     };
     return Object.keys(colours).find((k) => norm(colours[k]!) === colour) ?? colour;
   };
-  const header = leaf.header.activity;
   const tabEl = tabs.treeOf(tabOf(tabs, {}))?.getAllLeaves().includes(leaf)
     ? document.querySelector<HTMLElement>('.titlebar-tab.active .tab-activity')
     : null;
+  const time = leaf.header.time;
   return {
-    pane: { code: header.textContent?.codePointAt(0) ?? 0, colour: kind(header, glyphColours(leaf.terminal)) },
     tab: { code: tabEl?.textContent?.codePointAt(0) ?? 0, colour: kind(tabEl, chromeGlyphColours()) },
-    flipflop: leaf.glyph.flipflop,
+    time: { text: time.textContent ?? '', shown: !time.hidden && time.getClientRects().length > 0 },
   };
 }
 

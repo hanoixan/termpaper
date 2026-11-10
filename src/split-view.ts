@@ -21,8 +21,7 @@ import { LastCommand } from './last-command';
 import { StartupInput } from './startup-input';
 import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
-import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, showPaneGlyph, type GlyphColours } from './pane-header';
-import { PaneGlyph, type Glyph } from './activity-glyph';
+import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange } from './pane-header';
 import type { PaneHeader } from './pane-header';
 import { openPaneConfig } from './pane-config';
 import { MiniSplit, miniSplitPageKey } from './mini-split';
@@ -108,8 +107,6 @@ export interface ViewLeaf extends PaneMeta {
   /** A placeholder's: what failed to start, and why. */
   failed?: SpawnFailure;
   header: PaneHeader;
-  /** The activity glyph computed from the pane's screen (activity-glyph.ts), on its bar and its tab. */
-  glyph: PaneGlyph;
   /** Live strip over the bottom of the pane while it is scrolled back. */
   miniSplit: MiniSplit;
   /** The terminal's scroll bar, Termpaper's own (scroll-bar.ts). */
@@ -146,6 +143,8 @@ export interface LeafOptions {
   scrollback?: string | null;
   /** The pane's last command, kept with it (last-command.ts). */
   lastCommand?: string | null;
+  /** When the pane last received bytes, saved with it (ms since the epoch); its start otherwise. */
+  changedAt?: number;
   /** Type `lastCommand` at the shell's first prompt, without Enter (a restore). */
   typeLastCommand?: boolean;
   /** The user's Allow or Deny, carried with a pane torn off from another window: not asked again. */
@@ -228,23 +227,12 @@ export function equalSizes(n: number): number[] {
   return Array.from({ length: n }, () => 1 / n);
 }
 
-/**
- * The colours a pane's glyph is drawn in: the idle colour where the screen has no text, its terminal's
- * text colour, yellow and red (as the theme has them, the colour overrides applied).
- */
-export function glyphColours(terminal: Terminal): GlyphColours {
-  const t = terminal.options.theme ?? {};
-  return { none: 'var(--tp-activity-idle)', other: t.foreground ?? '#ffffff', yellow: t.yellow ?? '#cdcd00', red: t.red ?? '#cd0000' };
-}
-
 export interface SplitViewCallbacks {
   onLeafCreated: (leaf: ViewLeaf) => void;
   onLeafRemoved: (leaf: ViewLeaf) => void;
   onLeafTitleChanged: (leaf: ViewLeaf) => void;
   onFocusedLeafChanged: (leaf: ViewLeaf | null) => void;
   onLeafActivity: (leaf: ViewLeaf, data: Uint8Array) => void;
-  /** The leaf's activity glyph changed (activity-glyph.ts). */
-  onLeafGlyph: (leaf: ViewLeaf, glyph: Glyph) => void;
   onLeafBell: (leaf: ViewLeaf) => void;
   /** The leaf's session was released to another window: its output here has all arrived. */
   onLeafHeld: (leaf: ViewLeaf) => void;
@@ -407,7 +395,7 @@ export class SplitViewTree {
     container.addEventListener('keydown', (e) => input.handleKey(e), true);
     /** Input to the pane's process (nothing once it has exited). */
     const send = (data: string | Uint8Array) => input.send(data);
-    const header = createPaneHeader();
+    const header = createPaneHeader(opts.changedAt ?? Date.now());
     applyPaneHeaderSettings(header, getSettings());
     container.prepend(header.el);
     const hasBackgroundImage = !!getSettings().backgroundImagePath;
@@ -440,6 +428,8 @@ export class SplitViewTree {
       container,
       segmentManager,
       writeTerminal: (data) => {
+        // The pane's change time (its bar, Settings' Pane shows change time): any bytes received.
+        notePaneChange(header);
         withLeaf((leaf) => this.callbacks.onLeafActivity(leaf, data), undefined);
         terminal.write(data);
         withLeaf((leaf) => leaf.miniSplit.write(data), undefined);
@@ -507,11 +497,6 @@ export class SplitViewTree {
     }));
 
     const selectionCursor = new SelectionCursor(terminal, container);
-    // The glyph from the pane's screen: on its bar, in the terminal's colours, and on its tab.
-    const glyph = new PaneGlyph(terminal, (g) => {
-      showPaneGlyph(header, g, glyphColours(terminal));
-      withLeaf((leaf) => this.callbacks.onLeafGlyph(leaf, g), undefined);
-    });
     const miniSplit = new MiniSplit(terminal, container, serializer, {
       input: (data) => send(data),
       onKey: (e) => withLeaf((leaf) => this.handleMiniSplitKey(e, leaf), false),
@@ -551,7 +536,6 @@ export class SplitViewTree {
       lastCommand,
       ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
       header,
-      glyph,
       miniSplit,
       scrollBar,
       input,
@@ -580,7 +564,6 @@ export class SplitViewTree {
       protocol,
       services.dprWatch,
       selectionCursor,
-      glyph,
       miniSplit,
       scrollBar,
       input,
@@ -813,6 +796,7 @@ export class SplitViewTree {
       ? {
         type: 'pane', id: node.paneId, shell: node.shellPath, startCwd: node.startCwd, cwd: node.cwd, command: node.initialCommand,
         ...(node.lastCommand.command ? { lastCommand: node.lastCommand.command } : {}),
+        ...(node.header?.changedAt !== undefined ? { changedAt: node.header.changedAt } : {}),
       }
       : { type: 'split', direction: node.direction, sizes: normalizeSizes(node.sizes, node.children.length), children: node.children.map(capture) };
     return this._root ? capture(this._root) : null;
@@ -832,6 +816,7 @@ export class SplitViewTree {
           paneId: node.id, startCwd: node.startCwd, command: node.command, runCommand: runCommands,
           cwd: node.cwd, scrollback: scrollback[node.id] ?? null, failed: session.failed,
           lastCommand: node.lastCommand ?? null, typeLastCommand: runCommands,
+          ...(node.changedAt !== undefined ? { changedAt: node.changedAt } : {}),
           ...(carried?.(node.id) ?? {}),
         });
         leaf.parent = parent;

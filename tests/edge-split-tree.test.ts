@@ -35,7 +35,7 @@ const pickerIn = (leaf: ViewLeaf) => vi.waitFor(() => {
 
 const callbacks = (): SplitViewCallbacks => ({
   onLeafCreated: () => {}, onLeafRemoved: () => {}, onLeafTitleChanged: () => {}, onFocusedLeafChanged: () => {},
-  onLeafActivity: () => {}, onLeafGlyph: () => {}, onLeafBell: () => {}, onLeafHeld: () => {}, onLeafExit: () => {},
+  onLeafActivity: () => {}, onLeafBell: () => {}, onLeafHeld: () => {}, onLeafExit: () => {},
 });
 
 const SHELL = 'C:\\Windows\\System32\\cmd.exe';

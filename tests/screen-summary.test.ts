@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { classify, colourOf, DEFAULT_COLOUR, summarize, TRUE_COLOUR, xtermRgb, type ScreenSource } from '../src/screen-summary';
+import { classify, colourOf, DEFAULT_COLOUR, summarize, summarizePlaced, TRUE_COLOUR, xtermRgb, type ScreenSource } from '../src/screen-summary';
 
 /** A cell: its first code point (0 empty), the rest of its code points, its foreground and background. */
 interface Cell { code: number; rest?: string; fg?: number; bg?: number }
@@ -77,5 +77,35 @@ describe('a screen summed up as cells', () => {
     // A red background behind a space: nothing.
     expect(colours({ '0,0': { code: 0x20, bg: 1 } })).toBe('none');
     expect(colours({ '0,0': { code: 0x20, bg: 1 }, '0,1': { code: 0x41 } })).toBe('other');
+  });
+});
+
+describe('several screens placed in one area (a tab\'s panes)', () => {
+  const lit = (cells: { hash: number }[]) => cells.map((c) => (c.hash ? 1 : 0));
+  /** A screen placed with 10 px cells at (left, top). */
+  const placed = (src: ScreenSource, id: number, left: number, top: number) => ({ source: src, id, left, top, cellWidth: 10, cellHeight: 10 });
+
+  it('a single screen filling the area sums up as it does alone (with a different hash: its id and places)', () => {
+    const src = screen(8, 4, ['A', '', '', '', '', '', '', '   B']);
+    expect(lit(summarizePlaced([placed(src, 7, 0, 0)], 40, 80, 4, 2))).toEqual(lit(summarize(src, 4, 2)));
+  });
+
+  it('two panes side by side and stacked light their own halves and quarters', () => {
+    // An 80 x 80 area: two 4 x 8 screens side by side, a character at each one's top left.
+    const a = screen(8, 4, ['A']);
+    const b = screen(8, 4, ['B']);
+    expect(lit(summarizePlaced([placed(a, 1, 0, 0), placed(b, 2, 40, 0)], 80, 80, 4, 2))).toEqual([1, 1, 0, 0, 0, 0, 0, 0]);
+    // Stacked, 4 rows each: the lower one's top left is in the third row of cells.
+    const c = screen(4, 8, ['C']);
+    const d = screen(4, 8, ['D']);
+    expect(lit(summarizePlaced([placed(c, 1, 0, 0), placed(d, 2, 0, 40)], 80, 80, 4, 2))).toEqual([1, 0, 0, 0, 1, 0, 0, 0]);
+  });
+
+  it('counts a character once, in the cell that holds its centre', () => {
+    // A screen whose cells straddle the column edge at 40 px: its column 3 runs 35-45, centre 40, the right cell.
+    const s = screen(1, 8, ['   X']);
+    expect(lit(summarizePlaced([placed(s, 1, 5, 0)], 80, 80, 4, 2))).toEqual([0, 1, 0, 0, 0, 0, 0, 0]);
+    // Outside the area: no cell.
+    expect(lit(summarizePlaced([placed(screen(1, 1, ['X']), 1, 90, 0)], 80, 80, 4, 2))).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
   });
 });

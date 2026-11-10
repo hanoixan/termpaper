@@ -600,8 +600,8 @@
     },
     {
       "id": "activity-glyph",
-      "title": "The activity glyph, version 2: where the screen changed, on the pane bar and the tab",
-      "text": "In a new tab, a command clears the alternate screen, waits, then writes one red \"a\" in its bottom left cell and waits; once quiet, the glyph is the last change's dots alone: the bottom left cell's. The harness reads the pane bar's and the tab's glyphs. Then the same in yellow.",
+      "title": "The activity glyph, version 3: where the tab's panes changed; the pane bar's change time",
+      "text": "In a new tab, a command clears the alternate screen, waits, then writes one red \"a\" in its bottom left cell and waits; once quiet, the tab's glyph is the last change's dots alone: the bottom left cell's. The harness reads the tab's glyph and the pane bar's change time (on by default, h:mm am/pm). Then the same in yellow, and the change time off.",
       "kind": "auto",
       "run": [
         {"method": "ui.key", "params": {"key": "Escape"}},
@@ -613,16 +613,19 @@
         {"method": "pane.run", "params": {"command": "printf '\\033[?1049h\\033[2J'; sleep 0.8; printf '\\033[999;1H\\033[31ma\\033[0m'; sleep 6; printf '\\033[?1049l'"}, "platforms": ["linux", "macos"]},
         {"method": "harness.wait", "params": {"ms": 3000}},
         {"method": "harness.shot"},
-        {"method": "pane.glyph", "expect": "\"pane\":\\{\"code\":10304,\"colour\":\"red\"\\},\"tab\":\\{\"code\":10304,\"colour\":\"red\"\\}"},
+        {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":10304,\"colour\":\"red\"\\},\"time\":\\{\"shown\":true,\"text\":\"\\d{1,2}:\\d{2}(am|pm)\"\\}"},
         {"method": "harness.wait", "params": {"ms": 5000}},
         {"method": "pane.run", "params": {"command": "$e=[char]27; Write-Host -NoNewline \"$e[?1049h$e[2J\"; Start-Sleep -Milliseconds 800; Write-Host -NoNewline \"$e[999;1H$e[33ma$e[0m\"; Start-Sleep 6; Write-Host -NoNewline \"$e[?1049l\""}, "platforms": ["windows"]},
         {"method": "pane.run", "params": {"command": "printf '\\033[?1049h\\033[2J'; sleep 0.8; printf '\\033[999;1H\\033[33ma\\033[0m'; sleep 6; printf '\\033[?1049l'"}, "platforms": ["linux", "macos"]},
         {"method": "harness.wait", "params": {"ms": 3000}},
-        {"method": "pane.glyph", "expect": "\"pane\":\\{\"code\":10304,\"colour\":\"yellow\"\\},\"tab\":\\{\"code\":10304,\"colour\":\"yellow\"\\}"},
+        {"method": "pane.glyph", "expect": "\"tab\":\\{\"code\":10304,\"colour\":\"yellow\"\\},\"time\":\\{\"shown\":true,\"text\":\"\\d{1,2}:\\d{2}(am|pm)\"\\}"},
         {"method": "harness.wait", "params": {"ms": 5000}},
+        {"method": "settings.set", "params": {"key": "paneShowsChangeTime", "value": false}},
+        {"method": "pane.glyph", "expect": "\"time\":\\{\"shown\":false"},
+        {"method": "settings.set", "params": {"key": "paneShowsChangeTime", "value": true}},
         {"method": "tab.close"}
       ],
-      "verify": "Both glyphs ⡀ (U+2840, the bottom left dot alone): red, then yellow; the bar's in the terminal's colours, the tab's in the title bar's.",
+      "verify": "The tab's glyph ⡀ (U+2840, the bottom left dot alone): red, then yellow, in the title bar's colours. The pane bar shows the time it last changed, as 3:07pm, and nothing with Pane shows change time off; no glyph on the pane bar.",
       "shots": { "windows": "main" }
     },
     {

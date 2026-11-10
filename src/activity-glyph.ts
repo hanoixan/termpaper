@@ -1,18 +1,18 @@
 /**
- * The activity glyph on a pane's bar and on its tab, version 2 (the user's design, 2026-11-10;
- * native-window-look.md, decision 20): a braille pattern of where the pane's screen changed.
+ * The activity glyph on a tab (the user's design, 2026-11-10; native-window-look.md, decisions 20 and 21):
+ * a braille pattern of where the tab's panes changed. Version 3: one per tab, over all its panes; the
+ * pane bar shows its pane's change time instead (pane-header.ts).
  *
- * Every eighth of a second, a pane that got output in that time sums its live screen up as 4 x 2 cells
- * (screen-summary.ts) and compares them with the last sum: a dot for each cell whose hash changed. Its
- * flipflop turns over at each such frame, and the dots are drawn crossed with a checkerboard of it
- * ((X + Y + flipflop) % 2), so output that keeps coming keeps the glyph moving; the first quiet frame after
- * draws the last changed frame's dots alone, and then the glyph stays. Its colour is the screen's of most
- * precedence: red, yellow, other text, none. No fade: the glyph is drawn at full strength.
- *
- * Its tab shows the glyph of the pane that last got output.
+ * Every eighth of a second, a tab whose panes got output in that time sums its panes' live screens up as
+ * 4 x 2 cells over its pane area (screen-summary.ts) and compares them with the last sum: a dot for each
+ * cell whose hash changed. Its flipflop turns over at each such frame, and the dots are drawn crossed
+ * with a checkerboard of it ((X + Y + flipflop) % 2), so output that keeps coming keeps the glyph moving;
+ * the first quiet frame after draws the last changed frame's dots alone, and then the glyph stays. Its
+ * colour is the screens' of most precedence: red, yellow, other text, none. No fade: the glyph is drawn
+ * at full strength.
  */
 import type { IBufferCell, IBufferLine, Terminal } from '@xterm/xterm';
-import { DEFAULT_COLOUR, higher, summarize, TRUE_COLOUR, type ScreenSource, type SummaryCell, type SummaryColour } from './screen-summary';
+import { DEFAULT_COLOUR, higher, summarizePlaced, TRUE_COLOUR, type PlacedScreen, type ScreenSource, type SummaryCell, type SummaryColour } from './screen-summary';
 
 /** What the glyph is drawn in: none (the idle colour), other (the text colour), yellow or red. */
 export type GlyphColour = SummaryColour;
@@ -162,51 +162,106 @@ class TerminalSource implements ScreenSource {
   }
 }
 
-/** How often the panes' frames are. */
+/** How often the tabs' frames are. */
 const FRAME_MS = 125;
 
-/** The panes whose frames are still wanted (output this frame or the last). */
-const active = new Set<PaneGlyph>();
+/** The tabs whose frames are still wanted (output this frame or the last). */
+const active = new Set<TabGlyph>();
 let clock: ReturnType<typeof setTimeout> | null = null;
 
 function tick(): void {
   clock = null;
-  for (const pane of [...active]) {
-    if (!pane.frame()) active.delete(pane);
+  for (const tab of [...active]) {
+    if (!tab.frame()) active.delete(tab);
   }
   if (active.size > 0) clock = setTimeout(tick, FRAME_MS);
 }
 
 /**
- * Whether no pane has a frame still to come.
+ * Whether no tab has a frame still to come.
  * @internal Exported for the app suite's snapshots, which pin the glyphs once they are still.
  */
 export function glyphsSettled(): boolean {
   return active.size === 0;
 }
 
-/**
- * A pane's glyph: output reaching its screen (xterm's onWriteParsed) makes the next frame a changed one;
- * a resize makes the next one count every cell as changed. `show` gets each new glyph.
- */
-export class PaneGlyph {
-  private readonly frames = new GlyphFrames();
-  private readonly source: TerminalSource;
-  private changed = false;
-  private resized = false;
-  private glyph: Glyph = EMPTY_GLYPH;
-  private readonly disposables: { dispose(): void }[];
+/** What a tab's glyph needs of one of its panes. */
+interface GlyphPane {
+  paneId: string;
+  terminal: Terminal;
+  /** The pane's own box (its bar, its terminal), where the tab is laid out. */
+  container: HTMLElement;
+}
 
-  constructor(private readonly term: Terminal, private readonly show: (glyph: Glyph) => void) {
-    this.source = new TerminalSource(term);
-    this.disposables = [
-      term.onWriteParsed(() => this.touch()),
-      term.onResize(() => {
-        this.resized = true;
-        this.touch();
-      }),
-    ];
+/** What a tab's glyph needs of its layout: its pane area, its panes, and its split tree (for a hidden tab). */
+interface GlyphLayout {
+  area: HTMLElement;
+  panes(): GlyphPane[];
+  /** The tree's root: a pane, or a split of children by sizes (`vertical`: side by side). */
+  root(): GlyphNode | null;
+}
+
+/** A node of the tab's tree, as the glyph lays a hidden tab out. */
+export type GlyphNode = { kind: 'leaf'; paneId: string } | { kind: 'split'; direction: 'horizontal' | 'vertical'; sizes: number[]; shown?: number[]; children: GlyphNode[] };
+
+/** A pane's terminal placed in its tab's area: its top left and its cells' size, in px. */
+interface Placement {
+  left: number;
+  top: number;
+  cellWidth: number;
+  cellHeight: number;
+}
+
+/** A string's FNV-1a hash: a pane's id as a number, for the summary's hash. */
+function idHash(id: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
   }
+  return h >>> 0;
+}
+
+/**
+ * Each pane's box in an area of `width` x `height` from the tree's sizes (the ones shown where the focused
+ * pane is enlarged): a hidden tab, never laid out since it was made.
+ * @internal Exported for its tests.
+ */
+export function layoutBoxes(node: GlyphNode | null, left: number, top: number, width: number, height: number, out = new Map<string, { left: number; top: number; width: number; height: number }>()) {
+  if (!node) return out;
+  if (node.kind === 'leaf') {
+    out.set(node.paneId, { left, top, width, height });
+    return out;
+  }
+  const sizes = node.shown?.length === node.children.length ? node.shown : node.sizes;
+  const total = sizes.reduce((a, b) => a + b, 0) || 1;
+  let at = 0;
+  node.children.forEach((child, i) => {
+    const share = (sizes[i] ?? 0) / total;
+    if (node.direction === 'vertical') layoutBoxes(child, left + at * width, top, share * width, height, out);
+    else layoutBoxes(child, left, top + at * height, width, share * height, out);
+    at += share;
+  });
+  return out;
+}
+
+/**
+ * A tab's glyph, over all its panes (version 3, decision 21): the tab's pane area as one 4 x 2 grid, each
+ * pane's live screen placed in it by its terminal's box, each character in the cell that holds its
+ * centre. Bytes any pane receives make the next frame a changed one; a resize or a change of the layout
+ * makes it count every cell as changed. A hidden tab is laid out as it was last shown, or by its tree's
+ * sizes where it never was. `show` gets each new glyph.
+ */
+export class TabGlyph {
+  private readonly frames = new GlyphFrames();
+  private readonly sources = new Map<string, { terminal: Terminal; source: TerminalSource }>();
+  /** Where each pane was when the tab was last shown, and the area's size then. */
+  private shown: { width: number; height: number; places: Map<string, Placement> } | null = null;
+  private changed = false;
+  private relaid = false;
+  private glyph: Glyph = EMPTY_GLYPH;
+
+  constructor(private readonly layout: GlyphLayout, private readonly show: (glyph: Glyph) => void) {}
 
   /** The glyph last shown. */
   get current(): Glyph {
@@ -218,18 +273,83 @@ export class PaneGlyph {
     return this.frames.flipflop;
   }
 
-  private touch(): void {
+  /** A pane of the tab received bytes. */
+  output(): void {
     this.changed = true;
+    this.wake();
+  }
+
+  /** A resize or a change of the layout (a split, a close, a divider, the window): every cell counts as changed. */
+  relayout(): void {
+    this.relaid = true;
+    this.changed = true;
+    this.wake();
+  }
+
+  private wake(): void {
     active.add(this);
     if (clock === null) clock = setTimeout(tick, FRAME_MS);
   }
 
-  /** This pane's frame; whether it wants another. */
+  /** The screen of `pane`, read through one source per terminal. */
+  private sourceOf(pane: GlyphPane): TerminalSource {
+    const kept = this.sources.get(pane.paneId);
+    if (kept && kept.terminal === pane.terminal) return kept.source;
+    const source = new TerminalSource(pane.terminal);
+    this.sources.set(pane.paneId, { terminal: pane.terminal, source });
+    return source;
+  }
+
+  /** The panes placed in the tab's area now: laid out, as last shown, or by the tree's sizes. */
+  private placed(): { screens: PlacedScreen[]; width: number; height: number } {
+    const panes = this.layout.panes();
+    for (const id of [...this.sources.keys()]) if (!panes.some((p) => p.paneId === id)) this.sources.delete(id);
+    const area = this.layout.area.getBoundingClientRect();
+    if (area.width > 0 && area.height > 0) {
+      const places = new Map<string, Placement>();
+      for (const pane of panes) {
+        const screen = pane.container.querySelector('.xterm-screen')?.getBoundingClientRect();
+        if (!screen || screen.width <= 0 || pane.terminal.cols <= 0 || pane.terminal.rows <= 0) continue;
+        places.set(pane.paneId, {
+          left: screen.left - area.left, top: screen.top - area.top,
+          cellWidth: screen.width / pane.terminal.cols, cellHeight: screen.height / pane.terminal.rows,
+        });
+      }
+      this.shown = { width: area.width, height: area.height, places };
+    }
+    let width = this.shown?.width ?? 0;
+    let height = this.shown?.height ?? 0;
+    let places = this.shown?.places;
+    if (!places || panes.some((p) => !places!.has(p.paneId))) {
+      // Never laid out with these panes: by the tree's sizes, in the window's size.
+      width ||= typeof window !== 'undefined' ? window.innerWidth : 800;
+      height ||= typeof window !== 'undefined' ? window.innerHeight : 600;
+      const boxes = layoutBoxes(this.layout.root(), 0, 0, width, height);
+      places = new Map();
+      for (const pane of panes) {
+        const b = boxes.get(pane.paneId);
+        if (!b || pane.terminal.cols <= 0 || pane.terminal.rows <= 0) continue;
+        places.set(pane.paneId, { left: b.left, top: b.top, cellWidth: b.width / pane.terminal.cols, cellHeight: b.height / pane.terminal.rows });
+      }
+    }
+    const screens: PlacedScreen[] = [];
+    for (const pane of panes) {
+      const at = places.get(pane.paneId);
+      if (at) screens.push({ source: this.sourceOf(pane), id: idHash(pane.paneId), ...at });
+    }
+    return { screens, width, height };
+  }
+
+  /** This tab's frame; whether it wants another. */
   frame(): boolean {
-    const grid = this.changed ? summarize(this.source, ROWS, COLS) : null;
-    const all = this.changed && this.resized;
+    let grid: SummaryCell[] | null = null;
+    const all = this.changed && this.relaid;
+    if (this.changed) {
+      const { screens, width, height } = this.placed();
+      grid = summarizePlaced(screens, width, height, ROWS, COLS);
+    }
     this.changed = false;
-    if (all) this.resized = false;
+    if (all) this.relaid = false;
     const next = this.frames.frame(grid, all);
     if (next && (next.code !== this.glyph.code || next.colour !== this.glyph.colour)) {
       this.glyph = next;
@@ -240,6 +360,5 @@ export class PaneGlyph {
 
   dispose(): void {
     active.delete(this);
-    for (const d of this.disposables) d.dispose();
   }
 }

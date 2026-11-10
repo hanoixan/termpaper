@@ -6,8 +6,11 @@
  *
  * - Cell edges are spread evenly: row edges at floor(r * rows / H) for r = 0..H, column edges at
  *   floor(c * cols / W); every row and column of the screen is in a cell.
- * - The hash is 32-bit FNV-1a over each non-whitespace character's code points with its row and column
- *   within the cell. A cell of whitespace alone is 0; a hash that comes out 0 otherwise is 1.
+ * - The hash is 32-bit FNV-1a over each non-whitespace character's code points with its screen's id and
+ *   its row and column in that screen. A cell of whitespace alone is 0; a hash that comes out 0
+ *   otherwise is 1.
+ * - Several screens placed in one area (`summarizePlaced`, the panes of a tab): each character counts
+ *   once, in the cell that holds its centre.
  * - The colour: of the non-whitespace characters' foregrounds and backgrounds (a coloured background
  *   behind spaces does not count), the one of most precedence: red, then yellow, then other; a cell
  *   without text has none. Red and yellow are judged by hue on the colour the program asked for, before
@@ -132,39 +135,72 @@ function fold(h: number, v: number): number {
 }
 
 /**
- * The screen as `height` x `width` cells, row by row (cell (y, x) at y * width + x).
+ * A screen placed in an area (pixels): its id (in the hash), its top left, and its cells' size.
  */
-export function summarize(src: ScreenSource, height: number, width: number): SummaryCell[] {
-  const cells: SummaryCell[] = [];
-  const hashes = new Array<number>(height * width).fill(FNV_OFFSET);
-  const any = new Array<boolean>(height * width).fill(false);
-  const ranks = new Array<number>(height * width).fill(0);
-  const rowEdge = (r: number) => Math.floor((r * src.rows) / height);
-  const colEdge = (c: number) => Math.floor((c * src.cols) / width);
-  for (let y = 0; y < height; y++) {
-    for (let row = rowEdge(y); row < rowEdge(y + 1); row++) {
-      if (!src.load(row)) continue;
-      for (let x = 0; x < width; x++) {
+export interface PlacedScreen {
+  source: ScreenSource;
+  id: number;
+  left: number;
+  top: number;
+  cellWidth: number;
+  cellHeight: number;
+}
+
+/**
+ * Screens placed in an area of `areaWidth` x `areaHeight` px summed up as `height` x `width` cells, row by
+ * row (cell (y, x) at y * width + x), the area split evenly (row edges at floor(r * areaHeight / height),
+ * column edges at floor(c * areaWidth / width)). Each character counts once, in the cell that holds its
+ * centre; its hash takes its screen's id and its row and column in that screen. Several screens may meet
+ * in a cell (the panes of a tab, activity-glyph.ts).
+ */
+export function summarizePlaced(screens: PlacedScreen[], areaWidth: number, areaHeight: number, height: number, width: number): SummaryCell[] {
+  const n = height * width;
+  const hashes = new Array<number>(n).fill(FNV_OFFSET);
+  const any = new Array<boolean>(n).fill(false);
+  const ranks = new Array<number>(n).fill(0);
+  const rowEdges = Array.from({ length: height + 1 }, (_, r) => Math.floor((r * areaHeight) / height));
+  const colEdges = Array.from({ length: width + 1 }, (_, c) => Math.floor((c * areaWidth) / width));
+  /** The grid row or column whose edges hold `at` (-1 outside the area). */
+  const band = (edges: number[], at: number) => {
+    if (at < 0 || at >= edges[edges.length - 1]!) return -1;
+    let i = 0;
+    while (at >= edges[i + 1]!) i++;
+    return i;
+  };
+  for (const s of screens) {
+    const src = s.source;
+    for (let row = 0; row < src.rows; row++) {
+      const y = band(rowEdges, s.top + (row + 0.5) * s.cellHeight);
+      if (y < 0 || !src.load(row)) continue;
+      for (let col = 0; col < src.cols; col++) {
+        const code = src.code(col);
+        if (code === 0 || isSpace(code)) continue;
+        const x = band(colEdges, s.left + (col + 0.5) * s.cellWidth);
+        if (x < 0) continue;
         const i = y * width + x;
-        const left = colEdge(x);
-        for (let col = left; col < colEdge(x + 1); col++) {
-          const code = src.code(col);
-          if (code === 0 || isSpace(code)) continue;
-          let h = fold(hashes[i]!, code);
-          const rest = src.rest(col);
-          if (rest) for (const ch of rest) h = fold(h, ch.codePointAt(0)!);
-          h = fold(h, row - rowEdge(y));
-          hashes[i] = fold(h, col - left);
-          any[i] = true;
-          if (ranks[i]! < RANK.red) {
-            ranks[i] = Math.max(ranks[i]!, RANK[colourOf(src.fg(col))], RANK[colourOf(src.bg(col))]);
-          }
+        let h = fold(hashes[i]!, code);
+        const rest = src.rest(col);
+        if (rest) for (const ch of rest) h = fold(h, ch.codePointAt(0)!);
+        h = fold(fold(h, s.id), row);
+        hashes[i] = fold(h, col);
+        any[i] = true;
+        if (ranks[i]! < RANK.red) {
+          ranks[i] = Math.max(ranks[i]!, RANK[colourOf(src.fg(col))], RANK[colourOf(src.bg(col))]);
         }
       }
     }
   }
-  for (let i = 0; i < height * width; i++) {
+  const cells: SummaryCell[] = [];
+  for (let i = 0; i < n; i++) {
     cells.push(any[i] ? { colour: BY_RANK[Math.max(1, ranks[i]!)]!, hash: hashes[i] || 1 } : { colour: 'none', hash: 0 });
   }
   return cells;
+}
+
+/**
+ * One screen alone summed up as `height` x `width` cells: its rows and columns split evenly.
+ * @internal Exported for its tests.
+ */
+export function summarize(src: ScreenSource, height: number, width: number): SummaryCell[] {
+  return summarizePlaced([{ source: src, id: 0, left: 0, top: 0, cellWidth: 1, cellHeight: 1 }], src.cols, src.rows, height, width);
 }

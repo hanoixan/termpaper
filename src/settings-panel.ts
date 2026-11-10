@@ -170,6 +170,7 @@ export class SettingsPanel {
     this.addCheckbox(body, 'equalizePanes', 'Equal pane sizes on split/close', false);
     this.addSlider(body, 'paneHeaderHeight', 'Pane bar height', 1, 48, 1, px);
     this.addCheckbox(body, 'paneHeaderHoverOnly', 'Show pane bar only on hover', false);
+    this.addCheckbox(body, 'paneShowsChangeTime', 'Pane shows change time', false);
     this.addSlider(body, 'focusMinWidth', 'Focused pane min width', 0, 95, 5, offOrPercent);
     this.addSlider(body, 'focusMinHeight', 'Focused pane min height', 0, 95, 5, offOrPercent);
     // Dragging the strip's top edge sets it too, up to a pane's rows less 2 (mini-split.ts).

@@ -643,6 +643,38 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - Removed with version 1: the row counter, the flipflop at its wraps, the scrollback rows, and the
       30 s fade.
 
+21. **The activity glyph, version 3: one per tab; the pane bar's change time (2026-11-10, the user;
+    `src/activity-glyph.ts` `TabGlyph`, `src/screen-summary.ts` `summarizePlaced`, `src/pane-header.ts`).**
+    This builds on decision 20. The user's words and answers are in `tmp-reports/activity-glyph-3.md`.
+    - **The tab's glyph:** one per tab, over all its panes; the per-pane glyph is gone.
+      - The tab's pane area (the split view's box) is one 4 x 2 grid, split evenly by pixels.
+      - Each pane's live screen is placed in it by its terminal's box (the `.xterm-screen`, its cell size
+        from that box over the pane's columns and rows). Each character counts once, in the cell that
+        holds its centre. Pane bars, dividers, scroll bars and padding hold no characters.
+      - The hash takes each character's pane id (its FNV-1a) and its row and column in that pane. The
+        colour rules are decision 20's.
+      - A change is bytes received by any of the tab's panes (`onLeafActivity`). A resize of any pane's
+        terminal (the window, a divider, the focused pane enlarged), a pane made or closed, makes the
+        next frame all-changed.
+      - A hidden tab is laid out as it was last shown. One never shown is laid out by its tree's sizes
+        (the shown sizes where the focused pane is enlarged) over the window's size.
+      - One 125 ms clock serves all tabs.
+    - **The pane bar:** "Pane shows change time" (`paneShowsChangeTime`, on by default) shows, where the
+      glyph was, the local time the pane last received bytes, or its start before any.
+      - The format is `3:07pm` when less than 24 hours old, else `2026-11-10 3:07pm`.
+      - It is in the bar's text colour and font, and centred like the title.
+      - It is redrawn when it changes, and by a minute timer so a time takes the date form at 24 hours.
+      - It is saved with the pane (`changedAt` in the layout), so a restored pane shows its saved time.
+    - **A ruling that looks off in the code:** "a single pane gives the same result as v2" holds only
+      where the terminal fills the tab's area. Since the grid is split by pixels over the whole pane area,
+      the pane bar and the padding hold no characters, and a pane's rows are not split exactly as v2
+      split them (e.g. the top grid row has a few fewer terminal rows). The unit test shows the equality
+      with a terminal filling the area; with a pane bar the bottom-left and similar cells still match in
+      the scene and the harness.
+    - **The pane's start before any bytes:** a pane restored or recreated without a saved time takes the
+      time it was made. A pane restarted in place starts its time again.
+    - Background tabs and hidden panes are computed too, from the boxes above.
+
 ## Spike results (2026-11-06)
 
 The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:

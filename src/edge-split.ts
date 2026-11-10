@@ -175,7 +175,7 @@ const CONTROLS = 'button, a, input, select, textarea, iframe, [role], [contented
  */
 const SURFACE = [
   '.split-view-leaf',
-  '.pane-header', '.pane-header-title', '.pane-header-activity',
+  '.pane-header', '.pane-header-title', '.pane-header-time',
   '.term-segment', '.mini-split', '.mini-split-inner',
   '.xterm', '.xterm-screen', '.xterm-screen > canvas', '.xterm-viewport', '.xterm-scroll-area',
   '.xterm-rows', '.xterm-rows > div', '.xterm-rows > div > span', '.xterm-selection', '.xterm-selection > div',
