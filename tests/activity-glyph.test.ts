@@ -35,27 +35,32 @@ describe('the activity glyph from the screen', () => {
   });
 
   it('shows a dot with characters where their codes plus its X and Y plus the flipflop add up odd', () => {
-    // 8 rows (Hd4 2) of 4 columns (W 2). "a" 97, "b" 98, "c" 99. The top row is in dot (0, 3).
-    const top = (text: string) => screen(8, 4, [text, ...Array(7).fill('')]);
-    expect(computeGlyph(top('a   '), 0).code).toBe(0x2800); // 97 + 0 + 3: even.
-    expect(computeGlyph(top('b   '), 0).code).toBe(0x2800 + bit(0, 3)); // 98 + 0 + 3: odd.
-    expect(computeGlyph(top('aa  '), 0).code).toBe(0x2800 + bit(0, 3)); // 194 + 3.
-    expect(computeGlyph(top('ab  '), 0).code).toBe(0x2800); // 195 + 3.
-    expect(computeGlyph(top('b   '), 0, 1).code).toBe(0x2800); // 98 + 0 + 3 + 1.
-    // The bottom right rectangle, dot (1, 0): rows 0 and 1 from the bottom, columns 2 and 3.
-    expect(computeGlyph(screen(8, 4, [...Array(6).fill(''), '   c', '    ']), 0).code).toBe(0x2800); // 99 + 1.
-    expect(computeGlyph(screen(8, 4, [...Array(6).fill(''), '   b', '    ']), 0).code).toBe(0x2800 + bit(1, 0)); // 98 + 1.
+    // 8 rows (Hd4 2) of 4 columns (W 2), counter 0: Y = 0 row 0, Y = 1 rows 1-2, Y = 2 rows 3-4, Y = 3
+    // rows 5-6; the top row (7) in none. "a" 97, "b" 98, "c" 99. Rows given from the top: row 6 is the
+    // second line.
+    const second = (text: string) => screen(8, 4, ['', text, ...Array(6).fill('')]);
+    expect(computeGlyph(second('a   '), 0).code).toBe(0x2800); // 97 + 0 + 3: even.
+    expect(computeGlyph(second('b   '), 0).code).toBe(0x2800 + bit(0, 3)); // 98 + 0 + 3: odd.
+    expect(computeGlyph(second('aa  '), 0).code).toBe(0x2800 + bit(0, 3)); // 194 + 3.
+    expect(computeGlyph(second('ab  '), 0).code).toBe(0x2800); // 195 + 3.
+    expect(computeGlyph(second('b   '), 0, 1).code).toBe(0x2800); // 98 + 0 + 3 + 1.
+    // The top row is in no rectangle at counter 0.
+    expect(computeGlyph(screen(8, 4, ['b   ', ...Array(7).fill('')]), 0).code).toBe(0x2800);
+    // The bottom right rectangle at counter 0, dot (1, 0): row 0, columns 2 and 3.
+    expect(computeGlyph(screen(8, 4, [...Array(7).fill(''), '   c']), 0).code).toBe(0x2800); // 99 + 1.
+    expect(computeGlyph(screen(8, 4, [...Array(7).fill(''), '   b']), 0).code).toBe(0x2800 + bit(1, 0)); // 98 + 1.
   });
 
   it('leaves a dot with no characters off, whatever its X, Y and the flipflop: an empty screen is U+2800', () => {
     expect(computeGlyph(screen(8, 4, []), 0)).toEqual(EMPTY_GLYPH);
     expect(computeGlyph(screen(8, 4, []), 0, 1)).toEqual(EMPTY_GLYPH);
-    // "a" alone in the bottom left rectangle: only dot (0, 0) has a character.
+    // "a" alone in the bottom row: only dot (0, 0) has a character.
     const a = screen(8, 4, [...Array(7).fill(''), 'a   ']);
     expect(computeGlyph(a, 0, 0).code).toBe(0x2800 + bit(0, 0)); // 97 + 0 + 0 + 0.
     expect(computeGlyph(a, 0, 1).code).toBe(0x2800); // 97 + 0 + 0 + 1.
-    // Every rectangle with one "a": the dots whose X + Y + flipflop is even show (97 is odd).
-    const all = screen(8, 4, ['a a ', '    ', 'a a ', '    ', 'a a ', '    ', 'a a ', '    ']);
+    // Every rectangle with one "a" (rows 0, 1, 3 and 5 from the bottom at counter 0): the dots whose
+    // X + Y + flipflop is even show (97 is odd).
+    const all = screen(8, 4, ['    ', '    ', 'a a ', '    ', 'a a ', '    ', 'a a ', 'a a ']);
     const even = bit(0, 0) | bit(0, 2) | bit(1, 1) | bit(1, 3);
     expect(computeGlyph(all, 0).code).toBe(0x2800 + even);
     expect(computeGlyph(all, 0, 1).code).toBe(0x2800 + (0xff ^ even));
@@ -76,16 +81,23 @@ describe('the activity glyph from the screen', () => {
     expect(computeGlyph(screen(4, 5, ['  a  ']), 0).code).toBe(0x2800 + bit(1, 3)); // 97 + 1 + 3.
   });
 
-  it('moves the rectangles up the screen with the row counter, taking scrollback rows above the top', () => {
-    // 8 rows, Hd4 2: the counter at 1 moves each rectangle up a row.
-    const lines = [...Array(7).fill(''), 'a   '];
-    expect(computeGlyph(screen(8, 4, lines), 0).code).toBe(0x2800 + bit(0, 0));
-    expect(computeGlyph(screen(8, 4, lines), 1).code).toBe(0x2800);
-    // The top dot's rectangle at counter 1 is rows 7 and 8: row 8 is the scrollback line just above.
-    expect(computeGlyph(screen(8, 4, [], { above: ['b   '] }), 1).code).toBe(0x2800 + bit(0, 3)); // 98 + 0 + 3.
-    expect(computeGlyph(screen(8, 4, [], { above: ['b   '] }), 0).code).toBe(0x2800);
-    // None above: nothing. The counter is taken modulo Hd4.
-    expect(computeGlyph(screen(8, 4, lines), 2).code).toBe(computeGlyph(screen(8, 4, lines), 0).code);
+  it('grows the bottom dot with the row counter: rows 0 to n, then Hd4 rows each, never past the screen', () => {
+    // 8 rows, Hd4 2. A character in the bottom row is in dot (0, 0) at every counter.
+    const bottom = [...Array(7).fill(''), 'a   '];
+    expect(computeGlyph(screen(8, 4, bottom), 0).code).toBe(0x2800 + bit(0, 0));
+    expect(computeGlyph(screen(8, 4, bottom), 1).code).toBe(0x2800 + bit(0, 0));
+    // Row 1: dot (0, 1) at counter 0 (rows 1-2), dot (0, 0) at counter 1 (rows 0-1).
+    const one = [...Array(6).fill(''), 'b   ', ''];
+    expect(computeGlyph(screen(8, 4, one), 0).code).toBe(0x2800 + bit(0, 1)); // 98 + 0 + 1.
+    expect(computeGlyph(screen(8, 4, one), 1).code).toBe(0x2800); // 98 + 0 + 0: even.
+    // The top row (7): in no dot at counter 0, in dot (0, 3) at counter 1 (rows 6-7).
+    const top = ['b   ', ...Array(7).fill('')];
+    expect(computeGlyph(screen(8, 4, top), 0).code).toBe(0x2800);
+    expect(computeGlyph(screen(8, 4, top), 1).code).toBe(0x2800 + bit(0, 3)); // 98 + 0 + 3.
+    // Nothing above the screen is read, whatever the counter.
+    expect(computeGlyph(screen(8, 4, [], { above: ['b   '] }), 1).code).toBe(0x2800);
+    // The counter is taken modulo Hd4.
+    expect(computeGlyph(screen(8, 4, one), 2).code).toBe(computeGlyph(screen(8, 4, one), 0).code);
   });
 
   it('is in the text colour, yellow where yellow text is in the grid, red where red is (over yellow)', () => {

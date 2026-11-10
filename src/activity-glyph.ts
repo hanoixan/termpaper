@@ -4,9 +4,12 @@
  *
  * The screen is H rows by C columns; Hd4 is H / 4 and W is C / 2, both truncated. Each of the pattern's
  * 2 x 4 dots, X = 0..1 from the left and Y = 0..3 from the bottom, stands for a rectangle of the screen's
- * text: columns [X * W, (X + 1) * W) and rows [Y * Hd4 + n, (Y + 1) * Hd4 + n), rows counted upward from
- * the screen's bottom row (0), where n is the pane's row counter (the lines it has scrolled up, modulo
- * Hd4): rows from H up are the scrollback lines just above the screen, none where there are none. A dot
+ * text: columns [X * W, (X + 1) * W), and rows counted upward from the screen's bottom row (0), where n
+ * is the pane's row counter (the lines it has scrolled up, modulo Hd4): Y = 0 rows 0 to n, Y = 1 rows
+ * n + 1 to n + Hd4, Y = 2 the next Hd4, Y = 3 the next, each inclusive. The bottom dots always stand for
+ * the bottom lines, and the grid's top row, n + 3 * Hd4, is at most 4 * Hd4 - 1, on the screen: no row
+ * above it is read (the scrollback rows of an earlier rule, rows [Y * Hd4 + n, (Y + 1) * Hd4 + n), are
+ * gone with it; the user, 2026-11-10). A dot
  * with non-whitespace characters in its rectangle is on when the sum of their character codes, plus its
  * X and Y, plus the pane's flipflop, is odd; a dot with none is off, so an empty screen shows U+2800. The
  * flipflop (0 or 1) turns over each time the row counter wraps from Hd4 - 1 to 0.
@@ -38,7 +41,7 @@ export interface GlyphSource {
   /** The screen's rows (H) and columns. */
   readonly rows: number;
   readonly cols: number;
-  /** Takes row `r` (0 the screen's bottom row, upward; H and up above the screen): false where there is none. */
+  /** Takes row `r` (0 the screen's bottom row, upward, below H): false where there is none. */
   load(r: number): boolean;
   /** The character code in column `col` of the row taken: its first code point; 0 for an empty cell and for a wide character's second cell. */
   code(col: number): number;
@@ -85,9 +88,10 @@ export function computeGlyph(src: GlyphSource, counter: number, flipflop = 0): G
   const any = [0, 0, 0, 0, 0, 0, 0, 0];
   let yellow = false;
   let red = false;
-  for (let row = n; row < n + 4 * band; row++) {
+  for (let row = 0; row <= n + 3 * band; row++) {
     if (!src.load(row)) continue;
-    const y = Math.floor((row - n) / band);
+    // Y = 0 rows 0 to n; then Hd4 rows each.
+    const y = row <= n ? 0 : 1 + Math.floor((row - n - 1) / band);
     for (let col = 0; col < 2 * half; col++) {
       const code = src.code(col);
       if (code === 0 || isSpace(code)) continue;

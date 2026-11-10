@@ -544,9 +544,12 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
     - **W** is the column count / 2, truncated: the two dot columns split the screen, and an odd last
       column is in neither. **Hd4** is the row count / 4, truncated.
     - **Rows:** row 0 is the bottom row of the viewport as shown, on the active buffer (the alternate
-      screen while a full-screen program runs), counting upward. A rectangle's rows are [Bottom, Top).
-      Rows at H and above are the buffer's lines just above the viewport, or nothing where there are none.
-      Where H is not a multiple of 4, the top H mod 4 rows are in no rectangle at row counter 0.
+      screen while a full-screen program runs), counting upward. With n the row counter: Y = 0 is rows 0
+      to n, Y = 1 rows n + 1 to n + Hd4, Y = 2 and Y = 3 the next Hd4 each, inclusive (the user,
+      2026-11-10: the bottom dots always stand for the bottom lines). The grid's top row is at most
+      4 * Hd4 - 1, so it stays on the screen: the earlier ruling that read the scrollback lines above the
+      screen (the first rule's rectangles [Y * Hd4 + n, (Y + 1) * Hd4 + n) passed the top) is gone. The
+      rows above the grid's top are in no rectangle.
     - **row_counter:** per pane, plus one for each line the buffer scrolls up (xterm's onScroll when the
       base moves down, or when neither the base nor the view moves: a full scrollback, or the alternate
       screen), taken modulo Hd4. A user's scroll of the view and a clear or reset count nothing. A resize
