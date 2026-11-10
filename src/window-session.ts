@@ -125,7 +125,10 @@ export function correctedPosition(asked: { x: number; y: number }, got: { x: num
 /** What a restore does to a window to put it back at `b`, in order. @internal Exported for its tests. */
 export function restoreSteps(b: WindowBounds, kwin: boolean, onScreen: boolean): ('size' | 'position' | 'kwin' | 'maximize')[] {
   const steps: ('size' | 'position' | 'kwin' | 'maximize')[] = [];
-  if (onScreen || (kwin && b.placed === false)) steps.push('size');
+  const kwinPlaces = kwin && onScreen && b.placed !== false;
+  // Under KWin its script sets the size with the place: a size of the window's own as well, still being
+  // taken as KWin moved it, left it where it was at the new size (perfbox, hand check 6).
+  if ((onScreen && !kwinPlaces) || (kwin && b.placed === false)) steps.push('size');
   // Never a position of the app's own under KWin: Wayland cannot honour it, and KWin's is the last word.
   if (onScreen && b.placed !== false) steps.push(kwin ? 'kwin' : 'position');
   if (b.maximized) steps.push('maximize');

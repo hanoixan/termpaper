@@ -394,7 +394,8 @@ describe("putting a restored window back at its place", () => {
   });
 
   it('under KWin (KDE on Wayland) never sets a place of its own: KWin is asked, and is the last word', () => {
-    expect(restoreSteps(b, true, true)).toEqual(['size', 'kwin']);
+    // KWin's script sets the size with the place: no size of the window's own beside it.
+    expect(restoreSteps(b, true, true)).toEqual(['kwin']);
     for (const placed of [true, false]) {
       for (const onScreen of [true, false]) {
         const bounds = placed ? b : { ...b, x: 0, y: 0, placed: false as const };

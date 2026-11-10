@@ -15,6 +15,10 @@
 //! `set_title` returns: a script run before then finds no window and does nothing (perfbox's hand check
 //! 5: a restored window left where KWin first put it, the other window's place). So the moving script
 //! reports too, and each script is run again until KWin reports the window (`linux::ask`).
+//!
+//! KWin applies a move to a Wayland window once the window has taken the new size, after the script
+//! returns: what the script reports is where the window was. So the window is read back a moment later
+//! (`SETTLE`), and moved again while it is not where asked (`window_place`), each read logged.
 
 /// The address `sessionbus` makes up to fail (its NO_BUS_ADDRESS; a module of Linux's alone).
 #[cfg(any(target_os = "linux", test))]
@@ -352,6 +356,21 @@ mod linux {
     }
 }
 
+/// How long KWin is given to apply a move before the window is read back, and how many moves.
+#[cfg(target_os = "linux")]
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+#[cfg(target_os = "linux")]
+const MOVES: u32 = 4;
+
+/// Whether `at` is `place` (within a pixel).
+#[cfg(any(target_os = "linux", test))]
+fn arrived(at: &Place, place: &Place) -> bool {
+    (at.x - place.x).abs() <= 1.0
+        && (at.y - place.y).abs() <= 1.0
+        && (at.width - place.width).abs() <= 1.0
+        && (at.height - place.height).abs() <= 1.0
+}
+
 /// Puts window `window` at `place` through KWin, where `wanted` says KWin can: true if KWin was asked
 /// (whether the window moved is KWin's), false where it was not (not KDE on Wayland, no bus, a
 /// failure: logged). Its title holds a token for the moment it takes.
@@ -374,34 +393,61 @@ pub async fn window_place(
             width,
             height,
         };
+        let label = window.label().to_string();
         let done = with_token(&window, move |token| {
             let file = std::env::temp_dir().join(format!("termpaper-kwin-{token}.js"));
+            let read_file = std::env::temp_dir().join(format!("termpaper-kwin-read-{token}.js"));
             let plugin = format!("termpaper-place-{token}");
+            let read_plugin = format!("termpaper-read-{token}");
             let pid = std::process::id();
-            let moved = linux::ask(&file, &plugin, &token, |service| {
-                script(&token, pid, place, service)
-            });
+            // Moved, then read back once KWin has applied it; moved again while it is not there.
+            let mut seen = Vec::new();
+            let mut last = Err(String::new());
+            for _ in 0..MOVES {
+                if let Err(e) = linux::ask(&file, &plugin, &token, |service| {
+                    script(&token, pid, place, service)
+                }) {
+                    last = Err(e);
+                    break;
+                }
+                std::thread::sleep(SETTLE);
+                match linux::ask(&read_file, &read_plugin, &token, |service| {
+                    read_script(&token, pid, service)
+                }) {
+                    Ok((at, _)) => {
+                        seen.push(format!(
+                            "{:.0},{:.0} {:.0}x{:.0}",
+                            at.x, at.y, at.width, at.height
+                        ));
+                        let there = arrived(&at, &place);
+                        last = Ok(at);
+                        if there {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        last = Err(e);
+                        break;
+                    }
+                }
+            }
             let _ = std::fs::remove_file(&file);
-            moved
+            let _ = std::fs::remove_file(&read_file);
+            last.map(|at| (at, seen))
         })
         .await;
         match done {
-            Ok((at, tries)) => {
+            Ok((at, seen)) => {
                 crate::applog::log(&format!(
-                    "kwin: placed window {} at {x:.0},{y:.0} {width:.0}x{height:.0} (KWin has it at {:.0},{:.0} {:.0}x{:.0}; {tries} {})",
-                    window.label(),
-                    at.x,
-                    at.y,
-                    at.width,
-                    at.height,
-                    if tries == 1 { "try" } else { "tries" }
+                    "kwin: placed window {label} at {x:.0},{y:.0} {width:.0}x{height:.0}: {} (read back after each move: {})",
+                    if arrived(&at, &place) { "there" } else { "NOT there" },
+                    seen.join("; ")
                 ));
                 true
             }
             Err(e) => {
                 crate::applog::log(&format!(
-                    "kwin: window {} not placed (KWin's scripting: {e})",
-                    window.label()
+                    "kwin: window {label} not placed (KWin's scripting: {e})"
                 ));
                 false
             }
@@ -448,6 +494,35 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn the_made_up_bus_is_sessionbus_own() {
         assert_eq!(NO_BUS, crate::sessionbus::NO_BUS_ADDRESS);
+    }
+
+    #[test]
+    fn a_window_has_arrived_within_a_pixel_of_its_place_and_size() {
+        let place = Place {
+            x: 546.0,
+            y: 255.0,
+            width: 760.0,
+            height: 480.0,
+        };
+        assert!(arrived(&place, &place));
+        assert!(arrived(&Place { x: 547.0, ..place }, &place));
+        // Where KWin had it before the move applied (perfbox, hand check 6): not there.
+        assert!(!arrived(
+            &Place {
+                x: 506.0,
+                y: 234.0,
+                width: 900.0,
+                height: 600.0
+            },
+            &place
+        ));
+        assert!(!arrived(
+            &Place {
+                width: 900.0,
+                ..place
+            },
+            &place
+        ));
     }
 
     #[test]
