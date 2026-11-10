@@ -578,6 +578,25 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       and red are ANSI's moved until they read at 3:1 on a tab and on the active tab (chrome.ts). The
       terminal's white would vanish on a light title bar (Windows' light theme, GTK's).
 
+19. **Hand check 6 (2026-11-10, by the user).**
+    - Termpaper's frame, every platform: the close icon stays where 46 px buttons had it, 23 px from the
+      window's right, and each neighbour's icon is 28 px from the next (18 px closer), as on Linux
+      desktops. This corrects 17's 40 px buttons, which moved the close icon too. The ask held a
+      conflict: a close button 46 px wide with its icon unmoved, and 28 px buttons centred on icons 28 px
+      apart, with no gaps, can't all hold, since the maximize button would overlap the close button by
+      9 px. As built, minimize and maximize are 28 px, centred on their icons, and the close button takes
+      the rest to the window's right edge (37 px), with its icon 23 px from the edge as before. The gear
+      sits a 46 px button's width from the group.
+    - The pane bar's title on WSL sat 2.5 to 3.5 px high. The fallback for Segoe UI there has an ascent
+      and descent of 13 and 8 px at 12 px, and the bar's line-height is 1. The title is now moved by what
+      the font's own metrics (measured on a canvas) put its capitals off, and measures within 0.5 px of
+      centre on WSL and Windows. The tabs' text sits about 2.5 px high in its line on WSL too; it is
+      measured (`ui.textOffset`) and not moved yet.
+    - Every harness Termpaper had logged the System frame at each start. A capture, though, is the page
+      alone, without the system's title bar, so a look shot showed what looks like Termpaper's frame. The
+      run now starts by setting the System frame, restarting, and reading the live frame, and each look
+      step checks the frame first. Linux has a look step.
+
 ## Spike results (2026-11-06)
 
 The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:
