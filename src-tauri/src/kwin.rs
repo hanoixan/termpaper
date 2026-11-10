@@ -10,6 +10,11 @@
 //! from KWin the same way (`window_kwin_geometry`): a script that finds the window by its token reports
 //! its frame's place and its client's size to Termpaper over the bus (`callDBus` to a small object
 //! Termpaper serves on its own connection, `GEOMETRY_PATH`). A place never read is never sent to KWin.
+//!
+//! The token reaches KWin only once GTK has sent the new title, on its own thread, a moment after
+//! `set_title` returns: a script run before then finds no window and does nothing (perfbox's hand check
+//! 5: a restored window left where KWin first put it, the other window's place). So the moving script
+//! reports too, and each script is run again until KWin reports the window (`linux::ask`).
 
 /// The address `sessionbus` makes up to fail (its NO_BUS_ADDRESS; a module of Linux's alone).
 #[cfg(any(target_os = "linux", test))]
@@ -43,11 +48,13 @@ pub struct Place {
 }
 
 /// The KWin script that moves the window of process `pid` whose title has `token` to `place`: its
-/// frame at the saved position, its client area the saved size (the frame's decoration added).
+/// frame at the saved position, its client area the saved size (the frame's decoration added); then
+/// reports where it put it, as `read_script` does, to `service`.
 /// KWin 6's `workspace.windowList()`, else KWin 5's `clientList()`.
 #[cfg(any(target_os = "linux", test))]
-pub fn script(token: &str, pid: u32, place: Place) -> String {
+pub fn script(token: &str, pid: u32, place: Place, service: &str) -> String {
     let token = token.replace(|c: char| !c.is_ascii_alphanumeric(), "");
+    let service = clean_service(service);
     format!(
         r#"(function () {{
   const all = workspace.windowList ? workspace.windowList() : workspace.clientList();
@@ -58,7 +65,10 @@ pub fn script(token: &str, pid: u32, place: Place) -> String {
     const dw = frame.width - client.width;
     const dh = frame.height - client.height;
     w.frameGeometry = {{ x: {x}, y: {y}, width: {width} + dw, height: {height} + dh }};
-    print("termpaper: moved " + w.caption);
+    const now = w.frameGeometry;
+    const inside = w.clientGeometry || now;
+    callDBus("{service}", "{GEOMETRY_PATH}", "{GEOMETRY_INTERFACE}", "Report", "{token}",
+      String(now.x), String(now.y), String(inside.width), String(inside.height));
   }}
 }})();
 "#,
@@ -81,10 +91,7 @@ const GEOMETRY_INTERFACE: &str = "org.termpaper.Geometry";
 #[cfg(any(target_os = "linux", test))]
 pub fn read_script(token: &str, pid: u32, service: &str) -> String {
     let token = token.replace(|c: char| !c.is_ascii_alphanumeric(), "");
-    let service = service.replace(
-        |c: char| !(c.is_ascii_alphanumeric() || c == ':' || c == '.' || c == '_' || c == '-'),
-        "",
-    );
+    let service = clean_service(service);
     format!(
         r#"(function () {{
   const all = workspace.windowList ? workspace.windowList() : workspace.clientList();
@@ -97,6 +104,15 @@ pub fn read_script(token: &str, pid: u32, service: &str) -> String {
   }}
 }})();
 "#
+    )
+}
+
+/// A bus name as a script's string: what a unique name has, nothing else.
+#[cfg(any(target_os = "linux", test))]
+fn clean_service(service: &str) -> String {
+    service.replace(
+        |c: char| !(c.is_ascii_alphanumeric() || c == ':' || c == '.' || c == '_' || c == '-'),
+        "",
     )
 }
 
@@ -140,9 +156,12 @@ pub async fn geometry(window: &tauri::WebviewWindow) -> Option<Place> {
     let read = with_token(window, |token| {
         let file = std::env::temp_dir().join(format!("termpaper-kwin-read-{token}.js"));
         let plugin = format!("termpaper-read-{token}");
-        let place = linux::read(&file, &plugin, &token);
+        let pid = std::process::id();
+        let place = linux::ask(&file, &plugin, &token, |service| {
+            read_script(&token, pid, service)
+        });
         let _ = std::fs::remove_file(&file);
-        place
+        place.map(|(place, _)| place)
     })
     .await;
     match read {
@@ -251,36 +270,48 @@ mod linux {
             .clone()
     }
 
-    /// Asks KWin where the window with `token` in its title is (`read_script`, in `file`), and waits
-    /// for its report.
-    pub fn read(file: &std::path::Path, plugin: &str, token: &str) -> Result<super::Place, String> {
+    /// How long one run of a script has for KWin's report, and how many runs there are: the window's
+    /// new title may reach KWin only after the first.
+    const REPORT_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
+    const TRIES: u32 = 8;
+
+    /// Runs the script `text` makes for this connection's name (a read or a move, which reports the
+    /// window with `token` to `GEOMETRY_PATH`), in `file`, again until KWin reports: the place reported
+    /// and the runs it took.
+    pub fn ask(
+        file: &std::path::Path,
+        plugin: &str,
+        token: &str,
+        text: impl Fn(&str) -> String,
+    ) -> Result<(super::Place, u32), String> {
         let bus =
             gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
                 .map_err(|e| e.to_string())?;
         serve(&bus)?;
         let service = bus.unique_name().ok_or("no name on the session bus")?;
-        std::fs::write(
-            file,
-            super::read_script(token, std::process::id(), &service),
-        )
-        .map_err(|e| e.to_string())?;
-        run(file, plugin)?;
-        // callDBus is KWin's own message, sent as the script runs: a moment to arrive.
-        let mut reports = crate::session::lock(&REPORTS);
-        let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
-        loop {
-            if let Some(i) = reports.iter().position(|(t, _)| t == token) {
-                return Ok(reports.remove(i).1);
+        std::fs::write(file, text(&service)).map_err(|e| e.to_string())?;
+        for tries in 1..=TRIES {
+            run(file, plugin)?;
+            // callDBus is KWin's own message, sent as the script runs: a moment to arrive.
+            let mut reports = crate::session::lock(&REPORTS);
+            let until = std::time::Instant::now() + REPORT_WAIT;
+            loop {
+                if let Some(i) = reports.iter().position(|(t, _)| t == token) {
+                    return Ok((reports.remove(i).1, tries));
+                }
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                reports = HEARD
+                    .wait_timeout(reports, left)
+                    .unwrap_or_else(|p| p.into_inner())
+                    .0;
             }
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                return Err("KWin did not report it".into());
-            }
-            reports = HEARD
-                .wait_timeout(reports, left)
-                .unwrap_or_else(|p| p.into_inner())
-                .0;
         }
+        Err(format!(
+            "KWin did not find the window in {TRIES} runs (its title without the token)"
+        ))
     }
 
     /// Loads, runs and unloads `script` (in `file`) in KWin; what failed, if anything.
@@ -345,19 +376,25 @@ pub async fn window_place(
         };
         let done = with_token(&window, move |token| {
             let file = std::env::temp_dir().join(format!("termpaper-kwin-{token}.js"));
-            let text = script(&token, std::process::id(), place);
             let plugin = format!("termpaper-place-{token}");
-            std::fs::write(&file, text).map_err(|e| e.to_string())?;
-            let ran = linux::run(&file, &plugin);
+            let pid = std::process::id();
+            let moved = linux::ask(&file, &plugin, &token, |service| {
+                script(&token, pid, place, service)
+            });
             let _ = std::fs::remove_file(&file);
-            ran
+            moved
         })
         .await;
         match done {
-            Ok(()) => {
+            Ok((at, tries)) => {
                 crate::applog::log(&format!(
-                    "kwin: asked to place window {} at {x:.0},{y:.0} {width:.0}x{height:.0}",
-                    window.label()
+                    "kwin: placed window {} at {x:.0},{y:.0} {width:.0}x{height:.0} (KWin has it at {:.0},{:.0} {:.0}x{:.0}; {tries} {})",
+                    window.label(),
+                    at.x,
+                    at.y,
+                    at.width,
+                    at.height,
+                    if tries == 1 { "try" } else { "tries" }
                 ));
                 true
             }
@@ -428,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn the_script_moves_only_this_process_window_with_the_token() {
+    fn the_script_moves_only_this_process_window_with_the_token_and_reports_it() {
         let s = script(
             "ab12\"; evil()",
             4242,
@@ -438,7 +475,9 @@ mod tests {
                 width: 800.0,
                 height: 600.6,
             },
+            ":1.95\"); x()",
         );
+        assert!(s.contains(r#"callDBus(":1.95x", "/org/termpaper/Geometry", "org.termpaper.Geometry", "Report", "ab12evil","#), "{s}");
         assert!(s.contains("w.pid !== 4242"), "{s}");
         // The token is letters and digits only: nothing breaks out of its string.
         assert!(s.contains(r#"indexOf("ab12evil")"#), "{s}");
@@ -462,7 +501,8 @@ mod tests {
                     y: 0.0,
                     width: 100.0,
                     height: 100.0
-                }
+                },
+                ":1.1"
             )
         );
     }
