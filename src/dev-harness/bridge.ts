@@ -305,8 +305,9 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
  * and Termpaper's window buttons' icon centres, from the window's right (`closeIcon`) and from each other
  * (`maxToClose`, `minToMax`), as Termpaper's frame lays them (a copy measured off screen where the system's
  * frame hides them). `gearGapOk`: the gap is a Windows window button's width (46 px) with Termpaper's
- * buttons or DWM's, else 4 px at most (macOS and Linux in the system's frame). `buttonsOk`: the close icon
- * 23 px from the right, as 46 px buttons had it, and the neighbours' icons 28 px apart (hand check 6).
+ * buttons or DWM's, else 4 px at most (macOS and Linux in the system's frame). `buttonsOk`: each button
+ * 28 px wide, their edges touching, the close icon 23 px from the right as 46 px buttons had it, and the
+ * close button's right 9 px from the window's (the user's, hand check 6).
  */
 function titlebarMetrics() {
   const f = frameNow();
@@ -328,6 +329,10 @@ function titlebarMetrics() {
     group.style.cssText = 'display:flex;align-items:stretch;height:100%';
     for (const b of group.querySelectorAll('[id]')) b.removeAttribute('id');
     holder.appendChild(group);
+    const edge = document.getElementById('titlebar-edge')!.cloneNode() as HTMLElement;
+    edge.removeAttribute('id');
+    edge.style.cssText = 'flex:none;width:9px;height:100%';
+    holder.appendChild(edge);
     document.getElementById('titlebar')!.appendChild(holder);
   }
   const right = holder ? holder.getBoundingClientRect().right : bar.right;
@@ -335,7 +340,10 @@ function titlebarMetrics() {
     const r = group.children[i]?.querySelector('svg')?.getBoundingClientRect();
     return r ? r.left + r.width / 2 : NaN;
   };
-  const widths = [...group.children].map((b) => Math.round(b.getBoundingClientRect().width * 10) / 10);
+  const rects = [...group.children].map((b) => b.getBoundingClientRect());
+  const widths = rects.map((r) => Math.round(r.width * 10) / 10);
+  const touching = rects.every((r, i) => i === 0 || Math.abs(r.left - rects[i - 1]!.right) < 0.6);
+  const closeToEdge = Math.round((right - (rects[2]?.right ?? NaN)) * 10) / 10;
   const [min, max, close] = [centre(0), centre(1), centre(2)];
   holder?.remove();
   const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -345,9 +353,12 @@ function titlebarMetrics() {
     gearGap,
     buttonWidth,
     widths,
+    touching,
+    closeToEdge,
     ...icons,
     gearGapOk: kept ? Math.abs(gearGap - buttonWidth) < 0.6 : gearGap <= 4.5,
-    buttonsOk: Math.abs(icons.closeIcon - 23) < 0.6 && Math.abs(icons.maxToClose - 28) < 0.6 && Math.abs(icons.minToMax - 28) < 0.6,
+    buttonsOk: widths.length === 3 && widths.every((w) => Math.abs(w - 28) < 0.6) && touching
+      && Math.abs(icons.closeIcon - 23) < 0.6 && Math.abs(closeToEdge - 9) < 0.6,
   };
 }
 
@@ -526,7 +537,9 @@ function textOffset(bar: HTMLElement, title: HTMLElement) {
   const r1 = (n: number) => Math.round(n * 10) / 10;
   const box = bar.getBoundingClientRect();
   const cs = getComputedStyle(bar);
-  const inner = { top: box.top + parseFloat(cs.borderTopWidth), bottom: box.bottom - parseFloat(cs.borderBottomWidth) };
+  // Measured against its own line: where the line is, before a centring move of the text (text-centre.ts).
+  const moved = bar === title && cs.position === 'relative' ? parseFloat(cs.top) || 0 : 0;
+  const inner = { top: box.top - moved + parseFloat(cs.borderTopWidth), bottom: box.bottom - moved - parseFloat(cs.borderBottomWidth) };
   const centre = (inner.top + inner.bottom) / 2;
   const ts = getComputedStyle(title);
   const mark = document.createElement('span');

@@ -544,16 +544,18 @@
     },
     {
       "id": "titlebar-buttons",
-      "title": "The title bar's buttons, the gear's spacing, and the pane bar's text centred",
+      "title": "The title bar's buttons, the gear's spacing, and the pane bar's and tabs' text centred",
       "text": "The harness reads the title bar: the gap from the gear to the strip's right end, and the window buttons' width.",
       "kind": "auto",
       "run": [
         { "method": "ui.key", "params": { "key": "Escape" } },
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
         { "method": "titlebar.metrics", "expect": "\"buttonsOk\":true.*\"gearGapOk\":true" },
-        { "method": "pane.headerText", "expect": "\"centred\":true" }
+        { "method": "pane.headerText", "expect": "\"centred\":true" },
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-title" }, "expect": "\"centred\":true" },
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-shell" }, "expect": "\"centred\":true" }
       ],
-      "verify": "Termpaper's window buttons: the close icon 23 px from the window's right (as with 46 px buttons), the maximize and minimize icons each 28 px from the next (18 px closer). The gear one 46 px button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title: its capitals' ink centred in the bar within 1 px (it sat 2 to 4 px high on WSL).",
+      "verify": "Termpaper's window buttons: each 28 px wide, their edges touching, the close icon 23 px from the window's right (as with 46 px buttons) and 9 px of title bar past the close button. The gear one 46 px button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title and the active tab's title and shell: their capitals' ink centred in their lines within 1 px (they sat 2 to 4 px high on WSL).",
       "shots": { "windows": "main" }
     },
     {

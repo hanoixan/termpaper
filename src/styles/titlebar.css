@@ -211,11 +211,12 @@ html.tp-frame-macos #titlebar-settings-gap, html.tp-frame-linux #titlebar-settin
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
 }
-/* Termpaper's window buttons, on every platform (hand check 6): the close icon where 46 px buttons had it,
-   23 px from the window's right, and each neighbour's icon 28 px from the next (18 px closer than 46),
-   as on Linux desktops. Minimize and maximize are 28 px wide, centred on their icons; the close button
-   takes the rest to the window's right edge, 37 px, its icon 14 px into it. No gaps between them. */
-.titlebar-btn.close { width: 37px; justify-content: flex-start; padding: 0 0 0 6px; box-sizing: border-box; }
+/* Termpaper's window buttons, on every platform (the user's, hand check 6): each 28 px wide, centred on
+   its icon, their edges touching; the close icon where 46 px buttons had it, 23 px from the window's
+   right, so the close button runs 9 to 37 px from it. The 9 px past it is plain title bar
+   (#titlebar-edge): it drags the window, and the resize border is there where the system gives one. */
+#titlebar-edge { flex: none; width: 9px; height: 100%; }
+html.tp-frame-system #titlebar-edge { display: none; }
 .titlebar-btn:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
 .titlebar-btn.close:hover { background: var(--tp-close-red); color: var(--tp-text); }
 .titlebar-btn svg { width: 16px; height: 16px; }
