@@ -424,13 +424,21 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
   const grip = () => pane.querySelector<HTMLElement>('.mini-split-grip');
   const fire = (target: EventTarget, type: string, x: number, y: number, buttons: number) =>
     target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons }));
+  // Pressed where a person would: on the line drawn above the strip (its middle row), at whatever is
+  // there, which must be the grip, with the row-resize cursor (hand check 7: the line was not grabbable).
   const dragTo = async (y: number) => {
-    const g = grip();
-    if (!g) throw new Error('no mini split to drag');
-    const at = g.getBoundingClientRect();
-    const x = at.left + at.width / 2;
-    fire(g, 'mousedown', x, at.top + 2, 1);
-    for (let i = 1; i <= 4; i++) fire(document, 'mousemove', x, at.top + 2 + (y - at.top - 2) * i / 4, 1);
+    const box = pane.querySelector<HTMLElement>('.mini-split');
+    if (!box || !grip()) throw new Error('no mini split to drag');
+    const b = box.getBoundingClientRect();
+    const x = b.left + b.width / 2;
+    const lineY = b.top - 1;
+    const target = document.elementFromPoint(x, lineY);
+    if (!target?.classList.contains('mini-split-grip')) {
+      throw new Error(`the mini split's line at (${Math.round(x)}, ${Math.round(lineY)}) is ${target ? `${target.tagName.toLowerCase()}.${String(target.className).trim().split(/\s+/).join('.')}` : 'nothing'}, not its grip`);
+    }
+    if (getComputedStyle(target).cursor !== 'row-resize') throw new Error(`the grip's cursor is ${getComputedStyle(target).cursor}`);
+    fire(target, 'mousedown', x, lineY, 1);
+    for (let i = 1; i <= 4; i++) fire(document, 'mousemove', x, lineY + (y - lineY) * i / 4, 1);
     fire(document, 'mouseup', x, y, 0);
     await pause(100);
   };

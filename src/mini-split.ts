@@ -141,9 +141,18 @@ interface MiniSplitHooks {
  * Off, a scrolled-back pane still shows it, 1 row high, while the mouse is over
  * its last row, so it can be dragged open again.
  */
+/** The grip's reach above the strip's top: the line's 2 px and 4 more. Its height: that and 4 px below. */
+const GRIP_ABOVE = 6;
+
 export class MiniSplit {
   private term: Terminal | null = null;
   private box: HTMLElement | null = null;
+  /**
+   * The strip's top edge, which drags it: over the line drawn above the strip and 4 px either side of it,
+   * outside the strip (whose overflow is hidden) and over the pane's own layers, so a press on the line
+   * is its own (hand check 7: the grip was inside the strip, below the line, which a press went through).
+   */
+  private grip: HTMLElement | null = null;
   private inner: HTMLElement | null = null;
   private shownRows = 0;
   private renderer: MiniSplitRenderer | null = null;
@@ -348,6 +357,8 @@ export class MiniSplit {
     this.setHeld(false);
     this.term.dispose();
     this.box?.remove();
+    this.grip?.remove();
+    this.grip = null;
     this.term = null;
     this.renderer = null;
     this.box = null;
@@ -382,7 +393,8 @@ export class MiniSplit {
     const grip = document.createElement('div');
     grip.className = 'mini-split-grip';
     grip.addEventListener('mousedown', (e) => this.drag(e));
-    box.appendChild(grip);
+    this.host.appendChild(grip);
+    this.grip = grip;
     this.host.appendChild(box);
     // Wheeling over the strip scrolls the pane behind it, as far as the same wheel over the pane would.
     box.addEventListener('wheel', (e) => timed('miniWheel', () => {
@@ -520,6 +532,12 @@ export class MiniSplit {
     this.box.style.width = `${rect.width}px`;
     this.box.style.top = `${rect.bottom - hostRect.top - height}px`;
     this.box.style.height = `${height}px`;
+    // The grip over the line (2 px above the strip), 4 px either side of it.
+    if (this.grip) {
+      this.grip.style.left = this.box.style.left;
+      this.grip.style.width = this.box.style.width;
+      this.grip.style.top = `${rect.bottom - hostRect.top - height - GRIP_ABOVE}px`;
+    }
     // A full-screen program's screen: its bottom rows; else the rows that end at the command line.
     const own = this.term.buffer.active;
     const top = own.type === 'alternate' ? this.term.rows - this.shownRows : miniSplitTopRow(own.cursorY, this.shownRows, this.term.rows);

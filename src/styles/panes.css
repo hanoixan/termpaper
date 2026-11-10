@@ -123,14 +123,12 @@
   left: 0;
   right: 0;
 }
-/* The strip's top edge, which drags it taller or shorter (mini-split.ts). */
+/* The strip's top edge, which drags it taller or shorter (mini-split.ts): over the line drawn above the
+   strip and 4 px either side of it, over the strip, the pane's layers and its edge handles. */
 .mini-split-grip {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 5px;
-  z-index: 1;
+  height: 10px;
+  z-index: 61;
   cursor: row-resize;
 }
 .split-view-leaf-focused::after {
