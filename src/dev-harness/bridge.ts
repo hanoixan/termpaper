@@ -302,9 +302,11 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /**
  * The title bar's buttons: the gear's gap to the strip's right end (the room the frame keeps there aside),
- * and the window buttons' width, Termpaper's three (their CSS width where the system's frame hides them).
- * `gearGapOk`: the gap is the window button's width with Termpaper's buttons or DWM's, else 4 px at most
- * (macOS and Linux in the system's frame). `buttonsOk`: three of 40 px.
+ * and Termpaper's window buttons' icon centres, from the window's right (`closeIcon`) and from each other
+ * (`maxToClose`, `minToMax`), as Termpaper's frame lays them (a copy measured off screen where the system's
+ * frame hides them). `gearGapOk`: the gap is a Windows window button's width (46 px) with Termpaper's
+ * buttons or DWM's, else 4 px at most (macOS and Linux in the system's frame). `buttonsOk`: the close icon
+ * 23 px from the right, as 46 px buttons had it, and the neighbours' icons 28 px apart (hand check 6).
  */
 function titlebarMetrics() {
   const f = frameNow();
@@ -315,13 +317,37 @@ function titlebarMetrics() {
   const shown = controls.getClientRects().length > 0 ? controls.getBoundingClientRect().width : 0;
   const gearGap = Math.round((bar.right - (f.mode === 'system' ? f.right : 0) - shown - gear.right) * 10) / 10;
   const kept = f.mode === 'termpaper' || f.platform === 'windows';
+  // The buttons as laid: these, or a copy at the right of an off-screen strip.
+  let group = controls;
+  let holder: HTMLElement | null = null;
+  if (!shown) {
+    holder = document.createElement('div');
+    holder.style.cssText = 'position:fixed;left:0;top:-200px;width:400px;height:36px;display:flex;justify-content:flex-end;visibility:hidden';
+    group = controls.cloneNode(true) as HTMLElement;
+    group.removeAttribute('id');
+    group.style.cssText = 'display:flex;align-items:stretch;height:100%';
+    for (const b of group.querySelectorAll('[id]')) b.removeAttribute('id');
+    holder.appendChild(group);
+    document.getElementById('titlebar')!.appendChild(holder);
+  }
+  const right = holder ? holder.getBoundingClientRect().right : bar.right;
+  const centre = (i: number) => {
+    const r = group.children[i]?.querySelector('svg')?.getBoundingClientRect();
+    return r ? r.left + r.width / 2 : NaN;
+  };
+  const widths = [...group.children].map((b) => Math.round(b.getBoundingClientRect().width * 10) / 10);
+  const [min, max, close] = [centre(0), centre(1), centre(2)];
+  holder?.remove();
+  const r1 = (n: number) => Math.round(n * 10) / 10;
+  const icons = { closeIcon: r1(right - close), maxToClose: r1(close - max), minToMax: r1(max - min) };
   return {
     frame: `${f.mode} ${f.platform}`,
     gearGap,
     buttonWidth,
-    buttonsWidth: shown || buttonWidth * 3,
+    widths,
+    ...icons,
     gearGapOk: kept ? Math.abs(gearGap - buttonWidth) < 0.6 : gearGap <= 4.5,
-    buttonsOk: buttonWidth === 40 && (shown === 0 || Math.abs(shown - 120) < 0.6),
+    buttonsOk: Math.abs(icons.closeIcon - 23) < 0.6 && Math.abs(icons.maxToClose - 28) < 0.6 && Math.abs(icons.minToMax - 28) < 0.6,
   };
 }
 

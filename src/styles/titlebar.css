@@ -1,9 +1,9 @@
 /* The title bar: tabs, the + and [+] buttons and their shell list, the shell picker, tooltips, window buttons, tab drags. */
 
-/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A window button's width, which the settings button's gap matches too:
-   40 px, the three buttons 18 px narrower than Windows' own 46 (hand check 4), on every platform alike. */
+/* Custom title bar, in the chrome's colours (--tp-chrome-*, src/chrome.ts). A window button's width as
+   Windows has it, which the settings button's gap matches. */
 #titlebar {
-  --tp-window-button-width: 40px;
+  --tp-window-button-width: 46px;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -202,7 +202,8 @@ html.tp-frame-macos #titlebar-settings-gap, html.tp-frame-linux #titlebar-settin
   display: flex;
   align-items: center;
   justify-content: center;
-  width: var(--tp-window-button-width);
+  flex: none;
+  width: 28px;
   height: 100%;
   border: none;
   background: transparent;
@@ -210,6 +211,11 @@ html.tp-frame-macos #titlebar-settings-gap, html.tp-frame-linux #titlebar-settin
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
 }
+/* Termpaper's window buttons, on every platform (hand check 6): the close icon where 46 px buttons had it,
+   23 px from the window's right, and each neighbour's icon 28 px from the next (18 px closer than 46),
+   as on Linux desktops. Minimize and maximize are 28 px wide, centred on their icons; the close button
+   takes the rest to the window's right edge, 37 px, its icon 14 px into it. No gaps between them. */
+.titlebar-btn.close { width: 37px; justify-content: flex-start; padding: 0 0 0 6px; box-sizing: border-box; }
 .titlebar-btn:hover { background: var(--tp-chrome-button-hover); color: var(--tp-chrome-text); }
 .titlebar-btn.close:hover { background: var(--tp-close-red); color: var(--tp-text); }
 .titlebar-btn svg { width: 16px; height: 16px; }

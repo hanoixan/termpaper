@@ -529,7 +529,7 @@
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
         { "method": "titlebar.metrics", "expect": "\"buttonsOk\":true.*\"gearGapOk\":true" }
       ],
-      "verify": "Each window button 40 px wide (three 18 px narrower than 46 px ones). The gear one window button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end.",
+      "verify": "Termpaper's window buttons: the close icon 23 px from the window's right (as with 46 px buttons), the maximize and minimize icons each 28 px from the next (18 px closer). The gear one 46 px button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end.",
       "shots": { "windows": "main" }
     },
     {
