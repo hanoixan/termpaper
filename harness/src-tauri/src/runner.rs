@@ -84,47 +84,92 @@ pub fn text_of(result: &Value) -> String {
     }
 }
 
-/// The windows' places and sizes as `harness.rememberWindows` read them (x, y, width, height), for a
-/// later `harness.windowsAsRemembered`: across Termpaper's restarts, whoever moved them last.
-static REMEMBERED: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
+/// The windows' labels, places and sizes as `harness.rememberWindows` read them (x, y, width, height),
+/// for a later `harness.windowsAsRemembered`: across Termpaper's restarts, whoever moved them last.
+static REMEMBERED: Mutex<Vec<(String, [f64; 4])>> = Mutex::new(Vec::new());
 
-/// Each window's place and size in a window.list result.
-fn places(list: &Value) -> Vec<[f64; 4]> {
+/// Each window's label, place and size in a window.list result.
+fn places(list: &Value) -> Vec<(String, [f64; 4])> {
     list.as_array()
         .into_iter()
         .flatten()
         .filter_map(|w| {
-            Some([
-                w["x"].as_f64()?,
-                w["y"].as_f64()?,
-                w["width"].as_f64()?,
-                w["height"].as_f64()?,
-            ])
+            Some((
+                w["label"].as_str().unwrap_or_default().to_string(),
+                [
+                    w["x"].as_f64()?,
+                    w["y"].as_f64()?,
+                    w["width"].as_f64()?,
+                    w["height"].as_f64()?,
+                ],
+            ))
         })
         .collect()
 }
 
-/// Whether every remembered place has a window of its own within `tolerance` of it, each side.
-fn as_remembered(remembered: &[[f64; 4]], now: &[[f64; 4]], tolerance: f64) -> Result<(), String> {
-    let mut free: Vec<[f64; 4]> = now.to_vec();
-    for want in remembered {
-        let near = |got: &[f64; 4]| {
-            got.iter()
-                .zip(want)
-                .all(|(g, w)| (g - w).abs() <= tolerance)
-        };
-        match free.iter().position(near) {
-            Some(i) => {
-                free.remove(i);
-            }
-            None => {
-                return Err(format!(
-                    "no window at {want:?} (within {tolerance}); the windows are at {now:?}"
-                ))
-            }
-        }
+/// The offsets (x, y, width, height: now less remembered) of each remembered window from the window that
+/// is it now, paired one to one, the pairing with the smallest largest offset: every remembered window
+/// has a window of its own, so two at one place fail. Not by label: a restore puts a saved window in
+/// whichever window it opens first, the main one included (the Windows run of hand check 6 restored the
+/// second window's place and tabs into main), and a set's load makes new labels. Err where the counts
+/// differ, or an offset is over `tolerance`.
+fn as_remembered(
+    remembered: &[(String, [f64; 4])],
+    now: &[(String, [f64; 4])],
+    tolerance: f64,
+) -> Result<Vec<Value>, String> {
+    if remembered.len() != now.len() {
+        return Err(format!(
+            "{} windows remembered, {} now: {now:?}",
+            remembered.len(),
+            now.len()
+        ));
     }
-    Ok(())
+    let offset = |w: &[f64; 4], g: &[f64; 4]| -> [f64; 4] {
+        [g[0] - w[0], g[1] - w[1], g[2] - w[2], g[3] - w[3]]
+    };
+    let worst = |o: &[f64; 4]| o.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    // Every pairing of the remembered windows with those now.
+    let mut order: Vec<usize> = (0..now.len()).collect();
+    let mut best: Option<(f64, Vec<usize>)> = None;
+    permute(&mut order, 0, &mut |p: &[usize]| {
+        let largest = remembered
+            .iter()
+            .zip(p)
+            .map(|((_, w), &j)| worst(&offset(w, &now[j].1)))
+            .fold(0.0f64, f64::max);
+        if best.as_ref().is_none_or(|(b, _)| largest < *b) {
+            best = Some((largest, p.to_vec()));
+        }
+    });
+    let (largest, pairing) = best.ok_or_else(|| format!("no pairing of the windows: {now:?}"))?;
+    let offsets: Vec<Value> = remembered
+        .iter()
+        .zip(&pairing)
+        .map(|((label, w), &j)| {
+            json!({ "remembered": label, "now": now[j].0, "at": now[j].1, "offset": offset(w, &now[j].1) })
+        })
+        .collect();
+    if largest > tolerance {
+        return Err(format!(
+            "a window is {largest} px from where it was remembered (within {tolerance}): {}",
+            Value::Array(offsets.clone())
+        ));
+    }
+    Ok(offsets)
+}
+
+/// Calls `each` with every order of `items[from..]` after `items[..from]`.
+fn permute(items: &mut Vec<usize>, from: usize, each: &mut impl FnMut(&[usize])) {
+    if from + 1 >= items.len() {
+        each(items);
+        return;
+    }
+    for i in from..items.len() {
+        items.swap(from, i);
+        permute(items, from + 1, each);
+        items.swap(from, i);
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -295,6 +340,20 @@ impl Runner<'_> {
         match method {
             "harness.restart" => self.target.restart(),
             // Where the windows are now, kept for harness.windowsAsRemembered.
+            // Where Termpaper cannot place windows (app.info's positions false: Wayland without KWin),
+            // `wherePlaced` leaves the windows' places alone: nothing to remember or to check.
+            "harness.rememberWindows" | "harness.windowsAsRemembered"
+                if params["wherePlaced"] == json!(true)
+                    && self
+                        .target
+                        .request("app.info", json!({}), timeout)
+                        .map_err(|e| e.to_string())?["positions"]
+                        != json!(true) =>
+            {
+                Ok(
+                    json!({ "notHere": "this platform places no window (app.info: positions false)" }),
+                )
+            }
             "harness.rememberWindows" => {
                 let list = self
                     .target
@@ -304,10 +363,15 @@ impl Runner<'_> {
                 if now.is_empty() {
                     return Err("no window's place could be read".into());
                 }
-                *lock(&REMEMBERED) = now.clone();
-                Ok(json!({ "remembered": now }))
+                let shown: Vec<Value> = now
+                    .iter()
+                    .map(|(l, p)| json!({ "label": l, "at": p }))
+                    .collect();
+                *lock(&REMEMBERED) = now;
+                Ok(json!({ "remembered": shown }))
             }
-            // The windows where harness.rememberWindows found them, each within `tolerance` (24 px).
+            // The windows where harness.rememberWindows found them: each its own, within `tolerance`
+            // (1 px: every platform restored them to the pixel in the hand checks); the offsets logged.
             "harness.windowsAsRemembered" => {
                 let remembered = lock(&REMEMBERED).clone();
                 if remembered.is_empty() {
@@ -318,12 +382,12 @@ impl Runner<'_> {
                     .request("window.list", json!({}), timeout)
                     .map_err(|e| e.to_string())?;
                 let now = places(&list);
-                as_remembered(
+                let offsets = as_remembered(
                     &remembered,
                     &now,
-                    params["tolerance"].as_f64().unwrap_or(24.0),
+                    params["tolerance"].as_f64().unwrap_or(1.0),
                 )?;
-                Ok(json!({ "windows": now }))
+                Ok(json!({ "offsets": offsets }))
             }
             "harness.wait" => {
                 std::thread::sleep(Duration::from_millis(params["ms"].as_u64().unwrap_or(1000)));
@@ -644,20 +708,38 @@ mod tests {
     }
 
     #[test]
-    fn windows_are_as_remembered_each_near_one_of_its_own() {
+    fn windows_are_as_remembered_each_its_own() {
+        let w = |label: &str, p: [f64; 4]| (label.to_string(), p);
         let a = [100.0, 90.0, 800.0, 500.0];
         let b = [380.0, 300.0, 760.0, 480.0];
-        assert!(as_remembered(
-            &[a, b],
-            &[[382.0, 298.0, 760.0, 481.0], [100.0, 90.0, 800.0, 500.0]],
-            24.0
+        // The other window's label made anew: paired by place, the offsets given.
+        let offsets = as_remembered(
+            &[w("main", a), w("termpaper-1", b)],
+            &[
+                w("termpaper-set-9", [381.0, 300.0, 760.0, 480.0]),
+                w("main", a),
+            ],
+            1.0,
         )
-        .is_ok());
-        // One window cannot stand for both.
-        assert!(as_remembered(&[a, a], &[a], 24.0).is_err());
-        assert!(as_remembered(&[a], &[[200.0, 90.0, 800.0, 500.0]], 24.0).is_err());
-        let list = json!([{ "x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0 }, { "x": null }]);
-        assert_eq!(places(&list), vec![[1.0, 2.0, 3.0, 4.0]]);
+        .unwrap();
+        assert_eq!(offsets[1]["now"], "termpaper-set-9");
+        assert_eq!(offsets[1]["offset"], json!([1.0, 0.0, 0.0, 0.0]));
+        // Two windows at one place: one of them is not where it was (perfbox, hand check 5 and 6).
+        assert!(
+            as_remembered(&[w("main", a), w("x", b)], &[w("main", b), w("y", b)], 24.0).is_err()
+        );
+        // Whichever window a restore put the main window's place in.
+        assert!(as_remembered(&[w("main", a), w("x", b)], &[w("main", b), w("y", a)], 1.0).is_ok());
+        // Over the tolerance, and a count that differs.
+        assert!(as_remembered(
+            &[w("main", a)],
+            &[w("main", [103.0, 90.0, 800.0, 500.0])],
+            1.0
+        )
+        .is_err());
+        assert!(as_remembered(&[w("main", a), w("x", b)], &[w("main", a)], 24.0).is_err());
+        let list = json!([{ "label": "main", "x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0 }, { "x": null }]);
+        assert_eq!(places(&list), vec![w("main", [1.0, 2.0, 3.0, 4.0])]);
     }
 
     #[test]
