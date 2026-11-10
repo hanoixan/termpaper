@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { computeGlyph, DOT_BITS, EMPTY_GLYPH, type GlyphSource } from '../src/activity-glyph';
+import type { Terminal } from '@xterm/xterm';
+import { computeGlyph, DOT_BITS, EMPTY_GLYPH, PaneGlyph, type GlyphSource } from '../src/activity-glyph';
 
 /** A cell: its code (0 empty, or a wide character's second cell) and foreground palette index (-1 default). */
 type Cell = [code: number, palette: number];
@@ -103,5 +104,51 @@ describe('the activity glyph from the screen', () => {
     expect(computeGlyph(screen(3, 80, ['abc', 'def', 'ghi']), 0)).toEqual(EMPTY_GLYPH);
     expect(computeGlyph(screen(3, 80, ['abc', 'def', 'ghi']), 0, 1)).toEqual(EMPTY_GLYPH);
     expect(computeGlyph(screen(24, 1, ['a']), 0)).toEqual(EMPTY_GLYPH);
+  });
+});
+
+describe('a pane\'s row counter and flipflop', () => {
+  /** A terminal of `rows` rows whose buffer scrolls a line at a time (its base moving down), and resizes. */
+  function terminal(rows: number) {
+    const listeners: Record<string, (() => void)[]> = { scroll: [], parsed: [], buffer: [], resize: [] };
+    const on = (kind: string) => (fn: () => void) => {
+      listeners[kind]!.push(fn);
+      return { dispose: () => {} };
+    };
+    const active = { baseY: 0, viewportY: 0, type: 'normal', getLine: () => undefined, getNullCell: () => undefined };
+    const term = {
+      rows, cols: 80,
+      buffer: { active, onBufferChange: on('buffer') },
+      onScroll: on('scroll'), onWriteParsed: on('parsed'), onResize: on('resize'),
+    };
+    const fire = (kind: string) => listeners[kind]!.forEach((fn) => fn());
+    return {
+      term,
+      scroll(lines: number) {
+        for (let i = 0; i < lines; i++) {
+          active.baseY++;
+          active.viewportY++;
+          fire('scroll');
+        }
+      },
+      resize(newRows: number) {
+        term.rows = newRows;
+        fire('resize');
+      },
+    };
+  }
+
+  it('counts lines modulo Hd4, the flipflop turning at each wrap; a resize sets the counter to 0 and leaves the flipflop', () => {
+    const t = terminal(8); // Hd4 2.
+    const g = new PaneGlyph(t.term as unknown as Terminal, () => {});
+    t.scroll(3);
+    expect([g.rowCounter, g.wraps, g.flipflop]).toEqual([1, 1, 1]);
+    t.resize(12); // Hd4 3.
+    expect([g.rowCounter, g.wraps, g.flipflop]).toEqual([0, 1, 1]);
+    t.scroll(2);
+    expect([g.rowCounter, g.flipflop]).toEqual([2, 1]);
+    t.scroll(1);
+    expect([g.rowCounter, g.wraps, g.flipflop]).toEqual([0, 2, 0]);
+    g.dispose();
   });
 });

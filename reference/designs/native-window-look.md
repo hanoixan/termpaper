@@ -549,7 +549,9 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       Where H is not a multiple of 4, the top H mod 4 rows are in no rectangle at row counter 0.
     - **row_counter:** per pane, plus one for each line the buffer scrolls up (xterm's onScroll when the
       base moves down, or when neither the base nor the view moves: a full scrollback, or the alternate
-      screen), taken modulo Hd4. A user's scroll of the view and a clear or reset count nothing. One case is
+      screen), taken modulo Hd4. A user's scroll of the view and a clear or reset count nothing. A resize
+      of the pane's terminal sets the counter to 0 (the user, 2026-11-10); the flipflop and its wraps stay
+      as they are, and the resize doesn't turn it over. One case is
       missed: with the scrollback full and the view scrolled back, xterm moves the view up a line for a new
       line, which reads as a user's scroll.
     - **flipflop:** per pane, starting at 0, and turned over each time the row counter wraps from Hd4 - 1

@@ -79,7 +79,7 @@ export function computeGlyph(src: GlyphSource, counter: number, flipflop = 0): G
   const band = Math.floor(src.rows / 4);
   const half = Math.floor(src.cols / 2);
   if (band <= 0 || half <= 0) return EMPTY_GLYPH;
-  const n = ((counter % band) + band) % band;
+  const n = counter % band;
   // The parity of each dot's sum, and whether it has any character, by its X and Y.
   const odd = [0, 0, 0, 0, 0, 0, 0, 0];
   const any = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -189,7 +189,8 @@ function tick(): void {
 export class PaneGlyph {
   /**
    * The row counter: lines the buffer scrolled up (new lines at its bottom), modulo Hd4; a clear or a
-   * reset leaves it. The flipflop turns over at each of its wraps from Hd4 - 1 to 0.
+   * reset leaves it, a resize sets it to 0. The flipflop turns over at each of its wraps from Hd4 - 1 to
+   * 0 (not at a resize).
    */
   private counter = 0;
   /** The counter's wraps: the flipflop is their count's parity. */
@@ -206,6 +207,10 @@ export class PaneGlyph {
     this.remember();
     this.disposables = [
       term.onScroll(() => this.scrolled()),
+      // A new size: the counter from 0 again (Hd4 may be another); the flipflop as it is.
+      term.onResize(() => {
+        this.counter = 0;
+      }),
       term.onWriteParsed(() => this.touch()),
       term.buffer.onBufferChange(() => this.remember()),
     ];
@@ -235,7 +240,7 @@ export class PaneGlyph {
   private step(): void {
     const band = Math.floor(this.term.rows / 4);
     if (band <= 0) return;
-    this.counter = (this.counter % band) + 1;
+    this.counter += 1;
     if (this.counter >= band) {
       this.counter = 0;
       this.wrapped++;
