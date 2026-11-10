@@ -217,7 +217,13 @@ export async function reloadSettings(): Promise<void> {
     return;
   }
   setUnreadable(null);
-  if (stableStringify(read) === stableStringify(current)) return;
+  const text = stableStringify(read);
+  if (text === stableStringify(current)) return;
+  // This window's own earlier write, read back after a newer change here (the file's change is told to
+  // every window, the writer too, a moment later): taking it would undo that change (hand check 5, WSL:
+  // a mini split dragged off came back at the rows dragged before). The newer one's save is on its way.
+  if (written.includes(text)) return;
+  written.length = 0;
   current = read;
   applyAll();
 }
@@ -235,11 +241,19 @@ export async function replaceUnreadableSettings(): Promise<void> {
 
 /** The save being written: writes are async in Rust, so each waits for the one before, and the file ends with the latest. */
 let saving: Promise<void> = Promise.resolve();
+/** This window's last few writes, as written: their echoes are not changes from elsewhere (`reloadSettings`). */
+const written: string[] = [];
+const WRITTEN_KEPT = 8;
 
 /** @internal Exported for its tests. */
 export function saveSettings(): Promise<void> {
   if (unreadable !== null) return Promise.resolve();
-  const next = saving.then(() => invoke<void>('write_settings', { data: stableStringify(current) }));
+  const next = saving.then(() => {
+    const data = stableStringify(current);
+    written.push(data);
+    if (written.length > WRITTEN_KEPT) written.shift();
+    return invoke<void>('write_settings', { data });
+  });
   saving = next.catch((e) => log.warn('settings', 'Could not save the settings:', e));
   return next;
 }

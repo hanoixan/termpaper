@@ -224,6 +224,11 @@ export class MiniSplit {
     return !!this.term?.hasSelection() && copySelection(null, this.term);
   }
 
+  /** Whether the mouse is over the pane's last row, as the strip has it (for the harness's check). */
+  get hovered(): boolean {
+    return this.hovering;
+  }
+
   /** The strip's rows while it is open, else 0. */
   get rowsShown(): number {
     return this.term ? this.shownRows : 0;

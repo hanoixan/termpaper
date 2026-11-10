@@ -366,6 +366,11 @@ async function backgroundFill(leaf: ViewLeaf) {
  * dragged to its bottom, off (the setting 0, the strip gone); off, the strip 1 row high while the mouse is
  * over the last row and gone when it leaves; dragged up 4 rows from there, 4 rows. The setting and the
  * pane's view are put back after.
+ *
+ * Each sub-check says what it saw (`seen`: the strip open or not, its rows, the setting, whether the strip
+ * had the mouse over the last row), and the system's own mouse events over the pane meanwhile are counted
+ * (`systemMoves`), which the strip would follow too. On WSL a different sub-check failed each run (hand
+ * check 5): the setting read back from this window's own older save (settings.ts reloadSettings).
  */
 async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
   const before = out.settings().miniSplitRows;
@@ -373,6 +378,10 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
   const pane = leaf.container;
   const mini = leaf.miniSplit;
   const result: Record<string, unknown> = { paneRows: t.rows };
+  const seen: Record<string, string> = {};
+  const look = (name: string) => {
+    seen[name] = `${mini.isOpen ? `open, ${mini.rowsShown} rows` : 'closed'}; setting ${out.settings().miniSplitRows}; over the last row ${mini.hovered}`;
+  };
   const screen = () => pane.querySelector('.xterm-screen')!.getBoundingClientRect();
   const cell = () => screen().height / t.rows;
   const grip = () => pane.querySelector<HTMLElement>('.mini-split-grip');
@@ -388,25 +397,38 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
     fire(document, 'mouseup', x, y, 0);
     await pause(100);
   };
+  // The system's mouse over the pane meanwhile (the check's own events are untrusted).
+  const moves: string[] = [];
+  const count = (e: MouseEvent) => {
+    if (!e.isTrusted || !(e.target instanceof Node) || !pane.contains(e.target)) return;
+    moves.push(moves.length < 8 ? `${e.type} ${Math.round(e.clientX)},${Math.round(e.clientY)}` : '');
+  };
+  const kinds = ['mousemove', 'mouseover', 'mouseleave', 'mouseout', 'mouseenter'] as const;
+  for (const type of kinds) window.addEventListener(type, count, true);
   try {
     if (before <= 0) out.setSetting('miniSplitRows', 6);
     const setting = out.settings().miniSplitRows;
     t.scrollToBottom();
     t.scrollLines(-Math.max(5, t.rows));
     await until(() => (mini.isOpen ? true : null), 'the mini split, the pane scrolled back', WAIT_MS);
+    look('opened');
     result.opened = mini.rowsShown === Math.min(Math.max(2, setting), t.rows - 2);
     await dragTo(screen().top - 50);
+    look('tallest');
     result.tallest = mini.rowsShown;
     result.tallestOk = mini.rowsShown === t.rows - 2 && out.settings().miniSplitRows === t.rows - 2;
     await dragTo(screen().bottom + 50);
+    look('off');
     result.offOk = !mini.isOpen && out.settings().miniSplitRows === 0;
     // Off: the strip 1 row high under the mouse over the last row, gone when it leaves.
     const last = { x: screen().left + screen().width / 2, y: screen().bottom - cell() / 2 };
     fire(document.elementFromPoint(last.x, last.y) ?? pane, 'mousemove', last.x, last.y, 0);
     await pause(100);
+    look('hover');
     result.hoverOk = mini.isOpen && mini.rowsShown === 1;
     // The strip's top 4 rows up, a little past (a row is taken at its nearest).
     await dragTo(screen().bottom - 4 * cell() - 2);
+    look('draggedOpen');
     result.draggedOpen = out.settings().miniSplitRows;
     result.draggedOpenOk = out.settings().miniSplitRows === 4 && mini.rowsShown === 4;
     out.setSetting('miniSplitRows', 0);
@@ -414,11 +436,15 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
     const middle = { x: last.x, y: screen().top + screen().height / 2 };
     fire(document.elementFromPoint(middle.x, middle.y) ?? pane, 'mousemove', middle.x, middle.y, 0);
     await pause(100);
+    look('hoverGone');
     result.hoverGoneOk = !mini.isOpen;
   } finally {
+    for (const type of kinds) window.removeEventListener(type, count, true);
     out.setSetting('miniSplitRows', before);
     t.scrollToBottom();
   }
+  result.seen = seen;
+  result.systemMoves = { count: moves.length, first: moves.filter(Boolean) };
   result.ok = ['opened', 'tallestOk', 'offOk', 'hoverOk', 'draggedOpenOk', 'hoverGoneOk'].every((k) => result[k] === true);
   return result;
 }
