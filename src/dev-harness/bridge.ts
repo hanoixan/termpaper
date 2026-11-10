@@ -502,6 +502,59 @@ function paneGlyph(tabs: Tabs, leaf: ViewLeaf) {
   };
 }
 
+/**
+ * Where the pane bar's text is drawn against the bar (pane-header.ts): the bar's box (its border aside),
+ * the title's font, its baseline (a zero-size mark at the text's baseline), and from the font's metrics
+ * (a canvas measures them) the ink of a capital H and of the title itself. `capOffset`: the capital's ink
+ * centre less the bar's centre, in px (negative: too high); `centred`: within 1 px.
+ */
+function paneHeaderText(leaf: ViewLeaf) {
+  return textOffset(leaf.header.el, leaf.header.title);
+}
+
+/**
+ * The same for any text (`ui.textOffset`): the first element `selector` matches, against its closest
+ * `box` (itself by default), to say whether the pane bar's text alone sits high or all text does.
+ */
+function textOffsetOf(root: ParentNode, params: Params) {
+  const text = first(root, textOf(params, 'selector'), undefined);
+  const box = typeof params.box === 'string' ? text.closest<HTMLElement>(params.box) ?? text : text;
+  return textOffset(box, text);
+}
+
+function textOffset(bar: HTMLElement, title: HTMLElement) {
+  const r1 = (n: number) => Math.round(n * 10) / 10;
+  const box = bar.getBoundingClientRect();
+  const cs = getComputedStyle(bar);
+  const inner = { top: box.top + parseFloat(cs.borderTopWidth), bottom: box.bottom - parseFloat(cs.borderBottomWidth) };
+  const centre = (inner.top + inner.bottom) / 2;
+  const ts = getComputedStyle(title);
+  const mark = document.createElement('span');
+  mark.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+  const text = title.textContent ?? '';
+  title.appendChild(mark);
+  const baseline = mark.getBoundingClientRect().bottom;
+  mark.remove();
+  const g = document.createElement('canvas').getContext('2d')!;
+  g.font = `${ts.fontStyle} ${ts.fontWeight} ${ts.fontSize} ${ts.fontFamily}`;
+  const cap = g.measureText('H');
+  const ink = g.measureText(text || 'H');
+  const capTop = baseline - cap.actualBoundingBoxAscent;
+  const capBottom = baseline + cap.actualBoundingBoxDescent;
+  const capOffset = r1((capTop + capBottom) / 2 - centre);
+  return {
+    bar: { top: r1(inner.top), bottom: r1(inner.bottom), centre: r1(centre) },
+    font: `${ts.fontSize} ${ts.fontFamily}`,
+    lineHeight: ts.lineHeight,
+    baseline: r1(baseline),
+    fontAscent: r1(cap.fontBoundingBoxAscent), fontDescent: r1(cap.fontBoundingBoxDescent),
+    cap: { top: r1(capTop), bottom: r1(capBottom) },
+    ink: { text: text.slice(0, 40), top: r1(baseline - ink.actualBoundingBoxAscent), bottom: r1(baseline + ink.actualBoundingBoxDescent) },
+    capOffset,
+    centred: Math.abs(capOffset) <= 1,
+  };
+}
+
 const encoder = new TextEncoder();
 
 async function send(tabs: Tabs, params: Params, text: string, out: Outside) {
@@ -571,6 +624,10 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return miniSplitDrag(leafOf(tabs, params), out);
     case 'titlebar.metrics':
       return titlebarMetrics();
+    case 'ui.textOffset':
+      return textOffsetOf(root, params);
+    case 'pane.headerText':
+      return paneHeaderText(leafOf(tabs, params));
     case 'pane.glyph':
       return paneGlyph(tabs, leafOf(tabs, params));
     case 'tab.new': {

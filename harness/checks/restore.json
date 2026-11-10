@@ -536,15 +536,16 @@
     },
     {
       "id": "titlebar-buttons",
-      "title": "The title bar's buttons: the gear's spacing and the window buttons' width",
+      "title": "The title bar's buttons, the gear's spacing, and the pane bar's text centred",
       "text": "The harness reads the title bar: the gap from the gear to the strip's right end, and the window buttons' width.",
       "kind": "auto",
       "run": [
         { "method": "ui.key", "params": { "key": "Escape" } },
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
-        { "method": "titlebar.metrics", "expect": "\"buttonsOk\":true.*\"gearGapOk\":true" }
+        { "method": "titlebar.metrics", "expect": "\"buttonsOk\":true.*\"gearGapOk\":true" },
+        { "method": "pane.headerText", "expect": "\"centred\":true" }
       ],
-      "verify": "Termpaper's window buttons: the close icon 23 px from the window's right (as with 46 px buttons), the maximize and minimize icons each 28 px from the next (18 px closer). The gear one 46 px button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end.",
+      "verify": "Termpaper's window buttons: the close icon 23 px from the window's right (as with 46 px buttons), the maximize and minimize icons each 28 px from the next (18 px closer). The gear one 46 px button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title: its capitals' ink centred in the bar within 1 px (it sat 2 to 4 px high on WSL).",
       "shots": { "windows": "main" }
     },
     {
