@@ -15,13 +15,15 @@ interface CapMetrics {
 
 /**
  * How far down to move a line of text so its capitals' ink is centred in its line: the line's height
- * cancels out, (descent - ascent + capital) / 2, to the half pixel. 0 where the font cannot be measured.
+ * cancels out, (descent - ascent + capital) / 2, in whole pixels toward 0 (within a pixel of centre; a
+ * half pixel's move drew the text's edges differently from one shot to the next). 0 where the font
+ * cannot be measured.
  * @internal Exported for its tests.
  */
 export function capCentreShift(fontSize: number, family: string, measure: (size: number, family: string) => CapMetrics | null = measureCap): number {
   const m = measure(fontSize, family);
   if (!m) return 0;
-  return Math.round((m.descent - m.ascent + m.cap) / 2 * 2) / 2;
+  return Math.trunc((m.descent - m.ascent + m.cap) / 2) || 0;
 }
 
 /** A font's ascent, descent and capital height at `fontSize`, from a canvas; null without one. */
