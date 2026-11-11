@@ -250,9 +250,14 @@ impl Session {
             process.kill();
             process.wait(Duration::from_secs(5));
         }
+        // Its web views end after it; the next start waits for them, and they are ended past 10 s.
+        let settled = process.settle(Duration::from_secs(10));
+        if !settled {
+            process.kill();
+        }
         self.event(
             "termpaper.stop",
-            json!({ "asked": asked.is_ok(), "quit": quit, "killed": !quit, "pid": process.pid }),
+            json!({ "asked": asked.is_ok(), "quit": quit, "killed": !quit, "settled": settled, "pid": process.pid }),
         );
     }
 

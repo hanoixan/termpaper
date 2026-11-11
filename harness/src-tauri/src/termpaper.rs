@@ -103,14 +103,15 @@ pub struct Process {
 mod job {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
+        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+        TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
     pub struct Job(HANDLE);
 
-    // The handle is only ever used to end the job and to close it, from any thread.
+    // The handle is only ever used to count, end and close the job, from any thread.
     unsafe impl Send for Job {}
     unsafe impl Sync for Job {}
 
@@ -133,6 +134,21 @@ mod job {
                 AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle()))
                     .map_err(|e| e.to_string())?;
                 Ok(job)
+            }
+        }
+
+        /// How many processes in the job are running; none when it cannot be asked.
+        pub fn running(&self) -> u32 {
+            let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            unsafe {
+                QueryInformationJobObject(
+                    Some(self.0),
+                    JobObjectBasicAccountingInformation,
+                    &mut info as *mut _ as *mut std::ffi::c_void,
+                    std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    None,
+                )
+                .map_or(0, |()| info.ActiveProcesses)
             }
         }
 
@@ -223,6 +239,26 @@ impl Process {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        true
+    }
+
+    /// Waits up to `timeout`, once it has exited, for what it started to end too (Windows: its web
+    /// views, which hold the profile's WebView2 folder a moment after it; a Termpaper started on that
+    /// folder before they end can wait a minute and never load its page); whether they did. Elsewhere
+    /// there is nothing to wait for.
+    pub fn settle(&self, timeout: Duration) -> bool {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            let until = Instant::now() + timeout;
+            while job.running() > 0 {
+                if Instant::now() >= until {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = timeout;
         true
     }
 
