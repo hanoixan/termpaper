@@ -1,6 +1,8 @@
 # The dev harness on another machine, from Windows over SSH: perfbox (Linux, KDE) or the Mac.
 #
-#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|collect [-Check smoke] [-AutoOnly]
+#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|stop|collect [-Check smoke] [-AutoOnly]
+#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action start -Soak [-SoakMinutes 1440] [-SampleMinutes 5]
+#                                              [-FirstReportMinutes 60] [-ReportMinutes 60] [-WarmupMinutes 60]
 #
 #   push     HEAD's commit to a clone kept for the harness alone (~/termpaper-harness, made on the first
 #            push), checked out there by force (detached; untracked files such as target folders are kept).
@@ -11,6 +13,8 @@
 #   start    scripts/harness/run.sh --no-build --detach there: the harness and Termpaper open on that machine's
 #            desktop. Only once its user has said they are ready. -AutoOnly: run.sh --auto-only, the automatic
 #            steps alone, finished by the harness itself, and neither window takes the focus.
+#            -Soak: the load and soak test instead (scripts/soak.sh --no-build --detach), with its minutes.
+#   stop     the soak test running there ends early, writing its report (scripts/soak.sh --stop).
 #   collect  that machine's harness-results, copied into this repository's harness-results.
 #
 # Settings, as parameters or environment variables (as scripts\ci.ps1 -Mac takes them):
@@ -19,12 +23,18 @@
 #   -PerfboxHost                  perfbox, as ssh takes it (perfbox: its entry in ~/.ssh/config)
 param(
   [Parameter(Mandatory = $true)][ValidateSet('perfbox', 'mac')][string]$Target,
-  [Parameter(Mandatory = $true)][ValidateSet('push', 'build', 'start', 'collect')][string]$Action,
+  [Parameter(Mandatory = $true)][ValidateSet('push', 'build', 'start', 'stop', 'collect')][string]$Action,
   [string]$Check = 'smoke',
   [string]$MacHost = $env:TERMPAPER_MAC_HOST,
   [string]$MacKey = $env:TERMPAPER_MAC_KEY,
   [string]$PerfboxHost = 'perfbox',
-  [switch]$AutoOnly
+  [switch]$AutoOnly,
+  [switch]$Soak,
+  [double]$SoakMinutes = 1440,
+  [double]$SampleMinutes = 5,
+  [double]$FirstReportMinutes = 60,
+  [double]$ReportMinutes = 60,
+  [double]$WarmupMinutes = 60
 )
 $ErrorActionPreference = 'Stop'
 # It goes into a command line run on the other machine: a name, nothing else.
@@ -70,8 +80,19 @@ switch ($Action) {
     Write-Host "pushed $($sha.Substring(0, 12)) to ${remote}:~/$dir"
   }
   'build' { Remote "bash '$dir/scripts/harness/build.sh'" }
+  'stop' {
+    $platform = if ($Target -eq 'mac') { 'mac' } else { 'perfbox' }
+    Remote "bash '$dir/scripts/soak.sh' --stop --platform $platform"
+  }
   'start' {
     $platform = if ($Target -eq 'mac') { 'mac' } else { 'perfbox' }
+    if ($Soak) {
+      # Numbers only go into the command line run there.
+      $inv = [Globalization.CultureInfo]::InvariantCulture
+      $m = @($SoakMinutes, $SampleMinutes, $FirstReportMinutes, $ReportMinutes, $WarmupMinutes) | ForEach-Object { $_.ToString($inv) }
+      Remote "bash '$dir/scripts/soak.sh' --no-build --detach --platform $platform --minutes $($m[0]) --sample-minutes $($m[1]) --first-report-minutes $($m[2]) --report-minutes $($m[3]) --warmup-minutes $($m[4])"
+      return
+    }
     $autoOnlyArg = if ($AutoOnly) { ' --auto-only' } else { '' }
     Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg"
   }

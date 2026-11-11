@@ -208,7 +208,8 @@ fn trend(
     let per_hour = theil_sen(points);
     let span = points.last()?.0 - points.first()?.0;
     let values: Vec<f64> = points.iter().map(|p| p.1).collect();
-    let k = values.len().min(3);
+    // The first and last three, fewer in a short series so that they differ.
+    let k = (values.len() / 3).clamp(1, 3);
     let first = median(&mut values[..k].to_vec());
     let last = median(&mut values[values.len() - k..].to_vec());
     let half = values.len() / 2;
