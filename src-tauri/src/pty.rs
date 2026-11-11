@@ -810,11 +810,7 @@ mod tests {
 
     #[test]
     fn only_a_shell_whose_hook_takes_the_token_out_is_given_it() {
-        for shell in [
-            "powershell.exe",
-            "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
-            "/bin/bash",
-        ] {
+        for shell in ["powershell.exe", "/usr/bin/pwsh", "/bin/bash"] {
             assert!(takes_history_token_with(shell, false, None), "{shell}");
         }
         assert!(takes_history_token_with("/bin/zsh", true, None));
