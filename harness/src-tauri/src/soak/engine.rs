@@ -842,6 +842,17 @@ impl Soak {
                 // Cut short by the end, not failed.
                 break;
             }
+            // Termpaper gone (it crashed, or quit): not the cycle's failure but the run's, which the
+            // watchdog records; the loop waits for it rather than spin through cycles it cannot run.
+            if outcome
+                .as_ref()
+                .err()
+                .is_some_and(|e| e.contains("not connected") || e.contains("the connection closed"))
+            {
+                lp.cycle -= 1;
+                self.sleep(Duration::from_secs(2));
+                continue;
+            }
             {
                 let mut shared = lock(&self.loops);
                 let l = &mut shared[index];
