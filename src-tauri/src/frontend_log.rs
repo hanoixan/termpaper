@@ -47,6 +47,10 @@ pub const REPEAT_REPORT: Duration = Duration::from_secs(60);
 /// Bytes of frontend lines a rolling hour may hold (a bucket refilled at this an hour). About 12 MB a day
 /// at worst; applog moves a log over 1 MiB aside at the next start.
 pub const BYTES_PER_HOUR: u64 = 512 * 1024;
+/// Bytes of info lines a rolling hour may hold: a budget of their own, apart from the warnings' and errors'
+/// (`BYTES_PER_HOUR`), so a busy info line never cuts what fails down to a trickle. Past it info lines
+/// are dropped, and the next one written says how many.
+pub const INFO_BYTES_PER_HOUR: u64 = 64 * 1024;
 /// What applog adds before each line (time and process id), counted against the bytes.
 pub const LOG_PREFIX_BYTES: u64 = 36;
 /// Past the hour's bytes: one error each this long, at most, and one warning each `TRICKLE_WARNINGS`.
@@ -58,7 +62,7 @@ pub const MAX_KEYS: usize = 256;
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
-    /// What a step did (a restore's window geometry): kept with the warnings' limits.
+    /// What a step did (a restore's window geometry): a bucket and an hourly budget of its own.
     Info,
     Warn,
     Error,
@@ -105,6 +109,7 @@ impl Bucket {
 /// lines its buckets dropped, and when it was last used.
 #[derive(Debug)]
 struct Source {
+    info: Bucket,
     warn: Bucket,
     error: Bucket,
     last: Option<(Level, String)>,
@@ -117,6 +122,7 @@ struct Source {
 impl Source {
     fn new(now: Instant) -> Self {
         Self {
+            info: Bucket::new(now),
             warn: Bucket::new(now),
             error: Bucket::new(now),
             last: None,
@@ -182,6 +188,7 @@ impl Budget {
     fn trickle(&mut self, now: Instant, level: Level) -> bool {
         let (last, every) = match level {
             Level::Error => (&mut self.last_error, TRICKLE_ERRORS),
+            // Info lines never reach the shared budget (`within_info_budget`).
             Level::Info | Level::Warn => (&mut self.last_warning, TRICKLE_WARNINGS),
         };
         if last.is_some_and(|at| now.saturating_duration_since(at) < every) {
@@ -193,11 +200,30 @@ impl Budget {
     }
 }
 
+/// The info lines' bytes: `INFO_BYTES_PER_HOUR`, refilled over the hour, and the lines dropped past it.
+#[derive(Debug)]
+struct InfoBudget {
+    bytes: f64,
+    at: Option<Instant>,
+    dropped: u64,
+}
+
+impl Default for InfoBudget {
+    fn default() -> Self {
+        Self {
+            bytes: INFO_BYTES_PER_HOUR as f64,
+            at: None,
+            dropped: 0,
+        }
+    }
+}
+
 /// Decides what the frontend's lines write (`admit`). Time is given, so tests drive it.
 #[derive(Debug, Default)]
 pub struct Limiter {
     sources: HashMap<(String, String), Source>,
     budget: Budget,
+    info: InfoBudget,
 }
 
 fn cost(line: &str) -> f64 {
@@ -220,6 +246,10 @@ impl Limiter {
         let message = one_line(message, MAX_MESSAGE_CHARS);
         let body = format!("frontend {} [{window}] {source}: {message}", level.name());
         let tag = format!("frontend [{window}] {source}:");
+        if level == Level::Info {
+            let lines = self.admit_within(now, level, window, source, message, body, tag);
+            return self.within_info_budget(now, lines);
+        }
         self.budget.refill(now);
         if self.budget.over {
             if self.budget.bytes < BYTES_PER_HOUR as f64 / 2.0 {
@@ -280,7 +310,8 @@ impl Limiter {
             return lines;
         }
         let bucket = match level {
-            Level::Info | Level::Warn => &mut s.warn,
+            Level::Info => &mut s.info,
+            Level::Warn => &mut s.warn,
             Level::Error => &mut s.error,
         };
         if !bucket.take(now) {
@@ -309,6 +340,41 @@ impl Limiter {
                 break;
             }
             self.budget.bytes -= cost(&line);
+            out.push(line);
+        }
+        out
+    }
+}
+
+impl Limiter {
+    /// An info call's `lines`, as far as the info lines' own hourly bytes allow; the rest dropped and
+    /// counted, and said by the next one written.
+    fn within_info_budget(&mut self, now: Instant, lines: Vec<String>) -> Vec<String> {
+        let info = &mut self.info;
+        if let Some(at) = info.at {
+            let hours = now.saturating_duration_since(at).as_secs_f64() / 3600.0;
+            info.bytes =
+                (info.bytes + hours * INFO_BYTES_PER_HOUR as f64).min(INFO_BYTES_PER_HOUR as f64);
+        }
+        info.at = Some(now);
+        let mut out = Vec::new();
+        for line in lines {
+            let note = (info.dropped > 0).then(|| {
+                format!(
+                    "frontend: {} info line(s) dropped (the hour's info budget)",
+                    info.dropped
+                )
+            });
+            let total = cost(&line) + note.as_deref().map_or(0.0, cost);
+            if total > info.bytes {
+                info.dropped += 1;
+                continue;
+            }
+            info.bytes -= total;
+            if let Some(note) = note {
+                info.dropped = 0;
+                out.push(note);
+            }
             out.push(line);
         }
         out
@@ -647,6 +713,45 @@ mod tests {
             "{back:?}"
         );
         assert_eq!(back[1], "frontend warn [main] session: w5");
+    }
+
+    #[test]
+    fn info_lines_have_a_budget_of_their_own_and_leave_the_warnings_theirs() {
+        let mut r = Run::new();
+        let big = "i".repeat(MAX_MESSAGE_CHARS);
+        let mut written = 0u64;
+        // An info line every 125 ms for two hours, as a busy frame's log line would.
+        for tick in 0..(2 * 3600 * 8) {
+            if tick % 8 == 0 {
+                r.at(1);
+            }
+            for line in r.say(Level::Info, "main", "glyph", &format!("{tick} {big}")) {
+                written += line.len() as u64 + LOG_PREFIX_BYTES;
+            }
+        }
+        // Their own budget's worth over the two hours (it refills as it goes), not the warnings'.
+        assert!(
+            written > INFO_BYTES_PER_HOUR && written < 3 * INFO_BYTES_PER_HOUR,
+            "{written}"
+        );
+        // The warnings' and errors' budget is untouched: a burst of each is written in full.
+        for i in 0..BURST as usize {
+            assert_eq!(r.warn("session", &format!("w{i}")).len(), 1);
+            assert_eq!(
+                r.say(Level::Error, "main", "startup", &format!("e{i}"))
+                    .len(),
+                1
+            );
+        }
+        // An hour of quiet later, the next info line says how many were dropped.
+        r.at(3600);
+        let back = r.say(Level::Info, "main", "glyph", "again");
+        assert!(
+            back[0].starts_with("frontend: ")
+                && back[0].ends_with(" info line(s) dropped (the hour's info budget)"),
+            "{back:?}"
+        );
+        assert_eq!(back.last().unwrap(), "frontend info [main] glyph: again");
     }
 
     #[test]

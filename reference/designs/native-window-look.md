@@ -663,8 +663,9 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
         cells' hashes like any other, against the grid kept from before: only cells whose text moved (a
         reflow) light. The user's reversal (hand check 7, "compare as usual") of their earlier answer
         that every cell counts as changed after a resize: that made the quiet frame after it show all 8
-        dots, kept until the next output, on a screen of little text. The log has a `glyph:` line for
-        each frame that shows 7 or 8 dots (its sums, its changed cells, its flipflop).
+        dots, kept until the next output, on a screen of little text. The `glyph:` log line hand check 7
+        had (each frame that showed 7 or 8 dots) is gone: on a full screen repainted unchanged it wrote
+        8 times a second (the final review's I1).
       - A hidden tab is laid out as it was last shown. One never shown is laid out by its tree's sizes
         (the shown sizes where the focused pane is enlarged) over the window's size.
       - One 125 ms clock serves all tabs.

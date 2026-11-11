@@ -530,7 +530,7 @@ export class TabManager {
       }, (g) => {
         const shown = this.tabs.get(tabId);
         if (shown) this.showTabGlyph(shown, g);
-      }, tabId.slice(0, 8)),
+      }),
       glyph: EMPTY_GLYPH,
       activityEl,
       bellEl,
