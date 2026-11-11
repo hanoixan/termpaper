@@ -527,6 +527,7 @@ export class TabManager {
         area: container,
         panes: () => viewTree.getAllLeaves().map((l) => ({ paneId: l.paneId, terminal: l.terminal, container: l.container })),
         root: () => glyphNode(viewTree.root),
+        enabled: () => getSettings().showTabActivity,
       }, (g) => {
         const shown = this.tabs.get(tabId);
         if (shown) this.showTabGlyph(shown, g);

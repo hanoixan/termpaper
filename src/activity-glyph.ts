@@ -230,6 +230,8 @@ interface GlyphLayout {
   panes(): GlyphPane[];
   /** The tree's root: a pane, or a split of children by sizes (`vertical`: side by side). */
   root(): GlyphNode | null;
+  /** Whether the glyph is shown (Settings' "Show tab activity"): off, no frame is worked out. Always, without. */
+  enabled?(): boolean;
 }
 
 /** A node of the tab's tree, as the glyph lays a hidden tab out. */
@@ -289,6 +291,8 @@ export class TabGlyph {
   private readonly sources = new Map<string, { terminal: Terminal; source: TerminalSource }>();
   /** Where each pane was when the tab was last shown, and the area's size then. */
   private shown: { width: number; height: number; places: Map<string, Placement> } | null = null;
+  /** The panes' places are to be read again (a resize or a change of the layout since the last read). */
+  private remeasure = true;
   private changed = false;
   private glyph: Glyph = EMPTY_GLYPH;
 
@@ -306,12 +310,15 @@ export class TabGlyph {
 
   /** A pane of the tab received bytes. */
   output(): void {
+    if (this.layout.enabled?.() === false) return;
     this.changed = true;
     this.wake();
   }
 
   /** A resize or a change of the layout (a split, a close, a divider, the window): a frame, compared as usual. */
   relayout(): void {
+    this.remeasure = true;
+    if (this.layout.enabled?.() === false) return;
     this.changed = true;
     this.wake();
   }
@@ -334,8 +341,11 @@ export class TabGlyph {
   private placed(): PlacedScreen[] {
     const panes = this.layout.panes();
     for (const id of [...this.sources.keys()]) if (!panes.some((p) => p.paneId === id)) this.sources.delete(id);
-    const area = this.layout.area.getBoundingClientRect();
-    if (area.width > 0 && area.height > 0) {
+    // Read from the page (a layout it must work out) only after a resize or a change of the layout, or
+    // with a pane not placed yet: a frame of output alone keeps the places last read.
+    const stale = this.remeasure || !this.shown || panes.some((p) => !this.shown!.places.has(p.paneId));
+    const area = stale ? this.layout.area.getBoundingClientRect() : null;
+    if (area && area.width > 0 && area.height > 0) {
       const places = new Map<string, Placement>();
       for (const pane of panes) {
         const screen = pane.container.querySelector('.xterm-screen')?.getBoundingClientRect();
@@ -346,6 +356,7 @@ export class TabGlyph {
         });
       }
       this.shown = { width: area.width, height: area.height, places };
+      this.remeasure = false;
     }
     let width = this.shown?.width ?? 0;
     let height = this.shown?.height ?? 0;

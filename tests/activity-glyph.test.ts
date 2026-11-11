@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
-import { DOT_BITS, GlyphFrames, layoutBoxes, summarizeTab } from '../src/activity-glyph';
+import { describe, expect, it, vi } from 'vitest';
+import { DOT_BITS, GlyphFrames, layoutBoxes, summarizeTab, TabGlyph } from '../src/activity-glyph';
 import { DEFAULT_COLOUR, summarize, type ScreenSource, type SummaryCell, type SummaryColour } from '../src/screen-summary';
 
 /** The bit of dot (X, Y), Y = 0 at the top. */
@@ -147,4 +147,43 @@ describe('a tab\'s grid', () => {
     expect(lit([at(one(null), 1, 100), at(one([0, 0]), 2, 150)])).toEqual([0, 1, 0, 0, 0, 0, 0, 0]);
   });
 
+});
+
+describe("a tab's glyph", () => {
+  /** A tab of no panes, its area's reads counted. */
+  const tab = (enabled: boolean) => {
+    const rect = vi.fn(() => ({ left: 0, top: 0, width: 800, height: 600 }) as DOMRect);
+    const show = vi.fn();
+    const glyph = new TabGlyph({ area: { getBoundingClientRect: rect } as unknown as HTMLElement, panes: () => [], root: () => null, enabled: () => enabled }, show);
+    return { glyph, rect, show };
+  };
+
+  it('works out nothing while "Show tab activity" is off', async () => {
+    vi.useFakeTimers();
+    const { glyph, rect } = tab(false);
+    glyph.output();
+    glyph.relayout();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(rect).not.toHaveBeenCalled();
+    glyph.dispose();
+    vi.useRealTimers();
+  });
+
+  it("reads the panes' places from the page after a relayout, not at each frame of output", async () => {
+    vi.useFakeTimers();
+    const { glyph, rect } = tab(true);
+    glyph.output();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(rect).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 5; i++) {
+      glyph.output();
+      await vi.advanceTimersByTimeAsync(200);
+    }
+    expect(rect).toHaveBeenCalledTimes(1);
+    glyph.relayout();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(rect).toHaveBeenCalledTimes(2);
+    glyph.dispose();
+    vi.useRealTimers();
+  });
 });
