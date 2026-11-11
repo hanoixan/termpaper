@@ -4,10 +4,13 @@
 # Termpaper (its dev-harness build, from a scratch profile) to its left; on Wayland the compositor places
 # them itself. Both take the focus, as any app the user starts. Builds both first unless --no-build.
 #
-#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach] [--release]
+#   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach] [--release] [--auto-only]
 #
 # --release runs the steps kept for the release tests too (a step's "release": the file dialog's, for
 # now), which are skipped otherwise.
+#
+# --auto-only runs the automatic steps alone (the harness's --auto-only): the manual ones are not run, the
+# harness finishes by itself after the last, and neither window takes the focus.
 #
 # --platform names the results' folder (wsl, linux or macos by default). --detach returns once the harness
 # is started, leaving it to the user (for a start over ssh); otherwise this waits until the harness quits.
@@ -32,6 +35,7 @@ results="$repo/harness-results"
 build=1
 detach=0
 release=()
+auto_only=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check="${2:?--check needs a name}"; shift 2 ;;
@@ -40,6 +44,7 @@ while [ $# -gt 0 ]; do
     --no-build) build=0; shift ;;
     --detach) detach=1; shift ;;
     --release) release=(--release); shift ;;
+    --auto-only) auto_only=(--auto-only); shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -64,7 +69,7 @@ done
 mkdir -p "$results/$platform"
 results="$(cd "$results" && pwd)"
 output="$results/$platform/harness-output.txt"
-args=(--check "$check_file" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"})
+args=(--check "$check_file" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${auto_only[@]+"${auto_only[@]}"})
 echo "starting the harness on $platform with $check_file"
 echo "results: $results/$platform/$check/<stamp>/"
 
@@ -97,4 +102,5 @@ else
     "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null
   fi
 fi
-if [ "$detach" -eq 1 ]; then echo "started: it runs until the user finishes it"; else echo "the harness quit"; fi
+if [ "$detach" -eq 1 ] && [ ${#auto_only[@]} -gt 0 ]; then echo "started: it finishes by itself after the last automatic step"
+elif [ "$detach" -eq 1 ]; then echo "started: it runs until the user finishes it"; else echo "the harness quit"; fi

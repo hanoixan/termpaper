@@ -1,6 +1,6 @@
 # The dev harness on another machine, from Windows over SSH: perfbox (Linux, KDE) or the Mac.
 #
-#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|collect [-Check smoke]
+#   powershell -File scripts\harness\remote.ps1 -Target perfbox|mac -Action push|build|start|collect [-Check smoke] [-AutoOnly]
 #
 #   push     HEAD's commit to a clone kept for the harness alone (~/termpaper-harness, made on the first
 #            push), checked out there by force (detached; untracked files such as target folders are kept).
@@ -9,7 +9,8 @@
 #            builds them) are copied with it.
 #   build    scripts/harness/build.sh there. It opens no window.
 #   start    scripts/harness/run.sh --no-build --detach there: the harness and Termpaper open on that machine's
-#            desktop. Only once its user has said they are ready.
+#            desktop. Only once its user has said they are ready. -AutoOnly: run.sh --auto-only, the automatic
+#            steps alone, finished by the harness itself, and neither window takes the focus.
 #   collect  that machine's harness-results, copied into this repository's harness-results.
 #
 # Settings, as parameters or environment variables (as scripts\ci.ps1 -Mac takes them):
@@ -22,7 +23,8 @@ param(
   [string]$Check = 'smoke',
   [string]$MacHost = $env:TERMPAPER_MAC_HOST,
   [string]$MacKey = $env:TERMPAPER_MAC_KEY,
-  [string]$PerfboxHost = 'perfbox'
+  [string]$PerfboxHost = 'perfbox',
+  [switch]$AutoOnly
 )
 $ErrorActionPreference = 'Stop'
 # It goes into a command line run on the other machine: a name, nothing else.
@@ -70,7 +72,8 @@ switch ($Action) {
   'build' { Remote "bash '$dir/scripts/harness/build.sh'" }
   'start' {
     $platform = if ($Target -eq 'mac') { 'mac' } else { 'perfbox' }
-    Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform"
+    $autoOnlyArg = if ($AutoOnly) { ' --auto-only' } else { '' }
+    Remote "bash '$dir/scripts/harness/run.sh' --no-build --detach --check '$Check' --platform $platform$autoOnlyArg"
   }
   'collect' {
     New-Item -ItemType Directory -Force (Join-Path $repo 'harness-results') | Out-Null

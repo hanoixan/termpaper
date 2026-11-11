@@ -86,7 +86,7 @@ main { flex: 1; overflow-y: auto; padding: 8px 10px; }
   background: var(--panel);
 }
 .step.current { background: var(--current); border-color: var(--accent); }
-.step.not-here { opacity: 0.5; }
+.step.not-here, .step.not-run { opacity: 0.5; }
 .step.recorded .details { display: none; }
 /* An automatic step: one line, its outcome open on a click; a manual one open while the run waits for it. */
 .step.auto { padding: 3px 8px; margin-bottom: 3px; align-items: center; }

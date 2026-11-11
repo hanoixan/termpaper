@@ -195,7 +195,12 @@ pub struct StepLine {
     pub skipped_here: bool,
     /// For the release tests only (the step's "release"), and this run is not one (no --release).
     pub release_only: bool,
+    /// A manual step in a run of the automatic steps only (--auto-only): not run, neither passed nor failed.
+    pub not_run: bool,
 }
+
+/// What the summary says of a manual step in an --auto-only run.
+pub const NOT_RUN: &str = "manual: not run (--auto-only)";
 
 fn cell(text: &str) -> String {
     text.replace('|', "\\|").replace(['\r', '\n'], " ")
@@ -205,10 +210,23 @@ fn cell(text: &str) -> String {
 pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> String {
     let here: Vec<&StepLine> = steps
         .iter()
-        .filter(|s| !s.skipped_here && !s.release_only)
+        .filter(|s| !s.skipped_here && !s.release_only && !s.not_run)
         .collect();
     let release = steps.iter().filter(|s| s.release_only).count();
     let elsewhere = steps.iter().filter(|s| s.skipped_here).count();
+    let not_run = steps
+        .iter()
+        .filter(|s| s.not_run && !s.skipped_here && !s.release_only)
+        .count();
+    let apart: Vec<String> = [
+        (not_run, NOT_RUN.to_string()),
+        (elsewhere, "not on this platform".into()),
+        (release, "for the release tests only: --release".into()),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, what)| format!("{n} {what}"))
+    .collect();
     let count = |verdict: &str| {
         here.iter()
             .filter(|s| s.answer.as_ref().is_some_and(|a| a.verdict == verdict))
@@ -226,12 +244,10 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
         count("skip"),
         open,
         here.len(),
-        match (elsewhere, release) {
-            (0, 0) => String::new(),
-            (n, 0) => format!(" ({n} not on this platform)"),
-            (0, r) => format!(" ({r} for the release tests only: --release)"),
-            (n, r) =>
-                format!(" ({n} not on this platform, {r} for the release tests only: --release)"),
+        if apart.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", apart.join(", "))
         }
     ));
     out.push_str("| # | Step | Kind | Verdict | Auto checks | Answer | Note | Shots |\n");
@@ -241,6 +257,8 @@ pub fn summary(title: &str, header: &[(&str, String)], steps: &[StepLine]) -> St
             "not here".to_string()
         } else if s.release_only {
             "release tests only".to_string()
+        } else if s.not_run {
+            NOT_RUN.to_string()
         } else {
             s.answer
                 .as_ref()
@@ -406,6 +424,7 @@ mod tests {
                 answer: Some(answer("fail")),
                 skipped_here: false,
                 release_only: false,
+                not_run: false,
                 earlier: Vec::new(),
             },
             StepLine {
@@ -451,6 +470,52 @@ mod tests {
         ));
         assert!(text.contains("| 4 | Mac (mac-only) | manual | not here |"));
         assert!(text.contains("- echo: pane.waitFor: timed out"));
+    }
+
+    #[test]
+    fn an_auto_only_run_counts_its_manual_steps_apart() {
+        let steps = vec![
+            StepLine {
+                id: "echo".into(),
+                title: "Echo".into(),
+                kind: "auto".into(),
+                checks: Some((1, 1)),
+                answer: Some(Answer {
+                    verdict: "pass".into(),
+                    choice: None,
+                    text: None,
+                    note: None,
+                }),
+                ..StepLine::default()
+            },
+            StepLine {
+                id: "look".into(),
+                title: "Look".into(),
+                kind: "manual".into(),
+                not_run: true,
+                ..StepLine::default()
+            },
+            StepLine {
+                id: "mac-only".into(),
+                title: "Mac".into(),
+                kind: "manual".into(),
+                skipped_here: true,
+                not_run: true,
+                ..StepLine::default()
+            },
+        ];
+        let text = summary("Smoke: windows", &[], &steps);
+        assert!(
+            text.contains(
+                "1 passed, 0 failed, 0 skipped, 0 not answered, of 1 (1 manual: not run (--auto-only), 1 not on this platform)"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("| 2 | Look (look) | manual | manual: not run (--auto-only) |"),
+            "{text}"
+        );
+        assert!(text.contains("| 3 | Mac (mac-only) | manual | not here |"));
     }
 
     #[test]

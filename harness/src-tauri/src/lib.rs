@@ -56,6 +56,10 @@ pub struct Args {
     /// The release tests: the steps marked "release" run too (they are skipped otherwise)
     #[arg(long)]
     pub release: bool,
+    /// The automatic steps only: the manual ones are not run, and the harness finishes by itself after
+    /// the last automatic one. Neither window takes the focus (as --unfocused)
+    #[arg(long)]
+    pub auto_only: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -159,6 +163,7 @@ impl Session {
                 .into(),
                 skipped_here: !s.applies(&platform),
                 release_only: s.applies(&platform) && !s.here(&platform, args.release),
+                not_run: args.auto_only && s.kind == Kind::Manual,
                 ..StepLine::default()
             })
             .collect();
@@ -169,7 +174,7 @@ impl Session {
                 "platform": label, "os": platform.os, "wsl": platform.wsl,
                 "harness": env!("CARGO_PKG_VERSION"), "unfocused": args.unfocused,
                 "fakeUser": args.fake_user.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                "release": args.release,
+                "release": args.release, "autoOnly": args.auto_only,
                 "steps": check.steps.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "here": s.here(&platform, args.release) })).collect::<Vec<_>>(),
             }),
         );
@@ -294,7 +299,7 @@ impl Session {
     fn run_step(&self, id: &str) -> Result<runner::Outcome, String> {
         let (index, step) = self.line_of(id)?;
         // A manual step runs only what says whether it applies here.
-        if step.kind != Kind::Auto && step.run.is_empty() {
+        if step.kind != Kind::Auto && (step.run.is_empty() || self.args.auto_only) {
             return Err(format!("step {id} is a manual one"));
         }
         // Termpaper gone mid-run (it crashed, or quit by itself): started again with the same profile,
@@ -327,6 +332,9 @@ impl Session {
     fn record(&self, id: &str, answer: Answer) -> Result<Vec<String>, String> {
         answer.check()?;
         let (index, step) = self.line_of(id)?;
+        if self.args.auto_only && step.kind == Kind::Manual {
+            return Err(format!("step {id} is a manual one: not run (--auto-only)"));
+        }
         let mut outcome = runner::Outcome::default();
         // A manual step is captured, and records, once the user has done it; an auto step did at its run.
         if step.kind == Kind::Manual && answer.verdict != "skip" {
@@ -368,7 +376,9 @@ impl Session {
             ("Profile", self.launch.profile.display().to_string()),
             (
                 "User",
-                if self.fake_user.is_some() {
+                if self.args.auto_only {
+                    "none: the automatic steps only (--auto-only)".into()
+                } else if self.fake_user.is_some() {
                     "scripted (--fake-user)".into()
                 } else {
                     "by hand".to_string()
@@ -518,6 +528,7 @@ fn harness_init(session: State) -> Value {
         "ready": session.link.ready(),
         "hello": session.link.hello(),
         "fakeUser": session.fake_user,
+        "autoOnly": session.args.auto_only,
     })
 }
 
@@ -673,7 +684,9 @@ fn fail(why: &str) -> ! {
 }
 
 pub fn run() {
-    let args = Args::parse();
+    let mut args = Args::parse();
+    // A run of the automatic steps alone has no one at it: nothing of it takes the focus.
+    args.unfocused |= args.auto_only;
     for (what, path) in [("check list", &args.check), ("Termpaper", &args.termpaper)] {
         if !Path::new(path).is_file() {
             fail(&format!("no {what} at {}", path.display()));
@@ -770,8 +783,10 @@ mod tests {
             "--fake-user",
             "f.json",
             "--keep-profile",
+            "--auto-only",
         ])
         .unwrap();
+        assert!(args.auto_only);
         assert_eq!(args.check, PathBuf::from("harness/checks/smoke.json"));
         assert_eq!(args.platform.as_deref(), Some("perfbox"));
         assert!(args.unfocused && args.keep_profile);
@@ -784,6 +799,6 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(plain.results, PathBuf::from("harness-results"));
-        assert!(!plain.unfocused && plain.fake_user.is_none());
+        assert!(!plain.unfocused && plain.fake_user.is_none() && !plain.auto_only);
     }
 }

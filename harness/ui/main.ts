@@ -4,7 +4,8 @@
  * every one passes, fail otherwise, skip when the step does not apply here), and its line ticks. Only a
  * manual step, when the run reaches it, asks the user: its hand, its answer and Pass, Fail or Skip. At the
  * end the window lists any automatic failures, each with Retry, and offers Finish. With --fake-user a
- * scripted user (fake-user.ts) answers the manual steps through the same controls.
+ * scripted user (fake-user.ts) answers the manual steps through the same controls. With --auto-only the
+ * manual steps are not run, and the harness finishes by itself once the last automatic step ends.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -39,6 +40,8 @@ interface Init {
   connected: boolean;
   hello: { pid?: number; version?: string } | null;
   fakeUser: FakeUser | null;
+  /** The automatic steps only (--auto-only). */
+  autoOnly: boolean;
 }
 
 interface Outcome {
@@ -60,6 +63,8 @@ type Verdict = 'pass' | 'fail' | 'skip';
 const HAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 7.5V20a4 4 0 0 1-4 4h-5.3a4 4 0 0 1-2.9-1.2L1.3 15.1l1.3-1.3a1.6 1.6 0 0 1 2.1-.2L8 15.9V4.5a1.5 1.5 0 0 1 3 0V11h1V2.5a1.5 1.5 0 0 1 3 0V11h1V3.5a1.5 1.5 0 0 1 3 0V11h1V7.5a1.5 1.5 0 0 1 3 0z"/></svg>';
 /** How many of Termpaper's log lines the footer shows. */
 const TAIL_LINES = 6;
+/** What a manual step's line shows in an --auto-only run (the summary's words, results.rs NOT_RUN). */
+const NOT_RUN = 'manual: not run (--auto-only)';
 /** What an automatic step's line shows for its verdict. */
 const MARK: Record<Verdict, string> = { pass: '✓', fail: '✗', skip: '–' };
 
@@ -105,7 +110,7 @@ class Row {
   /** An automatic step's failed checks, for the list at the end. */
   failures: string[] = [];
 
-  constructor(readonly step: Step, index: number, readonly here: boolean, private readonly changed: () => void) {
+  constructor(readonly step: Step, index: number, readonly here: boolean, private readonly changed: () => void, notRun = false) {
     const li = this.li;
     li.dataset.id = step.id;
     li.classList.add(step.kind);
@@ -150,6 +155,10 @@ class Row {
       this.badge.classList.add('here');
       this.recorded = true;
       li.classList.add('recorded');
+    } else if (notRun) {
+      this.badge.textContent = NOT_RUN;
+      this.recorded = true;
+      li.classList.add('recorded', 'not-run');
     }
     this.update();
   }
@@ -309,7 +318,7 @@ async function start(): Promise<void> {
     const done = autos().filter((r) => r.recorded).length;
     progress.textContent = `Running automatic checks: ${done} of ${autos().length}`;
   };
-  init.check.steps.forEach((step, i) => rows.push(new Row(step, i, init.here[i] ?? true, changed)));
+  init.check.steps.forEach((step, i) => rows.push(new Row(step, i, init.here[i] ?? true, changed, init.autoOnly && step.kind === 'manual')));
   $('steps').replaceChildren(...rows.map((r) => r.li));
   changed();
 
@@ -363,6 +372,26 @@ async function start(): Promise<void> {
     finish.hidden = false;
   };
 
+  /** The results written, Termpaper quit and the profile removed (lib.rs finish), then the harness closed. */
+  const finishRun = () => {
+    finish.disabled = true;
+    banner.hidden = false;
+    banner.textContent = 'Writing the results and quitting Termpaper...';
+    invoke<string>('harness_finish')
+      .then((dir) => {
+        finished = true;
+        document.body.classList.add('finished');
+        for (const r of rows) r.update();
+        banner.textContent = `Done. Results: ${dir}. Closing...`;
+        setStatus('gone', 'Termpaper quit');
+        // A moment to read where the results are, then the harness goes too.
+        setTimeout(() => {
+          invoke('harness_quit').catch((e: unknown) => { banner.textContent = `Done. Results: ${dir}. The harness did not close: ${String(e)}`; });
+        }, 1500);
+      })
+      .catch((e: unknown) => { banner.textContent = `Finish failed, the window stays open: ${String(e)}`; finish.disabled = false; });
+  };
+
   // Finish writes the results, quits Termpaper and closes the harness (finish.ts says what still holds
   // it back).
   let named = '';
@@ -379,21 +408,7 @@ async function start(): Promise<void> {
       named = decision.named;
       return;
     }
-    finish.disabled = true;
-    banner.textContent = 'Writing the results and quitting Termpaper...';
-    invoke<string>('harness_finish')
-      .then((dir) => {
-        finished = true;
-        document.body.classList.add('finished');
-        for (const r of rows) r.update();
-        banner.textContent = `Done. Results: ${dir}. Closing...`;
-        setStatus('gone', 'Termpaper quit');
-        // A moment to read where the results are, then the harness goes too.
-        setTimeout(() => {
-          invoke('harness_quit').catch((e: unknown) => { banner.textContent = `Done. Results: ${dir}. The harness did not close: ${String(e)}`; });
-        }, 1500);
-      })
-      .catch((e: unknown) => { banner.textContent = `Finish failed, the window stays open: ${String(e)}`; finish.disabled = false; });
+    finishRun();
   });
 
   const scripted = init.fakeUser
@@ -401,6 +416,8 @@ async function start(): Promise<void> {
     : null;
   await runAll();
   showEnd();
+  // No one is at an --auto-only run: it finishes as Finish would.
+  if (init.autoOnly) finishRun();
   await scripted;
 }
 

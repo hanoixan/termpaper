@@ -3,10 +3,13 @@
 # profile) to its left. Both take the focus, as any app the user starts: the user is at them. Builds both
 # first unless -NoBuild.
 #
-#   powershell -File scripts\harness\run.ps1 [-Check smoke] [-NoBuild] [-Platform windows] [-Results <folder>] [-Target <folder>] [-Release]
+#   powershell -File scripts\harness\run.ps1 [-Check smoke] [-NoBuild] [-Platform windows] [-Results <folder>] [-Target <folder>] [-Release] [-AutoOnly]
 #
 # -Release runs the steps kept for the release tests too (a step's "release": the file dialog's, for now),
 # which are skipped otherwise.
+#
+# -AutoOnly runs the automatic steps alone (the harness's --auto-only): the manual ones are not run, the
+# harness finishes by itself after the last, and neither window takes the focus.
 #
 # -Target is where Termpaper's dev-harness build goes and runs from: a folder of src-tauri\target
 # (build.ps1's -Target), for a run beside a dev-harness Termpaper already running from the usual one.
@@ -19,7 +22,8 @@ param(
   [string]$Platform = 'windows',
   [string]$Results = '',
   [string]$Target = 'src-tauri\target\dev-harness',
-  [switch]$Release
+  [switch]$Release,
+  [switch]$AutoOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($Target -notmatch '^src-tauri[\\/]target[\\/][A-Za-z0-9._-]+$') { Write-Error "-Target '$Target': a folder in src-tauri\target, as src-tauri\target\dev-harness-check (a bare name would land at the repository's root)" }
@@ -37,6 +41,7 @@ foreach ($f in @($harness, $termpaper, $checkFile)) { if (-not (Test-Path $f)) {
 New-Item -ItemType Directory -Force $Results | Out-Null
 $argList = @('--check', "`"$checkFile`"", '--termpaper', "`"$termpaper`"", '--results', "`"$Results`"", '--platform', $Platform)
 if ($Release) { $argList += '--release' }
+if ($AutoOnly) { $argList += '--auto-only' }
 $proc = Start-Process -FilePath $harness -ArgumentList $argList -WorkingDirectory $repo -PassThru
 Write-Host "harness started (pid $($proc.Id)) with $checkFile"
 Write-Host "results: $(Join-Path $Results "$Platform\$Check")\<stamp>\"
