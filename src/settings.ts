@@ -221,11 +221,17 @@ export async function reloadSettings(): Promise<void> {
   }
   setUnreadable(null);
   const text = stableStringify(read);
-  if (text === stableStringify(current)) return;
   // This window's own earlier write, read back after a newer change here (the file's change is told to
   // every window, the writer too, a moment later): taking it would undo that change (hand check 5, WSL:
   // a mini split dragged off came back at the rows dragged before). The newer one's save is on its way.
-  if (written.includes(text)) return;
+  // Its echo ends it and every write before it: the file is past them, so the same text later is a
+  // change from elsewhere (another window or a hand edit back to it), and taken. A write unechoed for
+  // ECHO_MS is past too.
+  const now = Date.now();
+  while (written.length > 0 && now - written[0]!.at > ECHO_MS) written.shift();
+  const echo = written.findIndex((w) => w.text === text);
+  if (echo >= 0) written.splice(0, echo + 1);
+  if (text === stableStringify(current) || echo >= 0) return;
   written.length = 0;
   current = read;
   applyAll();
@@ -244,16 +250,23 @@ export async function replaceUnreadableSettings(): Promise<void> {
 
 /** The save being written: writes are async in Rust, so each waits for the one before, and the file ends with the latest. */
 let saving: Promise<void> = Promise.resolve();
-/** This window's last few writes, as written: their echoes are not changes from elsewhere (`reloadSettings`). */
-const written: string[] = [];
+/**
+ * This window's last few writes whose echoes may still come, oldest first, as written and when: their
+ * echoes are not changes from elsewhere (`reloadSettings`).
+ */
+const written: { text: string; at: number }[] = [];
 const WRITTEN_KEPT = 8;
+/** How long a write's echo is waited for. */
+const ECHO_MS = 5000;
 
 /** @internal Exported for its tests. */
 export function saveSettings(): Promise<void> {
   if (unreadable !== null) return Promise.resolve();
   const next = saving.then(() => {
     const data = stableStringify(current);
-    written.push(data);
+    // The same text again is one write to wait for (one echo may come for both).
+    if (written[written.length - 1]?.text === data) written.pop();
+    written.push({ text: data, at: Date.now() });
     if (written.length > WRITTEN_KEPT) written.shift();
     return invoke<void>('write_settings', { data });
   });
