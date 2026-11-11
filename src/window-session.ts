@@ -228,6 +228,16 @@ type SetsRead = Map<string, Promise<WindowSetFile | null | 'unreadable'>>;
 /** At most one write of a window to its set's file this often, while Auto-update is on. */
 const SET_WRITE_MS = 5000;
 
+/**
+ * `layout` as it is compared with the last saved: its panes' change times left out. They move with every
+ * byte a pane gets, and the bar shows only their minute: alone they are no change to write (the final
+ * review's I5: a busy pane rewrote the session file every 2 s, and its set's file every 5 s). They are
+ * written with a real change, with the history's save, and at the close.
+ */
+function comparable(layout: WindowLayout): string {
+  return stableStringify(JSON.parse(JSON.stringify(layout, (key, value: unknown) => (key === 'changedAt' ? undefined : value))));
+}
+
 export class WindowSession {
   private lastLayout = '';
   private lastScrollbackSave = 0;
@@ -405,19 +415,22 @@ export class WindowSession {
     if (!this.persist) return;
     const layout = await this.layoutNow(this.id, final);
     if (!layout) return;
-    const text = stableStringify(layout);
+    const text = comparable(layout);
     // Which run saved it, and when it closed, decide whether it comes back (`keptAtStart`).
     const run = await currentRun();
     const set = this.set ? { set: this.set } : {};
     const changed = final || text !== this.lastLayout;
-    if (changed) {
+    const writeLayout = async () => {
       // closedAt also says when the window was last in use.
       const now = Date.now();
       await writeConfig(layoutPath(this.id), stableStringify({ ...layout, ...run, ...set, savedAt: now, ...(final ? { closedAt: now } : {}) }));
       this.lastLayout = text;
-    }
+    };
+    if (changed) await writeLayout();
     let scrollback: Record<string, string> | null = null;
     if (final || Date.now() - this.lastScrollbackSave >= SCROLLBACK_INTERVAL_MS) scrollback = await this.saveScrollback(!final);
+    // The panes' change times, kept as fresh as their history.
+    if (!changed && scrollback) await writeLayout();
     // With its set's Auto-update on, every change goes to the set's file too: at most every SET_WRITE_MS
     // (a title that changes at each prompt), and at once as the window closes.
     if (!this.set || !this.autoUpdate) return;

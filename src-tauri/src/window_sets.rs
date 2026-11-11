@@ -122,21 +122,83 @@ fn read_set(path: &Path) -> Result<Option<Map<String, Value>>, ConfigError> {
     as_set(value, &what).map(Some)
 }
 
-/// A window entry's titles: its tabs' labels (their `title`, else `shellName`).
-fn titles(window: &Value) -> Vec<String> {
-    let tabs = window
-        .pointer("/layout/tabs")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    tabs.iter()
-        .filter_map(|t| {
-            t.get("title")
-                .or_else(|| t.get("shellName"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
+/// What the list reads of a set's file: its own fields and its windows' tabs' labels. Every other field
+/// (a window's history above all, which can be megabytes) is skipped as it is read, never made a value:
+/// a list asked for at each set change in every window parses no history.
+#[derive(serde::Deserialize)]
+struct Listed {
+    version: Option<Value>,
+    #[serde(rename = "lastLoaded")]
+    last_loaded: Option<Value>,
+    #[serde(rename = "autoUpdate")]
+    auto_update: Option<Value>,
+    windows: Vec<ListedWindow>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct ListedWindow {
+    layout: ListedLayout,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct ListedLayout {
+    tabs: Vec<ListedTab>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct ListedTab {
+    title: Option<Value>,
+    #[serde(rename = "shellName")]
+    shell_name: Option<Value>,
+}
+
+/// Set `name`'s summary from its file, as `titles` and `read_set` have it; None for a file that is not a
+/// set's (of this version), or too big.
+fn summary_of(path: &Path, name: String) -> Option<SetSummary> {
+    if fs::metadata(path).ok()?.len() > MAX_SET_BYTES {
+        return None;
+    }
+    let raw = fs::read_to_string(path).ok()?;
+    let listed: Listed = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
+    if listed
+        .version
+        .as_ref()
+        .is_some_and(|v| v.as_u64() != Some(VERSION))
+    {
+        return None;
+    }
+    let windows = listed
+        .windows
+        .into_iter()
+        .map(|w| {
+            w.layout
+                .tabs
+                .into_iter()
+                .filter_map(|t| {
+                    t.title
+                        .or(t.shell_name)
+                        .and_then(|v| v.as_str().map(str::to_string))
+                })
+                .collect()
         })
-        .collect()
+        .collect();
+    Some(SetSummary {
+        last_loaded: listed
+            .last_loaded
+            .as_ref()
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        auto_update: listed
+            .auto_update
+            .as_ref()
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        windows,
+        name,
+    })
 }
 
 /// Every set in the folder, by name (its file's), in no particular order; a file that is not a set's
@@ -145,22 +207,7 @@ pub fn list_in(dir: &Path) -> Vec<SetSummary> {
     config::json_names(&dir.join(DIR))
         .into_iter()
         .filter(|name| is_set_name(name))
-        .filter_map(|name| {
-            let map = read_set(&set_path(dir, &name).ok()?).ok()??;
-            let windows = map["windows"]
-                .as_array()
-                .map(|w| w.iter().map(titles).collect())
-                .unwrap_or_default();
-            Some(SetSummary {
-                last_loaded: map.get("lastLoaded").and_then(Value::as_u64).unwrap_or(0),
-                auto_update: map
-                    .get("autoUpdate")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true),
-                windows,
-                name,
-            })
-        })
+        .filter_map(|name| summary_of(&set_path(dir, &name).ok()?, name))
         .collect()
 }
 
@@ -782,8 +829,14 @@ mod tests {
     fn its_fields_change_and_it_is_listed_with_its_windows_titles() {
         let dir = scratch();
         create_in(&dir, "pane 1", 10).unwrap();
-        put_window_in(&dir, "pane 1", serde_json::json!({ "member": "a", "layout": { "tabs": [{ "title": "build", "shellName": "cmd" }, { "shellName": "bash" }] } }), None).unwrap();
+        put_window_in(&dir, "pane 1", serde_json::json!({ "member": "a", "layout": { "tabs": [{ "title": "build", "shellName": "cmd" }, { "shellName": "bash" }] }, "scrollback": { "p1": "a long history" } }), None).unwrap();
         set_fields_in(&dir, "pane 1", Some(false), Some(99)).unwrap();
+        // One of a later version is not listed.
+        fs::write(
+            dir.join(DIR).join("later.json"),
+            r#"{ "version": 2, "windows": [] }"#,
+        )
+        .unwrap();
         fs::write(dir.join(DIR).join("not a set.json"), "[]").unwrap();
         assert_eq!(
             list_in(&dir),
