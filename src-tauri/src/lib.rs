@@ -1640,6 +1640,12 @@ pub fn run() {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
                 crash::watch(webview);
+                // KDE on Wayland, in the dev harness's unfocused run: the window kept above the others,
+                // or covered it would draw nothing (kwin.rs).
+                #[cfg(target_os = "linux")]
+                if let Some(window) = webview.app_handle().get_webview_window(webview.label()) {
+                    kwin::keep_above_unfocused(window);
+                }
             }
             // macOS: a transparent window's shadow is drawn from its content, which its page paints.
             #[cfg(target_os = "macos")]

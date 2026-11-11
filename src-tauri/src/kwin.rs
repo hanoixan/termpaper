@@ -18,7 +18,14 @@
 //!
 //! KWin applies a move to a Wayland window once the window has taken the new size, after the script
 //! returns: what the script reports is where the window was. So the window is read back a moment later
-//! (`SETTLE`), and moved again while it is not where asked (`window_place`), each read logged.
+//! (`SETTLE`), and moved again while it is not where asked (`window_place`), each read logged. Each run
+//! of a script reports under a tag of its own (`report_tag`), so a late report of an earlier run is never
+//! taken as a later one's (a move's, where the window was, as the read after it).
+//!
+//! A window that is not to take the focus (the dev harness's unfocused run) opens behind the user's
+//! active window, and KWin sends a covered window no frame callbacks: its page draws nothing, it never
+//! takes a new size (so KWin never moves it), and its transitions stand still. In such a run each
+//! window is kept above the others (`keep_above`), never activated.
 
 /// The address `sessionbus` makes up to fail (its NO_BUS_ADDRESS; a module of Linux's alone).
 #[cfg(any(target_os = "linux", test))]
@@ -51,13 +58,27 @@ pub struct Place {
     pub height: f64,
 }
 
+/// `token` as a script's string: letters and digits, nothing else.
+#[cfg(any(target_os = "linux", test))]
+fn clean_token(token: &str) -> String {
+    token.replace(|c: char| !c.is_ascii_alphanumeric(), "")
+}
+
+/// What run `run` of a script for `token` reports under: the token and the run, so a report is taken
+/// only by the run that asked for it.
+#[cfg(any(target_os = "linux", test))]
+pub fn report_tag(token: &str, run: u64) -> String {
+    format!("{}r{run}", clean_token(token))
+}
+
 /// The KWin script that moves the window of process `pid` whose title has `token` to `place`: its
 /// frame at the saved position, its client area the saved size (the frame's decoration added); then
-/// reports where it put it, as `read_script` does, to `service`.
+/// reports where it put it, as `read_script` does, to `service`, under run `run`'s tag.
 /// KWin 6's `workspace.windowList()`, else KWin 5's `clientList()`.
 #[cfg(any(target_os = "linux", test))]
-pub fn script(token: &str, pid: u32, place: Place, service: &str) -> String {
-    let token = token.replace(|c: char| !c.is_ascii_alphanumeric(), "");
+pub fn script(token: &str, run: u64, pid: u32, place: Place, service: &str) -> String {
+    let tag = report_tag(token, run);
+    let token = clean_token(token);
     let service = clean_service(service);
     format!(
         r#"(function () {{
@@ -71,7 +92,7 @@ pub fn script(token: &str, pid: u32, place: Place, service: &str) -> String {
     w.frameGeometry = {{ x: {x}, y: {y}, width: {width} + dw, height: {height} + dh }};
     const now = w.frameGeometry;
     const inside = w.clientGeometry || now;
-    callDBus("{service}", "{GEOMETRY_PATH}", "{GEOMETRY_INTERFACE}", "Report", "{token}",
+    callDBus("{service}", "{GEOMETRY_PATH}", "{GEOMETRY_INTERFACE}", "Report", "{tag}",
       String(now.x), String(now.y), String(inside.width), String(inside.height));
   }}
 }})();
@@ -91,19 +112,26 @@ const GEOMETRY_INTERFACE: &str = "org.termpaper.Geometry";
 
 /// The KWin script that reports where the window of process `pid` whose title has `token` is: its
 /// frame's place and its client area's size (as `script` takes them), each as text, to `service`'s
-/// `Report` (`GEOMETRY_PATH`), with the token first.
+/// `Report` (`GEOMETRY_PATH`), with run `run`'s tag first. With `keep_above`, it keeps the window above
+/// the others first (`keep_above`: never activated).
 #[cfg(any(target_os = "linux", test))]
-pub fn read_script(token: &str, pid: u32, service: &str) -> String {
-    let token = token.replace(|c: char| !c.is_ascii_alphanumeric(), "");
+pub fn read_script(token: &str, run: u64, pid: u32, service: &str, keep_above: bool) -> String {
+    let tag = report_tag(token, run);
+    let token = clean_token(token);
     let service = clean_service(service);
+    let above = if keep_above {
+        "w.keepAbove = true;\n    "
+    } else {
+        ""
+    };
     format!(
         r#"(function () {{
   const all = workspace.windowList ? workspace.windowList() : workspace.clientList();
   for (const w of all) {{
     if (w.pid !== {pid} || String(w.caption).indexOf("{token}") < 0) continue;
-    const frame = w.frameGeometry;
+    {above}const frame = w.frameGeometry;
     const client = w.clientGeometry || frame;
-    callDBus("{service}", "{GEOMETRY_PATH}", "{GEOMETRY_INTERFACE}", "Report", "{token}",
+    callDBus("{service}", "{GEOMETRY_PATH}", "{GEOMETRY_INTERFACE}", "Report", "{tag}",
       String(frame.x), String(frame.y), String(client.width), String(client.height));
   }}
 }})();
@@ -120,20 +148,38 @@ fn clean_service(service: &str) -> String {
     )
 }
 
+/// Each window's turn for a job with a token in its title (`with_token`), by label.
+#[cfg(target_os = "linux")]
+type Turns = std::collections::HashMap<String, std::sync::Arc<tauri::async_runtime::Mutex<()>>>;
+#[cfg(target_os = "linux")]
+static TURNS: std::sync::Mutex<Option<Turns>> = std::sync::Mutex::new(None);
+
 /// Runs `job` with `token` in `window`'s title, by which a script finds it, and gives the title back.
+/// One job at a time for a window: two at once (a set's Update reading the window while a restore still
+/// places it) would each put back the title they read, the other's token in it, for good (the final
+/// review's M3). The title given back is the window's then without the token, so a title the page set
+/// meanwhile is kept.
 #[cfg(target_os = "linux")]
 async fn with_token<T: Send + 'static>(
     window: &tauri::WebviewWindow,
     job: impl FnOnce(String) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
+    let turn = crate::session::lock(&TURNS)
+        .get_or_insert_with(Turns::new)
+        .entry(window.label().to_string())
+        .or_default()
+        .clone();
+    let _turn = turn.lock().await;
     let token = uuid::Uuid::new_v4().simple().to_string();
     let title = window.title().unwrap_or_else(|_| "Termpaper".into());
-    let _ = window.set_title(&format!("{title} {token}"));
+    let tail = format!(" {token}");
+    let _ = window.set_title(&format!("{title}{tail}"));
     let done = tauri::async_runtime::spawn_blocking(move || job(token))
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r);
-    let _ = window.set_title(&title);
+    let now = window.title().unwrap_or(title);
+    let _ = window.set_title(now.replace(&tail, "").as_str());
     done
 }
 
@@ -161,8 +207,8 @@ pub async fn geometry(window: &tauri::WebviewWindow) -> Option<Place> {
         let file = std::env::temp_dir().join(format!("termpaper-kwin-read-{token}.js"));
         let plugin = format!("termpaper-read-{token}");
         let pid = std::process::id();
-        let place = linux::ask(&file, &plugin, &token, |service| {
-            read_script(&token, pid, service)
+        let place = linux::ask(&file, &plugin, &token, |service, run| {
+            read_script(&token, run, pid, service, false)
         });
         let _ = std::fs::remove_file(&file);
         place.map(|(place, _)| place)
@@ -189,6 +235,34 @@ pub async fn window_kwin_geometry(window: tauri::WebviewWindow) -> Option<serde_
         let _ = window;
         None
     }
+}
+
+/// Keeps `window` above the others, never activated, where KWin can be asked (`here`) and the run's
+/// windows take no focus (the dev harness's unfocused run): opened behind the active window, covered, it
+/// would draw nothing (the module's doc). Logged either way. In the background: as its page starts.
+#[cfg(target_os = "linux")]
+pub fn keep_above_unfocused(window: tauri::WebviewWindow) {
+    if !crate::dev_harness::unfocused() || !here() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let label = window.label().to_string();
+        let kept = with_token(&window, |token| {
+            let file = std::env::temp_dir().join(format!("termpaper-kwin-above-{token}.js"));
+            let plugin = format!("termpaper-above-{token}");
+            let pid = std::process::id();
+            let place = linux::ask(&file, &plugin, &token, |service, run| {
+                read_script(&token, run, pid, service, true)
+            });
+            let _ = std::fs::remove_file(&file);
+            place
+        })
+        .await;
+        crate::applog::log(&match kept {
+            Ok(_) => format!("kwin: window {label} kept above the others (an unfocused run)"),
+            Err(e) => format!("kwin: window {label} not kept above the others ({e})"),
+        });
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -219,9 +293,19 @@ mod linux {
         .map_err(|e| e.to_string())
     }
 
-    /// The places KWin's read scripts reported, by token, and a wake for whoever waits on one.
-    static REPORTS: std::sync::Mutex<Vec<(String, super::Place)>> =
-        std::sync::Mutex::new(Vec::new());
+    /// The tags a run waits on, and the places KWin's scripts reported under them; a wake for whoever
+    /// waits on one. A report under a tag no run waits on (a late one, its run given up) is dropped.
+    #[derive(Default)]
+    struct Reports {
+        waiting: Vec<String>,
+        heard: Vec<(String, super::Place)>,
+    }
+    static REPORTS: std::sync::Mutex<Reports> = std::sync::Mutex::new(Reports {
+        waiting: Vec::new(),
+        heard: Vec::new(),
+    });
+    /// The runs' numbers (`report_tag`), across every window.
+    static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static HEARD: std::sync::Condvar = std::sync::Condvar::new();
     /// The object KWin reports to, served once on the session bus connection.
     static SERVED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
@@ -250,16 +334,19 @@ mod linux {
                                 if let (Some(x), Some(y), Some(width), Some(height)) =
                                     (n(&x), n(&y), n(&w), n(&h))
                                 {
-                                    crate::session::lock(&REPORTS).push((
-                                        token,
-                                        super::Place {
-                                            x,
-                                            y,
-                                            width,
-                                            height,
-                                        },
-                                    ));
-                                    HEARD.notify_all();
+                                    let mut reports = crate::session::lock(&REPORTS);
+                                    if reports.waiting.contains(&token) {
+                                        reports.heard.push((
+                                            token,
+                                            super::Place {
+                                                x,
+                                                y,
+                                                width,
+                                                height,
+                                            },
+                                        ));
+                                        HEARD.notify_all();
+                                    }
                                 }
                             }
                         }
@@ -279,38 +366,52 @@ mod linux {
     const REPORT_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
     const TRIES: u32 = 8;
 
-    /// Runs the script `text` makes for this connection's name (a read or a move, which reports the
-    /// window with `token` to `GEOMETRY_PATH`), in `file`, again until KWin reports: the place reported
-    /// and the runs it took.
+    /// Runs the script `text` makes for this connection's name and a run's number (a read or a move,
+    /// which reports the window with `token` to `GEOMETRY_PATH` under the run's tag), in `file`, again
+    /// until KWin reports: the place reported and the runs it took. Only the run's own report is
+    /// taken; one of a run given up is dropped as it comes.
     pub fn ask(
         file: &std::path::Path,
         plugin: &str,
         token: &str,
-        text: impl Fn(&str) -> String,
+        text: impl Fn(&str, u64) -> String,
     ) -> Result<(super::Place, u32), String> {
         let bus =
             gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
                 .map_err(|e| e.to_string())?;
         serve(&bus)?;
         let service = bus.unique_name().ok_or("no name on the session bus")?;
-        std::fs::write(file, text(&service)).map_err(|e| e.to_string())?;
         for tries in 1..=TRIES {
-            run(file, plugin)?;
+            let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let tag = super::report_tag(token, n);
+            std::fs::write(file, text(&service, n)).map_err(|e| e.to_string())?;
+            crate::session::lock(&REPORTS).waiting.push(tag.clone());
+            let ran = run(file, plugin);
             // callDBus is KWin's own message, sent as the script runs: a moment to arrive.
             let mut reports = crate::session::lock(&REPORTS);
             let until = std::time::Instant::now() + REPORT_WAIT;
-            loop {
-                if let Some(i) = reports.iter().position(|(t, _)| t == token) {
-                    return Ok((reports.remove(i).1, tries));
+            let heard = loop {
+                if ran.is_err() {
+                    break None;
+                }
+                if let Some(i) = reports.heard.iter().position(|(t, _)| *t == tag) {
+                    break Some(reports.heard.remove(i).1);
                 }
                 let left = until.saturating_duration_since(std::time::Instant::now());
                 if left.is_zero() {
-                    break;
+                    break None;
                 }
                 reports = HEARD
                     .wait_timeout(reports, left)
                     .unwrap_or_else(|p| p.into_inner())
                     .0;
+            };
+            reports.waiting.retain(|t| *t != tag);
+            reports.heard.retain(|(t, _)| *t != tag);
+            drop(reports);
+            ran?;
+            if let Some(place) = heard {
+                return Ok((place, tries));
             }
         }
         Err(format!(
@@ -404,15 +505,15 @@ pub async fn window_place(
             let mut seen = Vec::new();
             let mut last = Err(String::new());
             for _ in 0..MOVES {
-                if let Err(e) = linux::ask(&file, &plugin, &token, |service| {
-                    script(&token, pid, place, service)
+                if let Err(e) = linux::ask(&file, &plugin, &token, |service, run| {
+                    script(&token, run, pid, place, service)
                 }) {
                     last = Err(e);
                     break;
                 }
                 std::thread::sleep(SETTLE);
-                match linux::ask(&read_file, &read_plugin, &token, |service| {
-                    read_script(&token, pid, service)
+                match linux::ask(&read_file, &read_plugin, &token, |service, run| {
+                    read_script(&token, run, pid, service, false)
                 }) {
                     Ok((at, _)) => {
                         seen.push(format!(
@@ -527,10 +628,14 @@ mod tests {
 
     #[test]
     fn the_read_script_reports_only_this_process_window_with_the_token() {
-        let s = read_script("ab12\"; evil()", 4242, ":1.95\"); x()");
+        let s = read_script("ab12\"; evil()", 7, 4242, ":1.95\"); x()", false);
         assert!(s.contains("w.pid !== 4242"), "{s}");
         assert!(s.contains(r#"indexOf("ab12evil")"#), "{s}");
-        assert!(s.contains(r#"callDBus(":1.95x", "/org/termpaper/Geometry", "org.termpaper.Geometry", "Report", "ab12evil","#), "{s}");
+        // Under its run's tag: a late report of another run is never taken for this one.
+        assert!(s.contains(r#"callDBus(":1.95x", "/org/termpaper/Geometry", "org.termpaper.Geometry", "Report", "ab12evilr7","#), "{s}");
+        assert!(!s.contains("keepAbove"), "{s}");
+        assert!(read_script("ab12", 8, 4242, ":1.95", true).contains("w.keepAbove = true;"));
+        assert_ne!(report_tag("ab12", 7), report_tag("ab12", 8));
         assert!(
             s.contains(
                 "String(frame.x), String(frame.y), String(client.width), String(client.height)"
@@ -543,6 +648,7 @@ mod tests {
     fn the_script_moves_only_this_process_window_with_the_token_and_reports_it() {
         let s = script(
             "ab12\"; evil()",
+            3,
             4242,
             Place {
                 x: 10.4,
@@ -552,7 +658,7 @@ mod tests {
             },
             ":1.95\"); x()",
         );
-        assert!(s.contains(r#"callDBus(":1.95x", "/org/termpaper/Geometry", "org.termpaper.Geometry", "Report", "ab12evil","#), "{s}");
+        assert!(s.contains(r#"callDBus(":1.95x", "/org/termpaper/Geometry", "org.termpaper.Geometry", "Report", "ab12evilr3","#), "{s}");
         assert!(s.contains("w.pid !== 4242"), "{s}");
         // The token is letters and digits only: nothing breaks out of its string.
         assert!(s.contains(r#"indexOf("ab12evil")"#), "{s}");
@@ -570,6 +676,7 @@ mod tests {
             "{}",
             script(
                 "nomatchtoken",
+                0,
                 1,
                 Place {
                     x: 0.0,
