@@ -89,7 +89,7 @@ describe('the dev harness bridge', () => {
 
   it('opens, selects and closes tabs, and opens a window with the shell named or the first', async () => {
     const { tabs, out } = fixture();
-    expect(await answer(tabs, 'main', 'tab.new', {}, out)).toEqual({ tabs: 3 });
+    expect(await answer(tabs, 'main', 'tab.new', {}, out)).toEqual({ tabs: 3, index: 1 });
     expect(tabs.createTab).toHaveBeenCalledWith(null, 'Terminal');
     await answer(tabs, 'main', 'tab.select', { tab: 0 }, out);
     expect(tabs.switchTab).toHaveBeenCalledWith('t1');
@@ -98,6 +98,24 @@ describe('the dev harness bridge', () => {
     expect(await answer(tabs, 'main', 'window.new', { shell: 'zsh' }, out)).toEqual({ shell: 'zsh' });
     expect(tabs.createWindow).toHaveBeenLastCalledWith('/bin/zsh', 'zsh');
     await expect(answer(tabs, 'main', 'window.new', { shell: 'fish' }, out)).rejects.toThrow('no shell fish');
+  });
+
+  it('splits a pane in its own shell or the one named, closes a pane, and lists the shells', async () => {
+    const { tabs, out } = fixture();
+    const tree = tabs.treeOf('t1') as unknown as { getAllLeaves(): unknown[]; split: ReturnType<typeof vi.fn>; closePane: ReturnType<typeof vi.fn> };
+    const leaves = tree.getAllLeaves() as { shellPath?: string }[];
+    leaves[0]!.shellPath = '/bin/bash';
+    tree.split = vi.fn(async () => { const made = { shellPath: '/bin/zsh' }; leaves.push(made); return made; });
+    tree.closePane = vi.fn();
+    (tree as unknown as { getAllLeaves(): unknown[] }).getAllLeaves = () => leaves;
+    expect(await answer(tabs, 'main', 'pane.split', { tab: 0, pane: 0 }, out)).toEqual({ panes: 3, index: 2 });
+    expect(tree.split).toHaveBeenLastCalledWith(leaves[0], 'vertical', '/bin/bash');
+    await answer(tabs, 'main', 'pane.split', { tab: 0, pane: 1, direction: 'horizontal', shell: '/bin/zsh' }, out);
+    expect(tree.split).toHaveBeenLastCalledWith(leaves[1], 'horizontal', '/bin/zsh');
+    await expect(answer(tabs, 'main', 'pane.split', { tab: 0, direction: 'up' }, out)).rejects.toThrow('direction is horizontal or vertical');
+    await answer(tabs, 'main', 'pane.close', { tab: 0, pane: 1 }, out);
+    expect(tree.closePane).toHaveBeenCalledWith(leaves[1]);
+    expect(await answer(tabs, 'main', 'app.shells', {}, out)).toEqual([{ name: 'bash', path: '/bin/bash' }, { name: 'zsh', path: '/bin/zsh' }]);
   });
 
   it('tells what the page shows, and clicks the element named', async () => {

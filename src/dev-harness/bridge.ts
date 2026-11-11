@@ -8,7 +8,9 @@
  * windows, the settings, what the page shows (its elements by selector, and a click on one), a pane's
  * edge handles (pane.edgeHandles), its background image to its bottom (pane.backgroundFill), its mini
  * split's drag (pane.miniSplitDrag), the title bar's buttons (titlebar.metrics), and a tab's activity
- * glyph and a pane's change time (pane.glyph). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
+ * glyph and a pane's change time (pane.glyph), a pane split or closed as the user does (pane.split,
+ * pane.close), and the shells a tab or window may start (app.shells, as the shell picker lists them).
+ * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
  */
@@ -652,8 +654,28 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'tab.new': {
       const shell = typeof params.shell === 'string' ? params.shell : null;
       await tabs.createTab(shell, shell ?? 'Terminal');
+      // The new tab is the active one: its index, for the commands that name it after.
+      return { tabs: tabs.tabIds().length, index: tabs.tabIds().indexOf(tabs.activeTab ?? '') };
+    }
+    case 'pane.split': {
+      // The pane split as the menu's split does once a shell is chosen: the pane's own shell, or `shell`.
+      const tab = tabOf(tabs, params);
+      const tree = tabs.treeOf(tab);
+      const leaf = leafOf(tabs, params);
+      const direction = params.direction === 'horizontal' ? 'horizontal' : params.direction === 'vertical' || params.direction === undefined ? 'vertical' : null;
+      if (!tree || !direction) throw new Error(direction ? 'the tab has no panes' : 'direction is horizontal or vertical');
+      const made = await tree.split(leaf, direction, typeof params.shell === 'string' ? params.shell : leaf.shellPath);
+      return { panes: tree.getAllLeaves().length, index: tree.getAllLeaves().indexOf(made) };
+    }
+    case 'pane.close': {
+      // As Shift+Alt+Delete: the pane goes, or its tab with its last pane.
+      const tree = tabs.treeOf(tabOf(tabs, params));
+      if (!tree) throw new Error('the tab has no panes');
+      tree.closePane(leafOf(tabs, params));
       return { tabs: tabs.tabIds().length };
     }
+    case 'app.shells':
+      return out.shells();
     case 'tab.close':
       await tabs.closeTab(tabOf(tabs, params));
       return { tabs: tabs.tabIds().length };
