@@ -104,8 +104,8 @@ pub struct RunInfo {
     pub started: String,
     pub planned_min: f64,
     pub sample_min: f64,
-    /// running, finished (its time was up), stopped (early, by the user), crashed, hung, or failed (its
-    /// setup did not finish).
+    /// running, finished (its time was up), stopped (early, by the user), crashed, hung, focused (a window
+    /// of the run took the focus: macOS's watch), or failed (its setup did not finish).
     pub state: String,
     pub ended: Option<String>,
     pub end_min: Option<f64>,
@@ -319,6 +319,10 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
     match info.state.as_str() {
         "crashed" => findings.push(fail(format!("Termpaper crashed at {at}"), reason)),
         "hung" => findings.push(fail(format!("Termpaper hung at {at}"), reason)),
+        "focused" => findings.push(fail(
+            format!("A window of the run took the focus at {at}"),
+            reason,
+        )),
         "failed" => findings.push(fail(
             format!("The run's setup did not finish ({at})"),
             reason,

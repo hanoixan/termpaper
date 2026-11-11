@@ -1824,6 +1824,18 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
+    // macOS: a run of the dev harness that takes no focus (its soak, its automatic steps) is an accessory
+    // app, which the system does not bring to the front as it starts (tao activates an app as it finishes
+    // launching); its windows still show, unfocused. Set before the app runs, where the start reads it.
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        if dev_harness::asks_unfocused() {
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+        app
+    };
+
     // Intercept Ctrl+C: kill child processes, then hard-exit to avoid
     // WebView2's window class unregistration race on Windows.
     let handle = app.handle().clone();

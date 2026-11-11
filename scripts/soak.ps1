@@ -15,6 +15,7 @@
 # head, and its exit status is the run's: 0 passed, 1 failed, 3 the watch stopped it.
 #
 # -Stop ends the newest run early: it writes its report from what it has collected (the run's STOP file).
+# Ctrl+C in a -Wait run does the same.
 # Finish in the harness's window does the same. -Report reads a run's folder again and writes its report.
 #
 # The results: <Results>\<Platform>\soak\<stamp>\report.md (harness-results in the repository by default),
@@ -96,25 +97,39 @@ $last = ''
 $alert = $false
 $polled = 0
 Write-Watch "start harness pid=$($proc.Id)"
-while (-not $proc.HasExited) {
-  if ($polled++ % 50 -eq 0) { $runPids = @($proc.Id) + @(Descendants $proc.Id | ForEach-Object { [int]$_.ProcessId }) }
-  $h = [SoakFg]::GetForegroundWindow()
-  $p = [uint32]0
-  [void][SoakFg]::GetWindowThreadProcessId($h, [ref]$p)
-  if ("$h/$p" -ne $last) {
-    $sb = New-Object System.Text.StringBuilder 256
-    [void][SoakFg]::GetWindowText($h, $sb, 256)
-    Write-Watch "foreground hwnd=$h pid=$p title=$($sb.ToString())"
-    $last = "$h/$p"
+# Ctrl+C here ends the run as Finish does: its STOP file, then its early-stop report (the finally block,
+# which Ctrl+C does not cut short). A second Ctrl+C, while it ends, is not heard: close the window to leave.
+try {
+  while (-not $proc.HasExited) {
+    if ($polled++ % 50 -eq 0) { $runPids = @($proc.Id) + @(Descendants $proc.Id | ForEach-Object { [int]$_.ProcessId }) }
+    $h = [SoakFg]::GetForegroundWindow()
+    $p = [uint32]0
+    [void][SoakFg]::GetWindowThreadProcessId($h, [ref]$p)
+    if ("$h/$p" -ne $last) {
+      $sb = New-Object System.Text.StringBuilder 256
+      [void][SoakFg]::GetWindowText($h, $sb, 256)
+      Write-Watch "foreground hwnd=$h pid=$p title=$($sb.ToString())"
+      $last = "$h/$p"
+    }
+    if ($runPids -contains [int]$p) {
+      Write-Watch "ALERT a window of the run is the foreground window: pid=$p"
+      $alert = $true
+      # The run's harness, by its id; its Termpaper goes with it (its job object).
+      Stop-Process -Id $proc.Id -Force
+      break
+    }
+    Start-Sleep -Milliseconds 200
   }
-  if ($runPids -contains [int]$p) {
-    Write-Watch "ALERT a window of the run is the foreground window: pid=$p"
-    $alert = $true
-    # The run's harness, by its id; its Termpaper goes with it (its job object).
-    Stop-Process -Id $proc.Id -Force
-    break
+} finally {
+  if (-not $proc.HasExited -and -not $alert) {
+    $run = Get-ChildItem (Join-Path $Results "$Platform\soak") -Directory -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -ge $launchedAt.AddSeconds(-5) } | Sort-Object Name | Select-Object -Last 1
+    if ($run) {
+      New-Item -ItemType File -Force (Join-Path $run.FullName 'STOP') | Out-Null
+      Write-Host "stopping: $($run.FullName) writes its report from what it collected (a few minutes)"
+      Write-Watch 'Ctrl+C: the STOP file written'
+    }
+    $proc.WaitForExit()
   }
-  Start-Sleep -Milliseconds 200
 }
 $proc.WaitForExit()
 Write-Watch "harness exited code=$($proc.ExitCode) alert=$alert"

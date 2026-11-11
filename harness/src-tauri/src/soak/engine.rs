@@ -63,10 +63,17 @@ pub static EXIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::ne
 /// SIGINT or SIGTERM was heard (Linux, macOS): the run stops early, writing its report.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
+/// The first SIGINT or SIGTERM asks the run to end early, with its report; a second one ends the harness
+/// at once (its default), as a second Ctrl+C does.
 #[cfg(unix)]
 fn hear_interrupts() {
-    extern "C" fn heard(_: libc::c_int) {
-        INTERRUPTED.store(true, Ordering::SeqCst);
+    extern "C" fn heard(signal: libc::c_int) {
+        if INTERRUPTED.swap(true, Ordering::SeqCst) {
+            unsafe {
+                libc::signal(signal, libc::SIG_DFL);
+                libc::raise(signal);
+            }
+        }
     }
     unsafe {
         libc::signal(libc::SIGINT, heard as *const () as libc::sighandler_t);
@@ -158,6 +165,7 @@ pub struct Soak {
     keep_profile: bool,
     given_profile: bool,
     process: Mutex<Option<Process>>,
+    last_pid: Mutex<Option<u32>>,
     /// Set while the harness itself stops Termpaper (setup's restart, the end): no crash.
     stopping_termpaper: Arc<AtomicBool>,
     /// Termpaper's exit, as its watcher told it.
@@ -282,6 +290,7 @@ impl Soak {
             keep_profile: args.keep_profile,
             given_profile: args.profile.is_some(),
             process: Mutex::new(None),
+            last_pid: Mutex::new(None),
             stopping_termpaper: Arc::new(AtomicBool::new(false)),
             exited: Arc::new(Mutex::new(None)),
             ctl: Mutex::new(Ctl::default()),
@@ -437,6 +446,7 @@ impl Soak {
             }
         })?;
         let pid = process.pid;
+        *lock(&self.last_pid) = Some(pid);
         let mut started_event = self.launch.describe();
         started_event["pid"] = json!(pid);
         self.event("termpaper.start", started_event);
@@ -464,6 +474,11 @@ impl Soak {
             }
             self.event("termpaper.stop", json!({ "asked": asked.is_ok(), "quit": quit, "settled": settled, "pid": process.pid }));
         }
+    }
+
+    /// Termpaper's pid, also once it has gone: a crash's sample lists what is left of its run.
+    fn last_pid(&self) -> Option<u32> {
+        *lock(&self.last_pid)
     }
 
     fn pid(&self) -> Option<u32> {
@@ -496,7 +511,21 @@ impl Soak {
                 return Ok(label);
             }
             if Instant::now() >= until {
-                return Err("no new window's page was ready in 60 s".into());
+                // One that comes later belongs to no one: closed when it does, or it would stay.
+                let late = Instant::now() + Duration::from_secs(30);
+                while Instant::now() < late {
+                    if let Some(label) = self.link.ready().into_iter().find(|l| !before.contains(l))
+                    {
+                        let _ = self.call(
+                            "window.close",
+                            json!({ "window": label }),
+                            runner::COMMAND_WAIT,
+                        );
+                        return Err(format!("no new window's page was ready in 60 s ({label} came later, and was closed)"));
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                return Err("no new window's page was ready in 90 s".into());
             }
             if self.sleep(Duration::from_millis(100)) {
                 return Err("stopping".into());
@@ -512,15 +541,33 @@ impl Soak {
     }
 
     fn run(self: Arc<Self>) {
+        let awake = Awake::hold(&self);
         let labels = match self.setup() {
             Ok(labels) => labels,
+            Err(e) if INTERRUPTED.load(Ordering::SeqCst) => {
+                self.stop(
+                    "stopped",
+                    format!("interrupted (SIGINT or SIGTERM) during the setup: {e}"),
+                );
+                self.end(false);
+                drop(awake);
+                return;
+            }
             Err(e) => {
                 self.event("soak.setup.failed", json!({ "error": e }));
                 self.stop("failed", e);
                 self.end(false);
+                drop(awake);
                 return;
             }
         };
+        #[cfg(target_os = "macos")]
+        {
+            let soak = self.clone();
+            let _ = std::thread::Builder::new()
+                .name("soak-front".into())
+                .spawn(move || soak.watch_front());
+        }
         self.set_phase("baseline");
         self.take_sample("baseline", true);
         self.set_phase("running");
@@ -578,6 +625,7 @@ impl Soak {
             }
         }
         self.end(sampled);
+        drop(awake);
     }
 
     /// The end, whatever made it: the evidence or a last sample, the last report, Termpaper stopped, the
@@ -693,10 +741,18 @@ impl Soak {
                 ));
             }
         }
+        let interrupted = || {
+            if INTERRUPTED.load(Ordering::SeqCst) {
+                Err("interrupted".to_string())
+            } else {
+                Ok(())
+            }
+        };
         self.start_termpaper()?;
         if !self.link.wait_ready("main", runner::READY_WAIT) {
             return Err("Termpaper's main window's page was not ready in 60 s".into());
         }
+        interrupted()?;
         // The shell: the first the plan names here that Termpaper lists.
         let shells = self.call("app.shells", json!({}), runner::COMMAND_WAIT)?;
         let listed: Vec<String> = shells
@@ -728,12 +784,14 @@ impl Soak {
         self.stop_termpaper();
         std::thread::sleep(Duration::from_secs(2));
         self.stopping_termpaper.store(false, Ordering::SeqCst);
+        interrupted()?;
         self.start_termpaper()?;
         if !self.link.wait_ready("main", runner::READY_WAIT) {
             return Err(
                 "Termpaper's main window's page was not ready in 60 s, at its second start".into(),
             );
         }
+        interrupted()?;
         self.call(
             "pane.waitFor",
             json!({ "pattern": "\\S", "timeoutMs": 30000 }),
@@ -767,6 +825,7 @@ impl Soak {
                 labels.push("main".to_string());
                 continue;
             }
+            interrupted()?;
             let label = self.open_window("main")?;
             self.call(
                 "pane.waitFor",
@@ -1180,9 +1239,30 @@ impl Soak {
 
     // --- Samples and reports -------------------------------------------------------------------------
 
+    /// With every loop parked, no window is open but the loops' own: any other (opened by a cycle that
+    /// failed after, or too late to be its) is closed, so it is not counted in this sample or the next.
+    fn close_strays(&self) {
+        let ours: HashSet<String> = lock(&self.loops).iter().map(|l| l.window.clone()).collect();
+        for label in self.link.ready().into_iter().filter(|l| !ours.contains(l)) {
+            let closed = self.call(
+                "window.close",
+                json!({ "window": label }),
+                runner::COMMAND_WAIT,
+            );
+            self.event(
+                "soak.stray",
+                json!({ "window": label, "closed": closed.is_ok() }),
+            );
+        }
+    }
+
     /// Parks the loops (when `quiet`), lets the windows settle, samples, and lets the loops go on.
     fn take_sample(&self, kind: &str, quiet: bool) -> Option<Sample> {
-        let pid = self.pid()?;
+        let pid = if kind == "crash" {
+            self.last_pid()?
+        } else {
+            self.pid()?
+        };
         let every = self.opts.sample_min * 60.0;
         let settle = Duration::from_secs_f64((every * 0.05).clamp(2.0, 15.0));
         let span = (every * 0.035).clamp(2.0, 10.0);
@@ -1217,6 +1297,7 @@ impl Soak {
             }
             drop(ctl);
             if parked {
+                self.close_strays();
                 self.set_phase("sampling: idle");
                 if kind != "final" && self.sleep(settle) {
                     parked = false;
@@ -1395,100 +1476,100 @@ impl Soak {
     // --- The watchdog --------------------------------------------------------------------------------
 
     fn watch(&self) {
-        let mut last_ok: HashMap<String, Instant> = HashMap::new();
-        let mut gone_since: HashMap<String, Instant> = HashMap::new();
+        let mut judge = Judge::default();
         let stop_file = self.dir.join("STOP");
         loop {
             if self.sleep(WATCH_EVERY) {
                 return;
             }
-            if let Some(why) = lock(&self.exited).clone() {
-                self.stop("crashed", why);
-                return;
-            }
-            if stop_file.exists() {
-                self.request_end(
-                    "stopped",
-                    "the STOP file in the run's folder (scripts/soak.* --stop)",
-                );
-            }
-            if INTERRUPTED.load(Ordering::SeqCst) {
-                self.request_end("stopped", "interrupted (SIGINT or SIGTERM)");
-            }
             let windows: Vec<String> = lock(&self.loops).iter().map(|l| l.window.clone()).collect();
             let ready: HashSet<String> = self.link.ready().into_iter().collect();
-            let now = Instant::now();
-            for w in &windows {
-                if ready.contains(w) {
-                    gone_since.remove(w);
-                } else if now.duration_since(*gone_since.entry(w.clone()).or_insert(now))
-                    > WINDOW_GONE_AFTER
-                {
-                    self.stop("crashed", format!("window {w}, a window of the test, has been gone (its page not listening) for {} s", WINDOW_GONE_AFTER.as_secs()));
-                    return;
-                }
-            }
-            // Termpaper itself, then each window's page.
-            let mut probes = vec![("Termpaper".to_string(), "app.info".to_string(), json!({}))];
+            // Termpaper itself, then each window's page that listens.
+            let mut probes = vec![(
+                "Termpaper".to_string(),
+                self.call("app.info", json!({}), PROBE_WAIT).map(|_| ()),
+            )];
             for w in windows.iter().filter(|w| ready.contains(*w)) {
-                probes.push((
-                    format!("window {w}'s page"),
-                    "ui.state".into(),
-                    json!({ "window": w }),
-                ));
-            }
-            for (name, method, params) in probes {
                 if self.stopping() {
                     return;
                 }
-                match self.call(&method, params, PROBE_WAIT) {
-                    Ok(_) => {
-                        last_ok.insert(name, Instant::now());
-                    }
-                    Err(e) => {
-                        let since = *last_ok.entry(name.clone()).or_insert(now);
-                        if Instant::now().duration_since(since) > HANG_AFTER {
-                            self.stop(
-                                "hung",
-                                format!(
-                                    "{name} has not answered for {} s (the last: {e})",
-                                    HANG_AFTER.as_secs()
-                                ),
-                            );
-                            return;
-                        }
-                    }
-                }
+                let answered = self
+                    .call("ui.state", json!({ "window": w }), PROBE_WAIT)
+                    .map(|_| ());
+                probes.push((format!("window {w}'s page"), answered));
             }
-            // A loop that finishes no cycle.
             let ctl = lock(&self.ctl);
-            let stalled = ctl
+            let loops: Vec<LoopLook> = ctl
                 .running
                 .iter()
-                .filter(|id| !ctl.parked.contains(*id))
-                .find(|id| {
-                    ctl.progress
-                        .get(*id)
-                        .is_some_and(|t| t.elapsed() > STALL_AFTER)
+                .map(|id| LoopLook {
+                    id: id.clone(),
+                    parked: ctl.parked.contains(id),
+                    progress: ctl.progress.get(id).copied().unwrap_or_else(Instant::now),
+                    current: lock(&self.loops)
+                        .iter()
+                        .find(|l| &l.id == id)
+                        .map(|l| l.current.clone())
+                        .unwrap_or_default(),
                 })
-                .cloned();
+                .collect();
             drop(ctl);
-            if let Some(id) = stalled {
-                let current = lock(&self.loops)
+            let look = Look {
+                now: Instant::now(),
+                exited: lock(&self.exited).clone(),
+                stop_file: stop_file.exists(),
+                interrupted: INTERRUPTED.load(Ordering::SeqCst),
+                windows: windows
                     .iter()
-                    .find(|l| l.id == id)
-                    .map(|l| l.current.clone())
-                    .unwrap_or_default();
-                self.stop(
-                    "hung",
-                    format!(
-                        "loop {id} finished no cycle for {} min (it was in {current})",
-                        STALL_AFTER.as_secs() / 60
-                    ),
-                );
-                return;
+                    .map(|w| (w.clone(), ready.contains(w)))
+                    .collect(),
+                probes,
+                loops,
+            };
+            match judge.look(&look) {
+                Some(Verdict::Stop(state, why)) => {
+                    self.stop(state, why);
+                    return;
+                }
+                Some(Verdict::End(state, why)) => self.request_end(state, why),
+                None => {}
             }
             self.status();
+        }
+    }
+
+    /// macOS: the frontmost app, once a second (lsappinfo, as scripts/repro/sample.py reads it): should
+    /// Termpaper ever be it, a window of the run has taken the focus, and the run fails.
+    #[cfg(target_os = "macos")]
+    fn watch_front(&self) {
+        let front = || -> Option<u32> {
+            let out = std::process::Command::new("lsappinfo")
+                .arg("front")
+                .output()
+                .ok()?;
+            let asn = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let info = std::process::Command::new("lsappinfo")
+                .args(["info", "-only", "pid", &asn])
+                .output()
+                .ok()?;
+            String::from_utf8_lossy(&info.stdout)
+                .trim()
+                .rsplit('=')
+                .next()?
+                .trim()
+                .parse()
+                .ok()
+        };
+        loop {
+            if self.sleep(Duration::from_secs(1)) {
+                return;
+            }
+            let Some(pid) = front() else { continue };
+            // Termpaper's: the harness's own window comes to the front only when the user clicks it (Finish).
+            if Some(pid) == self.pid() {
+                self.stop("focused", format!("Termpaper (pid {pid}) became the frontmost app: a window of the run took the focus"));
+                return;
+            }
         }
     }
 
@@ -1529,6 +1610,208 @@ impl Soak {
     }
 }
 
+/// A loop as the watchdog sees it.
+struct LoopLook {
+    id: String,
+    parked: bool,
+    /// When it last finished a cycle, or was let go after a park.
+    progress: Instant,
+    current: String,
+}
+
+/// What the watchdog sees at one look.
+struct Look {
+    now: Instant,
+    /// Termpaper's exit, as its watcher told it.
+    exited: Option<String>,
+    stop_file: bool,
+    interrupted: bool,
+    /// Each window of the test, and whether its page listens.
+    windows: Vec<(String, bool)>,
+    /// Each question asked (Termpaper's app.info, each page's ui.state), and whether it was answered.
+    probes: Vec<(String, Result<(), String>)>,
+    loops: Vec<LoopLook>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    /// The run ends at once: a crash or a hang.
+    Stop(&'static str, String),
+    /// The run ends once its loops have parked for a last sample: the STOP file, an interrupt.
+    End(&'static str, String),
+}
+
+/// The watchdog's memory between looks: when each question was last answered, since when each window
+/// has been gone.
+#[derive(Default)]
+struct Judge {
+    last_ok: HashMap<String, Instant>,
+    gone_since: HashMap<String, Instant>,
+}
+
+impl Judge {
+    /// What this look says: a crash or a hang first, then an end asked for, else nothing.
+    fn look(&mut self, look: &Look) -> Option<Verdict> {
+        if let Some(why) = &look.exited {
+            return Some(Verdict::Stop("crashed", why.clone()));
+        }
+        for (w, ready) in &look.windows {
+            if *ready {
+                self.gone_since.remove(w);
+            } else if look
+                .now
+                .duration_since(*self.gone_since.entry(w.clone()).or_insert(look.now))
+                > WINDOW_GONE_AFTER
+            {
+                return Some(Verdict::Stop(
+                    "crashed",
+                    format!("window {w}, a window of the test, has been gone (its page not listening) for {} s", WINDOW_GONE_AFTER.as_secs()),
+                ));
+            }
+        }
+        for (name, answered) in &look.probes {
+            match answered {
+                Ok(()) => {
+                    self.last_ok.insert(name.clone(), look.now);
+                }
+                Err(e) => {
+                    let since = *self.last_ok.entry(name.clone()).or_insert(look.now);
+                    if look.now.duration_since(since) > HANG_AFTER {
+                        return Some(Verdict::Stop(
+                            "hung",
+                            format!(
+                                "{name} has not answered for {} s (the last: {e})",
+                                HANG_AFTER.as_secs()
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        // A loop that finishes no cycle, its parked time aside.
+        if let Some(l) = look
+            .loops
+            .iter()
+            .find(|l| !l.parked && look.now.duration_since(l.progress) > STALL_AFTER)
+        {
+            return Some(Verdict::Stop(
+                "hung",
+                format!(
+                    "loop {} finished no cycle for {} min (it was in {})",
+                    l.id,
+                    STALL_AFTER.as_secs() / 60,
+                    l.current
+                ),
+            ));
+        }
+        if look.stop_file {
+            return Some(Verdict::End(
+                "stopped",
+                "the STOP file in the run's folder (scripts/soak.* --stop)".into(),
+            ));
+        }
+        if look.interrupted {
+            return Some(Verdict::End(
+                "stopped",
+                "interrupted (Ctrl+C, SIGINT or SIGTERM)".into(),
+            ));
+        }
+        None
+    }
+}
+
+/// The machine kept awake, and its display on, for the run's life: Windows by the run's thread's
+/// execution state, the Mac by caffeinate, WSL by a Windows PowerShell that holds the same state until
+/// the harness lets go of its input. perfbox's KDE screen is kept on by run.sh (kde-inhibit).
+struct Awake {
+    #[cfg(windows)]
+    held: bool,
+    child: Option<std::process::Child>,
+}
+
+#[cfg(windows)]
+extern "system" {
+    fn SetThreadExecutionState(flags: u32) -> u32;
+}
+
+impl Awake {
+    fn hold(soak: &Soak) -> Awake {
+        #[cfg(windows)]
+        {
+            // ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED, on this thread, which runs the run.
+            let held = unsafe { SetThreadExecutionState(0x8000_0000 | 0x1 | 0x2) } != 0;
+            soak.event(
+                "soak.awake",
+                json!({ "how": "SetThreadExecutionState", "held": held }),
+            );
+            Awake { held, child: None }
+        }
+        #[cfg(not(windows))]
+        {
+            let mut command = if cfg!(target_os = "macos") {
+                let mut c = std::process::Command::new("/usr/bin/caffeinate");
+                c.args(["-dims", "-w", &std::process::id().to_string()]);
+                Some(c)
+            } else if soak.platform.wsl {
+                let ps = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+                let mut c = std::process::Command::new(if Path::new(ps).is_file() {
+                    ps
+                } else {
+                    "powershell.exe"
+                });
+                c.args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "Add-Type -Name P -Namespace W -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'; \
+                     [void][W.P]::SetThreadExecutionState([uint32]'0x80000003'); [void][Console]::In.ReadToEnd()",
+                ]);
+                Some(c)
+            } else {
+                None
+            };
+            let child = command.as_mut().and_then(|c| {
+                c.stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .ok()
+            });
+            let how = if cfg!(target_os = "macos") {
+                "caffeinate -dims"
+            } else if soak.platform.wsl {
+                "Windows PowerShell, SetThreadExecutionState"
+            } else {
+                "run.sh (kde-inhibit, where there is KDE)"
+            };
+            soak.event(
+                "soak.awake",
+                json!({ "how": how, "held": child.is_some() || command.is_none() }),
+            );
+            Awake { child }
+        }
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if self.held {
+            unsafe {
+                SetThreadExecutionState(0x8000_0000);
+            }
+        }
+        // Its own child, stopped through its own handle: its input closed first (WSL's PowerShell ends
+        // at it), then ended.
+        if let Some(mut child) = self.child.take() {
+            drop(child.stdin.take());
+            std::thread::sleep(Duration::from_millis(300));
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// `--soak-report <run>`: a run's folder read again (soak-run.json, samples.jsonl) and its report written
 /// there; whether it passed.
 pub fn report_again(dir: &Path) -> Result<(bool, PathBuf, String), String> {
@@ -1563,6 +1846,98 @@ pub fn report_again(dir: &Path) -> Result<(bool, PathBuf, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn look(at: Instant, f: impl FnOnce(&mut Look)) -> Look {
+        let mut l = Look {
+            now: at,
+            exited: None,
+            stop_file: false,
+            interrupted: false,
+            windows: vec![("main".into(), true), ("termpaper-2".into(), true)],
+            probes: vec![
+                ("Termpaper".into(), Ok(())),
+                ("window main's page".into(), Ok(())),
+            ],
+            loops: vec![LoopLook {
+                id: "selftest".into(),
+                parked: false,
+                progress: at,
+                current: "pane.run".into(),
+            }],
+        };
+        f(&mut l);
+        l
+    }
+
+    #[test]
+    fn the_watchdog_tells_a_hang_a_crash_a_stall_and_a_stop() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        // A page silent for 181 s: hung; for 170 s, not yet.
+        let mut j = Judge::default();
+        assert_eq!(j.look(&look(t0, |_| {})), None);
+        let silent = |l: &mut Look| l.probes[1].1 = Err("timed out".into());
+        assert_eq!(j.look(&look(t0 + s(10), silent)), None);
+        assert_eq!(
+            j.look(&look(t0 + s(170), |l| {
+                silent(l);
+                l.loops[0].progress = t0 + s(170)
+            })),
+            None
+        );
+        let hung = j.look(&look(t0 + s(181), |l| {
+            silent(l);
+            l.loops[0].progress = t0 + s(181)
+        }));
+        assert!(
+            matches!(&hung, Some(Verdict::Stop("hung", why)) if why.starts_with("window main's page has not answered for 180 s")),
+            "{hung:?}"
+        );
+        // A window gone for 61 s: crashed.
+        let mut j = Judge::default();
+        let gone = |l: &mut Look| l.windows[1].1 = false;
+        assert_eq!(j.look(&look(t0, gone)), None);
+        let crashed = j.look(&look(t0 + s(61), |l| {
+            gone(l);
+            l.loops[0].progress = t0 + s(61)
+        }));
+        assert!(
+            matches!(&crashed, Some(Verdict::Stop("crashed", why)) if why.contains("termpaper-2")),
+            "{crashed:?}"
+        );
+        // Termpaper's exit comes first.
+        let exited = Judge::default().look(&look(t0, |l| {
+            l.exited = Some("Termpaper exited by itself (code 3)".into())
+        }));
+        assert_eq!(
+            exited,
+            Some(Verdict::Stop(
+                "crashed",
+                "Termpaper exited by itself (code 3)".into()
+            ))
+        );
+        // Parked for 20 minutes: no stall; running with no cycle for 16: hung.
+        let mut j = Judge::default();
+        assert_eq!(
+            j.look(&look(t0 + s(20 * 60), |l| {
+                l.loops[0].parked = true;
+                l.loops[0].progress = t0;
+            })),
+            None
+        );
+        let stalled = j.look(&look(t0 + s(16 * 60), |l| l.loops[0].progress = t0));
+        assert!(
+            matches!(&stalled, Some(Verdict::Stop("hung", why)) if why.contains("loop selftest finished no cycle for 15 min (it was in pane.run)")),
+            "{stalled:?}"
+        );
+        // The STOP file, and an interrupt: an end with the last sample.
+        assert!(
+            matches!(Judge::default().look(&look(t0, |l| l.stop_file = true)), Some(Verdict::End("stopped", why)) if why.contains("STOP file"))
+        );
+        assert!(
+            matches!(Judge::default().look(&look(t0, |l| l.interrupted = true)), Some(Verdict::End("stopped", why)) if why.contains("interrupted"))
+        );
+    }
 
     #[test]
     fn an_errors_kind_leaves_its_numbers_out() {

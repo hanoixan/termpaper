@@ -774,6 +774,8 @@ pub fn run() {
     }
     // A run of the automatic steps alone, or a soak, has no one at it: nothing of it takes the focus.
     args.unfocused |= args.auto_only || args.soak.is_some();
+    #[cfg(target_os = "macos")]
+    let unfocused = args.unfocused;
     let app_slot: Arc<OnceLock<tauri::AppHandle>> = Arc::default();
     let slot = app_slot.clone();
     let app = tauri::Builder::default()
@@ -856,6 +858,15 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| fail(&e.to_string()));
+    // macOS: an unfocused run's harness is an accessory app, never brought to the front as it starts.
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        if unfocused {
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+        app
+    };
     let code = app.run_return(|app, event| {
         // However the harness ends, the Termpaper it started does too, and the run is written up.
         if let tauri::RunEvent::Exit = event {

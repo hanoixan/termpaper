@@ -88,10 +88,13 @@ if [ "$os" = Darwin ]; then
   app="$target/harness/release/bundle/macos/Termpaper Harness.app"
   [ -d "$app" ] || { echo "missing: $app (build with scripts/harness/build.sh)" >&2; exit 2; }
   # -n: a new instance even if one runs; --stdout/--stderr: its output, should it fail to start.
+  # -g: a run no one is at (--soak, --auto-only) opens in the background, never brought to the front.
+  background=()
+  if [ "$soak" -eq 1 ] || [ ${#auto_only[@]} -gt 0 ]; then background=(-g); fi
   if [ "$detach" -eq 1 ]; then
-    open -n --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
+    open ${background[@]+"${background[@]}"} -n --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
   else
-    open -n -W --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
+    open ${background[@]+"${background[@]}"} -n -W --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
   fi
 else
   if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then

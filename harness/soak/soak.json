@@ -17,6 +17,7 @@
       "window": "main",
       "cycle": [
         { "method": "soak.workload", "params": { "lines": 1500, "fullscreen": true } },
+        { "method": "pane.text", "params": { "match": "^soak-done-{{tag}} typed=typed-{{tag}}\\s*$" }, "expect": "soak-done-{{tag}} typed=typed-{{tag}}" },
         { "method": "tab.new", "params": { "shell": "{{shell}}" }, "expect": "\"index\":1" },
         { "method": "pane.waitFor", "params": { "tab": 1, "pane": 0, "pattern": "\\S", "timeoutMs": 30000 } },
         { "method": "pane.split", "params": { "tab": 1, "pane": 0, "direction": "vertical" }, "expect": "\"panes\":2" },

@@ -29,6 +29,16 @@ pub fn unfocused() -> bool {
     false
 }
 
+/// Whether the harness's variables ask for windows that never take the focus, read before setup decides
+/// whether the run may connect: only for what must be settled before the app starts (macOS's activation
+/// policy, which grants nothing).
+pub fn asks_unfocused() -> bool {
+    #[cfg(feature = "dev-harness")]
+    return live::asks_unfocused();
+    #[cfg(not(feature = "dev-harness"))]
+    false
+}
+
 /// Where the harness asked the main window to open (ENV_BOUNDS): logical x, y, width, height.
 pub fn main_bounds() -> Option<(f64, f64, f64, f64)> {
     #[cfg(feature = "dev-harness")]
@@ -239,6 +249,10 @@ mod live {
             std::env::remove_var(name);
         }
         let _ = CONFIG.set(config);
+    }
+
+    pub fn asks_unfocused() -> bool {
+        CONFIG.get().and_then(Option::as_ref).is_some_and(|c| c.unfocused)
     }
 
     /// The harness's settings, once the run is allowed to connect.
