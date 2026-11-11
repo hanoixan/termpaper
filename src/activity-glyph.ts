@@ -4,10 +4,9 @@
  * pane bar shows its pane's change time instead (pane-header.ts).
  *
  * Every eighth of a second, a tab whose panes got output in that time sums its panes' live screens up as
- * 4 x 2 cells over its pane area (screen-summary.ts) and compares them with the last sum: a dot for each
- * cell whose hash changed. Its flipflop turns over at each such frame, and the dots are drawn crossed
- * with a checkerboard of it ((X + Y + flipflop) % 2), so output that keeps coming keeps the glyph moving;
- * the first quiet frame after draws the last changed frame's dots alone, and then the glyph stays. Its
+ * 4 x 2 cells over its pane area (screen-summary.ts) and compares them with the last sum. A cell with no text has no dot, one whose text is still has a dot, and one
+ * whose text changed has a dot only on this frame's checkerboard squares ((X + Y + flipflop) % 2, the
+ * flipflop turning at each frame with output); a quiet frame shows every cell with text. Its
  * colour is the screens' of most precedence: red, yellow, other text, none. No fade: the glyph is drawn
  * at full strength.
  */
@@ -41,17 +40,23 @@ export const DOT_BITS: readonly (readonly number[])[] = [
 ];
 
 /**
- * A pane's frames: what each eighth of a second makes of its screen's sums. Pure, for its tests.
+ * A tab's frames: what each eighth of a second makes of its screens' sums. Pure, for its tests.
+ *
+ * The dot rule (the user's, replacing version 2's changed dots crossed with a checkerboard): a cell whose
+ * hash is 0 (whitespace alone) has no dot; a cell whose text did not change has a dot; a cell whose text
+ * changed has a dot only on the checkerboard's squares this frame ((X + Y + flipflop) % 2 is 1). The
+ * flipflop turns over at each frame with output, so changing text flickers and still text shows steady;
+ * a quiet frame has nothing changed, so it shows every cell with text, and the glyph stays so.
  * @internal Exported for its tests.
  */
 export class GlyphFrames {
-  /** The last frame's sums (all 0 at first: a pane's first output lights the cells with text). */
+  /** The last frame's sums (all 0 at first: a pane's first output counts its text cells as changed). */
   private previous: number[] = new Array<number>(ROWS * COLS).fill(0);
-  /** The last changed frame's dots, by cell. */
-  private dots: boolean[] = new Array<boolean>(ROWS * COLS).fill(false);
+  /** Which cells changed at the last frame with output, by cell. */
+  private changed: boolean[] = new Array<boolean>(ROWS * COLS).fill(false);
   private colour: GlyphColour = 'none';
   private flip = 0;
-  /** Whether the frame before this one changed. */
+  /** Whether the frame before this one had output. */
   private lastChanged = false;
 
   get flipflop(): number {
@@ -60,32 +65,34 @@ export class GlyphFrames {
 
   /**
    * One frame: `grid` the screen's sums where it changed (output, or a resize or a change of the layout,
-   * in the frame), else null. Each cell is compared with the last sums, a resize's frame too: only cells
-   * whose text moved light (the user's "compare as usual", hand check 7). The glyph to show, or null to
-   * keep the one shown. Whether frames are still wanted: `active`.
+   * in the frame), else null. Each cell is compared with the last sums, a resize's frame too (the user's
+   * "compare as usual", hand check 7). The glyph to show, or null to keep the one shown. Whether frames
+   * are still wanted: `active`.
    */
   frame(grid: SummaryCell[] | null): Glyph | null {
     if (grid) {
       this.colour = 'none';
       this.flip ^= 1;
       for (let i = 0; i < ROWS * COLS; i++) {
-        this.dots[i] = grid[i]!.hash !== this.previous[i];
+        this.changed[i] = grid[i]!.hash !== this.previous[i];
         this.previous[i] = grid[i]!.hash;
         this.colour = higher(this.colour, grid[i]!.colour);
       }
       this.lastChanged = true;
-      return this.glyph(true);
+      return this.glyph();
     }
     if (this.lastChanged) {
+      // Quiet: nothing changed since; every cell with text has its dot.
       this.lastChanged = false;
-      return this.glyph(false);
+      this.changed.fill(false);
+      return this.glyph();
     }
     return null;
   }
 
-  /** The last changed frame's dots, cell by cell (row by row, top first), as 0s and 1s. */
+  /** The cells that changed at the last frame (row by row, top first), as 0s and 1s. */
   changedMask(): string {
-    return this.dots.map((d) => (d ? 1 : 0)).join('');
+    return this.changed.map((d) => (d ? 1 : 0)).join('');
   }
 
   /** Whether another frame may change the glyph. */
@@ -93,12 +100,13 @@ export class GlyphFrames {
     return this.lastChanged;
   }
 
-  /** The dots as a braille code point, crossed with the checkerboard when `checker`. */
-  private glyph(checker: boolean): Glyph {
+  /** The cells' dots by the rule, as a braille code point. */
+  private glyph(): Glyph {
     let bits = 0;
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
-        const on = this.dots[y * COLS + x]! !== (checker && (x + y + this.flip) % 2 === 1);
+        const i = y * COLS + x;
+        const on = this.previous[i] === 0 ? false : !this.changed[i] ? true : (x + y + this.flip) % 2 === 1;
         if (on) bits |= DOT_BITS[x]![y]!;
       }
     }

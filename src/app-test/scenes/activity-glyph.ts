@@ -3,15 +3,16 @@
  * (src/activity-glyph.ts, src/screen-summary.ts); the pane bar's change time in the glyph's old place.
  *
  * - A program clears the alternate screen, waits more than a frame, then writes one red "a" in the
- *   screen's bottom left cell, and waits: once quiet, the tab's glyph is the last changed frame's dots
- *   alone, the bottom left cell's (dot 7, U+2840), in the title bar's red.
+ *   screen's bottom left cell, and waits: once quiet, the tab's glyph has a dot for each cell with text,
+ *   the bottom left cell's alone (dot 7, U+2840), in the title bar's red.
  * - The same in yellow, in yellow. With a red character beside it in the same cell: red.
  * - While output keeps coming the glyph moves: two frames a frame apart show different patterns (the
  *   checkerboard turns with the flipflop).
  * - The pane bar shows the time its pane last changed (h:mm am/pm), on by default, nothing with the
  *   setting off; no glyph of its own.
  * - A resize compares the cells as usual: never all 8 dots for text that did not move.
- * - Two panes side by side: the right pane's bottom left cell lights the tab's bottom right dot (U+2880).
+ * - Two panes side by side: the right pane's bottom left cell lights the tab's bottom right dot, beside
+ *   the left pane's prompt in the top left (U+2881): every cell with still text has its dot.
  */
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
@@ -141,8 +142,9 @@ export async function activityGlyph(ctx: Ctx): Promise<SceneResult> {
     const right = await split(ctx, 0, 'vertical');
     // The split's own change settles first.
     await new Promise((r) => setTimeout(r, 600));
-    // The right pane's bottom left cell: in the right column of the tab's grid, its bottom row (dot 8).
-    await shows('right', '\x1b[999;1H\x1b[31ma', 'red', 0x2880, right);
+    // The right pane's bottom left cell: in the right column of the tab's grid, its bottom row (dot 8);
+    // the left pane's prompt (its top row, after the cls above) still lights its cell (dot 1).
+    await shows('right', '\x1b[999;1H\x1b[31ma', 'red', 0x2881, right);
   });
 
   return c.result();

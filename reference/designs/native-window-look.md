@@ -668,6 +668,14 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       - A hidden tab is laid out as it was last shown. One never shown is laid out by its tree's sizes
         (the shown sizes where the focused pane is enlarged) over the window's size.
       - One 125 ms clock serves all tabs.
+    - **The dot rule (the user's, 2026-11-10), replacing decision 20's dots crossed with a checkerboard:**
+      a cell whose hash is 0 (whitespace alone) has no dot; a cell whose text did not change since the
+      last frame has a dot; a cell whose text changed has a dot only where this frame's checkerboard is
+      set ((X + Y + flipflop) % 2 is 1, the flipflop turning at each frame with output). A quiet frame
+      needs no case of its own: nothing changed, so every cell with text has its dot, every empty cell
+      none, and the glyph stays so until the next output. Decision 20's "last changed frame's dots alone"
+      step is gone. The current sums are kept per cell, so a quiet frame knows which cells have text. A
+      screen of little text no longer shows all 8 dots unless all 8 cells hold text.
     - **The pane bar:** "Pane shows change time" (`paneShowsChangeTime`, on by default) shows, where the
       glyph was, the local time the pane last received bytes, or its start before any.
       - The format is `3:07pm` when less than 24 hours old, else `2026-11-10 3:07pm`.

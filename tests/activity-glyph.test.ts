@@ -15,53 +15,78 @@ const checker = (f: number) => {
   return bits;
 };
 
-describe('the activity glyph, version 2: where the screen changed', () => {
+/** The bits of the cells (row by row) whose entry in `on` is set. */
+const cells = (on: number[]) => on.reduce((b, v, i) => (v ? b | bit(i % 2, Math.floor(i / 2)) : b), 0);
+
+describe("the activity glyph: the user's dot rule", () => {
   it('maps the dots with Y from the top: dots 1, 2, 3, 7 down the left, 4, 5, 6, 8 down the right', () => {
     expect([bit(0, 0), bit(0, 1), bit(0, 2), bit(0, 3), bit(1, 0), bit(1, 1), bit(1, 2), bit(1, 3)])
       .toEqual([0x01, 0x02, 0x04, 0x40, 0x08, 0x10, 0x20, 0x80]);
   });
 
-  it('a changed frame: the changed cells crossed with the checkerboard of the turned flipflop; the first quiet frame: the dots alone; then it keeps', () => {
+  it("an empty cell never lights; unchanged text always lights; changed text lights on the checker's squares, alternating each frame", () => {
     const f = new GlyphFrames();
-    // The first output: the cells with text (the previous sums are all 0) light; the flipflop turns to 1.
-    const first = f.frame(grid([5, 0, 0, 0, 0, 0, 0, 7]))!;
-    const dots = bit(0, 0) | bit(1, 3);
+    const text = [5, 0, 0, 6, 0, 0, 0, 7];
+    // The first output: every text cell changed (from 0): lit only on the checker of flipflop 1.
+    const first = f.frame(grid(text))!;
     expect(f.flipflop).toBe(1);
-    expect(first).toEqual({ code: 0x2800 + (dots ^ checker(1)), colour: 'other' });
-    // Quiet: the last changed frame's dots, without the checkerboard.
-    expect(f.frame(null)).toEqual({ code: 0x2800 + dots, colour: 'other' });
-    expect(f.active).toBe(false);
-    // Quiet again: kept.
-    expect(f.frame(null)).toBeNull();
-    // Output again, one cell changed: the flipflop back to 0.
-    const again = f.frame(grid([5, 0, 0, 0, 0, 0, 0, 8]))!;
-    expect(f.flipflop).toBe(0);
-    expect(again.code).toBe(0x2800 + (bit(1, 3) ^ checker(0)));
-    // Output that changes nothing on the screen still turns the flipflop: no dots, the checkerboard.
-    expect(f.frame(grid([5, 0, 0, 0, 0, 0, 0, 8]))!.code).toBe(0x2800 + checker(1));
+    expect(first.code).toBe(0x2800 + (cells(text) & checker(1)));
+    // Output again that leaves the text as it is: every text cell lights, the empty ones never.
+    expect(f.frame(grid(text))!.code).toBe(0x2800 + cells(text));
+    // One cell keeps changing: it lights on alternate frames as the checker turns; the others stay lit.
+    const still = cells([1, 0, 0, 1, 0, 0, 0, 0]);
+    const a = f.frame(grid([5, 0, 0, 6, 0, 0, 0, 8]))!.code - 0x2800;
+    const b = f.frame(grid([5, 0, 0, 6, 0, 0, 0, 9]))!.code - 0x2800;
+    expect(a & still).toBe(still);
+    expect(b & still).toBe(still);
+    expect((a ^ b) & bit(1, 3)).toBe(bit(1, 3));
+    // Nothing on an empty cell, ever.
+    expect((a | b) & ~cells([1, 0, 0, 1, 0, 0, 0, 1])).toBe(0);
   });
 
-  it('a resize compares as usual: unchanged text lights nothing, a reflow only the cells it moved', () => {
+  it('a quiet frame shows every cell with text, and then the glyph stays', () => {
+    const f = new GlyphFrames();
+    f.frame(grid([1, 0, 2, 0, 0, 0, 0, 3]));
+    expect(f.frame(null)!.code).toBe(0x2800 + cells([1, 0, 1, 0, 0, 0, 0, 1]));
+    expect(f.active).toBe(false);
+    expect(f.frame(null)).toBeNull();
+  });
+
+  it('a screen of little text never shows 8 dots, unless all 8 cells have text', () => {
+    const f = new GlyphFrames();
+    for (let n = 0; n < 6; n++) {
+      const g = f.frame(grid([n + 1, 0, 0, 0, 0, 0, 0, 0]))!.code - 0x2800;
+      expect(g & ~bit(0, 0)).toBe(0);
+    }
+    expect(f.frame(null)!.code).toBe(0x2800 + bit(0, 0));
+    // All 8 cells with still text: all 8 dots.
+    f.frame(grid([1, 2, 3, 4, 5, 6, 7, 8]));
+    f.frame(grid([1, 2, 3, 4, 5, 6, 7, 8]));
+    expect(f.frame(null)!.code).toBe(0x28ff);
+  });
+
+  it('a resize compares as usual: unchanged text stays lit, a reflow lights its cells on the checker', () => {
     const f = new GlyphFrames();
     f.frame(grid([1, 0, 2, 0, 0, 0, 0, 0]));
     f.frame(null);
-    // A resize with the text where it was: a frame, nothing changed, and nothing once quiet.
-    expect(f.frame(grid([1, 0, 2, 0, 0, 0, 0, 0]))!.code).toBe(0x2800 + checker(f.flipflop));
-    expect(f.frame(null)!.code).toBe(0x2800);
-    // A reflow that moved the text of the second row's left cell to its right cell: those two alone.
-    f.frame(grid([1, 0, 0, 3, 0, 0, 0, 0]));
-    expect(f.frame(null)!.code).toBe(0x2800 + (bit(0, 1) | bit(1, 1)));
+    // A resize with the text where it was: the text cells, nothing more.
+    expect(f.frame(grid([1, 0, 2, 0, 0, 0, 0, 0]))!.code).toBe(0x2800 + cells([1, 0, 1, 0, 0, 0, 0, 0]));
+    // A reflow that moved the second row's text from its left cell to its right one: the left goes dark,
+    // the right lights on the checker's squares, then steadily once quiet.
+    const g = f.frame(grid([1, 0, 0, 3, 0, 0, 0, 0]))!.code - 0x2800;
+    expect(g & bit(0, 1)).toBe(0);
+    expect(g & bit(1, 1)).toBe((1 + 1 + f.flipflop) % 2 === 1 ? bit(1, 1) : 0);
+    expect(f.frame(null)!.code).toBe(0x2800 + cells([1, 0, 0, 1, 0, 0, 0, 0]));
   });
-
 
   it('is in the colour of most precedence over the grid: red, yellow, other, none', () => {
     const f = new GlyphFrames();
     expect(f.frame(grid([1, 2, 0, 0, 0, 0, 0, 0], { 1: 'yellow' }))!.colour).toBe('yellow');
     expect(f.frame(grid([1, 2, 3, 0, 0, 0, 0, 0], { 1: 'yellow', 2: 'red' }))!.colour).toBe('red');
     expect(f.frame(grid([1, 0, 0, 0, 0, 0, 0, 0]))!.colour).toBe('other');
-    // A screen with no text: none, the idle colour.
-    expect(f.frame(grid([0, 0, 0, 0, 0, 0, 0, 0]))!.colour).toBe('none');
-    // The quiet frame keeps the last changed frame's colour.
+    // A screen with no text: none, the idle colour, and no dot.
+    expect(f.frame(grid([0, 0, 0, 0, 0, 0, 0, 0]))).toEqual({ code: 0x2800, colour: 'none' });
+    // The quiet frame keeps the last frame's colour.
     expect(f.frame(null)!.colour).toBe('none');
   });
 });

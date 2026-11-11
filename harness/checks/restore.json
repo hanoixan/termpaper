@@ -601,7 +601,7 @@
     {
       "id": "activity-glyph",
       "title": "The activity glyph, version 3: where the tab's panes changed; the pane bar's change time",
-      "text": "In a new tab, a command clears the alternate screen, waits, then writes one red \"a\" in its bottom left cell and waits; once quiet, the tab's glyph is the last change's dots alone: the bottom left cell's. The harness reads the tab's glyph and the pane bar's change time (on by default, h:mm am/pm). Then the same in yellow, and the change time off.",
+      "text": "In a new tab, a command clears the alternate screen, waits, then writes one red \"a\" in its bottom left cell and waits; once quiet, the tab's glyph has a dot for each cell with text: the bottom left cell's alone. The harness reads the tab's glyph and the pane bar's change time (on by default, h:mm am/pm). Then the same in yellow, and the change time off.",
       "kind": "auto",
       "run": [
         {"method": "ui.key", "params": {"key": "Escape"}},
