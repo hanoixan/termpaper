@@ -258,7 +258,10 @@ export function confirmForeignSet(stem: string, set: WindowSetFile, installed: s
     const count = document.createElement('div');
     count.className = 'wsm-text launch-confirm-count';
     const n = (k: number, what: string) => `${k} ${what}${k === 1 ? '' : 's'}`;
-    count.textContent = `It opens ${n(set.windows.length, 'window')} with ${n(panes.length, 'pane')}, and does what is listed below.`;
+    // Its panes' history is not taken in (pickSet): a file's history is written into a terminal through
+    // its full parser, titles, folder reports, links and cursor moves included.
+    count.textContent = `It opens ${n(set.windows.length, 'window')} with ${n(panes.length, 'pane')}, and does what is listed below. `
+      + "The panes' history in it is not taken in.";
     const list = document.createElement('div');
     list.className = 'wsm-windows launch-confirm-list';
     list.tabIndex = 0;
@@ -311,7 +314,8 @@ async function pickSet(): Promise<string | null> {
   if (!set) throw new Error('not a window set');
   const installed = (await listShells()).map((s) => s.path);
   if (!(await confirmForeignSet(picked.stem, set, installed))) return null;
-  return importWindowSet(picked.stem, set);
+  // Without its panes' history, as the confirmation says.
+  return importWindowSet(picked.stem, { ...set, windows: set.windows.map((w) => ({ ...w, scrollback: {} })) });
 }
 
 /**

@@ -691,6 +691,15 @@ Total: about 6-7 days, after the macOS and Linux spikes confirm the assumptions.
       time it was made. A pane restarted in place starts its time again.
     - Background tabs and hidden panes are computed too, from the boxes above.
 
+22. **A window set loaded from another folder: no history (2026-11-10, the final review's M4).** Load...
+    takes in a set from outside the sets' folder only after its confirmation, which lists what it starts,
+    runs and types. Its panes' history is not taken in: a pane's history is written into its terminal
+    through the full parser, so a file's could set window titles, report folders (OSC 7, 9;9), make links
+    (OSC 8) or draw a fake prompt with cursor moves. Keeping only its text and colours was the other way:
+    the saved history keeps its blank cells and wrapped rows by cursor moves and erases (the serialize
+    addon's), so a filter that kept text and SGR alone would misdraw it. The confirmation says so: "The
+    panes' history in it is not taken in." A set of the folder's own is loaded with its history, as before.
+
 ## Spike results (2026-11-06)
 
 The spike is a throwaway tao 0.34.5 + wry 0.54.2 binary, pinned by src-tauri's Cargo.lock (worktree `tmp/spike/look-spike/`, git-ignored). It opened one window at a time, 720x440, with the 36 px strip. Its reports are `tmp/spike/results/mac-report.jsonl` and `perfbox-report.jsonl`. No screenshot came back from either machine:

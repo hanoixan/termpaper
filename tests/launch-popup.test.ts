@@ -166,7 +166,7 @@ describe('a window set from another folder', () => {
 
   it('lists, once each, the programs (one not installed flagged), the commands run and typed, and the folders; No has the keyboard', async () => {
     const asked = confirmForeignSet('dev-setup', set, installed);
-    expect(document.querySelector('.launch-confirm-count')!.textContent).toBe('It opens 1 window with 4 panes, and does what is listed below.');
+    expect(document.querySelector('.launch-confirm-count')!.textContent).toBe("It opens 1 window with 4 panes, and does what is listed below. The panes' history in it is not taken in.");
     expect(rows()).toEqual([
       'Programs it starts (3)',
       'C:/Users/me/Downloads/x.exe \u2014 not an installed shell',

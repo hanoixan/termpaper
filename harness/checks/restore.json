@@ -431,7 +431,7 @@
     {
       "id": "load-file",
       "title": "Load...: a set file from another folder",
-      "text": "A set Copy Me copied outside the sets' folder; Load... gets that file as the dialog's answer. The confirmation tells the windows and panes and lists the programs and commands; No loads nothing; Yes opens it as Copied. Then the log is read, and Termpaper restarts to its launch window for the next step. Where windows can be placed, the copied set's windows open where the set had them, to the pixel.",
+      "text": "A set Copy Me copied outside the sets' folder; Load... gets that file as the dialog's answer. The confirmation tells the windows and panes, says their history is not taken in, and lists the programs and commands; No loads nothing; Yes opens it as Copied. Then the log is read, and Termpaper restarts to its launch window for the next step. Where windows can be placed, the copied set's windows open where the set had them, to the pixel.",
       "kind": "auto",
       "run": [
         { "method": "harness.rememberWindows", "params": { "wherePlaced": true } },
@@ -450,6 +450,7 @@
         { "method": "ui.click", "params": { "selector": ".launch-load" } },
         { "method": "ui.waitFor", "params": { "selector": ".launch-confirm" } },
         { "method": "ui.query", "params": { "selector": ".launch-confirm-count" }, "expect": "2 windows" },
+        { "method": "ui.query", "params": { "selector": ".launch-confirm-count" }, "expect": "The panes' history in it is not taken in" },
         { "method": "ui.query", "params": { "selector": ".launch-confirm-head" }, "expect": "Programs it starts" },
         { "method": "harness.shot" },
         { "method": "ui.click", "params": { "selector": ".launch-confirm .wsm-button", "text": "No" } },
