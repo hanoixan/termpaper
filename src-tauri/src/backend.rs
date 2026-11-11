@@ -125,12 +125,28 @@ pub fn prepare() -> Vec<String> {
     xlib_threads();
     let var = |k: &str| std::env::var(k).ok();
     let display = var("DISPLAY");
+    let (gdk, distro, wayland) = (
+        var("GDK_BACKEND"),
+        var("WSL_DISTRO_NAME"),
+        var("WAYLAND_DISPLAY"),
+    );
+    let wslg = std::path::Path::new("/mnt/wslg").is_dir();
+    // X11 is tried (a socket, or a TCP connection that can take 1.5 s on a dead host) only where `choose`
+    // looks at it: under WSLg, with Wayland, and no GDK_BACKEND of the user's.
+    let asked = gdk.as_deref().is_none_or(str::is_empty)
+        && wayland.as_deref().is_some_and(|d| !d.is_empty())
+        && (distro.as_deref().is_some_and(|d| !d.is_empty()) || wslg);
+    let x11 = if asked {
+        x11_usable(display.as_deref())
+    } else {
+        Err("not tried".into())
+    };
     let choice = choose(
-        var("GDK_BACKEND").as_deref(),
-        var("WSL_DISTRO_NAME").as_deref(),
-        std::path::Path::new("/mnt/wslg").is_dir(),
-        var("WAYLAND_DISPLAY").as_deref(),
-        x11_usable(display.as_deref()),
+        gdk.as_deref(),
+        distro.as_deref(),
+        wslg,
+        wayland.as_deref(),
+        x11,
     );
     crate::applog::log(&format!(
         "display backend: {} ({})",

@@ -350,10 +350,27 @@ pub fn build_version(image: &[u8]) -> Option<(String, String)> {
     None
 }
 
+/// The start of a Mach-O image `build_version` needs: its header and load commands, read from `file`
+/// (at most `MAX_LOAD_COMMANDS` of them), not the whole program (tens of MB).
+#[cfg(any(target_os = "macos", test))]
+fn image_head(file: &mut impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    const MAX_LOAD_COMMANDS: u64 = 1024 * 1024;
+    let mut head = vec![0u8; 32];
+    file.read_exact(&mut head)?;
+    // sizeofcmds: the load commands' bytes, after the 32 of the 64-bit header.
+    let commands = u32::from_le_bytes([head[20], head[21], head[22], head[23]]) as u64;
+    file.take(commands.min(MAX_LOAD_COMMANDS))
+        .read_to_end(&mut head)?;
+    Ok(head)
+}
+
 /// macOS: says in the log which SDK this program was built with, and the least macOS it runs on.
 #[cfg(target_os = "macos")]
 pub fn log_sdk() {
-    let read = std::env::current_exe().and_then(std::fs::read);
+    let read = std::env::current_exe()
+        .and_then(std::fs::File::open)
+        .and_then(|mut f| image_head(&mut f));
     match read.ok().as_deref().and_then(build_version) {
         Some((sdk, min)) => crate::applog::log(&format!(
             "macOS SDK: built with {sdk} (runs on {min} and later); macOS 26's window controls need the 26 SDK"
@@ -1217,7 +1234,7 @@ mod tests {
         let mut image = Vec::new();
         let put = |image: &mut Vec<u8>, v: u32| image.extend_from_slice(&v.to_le_bytes());
         // A 64-bit header: magic, cpu, subtype, filetype, 2 commands, their size, flags, reserved.
-        for v in [0xfeed_facf, 0x0100_000c, 0, 2, 2, 40, 0, 0] {
+        for v in [0xfeed_facf, 0x0100_000c, 0, 2, 2, 48, 0, 0] {
             put(&mut image, v);
         }
         // Another command first (LC_UUID, 24 bytes), then LC_BUILD_VERSION: macOS, 11.0, SDK 14.4.
@@ -1230,6 +1247,12 @@ mod tests {
         assert_eq!(build_version(&image), Some(("14.4".into(), "11.0".into())));
         assert_eq!(build_version(b"not a program"), None);
         assert_eq!(build_version(&image[..40]), None);
+        // Read from a program: its header and load commands alone, not what follows them.
+        let mut program = image.clone();
+        program.extend(std::iter::repeat_n(0xaa, 4096));
+        let head = image_head(&mut program.as_slice()).unwrap();
+        assert_eq!(head, image);
+        assert_eq!(build_version(&head), Some(("14.4".into(), "11.0".into())));
     }
 
     #[test]
