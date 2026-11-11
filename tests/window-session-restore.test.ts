@@ -77,7 +77,7 @@ vi.mock('../src/window-sets', async (importOriginal) => {
   };
 });
 
-import { WindowSession, correctedPosition, restoreSteps } from '../src/window-session';
+import { WindowSession, correctedPosition, openingPlace, restoreSteps } from '../src/window-session';
 import type { TabManager } from '../src/tab-manager';
 import type { TabLayout } from '../src/layout';
 import { log } from '../src/log';
@@ -414,5 +414,27 @@ describe('a window put somewhere other than asked', () => {
   it("is asked again, offset the other way, once (WSLg's window manager counts its frame's 32 px shadow)", () => {
     expect(correctedPosition({ x: 88, y: 58 }, { x: 56, y: 26 })).toEqual({ x: 120, y: 90 });
     expect(correctedPosition({ x: 88, y: 58 }, { x: 88.4, y: 57.6 })).toBeNull();
+  });
+
+  it('is left where the window manager put it when that is further off than a frame (kept on screen)', () => {
+    // Saved past the bottom edge, moved up 300 px by the window manager: asking 300 px further down would
+    // land it further off.
+    expect(correctedPosition({ x: 100, y: 900 }, { x: 100, y: 600 })).toBeNull();
+    expect(correctedPosition({ x: 2000, y: 90 }, { x: 1500, y: 90 })).toBeNull();
+  });
+});
+
+describe('a window made for a saved one', () => {
+  const b = { x: 2400, y: 90, width: 820, height: 520, maximized: false };
+
+  it('is made at its saved place when that is on a screen and the window can take it', () => {
+    expect(openingPlace(b, false, true)).toEqual({ x: 2400, y: 90 });
+  });
+
+  it('is placed by the system when its saved place is off every screen, under KWin, or never known', () => {
+    expect(openingPlace(b, false, false)).toEqual({});
+    expect(openingPlace(b, true, true)).toEqual({});
+    expect(openingPlace({ ...b, placed: false }, false, true)).toEqual({});
+    expect(openingPlace(null, false, true)).toEqual({});
   });
 });

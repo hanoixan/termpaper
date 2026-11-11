@@ -111,15 +111,33 @@ async function currentBounds(read = false): Promise<WindowBounds> {
 /** How long a window manager is given to place a window before its place is read back. */
 const POSITION_SETTLE_MS = 150;
 
+/** The most a window manager's frame puts a window off where it was asked (WSLg's shadow: 32 px). */
+const FRAME_OFFSET_MAX = 64;
+
 /**
  * Where to ask again for a window asked to be at `asked` and read back at `got`: off by the same amount
- * the other way, so it lands where asked; null when it is there already (within a pixel).
+ * the other way, so it lands where asked; null when it is there already (within a pixel), and null when
+ * it is off by more than a frame's offset (`FRAME_OFFSET_MAX`): the window manager moved it to keep it
+ * on screen (a window saved near an edge, or under a panel), and asking past that would land it further
+ * off (the final review's M7).
  * @internal Exported for its tests.
  */
 export function correctedPosition(asked: { x: number; y: number }, got: { x: number; y: number }): { x: number; y: number } | null {
   const [dx, dy] = [asked.x - got.x, asked.y - got.y];
   if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) return null;
+  if (Math.abs(dx) > FRAME_OFFSET_MAX || Math.abs(dy) > FRAME_OFFSET_MAX) return null;
   return { x: Math.round(asked.x + dx), y: Math.round(asked.y + dy) };
+}
+
+/**
+ * The place a new window is made at for `bounds`: its saved one where the window can take it (not under
+ * KWin, whose script places it: applyBounds) and it is on a connected screen (`onScreen`); else none, and
+ * the system places it. A set from another machine, or the last state after a monitor was unplugged, so
+ * never opens its windows off every screen (the final review's I6).
+ * @internal Exported for its tests.
+ */
+export function openingPlace(bounds: WindowBounds | null, kwin: boolean, onScreen: boolean): { x?: number; y?: number } {
+  return bounds && !kwin && bounds.placed !== false && onScreen ? { x: bounds.x, y: bounds.y } : {};
 }
 
 /** What a restore does to a window to put it back at `b`, in order. @internal Exported for its tests. */
@@ -194,8 +212,9 @@ async function openWindowAt(
   // A label the app gave it (a set's window, claimed: in the register already), or one of its own.
   const label = given ?? `termpaper-${Date.now()}-${i}`;
   if (set && !given) await assignSet(label, set).catch(warnWith('window-set', 'Could not register a window\'s set:'));
-  // Its size; its place too where the window can take one (under KWin its page asks KWin: applyBounds).
-  const place = bounds && !kwinPlaces && bounds.placed !== false ? { x: bounds.x, y: bounds.y } : {};
+  // Its size; its place too where the window can take one and it is on a screen (under KWin its page
+  // asks KWin: applyBounds).
+  const place = openingPlace(bounds, kwinPlaces, !!bounds && !kwinPlaces && (await onScreen(bounds)));
   new WebviewWindow(label, newWindowOptions({
     url: `index.html?${new URLSearchParams(query)}`,
     title: 'Termpaper',
