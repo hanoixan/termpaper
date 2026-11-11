@@ -247,6 +247,10 @@ def snapshot(root):
     return procs, busy / ticks, total / ticks
 
 
+def r(v):
+    return None if v is None else round(v, 2)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--pid', type=int, required=True)
@@ -266,7 +270,6 @@ def main():
         pct = None
         if second is not None and pid in first and elapsed > 0:
             pct = round((cpu - first[pid][2]) / elapsed * 100, 2)
-        r = lambda v: None if v is None else round(v, 2)
         procs.append({'pid': pid, 'ppid': ppid, 'name': name, 'cpuS': round(cpu, 3), 'cpuPct': pct,
                       'rssMb': r(rss), 'privateMb': r(private), 'handles': fds, 'threads': threads})
     system_cpu = None
