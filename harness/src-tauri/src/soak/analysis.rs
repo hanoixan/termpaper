@@ -212,9 +212,14 @@ fn trend(
     let k = (values.len() / 3).clamp(1, 3);
     let first = median(&mut values[..k].to_vec());
     let last = median(&mut values[values.len() - k..].to_vec());
-    let half = values.len() / 2;
-    let early = median(&mut values[..half].to_vec());
-    let late = median(&mut values[values.len() - half..].to_vec());
+    // Steady: higher in each third than in the one before, by a share of the least growth each time. A
+    // single step (a pool grown once) rises across one boundary only.
+    let third = (values.len() / 3).max(1);
+    let m1 = median(&mut values[..third].to_vec());
+    let m2 = median(&mut values[third..values.len() - third].to_vec());
+    let m3 = median(&mut values[values.len() - third..].to_vec());
+    let step = (min_growth / 4.0).max(f64::EPSILON);
+    let rises = m2 - m1 >= step && m3 - m2 >= step;
     let limit_per_hour = limit.max(median(&mut values.clone()) * relative_pct / 100.0);
     let growth = per_hour * span;
     Some(Trend {
@@ -227,7 +232,7 @@ fn trend(
         growth,
         limit_per_hour,
         min_growth,
-        over: per_hour > limit_per_hour && growth >= min_growth && late > early,
+        over: per_hour > limit_per_hour && growth >= min_growth && rises,
     })
 }
 
@@ -241,13 +246,55 @@ pub fn hm(minutes: f64) -> String {
     format!("{}:{:02}", m / 60, m % 60)
 }
 
-/// The samples a trend is read from: the loops' own (not the baseline before them, nor a crash's evidence).
+/// The samples a trend is read from: the loops' own (not the baseline before them, nor a crash's
+/// evidence), and of those the ones with every loop parked, which all see the same layout, when there are
+/// three or more; a busy one is taken mid-cycle (more tabs, panes, a window open) and is only shown.
 fn steady(samples: &[Sample]) -> Vec<&Sample> {
-    samples
+    let all: Vec<&Sample> = samples
         .iter()
         .filter(|s| s.kind == "interval" || s.kind == "final")
         .filter(|s| !s.procs.is_empty())
-        .collect()
+        .collect();
+    let quiet: Vec<&Sample> = all.iter().copied().filter(|s| s.quiet).collect();
+    if quiet.len() >= 3 {
+        quiet
+    } else {
+        all
+    }
+}
+
+/// A sample's web view processes by name, with how many of each: "msedgewebview2 x8".
+pub fn web_views(s: &Sample) -> String {
+    let mut names: BTreeMap<String, usize> = BTreeMap::new();
+    for p in s.procs.iter().filter(|p| p.role == "webview") {
+        let n = p.name.strip_suffix(".exe").unwrap_or(&p.name);
+        let n = n.strip_prefix("com.apple.WebKit.").unwrap_or(n);
+        *names.entry(n.to_string()).or_default() += 1;
+    }
+    if names.is_empty() {
+        return "none".into();
+    }
+    names
+        .iter()
+        .map(|(n, c)| format!("{n} x{c}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The samples 30 minutes or more apart, ending at the last, over which loop `id` passed no cycle and failed
+/// some: none when it passed one, or the run is not 30 minutes long.
+fn stalled_passes<'a>(samples: &'a [Sample], id: &str) -> Option<(&'a Sample, &'a Sample)> {
+    let with: Vec<&Sample> = samples
+        .iter()
+        .filter(|s| s.cycles.contains_key(id))
+        .collect();
+    let last = *with.last()?;
+    let from = *with
+        .iter()
+        .rev()
+        .find(|s| s.elapsed_min <= last.elapsed_min - 30.0)?;
+    let (a, b) = (from.cycles[id], last.cycles[id]);
+    (b.ok == a.ok && b.failed > a.failed).then_some((from, last))
 }
 
 /// What the samples so far say.
@@ -471,6 +518,27 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
         }
     }
 
+    // Termpaper's windows are web views: a sample of Termpaper with none of their processes is the sampler
+    // missing them (the Mac's WebKit services are not its children), and every number in it is short.
+    let blind: Vec<&Sample> = samples
+        .iter()
+        .filter(|s| !matches!(s.kind.as_str(), "crash" | "hang"))
+        .filter(|s| {
+            s.procs.iter().any(|p| p.role == "main") && !s.procs.iter().any(|p| p.role == "webview")
+        })
+        .collect();
+    if !blind.is_empty() {
+        findings.push(fail(
+            "The sampler found none of Termpaper's web view processes".into(),
+            format!(
+                "{} of {} samples have Termpaper but no web view process (at {}): its memory, CPU and counts leave them out",
+                blind.len(),
+                samples.len(),
+                blind.iter().take(5).map(|s| hm(s.elapsed_min)).collect::<Vec<_>>().join(", ")
+            ),
+        ));
+    }
+
     // The windows' loops: most cycles failing is a failure; any failing, a warning.
     for l in &info.loops {
         let ran = l.ok + l.failed;
@@ -494,7 +562,7 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
         } else if l.failed > 0 {
             findings.push(warn(
                 format!("{}: {} of {} cycles failed", l.title, l.failed, ran),
-                top,
+                top.clone(),
             ));
         }
         let elapsed = info
@@ -508,6 +576,19 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
                     "{} minutes in, {} cycles failed and none passed",
                     r1(elapsed),
                     l.failed
+                ),
+            ));
+        } else if let Some((from, to)) = stalled_passes(samples, &l.id) {
+            // None passed in the last 30 minutes, though it ran: a loop that broke late.
+            let (a, b) = (from.cycles[&l.id], to.cycles[&l.id]);
+            findings.push(fail(
+                format!("{}: no cycle passed in the last 30 minutes", l.title),
+                format!(
+                    "from {} to {} its passes stayed at {} while {} more failed: {top}",
+                    hm(from.elapsed_min),
+                    hm(to.elapsed_min),
+                    b.ok,
+                    b.failed - a.failed
                 ),
             ));
         }
@@ -649,11 +730,12 @@ fn sample_row(out: &mut String, s: &Sample, before: Option<&Sample>, loops: &[St
         .join(" ");
     let _ = writeln!(
         out,
-        "| {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+        "| {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
         hm(s.elapsed_min),
         s.kind,
         if s.quiet { "" } else { " (busy)" },
         t.count,
+        web_views(s),
         r1(t.private_mb),
         r1(t.rss_mb),
         if s.has_handles() {
@@ -681,7 +763,7 @@ fn sample_row(out: &mut String, s: &Sample, before: Option<&Sample>, loops: &[St
     );
 }
 
-const SAMPLE_HEAD: &str = "| at | sample | processes | private MB | RSS MB | handles | threads | idle CPU % | CPU % since the last | system CPU % | system MB free | log KB | cycles ok/failed |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+const SAMPLE_HEAD: &str = "| at | sample | processes | web views | private MB | RSS MB | handles | threads | idle CPU % | CPU % since the last | system CPU % | system MB free | log KB | cycles ok/failed |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
 
 /// The report: the verdict and why, the run, the findings with their evidence, the trends, a crash's or a
 /// hang's last samples, the samples by the hour, the loops and their errors, and the thresholds.
@@ -949,7 +1031,11 @@ pub fn report(info: &RunInfo, samples: &[Sample], a: &Analysis, written: &str) -
     );
     let _ = writeln!(out, "- processes: {}/h, at least {}; handles or open files: {}/h, at least {}; threads: {}/h, at least {}", th.procs_per_h, th.procs_min_growth, th.handles_per_h, th.handles_min_growth, th.threads_per_h, th.threads_min_growth);
     let _ = writeln!(out, "- CPU while idle: a median over {}% of a core, or the last three readings over it (a single spike warns)", th.idle_cpu_pct);
-    let _ = writeln!(out, "- a window's loop: over {}% of its cycles failed, with {} or more run; none passed in 30 min", th.loop_failure_rate * 100.0, th.loop_min_cycles);
+    let _ = writeln!(out, "- a window's loop: over {}% of its cycles failed, with {} or more run; or none passed in the last 30 min", th.loop_failure_rate * 100.0, th.loop_min_cycles);
+    let _ = writeln!(
+        out,
+        "- a sample of Termpaper with none of its web view processes (the sampler missing them)"
+    );
     let _ = writeln!(out, "- a crash (Termpaper's exit, or a window of the test gone) or a hang (Termpaper or a window's page not answering, or a loop making no progress) fails at once and stops the run");
     let _ = writeln!(out, "- warnings only: termpaper.log over {} MB a day, the system's memory under 10% free, a loop's pace halved", th.log_mb_per_day);
     out
@@ -1243,6 +1329,103 @@ mod tests {
             .findings
             .iter()
             .any(|f| f.severity == Severity::Warn && f.what.contains("3 of 100 cycles failed")));
+    }
+
+    #[test]
+    fn a_single_step_in_memory_is_not_steady_growth() {
+        // 12 hours flat, one step of 120 MB in a web view's process (a pool grown once), 11 hours flat.
+        let samples = run(24.0, |m, procs, _| {
+            procs[1].private_mb =
+                Some(300.0 + if m >= 12.0 * 60.0 { 120.0 } else { 0.0 } + wobble(m))
+        });
+        let a = analyse(&info("finished", 24.0), &samples);
+        assert!(a.passed, "{:?}", a.findings);
+        // A slope of 150 MB over the day (over the 5 MB/h limit) fails.
+        let leak = run(24.0, |m, procs, _| {
+            procs[1].private_mb = Some(300.0 + 150.0 * m / (24.0 * 60.0) + wobble(m))
+        });
+        assert!(fails(&analyse(&info("finished", 24.0), &leak))
+            .iter()
+            .any(|f| f.starts_with("Memory growth in msedgewebview2.exe 11")));
+    }
+
+    #[test]
+    fn a_loop_that_breaks_late_fails_though_most_of_its_cycles_passed() {
+        // Window 1 passes for 3 hours, then fails every cycle for the last 40 minutes.
+        let mut samples = run(3.0 + 40.0 / 60.0, |_, _, _| {});
+        for s in &mut samples {
+            let m = s.elapsed_min;
+            let ok = (m.min(180.0) * 2.0) as u64;
+            let failed = ((m - 180.0).max(0.0) * 2.0) as u64;
+            s.cycles.insert("selftest".into(), Cycles { ok, failed });
+        }
+        let mut i = info("finished", 3.0 + 40.0 / 60.0);
+        i.loops[0].ok = 360;
+        i.loops[0].failed = 80;
+        let f = analyse(&i, &samples);
+        assert_eq!(
+            fails(&f),
+            vec!["Window 1: the self test: no cycle passed in the last 30 minutes"],
+            "{:?}",
+            f.findings
+        );
+        // Passing again in the last half hour: a warning for the failures only.
+        samples
+            .last_mut()
+            .unwrap()
+            .cycles
+            .get_mut("selftest")
+            .unwrap()
+            .ok += 1;
+        assert!(analyse(&i, &samples).passed);
+    }
+
+    #[test]
+    fn a_sample_with_no_web_view_process_fails_and_each_sample_names_them() {
+        let mut samples = run(2.0, |_, _, _| {});
+        let text = report(
+            &info("finished", 2.0),
+            &samples,
+            &analyse(&info("finished", 2.0), &samples),
+            "now",
+        );
+        assert!(text.contains("| msedgewebview2 x2 |"), "{text}");
+        // The Mac's services missed: Termpaper, its shells, no WebContent.
+        for s in &mut samples {
+            s.procs.retain(|p| p.role != "webview");
+        }
+        let a = analyse(&info("finished", 2.0), &samples);
+        assert_eq!(
+            fails(&a),
+            vec!["The sampler found none of Termpaper's web view processes"]
+        );
+        assert!(report(&info("finished", 2.0), &samples, &a, "now").contains("| none |"));
+        let mut mac = samples[3].clone();
+        mac.procs
+            .push(proc(30, "com.apple.WebKit.WebContent", "webview", 90.0, 40));
+        mac.procs
+            .push(proc(31, "com.apple.WebKit.WebContent", "webview", 80.0, 40));
+        mac.procs
+            .push(proc(32, "com.apple.WebKit.GPU", "webview", 60.0, 40));
+        assert_eq!(web_views(&mac), "GPU x1, WebContent x2");
+    }
+
+    #[test]
+    fn busy_samples_are_shown_but_left_out_of_the_trends() {
+        // Every third sample taken mid-cycle, with window 2's tabs open: more processes and memory.
+        let mut samples = run(4.0, |_, _, _| {});
+        for (i, s) in samples.iter_mut().enumerate().skip(1) {
+            if i % 3 == 0 && s.elapsed_min > 120.0 {
+                s.quiet = false;
+                for k in 0..6 {
+                    s.procs
+                        .push(proc(200 + k, "powershell.exe", "shell", 60.0, 500));
+                }
+            }
+        }
+        let a = analyse(&info("finished", 4.0), &samples);
+        assert!(a.passed, "{:?}", a.findings);
+        assert!(report(&info("finished", 4.0), &samples, &a, "now").contains("interval (busy)"));
     }
 
     #[test]

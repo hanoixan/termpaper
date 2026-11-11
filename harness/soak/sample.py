@@ -5,13 +5,18 @@ of JSON on standard output. Built on scripts/repro/sample.py: the run is the pro
 descendants, and on macOS the WebKit services it is responsible for (WebContent, Networking, GPU:
 launchd's children, not the app's). It only reads: it stops nothing.
 
-  python3 -I harness/soak/sample.py --pid <termpaper pid> [--span 10]
+  python3 -I harness/soak/sample.py --pid <termpaper pid> [--span 10] [--harness-pid <pid>]
+
+macOS: a WebKit service is the run's when Termpaper is responsible for it, or when the harness is
+(--harness-pid: Termpaper, spawned by the harness, can inherit it as its responsible process) and it
+started after Termpaper did (the harness's own web view's services started before). Once the root has
+gone (a crash), what is left of the run is its process group, which the harness made Termpaper's own.
 
 Each process: its name, id, parent, cumulative CPU seconds, CPU over --span (percent of one core; null
 without one), resident and private memory (MB: Linux its private pages from smaps_rollup, macOS its
 footprint, as Activity Monitor's Memory), open files (fds) and threads. The system: memory (MB), CPU over
---span (percent of all cores) and the logical CPUs. Without the root process, `root` is false and the list
-is empty.
+--span (percent of all cores) and the logical CPUs. Without the root process (a crash), `root` is false
+and the list holds what is left of its process group.
 """
 import argparse
 import ctypes
@@ -28,7 +33,7 @@ MB = 1048576
 # --- Linux -------------------------------------------------------------------------------------------
 
 def linux_table():
-    """pid -> (ppid, name, cpu seconds, threads, start ticks), from /proc/<pid>/stat."""
+    """pid -> (ppid, name, cpu seconds, threads, start ticks, process group), from /proc/<pid>/stat."""
     ticks = os.sysconf('SC_CLK_TCK')
     table = {}
     for d in os.listdir('/proc'):
@@ -42,7 +47,7 @@ def linux_table():
         try:
             name = stat[stat.index('(') + 1:stat.rindex(')')]
             fields = stat.rsplit(')', 1)[1].split()
-            table[int(d)] = (int(fields[1]), name, (int(fields[11]) + int(fields[12])) / ticks, int(fields[17]), int(fields[19]))
+            table[int(d)] = (int(fields[1]), name, (int(fields[11]) + int(fields[12])) / ticks, int(fields[17]), int(fields[19]), int(fields[2]))
         except (IndexError, ValueError):
             continue
     return table
@@ -122,19 +127,21 @@ def responsible_for(pid):
 
 
 def mac_table():
-    """pid -> (ppid, name, cpu seconds, rss MB), from ps."""
-    out = subprocess.run(['ps', '-axo', 'pid=,ppid=,rss=,time=,comm='], capture_output=True, text=True).stdout
+    """pid -> (ppid, name, cpu seconds, rss MB, process group, start time), from ps."""
+    env = dict(os.environ, LC_ALL='C')
+    out = subprocess.run(['ps', '-axo', 'pid=,ppid=,pgid=,rss=,time=,lstart=,comm='], capture_output=True, text=True, env=env).stdout
     table = {}
     for line in out.splitlines():
-        parts = line.split(None, 4)
-        if len(parts) < 5:
+        parts = line.split(None, 10)
+        if len(parts) < 11:
             continue
-        pid, ppid, rss, t, comm = parts
+        pid, ppid, pgid, rss, t = parts[:5]
         secs = 0.0
         try:
             for piece in t.replace('-', ':').split(':'):
                 secs = secs * 60 + float(piece)
-            table[int(pid)] = (int(ppid), os.path.basename(comm), secs, int(rss) / 1024)
+            started = time.mktime(time.strptime(' '.join(parts[5:10]), '%a %b %d %H:%M:%S %Y'))
+            table[int(pid)] = (int(ppid), os.path.basename(parts[10]), secs, int(rss) / 1024, int(pgid), started)
         except ValueError:
             continue
     return table
@@ -218,19 +225,31 @@ def descendants(root, parents):
     return out
 
 
-def snapshot(root):
+def webkit_is_runs(pid, started, root, root_started, harness, responsible=None):
+    """macOS: whether WebKit service `pid` (started at `started`) serves the run of `root`."""
+    by = (responsible or responsible_for)(pid)
+    if by == root:
+        return True
+    return harness is not None and by == harness and root_started is not None and started > root_started
+
+
+def snapshot(root, harness=None):
     """The run's pids and each one's (ppid, name, cpu seconds, rss MB or None, private MB, fds, threads),
     and the system's busy and total CPU (all cores, seconds) where it can be read."""
     procs = {}
     if MAC:
         table = mac_table()
-        pids = descendants(root, {p: v[0] for p, v in table.items()})
         if root in table:
-            for pid, (_, name, _, _) in table.items():
-                if pid not in pids and name.startswith('com.apple.WebKit') and responsible_for(pid) == root:
+            pids = descendants(root, {p: v[0] for p, v in table.items()})
+            root_started = table[root][5]
+            for pid, (_, name, _, _, _, started) in table.items():
+                if pid not in pids and name.startswith('com.apple.WebKit') and webkit_is_runs(pid, started, root, root_started, harness):
                     pids.append(pid)
+        else:
+            # Gone: what is left of its process group.
+            pids = [p for p, v in table.items() if v[4] == root]
         for pid in pids:
-            ppid, name, cpu, rss = table[pid]
+            ppid, name, cpu, rss = table[pid][:4]
             footprint, fds, threads = mac_details(pid)
             procs[pid] = (ppid, name, cpu, rss, footprint, fds, threads)
         busy = sum(v[2] for v in table.values())
@@ -238,8 +257,9 @@ def snapshot(root):
     table = linux_table()
     # A child started before its parent is an id reused: not the run's.
     parents = {p: v[0] for p, v in table.items() if v[0] not in table or v[4] >= table[v[0]][4] or p == root}
-    for pid in descendants(root, parents):
-        ppid, name, cpu, threads, _ = table[pid]
+    pids = descendants(root, parents) if root in table else [p for p, v in table.items() if v[5] == root]
+    for pid in pids:
+        ppid, name, cpu, threads = table[pid][:4]
         rss, private = linux_memory(pid)
         procs[pid] = (ppid, name, cpu, rss, private, linux_fds(pid), threads)
     busy, total = linux_cpu_total()
@@ -251,18 +271,33 @@ def r(v):
     return None if v is None else round(v, 2)
 
 
+def check():
+    """--check: the rule for macOS's WebKit services, on made-up pids (any platform)."""
+    by = {50: 7, 51: 3, 52: 3, 53: 9}.get
+    assert webkit_is_runs(50, 100.0, 7, 90.0, 3, by)          # Termpaper is responsible
+    assert webkit_is_runs(51, 100.0, 7, 90.0, 3, by)          # the harness is, started after Termpaper
+    assert not webkit_is_runs(52, 80.0, 7, 90.0, 3, by)       # the harness's own, started before
+    assert not webkit_is_runs(53, 100.0, 7, 90.0, 3, by)      # another app's
+    assert not webkit_is_runs(51, 100.0, 7, 90.0, None, by)   # no harness named
+    print('ok')
+
+
 def main():
+    if sys.argv[1:] == ['--check']:
+        check()
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument('--pid', type=int, required=True)
     ap.add_argument('--span', type=float, default=0.0)
+    ap.add_argument('--harness-pid', type=int, default=None)
     args = ap.parse_args()
     cores = os.cpu_count() or 1
     started = time.monotonic()
-    first, busy0, total0 = snapshot(args.pid)
+    first, busy0, total0 = snapshot(args.pid, args.harness_pid)
     second = None
     if args.span > 0:
         time.sleep(args.span)
-        second, busy1, total1 = snapshot(args.pid)
+        second, busy1, total1 = snapshot(args.pid, args.harness_pid)
     elapsed = time.monotonic() - started if second is not None else 0.0
     now = second if second is not None else first
     procs = []
@@ -284,7 +319,7 @@ def main():
     total, available = mac_system() if MAC else linux_system()
     sample = {
         'sampler': 'macos' if MAC else 'linux',
-        'root': bool(procs),
+        'root': args.pid in now,
         'span': round(elapsed, 2),
         'system': {'cores': cores, 'cpuPct': system_cpu, 'memTotalMb': round(total, 1), 'memAvailableMb': round(available, 1)},
         'procs': procs,

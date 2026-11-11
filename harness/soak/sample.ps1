@@ -9,7 +9,7 @@
 # Each process: its name, id, parent, cumulative CPU seconds, CPU over -Span (percent of one core; null
 # without one), working set and private bytes (MB), handles and threads. The system: memory (MB) and CPU
 # over -Span (percent of all cores: every process's CPU time but the idle one's), and the logical CPUs.
-# Without the root process, `root` is false and the list is empty.
+# Without the root process (a crash), `root` is false and the list holds what it started that is left.
 param(
   [Parameter(Mandatory = $true)][int]$RootPid,
   [double]$Span = 0
@@ -33,9 +33,13 @@ function Run($snap) {
   }
   $root = $snap.all | Where-Object { [int]$_.ProcessId -eq $RootPid } | Select-Object -First 1
   $out = New-Object System.Collections.Generic.List[object]
-  if (-not $root) { return $out }
   $todo = New-Object System.Collections.Generic.Stack[object]
-  $todo.Push($root)
+  if ($root) {
+    $todo.Push($root)
+  } elseif ($byParent.ContainsKey($RootPid)) {
+    # Gone (a crash): what it started is still named by its id as their parent's.
+    foreach ($c in $byParent[$RootPid]) { $todo.Push($c) }
+  }
   $seen = @{}
   while ($todo.Count -gt 0) {
     $p = $todo.Pop()
@@ -97,7 +101,7 @@ if ($second -and $elapsed -gt 0 -and $cores -gt 0) {
 $os = Get-CimInstance Win32_OperatingSystem -Property TotalVisibleMemorySize, FreePhysicalMemory
 $sample = [ordered]@{
   sampler = 'windows'
-  root = ($procs.Count -gt 0)
+  root = [bool]($now.all | Where-Object { [int]$_.ProcessId -eq $RootPid })
   span = [math]::Round($elapsed, 2)
   system = [ordered]@{
     cores = $cores

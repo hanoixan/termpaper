@@ -225,12 +225,16 @@ pub fn command(dir: &Path, pid: u32, span: f64) -> Command {
         .find(|p| Path::new(p).is_file())
         .unwrap_or("python3");
         let mut c = Command::new(python);
+        // The harness too: on macOS Termpaper may have it as its responsible process, and its web views'
+        // WebKit services then the same (sample.py).
         c.arg("-I")
             .arg(dir.join("sample.py"))
             .arg("--pid")
             .arg(pid.to_string())
             .arg("--span")
-            .arg(format!("{span}"));
+            .arg(format!("{span}"))
+            .arg("--harness-pid")
+            .arg(std::process::id().to_string());
         c
     }
 }
@@ -243,6 +247,28 @@ pub fn take(dir: &Path, pid: u32, span: f64, timeout: Duration) -> Result<Raw, S
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("the sampler did not start: {e}"))?;
+    // Both pipes read while it runs, so that a full pipe never holds it up.
+    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut text);
+            }
+            String::from_utf8_lossy(&text).into_owned()
+        })
+    };
+    let out = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let err = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
     let until = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -257,11 +283,13 @@ pub fn take(dir: &Path, pid: u32, span: f64, timeout: Duration) -> Result<Raw, S
             Err(e) => return Err(e.to_string()),
         }
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = out.join().unwrap_or_default();
+    let errors = err.join().unwrap_or_default();
     parse(&text, pid).map_err(|e| {
-        let err = String::from_utf8_lossy(&out.stderr);
-        format!("{e} ({})", err.trim().chars().take(400).collect::<String>())
+        format!(
+            "{e} ({})",
+            errors.trim().chars().take(400).collect::<String>()
+        )
     })
 }
 
@@ -301,6 +329,29 @@ mod tests {
         );
         assert_eq!(sample.totals(Some("main")).private_mb, 80.0);
         assert!(parse("nothing", 7).unwrap_err().contains("no sample"));
+    }
+
+    /// sample.py's rule for the Mac's WebKit services, on made-up pids (wherever there is a python).
+    #[test]
+    fn the_macs_webkit_services_are_the_runs_by_their_responsible_process() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../soak");
+        for python in ["python3", "python"] {
+            if let Ok(out) = Command::new(python)
+                .arg("-I")
+                .arg(dir.join("sample.py"))
+                .arg("--check")
+                .output()
+            {
+                let err = String::from_utf8_lossy(&out.stderr);
+                // A rule broken fails; a python that is not one (a shortcut to a store) is passed over.
+                assert!(!err.contains("AssertionError"), "{err}");
+                if out.status.success() {
+                    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok");
+                    return;
+                }
+            }
+        }
+        eprintln!("skipped: no python");
     }
 
     /// The sampler of this platform, on this test's own process: it is read, with its memory.
