@@ -58,18 +58,50 @@ use tauri::{Emitter, Manager};
 
 pub(crate) struct LaunchArgs(pub(crate) Args);
 
-/// The first window's launch window is up: a window opened meanwhile (a second launch's) saves nothing
-/// until a choice is made in it, so it never becomes the last state in the launch window's stead.
-static LAUNCH_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The first window's launch window is up, in the window of this label: a window opened meanwhile (a
+/// second launch's) saves nothing until a choice is made in it, so it never becomes the last state in the
+/// launch window's stead. The window closed with it up ends it as a choice would (`LaunchPending::gone`).
+static LAUNCH_PENDING: std::sync::Mutex<LaunchPending> = std::sync::Mutex::new(LaunchPending(None));
+
+/// The label of the window whose launch window is up, if one is.
+struct LaunchPending(Option<String>);
+
+impl LaunchPending {
+    /// Up in window `label`, or no longer (`on` false).
+    fn set(&mut self, label: &str, on: bool) {
+        self.0 = on.then(|| label.to_string());
+    }
+
+    /// Window `label` is gone: whether its launch window was up (and is no longer).
+    fn gone(&mut self, label: &str) -> bool {
+        let was = self.0.as_deref() == Some(label);
+        if was {
+            self.0 = None;
+        }
+        was
+    }
+}
 
 /// Whether the launch window is up; `pending` sets it (the first window, as it shows it and as it closes).
 #[tauri::command]
-fn launch_pending(pending: Option<bool>) -> bool {
-    use std::sync::atomic::Ordering;
+fn launch_pending(window: tauri::Window, pending: Option<bool>) -> bool {
+    let mut launch = session::lock(&LAUNCH_PENDING);
     if let Some(on) = pending {
-        LAUNCH_PENDING.store(on, Ordering::SeqCst);
+        launch.set(window.label(), on);
     }
-    LAUNCH_PENDING.load(Ordering::SeqCst)
+    launch.0.is_some()
+}
+
+/// Window `window` is gone: if its launch window was up, the windows that wait on its choice
+/// (`launch-chosen`) are told, as the choice would have told them, and save from now on.
+fn launch_window_gone(window: &tauri::Window) {
+    if session::lock(&LAUNCH_PENDING).gone(window.label()) {
+        applog::log(&format!(
+            "launch window: window {} closed with it up; the windows waiting on it save from now on",
+            window.label()
+        ));
+        let _ = window.emit("launch-chosen", serde_json::json!({}));
+    }
 }
 
 /// Session `session_id`'s last-command token (pty.rs `HISTORY_TOKEN`), for its pane alone to check its
@@ -1642,6 +1674,7 @@ pub fn run() {
                     .state::<session::ReadyWindows>()
                     .forget(window.label());
                 crash::forget(window.label());
+                launch_window_gone(window);
                 window
                     .state::<window_files::WindowFiles>()
                     .take(window.label());
@@ -1823,6 +1856,23 @@ pub fn run() {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn the_launch_window_ends_with_its_window_and_with_no_other() {
+        let mut launch = LaunchPending(None);
+        launch.set("main", true);
+        // Another window going leaves it up.
+        assert!(!launch.gone("termpaper-2"));
+        assert_eq!(launch.0.as_deref(), Some("main"));
+        // Its own window going ends it, once.
+        assert!(launch.gone("main"));
+        assert!(launch.0.is_none());
+        assert!(!launch.gone("main"));
+        // A choice ends it too, and its window going later says nothing.
+        launch.set("main", true);
+        launch.set("main", false);
+        assert!(!launch.gone("main"));
+    }
 
     #[test]
     fn each_launchs_window_has_a_label_of_its_own() {
