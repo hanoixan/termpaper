@@ -69,8 +69,8 @@ fn hear_interrupts() {
         INTERRUPTED.store(true, Ordering::SeqCst);
     }
     unsafe {
-        libc::signal(libc::SIGINT, heard as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, heard as libc::sighandler_t);
+        libc::signal(libc::SIGINT, heard as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, heard as *const () as libc::sighandler_t);
     }
 }
 
@@ -902,7 +902,7 @@ impl Soak {
                 1
             }
         };
-        l.errors.sort_by(|a, b| b.count.cmp(&a.count));
+        l.errors.sort_by_key(|e| std::cmp::Reverse(e.count));
         let id = l.id.clone();
         drop(shared);
         // The first of a kind, then at 10, 100 and 1000: the log stays a day's size.
