@@ -1,0 +1,118 @@
+{
+  "name": "soak",
+  "title": "Load and soak",
+  "description": "Termpaper under load for hours: three windows, each running its loop as fast as it can, sampled every few minutes (reference/designs/soak-test.md). Window 1 is the main window, never closed: the self test's kinds of action, another window opened and closed among them. Window 2 builds tabs and splits and tears them down to one tab. Window 3 works in one tab whose history is never cleared.",
+  "shells": [
+    { "platforms": ["windows"], "path": "(?i)(^|\\\\)powershell\\.exe$" },
+    { "platforms": ["linux", "macos"], "path": "(^|/)bash$" }
+  ],
+  "fullscreen": [
+    { "platforms": ["windows"], "program": "C:\\Program Files\\Git\\usr\\bin\\less.exe" },
+    { "platforms": ["linux", "macos"], "program": "less" }
+  ],
+  "loops": [
+    {
+      "id": "selftest",
+      "title": "Window 1: the self test",
+      "window": "main",
+      "cycle": [
+        { "method": "soak.workload", "params": { "lines": 1500, "fullscreen": true } },
+        { "method": "tab.new", "params": { "shell": "{{shell}}" }, "expect": "\"index\":1" },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pane": 0, "pattern": "\\S", "timeoutMs": 30000 } },
+        { "method": "pane.split", "params": { "tab": 1, "pane": 0, "direction": "vertical" }, "expect": "\"panes\":2" },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pane": 1, "pattern": "\\S", "timeoutMs": 30000 } },
+        { "method": "soak.workload", "params": { "tab": 1, "pane": 1, "lines": 300 } },
+        { "method": "pane.close", "params": { "tab": 1, "pane": 1 } },
+        { "method": "tab.close", "params": { "tab": 1 }, "expect": "\"tabs\":1" },
+        { "method": "settings.set", "params": { "key": "fontSize", "value": 15 } },
+        { "method": "settings.set", "params": { "key": "paneShowsChangeTime", "value": false } },
+        { "method": "soak.wait", "params": { "ms": 300 } },
+        { "method": "settings.set", "params": { "key": "fontSize", "value": 14 } },
+        { "method": "settings.set", "params": { "key": "paneShowsChangeTime", "value": true } },
+        { "method": "ui.click", "params": { "selector": "#titlebar-settings" } },
+        { "method": "ui.waitFor", "params": { "selector": ".settings-panel-open" } },
+        { "method": "ui.click", "params": { "selector": ".settings-close" } },
+        { "method": "ui.waitFor", "params": { "selector": ".settings-panel-open", "gone": true } },
+        { "method": "soak.openWindow" },
+        { "method": "pane.waitFor", "params": { "window": "{{opened}}", "pattern": "\\S", "timeoutMs": 30000 } },
+        { "method": "pane.run", "params": { "window": "{{opened}}", "command": "echo soak-window-{{tag}}" } },
+        { "method": "pane.waitFor", "params": { "window": "{{opened}}", "pattern": "^soak-window-{{tag}}\\s*$", "timeoutMs": 30000 } },
+        { "method": "soak.closeWindow" },
+        { "method": "pane.miniSplitDrag", "params": { "tab": 0, "pane": 0 }, "optional": true },
+        { "method": "tab.select", "params": { "tab": 0 } }
+      ],
+      "recover": [
+        { "method": "soak.closeWindow" },
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "soak.closeTabsTo", "params": { "count": 1 } },
+        { "method": "tab.select", "params": { "tab": 0 } },
+        { "method": "soak.closePanesTo", "params": { "tab": 0, "count": 1 } },
+        { "method": "settings.set", "params": { "key": "fontSize", "value": 14 } },
+        { "method": "settings.set", "params": { "key": "paneShowsChangeTime", "value": true } },
+        { "method": "pane.send", "params": { "tab": 0, "pane": 0, "text": "q" } },
+        { "method": "soak.wait", "params": { "ms": 300 } },
+        { "method": "pane.send", "params": { "tab": 0, "pane": 0, "text": "\u0003" } },
+        { "method": "soak.wait", "params": { "ms": 500 } },
+        { "method": "pane.run", "params": { "tab": 0, "pane": 0, "command": "echo soak-recovered-{{tag}}" } },
+        { "method": "pane.waitFor", "params": { "tab": 0, "pane": 0, "pattern": "^soak-recovered-{{tag}}\\s*$", "timeoutMs": 30000 } }
+      ]
+    },
+    {
+      "id": "builder",
+      "title": "Window 2: tabs and splits",
+      "window": "new",
+      "cycle": [
+        { "method": "tab.new", "params": { "shell": "{{shell}}" }, "expect": "\"index\":1" },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pane": 0, "pattern": "\\S", "timeoutMs": 30000 } },
+        { "method": "pane.split", "params": { "tab": 1, "pane": 0, "direction": "vertical" }, "expect": "\"panes\":2" },
+        { "method": "pane.split", "params": { "tab": 1, "pane": 1, "direction": "horizontal" }, "expect": "\"panes\":3" },
+        { "method": "pane.waitFor", "params": { "tab": 1, "pane": 2, "pattern": "\\S", "timeoutMs": 30000 } },
+        { "method": "soak.workload", "params": { "tab": 1, "pane": 0, "lines": 200 } },
+        { "method": "soak.workload", "params": { "tab": 1, "pane": 2, "lines": 200 } },
+        { "method": "tab.new", "params": { "shell": "{{shell}}" }, "expect": "\"index\":2" },
+        { "method": "pane.waitFor", "params": { "tab": 2, "pane": 0, "pattern": "\\S", "timeoutMs": 30000 } },
+        { "method": "pane.split", "params": { "tab": 2, "pane": 0, "direction": "horizontal" }, "expect": "\"panes\":2" },
+        { "method": "pane.split", "params": { "tab": 2, "pane": 0, "direction": "vertical" }, "expect": "\"panes\":3" },
+        { "method": "pane.waitFor", "params": { "tab": 2, "pane": 1, "pattern": "\\S", "timeoutMs": 30000 } },
+        { "method": "soak.workload", "params": { "tab": 2, "pane": 1, "lines": 200 } },
+        { "method": "tab.new", "params": { "shell": "{{shell}}" }, "expect": "\"index\":3" },
+        { "method": "pane.waitFor", "params": { "tab": 3, "pane": 0, "pattern": "\\S", "timeoutMs": 30000 } },
+        { "method": "pane.split", "params": { "tab": 3, "pane": 0, "direction": "vertical" }, "expect": "\"panes\":2" },
+        { "method": "pane.waitFor", "params": { "tab": 3, "pane": 1, "pattern": "\\S", "timeoutMs": 30000 } },
+        { "method": "tab.select", "params": { "tab": 0 } },
+        { "method": "pane.split", "params": { "tab": 0, "pane": 0, "direction": "horizontal" }, "expect": "\"panes\":2" },
+        { "method": "pane.waitFor", "params": { "tab": 0, "pane": 1, "pattern": "\\S", "timeoutMs": 30000 } },
+        { "method": "pane.close", "params": { "tab": 0, "pane": 1 } },
+        { "method": "soak.closeTabsTo", "params": { "count": 1 }, "expect": "\"tabs\":1" }
+      ],
+      "recover": [
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "soak.closeTabsTo", "params": { "count": 1 } },
+        { "method": "tab.select", "params": { "tab": 0 } },
+        { "method": "soak.closePanesTo", "params": { "tab": 0, "count": 1 } },
+        { "method": "pane.send", "params": { "tab": 0, "pane": 0, "text": "\u0003" } },
+        { "method": "soak.wait", "params": { "ms": 500 } },
+        { "method": "pane.run", "params": { "tab": 0, "pane": 0, "command": "echo soak-recovered-{{tag}}" } },
+        { "method": "pane.waitFor", "params": { "tab": 0, "pane": 0, "pattern": "^soak-recovered-{{tag}}\\s*$", "timeoutMs": 30000 } }
+      ]
+    },
+    {
+      "id": "history",
+      "title": "Window 3: one tab, never cleared",
+      "window": "new",
+      "cycle": [
+        { "method": "soak.workload", "params": { "tab": 0, "pane": 0, "lines": 3000, "fullscreen": true } },
+        { "method": "pane.text", "params": { "tab": 0, "pane": 0 }, "expect": "soak-done-{{tag}} typed=typed-{{tag}}" }
+      ],
+      "recover": [
+        { "method": "ui.key", "params": { "key": "Escape" } },
+        { "method": "pane.send", "params": { "tab": 0, "pane": 0, "text": "q" } },
+        { "method": "soak.wait", "params": { "ms": 300 } },
+        { "method": "pane.send", "params": { "tab": 0, "pane": 0, "text": "\u0003" } },
+        { "method": "soak.wait", "params": { "ms": 500 } },
+        { "method": "pane.run", "params": { "tab": 0, "pane": 0, "command": "echo soak-recovered-{{tag}}" } },
+        { "method": "pane.waitFor", "params": { "tab": 0, "pane": 0, "pattern": "^soak-recovered-{{tag}}\\s*$", "timeoutMs": 30000 } }
+      ]
+    }
+  ]
+}

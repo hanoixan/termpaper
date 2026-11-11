@@ -1,0 +1,1618 @@
+//! The soak run (reference/designs/soak-test.md): Termpaper started from a scratch profile, unfocused,
+//! with three windows, each running its loop (soak.json) on a thread of its own as fast as it can; a
+//! sampler every few minutes, with the loops parked at their cycle's end so that its CPU reading is an
+//! idle one; a report at the first report's time, then at each report's, and at the end; and a watchdog
+//! that stops the run on a crash (Termpaper's exit, a window of the test gone) or a hang (Termpaper or a
+//! window's page not answering, a loop making no progress), and on an early stop (Finish in the harness's
+//! window, a STOP file in the run's folder, or SIGINT/SIGTERM on Linux and macOS). Whatever ends it, the
+//! last report says what was collected, and the harness exits with 1 when it failed.
+
+use super::analysis::{self, ErrorCount, LoopInfo, RunInfo, Thresholds};
+use super::config::{LoopPlan, SoakCommand, SoakConfig};
+use super::sample::{self, Cycles, Sample};
+use crate::checklist::{self, Platform};
+use crate::layout;
+use crate::results::{self, Results};
+use crate::runner;
+use crate::server::{Link, Sink};
+use crate::termpaper::{self, Launch, Process};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
+use tauri::Emitter;
+use termpaper_harness_protocol::Bounds;
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// How the run is timed: minutes, so a short run can be made (scripts/soak.ps1 -Minutes 6 -SampleMinutes 1).
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub config: PathBuf,
+    pub minutes: f64,
+    pub sample_min: f64,
+    pub first_report_min: f64,
+    pub report_min: f64,
+    pub warmup_min: f64,
+}
+
+/// How long a page or Termpaper may not answer before the run counts it hung.
+const HANG_AFTER: Duration = Duration::from_secs(180);
+/// How long a loop may finish no cycle (its parked time aside) before it counts as hung.
+const STALL_AFTER: Duration = Duration::from_secs(15 * 60);
+/// How long the sampler waits for every loop to park at its cycle's end.
+const PARK_WAIT: Duration = Duration::from_secs(180);
+/// How often the watchdog looks, and how long each of its questions may take.
+const WATCH_EVERY: Duration = Duration::from_secs(10);
+const PROBE_WAIT: Duration = Duration::from_secs(20);
+/// How long a window of the test may be gone (its page not ready) before it counts as lost.
+const WINDOW_GONE_AFTER: Duration = Duration::from_secs(60);
+/// How long the loops have to end, at the end, before the last sample is taken without them parked.
+const LOOPS_END_WAIT: Duration = Duration::from_secs(90);
+
+/// The finished run's exit status: 0 passed, 1 failed; -1 before it has finished (lib.rs exits with it).
+pub static EXIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// SIGINT or SIGTERM was heard (Linux, macOS): the run stops early, writing its report.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+fn hear_interrupts() {
+    extern "C" fn heard(_: libc::c_int) {
+        INTERRUPTED.store(true, Ordering::SeqCst);
+    }
+    unsafe {
+        libc::signal(libc::SIGINT, heard as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, heard as libc::sighandler_t);
+    }
+}
+
+#[cfg(not(unix))]
+fn hear_interrupts() {}
+
+/// Why the run ends.
+#[derive(Clone, Debug)]
+struct Stop {
+    /// finished, stopped, crashed, hung or failed (RunInfo's state).
+    state: &'static str,
+    reason: String,
+    at_min: f64,
+    ended: String,
+}
+
+#[derive(Default)]
+struct Ctl {
+    /// The sampler asks the loops to park at their cycle's end.
+    pause: bool,
+    parked: HashSet<String>,
+    /// The loops running.
+    running: HashSet<String>,
+    /// When each loop last finished a cycle (or was resumed).
+    progress: HashMap<String, Instant>,
+    stop: Option<Stop>,
+    /// An end asked for (its time up, Finish, the STOP file, an interrupt): the loops park at their
+    /// cycle's end for a last idle sample before they stop.
+    ending: Option<(&'static str, String)>,
+}
+
+/// A loop's counts, shared with the reports, the watchdog and the window.
+#[derive(Default, Clone)]
+struct LoopShared {
+    id: String,
+    title: String,
+    window: String,
+    ok: u64,
+    failed: u64,
+    cycle_secs: f64,
+    last_cycle_s: Option<f64>,
+    errors: Vec<ErrorCount>,
+    last_error: Option<String>,
+    /// The command it is in.
+    current: String,
+}
+
+/// What a loop's commands are filled in with.
+struct LoopRun {
+    index: usize,
+    plan: LoopPlan,
+    label: String,
+    cycle: u64,
+    /// The window its cycle opened ({{opened}}), until it closes it.
+    opened: Option<String>,
+}
+
+impl LoopRun {
+    fn tag(&self) -> String {
+        format!("{}-c{}", self.plan.id, self.cycle)
+    }
+}
+
+/// What the whole run knows of the machine (setup's findings).
+#[derive(Default, Clone)]
+struct Here {
+    shell: String,
+    fullscreen: Option<String>,
+    files: PathBuf,
+    soak_dir: PathBuf,
+}
+
+pub struct Soak {
+    opts: Options,
+    config: SoakConfig,
+    platform: Platform,
+    pub label: String,
+    stamp: String,
+    dir: PathBuf,
+    results: Arc<Mutex<Results>>,
+    link: Arc<Link>,
+    launch: Launch,
+    tiles: [Bounds; 3],
+    pub harness_bounds: Bounds,
+    keep_profile: bool,
+    given_profile: bool,
+    process: Mutex<Option<Process>>,
+    /// Set while the harness itself stops Termpaper (setup's restart, the end): no crash.
+    stopping_termpaper: Arc<AtomicBool>,
+    /// Termpaper's exit, as its watcher told it.
+    exited: Arc<Mutex<Option<String>>>,
+    ctl: Mutex<Ctl>,
+    changed: Condvar,
+    loops: Mutex<Vec<LoopShared>>,
+    samples: Mutex<Vec<Sample>>,
+    here: Mutex<Here>,
+    started: Instant,
+    started_wall: SystemTime,
+    app: Arc<OnceLock<tauri::AppHandle>>,
+    /// The last report's verdict and findings, for the window.
+    last_report: Mutex<Option<Value>>,
+    phase: Mutex<String>,
+    finished: Mutex<bool>,
+    /// Termpaper's log lines heard (they are in termpaper.log, not in log.jsonl).
+    log_lines: Arc<AtomicU64>,
+}
+
+/// A loop's error kind: its text with the numbers (cycles, ids, times) made one.
+fn kind_of(error: &str) -> String {
+    // What the screen showed is the instance's, not the kind's.
+    let error = error.split("; the screen ends:").next().unwrap_or(error);
+    let mut out = String::new();
+    let mut in_number = false;
+    for c in error.chars() {
+        if c.is_ascii_digit() {
+            if !in_number {
+                out.push('#');
+            }
+            in_number = true;
+        } else {
+            in_number = false;
+            out.push(c);
+        }
+    }
+    out.chars().take(240).collect()
+}
+
+/// Whether `method` is answered by a window's page (which `window` names).
+fn page_method(method: &str) -> bool {
+    ["ui.", "pane.", "tab.", "settings."]
+        .iter()
+        .any(|p| method.starts_with(p))
+        || matches!(method, "titlebar.metrics" | "window.new" | "app.shells")
+}
+
+impl Soak {
+    pub fn new(
+        opts: Options,
+        args: &crate::Args,
+        termpaper_program: &Path,
+        app: Arc<OnceLock<tauri::AppHandle>>,
+        area: Option<(f64, f64, f64, f64)>,
+    ) -> Result<Arc<Soak>, String> {
+        let config = SoakConfig::load(&opts.config)?;
+        let platform = Platform::here();
+        let label = crate::platform_label(args.platform.as_deref(), &platform);
+        let stamp = results::stamp(SystemTime::now());
+        let dir = args.results.join(&label).join(&config.name).join(&stamp);
+        let results = Arc::new(Mutex::new(Results::create(&dir)?));
+        let log_lines = Arc::new(AtomicU64::new(0));
+        let sink: Sink = {
+            let results = results.clone();
+            let app = app.clone();
+            let lines = log_lines.clone();
+            Arc::new(move |kind: &str, fields: Value| {
+                // Termpaper's log lines are in its termpaper.log (copied at the end): over a day they are
+                // counted here, not kept twice.
+                if kind == "termpaper.log" {
+                    lines.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    lock(&results).event(kind, fields.clone());
+                }
+                if let Some(app) = app.get() {
+                    let _ = app.emit("harness-event", json!({ "type": kind, "fields": fields }));
+                }
+            })
+        };
+        let link = Link::listen(
+            sink,
+            json!({ "check": config.name, "run": dir.to_string_lossy() }),
+        )?;
+        let (harness_bounds, tiles) =
+            layout::soak_tiles(area.unwrap_or((0.0, 0.0, 1920.0, 1040.0)));
+        let profile = args.profile.clone().unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("termpaper-harness-{}-{label}-{stamp}", config.name))
+        });
+        let launch = Launch {
+            program: std::path::absolute(termpaper_program)
+                .unwrap_or_else(|_| termpaper_program.to_path_buf()),
+            profile: std::path::absolute(&profile).unwrap_or(profile),
+            url: link.url.clone(),
+            token: link.token.clone(),
+            bounds: tiles[0],
+            // A soak has no one at it: nothing of it takes the focus.
+            unfocused: true,
+            output: Some(dir.join("termpaper-output.txt")),
+        };
+        let loops = config
+            .loops
+            .iter()
+            .map(|l| LoopShared {
+                id: l.id.clone(),
+                title: l.title.clone(),
+                ..LoopShared::default()
+            })
+            .collect();
+        let soak = Arc::new(Soak {
+            opts,
+            config,
+            platform,
+            label,
+            stamp,
+            dir,
+            results,
+            link,
+            launch,
+            tiles,
+            harness_bounds,
+            keep_profile: args.keep_profile,
+            given_profile: args.profile.is_some(),
+            process: Mutex::new(None),
+            stopping_termpaper: Arc::new(AtomicBool::new(false)),
+            exited: Arc::new(Mutex::new(None)),
+            ctl: Mutex::new(Ctl::default()),
+            changed: Condvar::new(),
+            loops: Mutex::new(loops),
+            samples: Mutex::new(Vec::new()),
+            here: Mutex::new(Here::default()),
+            started: Instant::now(),
+            started_wall: SystemTime::now(),
+            app,
+            last_report: Mutex::new(None),
+            phase: Mutex::new("setup".into()),
+            finished: Mutex::new(false),
+            log_lines,
+        });
+        soak.event(
+            "run.start",
+            json!({
+                "soak": soak.config.name, "soakFile": soak.opts.config.to_string_lossy(), "title": soak.config.title,
+                "platform": soak.label, "os": soak.platform.os, "wsl": soak.platform.wsl,
+                "harness": env!("CARGO_PKG_VERSION"), "minutes": soak.opts.minutes, "sampleMinutes": soak.opts.sample_min,
+                "firstReportMinutes": soak.opts.first_report_min, "reportMinutes": soak.opts.report_min,
+                "warmupMinutes": soak.opts.warmup_min,
+            }),
+        );
+        Ok(soak)
+    }
+
+    fn event(&self, kind: &str, fields: Value) {
+        lock(&self.results).event(kind, fields);
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn title(&self) -> &str {
+        &self.config.title
+    }
+
+    fn minutes(&self) -> f64 {
+        self.started.elapsed().as_secs_f64() / 60.0
+    }
+
+    /// Starts the run on a thread of its own.
+    pub fn start(self: &Arc<Self>) {
+        hear_interrupts();
+        let soak = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("soak".into())
+            .spawn(move || soak.run());
+    }
+
+    // --- Stopping ------------------------------------------------------------------------------------
+
+    /// Ends the run for `reason`, unless something has already: the first reason is the one kept.
+    fn stop(&self, state: &'static str, reason: impl Into<String>) {
+        let mut ctl = lock(&self.ctl);
+        if ctl.stop.is_none() {
+            let reason = reason.into();
+            let at_min = self.minutes();
+            self.event(
+                "soak.stop",
+                json!({ "state": state, "reason": reason, "atMin": at_min }),
+            );
+            ctl.stop = Some(Stop {
+                state,
+                reason,
+                at_min,
+                ended: results::timestamp(SystemTime::now()),
+            });
+        }
+        drop(ctl);
+        self.changed.notify_all();
+    }
+
+    fn stopping(&self) -> bool {
+        lock(&self.ctl).stop.is_some()
+    }
+
+    /// Finish in the harness's window: the run stops early, writing its report.
+    pub fn stop_early(&self, why: &str) {
+        self.request_end("stopped", why);
+    }
+
+    /// Asks the run to end once its loops have parked for a last sample.
+    fn request_end(&self, state: &'static str, reason: impl Into<String>) {
+        let mut ctl = lock(&self.ctl);
+        if ctl.ending.is_none() {
+            ctl.ending = Some((state, reason.into()));
+        }
+        drop(ctl);
+        self.changed.notify_all();
+    }
+
+    /// The sampler's wait: up to `d`, or less if the run stops or an end is asked for; whether so.
+    fn wait_turn(&self, d: Duration) -> bool {
+        let until = Instant::now() + d;
+        let mut ctl = lock(&self.ctl);
+        while ctl.stop.is_none() && ctl.ending.is_none() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            ctl = self
+                .changed
+                .wait_timeout(ctl, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        ctl.stop.is_some() || ctl.ending.is_some()
+    }
+
+    /// Waits up to `d`, or less if the run stops; whether it is stopping.
+    fn sleep(&self, d: Duration) -> bool {
+        let until = Instant::now() + d;
+        let mut ctl = lock(&self.ctl);
+        while ctl.stop.is_none() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            ctl = self
+                .changed
+                .wait_timeout(ctl, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        ctl.stop.is_some()
+    }
+
+    // --- Termpaper -----------------------------------------------------------------------------------
+
+    fn start_termpaper(&self) -> Result<u32, String> {
+        self.link.reset();
+        let results = self.results.clone();
+        let exited = self.exited.clone();
+        let ours = self.stopping_termpaper.clone();
+        let started = Instant::now();
+        let process = Process::start(&self.launch, move |code, signal| {
+            let fields = json!({ "code": code, "signal": signal });
+            lock(&results).event("termpaper.exited", fields);
+            if !ours.load(Ordering::SeqCst) {
+                *lock(&exited) = Some(format!(
+                    "Termpaper exited by itself ({}) {} min after its start",
+                    match (code, signal) {
+                        (_, Some(s)) => format!("signal {s}"),
+                        (Some(c), _) => format!("code {c}"),
+                        _ => "no status".into(),
+                    },
+                    (started.elapsed().as_secs_f64() / 60.0).round()
+                ));
+            }
+        })?;
+        let pid = process.pid;
+        let mut started_event = self.launch.describe();
+        started_event["pid"] = json!(pid);
+        self.event("termpaper.start", started_event);
+        *lock(&self.process) = Some(process);
+        Ok(pid)
+    }
+
+    fn stop_termpaper(&self) {
+        self.stopping_termpaper.store(true, Ordering::SeqCst);
+        let Some(process) = lock(&self.process).take() else {
+            return;
+        };
+        if process.running() {
+            let asked = self
+                .link
+                .request("app.quit", json!({}), Duration::from_secs(5));
+            let quit = process.wait(Duration::from_secs(15));
+            if !quit {
+                process.kill();
+                process.wait(Duration::from_secs(5));
+            }
+            let settled = process.settle(Duration::from_secs(10));
+            if !settled {
+                process.kill();
+            }
+            self.event("termpaper.stop", json!({ "asked": asked.is_ok(), "quit": quit, "settled": settled, "pid": process.pid }));
+        }
+    }
+
+    fn pid(&self) -> Option<u32> {
+        lock(&self.process)
+            .as_ref()
+            .filter(|p| p.running())
+            .map(|p| p.pid)
+    }
+
+    fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        self.link
+            .request(method, params, timeout)
+            .map_err(|e| e.message)
+    }
+
+    /// A new window from `from`'s page in the run's shell: its label, once its page listens.
+    fn open_window(&self, from: &str) -> Result<String, String> {
+        // The loops' own windows are never the new one, should one of their pages say it is ready again.
+        let mut before: HashSet<String> = self.link.ready().into_iter().collect();
+        before.extend(lock(&self.loops).iter().map(|l| l.window.clone()));
+        let shell = lock(&self.here).shell.clone();
+        self.call(
+            "window.new",
+            json!({ "window": from, "shell": shell }),
+            Duration::from_secs(30),
+        )?;
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(label) = self.link.ready().into_iter().find(|l| !before.contains(l)) {
+                return Ok(label);
+            }
+            if Instant::now() >= until {
+                return Err("no new window's page was ready in 60 s".into());
+            }
+            if self.sleep(Duration::from_millis(100)) {
+                return Err("stopping".into());
+            }
+        }
+    }
+
+    // --- The run -------------------------------------------------------------------------------------
+
+    fn set_phase(&self, phase: &str) {
+        *lock(&self.phase) = phase.into();
+        self.status();
+    }
+
+    fn run(self: Arc<Self>) {
+        let labels = match self.setup() {
+            Ok(labels) => labels,
+            Err(e) => {
+                self.event("soak.setup.failed", json!({ "error": e }));
+                self.stop("failed", e);
+                self.end(false);
+                return;
+            }
+        };
+        self.set_phase("baseline");
+        self.take_sample("baseline", true);
+        self.set_phase("running");
+        for (i, label) in labels.into_iter().enumerate() {
+            let soak = self.clone();
+            lock(&self.ctl)
+                .running
+                .insert(self.config.loops[i].id.clone());
+            lock(&self.ctl)
+                .progress
+                .insert(self.config.loops[i].id.clone(), Instant::now());
+            let _ = std::thread::Builder::new()
+                .name(format!("soak-{}", self.config.loops[i].id))
+                .spawn(move || soak.run_loop(i, label));
+        }
+        {
+            let soak = self.clone();
+            let _ = std::thread::Builder::new()
+                .name("soak-watch".into())
+                .spawn(move || soak.watch());
+        }
+        let every = Duration::from_secs_f64(self.opts.sample_min * 60.0);
+        let end = self.started + Duration::from_secs_f64(self.opts.minutes * 60.0);
+        let mut next_sample = Instant::now() + every;
+        let mut next_report =
+            self.started + Duration::from_secs_f64(self.opts.first_report_min * 60.0);
+        loop {
+            let wake = next_sample.min(end);
+            if self.wait_turn(wake.saturating_duration_since(Instant::now())) {
+                break;
+            }
+            if Instant::now() >= end {
+                self.request_end("finished", format!("its {} min were up", self.opts.minutes));
+                break;
+            }
+            self.take_sample("interval", true);
+            next_sample += every;
+            if next_sample < Instant::now() {
+                next_sample = Instant::now() + every;
+            }
+            if Instant::now() >= next_report && !self.stopping() {
+                self.write_report();
+                next_report += Duration::from_secs_f64(self.opts.report_min * 60.0);
+            }
+        }
+        // An end asked for: the loops park at their cycle's end for the last sample, idle and in the
+        // same state as every other, then stop.
+        let ending = lock(&self.ctl).ending.clone();
+        let mut sampled = false;
+        if let Some((state, reason)) = ending {
+            if !self.stopping() {
+                self.set_phase("ending: parking the loops for the last sample");
+                sampled = self.take_sample("final", true).is_some();
+                self.stop(state, reason);
+            }
+        }
+        self.end(sampled);
+    }
+
+    /// The end, whatever made it: the evidence or a last sample, the last report, Termpaper stopped, the
+    /// harness gone with 0 (passed) or 1.
+    fn end(&self, sampled: bool) {
+        self.set_phase("stopping");
+        let stop = lock(&self.ctl).stop.clone();
+        let state = stop.as_ref().map_or("stopped", |s| s.state);
+        match state {
+            // Termpaper's processes as they are now, beside the last sample (a hang's are still there).
+            "crashed" | "hung" => {
+                self.take_sample(if state == "crashed" { "crash" } else { "hang" }, false);
+            }
+            "failed" => {}
+            _ => {
+                // The loops end at their next command; then the last sample, idle.
+                let until = Instant::now() + LOOPS_END_WAIT;
+                let mut ctl = lock(&self.ctl);
+                while !ctl.running.is_empty() && Instant::now() < until {
+                    ctl = self
+                        .changed
+                        .wait_timeout(ctl, Duration::from_millis(500))
+                        .unwrap_or_else(|p| p.into_inner())
+                        .0;
+                }
+                let ended = ctl.running.is_empty();
+                drop(ctl);
+                if self.pid().is_some() && !sampled {
+                    self.take_sample("final", ended);
+                }
+            }
+        }
+        let passed = self.finish();
+        self.set_phase("done");
+        if let Some(app) = self.app.get() {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                // A moment for the window to show where the report is.
+                std::thread::sleep(Duration::from_secs(3));
+                app.exit(if passed { 0 } else { 1 });
+            });
+        }
+    }
+
+    /// The last report, Termpaper stopped, its log copied, the profile removed (kept after a crash or a
+    /// hang, as evidence): once. Whether the run passed.
+    pub fn finish(&self) -> bool {
+        let mut finished = lock(&self.finished);
+        if *finished {
+            return lock(&self.last_report)
+                .as_ref()
+                .is_some_and(|r| r["passed"] == json!(true));
+        }
+        *finished = true;
+        if !self.stopping() {
+            self.stop("stopped", "the harness was closed");
+        }
+        let passed = self.write_report();
+        self.stop_termpaper();
+        let log = termpaper::log_of(&self.launch.profile);
+        let copied = lock(&self.results).copy(&log, "termpaper.log");
+        let state = lock(&self.ctl).stop.as_ref().map_or("stopped", |s| s.state);
+        let profile = if matches!(state, "crashed" | "hung") {
+            format!("kept as evidence: {}", self.launch.profile.display())
+        } else {
+            self.remove_profile()
+        };
+        self.event("run.end", json!({ "termpaperLog": copied.err(), "profile": profile, "passed": passed, "logLines": self.log_lines.load(Ordering::Relaxed) }));
+        EXIT.store(if passed { 0 } else { 1 }, Ordering::SeqCst);
+        passed
+    }
+
+    fn remove_profile(&self) -> String {
+        let profile = &self.launch.profile;
+        if self.given_profile || self.keep_profile {
+            return format!("kept: {}", profile.display());
+        }
+        let ours = profile.parent() == Some(std::env::temp_dir().as_path())
+            && profile
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("termpaper-harness-"));
+        let holds = std::fs::read_dir(profile).is_ok_and(|mut d| d.next().is_some());
+        if !ours || !profile.is_absolute() || !holds {
+            return format!(
+                "kept (not the harness's own, or empty): {}",
+                profile.display()
+            );
+        }
+        for _ in 0..20 {
+            if std::fs::remove_dir_all(profile).is_ok() || !profile.exists() {
+                return format!("removed: {}", profile.display());
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        format!("not removed (in use): {}", profile.display())
+    }
+
+    /// Termpaper from a scratch profile in the run's shell, with no launch window, and the windows the
+    /// loops run in: their labels, in the loops' order.
+    fn setup(&self) -> Result<Vec<String>, String> {
+        let soak_dir = std::path::absolute(&self.opts.config)
+            .map_err(|e| e.to_string())?
+            .parent()
+            .ok_or("the soak plan has no folder")?
+            .to_path_buf();
+        let files = self.launch.profile.join("soak-files");
+        std::fs::create_dir_all(&files).map_err(|e| format!("{}: {e}", files.display()))?;
+        for path in [&soak_dir, &files] {
+            if path.to_string_lossy().contains('\'') {
+                return Err(format!(
+                    "{}: a path with ' in it cannot be given to the shell",
+                    path.display()
+                ));
+            }
+        }
+        self.start_termpaper()?;
+        if !self.link.wait_ready("main", runner::READY_WAIT) {
+            return Err("Termpaper's main window's page was not ready in 60 s".into());
+        }
+        // The shell: the first the plan names here that Termpaper lists.
+        let shells = self.call("app.shells", json!({}), runner::COMMAND_WAIT)?;
+        let listed: Vec<String> = shells
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["path"].as_str().map(str::to_string))
+            .collect();
+        let shell = SoakConfig::choices(&self.config.shells, &self.platform)
+            .filter_map(|c| regex::Regex::new(c.path.as_deref()?).ok())
+            .find_map(|re| listed.iter().find(|p| re.is_match(p)).cloned())
+            .ok_or_else(|| {
+                format!(
+                    "none of the shells listed is the plan's for {}: {listed:?}",
+                    self.label
+                )
+            })?;
+        self.call(
+            "settings.set",
+            json!({ "key": "showLaunchWindow", "value": false }),
+            runner::COMMAND_WAIT,
+        )?;
+        self.call(
+            "settings.set",
+            json!({ "key": "defaultShell", "value": shell }),
+            runner::COMMAND_WAIT,
+        )?;
+        // Started again so that it opens straight in that shell, without its launch window.
+        self.stop_termpaper();
+        std::thread::sleep(Duration::from_secs(2));
+        self.stopping_termpaper.store(false, Ordering::SeqCst);
+        self.start_termpaper()?;
+        if !self.link.wait_ready("main", runner::READY_WAIT) {
+            return Err(
+                "Termpaper's main window's page was not ready in 60 s, at its second start".into(),
+            );
+        }
+        self.call(
+            "pane.waitFor",
+            json!({ "pattern": "\\S", "timeoutMs": 30000 }),
+            Duration::from_secs(45),
+        )?;
+        let fullscreen = SoakConfig::choices(&self.config.fullscreen, &self.platform)
+            .filter_map(|c| c.program.clone())
+            .find_map(|program| {
+                self.call(
+                    "app.which",
+                    json!({ "program": program }),
+                    runner::COMMAND_WAIT,
+                )
+                .ok()
+                .and_then(|v| v["path"].as_str().map(str::to_string))
+            });
+        *lock(&self.here) = Here {
+            shell: shell.clone(),
+            fullscreen: fullscreen.clone(),
+            files,
+            soak_dir,
+        };
+        self.event(
+            "soak.setup",
+            json!({ "shell": shell, "fullscreen": fullscreen }),
+        );
+        let mut labels = Vec::new();
+        let mut tile = 1;
+        for plan in &self.config.loops {
+            if plan.window == "main" {
+                labels.push("main".to_string());
+                continue;
+            }
+            let label = self.open_window("main")?;
+            self.call(
+                "pane.waitFor",
+                json!({ "window": label, "pattern": "\\S", "timeoutMs": 30000 }),
+                Duration::from_secs(45),
+            )?;
+            // Beside the main one where the platform places windows (not on Wayland without KWin).
+            if let Some(b) = self.tiles.get(tile) {
+                let placed = self.call(
+                    "window.move",
+                    json!({ "window": label, "x": b.x, "y": b.y, "width": b.width, "height": b.height }),
+                    runner::COMMAND_WAIT,
+                );
+                if let Err(e) = placed {
+                    self.event("soak.place", json!({ "window": label, "error": e }));
+                }
+            }
+            tile += 1;
+            labels.push(label);
+        }
+        let mut shared = lock(&self.loops);
+        for (l, label) in shared.iter_mut().zip(&labels) {
+            l.window = label.clone();
+        }
+        Ok(labels)
+    }
+
+    // --- The loops -----------------------------------------------------------------------------------
+
+    /// A loop's cycle end: parked while the sampler asks; whether the loop goes on.
+    fn park(&self, id: &str) -> bool {
+        let mut ctl = lock(&self.ctl);
+        ctl.progress.insert(id.to_string(), Instant::now());
+        if ctl.pause && ctl.stop.is_none() {
+            ctl.parked.insert(id.to_string());
+            self.changed.notify_all();
+            while ctl.pause && ctl.stop.is_none() {
+                ctl = self.changed.wait(ctl).unwrap_or_else(|p| p.into_inner());
+            }
+            ctl.parked.remove(id);
+            ctl.progress.insert(id.to_string(), Instant::now());
+        }
+        ctl.stop.is_none()
+    }
+
+    fn run_loop(&self, index: usize, label: String) {
+        let plan = self.config.loops[index].clone();
+        let id = plan.id.clone();
+        let mut lp = LoopRun {
+            index,
+            plan,
+            label,
+            cycle: 0,
+            opened: None,
+        };
+        let setup = lp.plan.setup.clone();
+        let set_up = setup.iter().try_for_each(|c| {
+            self.exec(&mut lp, c)
+                .map(|_| ())
+                .map_err(|e| format!("setup: {}: {e}", c.method))
+        });
+        if let Err(e) = set_up {
+            if !self.stopping() {
+                self.note_error(index, &e);
+            }
+        }
+        while self.park(&id) {
+            lp.cycle += 1;
+            let started = Instant::now();
+            let outcome = self.cycle(&mut lp);
+            let secs = started.elapsed().as_secs_f64();
+            if self.stopping() && outcome.is_err() {
+                // Cut short by the end, not failed.
+                break;
+            }
+            {
+                let mut shared = lock(&self.loops);
+                let l = &mut shared[index];
+                l.last_cycle_s = Some(secs);
+                l.cycle_secs += secs;
+                match &outcome {
+                    Ok(()) => l.ok += 1,
+                    Err(_) => l.failed += 1,
+                }
+            }
+            if let Err(e) = outcome {
+                self.note_error(index, &e);
+                for c in lp.plan.recover.clone() {
+                    if self.stopping() {
+                        break;
+                    }
+                    if let Err(e) = self.exec(&mut lp, &c) {
+                        // What failed while recovering is counted once a kind, apart.
+                        self.note_error(index, &format!("recovering: {}: {e}", c.method));
+                    }
+                }
+            }
+        }
+        lock(&self.ctl).running.remove(&id);
+        self.changed.notify_all();
+    }
+
+    fn note_error(&self, index: usize, error: &str) {
+        let minute = self.minutes();
+        let kind = kind_of(error);
+        let mut shared = lock(&self.loops);
+        let l = &mut shared[index];
+        l.last_error = Some(error.chars().take(400).collect());
+        let count = match l.errors.iter_mut().find(|e| e.message == kind) {
+            Some(e) => {
+                e.count += 1;
+                e.last_min = minute;
+                e.count
+            }
+            None => {
+                l.errors.push(ErrorCount {
+                    message: kind,
+                    count: 1,
+                    first_min: minute,
+                    last_min: minute,
+                });
+                1
+            }
+        };
+        l.errors.sort_by(|a, b| b.count.cmp(&a.count));
+        let id = l.id.clone();
+        drop(shared);
+        // The first of a kind, then at 10, 100 and 1000: the log stays a day's size.
+        if matches!(count, 1 | 10 | 100 | 1000) {
+            self.event(
+                "soak.error",
+                json!({ "loop": id, "count": count, "error": error }),
+            );
+        }
+    }
+
+    fn cycle(&self, lp: &mut LoopRun) -> Result<(), String> {
+        for c in lp.plan.cycle.clone() {
+            if self.stopping() {
+                return Err("stopping".into());
+            }
+            lock(&self.loops)[lp.index].current = c.method.clone();
+            match self.exec(lp, &c) {
+                Ok(_) => {}
+                Err(e) if c.optional => {
+                    self.note_error(lp.index, &format!("{} (optional): {e}", c.method))
+                }
+                Err(e) => return Err(format!("{}: {e}", c.method)),
+            }
+        }
+        Ok(())
+    }
+
+    fn vars(&self, lp: &LoopRun) -> Vec<(&'static str, String)> {
+        let here = lock(&self.here);
+        let mut vars = vec![
+            ("window", lp.label.clone()),
+            ("loop", lp.plan.id.clone()),
+            ("cycle", lp.cycle.to_string()),
+            ("tag", lp.tag()),
+            ("shell", here.shell.clone()),
+            ("run", self.stamp.clone()),
+            ("platform", self.label.clone()),
+            ("os", self.platform.os.clone()),
+        ];
+        if let Some(opened) = &lp.opened {
+            vars.push(("opened", opened.clone()));
+        }
+        vars
+    }
+
+    /// One command of a loop: Termpaper's (a page's in the loop's window, unless it names another) or the
+    /// soak's own; its result, checked against its `expect`.
+    fn exec(&self, lp: &mut LoopRun, c: &SoakCommand) -> Result<Value, String> {
+        if !c.applies(&self.platform) {
+            return Ok(Value::Null);
+        }
+        if c.when.as_deref() == Some("fullscreen") && lock(&self.here).fullscreen.is_none() {
+            return Ok(Value::Null);
+        }
+        let vars = self.vars(lp);
+        let mut params = checklist::interpolate(&c.params, &vars);
+        let text = params.to_string();
+        if let Some(at) = text.find("{{") {
+            return Err(format!(
+                "{} has no value here",
+                &text[at..text[at..].find("}}").map_or(text.len(), |e| at + e + 2)]
+            ));
+        }
+        if (page_method(&c.method) || c.method.starts_with("soak."))
+            && params.get("window").is_none()
+        {
+            params["window"] = json!(lp.label);
+        }
+        let result = if c.method.starts_with("soak.") {
+            self.soak_method(lp, &c.method, &params)?
+        } else {
+            let own = params["timeoutMs"].as_u64().map(Duration::from_millis);
+            let timeout = c
+                .timeout_ms
+                .map(Duration::from_millis)
+                .unwrap_or_else(|| own.map_or(runner::COMMAND_WAIT, |w| w + runner::COMMAND_GRACE));
+            self.call(&c.method, params, timeout)?
+        };
+        if let Some(expect) = &c.expect {
+            let pattern = checklist::interpolate_text(expect, &vars);
+            let matched =
+                regex::Regex::new(&pattern).is_ok_and(|re| re.is_match(&runner::text_of(&result)));
+            if !matched {
+                let shown: String = runner::text_of(&result).chars().take(300).collect();
+                return Err(format!("the result does not match /{pattern}/: {shown}"));
+            }
+        }
+        Ok(result)
+    }
+
+    /// A pane's address in `params`: its window, and its tab and pane where given.
+    fn pane_of(params: &Value) -> Value {
+        let mut at = json!({ "window": params["window"] });
+        for key in ["tab", "pane"] {
+            if !params[key].is_null() {
+                at[key] = params[key].clone();
+            }
+        }
+        at
+    }
+
+    fn page(&self, at: &Value, method: &str, extra: Value) -> Result<Value, String> {
+        let mut params = at.clone();
+        if let (Some(p), Value::Object(more)) = (params.as_object_mut(), extra) {
+            p.extend(more);
+        }
+        let own = params["timeoutMs"].as_u64().map(Duration::from_millis);
+        self.call(
+            method,
+            params,
+            own.map_or(runner::COMMAND_WAIT, |w| w + runner::COMMAND_GRACE),
+        )
+        .map_err(|e| format!("{method}: {e}"))
+    }
+
+    fn type_text(&self, at: &Value, text: &str) -> Result<(), String> {
+        for ch in text.chars() {
+            self.page(at, "pane.send", json!({ "text": ch.to_string() }))?;
+        }
+        Ok(())
+    }
+
+    fn soak_method(&self, lp: &mut LoopRun, method: &str, params: &Value) -> Result<Value, String> {
+        let window = params["window"].as_str().unwrap_or("main").to_string();
+        match method {
+            "soak.wait" => {
+                self.sleep(Duration::from_millis(params["ms"].as_u64().unwrap_or(1000)));
+                Ok(Value::Null)
+            }
+            "soak.type" => {
+                let text = params["text"].as_str().ok_or("text is not a string")?;
+                self.type_text(&Self::pane_of(params), text)?;
+                Ok(json!({ "typed": text.chars().count() }))
+            }
+            "soak.openWindow" => {
+                let label = self.open_window(&window)?;
+                lp.opened = Some(label.clone());
+                Ok(json!({ "label": label }))
+            }
+            "soak.closeWindow" => {
+                let Some(label) = lp.opened.take() else {
+                    return Ok(Value::Null);
+                };
+                self.call(
+                    "window.close",
+                    json!({ "window": label }),
+                    runner::COMMAND_WAIT,
+                )?;
+                let until = Instant::now() + Duration::from_secs(30);
+                while self.link.ready().contains(&label) {
+                    if Instant::now() >= until {
+                        return Err(format!(
+                            "window {label} was not gone 30 s after it was closed"
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Ok(json!({ "closed": label }))
+            }
+            "soak.closeTabsTo" => {
+                let count = params["count"].as_u64().unwrap_or(1) as usize;
+                for _ in 0..32 {
+                    let state = self.page(&json!({ "window": window }), "ui.state", json!({}))?;
+                    let tabs = state["tabs"].as_array().map_or(0, Vec::len);
+                    if tabs <= count.max(1) {
+                        return Ok(json!({ "tabs": tabs }));
+                    }
+                    self.page(
+                        &json!({ "window": window }),
+                        "tab.close",
+                        json!({ "tab": tabs - 1 }),
+                    )?;
+                }
+                Err("the tabs did not close".into())
+            }
+            "soak.closePanesTo" => {
+                let count = params["count"].as_u64().unwrap_or(1) as usize;
+                let tab = params["tab"].as_u64().unwrap_or(0) as usize;
+                for _ in 0..32 {
+                    let state = self.page(&json!({ "window": window }), "ui.state", json!({}))?;
+                    let panes = state["tabs"][tab]["panes"].as_array().map_or(0, Vec::len);
+                    if panes <= count.max(1) {
+                        return Ok(json!({ "panes": panes }));
+                    }
+                    self.page(
+                        &json!({ "window": window }),
+                        "pane.close",
+                        json!({ "tab": tab, "pane": panes - 1 }),
+                    )?;
+                }
+                Err("the panes did not close".into())
+            }
+            "soak.workload" => self.workload(lp, params),
+            other => Err(format!("no method {other}")),
+        }
+    }
+
+    /// The workload in a pane (harness/soak/workload.*): its lines, its question answered by typing,
+    /// then the full-screen program on the file it wrote, paged to its end and quit, where there is one.
+    fn workload(&self, lp: &LoopRun, params: &Value) -> Result<Value, String> {
+        let at = Self::pane_of(params);
+        let lines = params["lines"].as_u64().unwrap_or(1000);
+        let tag = lp.tag();
+        let here = lock(&self.here).clone();
+        let windows = self.platform.os == "windows";
+        let sep = if windows { '\\' } else { '/' };
+        let file = format!("{}{sep}soak-{}.txt", here.files.display(), lp.plan.id);
+        let script = here.soak_dir.join(if windows {
+            "workload.ps1"
+        } else {
+            "workload.sh"
+        });
+        let command = if windows {
+            format!("powershell -NoProfile -ExecutionPolicy Bypass -File '{}' -Tag {tag} -Lines {lines} -File '{file}'", script.display())
+        } else {
+            format!("bash '{}' {tag} {lines} '{file}'", script.display())
+        };
+        // A wait that fails says what the pane ended with (its last rows, with the screen's).
+        let wait = |pattern: String, ms: u64| {
+            self.page(
+                &at,
+                "pane.waitFor",
+                json!({ "pattern": pattern, "timeoutMs": ms }),
+            )
+            .map_err(|e| {
+                let screen = self
+                    .page(&at, "pane.text", json!({ "screen": true }))
+                    .ok()
+                    .and_then(|v| v["rows"].as_array().cloned())
+                    .unwrap_or_default();
+                let rows: Vec<String> = screen
+                    .iter()
+                    .filter_map(|r| r.as_str())
+                    .filter(|r| !r.trim().is_empty())
+                    .map(|r| r.chars().take(80).collect())
+                    .collect();
+                let tail = rows[rows.len().saturating_sub(3)..].join(" | ");
+                format!("{e}; the screen ends: {tail}")
+            })
+        };
+        self.page(&at, "pane.run", json!({ "command": command }))?;
+        wait(format!("soak-type-{tag}"), 60_000 + lines * 40)?;
+        self.type_text(&at, &format!("typed-{tag}\r"))?;
+        wait(format!("^soak-done-{tag} typed=typed-{tag}\\s*$"), 30_000)?;
+        let mut paged = false;
+        if params["fullscreen"] == json!(true) {
+            if let Some(program) = &here.fullscreen {
+                let open = if windows {
+                    format!("$env:TERM='xterm-256color'; & '{program}' '{file}'")
+                } else {
+                    format!("'{program}' '{file}'")
+                };
+                self.page(&at, "pane.run", json!({ "command": open }))?;
+                wait(format!("^soak-file-{tag} line 1 "), 30_000)?;
+                self.page(&at, "pane.send", json!({ "text": "G" }))?;
+                wait(format!("^soak-file-end-{tag}"), 30_000)?;
+                self.page(&at, "pane.send", json!({ "text": "q" }))?;
+                // Back in the shell's screen (the command line that opened it shows again), and a
+                // moment for the shell to take the keyboard back: what is typed meanwhile can go to the
+                // program on its way out.
+                wait(format!(r"soak-{}\.txt'", lp.plan.id), 30_000)?;
+                self.sleep(Duration::from_millis(500));
+                self.page(
+                    &at,
+                    "pane.run",
+                    json!({ "command": format!("echo soak-back-{tag}") }),
+                )?;
+                wait(format!("^soak-back-{tag}\\s*$"), 30_000)?;
+                paged = true;
+            }
+        }
+        Ok(json!({ "tag": tag, "lines": lines, "paged": paged }))
+    }
+
+    // --- Samples and reports -------------------------------------------------------------------------
+
+    /// Parks the loops (when `quiet`), lets the windows settle, samples, and lets the loops go on.
+    fn take_sample(&self, kind: &str, quiet: bool) -> Option<Sample> {
+        let pid = self.pid()?;
+        let every = self.opts.sample_min * 60.0;
+        let settle = Duration::from_secs_f64((every * 0.05).clamp(2.0, 15.0));
+        let span = (every * 0.035).clamp(2.0, 10.0);
+        let mut parked = false;
+        if quiet {
+            self.set_phase("sampling: parking the loops");
+            let mut ctl = lock(&self.ctl);
+            ctl.pause = true;
+            let until = Instant::now() + PARK_WAIT;
+            loop {
+                if ctl.running.iter().all(|id| ctl.parked.contains(id)) {
+                    parked = true;
+                    break;
+                }
+                // A crash or a hang meanwhile: nothing is coming to park.
+                let broken = ctl
+                    .stop
+                    .as_ref()
+                    .is_some_and(|s| matches!(s.state, "crashed" | "hung" | "failed"));
+                if broken || (ctl.stop.is_some() && kind != "final") {
+                    break;
+                }
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                ctl = self
+                    .changed
+                    .wait_timeout(ctl, left.min(Duration::from_millis(500)))
+                    .unwrap_or_else(|p| p.into_inner())
+                    .0;
+            }
+            drop(ctl);
+            if parked {
+                self.set_phase("sampling: idle");
+                if kind != "final" && self.sleep(settle) {
+                    parked = false;
+                } else if kind == "final" {
+                    std::thread::sleep(settle);
+                }
+            }
+        }
+        let here = lock(&self.here).soak_dir.clone();
+        let dir = if here.as_os_str().is_empty() {
+            std::path::absolute(&self.opts.config)
+                .ok()?
+                .parent()?
+                .to_path_buf()
+        } else {
+            here
+        };
+        let raw = sample::take(
+            &dir,
+            pid,
+            if parked || !quiet { span } else { 0.0 },
+            Duration::from_secs(120),
+        );
+        if quiet {
+            lock(&self.ctl).pause = false;
+            self.changed.notify_all();
+            self.set_phase(if self.stopping() {
+                "stopping"
+            } else {
+                "running"
+            });
+        }
+        let raw = match raw {
+            Ok(raw) => raw,
+            Err(e) => {
+                self.event("soak.sample.failed", json!({ "kind": kind, "error": e }));
+                return None;
+            }
+        };
+        let log = termpaper::log_of(&self.launch.profile);
+        let cycles: BTreeMap<String, Cycles> = lock(&self.loops)
+            .iter()
+            .map(|l| {
+                (
+                    l.id.clone(),
+                    Cycles {
+                        ok: l.ok,
+                        failed: l.failed,
+                    },
+                )
+            })
+            .collect();
+        let s = Sample {
+            t: results::timestamp(SystemTime::now()),
+            elapsed_min: self.minutes(),
+            kind: kind.into(),
+            quiet: quiet && parked,
+            system: raw.system,
+            procs: raw.procs,
+            log_bytes: std::fs::metadata(&log).ok().map(|m| m.len()),
+            cycles,
+        };
+        if let Ok(line) = serde_json::to_string(&s) {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.dir.join("samples.jsonl"));
+            if let Ok(mut f) = file {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+        let t = s.totals(None);
+        self.event("soak.sample", json!({ "kind": kind, "quiet": s.quiet, "procs": t.count, "privateMb": t.private_mb, "idleCpuPct": t.cpu_pct }));
+        lock(&self.samples).push(s.clone());
+        self.status();
+        if !raw.root && !self.stopping() {
+            self.stop("crashed", "the sampler found no Termpaper process");
+        }
+        Some(s)
+    }
+
+    /// The run as soak-run.json keeps it.
+    fn info(&self) -> RunInfo {
+        let stop = lock(&self.ctl).stop.clone();
+        let here = lock(&self.here).clone();
+        let hello = self.link.hello().unwrap_or(Value::Null);
+        let loops = lock(&self.loops)
+            .iter()
+            .map(|l| LoopInfo {
+                id: l.id.clone(),
+                title: l.title.clone(),
+                window: l.window.clone(),
+                ok: l.ok,
+                failed: l.failed,
+                mean_cycle_s: (l.ok + l.failed > 0)
+                    .then(|| l.cycle_secs / (l.ok + l.failed) as f64),
+                last_cycle_s: l.last_cycle_s,
+                errors: l.errors.clone(),
+            })
+            .collect();
+        RunInfo {
+            title: self.config.title.clone(),
+            platform: self.label.clone(),
+            os: format!("{}{}", self.platform.os, if self.platform.wsl { ", WSL" } else { "" }),
+            started: results::timestamp(self.started_wall),
+            planned_min: self.opts.minutes,
+            sample_min: self.opts.sample_min,
+            state: stop.as_ref().map_or("running", |s| s.state).into(),
+            ended: stop.as_ref().map(|s| s.ended.clone()),
+            end_min: stop.as_ref().map(|s| s.at_min),
+            reason: stop.as_ref().map(|s| s.reason.clone()),
+            termpaper: format!(
+                "{} (version {}, pid {})",
+                self.launch.program.display(),
+                hello["version"].as_str().unwrap_or("?"),
+                hello["pid"].as_u64().map_or("?".into(), |p| p.to_string())
+            ),
+            shell: here.shell,
+            fullscreen: here.fullscreen,
+            loops,
+            notes: vec![
+                "Window 3's scrollback is the terminal's own, 1000 rows: Termpaper has no scrollback setting, so this is its largest.".into(),
+                format!("Termpaper's log lines heard: {} (in termpaper.log).", self.log_lines.load(Ordering::Relaxed)),
+            ],
+            thresholds: Thresholds { warmup_min: self.opts.warmup_min, ..Thresholds::default() },
+        }
+    }
+
+    /// report.md, analysis.json and soak-run.json, each replacing the last; whether the run passes.
+    fn write_report(&self) -> bool {
+        let info = self.info();
+        let samples = lock(&self.samples).clone();
+        let a = analysis::analyse(&info, &samples);
+        let written = format!(
+            "{} ({} into the run)",
+            results::timestamp(SystemTime::now()),
+            analysis::hm(self.minutes())
+        );
+        let text = analysis::report(&info, &samples, &a, &written);
+        let results = lock(&self.results);
+        let _ = results.write("report.md", &text);
+        let _ = results.write(
+            "analysis.json",
+            &serde_json::to_string_pretty(&a).unwrap_or_default(),
+        );
+        let _ = results.write(
+            "soak-run.json",
+            &serde_json::to_string_pretty(&info).unwrap_or_default(),
+        );
+        drop(results);
+        self.event("soak.report", json!({ "passed": a.passed, "provisional": a.provisional, "findings": a.findings.len() }));
+        let findings: Vec<String> = a
+            .findings
+            .iter()
+            .filter(|f| f.severity != analysis::Severity::Info)
+            .map(|f| {
+                format!(
+                    "{}: {}",
+                    if f.severity == analysis::Severity::Fail {
+                        "FAIL"
+                    } else {
+                        "warning"
+                    },
+                    f.what
+                )
+            })
+            .collect();
+        *lock(&self.last_report) = Some(json!({
+            "passed": a.passed, "provisional": a.provisional, "at": analysis::hm(self.minutes()),
+            "path": self.dir.join("report.md").to_string_lossy(), "findings": findings,
+        }));
+        self.status();
+        a.passed
+    }
+
+    // --- The watchdog --------------------------------------------------------------------------------
+
+    fn watch(&self) {
+        let mut last_ok: HashMap<String, Instant> = HashMap::new();
+        let mut gone_since: HashMap<String, Instant> = HashMap::new();
+        let stop_file = self.dir.join("STOP");
+        loop {
+            if self.sleep(WATCH_EVERY) {
+                return;
+            }
+            if let Some(why) = lock(&self.exited).clone() {
+                self.stop("crashed", why);
+                return;
+            }
+            if stop_file.exists() {
+                self.request_end(
+                    "stopped",
+                    "the STOP file in the run's folder (scripts/soak.* --stop)",
+                );
+            }
+            if INTERRUPTED.load(Ordering::SeqCst) {
+                self.request_end("stopped", "interrupted (SIGINT or SIGTERM)");
+            }
+            let windows: Vec<String> = lock(&self.loops).iter().map(|l| l.window.clone()).collect();
+            let ready: HashSet<String> = self.link.ready().into_iter().collect();
+            let now = Instant::now();
+            for w in &windows {
+                if ready.contains(w) {
+                    gone_since.remove(w);
+                } else if now.duration_since(*gone_since.entry(w.clone()).or_insert(now))
+                    > WINDOW_GONE_AFTER
+                {
+                    self.stop("crashed", format!("window {w}, a window of the test, has been gone (its page not listening) for {} s", WINDOW_GONE_AFTER.as_secs()));
+                    return;
+                }
+            }
+            // Termpaper itself, then each window's page.
+            let mut probes = vec![("Termpaper".to_string(), "app.info".to_string(), json!({}))];
+            for w in windows.iter().filter(|w| ready.contains(*w)) {
+                probes.push((
+                    format!("window {w}'s page"),
+                    "ui.state".into(),
+                    json!({ "window": w }),
+                ));
+            }
+            for (name, method, params) in probes {
+                if self.stopping() {
+                    return;
+                }
+                match self.call(&method, params, PROBE_WAIT) {
+                    Ok(_) => {
+                        last_ok.insert(name, Instant::now());
+                    }
+                    Err(e) => {
+                        let since = *last_ok.entry(name.clone()).or_insert(now);
+                        if Instant::now().duration_since(since) > HANG_AFTER {
+                            self.stop(
+                                "hung",
+                                format!(
+                                    "{name} has not answered for {} s (the last: {e})",
+                                    HANG_AFTER.as_secs()
+                                ),
+                            );
+                            return;
+                        }
+                    }
+                }
+            }
+            // A loop that finishes no cycle.
+            let ctl = lock(&self.ctl);
+            let stalled = ctl
+                .running
+                .iter()
+                .filter(|id| !ctl.parked.contains(*id))
+                .find(|id| {
+                    ctl.progress
+                        .get(*id)
+                        .is_some_and(|t| t.elapsed() > STALL_AFTER)
+                })
+                .cloned();
+            drop(ctl);
+            if let Some(id) = stalled {
+                let current = lock(&self.loops)
+                    .iter()
+                    .find(|l| l.id == id)
+                    .map(|l| l.current.clone())
+                    .unwrap_or_default();
+                self.stop(
+                    "hung",
+                    format!(
+                        "loop {id} finished no cycle for {} min (it was in {current})",
+                        STALL_AFTER.as_secs() / 60
+                    ),
+                );
+                return;
+            }
+            self.status();
+        }
+    }
+
+    // --- The window ----------------------------------------------------------------------------------
+
+    /// What the harness's window shows.
+    pub fn status_value(&self) -> Value {
+        let last = lock(&self.samples).last().map(|s| {
+            let t = s.totals(None);
+            json!({ "at": analysis::hm(s.elapsed_min), "kind": s.kind, "quiet": s.quiet, "procs": t.count,
+                    "privateMb": t.private_mb.round(), "rssMb": t.rss_mb.round(), "handles": t.handles, "idleCpuPct": (t.cpu_pct * 10.0).round() / 10.0 })
+        });
+        let stop = lock(&self.ctl).stop.clone();
+        json!({
+            "title": self.config.title,
+            "platform": self.label,
+            "runDir": self.dir.to_string_lossy(),
+            "phase": *lock(&self.phase),
+            "elapsedMin": self.minutes(),
+            "plannedMin": self.opts.minutes,
+            "sampleMin": self.opts.sample_min,
+            "firstReportMin": self.opts.first_report_min,
+            "stop": stop.map(|s| json!({ "state": s.state, "reason": s.reason })),
+            "loops": lock(&self.loops).iter().map(|l| json!({ "id": l.id, "title": l.title, "window": l.window, "ok": l.ok, "failed": l.failed, "lastError": l.last_error, "current": l.current })).collect::<Vec<_>>(),
+            "lastSample": last,
+            "samples": lock(&self.samples).len(),
+            "report": *lock(&self.last_report),
+        })
+    }
+
+    fn status(&self) {
+        if let Some(app) = self.app.get() {
+            let _ = app.emit(
+                "harness-event",
+                json!({ "type": "soak.status", "fields": self.status_value() }),
+            );
+        }
+    }
+}
+
+/// `--soak-report <run>`: a run's folder read again (soak-run.json, samples.jsonl) and its report written
+/// there; whether it passed.
+pub fn report_again(dir: &Path) -> Result<(bool, PathBuf, String), String> {
+    let info: RunInfo = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("soak-run.json"))
+            .map_err(|e| format!("{}: {e}", dir.join("soak-run.json").display()))?,
+    )
+    .map_err(|e| format!("soak-run.json: {e}"))?;
+    let text = std::fs::read_to_string(dir.join("samples.jsonl")).unwrap_or_default();
+    let samples: Vec<Sample> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).map_err(|e| format!("samples.jsonl: {e}")))
+        .collect::<Result<_, _>>()?;
+    let a = analysis::analyse(&info, &samples);
+    let report = analysis::report(
+        &info,
+        &samples,
+        &a,
+        &format!("{} (read again)", results::timestamp(SystemTime::now())),
+    );
+    let path = dir.join("report.md");
+    std::fs::write(&path, &report).map_err(|e| format!("{}: {e}", path.display()))?;
+    let _ = std::fs::write(
+        dir.join("analysis.json"),
+        serde_json::to_string_pretty(&a).unwrap_or_default(),
+    );
+    let first = report.lines().next().unwrap_or_default().to_string();
+    Ok((a.passed, path, first))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_errors_kind_leaves_its_numbers_out() {
+        assert_eq!(
+            kind_of("pane.waitFor: timed out waiting for /^soak-done-selftest-c12 typed/ after 60000 ms"),
+            "pane.waitFor: timed out waiting for /^soak-done-selftest-c# typed/ after # ms"
+        );
+    }
+
+    #[test]
+    fn a_pages_methods_go_to_the_loops_window() {
+        for m in [
+            "ui.click",
+            "pane.run",
+            "tab.new",
+            "settings.set",
+            "window.new",
+            "app.shells",
+        ] {
+            assert!(page_method(m), "{m}");
+        }
+        for m in ["app.info", "window.close", "window.move", "log.read"] {
+            assert!(!page_method(m), "{m}");
+        }
+    }
+
+    #[test]
+    fn a_run_is_read_again_from_its_folder() {
+        let dir = std::env::temp_dir().join(format!("termpaper-soak-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let info = RunInfo {
+            title: "Soak".into(),
+            platform: "windows".into(),
+            state: "stopped".into(),
+            end_min: Some(10.0),
+            ..RunInfo::default()
+        };
+        std::fs::write(
+            dir.join("soak-run.json"),
+            serde_json::to_string(&info).unwrap(),
+        )
+        .unwrap();
+        let s = Sample {
+            kind: "interval".into(),
+            elapsed_min: 5.0,
+            ..Sample::default()
+        };
+        std::fs::write(
+            dir.join("samples.jsonl"),
+            format!("{}\n", serde_json::to_string(&s).unwrap()),
+        )
+        .unwrap();
+        let (passed, path, first) = report_again(&dir).unwrap();
+        assert!(passed);
+        assert!(first.contains("Soak: windows"), "{first}");
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("Stopped early at 0:10"));
+        // Only the folder this test made, which holds what it wrote.
+        if dir.join("soak-run.json").is_file() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+}

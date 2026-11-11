@@ -1,14 +1,16 @@
 //! The dev harness (README.md "Dev harness"): a window with a check list beside a Termpaper it starts
 //! from a scratch profile. Termpaper connects back over a WebSocket on 127.0.0.1 (server.rs), and the
 //! harness runs each auto step's commands through it (runner.rs) and keeps every step, answer,
-//! command result, Termpaper log line and capture in the run's results folder (results.rs). A
-//! development tool only: no release script builds it.
+//! command result, Termpaper log line and capture in the run's results folder (results.rs). With
+//! `--soak` it runs the load and soak test instead of a check list (soak/). A development tool only:
+//! no release script builds it.
 
 mod checklist;
 mod layout;
 mod results;
 mod runner;
 mod server;
+mod soak;
 mod termpaper;
 
 use checklist::{CheckList, Kind, Platform};
@@ -28,12 +30,12 @@ use termpaper::{Launch, Process};
     about = "Termpaper's dev harness: a check list beside a Termpaper it starts"
 )]
 pub struct Args {
-    /// The check list (harness/checks/<name>.json)
+    /// The check list (harness/checks/<name>.json); or --soak
     #[arg(long)]
-    pub check: PathBuf,
+    pub check: Option<PathBuf>,
     /// The Termpaper program to start: a dev-harness build (scripts/harness/build-termpaper.*)
     #[arg(long)]
-    pub termpaper: PathBuf,
+    pub termpaper: Option<PathBuf>,
     /// Where results go: <results>/<platform>/<check>/<stamp>/ (harness-results in the current folder by default)
     #[arg(long, default_value = "harness-results")]
     pub results: PathBuf,
@@ -60,6 +62,28 @@ pub struct Args {
     /// the last automatic one. Neither window takes the focus (as --unfocused)
     #[arg(long)]
     pub auto_only: bool,
+    /// The load and soak test's plan (harness/soak/soak.json), run instead of a check list: three windows
+    /// looping as fast as they can, sampled, and reported on (reference/designs/soak-test.md). Unfocused
+    #[arg(long)]
+    pub soak: Option<PathBuf>,
+    /// How long the soak runs, in minutes
+    #[arg(long, default_value_t = 1440.0)]
+    pub soak_minutes: f64,
+    /// Minutes between the soak's samples
+    #[arg(long, default_value_t = 5.0)]
+    pub sample_minutes: f64,
+    /// When the soak's first report is written, in minutes from its start
+    #[arg(long, default_value_t = 60.0)]
+    pub first_report_minutes: f64,
+    /// Minutes between the soak's reports after the first
+    #[arg(long, default_value_t = 60.0)]
+    pub report_minutes: f64,
+    /// The soak's warm-up, in minutes: its samples are left out of the trends
+    #[arg(long, default_value_t = 60.0)]
+    pub warmup_minutes: f64,
+    /// A soak run's folder: its report written again from its samples (no window opens); exits 1 if it fails
+    #[arg(long)]
+    pub soak_report: Option<PathBuf>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -69,7 +93,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The platform's name in the results: given, else the OS's (WSL told apart).
-fn platform_label(given: Option<&str>, platform: &Platform) -> String {
+pub(crate) fn platform_label(given: Option<&str>, platform: &Platform) -> String {
     match given {
         Some(label) => results::file_part(label),
         None if platform.wsl => "wsl".into(),
@@ -103,7 +127,7 @@ impl Session {
         app: Arc<OnceLock<tauri::AppHandle>>,
         area: Option<(f64, f64, f64, f64)>,
     ) -> Result<Session, String> {
-        let check = CheckList::load(&args.check)?;
+        let check = CheckList::load(args.check.as_deref().ok_or("no --check")?)?;
         let platform = Platform::here();
         let label = platform_label(args.platform.as_deref(), &platform);
         let stamp = results::stamp(SystemTime::now());
@@ -138,8 +162,8 @@ impl Session {
         let profile = args.profile.clone().unwrap_or_else(|| {
             std::env::temp_dir().join(format!("termpaper-harness-{}-{label}-{stamp}", check.name))
         });
-        let program =
-            std::path::absolute(&args.termpaper).unwrap_or_else(|_| args.termpaper.clone());
+        let termpaper = args.termpaper.clone().ok_or("no --termpaper")?;
+        let program = std::path::absolute(&termpaper).unwrap_or(termpaper);
         let launch = Launch {
             program,
             profile: std::path::absolute(&profile).unwrap_or(profile),
@@ -170,7 +194,7 @@ impl Session {
         lock(&results).event(
             "run.start",
             json!({
-                "check": check.name, "checkFile": args.check.to_string_lossy(), "title": check.title,
+                "check": check.name, "checkFile": args.check.as_deref().map(Path::to_string_lossy), "title": check.title,
                 "platform": label, "os": platform.os, "wsl": platform.wsl,
                 "harness": env!("CARGO_PKG_VERSION"), "unfocused": args.unfocused,
                 "fakeUser": args.fake_user.as_ref().map(|p| p.to_string_lossy().into_owned()),
@@ -287,8 +311,10 @@ impl Session {
                 // The check list's folder (its files beside it: harness/checks/assets/).
                 (
                     "checks",
-                    std::path::absolute(&self.args.check)
-                        .ok()
+                    self.args
+                        .check
+                        .as_deref()
+                        .and_then(|c| std::path::absolute(c).ok())
                         .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
                         .unwrap_or_default(),
                 ),
@@ -369,7 +395,15 @@ impl Session {
             ),
             (
                 "Check list",
-                format!("{} ({})", self.check.name, self.args.check.display()),
+                format!(
+                    "{} ({})",
+                    self.check.name,
+                    self.args
+                        .check
+                        .as_deref()
+                        .unwrap_or(Path::new(""))
+                        .display()
+                ),
             ),
             ("Run", self.stamp.clone()),
             ("Termpaper", termpaper),
@@ -683,15 +717,63 @@ fn fail(why: &str) -> ! {
     std::process::exit(2);
 }
 
+/// The soak's window: what the run shows now, or None outside a soak run.
+#[tauri::command]
+fn soak_init(app: tauri::AppHandle) -> Option<Value> {
+    app.try_state::<Arc<soak::engine::Soak>>()
+        .map(|s| s.status_value())
+}
+
+/// Finish in a soak's window: the run stops early and writes its report, then the harness goes.
+#[tauri::command]
+fn soak_stop(app: tauri::AppHandle) -> Result<String, String> {
+    let soak = app
+        .try_state::<Arc<soak::engine::Soak>>()
+        .ok_or("not a soak run")?;
+    soak.stop_early("Finish, in the harness's window");
+    Ok(soak.dir().to_string_lossy().into_owned())
+}
+
 pub fn run() {
     let mut args = Args::parse();
-    // A run of the automatic steps alone has no one at it: nothing of it takes the focus.
-    args.unfocused |= args.auto_only;
-    for (what, path) in [("check list", &args.check), ("Termpaper", &args.termpaper)] {
-        if !Path::new(path).is_file() {
+    // A soak run's folder read again: no window.
+    if let Some(dir) = &args.soak_report {
+        match soak::engine::report_again(dir) {
+            Ok((passed, path, first)) => {
+                println!(
+                    "{first}
+{}",
+                    path.display()
+                );
+                std::process::exit(if passed { 0 } else { 1 });
+            }
+            Err(e) => fail(&e),
+        }
+    }
+    let plan = match (&args.check, &args.soak) {
+        (Some(check), None) => ("check list", check.clone()),
+        (None, Some(soak)) => ("soak plan", soak.clone()),
+        _ => fail("give --check <check list> or --soak <plan>, one of them"),
+    };
+    let Some(termpaper) = args.termpaper.clone() else {
+        fail("no --termpaper");
+    };
+    for (what, path) in [plan, ("Termpaper", termpaper.clone())] {
+        if !path.is_file() {
             fail(&format!("no {what} at {}", path.display()));
         }
     }
+    if args.soak.is_some()
+        && !(args.soak_minutes > 0.0
+            && args.sample_minutes > 0.0
+            && args.first_report_minutes > 0.0
+            && args.report_minutes > 0.0
+            && args.warmup_minutes >= 0.0)
+    {
+        fail("the soak's minutes are more than 0 (the warm-up's, 0 or more)");
+    }
+    // A run of the automatic steps alone, or a soak, has no one at it: nothing of it takes the focus.
+    args.unfocused |= args.auto_only || args.soak.is_some();
     let app_slot: Arc<OnceLock<tauri::AppHandle>> = Arc::default();
     let slot = app_slot.clone();
     let app = tauri::Builder::default()
@@ -699,15 +781,50 @@ pub fn run() {
             let handle = app.handle().clone();
             let _ = APP.set(handle.clone());
             let _ = slot.set(handle.clone());
+            #[cfg(windows)]
+            if args.unfocused {
+                refuse_activation();
+            }
+            if let Some(plan) = &args.soak {
+                let options = soak::engine::Options {
+                    config: plan.clone(),
+                    minutes: args.soak_minutes,
+                    sample_min: args.sample_minutes,
+                    first_report_min: args.first_report_minutes,
+                    report_min: args.report_minutes,
+                    warmup_min: args.warmup_minutes,
+                };
+                let soak = soak::engine::Soak::new(
+                    options,
+                    &args,
+                    &termpaper,
+                    slot.clone(),
+                    work_area(&handle),
+                )?;
+                let b = soak.harness_bounds;
+                tauri::WebviewWindowBuilder::new(
+                    app,
+                    "harness",
+                    tauri::WebviewUrl::App("index.html".into()),
+                )
+                .title(format!(
+                    "Termpaper harness: {} ({})",
+                    soak.title(),
+                    soak.label
+                ))
+                .inner_size(b.width, b.height)
+                .position(b.x, b.y)
+                .focused(false)
+                .build()?;
+                app.manage(soak.clone());
+                soak.start();
+                return Ok(());
+            }
             let session = Arc::new(Session::new(
                 args.clone(),
                 slot.clone(),
                 work_area(&handle),
             )?);
-            #[cfg(windows)]
-            if args.unfocused {
-                refuse_activation();
-            }
             let b = session.harness_bounds;
             tauri::WebviewWindowBuilder::new(
                 app,
@@ -733,18 +850,26 @@ pub fn run() {
             harness_restart,
             harness_finish,
             harness_picture,
-            harness_quit
+            harness_quit,
+            soak_init,
+            soak_stop
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| fail(&e.to_string()));
-    app.run(|app, event| {
+    let code = app.run_return(|app, event| {
         // However the harness ends, the Termpaper it started does too, and the run is written up.
         if let tauri::RunEvent::Exit = event {
             if let Some(session) = app.try_state::<Arc<Session>>() {
                 session.finish(None);
             }
+            if let Some(soak) = app.try_state::<Arc<soak::engine::Soak>>() {
+                soak.finish();
+            }
         }
     });
+    // A soak's own verdict, however it ended (the harness's window closed by hand too): 0 passed, 1 failed.
+    let verdict = soak::engine::EXIT.load(std::sync::atomic::Ordering::SeqCst);
+    std::process::exit(if verdict >= 0 { verdict } else { code });
 }
 
 #[cfg(test)]
@@ -787,7 +912,7 @@ mod tests {
         ])
         .unwrap();
         assert!(args.auto_only);
-        assert_eq!(args.check, PathBuf::from("harness/checks/smoke.json"));
+        assert_eq!(args.check, Some(PathBuf::from("harness/checks/smoke.json")));
         assert_eq!(args.platform.as_deref(), Some("perfbox"));
         assert!(args.unfocused && args.keep_profile);
         let plain = Args::try_parse_from([

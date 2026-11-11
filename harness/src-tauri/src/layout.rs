@@ -40,9 +40,53 @@ pub fn side_by_side(area: (f64, f64, f64, f64)) -> (Bounds, Bounds) {
     (harness, termpaper)
 }
 
+/// A soak run's windows (soak/engine.rs): the harness in the corner as in `side_by_side`, and Termpaper's
+/// three windows in the room to its left, the main one on the left half, the second window above the
+/// third on the right half.
+pub fn soak_tiles(area: (f64, f64, f64, f64)) -> (Bounds, [Bounds; 3]) {
+    let (harness, _) = side_by_side(area);
+    let (left, top, _, height) = area;
+    let x0 = left + MARGIN;
+    let y0 = top + MARGIN;
+    let width = (harness.x - GAP - x0).max(TERMPAPER_WIDTH / 2.0);
+    let height = (height - 2.0 * MARGIN).max(TERMPAPER_HEIGHT / 2.0);
+    let half = ((width - GAP) / 2.0).floor();
+    let row = ((height - GAP) / 2.0).floor();
+    let main = Bounds {
+        x: x0,
+        y: y0,
+        width: half,
+        height,
+    };
+    let second = Bounds {
+        x: x0 + half + GAP,
+        y: y0,
+        width: half,
+        height: row,
+    };
+    let third = Bounds {
+        x: x0 + half + GAP,
+        y: y0 + row + GAP,
+        width: half,
+        height: row,
+    };
+    (harness, [main, second, third])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_soaks_windows_tile_the_room_beside_the_harness() {
+        let (harness, [main, second, third]) = soak_tiles((0.0, 0.0, 1920.0, 1040.0));
+        assert_eq!((harness.x, harness.width), (1440.0, 460.0));
+        assert_eq!((main.x, main.y, main.height), (20.0, 20.0, 1000.0));
+        assert!(second.x + second.width <= harness.x - GAP + 0.5);
+        assert_eq!(second.x, third.x);
+        assert!(third.y >= second.y + second.height + GAP - 0.5);
+        assert!(third.y + third.height <= 1020.0 + 0.5);
+    }
 
     #[test]
     fn the_harness_is_in_the_corner_and_termpaper_to_its_left() {
