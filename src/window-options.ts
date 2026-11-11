@@ -50,10 +50,10 @@ export function setWindowSize(width: number, height: number): Promise<void> {
 
 /**
  * Brings window `label` of the app to the front (a window set loaded again: its window still open).
- * Never in a self-test run, which takes the focus from nothing.
+ * Never in a run whose windows take no focus (a self-test's, the dev harness's unfocused one).
  */
 export async function focusWindow(label: string): Promise<void> {
-  if (launch.selfTest !== null) return;
+  if (launch.selfTest !== null || launch.unfocused) return;
   await (await WebviewWindow.getByLabel(label))?.setFocus();
 }
 

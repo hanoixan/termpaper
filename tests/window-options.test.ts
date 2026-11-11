@@ -1,9 +1,30 @@
 // @vitest-environment node
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { BROWSER_ARGS } from '../src/generated/contract';
-import { configureWindows, newWindowOptions } from '../src/window-options';
+import { configureWindows, focusWindow, newWindowOptions } from '../src/window-options';
+
+const { setFocus } = vi.hoisted(() => ({ setFocus: vi.fn(async () => {}) }));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ WebviewWindow: { getByLabel: async () => ({ setFocus }) } }));
+
+describe('focusWindow', () => {
+  beforeEach(() => setFocus.mockClear());
+
+  it('brings the window to the front in a normal run', async () => {
+    configureWindows({ selfTest: null, webviewDataDir: null });
+    await focusWindow('termpaper-2');
+    expect(setFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes no focus in a self-test run, nor in a run whose windows take none (the dev harness unfocused)', async () => {
+    configureWindows({ selfTest: 'app', webviewDataDir: null });
+    await focusWindow('termpaper-2');
+    configureWindows({ selfTest: null, webviewDataDir: null, unfocused: true });
+    await focusWindow('termpaper-2');
+    expect(setFocus).not.toHaveBeenCalled();
+  });
+});
 
 describe('newWindowOptions', () => {
   beforeEach(() => configureWindows({ selfTest: null, webviewDataDir: null }));
