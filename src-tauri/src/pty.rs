@@ -77,13 +77,40 @@ const POWERSHELL_CWD_REPORT: &str = r#"if (-not $global:__termpaperPrompt) {
 /// goes through that file, never a subshell (`$(fc ...)`): Git Bash's subshell sees the history as the
 /// shell started, and a subshell at every prompt is a process started (slow under Windows). bash before
 /// 4 (macOS's /bin/bash, 3.2) adds a line to its history only once the next one is read, so it reports
-/// none.
-const BASH_LAST_COMMAND: &str = r#"[ "${BASH_VERSINFO-0}" -lt 4 ] || [ -n "${__termpaper_hf+x}" ] || { __termpaper_tk=${TERMPAPER_HISTORY_TOKEN-}; unset TERMPAPER_HISTORY_TOKEN; __termpaper_d=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}; for __termpaper_f in "$__termpaper_d"/termpaper-history.*.*; do __termpaper_p=${__termpaper_f##*/termpaper-history.}; __termpaper_p=${__termpaper_p%%.*}; [ -f "$__termpaper_f" ] && [ -O "$__termpaper_f" ] && ! builtin kill -0 "$__termpaper_p" 2>/dev/null && PATH=$PATH:/usr/bin command rm -f -- "$__termpaper_f"; done; __termpaper_hf=$(PATH=$PATH:/usr/bin mktemp "$__termpaper_d/termpaper-history.$$.XXXXXX" 2>/dev/null); if [ -n "$__termpaper_hf" ]; then __termpaper_old=$(builtin trap -p EXIT); __termpaper_old=${__termpaper_old#trap -- }; __termpaper_old=${__termpaper_old% EXIT}; eval "__termpaper_old=${__termpaper_old:-''}"; builtin trap -- "PATH=\$PATH:/usr/bin command rm -f -- \"\$__termpaper_hf\"${__termpaper_old:+; $__termpaper_old}" EXIT; fi; unset __termpaper_d __termpaper_f __termpaper_p __termpaper_old; }; if [ -n "${__termpaper_hf-}" ]; then __termpaper_h=; builtin fc -l -1 >| "$__termpaper_hf" 2>/dev/null && IFS= builtin read -r -d '' __termpaper_h < "$__termpaper_hf"; __termpaper_n=${__termpaper_h%%$'\t'*}; __termpaper_n=${__termpaper_n//[!0-9]/}; if [ -z "${__termpaper_hn+x}" ]; then __termpaper_hn=$__termpaper_n; elif [ -n "$__termpaper_n" ] && [ "$__termpaper_n" != "$__termpaper_hn" ]; then __termpaper_hn=$__termpaper_n; __termpaper_h=${__termpaper_h#*$'\t'}; __termpaper_h=${__termpaper_h//[[:cntrl:]]/ }; __termpaper_h=${__termpaper_h#"${__termpaper_h%%[![:space:]]*}"}; __termpaper_h=${__termpaper_h%"${__termpaper_h##*[![:space:]]}"}; [ -n "$__termpaper_h" ] && builtin printf '\e]1339;last-command;%s;%s\e\\' "$__termpaper_tk" "$__termpaper_h"; fi; unset __termpaper_h __termpaper_n; fi"#;
+/// none; it still takes the token out of the environment, at every bash, before the version is looked at.
+const BASH_LAST_COMMAND: &str = r#"[ -z "${TERMPAPER_HISTORY_TOKEN+x}" ] || { __termpaper_tk=$TERMPAPER_HISTORY_TOKEN; unset TERMPAPER_HISTORY_TOKEN; }; [ "${BASH_VERSINFO-0}" -lt 4 ] || [ -n "${__termpaper_hf+x}" ] || { __termpaper_d=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}; for __termpaper_f in "$__termpaper_d"/termpaper-history.*.*; do __termpaper_p=${__termpaper_f##*/termpaper-history.}; __termpaper_p=${__termpaper_p%%.*}; [ -f "$__termpaper_f" ] && [ -O "$__termpaper_f" ] && ! builtin kill -0 "$__termpaper_p" 2>/dev/null && PATH=$PATH:/usr/bin command rm -f -- "$__termpaper_f"; done; __termpaper_hf=$(PATH=$PATH:/usr/bin mktemp "$__termpaper_d/termpaper-history.$$.XXXXXX" 2>/dev/null); if [ -n "$__termpaper_hf" ]; then __termpaper_old=$(builtin trap -p EXIT); __termpaper_old=${__termpaper_old#trap -- }; __termpaper_old=${__termpaper_old% EXIT}; eval "__termpaper_old=${__termpaper_old:-''}"; builtin trap -- "PATH=\$PATH:/usr/bin command rm -f -- \"\$__termpaper_hf\"${__termpaper_old:+; $__termpaper_old}" EXIT; fi; unset __termpaper_d __termpaper_f __termpaper_p __termpaper_old; }; if [ -n "${__termpaper_hf-}" ]; then __termpaper_h=; builtin fc -l -1 >| "$__termpaper_hf" 2>/dev/null && IFS= builtin read -r -d '' __termpaper_h < "$__termpaper_hf"; __termpaper_n=${__termpaper_h%%$'\t'*}; __termpaper_n=${__termpaper_n//[!0-9]/}; if [ -z "${__termpaper_hn+x}" ]; then __termpaper_hn=$__termpaper_n; elif [ -n "$__termpaper_n" ] && [ "$__termpaper_n" != "$__termpaper_hn" ]; then __termpaper_hn=$__termpaper_n; __termpaper_h=${__termpaper_h#*$'\t'}; __termpaper_h=${__termpaper_h//[[:cntrl:]]/ }; __termpaper_h=${__termpaper_h#"${__termpaper_h%%[![:space:]]*}"}; __termpaper_h=${__termpaper_h%"${__termpaper_h##*[![:space:]]}"}; [ -n "$__termpaper_h" ] && builtin printf '\e]1339;last-command;%s;%s\e\\' "$__termpaper_tk" "$__termpaper_h"; fi; unset __termpaper_h __termpaper_n; fi"#;
 
 /// The variable a pane's shell is given its token in (`spawn_shell`): its hook sends it with each
 /// last-command report, and src/last-command.ts takes a report only with its pane's token, so a program
-/// in the pane cannot forge one. The hooks take it out of the environment at the first prompt.
+/// in the pane cannot forge one. The hooks take it out of the environment at the first prompt; a shell
+/// with no such hook is given none (`takes_history_token`).
 pub const HISTORY_TOKEN: &str = "TERMPAPER_HISTORY_TOKEN";
+
+/// Whether shell `shell` is given its pane's token (`HISTORY_TOKEN`): only a shell whose hook takes it
+/// out of the environment, so no program it runs can read it and forge a report. PowerShell's (always
+/// given), bash's (`BASH_LAST_COMMAND`, unless the inherited `PROMPT_COMMAND` reports the last command
+/// already, when it is not added), and zsh's where Termpaper's startup files are given it
+/// (`zsh_hooked`). Never cmd's (it has no last command), fish's, nu's or sh's (the final review's M1).
+pub fn takes_history_token(shell: &str, zsh_hooked: bool) -> bool {
+    takes_history_token_with(
+        shell,
+        zsh_hooked,
+        std::env::var("PROMPT_COMMAND").ok().as_deref(),
+    )
+}
+
+fn takes_history_token_with(shell: &str, zsh_hooked: bool, prompt_command: Option<&str>) -> bool {
+    let stem = std::path::Path::new(shell)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match stem.as_str() {
+        "powershell" | "pwsh" => true,
+        "bash" => !prompt_command.unwrap_or("").contains("]1339;"),
+        "zsh" => zsh_hooked,
+        _ => false,
+    }
+}
 
 /// bash's hooks, ahead of an `inherited` `PROMPT_COMMAND`: `cwd` (the folder report) unless the
 /// inherited one reports the folder already (`has_cwd`), and the last command unless it reports
@@ -780,6 +807,39 @@ mod tests {
     use crate::session::Out;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn only_a_shell_whose_hook_takes_the_token_out_is_given_it() {
+        for shell in [
+            "powershell.exe",
+            "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+            "/bin/bash",
+        ] {
+            assert!(takes_history_token_with(shell, false, None), "{shell}");
+        }
+        assert!(takes_history_token_with("/bin/zsh", true, None));
+        // zsh without Termpaper's startup files, and shells with no hook at all.
+        for shell in [
+            "/bin/zsh",
+            "cmd.exe",
+            "/usr/bin/fish",
+            "nu",
+            "/bin/sh",
+            "dash",
+        ] {
+            assert!(!takes_history_token_with(shell, false, None), "{shell}");
+        }
+        // bash whose inherited PROMPT_COMMAND reports the last command already: the hook is not added.
+        assert!(!takes_history_token_with(
+            "/bin/bash",
+            false,
+            Some("printf '\\e]1339;last-command;x;y\\e\\\\'")
+        ));
+        // bash before 4 takes the token out before its version is looked at.
+        assert!(BASH_LAST_COMMAND.starts_with(
+            r#"[ -z "${TERMPAPER_HISTORY_TOKEN+x}" ] || { __termpaper_tk=$TERMPAPER_HISTORY_TOKEN; unset TERMPAPER_HISTORY_TOKEN; }; [ "${BASH_VERSINFO-0}" -lt 4 ]"#
+        ));
+    }
 
     #[test]
     fn bash_on_windows_enters_a_posix_folder_itself() {

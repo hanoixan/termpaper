@@ -578,13 +578,17 @@ async fn create_session(
             let zsh = spawn::launch::kind_of(&shell_path) == spawn::launch::ShellKind::Zsh;
             let scripts = zsh.then(|| spawn::app::scripts(&app_handle)).flatten();
             let zdotdir = scripts.as_ref().map(|s| s.zdotdir.as_path());
-            // Its last-command reports' token (pty.rs `HISTORY_TOKEN`), random for each pane.
-            let token = uuid::Uuid::new_v4().simple().to_string();
+            // Its last-command reports' token (pty.rs `HISTORY_TOKEN`), random for each pane: only for
+            // a shell whose hook takes it out of the environment.
+            let token = pty::takes_history_token(&shell_path, zdotdir.is_some())
+                .then(|| uuid::Uuid::new_v4().simple().to_string());
             let mut env = env;
-            env.push((pty::HISTORY_TOKEN.to_string(), token.clone()));
+            if let Some(token) = &token {
+                env.push((pty::HISTORY_TOKEN.to_string(), token.clone()));
+            }
             pty::spawn_shell(&shell_path, 24, 80, cwd.as_deref(), &env, zdotdir)
                 .map(|(mut session, reader)| {
-                    session.history_token = Some(token);
+                    session.history_token = token;
                     (session, reader)
                 })
                 .map_err(|e| e.to_string())
