@@ -96,13 +96,10 @@ const PROPERTIES = [
  */
 function computedStyles(pins: HTMLStyleElement, inside = false): Record<string, string> {
   const out: Record<string, string> = {};
-  // Read without the pins: the transitions and animations are the app's. The activity glyphs (a tab's, a
-  // pane bar's) have a colour from the screen and fade by an opacity set on them step by step, pinned while read.
-  const glyphs = Array.from(document.querySelectorAll<HTMLElement>('.tab-activity')).map((el) => [el, el.style.color, el.style.opacity] as const);
-  for (const [el] of glyphs) {
-    el.style.color = 'rgb(127, 127, 150)';
-    el.style.opacity = '1';
-  }
+  // Read without the pins: the transitions and animations are the app's. A tab's activity glyph has a
+  // colour from its screen, set on it, pinned while read.
+  const glyphs = Array.from(document.querySelectorAll<HTMLElement>('.tab-activity')).map((el) => [el, el.style.color] as const);
+  for (const [el] of glyphs) el.style.color = 'rgb(127, 127, 150)';
   pins.sheet!.disabled = true;
   try {
     const walk = (el: Element, path: string, skip: (child: Element) => boolean) => {
@@ -121,10 +118,7 @@ function computedStyles(pins: HTMLStyleElement, inside = false): Record<string, 
     }
   } finally {
     pins.sheet!.disabled = false;
-    for (const [el, color, opacity] of glyphs) {
-      el.style.color = color;
-      el.style.opacity = opacity;
-    }
+    for (const [el, color] of glyphs) el.style.color = color;
   }
   return out;
 }

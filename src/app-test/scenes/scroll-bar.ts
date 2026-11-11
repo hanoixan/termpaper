@@ -359,7 +359,7 @@ sys.stdout.flush()
         c.ok(d(m0, m1, 'TaskDuration') <= 25 * 10, `${d(m0, m1, 'TaskDuration')} ms of tasks for 10 wheel turns`);
         c.ok(f2 - f1 <= 2, `${f2 - f1} animation frames asked for in a second with nothing scrolling`);
         c.ok(d(m1, m2, 'LayoutCount') <= 2, `${d(m1, m2, 'LayoutCount')} layouts in a second with nothing scrolling`);
-        // The activity glyphs' fade (tab and pane bar) takes a step four times a second, after this output.
+        // The tab's activity glyph takes a frame every 125 ms while output comes, and one quiet frame after it.
         c.ok(d(m1, m2, 'RecalcStyleCount') <= 12, `${d(m1, m2, 'RecalcStyleCount')} style recalcs in a second with nothing scrolling`);
       } finally {
         window.requestAnimationFrame = raf;

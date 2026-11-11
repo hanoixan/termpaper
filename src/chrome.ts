@@ -244,7 +244,7 @@ export function chromeColour(settings: Pick<Settings, 'windowChromeColor'>): str
   return windowActive ? platform.active : platform.inactive;
 }
 
-/** The palette in use (`applyChrome`): the activity glyphs fade in its colours. */
+/** The palette in use (`applyChrome`): the tabs' activity glyphs are drawn in its colours (`chromeGlyphColours`). */
 let current: ChromePalette = chromePalette(FALLBACK);
 
 /** The tokens the palette sets, by its colours. */
