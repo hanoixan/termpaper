@@ -1293,8 +1293,9 @@ impl Soak {
             .parent()
             .and_then(Path::parent)
             .ok_or("the soak folder is not in a repository")?;
+        let powershell = programs::is_powershell(&here.shell);
         let line = programs::command_line(
-            programs::is_powershell(&here.shell),
+            powershell,
             &python,
             &here.soak_dir.join("program.py"),
             &tag,
@@ -1317,7 +1318,12 @@ impl Soak {
             "pane.waitFor",
             json!({ "pattern": format!("soak-program-{tag} start"), "timeoutMs": 30000 }),
         )
-        .map_err(|e| fail(format!("it did not start: {e}")))?;
+        .map_err(|e| {
+            fail(format!(
+                "it did not start: {e}; the screen ends: {}",
+                self.screen_tail(&at)
+            ))
+        })?;
         let started = Instant::now();
         let ended = |t: &str| programs::exit_code(t, &tag).is_some();
         let until = |ms: u64| {
@@ -1358,7 +1364,32 @@ impl Soak {
                 json!({ "pattern": exit_pattern, "timeoutMs": 10000 }),
             );
         }
-        waited.map_err(|e| fail(format!("it did not end: {e}")))?;
+        waited.map_err(|e| {
+            fail(format!(
+                "it did not end: {e}; the screen ends: {}",
+                self.screen_tail(&at)
+            ))
+        })?;
+        // The shell's command line once it has ended: empty, unless a reply meant for the program (an answer
+        // to its query, come after it ended) reached the shell as typed input. Cleared either way, so the
+        // next command is typed on an empty line.
+        self.sleep(Duration::from_millis(1000));
+        let left = self
+            .page(&at, "pane.text", json!({ "screen": true }))
+            .ok()
+            .and_then(|v| v["rows"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|r| r.as_str().map(str::to_string))
+            .rfind(|r| !r.trim().is_empty())
+            .and_then(|row| programs::typed_after_prompt(&row, powershell));
+        let clear = if powershell { "\u{1b}" } else { "\u{15}" };
+        let _ = self.page(&at, "pane.send", json!({ "text": clear }));
+        if let Some(typed) = left {
+            return Err(fail(format!(
+                "after it ended the shell's command line held {typed:?}: a reply meant for it reached the shell"
+            )));
+        }
         let shown = text();
         let code = programs::exit_code(&shown, &tag).ok_or_else(|| fail("no exit code".into()))?;
         if code != plan.exit {

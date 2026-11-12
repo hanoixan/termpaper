@@ -189,6 +189,21 @@ pub fn exit_code(text: &str, tag: &str) -> Option<i32> {
     digits.parse().ok()
 }
 
+/// What is typed on a prompt's row, if anything: the row is the screen's last with text, and a prompt
+/// (PowerShell's `PS C:\path>`, a POSIX shell's ending in `$ ` or `# `) followed by text is input the shell
+/// holds. None for a row that is not a prompt, or a prompt with nothing after it.
+pub fn typed_after_prompt(row: &str, powershell: bool) -> Option<String> {
+    let row = row.trim_end();
+    let after = if powershell {
+        row.strip_prefix("PS ")?.split_once('>')?.1
+    } else {
+        let i = row.find("$ ").or_else(|| row.find("# "))?;
+        &row[i + 2..]
+    };
+    let typed = after.trim();
+    (!typed.is_empty()).then(|| typed.to_string())
+}
+
 /// The venv's Python.
 pub fn venv_python(venv: &Path, windows: bool) -> PathBuf {
     if windows {
@@ -389,6 +404,23 @@ mod tests {
             exit_code("soak-program-b start\nsoak-program-b exit=-1", "b"),
             Some(-1)
         );
+    }
+
+    #[test]
+    fn input_left_on_the_prompt_is_found() {
+        assert_eq!(
+            typed_after_prompt("PS C:\\Users\\Sean> cs=y", true).as_deref(),
+            Some("cs=y")
+        );
+        assert_eq!(typed_after_prompt("PS C:\\Users\\Sean>", true), None);
+        assert_eq!(typed_after_prompt("PS C:\\Users\\Sean> ", true), None);
+        assert_eq!(typed_after_prompt("soak-program-a exit=0", true), None);
+        assert_eq!(
+            typed_after_prompt("sean@perfbox:~$ 1;2c", false).as_deref(),
+            Some("1;2c")
+        );
+        assert_eq!(typed_after_prompt("sean@perfbox:~$", false), None);
+        assert_eq!(typed_after_prompt("bash-3.2$ ", false), None);
     }
 
     #[test]
