@@ -32,6 +32,7 @@ pub fn unfocused() -> bool {
 /// Whether the harness's variables ask for windows that never take the focus, read before setup decides
 /// whether the run may connect: only for what must be settled before the app starts (macOS's activation
 /// policy, which grants nothing).
+#[cfg(target_os = "macos")]
 pub fn asks_unfocused() -> bool {
     #[cfg(feature = "dev-harness")]
     return live::asks_unfocused();
@@ -251,8 +252,12 @@ mod live {
         let _ = CONFIG.set(config);
     }
 
+    #[cfg(target_os = "macos")]
     pub fn asks_unfocused() -> bool {
-        CONFIG.get().and_then(Option::as_ref).is_some_and(|c| c.unfocused)
+        CONFIG
+            .get()
+            .and_then(Option::as_ref)
+            .is_some_and(|c| c.unfocused)
     }
 
     /// The harness's settings, once the run is allowed to connect.
