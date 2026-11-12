@@ -1703,6 +1703,7 @@ pub fn run() {
                     .state::<session::ReadyWindows>()
                     .forget(window.label());
                 crash::forget(window.label());
+                kwin::forget(window.label());
                 launch_window_gone(window);
                 window
                     .state::<window_files::WindowFiles>()

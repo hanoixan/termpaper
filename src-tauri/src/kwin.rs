@@ -183,6 +183,16 @@ async fn with_token<T: Send + 'static>(
     done
 }
 
+/// Window `label` is gone: its turn goes with it (one a window, kept for every window ever opened).
+pub fn forget(label: &str) {
+    #[cfg(target_os = "linux")]
+    if let Some(turns) = crate::session::lock(&TURNS).as_mut() {
+        turns.remove(label);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = label;
+}
+
 /// Whether KWin can place and read this process's windows (`wanted`, from the environment).
 #[cfg(target_os = "linux")]
 pub fn here() -> bool {
