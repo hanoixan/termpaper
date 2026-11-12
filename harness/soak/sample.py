@@ -5,12 +5,11 @@ of JSON on standard output. Built on scripts/repro/sample.py: the run is the pro
 descendants, and on macOS the WebKit services it is responsible for (WebContent, Networking, GPU:
 launchd's children, not the app's). It only reads: it stops nothing.
 
-  python3 -I harness/soak/sample.py --pid <termpaper pid> [--span 10] [--harness-pid <pid>]
+  python3 -I harness/soak/sample.py --pid <termpaper pid> [--span 10]
 
-macOS: a WebKit service is the run's when Termpaper is responsible for it, or when the harness is
-(--harness-pid: Termpaper, spawned by the harness, can inherit it as its responsible process) and it
-started after Termpaper did (the harness's own web view's services started before). Once the root has
-gone (a crash), what is left of the run is its process group, which the harness made Termpaper's own.
+macOS: a WebKit service is the run's when Termpaper is its responsible process, which the harness makes
+it by spawning Termpaper with its responsibility disclaimed (termpaper.rs). Once the root has gone (a
+crash), what is left of the run is its process group, which the harness made Termpaper's own.
 
 Each process: its name, id, parent, cumulative CPU seconds, CPU over --span (percent of one core; null
 without one), resident and private memory (MB: Linux its private pages from smaps_rollup, macOS its
@@ -225,15 +224,12 @@ def descendants(root, parents):
     return out
 
 
-def webkit_is_runs(pid, started, root, root_started, harness, responsible=None):
-    """macOS: whether WebKit service `pid` (started at `started`) serves the run of `root`."""
-    by = (responsible or responsible_for)(pid)
-    if by == root:
-        return True
-    return harness is not None and by == harness and root_started is not None and started > root_started
+def webkit_is_runs(pid, root, responsible=None):
+    """macOS: whether WebKit service `pid` serves the run of `root`: Termpaper is its responsible process."""
+    return (responsible or responsible_for)(pid) == root
 
 
-def snapshot(root, harness=None):
+def snapshot(root):
     """The run's pids and each one's (ppid, name, cpu seconds, rss MB or None, private MB, fds, threads),
     and the system's busy and total CPU (all cores, seconds) where it can be read."""
     procs = {}
@@ -241,9 +237,8 @@ def snapshot(root, harness=None):
         table = mac_table()
         if root in table:
             pids = descendants(root, {p: v[0] for p, v in table.items()})
-            root_started = table[root][5]
-            for pid, (_, name, _, _, _, started) in table.items():
-                if pid not in pids and name.startswith('com.apple.WebKit') and webkit_is_runs(pid, started, root, root_started, harness):
+            for pid, (_, name, _, _, _, _) in table.items():
+                if pid not in pids and name.startswith('com.apple.WebKit') and webkit_is_runs(pid, root):
                     pids.append(pid)
         else:
             # Gone: what is left of its process group.
@@ -273,12 +268,11 @@ def r(v):
 
 def check():
     """--check: the rule for macOS's WebKit services, on made-up pids (any platform)."""
-    by = {50: 7, 51: 3, 52: 3, 53: 9}.get
-    assert webkit_is_runs(50, 100.0, 7, 90.0, 3, by)          # Termpaper is responsible
-    assert webkit_is_runs(51, 100.0, 7, 90.0, 3, by)          # the harness is, started after Termpaper
-    assert not webkit_is_runs(52, 80.0, 7, 90.0, 3, by)       # the harness's own, started before
-    assert not webkit_is_runs(53, 100.0, 7, 90.0, 3, by)      # another app's
-    assert not webkit_is_runs(51, 100.0, 7, 90.0, None, by)   # no harness named
+    by = {50: 7, 51: 3, 53: 9}.get
+    assert webkit_is_runs(50, 7, by)          # Termpaper is responsible
+    assert not webkit_is_runs(51, 7, by)      # the harness's own (it started Termpaper disclaimed)
+    assert not webkit_is_runs(53, 7, by)      # another app's
+    assert not webkit_is_runs(54, 7, by)      # no responsible process to be read
     print('ok')
 
 
@@ -289,15 +283,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--pid', type=int, required=True)
     ap.add_argument('--span', type=float, default=0.0)
-    ap.add_argument('--harness-pid', type=int, default=None)
     args = ap.parse_args()
     cores = os.cpu_count() or 1
     started = time.monotonic()
-    first, busy0, total0 = snapshot(args.pid, args.harness_pid)
+    first, busy0, total0 = snapshot(args.pid)
     second = None
     if args.span > 0:
         time.sleep(args.span)
-        second, busy1, total1 = snapshot(args.pid, args.harness_pid)
+        second, busy1, total1 = snapshot(args.pid)
     elapsed = time.monotonic() - started if second is not None else 0.0
     now = second if second is not None else first
     procs = []

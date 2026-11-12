@@ -4,7 +4,7 @@
 # (WebView2's, OpenConsole, its shells and what they run), found by parent id, each started after its parent
 # (an id reused by a later process is not the run's). It only reads: it stops nothing.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File harness\soak\sample.ps1 -RootPid <id> [-Span 10]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File harness\soak\sample.ps1 -RootPid <id> [-Span 10] [-RootStarted <unix s>]
 #
 # Each process: its name, id, parent, cumulative CPU seconds, CPU over -Span (percent of one core; null
 # without one), working set and private bytes (MB), handles and threads. The system: memory (MB) and CPU
@@ -12,7 +12,9 @@
 # Without the root process (a crash), `root` is false and the list holds what it started that is left.
 param(
   [Parameter(Mandatory = $true)][int]$RootPid,
-  [double]$Span = 0
+  [double]$Span = 0,
+  # When the harness started Termpaper (Unix seconds): after a crash, only processes started since are its.
+  [long]$RootStarted = 0
 )
 $ErrorActionPreference = 'Stop'
 $props = 'ProcessId', 'ParentProcessId', 'Name', 'CreationDate', 'HandleCount', 'ThreadCount', 'WorkingSetSize', 'PrivatePageCount', 'KernelModeTime', 'UserModeTime'
@@ -37,8 +39,10 @@ function Run($snap) {
   if ($root) {
     $todo.Push($root)
   } elseif ($byParent.ContainsKey($RootPid)) {
-    # Gone (a crash): what it started is still named by its id as their parent's.
-    foreach ($c in $byParent[$RootPid]) { $todo.Push($c) }
+    # Gone (a crash): what it started is still named by its id as their parent's, and was started since
+    # it was (a process left by a long-gone one of the same id is not its).
+    $since = [DateTimeOffset]::FromUnixTimeSeconds($RootStarted).UtcDateTime
+    foreach ($c in $byParent[$RootPid]) { if ($c.CreationDate.ToUniversalTime() -ge $since) { $todo.Push($c) } }
   }
   $seen = @{}
   while ($todo.Count -gt 0) {

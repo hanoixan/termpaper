@@ -32,6 +32,9 @@ pub struct Launch {
     /// Where its standard output and errors go, added to at each start: what it says outside its log
     /// (GTK's and the system's messages, a crash's last words). Nowhere when None.
     pub output: Option<PathBuf>,
+    /// macOS: started as its own responsible process (`disclaimed::spawn`), as when the user starts it,
+    /// not the harness's; elsewhere nothing. The soak's, so that its WebKit services name Termpaper.
+    pub disclaim: bool,
 }
 
 impl Launch {
@@ -80,6 +83,7 @@ impl Launch {
             "url": self.url,
             "bounds": self.bounds,
             "unfocused": self.unfocused,
+            "disclaim": self.disclaim && cfg!(target_os = "macos"),
         })
     }
 }
@@ -89,9 +93,202 @@ pub fn log_of(profile: &Path) -> PathBuf {
     profile.join("logs").join("termpaper.log")
 }
 
+/// What is held of the process started: the child, or on macOS its pid, when it was spawned disclaimed.
+enum Running {
+    Child(Child),
+    #[cfg(target_os = "macos")]
+    Pid(libc::pid_t),
+}
+
+impl Running {
+    /// Its exit, once it has: its code, or the signal that ended it.
+    fn try_wait(&mut self) -> std::io::Result<Option<(Option<i32>, Option<i32>)>> {
+        match self {
+            Running::Child(child) => Ok(child.try_wait()?.map(|status| {
+                #[cfg(unix)]
+                let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+                #[cfg(not(unix))]
+                let signal = None;
+                (status.code(), signal)
+            })),
+            #[cfg(target_os = "macos")]
+            Running::Pid(pid) => {
+                let mut status = 0;
+                match unsafe { libc::waitpid(*pid, &mut status, libc::WNOHANG) } {
+                    0 => Ok(None),
+                    r if r < 0 => Err(std::io::Error::last_os_error()),
+                    _ if libc::WIFEXITED(status) => {
+                        Ok(Some((Some(libc::WEXITSTATUS(status)), None)))
+                    }
+                    _ if libc::WIFSIGNALED(status) => {
+                        Ok(Some((None, Some(libc::WTERMSIG(status)))))
+                    }
+                    _ => Ok(None),
+                }
+            }
+        }
+    }
+
+    fn kill(&mut self) {
+        match self {
+            Running::Child(child) => {
+                let _ = child.kill();
+            }
+            #[cfg(target_os = "macos")]
+            Running::Pid(pid) => unsafe {
+                libc::kill(*pid, libc::SIGKILL);
+            },
+        }
+    }
+}
+
+/// macOS: Termpaper spawned with its responsibility disclaimed (posix_spawn, with
+/// responsibility_spawnattrs_setdisclaim, as Terminal starts what it runs): it is then its own
+/// responsible process, and so are its web views' WebKit services, which sample.py finds by it. Its
+/// process group, standard input, output, errors and folder are Command's (`Launch::command`).
+#[cfg(target_os = "macos")]
+mod disclaimed {
+    use super::Launch;
+    use std::ffi::{CString, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+
+    extern "C" {
+        fn responsibility_spawnattrs_setdisclaim(
+            attr: *mut libc::posix_spawnattr_t,
+            disclaim: libc::c_int,
+        ) -> libc::c_int;
+        fn posix_spawn_file_actions_addchdir_np(
+            actions: *mut libc::posix_spawn_file_actions_t,
+            path: *const libc::c_char,
+        ) -> libc::c_int;
+    }
+
+    fn c(text: &OsStr) -> Result<CString, String> {
+        CString::new(text.as_bytes()).map_err(|e| e.to_string())
+    }
+
+    pub fn spawn(launch: &Launch) -> Result<libc::pid_t, String> {
+        let command = launch.command();
+        let program = c(command.get_program())?;
+        let mut argv = vec![program.clone()];
+        for a in command.get_args() {
+            argv.push(c(a)?);
+        }
+        // The environment: this process's, with the command's changes.
+        let mut env: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> =
+            std::env::vars_os().collect();
+        for (k, v) in command.get_envs() {
+            match v {
+                Some(v) => env.insert(k.to_os_string(), v.to_os_string()),
+                None => env.remove(k),
+            };
+        }
+        let envp: Vec<CString> = env
+            .iter()
+            .map(|(k, v)| {
+                let mut kv = k.as_bytes().to_vec();
+                kv.push(b'=');
+                kv.extend_from_slice(v.as_bytes());
+                CString::new(kv).map_err(|e| e.to_string())
+            })
+            .collect::<Result<_, _>>()?;
+        let ptrs = |v: &[CString]| -> Vec<*mut libc::c_char> {
+            v.iter()
+                .map(|s| s.as_ptr() as *mut libc::c_char)
+                .chain(std::iter::once(std::ptr::null_mut()))
+                .collect()
+        };
+        let (argv_p, envp_p) = (ptrs(&argv), ptrs(&envp));
+        let null = CString::new("/dev/null").unwrap();
+        let output = launch
+            .output
+            .as_ref()
+            .map(|p| c(p.as_os_str()))
+            .transpose()?;
+        let folder = command
+            .get_current_dir()
+            .map(|d| c(d.as_os_str()))
+            .transpose()?;
+        unsafe {
+            let mut attr: libc::posix_spawnattr_t = std::ptr::null_mut();
+            let mut actions: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
+            if libc::posix_spawnattr_init(&mut attr) != 0
+                || libc::posix_spawn_file_actions_init(&mut actions) != 0
+            {
+                return Err("posix_spawn's attributes could not be made".into());
+            }
+            let result = (|| {
+                // A process group of its own, which its shells join (`Process::kill`).
+                libc::posix_spawnattr_setflags(
+                    &mut attr,
+                    libc::POSIX_SPAWN_SETPGROUP as libc::c_short,
+                );
+                libc::posix_spawnattr_setpgroup(&mut attr, 0);
+                if responsibility_spawnattrs_setdisclaim(&mut attr, 1) != 0 {
+                    return Err("responsibility_spawnattrs_setdisclaim failed".to_string());
+                }
+                libc::posix_spawn_file_actions_addopen(
+                    &mut actions,
+                    0,
+                    null.as_ptr(),
+                    libc::O_RDONLY,
+                    0,
+                );
+                match &output {
+                    Some(out) => {
+                        let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND;
+                        libc::posix_spawn_file_actions_addopen(
+                            &mut actions,
+                            1,
+                            out.as_ptr(),
+                            flags,
+                            0o644,
+                        );
+                        libc::posix_spawn_file_actions_adddup2(&mut actions, 1, 2);
+                    }
+                    None => {
+                        libc::posix_spawn_file_actions_addopen(
+                            &mut actions,
+                            1,
+                            null.as_ptr(),
+                            libc::O_WRONLY,
+                            0,
+                        );
+                        libc::posix_spawn_file_actions_addopen(
+                            &mut actions,
+                            2,
+                            null.as_ptr(),
+                            libc::O_WRONLY,
+                            0,
+                        );
+                    }
+                }
+                if let Some(folder) = &folder {
+                    posix_spawn_file_actions_addchdir_np(&mut actions, folder.as_ptr());
+                }
+                let mut pid: libc::pid_t = 0;
+                match libc::posix_spawn(
+                    &mut pid,
+                    program.as_ptr(),
+                    &actions,
+                    &attr,
+                    argv_p.as_ptr(),
+                    envp_p.as_ptr(),
+                ) {
+                    0 => Ok(pid),
+                    e => Err(std::io::Error::from_raw_os_error(e).to_string()),
+                }
+            })();
+            libc::posix_spawn_file_actions_destroy(&mut actions);
+            libc::posix_spawnattr_destroy(&mut attr);
+            result
+        }
+    }
+}
+
 /// The process started, watched until it exits.
 pub struct Process {
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<Option<Running>>>,
     pub pid: u32,
     /// Windows: the job it and what it starts are in; closed with this, which ends them.
     #[cfg(windows)]
@@ -175,14 +372,21 @@ impl Process {
         launch: &Launch,
         exited: impl Fn(Option<i32>, Option<i32>) + Send + 'static,
     ) -> Result<Process, String> {
+        #[cfg(target_os = "macos")]
+        if launch.disclaim {
+            let pid = disclaimed::spawn(launch)
+                .map_err(|e| format!("{}: {e}", launch.program.display()))?;
+            return Ok(Process::watch(Running::Pid(pid), pid as u32, exited));
+        }
         let child = launch
             .command()
             .spawn()
             .map_err(|e| format!("{}: {e}", launch.program.display()))?;
         #[cfg(windows)]
         let job = job::Job::holding(&child);
+        let pid = child.id();
         #[allow(unused_mut)]
-        let mut process = Process::watch(child, exited);
+        let mut process = Process::watch(Running::Child(child), pid, exited);
         #[cfg(windows)]
         match job {
             Ok(job) => process.job = Some(job),
@@ -193,8 +397,11 @@ impl Process {
     }
 
     /// Watches `child` until it exits (a look four times a second), then tells `exited`.
-    fn watch(child: Child, exited: impl Fn(Option<i32>, Option<i32>) + Send + 'static) -> Process {
-        let pid = child.id();
+    fn watch(
+        child: Running,
+        pid: u32,
+        exited: impl Fn(Option<i32>, Option<i32>) + Send + 'static,
+    ) -> Process {
         let child = Arc::new(Mutex::new(Some(child)));
         let watched = child.clone();
         std::thread::spawn(move || loop {
@@ -205,14 +412,10 @@ impl Process {
             };
             match running.try_wait() {
                 Ok(None) => {}
-                Ok(Some(status)) => {
+                Ok(Some((code, signal))) => {
                     *slot = None;
                     drop(slot);
-                    #[cfg(unix)]
-                    let signal = std::os::unix::process::ExitStatusExt::signal(&status);
-                    #[cfg(not(unix))]
-                    let signal = None;
-                    exited(status.code(), signal);
+                    exited(code, signal);
                     return;
                 }
                 Err(_) => return,
@@ -276,7 +479,7 @@ impl Process {
             unsafe {
                 libc::killpg(self.pid as libc::pid_t, libc::SIGKILL);
             }
-            let _ = child.kill();
+            child.kill();
         }
     }
 }
@@ -299,6 +502,7 @@ mod tests {
             },
             unfocused,
             output: None,
+            disclaim: false,
         }
     }
 
@@ -342,6 +546,36 @@ mod tests {
         assert!(!launch(false).describe().to_string().contains("t0k"));
     }
 
+    /// macOS: a program spawned with its responsibility disclaimed runs, in a group of its own, with its
+    /// output where it was asked, and its exit is heard.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_disclaimed_spawn_runs_and_its_exit_is_heard() {
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-harness-disclaim-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("output.txt");
+        let heard = Arc::new(Mutex::new(None));
+        let into = heard.clone();
+        let launch = Launch {
+            program: PathBuf::from("/usr/bin/true"),
+            output: Some(out.clone()),
+            disclaim: true,
+            ..launch(true)
+        };
+        let process = Process::start(&launch, move |code, _| *lock(&into) = Some(code)).unwrap();
+        assert!(process.wait(Duration::from_secs(10)));
+        assert!((0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            *lock(&heard) == Some(Some(0))
+        }));
+        assert!(out.is_file());
+        // Only the folder this test made, which holds what it wrote.
+        if out.is_file() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
     #[test]
     fn a_program_that_ends_is_heard_and_one_that_cannot_start_is_said() {
         let (program, args): (&str, &[&str]) = if cfg!(windows) {
@@ -352,7 +586,10 @@ mod tests {
         let heard = Arc::new(Mutex::new(None));
         let into = heard.clone();
         let child = Command::new(program).args(args).spawn().unwrap();
-        let process = Process::watch(child, move |code, _| *lock(&into) = Some(code));
+        let pid = child.id();
+        let process = Process::watch(Running::Child(child), pid, move |code, _| {
+            *lock(&into) = Some(code)
+        });
         assert!(process.wait(Duration::from_secs(10)));
         assert!(!process.running());
         // Told just after the slot empties.

@@ -172,6 +172,7 @@ impl Session {
             bounds: termpaper_bounds,
             unfocused: args.unfocused,
             output: Some(dir.join("termpaper-output.txt")),
+            disclaim: false,
         };
         let lines = check
             .steps

@@ -166,6 +166,8 @@ pub struct Soak {
     given_profile: bool,
     process: Mutex<Option<Process>>,
     last_pid: Mutex<Option<u32>>,
+    /// When Termpaper was started (a second early), for the sampler's look at what a crash left.
+    last_started: Mutex<Option<SystemTime>>,
     /// Set while the harness itself stops Termpaper (setup's restart, the end): no crash.
     stopping_termpaper: Arc<AtomicBool>,
     /// Termpaper's exit, as its watcher told it.
@@ -265,6 +267,7 @@ impl Soak {
             // A soak has no one at it: nothing of it takes the focus.
             unfocused: true,
             output: Some(dir.join("termpaper-output.txt")),
+            disclaim: true,
         };
         let loops = config
             .loops
@@ -291,6 +294,7 @@ impl Soak {
             given_profile: args.profile.is_some(),
             process: Mutex::new(None),
             last_pid: Mutex::new(None),
+            last_started: Mutex::new(None),
             stopping_termpaper: Arc::new(AtomicBool::new(false)),
             exited: Arc::new(Mutex::new(None)),
             ctl: Mutex::new(Ctl::default()),
@@ -447,6 +451,7 @@ impl Soak {
         })?;
         let pid = process.pid;
         *lock(&self.last_pid) = Some(pid);
+        *lock(&self.last_started) = Some(SystemTime::now() - Duration::from_secs(1));
         let mut started_event = self.launch.describe();
         started_event["pid"] = json!(pid);
         self.event("termpaper.start", started_event);
@@ -542,6 +547,23 @@ impl Soak {
 
     fn run(self: Arc<Self>) {
         let awake = Awake::hold(&self);
+        // macOS: the frontmost app watched from before Termpaper's first start, the harness's too; and
+        // what was done to keep both from coming to the front, said once.
+        #[cfg(target_os = "macos")]
+        {
+            self.event(
+                "soak.activation",
+                json!({
+                    "harness": "open -g; accessory app",
+                    "termpaper": "accessory app; spawned with its responsibility disclaimed",
+                    "activateIgnoringOtherApps": "not turned off: tauri 2.10 cannot (tao activates each app as it finishes launching); the frontmost watch says if either came to the front",
+                }),
+            );
+            let soak = self.clone();
+            let _ = std::thread::Builder::new()
+                .name("soak-front".into())
+                .spawn(move || soak.watch_front());
+        }
         let labels = match self.setup() {
             Ok(labels) => labels,
             Err(e) if INTERRUPTED.load(Ordering::SeqCst) => {
@@ -561,13 +583,6 @@ impl Soak {
                 return;
             }
         };
-        #[cfg(target_os = "macos")]
-        {
-            let soak = self.clone();
-            let _ = std::thread::Builder::new()
-                .name("soak-front".into())
-                .spawn(move || soak.watch_front());
-        }
         self.set_phase("baseline");
         self.take_sample("baseline", true);
         self.set_phase("running");
@@ -1319,6 +1334,7 @@ impl Soak {
             &dir,
             pid,
             if parked || !quiet { span } else { 0.0 },
+            *lock(&self.last_started),
             Duration::from_secs(120),
         );
         if quiet {
@@ -1539,7 +1555,7 @@ impl Soak {
     }
 
     /// macOS: the frontmost app, once a second (lsappinfo, as scripts/repro/sample.py reads it): should
-    /// Termpaper ever be it, a window of the run has taken the focus, and the run fails.
+    /// Termpaper or the harness ever be it, a window of the run has taken the focus, and the run fails.
     #[cfg(target_os = "macos")]
     fn watch_front(&self) {
         let front = || -> Option<u32> {
@@ -1565,9 +1581,17 @@ impl Soak {
                 return;
             }
             let Some(pid) = front() else { continue };
-            // Termpaper's: the harness's own window comes to the front only when the user clicks it (Finish).
-            if Some(pid) == self.pid() {
-                self.stop("focused", format!("Termpaper (pid {pid}) became the frontmost app: a window of the run took the focus"));
+            // Termpaper's, or the harness's (once an end is asked for, Finish's click brings it front).
+            let ending = lock(&self.ctl).ending.is_some();
+            let who = if Some(pid) == self.pid() {
+                Some("Termpaper")
+            } else if pid == std::process::id() && !ending {
+                Some("the harness")
+            } else {
+                None
+            };
+            if let Some(who) = who {
+                self.stop("focused", format!("{who} (pid {pid}) became the frontmost app: a window of the run took the focus"));
                 return;
             }
         }

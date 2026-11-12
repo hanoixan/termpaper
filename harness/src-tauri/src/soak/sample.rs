@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// One of the run's processes, as the sampler read it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -190,7 +190,9 @@ pub fn parse(text: &str, pid: u32) -> Result<Raw, String> {
 
 /// The command that samples the run of `pid` over `span` seconds, with the sampler in `dir`
 /// (harness/soak): PowerShell on Windows (no console window of its own), python3 elsewhere.
-pub fn command(dir: &Path, pid: u32, span: f64) -> Command {
+/// `started`: when the harness started Termpaper, so that after a crash, on Windows, only what was started
+/// since is taken as what is left of its run (a process can still name a long-gone one of that id).
+pub fn command(dir: &Path, pid: u32, span: f64, started: Option<SystemTime>) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -211,10 +213,14 @@ pub fn command(dir: &Path, pid: u32, span: f64) -> Command {
         .arg("-Span")
         .arg(format!("{span}"))
         .creation_flags(CREATE_NO_WINDOW);
+        if let Some(secs) = started.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()) {
+            c.arg("-RootStarted").arg(secs.as_secs().to_string());
+        }
         c
     }
     #[cfg(not(windows))]
     {
+        let _ = started;
         // A LaunchServices start (the Mac) has a bare PATH: python3 by its usual place first.
         let python = [
             "/usr/bin/python3",
@@ -225,23 +231,25 @@ pub fn command(dir: &Path, pid: u32, span: f64) -> Command {
         .find(|p| Path::new(p).is_file())
         .unwrap_or("python3");
         let mut c = Command::new(python);
-        // The harness too: on macOS Termpaper may have it as its responsible process, and its web views'
-        // WebKit services then the same (sample.py).
         c.arg("-I")
             .arg(dir.join("sample.py"))
             .arg("--pid")
             .arg(pid.to_string())
             .arg("--span")
-            .arg(format!("{span}"))
-            .arg("--harness-pid")
-            .arg(std::process::id().to_string());
+            .arg(format!("{span}"));
         c
     }
 }
 
 /// Runs the sampler, waiting up to `timeout` for it: what it read.
-pub fn take(dir: &Path, pid: u32, span: f64, timeout: Duration) -> Result<Raw, String> {
-    let mut child = command(dir, pid, span)
+pub fn take(
+    dir: &Path,
+    pid: u32,
+    span: f64,
+    started: Option<SystemTime>,
+    timeout: Duration,
+) -> Result<Raw, String> {
+    let mut child = command(dir, pid, span, started)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -359,7 +367,7 @@ mod tests {
     fn the_platforms_sampler_reads_a_process() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../soak");
         let pid = std::process::id();
-        match take(&dir, pid, 0.5, Duration::from_secs(60)) {
+        match take(&dir, pid, 0.5, None, Duration::from_secs(60)) {
             Ok(raw) => {
                 assert!(raw.root, "{raw:?}");
                 assert_eq!(raw.procs[0].pid, pid);
