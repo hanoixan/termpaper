@@ -74,6 +74,9 @@ def _values(keys: dict) -> dict:
     return out
 
 
+# How long close() waits for the answer to a heartbeat still on its way.
+BEAT_ANSWER_WAIT_S = 0.5
+
 class Termpaper:
     """A program's connection to the terminal.
 
@@ -101,6 +104,11 @@ class Termpaper:
         # Lock order: _rebuild_lock, _blob_lock, _send_lock, _lock.
         self._send_lock = threading.RLock()
         self._last_beat = _now()
+        # Set while no heartbeat is waiting for its hr: close() waits for one that is, so the terminal's
+        # answer is read here and never reaches the shell as typed input (the soak of 2026-11-12:
+        # nine_canvases ended with "1338;hr;...;cs=y" on PowerShell's command line).
+        self._beat_answered = threading.Event()
+        self._beat_answered.set()
         self._beat_every = heartbeat or HEARTBEAT_S  # a long blob stream beats itself this often
         self._input_cb: Callable[[str], None] | None = None  # on_input
         self._parts = PartAssembler()  # input messages in parts (RFC 3.6); read on the reader thread
@@ -396,6 +404,10 @@ class Termpaper:
                 self._write([f"sc;k={self._k};x"], hashed=False)
             except (ValueError, OSError):
                 pass
+        # A heartbeat still waiting for its answer: read the answer before the reader stops (at most
+        # BEAT_ANSWER_WAIT_S; a terminal that never answers costs that once).
+        if self._reader is not None and not self._beat_answered.is_set():
+            self._beat_answered.wait(BEAT_ANSWER_WAIT_S)
         if self._modes is not None:
             try:
                 with self._send_lock, self._lock, self._framed():
@@ -589,6 +601,7 @@ class Termpaper:
             # sit in the line buffer, echoed.
             if self._reader is not None and self._reader.raw_mode_lost():
                 self._reader.reapply_raw_mode()
+            self._beat_answered.clear()
             self._emit([f"hb;k={self._k}"], hashed=False)
             self._last_beat = _now()
 
@@ -970,6 +983,8 @@ class Termpaper:
         if parsed is None:
             return
         cmd, keys, payload = parsed
+        if cmd == "hr":
+            self._beat_answered.set()  # read, whatever scope it is for
         if cmd == "sr":
             self._resolve("sr", keys)
             return

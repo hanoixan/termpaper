@@ -950,3 +950,46 @@ def test_a_stopped_reader_never_takes_a_byte_of_the_lines_that_follow():
         assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
     finally:
         child.close()
+
+
+class _StopReader:
+    def __init__(self):
+        self.stopped_at = None
+
+    def stop(self):
+        self.stopped_at = time.monotonic()
+
+    def raw_mode_lost(self):
+        return False
+
+
+def test_close_reads_the_answer_to_a_heartbeat_on_its_way_before_it_stops_the_reader():
+    # Read after the reader stopped, the terminal's hr would reach the shell as typed input.
+    term, tp = connect()
+    reader = _StopReader()
+    tp._reader = reader
+    tp._beat_answered.clear()  # a heartbeat sent, its answer not read yet
+    answered = []
+
+    def answer():
+        time.sleep(0.2)
+        answered.append(time.monotonic())
+        tp._frame(f"hr;k={tp._k};y;f=x")
+
+    threading.Thread(target=answer).start()
+    tp.close()
+    assert answered and reader.stopped_at is not None and reader.stopped_at >= answered[0]
+
+
+def test_close_waits_for_no_answer_when_none_is_on_its_way_nor_long_for_one_that_never_comes():
+    term, tp = connect()
+    tp._reader = _StopReader()
+    start = time.monotonic()
+    tp.close()
+    assert time.monotonic() - start < 0.2
+    term, tp = connect()
+    tp._reader = _StopReader()
+    tp._beat_answered.clear()
+    start = time.monotonic()
+    tp.close()
+    assert 0.4 <= time.monotonic() - start < 1.5
