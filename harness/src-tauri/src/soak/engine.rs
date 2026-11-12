@@ -166,6 +166,8 @@ pub struct Soak {
     given_profile: bool,
     process: Mutex<Option<Process>>,
     last_pid: Mutex<Option<u32>>,
+    /// The times an app of the run came to the front by the user's hand (macOS): warnings.
+    front_notes: Mutex<Vec<String>>,
     /// When Termpaper was started (a second early), for the sampler's look at what a crash left.
     last_started: Mutex<Option<SystemTime>>,
     /// Set while the harness itself stops Termpaper (setup's restart, the end): no crash.
@@ -294,6 +296,7 @@ impl Soak {
             given_profile: args.profile.is_some(),
             process: Mutex::new(None),
             last_pid: Mutex::new(None),
+            front_notes: Mutex::new(Vec::new()),
             last_started: Mutex::new(None),
             stopping_termpaper: Arc::new(AtomicBool::new(false)),
             exited: Arc::new(Mutex::new(None)),
@@ -1438,6 +1441,7 @@ impl Soak {
                 "Window 3's scrollback is the terminal's own, 1000 rows: Termpaper has no scrollback setting, so this is its largest.".into(),
                 format!("Termpaper's log lines heard: {} (in termpaper.log).", self.log_lines.load(Ordering::Relaxed)),
             ],
+            front: lock(&self.front_notes).clone(),
             thresholds: Thresholds { warmup_min: self.opts.warmup_min, ..Thresholds::default() },
         }
     }
@@ -1576,23 +1580,33 @@ impl Soak {
                 .parse()
                 .ok()
         };
+        // Seconds since the user's last input: a key, a click, a move (CoreGraphics, the HID system's).
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
+        }
+        const HID_SYSTEM_STATE: i32 = 1;
+        const ANY_INPUT: u32 = !0;
+        let mut judge = FrontJudge::default();
         loop {
             if self.sleep(Duration::from_secs(1)) {
                 return;
             }
             let Some(pid) = front() else { continue };
-            // Termpaper's, or the harness's (once an end is asked for, Finish's click brings it front).
+            let since_input =
+                unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, ANY_INPUT) };
             let ending = lock(&self.ctl).ending.is_some();
-            let who = if Some(pid) == self.pid() {
-                Some("Termpaper")
-            } else if pid == std::process::id() && !ending {
-                Some("the harness")
-            } else {
-                None
-            };
-            if let Some(who) = who {
-                self.stop("focused", format!("{who} (pid {pid}) became the frontmost app: a window of the run took the focus"));
-                return;
+            match judge.look(pid, self.pid(), std::process::id(), since_input, ending) {
+                FrontVerdict::Fine => {}
+                FrontVerdict::Users(why) => {
+                    let at = format!("{} {why}", analysis::hm(self.minutes()));
+                    self.event("soak.front", json!({ "users": true, "why": at }));
+                    lock(&self.front_notes).push(at);
+                }
+                FrontVerdict::Taken(why) => {
+                    self.stop("focused", why);
+                    return;
+                }
             }
         }
     }
@@ -1630,6 +1644,68 @@ impl Soak {
                 "harness-event",
                 json!({ "type": "soak.status", "fields": self.status_value() }),
             );
+        }
+    }
+}
+
+/// How long after the user's own input (a click, a key) an app of the run coming to the front is taken
+/// as the user's doing.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const USER_INPUT_WINDOW_S: f64 = 3.0;
+
+/// What the frontmost watch (macOS) makes of one look.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, PartialEq)]
+enum FrontVerdict {
+    Fine,
+    /// The user brought it forward (their input just before): a warning.
+    Users(String),
+    /// The run did: it took the focus, and fails.
+    Taken(String),
+}
+
+/// The frontmost watch's memory: which app was in front at the last look.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Default)]
+struct FrontJudge {
+    last: Option<u32>,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl FrontJudge {
+    /// `front` now, against Termpaper's pid and the harness's; the seconds since the user's last input;
+    /// whether an end has been asked for (Finish, whose click brings the harness forward). Judged when an
+    /// app of the run comes to the front, not again while it stays there.
+    fn look(
+        &mut self,
+        front: u32,
+        termpaper: Option<u32>,
+        harness: u32,
+        since_input_s: f64,
+        ending: bool,
+    ) -> FrontVerdict {
+        let before = self.last.replace(front);
+        let who = if Some(front) == termpaper {
+            "Termpaper"
+        } else if front == harness {
+            if ending {
+                return FrontVerdict::Fine;
+            }
+            "the harness"
+        } else {
+            return FrontVerdict::Fine;
+        };
+        if before == Some(front) {
+            return FrontVerdict::Fine;
+        }
+        if since_input_s <= USER_INPUT_WINDOW_S {
+            FrontVerdict::Users(format!(
+                "{who} (pid {front}) came to the front {since_input_s:.1} s after the user's input: the user's click?"
+            ))
+        } else {
+            FrontVerdict::Taken(format!(
+                "{who} (pid {front}) became the frontmost app with no input of the user's for {since_input_s:.0} s: a window of the run took the focus"
+            ))
         }
     }
 }
@@ -1960,6 +2036,36 @@ mod tests {
         );
         assert!(
             matches!(Judge::default().look(&look(t0, |l| l.interrupted = true)), Some(Verdict::End("stopped", why)) if why.contains("interrupted"))
+        );
+    }
+
+    #[test]
+    fn the_frontmost_watch_tells_the_runs_activation_from_the_users() {
+        let (tp, harness, other) = (Some(70), 30, 99);
+        let mut j = FrontJudge::default();
+        assert_eq!(j.look(other, tp, harness, 100.0, false), FrontVerdict::Fine);
+        // Termpaper to the front with no input of the user's for a minute: taken.
+        assert!(
+            matches!(j.look(70, tp, harness, 60.0, false), FrontVerdict::Taken(why) if why.starts_with("Termpaper (pid 70)"))
+        );
+        // The user clicks Termpaper's window to look: a warning, and not again while it stays in front.
+        let mut j = FrontJudge::default();
+        assert_eq!(j.look(other, tp, harness, 100.0, false), FrontVerdict::Fine);
+        assert!(
+            matches!(j.look(70, tp, harness, 0.4, false), FrontVerdict::Users(why) if why.contains("the user's click"))
+        );
+        assert_eq!(j.look(70, tp, harness, 30.0, false), FrontVerdict::Fine);
+        // The harness's window, clicked: a warning; once Finish has asked for the end: nothing.
+        assert!(matches!(
+            j.look(harness, tp, harness, 1.0, false),
+            FrontVerdict::Users(_)
+        ));
+        let mut j = FrontJudge::default();
+        assert_eq!(j.look(harness, tp, harness, 0.2, true), FrontVerdict::Fine);
+        // The harness to the front by itself (its own launch): taken.
+        let mut j = FrontJudge::default();
+        assert!(
+            matches!(j.look(harness, tp, harness, 40.0, false), FrontVerdict::Taken(why) if why.starts_with("the harness"))
         );
     }
 

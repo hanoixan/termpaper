@@ -104,7 +104,10 @@ export async function runSoak(first: SoakStatus): Promise<void> {
   const finish = $<HTMLButtonElement>('finish');
   finish.hidden = false;
   finish.title = 'Stop the soak early and write its report from what was collected';
-  finish.addEventListener('click', () => {
+  // On the press itself, before the click's activation of the harness is judged (macOS's frontmost watch);
+  // a click (the keyboard's Enter, Space) does the same once.
+  const stopEarly = () => {
+    if (finish.disabled) return;
     finish.disabled = true;
     $('banner').hidden = false;
     $('banner').textContent = 'Stopping: the loops end, a last sample, then the report...';
@@ -112,5 +115,7 @@ export async function runSoak(first: SoakStatus): Promise<void> {
       $('banner').textContent = `Finish failed: ${String(e)}`;
       finish.disabled = false;
     });
-  });
+  };
+  finish.addEventListener('pointerdown', stopEarly);
+  finish.addEventListener('click', stopEarly);
 }

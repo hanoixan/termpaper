@@ -219,11 +219,17 @@ mod disclaimed {
             }
             let result = (|| {
                 // A process group of its own, which its shells join (`Process::kill`).
-                libc::posix_spawnattr_setflags(
-                    &mut attr,
-                    libc::POSIX_SPAWN_SETPGROUP as libc::c_short,
-                );
+                // As Command's children: no descriptor of the harness's but the three the file actions
+                // open (POSIX_SPAWN_CLOEXEC_DEFAULT), and SIGPIPE at its default, which Rust ignores here.
+                let flags = libc::POSIX_SPAWN_SETPGROUP
+                    | libc::POSIX_SPAWN_CLOEXEC_DEFAULT
+                    | libc::POSIX_SPAWN_SETSIGDEF;
+                libc::posix_spawnattr_setflags(&mut attr, flags as libc::c_short);
                 libc::posix_spawnattr_setpgroup(&mut attr, 0);
+                let mut defaults: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&mut defaults);
+                libc::sigaddset(&mut defaults, libc::SIGPIPE);
+                libc::posix_spawnattr_setsigdefault(&mut attr, &defaults);
                 if responsibility_spawnattrs_setdisclaim(&mut attr, 1) != 0 {
                     return Err("responsibility_spawnattrs_setdisclaim failed".to_string());
                 }

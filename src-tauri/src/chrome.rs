@@ -626,6 +626,16 @@ pub mod linux {
         read
     }
 
+    /// `line` in the log, unless it is what was said last.
+    fn log_theme(line: &str) {
+        static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+        if last.as_deref() != Some(line) {
+            crate::applog::log(line);
+            *last = Some(line.to_string());
+        }
+    }
+
     /// The background of a header bar set as `window`'s title bar, drawn and read (`gtk_title_bar`).
     fn header_bar_colour(settings: &gtk::Settings, window: &gtk::Window) -> Option<Rgb> {
         let bar = gtk::HeaderBar::new();
@@ -636,7 +646,16 @@ pub mod linux {
             || theme
                 .as_deref()
                 .is_some_and(|n| n.to_lowercase().ends_with("-dark"));
-        if !dark_already && gnome_prefers_dark() {
+        let gnome_dark = gnome_prefers_dark();
+        // What was read, said once a change (tao 0.37 sets GTK's dark preference from the desktop portal
+        // at each window's creation): which variant the title bar's colour is drawn in.
+        log_theme(&format!(
+            "chrome: GTK theme {}, prefers dark {}, GNOME prefers dark {gnome_dark}: the {} variant's title bar",
+            theme.as_deref().unwrap_or("(none)"),
+            settings.is_gtk_application_prefer_dark_theme(),
+            if dark_already || gnome_dark { "dark" } else { "light" }
+        ));
+        if !dark_already && gnome_dark {
             if let Some(provider) =
                 gtk::CssProvider::named(theme.as_deref().unwrap_or("Adwaita"), Some("dark"))
             {

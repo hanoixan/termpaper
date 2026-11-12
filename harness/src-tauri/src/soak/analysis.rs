@@ -116,6 +116,8 @@ pub struct RunInfo {
     pub fullscreen: Option<String>,
     pub loops: Vec<LoopInfo>,
     pub notes: Vec<String>,
+    /// macOS: the times an app of the run came to the front by the user's hand (warnings).
+    pub front: Vec<String>,
     pub thresholds: Thresholds,
 }
 
@@ -540,6 +542,21 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
                 samples.len(),
                 blind.iter().take(5).map(|s| hm(s.elapsed_min)).collect::<Vec<_>>().join(", ")
             ),
+        ));
+    }
+
+    if !info.front.is_empty() {
+        findings.push(warn(
+            format!(
+                "An app of the run came to the front {} time(s), by the user's hand",
+                info.front.len()
+            ),
+            info.front
+                .iter()
+                .take(5)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; "),
         ));
     }
 
