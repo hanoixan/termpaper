@@ -53,7 +53,8 @@ What fails the run (exit 1):
 | Processes, handles, threads growing | over 0.5 processes/h (2 or more), 100 handles/h (300 or more), 20 threads/h (60 or more) |
 | CPU while idle | Termpaper's processes over 10% of a core, the median of the idle readings, or the last three |
 | A loop failing | over half its cycles failed (10 or more run), or none passed in the last 30 minutes (from the samples' counts: a loop that broke late fails however many passed before) |
-| A window's renderer growing | a count of a window's renderer (`renderer.health`) rising steadily: WebGL contexts over 1/h (4 or more), canvas pages or live pages over 2/h (8 or more), textures over 20/h (60 or more), the MB of the textures' canvases, of the glyph atlas or of the blobs over 10 MB/h (40 MB or more). Each must level off: programs come and go, so pages and textures go up and down, but not up all day |
+| A window's renderer growing | a count of a window's renderer (`renderer.health`) rising steadily: WebGL contexts over 1/h (4 or more), canvas pages or live pages over 2/h (8 or more), textures over 20/h (60 or more), the glyph atlas over 10 MB/h (40 MB or more). Each must level off: programs come and go, so pages and textures go up and down, but not up all day |
+| A window's canvases or blobs over budget | the canvases a window holds (live and frozen stills) over 576 MB, or its blobs over 1024 MB: both are let go only when their budget needs room (512 MB of stills, 1 GB of blobs a window, src/protocol/limits.ts), so they climb by design until then, and are judged by the budget, not by a trend |
 | WebGL contexts lost | more than 3 of a window's contexts lost over the trend (any loss warns) |
 | A program failing | a loop's cycles fail with it, and so count under "a loop failing": a program that does not exit with its code, does not show its expected text, or makes no page of its own where it should |
 | The focus taken (macOS) | Termpaper or the harness coming to the front with no input of the user's in the 3 s before (watched once a second, from before Termpaper starts); after the user's input, a warning |
@@ -101,11 +102,11 @@ At each sample, with the loops parked, the engine asks each loop's window for `r
 | `contextLosses` | contexts lost since the window's page started (`pane-renderer.ts`) |
 | `canvasPages`, `livePages` | canvas pages running; every live page, canvases and line feed content (RFC 3.8's ledger) |
 | `pagesMade` | pages programs' content ever made in the window (for the programs' checks) |
-| `textures`, `textureBytes` | texture definitions, and the bytes of the canvases they are drawn from (RGBA: what is uploaded) |
+| `textures`, `textureBytes` | texture definitions, and the bytes of the canvases the panes hold (RGBA, as uploaded): live ones and frozen stills, which are let go only when the frozen budget needs room |
 | `atlasPages`, `atlasBytes` | the glyph atlases' pages, each atlas once however many panes share it (xterm's WebGL renderer's, read only) |
 | `blobBytes` | blob storage, stored and reserved |
 
-Each is kept in the sample (`renderer`, by loop id) and read as a trend like the processes' (the limits above): a count that rises in each third of the trend, faster and by more than its limits, fails; one that comes and goes with the programs and levels off passes. Contexts lost are counted over the trend: one to three warn, more fail. No screen capture is taken.
+Each is kept in the sample (`renderer`, by loop id) and read as a trend like the processes' (the limits above): a count that rises in each third of the trend, faster and by more than its limits, fails; one that comes and goes with the programs and levels off passes. The canvases held and the blobs are the exception: Termpaper keeps frozen stills and blobs until a budget needs room (the 15-minute run of 2026-11-12: window 1's canvases 22 to 48 MB while no page ran), so they are checked against their budgets instead. Contexts lost are counted over the trend: one to three warn, more fail. No screen capture is taken.
 
 ## Decisions
 

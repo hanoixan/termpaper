@@ -43,7 +43,9 @@ pub struct Thresholds {
     pub log_mb_per_day: f64,
     /// Each window's renderer (renderer.health): its counts must level off. WebGL contexts held (a window
     /// holds 12 at most), pages running (canvas pages, and every live page), texture definitions, and the
-    /// MB of the canvases they show, of the glyph atlas and of the blobs stored.
+    /// MB of the glyph atlas. The canvases held (live, and frozen stills in the scrollback) and the blobs
+    /// are let go only when a budget needs room (RFC 3.8: 512 MB of stills, 1 GB of blobs a window), so
+    /// they climb by design until then: each must stay within its budget.
     pub renderer_contexts_per_h: f64,
     pub renderer_contexts_min_growth: f64,
     pub renderer_pages_per_h: f64,
@@ -54,6 +56,10 @@ pub struct Thresholds {
     pub renderer_min_growth_mb: f64,
     /// WebGL contexts lost in a window over the trend: past this fails; any warns.
     pub context_losses_max: f64,
+    /// A window's canvases held, and its blobs (MB): past these fails (Termpaper's WINDOW_FROZEN_BYTES and
+    /// WINDOW_BLOB_BUDGET, src/protocol/limits.ts; live canvases count too, so a little slack).
+    pub renderer_canvas_budget_mb: f64,
+    pub renderer_blob_budget_mb: f64,
 }
 
 impl Default for Thresholds {
@@ -85,6 +91,8 @@ impl Default for Thresholds {
             renderer_mb_per_h: 10.0,
             renderer_min_growth_mb: 40.0,
             context_losses_max: 3.0,
+            renderer_canvas_budget_mb: 576.0,
+            renderer_blob_budget_mb: 1024.0,
         }
     }
 }
@@ -497,7 +505,7 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
     let windows: BTreeSet<&String> = used.iter().flat_map(|s| s.renderer.keys()).collect();
     const MB: f64 = 1048576.0;
     type Count = fn(&Renderer) -> f64;
-    let counts: [(&str, &str, Count, f64, f64); 7] = [
+    let counts: [(&str, &str, Count, f64, f64); 5] = [
         (
             "WebGL contexts",
             "",
@@ -527,23 +535,9 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
             th.renderer_textures_min_growth,
         ),
         (
-            "texture canvases",
-            "MB",
-            |r| r.texture_bytes / MB,
-            th.renderer_mb_per_h,
-            th.renderer_min_growth_mb,
-        ),
-        (
             "glyph atlas",
             "MB",
             |r| r.atlas_bytes / MB,
-            th.renderer_mb_per_h,
-            th.renderer_min_growth_mb,
-        ),
-        (
-            "blob storage",
-            "MB",
-            |r| r.blob_bytes / MB,
             th.renderer_mb_per_h,
             th.renderer_min_growth_mb,
         ),
@@ -567,6 +561,30 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
                 &format!("Window {id}'s {name} grow"),
                 &mut findings,
             );
+        }
+        // Held until a budget needs the room: within the budget, whatever the trend.
+        for (name, value, budget) in [
+            (
+                "canvases held",
+                read.iter()
+                    .map(|(h, r)| (*h, r.texture_bytes / MB))
+                    .collect::<Vec<_>>(),
+                th.renderer_canvas_budget_mb,
+            ),
+            (
+                "blob storage",
+                read.iter().map(|(h, r)| (*h, r.blob_bytes / MB)).collect(),
+                th.renderer_blob_budget_mb,
+            ),
+        ] {
+            if let Some((h, top)) = value.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)) {
+                if top > budget {
+                    findings.push(fail(
+                        format!("Window {id}'s {name}: over its budget"),
+                        format!("{} MB at {} (budget {budget} MB)", r1(top), hm(h * 60.0)),
+                    ));
+                }
+            }
         }
         if let (Some(first), Some(last)) = (read.first(), read.last()) {
             let lost = last.1.context_losses - first.1.context_losses;
@@ -1062,8 +1080,8 @@ pub fn report(info: &RunInfo, samples: &[Sample], a: &Analysis, written: &str) -
         .collect();
     if let (Some(first), Some(last)) = (read.first(), read.last()) {
         let _ = writeln!(out, "\n## Renderer by window\n");
-        let _ = writeln!(out, "At {} and {}: WebGL contexts, contexts lost since the window started, canvas pages running, live pages, pages made, textures, the MB of their canvases, glyph atlas pages and MB, blob MB.\n", hm(first.elapsed_min), hm(last.elapsed_min));
-        let _ = writeln!(out, "| window | contexts | lost | canvas pages | live pages | pages made | textures | texture MB | atlas pages | atlas MB | blob MB |\n|---|---|---|---|---|---|---|---|---|---|---|");
+        let _ = writeln!(out, "At {} and {}: WebGL contexts, contexts lost since the window started, canvas pages running, live pages, pages made, textures, the MB of the canvases held (live and frozen stills), glyph atlas pages and MB, blob MB.\n", hm(first.elapsed_min), hm(last.elapsed_min));
+        let _ = writeln!(out, "| window | contexts | lost | canvas pages | live pages | pages made | textures | canvases MB | atlas pages | atlas MB | blob MB |\n|---|---|---|---|---|---|---|---|---|---|---|");
         let mb = |b: f64| r1(b / 1048576.0);
         for (id, b) in &last.renderer {
             let a = first.renderer.get(id).cloned().unwrap_or_default();
@@ -1202,7 +1220,7 @@ pub fn report(info: &RunInfo, samples: &[Sample], a: &Analysis, written: &str) -
         out,
         "- a sample of Termpaper with none of its web view processes (the sampler missing them)"
     );
-    let _ = writeln!(out, "- each window's renderer: WebGL contexts {}/h, at least {}; canvas pages and live pages {}/h, at least {}; textures {}/h, at least {}; the MB of the textures' canvases, of the glyph atlas and of the blobs {} MB/h, at least {} MB; contexts lost over the trend: more than {} fails, any warns", th.renderer_contexts_per_h, th.renderer_contexts_min_growth, th.renderer_pages_per_h, th.renderer_pages_min_growth, th.renderer_textures_per_h, th.renderer_textures_min_growth, th.renderer_mb_per_h, th.renderer_min_growth_mb, th.context_losses_max);
+    let _ = writeln!(out, "- each window's renderer: WebGL contexts {}/h, at least {}; canvas pages and live pages {}/h, at least {}; textures {}/h, at least {}; the glyph atlas {} MB/h, at least {} MB; the canvases held (live, and frozen stills, let go as the budget needs) within {} MB and the blobs within {} MB; contexts lost over the trend: more than {} fails, any warns", th.renderer_contexts_per_h, th.renderer_contexts_min_growth, th.renderer_pages_per_h, th.renderer_pages_min_growth, th.renderer_textures_per_h, th.renderer_textures_min_growth, th.renderer_mb_per_h, th.renderer_min_growth_mb, th.renderer_canvas_budget_mb, th.renderer_blob_budget_mb, th.context_losses_max);
     let _ = writeln!(out, "- a crash (Termpaper's exit, or a window of the test gone) or a hang (Termpaper or a window's page not answering, or a loop making no progress) fails at once and stops the run");
     let _ = writeln!(out, "- warnings only: termpaper.log over {} MB a day, the system's memory under 10% free, a loop's pace halved", th.log_mb_per_day);
     out
@@ -1395,14 +1413,36 @@ mod tests {
         let a = analyse(&info("finished", 4.0), &samples);
         let f = fails(&a);
         assert!(f.contains(&"Window builder's textures grow"), "{f:?}");
-        assert!(
-            f.contains(&"Window builder's texture canvases grow"),
-            "{f:?}"
-        );
         assert!(f.contains(&"Window builder's canvas pages grow"), "{f:?}");
         assert!(
             !f.iter()
                 .any(|w| w.contains("selftest") || w.contains("history")),
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn canvases_and_blobs_held_climb_to_their_budget_and_fail_past_it() {
+        // Stills kept until the budget needs room: 140 MB an hour for 3 hours is within 576 MB.
+        let within = with_renderer(4.0, |m, i| Renderer {
+            texture_bytes: (m * 140.0 / 60.0).min(500.0) * 1048576.0,
+            ..busy(m, i)
+        });
+        let a = analyse(&info("finished", 4.0), &within);
+        assert!(a.passed, "{:?}", a.findings);
+        let over = with_renderer(4.0, |m, i| Renderer {
+            texture_bytes: if i == 2 { m * 4.0 * 1048576.0 } else { 0.0 },
+            blob_bytes: if i == 0 { m * 6.0 * 1048576.0 } else { 0.0 },
+            ..busy(m, i)
+        });
+        let f = analyse(&info("finished", 4.0), &over);
+        let f = fails(&f);
+        assert!(
+            f.contains(&"Window history's canvases held: over its budget"),
+            "{f:?}"
+        );
+        assert!(
+            f.contains(&"Window selftest's blob storage: over its budget"),
             "{f:?}"
         );
     }

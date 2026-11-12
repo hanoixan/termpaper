@@ -46,7 +46,10 @@ interface RendererHealth {
   canvasPages: number;
   livePages: number;
   pagesMade: number;
-  /** Texture definitions, and the bytes of the canvases they are drawn from (RGBA, as uploaded). */
+  /**
+   * Texture definitions, and the bytes of the canvases the panes hold (RGBA, as uploaded): live ones, and
+   * frozen stills, which are let go only when the frozen budget needs room (RFC 3.8).
+   */
   textures: number;
   textureBytes: number;
   /** The glyph atlases' pages (shared by panes with the same font), and their bytes (RGBA). */
