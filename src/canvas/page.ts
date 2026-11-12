@@ -1,4 +1,5 @@
 import { FRAME_ALLOW } from '../audio/policy';
+import { notePageMade } from '../renderer-health';
 import { CANVAS_RUNTIME, TERMPAPER_RUNTIME } from '../protocol/page-runtime';
 import type { PageHandle } from './host';
 import { expectFrameFocus } from '../frame-focus';
@@ -44,6 +45,7 @@ const isBitmap = (data: unknown): data is ImageBitmap => typeof ImageBitmap !== 
  */
 export function createIframePage(html: string, width: number, height: number, layer: HTMLElement): PageHandle {
   const iframe = document.createElement('iframe');
+  notePageMade();
   iframe.setAttribute('sandbox', 'allow-scripts');
   // Enforced on every document the frame ever loads: the page cannot navigate
   // itself to one without the policy and reach the network (RFC 11).

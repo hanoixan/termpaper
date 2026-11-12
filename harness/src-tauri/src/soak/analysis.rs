@@ -5,7 +5,7 @@
 //! a window's loop failing most of its cycles. Before the warm-up has passed, and for its first half hour
 //! after, the trends are provisional: shown, and a warning at most.
 
-use super::sample::{Sample, ROLES};
+use super::sample::{Renderer, Sample, ROLES};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -41,6 +41,19 @@ pub struct Thresholds {
     pub loop_min_cycles: u64,
     /// termpaper.log's growth that is warned of (MB a day): it is moved aside only at a start.
     pub log_mb_per_day: f64,
+    /// Each window's renderer (renderer.health): its counts must level off. WebGL contexts held (a window
+    /// holds 12 at most), pages running (canvas pages, and every live page), texture definitions, and the
+    /// MB of the canvases they show, of the glyph atlas and of the blobs stored.
+    pub renderer_contexts_per_h: f64,
+    pub renderer_contexts_min_growth: f64,
+    pub renderer_pages_per_h: f64,
+    pub renderer_pages_min_growth: f64,
+    pub renderer_textures_per_h: f64,
+    pub renderer_textures_min_growth: f64,
+    pub renderer_mb_per_h: f64,
+    pub renderer_min_growth_mb: f64,
+    /// WebGL contexts lost in a window over the trend: past this fails; any warns.
+    pub context_losses_max: f64,
 }
 
 impl Default for Thresholds {
@@ -63,6 +76,15 @@ impl Default for Thresholds {
             loop_failure_rate: 0.5,
             loop_min_cycles: 10,
             log_mb_per_day: 20.0,
+            renderer_contexts_per_h: 1.0,
+            renderer_contexts_min_growth: 4.0,
+            renderer_pages_per_h: 2.0,
+            renderer_pages_min_growth: 8.0,
+            renderer_textures_per_h: 20.0,
+            renderer_textures_min_growth: 60.0,
+            renderer_mb_per_h: 10.0,
+            renderer_min_growth_mb: 40.0,
+            context_losses_max: 3.0,
         }
     }
 }
@@ -463,6 +485,102 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
                     &format!("Memory growth in {} {}", p.name, p.pid),
                     &mut findings,
                 );
+            }
+        }
+    }
+
+    // Each window's renderer: its counts level off, and its contexts are not lost again and again. Read
+    // over the samples that have the window's reading; a window read in fewer than three has no trend.
+    let windows: BTreeSet<&String> = used.iter().flat_map(|s| s.renderer.keys()).collect();
+    const MB: f64 = 1048576.0;
+    type Count = fn(&Renderer) -> f64;
+    let counts: [(&str, &str, Count, f64, f64); 7] = [
+        (
+            "WebGL contexts",
+            "",
+            |r| r.webgl_contexts,
+            th.renderer_contexts_per_h,
+            th.renderer_contexts_min_growth,
+        ),
+        (
+            "canvas pages",
+            "",
+            |r| r.canvas_pages,
+            th.renderer_pages_per_h,
+            th.renderer_pages_min_growth,
+        ),
+        (
+            "live pages",
+            "",
+            |r| r.live_pages,
+            th.renderer_pages_per_h,
+            th.renderer_pages_min_growth,
+        ),
+        (
+            "textures",
+            "",
+            |r| r.textures,
+            th.renderer_textures_per_h,
+            th.renderer_textures_min_growth,
+        ),
+        (
+            "texture canvases",
+            "MB",
+            |r| r.texture_bytes / MB,
+            th.renderer_mb_per_h,
+            th.renderer_min_growth_mb,
+        ),
+        (
+            "glyph atlas",
+            "MB",
+            |r| r.atlas_bytes / MB,
+            th.renderer_mb_per_h,
+            th.renderer_min_growth_mb,
+        ),
+        (
+            "blob storage",
+            "MB",
+            |r| r.blob_bytes / MB,
+            th.renderer_mb_per_h,
+            th.renderer_min_growth_mb,
+        ),
+    ];
+    for id in &windows {
+        let read: Vec<(f64, &Renderer)> = used
+            .iter()
+            .filter_map(|s| s.renderer.get(*id).map(|r| (hours(s), r)))
+            .collect();
+        for (name, unit, value, limit, least) in counts {
+            let points: Vec<(f64, f64)> = read.iter().map(|(h, r)| (*h, value(r))).collect();
+            add(
+                trend(
+                    &format!("Window {id}: {name}"),
+                    unit,
+                    &points,
+                    limit,
+                    0.0,
+                    least,
+                ),
+                &format!("Window {id}'s {name} grow"),
+                &mut findings,
+            );
+        }
+        if let (Some(first), Some(last)) = (read.first(), read.last()) {
+            let lost = last.1.context_losses - first.1.context_losses;
+            if lost > 0.0 {
+                let evidence = format!(
+                    "{lost} lost from {} to {} ({} since the window's page started; limit {})",
+                    hm(first.0 * 60.0),
+                    hm(last.0 * 60.0),
+                    last.1.context_losses,
+                    th.context_losses_max
+                );
+                let what = format!("Window {id}'s WebGL contexts were lost");
+                findings.push(if lost > th.context_losses_max && !provisional {
+                    fail(what, evidence)
+                } else {
+                    warn(what, evidence)
+                });
             }
         }
     }
@@ -934,6 +1052,30 @@ pub fn report(info: &RunInfo, samples: &[Sample], a: &Analysis, written: &str) -
         }
     }
 
+    // Each window's renderer, first and last of the trend's samples.
+    let read: Vec<&Sample> = steady(samples)
+        .into_iter()
+        .filter(|s| a.trend_from_min.is_some_and(|f| s.elapsed_min >= f) && !s.renderer.is_empty())
+        .collect();
+    if let (Some(first), Some(last)) = (read.first(), read.last()) {
+        let _ = writeln!(out, "\n## Renderer by window\n");
+        let _ = writeln!(out, "At {} and {}: WebGL contexts, contexts lost since the window started, canvas pages running, live pages, pages made, textures, the MB of their canvases, glyph atlas pages and MB, blob MB.\n", hm(first.elapsed_min), hm(last.elapsed_min));
+        let _ = writeln!(out, "| window | contexts | lost | canvas pages | live pages | pages made | textures | texture MB | atlas pages | atlas MB | blob MB |\n|---|---|---|---|---|---|---|---|---|---|---|");
+        let mb = |b: f64| r1(b / 1048576.0);
+        for (id, b) in &last.renderer {
+            let a = first.renderer.get(id).cloned().unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "| {id} | {} → {} | {} → {} | {} → {} | {} → {} | {} → {} | {} → {} | {} → {} | {} → {} | {} → {} | {} → {} |",
+                a.webgl_contexts, b.webgl_contexts, a.context_losses, b.context_losses,
+                a.canvas_pages, b.canvas_pages, a.live_pages, b.live_pages, a.pages_made, b.pages_made,
+                a.textures, b.textures, mb(a.texture_bytes), mb(b.texture_bytes),
+                a.atlas_pages, b.atlas_pages, mb(a.atlas_bytes), mb(b.atlas_bytes),
+                mb(a.blob_bytes), mb(b.blob_bytes)
+            );
+        }
+    }
+
     // By role, first and last of the trend's samples: where memory went.
     let used: Vec<&Sample> = steady(samples)
         .into_iter()
@@ -1057,6 +1199,7 @@ pub fn report(info: &RunInfo, samples: &[Sample], a: &Analysis, written: &str) -
         out,
         "- a sample of Termpaper with none of its web view processes (the sampler missing them)"
     );
+    let _ = writeln!(out, "- each window's renderer: WebGL contexts {}/h, at least {}; canvas pages and live pages {}/h, at least {}; textures {}/h, at least {}; the MB of the textures' canvases, of the glyph atlas and of the blobs {} MB/h, at least {} MB; contexts lost over the trend: more than {} fails, any warns", th.renderer_contexts_per_h, th.renderer_contexts_min_growth, th.renderer_pages_per_h, th.renderer_pages_min_growth, th.renderer_textures_per_h, th.renderer_textures_min_growth, th.renderer_mb_per_h, th.renderer_min_growth_mb, th.context_losses_max);
     let _ = writeln!(out, "- a crash (Termpaper's exit, or a window of the test gone) or a hang (Termpaper or a window's page not answering, or a loop making no progress) fails at once and stops the run");
     let _ = writeln!(out, "- warnings only: termpaper.log over {} MB a day, the system's memory under 10% free, a loop's pace halved", th.log_mb_per_day);
     out
@@ -1110,6 +1253,7 @@ mod tests {
                         failed: 0,
                     },
                 )]),
+                renderer: BTreeMap::new(),
             });
             minute += 5.0;
         }
@@ -1179,6 +1323,124 @@ mod tests {
         let text = report(&info("finished", 4.0), &samples, &a, "now");
         assert!(text.contains("— PASS\n"), "{text}");
         assert!(text.contains("## Trends after the warm-up"));
+    }
+
+    /// A flat run whose windows' renderers read as `at` makes them (the minute, and the window's index).
+    fn with_renderer(hours: f64, at: impl Fn(f64, usize) -> Renderer) -> Vec<Sample> {
+        let mut samples = run(hours, |m, procs, _| {
+            for p in procs.iter_mut() {
+                p.private_mb = p.private_mb.map(|v| v + wobble(m));
+            }
+        });
+        for s in &mut samples {
+            for (i, id) in ["selftest", "builder", "history"].iter().enumerate() {
+                s.renderer.insert(id.to_string(), at(s.elapsed_min, i));
+            }
+        }
+        samples
+    }
+
+    /// A window as the soak's programs leave it: pages and textures up and down as programs come and go,
+    /// levelling off; a few MB of atlas and blobs.
+    fn busy(m: f64, i: usize) -> Renderer {
+        let phase = ((m / 5.0) as usize + i) % 4;
+        Renderer {
+            webgl_contexts: 3.0 + (phase % 2) as f64,
+            context_losses: 0.0,
+            canvas_pages: phase as f64,
+            live_pages: phase as f64 + 1.0,
+            pages_made: m * 3.0,
+            textures: 2.0 * phase as f64,
+            texture_bytes: phase as f64 * 1048576.0,
+            atlas_pages: 2.0,
+            atlas_bytes: 2.0 * 1048576.0,
+            blob_bytes: (phase % 2) as f64 * 40_000.0,
+        }
+    }
+
+    #[test]
+    fn a_renderer_whose_counts_level_off_passes_and_is_reported() {
+        let samples = with_renderer(4.0, busy);
+        let a = analyse(&info("finished", 4.0), &samples);
+        assert!(a.passed, "{:?}", a.findings);
+        assert!(
+            a.trends
+                .iter()
+                .any(|t| t.series == "Window history: textures"),
+            "{:?}",
+            a.trends
+        );
+        let text = report(&info("finished", 4.0), &samples, &a, "now");
+        assert!(text.contains("## Renderer by window"), "{text}");
+        assert!(text.contains("| history | "), "{text}");
+        assert!(text.contains("contexts lost over the trend"), "{text}");
+    }
+
+    #[test]
+    fn a_renderer_count_that_keeps_climbing_fails() {
+        // Window 2's textures and the MB of their canvases climb all day: pages left behind.
+        let samples = with_renderer(4.0, |m, i| {
+            let mut r = busy(m, i);
+            if i == 1 {
+                r.textures += m / 2.0;
+                r.texture_bytes += m * 1048576.0;
+                r.canvas_pages += m / 20.0;
+            }
+            r
+        });
+        let a = analyse(&info("finished", 4.0), &samples);
+        let f = fails(&a);
+        assert!(f.contains(&"Window builder's textures grow"), "{f:?}");
+        assert!(
+            f.contains(&"Window builder's texture canvases grow"),
+            "{f:?}"
+        );
+        assert!(f.contains(&"Window builder's canvas pages grow"), "{f:?}");
+        assert!(
+            !f.iter()
+                .any(|w| w.contains("selftest") || w.contains("history")),
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn contexts_lost_again_and_again_fail_and_one_loss_warns() {
+        let climbing = with_renderer(4.0, |m, i| Renderer {
+            context_losses: if i == 0 { (m / 30.0).floor() } else { 0.0 },
+            ..busy(m, i)
+        });
+        let a = analyse(&info("finished", 4.0), &climbing);
+        assert_eq!(
+            fails(&a),
+            vec!["Window selftest's WebGL contexts were lost"]
+        );
+        let once = with_renderer(4.0, |m, i| Renderer {
+            context_losses: if i == 2 && m > 120.0 { 1.0 } else { 0.0 },
+            ..busy(m, i)
+        });
+        let b = analyse(&info("finished", 4.0), &once);
+        assert!(b.passed, "{:?}", b.findings);
+        assert!(
+            b.findings.iter().any(|f| f.severity == Severity::Warn
+                && f.what == "Window history's WebGL contexts were lost"),
+            "{:?}",
+            b.findings
+        );
+    }
+
+    #[test]
+    fn samples_without_a_renderer_reading_still_read() {
+        // Older samples.jsonl lines have no renderer: they parse, and have no renderer trends.
+        let line =
+            r#"{"t":"x","elapsedMin":5.0,"kind":"interval","quiet":true,"system":{},"procs":[]}"#;
+        let s: Sample = serde_json::from_str(line).unwrap();
+        assert!(s.renderer.is_empty());
+        let r: Renderer =
+            serde_json::from_str(r#"{"webglContexts":2,"textureBytes":1024}"#).unwrap();
+        assert_eq!(
+            (r.webgl_contexts, r.texture_bytes, r.blob_bytes),
+            (2.0, 1024.0, 0.0)
+        );
     }
 
     #[test]

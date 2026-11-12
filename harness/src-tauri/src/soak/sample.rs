@@ -73,6 +73,29 @@ pub struct Cycles {
     pub failed: u64,
 }
 
+/// A window's renderer, as its page counts it (Termpaper's `renderer.health`, src/renderer-health.ts).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Renderer {
+    /// WebGL contexts held now.
+    pub webgl_contexts: f64,
+    /// Contexts lost since the window's page started.
+    pub context_losses: f64,
+    /// Canvas pages running, and every live page (canvases and line feed content).
+    pub canvas_pages: f64,
+    pub live_pages: f64,
+    /// Pages a program's content ever made in the window.
+    pub pages_made: f64,
+    /// Texture definitions, and the bytes of the canvases they are drawn from.
+    pub textures: f64,
+    pub texture_bytes: f64,
+    /// The glyph atlases' pages and bytes.
+    pub atlas_pages: f64,
+    pub atlas_bytes: f64,
+    /// Blob storage.
+    pub blob_bytes: f64,
+}
+
 /// A line of samples.jsonl.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +116,10 @@ pub struct Sample {
     /// Each loop's cycles so far, by its id.
     #[serde(default)]
     pub cycles: BTreeMap<String, Cycles>,
+    /// Each loop's window's renderer, by the loop's id: read with the loops parked (none when it could
+    /// not be read).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub renderer: BTreeMap<String, Renderer>,
 }
 
 /// The sums over a sample's processes (those of a role, or all).

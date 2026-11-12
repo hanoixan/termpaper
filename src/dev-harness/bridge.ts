@@ -9,7 +9,8 @@
  * edge handles (pane.edgeHandles), its background image to its bottom (pane.backgroundFill), its mini
  * split's drag (pane.miniSplitDrag), the title bar's buttons (titlebar.metrics), and a tab's activity
  * glyph and a pane's change time (pane.glyph), a pane split or closed as the user does (pane.split,
- * pane.close), and the shells a tab or window may start (app.shells, as the shell picker lists them).
+ * pane.close), the shells a tab or window may start (app.shells, as the shell picker lists them), and the
+ * window's renderer counted (renderer.health: renderer-health.ts, for the soak test).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -26,6 +27,10 @@ import { log } from '../log';
 import { DWELL_MS, edgeBox } from '../edge-split';
 import { frameNow } from '../frame';
 import { chromeGlyphColours } from '../chrome';
+import { rendererHealth, type HealthPane } from '../renderer-health';
+import { windowContexts } from '../terminal';
+import { windowLivePages } from '../protocol/live-pages';
+import { windowBlobBytes } from '../canvas/blob-cache';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -46,6 +51,8 @@ export interface Outside {
   shells(): Promise<{ name: string; path: string }[]>;
   settings(): Settings;
   setSetting(key: keyof Settings, value: unknown): void;
+  /** The window-wide renderer counts (renderer-health.ts). */
+  renderer(): { webglContexts: number; livePages: number; blobBytes: number };
 }
 
 const outside: Outside = {
@@ -53,6 +60,7 @@ const outside: Outside = {
   shells: listShells,
   settings: getSettings,
   setSetting: (key, value) => updateSetting(key, value as never),
+  renderer: () => ({ webglContexts: windowContexts.live, livePages: windowLivePages.pages, blobBytes: windowBlobBytes() }),
 };
 
 type Params = Record<string, unknown>;
@@ -585,6 +593,18 @@ async function send(tabs: Tabs, params: Params, text: string, out: Outside) {
   return { sessionId: leaf.sessionId, bytes: data.length };
 }
 
+/** Every pane of the window, in every tab, as renderer-health.ts counts them. */
+function healthPanes(tabs: Tabs): HealthPane[] {
+  const panes: HealthPane[] = [];
+  for (const id of tabs.tabIds()) {
+    for (const leaf of tabs.treeOf(id)?.getAllLeaves() ?? []) {
+      const handler = (leaf as Partial<ViewLeaf>).canvas?.handler;
+      panes.push({ terminal: leaf.terminal, textures: handler?.registry.size, canvases: handler?.host.canvases });
+    }
+  }
+  return panes;
+}
+
 /**
  * What a request asks of this page, answered; throws with what went wrong.
  * @internal Exported for its tests.
@@ -676,6 +696,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     }
     case 'app.shells':
       return out.shells();
+    case 'renderer.health':
+      return rendererHealth(healthPanes(tabs), out.renderer());
     case 'tab.close':
       await tabs.closeTab(tabOf(tabs, params));
       return { tabs: tabs.tabIds().length };

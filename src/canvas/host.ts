@@ -262,6 +262,11 @@ export class CanvasHost implements FrozenHolder {
   }
 
   /** The live canvas whose page posted from `source`, if any. */
+  /** The pane's canvases, for counting (renderer-health.ts). */
+  get canvases(): Iterable<CanvasRecord> {
+    return this.records;
+  }
+
   recordFor(source: MessageEventSource): CanvasRecord | undefined {
     for (const record of this.records) if (record.state === 'live' && record.page?.window === source) return record;
     return undefined;

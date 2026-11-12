@@ -9,7 +9,7 @@
 
 use super::analysis::{self, ErrorCount, LoopInfo, RunInfo, Thresholds};
 use super::config::{LoopPlan, SoakCommand, SoakConfig};
-use super::sample::{self, Cycles, Sample};
+use super::sample::{self, Cycles, Renderer, Sample};
 use crate::checklist::{self, Platform};
 use crate::layout;
 use crate::results::{self, Results};
@@ -227,7 +227,10 @@ fn page_method(method: &str) -> bool {
     ["ui.", "pane.", "tab.", "settings."]
         .iter()
         .any(|p| method.starts_with(p))
-        || matches!(method, "titlebar.metrics" | "window.new" | "app.shells")
+        || matches!(
+            method,
+            "titlebar.metrics" | "window.new" | "app.shells" | "renderer.health"
+        )
 }
 
 impl Soak {
@@ -1348,6 +1351,29 @@ impl Soak {
             *lock(&self.last_started),
             Duration::from_secs(120),
         );
+        // Each loop's window's renderer, read while the loops are still parked (Termpaper's renderer.health):
+        // a window that does not answer has no reading here.
+        let renderer: BTreeMap<String, Renderer> = if matches!(kind, "crash" | "hang") {
+            BTreeMap::new()
+        } else {
+            let windows: Vec<(String, String)> = lock(&self.loops)
+                .iter()
+                .map(|l| (l.id.clone(), l.window.clone()))
+                .collect();
+            windows
+                .into_iter()
+                .filter_map(|(id, window)| {
+                    let read = self.call(
+                        "renderer.health",
+                        json!({ "window": window }),
+                        Duration::from_secs(15),
+                    );
+                    serde_json::from_value::<Renderer>(read.ok()?)
+                        .ok()
+                        .map(|r| (id, r))
+                })
+                .collect()
+        };
         if quiet {
             lock(&self.ctl).pause = false;
             self.changed.notify_all();
@@ -1386,6 +1412,7 @@ impl Soak {
             procs: raw.procs,
             log_bytes: std::fs::metadata(&log).ok().map(|m| m.len()),
             cycles,
+            renderer,
         };
         if let Ok(line) = serde_json::to_string(&s) {
             let file = std::fs::OpenOptions::new()

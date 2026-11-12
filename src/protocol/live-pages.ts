@@ -247,6 +247,11 @@ export class WindowLivePages {
     return this.panes.size;
   }
 
+  /** Live pages, across the window's panes. */
+  get pages(): number {
+    return this.total();
+  }
+
   join(pane: PaneLivePages): void {
     this.panes.add(pane);
   }
