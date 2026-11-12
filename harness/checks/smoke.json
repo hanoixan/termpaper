@@ -46,6 +46,32 @@
       "shots": { "windows": "all" }
     },
     {
+      "id": "crash",
+      "title": "A window whose page dies comes back",
+      "text": "The harness opens a second window, splits its pane, and ends the window's page process as a crash would (WebView2's renderer, WebKitGTK's web process, WebKit's web content process). The window reloads its page, with its two panes, and its old shells end; then it closes.",
+      "kind": "auto",
+      "run": [
+        { "method": "window.new" },
+        { "method": "harness.waitReady", "params": { "newWindow": true, "timeoutMs": 30000 } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "pane.split", "params": { "window": "{{newestWindow}}", "direction": "vertical" }, "expect": "\"panes\":2" },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pane": 1, "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        { "method": "window.crashPage", "params": { "window": "{{newestWindow}}" } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pane": 1, "pattern": "\\S", "timeoutMs": 40000 } },
+        { "method": "log.read", "params": { "from": 0 }, "expect": "window termpaper-\\d+: (WebView2 process failed \\(kind 1\\)|WebKitGTK's web process ended|WebKit's web content process ended)[^\\n]*: Reload" },
+        { "method": "log.read", "params": { "from": 0 }, "expect": "window termpaper-\\d+ reloaded: ended 2 session" },
+        { "method": "ui.state", "params": { "window": "{{newestWindow}}" }, "expect": "\"panes\":\\[\\{[^\\[\\]]*\\},\\{[^\\[\\]]*\\}\\]" },
+        { "method": "pane.run", "params": { "window": "{{newestWindow}}", "pane": 1, "command": "echo after-crash-{{run}}" } },
+        { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pane": 1, "pattern": "^after-crash-{{run}}\\s*$", "timeoutMs": 15000 } },
+        { "method": "window.close", "params": { "window": "{{newestWindow}}" } },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "window.list", "expect": "^\\[\\{[^\\[\\]]*\"label\":\"main\"[^\\[\\]]*\\}\\]$" }
+      ],
+      "verify": "The second window came back after its page died, with both panes, and took a command; then it closed.",
+      "shots": { "windows": "all" }
+    },
+    {
       "id": "settings",
       "title": "Settings opens and closes",
       "text": "The harness opens Settings with the gear in Termpaper's tab strip, then closes it.",

@@ -1636,6 +1636,10 @@ pub fn run() {
     let builder = builder.activate_ignoring_other_apps(
         !(launch_args.self_test.is_some() || repro_split_wheel() || dev_harness::asks_unfocused()),
     );
+    // macOS: a window's web content process ending reloads its page (crash.rs), as WebView2's and
+    // WebKitGTK's do.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(crash::terminated);
     let app = builder
         .channel_interceptor(channel_post::intercept)
         .plugin(engine::guard())

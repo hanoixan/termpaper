@@ -440,6 +440,7 @@ mod live {
                         .map_err(|e| RpcError::failed(e.to_string()))?;
                     Ok(Value::Null)
                 }
+                "window.crashPage" => crash_page(app, &params),
                 "window.move" => move_window(app, &params),
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),
@@ -543,6 +544,63 @@ mod live {
         }
         std::thread::sleep(Duration::from_millis(300));
         Ok(windows(app))
+    }
+
+    /// Ends the page process of `window` as a crash would (crash.rs then reloads its page): WebView2's
+    /// renderer by DevTools' Page.crash, WebKitGTK's web process by terminate_web_process, WebKit's
+    /// web content process by its private _killWebContentProcess.
+    fn crash_page(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        // Its page's requests wait for the page that comes back (its ready event).
+        if let Some(ready) = lock(&READY).as_mut() {
+            ready.remove(window.label());
+        }
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        window
+            .with_webview(move |webview| {
+                #[cfg(windows)]
+                let ended = (|| -> Result<(), String> {
+                    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+                    use windows::core::w;
+                    let core = unsafe { webview.controller().CoreWebView2() }
+                        .map_err(|e| e.to_string())?;
+                    let handler =
+                        CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    unsafe { core.CallDevToolsProtocolMethod(w!("Page.crash"), w!("{}"), &handler) }
+                        .map_err(|e| e.to_string())
+                })();
+                #[cfg(target_os = "linux")]
+                let ended = {
+                    use webkit2gtk::WebViewExt;
+                    webview.inner().terminate_web_process();
+                    Ok(())
+                };
+                #[cfg(target_os = "macos")]
+                let ended = {
+                    use objc2::runtime::AnyObject;
+                    use objc2::{msg_send, sel};
+                    let wk = unsafe { &*(webview.inner() as *const AnyObject) };
+                    let responds: bool =
+                        unsafe { msg_send![wk, respondsToSelector: sel!(_killWebContentProcess)] };
+                    if responds {
+                        let _: () = unsafe { msg_send![wk, _killWebContentProcess] };
+                        Ok(())
+                    } else {
+                        Err("this WebKit has no _killWebContentProcess".to_string())
+                    }
+                };
+                #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+                let ended = {
+                    let _ = webview;
+                    Err("no page process to end on this platform".to_string())
+                };
+                let _ = tx.send(ended);
+            })
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| RpcError::failed("the page process was not ended"))?
+            .map_err(RpcError::failed)?;
+        Ok(Value::Null)
     }
 
     /// The window at `x`, `y` with `width` x `height` (logical px, each within `tolerance`, 24 by
