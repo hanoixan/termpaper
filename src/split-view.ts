@@ -21,7 +21,7 @@ import { LastCommand } from './last-command';
 import { StartupInput } from './startup-input';
 import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
-import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange } from './pane-header';
+import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
 import type { PaneHeader } from './pane-header';
 import { openPaneConfig } from './pane-config';
 import { MiniSplit, miniSplitPageKey } from './mini-split';
@@ -570,6 +570,7 @@ export class SplitViewTree {
       output,
       segmentManager,
       terminal,
+      { dispose: () => releasePaneHeader(header) },
     );
 
     // Bell handler

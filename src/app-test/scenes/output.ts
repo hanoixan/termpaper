@@ -8,7 +8,8 @@ import type { SceneResult } from '../../harness/runner';
 import type { ViewLeaf } from '../../split-view';
 import { MAX_LIVE_CONTEXTS } from '../../pane-renderer';
 import { centerOf } from '../../harness/events';
-import { show, SW } from '../../harness/input';
+import { cdp, show, SW } from '../../harness/input';
+import { paneHeadersDrawn } from '../../pane-header';
 import { until } from '../../harness/wait';
 import { invoke } from '../../invoke';
 import { Checks, Ctx, MAIN_BOUNDS, newTab, split, writeFile } from '../app';
@@ -266,5 +267,41 @@ export async function manyTabs(ctx: Ctx): Promise<SceneResult> {
     c.ok(live() <= MAX_LIVE_CONTEXTS, `${live()} contexts, over the budget of ${MAX_LIVE_CONTEXTS}`);
     c.note(`after the click: ${panes().map((l) => l.renderer.mode).join(' ')}`);
   }
+  return c.result();
+}
+
+/** The JS heap's live bytes, after collecting garbage (three passes: a closed pane's parts go in stages). */
+async function heapAfterGc(): Promise<number> {
+  for (let i = 0; i < 3; i++) await cdp('HeapProfiler.collectGarbage');
+  return (await cdp<{ usedSize: number }>('Runtime.getHeapUsage')).usedSize;
+}
+
+/** How many tabs of three panes `paneLifecycleHeap` opens and closes, and the growth it allows. */
+const LIFECYCLE_TABS = 20;
+const LIFECYCLE_HEAP_LIMIT = 1.5 * 1048576;
+
+/**
+ * Tabs of three panes opened and closed, over and over: the page's heap after GC comes back near where it
+ * was, and every closed pane's bar is let go. A closed pane's bar was kept by the bars' minute timer, and
+ * with it the pane's terminal and session: about 0.8 MB a tab (the soak's 1-hour run of 2026-11-12).
+ */
+export async function paneLifecycleHeap(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('paneLifecycleHeap');
+  const round = async () => {
+    await newTab(ctx);
+    await split(ctx, 0, 'vertical');
+    await split(ctx, 1, 'horizontal');
+    await ctx.tm.closeTab(ctx.tm.activeTab!);
+  };
+  // One round first: what is made once (code, caches) is not the panes'.
+  await round();
+  const bars = paneHeadersDrawn();
+  const before = await heapAfterGc();
+  for (let i = 0; i < LIFECYCLE_TABS; i++) await round();
+  const after = await heapAfterGc();
+  const grown = after - before;
+  c.note(`heap after GC: ${(before / 1048576).toFixed(1)} MB, after ${LIFECYCLE_TABS} tabs of three panes ${(after / 1048576).toFixed(1)} MB`);
+  c.ok(grown < LIFECYCLE_HEAP_LIMIT, `the heap grew ${(grown / 1048576).toFixed(1)} MB over ${LIFECYCLE_TABS} tabs of three panes (at most ${LIFECYCLE_HEAP_LIMIT / 1048576} MB)`);
+  c.ok(paneHeadersDrawn() === bars, `${paneHeadersDrawn() - bars} closed panes' bars are still drawn`);
   return c.result();
 }

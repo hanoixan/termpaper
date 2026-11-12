@@ -38,6 +38,26 @@ export function createPaneHeader(changedAt = Date.now()): PaneHeader {
   return header;
 }
 
+/**
+ * The bar's pane is gone: its time is drawn no more, and the bar let go. Kept, the minute timer's set held
+ * every closed pane's bar, and through its listeners the pane's terminal and session (the soak's 1-hour run
+ * of 2026-11-12: about 0.8 MB a tab of three panes): a closed pane's bar is still in its pane's detached
+ * box, so the timer's own check for a bar taken off the page never let it go.
+ */
+export function releasePaneHeader(header: PaneHeader): void {
+  bars.delete(header);
+  if (bars.size === 0 && minutes !== null) {
+    clearInterval(minutes);
+    minutes = null;
+  }
+}
+
+/** How many bars the minute timer draws.
+ * @internal Exported for its tests. */
+export function paneHeadersDrawn(): number {
+  return bars.size;
+}
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /**

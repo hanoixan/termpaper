@@ -23,7 +23,7 @@ import { tabClicks } from './scenes/tab-clicks';
 import { windowGuard } from './scenes/window-guard';
 import { noBrowserSurface } from './scenes/surface';
 import { bigPaste, vimAfterPaste } from './scenes/paste';
-import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
+import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, paneLifecycleHeap, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
 import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop } from './scenes/content';
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
 import { consentCarried, consentHeldCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
@@ -89,6 +89,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'fileDrop', run: fileDrop, timeoutMs: 300000 },
   { name: 'canvasDrop', run: canvasDrop, timeoutMs: 60000 },
   { name: 'manyTabs', run: manyTabs, timeoutMs: 180000 },
+  { name: 'paneLifecycleHeap', run: paneLifecycleHeap, timeoutMs: 240000 },
   { name: 'minimizedBuild', run: minimizedBuild, timeoutMs: 240000 },
   { name: 'rendererCrash', run: rendererCrash, timeoutMs: 90000 },
   { name: 'closeNonLastWindow', run: closeNonLastWindow, timeoutMs: 60000 },

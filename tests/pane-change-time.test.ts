@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPaneHeader, formatChangeTime } from '../src/pane-header';
+import { createPaneHeader, formatChangeTime, paneHeadersDrawn, releasePaneHeader } from '../src/pane-header';
 
 describe('the pane bar\'s change time', () => {
   const at = (h: number, m: number, day = 10) => new Date(2026, 10, day, h, m);
@@ -21,5 +21,15 @@ describe('the pane bar\'s change time', () => {
     const started = new Date(2026, 10, 10, 9, 5).getTime();
     expect(createPaneHeader(started).changedAt).toBe(started);
     expect(createPaneHeader(started).time.textContent).toBe(formatChangeTime(new Date(started), new Date()));
+  });
+
+  it("lets a closed pane's bar go, though the bar is still in the pane's detached box", () => {
+    const before = paneHeadersDrawn();
+    const pane = document.createElement('div');
+    const header = createPaneHeader();
+    pane.append(header.el);
+    expect(paneHeadersDrawn()).toBe(before + 1);
+    releasePaneHeader(header);
+    expect(paneHeadersDrawn()).toBe(before);
   });
 });

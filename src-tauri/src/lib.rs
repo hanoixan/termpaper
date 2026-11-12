@@ -1242,6 +1242,11 @@ fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
     if let tauri::WebviewUrl::App(page) = &config.url {
         config.url = tauri::WebviewUrl::App(frame::page_url(&page.to_string_lossy()).into());
     }
+    // The dev harness's DevTools port, where it asks for one (its heap checks): every window's arguments
+    // must match, as WebView2 shares one browser among them.
+    if let Some(args) = dev_harness::browser_args() {
+        config.additional_browser_args = Some(args);
+    }
     let mut main =
         frame::configure(tauri::WebviewWindowBuilder::from_config(app, &config)?.focused(focus));
     if let Some(profile) = self_test::profile() {
@@ -1297,7 +1302,9 @@ pub(crate) fn open_window(
         .transparent(true)
         .shadow(false)
         .disable_drag_drop_handler()
-        .additional_browser_args(audio::BROWSER_ARGS)
+        .additional_browser_args(
+            &dev_harness::browser_args().unwrap_or_else(|| audio::BROWSER_ARGS.to_string()),
+        )
         .focused(focus),
     );
     // Shown by frame.rs on Linux: without the focus, as asked.

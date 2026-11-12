@@ -4,6 +4,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const invoke = vi.fn(async (_cmd: string, _args?: Record<string, unknown>): Promise<unknown> => null);
 /** The channels made, as the page would have them. */
 const channels: { id: number; onmessage: (m: unknown) => void }[] = [];
+/** The channel callbacks the page let go of (the IPC script's unregisterCallback). */
+const released: number[] = [];
+(globalThis as Record<string, unknown>).__TAURI_INTERNALS__ = { unregisterCallback: (id: number) => released.push(id) };
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args),
   Channel: class {
@@ -184,6 +187,26 @@ describe('pane output', () => {
     first.dispose();
     await vi.advanceTimersByTimeAsync(0);
     expect(ended).toBe(true);
+  });
+
+  it("a disposed stream lets go of its channel's callback, once, so the page keeps nothing of the pane", () => {
+    const t = sink();
+    released.length = 0;
+    const stream = startOutput('s1', t.s);
+    expect(released).toEqual([]);
+    stream.dispose();
+    stream.dispose();
+    expect(released).toEqual([channels[0]!.id]);
+  });
+
+  it('a retired stream lets go of its channel once it has ended', () => {
+    const t = sink();
+    released.length = 0;
+    const stream = startOutput('s1', t.s);
+    stream.retire();
+    expect(released).toEqual([]);
+    channels[0]!.onmessage({ held: true });
+    expect(released).toEqual([channels[0]!.id]);
   });
 
   it('a disposed pane takes and acknowledges nothing more', () => {

@@ -246,6 +246,16 @@ export function paneOutput(sessionId: string, sink: OutputSink): { start(): void
 }
 
 /**
+ * Lets go of the page's callback for channel `id`, as a channel's own end does (Tauri's
+ * `Channel.cleanupCallback`, which its types keep private): through the IPC script's own
+ * `unregisterCallback`, where there is one.
+ */
+function releaseChannel(id: number): void {
+  const internals = (globalThis as { __TAURI_INTERNALS__?: { unregisterCallback?: (id: number) => void } }).__TAURI_INTERNALS__;
+  internals?.unregisterCallback?.(id);
+}
+
+/**
  * How long a new channel holds its output for a retired one to end (see `startOutput`).
  * @internal Exported for its tests.
  */
@@ -279,9 +289,15 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
   let markEnded: () => void = () => {};
   const endedPromise = new Promise<void>((resolve) => { markEnded = resolve; });
   const stop = () => {
+    if (disposed) return;
     disposed = true;
     acks.dispose();
     markEnded();
+    // The page's handle on the channel goes too: Tauri keeps a channel's callback (and with it this
+    // stream, its sink and the pane's terminal) until Rust's end of it is dropped, which a session's
+    // owner may outlive. Kept, every pane ever closed stayed in the page (the soak's 1-hour run of
+    // 2026-11-12: about 0.8 MB a tab of three panes). Anything Rust sends after this is not wanted.
+    releaseChannel(channel.id);
   };
   const deliver = (message: SessionMessage) => {
     if (disposed) return;

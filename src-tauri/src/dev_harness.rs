@@ -40,6 +40,20 @@ pub fn asks_unfocused() -> bool {
     false
 }
 
+/// The windows' browser arguments with WebView2's DevTools port added, when the harness asked for one
+/// (`ENV_DEVTOOLS_PORT`, its heap checks on Windows); None otherwise, and in every other build.
+pub fn browser_args() -> Option<String> {
+    #[cfg(all(feature = "dev-harness", windows))]
+    return live::devtools_port().map(|port| {
+        format!(
+            "{} --remote-debugging-port={port}",
+            crate::audio::BROWSER_ARGS
+        )
+    });
+    #[cfg(not(all(feature = "dev-harness", windows)))]
+    None
+}
+
 /// Where the harness asked the main window to open (ENV_BOUNDS): logical x, y, width, height.
 pub fn main_bounds() -> Option<(f64, f64, f64, f64)> {
     #[cfg(feature = "dev-harness")]
@@ -214,6 +228,8 @@ mod live {
         token: String,
         pub unfocused: bool,
         pub bounds: Option<wire::Bounds>,
+        #[cfg_attr(not(windows), allow(dead_code))]
+        devtools_port: Option<u16>,
     }
 
     static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
@@ -242,6 +258,7 @@ mod live {
                 token,
                 unfocused: read(wire::ENV_UNFOCUSED).as_deref() == Some("1"),
                 bounds: read(wire::ENV_BOUNDS).and_then(|b| wire::Bounds::parse(&b)),
+                devtools_port: read(wire::ENV_DEVTOOLS_PORT).and_then(|p| p.parse().ok()),
             }),
             _ => None,
         };
@@ -258,6 +275,15 @@ mod live {
             .get()
             .and_then(Option::as_ref)
             .is_some_and(|c| c.unfocused)
+    }
+
+    /// The DevTools port the harness asked for: a number only, from a run given a scratch profile.
+    #[cfg(windows)]
+    pub fn devtools_port() -> Option<u16> {
+        CONFIG
+            .get()
+            .and_then(Option::as_ref)
+            .and_then(|c| c.devtools_port)
     }
 
     /// The harness's settings, once the run is allowed to connect.

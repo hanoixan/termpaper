@@ -31,8 +31,17 @@ pub const ENV_UNFOCUSED: &str = "TERMPAPER_DEV_HARNESS_UNFOCUSED";
 /// Where Termpaper's main window opens: `x,y,width,height`, in logical pixels.
 pub const ENV_BOUNDS: &str = "TERMPAPER_DEV_HARNESS_BOUNDS";
 
+/// The WebView2 DevTools port Termpaper's windows open (Windows), for the harness's heap checks.
+pub const ENV_DEVTOOLS_PORT: &str = "TERMPAPER_DEV_HARNESS_DEVTOOLS_PORT";
+
 /// Every variable above: a pane's shell gets none of them.
-pub const ENV_ALL: [&str; 4] = [ENV_URL, ENV_TOKEN, ENV_UNFOCUSED, ENV_BOUNDS];
+pub const ENV_ALL: [&str; 5] = [
+    ENV_URL,
+    ENV_TOKEN,
+    ENV_UNFOCUSED,
+    ENV_BOUNDS,
+    ENV_DEVTOOLS_PORT,
+];
 
 /// The token's length in bytes (64 hex digits).
 pub const TOKEN_BYTES: usize = 32;
