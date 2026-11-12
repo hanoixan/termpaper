@@ -779,7 +779,11 @@ pub fn run() {
     let unfocused = args.unfocused;
     let app_slot: Arc<OnceLock<tauri::AppHandle>> = Arc::default();
     let slot = app_slot.clone();
-    let app = tauri::Builder::default()
+    // macOS: an unfocused run's harness does not activate itself as it finishes launching (tao's default).
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(!unfocused);
+    let app = builder
         .setup(move |app| {
             let handle = app.handle().clone();
             let _ = APP.set(handle.clone());

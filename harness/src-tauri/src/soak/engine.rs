@@ -556,7 +556,7 @@ impl Soak {
                 json!({
                     "harness": "open -g; accessory app",
                     "termpaper": "accessory app; spawned with its responsibility disclaimed",
-                    "activateIgnoringOtherApps": "not turned off: tauri 2.10 cannot (tao activates each app as it finishes launching); the frontmost watch says if either came to the front",
+                    "activateIgnoringOtherApps": "off in both: neither activates itself as it finishes launching (tauri 2.12's Builder::activate_ignoring_other_apps(false)); the frontmost watch says if either came to the front",
                 }),
             );
             let soak = self.clone();

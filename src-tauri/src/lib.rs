@@ -1621,7 +1621,15 @@ pub fn run() {
         cannot_start(&why, log_path.as_deref());
     }
 
-    let app = tauri::Builder::default()
+    // macOS: a run that takes no focus (a self-test, the split pane wheel-up repro, the dev harness's soak
+    // and automatic steps) does not activate itself as it finishes launching, which tao does by default
+    // (activateIgnoringOtherApps): the user's app keeps the front. A normal start activates as ever.
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(
+        !(launch_args.self_test.is_some() || repro_split_wheel() || dev_harness::asks_unfocused()),
+    );
+    let app = builder
         .channel_interceptor(channel_post::intercept)
         .plugin(engine::guard())
         .plugin(frame::plugin())
