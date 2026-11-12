@@ -475,7 +475,10 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
             if points.len() == used.len() {
                 add(
                     trend(
-                        &format!("{} {} ({})", p.name, p.pid, p.role),
+                        &match &p.kind {
+                            Some(kind) => format!("{} {} ({}, {kind})", p.name, p.pid, p.role),
+                            None => format!("{} {} ({})", p.name, p.pid, p.role),
+                        },
                         "MB",
                         &points,
                         th.proc_mb_per_h,
@@ -1272,6 +1275,7 @@ mod tests {
             handles: Some(handles),
             threads: Some(20),
             role: role.into(),
+            kind: None,
         }
     }
 

@@ -17,7 +17,16 @@ param(
   [long]$RootStarted = 0
 )
 $ErrorActionPreference = 'Stop'
-$props = 'ProcessId', 'ParentProcessId', 'Name', 'CreationDate', 'HandleCount', 'ThreadCount', 'WorkingSetSize', 'PrivatePageCount', 'KernelModeTime', 'UserModeTime'
+$props = 'ProcessId', 'ParentProcessId', 'Name', 'CreationDate', 'HandleCount', 'ThreadCount', 'WorkingSetSize', 'PrivatePageCount', 'KernelModeTime', 'UserModeTime', 'CommandLine'
+
+# What a WebView2 process is (its --type: renderer, gpu-process, utility...; none for the browser process),
+# so a series names it: the GPU process's memory goes up and down with the windows' textures.
+function WebViewKind($p) {
+  if ($p.Name -ne 'msedgewebview2.exe') { return $null }
+  $line = [string]$p.CommandLine
+  if ($line -match '--type=([a-z-]+)') { return $Matches[1] }
+  'browser'
+}
 
 function Snapshot {
   $at = Get-Date
@@ -88,6 +97,7 @@ $list = foreach ($p in $procs) {
     privateMb = [math]::Round([double]$p.PrivatePageCount / 1MB, 2)
     handles = [int]$p.HandleCount
     threads = [int]$p.ThreadCount
+    kind = WebViewKind $p
   }
 }
 

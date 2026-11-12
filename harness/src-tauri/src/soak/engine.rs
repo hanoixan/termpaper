@@ -228,6 +228,16 @@ fn fullscreen_command(windows: bool, program: &str, file: &str) -> String {
     }
 }
 
+/// The prompt of the run's shell, as a regular expression over a pane's text (multi-line): PowerShell's
+/// `PS C:\path>`, a POSIX shell's ending in `$` or `#`.
+fn prompt_pattern(shell: &str) -> &'static str {
+    if super::programs::is_powershell(shell) {
+        r"^PS [^\n]*>\s*$"
+    } else {
+        r"[$#]\s*$"
+    }
+}
+
 /// Whether `method` is answered by a window's page (which `window` names).
 fn page_method(method: &str) -> bool {
     ["ui.", "pane.", "tab.", "settings."]
@@ -864,7 +874,7 @@ impl Soak {
         interrupted()?;
         self.call(
             "pane.waitFor",
-            json!({ "pattern": "\\S", "timeoutMs": 30000 }),
+            json!({ "pattern": prompt_pattern(&shell), "timeoutMs": 30000 }),
             Duration::from_secs(45),
         )?;
         let fullscreen = SoakConfig::choices(&self.config.fullscreen, &self.platform)
@@ -901,7 +911,7 @@ impl Soak {
             let label = self.open_window("main")?;
             self.call(
                 "pane.waitFor",
-                json!({ "window": label, "pattern": "\\S", "timeoutMs": 30000 }),
+                json!({ "window": label, "pattern": prompt_pattern(&shell), "timeoutMs": 30000 }),
                 Duration::from_secs(45),
             )?;
             // Beside the main one where the platform places windows (not on Wayland without KWin).
@@ -1070,6 +1080,10 @@ impl Soak {
             ("cycle", lp.cycle.to_string()),
             ("tag", lp.tag()),
             ("shell", here.shell.clone()),
+            // The shell's prompt, which a pane is waited for before anything is typed into it: typed
+            // while the shell starts, a command's first keys can be lost (Windows PowerShell's
+            // "owershell" in proof run 2, 2026-11-12).
+            ("prompt", prompt_pattern(&here.shell).to_string()),
             ("run", self.stamp.clone()),
             ("platform", self.label.clone()),
             ("os", self.platform.os.clone()),
@@ -1111,7 +1125,15 @@ impl Soak {
                 .timeout_ms
                 .map(Duration::from_millis)
                 .unwrap_or_else(|| own.map_or(runner::COMMAND_WAIT, |w| w + runner::COMMAND_GRACE));
-            self.call(&c.method, params, timeout)?
+            let at = Self::pane_of(&params);
+            match self.call(&c.method, params, timeout) {
+                Ok(v) => v,
+                // A wait on a pane that timed out says what the pane showed.
+                Err(e) if c.method == "pane.waitFor" => {
+                    return Err(format!("{e}; the screen ends: {}", self.screen_tail(&at)))
+                }
+                Err(e) => return Err(e),
+            }
         };
         if let Some(expect) = &c.expect {
             let pattern = checklist::interpolate_text(expect, &vars);
@@ -1123,6 +1145,22 @@ impl Soak {
             }
         }
         Ok(result)
+    }
+
+    /// A pane's last three rows with text on its screen, for an error that waited on it.
+    fn screen_tail(&self, at: &Value) -> String {
+        let screen = self
+            .page(at, "pane.text", json!({ "screen": true }))
+            .ok()
+            .and_then(|v| v["rows"].as_array().cloned())
+            .unwrap_or_default();
+        let rows: Vec<String> = screen
+            .iter()
+            .filter_map(|r| r.as_str())
+            .filter(|r| !r.trim().is_empty())
+            .map(|r| r.chars().take(160).collect())
+            .collect();
+        rows[rows.len().saturating_sub(3)..].join(" | ")
     }
 
     /// A pane's address in `params`: its window, and its tab and pane where given.
@@ -1384,21 +1422,7 @@ impl Soak {
                 "pane.waitFor",
                 json!({ "pattern": pattern, "timeoutMs": ms }),
             )
-            .map_err(|e| {
-                let screen = self
-                    .page(&at, "pane.text", json!({ "screen": true }))
-                    .ok()
-                    .and_then(|v| v["rows"].as_array().cloned())
-                    .unwrap_or_default();
-                let rows: Vec<String> = screen
-                    .iter()
-                    .filter_map(|r| r.as_str())
-                    .filter(|r| !r.trim().is_empty())
-                    .map(|r| r.chars().take(160).collect())
-                    .collect();
-                let tail = rows[rows.len().saturating_sub(3)..].join(" | ");
-                format!("{e}; the screen ends: {tail}")
-            })
+            .map_err(|e| format!("{e}; the screen ends: {}", self.screen_tail(&at)))
         };
         self.page(&at, "pane.run", json!({ "command": command }))?;
         wait(format!("soak-type-{tag}"), 60_000 + lines * 40)?;
@@ -2166,6 +2190,22 @@ mod tests {
         };
         f(&mut l);
         l
+    }
+
+    #[test]
+    fn a_pane_is_waited_for_at_its_shells_prompt() {
+        let powershell = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+        let ps = regex::Regex::new(&format!("(?m){}", prompt_pattern(powershell))).unwrap();
+        assert!(ps.is_match(
+            "Windows PowerShell\nCopyright (C) Microsoft Corporation.\n\nPS C:\\Users\\Sean>"
+        ));
+        assert!(!ps.is_match(
+            "Windows PowerShell\nCopyright (C) Microsoft Corporation. All rights reserved."
+        ));
+        let sh = regex::Regex::new(&format!("(?m){}", prompt_pattern("/bin/bash"))).unwrap();
+        assert!(sh.is_match("sean@perfbox:~$"));
+        assert!(sh.is_match("bash-3.2$ "));
+        assert!(!sh.is_match("Last login: Thu Nov 12"));
     }
 
     #[test]

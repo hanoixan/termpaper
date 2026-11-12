@@ -35,6 +35,10 @@ pub struct Proc {
     /// main, webview, console, shell or other (`role`); the harness fills it in.
     #[serde(default)]
     pub role: String,
+    /// What a web view's process is, where the sampler tells it (Windows: WebView2's --type, as
+    /// renderer, gpu-process, utility, or browser).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
