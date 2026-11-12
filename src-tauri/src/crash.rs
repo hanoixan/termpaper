@@ -199,6 +199,7 @@ pub fn watch(webview: &tauri::Webview) {
 /// macOS: window `webview`'s web content process ended (Tauri's `on_web_content_process_terminate`).
 #[cfg(target_os = "macos")]
 pub fn terminated(webview: &tauri::Webview) {
+    use tauri::Manager;
     static RECOVERIES: std::sync::Mutex<Option<std::collections::HashMap<String, Recovery>>> =
         std::sync::Mutex::new(None);
     let label = webview.label().to_string();
