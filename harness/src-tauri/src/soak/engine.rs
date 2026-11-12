@@ -228,6 +228,9 @@ fn fullscreen_command(windows: bool, program: &str, file: &str) -> String {
     }
 }
 
+/// How long a pane is left at its shell's new prompt before anything is typed (`exec`).
+const PROMPT_SETTLE: Duration = Duration::from_millis(1000);
+
 /// The prompt of the run's shell, as a regular expression over a pane's text (multi-line): PowerShell's
 /// `PS C:\path>`, a POSIX shell's ending in `$` or `#`.
 fn prompt_pattern(shell: &str) -> &'static str {
@@ -1135,6 +1138,12 @@ impl Soak {
                 Err(e) => return Err(e),
             }
         };
+        // At a shell's new prompt, a moment more before anything is typed: Windows PowerShell shows its
+        // prompt before its line editor reads, and the first key typed then is lost ("owershell" in
+        // window 2 of the 15-minute run, 2026-11-12, after the prompt was waited for).
+        if c.method == "pane.waitFor" && c.params["pattern"] == "{{prompt}}" {
+            self.sleep(PROMPT_SETTLE);
+        }
         if let Some(expect) = &c.expect {
             let pattern = checklist::interpolate_text(expect, &vars);
             let matched =
