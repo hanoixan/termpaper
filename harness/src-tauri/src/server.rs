@@ -224,14 +224,14 @@ impl Handler for FromTermpaper {
         }
     }
 
-    fn closed(&self) {
+    fn closed(&self, why: &str) {
         if let Some(link) = self.0.upgrade() {
             let kind = if link.is_current(self.1) {
                 "termpaper.disconnected"
             } else {
                 "termpaper.previous.disconnected"
             };
-            (link.sink)(kind, json!({}));
+            (link.sink)(kind, json!({ "why": why }));
         }
     }
 }
@@ -344,7 +344,7 @@ mod tests {
             Ok(json!({ "check": "smoke" }))
         );
         assert_eq!(link.hello(), None);
-        old.closed();
+        old.closed("the test");
         let heard = lock(&heard).clone();
         assert!(
             !heard.contains(&"termpaper.disconnected".to_string()),

@@ -210,6 +210,18 @@ fn kind_of(error: &str) -> String {
     out.chars().take(240).collect()
 }
 
+/// The command line that opens the full-screen program on the workload's file. less is told the file is
+/// UTF-8 (LESSCHARSET): started by LaunchServices on the Mac the shell has no locale, and less then takes
+/// the file's wide characters for a binary file's and asks whether to show it, which no cycle answers
+/// (the 1-hour run of 2026-11-12: every cycle of windows 1 and 3 failed there).
+fn fullscreen_command(windows: bool, program: &str, file: &str) -> String {
+    if windows {
+        format!("$env:TERM='xterm-256color'; $env:LESSCHARSET='utf-8'; & '{program}' '{file}'")
+    } else {
+        format!("LESSCHARSET=utf-8 '{program}' '{file}'")
+    }
+}
+
 /// Whether `method` is answered by a window's page (which `window` names).
 fn page_method(method: &str) -> bool {
     ["ui.", "pane.", "tab.", "settings."]
@@ -1215,7 +1227,7 @@ impl Soak {
                     .iter()
                     .filter_map(|r| r.as_str())
                     .filter(|r| !r.trim().is_empty())
-                    .map(|r| r.chars().take(80).collect())
+                    .map(|r| r.chars().take(160).collect())
                     .collect();
                 let tail = rows[rows.len().saturating_sub(3)..].join(" | ");
                 format!("{e}; the screen ends: {tail}")
@@ -1228,11 +1240,7 @@ impl Soak {
         let mut paged = false;
         if params["fullscreen"] == json!(true) {
             if let Some(program) = &here.fullscreen {
-                let open = if windows {
-                    format!("$env:TERM='xterm-256color'; & '{program}' '{file}'")
-                } else {
-                    format!("'{program}' '{file}'")
-                };
+                let open = fullscreen_command(windows, program, &file);
                 self.page(&at, "pane.run", json!({ "command": open }))?;
                 wait(format!("^soak-file-{tag} line 1 "), 30_000)?;
                 self.page(&at, "pane.send", json!({ "text": "G" }))?;
@@ -2074,6 +2082,20 @@ mod tests {
         assert_eq!(
             kind_of("pane.waitFor: timed out waiting for /^soak-done-selftest-c12 typed/ after 60000 ms"),
             "pane.waitFor: timed out waiting for /^soak-done-selftest-c# typed/ after # ms"
+        );
+    }
+
+    #[test]
+    fn less_is_told_the_workloads_file_is_utf8() {
+        assert_eq!(
+            fullscreen_command(false, "/usr/bin/less", "/tmp/soak-history.txt"),
+            "LESSCHARSET=utf-8 '/usr/bin/less' '/tmp/soak-history.txt'"
+        );
+        let ps = fullscreen_command(true, r"C:\Git\less.exe", r"C:	\soak-history.txt");
+        assert!(
+            ps.contains("$env:LESSCHARSET='utf-8';")
+                && ps.ends_with(r"& 'C:\Git\less.exe' 'C:	\soak-history.txt'"),
+            "{ps}"
         );
     }
 

@@ -425,13 +425,15 @@ mod live {
             }
         }
 
-        fn closed(&self) {
+        fn closed(&self, why: &str) {
             *lock(&PEER) = None;
             if QUIT_ASKED.load(Ordering::SeqCst) {
-                crate::applog::log("dev harness: the connection closed");
+                crate::applog::log(&format!("dev harness: the connection closed ({why})"));
             } else if let Some(app) = APP.get() {
                 // The harness went away (it crashed, or was stopped): its Termpaper goes with it.
-                crate::applog::log("dev harness: the harness went away: quitting");
+                crate::applog::log(&format!(
+                    "dev harness: the harness went away ({why}): quitting"
+                ));
                 let _ = quit(app);
             }
         }
