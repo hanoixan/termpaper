@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""The soak test's protocol programs (reference/designs/soak-test.md), run in a pane by the soak.program
+step: one example or canvas check with the Python client, its exit code said after it ends.
+
+  program.py <tag> <script> [args...]   runs the script with this Python (the soak's venv, which has the
+                                        client), in the pane's terminal, and prints
+                                        "soak-program-<tag> start" before and "soak-program-<tag> exit=<n>"
+                                        after it
+  program.py --media <folder>           writes the soak's picture (picture.png, generated) into the folder
+
+Ctrl+C reaches the program (the whole foreground group gets it); this runner waits on through it, so its
+exit line always follows the program's end. Standard library only: it runs before the venv has anything.
+"""
+from __future__ import annotations
+
+import os
+import struct
+import subprocess
+import sys
+import zlib
+
+
+def picture(width: int = 64, height: int = 48) -> bytes:
+    """A small PNG: a colour gradient with a bright diagonal, so a picture shown wrong is easy to see."""
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)  # filter: none
+        for x in range(width):
+            on_line = abs(x * height - y * width) < width
+            rows += bytes((255, 255, 255) if on_line else (x * 255 // (width - 1), y * 255 // (height - 1), 160))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)  # 8-bit RGB
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b"")
+
+
+def run(tag: str, script: str, args: list[str]) -> int:
+    print(f"soak-program-{tag} start", flush=True)
+    script = os.path.abspath(script)
+    child = subprocess.Popen([sys.executable, script, *args], cwd=os.path.dirname(script))
+    code = None
+    while code is None:
+        try:
+            code = child.wait()
+        except KeyboardInterrupt:
+            continue  # Ctrl+C was for the program: wait for its end
+    while True:
+        try:
+            # On a line of its own: a program cut short may leave the cursor mid-line.
+            print(f"\r\nsoak-program-{tag} exit={code}", flush=True)
+            return 0
+        except KeyboardInterrupt:
+            continue
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[1] == "--media":
+        os.makedirs(argv[2], exist_ok=True)
+        with open(os.path.join(argv[2], "picture.png"), "wb") as f:
+            f.write(picture())
+        print(os.path.join(argv[2], "picture.png"))
+        return 0
+    if len(argv) < 3:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return run(argv[1], argv[2], argv[3:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

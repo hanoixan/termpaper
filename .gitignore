@@ -17,6 +17,8 @@ harness/target/
 harness/dist/
 harness/src-tauri/gen/
 harness-results/
+# The soak test's venv for its protocol programs (harness/soak/program.py, soak/programs.rs)
+harness/soak/.venv/
 target-harness/
 
 # Python

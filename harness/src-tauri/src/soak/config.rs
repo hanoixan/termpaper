@@ -3,6 +3,7 @@
 //! recovery after a failed cycle. Their commands are Termpaper's methods (as a check list's) and the
 //! soak's own (`soak.*`, engine.rs).
 
+use super::programs::ProgramPlan;
 use crate::checklist::{Platform, PLATFORMS, TERMPAPER_METHODS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,7 +11,9 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The soak's own methods (engine.rs `Loop::soak`).
-pub const SOAK_METHODS: [&str; 7] = [
+pub const SOAK_METHODS: [&str; 8] = [
+    // The next of the protocol programs (programs.rs), in a pane, checked.
+    "soak.program",
     // The workload in a pane: its lines, its question answered by typing, the full-screen program.
     "soak.workload",
     // A window opened in the run's shell, whose label is {{opened}} from then on; and closed again.
@@ -37,6 +40,12 @@ pub struct SoakConfig {
     /// workload skips it.
     #[serde(default)]
     pub fullscreen: Vec<Choice>,
+    /// The Python that makes the programs' venv: the first of these that does, per platform.
+    #[serde(default)]
+    pub python: Vec<Choice>,
+    /// The protocol programs the loops' soak.program steps run, in turn (programs.rs).
+    #[serde(default)]
+    pub programs: Vec<ProgramPlan>,
     pub loops: Vec<LoopPlan>,
 }
 
@@ -147,7 +156,13 @@ impl SoakConfig {
         if self.loops.is_empty() {
             return Err("no loops".into());
         }
-        for (i, c) in self.shells.iter().chain(&self.fullscreen).enumerate() {
+        for (i, c) in self
+            .shells
+            .iter()
+            .chain(&self.fullscreen)
+            .chain(&self.python)
+            .enumerate()
+        {
             check_platforms(&format!("choice {i}"), &c.platforms)?;
             match (&c.path, &c.program) {
                 (Some(path), None) => {
@@ -162,11 +177,34 @@ impl SoakConfig {
             }
         }
         if self.shells.iter().any(|c| c.path.is_none())
-            || self.fullscreen.iter().any(|c| c.program.is_none())
+            || self
+                .fullscreen
+                .iter()
+                .chain(&self.python)
+                .any(|c| c.program.is_none())
         {
             return Err(
-                "a shell is chosen by its path, a full-screen program by its program".into(),
+                "a shell is chosen by its path, a full-screen program or a Python by its program"
+                    .into(),
             );
+        }
+        let mut ids = HashSet::new();
+        for p in &self.programs {
+            p.check()?;
+            if !ids.insert(p.id.as_str()) {
+                return Err(format!("program {}: its id is used twice", p.id));
+            }
+            if let Some(list) = &p.platforms {
+                check_platforms(&format!("program {}", p.id), list)?;
+            }
+        }
+        let runs_programs = self
+            .loops
+            .iter()
+            .flat_map(|l| l.setup.iter().chain(&l.cycle).chain(&l.recover))
+            .any(|c| c.method == "soak.program");
+        if runs_programs && (self.programs.is_empty() || self.python.is_empty()) {
+            return Err("soak.program runs the plan's programs: give programs and python".into());
         }
         let mut seen = HashSet::new();
         if self.loops.iter().filter(|l| l.window == "main").count() != 1 {
@@ -260,7 +298,61 @@ mod tests {
                 SoakConfig::choices(&config.shells, &here).next().is_some(),
                 "{platform:?} has no shell"
             );
+            assert!(
+                SoakConfig::choices(&config.python, &here).next().is_some(),
+                "{platform:?} has no Python for the programs"
+            );
         }
+        // Every loop runs the programs, and they are every example and canvas check there is.
+        for l in &config.loops {
+            assert!(
+                l.cycle.iter().any(|c| c.method == "soak.program"),
+                "loop {} runs no program",
+                l.id
+            );
+        }
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scripts: HashSet<&str> = config.programs.iter().map(|p| p.script.as_str()).collect();
+        for p in &config.programs {
+            assert!(repo.join(&p.script).is_file(), "no {}", p.script);
+        }
+        for dir in ["examples", "examples/canvas"] {
+            for entry in std::fs::read_dir(repo.join(dir)).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.ends_with(".py") && !name.starts_with('_') {
+                    let script = format!("{dir}/{name}");
+                    assert!(
+                        scripts.contains(script.as_str()),
+                        "{script} is not one of the soak's programs"
+                    );
+                }
+            }
+        }
+        assert!(repo.join("harness/soak/media/clip.webm").is_file());
+    }
+
+    #[test]
+    fn programs_run_only_with_a_list_and_a_python() {
+        let mut config: SoakConfig = serde_json::from_str(&plan(json!([{
+            "id": "w1", "title": "W1", "window": "main", "cycle": [{ "method": "soak.program" }]
+        }])))
+        .unwrap();
+        assert!(config
+            .validate()
+            .unwrap_err()
+            .contains("give programs and python"));
+        config.python = vec![Choice {
+            platforms: vec!["windows".into()],
+            path: None,
+            program: Some("python".into()),
+        }];
+        config.programs = vec![serde_json::from_value(json!({
+            "id": "banner", "script": "examples/banner.py", "runMs": 1000, "page": true
+        }))
+        .unwrap()];
+        assert!(config.validate().is_ok());
+        config.programs.push(config.programs[0].clone());
+        assert!(config.validate().unwrap_err().contains("used twice"));
     }
 
     #[test]

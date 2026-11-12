@@ -1,7 +1,7 @@
 {
   "name": "soak",
   "title": "Load and soak",
-  "description": "Termpaper under load for hours: three windows, each running its loop as fast as it can, sampled every few minutes (reference/designs/soak-test.md). Window 1 is the main window, never closed: the self test's kinds of action, another window opened and closed among them. Window 2 builds tabs and splits and tears them down to one tab. Window 3 works in one tab whose history is never cleared.",
+  "description": "Termpaper under load for hours: three windows, each running its loop as fast as it can, sampled every few minutes (reference/designs/soak-test.md). Window 1 is the main window, never closed: the self test's kinds of action, another window opened and closed among them. Window 2 builds tabs and splits and tears them down to one tab. Window 3 works in one tab whose history is never cleared. Each window's cycle also runs the next of the protocol programs (every example and canvas check, with the Python client), and each sample reads each window's renderer.",
   "shells": [
     { "platforms": ["windows"], "path": "(?i)(^|\\\\)powershell\\.exe$" },
     { "platforms": ["linux", "macos"], "path": "(^|/)bash$" }
@@ -9,6 +9,41 @@
   "fullscreen": [
     { "platforms": ["windows"], "program": "C:\\Program Files\\Git\\usr\\bin\\less.exe" },
     { "platforms": ["linux", "macos"], "program": "less" }
+  ],
+  "python": [
+    {"platforms": ["windows"], "program": "python"},
+    {"platforms": ["windows"], "program": "py"},
+    {"platforms": ["linux", "macos"], "program": "python3"}
+  ],
+  "programs": [
+    {"id": "banner", "script": "examples/banner.py", "args": ["soak"], "runMs": 3000, "quit": null, "page": true},
+    {"id": "viewer-text", "script": "examples/viewer.py", "args": ["--mode", "text", "{{picture}}"], "runMs": 3000, "quit": null, "expect": "^picture\\.png  64x48  text", "page": true},
+    {"id": "viewer-canvas", "script": "examples/viewer.py", "args": ["--mode", "canvas", "{{picture}}"], "runMs": 3000, "quit": null, "expect": "^picture\\.png  64x48  canvas", "page": true},
+    {"id": "viewer-mask", "script": "examples/viewer.py", "args": ["--mode", "mask", "{{picture}}"], "runMs": 3000, "quit": null, "expect": "^picture\\.png  64x48  mask", "page": true},
+    {"id": "player", "script": "examples/player.py", "args": ["--loop", "{{clip}}"], "runMs": 6000, "keys": [{"afterMs": 1500, "text": "m"}, {"afterMs": 2500, "text": "m"}, {"afterMs": 3500, "text": " "}, {"afterMs": 4000, "text": " "}], "quit": "q", "expect": "/ 0:0[23]", "page": true},
+    {"id": "rogue", "script": "examples/rogue.py", "args": ["--seed", "7"], "runMs": 4000, "keys": [{"afterMs": 800, "text": "l"}, {"afterMs": 1100, "text": "l"}, {"afterMs": 1400, "text": "j"}, {"afterMs": 1700, "text": "h"}, {"afterMs": 2000, "text": "k"}, {"afterMs": 2300, "text": "."}], "quit": "q", "expect": "You (leave the dungeon|take the stairs down|die)\\. Score \\d+\\.", "page": true},
+    {"id": "pacman", "script": "examples/pacman.py", "args": ["-l", "12"], "runMs": 5000, "page": true},
+    {"id": "cube", "script": "examples/cube.py", "args": ["-l", "10"], "runMs": 4000, "page": true},
+    {"id": "calc", "script": "examples/calc.py", "args": ["-l", "12"], "runMs": 3000, "page": true},
+    {"id": "echo-test", "script": "examples/echo_test.py", "runMs": 3000, "page": true},
+    {"id": "edit", "script": "examples/edit.py", "args": ["-l", "10"], "runMs": 3000, "page": true},
+    {"id": "drop-demo", "script": "examples/drop_demo.py", "runMs": 3000, "page": true},
+    {"id": "imgdrop", "script": "examples/imgdrop.py", "runMs": 3000, "page": true},
+    {"id": "sysmon", "script": "examples/sysmon.py", "runMs": 4000, "page": true},
+    {"id": "resume", "script": "examples/resume.py", "runMs": 4000, "page": true},
+    {"id": "image-mask", "script": "examples/canvas/image_mask.py", "runMs": 3000, "quit": null, "expect": "^\\(end of check\\)", "page": true},
+    {"id": "custom-font", "script": "examples/canvas/custom_font.py", "runMs": 3000, "quit": null, "expect": "^\\(end of check\\)", "page": true},
+    {"id": "select-copy", "script": "examples/canvas/select_copy.py", "runMs": 3000, "quit": null, "expect": "^EXPECTED COPY:", "page": true},
+    {"id": "zoom-seams", "script": "examples/canvas/zoom_seams.py", "runMs": 3000, "quit": null, "expect": "^\\(end of check\\)", "page": true},
+    {"id": "draw-html", "script": "examples/canvas/draw_html.py", "runMs": 3000, "expect": "^EXPECT: one sentence", "page": true},
+    {"id": "blob-image", "script": "examples/canvas/blob_image.py", "runMs": 3000, "expect": "^EXPECT: a red-green gradient", "page": true},
+    {"id": "paint", "script": "examples/canvas/paint.py", "runMs": 3000, "expect": "^EXPECT: a dark area", "page": true},
+    {"id": "animate", "script": "examples/canvas/animate.py", "runMs": 4000, "expect": "^Stopped: the picture above", "page": true},
+    {"id": "nine-canvases", "script": "examples/canvas/nine_canvases.py", "runMs": 7000, "expect": "^Press Ctrl\\+C to finish", "page": true},
+    {"id": "disappear", "script": "examples/canvas/disappear.py", "runMs": 6000, "expect": "^done", "page": true},
+    {"id": "sound", "script": "examples/canvas/sound.py", "runMs": 3000, "expect": "^EXPECT:", "page": true},
+    {"id": "video", "script": "examples/canvas/video.py", "args": ["{{clip}}"], "runMs": 5000, "expect": "^EXPECT: clip\\.webm playing", "page": true},
+    {"id": "die-mid-run", "script": "examples/canvas/die_mid_run.py", "runMs": 3000, "expect": "^EXPECT: lines below", "page": true, "exit": 130}
   ],
   "loops": [
     {
@@ -18,6 +53,7 @@
       "cycle": [
         { "method": "soak.workload", "params": { "lines": 1500, "fullscreen": true } },
         { "method": "pane.text", "params": { "match": "^soak-done-{{tag}} typed=typed-{{tag}}\\s*$" }, "expect": "soak-done-{{tag}} typed=typed-{{tag}}" },
+        { "method": "soak.program", "params": { "tab": 0, "pane": 0 } },
         { "method": "tab.new", "params": { "shell": "{{shell}}" }, "expect": "\"index\":1" },
         { "method": "pane.waitFor", "params": { "tab": 1, "pane": 0, "pattern": "\\S", "timeoutMs": 30000 } },
         { "method": "pane.split", "params": { "tab": 1, "pane": 0, "direction": "vertical" }, "expect": "\"panes\":2" },
@@ -63,6 +99,7 @@
       "title": "Window 2: tabs and splits",
       "window": "new",
       "cycle": [
+        { "method": "soak.program", "params": { "tab": 0, "pane": 0 } },
         { "method": "tab.new", "params": { "shell": "{{shell}}" }, "expect": "\"index\":1" },
         { "method": "pane.waitFor", "params": { "tab": 1, "pane": 0, "pattern": "\\S", "timeoutMs": 30000 } },
         { "method": "pane.split", "params": { "tab": 1, "pane": 0, "direction": "vertical" }, "expect": "\"panes\":2" },
@@ -103,7 +140,8 @@
       "window": "new",
       "cycle": [
         { "method": "soak.workload", "params": { "tab": 0, "pane": 0, "lines": 3000, "fullscreen": true } },
-        { "method": "pane.text", "params": { "tab": 0, "pane": 0 }, "expect": "soak-done-{{tag}} typed=typed-{{tag}}" }
+        { "method": "pane.text", "params": { "tab": 0, "pane": 0 }, "expect": "soak-done-{{tag}} typed=typed-{{tag}}" },
+        { "method": "soak.program", "params": { "tab": 0, "pane": 0 } }
       ],
       "recover": [
         { "method": "ui.key", "params": { "key": "Escape" } },

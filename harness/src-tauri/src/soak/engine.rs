@@ -9,6 +9,7 @@
 
 use super::analysis::{self, ErrorCount, LoopInfo, RunInfo, Thresholds};
 use super::config::{LoopPlan, SoakCommand, SoakConfig};
+use super::programs::{self, Media};
 use super::sample::{self, Cycles, Renderer, Sample};
 use crate::checklist::{self, Platform};
 use crate::layout;
@@ -148,6 +149,9 @@ struct Here {
     fullscreen: Option<String>,
     files: PathBuf,
     soak_dir: PathBuf,
+    /// The programs' venv's Python and their media, where the plan has programs (programs.rs).
+    python: Option<PathBuf>,
+    media: Media,
 }
 
 pub struct Soak {
@@ -179,6 +183,8 @@ pub struct Soak {
     loops: Mutex<Vec<LoopShared>>,
     samples: Mutex<Vec<Sample>>,
     here: Mutex<Here>,
+    /// The next of the plan's programs, across the loops: each window runs all of them over the run.
+    next_program: AtomicU64,
     started: Instant,
     started_wall: SystemTime,
     app: Arc<OnceLock<tauri::AppHandle>>,
@@ -320,6 +326,7 @@ impl Soak {
             loops: Mutex::new(loops),
             samples: Mutex::new(Vec::new()),
             here: Mutex::new(Here::default()),
+            next_program: AtomicU64::new(0),
             started: Instant::now(),
             started_wall: SystemTime::now(),
             app,
@@ -781,6 +788,22 @@ impl Soak {
                 Ok(())
             }
         };
+        // The protocol programs' venv and media, before Termpaper starts: a setup that cannot run them fails.
+        let (python, media) = if self.config.programs.is_empty() {
+            (None, Media::default())
+        } else {
+            let bases: Vec<String> = SoakConfig::choices(&self.config.python, &self.platform)
+                .filter_map(|c| c.program.clone())
+                .collect();
+            let (python, media) =
+                programs::prepare(&soak_dir, &files, &bases, self.platform.os == "windows")
+                    .map_err(|e| format!("the programs' venv: {e}"))?;
+            self.event(
+                "soak.programs",
+                json!({ "python": python, "picture": media.picture, "clip": media.clip, "count": programs::here(&self.config.programs, &self.platform).len() }),
+            );
+            (Some(python), media)
+        };
         self.start_termpaper()?;
         if !self.link.wait_ready("main", runner::READY_WAIT) {
             return Err("Termpaper's main window's page was not ready in 60 s".into());
@@ -813,6 +836,20 @@ impl Soak {
             json!({ "key": "defaultShell", "value": shell }),
             runner::COMMAND_WAIT,
         )?;
+        if python.is_some() {
+            // The programs' content shows with no consent bar to answer, and every window starts muted:
+            // their sound is played into muted windows, never heard.
+            for (key, value) in [
+                ("alwaysAllowContent", true),
+                ("windowAudioStartsMuted", true),
+            ] {
+                self.call(
+                    "settings.set",
+                    json!({ "key": key, "value": value }),
+                    runner::COMMAND_WAIT,
+                )?;
+            }
+        }
         // Started again so that it opens straight in that shell, without its launch window.
         self.stop_termpaper();
         std::thread::sleep(Duration::from_secs(2));
@@ -846,6 +883,8 @@ impl Soak {
             fullscreen: fullscreen.clone(),
             files,
             soak_dir,
+            python,
+            media,
         };
         self.event(
             "soak.setup",
@@ -1189,8 +1228,133 @@ impl Soak {
                 Err("the panes did not close".into())
             }
             "soak.workload" => self.workload(lp, params),
+            "soak.program" => self.program(lp, params),
             other => Err(format!("no method {other}")),
         }
+    }
+
+    /// The next of the plan's protocol programs in a pane (programs.rs): started through the runner, sent
+    /// its keys, then its quit; it passes on its exit code, its expected text after its start, and a page
+    /// of its own where it should make one.
+    fn program(&self, lp: &LoopRun, params: &Value) -> Result<Value, String> {
+        let at = Self::pane_of(params);
+        let here = lock(&self.here).clone();
+        let python = here
+            .python
+            .clone()
+            .ok_or("the plan's programs have no venv")?;
+        let list = programs::here(&self.config.programs, &self.platform);
+        if list.is_empty() {
+            return Ok(json!({ "skipped": "no program runs here" }));
+        }
+        let n = self.next_program.fetch_add(1, Ordering::SeqCst) as usize % list.len();
+        let plan = list[n];
+        let tag = format!("{}-{}", lp.tag(), plan.id);
+        let repo = here
+            .soak_dir
+            .parent()
+            .and_then(Path::parent)
+            .ok_or("the soak folder is not in a repository")?;
+        let line = programs::command_line(
+            programs::is_powershell(&here.shell),
+            &python,
+            &here.soak_dir.join("program.py"),
+            &tag,
+            &repo.join(&plan.script),
+            &programs::arguments(plan, &here.media),
+        );
+        let fail = |what: String| format!("program {}: {what}", plan.id);
+        let made = |r: Result<Value, String>| r.ok().and_then(|v| v["pagesMade"].as_f64());
+        let window = json!({ "window": at["window"] });
+        let before = made(self.page(&window, "renderer.health", json!({})));
+        let text = || -> String {
+            self.page(&at, "pane.text", json!({}))
+                .ok()
+                .and_then(|v| v["text"].as_str().map(str::to_string))
+                .unwrap_or_default()
+        };
+        self.page(&at, "pane.run", json!({ "command": line }))?;
+        self.page(
+            &at,
+            "pane.waitFor",
+            json!({ "pattern": format!("soak-program-{tag} start"), "timeoutMs": 30000 }),
+        )
+        .map_err(|e| fail(format!("it did not start: {e}")))?;
+        let started = Instant::now();
+        let ended = |t: &str| programs::exit_code(t, &tag).is_some();
+        let until = |ms: u64| {
+            let at = started + Duration::from_millis(ms);
+            let left = at.saturating_duration_since(Instant::now());
+            !left.is_zero() && self.sleep(left)
+        };
+        for key in &plan.keys {
+            if until(key.after_ms) {
+                return Err("stopping".into());
+            }
+            if ended(&text()) {
+                break;
+            }
+            self.page(&at, "pane.send", json!({ "text": key.text }))?;
+        }
+        if until(plan.run_ms) {
+            return Err("stopping".into());
+        }
+        if let Some(quit) = plan.quit.as_deref().filter(|_| !ended(&text())) {
+            self.page(&at, "pane.send", json!({ "text": quit }))?;
+        }
+        let exit_pattern = format!("soak-program-{tag} exit=-?\\d+");
+        let mut waited = self.page(
+            &at,
+            "pane.waitFor",
+            json!({ "pattern": exit_pattern, "timeoutMs": 30000 }),
+        );
+        if waited.is_err() {
+            // Still running: Ctrl+C, twice, and a last wait.
+            for _ in 0..2 {
+                let _ = self.page(&at, "pane.send", json!({ "text": "\u{3}" }));
+                self.sleep(Duration::from_millis(500));
+            }
+            waited = self.page(
+                &at,
+                "pane.waitFor",
+                json!({ "pattern": exit_pattern, "timeoutMs": 10000 }),
+            );
+        }
+        waited.map_err(|e| fail(format!("it did not end: {e}")))?;
+        let shown = text();
+        let code = programs::exit_code(&shown, &tag).ok_or_else(|| fail("no exit code".into()))?;
+        if code != plan.exit {
+            return Err(fail(format!("it exited {code}, not {}", plan.exit)));
+        }
+        if let Some(expect) = &plan.expect {
+            let re =
+                regex::Regex::new(&format!("(?m){expect}")).map_err(|e| fail(e.to_string()))?;
+            let after = programs::after_start(&shown, &tag).unwrap_or("");
+            if !re.is_match(after) {
+                let tail: String = after
+                    .chars()
+                    .rev()
+                    .take(300)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                return Err(fail(format!("/{expect}/ is not in its output: {tail:?}")));
+            }
+        }
+        let after = made(self.page(&window, "renderer.health", json!({})));
+        if plan.page {
+            match (before, after) {
+                (Some(b), Some(a)) if a > b => {}
+                (Some(b), Some(a)) => {
+                    return Err(fail(format!(
+                        "it made no page ({b} made before, {a} after)"
+                    )))
+                }
+                _ => return Err(fail("the window's renderer could not be read".into())),
+            }
+        }
+        Ok(json!({ "program": plan.id, "exit": code, "ms": started.elapsed().as_millis() as u64 }))
     }
 
     /// The workload in a pane (harness/soak/workload.*): its lines, its question answered by typing,
