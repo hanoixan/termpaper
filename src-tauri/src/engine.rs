@@ -339,6 +339,7 @@ pub mod linux {
     /// the menu key lands (the app's own menus are drawn by its documents, which take the event first).
     pub fn guard(webview: &webkit2gtk::WebView) {
         unbind_keys();
+        let_go_when_destroyed(webview);
         webview.connect_context_menu(|_, _, _, _| true);
         // A touchpad pinch would zoom the page (WebKitGTK's own gesture): it goes no further than
         // here. Ctrl+wheel and the zoom keys are the app documents' (src/context-menu.ts).
@@ -347,6 +348,24 @@ pub mod linux {
                 gtk::glib::Propagation::Stop
             } else {
                 gtk::glib::Propagation::Proceed
+            }
+        });
+    }
+
+    /// The view let go when it is destroyed (its window closed): its user content manager's handlers
+    /// are taken off. wry's IPC handler, connected on the manager the view owns, holds the view itself
+    /// (wry 0.54 and 0.57, webkitgtk/mod.rs `attach_ipc_handler`), so a closed window's view was never
+    /// finalized: the main process kept each one's page and the 4 KB of shared memory the network
+    /// process gave it (one `/memfd:WebKitSharedMemory` per window ever opened, the 1-hour soak of
+    /// 2026-11-12, and its idle CPU with them). Checked by tests/webkitgtk_close.rs.
+    pub fn let_go_when_destroyed(webview: &webkit2gtk::WebView) {
+        use gtk::glib::object::ObjectType;
+        use gtk::prelude::WidgetExt;
+        webview.connect_destroy(|view| {
+            if let Some(manager) = view.user_content_manager() {
+                unsafe {
+                    gtk::glib::gobject_ffi::g_signal_handlers_destroy(manager.as_ptr().cast())
+                };
             }
         });
     }

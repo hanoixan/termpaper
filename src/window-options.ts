@@ -21,13 +21,16 @@ interface WindowLaunch {
   webviewDataDir: string | null;
   /** The run's windows take no focus (lib.rs `window_takes_focus`). */
   unfocused?: boolean;
+  /** The windows' WebView2 arguments where the run changes them (the dev harness's DevTools port): every
+   * window's must match. Null: BROWSER_ARGS. */
+  browserArgs?: string | null;
 }
 
-let launch: WindowLaunch = { selfTest: null, webviewDataDir: null, unfocused: false };
+let launch: WindowLaunch = { selfTest: null, webviewDataDir: null, unfocused: false, browserArgs: null };
 
 /** Called once at start, with what get_launch_args said. */
 export function configureWindows(next: WindowLaunch): void {
-  launch = { selfTest: next.selfTest ?? null, webviewDataDir: next.webviewDataDir ?? null, unfocused: !!next.unfocused };
+  launch = { selfTest: next.selfTest ?? null, webviewDataDir: next.webviewDataDir ?? null, unfocused: !!next.unfocused, browserArgs: next.browserArgs ?? null };
 }
 
 /**
@@ -62,6 +65,7 @@ export function newWindowOptions<T extends object>(options: T): T {
   // Tauri's drop handler takes every drop from the desktop for an event the app does not use, and keeps
   // it from the page: off, the drop reaches the content it is dropped on (drop_demo, imgdrop).
   const out = { ...withBrowserArgs(options), dragDropEnabled: false } as Record<string, unknown>;
+  if (launch.browserArgs) out.additionalBrowserArgs = launch.browserArgs;
   if (launch.webviewDataDir) out.dataDirectory = launch.webviewDataDir;
   if (launch.selfTest !== null || launch.unfocused) out.focus = false;
   // Transparent and shadowless, as the app's own windows are (open_window, tauri.conf.json): the corners

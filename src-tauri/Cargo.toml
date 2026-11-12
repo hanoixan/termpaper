@@ -89,5 +89,9 @@ name = "gtk_file_dialog"
 harness = false
 
 [[test]]
+name = "webkitgtk_close"
+harness = false
+
+[[test]]
 name = "gtk_chrome"
 harness = false

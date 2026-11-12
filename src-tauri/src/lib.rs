@@ -964,7 +964,7 @@ fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
     let webview =
         self_test::profile().map(|p| self_test::webview_dir(p).to_string_lossy().into_owned());
     // `unfocused`: the windows the frontend opens take no focus either (`window_takes_focus`).
-    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "webviewDataDir": webview, "unfocused": !window_takes_focus(&state.0) })
+    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "webviewDataDir": webview, "unfocused": !window_takes_focus(&state.0), "browserArgs": dev_harness::browser_args() })
 }
 
 /// Whether the main window is shown activated, with the focus: always, except in a --self-test run,
