@@ -142,7 +142,7 @@ pub fn watch(webview: &tauri::Webview) {
                             let (app2, label) = (app.clone(), label.clone());
                             let _ = app.run_on_main_thread(move || {
                                 if let Some(window) = app2.get_webview_window(&label) {
-                                    let _ = window.destroy();
+                                    let _ = crate::teardown::destroy(&window);
                                 }
                             });
                         }
@@ -236,7 +236,7 @@ fn act(app: &tauri::AppHandle, label: &str, action: Action, reload: impl FnOnce(
             let (app2, label) = (app.clone(), label.to_string());
             let _ = app.run_on_main_thread(move || {
                 if let Some(window) = app2.get_webview_window(&label) {
-                    let _ = window.destroy();
+                    let _ = crate::teardown::destroy(&window);
                 }
             });
         }

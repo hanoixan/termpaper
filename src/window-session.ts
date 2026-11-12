@@ -22,7 +22,7 @@
  * only for when its set is gone.
  */
 
-import { newWindowOptions, focusWindow } from './window-options';
+import { newWindowOptions, focusWindow, destroyWindow } from './window-options';
 import { invoke } from './invoke';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow, availableMonitors, LogicalPosition } from '@tauri-apps/api/window';
@@ -299,11 +299,14 @@ export class WindowSession {
     invoke('set_window_session', { windowId: this.id }).catch(warnWith('session', 'set_window_session failed:'));
     this.lastScrollbackSave = Date.now();
     this.timer = setInterval(() => { this.save(false).catch(warnWith('session', 'Could not save the window:')); }, LAYOUT_INTERVAL_MS);
-    getCurrentWindow().onCloseRequested(() => {
+    getCurrentWindow().onCloseRequested(async (event) => {
       // Asked again while closing (its last tab closed meanwhile, say, when a
       // shell exited 0): finish the first close, and keep what it saved.
       this.closingDone ??= this.closeNow();
-      return this.closingDone;
+      await this.closingDone;
+      // The app ends the window (teardown.rs): on macOS its page is closed first, as WebKit expects.
+      event.preventDefault();
+      await destroyWindow();
     }).catch(warnWith('session', 'Could not watch for the window closing:'));
     this.listenForSets().catch(warnWith('window-set', 'Could not listen for window sets:'));
   }

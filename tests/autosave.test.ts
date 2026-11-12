@@ -21,7 +21,7 @@ vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
     label: 'w1',
     close: vi.fn(),
-    onCloseRequested: async (h: () => Promise<void>) => { closeHandlers.push(h); return () => {}; },
+    onCloseRequested: async (h: (event: { preventDefault(): void }) => Promise<void>) => { closeHandlers.push(() => h({ preventDefault: () => {} })); return () => {}; },
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     innerSize: async () => logical(800, 600),

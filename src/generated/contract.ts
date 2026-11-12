@@ -61,6 +61,7 @@ export const APP_COMMANDS = [
   'run_id',
   'set_window_session',
   'window_ready',
+  'window_destroy',
   'list_shells',
   'list_monospace_fonts',
   'read_settings',

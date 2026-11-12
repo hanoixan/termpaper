@@ -16,7 +16,7 @@ vi.mock('@tauri-apps/api/event', () => ({ emit: async () => {}, emitTo: async ()
 const logical = (a: number, b: number) => ({ toLogical: () => ({ x: a, y: b, width: a, height: b }) });
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
-    onCloseRequested: async (h: () => Promise<void>) => { closeHandlers.push(h); return () => {}; },
+    onCloseRequested: async (h: (event: { preventDefault(): void }) => Promise<void>) => { closeHandlers.push(() => h({ preventDefault: () => {} })); return () => {}; },
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     innerSize: async () => logical(800, 600),
@@ -64,6 +64,18 @@ describe('closing a window', () => {
     expect(t.endSessions).toHaveBeenCalledOnce();
     const cmds = calls.map((c) => c.cmd);
     expect(cmds.indexOf('(end sessions)')).toBeGreaterThan(cmds.indexOf('write_config'));
+  });
+
+  it('then asks the app to end the window (teardown.rs: its page closed first on macOS), not the default destroy', async () => {
+    closeHandlers = [];
+    const session = new WindowSession(tabs(1) as unknown as TabManager, 'w1');
+    session.start();
+    const handler = closeHandlers[0]!;
+    closeHandlers = [];
+    await handler();
+    const cmds = calls.map((c) => c.cmd);
+    expect(cmds[cmds.length - 1]).toBe('window_destroy');
+    expect(cmds.indexOf('window_destroy')).toBeGreaterThan(cmds.indexOf('(end sessions)'));
   });
 
   it('tells the app its window id, so a window the app destroys can have its files dropped', async () => {

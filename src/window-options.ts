@@ -10,7 +10,7 @@
  */
 import { withBrowserArgs } from './audio/policy';
 import { invoke } from './invoke';
-import type { PhysicalSize, Window } from '@tauri-apps/api/window';
+import { getCurrentWindow, type PhysicalSize, type Window } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { frameQuery, systemFrame, systemFrameOn } from './frame';
 
@@ -55,6 +55,19 @@ export function setWindowSize(width: number, height: number): Promise<void> {
  * Brings window `label` of the app to the front (a window set loaded again: its window still open).
  * Never in a run whose windows take no focus (a self-test's, the dev harness's unfocused one).
  */
+/**
+ * Ends this window: the app destroys it (teardown.rs), on macOS after closing its page as WebKit expects (a
+ * page left open in a window torn down crashed WebKit's display-link refresh). Should the app not answer
+ * (the page is going), the window's own destroy is the fallback.
+ */
+export async function destroyWindow(): Promise<void> {
+  try {
+    await invoke('window_destroy');
+  } catch {
+    await getCurrentWindow().destroy();
+  }
+}
+
 export async function focusWindow(label: string): Promise<void> {
   if (launch.selfTest !== null || launch.unfocused) return;
   await (await WebviewWindow.getByLabel(label))?.setFocus();

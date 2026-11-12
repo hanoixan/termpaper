@@ -20,7 +20,7 @@ import { runLaunchWindow } from './launch-popup';
 import { WindowSetManager } from './window-set-manager';
 import { createWindowSet, deleteWindowSet, listWindowSets, openWindows, setAutoUpdate, setFileNames } from './window-sets';
 import { dropOldCarries } from './old-carries';
-import { configureWindows } from './window-options';
+import { configureWindows, destroyWindow } from './window-options';
 import { suppressBrowserMenus } from './context-menu';
 import { log, warnWith } from './log';
 import { startFrameTrace } from './frame-trace';
@@ -604,7 +604,7 @@ async function main() {
       opened = await tabManager.adoptTab(claimToken);
       if (!opened) {
         // Opened for a tab another window took (one it was dropped on, answering late): not needed.
-        await win.destroy();
+        await destroyWindow();
         return;
       }
     } else if (spawnToken) {

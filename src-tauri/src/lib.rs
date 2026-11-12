@@ -42,6 +42,7 @@ mod shell;
 pub mod spawn;
 mod stall;
 mod tear_off;
+mod teardown;
 mod window_files;
 #[cfg(target_os = "linux")]
 pub mod window_opacity;
@@ -1392,6 +1393,7 @@ fn app_commands() -> (
         run_id,
         set_window_session,
         window_ready,
+        teardown::window_destroy,
         list_shells,
         list_monospace_fonts,
         config::read_settings,
