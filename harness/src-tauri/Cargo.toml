@@ -17,7 +17,7 @@ name = "termpaper_harness"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2.12.5", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }
@@ -28,9 +28,9 @@ termpaper-harness-protocol = { path = "../protocol" }
 
 # Windows: a picture of the harness's own window at the end of a run (its web view's DevTools screenshot).
 [target.'cfg(windows)'.dependencies]
-webview2-com = "0.38"
+webview2-com = "0.39"
 # Termpaper and what it starts in a job object that ends with the harness.
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 # Linux and macOS: Termpaper's process group, stopped as one.
 [target.'cfg(unix)'.dependencies]
