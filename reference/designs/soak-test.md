@@ -35,6 +35,7 @@ The title says the verdict: **PASS**, **PASS so far** (the run is still going), 
 - **The crash** or **the hang**, when there was one: when, why, and the last samples.
 - **Trends**: each series read over the samples after the warm-up, with its slope an hour (Theil–Sen), its growth over the trend, its limits, and *over* where it broke them. The series: all Termpaper's private memory, the number of processes, handles (Windows) or open files (Linux, macOS), threads, and each process alive through the whole trend.
 - **By kind of process**: Termpaper itself (main), its web views' processes, the pseudo console, the shells and what they run (other), at the trend's first and last sample: where the memory went.
+- **Renderer by window**: each loop's window at the trend's first and last sample: WebGL contexts held, contexts lost since the window's page started, canvas pages running, live pages (canvases and line feed content), pages made, textures and the MB of the canvases they show, the glyph atlas's pages and MB, and blob storage. Each count is also a trend (`Window <loop>: <count>`).
 - **Samples**, every one in a short run, one an hour in a long one: processes, private and resident memory, handles, threads, Termpaper's CPU while idle, its CPU since the sample before (the loops at work), the system's CPU and free memory, termpaper.log's size, and each loop's cycles passed and failed.
 - **The windows' loops**: each one's cycles passed and failed, how long a cycle takes, and its errors by kind (numbers aside), with how often and when.
 - **Thresholds**: what fails, as below.
@@ -52,9 +53,12 @@ What fails the run (exit 1):
 | Processes, handles, threads growing | over 0.5 processes/h (2 or more), 100 handles/h (300 or more), 20 threads/h (60 or more) |
 | CPU while idle | Termpaper's processes over 10% of a core, the median of the idle readings, or the last three |
 | A loop failing | over half its cycles failed (10 or more run), or none passed in the last 30 minutes (from the samples' counts: a loop that broke late fails however many passed before) |
+| A window's renderer growing | a count of a window's renderer (`renderer.health`) rising steadily: WebGL contexts over 1/h (4 or more), canvas pages or live pages over 2/h (8 or more), textures over 20/h (60 or more), the MB of the textures' canvases, of the glyph atlas or of the blobs over 10 MB/h (40 MB or more). Each must level off: programs come and go, so pages and textures go up and down, but not up all day |
+| WebGL contexts lost | more than 3 of a window's contexts lost over the trend (any loss warns) |
+| A program failing | a loop's cycles fail with it, and so count under "a loop failing": a program that does not exit with its code, does not show its expected text, or makes no page of its own where it should |
 | The focus taken (macOS) | Termpaper or the harness coming to the front with no input of the user's in the 3 s before (watched once a second, from before Termpaper starts); after the user's input, a warning |
 
-Warnings, which never fail it: a trend over its limits while it is provisional; a single spike of idle CPU; a loop's few failed cycles; a loop's pace halved since the warm-up; termpaper.log growing over 20 MB a day; the system's free memory under 10%.
+Warnings, which never fail it: a trend over its limits while it is provisional; a WebGL context lost (up to 3); a single spike of idle CPU; a loop's few failed cycles; a loop's pace halved since the warm-up; termpaper.log growing over 20 MB a day; the system's free memory under 10%.
 
 ## What runs
 
@@ -63,14 +67,45 @@ The harness (`--soak harness/soak/soak.json`) starts Termpaper from a scratch pr
 - **Window 1, the main window, never closed: the self test's kinds of action.** The workload in its pane; a search for the cycle's tag through every pane of the window (`pane.text` with `match`: Termpaper itself has no find bar, so this is the search there is); a new tab, split, the workload in the new pane, the pane and the tab closed; the font size and the pane's change time changed and put back; Settings opened and closed; another window opened, a command run in it, and closed; the mini split dragged (the hand check's drag, `pane.miniSplitDrag`).
 - **Window 2: tabs and splits built up and torn down.** Three new tabs, split into three, three and two panes, with the workload in some; a split in the first tab closed again; then every tab but the first closed.
 - **Window 3: one tab, never cleared.** The workload with 3000 lines, and the pane's whole text read back; nothing ever clears it.
+- **In every window's cycle: the next protocol program** (`soak.program`; window 1 after its workload, window 2 first in its first tab, window 3 after its workload). The plan lists 28: every example in the README (banner, viewer in text, canvas and mask modes, player, rogue, pacman, cube, calc, echo_test, edit, drop_demo, imgdrop, sysmon, resume) and every per-feature check in `examples/canvas/` (image_mask, custom_font, select_copy, zoom_seams, draw_html, blob_image, paint, animate, nine_canvases, disappear, sound, video, die_mid_run). One counter goes through them across the three loops, so each window runs every one in turn, each for a short spell (3 to 7 s). See "The protocol programs" below.
 
 The workload (`harness/soak/workload.ps1` in Windows PowerShell, `workload.sh` in bash on Linux, WSL and the Mac) is the same mix everywhere: its lines with 16-colour, 256-colour and 24-bit colours, bold and underline, wide characters (CJK, Hangul, an emoji) and every tenth line long enough to wrap; then a question the harness answers by typing, a character at a time; then, in windows 1 and 3, the full-screen program (`less`, Git for Windows' on Windows) on a file the workload wrote, paged to its end and quit. A cycle that fails (a command's error, or a result that does not match) is counted with its error, the window's recovery runs (Escape, `q`, Ctrl+C, tabs and panes closed back to one, the settings put back, an echo waited for), and the next cycle starts.
 
-Every 5 minutes the sampler asks each loop to park at the end of its cycle, waits up to 3 minutes for them all, lets the windows settle (15 s), and samples over 10 s: so its CPU reading is Termpaper idle, and each sample finds the windows in the same state (window 2 at one tab, window 1's other window closed). The loops then go on. A loop that has not parked in 3 minutes is left running, and that sample's CPU is marked busy and left out of the idle readings.
+Every 5 minutes the sampler asks each loop to park at the end of its cycle, waits up to 3 minutes for them all, lets the windows settle (15 s), and samples over 10 s: so its CPU reading is Termpaper idle, and each sample finds the windows in the same state (window 2 at one tab, window 1's other window closed). While they are still parked it reads each loop's window's renderer (`renderer.health`, below). The loops then go on. A loop that has not parked in 3 minutes is left running, and that sample's CPU is marked busy and left out of the idle readings.
 
 A watchdog looks every 10 s: Termpaper's exit, a window of the test gone, `app.info` and each window's `ui.state` answered within 20 s, each loop's progress, the STOP file, and SIGINT or SIGTERM (Linux, macOS; heard during the setup too). Its decisions are a pure function of what it sees (`Judge`), tested on its own. At each park any window open that is not one of the loops' (opened by a cycle that failed after, or too late to be its) is closed, so that it is not counted from then on.
 
 The machine is kept awake, its display on, for the run's life: Windows by the run thread's execution state (`SetThreadExecutionState`, let go at the end), the Mac by `caffeinate -dims -w <harness>`, WSL by a Windows PowerShell holding the same execution state until the harness closes its input, perfbox by `kde-inhibit` (run.sh). With the display off, windows are occluded and their pages throttled, and a Mac asleep stops the run's clock.
+
+### The protocol programs
+
+Each is run with the Python client, from a venv the soak owns: **`harness/soak/.venv`** in the clone the harness runs from (on perfbox and the Mac `~/termpaper-harness/harness/soak/.venv`; ignored by git). The setup makes it before Termpaper starts, with the first Python of the plan's `python` list that makes one (`python`, then `py` on Windows; `python3` on Linux and macOS), as `python -m venv --without-pip`, and writes a `.pth` file into its site-packages naming `clients/python/src`: the client imports, and nothing is fetched or installed system-wide. A venv that already imports the client is kept. A setup that cannot make one fails.
+
+`harness/soak/program.py`, run with the venv's Python in the pane, prints `soak-program-<tag> start`, runs the program in the pane's terminal, waits through Ctrl+C (which is for the program), and prints `soak-program-<tag> exit=<code>`. The engine sends the program's keys at their times (player: mute, unmute, pause, play; rogue: moves and a rest), then its quit after its spell (Ctrl+C, `q`, or nothing for the programs that end by themselves: banner, viewer, the static canvas checks), waits for the exit line (Ctrl+C twice more after 30 s), and passes the run when:
+
+- the exit code is the program's (0; `die_mid_run.py` ends like a killed program, 130);
+- its expected text, a regular expression, shows after its start line: what each prints once it has content (`picture.png  64x48  canvas`, `You leave the dungeon. Score 12.`, a canvas check's `EXPECT:` line, which it prints only once the terminal has answered and allowed it); and
+- where it shows content, the window's `pagesMade` (canvas pages and line feed content made) went up over the run.
+
+A failure is the cycle's, with the program's id in its error, and the window's recovery runs.
+
+The profile is set to **allow content from programs** (`alwaysAllowContent`), so no consent bar waits, and every window **starts muted** (`windowAudioStartsMuted`): sound.py's tones, player's soundtrack and the pages' audio contexts are made and played into muted windows, never heard. Media: the picture viewer shows is generated at setup (`program.py --media`: a 64x48 PNG, a gradient with a diagonal, in the profile's soak files); the video is `harness/soak/media/clip.webm` in the repository (3 s, 160x90, VP8 with an Opus 440 Hz tone, 38 KB, made with ffmpeg: `ffmpeg -f lavfi -i testsrc=size=160x90:rate=15:duration=3 -f lavfi -i sine=frequency=440:duration=3:sample_rate=48000 -c:v libvpx -b:v 120k -c:a libopus -b:a 24k -ac 1 -shortest clip.webm`). Programs that wait for a drop or a click (drop_demo, imgdrop, calc, echo_test, edit, pacman) run without one: their pages are made, drawn and ended, which is what the soak is after.
+
+### The renderer's health
+
+At each sample, with the loops parked, the engine asks each loop's window for `renderer.health` (the bridge; `src/renderer-health.ts`). Per window:
+
+| Count | What it is |
+|---|---|
+| `webglContexts` | WebGL contexts the window's panes hold (its budget, at most 12) |
+| `contextLosses` | contexts lost since the window's page started (`pane-renderer.ts`) |
+| `canvasPages`, `livePages` | canvas pages running; every live page, canvases and line feed content (RFC 3.8's ledger) |
+| `pagesMade` | pages programs' content ever made in the window (for the programs' checks) |
+| `textures`, `textureBytes` | texture definitions, and the bytes of the canvases they are drawn from (RGBA: what is uploaded) |
+| `atlasPages`, `atlasBytes` | the glyph atlases' pages, each atlas once however many panes share it (xterm's WebGL renderer's, read only) |
+| `blobBytes` | blob storage, stored and reserved |
+
+Each is kept in the sample (`renderer`, by loop id) and read as a trend like the processes' (the limits above): a count that rises in each third of the trend, faster and by more than its limits, fails; one that comes and goes with the programs and levels off passes. Contexts lost are counted over the trend: one to three warn, more fail. No screen capture is taken.
 
 ## Decisions
 
@@ -87,6 +122,10 @@ The machine is kept awake, its display on, for the run's life: Windows by the ru
 **Trends after a warm-up, by Theil–Sen, with limits a day's leak would break.** The first hour is left out (the caches filling, window 3's scrollback filling up to its 1000 rows). The slope is the median of every pair's slope, so a spike or a garbage collection moves it little; a series fails only when its slope is over its limit, its growth over the trend is over a least amount, and its second half is higher than its first: steady growth, not noise. The limits are set so that a day at the limit is a leak worth a bug (10 MB/h in all is 240 MB a day). Before the warm-up and its first half hour are over the trends are provisional and warn at most: the 1-hour proof run's report is provisional. *Alternative:* a least-squares fit (pulled by a single spike).
 
 **A crash or a hang ends the run on that platform at once.** The report then shows when, why, and the last samples (with one taken at that moment, of what is left), and the profile is kept with its WebView2 crash reports. *Alternative:* restarting Termpaper and going on (the harness's check lists do, but a soak's question is whether it lasts).
+
+**The programs run from a venv of the soak's own, without pip.** The client has no dependencies, so a path in the venv is all it needs; pip would fetch setuptools to build it, which perfbox or the Mac may not reach. The programs are the repository's own examples, run as they are, so a change to one is soaked the next run. *Alternatives:* installing the client system-wide (the user's machines changed); running the examples with the platform's Python and `PYTHONPATH` (works, but the user asked for a venv the soak owns, and it keeps the Python the runs use in one place).
+
+**The renderer is counted, not captured.** The counts come from the page's own structures (the context budget, the canvas hosts, the live-page ledger, the blob caches, the atlas xterm's renderer keeps); a screen capture a sample would add work and judge nothing a count does not. The atlas and the bytes are read from xterm's internals, read only, as frame-trace.ts reads its renderer.
 
 **Window 3's scrollback is the terminal's 1000 rows.** Termpaper has no scrollback setting: xterm.js's default, 1000 rows, is the only and so the largest value (the saved history, 5000 rows, is apart). The report says so.
 
