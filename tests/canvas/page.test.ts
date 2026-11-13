@@ -149,11 +149,22 @@ describe('canvas pages', () => {
     expect([surface.width, surface.height]).toEqual([8, 8]);
     expect(drawn.get(surface)).toEqual([['clearRect', 0, 0, 8, 8], ['drawImage', first, 0, 0]]);
     expect(first.close).toHaveBeenCalled();
-    // A page that resizes its canvas resizes what is sampled (texel clamping past it).
+    // A page that resizes its canvas resizes what is sampled (texel clamping past it). After the first,
+    // frames are copied at the next animation frame, the last of them only.
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    const skipped = new BitmapStub(6, 6);
+    page.frame(skipped);
     const second = new BitmapStub(4, 2);
     page.frame(second);
+    expect(skipped.close).toHaveBeenCalled();
+    expect([surface.width, surface.height]).toEqual([8, 8]);
+    expect(frames).toHaveLength(1);
+    frames[0]!(0);
     expect(page.source).toBe(surface);
     expect([surface.width, surface.height]).toEqual([4, 2]);
+    expect(second.close).toHaveBeenCalled();
+    expect(drawn.get(surface)!.filter((c) => c[0] === 'drawImage').map((c) => c[1])).toEqual([first, second]);
     page.frame(undefined);
     expect(page.source).toBe(surface);
     page.destroy();
