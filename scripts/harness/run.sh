@@ -69,7 +69,15 @@ fi
 [ "$build" -eq 0 ] || bash "$repo/scripts/harness/build.sh"
 
 check_file="$repo/harness/checks/$check.json"
-[ "$soak" -eq 0 ] || check_file="$repo/harness/soak/soak.json"
+# TERMPAPER_SOAK_PLAN: another plan for a probe (scripts/repro/webkit-probe.sh), under the repository's harness/.
+if [ "$soak" -eq 1 ]; then
+  check_file="$repo/harness/soak/soak.json"
+  case "${TERMPAPER_SOAK_PLAN:-}" in
+    "") ;;
+    "$repo"/harness/*/soak.json) check_file="$TERMPAPER_SOAK_PLAN" ;;
+    *) echo "TERMPAPER_SOAK_PLAN: a soak.json under $repo/harness/" >&2; exit 2 ;;
+  esac
+fi
 termpaper="$target/termpaper/release/termpaper"
 harness="$target/harness/release/termpaper-harness"
 for f in "$check_file" "$termpaper" "$harness"; do
