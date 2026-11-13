@@ -986,10 +986,28 @@ def test_close_waits_for_no_answer_when_none_is_on_its_way_nor_long_for_one_that
     tp._reader = _StopReader()
     start = time.monotonic()
     tp.close()
-    assert time.monotonic() - start < 0.2
+    assert time.monotonic() - start < 0.4
     term, tp = connect()
     tp._reader = _StopReader()
     tp._beat_answered.clear()
     start = time.monotonic()
     tp.close()
     assert 0.4 <= time.monotonic() - start < 1.5
+
+
+def test_close_reads_on_while_the_terminal_still_sends_then_stops():
+    # A page's events sent before the terminal took sc;x: read here, not left for the shell.
+    term, tp = connect()
+    reader = _StopReader()
+    tp._reader = reader
+    heard = []
+
+    def page_events():
+        for _ in range(4):
+            time.sleep(0.08)
+            heard.append(time.monotonic())
+            tp._frame(f"x;k={tp._k};v=1:e30=")
+
+    threading.Thread(target=page_events).start()
+    tp.close()
+    assert len(heard) == 4 and reader.stopped_at >= heard[-1]

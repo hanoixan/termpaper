@@ -76,6 +76,9 @@ def _values(keys: dict) -> dict:
 
 # How long close() waits for the answer to a heartbeat still on its way.
 BEAT_ANSWER_WAIT_S = 0.5
+# close() reads on until the terminal has been quiet this long after sc;x, and at most this long.
+CLOSE_QUIET_S = 0.15
+CLOSE_DRAIN_S = 0.6
 
 class Termpaper:
     """A program's connection to the terminal.
@@ -109,6 +112,9 @@ class Termpaper:
         # nine_canvases ended with "1338;hr;...;cs=y" on PowerShell's command line).
         self._beat_answered = threading.Event()
         self._beat_answered.set()
+        # When the terminal last sent a message (monotonic s): close() reads on until it has been quiet a
+        # moment, so a page's message sent before the terminal saw sc;x is read here too.
+        self._last_heard = 0.0
         self._beat_every = heartbeat or HEARTBEAT_S  # a long blob stream beats itself this often
         self._input_cb: Callable[[str], None] | None = None  # on_input
         self._parts = PartAssembler()  # input messages in parts (RFC 3.6); read on the reader thread
@@ -408,6 +414,17 @@ class Termpaper:
         # BEAT_ANSWER_WAIT_S; a terminal that never answers costs that once).
         if self._reader is not None and not self._beat_answered.is_set():
             self._beat_answered.wait(BEAT_ANSWER_WAIT_S)
+        # Messages on their way when the terminal took the sc;x (a page's events, the soak's player: an x
+        # left on the shell's command line): read until the terminal has been quiet for CLOSE_QUIET_S, at
+        # most CLOSE_DRAIN_S, so none reaches the shell as typed input.
+        if self._reader is not None and self.interactive:
+            sent = time.monotonic()
+            tick = threading.Event()  # never set: a wait that is not the program's time.sleep
+            while True:
+                now = time.monotonic()
+                if now - max(sent, self._last_heard) >= CLOSE_QUIET_S or now - sent >= CLOSE_DRAIN_S:
+                    break
+                tick.wait(0.01)
         if self._modes is not None:
             try:
                 with self._send_lock, self._lock, self._framed():
@@ -979,6 +996,7 @@ class Termpaper:
             fn(ch)
 
     def _frame(self, body: str) -> None:
+        self._last_heard = time.monotonic()
         parsed = parse(body)
         if parsed is None:
             return
