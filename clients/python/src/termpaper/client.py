@@ -405,15 +405,16 @@ class Termpaper:
         self._closed = True
         self._stopped.set()
         self._wake.set()  # wake the heartbeat thread so it exits
+        # A heartbeat still waiting for its answer: read the answer first (at most BEAT_ANSWER_WAIT_S; a
+        # terminal that never answers costs that once). Before the sc;x: behind it, the terminal sends no
+        # answer at all (pane-protocol.ts drops a reply to an ended scope), and the wait would be in vain.
+        if self._reader is not None and not self._beat_answered.is_set():
+            self._beat_answered.wait(BEAT_ANSWER_WAIT_S)
         if self._k is not None:
             try:
                 self._write([f"sc;k={self._k};x"], hashed=False)
             except (ValueError, OSError):
                 pass
-        # A heartbeat still waiting for its answer: read the answer before the reader stops (at most
-        # BEAT_ANSWER_WAIT_S; a terminal that never answers costs that once).
-        if self._reader is not None and not self._beat_answered.is_set():
-            self._beat_answered.wait(BEAT_ANSWER_WAIT_S)
         # Messages on their way when the terminal took the sc;x (a page's events, the soak's player: an x
         # left on the shell's command line): read until the terminal has been quiet for CLOSE_QUIET_S, at
         # most CLOSE_DRAIN_S, so none reaches the shell as typed input.
