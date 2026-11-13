@@ -18,6 +18,8 @@ mod channel_post;
 pub mod chrome;
 mod cli;
 mod config;
+#[cfg(any(windows, test))]
+mod conpty_hello;
 mod conpty_host;
 mod crash;
 #[cfg(target_os = "linux")]
@@ -680,6 +682,14 @@ async fn create_session(
     }))
 }
 
+/// Where the pane's terminal has its cursor as its output starts (row and column from 1): ConPTY asks,
+/// and is answered at once (conpty_hello.rs).
+#[derive(serde::Deserialize)]
+struct OutputCursor {
+    row: u16,
+    col: u16,
+}
+
 /// Starts sending a session's output through `output`, a channel of the
 /// pane's own: output as raw bytes, then `{"exit": code}`; also
 /// `{"foreground": pgid}` and `{"held": true}` (see `pty::channel_message`).
@@ -694,6 +704,7 @@ fn start_session_output(
     state: tauri::State<SessionManager>,
     session_id: String,
     output: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+    cursor: Option<OutputCursor>,
 ) -> Result<(), String> {
     let epoch = output.id() as u64;
     let emit = pty::channel_emitter(output);
@@ -703,6 +714,7 @@ fn start_session_output(
         session_id.clone(),
         emit.clone(),
         epoch,
+        cursor.map(|c| (c.row, c.col)),
     ) == Ok(true)
     {
         return Ok(());

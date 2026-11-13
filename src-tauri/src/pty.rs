@@ -727,9 +727,22 @@ pub fn start_session(
     session_id: String,
     emit: crate::session::Emit,
     epoch: u64,
+    cursor: Option<(u16, u16)>,
 ) -> Result<bool, crate::session::SessionError> {
     #[cfg(unix)]
     let (sid, ah) = (session_id.clone(), app_handle.clone());
+    // ConPTY's questions at the start, answered at once with the pane's cursor (conpty_hello.rs).
+    #[cfg(windows)]
+    let mut hello = {
+        let (row, col) = cursor.unwrap_or((1, 1));
+        (
+            crate::conpty_hello::Hello::new(row, col),
+            manager.input_of(&session_id)?,
+            session_id.clone(),
+        )
+    };
+    #[cfg(not(windows))]
+    let _ = cursor;
     #[cfg(not(unix))]
     let _ = app_handle;
     // ConPTY echoes what is written to stdin, input messages included: strip the
@@ -769,6 +782,18 @@ pub fn start_session(
             };
             #[cfg(not(unix))]
             let pgid = None;
+            #[cfg(windows)]
+            let answered = {
+                let (hello, input, id) = &mut hello;
+                let (pass, answers) = hello.read(data);
+                if !answers.is_empty() {
+                    crate::pty_capture::input(id, &answers);
+                    let _ = input.write(&answers);
+                }
+                pass
+            };
+            #[cfg(windows)]
+            let data: &[u8] = &answered;
             let outs = read_outputs(pgid, &mut last_pgid, stripper.process(data));
             holding.store(stripper.holding(), std::sync::atomic::Ordering::SeqCst);
             outs

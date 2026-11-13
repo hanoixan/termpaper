@@ -551,6 +551,12 @@ impl SessionManager {
         Ok(self.entry(id)?.input.write(data)?)
     }
 
+    /// The session's input, to write to from its reader (`conpty_hello`'s answers).
+    #[cfg(windows)]
+    pub fn input_of(&self, id: &str) -> Result<crate::input::Input, SessionError> {
+        Ok(self.entry(id)?.input.clone())
+    }
+
     /// The frames recently written to the session, for its output's echo stripper.
     pub fn echo_log(&self, id: &str) -> Result<crate::echo_strip::SharedEchoLog, SessionError> {
         Ok(self.entry(id)?.echo.clone())
@@ -672,6 +678,7 @@ impl SessionManager {
             // The rest of the output is read whatever the window's pace: a
             // pseudo console can wait, closing, for its output to be read.
             flow.end();
+            crate::pty_capture::end(&teardown_id);
             let entry = {
                 let mut sessions = lock(&sessions);
                 let entry = sessions.remove(&teardown_id);

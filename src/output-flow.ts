@@ -51,6 +51,8 @@ export interface OutputSink {
   describe?(): string;
   /** The output waits on purpose (the consent bar waits for the user): no stall. */
   deliberateHold?(): boolean;
+  /** Where the terminal has its cursor (row and column from 1): ConPTY asks as a session starts. */
+  cursor?(): { row: number; col: number };
 }
 
 /**
@@ -353,7 +355,7 @@ export function startOutput(sessionId: string, sink: OutputSink, after?: Promise
     if (waiting) waiting.push(message);
     else deliver(message);
   };
-  invoke('start_session_output', { sessionId, output: channel }).catch((e) => log.warn('output', 'start_session_output failed:', e));
+  invoke('start_session_output', { sessionId, output: channel, cursor: sink.cursor?.() ?? null }).catch((e) => log.warn('output', 'start_session_output failed:', e));
   return {
     dispose: stop,
     retire: () => {
