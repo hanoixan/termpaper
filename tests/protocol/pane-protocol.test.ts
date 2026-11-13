@@ -293,6 +293,36 @@ describe('PaneProtocol: replies reaching the wrong reader (RFC 11)', () => {
     expect(t.replies()).toEqual([`hr;k=${a}`, `hr;k=${b}`]);
   });
 
+  it('sends no reply to a program that ended behind the message in the same read (sc;x, or the prompt)', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    const a = /;s=([0-9A-Za-z]+)/.exec(t.replies()[0]!)![1]!;
+    // The terminal reads a heartbeat and the program's end at once (it was busy): the hr would reach the shell.
+    t.p.feed(enc(`\x1b]1338;hb;k=${a}\x07\x1b]1338;sc;k=${a};x\x07`));
+    expect(t.replies()).toEqual([]);
+    // A rebuild's handshake read with the shell's next prompt behind it (the program was killed).
+    t.p.feed(enc('\x1b]1338;sc;k=BBBBBB;h\x07done\r\n\x1b]9;9;C:\\Users\x07PS C:\\Users> '));
+    expect(t.replies()).toEqual([]);
+    // An sr whose short id the program then ends at once: by that id.
+    t.p.feed(enc('\x1b]1338;sc;k=CCCCCC;h\x07'));
+    const c = /;s=([0-9A-Za-z]+)/.exec(t.replies()[0]!)![1]!;
+    t.p.feed(enc(`\x1b]1338;hb;k=${c}\x07`));
+    expect(t.replies()).toEqual([expect.stringMatching(new RegExp(`^hr;k=${c};y`))]);
+    t.p.feed(enc(`\x1b]1338;sc;k=DDDDDD;h\x07\x1b]1338;hb;k=${c}\x07\x1b]1338;sc;k=${c};x\x07`));
+    // DDDDDD's sr goes (nothing ends it behind); c's hr does not.
+    expect(t.replies()).toEqual([expect.stringMatching(/^sr;k=DDDDDD;/)]);
+  });
+
+  it('sends a reply whose program goes on, prompt marks and ends of other scopes aside', () => {
+    const t = pane();
+    t.p.feed(out('sc;k=AAAAAA;h'));
+    const a = /;s=([0-9A-Za-z]+)/.exec(t.replies()[0]!)![1]!;
+    t.p.feed(out('sc;k=BBBBBB;h'));
+    const b = /;s=([0-9A-Za-z]+)/.exec(t.replies()[0]!)![1]!;
+    t.p.feed(enc(`\x1b]1338;hb;k=${a}\x07\x1b]1338;sc;k=${b};x\x07more text`));
+    expect(t.replies()).toEqual([expect.stringMatching(new RegExp(`^hr;k=${a};y`))]);
+  });
+
   it('answers no sc whose key is not 6 Base62 characters, open or end', () => {
     const t = pane('n');
     feedAll(t, hostileText.flatMap((k) => [`sc;k=${k};h`, `sc;k=${k};x`, `sc;k=${k}`]));
