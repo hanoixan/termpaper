@@ -33,6 +33,7 @@ mod image;
 mod input;
 mod kwin;
 mod pty;
+mod pty_capture;
 pub mod scrollbar;
 mod self_test;
 mod session;

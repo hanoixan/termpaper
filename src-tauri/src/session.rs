@@ -547,6 +547,7 @@ impl SessionManager {
     /// Queues `data` for the session's child, after what is queued already
     /// (see `Input::write`); returns at once.
     pub fn write(&self, id: &str, data: &[u8]) -> Result<Progress, SessionError> {
+        crate::pty_capture::input(id, data);
         Ok(self.entry(id)?.input.write(data)?)
     }
 
@@ -580,6 +581,7 @@ impl SessionManager {
             }
             s.resized = seq;
             let probe = s.owner.flow().probe().clone();
+            crate::pty_capture::resize(id, size.rows, size.cols);
             probe
                 .resize(|| s.master.resize(size))
                 .map_err(|e| SessionError::Pty(e.to_string()))
@@ -657,7 +659,11 @@ impl SessionManager {
             state: state.clone(),
             owner: owner.clone(),
         };
-        let on_data = move |data: &[u8]| reads.read(data);
+        let capture_id = id.to_string();
+        let on_data = move |data: &[u8]| {
+            crate::pty_capture::output(&capture_id, data);
+            reads.read(data)
+        };
         // Its exit may be held: the owner stays reachable (`ended`) until the exit is sent.
         let (sessions, ended) = (self.sessions.clone(), self.ended.clone());
         let teardown_id = id.to_string();
