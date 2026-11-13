@@ -572,6 +572,13 @@ function textOffset(bar: HTMLElement, title: HTMLElement) {
   const capTop = baseline - cap.actualBoundingBoxAscent;
   const capBottom = baseline + cap.actualBoundingBoxDescent;
   const capOffset = r1((capTop + capBottom) / 2 - centre);
+  const inkTop = baseline - ink.actualBoundingBoxAscent;
+  const inkBottom = baseline + ink.actualBoundingBoxDescent;
+  const probe = g.measureText(PROBE_TEXT);
+  const probeTop = baseline - probe.actualBoundingBoxAscent;
+  const probeBottom = baseline + probe.actualBoundingBoxDescent;
+  // The bar's box (its moved box, where the bar is the text), cut by every box that clips the text.
+  const clip = clipBox(title, bar === title ? { top: -Infinity, bottom: Infinity } : inner);
   return {
     bar: { top: r1(inner.top), bottom: r1(inner.bottom), centre: r1(centre) },
     font: `${ts.fontSize} ${ts.fontFamily}`,
@@ -579,10 +586,31 @@ function textOffset(bar: HTMLElement, title: HTMLElement) {
     baseline: r1(baseline),
     fontAscent: r1(cap.fontBoundingBoxAscent), fontDescent: r1(cap.fontBoundingBoxDescent),
     cap: { top: r1(capTop), bottom: r1(capBottom) },
-    ink: { text: text.slice(0, 40), top: r1(baseline - ink.actualBoundingBoxAscent), bottom: r1(baseline + ink.actualBoundingBoxDescent) },
+    ink: { text: text.slice(0, 40), top: r1(inkTop), bottom: r1(inkBottom) },
     capOffset,
     centred: Math.abs(capOffset) <= 1,
+    // Where the ink may be drawn: the bar's box, and every box that clips the text.
+    clip: { top: r1(clip.top), bottom: r1(clip.bottom) },
+    probe: { text: PROBE_TEXT, top: r1(probeTop), bottom: r1(probeBottom) },
+    // No glyph cut: the text's ink, and accented capitals' and descenders' (PROBE_TEXT), within it.
+    inside: [inkTop, probeTop].every((t) => t >= clip.top - 0.5) && [inkBottom, probeBottom].every((b) => b <= clip.bottom + 0.5),
   };
+}
+
+/** Text whose ink reaches about as high and as low as a title's can: accented capitals and descenders. */
+const PROBE_TEXT = 'ÀÉÎ gjpqy';
+
+/** The box `title`'s ink is drawn within: `start`, cut by every box from `title` up to the page's that clips. */
+function clipBox(title: HTMLElement, start: { top: number; bottom: number }) {
+  let { top, bottom } = start;
+  for (let el: HTMLElement | null = title; el; el = el.parentElement) {
+    const cs = getComputedStyle(el);
+    if (cs.overflowY === 'visible') continue;
+    const r = el.getBoundingClientRect();
+    top = Math.max(top, r.top + parseFloat(cs.borderTopWidth));
+    bottom = Math.min(bottom, r.bottom - parseFloat(cs.borderBottomWidth));
+  }
+  return { top, bottom };
 }
 
 const encoder = new TextEncoder();

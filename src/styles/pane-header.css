@@ -19,7 +19,13 @@
   cursor: default;
 }
 .split-view-leaf-focused > .pane-header { color: var(--tp-text); background: var(--tp-base); }
-.pane-header-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/*
+ * Its overflow is hidden for the ellipsis, which clips at its padding box: with line-height 1 that was the
+ * em box, and a font whose ink reaches past it (WSL's fallback for Segoe UI: capitals 1 px, accents 3 px)
+ * lost its tops. Padding above and below gives the ink room, the negative margin keeps the line where it
+ * was; the bar's own box is the clip (pane.headerText's "inside").
+ */
+.pane-header-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-block: 0.5em; margin-block: -0.5em; }
 /* When the pane last changed (Settings' Pane shows change time), in the bar's text colour. */
 .pane-header-time { flex-shrink: 0; }
 /* Too short for text: just a line */

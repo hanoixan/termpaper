@@ -262,16 +262,23 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
 .tab-drag-placeholder { width: 2px; background: var(--tp-blue); height: 100%; flex-shrink: 0; }
 .titlebar-tab.dragging { visibility: hidden; }
 
-/* A tab's text: its shell over its title, the shell's row with the status (tab-manager.ts) */
+/*
+ * A tab's text: its shell over its title, the shell's row with the status (tab-manager.ts). Each box hides
+ * its overflow (the ellipsis) and clips at its padding box: padding above and below, taken back by a
+ * negative margin, gives a font's ink room past its line (accents and descenders, and capitals on WSL's
+ * fallback font, were cut) and leaves the lines where they were.
+ */
 .tab-text {
   flex: 1;
   overflow: hidden;
+  padding-block: 0.5em;
+  margin-block: -0.5em;
   display: flex;
   flex-direction: column;
   justify-content: center;
   line-height: 1.2;
 }
-.tab-shell-row { display: flex; overflow: hidden; }
+.tab-shell-row { display: flex; overflow: hidden; padding-block: 0.5em; margin-block: -0.5em; }
 .tab-shell {
   flex: 1;
   overflow: hidden;
@@ -279,7 +286,9 @@ html.tp-frame-windows #titlebar > #titlebar-spacer, html.tp-frame-windows #title
   white-space: nowrap;
   font-size: 0.9em;
   opacity: 0.5;
+  padding-block: 0.5em;
+  margin-block: -0.5em;
 }
-.tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-block: 0.5em; margin-block: -0.5em; }
 /* A tab's panes (shown while it is the active tab) */
 .tab-content { width: 100%; height: 100%; }
