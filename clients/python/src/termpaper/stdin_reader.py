@@ -216,9 +216,11 @@ class StdinReader:
     def stop(self) -> None:
         self._stop.set()
         self._restore()
-        # The thread out of its read before the program goes on to exit: a daemon thread waking in select()
-        # while the interpreter finalizes crashed CPython 3.12 in take_gil (the soak's drop_demo on macOS,
-        # SIGSEGV). It sees the stop within POLL_S; a thread busy elsewhere is not waited on for long.
+
+    def join(self) -> None:
+        """Wait (STOP_JOIN_S at most) for a stopped thread to leave its read. close() does, outside any lock
+        and never in a signal handler: a daemon thread waking in select() while the interpreter finalizes
+        crashed CPython 3.12 in take_gil (the soak's drop_demo on macOS, SIGSEGV)."""
         thread = self._thread
         if thread is not None and thread is not threading.current_thread() and thread.is_alive():
             thread.join(STOP_JOIN_S)

@@ -384,7 +384,9 @@ fn conpty_build() -> Option<u32> {
         let bundled = std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(|d| d.to_path_buf()))
-            .is_some_and(|dir| dir.join("conpty.dll").is_file() && dir.join("OpenConsole.exe").is_file());
+            .is_some_and(|dir| {
+                dir.join("conpty.dll").is_file() && dir.join("OpenConsole.exe").is_file()
+            });
         Some(conpty_build_for(os_build(), bundled))
     }
     #[cfg(not(windows))]

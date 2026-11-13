@@ -444,8 +444,12 @@ class Termpaper:
         # Under the lock: a heartbeat reapplying raw mode must not land after
         # stop() has restored the terminal.
         with self._lock:
-            if self._reader is not None:
-                self._reader.stop()
+            reader = self._reader
+            if reader is not None:
+                reader.stop()
+        join = getattr(reader, "join", None)  # a test's reader may have none
+        if join is not None:
+            join()  # out of its read before the program exits
         self._give_back_exit_signals()  # after the stop: until then a kill still gives the terminal back
 
     @staticmethod
