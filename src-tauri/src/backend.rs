@@ -164,9 +164,7 @@ pub fn prepare() -> Vec<String> {
     // D3D12) a video starting in a web process that already holds WebGL contexts could lose the device
     // ("D3D12: Removing Device.", then the page's process ends; six times in the soak's run 4 of
     // 2026-11-13, each right after a video began). The user's own setting stands.
-    if (distro.as_deref().is_some_and(|d| !d.is_empty()) || wslg)
-        && var(NO_GL_SINK).is_none()
-    {
+    if (distro.as_deref().is_some_and(|d| !d.is_empty()) || wslg) && var(NO_GL_SINK).is_none() {
         std::env::set_var(NO_GL_SINK, "1");
         crate::applog::log("video: GStreamer's GL sink off under WSLg");
         set.push(NO_GL_SINK.to_string());
