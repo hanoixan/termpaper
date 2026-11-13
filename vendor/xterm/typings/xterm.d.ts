@@ -311,15 +311,6 @@ declare module '@xterm/xterm' {
     windowsPty?: IWindowsPty;
 
     /**
-     * Termpaper (vendored patch 25): while the alternate screen is shown, a resize resizes the alternate
-     * buffer alone, and the normal buffer is resized once, from its old size to the new, when the normal
-     * buffer is shown again. ConPTY's console host does the same with its main buffer, so the two agree on
-     * where its lines and cursor are when a full-screen program ends after the terminal was resized
-     * (several times, or back to its old size: no reflow at all). Off by default.
-     */
-    deferNormalResizeOnAltScreen?: boolean;
-
-    /**
      * A string containing all characters that are considered word separated by
      * the double click to select work logic.
      */

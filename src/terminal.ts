@@ -1,5 +1,4 @@
 import { Terminal } from '@xterm/xterm';
-import { ON_WINDOWS } from './collapse';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -70,11 +69,6 @@ export function createTerminal(
     fontSize: font.size,
     theme: theme ?? { background: '#1e1e2e' },
     allowTransparency: true,
-    // Under ConPTY (every pane on Windows), the normal buffer is resized when a full-screen program
-    // ends, from its old size to the new, as ConPTY's console host resizes its main buffer: reflowed at
-    // each refit meanwhile, the two went apart and the shell's next prompt left stale characters (the
-    // soak's font-size toggles, 2026-11-12; vendored patch 25).
-    deferNormalResizeOnAltScreen: ON_WINDOWS,
   });
 
   const fitAddon = new FitAddon();

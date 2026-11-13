@@ -246,7 +246,6 @@ export interface ITerminalOptions {
   theme?: ITheme;
   windowsMode?: boolean;
   windowsPty?: IWindowsPty;
-  deferNormalResizeOnAltScreen?: boolean;
   windowOptions?: IWindowOptions;
   wordSeparator?: string;
   overviewRulerWidth?: number;
