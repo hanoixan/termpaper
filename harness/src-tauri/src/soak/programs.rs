@@ -163,6 +163,25 @@ pub fn command_line(
     }
 }
 
+/// Where harness/soak/program.py writes the stacks of a program that runs on past its 40 s (`stacks_path`
+/// there): this machine's temporary folder, the pane's shell's too.
+pub fn stacks_path(tag: &str) -> std::path::PathBuf {
+    std::env::temp_dir()
+        .join("termpaper-soak-stacks")
+        .join(format!("{tag}.txt"))
+}
+
+/// The last stack dump in `text` (faulthandler writes one every 40 s), at most `max` bytes of it.
+pub fn last_stacks(text: &str, max: usize) -> String {
+    let from = text.rfind("Timeout (").unwrap_or(0);
+    let last = text[from..].trim();
+    let mut end = last.len().min(max);
+    while !last.is_char_boundary(end) {
+        end -= 1;
+    }
+    last[..end].to_string()
+}
+
 /// The shell reads PowerShell's quoting.
 pub fn is_powershell(shell: &str) -> bool {
     let name = shell
@@ -324,6 +343,17 @@ pub fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_stack_dump_is_read_whole_up_to_its_limit() {
+        let text = "Timeout (0:00:40)!\nThread 1:\n  File \"a.py\", line 1\nTimeout (0:01:20)!\nThread 1:\n  File \"b.py\", line 2\n";
+        assert_eq!(
+            last_stacks(text, 4000),
+            "Timeout (0:01:20)!\nThread 1:\n  File \"b.py\", line 2"
+        );
+        assert_eq!(last_stacks(text, 7), "Timeout");
+        assert_eq!(last_stacks("", 10), "");
+    }
 
     fn plan(id: &str) -> ProgramPlan {
         serde_json::from_value(serde_json::json!({

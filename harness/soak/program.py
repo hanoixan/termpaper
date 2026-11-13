@@ -17,7 +17,29 @@ import os
 import struct
 import subprocess
 import sys
+import tempfile
 import zlib
+
+STACKS_AFTER_S = 40  # a program still running this long has its threads' stacks written, and every 40 s after
+
+# Runs the script as its own __main__, its threads' stacks written to argv[1] should it run past STACKS_AFTER_S
+# (faulthandler's watchdog: on Windows too, and whatever the program's threads are blocked in).
+BOOT = (
+    "import faulthandler, runpy, sys\n"
+    "stacks = open(sys.argv[1], 'w')\n"
+    f"faulthandler.dump_traceback_later({STACKS_AFTER_S}, repeat=True, file=stacks)\n"
+    "script = sys.argv[2]\n"
+    "sys.argv = sys.argv[2:]\n"
+    "sys.path.insert(0, __import__('os').path.dirname(script))\n"
+    "runpy.run_path(script, run_name='__main__')\n"
+)
+
+
+def stacks_path(tag: str) -> str:
+    """Where a program's stacks go (stacks_path's twin in harness/src-tauri/src/soak/programs.rs)."""
+    folder = os.path.join(tempfile.gettempdir(), "termpaper-soak-stacks")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, f"{tag}.txt")
 
 
 def picture(width: int = 64, height: int = 48) -> bytes:
@@ -53,7 +75,8 @@ def run(tag: str, script: str, args: list[str]) -> int:
     modes = tty_modes()
     print(f"soak-program-{tag} start", flush=True)
     script = os.path.abspath(script)
-    child = subprocess.Popen([sys.executable, script, *args], cwd=os.path.dirname(script))
+    # A program that does not end: its stacks show where (the soak's engine reads them, stacks_path).
+    child = subprocess.Popen([sys.executable, "-c", BOOT, stacks_path(tag), script, *args], cwd=os.path.dirname(script))
     code = None
     while code is None:
         try:
