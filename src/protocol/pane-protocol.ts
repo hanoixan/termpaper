@@ -823,9 +823,8 @@ function holds(data: Uint8Array, mark: Uint8Array): boolean {
  * Whether the program a reply is for has ended in `behind`, the stream after the message it answers: its
  * scope's sc;x (by one of the reply's `ids`: its k, or the short id an sr gives), or the shell's next prompt
  * mark.
- * @internal Exported for its tests.
  */
-export function goneAfter(behind: readonly ParsedSegment[], ids: readonly string[]): boolean {
+function goneAfter(behind: readonly ParsedSegment[], ids: readonly string[]): boolean {
   for (const segment of behind) {
     if (segment.kind === 'data') {
       if (PROMPT_MARKS.some((mark) => holds(segment.data, mark))) return true;
