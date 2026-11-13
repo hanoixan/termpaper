@@ -75,7 +75,7 @@ def _values(keys: dict) -> dict:
 
 
 # How long close() waits for the answer to a heartbeat still on its way.
-BEAT_ANSWER_WAIT_S = 0.5
+BEAT_ANSWER_WAIT_S = 2.0
 # close() reads on until the terminal has been quiet this long after sc;x, and at most this long.
 CLOSE_QUIET_S = 0.15
 CLOSE_DRAIN_S = 0.6

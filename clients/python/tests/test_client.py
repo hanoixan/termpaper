@@ -992,7 +992,7 @@ def test_close_waits_for_no_answer_when_none_is_on_its_way_nor_long_for_one_that
     tp._beat_answered.clear()
     start = time.monotonic()
     tp.close()
-    assert 0.4 <= time.monotonic() - start < 1.5
+    assert 1.9 <= time.monotonic() - start < 3.5
 
 
 def test_close_reads_on_while_the_terminal_still_sends_then_stops():
