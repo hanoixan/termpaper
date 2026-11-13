@@ -49,6 +49,7 @@ export const DEFAULT_OPTIONS: Readonly<Required<ITerminalOptions>> = {
   windowOptions: {},
   windowsMode: false,
   windowsPty: {},
+  deferNormalResizeOnAltScreen: false,
   wordSeparator: ' ()[]{}\',"`',
   altClickMovesCursor: true,
   convertEol: false,

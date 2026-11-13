@@ -6,6 +6,10 @@ import type { ITextureProvider } from './provider';
 import type { CellHit, DrawPen } from './types';
 
 declare module '@xterm/xterm' {
+  interface ITerminalOptions {
+    /** Under the alternate screen, the normal buffer resized only when shown again, as ConPTY's host does (patch 25). */
+    deferNormalResizeOnAltScreen?: boolean;
+  }
   interface Terminal {
     readonly drawPen: DrawPen | null;
     setDrawPen(pen: DrawPen | null): void;

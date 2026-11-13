@@ -18,6 +18,8 @@ export class BufferSet extends Disposable implements IBufferSet {
   private _normal!: Buffer;
   private _alt!: Buffer;
   private _activeBuffer!: Buffer;
+  /** The normal buffer is behind the terminal's size (deferNormalResizeOnAltScreen): resized when shown. */
+  private _normalResizePending = false;
 
   private readonly _onBufferActivate = this.register(new EventEmitter<{activeBuffer: IBuffer, inactiveBuffer: IBuffer}>());
   public readonly onBufferActivate = this._onBufferActivate.event;
@@ -79,6 +81,10 @@ export class BufferSet extends Disposable implements IBufferSet {
     if (this._activeBuffer === this._normal) {
       return;
     }
+    if (this._normalResizePending) {
+      this._normalResizePending = false;
+      this._normal.resize(this._bufferService.cols, this._bufferService.rows);
+    }
     this._normal.x = this._alt.x;
     this._normal.y = this._alt.y;
     // The alt buffer should always be cleared when we switch to the normal
@@ -118,7 +124,12 @@ export class BufferSet extends Disposable implements IBufferSet {
    * @param newRows The new number of rows.
    */
   public resize(newCols: number, newRows: number): void {
-    this._normal.resize(newCols, newRows);
+    if (this._optionsService.rawOptions.deferNormalResizeOnAltScreen && this._activeBuffer === this._alt) {
+      this._normalResizePending = true;
+    } else {
+      this._normalResizePending = false;
+      this._normal.resize(newCols, newRows);
+    }
     this._alt.resize(newCols, newRows);
     this.setupTabStops(newCols);
   }
