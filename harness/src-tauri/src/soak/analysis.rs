@@ -5,7 +5,7 @@
 //! a window's loop failing most of its cycles. Before the warm-up has passed, and for its first half hour
 //! after, the trends are provisional: shown, and a warning at most.
 
-use super::sample::{Renderer, Sample, ROLES};
+use super::sample::{Proc, Renderer, Sample, ROLES};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -296,6 +296,14 @@ fn steady(samples: &[Sample]) -> Vec<&Sample> {
 }
 
 /// A sample's web view processes by name, with how many of each: "msedgewebview2 x8".
+/// A process that runs a window's page: WebView2's renderer, WebKitGTK's web process, the Mac's WebContent.
+fn web_content(p: &Proc) -> bool {
+    p.role == "webview"
+        && (p.kind.as_deref() == Some("renderer")
+            || p.name.starts_with("WebKitWebProces")
+            || p.name.contains("WebContent"))
+}
+
 pub fn web_views(s: &Sample) -> String {
     let mut names: BTreeMap<String, usize> = BTreeMap::new();
     for p in s.procs.iter().filter(|p| p.role == "webview") {
@@ -480,7 +488,33 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
                     None => break,
                 }
             }
-            if points.len() == used.len() {
+            if points.len() == used.len() && web_content(p) {
+                // A page's process: judged with the others, net of the stills they hold (below). Its own
+                // trend is kept for the report, and noted when it rises.
+                if let Some(mut t) = trend(
+                    &format!("{} {} ({}, a page's process)", p.name, p.pid, p.role),
+                    "MB",
+                    &points,
+                    th.proc_mb_per_h,
+                    0.0,
+                    th.proc_min_growth_mb,
+                ) {
+                    if t.over {
+                        findings.push(Finding {
+                            severity: Severity::Info,
+                            what: format!("Memory growth in {} {}, judged net of the stills held", p.name, p.pid),
+                            evidence: format!(
+                                "{:+} MB/h ({} to {} MB): the pages' processes are judged together, net of the stills their windows hold (\"Pages' processes, net of the stills held\")",
+                                r1(t.per_hour),
+                                r1(t.first),
+                                r1(t.last)
+                            ),
+                        });
+                    }
+                    t.over = false; // noted above, not failed: the net series decides
+                    add(Some(t), "", &mut findings);
+                }
+            } else if points.len() == used.len() {
                 add(
                     trend(
                         &match &p.kind {
@@ -498,6 +532,33 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
                 );
             }
         }
+    }
+
+    // The pages' processes together (WebView2's renderers, WebKitGTK's web processes, the Mac's WebContent),
+    // less the stills every window holds: the stills are judged against their budget (below), and what
+    // is left must level off. Stills counted once (their bytes as the page holds them).
+    if used.iter().all(|s| s.procs.iter().any(web_content)) {
+        add(
+            trend(
+                "Pages' processes, net of the stills held",
+                "MB",
+                &series(&|s| {
+                    let pages: f64 = s
+                        .procs
+                        .iter()
+                        .filter(|p| web_content(p))
+                        .map(|p| p.private_mb.or(p.rss_mb).unwrap_or(0.0))
+                        .sum();
+                    let stills: f64 = s.renderer.values().map(|r| r.frozen_bytes / MB).sum();
+                    pages - stills
+                }),
+                th.mem_mb_per_h,
+                0.0,
+                th.mem_min_growth_mb,
+            ),
+            "Memory growth in the pages' processes, net of the stills held",
+            &mut findings,
+        );
     }
 
     // Each window's renderer: its counts level off, and its contexts are not lost again and again. Read

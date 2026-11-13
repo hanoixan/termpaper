@@ -161,15 +161,22 @@ pub fn prepare() -> Vec<String> {
         None => Vec::new(),
     };
     // Under WSLg, video frames reach the page without GStreamer's GL sink: on WSLg's GL (Mesa over
-    // D3D12) a video starting in a web process that already holds WebGL contexts could lose the device
-    // ("D3D12: Removing Device.", then the page's process ends; six times in the soak's run 4 of
-    // 2026-11-13, each right after a video began). The user's own setting stands.
-    if (distro.as_deref().is_some_and(|d| !d.is_empty()) || wslg) && var(NO_GL_SINK).is_none() {
+    // D3D12) the sink grew the web process with every video (the soak's player alone: 225 to 412 MB in 9
+    // minutes; with it off, 209 to 274). The user's own setting stands. (It was not what lost WSLg's
+    // D3D12 device, which went on with the sink off: reference/designs/soak-test.md.)
+    if wslg_session() && var(NO_GL_SINK).is_none() {
         std::env::set_var(NO_GL_SINK, "1");
         crate::applog::log("video: GStreamer's GL sink off under WSLg");
         set.push(NO_GL_SINK.to_string());
     }
     set
+}
+
+/// Running under WSL (its distribution named, or WSLg's folder there), where WSLg draws the windows.
+#[cfg(target_os = "linux")]
+fn wslg_session() -> bool {
+    std::env::var("WSL_DISTRO_NAME").is_ok_and(|d| !d.is_empty())
+        || std::path::Path::new("/mnt/wslg").is_dir()
 }
 
 /// WebKitGTK's switch for its GStreamer GL video sink.

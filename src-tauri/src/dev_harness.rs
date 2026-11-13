@@ -442,6 +442,7 @@ mod live {
                     Ok(Value::Null)
                 }
                 "window.crashPage" => crash_page(app, &params),
+                "window.trimMemory" => trim_memory(app, &params),
                 "window.move" => move_window(app, &params),
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),
@@ -602,6 +603,91 @@ mod live {
             .map_err(|_| RpcError::failed("the page process was not ended"))?
             .map_err(RpcError::failed)?;
         Ok(Value::Null)
+    }
+
+    /// The window's engine lets go of what it keeps only to be quick (the soak reads memory after this,
+    /// so a cache is not taken for a leak): WebView2 is told of critical memory pressure (Chromium purges
+    /// its caches; a soak renderer went from 223 to 122 MB) and collects its JS heap; WebKit drops its
+    /// memory cache (WebKitGTK, WKWebView: neither has a public pressure call) and the Mac's collects its
+    /// JS heap. `{"done": what}`; it does not wait for the engine to finish.
+    fn trim_memory(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let (tx, rx) = mpsc::channel::<Result<&'static str, String>>();
+        window
+            .with_webview(move |webview| {
+                #[cfg(windows)]
+                let done = (|| -> Result<&'static str, String> {
+                    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+                    use windows::core::w;
+                    let core = unsafe { webview.controller().CoreWebView2() }
+                        .map_err(|e| e.to_string())?;
+                    let pressure =
+                        CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    unsafe {
+                        core.CallDevToolsProtocolMethod(
+                            w!("Memory.simulatePressureNotification"),
+                            w!("{\"level\":\"critical\"}"),
+                            &pressure,
+                        )
+                    }
+                    .map_err(|e| e.to_string())?;
+                    let gc =
+                        CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    unsafe {
+                        core.CallDevToolsProtocolMethod(w!("HeapProfiler.collectGarbage"), w!("{}"), &gc)
+                    }
+                    .map_err(|e| e.to_string())?;
+                    Ok("memory pressure, garbage collected")
+                })();
+                #[cfg(target_os = "linux")]
+                let done = {
+                    use webkit2gtk::{WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes};
+                    match webview.inner().website_data_manager() {
+                        Some(data) => {
+                            data.clear(
+                                WebsiteDataTypes::MEMORY_CACHE,
+                                gtk::glib::TimeSpan(0),
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                            Ok("memory cache cleared")
+                        }
+                        None => Err("no website data manager".to_string()),
+                    }
+                };
+                #[cfg(target_os = "macos")]
+                let done = {
+                    use objc2::runtime::AnyObject;
+                    use objc2::{msg_send, sel};
+                    let wk = unsafe { &*(webview.inner() as *const AnyObject) };
+                    unsafe {
+                        let config: *mut AnyObject = msg_send![wk, configuration];
+                        let store: *mut AnyObject = msg_send![config, websiteDataStore];
+                        let types: *mut AnyObject = msg_send![objc2::class!(NSSet), setWithObject: &*objc2_foundation::NSString::from_str("WKWebsiteDataTypeMemoryCache")];
+                        let since: *mut AnyObject = msg_send![objc2::class!(NSDate), distantPast];
+                        let block = block2::RcBlock::new(|| {});
+                        let _: () = msg_send![store, removeDataOfTypes: types, modifiedSince: since, completionHandler: &*block];
+                        let pool: *mut AnyObject = msg_send![config, processPool];
+                        let gc: bool = msg_send![pool, respondsToSelector: sel!(_garbageCollectJavaScriptObjectsForTesting)];
+                        if gc {
+                            let _: () = msg_send![pool, _garbageCollectJavaScriptObjectsForTesting];
+                        }
+                    }
+                    Ok("memory cache cleared")
+                };
+                #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+                let done = {
+                    let _ = webview;
+                    Err("nothing to trim on this platform".to_string())
+                };
+                let _ = tx.send(done);
+            })
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        let done = rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| RpcError::failed("the engine did not answer"))?
+            .map_err(RpcError::failed)?;
+        Ok(json!({ "done": done }))
     }
 
     /// The window at `x`, `y` with `width` x `height` (logical px, each within `tolerance`, 24 by

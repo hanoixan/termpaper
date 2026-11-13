@@ -185,6 +185,8 @@ pub struct Soak {
     here: Mutex<Here>,
     /// The next of the plan's programs, across the loops: each window runs all of them over the run.
     next_program: AtomicU64,
+    /// A window could not trim its engine's memory before a sample: said once.
+    trim_failed: AtomicBool,
     started: Instant,
     started_wall: SystemTime,
     app: Arc<OnceLock<tauri::AppHandle>>,
@@ -227,6 +229,9 @@ fn fullscreen_command(windows: bool, program: &str, file: &str) -> String {
         format!("LESSCHARSET=utf-8 '{program}' '{file}'")
     }
 }
+
+/// How long a lone Esc is left before the next key, so the two are not read as Alt and that key.
+const ESC_ALONE: Duration = Duration::from_millis(300);
 
 /// How long a program that shows a page is given to make one before it is quit (`program`).
 const PAGE_WAIT: Duration = Duration::from_secs(15);
@@ -343,6 +348,7 @@ impl Soak {
             samples: Mutex::new(Vec::new()),
             here: Mutex::new(Here::default()),
             next_program: AtomicU64::new(0),
+            trim_failed: AtomicBool::new(false),
             started: Instant::now(),
             started_wall: SystemTime::now(),
             app,
@@ -1394,12 +1400,23 @@ impl Soak {
                 json!({ "pattern": exit_pattern, "timeoutMs": 10000 }),
             );
         }
+        let stacks = programs::stacks_path(&tag);
         let waited = waited.map_err(|e| {
+            // Where it is stuck: its threads' stacks, written by program.py once it ran past 40 s.
+            let dump = std::fs::read_to_string(&stacks)
+                .map(|t| programs::last_stacks(&t, 4000))
+                .unwrap_or_default();
             fail(format!(
-                "it did not end: {e}; the screen ends: {}",
-                self.screen_tail(&at)
+                "it did not end: {e}; the screen ends: {}{}",
+                self.screen_tail(&at),
+                if dump.is_empty() {
+                    String::new()
+                } else {
+                    format!(" | its stacks: {dump}")
+                }
             ))
         })?;
+        let _ = std::fs::remove_file(&stacks);
         // The code as the wait saw it: read again later, a pane whose rows collapsed at the prompt (an l=r
         // item's, Linux and macOS) may no longer show its start line (perfbox's resume and sysmon).
         let seen_code = waited["groups"][0]
@@ -1420,6 +1437,11 @@ impl Soak {
             .and_then(|row| programs::typed_after_prompt(&row, powershell));
         let clear = if powershell { "\u{1b}" } else { "\u{15}" };
         let _ = self.page(&at, "pane.send", json!({ "text": clear }));
+        // A lone Esc then the next command's first key at once reads as Alt and that key (PSReadLine under
+        // ConPTY: "echo" ran as "cho", run 5 on Windows): the Esc alone first.
+        if powershell {
+            self.sleep(ESC_ALONE);
+        }
         if let Some(typed) = left {
             return Err(fail(format!(
                 "after it ended the shell's command line held {typed:?}: a reply meant for it reached the shell"
@@ -1546,6 +1568,30 @@ impl Soak {
     }
 
     /// Parks the loops (when `quiet`), lets the windows settle, samples, and lets the loops go on.
+    /// Every loop's window asked to let go of its engine's caches (`take_sample`); one that cannot is
+    /// said once.
+    fn trim_memory(&self) {
+        let windows: Vec<String> = lock(&self.loops).iter().map(|l| l.window.clone()).collect();
+        for window in windows {
+            if let Err(e) = self.call(
+                "window.trimMemory",
+                json!({ "window": window }),
+                Duration::from_secs(10),
+            ) {
+                if self
+                    .trim_failed
+                    .swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    continue;
+                }
+                self.event(
+                    "soak.trim.failed",
+                    json!({ "window": window, "error": e.to_string() }),
+                );
+            }
+        }
+    }
+
     fn take_sample(&self, kind: &str, quiet: bool) -> Option<Sample> {
         let pid = if kind == "crash" {
             self.last_pid()?
@@ -1587,6 +1633,10 @@ impl Soak {
             drop(ctl);
             if parked {
                 self.close_strays();
+                // Each window's engine lets go of its caches first (Termpaper's window.trimMemory), so the
+                // memory read is what the page keeps, not what the engine kept to be quick; the settle
+                // below gives it the time.
+                self.trim_memory();
                 self.set_phase("sampling: idle");
                 if kind != "final" && self.sleep(settle) {
                     parked = false;
