@@ -7,7 +7,7 @@ import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
 import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial, setWindowOpacitySupported } from './settings';
 import { setPrimarySelection } from './primary-selection';
-import { applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize } from './terminal';
+import { applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
 import { SettingsPanel } from './settings-panel';
 import { getWindowAudio } from './audio/window-audio';
 import { applyPaneHeaderSettings } from './pane-header';
@@ -59,9 +59,11 @@ async function main() {
 
   // First: after a reload, the sessions of the page before this one end (they have no pane now).
   await invoke('window_ready').catch((e) => log.warn('startup', 'window_ready failed:', e));
-  const launch = await invoke<{ selfTest: string | null; webviewDataDir: string | null; unfocused?: boolean }>('get_launch_args');
+  const launch = await invoke<{ selfTest: string | null; webviewDataDir: string | null; unfocused?: boolean; conptyBuild?: number | null }>('get_launch_args');
   // Every window this one opens: in the run's profile, and in a self-test run unfocused.
   configureWindows(launch);
+  // Windows: the panes' terminals lay out their screens as the ConPTY they run in does.
+  setConptyBuild(launch.conptyBuild ?? null);
   // The app suite runs the app as launched; the other suites run in this window alone.
   const appSuite = launch.selfTest === 'app';
   if (launch.selfTest && !appSuite) {

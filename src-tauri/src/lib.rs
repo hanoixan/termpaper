@@ -372,6 +372,40 @@ struct WindowPlatform {
 /// Windows 11 22H2 (build 22621) and later, which have DWM's system backdrops (Mica).
 #[cfg(windows)]
 fn has_backdrops() -> bool {
+    os_build() >= 22621
+}
+
+/// The ConPTY the panes get, as xterm's `windowsPty.buildNumber` takes it: the bundled one (beside the
+/// exe, conpty_host.rs) is newer than any Windows' own, so at least BUNDLED_CONPTY_BUILD; else the
+/// system's build (its inbox ConPTY). None off Windows.
+fn conpty_build() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        let bundled = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|d| d.to_path_buf()))
+            .is_some_and(|dir| dir.join("conpty.dll").is_file() && dir.join("OpenConsole.exe").is_file());
+        Some(conpty_build_for(os_build(), bundled))
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// What xterm is told of a ConPTY: build 21376 and later rewrap their lines as xterm does; the bundled
+/// one does, whatever the system.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn conpty_build_for(os_build: u32, bundled: bool) -> u32 {
+    const BUNDLED_CONPTY_BUILD: u32 = 21376;
+    if bundled {
+        os_build.max(BUNDLED_CONPTY_BUILD)
+    } else {
+        os_build
+    }
+}
+
+/// The system's build number (RtlGetVersion: not lied to by compatibility shims); 0 if unknown.
+#[cfg(windows)]
+fn os_build() -> u32 {
     #[repr(C)]
     struct OsVersion {
         size: u32,
@@ -393,7 +427,11 @@ fn has_backdrops() -> bool {
         platform: 0,
         service_pack: [0; 128],
     };
-    unsafe { RtlGetVersion(&mut info) == 0 && info.build >= 22621 }
+    if unsafe { RtlGetVersion(&mut info) } == 0 {
+        info.build
+    } else {
+        0
+    }
 }
 
 /// The panes' scroll bar metrics, with no resize band in the system's frame: the window's border is
@@ -966,7 +1004,7 @@ fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
     let webview =
         self_test::profile().map(|p| self_test::webview_dir(p).to_string_lossy().into_owned());
     // `unfocused`: the windows the frontend opens take no focus either (`window_takes_focus`).
-    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "webviewDataDir": webview, "unfocused": !window_takes_focus(&state.0), "browserArgs": dev_harness::browser_args() })
+    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "webviewDataDir": webview, "unfocused": !window_takes_focus(&state.0), "browserArgs": dev_harness::browser_args(), "conptyBuild": conpty_build() })
 }
 
 /// Whether the main window is shown activated, with the focus: always, except in a --self-test run,
@@ -1901,6 +1939,15 @@ pub fn run() {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn xterm_is_told_the_bundled_conpty_rewraps_whatever_the_system() {
+        // Windows 10's own ConPTY (19045) does not rewrap; the bundled one does, on any Windows.
+        assert_eq!(conpty_build_for(19045, false), 19045);
+        assert!(conpty_build_for(19045, true) >= 21376);
+        assert_eq!(conpty_build_for(22631, true), 22631);
+        assert_eq!(conpty_build_for(22631, false), 22631);
+    }
 
     #[test]
     fn the_launch_window_ends_with_its_window_and_with_no_other() {
