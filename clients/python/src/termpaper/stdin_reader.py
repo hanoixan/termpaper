@@ -26,6 +26,7 @@ MAX_BODY = MAX_FRAME - IN_FRAMING  # RFC 3.5: the longest input body
 
 HEADER = "1338;"
 POLL_S = 0.05  # POSIX: how long a read waits before it looks at stop() again
+STOP_JOIN_S = 0.25  # how long stop() waits for the thread to leave its read
 CHUNK = 65536  # POSIX: the most one read takes
 RUN = 4096  # Windows: the most one read takes inside a message's body (a byte at a time outside one)
 HEADER_WAIT_MS = 100  # RFC 2.7: a lone SOH is a key once this passes with no byte after it
@@ -215,6 +216,12 @@ class StdinReader:
     def stop(self) -> None:
         self._stop.set()
         self._restore()
+        # The thread out of its read before the program goes on to exit: a daemon thread waking in select()
+        # while the interpreter finalizes crashed CPython 3.12 in take_gil (the soak's drop_demo on macOS,
+        # SIGSEGV). It sees the stop within POLL_S; a thread busy elsewhere is not waited on for long.
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread() and thread.is_alive():
+            thread.join(STOP_JOIN_S)
 
     def reapply_raw_mode(self) -> None:
         """Enter raw mode (again: a shell resets the terminal while a job is stopped)."""
