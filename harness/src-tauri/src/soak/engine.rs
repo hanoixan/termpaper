@@ -808,9 +808,14 @@ impl Soak {
             let bases: Vec<String> = SoakConfig::choices(&self.config.python, &self.platform)
                 .filter_map(|c| c.program.clone())
                 .collect();
-            let (python, media) =
-                programs::prepare(&soak_dir, &files, &bases, self.platform.os == "windows")
-                    .map_err(|e| format!("the programs' venv: {e}"))?;
+            let (python, media) = programs::prepare(
+                &soak_dir,
+                &files,
+                &bases,
+                self.platform.os == "windows",
+                &self.label,
+            )
+            .map_err(|e| format!("the programs' venv: {e}"))?;
             self.event(
                 "soak.programs",
                 json!({ "python": python, "picture": media.picture, "clip": media.clip, "count": programs::here(&self.config.programs, &self.platform).len() }),

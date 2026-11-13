@@ -4,8 +4,10 @@
 //! (0, unless it says otherwise), its expected text shows after its start, and, where it should, it made a
 //! page of its own (the window's `pagesMade` went up).
 //!
-//! The client is installed in a venv the soak owns (harness/soak/.venv, made at the setup with the
-//! platform's Python, without pip: a `.pth` file puts clients/python/src on its path, so nothing is
+//! The client is installed in a venv the soak owns, one a platform (harness/soak/.venv-<platform>: Windows
+//! and WSL run from one checkout at once, and each venv's layout is its own), made at the setup with the
+//! platform's first Python of 3.10 or later (the client's least), without pip: a `.pth` file puts
+//! clients/python/src on its path, so nothing is
 //! fetched). harness/soak/program.py runs each program with that venv's Python and says its exit code;
 //! it also writes the picture viewer shows. The video (harness/soak/media/clip.webm) is in the repository.
 
@@ -204,6 +206,24 @@ pub fn typed_after_prompt(row: &str, powershell: bool) -> Option<String> {
     (!typed.is_empty()).then(|| typed.to_string())
 }
 
+/// Exits 0 on Python 3.10 or later, the client's least (clients/python/pyproject.toml).
+const MIN_PYTHON: &str = "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)";
+
+/// The platform's venv's folder name, in harness/soak.
+pub fn venv_name(platform: &str) -> String {
+    let safe: String = platform
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!(".venv-{safe}")
+}
+
 /// The venv's Python.
 pub fn venv_python(venv: &Path, windows: bool) -> PathBuf {
     if windows {
@@ -236,6 +256,7 @@ pub fn prepare(
     files: &Path,
     bases: &[String],
     windows: bool,
+    platform: &str,
 ) -> Result<(PathBuf, Media), String> {
     let repo = soak_dir
         .parent()
@@ -245,7 +266,7 @@ pub fn prepare(
     if !client.join("termpaper").is_dir() {
         return Err(format!("no Python client at {}", client.display()));
     }
-    let venv = soak_dir.join(".venv");
+    let venv = soak_dir.join(venv_name(platform));
     let python = venv_python(&venv, windows);
     let imports = |python: &Path| {
         run(Command::new(python).args(["-c", "import termpaper; print(termpaper.__file__)"]))
@@ -253,6 +274,11 @@ pub fn prepare(
     if !python.is_file() || imports(&python).is_err() {
         let mut why = Vec::new();
         let made = bases.iter().any(|base| {
+            // The client needs 3.10 (`int | None`): the Mac's own python3 is 3.9.
+            if let Err(e) = run(Command::new(base).args(["-c", MIN_PYTHON])) {
+                why.push(format!("{base}: not Python 3.10 or later ({e})"));
+                return false;
+            }
             match run(Command::new(base)
                 .args(["-m", "venv", "--without-pip", "--clear"])
                 .arg(&venv))
@@ -472,9 +498,9 @@ mod tests {
         std::fs::write(soak.join("media").join("clip.webm"), b"not a video").unwrap();
         let files = repo.join("files");
         let bases = vec!["python3".to_string(), "python".to_string()];
-        match prepare(&soak, &files, &bases, cfg!(windows)) {
+        match prepare(&soak, &files, &bases, cfg!(windows), "test") {
             Ok((python, media)) => {
-                assert_eq!(python, venv_python(&soak.join(".venv"), cfg!(windows)));
+                assert_eq!(python, venv_python(&soak.join(".venv-test"), cfg!(windows)));
                 let out = Command::new(&python)
                     .args([
                         "-c",
@@ -488,9 +514,12 @@ mod tests {
                 assert!(media.picture.is_file());
                 assert_eq!(media.clip, soak.join("media").join("clip.webm"));
                 // Made once: a second setup keeps it.
-                assert!(prepare(&soak, &files, &bases, cfg!(windows)).is_ok());
+                assert!(prepare(&soak, &files, &bases, cfg!(windows), "test").is_ok());
+                // Another platform's beside it, from the same checkout: its own.
+                assert_ne!(venv_name("windows"), venv_name("wsl"));
             }
             Err(e) if e.contains("no venv made") => eprintln!("skipped: {e}"),
+            Err(e) if e.contains("not Python 3.10") => eprintln!("skipped: {e}"),
             Err(e) => panic!("{e}"),
         }
         let _ = std::fs::remove_dir_all(&repo);

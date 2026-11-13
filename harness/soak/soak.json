@@ -13,6 +13,8 @@
   "python": [
     {"platforms": ["windows"], "program": "python"},
     {"platforms": ["windows"], "program": "py"},
+    {"platforms": ["macos"], "program": "/opt/homebrew/bin/python3"},
+    {"platforms": ["macos"], "program": "/usr/local/bin/python3"},
     {"platforms": ["linux", "macos"], "program": "python3"}
   ],
   "programs": [

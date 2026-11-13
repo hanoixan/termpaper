@@ -36,7 +36,21 @@ def picture(width: int = 64, height: int = 48) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b"")
 
 
+def tty_modes():
+    """The terminal's modes now (POSIX), to put back after the program: one that dies without restoring
+    them (die_mid_run.py ends with os._exit, as a killed program) leaves the tty raw, echo off, and the
+    shell's next read gets no echo and no line end (WSL and perfbox, proof run 3). A shell such as zsh does
+    the same for the programs it runs; bash's read does not."""
+    try:
+        import termios
+
+        return termios, termios.tcgetattr(sys.stdin.fileno())
+    except (ImportError, OSError, ValueError):
+        return None
+
+
 def run(tag: str, script: str, args: list[str]) -> int:
+    modes = tty_modes()
     print(f"soak-program-{tag} start", flush=True)
     script = os.path.abspath(script)
     child = subprocess.Popen([sys.executable, script, *args], cwd=os.path.dirname(script))
@@ -46,6 +60,12 @@ def run(tag: str, script: str, args: list[str]) -> int:
             code = child.wait()
         except KeyboardInterrupt:
             continue  # Ctrl+C was for the program: wait for its end
+    if modes is not None:
+        termios, saved = modes
+        try:
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved)
+        except (OSError, ValueError):
+            pass
     while True:
         try:
             # On a line of its own: a program cut short may leave the cursor mid-line.
