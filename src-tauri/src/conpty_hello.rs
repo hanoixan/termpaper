@@ -111,7 +111,7 @@ fn csi_len(s: &[u8]) -> Option<usize> {
     }
     for (j, &b) in s.iter().enumerate().skip(2) {
         match b {
-            0x30..=0x3f | 0x20..=0x2f => continue,
+            0x20..=0x3f => continue,
             0x40..=0x7e => return Some(j + 1),
             _ => return None,
         }
