@@ -49,7 +49,7 @@ function fixture() {
     shells: async () => [{ name: 'bash', path: '/bin/bash' }, { name: 'zsh', path: '/bin/zsh' }],
     settings: () => settings,
     setSetting: (key, value) => { (settings as unknown as Record<string, unknown>)[key] = value; },
-    renderer: () => ({ webglContexts: 3, livePages: 2, blobBytes: 4096 }),
+    renderer: () => ({ webglContexts: 3, livePages: 2, blobBytes: 4096, frozenBytes: 1024 }),
   };
   return { tabs, out };
 }
@@ -59,7 +59,7 @@ describe('the dev harness bridge', () => {
     const { tabs, out } = fixture();
     const health = (await answer(tabs, 'main', 'renderer.health', {}, out)) as Record<string, number>;
     // The fixture's panes have no canvas mode and no WebGL renderer: the window's counts alone.
-    expect(health).toMatchObject({ webglContexts: 3, livePages: 2, blobBytes: 4096, textures: 0, textureBytes: 0, canvasPages: 0, atlasPages: 0 });
+    expect(health).toMatchObject({ webglContexts: 3, livePages: 2, blobBytes: 4096, frozenBytes: 1024, textures: 0, textureBytes: 0, canvasPages: 0, atlasPages: 0 });
   });
 
   it("tells the window's tabs and panes, the focused and active ones marked", async () => {

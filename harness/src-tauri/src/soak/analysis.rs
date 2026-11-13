@@ -576,6 +576,13 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
                 read.iter().map(|(h, r)| (*h, r.blob_bytes / MB)).collect(),
                 th.renderer_blob_budget_mb,
             ),
+            (
+                "frozen stills",
+                read.iter()
+                    .map(|(h, r)| (*h, r.frozen_bytes / MB))
+                    .collect(),
+                th.renderer_canvas_budget_mb,
+            ),
         ] {
             if let Some((h, top)) = value.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)) {
                 if top > budget {
@@ -1377,6 +1384,7 @@ mod tests {
             atlas_pages: 2.0,
             atlas_bytes: 2.0 * 1048576.0,
             blob_bytes: (phase % 2) as f64 * 40_000.0,
+            frozen_bytes: 0.0,
         }
     }
 
@@ -1433,10 +1441,15 @@ mod tests {
         let over = with_renderer(4.0, |m, i| Renderer {
             texture_bytes: if i == 2 { m * 4.0 * 1048576.0 } else { 0.0 },
             blob_bytes: if i == 0 { m * 6.0 * 1048576.0 } else { 0.0 },
+            frozen_bytes: if i == 1 { m * 4.0 * 1048576.0 } else { 0.0 },
             ..busy(m, i)
         });
         let f = analyse(&info("finished", 4.0), &over);
         let f = fails(&f);
+        assert!(
+            f.contains(&"Window builder's frozen stills: over its budget"),
+            "{f:?}"
+        );
         assert!(
             f.contains(&"Window history's canvases held: over its budget"),
             "{f:?}"

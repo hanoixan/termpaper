@@ -31,6 +31,7 @@ import { rendererHealth, type HealthPane } from '../renderer-health';
 import { windowContexts } from '../terminal';
 import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
+import { windowFrozen } from '../canvas/frozen-budget';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -52,7 +53,7 @@ export interface Outside {
   settings(): Settings;
   setSetting(key: keyof Settings, value: unknown): void;
   /** The window-wide renderer counts (renderer-health.ts). */
-  renderer(): { webglContexts: number; livePages: number; blobBytes: number };
+  renderer(): { webglContexts: number; livePages: number; blobBytes: number; frozenBytes: number };
 }
 
 const outside: Outside = {
@@ -60,7 +61,7 @@ const outside: Outside = {
   shells: listShells,
   settings: getSettings,
   setSetting: (key, value) => updateSetting(key, value as never),
-  renderer: () => ({ webglContexts: windowContexts.live, livePages: windowLivePages.pages, blobBytes: windowBlobBytes() }),
+  renderer: () => ({ webglContexts: windowContexts.live, livePages: windowLivePages.pages, blobBytes: windowBlobBytes(), frozenBytes: windowFrozen.bytes }),
 };
 
 type Params = Record<string, unknown>;

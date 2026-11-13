@@ -228,6 +228,9 @@ fn fullscreen_command(windows: bool, program: &str, file: &str) -> String {
     }
 }
 
+/// How long a program that shows a page is given to make one before it is quit (`program`).
+const PAGE_WAIT: Duration = Duration::from_secs(15);
+
 /// How long a pane is left at its shell's new prompt before anything is typed (`exec`).
 const PROMPT_SETTLE: Duration = Duration::from_millis(1000);
 
@@ -1357,10 +1360,23 @@ impl Soak {
         if until(plan.run_ms) {
             return Err("stopping".into());
         }
+        // A program that shows a page is not quit before it has made one (a busy window answers its
+        // handshake late: Windows' imgdrop, quit unshown, 2026-11-13), for PAGE_WAIT at most.
+        if plan.page {
+            let until = Instant::now() + PAGE_WAIT;
+            while Instant::now() < until && !ended(&text()) {
+                let now = made(self.page(&window, "renderer.health", json!({})));
+                if matches!((before, now), (Some(b), Some(n)) if n > b)
+                    || self.sleep(Duration::from_millis(500))
+                {
+                    break;
+                }
+            }
+        }
         if let Some(quit) = plan.quit.as_deref().filter(|_| !ended(&text())) {
             self.page(&at, "pane.send", json!({ "text": quit }))?;
         }
-        let exit_pattern = format!("soak-program-{tag} exit=-?\\d+");
+        let exit_pattern = format!("soak-program-{tag} exit=(-?\\d+)");
         let mut waited = self.page(
             &at,
             "pane.waitFor",
@@ -1378,12 +1394,17 @@ impl Soak {
                 json!({ "pattern": exit_pattern, "timeoutMs": 10000 }),
             );
         }
-        waited.map_err(|e| {
+        let waited = waited.map_err(|e| {
             fail(format!(
                 "it did not end: {e}; the screen ends: {}",
                 self.screen_tail(&at)
             ))
         })?;
+        // The code as the wait saw it: read again later, a pane whose rows collapsed at the prompt (an l=r
+        // item's, Linux and macOS) may no longer show its start line (perfbox's resume and sysmon).
+        let seen_code = waited["groups"][0]
+            .as_str()
+            .and_then(|c| c.parse::<i32>().ok());
         // The shell's command line once it has ended: empty, unless a reply meant for the program (an answer
         // to its query, come after it ended) reached the shell as typed input. Cleared either way, so the
         // next command is typed on an empty line.
@@ -1405,14 +1426,20 @@ impl Soak {
             )));
         }
         let shown = text();
-        let code = programs::exit_code(&shown, &tag).ok_or_else(|| fail("no exit code".into()))?;
+        let code = seen_code
+            .or_else(|| programs::exit_code(&shown, &tag))
+            .ok_or_else(|| fail("no exit code".into()))?;
         if code != plan.exit {
             return Err(fail(format!("it exited {code}, not {}", plan.exit)));
         }
         if let Some(expect) = &plan.expect {
             let re =
                 regex::Regex::new(&format!("(?m){expect}")).map_err(|e| fail(e.to_string()))?;
-            let after = programs::after_start(&shown, &tag).unwrap_or("");
+            // After its start line; without one (its rows collapsed), its last screens' worth.
+            let after = programs::after_start(&shown, &tag).unwrap_or_else(|| {
+                let from = shown.char_indices().rev().nth(20_000).map_or(0, |(i, _)| i);
+                &shown[from..]
+            });
             if !re.is_match(after) {
                 let tail: String = after
                     .chars()

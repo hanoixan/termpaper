@@ -98,6 +98,8 @@ pub struct Renderer {
     pub atlas_bytes: f64,
     /// Blob storage.
     pub blob_bytes: f64,
+    /// Frozen stills, canvas and content together (the window's frozen budget).
+    pub frozen_bytes: f64,
 }
 
 /// A line of samples.jsonl.

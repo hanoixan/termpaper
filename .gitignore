@@ -74,3 +74,5 @@ vendor/xterm/out/
 
 # question-refiner draft
 .question-refiner/round.md
+# Probes' plans beside the soak's (tmp/probe/*)
+harness/soak-probe/

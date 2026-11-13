@@ -57,6 +57,8 @@ interface RendererHealth {
   atlasBytes: number;
   /** Blob storage, stored and reserved (RFC 3.8). */
   blobBytes: number;
+  /** Frozen stills, canvas and line feed content together (the window's frozen budget, RFC 3.8). */
+  frozenBytes: number;
 }
 
 type Obj = Record<string, unknown>;
@@ -72,7 +74,7 @@ function atlasOf(terminal: Terminal): { pages?: { canvas?: { width: number; heig
 /** The window's renderer, from its panes and the window-wide counts. */
 export function rendererHealth(
   panes: Iterable<HealthPane>,
-  window: { webglContexts: number; livePages: number; blobBytes: number },
+  window: { webglContexts: number; livePages: number; blobBytes: number; frozenBytes?: number },
 ): RendererHealth {
   let textures = 0;
   let textureBytes = 0;
@@ -106,5 +108,6 @@ export function rendererHealth(
     atlasPages,
     atlasBytes,
     blobBytes: window.blobBytes,
+    frozenBytes: window.frozenBytes ?? 0,
   };
 }
