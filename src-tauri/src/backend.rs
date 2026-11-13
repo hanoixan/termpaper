@@ -153,14 +153,30 @@ pub fn prepare() -> Vec<String> {
         choice.set.unwrap_or("GTK's choice"),
         choice.why
     ));
-    match choice.set {
+    let mut set = match choice.set {
         Some(backend) => {
             std::env::set_var("GDK_BACKEND", backend);
             vec!["GDK_BACKEND".to_string()]
         }
         None => Vec::new(),
+    };
+    // Under WSLg, video frames reach the page without GStreamer's GL sink: on WSLg's GL (Mesa over
+    // D3D12) a video starting in a web process that already holds WebGL contexts could lose the device
+    // ("D3D12: Removing Device.", then the page's process ends; six times in the soak's run 4 of
+    // 2026-11-13, each right after a video began). The user's own setting stands.
+    if (distro.as_deref().is_some_and(|d| !d.is_empty()) || wslg)
+        && var(NO_GL_SINK).is_none()
+    {
+        std::env::set_var(NO_GL_SINK, "1");
+        crate::applog::log("video: GStreamer's GL sink off under WSLg");
+        set.push(NO_GL_SINK.to_string());
     }
+    set
 }
+
+/// WebKitGTK's switch for its GStreamer GL video sink.
+#[cfg(target_os = "linux")]
+const NO_GL_SINK: &str = "WEBKIT_GST_DISABLE_GL_SINK";
 
 /// GTK started here, on the main thread, before tao's event loop asks for it (where a failure is a
 /// panic; a GTK started here is the one tao gets). When X11 was chosen (`prepare`) and GTK cannot start
