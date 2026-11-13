@@ -40,6 +40,14 @@ mod on {
             .as_ref()
     }
 
+    pub fn end(session: &str) {
+        let Some(c) = capture() else { return };
+        c.files
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(session);
+    }
+
     pub fn record(session: &str, kind: &str, data: &[u8], size: Option<(u16, u16)>) {
         let Some(c) = capture() else { return };
         // A session id is a UUID: a file name as it is; anything else is left out.
@@ -78,6 +86,14 @@ mod on {
             }
         }
     }
+}
+
+/// The session ended: its file closed (kept open, a soak's thousands of panes ran out of handles).
+pub fn end(session: &str) {
+    #[cfg(feature = "dev-harness")]
+    on::end(session);
+    #[cfg(not(feature = "dev-harness"))]
+    let _ = session;
 }
 
 /// The pty's output, as read.
