@@ -606,7 +606,7 @@
     {
       "id": "quick",
       "title": "Windows closed as soon as their page is ready",
-      "text": "Twelve times: a window opens and closes the moment its page says it is ready, its shell still starting and its first frames still drawing.",
+      "text": "Twelve times: a window opens and closes the moment its page says it is ready, its shell still starting and its first frames still drawing; 0.3 s later the next opens (the harness's newest ready window is then the new one, not the one just closed).",
       "kind": "auto",
       "run": [
         {
@@ -626,19 +626,9 @@
           }
         },
         {
-          "method": "window.new"
-        },
-        {
-          "method": "harness.waitReady",
+          "method": "harness.wait",
           "params": {
-            "newWindow": true,
-            "timeoutMs": 30000
-          }
-        },
-        {
-          "method": "window.close",
-          "params": {
-            "window": "{{newestWindow}}"
+            "ms": 300
           }
         },
         {
@@ -658,19 +648,9 @@
           }
         },
         {
-          "method": "window.new"
-        },
-        {
-          "method": "harness.waitReady",
+          "method": "harness.wait",
           "params": {
-            "newWindow": true,
-            "timeoutMs": 30000
-          }
-        },
-        {
-          "method": "window.close",
-          "params": {
-            "window": "{{newestWindow}}"
+            "ms": 300
           }
         },
         {
@@ -690,19 +670,9 @@
           }
         },
         {
-          "method": "window.new"
-        },
-        {
-          "method": "harness.waitReady",
+          "method": "harness.wait",
           "params": {
-            "newWindow": true,
-            "timeoutMs": 30000
-          }
-        },
-        {
-          "method": "window.close",
-          "params": {
-            "window": "{{newestWindow}}"
+            "ms": 300
           }
         },
         {
@@ -722,19 +692,9 @@
           }
         },
         {
-          "method": "window.new"
-        },
-        {
-          "method": "harness.waitReady",
+          "method": "harness.wait",
           "params": {
-            "newWindow": true,
-            "timeoutMs": 30000
-          }
-        },
-        {
-          "method": "window.close",
-          "params": {
-            "window": "{{newestWindow}}"
+            "ms": 300
           }
         },
         {
@@ -754,19 +714,9 @@
           }
         },
         {
-          "method": "window.new"
-        },
-        {
-          "method": "harness.waitReady",
+          "method": "harness.wait",
           "params": {
-            "newWindow": true,
-            "timeoutMs": 30000
-          }
-        },
-        {
-          "method": "window.close",
-          "params": {
-            "window": "{{newestWindow}}"
+            "ms": 300
           }
         },
         {
@@ -786,6 +736,12 @@
           }
         },
         {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
           "method": "window.new"
         },
         {
@@ -799,6 +755,122 @@
           "method": "window.close",
           "params": {
             "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
           }
         },
         {
