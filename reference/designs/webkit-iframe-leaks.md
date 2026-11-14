@@ -1,4 +1,4 @@
-# WebKit: removed iframes' documents kept alive (two patterns)
+# WebKit: removed iframes and elements kept alive (three patterns)
 
 Write-ups for WebKit bug reports (bugs.webkit.org), from the soak's leak hunt of 2026-11-14
 (reference/designs/soak-test.md, "The WebKit leak hunt"). Both are shown outside Termpaper with
@@ -59,6 +59,33 @@ frame) built by `scripts/repro/iframe-churn-tp.ts`, its runtime as of commit 85e
 
 **Termpaper's workaround:** a frozen frame's WebGL contexts and canvases are let go of just after its still is
 made, while the frame is still in the document, not at `pagehide`.
+
+## 3. CSS transitions begun while the page is hidden: their elements are kept after removal
+
+**Component:** Animations.
+
+In a page whose view is hidden (`document.visibilityState` hidden: a window behind others, or off screen), every
+CSS transition that starts is kept, with its `KeyframeEffect` and the element it moves (and that element's
+subtree), after the element is removed, until the page is shown again. `scripts/repro/transition-churn.html`
+(a block of 40 divs, each with `transition: background 0.1s, opacity 0.15s`, a class change starting both,
+the block removed 70 ms later, again and again) in the bare WKWebView, counted after 120 s:
+
+| how | blocks made | CSSTransition | HTMLDivElement |
+|---|---|---|---|
+| view hidden | 43 | 3,520 | 1,766 |
+| view hidden, the block hidden (`display: none`) before removal | 43 | 3,520 | 1,767 |
+| view hidden, `getAnimations({subtree: true})` cancelled before removal | 43 | 3,520 | 1,768 |
+| view shown (`VISIBLE=1`) | 1,155 | 80 | 1,271 (the live ones) |
+| view hidden, transitions styled off while hidden (`?still=hidden`) | 43 | 0 | 369 |
+
+`leaks --traceTree` on a kept CSSTransition: referenced from the HTMLDocument (its timeline's list). Cancelling
+does not let it go; only the page's next rendering update would.
+
+**Expected:** a removed element's transitions end with it, whether the page is shown or not.
+
+**Termpaper's workaround:** while its page is hidden, nothing in a window transitions or animates (html.tp-still,
+`src/still-when-hidden.ts`). The soak's tab control on the Mac then kept no transition (730 divs, the live
+ones; 6,649 divs and 892 transitions before).
 
 ## Termpaper's own part
 
