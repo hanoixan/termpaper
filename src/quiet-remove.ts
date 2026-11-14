@@ -17,6 +17,13 @@ export function quietRemove(el: Element | null | undefined): void {
       // Script-made animations too; then the style is read once, so the engine has let go of them.
       const all = (el as Element & { getAnimations?: (o?: { subtree: boolean }) => Animation[] }).getAnimations?.({ subtree: true }) ?? [];
       for (const a of all) a.cancel();
+      // And those the document holds for elements no longer drawn (a hidden tab's): WebKit keeps a CSS
+      // transition that began on an element later hidden, and its element and subtree with it, in the
+      // document's timeline after the element is gone (leaks --traceTree: CSSTransition <- HTMLDocument).
+      for (const a of document.getAnimations?.() ?? []) {
+        const target = (a.effect as KeyframeEffect | null)?.target;
+        if (target && el.contains(target)) a.cancel();
+      }
       if (el instanceof HTMLElement) void el.offsetWidth;
     } catch {
       // An engine without getAnimations: the class alone stops the CSS ones.
