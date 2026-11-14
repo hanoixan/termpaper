@@ -33,7 +33,7 @@ function pixels(still: Still, width = still.width, height = still.height): Uint8
   c.width = width;
   c.height = height;
   const g = c.getContext('2d')!;
-  if (still.bitmap) g.drawImage(still.bitmap, 0, 0, width, height);
+  g.drawImage(still.bitmap, 0, 0, width, height);
   return g.getImageData(0, 0, width, height).data;
 }
 
@@ -272,9 +272,7 @@ export async function freezeScreenOnScreen(): Promise<SceneResult> {
   try {
     const frame = await content(pane, HALF_RED, 3);
     const r = frame.getBoundingClientRect();
-    const page = await pageRender(frame, { width: r.width, height: r.height });
-    // Its PNG decoded, to compare pixels with (a page render sends no bitmap where it can encode one).
-    const rendered = page?.png ? { bitmap: await createImageBitmap(page.png), width: page.width, height: page.height } : page;
+    const rendered = await pageRender(frame, { width: r.width, height: r.height });
     // The terminal's visibility (its pixels cannot tell: a line feed pane's renderer draws the
     // default background transparent): visible before, hidden while Rust captures, visible after.
     const terminal = rendererCanvas(pane.terminal);
@@ -293,7 +291,7 @@ export async function freezeScreenOnScreen(): Promise<SceneResult> {
     await poll;
     const p = record?.still ? middle(record.still) : new Uint8ClampedArray(4);
     const share = rendered && record?.still ? differing(record.still, rendered) : 1;
-    rendered?.bitmap?.close();
+    rendered?.bitmap.close();
     const hidden = document.documentElement.classList.contains(CAPTURE_CLASS);
     await pane.settle(200);
     const after = getComputedStyle(terminal).visibility;

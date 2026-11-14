@@ -304,7 +304,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       }
     }
     if (this.items.get(item.id) !== item) {
-      still?.bitmap?.close();
+      still?.bitmap.close();
       return;
     }
     const picture = await this.picture(still);

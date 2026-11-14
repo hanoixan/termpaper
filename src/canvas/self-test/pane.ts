@@ -133,9 +133,8 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
       return still;
     };
     const still = await freezeContent(frame, size, options.capture ?? 'page', { page: tracked('page'), screen: tracked('screen') });
-    // A copy: the pane's picture closes the still's own bitmap (a page render's PNG decoded).
-    const source = still?.bitmap ?? still?.png;
-    if (still && source) record.still = { bitmap: await createImageBitmap(source), width: still.width, height: still.height };
+    // A copy: the pane's picture closes the still's own bitmap.
+    if (still) record.still = { bitmap: await createImageBitmap(still.bitmap), width: still.width, height: still.height };
     record.done = true;
     return still;
   };
@@ -207,7 +206,7 @@ export async function makeTestPane(cols = 60, rows = 12, options: PaneOptions = 
     row: (y, x0, x1) => toPixels(readCanvasPixels(rendererCanvas(terminal), x0, y, x1 - x0, 1)),
     dispose: () => {
       if (beat !== null) clearInterval(beat);
-      for (const record of freezes) record.still?.bitmap?.close();
+      for (const record of freezes) record.still?.bitmap.close();
       promptMarks.dispose();
       collapse.dispose();
       protocol.dispose();
