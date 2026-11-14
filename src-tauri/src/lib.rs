@@ -1633,7 +1633,27 @@ pub fn run() {
             std::env::set_var("WEBKIT_INSPECTOR_HTTP_SERVER", at);
         }
         // Its display backend first (X11 under WSLg: `backend`), then its bus.
-        let backend_set = backend::prepare();
+        #[allow(unused_mut)]
+        let mut backend_set = backend::prepare();
+        // Dev harness only: heaptrack in its launch mode (LD_PRELOAD, no ptrace) in the processes this
+        // Termpaper starts from here on (its web and network processes), each writing its raw trace to
+        // <dir>/heaptrack.<pid>; kept from the panes. A leak hunt's (scripts/repro/heaptrack-hunt.sh).
+        #[cfg(feature = "dev-harness")]
+        if let Some(dir) = std::env::var_os("TERMPAPER_DEV_HARNESS_HEAPTRACK") {
+            let lib = std::env::var("TERMPAPER_DEV_HARNESS_HEAPTRACK_LIB")
+                .unwrap_or_else(|_| "/usr/lib/heaptrack/libheaptrack_preload.so".into());
+            let preload = match std::env::var("LD_PRELOAD") {
+                Ok(p) if !p.is_empty() => format!("{lib}:{p}"),
+                _ => lib,
+            };
+            std::env::set_var("LD_PRELOAD", &preload);
+            let mut out = std::path::PathBuf::from(dir);
+            out.push("heaptrack.$$");
+            std::env::set_var("DUMP_HEAPTRACK_OUTPUT", &out);
+            applog::log(&format!("heaptrack: {preload} into {}", out.display()));
+            backend_set.push("LD_PRELOAD".to_string());
+            backend_set.push("DUMP_HEAPTRACK_OUTPUT".to_string());
+        }
         let no_bus = sessionbus::prepare(backend_set);
         if !no_bus.is_empty() {
             let set: Vec<String> = no_bus.iter().map(|(k, v)| format!("{k}={v}")).collect();
