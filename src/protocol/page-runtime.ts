@@ -332,10 +332,30 @@ export const RENDER_RUNTIME = `
 (() => {
   const WEBGL = ['webgl', 'webgl2', 'experimental-webgl'];
   const getContext = HTMLCanvasElement.prototype.getContext;
+  const glContexts = new Set();
   HTMLCanvasElement.prototype.getContext = function (type, options) {
     if (WEBGL.includes(type)) options = Object.assign({}, options, { preserveDrawingBuffer: true });
-    return getContext.call(this, type, options);
+    const context = getContext.call(this, type, options);
+    if (context && WEBGL.includes(type)) glContexts.add(context);
+    return context;
   };
+  // The frame removed (its content frozen, or ended): its WebGL contexts lost and its canvases emptied at
+  // once, not when the engine collects the document (WebKit kept a frozen frame's document, and with it
+  // its context and drawing buffers, a run of the soak's cube on the Mac).
+  window.addEventListener('pagehide', () => {
+    for (const gl of glContexts) {
+      try {
+        const lose = gl.getExtension('WEBGL_lose_context');
+        if (lose) lose.loseContext();
+      } catch (e) {}
+    }
+    glContexts.clear();
+    for (const canvas of document.querySelectorAll('canvas')) {
+      try {
+        canvas.width = canvas.height = 0;
+      } catch (e) {}
+    }
+  });
   const MOVING = ['opacity', 'transform', 'translate', 'rotate', 'scale', 'color', 'background-color', 'background-position',
     'border-color', 'box-shadow', 'filter', 'clip-path', 'left', 'top', 'right', 'bottom', 'width', 'height', 'visibility',
     'fill', 'stroke'];
