@@ -358,16 +358,7 @@ export const RENDER_RUNTIME = `
   const MOVING = ['opacity', 'transform', 'translate', 'rotate', 'scale', 'color', 'background-color', 'background-position',
     'border-color', 'box-shadow', 'filter', 'clip-path', 'left', 'top', 'right', 'bottom', 'width', 'height', 'visibility',
     'fill', 'stroke'];
-  // An element a CSS animation or transition may be moving, from its computed style, not getAnimations():
-  // on WebKit, asking a running CSS animation's element for its animations kept the frame's document
-  // alive once the frame was removed (with its WebGL contexts and canvases: up to 2 MB a frozen run),
-  // shown outside Termpaper by scripts/repro/iframe-churn.html (?anim=1&render=2). Animations made by
-  // script alone (element.animate) go unseen: the still shows those elements as styled.
-  const moving = (el) => {
-    const cs = getComputedStyle(el);
-    return (cs.animationName && cs.animationName !== 'none') ||
-      (cs.transitionDuration || '').split(',').some((d) => parseFloat(d) > 0);
-  };
+  const moving = (el) => typeof el.getAnimations === 'function' && el.getAnimations().length > 0;
   // The offset of a fitted picture of size inner in a box of size outer, by
   // one object-position token (a percentage, or a length scaled to device pixels).
   function placed(token, outer, inner, scale) {
