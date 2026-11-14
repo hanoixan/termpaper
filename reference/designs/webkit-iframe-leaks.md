@@ -1,0 +1,69 @@
+# WebKit: removed iframes' documents kept alive (two patterns)
+
+Write-ups for WebKit bug reports (bugs.webkit.org), from the soak's leak hunt of 2026-11-14
+(reference/designs/soak-test.md, "The WebKit leak hunt"). Both are shown outside Termpaper with
+`scripts/repro/iframe-churn.html` in a bare WKWebView (`scripts/repro/iframe-churn.swift`, a window never
+shown or activated), counted with `heap -s` on the WebContent process at 60 s and 300 s of churning
+(an iframe made from `srcdoc`, kept 1.5 s, removed, the next made; about 60 iframes between the counts).
+
+Seen on macOS 26.2 (WebKit 21623.1.14.11.9); the same page patterns grew WebKitGTK 2.50's and 2.52's web
+processes in Termpaper's soak (WSL, perfbox).
+
+## 1. Script reads a running CSS animation's style: the frame's document is kept
+
+**Component:** Animations.
+
+In an iframe whose page runs a CSS animation, reading the animated element's style from script once the
+animation is running (`getComputedStyle(el).getPropertyValue(...)`, or `el.getAnimations()`), then removing
+the iframe, keeps the iframe's document: its `HTMLDocument`, `LocalDOMWindow`, render tree and any WebGL
+context it made, every iframe.
+
+    swift scripts/repro/iframe-churn.swift "$PWD/scripts/repro/iframe-churn.html" "anim=1&render=3" 330
+
+| query | what the frame does at 1.5 s | HTMLDocument kept (about 60 frames) | footprint |
+|---|---|---|---|
+| `anim=1&render=3` | `getComputedStyle()` of every element | +60 | 20.4 to 42.0 MB |
+| `anim=1&render=4` | `getAnimations()` of every element | +60 | 22.7 to 40.4 MB |
+| `anim=1&render=2` | both | +60 | 20.4 to 42.0 MB |
+| `anim=1&ga=load` | `getAnimations()` at load, before the animation runs | 0 | 15.7 to 16.6 MB |
+| `anim=1&render=1&ga=0` | neither (a page render without them) | 0 | 20.2 to 21.0 MB |
+| `anim=1&render=3&stop=after` | reads, then styles every animation off | 0 | 15.8 to 19.1 MB |
+| `anim=1&render=3&stop=hide` | reads; at pagehide cancels and styles them off | 0 | 15.8 to 18.6 MB |
+
+Cancelling the animations after the read without styling them off (`anim=1&render=1&cancel=1`) still kept
+every document.
+
+**Expected:** removing the iframe ends its document whatever script read from its animations' styles.
+
+**Termpaper's workaround:** every page's runtime cancels its animations and styles them off at `pagehide`
+(`src/protocol/page-runtime.ts`, BASE_RUNTIME).
+
+## 2. WebGL work at pagehide while the frame is removed: the frame's document is kept
+
+**Component:** WebGL.
+
+A `pagehide` handler that loses the page's WebGL contexts (`getExtension('WEBGL_lose_context').loseContext()`)
+or empties its canvases (`canvas.width = canvas.height = 0`), run as the iframe is removed, keeps the iframe's
+document for good. Shown with Termpaper's own line feed frame for its cube (a WebGL canvas drawn each animation
+frame) built by `scripts/repro/iframe-churn-tp.ts`, its runtime as of commit 85e0436:
+
+| frame (`?tp=...&norender=1`) | HTMLDocument kept (about 60 frames) |
+|---|---|
+| the page alone, or with the runtime without its render part | 0 |
+| the runtime with the pagehide handler (loses contexts, empties canvases) | +61 |
+| the handler losing contexts only | +61 |
+| the handler emptying canvases only (it still asks for the extension) | +61 |
+| the runtime without the handler | 0 |
+
+**Expected:** work done at `pagehide` does not keep the document once the iframe is gone.
+
+**Termpaper's workaround:** a frozen frame's WebGL contexts and canvases are let go of just after its still is
+made, while the frame is still in the document, not at `pagehide`.
+
+## Termpaper's own part
+
+Before these, a frozen line feed frame in Termpaper was kept every run on the Mac (cube: 35 documents over 35
+runs, about 2 MB a run with its WebGL context and drawing buffers), though the same frame in the bare host
+was not; which of Termpaper's references kept it was not isolated. With the page render's SVG image let go of
+once drawn, the animations stopped at `pagehide`, and the drawing let go of after the still, none is kept
+(cube: 0 documents over 53 runs, 0.45 MB a run of the warm-up).
