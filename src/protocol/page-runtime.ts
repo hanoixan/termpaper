@@ -11,7 +11,7 @@ window.termpaper = (() => {
   // document alive when a running CSS animation's style was read by script (getComputedStyle,
   // getAnimations: the page render does, a page's own script may): its window, render tree and WebGL
   // contexts, a frame. Stopped before the frame goes, nothing is kept (scripts/repro/iframe-churn.html,
-  // ?anim=1&render=3 against &stop=hide; reference/designs/webkit-getanimations-leak.md).
+  // ?anim=1&render=3 against &stop=hide; reference/designs/webkit-iframe-leaks.md).
   window.addEventListener('pagehide', () => {
     try {
       if (document.getAnimations) for (const a of document.getAnimations()) a.cancel();
