@@ -76,3 +76,4 @@ vendor/xterm/out/
 .question-refiner/round.md
 # Probes' plans beside the soak's (tmp/probe/*)
 harness/soak-probe/
+scripts/repro/iframe-churn-tp.js
