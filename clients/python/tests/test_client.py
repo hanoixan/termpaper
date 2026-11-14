@@ -852,7 +852,8 @@ def test_a_program_handler_set_before_open_still_runs_with_the_terminal_given_ba
     try:
         child.ready()
         os.kill(child.pid, signal.SIGTERM)
-        assert child.read_until(r"PROGRAM HANDLER (\w+)").group(1) == "COOKED", child.seen
+        handled = child.read_until(r"PROGRAM HANDLER (\w+)")
+        assert handled and handled.group(1) == "COOKED", child.seen
         os.write(child.fd, b"m")  # the handler returned: the program goes on, raw again
         assert child.read_until(r"KEY (\w+)").group(1) == "RAW", child.seen
         os.write(child.fd, b"q")
