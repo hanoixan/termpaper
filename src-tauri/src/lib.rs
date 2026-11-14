@@ -1625,6 +1625,13 @@ pub fn run() {
     // Linux: no session bus, none needed (before GTK starts, and before any other thread).
     #[cfg(target_os = "linux")]
     {
+        // Dev harness only: WebKit's inspector server for this Termpaper alone (the harness's own
+        // window, which shares its environment, would take WEBKIT_INSPECTOR_HTTP_SERVER first), for a
+        // leak hunt's heap snapshots (scripts/repro/webkit-heap.mjs).
+        #[cfg(feature = "dev-harness")]
+        if let Some(at) = std::env::var_os("TERMPAPER_DEV_HARNESS_WEBKIT_INSPECTOR") {
+            std::env::set_var("WEBKIT_INSPECTOR_HTTP_SERVER", at);
+        }
         // Its display backend first (X11 under WSLg: `backend`), then its bus.
         let backend_set = backend::prepare();
         let no_bus = sessionbus::prepare(backend_set);
