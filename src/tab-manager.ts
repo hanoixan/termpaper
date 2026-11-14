@@ -1,5 +1,4 @@
 import { newWindowOptions } from './window-options';
-import { quietRemove } from './quiet-remove';
 import { invoke } from './invoke';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
@@ -614,8 +613,8 @@ export class TabManager {
     }
     tab.viewTree.detach();
 
-    quietRemove(tab.container);
-    quietRemove(tab.tabElement);
+    tab.container.remove();
+    tab.tabElement.remove();
     this.tabs.delete(tabId);
 
     if (this.activeTabId === tabId) {

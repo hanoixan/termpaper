@@ -1,4 +1,5 @@
 import { invoke } from './invoke';
+import { stillWhenHidden } from './still-when-hidden';
 import { isDoubleClickOnDragRegion } from './drag-region';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -48,6 +49,8 @@ function pageStorage(): Storage | null {
 }
 
 async function main() {
+  // Nothing moves in a window not shown: WebKit kept what moved there (still-when-hidden.ts).
+  stillWhenHidden();
   // The app's page loaded inside a frame (a page navigating itself here) does nothing at all.
   if (window !== window.top) return;
   const root = document.getElementById('termpaper-root');
