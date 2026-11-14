@@ -475,7 +475,7 @@ export const RENDER_RUNTIME = `
     });
   }
   function letGo(image) {
-    image.removeAttribute('src');
+    image.removeAttribute?.('src');
   }
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent) return;
@@ -717,12 +717,12 @@ const CANVAS_DRAW_HTML = `
     // Let go of the image once drawn, or failed: held, WebKit keeps the SVG's document and its layout.
     image.onload = () => {
       g.drawImage(image, x, y, width, height);
-      image.removeAttribute('src');
+      image.removeAttribute?.('src');
       api._afterFrame(resolve);
       api.invalidate();
     };
     image.onerror = () => {
-      image.removeAttribute('src');
+      image.removeAttribute?.('src');
       reject(new Error('termpaper.drawHTML: the HTML could not be drawn'));
     };
     image.src = svgUrl(String(html), o.css, width, height);
