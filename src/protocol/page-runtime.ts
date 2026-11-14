@@ -7,6 +7,19 @@ export const MAX_DROP_BYTES = 7.5 * 1024 * 1024 - 4096;
 
 const BASE_RUNTIME = `
 window.termpaper = (() => {
+  // The page going (its frame removed): every animation stopped first. WebKit keeps a removed frame's
+  // document alive when a running CSS animation's style was read by script (getComputedStyle,
+  // getAnimations: the page render does, a page's own script may): its window, render tree and WebGL
+  // contexts, a frame. Stopped before the frame goes, nothing is kept (scripts/repro/iframe-churn.html,
+  // ?anim=1&render=3 against &stop=hide; reference/designs/webkit-getanimations-leak.md).
+  window.addEventListener('pagehide', () => {
+    try {
+      if (document.getAnimations) for (const a of document.getAnimations()) a.cancel();
+      const still = document.createElement('style');
+      still.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}';
+      (document.head || document.documentElement).appendChild(still);
+    } catch (e) {}
+  });
   // Messages from the terminal (the program's x, and internal ones), by name.
   const listeners = {};
   // The runtime's own events (blob, send-error): kept apart, so a program's x of the same name never reaches them.
