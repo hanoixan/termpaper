@@ -460,13 +460,22 @@ export const RENDER_RUNTIME = `
       '<foreignObject x="0" y="0" width="100%" height="100%">' + html + '</foreignObject></svg>';
     const image = new Image();
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    // Let go of the image once drawn, or failed: held, WebKit keeps the SVG's document and its layout
+    // (each render's data: URL differs, so nothing reuses them), a document a render (letGo).
     return image.decode().then(() => {
       const w = Math.max(1, Math.round(width * scale));
       const h = Math.max(1, Math.round(height * scale));
       const canvas = new OffscreenCanvas(w, h);
       canvas.getContext('2d').drawImage(image, 0, 0, w, h);
+      letGo(image);
       return canvas.transferToImageBitmap();
+    }, (e) => {
+      letGo(image);
+      throw e;
     });
+  }
+  function letGo(image) {
+    image.removeAttribute('src');
   }
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent) return;
@@ -705,12 +714,17 @@ const CANVAS_DRAW_HTML = `
       return;
     }
     const image = new Image();
+    // Let go of the image once drawn, or failed: held, WebKit keeps the SVG's document and its layout.
     image.onload = () => {
       g.drawImage(image, x, y, width, height);
+      image.removeAttribute('src');
       api._afterFrame(resolve);
       api.invalidate();
     };
-    image.onerror = () => reject(new Error('termpaper.drawHTML: the HTML could not be drawn'));
+    image.onerror = () => {
+      image.removeAttribute('src');
+      reject(new Error('termpaper.drawHTML: the HTML could not be drawn'));
+    };
     image.src = svgUrl(String(html), o.css, width, height);
   }));
 })();
