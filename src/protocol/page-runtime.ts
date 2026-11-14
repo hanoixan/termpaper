@@ -320,7 +320,8 @@ export const TERMPAPER_RUNTIME = BASE_RUNTIME + AUDIO_RUNTIME;
  * values kept, the properties an animation is moving pinned where they are, no
  * scripts, no animations), lays it out at the size the terminal gives inside
  * an SVG <foreignObject>, rasterizes that at `scale` with alpha, and answers
- * `_render_result` with the ImageBitmap (null when it cannot draw one). It
+ * `_render_result` with its PNG (`png`, `width`, `height`), or the ImageBitmap
+ * where the engine cannot encode an OffscreenCanvas (null when it cannot draw). It
  * never waits for an animation frame, so a frame Termpaper hides still answers.
  * Every WebGL context keeps its drawing buffer, so an idle WebGL canvas can be
  * copied. Limits: external images and fonts, shadow DOM, nested frames, inner
@@ -468,6 +469,11 @@ export const RENDER_RUNTIME = `
       const canvas = new OffscreenCanvas(w, h);
       canvas.getContext('2d').drawImage(image, 0, 0, w, h);
       letGo(image);
+      // A PNG, where the engine can encode one off this canvas: no bitmap crosses to the terminal (on
+      // WebKit a frame's bitmap drawn by the terminal kept the frame's document alive, a document a still).
+      if (typeof canvas.convertToBlob === 'function') {
+        return canvas.convertToBlob({ type: 'image/png' }).then((png) => ({ png, width: w, height: h }));
+      }
       return canvas.transferToImageBitmap();
     }, (e) => {
       letGo(image);
@@ -482,8 +488,13 @@ export const RENDER_RUNTIME = `
     const m = event.data || {};
     if (m.name !== '_render' || !m.data) return;
     const id = m.data.id;
-    const answer = (bitmap) => {
+    const answer = (result) => {
       try {
+        if (result && result.png) {
+          window.parent.postMessage({ type: 'termpaper', name: '_render_result', data: { id, png: result.png, width: result.width, height: result.height } }, '*');
+          return;
+        }
+        const bitmap = result;
         window.parent.postMessage({ type: 'termpaper', name: '_render_result', data: { id, bitmap } }, '*', bitmap ? [bitmap] : []);
       } catch (e) {
         window.parent.postMessage({ type: 'termpaper', name: '_render_result', data: { id, bitmap: null } }, '*');

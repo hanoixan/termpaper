@@ -317,7 +317,7 @@ describe('tauriBackend.cut (units)', () => {
     const still = await tauriBackend.cut({ png: 'AAAA', x: 0, y: 0, width: 100, height: 40 }, { x: 10, y: 20, width: 50, height: 10 });
     expect(crops).toEqual([[20, 40, 100, 20]]);
     expect(still).toMatchObject({ width: 100, height: 20 });
-    expect([still.width, still.height]).toEqual([still.bitmap.width, still.bitmap.height]);
+    expect([still.width, still.height]).toEqual([still.bitmap!.width, still.bitmap!.height]);
   });
 });
 

@@ -6,7 +6,9 @@
  */
 
 export interface Still {
-  readonly bitmap: ImageBitmap;
+  /** The picture: a bitmap, or the page's own PNG (a page render, which sends no bitmap: page-render.ts). */
+  readonly bitmap?: ImageBitmap;
+  readonly png?: Blob;
   /** The bitmap's size, in device pixels (CSS size × devicePixelRatio), from either method. */
   readonly width: number;
   readonly height: number;
@@ -37,6 +39,8 @@ function image(url: string): HTMLImageElement {
 
 /** The PNG of a still, encoded off the UI thread (toBlob), as a data: URL. */
 async function dataUrl(still: Still): Promise<string> {
+  if (still.png) return blobUrl(still.png);
+  if (!still.bitmap) throw new Error('no picture');
   const canvas = document.createElement('canvas');
   canvas.width = still.width;
   canvas.height = still.height;
@@ -46,6 +50,11 @@ async function dataUrl(still: Still): Promise<string> {
   const blob = await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/png'));
   canvas.width = canvas.height = 0;
+  return blobUrl(blob);
+}
+
+/** A PNG as a data: URL. */
+function blobUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -64,7 +73,7 @@ export async function stillPicture(still: Still | null): Promise<HTMLElement> {
   } catch {
     return emptyBox();
   } finally {
-    still.bitmap.close();
+    still.bitmap?.close();
   }
 }
 
