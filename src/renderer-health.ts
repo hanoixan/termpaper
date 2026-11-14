@@ -59,6 +59,9 @@ interface RendererHealth {
   blobBytes: number;
   /** Frozen stills, canvas and line feed content together (the window's frozen budget, RFC 3.8). */
   frozenBytes: number;
+  /** Frames and terminals in the window's document (live pages' frames, and every pane's xterm), as a leak hunt counts. */
+  frames: number;
+  terminals: number;
 }
 
 type Obj = Record<string, unknown>;
@@ -109,5 +112,7 @@ export function rendererHealth(
     atlasBytes,
     blobBytes: window.blobBytes,
     frozenBytes: window.frozenBytes ?? 0,
+    frames: typeof document === 'undefined' ? 0 : document.querySelectorAll('iframe').length,
+    terminals: typeof document === 'undefined' ? 0 : document.querySelectorAll('.xterm').length,
   };
 }

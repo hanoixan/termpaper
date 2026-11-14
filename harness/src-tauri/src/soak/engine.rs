@@ -700,6 +700,9 @@ impl Soak {
             // Termpaper's processes as they are now, beside the last sample (a hang's are still there).
             "crashed" | "hung" => {
                 self.take_sample(if state == "crashed" { "crash" } else { "hang" }, false);
+                if state == "hung" {
+                    self.hang_stacks();
+                }
             }
             "failed" => {}
             _ => {
@@ -730,6 +733,75 @@ impl Soak {
                 app.exit(if passed { 0 } else { 1 });
             });
         }
+    }
+
+    /// A hang's evidence: every thread's stack in Termpaper and its web processes, as they are stuck
+    /// (Linux: gdb, where it may attach, as under WSL; macOS: sample), into hang-stacks.txt.
+    fn hang_stacks(&self) {
+        use std::fmt::Write as _;
+        let Some(root) = self.pid() else { return };
+        #[cfg_attr(windows, allow(unused_mut))]
+        let mut pids = vec![root];
+        #[cfg(target_os = "linux")]
+        if let Ok(out) = std::process::Command::new("pgrep")
+            .args(["-P", &root.to_string()])
+            .output()
+        {
+            pids.extend(
+                String::from_utf8_lossy(&out.stdout)
+                    .split_whitespace()
+                    .filter_map(|p| p.parse::<u32>().ok()),
+            );
+        }
+        #[cfg(target_os = "macos")]
+        if let Ok(out) = std::process::Command::new("pgrep")
+            .args(["-f", "com.apple.WebKit.WebContent"])
+            .output()
+        {
+            pids.extend(
+                String::from_utf8_lossy(&out.stdout)
+                    .split_whitespace()
+                    .filter_map(|p| p.parse::<u32>().ok()),
+            );
+        }
+        let mut text = String::new();
+        for pid in pids {
+            #[cfg(target_os = "linux")]
+            let out = std::process::Command::new("timeout")
+                .args([
+                    "60",
+                    "gdb",
+                    "-p",
+                    &pid.to_string(),
+                    "-batch",
+                    "-nx",
+                    "-ex",
+                    "thread apply all bt 40",
+                ])
+                .output();
+            #[cfg(target_os = "macos")]
+            let out = std::process::Command::new("sample")
+                .args([&pid.to_string(), "3"])
+                .output();
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let out: std::io::Result<std::process::Output> =
+                Err(std::io::Error::other("no stack tool here"));
+            match out {
+                Ok(o) => {
+                    let _ = writeln!(
+                        text,
+                        "==== {pid}
+{}{}",
+                        String::from_utf8_lossy(&o.stdout),
+                        String::from_utf8_lossy(&o.stderr)
+                    );
+                }
+                Err(e) => {
+                    let _ = writeln!(text, "==== {pid}: {e}");
+                }
+            }
+        }
+        let _ = lock(&self.results).write("hang-stacks.txt", &text);
     }
 
     /// The last report, Termpaper stopped, its log copied, the profile removed (kept after a crash or a
