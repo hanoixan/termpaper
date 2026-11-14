@@ -501,7 +501,10 @@ export const RENDER_RUNTIME = `
       const canvas = new OffscreenCanvas(w, h);
       canvas.getContext('2d').drawImage(image, 0, 0, w, h);
       letGo(image);
-      return canvas.transferToImageBitmap();
+      const bitmap = canvas.transferToImageBitmap();
+      // Emptied once its bitmap is out: WebKit kept an OffscreenCanvas a render alive (the Mac's census).
+      canvas.width = canvas.height = 0;
+      return bitmap;
     }, (e) => {
       letGo(image);
       throw e;

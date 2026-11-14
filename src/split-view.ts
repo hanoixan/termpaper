@@ -1,4 +1,5 @@
 import { invoke } from './invoke';
+import { quietRemove } from './quiet-remove';
 import { Terminal } from '@xterm/xterm';
 import { attachRenderer, createTerminal, paneFontSize } from './terminal';
 import type { PaneRenderer } from './pane-renderer';
@@ -968,7 +969,7 @@ export class SplitViewTree {
     // The neighbour that takes the leaf's size, and the divider between them.
     const into = idx < N - 1 ? idx + 1 : idx - 1; // not last child: the one to the right; else to the left
     const dividerIdx = Math.min(idx, into);
-    nth(parent.dividers, dividerIdx).remove();
+    quietRemove(nth(parent.dividers, dividerIdx));
     parent.dividers.splice(dividerIdx, 1);
     parent.sizes[into] = nth(parent.sizes, into) + nth(parent.sizes, idx);
 
@@ -1415,6 +1416,6 @@ function createDivider(direction: SplitNode['direction']): HTMLElement {
  */
 export function disposeLeafParts(leaf: ViewLeaf): void {
   for (const d of leaf.disposables) d.dispose();
-  leaf.container.remove();
+  quietRemove(leaf.container);
   forgetExited(leaf.sessionId);
 }

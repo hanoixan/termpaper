@@ -21,3 +21,6 @@ html.tp-rounded body { clip-path: inset(0 round var(--tp-window-radius)); }
 
 /* During a drag (a divider, an edge pull: drag-cursor.ts) its cursor shows everywhere, over the terminal's too. */
 body.termpaper-dragging * { cursor: inherit !important; }
+
+/* An element on its way out of the document (src/quiet-remove.ts): nothing under it moves, so WebKit lets it go. */
+.tp-quiet, .tp-quiet *, .tp-quiet *::before, .tp-quiet *::after { animation: none !important; transition: none !important; }
