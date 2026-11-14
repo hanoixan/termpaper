@@ -100,6 +100,11 @@ pub struct Renderer {
     pub blob_bytes: f64,
     /// Frozen stills, canvas and content together (the window's frozen budget).
     pub frozen_bytes: f64,
+    /// The iframes and xterm terminals in the window's document (a leak hunt's counts).
+    #[serde(default)]
+    pub frames: f64,
+    #[serde(default)]
+    pub terminals: f64,
 }
 
 /// A line of samples.jsonl.

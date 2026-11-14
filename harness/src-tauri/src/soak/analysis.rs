@@ -1446,6 +1446,7 @@ mod tests {
             atlas_bytes: 2.0 * 1048576.0,
             blob_bytes: (phase % 2) as f64 * 40_000.0,
             frozen_bytes: 0.0,
+            ..Renderer::default()
         }
     }
 
