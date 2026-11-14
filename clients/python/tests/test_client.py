@@ -1011,3 +1011,48 @@ def test_close_reads_on_while_the_terminal_still_sends_then_stops():
     threading.Thread(target=page_events).start()
     tp.close()
     assert len(heard) == 4 and reader.stopped_at >= heard[-1]
+
+
+def test_ctrl_c_during_runs_wait_ends_it_without_taking_the_events_lock(monkeypatch):
+    # The SIGINT handler runs on the main thread, maybe inside run()'s wait, which holds the event's lock:
+    # a handler that set the event there waited on that lock for good (the soak's stuck programs).
+    if threading.current_thread() is not threading.main_thread():
+        pytest.skip("run() installs its handler only on the main thread")
+    out = io.StringIO()
+    tp = Termpaper(interactive=False, out=out)
+    handlers = []
+    real_signal = __import__("signal").signal
+
+    def capture(sig, handler):
+        if sig == __import__("signal").SIGINT:
+            handlers.append(handler)
+            return None
+        return real_signal(sig, handler)
+
+    monkeypatch.setattr("termpaper.client.signal.signal", capture)
+    stopped = tp._stopped
+    calls = []
+
+    def wait(timeout=None):
+        calls.append(timeout)
+        if len(calls) == 1:
+            with stopped._cond:  # as inside Event.wait: the event's lock held while Ctrl+C lands
+                handlers[0](2, None)
+            return False
+        return stopped.is_set()
+
+    monkeypatch.setattr(stopped, "wait", wait)
+    done = threading.Event()
+    result = []
+
+    def guard():
+        if not done.wait(5):
+            result.append("deadlocked")
+            import _thread
+            _thread.interrupt_main()
+
+    threading.Thread(target=guard, daemon=True).start()
+    tp.run()
+    done.set()
+    assert result == []
+    assert stopped.is_set()

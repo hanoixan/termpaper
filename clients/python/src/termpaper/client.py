@@ -387,13 +387,19 @@ class Termpaper:
     def run(self) -> None:
         """Block until stop() or Ctrl+C."""
         main = threading.current_thread() is threading.main_thread()
-        previous = signal.signal(signal.SIGINT, lambda *_: self.stop()) if main else None
+        # Ctrl+C only notes itself: the handler runs on this thread, maybe inside the wait below, which
+        # holds the event's lock, so setting the event there (stop()) waited on that lock for good and
+        # the program never ended (the soak's pacman, nine-canvases and calc, 2026-11-13: their stacks).
+        interrupted: list[bool] = []
+        previous = signal.signal(signal.SIGINT, lambda *_: interrupted.append(True)) if main else None
         try:
-            while not self._stopped.wait(0.05):
+            while not interrupted and not self._stopped.wait(0.05):
                 pass
         finally:
             if main:
                 signal.signal(signal.SIGINT, previous)
+        if interrupted:
+            self.stop()
 
     def stop(self) -> None:
         self._stopped.set()
