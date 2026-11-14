@@ -351,10 +351,10 @@ export const RENDER_RUNTIME = `
     if (context && WEBGL.includes(type)) glContexts.add(context);
     return context;
   };
-  // The frame removed (its content frozen, or ended): its WebGL contexts lost and its canvases emptied at
-  // once, not when the engine collects the document (WebKit kept a frozen frame's document, and with it
-  // its context and drawing buffers, a run of the soak's cube on the Mac).
-  window.addEventListener('pagehide', () => {
+  // Once its still is made the frame is done: its WebGL contexts lost and its canvases emptied then, not
+  // when the engine collects the document. Not at pagehide: done as the frame is removed, WebKit kept the
+  // frame's document for good (scripts/repro/iframe-churn.html?tp=hidelose and hidezero: 60 of 60 kept).
+  function letGoOfDrawing() {
     for (const gl of glContexts) {
       try {
         const lose = gl.getExtension('WEBGL_lose_context');
@@ -367,7 +367,7 @@ export const RENDER_RUNTIME = `
         canvas.width = canvas.height = 0;
       } catch (e) {}
     }
-  });
+  }
   const MOVING = ['opacity', 'transform', 'translate', 'rotate', 'scale', 'color', 'background-color', 'background-position',
     'border-color', 'box-shadow', 'filter', 'clip-path', 'left', 'top', 'right', 'bottom', 'width', 'height', 'visibility',
     'fill', 'stroke'];
@@ -529,7 +529,12 @@ export const RENDER_RUNTIME = `
       answer(null);
       return;
     }
-    pending.then(answer, () => answer(null));
+    // Made, the still replaces the frame: its drawing goes now. Failed, the terminal captures the screen
+    // instead, which needs it.
+    pending.then((bitmap) => {
+      answer(bitmap);
+      if (bitmap) setTimeout(letGoOfDrawing, 0);
+    }, () => answer(null));
   });
 })();
 `;
