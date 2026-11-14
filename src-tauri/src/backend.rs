@@ -153,17 +153,40 @@ pub fn prepare() -> Vec<String> {
         choice.set.unwrap_or("GTK's choice"),
         choice.why
     ));
-    // (Not GStreamer's GL sink turned off under WSLg, as 2bd2b37 did: without it WebKit's video sink
-    // waits on the main thread for each frame while the main thread waits on the pipeline's lock, and a
-    // window's page hung for good, three times in the soaks of 2026-11-13; hang-stacks.txt of 02:54Z.)
-    match choice.set {
+    let mut set = match choice.set {
         Some(backend) => {
             std::env::set_var("GDK_BACKEND", backend);
             vec!["GDK_BACKEND".to_string()]
         }
         None => Vec::new(),
+    };
+    // Under WSLg, WebKit's pages reach its UI process through shared memory, not DMA-BUF: on WSLg's GL
+    // (Mesa over D3D12, an NVIDIA GPU) the DMA-BUF renderer's buffers shared between the processes hung
+    // the GPU (Windows: "nvlddmkm stopped responding", event 4101, after event 153s), every WSL window's
+    // pages then lost their device ("D3D12: Removing Device.") and ended: once in 20 minutes of the soak
+    // on average (7 in 142 minutes), none in 106 with this. The pages still draw with the GPU. The user's
+    // own setting stands.
+    if wsl() && var(NO_DMABUF).is_none() {
+        std::env::set_var(NO_DMABUF, "1");
+        crate::applog::log("WebKit: the DMA-BUF renderer off under WSLg");
+        set.push(NO_DMABUF.to_string());
     }
+    // (Not GStreamer's GL sink turned off under WSLg, as 2bd2b37 did: without it WebKit's video sink
+    // waits on the main thread for each frame while the main thread waits on the pipeline's lock, and a
+    // window's page hung for good, three times in the soaks of 2026-11-13; hang-stacks.txt of 02:54Z.)
+    set
 }
+
+/// Running under WSL (its distribution named, or WSLg's folder there), where WSLg draws the windows.
+#[cfg(target_os = "linux")]
+fn wsl() -> bool {
+    std::env::var("WSL_DISTRO_NAME").is_ok_and(|d| !d.is_empty())
+        || std::path::Path::new("/mnt/wslg").is_dir()
+}
+
+/// WebKitGTK's switch for its DMA-BUF renderer (its pages' frames shared with the UI process).
+#[cfg(target_os = "linux")]
+const NO_DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
 
 /// GTK started here, on the main thread, before tao's event loop asks for it (where a failure is a
 /// panic; a GTK started here is the one tao gets). When X11 was chosen (`prepare`) and GTK cannot start
