@@ -1158,7 +1158,17 @@ impl<T: 'static> EventLoop<T> {
                 break code;
               }
               _ => {
-                if let Ok(id) = draws.try_recv() {
+                // Termpaper patch 1 (vendor/tao/PATCHES.md): every draw queued since the last pass, one
+                // RedrawRequested a window, not one draw a pass: GTK draws each window at every frame, and
+                // with three windows drawing the queue grew without end (heaptrack: 208,000 window ids held
+                // after 36 minutes of the soak).
+                let mut ids: Vec<WindowId> = Vec::new();
+                while let Ok(id) = draws.try_recv() {
+                  if !ids.contains(&id) {
+                    ids.push(id);
+                  }
+                }
+                for id in ids {
                   callback(
                     Event::RedrawRequested(RootWindowId(id)),
                     window_target,

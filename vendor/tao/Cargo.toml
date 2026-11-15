@@ -423,3 +423,9 @@ version = "0.1"
 
 [target.'cfg(target_os = "windows")'.dev-dependencies.softbuffer]
 version = "0.4"
+
+# Termpaper patch 2 (vendor/tao/PATCHES.md): upstream's warnings quiet, as a registry crate's are, now that
+# it builds as a path dependency.
+[lints.rust.deprecated]
+level = "allow"
+priority = 0

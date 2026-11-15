@@ -99,7 +99,9 @@ harness = false
 name = "gtk_chrome"
 harness = false
 
-# The vendored wry (vendor/wry/PATCHES.md): wry 0.57.2 with WebKit's memory-pressure settings for the web
-# processes. A release item: upstreamed, or dropped.
+# The vendored wry and tao (vendor/wry/PATCHES.md, vendor/tao/PATCHES.md): wry 0.57.2 with WebKit's
+# memory-pressure settings for the web processes; tao 0.37.2 draining its draw queue on Linux. Release items:
+# upstreamed, or dropped.
 [patch.crates-io]
 wry = { path = "../vendor/wry" }
+tao = { path = "../vendor/tao" }
