@@ -105,6 +105,9 @@ pub struct Renderer {
     pub frames: f64,
     #[serde(default)]
     pub terminals: f64,
+    /// The elements in the window's document, its scrollback's live content included (a leak hunt's count).
+    #[serde(default)]
+    pub nodes: f64,
 }
 
 /// A line of samples.jsonl.

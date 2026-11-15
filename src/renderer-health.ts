@@ -62,6 +62,8 @@ interface RendererHealth {
   /** Frames and terminals in the window's document (live pages' frames, and every pane's xterm), as a leak hunt counts. */
   frames: number;
   terminals: number;
+  /** Elements in the window's document (its scrollback's live content included), as a leak hunt counts. */
+  nodes: number;
 }
 
 type Obj = Record<string, unknown>;
@@ -114,5 +116,6 @@ export function rendererHealth(
     frozenBytes: window.frozenBytes ?? 0,
     frames: typeof document === 'undefined' ? 0 : document.querySelectorAll('iframe').length,
     terminals: typeof document === 'undefined' ? 0 : document.querySelectorAll('.xterm').length,
+    nodes: typeof document === 'undefined' ? 0 : document.getElementsByTagName('*').length,
   };
 }
