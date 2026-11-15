@@ -950,3 +950,25 @@ def test_a_stopped_reader_never_takes_a_byte_of_the_lines_that_follow():
         assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
     finally:
         child.close()
+
+
+def test_on_foreign_gets_the_messages_for_other_scopes():
+    # A program running others in a terminal of its own (glamify) hands their replies on to them.
+    term, tp = connect()
+    payload = base64.b64encode(json.dumps({"name": "hi"}).encode()).decode()
+    got: list[str] = []
+    tp._frame("hr;k=9;y;f=00")  # dropped: nobody asked for them
+    tp.on_foreign(got.append)
+    mine: list = []
+    tp.on("hi", mine.append)
+    tp._frame(f"x;k={tp._k};i=0:{payload}")    # this client's: not foreign
+    tp._frame(f"x;k=9;i=0:{payload}")           # another scope's page event
+    tp._frame("sr;k=OTHERKEY;s=9;cs=y")          # another program's handshake reply
+    tp._frame("mr;h=zz;r=24")                    # a reply to a query this client never made
+    tp._frame("hr;k=9;y;f=00")                   # another scope's heartbeat reply
+    assert mine == [None]
+    assert got == [f"x;k=9;i=0:{payload}", "sr;k=OTHERKEY;s=9;cs=y", "mr;h=zz;r=24", "hr;k=9;y;f=00"]
+    tp.on_foreign(None)
+    tp._frame("hr;k=9;y;f=00")
+    assert len(got) == 4
+    tp.close()

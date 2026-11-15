@@ -546,7 +546,12 @@
 
   termpaper.canvas.then((canvas) => {
     ctx = canvas.getContext('2d');
-    requestAnimationFrame(draw);
+    requestAnimationFrame((now) => {
+      draw(now);
+      // The runtime sends the frame just drawn; a frame later it is out, and the program draws the cells
+      // bound to this page, which then show the view from the start, never their text.
+      requestAnimationFrame(() => termpaper.send('ready', { v: C.v }));
+    });
   });
 })();
 </script>

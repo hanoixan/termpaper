@@ -17,6 +17,7 @@ from enum import Enum
 from functools import lru_cache
 from typing import Callable, NamedTuple
 
+HISTORY = 4000  # lines kept of what scrolled off the main screen
 RGB = 1 << 24  # a colour is 0 (default), 1-256 (palette index + 1) or RGB | 0xRRGGBB
 
 BOLD, FAINT, ITALIC, UNDERLINE, BLINK, INVERSE, HIDDEN, STRIKE = (1 << i for i in range(8))
@@ -89,6 +90,8 @@ class Screen:
         self._wrapped = {False: [False] * self.rows, True: [False] * self.rows}
         self._counter = 0
         self.scrolled = 0                # main-screen lines scrolled off the top since the start
+        # The last lines scrolled off (cells, known), oldest first: line scrolled - len(history) + i.
+        self.history: list[tuple[tuple[Cell, ...], bool]] = []
         self.r = self.c = 0
         self.pending = False             # a print at the last column waits to wrap
         self.fg = self.bg = self.at = 0
@@ -345,6 +348,12 @@ class Screen:
             return
         cells = self.cells
         blank = self._blank()
+        if not self.alt_active and top == 0 and bottom == self.rows - 1:
+            # Lines leaving the main screen are kept a while, as they left, for whoever draws them later.
+            for r in range(n):
+                self.history.append((tuple(cells[r]), self.known[r]))
+            if len(self.history) > HISTORY:
+                del self.history[:len(self.history) - HISTORY]
         del cells[top:top + n]
         for _ in range(n):
             cells.insert(bottom - n + 1, [blank] * self.cols)
@@ -529,9 +538,11 @@ class Screen:
                 for r in range(self.r):
                     self._erase(r, 0, self.cols)
                 self._erase(self.r, 0, self.c + 1)
-            else:
+            elif n == 2:
                 for r in range(self.rows):
                     self._erase(r, 0, self.cols)
+            else:
+                return Kind.OTHER  # 3: the scrollback, which only the real terminal has
             return Kind.SCREEN
         elif final == "K":
             n = p(0, 0)
@@ -611,9 +622,9 @@ class Screen:
             elif self.r > 0:
                 self.r -= 1
         elif final == "c":
-            on_piece, scrolled, counter = self.on_piece, self.scrolled, self._counter
+            on_piece, scrolled, counter, history = self.on_piece, self.scrolled, self._counter, self.history
             self.__init__(self.rows, self.cols)
-            self.on_piece, self.scrolled, self._counter = on_piece, scrolled, counter
+            self.on_piece, self.scrolled, self._counter, self.history = on_piece, scrolled, counter, history
             for r in range(self.rows):
                 self._touch(r)
             return Kind.OTHER

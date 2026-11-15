@@ -103,6 +103,7 @@ class Termpaper:
         self._last_beat = _now()
         self._beat_every = heartbeat or HEARTBEAT_S  # a long blob stream beats itself this often
         self._input_cb: Callable[[str], None] | None = None  # on_input
+        self._foreign_cb: Callable[[str], None] | None = None  # on_foreign
         self._parts = PartAssembler()  # input messages in parts (RFC 3.6); read on the reader thread
         self._rebuild_lock = threading.Lock()
         self._key = make_key()
@@ -960,6 +961,19 @@ class Termpaper:
             self._reader.stop()
             self._idle_reader, self._reader = self._reader, None
 
+    def on_foreign(self, fn: Callable[[str], None] | None) -> None:
+        """Receive each Termpaper message from the terminal that is not for this client: a reply or event
+        for another scope, or a reply to a query this client did not make. A program that runs other
+        programs in a terminal of its own (a multiplexer, a recorder) hands these on to them, framed again
+        as SOH 1338; <body> BEL, so the programs it runs can talk to the terminal too. Without a function
+        they are dropped, as before. `fn` gets the body and runs on the reader thread, as on_input's does."""
+        self._foreign_cb = fn
+
+    def _foreign(self, body: str) -> None:
+        fn = self._foreign_cb
+        if fn is not None:
+            self._call(fn, body)
+
     def _text(self, ch: str) -> None:
         fn = self._input_cb
         if fn is not None:
@@ -971,7 +985,10 @@ class Termpaper:
             return
         cmd, keys, payload = parsed
         if cmd == "sr":
-            self._resolve("sr", keys)
+            if keys.get("k") == self._key and "sr" in self._pending:
+                self._resolve("sr", keys)
+            else:
+                self._foreign(body)
             return
         if cmd == "mr":
             h = keys.get("h")
@@ -979,8 +996,11 @@ class Termpaper:
                 self._resolve(f"mr:{h}", keys)
             elif keys.get("k") == self._k and h in self._subscriptions:
                 self._call(self._subscriptions[h], _values(keys))
+            else:
+                self._foreign(body)
             return
         if self._k is None or keys.get("k") != self._k:
+            self._foreign(body)
             return
         if cmd == "hr":
             self._heartbeat_reply(keys)

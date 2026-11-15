@@ -1,12 +1,12 @@
 {
   "name": "glamify",
-  "title": "glamify in a WSL pane",
-  "description": "examples/glamify.py runs bash in WSL inside a Termpaper pane; the harness types commands whose output has shapes (a table, a commit graph, a diagram, a full-screen top) and captures the window after each, to see them upgraded in place.",
+  "title": "glamify",
+  "description": "examples/glamify.py runs bash (WSL's, on Windows) inside a Termpaper pane; the harness types commands whose output has shapes (a table, a commit graph, a diagram, a full-screen top) and captures the window after each, to see them upgraded in place.",
   "steps": [
     {
       "id": "start",
-      "title": "glamify starts bash in WSL",
-      "text": "Content is allowed without asking, the default shell opens, and glamify runs WSL's bash in it.",
+      "title": "glamify starts bash",
+      "text": "Content is allowed without asking, the default shell opens, and glamify runs bash in it, from the repository the check list is in: WSL's bash on Windows.",
       "kind": "auto",
       "run": [
         {
@@ -44,8 +44,21 @@
         },
         {
           "method": "pane.run",
+          "platforms": [
+            "windows"
+          ],
           "params": {
-            "command": "wsl.exe -e bash -c 'cd /mnt/d/Projects/GitHub/Termpaper && GLAMIFY_LOG=/mnt/d/Projects/GitHub/Termpaper/tmp/glamify-harness.log PYTHONPATH=clients/python/src exec python3 examples/glamify.py -- bash --norc'"
+            "command": "wsl.exe --cd \"{{checks}}\\..\\..\" -e bash -c 'GLAMIFY_LOG=/tmp/glamify-harness.log PYTHONPATH=clients/python/src exec python3 examples/glamify.py -- bash --norc'"
+          }
+        },
+        {
+          "method": "pane.run",
+          "platforms": [
+            "linux",
+            "macos"
+          ],
+          "params": {
+            "command": "cd \"{{checks}}/../..\" && PYTHONPATH=clients/python/src exec python3 examples/glamify.py -- bash --norc"
           }
         },
         {
