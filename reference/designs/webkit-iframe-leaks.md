@@ -1,4 +1,4 @@
-# WebKit: removed iframes and elements kept alive (four patterns)
+# WebKit: removed iframes, elements and streams kept alive (five patterns)
 
 Write-ups for WebKit bug reports (bugs.webkit.org), from the soak's leak hunt of 2026-11-14
 (reference/designs/soak-test.md, "The WebKit leak hunt"). Both are shown outside Termpaper with
@@ -119,6 +119,27 @@ With `?what=svg` (an icon's SVG, two paths, set again with `innerHTML`) its SVG 
 (`src/set-text.ts`: the tabs' titles and activity glyphs, the panes' titles and change times, the input progress),
 and the tab's bell icon is made once and hidden while quiet. Before, the soak's one-tab window on the Mac kept 6,400
 more Text nodes and 320 more SVG paths every 20 minutes.
+
+## 5. A stream piped through a DecompressionStream and read to its end is kept
+
+**Component:** Streams.
+
+`source.pipeThrough(new DecompressionStream('gzip'))`, its reader read until done, keeps the pipe's state, both
+streams, their promises and what the source holds, after a collection. `scripts/repro/gunzip-churn.html` (Termpaper's
+gunzip as it was: a pulled ReadableStream of 16 KB slices of a 200 KB gzip payload) in the bare WKWebView, shown,
+60 s, collected every 10 s:
+
+| how | runs | StreamPipeToState | ReadableStream | footprint |
+|---|---|---|---|---|
+| piped, read to the end | 8,462 | 8,897 | 9,531 (9,040 runs) | 411 MB |
+| piped, output past the limit, cancelled | 6,300 | 2 | 4 | |
+| piped, not gzip (the inflater fails) | 9,233 | 8 | 16 | |
+| written and read by hand (no pipe) | 6,579 | 0 | 22 | 283 MB |
+
+**Expected:** a pipe that has ended, and its streams, are freed with nothing referring to them.
+
+**Termpaper's workaround:** `gunzip` (src/protocol/wire.ts) writes its slices to the inflater's writable and reads
+its readable by hand, and lets go of both when it ends or fails.
 
 ## Termpaper's own part
 
