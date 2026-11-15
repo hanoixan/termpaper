@@ -11,6 +11,35 @@ mod applog;
 mod audio;
 #[cfg(any(target_os = "linux", test))]
 mod backend;
+
+/// TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF=<dir>: Termpaper's own process traced into <dir>/heaptrack.<pid>.
+#[cfg(all(feature = "dev-harness", target_os = "linux"))]
+fn heaptrack_self() {
+    use std::os::unix::process::CommandExt;
+    const DONE: &str = "TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF_ON";
+    let Some(dir) = std::env::var_os("TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF") else {
+        return;
+    };
+    if std::env::var_os(DONE).is_some() {
+        std::env::remove_var(DONE);
+        std::env::remove_var("TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF");
+        return;
+    }
+    let lib = std::env::var("TERMPAPER_DEV_HARNESS_HEAPTRACK_LIB")
+        .unwrap_or_else(|_| "/usr/lib/heaptrack/libheaptrack_preload.so".into());
+    let mut out = std::path::PathBuf::from(dir);
+    out.push("heaptrack.$$");
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let err = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env("LD_PRELOAD", lib)
+        .env("DUMP_HEAPTRACK_OUTPUT", out)
+        .env(DONE, "1")
+        .exec();
+    eprintln!("heaptrack: Termpaper not started again ({err})");
+}
 #[cfg(test)]
 mod bench;
 pub mod capture;
@@ -1555,6 +1584,11 @@ fn desktop_entry_at_start() {
 }
 
 pub fn run() {
+    // Dev harness only: heaptrack in Termpaper's own process (a leak hunt's; scripts/repro/heaptrack-hunt.sh
+    // traces its web processes), started again here, at once, with it preloaded: heaptrack takes itself out
+    // of LD_PRELOAD for the processes this one starts.
+    #[cfg(all(feature = "dev-harness", target_os = "linux"))]
+    heaptrack_self();
     // Before anything loads conpty.dll (portable-pty, by bare name).
     let dll_search = harden_dll_search();
     let launch_args = match Args::parse_line(std::env::args_os()) {
