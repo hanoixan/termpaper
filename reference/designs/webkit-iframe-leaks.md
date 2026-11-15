@@ -1,4 +1,4 @@
-# WebKit: removed iframes and elements kept alive (three patterns)
+# WebKit: removed iframes and elements kept alive (four patterns)
 
 Write-ups for WebKit bug reports (bugs.webkit.org), from the soak's leak hunt of 2026-11-14
 (reference/designs/soak-test.md, "The WebKit leak hunt"). Both are shown outside Termpaper with
@@ -68,7 +68,9 @@ In a page whose view is hidden (`document.visibilityState` hidden: a window behi
 CSS transition that starts is kept, with its `KeyframeEffect` and the element it moves (and that element's
 subtree), after the element is removed, until the page is shown again. `scripts/repro/transition-churn.html`
 (a block of 40 divs, each with `transition: background 0.1s, opacity 0.15s`, a class change starting both,
-the block removed 70 ms later, again and again) in the bare WKWebView, counted after 120 s:
+the block removed 70 ms later, again and again) in the bare WKWebView, counted after 120 s (the first rows without a
+collection first; the last three just after one, `_garbageCollectJavaScriptObjectsForTesting`, as `iframe-churn.swift`
+now does every 10 s):
 
 | how | blocks made | CSSTransition | HTMLDivElement |
 |---|---|---|---|
@@ -77,6 +79,9 @@ the block removed 70 ms later, again and again) in the bare WKWebView, counted a
 | view hidden, `getAnimations({subtree: true})` cancelled before removal | 43 | 3,520 | 1,768 |
 | view shown (`VISIBLE=1`) | 1,155 | 80 | 1,271 (the live ones) |
 | view hidden, transitions styled off while hidden (`?still=hidden`) | 43 | 0 | 369 |
+| view hidden, collected | 43 | 3,600 | 1,802 |
+| view shown, collected | 1,156 | 80 | 328 |
+| view hidden, styled off while hidden, collected | 43 | 0 | 82 |
 
 `leaks --traceTree` on a kept CSSTransition: referenced from the HTMLDocument (its timeline's list). Cancelling
 does not let it go; only the page's next rendering update would.
@@ -86,6 +91,34 @@ does not let it go; only the page's next rendering update would.
 **Termpaper's workaround:** while its page is hidden, nothing in a window transitions or animates (html.tp-still,
 `src/still-when-hidden.ts`). The soak's tab control on the Mac then kept no transition (730 divs, the live
 ones; 6,649 divs and 892 transitions before).
+
+## 4. Every node `textContent` or `innerHTML` replaces is kept, up to 100,000
+
+**Component:** DOM.
+
+An element's text set with `textContent`, or its children with `innerHTML`, makes new nodes; the old ones are
+kept, shown page or hidden, on a list the document holds (`leaks --traceTree` on a kept Text node: a vector at the
+HTMLDocument, the same one in Termpaper's soak), until it holds 100,000 nodes. `scripts/repro/text-churn.html`
+(`?what=text`: a span's `textContent` replaced 465 times a second) in the bare WKWebView, shown, collected before
+each count:
+
+| seconds | replacements | WebCore::Text |
+|---|---|---|
+| 60 | 27,880 | 32,062 |
+| 120 | 55,490 | 62,455 |
+| 200 | 92,400 | 100,008 |
+| 300 | 138,590 | 100,008 |
+| 380 | 175,510 | 100,008 |
+
+With `?what=svg` (an icon's SVG, two paths, set again with `innerHTML`) its SVG elements are kept the same way
+(24,391 `SVGSVGElement`s after 27,930 in 60 s). So it is bounded, at about 10 MB of Text nodes, more for elements.
+
+**Expected:** a replaced node no script refers to is freed.
+
+**Termpaper's workaround:** text that changes often is set in place, its one Text node's `data` changed
+(`src/set-text.ts`: the tabs' titles and activity glyphs, the panes' titles and change times, the input progress),
+and the tab's bell icon is made once and hidden while quiet. Before, the soak's one-tab window on the Mac kept 6,400
+more Text nodes and 320 more SVG paths every 20 minutes.
 
 ## Termpaper's own part
 
