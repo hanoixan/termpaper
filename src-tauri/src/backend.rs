@@ -188,6 +188,99 @@ fn wsl() -> bool {
 #[cfg(target_os = "linux")]
 const NO_DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
 
+/// WebKit's memory-pressure settings for Termpaper's web processes (through the vendored wry's patch 1,
+/// vendor/wry/PATCHES.md): a web process whose footprint is over `conservative` of `limit` lets go of its
+/// caches, and over `strict` collects its JS heap, drops its compiled code and returns malloc's free memory
+/// to the system (malloc_trim), checked every `poll` seconds while it stays over (WTF's
+/// MemoryPressureHandler); none is ever killed. WebKit's own defaults (3 GB, 0.33 and 0.5, 30 s) wait until
+/// a process is past 1 GB. In the soaks a window's page grew 100 to 130 MB an hour after its stills, most
+/// of it free memory glibc and libpas held (reference/designs/soak-test.md, the native heap hunt): a
+/// window idles at 120 to 250 MB, so caches go past 256 MB and the rest past 384.
+/// `TERMPAPER_WEBKIT_MEMORY_PRESSURE`: `off` for WebKit's defaults, or `<limit MB>,<conservative>,<strict>,<poll s>`.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MemoryPressure {
+    pub limit_mb: u32,
+    pub conservative: f64,
+    pub strict: f64,
+    pub poll_seconds: f64,
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub const MEMORY_PRESSURE: MemoryPressure = MemoryPressure {
+    limit_mb: 1024,
+    conservative: 0.25,
+    strict: 0.375,
+    poll_seconds: 10.0,
+};
+
+/// The settings from `TERMPAPER_WEBKIT_MEMORY_PRESSURE` (None: off), Termpaper's when it is unset, and Err
+/// with why for a value that is neither.
+#[cfg(any(target_os = "linux", test))]
+pub fn memory_pressure(value: Option<&str>) -> Result<Option<MemoryPressure>, String> {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(Some(MEMORY_PRESSURE));
+    };
+    if value.eq_ignore_ascii_case("off") {
+        return Ok(None);
+    }
+    let parts: Vec<&str> = value.split(',').map(str::trim).collect();
+    let bad = || {
+        format!("{value:?}: off, or <limit MB>,<conservative>,<strict>,<poll s> (as 1024,0.25,0.375,10)")
+    };
+    let [limit, conservative, strict, poll] = parts[..] else {
+        return Err(bad());
+    };
+    let p = MemoryPressure {
+        limit_mb: limit.parse().map_err(|_| bad())?,
+        conservative: conservative.parse().map_err(|_| bad())?,
+        strict: strict.parse().map_err(|_| bad())?,
+        poll_seconds: poll.parse().map_err(|_| bad())?,
+    };
+    // WebKit's own bounds: thresholds in (0, 1), conservative under strict, a limit and a poll.
+    let fraction = |f: f64| f > 0.0 && f < 1.0;
+    if p.limit_mb == 0
+        || !fraction(p.conservative)
+        || !fraction(p.strict)
+        || p.conservative >= p.strict
+        || p.poll_seconds.is_nan()
+        || p.poll_seconds <= 0.0
+    {
+        return Err(bad());
+    }
+    Ok(Some(p))
+}
+
+/// Gives wry WebKit's memory-pressure settings for the web contexts it makes, before any webview is made.
+#[cfg(target_os = "linux")]
+pub fn set_memory_pressure() {
+    let value = std::env::var("TERMPAPER_WEBKIT_MEMORY_PRESSURE").ok();
+    let chosen = match memory_pressure(value.as_deref()) {
+        Ok(p) => p,
+        Err(why) => {
+            crate::applog::log(&format!("TERMPAPER_WEBKIT_MEMORY_PRESSURE ignored: {why}"));
+            Some(MEMORY_PRESSURE)
+        }
+    };
+    crate::applog::log(&match chosen {
+        Some(p) => format!(
+            "WebKit memory pressure: {} MB, caches let go over {:.0} MB, all over {:.0} MB, every {} s",
+            p.limit_mb,
+            p.limit_mb as f64 * p.conservative,
+            p.limit_mb as f64 * p.strict,
+            p.poll_seconds
+        ),
+        None => "WebKit memory pressure: WebKit's defaults".to_string(),
+    });
+    wry::set_web_process_memory_pressure(chosen.map(|p| wry::MemoryPressure {
+        memory_limit_mb: p.limit_mb,
+        conservative_threshold: p.conservative,
+        strict_threshold: p.strict,
+        kill_threshold: 0.0,
+        poll_interval_seconds: p.poll_seconds,
+    }));
+}
+
 /// GTK started here, on the main thread, before tao's event loop asks for it (where a failure is a
 /// panic; a GTK started here is the one tao gets). When X11 was chosen (`prepare`) and GTK cannot start
 /// on it, Wayland is tried, and the log says so. Err with why when GTK starts on nothing, for the
@@ -245,6 +338,33 @@ fn xlib_threads() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_pressure_is_termpapers_unless_set_off_or_to_four_values() {
+        assert_eq!(memory_pressure(None), Ok(Some(MEMORY_PRESSURE)));
+        assert_eq!(memory_pressure(Some(" ")), Ok(Some(MEMORY_PRESSURE)));
+        assert_eq!(memory_pressure(Some("OFF")), Ok(None));
+        assert_eq!(
+            memory_pressure(Some("2048, 0.3,0.5 ,30")),
+            Ok(Some(MemoryPressure {
+                limit_mb: 2048,
+                conservative: 0.3,
+                strict: 0.5,
+                poll_seconds: 30.0
+            }))
+        );
+        for bad in [
+            "1024",
+            "1024,0.5,0.4,10",
+            "0,0.2,0.4,10",
+            "1024,0.2,1,10",
+            "1024,0.2,0.4,0",
+            "a,b,c,d",
+            "1,0.1,0.2,NaN",
+        ] {
+            assert!(memory_pressure(Some(bad)).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn x11_under_wslg_only_and_never_over_the_users_choice() {

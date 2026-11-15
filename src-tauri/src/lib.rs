@@ -1635,6 +1635,7 @@ pub fn run() {
         // Its display backend first (X11 under WSLg: `backend`), then its bus.
         #[allow(unused_mut)]
         let mut backend_set = backend::prepare();
+        backend::set_memory_pressure();
         // Dev harness only: heaptrack in its launch mode (LD_PRELOAD, no ptrace) in the processes this
         // Termpaper starts from here on (its web and network processes), each writing its raw trace to
         // <dir>/heaptrack.<pid>; kept from the panes. A leak hunt's (scripts/repro/heaptrack-hunt.sh).

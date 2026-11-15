@@ -21,6 +21,43 @@ use webkit2gtk::{
   URISchemeResponseExt, WebContext, WebContextExt as Webkit2gtkContextExt, WebView, WebViewExt,
 };
 
+/// Termpaper patch 1 (vendor/wry/PATCHES.md): WebKit's memory-pressure settings for the web processes of every
+/// context made from here on (`webkit_memory_pressure_settings`, the context's construct-only
+/// `memory-pressure-settings`). Thresholds are fractions of `memory_limit_mb`; a `kill_threshold` of 0 never
+/// kills. `None` leaves WebKit's defaults.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MemoryPressure {
+  pub memory_limit_mb: u32,
+  pub conservative_threshold: f64,
+  pub strict_threshold: f64,
+  pub kill_threshold: f64,
+  pub poll_interval_seconds: f64,
+}
+
+static MEMORY_PRESSURE: std::sync::Mutex<Option<MemoryPressure>> = std::sync::Mutex::new(None);
+
+/// Sets (or, with `None`, clears) the memory-pressure settings later contexts' web processes get.
+pub fn set_web_process_memory_pressure(settings: Option<MemoryPressure>) {
+  *MEMORY_PRESSURE.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+}
+
+fn with_memory_pressure(
+  builder: webkit2gtk::WebContextBuilder,
+) -> webkit2gtk::WebContextBuilder {
+  let Some(p) = *MEMORY_PRESSURE.lock().unwrap_or_else(|e| e.into_inner()) else {
+    return builder;
+  };
+  let mut settings = webkit2gtk::MemoryPressureSettings::new();
+  settings.set_memory_limit(p.memory_limit_mb);
+  // WebKit checks conservative < strict < kill (kill 0: off) as each is set: strict first, so a conservative
+  // above WebKit's default strict is not refused.
+  settings.set_strict_threshold(p.strict_threshold);
+  settings.set_conservative_threshold(p.conservative_threshold);
+  settings.set_kill_threshold(p.kill_threshold);
+  settings.set_poll_interval(p.poll_interval_seconds);
+  builder.memory_pressure_settings(&settings)
+}
+
 #[derive(Debug)]
 pub struct WebContextImpl {
   context: WebContext,
@@ -31,7 +68,7 @@ pub struct WebContextImpl {
 impl WebContextImpl {
   pub fn new(data_directory: Option<&Path>) -> Self {
     use webkit2gtk::{CookieManagerExt, WebsiteDataManager, WebsiteDataManagerExt};
-    let mut context_builder = WebContext::builder();
+    let mut context_builder = with_memory_pressure(WebContext::builder());
     if let Some(data_directory) = data_directory {
       let data_manager = WebsiteDataManager::builder()
         // TODO: Consider taking a cache_directory so this can be in XDG_CACHE_HOME.
@@ -52,7 +89,9 @@ impl WebContextImpl {
   }
 
   pub fn new_ephemeral() -> Self {
-    let context = WebContext::new_ephemeral();
+    let context = with_memory_pressure(WebContext::builder())
+      .website_data_manager(&webkit2gtk::WebsiteDataManager::new_ephemeral())
+      .build();
 
     Self::create_context(context)
   }

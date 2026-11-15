@@ -374,6 +374,9 @@ pub use raw_window_handle;
 use raw_window_handle::HasWindowHandle;
 #[cfg(gtk)]
 use webkitgtk::*;
+/// Termpaper patch 1 (vendor/wry/PATCHES.md): WebKit's memory-pressure settings for the web processes.
+#[cfg(gtk)]
+pub use webkitgtk::{MemoryPressure, set_web_process_memory_pressure};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2::rc::Retained;

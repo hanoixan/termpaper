@@ -53,6 +53,8 @@ use webkit2gtk_sys::{
 use x11_dl::xlib::*;
 
 pub use web_context::WebContextImpl;
+// Termpaper patch 1 (vendor/wry/PATCHES.md).
+pub use web_context::{MemoryPressure, set_web_process_memory_pressure};
 
 use crate::{
   Error, NewWindowFeatures, NewWindowOpener, NewWindowResponse, PageLoadEvent, PermissionKind,

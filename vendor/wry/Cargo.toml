@@ -420,9 +420,16 @@ features = [
 default-features = false
 
 [lints.rust.unexpected_cfgs]
-level = "warn"
+# Termpaper patch 2 (vendor/wry/PATCHES.md): "warn" upstream.
+level = "allow"
 priority = 0
 check-cfg = [
     "cfg(linux)",
     "cfg(gtk)",
 ]
+
+# Termpaper patch 2 (vendor/wry/PATCHES.md): upstream's warnings quiet, as a registry crate's are, now that
+# it builds as a path dependency.
+[lints.rust.deprecated]
+level = "allow"
+priority = 0
