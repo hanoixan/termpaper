@@ -171,6 +171,21 @@ pub fn prepare() -> Vec<String> {
         crate::applog::log("WebKit: the DMA-BUF renderer off under WSLg");
         set.push(NO_DMABUF.to_string());
     }
+    // Two glibc malloc arenas for Termpaper and the processes it starts (WebKit's web and network
+    // processes; kept from the panes), not one a thread up to 8 a core: on WSL a web process had 24 to 41,
+    // and what glibc held in them grew from 82-103 MB to 162-164 MB in 111 minutes of the soak while what
+    // was in use stayed at 37 to 76 MB (malloc_info through gdb): 90 to 120 MB of it free. WebKit's own
+    // allocator takes most of a page's memory; glibc's is Mesa's, GLib's and the fonts'. The user's own
+    // setting stands.
+    if var(ARENAS).is_none() {
+        std::env::set_var(ARENAS, "2");
+        set.push(ARENAS.to_string());
+        // And this process's own (glibc read the variable as it started): GTK's and GLib's threads.
+        #[cfg(target_env = "gnu")]
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, 2);
+        }
+    }
     // (Not GStreamer's GL sink turned off under WSLg, as 2bd2b37 did: without it WebKit's video sink
     // waits on the main thread for each frame while the main thread waits on the pipeline's lock, and a
     // window's page hung for good, three times in the soaks of 2026-11-13; hang-stacks.txt of 02:54Z.)
@@ -183,6 +198,10 @@ fn wsl() -> bool {
     std::env::var("WSL_DISTRO_NAME").is_ok_and(|d| !d.is_empty())
         || std::path::Path::new("/mnt/wslg").is_dir()
 }
+
+/// glibc's limit on its malloc arenas.
+#[cfg(target_os = "linux")]
+const ARENAS: &str = "MALLOC_ARENA_MAX";
 
 /// WebKitGTK's switch for its DMA-BUF renderer (its pages' frames shared with the UI process).
 #[cfg(target_os = "linux")]
