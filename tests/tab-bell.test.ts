@@ -18,7 +18,8 @@ type Bell = { callbacks: { onLeafBell(leaf: ViewLeaf): void } };
 
 const bells = () => Array.from(document.querySelectorAll<HTMLElement>('.tab-bell'));
 const ring = (tabs: TabManager, tabId: string) => (tabs.treeOf(tabId) as unknown as Bell).callbacks.onLeafBell(made[0]);
-const shown = (bell: HTMLElement) => bell.querySelector('svg') !== null;
+// Shown: its icon there and not hidden (the icon is made once, and hidden while quiet).
+const shown = (bell: HTMLElement) => bell.querySelector('svg') !== null && !bell.classList.contains('tab-bell-quiet');
 
 describe("a tab's bell", () => {
   let tabs: TabManager;

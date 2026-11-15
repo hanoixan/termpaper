@@ -20,6 +20,7 @@
  * holds its input while a resize is on its way to ConPTY (see split-view).
  */
 import { invoke } from './invoke';
+import { setText } from './set-text';
 import { nth } from './bounds';
 import { log, warnWith } from './log';
 
@@ -203,7 +204,7 @@ export class InputStrip {
       this.container.appendChild(this.el);
     }
     this.el.classList.toggle('input-progress-error', error);
-    this.el.textContent = text;
+    setText(this.el, text);
   }
 
   hide(): void {

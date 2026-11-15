@@ -1,4 +1,5 @@
 import { newWindowOptions } from './window-options';
+import { setText } from './set-text';
 import { invoke } from './invoke';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { emit, listen } from '@tauri-apps/api/event';
@@ -70,13 +71,15 @@ function createTabElement(tabId: string, shellName: string, actions: TabElementA
   activityEl.className = 'tab-activity';
   activityEl.textContent = ' ';
 
-  // Blank, and its icon (BELL_ICON) while it rings, until its fade ends.
+  // Its icon (BELL_ICON), hidden (tab-bell-quiet) but while it rings, until its fade ends. Made once: WebKit
+  // keeps every node an innerHTML or textContent replaces (set-text.ts), so the icon is shown and hidden, not
+  // made again at each ring.
   const bellEl = document.createElement('span');
-  bellEl.className = 'tab-bell';
-  bellEl.textContent = ' ';
+  bellEl.className = 'tab-bell tab-bell-quiet';
+  bellEl.innerHTML = BELL_ICON;
   bellEl.addEventListener('animationend', () => {
     bellEl.classList.remove('tab-bell-fade');
-    bellEl.textContent = ' ';
+    bellEl.classList.add('tab-bell-quiet');
     bellEl.removeAttribute('role');
     bellEl.removeAttribute('aria-label');
   });
@@ -444,7 +447,7 @@ export class TabManager {
       onLeafBell: (_leaf) => {
         const tab = this.tabs.get(tabId);
         if (!tab) return;
-        tab.bellEl.innerHTML = BELL_ICON;
+        tab.bellEl.classList.remove('tab-bell-quiet');
         // Its name for assistive technology, while it rings (the icon itself is aria-hidden).
         tab.bellEl.setAttribute('role', 'img');
         tab.bellEl.setAttribute('aria-label', 'Bell');
@@ -879,8 +882,8 @@ export class TabManager {
     if (!leaf) return;
 
     const raw = tabLabel({ shell: tab.shellName, cwd: leaf.cwd, tabTitle: leaf.tabTitle, windowTitle: leaf.windowTitle });
-    tab.tabLabel.textContent = this.truncateTabTitle(raw);
-    tab.tabShellLabel.textContent = tab.shellName;
+    setText(tab.tabLabel, this.truncateTabTitle(raw));
+    setText(tab.tabShellLabel, tab.shellName);
   }
 
   switchTab(tabId: string): void {
@@ -981,7 +984,7 @@ export class TabManager {
   /** A tab's glyph (activity-glyph.ts), in the chrome's colours. */
   private showTabGlyph(tab: TabSession, glyph: Glyph): void {
     tab.glyph = glyph;
-    tab.activityEl.textContent = String.fromCodePoint(glyph.code);
+    setText(tab.activityEl, String.fromCodePoint(glyph.code));
     tab.activityEl.style.color = chromeGlyphColours()[glyph.colour];
   }
 

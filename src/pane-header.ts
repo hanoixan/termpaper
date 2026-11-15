@@ -6,6 +6,7 @@
  */
 
 import { paneHeaderMetrics } from './layout';
+import { setText } from './set-text';
 import { shiftFor } from './text-centre';
 import type { Settings } from './settings';
 
@@ -74,7 +75,7 @@ export function formatChangeTime(then: Date, now: Date): string {
 
 function drawTime(header: PaneHeader): void {
   const text = formatChangeTime(new Date(header.changedAt), new Date());
-  if (header.time.textContent !== text) header.time.textContent = text;
+  setText(header.time, text);
 }
 
 /** Each bar's time drawn again; bars gone with their panes are let go. */
@@ -110,6 +111,6 @@ export function applyPaneHeaderSettings(header: PaneHeader, settings: Settings):
 }
 
 export function setPaneHeaderTitle(header: PaneHeader, title: string): void {
-  header.title.textContent = title;
+  setText(header.title, title);
   header.el.title = title;
 }
