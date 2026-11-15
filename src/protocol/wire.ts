@@ -102,29 +102,43 @@ const GUNZIP_SLICE = 16 * 1024;
 
 /** Gunzip `bytes`, streaming, and reject once the output passes `limit` bytes: the limits of RFC 3.5
  * are on decompressed bytes, so a small gzip bomb must never be inflated whole (RFC 11). The input is
- * pulled in slices, one only when the inflater asks for more, because a transform may inflate a whole
- * input chunk before its reader sees anything; the output goes into one buffer, grown up to the cap. */
+ * written in slices, one only when the inflater has room for it, because a transform may inflate a whole
+ * input chunk before its reader sees anything; the output goes into one buffer, grown up to the cap.
+ * Written and read by hand, not piped: WebKit kept every stream piped through a DecompressionStream and
+ * read to its end, with its pipe's state and its source (reference/designs/webkit-iframe-leaks.md,
+ * pattern 5: 8,897 pipes and 128 MB kept after 8,462 runs in a bare WKWebView; by hand, none). */
 export async function gunzip(bytes: Uint8Array, limit: number): Promise<Uint8Array> {
-  let at = 0;
-  const input = new ReadableStream<BufferSource>({
-    pull(controller) {
-      if (at >= bytes.length) {
-        controller.close();
-        return;
-      }
-      controller.enqueue(bytes.slice(at, at + GUNZIP_SLICE));
-      at += GUNZIP_SLICE;
-    },
-  }, { highWaterMark: 0 });
-  const reader = input.pipeThrough(new DecompressionStream('gzip')).getReader();
-  let out = new Uint8Array(Math.min(limit, Math.max(64 * 1024, bytes.length * 4)));
+  const inflater = new DecompressionStream('gzip');
+  const writer = inflater.writable.getWriter();
+  const reader = inflater.readable.getReader();
+  let stop = false;
+  const feeding = (async () => {
+    for (let at = 0; at < bytes.length && !stop; at += GUNZIP_SLICE) {
+      await writer.ready;
+      if (stop) return;
+      // A failed write fails the reader too, which says why.
+      writer.write(bytes.slice(at, at + GUNZIP_SLICE)).catch(() => {});
+    }
+    if (!stop) await writer.close();
+  })().catch(() => {});
+  try {
+    return await inflate(reader, limit, bytes.length);
+  } finally {
+    stop = true;
+    // Ended or failed: both sides let go (a failure to cancel or abort changes nothing).
+    reader.cancel().catch(() => {});
+    writer.abort().catch(() => {});
+    await feeding;
+  }
+}
+
+async function inflate(reader: ReadableStreamDefaultReader<Uint8Array>, limit: number, inputLength: number): Promise<Uint8Array> {
+  let out = new Uint8Array(Math.min(limit, Math.max(64 * 1024, inputLength * 4)));
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     if (total + value.length > limit) {
-      // The stream is dropped either way: a failure to cancel it changes nothing.
-      reader.cancel().catch(() => {});
       throw new TooLargeError(`decompressed payload too large (over ${limit} bytes)`);
     }
     if (total + value.length > out.length) {
