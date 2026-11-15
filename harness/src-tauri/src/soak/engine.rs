@@ -1664,6 +1664,30 @@ impl Soak {
         }
     }
 
+    /// A leak hunt's (TERMPAPER_SOAK_JS_HEAP set): each loop's window's JS heap counted by class after the
+    /// trim (Termpaper's window.jsHeap, the Mac's), an event of log.jsonl each (`soak.jsHeap`).
+    fn js_heaps(&self) {
+        if std::env::var_os("TERMPAPER_SOAK_JS_HEAP").is_none() {
+            return;
+        }
+        self.set_phase("sampling: JS heaps");
+        let windows: Vec<String> = lock(&self.loops).iter().map(|l| l.window.clone()).collect();
+        for window in windows {
+            let heap = self.call(
+                "window.jsHeap",
+                json!({ "window": window }),
+                Duration::from_secs(240),
+            );
+            self.event(
+                "soak.jsHeap",
+                match heap {
+                    Ok(heap) => json!({ "window": window, "heap": heap }),
+                    Err(e) => json!({ "window": window, "error": e.to_string() }),
+                },
+            );
+        }
+    }
+
     fn take_sample(&self, kind: &str, quiet: bool) -> Option<Sample> {
         let pid = if kind == "crash" {
             self.last_pid()?
@@ -1709,6 +1733,7 @@ impl Soak {
                 // memory read is what the page keeps, not what the engine kept to be quick; the settle
                 // below gives it the time.
                 self.trim_memory();
+                self.js_heaps();
                 self.set_phase("sampling: idle");
                 if kind != "final" && self.sleep(settle) {
                     parked = false;
