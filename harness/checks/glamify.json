@@ -1,0 +1,244 @@
+{
+  "name": "glamify",
+  "title": "glamify in a WSL pane",
+  "description": "examples/glamify.py runs bash in WSL inside a Termpaper pane; the harness types commands whose output has shapes (a table, a commit graph, a diagram, a full-screen top) and captures the window after each, to see them upgraded in place.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "glamify starts bash in WSL",
+      "text": "Content is allowed without asking, the default shell opens, and glamify runs WSL's bash in it.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "settings.set",
+          "params": {
+            "key": "alwaysAllowContent",
+            "value": true
+          },
+          "expect": "true"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "wsl.exe -e bash -c 'cd /mnt/d/Projects/GitHub/Termpaper && GLAMIFY_LOG=/mnt/d/Projects/GitHub/Termpaper/tmp/glamify-harness.log PYTHONPATH=clients/python/src exec python3 examples/glamify.py -- bash --norc'"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 4000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "PS1='\\w\\$ '"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1000
+          }
+        }
+      ],
+      "verify": "A bash prompt in the pane.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "ls",
+      "title": "ls -la becomes a table",
+      "text": "ls -la becomes a table.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "ls -la --color=always examples | head -14"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        }
+      ],
+      "verify": "The listing is drawn as a table: a card, zebra rows, size bars, coloured dots.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "graph",
+      "title": "git log --graph becomes a graph",
+      "text": "git log --graph becomes a graph.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "clear; git --no-pager log --graph --oneline --decorate -14"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        }
+      ],
+      "verify": "Lanes as smooth coloured lines, commit dots, hashes and refs as pills.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "diagram",
+      "title": "A box diagram",
+      "text": "A box diagram.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "clear; cat examples/glamify_lib/samples/diagram.txt; df -h | head -6"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2500
+          }
+        }
+      ],
+      "verify": "Boxes as cards with arrows between them; df as a table with gauges.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "top",
+      "title": "top becomes a live dashboard",
+      "text": "top becomes a live dashboard.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "top -d 1"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1300
+          }
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1300
+          }
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1300
+          }
+        },
+        {
+          "method": "harness.shot"
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1300
+          }
+        }
+      ],
+      "verify": "Stats chips with trend lines over top's header, its process table as a table.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "quit",
+      "title": "top quits, glamify exits",
+      "text": "top quits, glamify exits.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "pane.send",
+          "params": {
+            "text": "q"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 1500
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "exit"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        }
+      ],
+      "verify": "Back at the PowerShell prompt.",
+      "shots": {
+        "windows": "main"
+      }
+    }
+  ]
+}

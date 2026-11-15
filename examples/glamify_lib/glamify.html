@@ -1,0 +1,552 @@
+<script>
+// glamify's views (examples/glamify.py, glamify_lib/shapes.py). CONFIG.regions holds shapes found on the
+// terminal's screen, each a rectangle of cells and a model; this page draws a modern view of each into
+// its rectangle of the canvas, which the terminal maps onto the very cells the shape's text is in (with
+// the text's glyphs hidden: nf). A live page (the alternate screen) hears 'model' with new models and
+// eases to them; numbers that change grow a trend line of their own. Everything is drawn by code.
+(() => {
+  const C = window.CONFIG;
+  const S = C.dpr * C.scale;
+  const CW = C.cw * S, CH = C.ch * S;
+  const FONT = 'system-ui, "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+  const MONO = 'ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace';
+  const FS = Math.max(6, CH * 0.64);
+  const INK = '#e8ecf4', MUTED = '#8f9bb3', CARD = 'rgba(22,26,38,0.94)', CARD2 = 'rgba(32,38,56,0.94)';
+  const LINE = 'rgba(140,160,210,0.22)';
+  const ACCENTS = ['#7aa2ff', '#5fd4c4', '#f4b860', '#ef7b9a', '#b98cff', '#7ed67e', '#f28c5a', '#64c8ff'];
+  const BASE = ['#3b4252', '#f0727c', '#8fd18c', '#f2cd6b', '#7aa2ff', '#c792ea', '#6ad7e4', '#e5e9f0',
+    '#5c677d', '#ff8f97', '#a8e6a1', '#ffe08a', '#9dbbff', '#dcb0ff', '#8ff0f9', '#ffffff'];
+  function palette(i) {
+    if (i < 16) return BASE[i];
+    if (i < 232) {
+      const n = i - 16, v = (x) => (x ? 55 + x * 40 : 0);
+      return `rgb(${v(Math.floor(n / 36))},${v(Math.floor(n / 6) % 6)},${v(n % 6)})`;
+    }
+    const g = 8 + (i - 232) * 10;
+    return `rgb(${g},${g},${g})`;
+  }
+  function colour(c, fallback) {
+    if (!c) return fallback || INK;
+    if (c & 0x1000000) return '#' + (c & 0xffffff).toString(16).padStart(6, '0');
+    return palette(c - 1);
+  }
+  const ease = (t) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const hash = (s) => { let h = 2166136261; for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; };
+  const accent = (s) => ACCENTS[hash(String(s)) % ACCENTS.length];
+
+  let ctx = null;
+  let regions = C.regions;
+  const born = performance.now();
+  let changed = born;
+  const prev = new Map();     // region id -> model before the last update, for easing
+  const history = new Map();  // number key -> recent values
+
+  function rr(x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function text(s, x, y, maxW, opts = {}) {
+    ctx.font = `${opts.weight || 400} ${opts.size || FS}px ${opts.mono ? MONO : FONT}`;
+    ctx.fillStyle = opts.color || INK;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = opts.align || 'left';
+    if (maxW !== undefined && ctx.measureText(s).width > maxW) {
+      while (s.length > 1 && ctx.measureText(s + '…').width > maxW) s = s.slice(0, -1);
+      s += '…';
+    }
+    ctx.fillText(s, x, y);
+    return ctx.measureText(s).width;
+  }
+  function card(x, y, w, h) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.35)';
+    ctx.shadowBlur = CH * 0.4;
+    ctx.shadowOffsetY = CH * 0.08;
+    rr(x + 1, y + 1, w - 2, h - 2, CH * 0.35);
+    const g = ctx.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, CARD2);
+    g.addColorStop(1, CARD);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.restore();
+    rr(x + 1.5, y + 1.5, w - 3, h - 3, CH * 0.35);
+    ctx.strokeStyle = LINE;
+    ctx.lineWidth = Math.max(1, S * 0.75);
+    ctx.stroke();
+  }
+  function remember(key, value) {
+    const list = history.get(key) || [];
+    if (list.length === 0 || list[list.length - 1] !== value) list.push(value);
+    if (list.length > 40) list.shift();
+    history.set(key, list);
+    return list;
+  }
+  function trend(list, x, y, w, h, stroke) {
+    if (list.length < 2) return;
+    const lo = Math.min(...list), hi = Math.max(...list), span = hi - lo || 1;
+    ctx.beginPath();
+    list.forEach((v, i) => {
+      const px = x + (i / (list.length - 1)) * w, py = y + h - ((v - lo) / span) * h;
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    });
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(1, S);
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+  function gaugeColour(f) {
+    const hue = 140 - 140 * Math.min(1, Math.max(0, f));
+    return `hsl(${hue},70%,58%)`;
+  }
+
+  // ---- tables ----------------------------------------------------------------------------------------
+  function table(g, x0, y0, t) {
+    const m = g.model, w = g.cols * CW, h = g.rows * CH;
+    card(x0, y0, w, h);
+    const pad = CW * 0.4;
+    m.rows.forEach((row, i) => {
+      const y = y0 + i * CH, mid = y + CH / 2;
+      const head = m.header && i === 0;
+      if (head) {
+        ctx.fillStyle = 'rgba(122,162,255,0.16)';
+        rr(x0 + 2, y + 2, w - 4, CH - 2, CH * 0.3);
+        ctx.fill();
+      } else if (i % 2 === (m.header ? 0 : 1)) {
+        ctx.fillStyle = 'rgba(255,255,255,0.035)';
+        ctx.fillRect(x0 + 2, y, w - 4, CH);
+      }
+      const appear = ease((t - i * 25) / 450);
+      if (!Array.isArray(row)) {  // a long row wrapped onto this one: its rest, under its last column
+        const last = m.fields[m.fields.length - 1];
+        text(row.cont, x0 + last.left * CW + pad, mid, w - last.left * CW - pad * 2, { color: MUTED, size: FS * 0.85 });
+        return;
+      }
+      m.fields.forEach((f, j) => {
+        const cell = row[j];
+        if (!cell || !cell.text) return;
+        const fx = x0 + f.left * CW + pad;
+        const fw = (j === m.fields.length - 1 ? g.cols - f.left : f.width) * CW - pad;
+        const room = fw + (j === m.fields.length - 1 ? 0 : CW * 0.9);  // a narrow cell may spill into the gap
+        if (head) {
+          text(cell.text.toUpperCase(), f.type === 'text' ? fx : fx + fw - pad, mid, room,
+            { weight: 650, size: FS * 0.82, color: '#a9c1ff', align: f.type === 'text' ? 'left' : 'right' });
+          return;
+        }
+        if (f.type === 'percent' && cell.value !== null) {
+          const frac = Math.min(1, cell.value / 100) * appear;
+          const bw = fw - pad, bh = CH * 0.32;
+          rr(fx, mid - bh / 2, bw, bh, bh / 2);
+          ctx.fillStyle = 'rgba(255,255,255,0.08)';
+          ctx.fill();
+          rr(fx, mid - bh / 2, Math.max(bh, bw * frac), bh, bh / 2);
+          ctx.fillStyle = gaugeColour(frac);
+          ctx.fill();
+          return;
+        }
+        if ((f.type === 'number' || f.type === 'size') && cell.value !== null) {
+          const frac = f.max > 0 ? Math.max(0, cell.value) / f.max : 0;
+          const bw = (fw + pad * 0.5) * frac * appear;
+          const grad = ctx.createLinearGradient(fx + fw - bw, 0, fx + fw, 0);
+          grad.addColorStop(0, 'rgba(122,162,255,0.05)');
+          grad.addColorStop(1, 'rgba(122,162,255,0.38)');
+          rr(fx + fw - bw, y + CH * 0.18, bw, CH * 0.64, CH * 0.2);
+          ctx.fillStyle = grad;
+          ctx.fill();
+          text(cell.text, fx + fw - pad * 0.3, mid, room, { mono: true, size: FS * 0.92, align: 'right' });
+          return;
+        }
+        if (f.type === 'clock' || f.type === 'number' || f.type === 'size') {
+          text(cell.text, fx + fw - pad * 0.3, mid, room, { mono: true, size: FS * 0.92, align: 'right', color: MUTED });
+          return;
+        }
+        let tx = fx;
+        if (j === m.fields.length - 1 || cell.fg) {
+          // A coloured or last column: a dot of its colour first, as a file manager's icon.
+          const r = CH * 0.16, col = colour(cell.fg, accent(f.left));
+          ctx.fillStyle = col;
+          rr(tx, mid - r * 1.2, r * 2.6, r * 2.4, r * 0.6);
+          ctx.fill();
+          tx += r * 3.6;
+        }
+        text(cell.text, tx, mid, room - (tx - fx), { color: colour(cell.fg), weight: cell.at & 1 ? 650 : 400 });
+      });
+    });
+  }
+
+  // ---- trees -----------------------------------------------------------------------------------------
+  function tree(g, x0, y0, t) {
+    const m = g.model, w = g.cols * CW, h = g.rows * CH;
+    card(x0, y0, w, h);
+    const indent = CW * 4, off = m.root !== null ? 1 : 0, base = x0 + CW * 1.2;
+    if (off) {
+      folder(base, y0 + CH / 2, '#f4b860');
+      text(m.root, base + CH * 0.9, y0 + CH / 2, w - CH * 1.5, { weight: 650 });
+    }
+    m.items.forEach((item, i) => {
+      const y = y0 + (i + off) * CH + CH / 2, x = base + (item.depth + 1) * indent - indent * 0.4;
+      const appear = ease((t - i * 30) / 400);
+      ctx.globalAlpha = appear;
+      ctx.strokeStyle = LINE.replace('0.22', '0.6');
+      ctx.lineWidth = Math.max(1, S * 1.2);
+      ctx.beginPath();
+      const px = x - indent * 0.75;
+      let above = i - 1;
+      while (above >= 0 && m.items[above].depth > item.depth) above--;
+      const fromY = above >= 0 ? y0 + (above + off) * CH + CH * 0.85 : y0 + (off ? CH * 0.85 : 0);
+      ctx.moveTo(px, fromY);
+      ctx.lineTo(px, y - CH * 0.25);
+      ctx.quadraticCurveTo(px, y, px + CH * 0.25, y);
+      ctx.lineTo(x - CH * 0.15, y);
+      ctx.stroke();
+      const next = m.items[i + 1];
+      const isDir = next && next.depth > item.depth;
+      if (isDir) folder(x + CH * 0.1, y, colour(item.fg, '#7aa2ff'));
+      else file(x + CH * 0.1, y, colour(item.fg, accent(item.name.split('.').pop())));
+      text(item.name, x + CH * 0.95, y, w - (x - x0) - CH, { color: colour(item.fg), weight: isDir ? 600 : 400 });
+      ctx.globalAlpha = 1;
+    });
+  }
+  function folder(x, y, col) {
+    const s = CH * 0.32;
+    ctx.fillStyle = col;
+    rr(x, y - s * 0.9, s * 1.1, s * 0.6, s * 0.15);
+    ctx.fill();
+    rr(x, y - s * 0.6, s * 2.2, s * 1.5, s * 0.25);
+    ctx.fill();
+  }
+  function file(x, y, col) {
+    const s = CH * 0.32;
+    ctx.fillStyle = col;
+    rr(x + s * 0.3, y - s, s * 1.5, s * 2, s * 0.3);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(x + s * 0.6, y - s * 0.3, s * 0.9, Math.max(1, s * 0.15));
+    ctx.fillRect(x + s * 0.6, y + s * 0.15, s * 0.9, Math.max(1, s * 0.15));
+  }
+
+  // ---- commit graphs ---------------------------------------------------------------------------------
+  function graph(g, x0, y0, t) {
+    const m = g.model, w = g.cols * CW, h = g.rows * CH;
+    card(x0, y0, w, h);
+    const lanesW = Math.max(...m.rows.map((r) => r.lanes.length));
+    m.rows.forEach((row, i) => {
+      const y = y0 + i * CH;
+      ctx.lineWidth = Math.max(1.5, S * 2);
+      ctx.lineCap = 'round';
+      [...row.lanes].forEach((ch, c) => {
+        const cx = x0 + (c + 0.5) * CW + CW, col = ACCENTS[Math.floor(c / 2) % ACCENTS.length];
+        ctx.strokeStyle = col;
+        ctx.beginPath();
+        if (ch === '|' || ch === '*') { ctx.moveTo(cx, y); ctx.lineTo(cx, y + CH); }
+        else if (ch === '/') { ctx.moveTo(cx - CW, y + CH); ctx.bezierCurveTo(cx - CW, y + CH * 0.5, cx + CW, y + CH * 0.5, cx + CW, y); }
+        else if (ch === '\\') { ctx.moveTo(cx - CW, y); ctx.bezierCurveTo(cx - CW, y + CH * 0.5, cx + CW, y + CH * 0.5, cx + CW, y + CH); }
+        else if (ch === '_') { ctx.moveTo(cx - CW / 2, y + CH); ctx.lineTo(cx + CW / 2, y + CH); }
+        ctx.stroke();
+        if (ch === '*') {
+          const pop = ease((t - i * 40) / 350);
+          ctx.beginPath();
+          ctx.arc(cx, y + CH / 2, CH * 0.26 * pop, 0, Math.PI * 2);
+          ctx.fillStyle = '#10131c';
+          ctx.fill();
+          ctx.lineWidth = Math.max(1.5, S * 2.2);
+          ctx.stroke();
+        }
+      });
+      let x = x0 + (lanesW + 2) * CW;
+      const mid = y + CH / 2;
+      if (row.hash) {
+        ctx.font = `500 ${FS * 0.82}px ${MONO}`;
+        const hw = ctx.measureText(row.hash).width + CW;
+        rr(x, y + CH * 0.15, hw, CH * 0.7, CH * 0.3);
+        ctx.fillStyle = 'rgba(122,162,255,0.16)';
+        ctx.fill();
+        text(row.hash, x + CW / 2, mid, undefined, { mono: true, size: FS * 0.82, color: '#a9c1ff' });
+        x += hw + CW * 0.6;
+      }
+      row.refs.forEach((ref) => {
+        const col = /^HEAD/.test(ref) ? '#ef7b9a' : /^tag:/.test(ref) ? '#f4b860' : /\//.test(ref) ? '#7ed67e' : '#5fd4c4';
+        ctx.font = `650 ${FS * 0.78}px ${FONT}`;
+        const rw = ctx.measureText(ref).width + CW * 1.2;
+        rr(x, y + CH * 0.15, rw, CH * 0.7, CH * 0.35);
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.9;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        text(ref, x + CW * 0.6, mid, undefined, { weight: 650, size: FS * 0.78, color: '#10131c' });
+        x += rw + CW * 0.5;
+      });
+      if (row.text) text(row.text, x, mid, x0 + w - x - CW, { color: colour(row.fg) });
+    });
+  }
+
+  // ---- diagrams --------------------------------------------------------------------------------------
+  // Each box-drawing character joins its cell's centre to some of its edges: up, right, down, left.
+  const JOIN = {};
+  const add = (chars, u, r, d, l, heavy) => { for (const ch of chars) JOIN[ch] = [u, r, d, l, heavy]; };
+  add('─━┄┅┈┉╴╶', 0, 1, 0, 1); add('│┃┆┇┊┋╵╷', 1, 0, 1, 0);
+  add('┌┍┎┏╭╔╒╓', 0, 1, 1, 0); add('┐┑┒┓╮╗╕╖', 0, 0, 1, 1); add('└┕┖┗╰╚╘╙', 1, 1, 0, 0); add('┘┙┚┛╯╝╛╜', 1, 0, 0, 1);
+  add('├┝┞┟┠┡┢┣╞╟╠', 1, 1, 1, 0); add('┤┥┦┧┨┩┪┫╡╢╣', 1, 0, 1, 1); add('┬┭┮┯┰┱┲┳╤╥╦', 0, 1, 1, 1);
+  add('┴┵┶┷┸┹┺┻╧╨╩', 1, 1, 0, 1); add('┼┽┾┿╀╁╂╃╄╅╆╇╈╉╊╋╪╫╬', 1, 1, 1, 1); add('═', 0, 1, 0, 1); add('║', 1, 0, 1, 0);
+  const ARROW = { '▶': 0, '►': 0, '▸': 0, '▷': 0, '→': 0, '⟶': 0, '>': 0, '◀': 2, '◄': 2, '◂': 2, '◁': 2, '←': 2, '⟵': 2, '<': 2,
+    '▲': 3, '△': 3, '↑': 3, '^': 3, '▼': 1, '▽': 1, '↓': 1, 'v': 1 };
+  function diagram(g, x0, y0, t) {
+    const m = g.model, grid = m.lines.map((l) => [...l]);
+    const at = (r, c) => (grid[r] && grid[r][c]) || ' ';
+    const ascii = (r, c) => {
+      const ch = at(r, c);
+      if (ch === '-') return [0, 1, 0, 1];
+      if (ch === '|') return [1, 0, 1, 0];
+      if (ch === '+') {
+        const u = '|+'.includes(at(r - 1, c)), d = '|+'.includes(at(r + 1, c));
+        const l = '-+'.includes(at(r, c - 1)), rr2 = '-+'.includes(at(r, c + 1));
+        return [u, rr2, d, l].map(Number);
+      }
+      return null;
+    };
+    const join = (r, c) => JOIN[at(r, c)] || ascii(r, c);
+    // Boxes: a top-left corner, a run right to a top-right corner, down to the bottom: a card behind.
+    const appear = ease(t / 500);
+    for (let r = 0; r < grid.length; r++) for (let c = 0; c < (grid[r] || []).length; c++) {
+      const j = join(r, c);
+      if (!j || j[0] || !j[1] || !j[2] || j[3]) continue;
+      let c2 = c + 1;
+      while (join(r, c2) && join(r, c2)[1] && !join(r, c2)[2]) c2++;
+      const k = join(r, c2);
+      if (!k || !k[2] || k[1]) continue;
+      let r2 = r + 1;
+      while (join(r2, c) && join(r2, c)[2] && !join(r2, c)[1]) r2++;
+      if (r2 >= grid.length || r2 === r + 1 && !join(r2, c)) continue;
+      const bx = x0 + (c + 0.5) * CW, by = y0 + (r + 0.5) * CH;
+      const bw = (c2 - c) * CW, bh = (r2 - r) * CH;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.4)';
+      ctx.shadowBlur = CH * 0.5;
+      ctx.shadowOffsetY = CH * 0.1;
+      rr(bx, by, bw, bh, CH * 0.45);
+      const fill = ctx.createLinearGradient(0, by, 0, by + bh);
+      const col = accent(`${r},${c}`);
+      fill.addColorStop(0, 'rgba(40,48,72,0.96)');
+      fill.addColorStop(1, 'rgba(24,28,42,0.96)');
+      ctx.fillStyle = fill;
+      ctx.globalAlpha = appear;
+      ctx.fill();
+      ctx.restore();
+      ctx.globalAlpha = appear;
+      rr(bx, by, bw, bh, CH * 0.45);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(1.5, S * 1.8);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    // Lines that are not box edges: connectors, drawn as smooth strokes, with arrowheads.
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(169,193,255,0.85)';
+    ctx.lineWidth = Math.max(1.5, S * 1.6);
+    for (let r = 0; r < grid.length; r++) for (let c = 0; c < (grid[r] || []).length; c++) {
+      const j = join(r, c);
+      const cx = x0 + (c + 0.5) * CW, cy = y0 + (r + 0.5) * CH;
+      if (j) {
+        if (onBox(r, c)) continue;
+        ctx.beginPath();
+        if (j[0]) { ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - CH / 2); }
+        if (j[1]) { ctx.moveTo(cx, cy); ctx.lineTo(cx + CW / 2, cy); }
+        if (j[2]) { ctx.moveTo(cx, cy); ctx.lineTo(cx, cy + CH / 2); }
+        if (j[3]) { ctx.moveTo(cx, cy); ctx.lineTo(cx - CW / 2, cy); }
+        ctx.globalAlpha = appear;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else if (at(r, c) in ARROW && (join(r, c - 1) || join(r, c + 1) || join(r - 1, c) || join(r + 1, c))) {
+        const a = ARROW[at(r, c)] * Math.PI / 2, s = CH * 0.28;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(a);
+        ctx.beginPath();
+        ctx.moveTo(s, 0);
+        ctx.lineTo(-s * 0.7, -s * 0.75);
+        ctx.lineTo(-s * 0.7, s * 0.75);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(169,193,255,0.95)';
+        ctx.globalAlpha = appear;
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    // Text: each run of other characters, at its first column, in the font of today.
+    for (let r = 0; r < grid.length; r++) {
+      const row = grid[r] || [];
+      let c = 0;
+      while (c < row.length) {
+        const ch = row[c];
+        if (ch === ' ' || ch === '\0' || join(r, c) || (ch in ARROW && (join(r, c - 1) || join(r, c + 1)))) { c++; continue; }
+        let s = '', c2 = c;
+        while (c2 < row.length && !join(r, c2) && !(row[c2] === ' ' && row[c2 + 1] === ' ') &&
+          !(row[c2] in ARROW && (join(r, c2 - 1) || join(r, c2 + 1)))) { s += row[c2] === '\0' ? '' : row[c2]; c2++; }
+        s = s.trim();
+        if (s) {
+          const fg = runColour(m.runs[r], c);
+          ctx.globalAlpha = ease((t - 150) / 400);
+          text(s, x0 + c * CW, y0 + (r + 0.5) * CH, (c2 - c + 1) * CW, { color: colour(fg), weight: 500 });
+          ctx.globalAlpha = 1;
+        }
+        c = c2;
+      }
+    }
+    function onBox(r, c) {
+      // An edge of a box already drawn as a card: a corner, or a straight run between two corners.
+      const j = join(r, c);
+      if (!j) return false;
+      const corner = (rr3, cc) => { const k = join(rr3, cc); return k && ((k[1] || k[3]) && (k[0] || k[2])); };
+      if (corner(r, c)) return true;
+      if (j[1] && j[3] && !j[0] && !j[2]) {
+        let a = c, b = c;
+        while (join(r, a - 1) && join(r, a - 1)[1] && !corner(r, a - 1)) a--;
+        while (join(r, b + 1) && join(r, b + 1)[3] && !corner(r, b + 1)) b++;
+        return corner(r, a - 1) && corner(r, b + 1) && (join(r - 1, a - 1) || join(r + 1, a - 1));
+      }
+      if (j[0] && j[2] && !j[1] && !j[3]) {
+        let a = r, b = r;
+        while (join(a - 1, c) && join(a - 1, c)[2] && !corner(a - 1, c)) a--;
+        while (join(b + 1, c) && join(b + 1, c)[0] && !corner(b + 1, c)) b++;
+        return corner(a - 1, c) && corner(b + 1, c);
+      }
+      return false;
+    }
+  }
+  function runColour(runs, c) {
+    for (const run of runs || []) if (c >= run[0] && c < run[0] + run[1]) return run[2];
+    return 0;
+  }
+
+  // ---- meters, bars, sparklines, stats ------------------------------------------------------------------
+  function meter(g, x0, y0, t) {
+    const m = g.model, w = g.cols * CW, mid = y0 + CH / 2;
+    const old = prev.get(g.id);
+    const frac = lerp(old ? old.frac : 0, m.frac, ease((t - (changed - born)) / 500));
+    const bh = CH * 0.56;
+    rr(x0 + 2, mid - bh / 2, w - 4, bh, bh / 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    const fw = Math.max(bh, (w - 4) * frac);
+    const grad = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+    grad.addColorStop(0, gaugeColour(0));
+    grad.addColorStop(1, gaugeColour(frac));
+    rr(x0 + 2, mid - bh / 2, fw, bh, bh / 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    if (m.text) text(m.text, x0 + w - CW * 0.8, mid, w * 0.5, { size: FS * 0.8, weight: 650, align: 'right' });
+  }
+  function bars(g, x0, y0, t) {
+    const m = g.model, max = Math.max(...m.values);
+    m.values.forEach((v, i) => {
+      const y = y0 + i * CH, frac = (v / max) * ease((t - i * 40) / 500);
+      const bw = Math.max(CH * 0.3, g.cols * CW * frac), bh = CH * 0.64;
+      const col = colour(m.fgs[i], ACCENTS[i % ACCENTS.length]);
+      const grad = ctx.createLinearGradient(x0, 0, x0 + bw, 0);
+      grad.addColorStop(0, col);
+      grad.addColorStop(1, 'rgba(255,255,255,0.85)');
+      rr(x0, y + (CH - bh) / 2, bw, bh, bh / 2);
+      ctx.fillStyle = grad;
+      ctx.globalAlpha = 0.92;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    });
+  }
+  function spark(g, x0, y0, t) {
+    const m = g.model, w = g.cols * CW, h = CH * 0.9, top = y0 + CH * 0.05;
+    const pts = m.values.map((v, i) => [x0 + (i + 0.5) * (w / m.values.length), top + h - (v / 8) * h * ease(t / 600)]);
+    const col = colour(m.fg, '#5fd4c4');
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => {
+      if (!i) { ctx.moveTo(x, y); return; }
+      const [px, py] = pts[i - 1];
+      ctx.bezierCurveTo((px + x) / 2, py, (px + x) / 2, y, x, y);
+    });
+    ctx.strokeStyle = col;
+    ctx.lineWidth = Math.max(1.5, S * 1.6);
+    ctx.stroke();
+    ctx.lineTo(pts[pts.length - 1][0], top + h);
+    ctx.lineTo(pts[0][0], top + h);
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(0, top, 0, top + h);
+    grad.addColorStop(0, col);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.globalAlpha = 0.35;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  function stats(g, x0, y0, t) {
+    const m = g.model, w = g.cols * CW, mid = y0 + CH / 2;
+    let x = x0 + CW * 0.2;
+    const end = x0 + w;
+    for (const seg of m.segments) {
+      if (x >= end) break;
+      if (seg.plain) { x += text(seg.label, x, mid, end - x, { color: MUTED, size: FS * 0.88 }) + CW; continue; }
+      x += text(seg.label, x, mid, end - x, { color: MUTED, size: FS * 0.8, weight: 650 }) + CW * 0.6;
+      for (const item of seg.items) {
+        if (x >= end) break;
+        if (item.value === null) { x += text(item.unit, x, mid, end - x, { size: FS * 0.85 }) + CW; continue; }
+        const key = seg.label + '/' + item.unit;
+        const value = parseFloat(item.value.replace(/,/g, ''));
+        const list = C.live ? remember(key, value) : [value];
+        ctx.font = `700 ${FS}px ${FONT}`;
+        const vw = ctx.measureText(item.value).width;
+        ctx.font = `400 ${FS * 0.75}px ${FONT}`;
+        const uw = item.unit ? ctx.measureText(item.unit).width + CW * 0.3 : 0;
+        const chip = vw + uw + CW * 1.2;
+        if (x + chip > end) break;
+        rr(x, y0 + CH * 0.08, chip, CH * 0.84, CH * 0.3);
+        ctx.fillStyle = 'rgba(122,162,255,0.12)';
+        ctx.fill();
+        trend(list, x + CW * 0.4, y0 + CH * 0.74, chip - CW * 0.8, CH * 0.14, accent(key));
+        text(item.value, x + CW * 0.6, mid, undefined, { weight: 700 });
+        if (item.unit) text(item.unit, x + CW * 0.6 + vw + CW * 0.3, mid, undefined, { size: FS * 0.75, color: MUTED });
+        x += chip + CW * 0.5;
+      }
+      x += CW;
+    }
+  }
+
+  const DRAW = { table, tree, graph, diagram, meter, bars, spark, stats };
+
+  function draw(now) {
+    if (!ctx) return;
+    const t = now - born;
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    for (const g of regions) {
+      const fn = DRAW[g.kind];
+      if (!fn) continue;
+      ctx.save();
+      const x0 = g.x * CW, y0 = g.y * CH;
+      ctx.beginPath();
+      ctx.rect(x0, y0, g.cols * CW, g.rows * CH);
+      ctx.clip();
+      fn(g, x0, y0, t);
+      ctx.restore();
+    }
+    if (now - born < 1500 || now - changed < 800) requestAnimationFrame(draw);
+  }
+
+  termpaper.on('model', (data) => {
+    if (!data || !Array.isArray(data.regions)) return;
+    const old = new Map(regions.map((g) => [g.id, g.model]));
+    prev.clear();
+    for (const g of data.regions) if (old.has(g.id)) prev.set(g.id, old.get(g.id));
+    regions = data.regions;
+    changed = performance.now();
+    requestAnimationFrame(draw);
+  });
+
+  termpaper.canvas.then((canvas) => {
+    ctx = canvas.getContext('2d');
+    requestAnimationFrame(draw);
+  });
+})();
+</script>
