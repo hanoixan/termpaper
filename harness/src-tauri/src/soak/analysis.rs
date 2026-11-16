@@ -313,6 +313,12 @@ pub fn known_residual(p: &Proc, os: &str) -> Option<&'static str> {
     }
 }
 
+/// Where the pages' growth is judged by the recycle bound (a warning, `mac_pages`'s failures) rather than as
+/// a trend: the Mac (the ruling of 2026-11-16).
+pub fn pages_bounded(os: &str) -> bool {
+    os == "macos"
+}
+
 /// The Mac's page recycling threshold and its hard ceiling (src-tauri/src/recycle.rs), and the most a
 /// page may stay past the threshold: a check (1 minute) and the gap between recycles (30 minutes).
 const MAC_RECYCLE_MB: f64 = 1024.0;
@@ -503,16 +509,22 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
     let series = |f: &dyn Fn(&Sample) -> f64| -> Vec<(f64, f64)> {
         used.iter().map(|s| (hours(s), f(s))).collect()
     };
-    // Every process but the known residuals (judged one by one, as warnings, below).
+    // Every process but the known residuals (judged one by one, as warnings, below), and where the pages
+    // are judged by their recycle bound (`pages_bounded`), but the pages too.
     let os = info.os.clone();
+    let bounded = pages_bounded(&info.os);
     add(
         trend(
-            "Private memory, all but the known residuals",
+            if bounded {
+                "Private memory, all but the known residuals and the pages (judged by their recycle bound)"
+            } else {
+                "Private memory, all but the known residuals"
+            },
             "MB",
             &series(&|s| {
                 s.procs
                     .iter()
-                    .filter(|p| known_residual(p, &os).is_none())
+                    .filter(|p| known_residual(p, &os).is_none() && !(bounded && web_content(p)))
                     .map(|p| p.private_mb.or(p.rss_mb).unwrap_or(0.0))
                     .sum()
             }),
@@ -671,7 +683,7 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
     // On the Mac that growth warns (the ruling of 2026-11-16: WebKit's memory there, bounded by page
     // recycling); what fails there is a page past its recycle threshold and not recycled, or past the
     // hard ceiling (`mac_pages`, below).
-    let mac = info.os == "macos";
+    let mac = bounded;
     if used.iter().all(|s| s.procs.iter().any(web_content)) {
         let net = trend(
             "Pages' processes, net of the stills held",
@@ -1880,9 +1892,10 @@ mod tests {
             i.os = "macos".into();
             analyse(&i, &samples)
         };
-        // Growing 60 MB an hour, under the threshold: a warning.
+        // Growing 60 MB an hour, under the threshold: a warning, and left out of the total too.
         let growing = mac(&|m| 300.0 + m);
         let f = fails(&growing);
+        assert!(!f.contains(&"Steady memory growth"), "{f:?}");
         assert!(
             !f.iter()
                 .any(|w| w.contains("pages' processes") || w.contains("page's process")),
