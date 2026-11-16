@@ -727,7 +727,9 @@ def mode():
     return "COOKED" if lflag & termios.ICANON and lflag & termios.ECHO else "RAW"
 if sys.argv[2] != "-":  # the program's own handler for that signal, set before the client opens
     def program(signum, frame):
-        print("PROGRAM HANDLER", mode(), flush=True)
+        # os.write, not print: a signal handler that prints can land inside another print to stdout
+        # (RuntimeError: reentrant call inside BufferedWriter; this test failed so on the Mac).
+        os.write(1, ("PROGRAM HANDLER " + mode() + "\n").encode())
     signal.signal(getattr(signal, sys.argv[2]), program)
 atexit.register(lambda: print("AT EXIT", mode(), flush=True))  # registered first: runs after the client's
 from termpaper import Termpaper
@@ -854,7 +856,13 @@ def test_a_program_handler_set_before_open_still_runs_with_the_terminal_given_ba
         os.kill(child.pid, signal.SIGTERM)
         handled = child.read_until(r"PROGRAM HANDLER (\w+)")
         assert handled and handled.group(1) == "COOKED", child.seen
-        os.write(child.fd, b"m")  # the handler returned: the program goes on, raw again
+        # The handler returned: the program goes on, raw again. The key waits for the raw mode: typed
+        # while the terminal is still cooked, the line discipline holds it for a newline (1 run in 25 on
+        # the Mac).
+        deadline = time.monotonic() + 5
+        while child.mode() != "RAW" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        os.write(child.fd, b"m")
         assert child.read_until(r"KEY (\w+)").group(1) == "RAW", child.seen
         os.write(child.fd, b"q")
         assert child.read_until(r"AT EXIT (\w+)").group(1) == "COOKED", child.seen
