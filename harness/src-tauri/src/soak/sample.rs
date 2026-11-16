@@ -134,6 +134,10 @@ pub struct Sample {
     /// not be read).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub renderer: BTreeMap<String, Renderer>,
+    /// What Termpaper's own malloc holds in use, MB (its dev harness's app.heap: Linux and macOS; none
+    /// elsewhere or unread).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub termpaper_heap_mb: Option<f64>,
 }
 
 /// The sums over a sample's processes (those of a role, or all).

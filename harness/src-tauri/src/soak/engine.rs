@@ -1782,6 +1782,14 @@ impl Soak {
                 })
                 .collect()
         };
+        // Termpaper's own malloc heap, read with the loops parked (its dev harness's app.heap).
+        let termpaper_heap_mb = if matches!(kind, "crash" | "hang") {
+            None
+        } else {
+            self.call("app.heap", json!({}), Duration::from_secs(10))
+                .ok()
+                .and_then(|v| v["heapMb"].as_f64())
+        };
         if quiet {
             lock(&self.ctl).pause = false;
             self.changed.notify_all();
@@ -1821,6 +1829,7 @@ impl Soak {
             log_bytes: std::fs::metadata(&log).ok().map(|m| m.len()),
             cycles,
             renderer,
+            termpaper_heap_mb,
         };
         if let Ok(line) = serde_json::to_string(&s) {
             let file = std::fs::OpenOptions::new()

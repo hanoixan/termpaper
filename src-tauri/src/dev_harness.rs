@@ -459,6 +459,7 @@ mod live {
                 "window.crashPage" => crash_page(app, &params),
                 "window.trimMemory" => trim_memory(app, &params),
                 "window.jsHeap" => js_heap(app, &params),
+                "app.heap" => Ok(json!({ "heapMb": malloc_heap_mb() })),
                 "window.move" => move_window(app, &params),
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),
@@ -704,6 +705,27 @@ mod live {
             .map_err(|_| RpcError::failed("the engine did not answer"))?
             .map_err(RpcError::failed)?;
         Ok(json!({ "done": done }))
+    }
+
+    /// What this process's malloc holds in use, in MB: glibc's (mallinfo2: its arenas' and its mmap'd
+    /// chunks' bytes in use) on Linux, every malloc zone's on macOS; None elsewhere. The soak judges it
+    /// apart from the process's private memory, which on Linux also holds the GL driver's mappings.
+    fn malloc_heap_mb() -> Option<f64> {
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        {
+            let info = unsafe { libc::mallinfo2() };
+            Some((info.uordblks + info.hblkhd) as f64 / 1048576.0)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut stats: libc::malloc_statistics_t = unsafe { std::mem::zeroed() };
+            unsafe { libc::malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
+            Some(stats.size_in_use as f64 / 1048576.0)
+        }
+        #[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
+        {
+            None
+        }
     }
 
     /// The window's JS heap, collected, counted by class (`{"nodes", "classes": {class: [count, bytes]},

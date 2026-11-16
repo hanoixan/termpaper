@@ -296,6 +296,23 @@ fn steady(samples: &[Sample]) -> Vec<&Sample> {
 }
 
 /// A sample's web view processes by name, with how many of each: "msedgewebview2 x8".
+/// Why a process's growth is a known residual, judged as a warning, not a failure: the engine's or the
+/// driver's memory, which Termpaper neither holds nor can give back (reference/designs/soak-test.md, known
+/// issues). WebKit's network processes (WebKitGTK's, the Mac's), the Mac's GPU process (memory it owns for
+/// the pages), and on Linux Termpaper's own process, whose private memory holds the GL driver's and Mesa's
+/// mappings: its malloc heap is judged apart, and fails ("Termpaper's malloc heap"). None for the rest.
+pub fn known_residual(p: &Proc, os: &str) -> Option<&'static str> {
+    if p.name.starts_with("WebKitNetworkPr") || p.name.ends_with("WebKit.Networking") {
+        Some("WebKit's network process")
+    } else if p.name.ends_with("WebKit.GPU") {
+        Some("WebKit's GPU process, memory it owns for the pages")
+    } else if os == "linux" && p.role == "main" {
+        Some("Termpaper's own process outside malloc: the GL driver's and Mesa's mappings")
+    } else {
+        None
+    }
+}
+
 /// A process that runs a window's page: WebView2's renderer, WebKitGTK's web process, the Mac's WebContent.
 fn web_content(p: &Proc) -> bool {
     p.role == "webview"
@@ -426,11 +443,19 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
     let series = |f: &dyn Fn(&Sample) -> f64| -> Vec<(f64, f64)> {
         used.iter().map(|s| (hours(s), f(s))).collect()
     };
+    // Every process but the known residuals (judged one by one, as warnings, below).
+    let os = info.os.clone();
     add(
         trend(
-            "Private memory, all",
+            "Private memory, all but the known residuals",
             "MB",
-            &series(&|s| s.totals(None).private_mb),
+            &series(&|s| {
+                s.procs
+                    .iter()
+                    .filter(|p| known_residual(p, &os).is_none())
+                    .map(|p| p.private_mb.or(p.rss_mb).unwrap_or(0.0))
+                    .sum()
+            }),
             th.mem_mb_per_h,
             th.mem_pct_per_h,
             th.mem_min_growth_mb,
@@ -514,6 +539,35 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
                     t.over = false; // noted above, not failed: the net series decides
                     add(Some(t), "", &mut findings);
                 }
+            } else if let (true, Some(why)) =
+                (points.len() == used.len(), known_residual(p, &info.os))
+            {
+                if let Some(mut t) = trend(
+                    &format!("{} {} ({}, a known residual)", p.name, p.pid, p.role),
+                    "MB",
+                    &points,
+                    th.proc_mb_per_h,
+                    0.0,
+                    th.proc_min_growth_mb,
+                ) {
+                    if t.over {
+                        findings.push(warn(
+                            format!(
+                                "Memory growth in {} {}: a known residual, {why}",
+                                p.name, p.pid
+                            ),
+                            format!(
+                                "{:+} MB/h, {:+} in all ({} to {} MB)",
+                                r1(t.per_hour),
+                                r1(t.growth),
+                                r1(t.first),
+                                r1(t.last)
+                            ),
+                        ));
+                    }
+                    t.over = false; // warned above, never failed
+                    add(Some(t), "", &mut findings);
+                }
             } else if points.len() == used.len() {
                 add(
                     trend(
@@ -532,6 +586,23 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
                 );
             }
         }
+    }
+
+    // Termpaper's own malloc heap (where its dev harness reads it): what it holds itself, apart from the
+    // driver's mappings in its private memory.
+    if used.iter().all(|s| s.termpaper_heap_mb.is_some()) {
+        add(
+            trend(
+                "Termpaper's malloc heap",
+                "MB",
+                &series(&|s| s.termpaper_heap_mb.unwrap_or(0.0)),
+                th.proc_mb_per_h,
+                0.0,
+                th.proc_min_growth_mb,
+            ),
+            "Termpaper's malloc heap grows",
+            &mut findings,
+        );
     }
 
     // The pages' processes together (WebView2's renderers, WebKitGTK's web processes, the Mac's WebContent),
@@ -1343,6 +1414,7 @@ mod tests {
                     },
                 )]),
                 renderer: BTreeMap::new(),
+                termpaper_heap_mb: None,
             });
             minute += 5.0;
         }
@@ -1636,6 +1708,63 @@ mod tests {
         });
         let f2 = analyse(&info("finished", 4.0), &samples);
         assert_eq!(fails(&f2), vec!["Handles or open files grow"]);
+    }
+
+    #[test]
+    fn the_engines_and_drivers_residuals_warn_and_termpapers_heap_fails() {
+        // On Linux: Termpaper's own process and a WebKit network process grow 10 MB an hour.
+        let linux = |m: f64, procs: &mut Vec<Proc>| {
+            procs[0].private_mb = Some(80.0 + m / 6.0);
+            procs.push(proc(
+                900,
+                "WebKitNetworkProcess",
+                "webview",
+                10.0 + m / 6.0,
+                30,
+            ));
+        };
+        let samples = run(4.0, |m, procs, _| linux(m, procs));
+        let mut on_linux = info("finished", 4.0);
+        on_linux.os = "linux".into();
+        let a = analyse(&on_linux, &samples);
+        assert!(fails(&a).is_empty(), "{:?}", a.findings);
+        let warned: Vec<&str> = a
+            .findings
+            .iter()
+            .filter(|f| f.severity == Severity::Warn)
+            .map(|f| f.what.as_str())
+            .collect();
+        assert!(
+            warned
+                .iter()
+                .any(|w| w.starts_with("Memory growth in termpaper")
+                    && w.contains("a known residual")),
+            "{warned:?}"
+        );
+        assert!(
+            warned
+                .iter()
+                .any(|w| w.starts_with("Memory growth in WebKitNetworkProcess")),
+            "{warned:?}"
+        );
+        // Its malloc heap growing as much fails.
+        let mut heap = run(4.0, |m, procs, _| linux(m, procs));
+        for s in &mut heap {
+            s.termpaper_heap_mb = Some(20.0 + s.elapsed_min / 6.0);
+        }
+        assert_eq!(
+            fails(&analyse(&on_linux, &heap)),
+            vec!["Termpaper's malloc heap grows"]
+        );
+        // On Windows Termpaper's own process is no residual.
+        let b = analyse(&info("finished", 4.0), &samples);
+        assert!(
+            fails(&b)
+                .iter()
+                .any(|f| f.starts_with("Memory growth in termpaper")),
+            "{:?}",
+            b.findings
+        );
     }
 
     #[test]
