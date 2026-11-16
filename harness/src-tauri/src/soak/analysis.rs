@@ -313,6 +313,66 @@ pub fn known_residual(p: &Proc, os: &str) -> Option<&'static str> {
     }
 }
 
+/// The Mac's page recycling threshold and its hard ceiling (src-tauri/src/recycle.rs), and the most a
+/// page may stay past the threshold: a check (1 minute) and the gap between recycles (30 minutes).
+const MAC_RECYCLE_MB: f64 = 1024.0;
+const MAC_CEILING_MB: f64 = 2.0 * MAC_RECYCLE_MB;
+const MAC_RECYCLE_WITHIN_MIN: f64 = 31.0;
+
+/// The Mac's page failures (the ruling of 2026-11-16): a page process past the recycle threshold for
+/// longer than a check and the gap (it was not recycled; a recycled page comes back in a new process), or
+/// past the hard ceiling at all. None elsewhere. (A recycle that does not bring its window's panes back
+/// fails that window's loop; a page deferred for a full-screen program or a live page is not told apart
+/// here: the soak runs neither for half an hour.)
+fn mac_pages(samples: &[Sample], mac: bool) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if !mac {
+        return out;
+    }
+    let mut over_since: BTreeMap<u32, f64> = BTreeMap::new();
+    let mut said: std::collections::BTreeSet<(u32, &str)> = Default::default();
+    for s in samples {
+        for p in s.procs.iter().filter(|p| web_content(p)) {
+            let mb = p.private_mb.or(p.rss_mb).unwrap_or(0.0);
+            if mb > MAC_CEILING_MB && said.insert((p.pid, "ceiling")) {
+                out.push(Finding {
+                    severity: Severity::Fail,
+                    what: format!(
+                        "A page's process past the hard ceiling: {} {}",
+                        p.name, p.pid
+                    ),
+                    evidence: format!(
+                        "{} MB at {} (ceiling {MAC_CEILING_MB} MB)",
+                        r1(mb),
+                        hm(s.elapsed_min)
+                    ),
+                });
+            }
+            if mb > MAC_RECYCLE_MB {
+                let since = *over_since.entry(p.pid).or_insert(s.elapsed_min);
+                if s.elapsed_min - since > MAC_RECYCLE_WITHIN_MIN && said.insert((p.pid, "kept")) {
+                    out.push(Finding {
+                        severity: Severity::Fail,
+                        what: format!(
+                            "A page's process past its recycle threshold was not recycled: {} {}",
+                            p.name, p.pid
+                        ),
+                        evidence: format!(
+                            "over {MAC_RECYCLE_MB} MB from {} to {} ({} MB)",
+                            hm(since),
+                            hm(s.elapsed_min),
+                            r1(mb)
+                        ),
+                    });
+                }
+            } else {
+                over_since.remove(&p.pid);
+            }
+        }
+    }
+    out
+}
+
 /// A process that runs a window's page: WebView2's renderer, WebKitGTK's web process, the Mac's WebContent.
 fn web_content(p: &Proc) -> bool {
     p.role == "webview"
@@ -608,7 +668,47 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
     // The pages' processes together (WebView2's renderers, WebKitGTK's web processes, the Mac's WebContent),
     // less the stills every window holds: the stills are judged against their budget (below), and what
     // is left must level off. Stills counted once (their bytes as the page holds them).
+    // On the Mac that growth warns (the ruling of 2026-11-16: WebKit's memory there, bounded by page
+    // recycling); what fails there is a page past its recycle threshold and not recycled, or past the
+    // hard ceiling (`mac_pages`, below).
+    let mac = info.os == "macos";
     if used.iter().all(|s| s.procs.iter().any(web_content)) {
+        let net = trend(
+            "Pages' processes, net of the stills held",
+            "MB",
+            &series(&|s| {
+                let pages: f64 = s
+                    .procs
+                    .iter()
+                    .filter(|p| web_content(p))
+                    .map(|p| p.private_mb.or(p.rss_mb).unwrap_or(0.0))
+                    .sum();
+                let stills: f64 = s.renderer.values().map(|r| r.frozen_bytes / MB).sum();
+                pages - stills
+            }),
+            th.mem_mb_per_h,
+            0.0,
+            th.mem_min_growth_mb,
+        );
+        if let (true, Some(mut t)) = (mac, net) {
+            if t.over {
+                findings.push(warn(
+                    "Memory growth in the pages' processes, net of the stills held: the Mac's, bounded by page recycling".to_string(),
+                    format!(
+                        "{:+} MB/h, {:+} in all ({} to {} MB)",
+                        r1(t.per_hour),
+                        r1(t.growth),
+                        r1(t.first),
+                        r1(t.last)
+                    ),
+                ));
+            }
+            t.over = false;
+            add(Some(t), "", &mut findings);
+        }
+        findings.extend(mac_pages(samples, mac));
+    }
+    if !mac && used.iter().all(|s| s.procs.iter().any(web_content)) {
         add(
             trend(
                 "Pages' processes, net of the stills held",
@@ -1764,6 +1864,76 @@ mod tests {
                 .any(|f| f.starts_with("Memory growth in termpaper")),
             "{:?}",
             b.findings
+        );
+    }
+
+    #[test]
+    fn the_macs_pages_warn_on_growth_and_fail_past_the_recycle_threshold_or_the_ceiling() {
+        let mac = |mb: &dyn Fn(f64) -> f64| {
+            let samples = run(4.0, |m, procs, _| {
+                procs.push(Proc {
+                    name: "com.apple.WebKit.WebContent".into(),
+                    ..proc(700, "com.apple.WebKit.WebContent", "webview", mb(m), 30)
+                });
+            });
+            let mut i = info("finished", 4.0);
+            i.os = "macos".into();
+            analyse(&i, &samples)
+        };
+        // Growing 60 MB an hour, under the threshold: a warning.
+        let growing = mac(&|m| 300.0 + m);
+        let f = fails(&growing);
+        assert!(
+            !f.iter()
+                .any(|w| w.contains("pages' processes") || w.contains("page's process")),
+            "{f:?}"
+        );
+        assert!(growing
+            .findings
+            .iter()
+            .any(|x| x.severity == Severity::Warn && x.what.contains("bounded by page recycling")));
+        // Past the threshold for over half an hour: not recycled.
+        let kept = mac(&|m| if m >= 60.0 { 1100.0 } else { 300.0 });
+        assert!(
+            fails(&kept)
+                .iter()
+                .any(|w| w.starts_with("A page's process past its recycle threshold")),
+            "{:?}",
+            kept.findings
+        );
+        // Past it for 20 minutes, then a new, small process (recycled): passes.
+        let recycled = run(4.0, |m, procs, _| {
+            let (pid, mb) = if (60.0..80.0).contains(&m) {
+                (700, 1100.0)
+            } else if m >= 80.0 {
+                (701, 300.0)
+            } else {
+                (700, 300.0)
+            };
+            procs.push(proc(pid, "com.apple.WebKit.WebContent", "webview", mb, 30));
+        });
+        let mut i = info("finished", 4.0);
+        i.os = "macos".into();
+        let r = analyse(&i, &recycled);
+        assert!(
+            !fails(&r).iter().any(|w| w.contains("page's process")),
+            "{:?}",
+            r.findings
+        );
+        // Past the ceiling at all.
+        let huge = mac(&|m| {
+            if (m - 120.0).abs() < 1.0 {
+                2100.0
+            } else {
+                300.0
+            }
+        });
+        assert!(
+            fails(&huge)
+                .iter()
+                .any(|w| w.starts_with("A page's process past the hard ceiling")),
+            "{:?}",
+            huge.findings
         );
     }
 
