@@ -279,9 +279,15 @@ export function getSettings(): Settings {
 }
 
 export function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
+  updateSettingSaved(key, value).catch(() => {}); // logged by saveSettings
+}
+
+/** `updateSetting`, its promise the save (settings.json written), for whoever must know it is on disk. */
+export function updateSettingSaved<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> {
   current[key] = value;
-  saveSettings().catch(() => {}); // logged by saveSettings
+  const saved = saveSettings();
   applyAll();
+  return saved;
 }
 
 let onSettingsChanged: ((settings: Settings) => void) | null = null;

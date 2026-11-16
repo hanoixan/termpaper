@@ -22,7 +22,7 @@ import type { ViewLeaf } from '../split-view';
 import { bufferText, until } from '../harness/wait';
 import { sendInput } from '../input-progress';
 import { listShells } from '../shell-picker';
-import { getSettings, updateSetting, type Settings } from '../settings';
+import { getSettings, updateSettingSaved, type Settings } from '../settings';
 import { log } from '../log';
 import { DWELL_MS, edgeBox } from '../edge-split';
 import { frameNow } from '../frame';
@@ -51,7 +51,7 @@ export interface Outside {
   send(sessionId: string, data: Uint8Array): Promise<unknown>;
   shells(): Promise<{ name: string; path: string }[]>;
   settings(): Settings;
-  setSetting(key: keyof Settings, value: unknown): void;
+  setSetting(key: keyof Settings, value: unknown): Promise<void>;
   /** The window-wide renderer counts (renderer-health.ts). */
   renderer(): { webglContexts: number; livePages: number; blobBytes: number; frozenBytes: number };
 }
@@ -60,7 +60,7 @@ const outside: Outside = {
   send: sendInput,
   shells: listShells,
   settings: getSettings,
-  setSetting: (key, value) => updateSetting(key, value as never),
+  setSetting: (key, value) => updateSettingSaved(key, value as never),
   renderer: () => ({ webglContexts: windowContexts.live, livePages: windowLivePages.pages, blobBytes: windowBlobBytes(), frozenBytes: windowFrozen.bytes }),
 };
 
@@ -462,7 +462,7 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
   const kinds = ['mousemove', 'mouseover', 'mouseleave', 'mouseout', 'mouseenter'] as const;
   for (const type of kinds) window.addEventListener(type, count, true);
   try {
-    if (before <= 0) out.setSetting('miniSplitRows', 6);
+    if (before <= 0) await out.setSetting('miniSplitRows', 6);
     const setting = out.settings().miniSplitRows;
     t.scrollToBottom();
     t.scrollLines(-Math.max(5, t.rows));
@@ -487,7 +487,7 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
     look('draggedOpen');
     result.draggedOpen = out.settings().miniSplitRows;
     result.draggedOpenOk = out.settings().miniSplitRows === 4 && mini.rowsShown === 4;
-    out.setSetting('miniSplitRows', 0);
+    await out.setSetting('miniSplitRows', 0);
     await pause(50);
     const middle = { x: last.x, y: screen().top + screen().height / 2 };
     fire(document.elementFromPoint(middle.x, middle.y) ?? pane, 'mousemove', middle.x, middle.y, 0);
@@ -496,7 +496,7 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
     result.hoverGoneOk = !mini.isOpen;
   } finally {
     for (const type of kinds) window.removeEventListener(type, count, true);
-    out.setSetting('miniSplitRows', before);
+    await out.setSetting('miniSplitRows', before);
     t.scrollToBottom();
   }
   result.seen = seen;
@@ -745,7 +745,10 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'settings.set': {
       const key = textOf(params, 'key');
       if (!(key in out.settings())) throw new Error(`no setting ${key}`);
-      out.setSetting(key as keyof Settings, params.value);
+      // Answered once settings.json is written: a Termpaper stopped right after (the soak's setup, which
+      // starts it again to take them) must find them there. Run 6 on WSL lost alwaysAllowContent so, and
+      // every program waited on its consent prompt.
+      await out.setSetting(key as keyof Settings, params.value);
       return out.settings()[key as keyof Settings];
     }
     default:

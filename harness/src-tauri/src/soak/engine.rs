@@ -962,6 +962,34 @@ impl Soak {
             );
         }
         interrupted()?;
+        // The settings it was given must have survived the restart: run 6 on WSL lost
+        // alwaysAllowContent (written after Termpaper was stopped), and every program then waited on its
+        // consent prompt, every cycle of the hour failing. Said now, at the start, instead.
+        let settings = self.call("settings.get", json!({}), runner::COMMAND_WAIT)?;
+        let mut wanted = vec![
+            ("showLaunchWindow", json!(false)),
+            ("defaultShell", json!(shell)),
+        ];
+        if python.is_some() {
+            wanted.push(("alwaysAllowContent", json!(true)));
+            wanted.push(("windowAudioStartsMuted", json!(true)));
+        }
+        let lost: Vec<String> = wanted
+            .iter()
+            .filter(|(k, v)| settings.get(*k) != Some(v))
+            .map(|(k, v)| {
+                format!(
+                    "{k} {} (asked {v})",
+                    settings.get(*k).unwrap_or(&Value::Null)
+                )
+            })
+            .collect();
+        if !lost.is_empty() {
+            return Err(format!(
+                "Termpaper's settings did not survive its restart: {}",
+                lost.join(", ")
+            ));
+        }
         self.call(
             "pane.waitFor",
             json!({ "pattern": prompt_pattern(&shell), "timeoutMs": 30000 }),

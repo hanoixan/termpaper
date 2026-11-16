@@ -48,7 +48,7 @@ function fixture() {
     send: async (id, data) => out.sent.push([id, new TextDecoder().decode(data)]),
     shells: async () => [{ name: 'bash', path: '/bin/bash' }, { name: 'zsh', path: '/bin/zsh' }],
     settings: () => settings,
-    setSetting: (key, value) => { (settings as unknown as Record<string, unknown>)[key] = value; },
+    setSetting: async (key, value) => { (settings as unknown as Record<string, unknown>)[key] = value; },
     renderer: () => ({ webglContexts: 3, livePages: 2, blobBytes: 4096, frozenBytes: 1024 }),
   };
   return { tabs, out };
