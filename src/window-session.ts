@@ -313,6 +313,15 @@ export class WindowSession {
 
   private closingDone: Promise<void> | null = null;
 
+  /** Everything written now, every pane's history included: the page is about to be recycled (recycle.ts). */
+  async saveInFull(): Promise<boolean> {
+    // Not saved (a `termpaper -w` window), or closing: nothing would come back.
+    if (this.closing || !this.persist) return false;
+    this.lastScrollbackSave = 0;
+    await this.after(() => this.write(false));
+    return true;
+  }
+
   /** Saved from now on: a `termpaper -w` window that took a tab from another window is an ordinary one. */
   keep(): void {
     this.persist = true;

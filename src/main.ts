@@ -1,4 +1,5 @@
 import { invoke } from './invoke';
+import { watchRecycle } from './recycle';
 import { stillWhenHidden } from './still-when-hidden';
 import { isDoubleClickOnDragRegion } from './drag-region';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
@@ -672,6 +673,8 @@ async function main() {
   } catch {
     // No page storage: a reload starts afresh.
   }
+  // Recycled when the app asks and the window is idle: it comes back from what this saves (recycle.ts).
+  watchRecycle(tabManager, () => session.saveInFull());
   if (appSuite) {
     // Every window of the run can be read by the suite; the main window runs it.
     const { installProbe, runAppSuite } = await import('./app-test/index');

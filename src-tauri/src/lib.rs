@@ -65,6 +65,7 @@ mod input;
 mod kwin;
 mod pty;
 mod pty_capture;
+mod recycle;
 pub mod scrollbar;
 mod self_test;
 mod session;
@@ -955,6 +956,7 @@ fn window_ready(
     ready: tauri::State<session::ReadyWindows>,
     offers: tauri::State<tear_off::TearOffs>,
 ) {
+    recycle::page_ready(window.label());
     let mut ended = state.close_owned_by(window.label());
     if ready.reloaded(window.label()) {
         ended.extend(state.close_moving_to(window.label()));
@@ -1475,6 +1477,8 @@ fn app_commands() -> (
         run_id,
         set_window_session,
         window_ready,
+        recycle::recycle_page,
+        recycle::recycle_deferred,
         teardown::window_destroy,
         list_shells,
         list_monospace_fonts,
@@ -1820,6 +1824,7 @@ pub fn run() {
                     .state::<session::ReadyWindows>()
                     .forget(window.label());
                 crash::forget(window.label());
+                recycle::forget(window.label());
                 kwin::forget(window.label());
                 launch_window_gone(window);
                 window
@@ -1841,6 +1846,7 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            recycle::start(app.handle());
             // Opened before GTK (`open_log_early`); else Tauri's own path, now.
             if let Err(early) = &early_log {
                 let log_dir = match self_test::profile() {
