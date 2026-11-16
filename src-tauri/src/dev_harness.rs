@@ -574,51 +574,7 @@ mod live {
         if let Some(ready) = lock(&READY).as_mut() {
             ready.remove(window.label());
         }
-        let (tx, rx) = mpsc::channel::<Result<(), String>>();
-        window
-            .with_webview(move |webview| {
-                #[cfg(windows)]
-                let ended = (|| -> Result<(), String> {
-                    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
-                    use windows::core::w;
-                    let core = unsafe { webview.controller().CoreWebView2() }
-                        .map_err(|e| e.to_string())?;
-                    let handler =
-                        CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
-                    unsafe { core.CallDevToolsProtocolMethod(w!("Page.crash"), w!("{}"), &handler) }
-                        .map_err(|e| e.to_string())
-                })();
-                #[cfg(target_os = "linux")]
-                let ended = {
-                    use webkit2gtk::WebViewExt;
-                    webview.inner().terminate_web_process();
-                    Ok(())
-                };
-                #[cfg(target_os = "macos")]
-                let ended = {
-                    use objc2::runtime::AnyObject;
-                    use objc2::{msg_send, sel};
-                    let wk = unsafe { &*(webview.inner() as *const AnyObject) };
-                    let responds: bool =
-                        unsafe { msg_send![wk, respondsToSelector: sel!(_killWebContentProcess)] };
-                    if responds {
-                        let _: () = unsafe { msg_send![wk, _killWebContentProcess] };
-                        Ok(())
-                    } else {
-                        Err("this WebKit has no _killWebContentProcess".to_string())
-                    }
-                };
-                #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-                let ended = {
-                    let _ = webview;
-                    Err("no page process to end on this platform".to_string())
-                };
-                let _ = tx.send(ended);
-            })
-            .map_err(|e| RpcError::failed(e.to_string()))?;
-        rx.recv_timeout(Duration::from_secs(5))
-            .map_err(|_| RpcError::failed("the page process was not ended"))?
-            .map_err(RpcError::failed)?;
+        crate::recycle::end_page(&window).map_err(RpcError::failed)?;
         Ok(Value::Null)
     }
 

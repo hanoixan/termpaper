@@ -65,7 +65,7 @@ mod input;
 mod kwin;
 mod pty;
 mod pty_capture;
-mod recycle;
+pub(crate) mod recycle;
 pub mod scrollbar;
 mod self_test;
 mod session;

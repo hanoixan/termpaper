@@ -180,8 +180,8 @@ pub fn recycle_page(window: tauri::WebviewWindow, footprint_mb: f64) -> Result<(
 }
 
 /// Ends the window's page process as a crash would: WebView2's renderer crashed (CDP Page.crash),
-/// WebKitGTK's web process terminated, WebKit's WebContent process killed. WebView2's and WebKitGTK's
-/// crash handlers (crash.rs) reload the page; on the Mac it is reloaded here.
+/// WebKitGTK's web process terminated, WebKit's WebContent process killed. The engines' crash handlers
+/// (crash.rs) reload the page.
 pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
     window
@@ -208,17 +208,22 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
                 use objc2::runtime::AnyObject;
                 use objc2::{msg_send, sel};
                 let wk = unsafe { &*(webview.inner() as *const AnyObject) };
-                let responds: bool =
+                // macOS 26's WebKit ends the process for `_killWebContentProcessAndResetState`, and tells
+                // the navigation delegate (crash.rs reloads); plain `_killWebContentProcess` left it
+                // running there (a bare WKWebView kept the same pid, and nothing was told).
+                let reset: bool = unsafe {
+                    msg_send![wk, respondsToSelector: sel!(_killWebContentProcessAndResetState)]
+                };
+                let plain: bool =
                     unsafe { msg_send![wk, respondsToSelector: sel!(_killWebContentProcess)] };
-                if responds {
+                if reset {
+                    let _: () = unsafe { msg_send![wk, _killWebContentProcessAndResetState] };
+                    Ok(())
+                } else if plain {
                     let _: () = unsafe { msg_send![wk, _killWebContentProcess] };
-                    // WebKit tells its navigation delegate of a process the client ended itself nothing
-                    // (no webViewWebContentProcessDidTerminate: the recycle check on the Mac waited for a
-                    // reload that never came), so the page is reloaded here, in a new process.
-                    let _: *mut AnyObject = unsafe { msg_send![wk, reload] };
                     Ok(())
                 } else {
-                    Err("this WebKit has no _killWebContentProcess".to_string())
+                    Err("this WebKit cannot end a page's process".to_string())
                 }
             };
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
