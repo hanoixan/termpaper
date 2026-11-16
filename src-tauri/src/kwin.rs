@@ -426,24 +426,6 @@ mod linux {
         }
     }
 
-    /// Tests': how many method invocations watched have been finalized.
-    #[cfg(test)]
-    pub(super) mod finished {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        pub static COUNT: AtomicUsize = AtomicUsize::new(0);
-        unsafe extern "C" fn gone(
-            _: *mut std::ffi::c_void,
-            _: *mut gtk::glib::gobject_ffi::GObject,
-        ) {
-            COUNT.fetch_add(1, Ordering::SeqCst);
-        }
-        pub fn watch(object: *mut gtk::glib::gobject_ffi::GObject) {
-            unsafe {
-                gtk::glib::gobject_ffi::g_object_weak_ref(object, Some(gone), std::ptr::null_mut())
-            };
-        }
-    }
-
     /// How long one run of a script has for KWin's report, and how many runs there are: the window's
     /// new title may reach KWin only after the first.
     const REPORT_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
@@ -537,6 +519,24 @@ mod linux {
             Some(&(plugin.to_string(),).to_variant()),
         );
         ran.map(|_| ())
+    }
+
+    /// Tests': how many method invocations watched have been finalized.
+    #[cfg(test)]
+    pub(super) mod finished {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        pub static COUNT: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "C" fn gone(
+            _: *mut std::ffi::c_void,
+            _: *mut gtk::glib::gobject_ffi::GObject,
+        ) {
+            COUNT.fetch_add(1, Ordering::SeqCst);
+        }
+        pub fn watch(object: *mut gtk::glib::gobject_ffi::GObject) {
+            unsafe {
+                gtk::glib::gobject_ffi::g_object_weak_ref(object, Some(gone), std::ptr::null_mut())
+            };
+        }
     }
 }
 
