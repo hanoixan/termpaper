@@ -40,7 +40,6 @@
         { "method": "pane.send", "params": { "text": "" }, "platforms": ["linux", "wsl", "macos"] },
         { "method": "pane.run", "params": { "command": "echo \"at=$(pwd)\"" }, "platforms": ["linux", "wsl", "macos"] },
         { "method": "harness.wait", "params": { "ms": 3000 } },
-        { "method": "pane.text" },
         { "method": "pane.text", "params": { "match": "^at=" }, "expect": "at=(/private)?/tmp\\s*$", "platforms": ["linux", "wsl", "macos"] },
         { "method": "harness.wait", "params": { "ms": 80000 } },
         { "method": "log.read", "params": { "from": 0 }, "expect": "recycle: window main's page now \\d+ MB \\(was \\d+ MB\\)" }
