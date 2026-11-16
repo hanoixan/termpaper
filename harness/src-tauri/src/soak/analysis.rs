@@ -314,9 +314,13 @@ pub fn known_residual(p: &Proc, os: &str) -> Option<&'static str> {
 }
 
 /// Where the pages' growth is judged by the recycle bound (a warning, `mac_pages`'s failures) rather than as
-/// a trend: the Mac (the ruling of 2026-11-16).
+/// a trend: the Mac (the ruling of 2026-11-16) and Windows (after run 6: WebView2's renderers grew 10 to 20 MB
+/// in half an hour and gave some back, while each page's JS heap after collection stayed at 7 to 10 MB and
+/// its DOM at one document, 600 to 750 nodes and 260 to 350 listeners: Chromium's caches, not a leak).
+/// Both recycle a page past 1024 MB. Linux judges its pages as a trend still (WebKit's memory pressure
+/// bounds them there).
 pub fn pages_bounded(os: &str) -> bool {
-    os == "macos"
+    os == "macos" || os == "windows"
 }
 
 /// The Mac's page recycling threshold and its hard ceiling (src-tauri/src/recycle.rs), and the most a
@@ -705,7 +709,7 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
         if let (true, Some(mut t)) = (mac, net) {
             if t.over {
                 findings.push(warn(
-                    "Memory growth in the pages' processes, net of the stills held: the Mac's, bounded by page recycling".to_string(),
+                    "Memory growth in the pages' processes, net of the stills held: bounded here by page recycling".to_string(),
                     format!(
                         "{:+} MB/h, {:+} in all ({} to {} MB)",
                         r1(t.per_hour),
@@ -1870,6 +1874,7 @@ mod tests {
         );
         // On Windows Termpaper's own process is no residual.
         let b = analyse(&info("finished", 4.0), &samples);
+        // (Its pages' growth there is judged by the recycle bound: the_macs_pages_warn_on_growth...)
         assert!(
             fails(&b)
                 .iter()
@@ -1904,7 +1909,21 @@ mod tests {
         assert!(growing
             .findings
             .iter()
-            .any(|x| x.severity == Severity::Warn && x.what.contains("bounded by page recycling")));
+            .any(|x| x.severity == Severity::Warn
+                && x.what.contains("bounded here by page recycling")));
+        // Windows' the same way.
+        let win = run(4.0, |m, procs, _| {
+            procs[1].kind = Some("renderer".into());
+            procs[1].private_mb = Some(300.0 + m);
+        });
+        let w = analyse(&info("finished", 4.0), &win);
+        assert!(
+            !fails(&w)
+                .iter()
+                .any(|f| f.contains("pages' processes") || *f == "Steady memory growth"),
+            "{:?}",
+            w.findings
+        );
         // Past the threshold for over half an hour: not recycled.
         let kept = mac(&|m| if m >= 60.0 { 1100.0 } else { 300.0 });
         assert!(
