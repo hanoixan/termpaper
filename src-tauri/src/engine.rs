@@ -340,6 +340,8 @@ pub mod linux {
     pub fn guard(webview: &webkit2gtk::WebView) {
         unbind_keys();
         let_go_when_destroyed(webview);
+        #[cfg(feature = "dev-harness")]
+        count_views(webview);
         webview.connect_context_menu(|_, _, _, _| true);
         // A touchpad pinch would zoom the page (WebKitGTK's own gesture): it goes no further than
         // here. Ctrl+wheel and the zoom keys are the app documents' (src/context-menu.ts).
@@ -350,6 +352,35 @@ pub mod linux {
                 gtk::glib::Propagation::Proceed
             }
         });
+    }
+
+    /// Dev harness only: views made and views finalized, logged as each goes (a leak hunt counts a closed
+    /// window's view still alive in the main process: heaptrack showed WebKitWebViews made by wry's
+    /// WebViewBuilder kept, +0.7 MB in 28 minutes of the soak).
+    #[cfg(feature = "dev-harness")]
+    fn count_views(webview: &webkit2gtk::WebView) {
+        use gtk::glib::object::ObjectType;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        static FREED: AtomicU64 = AtomicU64::new(0);
+        unsafe extern "C" fn freed(
+            _: *mut std::ffi::c_void,
+            _: *mut gtk::glib::gobject_ffi::GObject,
+        ) {
+            let freed = FREED.fetch_add(1, Ordering::SeqCst) + 1;
+            crate::applog::log(&format!(
+                "dev harness: a view finalized ({freed} of {} made)",
+                MADE.load(Ordering::SeqCst)
+            ));
+        }
+        MADE.fetch_add(1, Ordering::SeqCst);
+        unsafe {
+            gtk::glib::gobject_ffi::g_object_weak_ref(
+                webview.as_ptr().cast(),
+                Some(freed),
+                std::ptr::null_mut(),
+            )
+        };
     }
 
     /// The view let go when it is destroyed (its window closed): its user content manager's handlers
