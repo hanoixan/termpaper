@@ -1,7 +1,7 @@
 {
   "name": "recycle",
   "title": "Page recycling",
-  "description": "A window's page recycled (src-tauri/src/recycle.rs) with a threshold every page is over: the main window, idle and unfocused, saves its session, its page process is ended, and the page comes back in a new process with its pane, its history and its folder. Run with -AutoOnly (unfocused): a focused window is never recycled.",
+  "description": "A window's page recycled (src-tauri/src/recycle.rs) with a threshold every page is over: the main window, idle and unfocused, saves its session, its page process is ended, and the page comes back in a new process with its pane, its history and its folder. Run with -AutoOnly (unfocused): a focused window is never recycled. Not under WSLg, whose windows take the focus whatever the harness asks (the window says it is deferred, focused, as it should).",
   "env": {
     "TERMPAPER_RECYCLE_MB": "40",
     "TERMPAPER_RECYCLE_POLL_S": "75",
@@ -27,6 +27,7 @@
     {
       "id": "recycled",
       "title": "The page recycled, and back",
+      "platforms": ["windows", "linux", "macos"],
       "text": "The app's check (every 75 s here) finds the page over 40 MB, the idle window saves itself, its page process is ended and the page comes back from its session: the log says so, the pane shows the marker again and is in the same folder.",
       "kind": "auto",
       "run": [
