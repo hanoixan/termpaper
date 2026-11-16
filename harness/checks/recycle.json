@@ -37,6 +37,7 @@
         { "method": "pane.waitFor", "params": { "pattern": "recycle-marker-{{run}}", "timeoutMs": 40000 } },
         { "method": "pane.run", "params": { "command": "echo \"at=$((Get-Location).Path)\"" }, "platforms": ["windows"] },
         { "method": "pane.waitFor", "params": { "pattern": "^at=.*\\\\Temp\\s*$", "timeoutMs": 15000 }, "platforms": ["windows"] },
+        { "method": "pane.send", "params": { "text": "" }, "platforms": ["linux", "wsl", "macos"] },
         { "method": "pane.run", "params": { "command": "echo \"at=$(pwd)\"" }, "platforms": ["linux", "wsl", "macos"] },
         { "method": "harness.wait", "params": { "ms": 3000 } },
         { "method": "pane.text" },

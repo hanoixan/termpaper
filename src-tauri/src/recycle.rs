@@ -184,6 +184,8 @@ pub fn recycle_page(window: tauri::WebviewWindow, footprint_mb: f64) -> Result<(
 /// (crash.rs) reload the page.
 pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    #[cfg(target_os = "macos")]
+    let label = window.label().to_string();
     window
         .with_webview(move |webview| {
             #[cfg(windows)]
@@ -217,7 +219,21 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
                 let plain: bool =
                     unsafe { msg_send![wk, respondsToSelector: sel!(_killWebContentProcess)] };
                 if reset {
+                    // The reset forgets the page's address too, so a reload loads nothing: the page is
+                    // loaded again from its address here, and crash.rs leaves it (`loads_itself`).
+                    let url: *mut AnyObject = unsafe { msg_send![wk, URL] };
+                    let url: Option<objc2::rc::Retained<AnyObject>> =
+                        unsafe { objc2::rc::Retained::retain(url) };
+                    if url.is_some() {
+                        mark_loads_itself(&label);
+                    }
                     let _: () = unsafe { msg_send![wk, _killWebContentProcessAndResetState] };
+                    if let Some(url) = url {
+                        let request: *mut AnyObject = unsafe {
+                            msg_send![objc2::class!(NSURLRequest), requestWithURL: &*url]
+                        };
+                        let _: *mut AnyObject = unsafe { msg_send![wk, loadRequest: request] };
+                    }
                     Ok(())
                 } else if plain {
                     let _: () = unsafe { msg_send![wk, _killWebContentProcess] };
@@ -236,6 +252,33 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     rx.recv_timeout(Duration::from_secs(5))
         .map_err(|_| "the page process was not ended".to_string())?
+}
+
+/// macOS: windows whose page `end_page` loads again itself: their next process ending is not crash.rs's
+/// to reload.
+#[cfg(target_os = "macos")]
+static LOADS_ITSELF: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[cfg(target_os = "macos")]
+fn mark_loads_itself(label: &str) {
+    LOADS_ITSELF
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(label.to_string());
+}
+
+/// macOS: whether window `label`'s page process ended under `end_page`, which loads the page again itself
+/// (taken once).
+#[cfg(target_os = "macos")]
+pub fn loads_itself(label: &str) -> bool {
+    let mut all = LOADS_ITSELF.lock().unwrap_or_else(|p| p.into_inner());
+    match all.iter().position(|l| l == label) {
+        Some(i) => {
+            all.remove(i);
+            true
+        }
+        None => false,
+    }
 }
 
 /// The window's page process's footprint in MB, or None when it cannot be read.

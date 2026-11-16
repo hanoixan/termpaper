@@ -203,6 +203,13 @@ pub fn terminated(webview: &tauri::Webview) {
     static RECOVERIES: std::sync::Mutex<Option<std::collections::HashMap<String, Recovery>>> =
         std::sync::Mutex::new(None);
     let label = webview.label().to_string();
+    // Ended for a recycle, which loads the page again itself (recycle.rs).
+    if crate::recycle::loads_itself(&label) {
+        crate::applog::log(&format!(
+            "window {label}: WebKit's web content process ended for a recycle: loaded again"
+        ));
+        return;
+    }
     let action = RECOVERIES
         .lock()
         .unwrap()
