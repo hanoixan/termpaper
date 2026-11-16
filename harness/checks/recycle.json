@@ -27,7 +27,7 @@
     {
       "id": "recycled",
       "title": "The page recycled, and back",
-      "platforms": ["windows", "linux", "macos"],
+      "platforms": ["windows", "linux", "macos", "-wsl"],
       "text": "The app's check (every 75 s here) finds the page over 40 MB, the idle window saves itself, its page process is ended and the page comes back from its session: the log says so, the pane shows the marker again and is in the same folder.",
       "kind": "auto",
       "run": [
