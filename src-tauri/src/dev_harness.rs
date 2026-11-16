@@ -136,6 +136,15 @@ pub fn window_destroyed(label: &str) {
     let _ = label;
 }
 
+/// Window `label`'s page is about to be ended (a recycle): the harness's page requests wait for the page
+/// that comes back, as after `window.crashPage`.
+pub fn page_going(label: &str) {
+    #[cfg(feature = "dev-harness")]
+    live::page_going(label);
+    #[cfg(not(feature = "dev-harness"))]
+    let _ = label;
+}
+
 /// The file the harness chose for the next file dialog (`dialog.answer`), taken once: the dialog is not
 /// shown, and the code gets the file as if the user had picked it. None in every other build.
 pub fn take_dialog_answer() -> Option<std::path::PathBuf> {
@@ -298,6 +307,12 @@ mod live {
     pub fn notify(method: &str, params: Value) {
         if let Some(peer) = lock(&PEER).as_ref() {
             peer.notify(method, params);
+        }
+    }
+
+    pub fn page_going(label: &str) {
+        if let Some(ready) = lock(&READY).as_mut() {
+            ready.remove(label);
         }
     }
 

@@ -175,6 +175,7 @@ pub fn recycle_page(window: tauri::WebviewWindow, footprint_mb: f64) -> Result<(
     crate::applog::log(&format!(
         "recycle: window {label}'s page at {footprint_mb:.0} MB: its process ended, the page comes back from its saved session"
     ));
+    crate::dev_harness::page_going(&label);
     end_page(&window)
 }
 

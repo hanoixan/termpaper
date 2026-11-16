@@ -173,6 +173,7 @@ impl Session {
             unfocused: args.unfocused,
             output: Some(dir.join("termpaper-output.txt")),
             disclaim: false,
+            env: check.env.clone().into_iter().collect(),
         };
         let lines = check
             .steps

@@ -35,6 +35,8 @@ pub struct Launch {
     /// macOS: started as its own responsible process (`disclaimed::spawn`), as when the user starts it,
     /// not the harness's; elsewhere nothing. The soak's, so that its WebKit services name Termpaper.
     pub disclaim: bool,
+    /// More of Termpaper's environment (a check list's `env`).
+    pub env: Vec<(String, String)>,
 }
 
 impl Launch {
@@ -49,6 +51,7 @@ impl Launch {
             .env(wire::ENV_BOUNDS, self.bounds.to_env())
             // A panic's backtrace, in termpaper-output.txt.
             .env("RUST_BACKTRACE", "1")
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null());
         let output = self.output.as_ref().and_then(|path| {
             std::fs::OpenOptions::new()
@@ -509,6 +512,7 @@ mod tests {
             unfocused,
             output: None,
             disclaim: false,
+            env: Vec::new(),
         }
     }
 
@@ -567,6 +571,7 @@ mod tests {
             program: PathBuf::from("/usr/bin/true"),
             output: Some(out.clone()),
             disclaim: true,
+            env: Vec::new(),
             ..launch(true)
         };
         let process = Process::start(&launch, move |code, _| *lock(&into) = Some(code)).unwrap();

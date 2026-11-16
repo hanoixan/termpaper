@@ -76,6 +76,10 @@ pub struct CheckList {
     pub title: String,
     #[serde(default)]
     pub description: String,
+    /// Termpaper's environment in this list's run, added to the harness's own (a scene's overrides, as
+    /// a low page-recycling threshold).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
     pub steps: Vec<Step>,
 }
 

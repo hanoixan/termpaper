@@ -312,6 +312,7 @@ impl Soak {
             unfocused: true,
             output: Some(dir.join("termpaper-output.txt")),
             disclaim: true,
+            env: Vec::new(),
         };
         let loops = config
             .loops
