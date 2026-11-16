@@ -38,7 +38,8 @@
         { "method": "pane.run", "params": { "command": "echo \"at=$((Get-Location).Path)\"" }, "platforms": ["windows"] },
         { "method": "pane.waitFor", "params": { "pattern": "^at=.*\\\\Temp\\s*$", "timeoutMs": 15000 }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "command": "echo \"at=$(pwd)\"" }, "platforms": ["linux", "wsl", "macos"] },
-        { "method": "pane.waitFor", "params": { "pattern": "^at=(/private)?/tmp\\s*$", "timeoutMs": 15000 }, "platforms": ["linux", "wsl", "macos"] },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        { "method": "pane.text", "params": { "match": "^at=" }, "expect": "at=(/private)?/tmp\\s*$", "platforms": ["linux", "wsl", "macos"] },
         { "method": "harness.wait", "params": { "ms": 80000 } },
         { "method": "log.read", "params": { "from": 0 }, "expect": "recycle: window main's page now \\d+ MB \\(was \\d+ MB\\)" }
       ],

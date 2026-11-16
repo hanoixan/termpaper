@@ -180,8 +180,8 @@ pub fn recycle_page(window: tauri::WebviewWindow, footprint_mb: f64) -> Result<(
 }
 
 /// Ends the window's page process as a crash would: WebView2's renderer crashed (CDP Page.crash),
-/// WebKitGTK's web process terminated, WebKit's WebContent process killed. The engines' crash handlers
-/// (crash.rs) reload the page.
+/// WebKitGTK's web process terminated, WebKit's WebContent process killed. WebView2's and WebKitGTK's
+/// crash handlers (crash.rs) reload the page; on the Mac it is reloaded here.
 pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
     window
@@ -212,6 +212,10 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
                     unsafe { msg_send![wk, respondsToSelector: sel!(_killWebContentProcess)] };
                 if responds {
                     let _: () = unsafe { msg_send![wk, _killWebContentProcess] };
+                    // WebKit tells its navigation delegate of a process the client ended itself nothing
+                    // (no webViewWebContentProcessDidTerminate: the recycle check on the Mac waited for a
+                    // reload that never came), so the page is reloaded here, in a new process.
+                    let _: *mut AnyObject = unsafe { msg_send![wk, reload] };
                     Ok(())
                 } else {
                     Err("this WebKit has no _killWebContentProcess".to_string())
