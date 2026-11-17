@@ -29,13 +29,13 @@ interface CanvasTerminal {
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
 }
 
-/** Tells the renderer to redraw (TextureProvider), and the pane's input router what changed. */
 /**
  * How often frozen stills no cell shows are looked for, while a pane holds any (`collectLater`).
  * @internal Exported for its tests.
  */
 export const COLLECT_EVERY_MS = 60_000;
 
+/** Tells the renderer to redraw (TextureProvider), and the pane's input router what changed. */
 export interface CanvasNotify {
   frame(): void;
   changed(): void;

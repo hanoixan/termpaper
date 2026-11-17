@@ -52,10 +52,6 @@ export function setWindowSize(width: number, height: number): Promise<void> {
 }
 
 /**
- * Brings window `label` of the app to the front (a window set loaded again: its window still open).
- * Never in a run whose windows take no focus (a self-test's, the dev harness's unfocused one).
- */
-/**
  * Ends this window: the app destroys it (teardown.rs), on macOS after closing its page as WebKit expects (a
  * page left open in a window torn down crashed WebKit's display-link refresh). Should the app not answer
  * (the page is going), the window's own destroy is the fallback.
@@ -68,6 +64,10 @@ export async function destroyWindow(): Promise<void> {
   }
 }
 
+/**
+ * Brings window `label` of the app to the front (a window set loaded again: its window still open).
+ * Never in a run whose windows take no focus (a self-test's, the dev harness's unfocused one).
+ */
 export async function focusWindow(label: string): Promise<void> {
   if (launch.selfTest !== null || launch.unfocused) return;
   await (await WebviewWindow.getByLabel(label))?.setFocus();
