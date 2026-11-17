@@ -635,6 +635,21 @@ Each with a recommendation.
 
 ---
 
+## 10a. Behaviour settled while building (review round 1)
+
+Where the note left a rule open, the choice a user would expect, now in the RFC (7.4, B.3) and the code:
+- **A press on a first-focus page is the user's act on its pane.** Claimed or left, it gives the pane's terminal the keyboard: from another pane, or from a page of the pane with modal focus (as "a press elsewhere" takes it back, §7). The page itself gets none unless it answers `'focus'`.
+- **Keys typed while the pane is scrolled back** (Termpaper's mini split has the keyboard then) are the pane's keys like any: offered to the key page if one is on screen, and kept in order.
+- **No key page while a page of the pane has the keyboard** (modal focus): the keys are its own, natively, and no first-focus page is outlined.
+- **After the shell's prompt mark**, a program's pages are offered no keys until its scope is heard from again (its next heartbeat): a program killed without a word stops being offered the shell's keys within a heartbeat, not a lapse.
+- **Order across pages:** a key for a page that routes first is sent to its program (`ie`) only once every key before it is settled, or is already with that same program. A program never types a key ahead of one the terminal still holds for another page.
+- **A routed key the program was never sent** (held past the waiting limit, or its page or scope gone first) is typed by the terminal: nothing typed is lost.
+- **A page skipped for not answering** is given nothing at all: a press on it is the terminal's (a selection), never the keyboard into a page that does not answer.
+- **Pointer order:** a move still waiting is dropped when a later pointer event (enter, leave, a press, a release) comes, so the page never sees an older move after it. Wheel turns are added together only within one `deltaMode`; each turn the page leaves scrolls the terminal by its own amount.
+- **`trapEscape`** keeps its old meaning: no value, 0 or null keep Escape for the page.
+
+Left for the owner: whether Ctrl+C should never be offered on the direct path, so no page can swallow the interrupt (today a page that claims it keeps it; the examples leave it, Caps Lock included).
+
 ## 11. RFC changes, by section
 
 | Section | Change |

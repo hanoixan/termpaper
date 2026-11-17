@@ -224,14 +224,17 @@ tp.run()
 | `available` | True once the terminal has answered the handshake (always true for output-only) |
 | `consent` | The pane's consent as last reported: `'y'` (allowed), `'p'` (the user hasn't chosen; content is held back) or `'n'` (denied). Read-only |
 | `wait_for_consent(timeout=None)` | Blocks while consent is `'p'`. Returns `'y'` once the scope has been reopened under it (replayed, `on_rebuild` functions run), `'n'` if denied, or the current value after `timeout` seconds. If the scope could not be reopened (the terminal stopped answering), `available` turns False and it returns `'p'` |
-| `content(i, html, rows=10, lifetime="f")` | Shows content item `i` at the cursor and prints `rows` line feeds. When it ends (the program exits or is suspended, or `i` is shown again), `lifetime="f"` freezes it to a still and `"r"` removes it |
+| `content(i, html, rows=10, lifetime="f", *, focus="first", accepts=Input.ALL, input_filter=None)` | Shows content item `i` at the cursor and prints `rows` line feeds. When it ends (the program exits or is suspended, or `i` is shown again), `lifetime="f"` freezes it to a still and `"r"` removes it. `focus`, `accepts` and `input_filter`: its input (below) |
+| `input_filter(fn)` | The input filter for pages made from now on that name none (usable as a decorator). A page with a filter sends every event offered to it here first (RFC 7.4): `fn(ev)` runs on the reader thread and returns `Route.PAGE` (the default), `Route.CONSOLE` (a key typed to `on_input`, the wheel scrolls the pane) or `Route.DROP` |
+| `Input` | The kinds a page accepts: `Input.KEY`, `MOVE`, `BUTTON`, `WHEEL`, combined with `\|`; `Input.ALL` (the default) and `Input.NONE` |
+| `InputEvent` | An event a filter gets: `kind` (`key`, `move`, `button`, `wheel`), `type`, `key`, `code`, `typed`, `x`, `y`, `button`, `buttons`, `texture`, `dx`, `dy`, `mode` and the modifiers. In the filter, `ev.on_claimed(cb)` hears the page's answer on the reader thread, and `ev.take()` keeps it for `ev.claimed(timeout)` (from another thread) or `await asyncio.wrap_future(ev.future)`; a taken key is typed only by `ev.as_typed()`. An event not taken is the library's: a key the page leaves, or routed to the console, reaches `on_input` as typed, in order |
 | `send(i, name, data=None)` | Sends an event to item `i`'s page |
 | `on(name, callback=None, *, item=None)` | Listens for events from pages (usable as a decorator). `closed` fires when the terminal ends an item |
 | `on_rebuild(fn)` | Registers a drawing function, called now and after every rebuild. Content, canvases and textures are replayed by the client; don't call `content()` from it. Draw runs (`pen`, `glyphs`, `draw_rect`) are not replayed: a program binds its cells again from here, in the same place |
 | `resuming` | True while `on_rebuild` functions run after Ctrl+Z and `fg`: the old pages are gone, so draw at the cursor |
 | `metadata(*flags)` | Asks for sizes and consent (`wh`, `ww`, `r`, `c`, `cw`, `ch`, `dpr`, `cs`); None if the terminal doesn't answer |
 | `subscribe(callback, *flags)` / `unsubscribe(handle)` | The same values now and whenever they change |
-| `canvas(v, html, w=None, h=None, lifetime="f")` | Defines canvas `v`: a hidden page drawing into a `w` by `h` pixel canvas; when it ends, `"f"` freezes it to its last frame and `"r"` removes it, erasing its cells |
+| `canvas(v, html, w=None, h=None, lifetime="f", *, focus="first", accepts=Input.ALL, input_filter=None)` | Defines canvas `v`: a hidden page drawing into a `w` by `h` pixel canvas; when it ends, `"f"` freezes it to its last frame and `"r"` removes it, erasing its cells. Its input, over its interactive cells, as `content`'s |
 | `texture(t, v=None, *, x, y, w, h, rows, cols, ...)` | Defines or updates texture `t`, cut from canvas `v`; keys left out keep their values |
 | `release_canvas(v)` / `release_texture(t)` | Frees a canvas or texture id |
 | `pen(t, offset=None)` / `glyphs(t, first, count=None)` / `pen_end()` / `drawing(t, offset=None)` | Starts a draw run so printed characters show pieces of texture `t` (`glyphs`: code point `first + k` draws texture `t + k`); `pen_end` ends it, and `with tp.drawing(t):` does both |
@@ -260,8 +263,24 @@ termpaper.on("update", function(data) {
 });
 termpaper.off("update", handler);
 
-// Release focus back to the terminal on Escape (on by default)
-termpaper.trapEscape(true);
+// Input (RFC 7.4). A page has first focus by default: with no click, it is offered the keys typed while it is the
+// pane's key page, and the pointer and wheel over it. A handler returns true to claim the event; anything
+// else leaves it to the terminal (a key is typed to the program, the wheel scrolls). Each returns a remover.
+termpaper.onKey(function(k) {          // { key, code, alt, ctrl, shift, meta, repeat }
+    if (k.key !== "ArrowUp") return false;
+    moveUp();
+    return true;
+});
+termpaper.onPointer(function(p) {      // { type: "down"|"up"|"move"|..., x, y, button, buttons, ... }
+    return !!document.elementFromPoint(p.x, p.y).closest("button");   // claimed: its onclick still runs
+});
+termpaper.onWheel(function(w) { return false; });   // { x, y, dx, dy, mode, ... }
+termpaper.focusMode;                   // "first" or "modal", as the program made the page
+termpaper.accepts;                     // { key, move, button, wheel }
+
+// Modal focus (a page made with focus="modal", or one with no pointer handler, once clicked): Escape gives the
+// keyboard back unless the page keeps it (trapEscape is the old name)
+termpaper.releaseOnEscape(false);
 ```
 
 Canvas pages also get `termpaper.canvas` (a Promise of the page's `OffscreenCanvas`), `termpaper.invalidate()`, `termpaper.blob(name)` and `termpaper.on('blob', …)` for blobs, and `termpaper.drawHTML(html, options)`. Input on interactive cells arrives as `PointerEvent`s and `WheelEvent`s on `window`, at canvas pixels. Pages are silent until you allow them: a page refused sound shows a 🔊 icon, and clicking it lets that page play. A muted window (new windows start muted by default) shows no icons; unmute it (**Mute Window Audio** in the pane menu) to see and click them. See RFC appendix B.3.
