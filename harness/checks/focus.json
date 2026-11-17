@@ -86,7 +86,15 @@
           },
           "platforms": [
             "linux",
-            "wsl",
+            "wsl"
+          ]
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "command": "$(command -v /opt/homebrew/bin/python3 || command -v /usr/local/bin/python3 || echo python3) \"{{checks}}/assets/focus_pages.py\""
+          },
+          "platforms": [
             "macos"
           ]
         },
@@ -419,7 +427,7 @@
     {
       "id": "by-hand",
       "title": "By hand: the same with the real mouse and keyboard",
-      "text": "In the pane run the program again (Windows: py \"<the repository>\\harness\\checks\\assets\\focus_pages.py\"; elsewhere python3 \".../harness/checks/assets/focus_pages.py\"), then, without clicking first: (1) type x and a few other letters: x prints 'heard key x', the others 'typed ...', and the blue page has a faint dotted outline; (2) click the blue button: 'heard press' and 'heard click', and typing still prints 'typed ...' (no Escape needed); (3) turn the wheel down over the blue page: 'heard wheel down', the pane does not scroll; up: the pane scrolls; (4) turn the wheel over the red page: the pane scrolls; click it: it gets the strong outline, and typing prints 'heard modal key ...'; Escape gives the keyboard back, and typing prints 'typed ...' again; (5) click the green strip: 'heard canvas press at ...', and typing still prints 'typed ...'; (6) Ctrl+C ends it. Answer Fail with the number of any step that did not do this.",
+      "text": "In the pane run the program again (Windows: py \"<the repository>\\harness\\checks\\assets\\focus_pages.py\"; elsewhere python3, 3.10 or later (on the Mac, /opt/homebrew/bin/python3): \".../harness/checks/assets/focus_pages.py\"), then, without clicking first: (1) type x and a few other letters: x prints 'heard key x', the others 'typed ...', and the blue page has a faint dotted outline; (2) click the blue button: 'heard press' and 'heard click', and typing still prints 'typed ...' (no Escape needed); (3) turn the wheel down over the blue page: 'heard wheel down', the pane does not scroll; up: the pane scrolls; (4) turn the wheel over the red page: the pane scrolls; click it: it gets the strong outline, and typing prints 'heard modal key ...'; Escape gives the keyboard back, and typing prints 'typed ...' again; (5) click the green strip: 'heard canvas press at ...', and typing still prints 'typed ...'; (6) Ctrl+C ends it. Answer Fail with the number of any step that did not do this.",
       "kind": "manual",
       "shots": [
         "main"
