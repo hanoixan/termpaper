@@ -261,8 +261,16 @@ describe('canvas pages', () => {
   });
 });
 
-/** The runtime in this window, as a canvas page: OffscreenCanvas and createImageBitmap are stubs. */
+/** jsdom's own requestAnimationFrame, as the file found it. */
+const nativeRaf = window.requestAnimationFrame;
+
+/**
+ * The runtime in this window, as a canvas page: OffscreenCanvas and createImageBitmap are stubs, and so
+ * is requestAnimationFrame unless the test stubbed it: on jsdom's own, a report the runtime scheduled
+ * ran after the test, its createImageBitmap stub gone (an unhandled ReferenceError, seen on the Mac).
+ */
 function canvasRuntime() {
+  if (window.requestAnimationFrame === nativeRaf) vi.stubGlobal('requestAnimationFrame', () => 0);
   class OffscreenCanvasStub { constructor(public width: number, public height: number) {} }
   vi.stubGlobal('OffscreenCanvas', OffscreenCanvasStub);
   const bitmaps: { from: unknown }[] = [];
@@ -277,6 +285,12 @@ function canvasRuntime() {
 
 describe('CANVAS_RUNTIME', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('leaves jsdom its own animation frames once the stubs go: no report of the runtime runs after a test', () => {
+    canvasRuntime();
+    vi.unstubAllGlobals();
+    expect(window.requestAnimationFrame).toBe(nativeRaf);
+  });
 
   it('makes the page its own OffscreenCanvas of the size the terminal sends, as termpaper.canvas', async () => {
     const { api, OffscreenCanvasStub } = canvasRuntime();
