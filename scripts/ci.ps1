@@ -84,12 +84,13 @@ try {
   }
 
   Step 'ruff check' { python -m ruff check . }
+  Step 'C client vectors (clients/c/tests)' { cmd /c (Join-Path $repo 'clients\c\tests\build.bat') }
+  Step 'C examples: build and parity (examples/c)' { cmd /c (Join-Path $repo 'examples\c\build.bat') }
+  # pytest after the C builds: its parity tests (test_examples_parity.py) run the C examples just built.
   Step 'pytest (clients/python)' {
     Push-Location (Join-Path $repo 'clients\python')
     try { python -m pytest -q -p no:cacheprovider } finally { Pop-Location }
   }
-  Step 'C client vectors (clients/c/tests)' { cmd /c (Join-Path $repo 'clients\c\tests\build.bat') }
-  Step 'C examples: build and parity (examples/c)' { cmd /c (Join-Path $repo 'examples\c\build.bat') }
   # A release build, as scripts/build-release.ps1 makes it, has none of the dev harness: not in the program,
   # nor in the frontend it embeds.
   Step 'release build has no dev harness' {

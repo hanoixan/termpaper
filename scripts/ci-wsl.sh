@@ -56,9 +56,10 @@ step 'cargo test (Linux)' env TERMPAPER_REQUIRE_DISPLAY=1 cargo test --manifest-
 step 'cargo clippy --features dev-harness -D warnings (Linux)' cargo clippy --manifest-path "$manifest" --all-targets --features dev-harness -- -D warnings
 step 'harness: cargo clippy -D warnings (Linux)' cargo clippy --manifest-path "$repo/harness/Cargo.toml" --workspace --all-targets -- -D warnings
 step 'harness: cargo test (Linux)' cargo test --manifest-path "$repo/harness/Cargo.toml" --workspace
-step 'pytest (clients/python)' bash -c "cd '$repo/clients/python' && python3 -m pytest -q -p no:cacheprovider"
 step 'C client vectors (clients/c/tests)' sh "$repo/clients/c/tests/build.sh"
 step 'C examples: build and parity (examples/c)' sh "$repo/examples/c/build.sh"
+# pytest after the C builds: its parity tests (test_examples_parity.py) run the C examples just built.
+step 'pytest (clients/python)' bash -c "cd '$repo/clients/python' && python3 -m pytest -q -p no:cacheprovider"
 
 echo
 echo "== Summary (Linux)"

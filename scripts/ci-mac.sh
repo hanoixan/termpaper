@@ -67,9 +67,10 @@ step 'cargo clippy --features dev-harness -D warnings (macOS)' cargo clippy --ma
 step 'harness: page build (npm run build:harness-ui)' npm run build:harness-ui
 step 'harness: cargo clippy -D warnings (macOS)' cargo clippy --manifest-path "$repo/harness/Cargo.toml" --workspace --all-targets -- -D warnings
 step 'harness: cargo test (macOS)' cargo test --manifest-path "$repo/harness/Cargo.toml" --workspace
-step 'pytest (clients/python)' sh -c "cd clients/python && '$venv/bin/python' -m pytest -q -p no:cacheprovider"
 step 'C client vectors (clients/c/tests)' sh clients/c/tests/build.sh
 step 'C examples: build and parity (examples/c)' sh examples/c/build.sh
+# pytest after the C builds: its parity tests (test_examples_parity.py) run the C examples just built.
+step 'pytest (clients/python)' sh -c "cd clients/python && '$venv/bin/python' -m pytest -q -p no:cacheprovider"
 
 echo
 echo "== Summary (macOS)"
