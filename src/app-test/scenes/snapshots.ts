@@ -663,8 +663,12 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     for (let i = 0; i < b.length && top < 0; i++) if (/^\.{60}$/.test(b.getLine(i)?.translateToString(true) ?? '')) top = i;
     const cell = cellMetrics(t)!;
     const screen = t.element!.querySelector('.xterm-screen')!.getBoundingClientRect();
+    // Once its page has run and registered its handlers (the outline says so): before, a press would give it
+    // modal focus, as a page with no handler gets.
+    await until(() => t.element!.querySelector('.xterm-screen.termpaper-key-page'), 'the key page outline', 10000, 20);
     await w.input.click({ x: Math.round(screen.left + 30.5 * cell.width), y: Math.round(screen.top + (top - b.viewportY + 5.5) * cell.height) });
-    await until(() => t.element!.querySelector('.xterm-screen.termpaper-key-page'), 'the key page outline', 3000, 20);
+    await until(() => (document.activeElement === t.textarea && t.element!.querySelector('.xterm-screen.termpaper-key-page')) || null,
+      'the press to leave the keyboard with the terminal, and the outline', 3000, 20);
     await hover(neutral);
     await shot('canvas-key-page');
     await w.input.key('Ctrl+C');
