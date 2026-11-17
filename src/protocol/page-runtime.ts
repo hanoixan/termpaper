@@ -26,7 +26,67 @@ window.termpaper = (() => {
   const RUNTIME_EVENTS = ['blob', 'send-error'];
   const runtime = {};
   const mapFor = (name) => (RUNTIME_EVENTS.includes(name) ? runtime : listeners);
-  let escapeTrapped = true;
+  // Modal focus: Escape gives the keyboard back to the terminal, unless the page turns it off (RFC 7.4).
+  let releaseOnEscape = true;
+
+  // ---- input (RFC 7.4): the page's handlers, and the events the terminal offers it ------------------------
+  // What the program declared (fo, ac), set once by the terminal before the page's own scripts run.
+  let inputConfig = { focusMode: 'first', accepts: { key: true, move: true, button: true, wheel: true } };
+  let configured = false;
+  const inputHandlers = { key: [], pointer: [], wheel: [] };
+  let warnedPromise = false;
+  // The terminal offers a kind only to a page with a handler for it: tell it whenever that changes.
+  function announceHandlers() {
+    window.parent.postMessage({ type: 'termpaper', name: '_handlers', data: {
+      key: inputHandlers.key.length > 0, pointer: inputHandlers.pointer.length > 0, wheel: inputHandlers.wheel.length > 0,
+    } }, '*');
+  }
+  function addInputHandler(kind, fn) {
+    if (typeof fn !== 'function') throw new TypeError('termpaper.on' + kind[0].toUpperCase() + kind.slice(1) + ' takes a function');
+    const list = inputHandlers[kind];
+    list.push(fn);
+    if (list.length === 1) announceHandlers();
+    let removed = false;
+    return () => {
+      if (removed) return;
+      removed = true;
+      const at = list.indexOf(fn);
+      if (at >= 0) list.splice(at, 1);
+      if (list.length === 0) announceHandlers();
+    };
+  }
+  // Every handler of the kind runs, in order; the event is claimed if any returns true. A press may answer
+  // 'focus': it takes modal focus with that press. A throw or a Promise counts as leaving it.
+  function runHandlers(kind, event) {
+    let claimed = false;
+    let focus = false;
+    for (const fn of inputHandlers[kind].slice()) {
+      let result;
+      try {
+        result = fn(Object.assign({}, event));
+      } catch (e) {
+        result = false;
+      }
+      if (result === true) claimed = true;
+      else if (result === 'focus' && kind === 'pointer' && event.type === 'down') focus = true;
+      else if (result && typeof result.then === 'function' && !warnedPromise) {
+        warnedPromise = true;
+        console.warn('termpaper: an input handler returned a Promise; handlers answer at once, so it counts as false');
+      }
+    }
+    return { claimed, focus };
+  }
+  const KIND_HANDLERS = { k: 'key', m: 'pointer', b: 'pointer', w: 'wheel' };
+  function offered(data) {
+    if (!data || typeof data.n !== 'number' || !KIND_HANDLERS[data.kind]) return;
+    const event = data.event || {};
+    const verdict = runHandlers(KIND_HANDLERS[data.kind], event);
+    window.parent.postMessage({ type: 'termpaper', name: '_answer', data: { n: data.n, claimed: verdict.claimed && !verdict.focus, focus: verdict.focus } }, '*');
+    // A claimed pointer event reaches the page's own document too, as it did before (RFC 7.4).
+    if (verdict.claimed && !verdict.focus && data.kind !== 'k' && typeof api._domInput === 'function') {
+      try { api._domInput(data.kind, event); } catch (e) {}
+    }
+  }
 
   window.addEventListener('message', (event) => {
     // Only the terminal speaks to the page; another page could post here too.
@@ -37,13 +97,22 @@ window.termpaper = (() => {
       (runtime['send-error'] || []).slice().forEach((cb) => cb(data));
       return;
     }
+    if (name === '_offer') {
+      offered(data);
+      return;
+    }
     if (name && listeners[name]) {
       listeners[name].forEach(cb => cb(data));
     }
   });
 
   window.addEventListener('keydown', (event) => {
-    if (escapeTrapped && event.key === 'Escape') {
+    // Modal focus: the keys are the page's own events. Its key handlers hear them too; their answer changes nothing.
+    if (inputHandlers.key.length && !event.isComposing) {
+      runHandlers('key', { key: event.key, code: event.code, alt: event.altKey, ctrl: event.ctrlKey,
+        shift: event.shiftKey, meta: event.metaKey, repeat: event.repeat });
+    }
+    if (releaseOnEscape && event.key === 'Escape') {
       window.parent.postMessage({ type: 'termpaper', name: '_focus_release' }, '*');
     }
     if (event.altKey && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)) {
@@ -138,8 +207,28 @@ window.termpaper = (() => {
         map[name] = map[name].filter(cb => cb !== callback);
       }
     },
+    // Modal focus: whether Escape gives the keyboard back (the default) or is the page's own key.
+    releaseOnEscape(enabled) {
+      releaseOnEscape = enabled !== false;
+    },
+    // The old name of releaseOnEscape, kept until the public release.
     trapEscape(enabled) {
-      escapeTrapped = enabled;
+      releaseOnEscape = enabled !== false;
+    },
+    // Input (RFC 7.4): each returns a function that removes the handler.
+    onKey(fn) { return addInputHandler('key', fn); },
+    onPointer(fn) { return addInputHandler('pointer', fn); },
+    onWheel(fn) { return addInputHandler('wheel', fn); },
+    get focusMode() { return inputConfig.focusMode; },
+    get accepts() { return Object.assign({}, inputConfig.accepts); },
+    // Internal: the terminal's config for this page, once, before the page's own scripts.
+    _configureInput(config) {
+      if (configured || !config || typeof config !== 'object') return;
+      configured = true;
+      inputConfig = {
+        focusMode: config.focusMode === 'modal' ? 'modal' : 'first',
+        accepts: Object.assign({}, inputConfig.accepts, config.accepts || {}),
+      };
     },
     // Internal: tell the page's listeners of a runtime event (RUNTIME_EVENTS, such as 'blob').
     _emit(name, data) {
@@ -574,6 +663,29 @@ export const LINE_FEED_CLICK = `
     target.dispatchEvent(new MouseEvent('mouseup', init));
     target.dispatchEvent(new MouseEvent('click', init));
   });
+  // A pointer event the page claimed under first focus (RFC 7.4) reaches its document as the page's own
+  // events, at the element under it, as the first click does above (not trusted).
+  var PAIRS = {
+    down: ['pointerdown', 'mousedown'], up: ['pointerup', 'mouseup', 'click'], cancel: ['pointercancel'],
+    move: ['pointermove', 'mousemove'], enter: ['pointerover', 'mouseover'], leave: ['pointerout', 'mouseout'],
+  };
+  var last = null;
+  window.termpaper._domInput = function(kind, ev) {
+    var x = Number(ev.x), y = Number(ev.y);
+    var target = ev.type === 'leave' ? last : document.elementFromPoint(x, y);
+    if (!target) return;
+    if (ev.type !== 'leave') last = target;
+    var init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: ev.button || 0,
+      buttons: ev.buttons || 0, ctrlKey: !!ev.ctrl, altKey: !!ev.alt, shiftKey: !!ev.shift, metaKey: !!ev.meta, view: window };
+    if (kind === 'w') {
+      target.dispatchEvent(new WheelEvent('wheel', Object.assign(init, { deltaX: ev.dx || 0, deltaY: ev.dy || 0, deltaMode: ev.mode || 0 })));
+      return;
+    }
+    var Pointer = window.PointerEvent || window.MouseEvent;
+    (PAIRS[ev.type] || []).forEach(function(type) {
+      target.dispatchEvent(type.indexOf('pointer') === 0 ? new Pointer(type, init) : new MouseEvent(type, init));
+    });
+  };
 })();
 `;
 
@@ -694,22 +806,31 @@ const CANVAS_BLOBS = `
 `;
 
 /**
- * Input (spec 3.2): each `_input` from the terminal becomes a real PointerEvent
- * or WheelEvent dispatched on the page's window, with clientX, clientY,
- * offsetX and offsetY all set to the canvas pixel. Pages listen on window.
+ * Input (spec 3.2): each `_input` from the terminal, and each pointer event the
+ * page claimed under first focus (RFC 7.4), becomes a real PointerEvent or
+ * WheelEvent dispatched on the page's window, with clientX, clientY, offsetX
+ * and offsetY all set to the canvas pixel. Pages listen on window.
  */
 const CANVAS_INPUT = `
 (() => {
   const api = window.termpaper;
   const TYPES = new Set(['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerenter', 'pointerleave', 'wheel']);
-  api.on('_input', (d) => {
+  // A pointer event the page claimed under first focus (RFC 7.4) is dispatched as an _input would be.
+  const POINTER = { down: 'pointerdown', up: 'pointerup', cancel: 'pointercancel', move: 'pointermove', enter: 'pointerenter', leave: 'pointerleave' };
+  api._domInput = (kind, ev) => dispatch({
+    type: kind === 'w' ? 'wheel' : POINTER[ev.type], x: ev.x, y: ev.y, button: ev.button || 0, buttons: ev.buttons || 0,
+    ctrlKey: !!ev.ctrl, altKey: !!ev.alt, shiftKey: !!ev.shift, metaKey: !!ev.meta,
+    deltaX: ev.dx || 0, deltaY: ev.dy || 0, deltaMode: ev.mode || 0, pointerId: 1, pointerType: ev.pointerType || 'mouse',
+  });
+  api.on('_input', (d) => dispatch(d));
+  function dispatch(d) {
     if (!d || !TYPES.has(d.type)) return;
     const init = {
       bubbles: d.type !== 'pointerenter' && d.type !== 'pointerleave',
       cancelable: true,
       clientX: d.x, clientY: d.y, screenX: d.x, screenY: d.y,
       button: d.button, buttons: d.buttons,
-      ctrlKey: d.ctrlKey, altKey: d.altKey, metaKey: d.metaKey,
+      ctrlKey: d.ctrlKey, altKey: d.altKey, shiftKey: !!d.shiftKey, metaKey: d.metaKey,
     };
     const event = d.type === 'wheel'
       ? new WheelEvent('wheel', Object.assign(init, { deltaX: d.deltaX, deltaY: d.deltaY, deltaMode: d.deltaMode }))
@@ -717,7 +838,7 @@ const CANVAS_INPUT = `
     Object.defineProperty(event, 'offsetX', { value: d.x });
     Object.defineProperty(event, 'offsetY', { value: d.y });
     window.dispatchEvent(event);
-  });
+  }
 })();
 `;
 

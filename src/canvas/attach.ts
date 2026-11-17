@@ -3,7 +3,8 @@ import type { AudioPages } from '../audio/pages';
 import type { RowCollapse } from '../collapse';
 import { CanvasHandler } from '../protocol/handlers/canvas';
 import type { PaneProtocol } from '../protocol/pane-protocol';
-import type { PageFactory } from './host';
+import type { CanvasRecord, PageFactory } from './host';
+import type { InputPage, PageInput } from '../protocol/page-input';
 import { InputRouter } from './input';
 import { createIframePage } from './page';
 import { guardFrame } from '../frame-focus';
@@ -31,6 +32,7 @@ export function attachCanvasMode(
   factory: PageFactory = createIframePage,
   audio?: Pick<AudioPages, 'addResolver'>,
   rows?: Pick<RowCollapse, 'mark'>,
+  input?: PageInput,
 ): CanvasMode {
   const layer = document.createElement('div');
   layer.className = 'canvas-pages';
@@ -38,6 +40,14 @@ export function attachCanvasMode(
   document.body.appendChild(layer);
   let provider: TextureProvider | undefined;
   let router: InputRouter | null = null;
+  // Each live canvas's place in the pane's input (RFC 7.4), while it is live.
+  const inputPages = new Map<CanvasRecord, InputPage>();
+  const leaveInput = (record: CanvasRecord) => {
+    const page = inputPages.get(record);
+    if (!page) return;
+    inputPages.delete(record);
+    input?.remove(page);
+  };
   // Every page takes the keyboard only when the terminal gives it (a press, 9.11), never by its own script; one
   // turned back with nothing focused before gives it to this pane's terminal (RFC 11.3).
   const guarded: PageFactory = (html, width, height, into) => {
@@ -49,17 +59,63 @@ export function attachCanvasMode(
   const handler = new CanvasHandler(terminal, protocol, guarded, layer, {
     frame: () => provider?.frame(),
     changed: () => provider?.changed(),
-    frozen: (record) => router?.canvasFrozen(record),
+    frozen: (record) => {
+      leaveInput(record);
+      router?.canvasFrozen(record);
+    },
     focusRelease: (record) => router?.focusReleased(record),
-    replaced: (record) => router?.pageReplaced(record),
+    replaced: (record) => {
+      router?.pageReplaced(record);
+      const page = inputPages.get(record);
+      if (page) input?.handlersChanged(page);
+    },
     vacated: (lines) => rows?.mark(lines),
+    made: (record, scope, v) => {
+      if (!input) return;
+      const page: InputPage = {
+        scope,
+        item: 'v',
+        index: v,
+        config: () => record.input,
+        handlers: () => handler.host.handlersOf(record),
+        post: (message) => handler.host.post(record, message),
+        live: () => record.state === 'live',
+        onScreen: () => router?.areaOf(record) != null,
+        under: (x, y) => router?.recordAt(x, y) === record,
+        outline: (on) => router?.outline(on),
+      };
+      inputPages.set(record, page);
+      input.add(page);
+    },
+    inputHandlers: (record) => {
+      const page = inputPages.get(record);
+      if (page) input?.handlersChanged(page);
+    },
+    inputAnswer: (record, data) => {
+      const page = inputPages.get(record);
+      if (page) input?.answer(page, data);
+    },
   });
   provider = new TextureProvider(handler.registry);
   const screen = terminal.element?.querySelector<HTMLElement>('.xterm-screen') ?? null;
   if (screen) {
-    const input = new InputRouter(terminal, screen, handler.registry, handler.host);
-    router = input;
-    handler.own(input);
+    const host = handler.host;
+    const routed = new InputRouter(terminal, screen, handler.registry, {
+      post: (record, message) => host.post(record, message),
+      focus: (record) => host.focus(record),
+      inputMode: (record, kind) => {
+        const page = inputPages.get(record);
+        return page && input ? input.mode(page, kind) : 'today';
+      },
+      offer: (record, kind, event, settle) => {
+        const page = inputPages.get(record);
+        if (page && input) input.offer(page, kind, event, settle);
+        else settle({ claimed: false, focus: false, route: 'p' }, event);
+      },
+    });
+    router = routed;
+    handler.own(routed);
+    handler.own({ dispose: () => { for (const record of [...inputPages.keys()]) leaveInput(record); } });
     // Sound (spec 4.4): this pane's canvas pages, their areas and their frames to arm.
     if (audio) {
       handler.own(audio.addResolver((source) => {
@@ -68,7 +124,7 @@ export function attachCanvasMode(
         if (!record || !page) return undefined;
         // The page resolved now: a replacement page (RFC 9.2) is a different source.
         return {
-          area: () => input.areaOf(record),
+          area: () => routed.areaOf(record),
           viewport: () => screen.getBoundingClientRect(),
           arm: (icon) => page.arm(icon),
           disarm: () => page.disarm(),

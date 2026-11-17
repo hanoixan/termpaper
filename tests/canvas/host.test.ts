@@ -31,6 +31,27 @@ describe('CanvasHost', () => {
     expect(events.message).toHaveBeenCalledWith(record, 'click', { x: 1 });
   });
 
+  it("keeps each page's input handlers, a replacement's until it takes over, and relays answers (RFC 7.4)", () => {
+    const { host, events, pages } = setup();
+    events.inputHandlers = vi.fn();
+    events.inputAnswer = vi.fn();
+    const record = host.create('a', 4, 4);
+    expect(host.handlersOf(record)).toEqual({ key: false, pointer: false, wheel: false });
+    fromPage(pages[0], '_handlers', { key: true });
+    expect(host.handlersOf(record)).toEqual({ key: true, pointer: false, wheel: false });
+    expect(events.inputHandlers).toHaveBeenCalledWith(record);
+    fromPage(pages[0], '_answer', { n: 1, claimed: true });
+    expect(events.inputAnswer).toHaveBeenCalledWith(record, { n: 1, claimed: true });
+    host.replace(record, 'b');
+    fromPage(pages[1], '_handlers', { pointer: true });
+    expect(host.handlersOf(record).key).toBe(true); // the old page's, until the new one draws
+    fromPage(pages[1], '_frame');
+    expect(host.handlersOf(record)).toEqual({ key: false, pointer: true, wheel: false });
+    expect(events.message).not.toHaveBeenCalled();
+    host.freeze(record, 'released');
+    expect(host.handlersOf(record).pointer).toBe(false);
+  });
+
   it('gives keyboard focus to live pages only, returning their frame', () => {
     const { host, pages } = setup();
     const record = host.create('a', 4, 4);

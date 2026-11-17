@@ -11,6 +11,7 @@ import type { LivePage } from '../live-pages';
 import { EndReason, Scope } from '../scopes';
 import { decimal, encodeBase64Utf8, text } from '../wire';
 import { errorKind, LogThrottle } from '../../log';
+import { inputConfigScript, parseInputConfig } from '../page-input';
 
 /** What the handler needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
 interface CanvasTerminal {
@@ -47,6 +48,11 @@ export interface CanvasNotify {
   replaced?(record: CanvasRecord): void;
   /** An l=r canvas's cells were erased on these normal-buffer lines: mark them for collapse (spec 3.1). */
   vacated?(lines: readonly number[]): void;
+  /** A new live canvas, `v` of `scope`: it joins the pane's input (RFC 7.4). */
+  made?(record: CanvasRecord, scope: Scope, v: number): void;
+  /** Its live page's input handlers changed, or it answered an offered event (RFC 7.4). */
+  inputHandlers?(record: CanvasRecord): void;
+  inputAnswer?(record: CanvasRecord, data: unknown): void;
 }
 
 interface Owner {
@@ -99,6 +105,8 @@ export class CanvasHandler implements Handler {
       },
       frameError: (record, error) => this.frameError(record, error),
       focusRelease: (record) => this.notify.focusRelease?.(record),
+      inputHandlers: (record) => this.notify.inputHandlers?.(record),
+      inputAnswer: (record, data) => this.notify.inputAnswer?.(record, data),
       replaced: (record) => this.notify.replaced?.(record),
       // Discarded while live: like a freeze, it takes no more input, and its blobs may go.
       discarded: (record) => {
@@ -247,21 +255,26 @@ export class CanvasHandler implements Handler {
     const h = msg.keys.has('h') ? decimal(msg.keys.get('h'), 1, MAX_CANVAS_SIZE) : undefined;
     if (v === undefined || msg.data === null) return;
     if ((msg.keys.has('w') && w === undefined) || (msg.keys.has('h') && h === undefined)) return;
-    const html = new TextDecoder().decode(msg.data);
     const lifetime = parseLifetime(msg.keys.get('l'));
+    // What the program declared for the page's input, told to the page before its own scripts (RFC 7.4).
+    const input = parseInputConfig(msg.keys, scope.handshake);
+    const html = inputConfigScript(input) + new TextDecoder().decode(msg.data);
     const existing = this.canvases.get(id)?.get(v);
     if (existing?.state === 'live') {
       this.host.replace(existing, html, w, h);
       existing.lifetime = lifetime; // each cv states it (spec 1.1)
+      existing.input = input; // and its input (RFC 7.4)
       return;
     }
     const width = w ?? existing?.width;
     const height = h ?? existing?.height;
     if (width === undefined || height === undefined) return;
     const record = this.host.create(html, width, height, lifetime, scope);
+    record.input = input;
     if (!this.canvases.has(id)) this.canvases.set(id, new Map());
     this.canvases.get(id)!.set(v, record);
     this.owners.set(record, { scope, v });
+    this.notify.made?.(record, scope, v);
   }
 
   private texture(msg: DecodedMessage, scope: Scope, id: number): void {

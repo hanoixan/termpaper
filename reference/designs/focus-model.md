@@ -1,6 +1,6 @@
 # Focus model: first focus, input kinds, claimed events
 
-Design note, 2026-11-17. Branch `focus-nov17`, cut from and merging into `rfc-consolidation`. **For review: nothing is built yet.**
+Design note, 2026-11-17. Branch `focus-nov17`, cut from and merging into `rfc-consolidation`. Signed off by the owner on 2026-11-17, with every open choice as recommended (section 10).
 
 Sources: the prompt in `NEXT.md` ("New focus model"), the owner's sketch (`tmp/new-focus-design.md`), the owner's answers of 2026-11-17, and today's code (`src/protocol/page-runtime.ts`, `src/segment-manager.ts`, `src/canvas/input.ts`, `src/canvas/host.ts`).
 
@@ -30,7 +30,7 @@ Three new keys on `c` (line feed content) and `cv` (canvas page):
 | Key | Value | Default | Meaning |
 |---|---|---|---|
 | `fo` | `f` or `m` | `f` | Focus mode: `f` first focus, `m` modal. Any other value is `f` |
-| `ac` | letters from `k m b w`, in any order; may be empty | `kmbw` | Input kinds the page accepts: `k` key, `m` pointer move (with enter and leave), `b` pointer button (press, release, cancel), `w` wheel. Unknown letters are ignored. `ac=` accepts nothing |
+| `ac` | letters from `k m b w`, in any order | `kmbw` | Input kinds the page accepts: `k` key, `m` pointer move (with enter and leave), `b` pointer button (press, release, cancel), `w` wheel. Unknown letters are ignored, so `ac=0` accepts nothing (an empty value is malformed, RFC 3.1) |
 | `rf` | flag | not set | Route first: offered events go to the program, which routes each one (section 3.2). The client libraries set it when the program sets an input filter |
 
 `ac` and `rf` apply to first focus only. A modal page behaves as today whatever they say.
@@ -615,6 +615,8 @@ Done on the `bashtp` branch after this merges: merge `rfc-consolidation` into `b
 ---
 
 ## 10. Open choices
+
+**Decided 2026-11-17:** the owner signed the note off ("signed off, go with your recommendations"): every choice below goes as recommended.
 
 Each with a recommendation.
 

@@ -6,6 +6,7 @@ import { FROZEN_BYTES, LIVE_PAGES_PER_SCOPE, PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAG
 import { FrozenBudget, type FrozenHolder, frozenSeq, windowFrozen } from './frozen-budget';
 import { type LivePage, PaneLivePages } from '../protocol/live-pages';
 import { errorKind, LogThrottle } from '../log';
+import { type Handlers, type InputConfig, MODAL, NO_HANDLERS, parseHandlers } from '../protocol/page-input';
 
 type CanvasState = 'live' | 'frozen' | 'discarded';
 /** Why a canvas froze (RFC 9.8). `limit` and `closed` are the terminal's own decisions. */
@@ -54,6 +55,10 @@ export interface HostEvents {
   focusRelease?(record: CanvasRecord): void;
   /** A replacement page took over a live canvas (RFC 9.2): record.page is the new one. */
   replaced?(record: CanvasRecord): void;
+  /** The live page's input handlers changed (`_handlers`, RFC 7.4). */
+  inputHandlers?(record: CanvasRecord): void;
+  /** The live page answered an offered event (`_answer`, RFC 7.4). */
+  inputAnswer?(record: CanvasRecord, data: unknown): void;
   /** A live canvas was discarded without freezing (the pane closing): it takes no more input. */
   discarded?(record: CanvasRecord): void;
   /** An l=r canvas ended (spec 2.1): it is removed without a still; its cells are the handler's to erase. */
@@ -108,6 +113,8 @@ export class CanvasRecord implements CanvasRef {
   state: CanvasState = 'live';
   /** What happens when the canvas ends (spec 1.1): f freezes, r removes. Set by its cv. */
   lifetime: Lifetime = 'f';
+  /** What its program declared for its input (fo, ac, rf; RFC 7.4). Set by its cv. */
+  input: InputConfig = MODAL;
   /** The live page; kept while freezing until its still is ready. */
   page: PageHandle | null;
   /** A replacement page, until its first frame (RFC 9.2). */
@@ -147,6 +154,8 @@ export class CanvasHost implements FrozenHolder {
   private readonly frozenPane: FrozenBudget | undefined;
   /** What runs when a live canvas ends: its load timer cleared, waits for room ended. */
   private readonly onEnd = new Map<CanvasRecord, (() => void)[]>();
+  /** The input handlers each page has registered (`_handlers`), a replacement page's too before it takes over. */
+  private readonly handlers = new WeakMap<PageHandle, Handlers>();
 
   constructor(
     private readonly factory: PageFactory,
@@ -259,6 +268,11 @@ export class CanvasHost implements FrozenHolder {
     if (record.state !== 'live' || !record.page) return null;
     record.page.focus();
     return record.page.element;
+  }
+
+  /** The input handlers the canvas's live page has registered (RFC 7.4). */
+  handlersOf(record: CanvasRecord): Handlers {
+    return (record.state === 'live' && record.page && this.handlers.get(record.page)) || NO_HANDLERS;
   }
 
   /** The pane's canvases, for counting (renderer-health.ts). */
@@ -415,6 +429,7 @@ export class CanvasHost implements FrozenHolder {
         // A replacement that cannot send a frame never takes over: say why (spec 4.3).
         if (data.name === '_frame') this.swap(record, data.data);
         else if (data.name === '_frame_error') this.events.frameError?.(record, data.data);
+        else if (data.name === '_handlers') this.handlers.set(record.next.page, parseHandlers(data.data));
         return;
       }
       if (!record.page || event.source !== record.page.window) continue;
@@ -426,6 +441,11 @@ export class CanvasHost implements FrozenHolder {
         this.events.frameError?.(record, data.data);
       } else if (data.name === '_focus_release') {
         this.events.focusRelease?.(record);
+      } else if (data.name === '_handlers') {
+        this.handlers.set(record.page, parseHandlers(data.data));
+        this.events.inputHandlers?.(record);
+      } else if (data.name === '_answer') {
+        this.events.inputAnswer?.(record, data.data);
       } else if (!isReserved(data.name)) {
         this.events.message(record, data.name, data.data);
       }

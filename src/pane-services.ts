@@ -17,6 +17,7 @@ import { collapseAllowed, ON_WINDOWS, onPromptMark, RowCollapse, shellKind } fro
 import { getSettings } from './settings';
 import { getAudioPages } from './audio/pages';
 import { paneResizer } from './pane-resize';
+import { PageInput } from './protocol/page-input';
 
 type Disposable = { dispose(): void };
 
@@ -38,6 +39,8 @@ interface ServicedPane {
 
 interface PaneServices {
   protocol: PaneProtocol;
+  /** Input to the pane's pages (RFC 7.4): typed input goes through it, keys to the key page first. */
+  pageInput: PageInput;
   lineFeed: LineFeedHandler;
   canvas: CanvasMode;
   /** Sends the pane's size to its pseudo console: a burst of requests sends the last only. */
@@ -79,6 +82,34 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
     getSettings().alwaysAllowContent ? 'y' : 'p',
   );
   if (pane.consent) protocol.setConsent(pane.consent);
+  // Input to the pane's pages (RFC 7.4): the protocol disposes it, as a handler of `ir`.
+  const pageInput = new PageInput({
+    send: (cmd, keys, payload, scope) => protocol.send(cmd, keys, payload, scope),
+    writePty: (data) => pane.writePty(data),
+  }, realClock);
+  protocol.addHandler(pageInput);
+  // Where the pointer is picks the key page; what is on screen too, looked at again at most once a frame.
+  let looking = false;
+  const lookAgain = () => {
+    if (looking) return;
+    looking = true;
+    requestAnimationFrame(() => {
+      looking = false;
+      pageInput.refresh();
+    });
+  };
+  const onPointer = (e: PointerEvent) => pageInput.pointerAt({ x: e.clientX, y: e.clientY });
+  const offPointer = () => pageInput.pointerAt(null);
+  container.addEventListener('pointermove', onPointer, true);
+  container.addEventListener('pointerleave', offPointer);
+  const screenMoves = [terminal.onScroll(lookAgain), terminal.onResize(lookAgain), terminal.buffer.onBufferChange(lookAgain)];
+  const pointerWatch: Disposable = {
+    dispose: () => {
+      container.removeEventListener('pointermove', onPointer, true);
+      container.removeEventListener('pointerleave', offPointer);
+      for (const d of screenMoves) d.dispose();
+    },
+  };
   // Spec 3: rows l=r items leave, deleted at the next prompt mark where the pane's shell allows it.
   const collapse = new RowCollapse(terminal, {
     allowed: () => collapseAllowed(shellKind(pane.shellPath(), ON_WINDOWS)),
@@ -86,11 +117,12 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
   });
   const lineFeed = new LineFeedHandler(segmentManager, protocol, getAudioPages(), {
     collapse,
+    input: pageInput,
     // Read at each freeze: changing the setting applies to the next item that ends.
     freeze: (frame, size) => freezeContent(frame, size, getSettings().frozenContentCapture),
   });
   protocol.addHandler(lineFeed);
-  const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages(), collapse);
+  const canvas = attachCanvasMode(terminal, protocol, undefined, getAudioPages(), collapse, pageInput);
   // Spec 1.3: a prompt mark ends the output-only scopes whose sc xterm has already parsed; then,
   // after what those ends erase at the mark's place in the stream, the marked rows collapse (spec 3.2).
   // If a draw run is open by then (one opened after the mark), RowCollapse deletes nothing and drops the marks.
@@ -115,10 +147,11 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
 
   return {
     protocol,
+    pageInput,
     lineFeed,
     canvas,
     resizer,
-    early: [promptMarks, collapse, resizer],
+    early: [promptMarks, collapse, resizer, pointerWatch],
     dprWatch: { dispose: () => dprList.removeEventListener('change', onDprChange) },
   };
 }

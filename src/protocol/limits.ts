@@ -83,3 +83,14 @@ export const WINDOW_FROZEN_BYTES = 512 * MiB;
 export const X_MESSAGES_PER_SECOND = 1000;
 export const X_BYTES_PER_SECOND = 8 * MiB;
 export const X_BURST_SECONDS = 2;
+
+// ---- input to pages (RFC 7.4) ---------------------------------------------
+
+/** How long the terminal waits for a page's answer to an offered event; then it counts as not claimed. */
+export const INPUT_ANSWER_MS = 200;
+/** How long the terminal waits for a program's `ir`; then the event is not offered, and `ia;c=t` goes. */
+export const INPUT_ROUTE_MS = 1000;
+/** Events waiting for an `ir`, per scope: past it moves are dropped, keys and buttons wait (RFC 3.8). */
+export const INPUT_WAITING_PER_SCOPE = 256;
+/** Unanswered offers in a row after which a page is offered nothing until it answers or registers a handler again. */
+export const INPUT_TIMEOUTS_IN_A_ROW = 3;

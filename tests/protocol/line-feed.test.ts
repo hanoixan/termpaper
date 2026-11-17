@@ -85,7 +85,8 @@ describe('LineFeedHandler', () => {
     expect(frame.srcdoc).toContain(`content="${LINE_FEED_POLICY}"`);
     // Enforced on every document the frame loads, so navigating away cannot shed it (RFC 11).
     expect(frame.getAttribute('csp')).toBe(LINE_FEED_POLICY);
-    expect(frame.srcdoc).toContain('<body><b>hi</b></body>');
+    // The program's input declaration first (RFC 7.4: first focus, all kinds by default), then its body.
+    expect(frame.srcdoc).toContain('<body><script>window.termpaper._configureInput({"focusMode":"first","accepts":{"key":true,"move":true,"button":true,"wheel":true}})</script><b>hi</b></body>');
     expect(frame.srcdoc).toContain(AUDIO_RUNTIME); // its sound is watched too (spec 4.4)
     expect(frame.srcdoc).toContain(RENDER_RUNTIME); // it can render its own still (spec 2.3)
   });
@@ -461,5 +462,59 @@ describe('LineFeedHandler: content stills in the frozen-image budgets (RFC 3.8)'
     } finally {
       complete.mockRestore();
     }
+  });
+});
+
+describe('LineFeedHandler: input to content (RFC 7.4)', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  const clock = { now: () => 0, setTimer: () => 0, clearTimer: () => {} };
+  const post = (frame: HTMLIFrameElement, name: string, data: unknown) =>
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name, data }, source: frame.contentWindow }));
+
+  it('joins the pane\'s input, hears its page\'s handlers and answers, and never relays them', async () => {
+    const { PageInput } = await import('../../src/protocol/page-input');
+    const typed: string[] = [];
+    const input = new PageInput({ send: () => true, writePty: (d) => typed.push(d) }, clock);
+    const t = setup({ input });
+    t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    const [frame] = t.frames();
+    const offers = vi.spyOn(frame!.contentWindow!, 'postMessage');
+    const key = { key: 'a', code: 'KeyA', alt: false, ctrl: false, shift: false, meta: false, repeat: false };
+    input.typed('a', key);
+    expect(typed).toEqual(['a']); // no key handler yet: typed at once
+    post(frame!, '_handlers', { key: true });
+    input.typed('b', { ...key, key: 'b' });
+    expect(offers.mock.calls.map((c) => (c[0] as any).name)).toEqual(['_offer']);
+    post(frame!, '_answer', { n: 1, claimed: true });
+    input.typed('c', { ...key, key: 'c' });
+    post(frame!, '_answer', { n: 2, claimed: false });
+    expect(typed).toEqual(['a', 'c']);
+    expect(t.sent.filter((m) => m.cmd === 'x')).toEqual([]);
+  });
+
+  it('leaves the pane\'s input when it ends, typing what it was offered', async () => {
+    const { PageInput } = await import('../../src/protocol/page-input');
+    const typed: string[] = [];
+    const input = new PageInput({ send: () => true, writePty: (d) => typed.push(d) }, clock);
+    const t = setup({ input });
+    t.handler.handle(message('c;k=1;i=0;h=2', '<p>'), live);
+    const [frame] = t.frames();
+    post(frame!, '_handlers', { key: true });
+    input.typed('a', { key: 'a', code: 'KeyA', alt: false, ctrl: false, shift: false, meta: false, repeat: false });
+    t.handler.handle(message('e;k=1;i=0'), live);
+    expect(typed).toEqual(['a']);
+    expect(input.keyPage()).toBeNull();
+  });
+
+  it('gives content of an output-only scope modal focus: nothing joins the key page', async () => {
+    const { PageInput } = await import('../../src/protocol/page-input');
+    const input = new PageInput({ send: () => true, writePty: () => {} }, clock);
+    const t = setup({ input });
+    t.handler.handle(message('c;k=BBBBBB;i=0;h=2', '<p>'), outputOnly);
+    const [frame] = t.frames();
+    expect(frame!.srcdoc).toContain('"focusMode":"modal"');
+    post(frame!, '_handlers', { key: true });
+    expect(input.keyPage()).toBeNull();
   });
 });

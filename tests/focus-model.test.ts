@@ -1,0 +1,222 @@
+/**
+ * First focus over line feed content (the shield) and canvas cells (the input router), RFC 7.4: what each
+ * mode does with a press, a move and the wheel, and what the page's verdict does after.
+ */
+import { describe, expect, it, vi } from 'vitest';
+
+// The presses here are made by the test, standing in for the user's own (src/trusted.ts).
+vi.mock('../src/trusted', () => ({ trustedInput: () => true }));
+import { SegmentManager, type ContentInput } from '../src/segment-manager';
+import { CanvasRecord } from '../src/canvas/host';
+import { InputRouter } from '../src/canvas/input';
+import { TextureRegistry } from '../src/canvas/registry';
+import type { InputKind, Mode, Settle, Verdict } from '../src/protocol/page-input';
+import { FakePage } from './canvas/fakes';
+import { createMockTerminal, createRoot } from './protocol/mock-terminal';
+
+const LEFT: Verdict = { claimed: false, focus: false, route: 'p' };
+const CLAIMED: Verdict = { claimed: true, focus: false, route: 'p' };
+const FOCUS: Verdict = { claimed: false, focus: true, route: 'p' };
+
+function stubInput(modes: Partial<Record<InputKind, Mode>>) {
+  const offers: { kind: InputKind; event: Record<string, unknown>; settle: Settle }[] = [];
+  const input: ContentInput = {
+    mode: (kind) => modes[kind] ?? 'today',
+    offer: (kind, event, settle) => offers.push({ kind, event, settle }),
+  };
+  return { input, offers };
+}
+
+function content(modes: Partial<Record<InputKind, Mode>>) {
+  document.body.innerHTML = '';
+  const term = createMockTerminal();
+  term.scrollLines = vi.fn();
+  const root = createRoot();
+  const segments = new SegmentManager(root);
+  segments.init(term);
+  const { input, offers } = stubInput(modes);
+  const frame = document.createElement('iframe');
+  segments.insertIframe('1', frame, 2, input);
+  const shield = frame.parentElement!.querySelector('[data-termpaper-shield]') as HTMLElement;
+  const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+  const below = vi.fn();
+  root.querySelector('.xterm-screen')!.addEventListener('pointerdown', below);
+  const fire = (type: string, init: MouseEventInit = {}) => {
+    const Ctor = type === 'wheel' ? WheelEvent : MouseEvent;
+    const e = new Ctor(type, { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: 6, ...init });
+    shield.dispatchEvent(e);
+    return e;
+  };
+  return { term, segments, shield, post, below, offers, fire, frame };
+}
+
+describe('first focus over line feed content (the shield)', () => {
+  it('offers a press to a page with a pointer handler, and gives it no keyboard', () => {
+    const t = content({ b: 'offer' });
+    const e = t.fire('pointerdown');
+    expect(e.defaultPrevented).toBe(true);
+    expect(t.below).not.toHaveBeenCalled();
+    expect(t.offers.map((o) => [o.kind, o.event.type])).toEqual([['b', 'down']]);
+    t.offers[0]!.settle(CLAIMED, t.offers[0]!.event);
+    expect(t.shield.style.display).not.toBe('none');
+    expect(t.post).not.toHaveBeenCalled();
+    t.fire('pointerup');
+    expect(t.offers.map((o) => o.event.type)).toEqual(['down', 'up']);
+  });
+
+  it('gives the keyboard, and the press as _click, when the page answers focus', () => {
+    const t = content({ b: 'offer' });
+    t.fire('pointerdown');
+    t.offers[0]!.settle(FOCUS, t.offers[0]!.event);
+    expect(t.shield.style.display).toBe('none');
+    expect(t.post).toHaveBeenCalledWith({ name: '_click', data: expect.objectContaining({}) }, '*');
+  });
+
+  it('works as before for a page with no pointer handler: the press gives it the keyboard', () => {
+    const t = content({ b: 'today' });
+    t.fire('pointerdown');
+    expect(t.offers).toEqual([]);
+    expect(t.shield.style.display).toBe('none');
+  });
+
+  it('leaves a press to the terminal when the page does not accept buttons', () => {
+    const t = content({ b: 'terminal' });
+    const e = t.fire('pointerdown');
+    expect(e.defaultPrevented).toBe(false);
+    expect(t.below).toHaveBeenCalled();
+    expect(t.offers).toEqual([]);
+  });
+
+  it('keeps Shift and the right button the terminal\'s', () => {
+    const t = content({ b: 'offer', m: 'offer', w: 'offer' });
+    t.fire('pointerdown', { button: 2 });
+    t.fire('pointermove', { shiftKey: true });
+    t.fire('wheel', { shiftKey: true, deltaY: 10 } as WheelEventInit);
+    expect(t.offers).toEqual([]);
+  });
+
+  it('offers moves, enter and leave to a page with a pointer handler, in the frame\'s own pixels', () => {
+    const t = content({ m: 'offer' });
+    t.fire('pointerenter');
+    t.fire('pointermove');
+    t.fire('pointerleave');
+    expect(t.offers.map((o) => o.event.type)).toEqual(['enter', 'move', 'leave']);
+    expect(t.offers[1]!.event).toMatchObject({ x: 5, y: 6 });
+  });
+
+  it('scrolls the terminal by a wheel turn the page leaves, and not by one it claims', () => {
+    const t = content({ w: 'offer' });
+    const e = t.fire('wheel', { deltaY: 3, deltaMode: 1 } as WheelEventInit);
+    expect(e.defaultPrevented).toBe(true);
+    t.offers[0]!.settle(CLAIMED, t.offers[0]!.event);
+    expect(t.term.scrollLines).not.toHaveBeenCalled();
+    t.fire('wheel', { deltaY: 3, deltaMode: 1 } as WheelEventInit);
+    t.offers[1]!.settle(LEFT, t.offers[1]!.event);
+    expect(t.term.scrollLines).toHaveBeenCalledWith(3);
+  });
+
+  it('lets the wheel through to xterm, as before, for a page with no wheel handler', () => {
+    const t = content({ w: 'today' });
+    const e = t.fire('wheel', { deltaY: 3 } as WheelEventInit);
+    expect(e.defaultPrevented).toBe(false);
+    expect(t.offers).toEqual([]);
+  });
+
+  it('marks the key page with a faint outline, and finds it under the pointer', () => {
+    const t = content({});
+    const wrapper = t.frame.parentElement!;
+    t.segments.outline('1', true);
+    expect(wrapper.classList.contains('termpaper-key-page')).toBe(true);
+    expect(t.segments.onScreen('1')).toBe(true);
+    t.segments.outline('1', false);
+    expect(wrapper.classList.contains('termpaper-key-page')).toBe(false);
+  });
+});
+
+function canvasSetup(modes: Partial<Record<InputKind, Mode>>) {
+  document.body.innerHTML = '';
+  const screen = document.createElement('div');
+  document.body.appendChild(screen);
+  const terminal = {
+    rows: 24, cols: 80, buffer: { active: { viewportY: 0 } },
+    cellAt: (x: number, y: number) => ({ line: Math.floor(y / 20), col: Math.floor(x / 10), x: x % 10, y: y % 20, width: 10, height: 20 }),
+    getCellBinding: (_line: number, _col: number): readonly [number, number, number] | undefined => undefined,
+    focus: vi.fn(),
+    scrollLines: vi.fn(),
+  };
+  const registry = new TextureRegistry<CanvasRecord>();
+  const posted: any[] = [];
+  const offers: { kind: InputKind; event: Record<string, unknown>; settle: Settle }[] = [];
+  const host = {
+    post: (_r: CanvasRecord, m: any) => posted.push(m),
+    focus: vi.fn((): HTMLElement | null => null),
+    inputMode: (_r: CanvasRecord, kind: InputKind) => modes[kind] ?? 'today',
+    offer: (_r: CanvasRecord, kind: InputKind, event: Record<string, unknown>, settle: Settle) => offers.push({ kind, event, settle }),
+  };
+  const router = new InputRouter(terminal, screen, registry, host);
+  const record = new CanvasRecord(1, 40, 40, new FakePage('', 40, 40));
+  registry.define(1, 7, { canvas: record, rows: 2, cols: 4, interactive: true });
+  const def = registry.lookup(1, 7)!;
+  terminal.getCellBinding = (line: number, col: number) => (line < 2 && col < 4 ? [def.handle, line, col] as const : undefined);
+  const fire = (type: string, x: number, y: number, init: MouseEventInit = {}) => {
+    const Ctor = type === 'wheel' ? WheelEvent : MouseEvent;
+    const e = new Ctor(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, ...init });
+    Object.assign(e, { pointerId: 1, pointerType: 'mouse' });
+    screen.dispatchEvent(e);
+    return e;
+  };
+  return { router, host, posted, offers, fire, terminal, record };
+}
+
+describe('first focus over canvas cells (the input router)', () => {
+  it('offers a press with its texture, gives no keyboard, and ends the capture when the page leaves it', () => {
+    const t = canvasSetup({ b: 'offer', m: 'offer' });
+    t.fire('pointerdown', 15, 5, { buttons: 1 });
+    const press = t.offers.find((o) => o.kind === 'b')!;
+    expect(press.event).toMatchObject({ type: 'down', x: 15, y: 5, t: 7 });
+    expect(t.host.focus).not.toHaveBeenCalled();
+    expect(t.router.pageAt(500, 400)).toBe(true); // captured meanwhile
+    press.settle(LEFT, press.event);
+    expect(t.router.pageAt(500, 400)).toBe(false);
+    expect(t.posted).toEqual([]); // nothing as _input: the page claims and its runtime dispatches
+  });
+
+  it('delivers the press and gives the keyboard when the page answers focus', () => {
+    const t = canvasSetup({ b: 'offer' });
+    t.fire('pointerdown', 15, 5, { buttons: 1 });
+    const press = t.offers.find((o) => o.kind === 'b')!;
+    press.settle(FOCUS, press.event);
+    expect(t.host.focus).toHaveBeenCalledWith(t.record);
+    expect(t.posted.map((m) => m.data.type)).toContain('pointerdown');
+  });
+
+  it('works as before for a page with no handlers: _input, and the keyboard on a press', () => {
+    const t = canvasSetup({});
+    t.fire('pointerdown', 15, 5, { buttons: 1 });
+    expect(t.posted.map((m) => m.data.type)).toEqual(['pointerenter', 'pointerdown']);
+    expect(t.host.focus).toHaveBeenCalled();
+  });
+
+  it('leaves kinds the page does not accept to the terminal, as over any other cell', () => {
+    const t = canvasSetup({ b: 'terminal', m: 'terminal', w: 'terminal' });
+    const events = [t.fire('pointerdown', 15, 5), t.fire('pointermove', 15, 5), t.fire('wheel', 15, 5, { deltaY: 1 } as WheelEventInit)];
+    expect(events.map((e) => e.defaultPrevented)).toEqual([false, false, false]);
+    expect(t.posted).toEqual([]);
+    expect(t.offers).toEqual([]);
+  });
+
+  it('scrolls the terminal by a wheel turn the page leaves', () => {
+    const t = canvasSetup({ w: 'offer' });
+    t.fire('wheel', 15, 5, { deltaY: 40, deltaMode: 0 } as WheelEventInit);
+    const turn = t.offers[0]!;
+    expect(turn.event).toMatchObject({ dy: 40, t: 7 });
+    turn.settle(LEFT, turn.event);
+    expect(t.terminal.scrollLines).toHaveBeenCalledWith(2); // 40 px over 20 px rows
+  });
+
+  it('finds the canvas under a point, for the key page', () => {
+    const t = canvasSetup({});
+    expect(t.router.recordAt(15, 5)).toBe(t.record);
+    expect(t.router.recordAt(500, 400)).toBeNull();
+  });
+});

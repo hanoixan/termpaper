@@ -3,8 +3,18 @@ import { Terminal, IMarker, IDisposable } from '@xterm/xterm';
 import { cellMetrics } from './cell-metrics';
 import type { Size } from './freeze/still';
 import { expectFrameFocus, guardFrame } from './frame-focus';
+import type { InputKind, Mode, Settle } from './protocol/page-input';
 
 type RemovalReason = 'closed' | 'erased' | 'trimmed' | 'buffer';
+
+/**
+ * A live frame's input under first focus (RFC 7.4): what happens to each kind over it, and the offer of an
+ * event to its page. Without one (a still, a test), the shield works as for modal focus.
+ */
+export interface ContentInput {
+  mode(kind: InputKind): Mode;
+  offer(kind: InputKind, event: Record<string, unknown>, settle: Settle): void;
+}
 type BufferType = 'normal' | 'alternate';
 
 interface TrackedIframe {
@@ -27,6 +37,9 @@ interface TrackedIframe {
   shield: HTMLElement | null;
 }
 
+/** The modifiers of an event, as an offered event carries them (RFC 7.4). */
+const modifiers = (e: MouseEvent) => ({ alt: e.altKey, ctrl: e.ctrlKey, shift: e.shiftKey, meta: e.metaKey });
+
 // Their stroke is the stylesheet's (.termpaper-content-button svg, src/styles/panes.css).
 const CHEVRON_UP = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>';
 const CHEVRON_DOWN = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
@@ -41,6 +54,8 @@ export class SegmentManager {
   private activeContainer: HTMLElement;
   private terminal!: Terminal;
   private disposables: IDisposable[] = [];
+  /** Lines of a wheel turned over content that left it (RFC 7.4) not yet scrolled: their fractions add up. */
+  private wheelRest = 0;
   /** Content removed by the user or the terminal, not by removeIframe. */
   onRemoved?: (id: string, reason: RemovalReason) => void;
   onIframeFocused?: (id: string) => void;
@@ -93,7 +108,7 @@ export class SegmentManager {
     return this.activeContainer;
   }
 
-  insertIframe(id: string, iframe: HTMLElement, rows: number): void {
+  insertIframe(id: string, iframe: HTMLElement, rows: number, input?: ContentInput): void {
     // xterm parses writes later, in order. This callback runs at the message's
     // place in the stream: after the text before it, before the program's line
     // feeds. The cursor's line then is the anchor (RFC 8: c is sent at column 1),
@@ -110,17 +125,17 @@ export class SegmentManager {
       const active = this.terminal.buffer.active;
       if (active.cursorX === 0 || active.cursorY < this.terminal.rows - 1) {
         this.pending.delete(id);
-        this.placeIframe(id, iframe, rows, active.cursorX === 0 ? 0 : 1);
+        this.placeIframe(id, iframe, rows, active.cursorX === 0 ? 0 : 1, input);
         return;
       }
       const lineFeed = this.terminal.onLineFeed(() => {
         lineFeed.dispose();
-        if (this.pending.delete(id)) this.placeIframe(id, iframe, rows, 0);
+        if (this.pending.delete(id)) this.placeIframe(id, iframe, rows, 0, input);
       });
     });
   }
 
-  private placeIframe(id: string, iframe: HTMLElement, rows: number, lineOffset: number): void {
+  private placeIframe(id: string, iframe: HTMLElement, rows: number, lineOffset: number, input?: ContentInput): void {
     const buffer = this.terminal.buffer.active.type as BufferType;
     const marker = this.terminal.registerMarker(lineOffset);
     if (!marker) return;
@@ -143,7 +158,7 @@ export class SegmentManager {
     if (frame) guardFrame(frame, () => this.terminal.focus());
     frame?.addEventListener('focus', () => this.onIframeFocused?.(id));
     wrapper.appendChild(iframe);
-    const shield = frame ? this.makeShield(id, frame) : null;
+    const shield = frame ? this.makeShield(id, frame, input) : null;
     if (shield) wrapper.appendChild(shield);
 
     const toggleButton = document.createElement('button');
@@ -421,6 +436,34 @@ export class SegmentManager {
     if (active && entry.wrapper.contains(active)) this.terminal.focus();
   }
 
+  /** Whether any row of the content is on screen (RFC 7.4: the newest such page takes the keys). */
+  onScreen(id: string): boolean {
+    const entry = this.iframes.get(id);
+    return !!entry?.element && entry.wrapper.isConnected && entry.wrapper.style.display !== 'none';
+  }
+
+  /** Whether the client point (x, y) is over the content's live frame. */
+  under(id: string, x: number, y: number): boolean {
+    const entry = this.iframes.get(id);
+    if (!entry?.element || entry.wrapper.style.display === 'none') return false;
+    const r = entry.wrapper.getBoundingClientRect();
+    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+  }
+
+  /** Mark the content as the pane's key page under first focus (RFC 7.4), or not. */
+  outline(id: string, on: boolean): void {
+    this.iframes.get(id)?.wrapper.classList.toggle('termpaper-key-page', on);
+  }
+
+  /** A wheel turn a page left (RFC 7.4): the terminal scrolls by it, as if the page were not there. */
+  scrollWheel(dy: number, mode: number): void {
+    const lines = mode === 1 ? dy : mode === 2 ? dy * this.terminal.rows : dy / this.getRowHeight();
+    this.wheelRest += lines;
+    const whole = Math.trunc(this.wheelRest);
+    this.wheelRest -= whole;
+    if (whole) this.terminal.scrollLines(whole);
+  }
+
   focusIframe(id: string): boolean {
     return this.giveKeyboard(id);
   }
@@ -444,22 +487,90 @@ export class SegmentManager {
    * and a press here, in the terminal's own document, is what gives the page
    * the keyboard and then the click itself (`_click`, appendix B.3).
    */
-  private makeShield(id: string, frame: HTMLIFrameElement): HTMLElement {
+  private makeShield(id: string, frame: HTMLIFrameElement, input?: ContentInput): HTMLElement {
     const shield = document.createElement('div');
     shield.dataset.termpaperShield = '';
+    const at = (e: MouseEvent) => {
+      const rect = frame.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    };
+    // What a kind of event does here: Shift is always the terminal's own (a selection, the pane's menu).
+    const mode = (kind: InputKind, e: MouseEvent): Mode => (e.shiftKey || !input ? 'today' : input.mode(kind));
+    const pointer = (e: MouseEvent, type: string) => ({
+      type, ...at(e), button: e.button, buttons: e.buttons, ...modifiers(e),
+      pointerType: (e as Partial<PointerEvent>).pointerType || 'mouse',
+    });
+    /** The pointer of a press offered to the page (RFC 7.4): its release is the page's too. */
+    let pressing: number | null = null;
+    const grant = (point: { x: number; y: number }) => {
+      if (!this.giveKeyboard(id)) return;
+      frame.contentWindow?.postMessage({ name: '_click', data: point }, '*');
+    };
     const press = (e: MouseEvent) => {
       if (e.button !== 0) return; // a right click opens the pane's menu as before
+      const how = mode('b', e);
+      // Not accepted under first focus: the terminal's, as if the page were not there (a selection).
+      if (how === 'terminal') return;
       // Neither xterm (a selection) nor the pane sees it: it is the content's.
       e.stopPropagation();
       e.preventDefault();
-      // Only the user's own press gives the page the keyboard (RFC 11.3): never one a script made.
+      // Only the user's own press reaches the page or gives it the keyboard (RFC 11.3): never one a script made.
       if (e.type !== 'pointerdown' || !trustedInput(e)) return;
-      const rect = frame.getBoundingClientRect();
-      if (!this.giveKeyboard(id)) return;
-      frame.contentWindow?.postMessage({ name: '_click', data: { x: e.clientX - rect.left, y: e.clientY - rect.top } }, '*');
+      const point = at(e);
+      if (how === 'today') {
+        grant(point);
+        return;
+      }
+      // Offered (first focus, a pointer handler): claimed or left, it gives no keyboard, unless the page
+      // answers 'focus' for this press of the user's.
+      pressing = (e as Partial<PointerEvent>).pointerId ?? 1;
+      try {
+        shield.setPointerCapture?.(pressing);
+      } catch {
+        // A made-up event has no pointer to capture.
+      }
+      input!.offer('b', pointer(e, 'down'), (verdict) => {
+        if (verdict.focus) grant(point);
+      });
     };
     shield.addEventListener('pointerdown', press);
     shield.addEventListener('mousedown', press);
+    const release = (e: MouseEvent, type: 'up' | 'cancel') => {
+      if (pressing === null || ((e as Partial<PointerEvent>).pointerId ?? 1) !== pressing) return;
+      e.stopPropagation();
+      e.preventDefault();
+      try {
+        shield.releasePointerCapture?.(pressing);
+      } catch {
+        // Not captured.
+      }
+      pressing = null;
+      input?.offer('b', pointer(e, type), () => {});
+    };
+    shield.addEventListener('pointerup', (e) => release(e, 'up'));
+    shield.addEventListener('pointercancel', (e) => release(e, 'cancel'));
+    // Moves, and the pointer coming and going, for a page with a pointer handler under first focus.
+    const moved = (type: 'move' | 'enter' | 'leave') => (e: MouseEvent) => {
+      if (mode('m', e) !== 'offer') return;
+      // A button held that was not pressed here: a selection or a drag from elsewhere, the terminal's.
+      if (type === 'move' && e.buttons && pressing === null) return;
+      e.stopPropagation();
+      input!.offer('m', pointer(e, type), () => {});
+    };
+    shield.addEventListener('pointermove', moved('move'));
+    shield.addEventListener('pointerenter', moved('enter'));
+    shield.addEventListener('pointerleave', moved('leave'));
+    // The wheel: offered to a page with a wheel handler; one it leaves scrolls the terminal. Otherwise it goes
+    // on to xterm, which scrolls, as before.
+    shield.addEventListener('wheel', (e) => {
+      if (mode('w', e) !== 'offer') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const event = { ...at(e), dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, ...modifiers(e) };
+      input!.offer('w', event, (verdict, ev) => {
+        if (!verdict.claimed && !verdict.focus && verdict.route !== 'd') this.scrollWheel(Number(ev.dy) || 0, Number(ev.mode) || 0);
+      });
+    }, { passive: false });
     // A file dropped on the content still reaches its page (appendix B.3, drop), without the keyboard.
     shield.addEventListener('dragover', (e) => e.preventDefault());
     shield.addEventListener('drop', (e) => {

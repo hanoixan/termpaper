@@ -1,0 +1,490 @@
+/**
+ * Input to pages (RFC 7.4; reference/designs/focus-model.md): a pane's first-focus pages are offered the
+ * keys, pointer events and wheel turns over them, and claim them or leave them. One per pane.
+ *
+ * The terminal keeps the input: the keyboard stays in xterm, pointer input in the shield (line feed content)
+ * or the input router (canvas cells). Each event of a kind the page accepts and has a handler for is offered
+ * to it: straight away (the direct path), or, for a page made with `rf`, first to its program as `ie`, which
+ * routes it with `ir` (page, console or drop) and hears the page's answer as `ia` (the routed path). A key
+ * the page leaves is typed: written to the PTY on the direct path, typed by the program's client library on
+ * the routed one. Keys are settled in order, so nothing the pane types overtakes a key still offered.
+ */
+import { INPUT_ANSWER_MS, INPUT_ROUTE_MS, INPUT_TIMEOUTS_IN_A_ROW, INPUT_WAITING_PER_SCOPE } from './limits';
+import type { Clock, DecodedMessage, Handler } from './pane-protocol';
+import type { Scope } from './scopes';
+import { decimal, encodeBase64Utf8, type KeyValue, text } from './wire';
+
+/** k key, m pointer move (enter and leave too), b pointer button, w wheel. */
+export type InputKind = 'k' | 'm' | 'b' | 'w';
+const KINDS: readonly InputKind[] = ['k', 'm', 'b', 'w'];
+const isKind = (c: string): c is InputKind => (KINDS as readonly string[]).includes(c);
+
+/** What the program declared for a page (`fo`, `ac`, `rf` on `c` and `cv`). */
+export interface InputConfig {
+  readonly focus: 'f' | 'm';
+  readonly accepts: ReadonlySet<InputKind>;
+  /** `rf`: offered events go to the program first, which routes each one. */
+  readonly routed: boolean;
+}
+
+/** A page of an output-only scope: modal focus, as every page had before first focus. */
+export const MODAL: InputConfig = Object.freeze({ focus: 'm', accepts: new Set(KINDS), routed: false });
+
+/**
+ * A page's input keys. `fo=m` is modal and anything else first focus; `ac` lists the kinds it accepts (unknown
+ * letters ignored, so `ac=0` is none; absent or a bare flag, all); `rf` routes through the program. Output-only scopes
+ * have no program to route through and get modal focus whatever they say (RFC 7.4, 11.3).
+ */
+export function parseInputConfig(keys: ReadonlyMap<string, KeyValue>, handshake: boolean): InputConfig {
+  if (!handshake) return MODAL;
+  const ac = keys.get('ac');
+  return {
+    focus: keys.get('fo') === 'm' ? 'm' : 'f',
+    accepts: new Set(typeof ac === 'string' ? [...ac].filter(isKind) : KINDS),
+    routed: keys.get('rf') === true,
+  };
+}
+
+/**
+ * What the page's runtime is told of its config (termpaper.focusMode, termpaper.accepts), as a script at the
+ * top of its body: it runs after the runtime and before the page's own scripts.
+ */
+export function inputConfigScript(config: InputConfig): string {
+  const has = (k: InputKind) => config.accepts.has(k);
+  const data = { focusMode: config.focus === 'm' ? 'modal' : 'first', accepts: { key: has('k'), move: has('m'), button: has('b'), wheel: has('w') } };
+  return `<script>window.termpaper._configureInput(${JSON.stringify(data)})</script>`;
+}
+
+/** Which kinds of handler the page has registered (its `_handlers`). */
+export interface Handlers {
+  readonly key: boolean;
+  readonly pointer: boolean;
+  readonly wheel: boolean;
+}
+
+export const NO_HANDLERS: Handlers = Object.freeze({ key: false, pointer: false, wheel: false });
+
+/** A page's `_handlers` message; anything malformed is no handlers. */
+export function parseHandlers(data: unknown): Handlers {
+  const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  return { key: d.key === true, pointer: d.pointer === true, wheel: d.wheel === true };
+}
+
+/**
+ * What happens to an event of a kind over a page:
+ * - `offer`: first focus, accepted, and the page has a handler: offered to it;
+ * - `today`: the page's behaviour without a handler (modal focus, or first focus with no handler of the kind);
+ * - `terminal`: first focus and not accepted: the terminal's own, as if the page were not there.
+ */
+export type Mode = 'offer' | 'today' | 'terminal';
+
+/** A page as the broker sees it: line feed content or a canvas page. */
+export interface InputPage {
+  readonly scope: Scope;
+  /** `i` content, `v` canvas. */
+  readonly item: 'i' | 'v';
+  readonly index: number;
+  config(): InputConfig;
+  handlers(): Handlers;
+  /** To the page's window (the current page of a canvas). */
+  post(message: { name: string; data: unknown }): void;
+  /** Live: not ended, not freezing. */
+  live(): boolean;
+  /** At least one of its rows or cells is on screen. */
+  onScreen(): boolean;
+  /** The pointer at (x, y), client pixels, is over it. */
+  under(x: number, y: number): boolean;
+  /** Mark it as the pane's key page, or not (a faint dotted outline). */
+  outline(on: boolean): void;
+}
+
+/**
+ * The end of an offer: `claimed` by the page, or `focus` (a press the page took modal focus with), and the
+ * route the program gave it (`p` when it went to the page directly).
+ */
+export interface Verdict {
+  readonly claimed: boolean;
+  readonly focus: boolean;
+  readonly route: 'p' | 'c' | 'd';
+}
+
+export type Settle = (verdict: Verdict, event: Record<string, unknown>) => void;
+
+/** What the broker needs of its pane. */
+interface PageInputIO {
+  /** An input-direction message to a live handshake scope (PaneProtocol.send). */
+  send(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, payload: string | null, scope: Scope): boolean;
+  /** Typed input for the pane's process. */
+  writePty(data: string): void;
+}
+
+/** A key as the page and the program are told of it (`ie`, `_offer`). */
+interface KeyInfo {
+  key: string;
+  code: string;
+  alt: boolean;
+  ctrl: boolean;
+  shift: boolean;
+  meta: boolean;
+  repeat: boolean;
+}
+
+export function keyInfo(e: Pick<KeyboardEvent, 'key' | 'code' | 'altKey' | 'ctrlKey' | 'shiftKey' | 'metaKey' | 'repeat'>): KeyInfo {
+  return { key: e.key, code: e.code, alt: e.altKey, ctrl: e.ctrlKey, shift: e.shiftKey, meta: e.metaKey, repeat: e.repeat };
+}
+
+interface Offer {
+  page: InputPage;
+  n: number;
+  kind: InputKind;
+  event: Record<string, unknown>;
+  routed: boolean;
+  /** held: past the scope's waiting limit; route: waiting for `ir`; page: waiting for the page's answer. */
+  stage: 'held' | 'route' | 'page' | 'done';
+  timer: unknown;
+  settle: Settle;
+}
+
+interface PageState {
+  /** Unanswered offers in a row; at INPUT_TIMEOUTS_IN_A_ROW the page is skipped until it answers again. */
+  timeouts: number;
+  skip: boolean;
+  /** A move offered and not settled, and the newest move since, which replaces any older one. */
+  moving: boolean;
+  nextMove: { event: Record<string, unknown>; settle: Settle } | null;
+  /** The same for the wheel: turns while one waits are added together. */
+  wheeling: boolean;
+  nextWheel: { event: Record<string, unknown>; settle: Settle } | null;
+}
+
+/** One pane's input to its pages. A handler of the pane's protocol for `ir`. */
+export class PageInput implements Handler {
+  readonly commands = ['ir'] as const;
+  private readonly pages: InputPage[] = [];
+  private readonly states = new Map<InputPage, PageState>();
+  /** Offers not settled, by scope and number. */
+  private readonly offers = new Map<Scope, Map<number, Offer>>();
+  private readonly counters = new WeakMap<Scope, number>();
+  /** Keys and other typed input, in order: each written (or not) once it and all before it are settled. */
+  private readonly typedQueue: { data: string; settled: boolean; write: boolean }[] = [];
+  private pointer: { x: number; y: number } | null = null;
+  private outlined: InputPage | null = null;
+  private disposed = false;
+
+  constructor(private readonly io: PageInputIO, private readonly clock: Clock) {}
+
+  // ---- pages ----------------------------------------------------------------
+
+  add(page: InputPage): void {
+    if (this.disposed) return;
+    this.pages.push(page);
+    this.states.set(page, { timeouts: 0, skip: false, moving: false, nextMove: null, wheeling: false, nextWheel: null });
+    this.refresh();
+  }
+
+  /** The page ended, froze or was removed: what it was offered is settled as not claimed (RFC 7.4). */
+  remove(page: InputPage): void {
+    const at = this.pages.indexOf(page);
+    if (at < 0) return;
+    this.pages.splice(at, 1);
+    this.states.delete(page);
+    for (const offer of this.offersOf(page)) {
+      if (offer.routed && offer.stage !== 'held') this.answerProgram(offer, 't');
+      this.finish(offer, { claimed: false, focus: false, route: 'p' });
+    }
+    this.refresh();
+  }
+
+  /** The page's handlers changed (`_handlers`), or it was replaced: offer it again, and look again for the key page. */
+  handlersChanged(page: InputPage): void {
+    const state = this.states.get(page);
+    if (state) {
+      state.skip = false;
+      state.timeouts = 0;
+    }
+    this.refresh();
+  }
+
+  /** What happens to an event of `kind` over `page` (see Mode). */
+  mode(page: InputPage, kind: InputKind): Mode {
+    const config = page.config();
+    if (config.focus === 'm' || !page.live() || !this.states.has(page)) return 'today';
+    if (!config.accepts.has(kind)) return 'terminal';
+    const handlers = page.handlers();
+    const has = kind === 'k' ? handlers.key : kind === 'w' ? handlers.wheel : handlers.pointer;
+    return has && !this.states.get(page)!.skip ? 'offer' : 'today';
+  }
+
+  /** Where the pointer is over the pane (client pixels), or null once it has left: it picks the key page. */
+  pointerAt(point: { x: number; y: number } | null): void {
+    this.pointer = point;
+    this.refresh();
+  }
+
+  /**
+   * The pane's key page (RFC 7.4): among first-focus pages of live handshake scopes that take keys, the one
+   * under the pointer, else the newest on screen.
+   */
+  keyPage(): InputPage | null {
+    const takes = this.pages.filter((p) => p.scope.handshake && this.mode(p, 'k') === 'offer');
+    if (this.pointer) {
+      const { x, y } = this.pointer;
+      const under = takes.filter((p) => p.under(x, y));
+      if (under.length) return under[under.length - 1]!;
+    }
+    const shown = takes.filter((p) => p.onScreen());
+    return shown.length ? shown[shown.length - 1]! : null;
+  }
+
+  /** Look again for the key page, and move its outline (pages, handlers, the pointer or the screen changed). */
+  refresh(): void {
+    if (this.disposed) return;
+    const page = this.keyPage();
+    if (page === this.outlined) return;
+    this.outlined?.outline(false);
+    page?.outline(true);
+    this.outlined = page;
+  }
+
+  // ---- typed input ------------------------------------------------------------
+
+  /**
+   * Input xterm would write to the PTY. A key (`key` given) goes to the key page first, if there is one; all
+   * else is typed, in order behind any key still offered (RFC 7.4: keys are settled in order, per pane).
+   */
+  typed(data: string, key: KeyInfo | null): void {
+    const page = key && !this.disposed ? this.keyPage() : null;
+    if (!page || !key) {
+      this.typedQueue.push({ data, settled: true, write: true });
+      this.flushTyped();
+      return;
+    }
+    const entry = { data, settled: false, write: false };
+    this.typedQueue.push(entry);
+    const routed = page.config().routed;
+    this.offer(page, 'k', { ...key, typed: data }, (verdict) => {
+      entry.settled = true;
+      // On the routed path the program has the key's bytes (ie), and its library types it.
+      entry.write = !routed && !verdict.claimed && !verdict.focus;
+      this.flushTyped();
+    });
+  }
+
+  private flushTyped(): void {
+    while (this.typedQueue.length && this.typedQueue[0]!.settled) {
+      const { data, write } = this.typedQueue.shift()!;
+      if (write && !this.disposed) this.io.writePty(data);
+    }
+  }
+
+  // ---- offers ---------------------------------------------------------------
+
+  /**
+   * Offer `event` of `kind` to `page`; `settle` hears the verdict. Moves and wheel turns are coalesced: at most
+   * one of each waits per page, and the newest move (or the wheel's total) goes when it is settled.
+   */
+  offer(page: InputPage, kind: InputKind, event: Record<string, unknown>, settle: Settle): void {
+    const state = this.states.get(page);
+    if (!state || this.disposed) {
+      settle({ claimed: false, focus: false, route: 'p' }, event);
+      return;
+    }
+    if (kind === 'm' && event.type === 'move') {
+      if (state.moving) {
+        state.nextMove = { event, settle };
+        return;
+      }
+      state.moving = true;
+      this.start(page, kind, event, (v, e) => {
+        state.moving = false;
+        settle(v, e);
+        const next = state.nextMove;
+        state.nextMove = null;
+        if (next && this.states.get(page) === state) this.offer(page, 'm', next.event, next.settle);
+      });
+      return;
+    }
+    if (kind === 'w') {
+      if (state.wheeling) {
+        const prev = state.nextWheel?.event;
+        const merged = prev
+          ? { ...event, dx: Number(prev.dx ?? 0) + Number(event.dx ?? 0), dy: Number(prev.dy ?? 0) + Number(event.dy ?? 0) }
+          : event;
+        state.nextWheel = { event: merged, settle };
+        return;
+      }
+      state.wheeling = true;
+      this.start(page, kind, event, (v, e) => {
+        state.wheeling = false;
+        settle(v, e);
+        const next = state.nextWheel;
+        state.nextWheel = null;
+        if (next && this.states.get(page) === state) this.offer(page, 'w', next.event, next.settle);
+      });
+      return;
+    }
+    this.start(page, kind, event, settle);
+  }
+
+  private start(page: InputPage, kind: InputKind, event: Record<string, unknown>, settle: Settle): void {
+    const scope = page.scope;
+    const n = (this.counters.get(scope) ?? 0) + 1;
+    this.counters.set(scope, n);
+    const offer: Offer = { page, n, kind, event, routed: page.config().routed, stage: 'held', timer: null, settle };
+    let map = this.offers.get(scope);
+    if (!map) this.offers.set(scope, (map = new Map()));
+    map.set(n, offer);
+    if (!offer.routed) {
+      this.toPage(offer);
+      return;
+    }
+    if (this.waiting(scope) >= INPUT_WAITING_PER_SCOPE) {
+      // Past the limit moves are dropped; keys and buttons wait their turn (held), nothing typed is lost.
+      if (kind === 'm' && event.type === 'move') this.finish(offer, { claimed: false, focus: false, route: 'd' });
+      return;
+    }
+    this.toProgram(offer);
+  }
+
+  /** Events waiting for an `ir` in `scope`. */
+  private waiting(scope: Scope): number {
+    let n = 0;
+    for (const offer of this.offers.get(scope)?.values() ?? []) if (offer.stage === 'route') n++;
+    return n;
+  }
+
+  private toProgram(offer: Offer): void {
+    const { page } = offer;
+    offer.stage = 'route';
+    const keys: [string, KeyValue][] = [['k', page.scope.short ?? page.scope.key], [page.item, String(page.index)], ['n', String(offer.n)], ['t', offer.kind]];
+    if (!this.io.send('ie', keys, encodeBase64Utf8(JSON.stringify(offer.event)), page.scope)) {
+      // The scope is not live: nobody to route it. The console has it, as if the page were not there.
+      this.finish(offer, { claimed: false, focus: false, route: 'c' });
+      return;
+    }
+    offer.timer = this.clock.setTimer(() => {
+      offer.timer = null;
+      if (offer.stage !== 'route') return;
+      // No route in time: not offered, and the program told, so its library settles it (a key is typed).
+      this.answerProgram(offer, 't');
+      this.finish(offer, { claimed: false, focus: false, route: 'c' });
+    }, INPUT_ROUTE_MS);
+  }
+
+  private toPage(offer: Offer): void {
+    if (!offer.page.live() || !this.states.has(offer.page)) {
+      if (offer.routed) this.answerProgram(offer, 't');
+      this.finish(offer, { claimed: false, focus: false, route: 'p' });
+      return;
+    }
+    offer.stage = 'page';
+    offer.page.post({ name: '_offer', data: { n: offer.n, kind: offer.kind, event: offer.event } });
+    offer.timer = this.clock.setTimer(() => {
+      offer.timer = null;
+      if (offer.stage !== 'page') return;
+      const state = this.states.get(offer.page);
+      if (state && ++state.timeouts >= INPUT_TIMEOUTS_IN_A_ROW && !state.skip) {
+        state.skip = true;
+        this.refresh();
+      }
+      if (offer.routed) this.answerProgram(offer, 't');
+      this.finish(offer, { claimed: false, focus: false, route: 'p' });
+    }, INPUT_ANSWER_MS);
+  }
+
+  /** A page's `_answer`: `{n, claimed, focus}`. Only for an offer made to that page. */
+  answer(page: InputPage, data: unknown): void {
+    const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+    const state = this.states.get(page);
+    if (!state) return;
+    state.timeouts = 0;
+    if (state.skip) {
+      state.skip = false;
+      this.refresh();
+    }
+    if (typeof d.n !== 'number') return;
+    const offer = this.offers.get(page.scope)?.get(d.n);
+    if (!offer || offer.page !== page || offer.stage !== 'page') return;
+    this.clock.clearTimer(offer.timer);
+    offer.timer = null;
+    // Only a press may take modal focus, and only the user's own (the shield and the router offer no other).
+    const focus = d.focus === true && offer.kind === 'b' && offer.event.type === 'down';
+    const claimed = d.claimed === true && !focus;
+    if (offer.routed) this.answerProgram(offer, claimed || focus ? 'y' : 'n');
+    this.finish(offer, { claimed, focus, route: 'p' });
+  }
+
+  /** `ia` to the program: the page's answer to an event it routed to the page. */
+  private answerProgram(offer: Offer, c: 'y' | 'n' | 't'): void {
+    const scope = offer.page.scope;
+    this.io.send('ia', [['k', scope.short ?? scope.key], ['n', String(offer.n)], ['c', c]], null, scope);
+  }
+
+  private finish(offer: Offer, verdict: Verdict): void {
+    if (offer.stage === 'done') return;
+    offer.stage = 'done';
+    if (offer.timer !== null) this.clock.clearTimer(offer.timer);
+    offer.timer = null;
+    const scope = offer.page.scope;
+    this.offers.get(scope)?.delete(offer.n);
+    if (this.offers.get(scope)?.size === 0) this.offers.delete(scope);
+    offer.settle(verdict, offer.event);
+    this.release(scope);
+  }
+
+  /** Offers held past the waiting limit go to the program as room comes, in order. */
+  private release(scope: Scope): void {
+    const map = this.offers.get(scope);
+    if (!map) return;
+    for (const offer of [...map.values()].sort((a, b) => a.n - b.n)) {
+      if (offer.stage !== 'held' || !offer.routed) continue;
+      if (this.waiting(scope) >= INPUT_WAITING_PER_SCOPE) return;
+      this.toProgram(offer);
+    }
+  }
+
+  private offersOf(page: InputPage): Offer[] {
+    return [...(this.offers.get(page.scope)?.values() ?? [])].filter((o) => o.page === page).sort((a, b) => a.n - b.n);
+  }
+
+  // ---- the program's routes (Handler) -----------------------------------------
+
+  /** `ir;k;n=<a>[-<b>];r=<p|c|d>`: the program's route for one event, or a run of them. */
+  handle(msg: DecodedMessage, scope: Scope): void {
+    if (msg.cmd !== 'ir') return;
+    const range = text(msg.keys.get('n'))?.match(/^(\d{1,10})(?:-(\d{1,10}))?$/);
+    const r = text(msg.keys.get('r'));
+    if (!range || (r !== 'p' && r !== 'c' && r !== 'd')) return;
+    const first = decimal(range[1], 1, 2 ** 31 - 1);
+    const last = range[2] === undefined ? first : decimal(range[2], 1, 2 ** 31 - 1);
+    if (first === undefined || last === undefined || last < first) return;
+    const map = this.offers.get(scope);
+    if (!map) return;
+    for (const offer of [...map.values()].sort((a, b) => a.n - b.n)) {
+      if (offer.n < first || offer.n > last || offer.stage !== 'route') continue;
+      this.clock.clearTimer(offer.timer);
+      offer.timer = null;
+      if (r === 'p') this.toPage(offer);
+      else this.finish(offer, { claimed: false, focus: false, route: r });
+    }
+  }
+
+  /** The scope ended: its waits end, nothing answered (it has no one to answer). */
+  scopeEnded(scope: Scope): void {
+    const map = this.offers.get(scope);
+    if (!map) return;
+    for (const offer of [...map.values()].sort((a, b) => a.n - b.n)) this.finish(offer, { claimed: false, focus: false, route: 'p' });
+    this.offers.delete(scope);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    for (const map of this.offers.values()) for (const offer of map.values()) if (offer.timer !== null) this.clock.clearTimer(offer.timer);
+    this.offers.clear();
+    this.outlined?.outline(false);
+    this.outlined = null;
+    this.pages.length = 0;
+    this.states.clear();
+    this.typedQueue.length = 0;
+  }
+}

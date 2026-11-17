@@ -6,7 +6,8 @@ import { FrozenBudget, type FrozenHolder, frozenSeq, windowFrozen } from '../../
 import { freezeContent } from '../../freeze';
 import { LOAD_WAIT_MS } from '../../freeze/policy';
 import { savedPicture, type Size, type Still, stillPicture } from '../../freeze/still';
-import { SegmentManager } from '../../segment-manager';
+import { SegmentManager, type ContentInput } from '../../segment-manager';
+import { type Handlers, type InputConfig, type InputPage, inputConfigScript, MODAL, NO_HANDLERS, type PageInput, parseHandlers, parseInputConfig } from '../page-input';
 import { LINE_FEED_RUNTIME } from '../page-runtime';
 import { fromPage, fromProgram, sendError } from '../channel';
 import { DecodedMessage, Handler, HandlerContext, Lifetime, parseLifetime, scopeK } from '../pane-protocol';
@@ -36,6 +37,8 @@ export interface LineFeedOptions {
   collapse?: Pick<RowCollapse, 'mark'>;
   /** The window's frozen images (this window's by default); null for none. The pane's come from the context. */
   frozenWindow?: FrozenBudget | null;
+  /** The pane's input to its pages (RFC 7.4); absent, content has modal focus only. */
+  input?: PageInput;
 }
 
 interface ContentItem {
@@ -56,6 +59,11 @@ interface ContentItem {
   /** A still's bytes in the frozen budgets (w × h × 4), and its place in their order of making. */
   bytes?: number;
   seq?: number;
+  /** What its program declared for its input (fo, ac, rf), and the handlers its page has (RFC 7.4). */
+  input: InputConfig;
+  handlers: Handlers;
+  /** Its place in the pane's input while it is live. */
+  inputPage?: InputPage;
 }
 
 /** Line feed mode (RFC 8): content items, their channels, and how they end. */
@@ -184,7 +192,10 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     this.disposed = true;
     for (const stop of this.unwatch) stop();
     this.unwatch.clear();
-    for (const item of this.items.values()) this.leave(item);
+    for (const item of this.items.values()) {
+      this.leaveInput(item);
+      this.leave(item);
+    }
     this.audioResolver?.dispose();
     window.removeEventListener('message', this.onMessage);
     for (const id of [...this.items.keys()]) this.segments.removeIframe(id, false);
@@ -198,12 +209,14 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     const old = this.find(scope, index);
     if (old) this.ended(old);
     const lifetime = parseLifetime(msg.keys.get('l'));
+    const input = parseInputConfig(msg.keys, scope.handshake);
     const body = new TextDecoder().decode(msg.data);
-    const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${LINE_FEED_RUNTIME}</script></head><body>${body}</body></html>`;
-    this.place(srcdoc, rows, scope, index, lifetime);
+    // The runtime first, then what the program declared for its input, then the page's own body (RFC 7.4).
+    const srcdoc = `<!DOCTYPE html><html><head>${CSP}<script>${LINE_FEED_RUNTIME}</script></head><body>${inputConfigScript(input)}${body}</body></html>`;
+    this.place(srcdoc, rows, scope, index, lifetime, input);
   }
 
-  private place(srcdoc: string, rows: number, scope: Scope | null, index: number, lifetime: Lifetime): ContentItem {
+  private place(srcdoc: string, rows: number, scope: Scope | null, index: number, lifetime: Lifetime, input: InputConfig = MODAL): ContentItem {
     const id = String(this.nextId++);
     const element = document.createElement('iframe');
     notePageMade();
@@ -217,10 +230,10 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     let loaded!: () => void;
     const item: ContentItem = {
       id, scope, index, lifetime, element, rows, state: 'live', seq: frozenSeq(),
-      loaded: new Promise<void>((resolve) => { loaded = resolve; }),
+      loaded: new Promise<void>((resolve) => { loaded = resolve; }), input, handlers: NO_HANDLERS,
     };
     this.items.set(id, item);
-    this.segments.insertIframe(id, element, rows);
+    this.segments.insertIframe(id, element, rows, this.joinInput(item));
     if (scope && this.ctx.pages) {
       item.page = { scope, end: () => this.endForLimit(item), get ending() { return item.state !== 'live'; } };
       this.ctx.pages.add(item.page);
@@ -238,7 +251,10 @@ export class LineFeedHandler implements Handler, FrozenHolder {
 
   private placeStill(rows: number, picture: HTMLElement): void {
     const id = String(this.nextId++);
-    const item: ContentItem = { id, scope: null, index: -1, lifetime: 'f', element: null, rows, state: 'frozen', loaded: Promise.resolve(), seq: frozenSeq() };
+    const item: ContentItem = {
+      id, scope: null, index: -1, lifetime: 'f', element: null, rows, state: 'frozen', loaded: Promise.resolve(), seq: frozenSeq(),
+      input: MODAL, handlers: NO_HANDLERS,
+    };
     this.items.set(id, item);
     this.segments.insertIframe(id, picture, rows);
     // A carried still counts at its picture's own size, once that is known.
@@ -261,6 +277,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   /** The item ended (spec 1.2): l=r goes at once, its rows erased and marked; l=f freezes to a still. */
   private ended(item: ContentItem): void {
     if (item.state !== 'live') return;
+    this.leaveInput(item);
     item.scope = null;
     if (item.lifetime === 'r') {
       this.leave(item);
@@ -320,6 +337,19 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   }
 
   private pageMessage(event: MessageEvent): void {
+    // The page's handlers and its answers to offered events (RFC 7.4): the terminal's own, never relayed.
+    const posted = event.data as { type?: unknown; name?: unknown; data?: unknown } | null;
+    if (posted?.type === 'termpaper' && (posted.name === '_handlers' || posted.name === '_answer')) {
+      const item = [...this.items.values()].find((i) => i.element && i.element.contentWindow === event.source);
+      if (!item?.inputPage) return;
+      if (posted.name === '_answer') {
+        this.options.input?.answer(item.inputPage, posted.data);
+      } else {
+        item.handlers = parseHandlers(posted.data);
+        this.options.input?.handlersChanged(item.inputPage);
+      }
+      return;
+    }
     // Reserved names never reach the program (RFC 7.2).
     const message = fromPage(event.data);
     if (!message) return;
@@ -350,6 +380,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   private endForLimit(item: ContentItem): void {
     if (item.state === 'freezing') {
       // Ended already, waiting for its still: it goes now without one, as a canvas waiting for its first frame does.
+      this.leaveInput(item);
       this.leave(item);
       this.items.delete(item.id);
       this.segments.removeIframe(item.id, false);
@@ -357,6 +388,41 @@ export class LineFeedHandler implements Handler, FrozenHolder {
     }
     if (item.scope) this.ctx.send('e', [['k', scopeK(item.scope)], ['i', String(item.index)]], null, item.scope);
     this.ended(item);
+  }
+
+  /**
+   * Live content of a scope joins the pane's input (RFC 7.4): its shield asks the broker what each kind does
+   * over it and offers it events; the broker offers it keys as the pane's key page.
+   */
+  private joinInput(item: ContentItem): ContentInput | undefined {
+    const broker = this.options.input;
+    const scope = item.scope;
+    if (!broker || !scope) return undefined;
+    const segments = this.segments;
+    const page: InputPage = {
+      scope,
+      item: 'i',
+      index: item.index,
+      config: () => item.input,
+      handlers: () => item.handlers,
+      post: (message) => item.element?.contentWindow?.postMessage(message, '*'),
+      live: () => item.state === 'live' && item.scope !== null,
+      onScreen: () => segments.onScreen(item.id),
+      under: (x, y) => segments.under(item.id, x, y),
+      outline: (on) => segments.outline(item.id, on),
+    };
+    item.inputPage = page;
+    broker.add(page);
+    return {
+      mode: (kind) => broker.mode(page, kind),
+      offer: (kind, event, settle) => broker.offer(page, kind, event, settle),
+    };
+  }
+
+  private leaveInput(item: ContentItem): void {
+    if (!item.inputPage) return;
+    this.options.input?.remove(item.inputPage);
+    item.inputPage = undefined;
   }
 
   /** Out of the live-page ledger. */
@@ -372,6 +438,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   private removedByTerminal(id: string): void {
     const item = this.items.get(id);
     if (!item) return;
+    this.leaveInput(item);
     this.leave(item);
     this.items.delete(id);
     if (item.scope) this.ctx.send('e', [['k', scopeK(item.scope)], ['i', String(item.index)]], null, item.scope);

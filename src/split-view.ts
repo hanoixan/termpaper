@@ -7,6 +7,7 @@ import { SerializeAddon } from '@xterm/addon-serialize';
 import { SegmentManager } from './segment-manager';
 import type { PaneProtocol } from './protocol/pane-protocol';
 import { decodeBase64 } from './protocol/wire';
+import { keyInfo } from './protocol/page-input';
 import type { LineFeedHandler } from './protocol/handlers/line-feed';
 import type { CanvasMode } from './canvas/attach';
 import { SelectionCursor } from './selection-cursor';
@@ -462,13 +463,18 @@ export class SplitViewTree {
       startInput.output();
     };
 
-    // Wire terminal input/resize
+    // Wire terminal input/resize. A key xterm types (its onKey comes just before its onData) goes to the pane's
+    // key page first (RFC 7.4); everything typed keeps its order behind a key still offered.
+    let keyTyped: { key: string; event: KeyboardEvent } | null = null;
+    terminal.onKey(({ key, domEvent }) => { keyTyped = { key, event: domEvent }; });
     terminal.onData((data) => {
+      const typed = keyTyped;
+      keyTyped = null;
       if (opts.failed) {
         if (isEnter(data)) withLeaf((leaf) => { this.startDefaultShell(leaf).catch(warnWith('split', 'Could not start a shell:')); }, undefined);
         return;
       }
-      send(data);
+      services.pageInput.typed(data, typed && typed.key === data ? keyInfo(typed.event) : null);
     });
 
     terminal.onResize(() => {

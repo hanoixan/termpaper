@@ -4,12 +4,15 @@ import type { Rect } from '../audio/speaker';
 import type { CanvasRecord, PageHandle } from './host';
 import type { TextureDef, TextureRegistry } from './registry';
 import type { CellHit } from './types';
+import type { InputKind, Mode, Settle } from '../protocol/page-input';
 
 /** What the router needs of the patched terminal (src/canvas/xterm-patch.d.ts). */
 interface InputTerminal {
   cellAt(clientX: number, clientY: number): CellHit | undefined;
   getCellBinding(line: number, col: number): readonly [number, number, number] | undefined;
   focus(): void;
+  /** Scroll the viewport (a wheel turn a page left, RFC 7.4). */
+  scrollLines?(amount: number): void;
   readonly rows: number;
   readonly cols: number;
   readonly buffer: { readonly active: { readonly viewportY: number } };
@@ -20,6 +23,10 @@ interface InputHost {
   post(record: CanvasRecord, message: unknown): void;
   /** Give the page keyboard focus; its frame, or null. */
   focus(record: CanvasRecord): HTMLElement | null;
+  /** What happens to an event of `kind` over the page (RFC 7.4); absent, `today` (modal focus). */
+  inputMode?(record: CanvasRecord, kind: InputKind): Mode;
+  /** Offer the page an event (RFC 7.4); `settle` hears whether it claimed it. */
+  offer?(record: CanvasRecord, kind: InputKind, event: Record<string, unknown>, settle: Settle): void;
 }
 
 type InputType = 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'pointerenter' | 'pointerleave' | 'wheel';
@@ -92,6 +99,14 @@ const ROUTED = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'poi
 
 /** The pane's outline while one of its pages has the keyboard (spec 3.3; src/styles/panes.css). */
 const PAGE_FOCUSED = 'termpaper-page-focused';
+/** The pane's faint outline while one of its canvas pages is the key page under first focus (RFC 7.4). */
+const KEY_PAGE = 'termpaper-key-page';
+
+/** An `_input` type as an offered event's (RFC 7.4): its kind and its type. */
+const OFFERED: Record<InputType, [InputKind, string]> = {
+  pointerdown: ['b', 'down'], pointerup: ['b', 'up'], pointercancel: ['b', 'cancel'],
+  pointermove: ['m', 'move'], pointerenter: ['m', 'enter'], pointerleave: ['m', 'leave'], wheel: ['w', 'wheel'],
+};
 
 /** The mouse events a browser fires alongside pointer events, which xterm selects, reports motion and hovers links with. */
 const COMPAT = ['mousemove', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu'] as const;
@@ -156,6 +171,16 @@ export class InputRouter {
   /** Whether a page takes the mouse at (x, y): an interactive cell of a live canvas, or a press it holds. */
   pageAt(x: number, y: number): boolean {
     return this.capture !== null || this.target({ clientX: x, clientY: y }) !== null;
+  }
+
+  /** The live canvas whose interactive cell is under the client point, if any (RFC 7.4: the key page under the pointer). */
+  recordAt(x: number, y: number): CanvasRecord | null {
+    return this.target({ clientX: x, clientY: y })?.record ?? null;
+  }
+
+  /** Mark the pane as holding the key page, a canvas page's (RFC 7.4), or not. */
+  outline(on: boolean): void {
+    this.screen.classList.toggle(KEY_PAGE, on);
   }
 
   /** The canvas whose page has the keyboard, if any. */
@@ -253,9 +278,9 @@ export class InputRouter {
   private routes(e: MouseEvent): boolean {
     if (this.capture) return true;
     switch (e.type) {
-      case 'mousemove': return e.buttons === 0 && !e.shiftKey && this.target(e) !== null;
-      case 'mousedown': return !e.shiftKey && this.target(e) !== null;
-      case 'contextmenu': return this.pressed || (!e.shiftKey && this.target(e) !== null);
+      case 'mousemove': return e.buttons === 0 && !e.shiftKey && this.target(e, 'm') !== null;
+      case 'mousedown': return !e.shiftKey && this.target(e, 'b') !== null;
+      case 'contextmenu': return this.pressed || (!e.shiftKey && this.target(e, 'b') !== null);
       default: return this.pressed; // mouseup, click, dblclick, auxclick: they follow the last press
     }
   }
@@ -270,7 +295,7 @@ export class InputRouter {
       // The captured pointer pressed again: its release was lost. End the stale capture, then route the press.
       this.cancel(e);
     }
-    const target = e.shiftKey ? null : this.target(e); // Shift starts a text selection (spec 3.4)
+    const target = e.shiftKey ? null : this.target(e, 'b'); // Shift starts a text selection (spec 3.4)
     this.pressed = target !== null;
     if (!target?.point) this.leave(e);
     if (!target) {
@@ -312,8 +337,23 @@ export class InputRouter {
     } catch {
       // A synthetic event has no active pointer to capture; the router still routes to the page.
     }
-    this.send(target.record, 'pointerdown', target.point, e);
-    this.focusPage(target.record);
+    if (this.mode(target.record, 'b') !== 'offer') {
+      this.send(target.record, 'pointerdown', target.point, e);
+      this.focusPage(target.record);
+      return;
+    }
+    // First focus (RFC 7.4): the press is offered, and gives no keyboard. Left, it captures nothing; answered
+    // 'focus', it is delivered and gives the page the keyboard, as a press did before.
+    const { record, point } = target;
+    const pressed = this.capture;
+    this.offerEvent(record, 'pointerdown', point, e, def.id, (verdict) => {
+      if (verdict.focus) {
+        this.post(record, 'pointerdown', point, e);
+        this.focusPage(record);
+      } else if (!verdict.claimed && this.capture === pressed) {
+        this.endCapture();
+      }
+    });
   }
 
   private move(e: RoutedEvent): void {
@@ -325,7 +365,7 @@ export class InputRouter {
     }
     // A button held without a press on a page: a selection or drag that began elsewhere is xterm's.
     if (e.buttons) return;
-    const target = e.shiftKey ? null : this.target(e);
+    const target = e.shiftKey ? null : this.target(e, 'm');
     if (!target?.point) {
       this.leave(e);
       if (target) this.consume(e);
@@ -356,18 +396,50 @@ export class InputRouter {
       return;
     }
     if (e.shiftKey) return;
-    const target = this.target(e);
+    const target = this.target(e, 'w');
     if (!target) return;
     this.consume(e);
-    if (target.point) this.send(target.record, 'wheel', target.point, e);
+    if (!target.point) return;
+    if (this.mode(target.record, 'w') !== 'offer') {
+      this.send(target.record, 'wheel', target.point, e);
+      return;
+    }
+    // First focus (RFC 7.4): a turn the page leaves scrolls the terminal, as if the page were not there.
+    const lines = e.deltaMode === 1 ? e.deltaY ?? 0 : e.deltaMode === 2 ? (e.deltaY ?? 0) * this.terminal.rows : (e.deltaY ?? 0) / target.hit.height;
+    this.offerEvent(target.record, 'wheel', target.point, e, target.def.id, (verdict, event) => {
+      if (verdict.claimed || verdict.focus || verdict.route === 'd') return;
+      // A merged turn carries the total: scale the lines by it.
+      const dy = Number(event.dy) || 0;
+      const scale = e.deltaY ? dy / e.deltaY : 0;
+      this.scroll(lines * scale);
+    });
   }
 
-  /** The interactive cell of a live canvas under the event, if any (spec 3.1). */
-  private target(e: { clientX: number; clientY: number }): Target | null {
+  /** Lines of wheel turns pages left, not yet scrolled: their fractions add up. */
+  private wheelRest = 0;
+
+  private scroll(lines: number): void {
+    this.wheelRest += lines;
+    const whole = Math.trunc(this.wheelRest);
+    this.wheelRest -= whole;
+    if (whole) this.terminal.scrollLines?.(whole);
+  }
+
+  /** What happens to an event of `kind` over the canvas's page (RFC 7.4). */
+  private mode(record: CanvasRecord, kind: InputKind): Mode {
+    return this.host.inputMode?.(record, kind) ?? 'today';
+  }
+
+  /**
+   * The interactive cell of a live canvas under the event, if any (spec 3.1). With `kind`, none when the page
+   * does not accept that kind under first focus: the event is then the terminal's, as over any other cell (RFC 7.4).
+   */
+  private target(e: { clientX: number; clientY: number }, kind?: InputKind): Target | null {
     const hit = this.terminal.cellAt(e.clientX, e.clientY);
     const binding = hit && this.terminal.getCellBinding(hit.line, hit.col);
     const def = binding && this.registry.get(binding[0]);
     if (!hit || !binding || !def || !def.interactive || def.canvas.state !== 'live') return null;
+    if (kind && this.mode(def.canvas, kind) === 'terminal') return null;
     const point = canvasPoint(def, binding[2] * hit.width + hit.x, binding[1] * hit.height + hit.y, hit.width, hit.height);
     return { record: def.canvas, def, hit, binding, point };
   }
@@ -467,7 +539,28 @@ export class InputRouter {
     e.stopPropagation();
   }
 
+  /**
+   * An event to the page: offered under first focus to a page with a handler for its kind (RFC 7.4), else
+   * delivered as `_input`, as before; nothing for a kind the page does not accept.
+   */
   private send(record: CanvasRecord, type: InputType, point: [number, number], e: RoutedEvent): void {
+    const how = this.mode(record, OFFERED[type][0]);
+    if (how === 'today') this.post(record, type, point, e);
+    else if (how === 'offer') this.offerEvent(record, type, point, e, this.capture?.record === record ? this.capture.def.id : null, () => {});
+  }
+
+  private offerEvent(record: CanvasRecord, type: InputType, point: [number, number], e: RoutedEvent, t: number | null, settle: Settle): void {
+    const [kind, offered] = OFFERED[type];
+    const event: Record<string, unknown> = kind === 'w'
+      ? { x: point[0], y: point[1], dx: e.deltaX ?? 0, dy: e.deltaY ?? 0, mode: e.deltaMode ?? 0 }
+      : { type: offered, x: point[0], y: point[1], button: e.button ?? 0, buttons: e.buttons ?? 0, pointerType: e.pointerType || 'mouse' };
+    Object.assign(event, { alt: e.altKey, ctrl: e.ctrlKey, shift: e.shiftKey, meta: e.metaKey, t });
+    if (this.host.offer) this.host.offer(record, kind, event, settle);
+    else settle({ claimed: false, focus: false, route: 'p' }, event);
+  }
+
+  /** Delivered as `_input` (spec 3.2). */
+  private post(record: CanvasRecord, type: InputType, point: [number, number], e: RoutedEvent): void {
     const wheel = type === 'wheel';
     const data: InputMessage = {
       type,
