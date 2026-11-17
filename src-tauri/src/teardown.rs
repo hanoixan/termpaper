@@ -19,6 +19,7 @@ pub fn destroy(window: &tauri::WebviewWindow) -> tauri::Result<()> {
             }
         });
     }
+    #[allow(clippy::disallowed_methods)] // the one place it is called (clippy.toml)
     window.destroy()
 }
 
