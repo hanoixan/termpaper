@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from .blobs import BlobSource, blob_token
 from .fnv import BASIS, fnv_hex, fnv_update
+from .input import Input, InputEvent, Route, call_filter, input_keys
 from .key import make_key
 from .stdin_reader import StdinReader
 from .wire import BEL, OUT_START, PART_BUDGET, ROUTING, Keys, PartAssembler, body, message_bodies, parse, stream_bodies
@@ -117,6 +118,13 @@ class Termpaper:
         self._last_heard = 0.0
         self._beat_every = heartbeat or HEARTBEAT_S  # a long blob stream beats itself this often
         self._input_cb: Callable[[str], None] | None = None  # on_input
+        # Input to pages (RFC 7.4): the filter for pages made from now on, each page's own, the events the page
+        # has still to answer (by number), and the keys in the order they came, typed in that order.
+        self._scope_filter: Callable[[InputEvent], Route | None] | None = None
+        self._filters: dict[tuple[str, int], Callable[[InputEvent], Route | None]] = {}
+        self._offered: dict[int, InputEvent] = {}
+        self._keys_in_order: collections.deque[InputEvent] = collections.deque()
+        self._reader_ident: int | None = None  # the thread that reads the terminal's messages
         self._foreign_cb: Callable[[str], None] | None = None  # on_foreign
         self._parts = PartAssembler()  # input messages in parts (RFC 3.6); read on the reader thread
         self._rebuild_lock = threading.Lock()
@@ -175,12 +183,39 @@ class Termpaper:
 
     # ---- public API ---------------------------------------------------------
 
-    def content(self, i: int, html: str, rows: int = 10, lifetime: str = "f") -> None:
+    def content(self, i: int, html: str, rows: int = 10, lifetime: str = "f", *, focus: str = "first",
+                accepts: Input = Input.ALL, input_filter: Callable[[InputEvent], Route | None] | None = None) -> None:
         """Show `html` in `rows` rows at the cursor (line feed mode). Send it at column 1.
         lifetime: what happens when it ends (the program exits, is suspended, or replaces it):
-        "f" freezes it to a still; "r" removes it, and its blank rows go at the next prompt."""
-        keys: Keys = [("i", str(i)), ("h", str(rows)), *_lifetime_keys(lifetime)]
+        "f" freezes it to a still; "r" removes it, and its blank rows go at the next prompt.
+        focus: "first" (the page is offered the input over it, no click needed) or "modal" (a click gives it
+        the keyboard, Escape takes it back). accepts: the kinds of input it is offered (RFC 7.4).
+        input_filter: routes each event offered to the page (see input_filter()); default the scope's."""
+        keys: Keys = [("i", str(i)), ("h", str(rows)), *_lifetime_keys(lifetime),
+                      *self._page_input(("i", i), focus, accepts, input_filter)]
         self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}", rows=rows)
+
+    def input_filter(self, fn: Callable[[InputEvent], Route | None] | None):
+        """The input filter for pages made from now on that name none of their own (RFC 7.4); None removes it.
+        Usable as a decorator. A page made with a filter sends every event the terminal offers it here first:
+        fn(ev) runs on the reader thread (keep it quick, never block in it) and returns where it goes:
+        Route.PAGE (the default, also for None), Route.CONSOLE (typed to on_input, or the terminal scrolls)
+        or Route.DROP. The page's answer: ev.on_claimed(cb), or ev.take() and later ev.claimed(timeout).
+        A filter set after a page was sent applies from that page's next content() or canvas()."""
+        self._scope_filter = fn
+        return fn
+
+    def _page_input(self, page: tuple[str, int], focus: str, accepts: Input,
+                    fn: Callable[[InputEvent], Route | None] | None) -> Keys:
+        """A page's fo, ac and rf, and its filter kept for the events to come."""
+        fn = fn if fn is not None else self._scope_filter
+        routed = fn is not None and self.interactive
+        keys = input_keys(focus, accepts, routed)
+        if routed:
+            self._filters[page] = fn
+        else:
+            self._filters.pop(page, None)
+        return keys
 
     def send(self, i: int, name: str, data: Any = None, *, canvas: bool = False) -> None:
         """Send an event to item i's page: content, or canvas i with canvas=True."""
@@ -244,10 +279,13 @@ class Termpaper:
 
     # ---- canvas address mode (RFC 9) --------------------------------------------
 
-    def canvas(self, v: int, html: str, w: int | None = None, h: int | None = None, lifetime: str = "f") -> None:
+    def canvas(self, v: int, html: str, w: int | None = None, h: int | None = None, lifetime: str = "f", *,
+               focus: str = "first", accepts: Input = Input.ALL,
+               input_filter: Callable[[InputEvent], Route | None] | None = None) -> None:
         """Define canvas v: an HTML page drawing into a w × h canvas (both needed for a new id),
         or give an existing canvas a new page. Replayed on a rebuild. lifetime: "f" freezes it to
-        its last frame when it ends; "r" removes it, erasing its cells."""
+        its last frame when it ends; "r" removes it, erasing its cells. focus, accepts and input_filter:
+        as for content(), over the canvas's interactive cells (RFC 7.4)."""
         end = _lifetime_keys(lifetime)
         keys: Keys = [("v", str(v))]
         if w is not None:
@@ -255,6 +293,7 @@ class Termpaper:
         if h is not None:
             keys.append(("h", str(h)))
         keys += end
+        keys += self._page_input(("v", v), focus, accepts, input_filter)
         self._message("cv", keys, html.encode("utf-8"), cache=f"cv:{v}")
 
     def texture(self, t: int, v: int | None = None, *, x=None, y=None, w=None, h=None, rows=None, cols=None,
@@ -422,6 +461,7 @@ class Termpaper:
                 self._write([f"sc;k={self._k};x"], hashed=False)
             except (ValueError, OSError):
                 pass
+        self._settle_inputs()
         # Messages on their way when the terminal took the sc;x (a page's events, the soak's player: an x
         # left on the shell's command line): read until the terminal has been quiet for CLOSE_QUIET_S, at
         # most CLOSE_DRAIN_S, so none reaches the shell as typed input.
@@ -549,6 +589,7 @@ class Termpaper:
                 self._rebuilding = True  # a Ctrl+Z from here on is a suspend (_end_scope_for_stop)
                 if self._resuming:
                     self._suspended = False  # handed over in one frame: content() holds its rows back throughout
+            self._settle_inputs()  # the old scope's events get no answer now
             try:
                 # New random bits, drawn again until the key differs from the old one: with 22 bits of PID
                 # only 10 are random, so one rebuild in 1024 would otherwise get its old key back, and a
@@ -1022,6 +1063,7 @@ class Termpaper:
 
     def _frame(self, body: str) -> None:
         self._last_heard = time.monotonic()
+        self._reader_ident = threading.get_ident()
         parsed = parse(body)
         if parsed is None:
             return
@@ -1054,6 +1096,12 @@ class Termpaper:
             self._refusals.append((self._k, keys))
             self._wake.set()
             return
+        if cmd == "ie":
+            self._input_event(keys, payload)
+            return
+        if cmd == "ia":
+            self._input_answer(keys)
+            return
         if cmd in ROUTING:  # an x may come in parts (RFC 3.6)
             whole = self._parts.add(cmd, keys, payload, time.monotonic() * 1000, len(body))
             if whole is None:
@@ -1076,6 +1124,73 @@ class Termpaper:
                 self._forget_blobs(index)
             self._cache.pop(f"c:{index}" if kind == "i" else f"cv:{index}", None)
             self._dispatch(kind, index, "closed", None)
+
+    # ---- input to pages (RFC 7.4) ---------------------------------------------
+
+    def _input_event(self, keys: dict, payload: str | None) -> None:
+        """ie: an event offered to a page with a filter. The filter routes it (ir); a page's answer comes as ia."""
+        kind = "i" if "i" in keys else "v"
+        item, n, t = keys.get(kind), keys.get("n"), keys.get("t")
+        if not (isinstance(item, str) and item.isdigit() and isinstance(n, str) and n.isdigit() and t in ("k", "m", "b", "w")):
+            return
+        try:
+            data = json.loads(base64.b64decode(payload or ""))
+        except (ValueError, TypeError):
+            return
+        if not isinstance(data, dict):
+            return
+        ev = InputEvent(self, int(n), int(item), kind == "v", t, data)
+        if ev.kind == "key":
+            self._keys_in_order.append(ev)
+        fn = self._filters.get((kind, ev.item))
+        report = lambda err: print(f"termpaper: input filter failed: {err!r}", file=sys.stderr)  # noqa: E731
+        route = call_filter(fn, ev, report) if fn is not None else Route.PAGE
+        if route is Route.PAGE:
+            self._offered[ev.seq] = ev
+        self._message("ir", [("n", n), ("r", route.value)])
+        if route is not Route.PAGE:
+            self._settle_input(ev, False, typed=route is Route.CONSOLE)
+
+    def _input_answer(self, keys: dict) -> None:
+        """ia: the page claimed the event (y), left it (n), or did not answer in time or had gone (t)."""
+        n = keys.get("n")
+        ev = self._offered.pop(int(n), None) if isinstance(n, str) and n.isdigit() else None
+        if ev is not None:
+            claimed = keys.get("c") == "y"
+            self._settle_input(ev, claimed, typed=not claimed)
+
+    def _settle_input(self, ev: InputEvent, claimed: bool, typed: bool) -> None:
+        ev._typed = typed
+        for cb in ev._settle(claimed):
+            self._call(cb, claimed)
+        # Keys are typed in the order they came: one waiting for its page holds back the keys after it.
+        while self._keys_in_order and self._keys_in_order[0]._answered.is_set():
+            key = self._keys_in_order.popleft()
+            if not key._taken and getattr(key, "_typed", False):
+                self._type_text(key.typed)
+
+    def _settle_inputs(self) -> None:
+        """The scope ended (a rebuild, close): events waiting for an answer never get one. Keys are typed."""
+        for ev in sorted(self._offered.values(), key=lambda e: e.seq):
+            self._settle_input(ev, False, typed=True)
+        self._offered.clear()
+
+    def _type_text(self, text: str) -> None:
+        for ch in text:
+            self._text(ch)
+
+    def _on_reader(self) -> bool:
+        return self._reader_ident is not None and threading.get_ident() == self._reader_ident
+
+    def _wait(self, event: threading.Event, timeout: float | None) -> bool:
+        """Wait in short slices, as run() does: on Windows an untimed wait ignores Ctrl+C."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while not event.is_set():
+            left = WAIT_SLICE_S if deadline is None else min(WAIT_SLICE_S, deadline - time.monotonic())
+            if left <= 0:
+                return False
+            event.wait(left)
+        return True
 
     def _heartbeat_reply(self, keys: dict) -> None:
         if keys.get("y") is not True:

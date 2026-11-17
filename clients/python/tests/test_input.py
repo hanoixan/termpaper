@@ -1,0 +1,209 @@
+"""Input to pages (RFC 7.4): the page keys, the filter, routes, the page's answer and typed keys in order."""
+import asyncio
+import base64
+import io
+import json
+import threading
+
+import pytest
+from fake_terminal import FakeTerminal
+from termpaper import Input, InputEvent, Route, Termpaper
+
+
+def connect():
+    term = FakeTerminal("y")
+    tp = Termpaper.__new__(Termpaper)
+    term.client = tp
+    tp.__init__(out=term, stdin=io.StringIO(""), heartbeat=None)
+    typed: list[str] = []
+    tp._input_cb = typed.append  # on_input's callback, without a reader thread
+    return term, tp, typed
+
+
+def ie(tp, n, kind="k", item="i=1", **event):
+    payload = base64.b64encode(json.dumps(event).encode()).decode()
+    tp._frame(f"ie;k={tp._k};{item};n={n};t={kind}:{payload}")
+
+
+def ia(tp, n, c):
+    tp._frame(f"ia;k={tp._k};n={n};c={c}")
+
+
+def routes(term):
+    return [b for b in term.bodies if b.startswith("ir;")]
+
+
+def test_pages_declare_their_input_only_where_it_differs_from_the_defaults():
+    term, tp, _ = connect()
+    tp.content(1, "<p>", rows=1)
+    tp.content(2, "<p>", rows=1, focus="modal")
+    tp.content(3, "<p>", rows=1, accepts=Input.KEY | Input.BUTTON, input_filter=lambda ev: Route.PAGE)
+    tp.canvas(4, "<p>", 8, 8, accepts=Input.NONE)
+    assert [b for b in term.bodies if b.startswith(("c;", "cv;"))] == [
+        "c;k=1;i=1;h=1:PHA+", "c;k=1;i=2;h=1;fo=m:PHA+", "c;k=1;i=3;h=1;ac=kb;rf:PHA+", "cv;k=1;v=4;w=8;h=8;ac=0:PHA+",
+    ]
+    with pytest.raises(ValueError):
+        tp.content(5, "<p>", focus="sideways")
+    with pytest.raises(TypeError):
+        tp.content(5, "<p>", accepts="kb")
+
+
+def test_an_output_only_scope_never_asks_to_route():
+    out = io.StringIO()
+    tp = Termpaper(interactive=False, out=out)
+    tp.content(0, "<b>hi</b>", rows=1, input_filter=lambda ev: Route.PAGE)
+    assert ";rf" not in out.getvalue()
+
+
+def test_the_scope_filter_applies_to_pages_made_after_it():
+    term, tp, _ = connect()
+    tp.content(1, "<p>", rows=1)
+
+    @tp.input_filter
+    def route(ev):
+        return Route.PAGE
+
+    tp.content(2, "<p>", rows=1)
+    assert [";rf" in b for b in term.bodies if b.startswith("c;")] == [False, True]
+
+
+def test_the_filter_routes_each_event_and_an_unclaimed_key_is_typed():
+    term, tp, typed = connect()
+    seen = []
+
+    def route(ev):
+        seen.append((ev.kind, ev.key, ev.item, ev.canvas))
+        return Route.CONSOLE if ev.ctrl else Route.PAGE
+
+    tp.content(1, "<p>", rows=1, input_filter=route)
+    ie(tp, 1, key="a", typed="a")
+    ie(tp, 2, key="c", ctrl=True, typed="\x03")
+    assert routes(term) == ["ir;k=1;n=1;r=p", "ir;k=1;n=2;r=c"]
+    assert typed == []  # Ctrl+C waits behind "a", still offered to the page
+    ia(tp, 1, "n")
+    assert typed == ["a", "\x03"]
+    assert seen == [("key", "a", 1, False), ("key", "c", 1, False)]
+
+
+def test_a_claimed_key_is_not_typed_and_drop_types_nothing():
+    term, tp, typed = connect()
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.DROP if ev.key == "x" else None)
+    ie(tp, 1, key="a", typed="a")
+    ie(tp, 2, key="x", typed="x")
+    ia(tp, 1, "y")
+    assert routes(term) == ["ir;k=1;n=1;r=p", "ir;k=1;n=2;r=d"]
+    assert typed == []
+
+
+def test_on_claimed_takes_the_event_and_runs_when_the_page_answers():
+    term, tp, typed = connect()
+    answers = []
+
+    def route(ev):
+        ev.on_claimed(lambda claimed: answers.append((ev.key, claimed)))
+        return Route.PAGE
+
+    tp.content(1, "<p>", rows=1, input_filter=route)
+    ie(tp, 1, key="a", typed="a")
+    ie(tp, 2, key="b", typed="b")
+    ia(tp, 1, "y")
+    ia(tp, 2, "t")
+    assert answers == [("a", True), ("b", False)]
+    assert typed == []  # taken: typing is the program's
+
+
+def test_as_typed_types_a_taken_key():
+    term, tp, typed = connect()
+
+    def route(ev):
+        ev.on_claimed(lambda claimed: None if claimed else ev.as_typed())
+        return Route.PAGE
+
+    tp.content(1, "<p>", rows=1, input_filter=route)
+    ie(tp, 1, key="ArrowUp", typed="\x1b[A")
+    ia(tp, 1, "n")
+    assert typed == ["\x1b", "[", "A"]
+
+
+def test_claimed_waits_on_another_thread_and_refuses_the_reader_thread():
+    term, tp, typed = connect()
+    taken: list[InputEvent] = []
+    errors = []
+
+    def route(ev):
+        taken.append(ev.take())
+        try:
+            ev.claimed(0)
+        except RuntimeError as err:
+            errors.append(err)
+        return Route.PAGE
+
+    tp.content(1, "<p>", rows=1, input_filter=route)
+    ie(tp, 1, kind="b", type="down", x=3, y=4, button=0, t=7)
+    ev = taken[0]
+    assert errors  # this test's thread plays the reader: a wait here would never end
+    early = []
+    early_waiter = threading.Thread(target=lambda: early.append(ev.claimed(0.01)))
+    early_waiter.start()
+    early_waiter.join()
+    assert early == [None]
+    result = []
+    waiter = threading.Thread(target=lambda: result.append(ev.claimed(2)))
+    waiter.start()
+    ia(tp, 1, "y")
+    waiter.join()
+    assert result == [True]
+    assert (ev.kind, ev.type, ev.x, ev.y, ev.texture) == ("button", "down", 3.0, 4.0, 7)
+    assert ev.future.result(0) is True
+
+
+def test_take_outside_the_filter_is_refused():
+    term, tp, _ = connect()
+    got = []
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: got.append(ev))
+    ie(tp, 1, key="a", typed="a")
+    with pytest.raises(RuntimeError):
+        got[0].take()
+
+
+def test_the_future_serves_asyncio():
+    term, tp, _ = connect()
+    got = []
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: got.append(ev.take()))
+    ie(tp, 1, kind="w", x=1, y=1, dx=0, dy=120, mode=0)
+    ia(tp, 1, "n")
+
+    async def main():
+        return await asyncio.wrap_future(got[0].future)
+
+    assert asyncio.run(main()) is False
+
+
+def test_a_filter_that_fails_or_returns_nonsense_sends_the_event_to_the_page(capsys):
+    term, tp, _ = connect()
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: 1 / 0)
+    tp.content(2, "<p>", rows=1, input_filter=lambda ev: "console")
+    ie(tp, 1, key="a", typed="a")
+    ie(tp, 2, item="i=2", key="b", typed="b")
+    assert routes(term) == ["ir;k=1;n=1;r=p", "ir;k=1;n=2;r=p"]
+    assert "input filter failed" in capsys.readouterr().err
+
+
+def test_a_rebuild_types_the_keys_still_waiting():
+    term, tp, typed = connect()
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    ie(tp, 1, key="a", typed="a")
+    term.lapsed = True
+    tp._beat()
+    tp._service()
+    assert typed == ["a"]
+
+
+def test_ignores_events_for_another_scope_and_malformed_ones():
+    term, tp, typed = connect()
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    tp._frame("ie;k=zz;i=1;n=1;t=k:" + base64.b64encode(b'{"key":"a"}').decode())
+    tp._frame(f"ie;k={tp._k};i=1;n=x;t=k:" + base64.b64encode(b'{"key":"a"}').decode())
+    tp._frame(f"ie;k={tp._k};i=1;n=1;t=q:" + base64.b64encode(b'{"key":"a"}').decode())
+    tp._frame(f"ie;k={tp._k};i=1;n=1;t=k:bm90IGpzb24=")
+    assert routes(term) == []

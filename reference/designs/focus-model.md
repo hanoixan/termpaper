@@ -290,7 +290,7 @@ class InputEvent:
     def take(self) -> "InputEvent"                              # the program will wait for the answer itself
     def claimed(self, timeout: float | None = None) -> bool | None   # wait form
     future: concurrent.futures.Future[bool]                     # for asyncio: await asyncio.wrap_future(ev.future)
-    def type(self) -> None                                      # hand a key's bytes to on_input now
+    def as_typed(self) -> None                                  # hand a key's bytes to on_input now
 ```
 
 ### 5.2 Threads, and the library's default
@@ -299,7 +299,7 @@ class InputEvent:
 - **`ev.claimed()` called on the reader thread raises `RuntimeError`** rather than hang. Call it from any other thread.
 - **`on_claimed` callbacks run on the reader thread**, in `seq` order, when the `ia` arrives (at once if it already has).
 - **The default.** If, by the time the filter returns, the program has called neither `ev.on_claimed(...)` nor `ev.take()`, the library handles the answer itself: an unclaimed key's `typed` goes to the `on_input` callback, in order with every other typed key. Nothing blocks: the library acts when `ia` arrives.
-- **A taken event is the program's.** The library types nothing for it; the program calls `ev.type()` if it wants the key typed. `ev.type()` calls the `on_input` callback on the calling thread. Call it from the `on_claimed` callback to keep typing order; a program that waits on events from its own thread keeps its own order.
+- **A taken event is the program's.** The library types nothing for it; the program calls `ev.as_typed()` if it wants the key typed (`ev.type` is the event's type). `ev.as_typed()` calls the `on_input` callback on the calling thread. Call it from the `on_claimed` callback to keep typing order; a program that waits on events from its own thread keeps its own order.
 - `Route.CONSOLE` for a key: the library types it at once (after earlier keys still waiting). `Route.DROP`: nothing.
 - `ev.claimed()` on an event that was not taken just reports the answer; the default still applies.
 
@@ -344,7 +344,7 @@ def route(ev):
             global claimed_keys
             claimed_keys += claimed
             if not claimed:
-                ev.type()                          # taken, so typing is ours: keep the default
+                ev.as_typed()                      # taken, so typing is ours: keep the default
         ev.on_claimed(counted)
     return Route.PAGE
 
@@ -382,7 +382,7 @@ def worker():
         ev = events.get()
         claimed = ev.claimed(timeout=0.5)     # None: no answer yet
         if claimed is False and ev.kind == "key":
-            ev.type()
+            ev.as_typed()
 threading.Thread(target=worker, daemon=True).start()
 ```
 
