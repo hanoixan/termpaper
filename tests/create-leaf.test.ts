@@ -79,3 +79,32 @@ describe('createLeaf', () => {
     root.remove();
   });
 });
+
+describe('a restored pane', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    // No rendering: jsdom has only xterm's DOM renderer, which fails on the restored divider's dim text.
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
+  });
+
+  it('starts its output with the cursor under its history, once xterm has parsed it', async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const calls = vi.mocked(invoke).mock.calls;
+    calls.length = 0;
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const tree = new SplitViewTree(root, callbacks());
+    const lines = Array.from({ length: 5 }, (_, i) => `history ${i}`).join('\r\n');
+    tree.createLeaf('s9', root, null, { scrollback: lines });
+    // Not at once: the history is not parsed yet, and the cursor would be the empty terminal's top row.
+    expect(calls.filter(([cmd]) => cmd === 'start_session_output')).toEqual([]);
+    await vi.waitFor(() => expect(calls.some(([cmd]) => cmd === 'start_session_output')).toBe(true));
+    const [, args] = calls.find(([cmd]) => cmd === 'start_session_output')!;
+    const cursor = (args as { cursor: { row: number; col: number } }).cursor;
+    // Five lines of history and the "restored" divider come first.
+    expect(cursor.row).toBeGreaterThan(5);
+    tree.dispose();
+    root.remove();
+  });
+});

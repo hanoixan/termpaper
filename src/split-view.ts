@@ -652,7 +652,12 @@ export class SplitViewTree {
     // (ESC[c) and holds the shell's output until xterm answers through onData
     // (wired above), giving up after about a second. Answered here, the reply
     // goes back within ~35 ms of the first output.
-    leaf.startOutput();
+    // With history written first (a restored or carried pane), only once xterm has parsed it: the start
+    // sends the cursor ConPTY's question is answered with (conpty_hello.rs), and before the parse it is the
+    // empty terminal's top row, where ConPTY would then paint its prompt over the history. A saved history
+    // parses well within ConPTY's second.
+    if (startup.write.length || opts.carriedHeld) terminal.write('', () => { if (!listening.signal.aborted) leaf.startOutput(); });
+    else leaf.startOutput();
 
     return leaf;
   }

@@ -131,7 +131,7 @@
     {
       "id": "last-state",
       "title": "Restore Last State: folders, scrollback, the last command typed",
-      "text": "The Default shell in the temp folder with an echo; Command Prompt (Windows) with one; symbols every font lacks (Claude Code's ⏵⏵, Braille, a check mark); then a restart and Restore Last State. Each tab is back with its scrollback and folder; the Default shell's last command is typed at its prompt and not run (none under macOS's Bash 3.2, none in Command Prompt).",
+      "text": "The Default shell in the temp folder with an echo; Command Prompt (Windows) with one; symbols every font lacks (Claude Code's ⏵⏵, Braille, a check mark); then a restart and Restore Last State. Each tab is back with its scrollback and folder; the Default shell's last command is typed at its prompt and not run (none under macOS's Bash 3.2, none in Command Prompt), and that prompt comes under the history and its restored divider, overwriting neither (on Windows ConPTY is told the cursor once xterm has parsed the history).",
       "kind": "auto",
       "run": [
         { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
@@ -159,6 +159,7 @@
         { "method": "pane.waitFor", "params": { "match": "^last-first-{{run}}$", "pattern": "(\\$|echo last-first-{{run}})\\s*$", "flags": "", "timeoutMs": 15000 }, "platforms": ["macos"] },
         { "method": "harness.wait", "params": { "ms": 2000 } },
         { "method": "pane.text", "params": { "match": "^last-first-{{run}}$" }, "expect": "echo last-first-\\S+\\s*$", "platforms": ["windows", "linux"] },
+        { "method": "pane.text", "params": { "match": "^last-first-{{run}}$" }, "expect": "(?ms)^last-first-{{run}}\\s*$.*^── restored ──\\s*$.*\\S.*echo last-first-\\S+\\s*$", "platforms": ["windows", "linux"] },
         { "method": "harness.wait", "params": { "ms": 2000 }, "platforms": ["windows"] },
         { "method": "pane.text", "params": { "match": "^last-cmd-{{run}}$" }, "expect": ">\\s*$", "platforms": ["windows"] }
       ],
