@@ -9,7 +9,7 @@
  * the page leaves is typed: written to the PTY on the direct path, typed by the program's client library on
  * the routed one. Keys are settled in order, so nothing the pane types overtakes a key still offered.
  */
-import { INPUT_ANSWER_MS, INPUT_ROUTE_MS, INPUT_TIMEOUTS_IN_A_ROW, INPUT_WAITING_PER_SCOPE } from './limits';
+import { INPUT_ANSWER_MS, INPUT_ROUTE_MS, INPUT_SKIP_MS, INPUT_TIMEOUTS_IN_A_ROW, INPUT_WAITING_PER_SCOPE } from './limits';
 import type { Clock, DecodedMessage, Handler } from './pane-protocol';
 import type { Scope } from './scopes';
 import { decimal, encodeBase64Utf8, type KeyValue, text } from './wire';
@@ -17,6 +17,7 @@ import { decimal, encodeBase64Utf8, type KeyValue, text } from './wire';
 /** k key, m pointer move (enter and leave too), b pointer button, w wheel. */
 export type InputKind = 'k' | 'm' | 'b' | 'w';
 const KINDS: readonly InputKind[] = ['k', 'm', 'b', 'w'];
+
 const isKind = (c: string): c is InputKind => (KINDS as readonly string[]).includes(c);
 
 /** What the program declared for a page (`fo`, `ac`, `rf` on `c` and `cv`). */
@@ -158,6 +159,8 @@ interface PageState {
   /** Unanswered offers in a row; at INPUT_TIMEOUTS_IN_A_ROW the page is skipped until it answers again. */
   timeouts: number;
   skip: boolean;
+  /** When it was skipped (clock ms): INPUT_SKIP_MS later it is offered events again. */
+  skippedAt: number;
   /** A move offered and not settled, and the newest move since, which replaces any older one. */
   moving: boolean;
   nextMove: { event: Record<string, unknown>; settle: Settle } | null;
@@ -207,7 +210,7 @@ export class PageInput implements Handler {
     if (this.disposed) return;
     this.pages.push(page);
     const state: PageState = {
-      timeouts: 0, skip: false, moving: false, nextMove: null, wheeling: false, nextWheel: null, placed: false, quietUntil: null,
+      timeouts: 0, skip: false, skippedAt: 0, moving: false, nextMove: null, wheeling: false, nextWheel: null, placed: false, quietUntil: null,
     };
     this.states.set(page, state);
     if (this.io.atStream) this.io.atStream(() => { state.placed = true; });
@@ -244,8 +247,15 @@ export class PageInput implements Handler {
     const config = page.config();
     if (config.focus === 'm' || !page.live() || !this.states.has(page)) return 'today';
     if (!config.accepts.has(kind)) return 'terminal';
-    // A page that stopped answering is offered nothing, and given nothing either: never the keyboard.
-    if (this.states.get(page)!.skip) return 'terminal';
+    // A page that stopped answering is offered nothing, and given nothing either: never the keyboard. INPUT_SKIP_MS
+    // later it is offered events again (a page busy while it loaded is back without registering again); one more
+    // offer it leaves unanswered skips it again.
+    const state = this.states.get(page)!;
+    if (state.skip && this.clock.now() - state.skippedAt >= INPUT_SKIP_MS) {
+      state.skip = false;
+      state.timeouts = INPUT_TIMEOUTS_IN_A_ROW - 1;
+    }
+    if (state.skip) return 'terminal';
     const handlers = page.handlers();
     const has = kind === 'k' ? handlers.key : kind === 'w' ? handlers.wheel : handlers.pointer;
     return has ? 'offer' : 'today';
@@ -322,6 +332,7 @@ export class PageInput implements Handler {
       entry.settled = true;
       // On the routed path the program has the key's bytes (ie), and its library types it; one the program
       // was never sent is the terminal's to type.
+      // Ctrl+C is a key like any (RFC 7.4): on this path the program's library raises it if it is left.
       entry.write = (!routed || !!verdict.unsent) && !verdict.claimed && !verdict.focus;
       this.flushTyped();
     });
@@ -354,7 +365,12 @@ export class PageInput implements Handler {
           return;
         }
       }
-      if (entry.settled) continue;
+      if (entry.settled) {
+        // Bytes the terminal has still to write (a paste, IME text, a key a direct page left) hold back a later
+        // routed key as an unsettled one does: the program must read them first.
+        if (entry.write) blocking = null;
+        continue;
+      }
       if (entry.scope && entry.started) {
         if (blocking === undefined) blocking = entry.scope;
         else if (blocking !== entry.scope) blocking = null;
@@ -483,6 +499,7 @@ export class PageInput implements Handler {
       const state = this.states.get(offer.page);
       if (state && ++state.timeouts >= INPUT_TIMEOUTS_IN_A_ROW && !state.skip) {
         state.skip = true;
+        state.skippedAt = this.clock.now();
         this.refresh();
       }
       if (offer.routed) this.answerProgram(offer, 't');

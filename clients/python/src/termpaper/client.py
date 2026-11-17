@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from .blobs import BlobSource, blob_token
 from .fnv import BASIS, fnv_hex, fnv_update
-from .input import Input, InputEvent, Route, call_filter, input_keys
+from .input import SIGNAL_KEYS, Input, InputEvent, Route, call_filter, input_keys
 from .key import make_key
 from .stdin_reader import StdinReader
 from .wire import BEL, OUT_START, PART_BUDGET, ROUTING, Keys, PartAssembler, body, message_bodies, parse, stream_bodies
@@ -130,6 +130,10 @@ class Termpaper:
         # their keys) at its next message, so on_input is only ever called by one thread at a time.
         self._input_lock = threading.RLock()
         self._orphaned: list[InputEvent] = []
+        # First-focus pages that take keys (RFC 7.4): while there are any, the terminal's signal keys are bytes
+        # here (_update_signals), so a page may keep Ctrl+C; one it leaves the client raises itself (_raise_key).
+        self._key_pages: set[tuple[str, int]] = set()
+        self._signals_off = False
         self._foreign_cb: Callable[[str], None] | None = None  # on_foreign
         self._parts = PartAssembler()  # input messages in parts (RFC 3.6); read on the reader thread
         self._rebuild_lock = threading.Lock()
@@ -220,7 +224,40 @@ class Termpaper:
             self._filters[page] = fn
         else:
             self._filters.pop(page, None)
+        if focus == "first" and Input.KEY in accepts and self.interactive:
+            self._key_pages.add(page)
+        else:
+            self._key_pages.discard(page)
+        self._update_signals()
         return keys
+
+    def _update_signals(self) -> None:
+        """The terminal's signal keys are bytes here while a first-focus page that takes keys is up (a page may
+        keep Ctrl+C, RFC 7.4); otherwise the system's, as before. Only with a live handshake scope."""
+        off = bool(self._key_pages) and self.interactive and self.available and not self._closed
+        self._signals_off = off
+        set_off = getattr(self._reader, "set_signals_off", None)  # a test's reader may have none
+        if set_off is not None:
+            set_off(off)
+
+    def _raise_key(self, ch: str) -> bool:
+        """A signal key no page kept: what the system would have done with it, done here. POSIX: SIGINT (Ctrl+C),
+        SIGTSTP (Ctrl+Z) or SIGQUIT (Ctrl+\\) to the process group, as the tty sends it. Windows: SIGINT for Ctrl+C
+        (Python's KeyboardInterrupt and the program's own handler work as ever); Ctrl+Z and Ctrl+\\ are no
+        signals there, and are typed. True if raised."""
+        if sys.platform == "win32":
+            if ch != "\x03":
+                return False
+            signal.raise_signal(signal.SIGINT)
+            return True
+        sig = {"\x03": signal.SIGINT, "\x1a": getattr(signal, "SIGTSTP", None), "\x1c": getattr(signal, "SIGQUIT", None)}.get(ch)
+        if sig is None:
+            return False
+        try:
+            os.killpg(os.getpgrp(), sig)
+        except OSError:
+            signal.raise_signal(sig)
+        return True
 
     def send(self, i: int, name: str, data: Any = None, *, canvas: bool = False) -> None:
         """Send an event to item i's page: content, or canvas i with canvas=True."""
@@ -320,6 +357,8 @@ class Termpaper:
         for i in range(v, v + n):
             self._cache.pop(f"cv:{i}", None)
             self._forget_blobs(i)
+            self._key_pages.discard(("v", i))
+        self._update_signals()
         self._message("cx", [("v", str(v))] + ([("n", str(n))] if n != 1 else []))
 
     def release_texture(self, t: int, n: int = 1) -> None:
@@ -454,6 +493,8 @@ class Termpaper:
         if self._closed:
             return
         self._closed = True
+        self._key_pages.clear()
+        self._signals_off = False  # the reader's stop gives the terminal its modes from before, signals included
         self._stopped.set()
         self._wake.set()  # wake the heartbeat thread so it exits
         # A heartbeat still waiting for its answer: read the answer first (at most BEAT_ANSWER_WAIT_S; a
@@ -529,6 +570,7 @@ class Termpaper:
                 self._emit(message_bodies("sc", [("k", self._key)]), hashed=False)
                 self._k = self._key
             self.available = True
+            self._update_signals()
             return
         self._ensure_reader()
         bodies = message_bodies("sc", [("k", self._key), ("h", True), ("bc", blob_token())])
@@ -557,6 +599,7 @@ class Termpaper:
             return
         if self._k is None:
             self.available = False
+            self._update_signals()
             with self._blob_lock:
                 self._held = set()
             # No Termpaper, or refused: give the terminal back to the program's fallback, unless it reads keys.
@@ -569,6 +612,7 @@ class Termpaper:
             self._held = set(bh.split(",")) if isinstance(bh, str) and bh else set()
             self._answered = set()
         self.available = True
+        self._update_signals()
 
     def _rebuild(self, resuming: bool = False) -> None:
         # Hold waiters until the scope is reopened and redrawn: the rebuild's own
@@ -958,6 +1002,9 @@ class Termpaper:
             # The reader a failed handshake stopped, if any: its thread may still be waiting for input.
             self._reader = self._idle_reader or StdinReader(self._frame, stdin=self._stdin, on_text=self._text)
             self._idle_reader = None
+            set_off = getattr(self._reader, "set_signals_off", None)  # a test's reader may have none
+            if set_off is not None:
+                set_off(self._signals_off)
             self._reader.start()
             if self._stdin is None:  # a terminal, not a test stream
                 self._take_exit_signals()
@@ -1064,6 +1111,10 @@ class Termpaper:
             self._call(fn, body)
 
     def _text(self, ch: str) -> None:
+        # A signal key read as a byte (signals off for a page that takes keys): the page left it; what the system
+        # would have done, done here (RFC 7.4).
+        if self._signals_off and ch in SIGNAL_KEYS and self._raise_key(ch):
+            return
         fn = self._input_cb
         if fn is not None:
             fn(ch)
@@ -1132,6 +1183,8 @@ class Termpaper:
             if kind == "v":
                 self._forget_blobs(index)
             self._cache.pop(f"c:{index}" if kind == "i" else f"cv:{index}", None)
+            self._key_pages.discard((kind, index))
+            self._update_signals()
             self._dispatch(kind, index, "closed", None)
 
     # ---- input to pages (RFC 7.4) ---------------------------------------------
@@ -1179,6 +1232,10 @@ class Termpaper:
             while self._keys_in_order and self._keys_in_order[0]._answered.is_set():
                 key = self._keys_in_order.popleft()
                 if not key._taken and getattr(key, "_typed", False):
+                    # A signal key left by the page, or routed to the console, does what the system would have
+                    # done (RFC 7.4): raised here, not typed.
+                    if key.typed in SIGNAL_KEYS and self._raise_key(key.typed):
+                        continue
                     self._type_text(key.typed)
 
     def _settle_inputs(self) -> None:

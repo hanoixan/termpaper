@@ -18,6 +18,8 @@ def connect():
     tp.__init__(out=term, stdin=io.StringIO(""), heartbeat=None)
     typed: list[str] = []
     tp._input_cb = typed.append  # on_input's callback, without a reader thread
+    tp.raised = []  # signal keys raised (no real signal in a test)
+    tp._raise_key = lambda ch: tp.raised.append(ch) or True
     return term, tp, typed
 
 
@@ -120,7 +122,9 @@ def test_the_filter_routes_each_event_and_an_unclaimed_key_is_typed():
     assert routes(term) == ["ir;k=1;n=1;r=p", "ir;k=1;n=2;r=c"]
     assert typed == []  # Ctrl+C waits behind "a", still offered to the page
     ia(tp, 1, "n")
-    assert typed == ["a", "\x03"]
+    # Ctrl+C routed to the console does what the system would: raised, not typed (RFC 7.4).
+    assert typed == ["a"]
+    assert tp.raised == ["\x03"]
     assert seen == [("key", "a", 1, False), ("key", "c", 1, False)]
 
 
@@ -300,3 +304,69 @@ def test_fields_of_the_wrong_type_take_their_defaults():
     assert routes(term) == ["ir;k=1;n=1;r=p"]
     ev = got[0]
     assert (ev.type, ev.x, ev.y, ev.button, ev.buttons, ev.texture, ev.alt, ev.dy) == ("", 0.0, 0.0, 0, 0, None, False, 0.0)
+
+
+# ---- Ctrl+C (the owner's answer to M8): offered like any key; unclaimed, it interrupts as usual ----------
+
+
+def test_a_page_that_claims_ctrl_c_keeps_the_program_running():
+    term, tp, typed = connect()
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    ie(tp, 1, key="c", ctrl=True, typed="\x03")
+    ia(tp, 1, "y")
+    assert tp.raised == [] and typed == []
+
+
+def test_ctrl_c_the_page_leaves_is_raised_and_one_dropped_is_not():
+    term, tp, typed = connect()
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.DROP if ev.shift else Route.PAGE)
+    ie(tp, 1, key="c", ctrl=True, typed="\x03")
+    ia(tp, 1, "n")
+    ie(tp, 2, key="C", ctrl=True, shift=True, typed="\x03")
+    assert tp.raised == ["\x03"] and typed == []
+
+
+def test_signals_are_off_only_while_a_first_focus_page_takes_keys():
+    term, tp, typed = connect()
+    assert not tp._signals_off
+    tp.content(1, "<p>", rows=1, accepts=Input.MOVE | Input.BUTTON)
+    tp.content(2, "<p>", rows=1, focus="modal")
+    assert not tp._signals_off
+    tp.content(3, "<p>", rows=1)
+    assert tp._signals_off
+    tp._frame(f"e;k={tp._k};i=3")  # the terminal ended it
+    assert not tp._signals_off
+    tp.canvas(4, "<p>", 8, 8)
+    assert tp._signals_off
+    tp.release_canvas(4)
+    assert not tp._signals_off
+    tp.content(5, "<p>", rows=1)
+    tp.close()
+    assert not tp._signals_off
+
+
+def test_a_signal_key_read_as_a_byte_is_raised_only_while_signals_are_off():
+    term, tp, typed = connect()
+    tp._text("\x03")
+    assert typed == ["\x03"] and tp.raised == []  # signals on: a byte that came anyway is typed
+    tp.content(1, "<p>", rows=1)
+    tp._text("\x03")
+    tp._text("x")
+    assert typed == ["\x03", "x"] and tp.raised == ["\x03"]
+
+
+def test_an_output_only_scope_leaves_the_signals_alone():
+    out = io.StringIO()
+    tp = Termpaper(interactive=False, out=out)
+    tp.content(0, "<p>", rows=1)
+    assert not tp._signals_off
+
+
+def test_infinite_and_nan_numbers_take_their_defaults():
+    """Re-review N4: JSON's Infinity and NaN, which json.loads accepts, never raise."""
+    term, tp, _ = connect()
+    got = []
+    tp.content(1, "<p>", rows=1, input_filter=got.append)
+    ie(tp, 1, kind="w", x=float("inf"), y=float("nan"), dx=float("-inf"), dy=1.0, mode=float("inf"))
+    ev = got[0]
+    assert (ev.x, ev.y, ev.dx, ev.dy, ev.mode) == (0.0, 0.0, 0.0, 1.0, 0)

@@ -446,3 +446,56 @@ describe('PageInput: no key page while a page has the keyboard, or after a promp
     expect(input.keyPage()).toBeNull();
   });
 });
+
+describe('PageInput: re-review (N1, N5) and Ctrl+C', () => {
+  it('holds a routed key behind bytes the terminal has still to write (a paste after a key still offered)', () => {
+    const t = setup();
+    const p = page(scopeOf('3'), ROUTED);
+    p.set({ key: true });
+    t.input.add(p);
+    t.input.typed('a', KEY); // routed: sent at once
+    t.input.typed('PASTE', null); // settled, waiting behind a
+    t.input.typed('b', { ...KEY, key: 'b' });
+    expect(t.wire().map((w) => w.split(':')[0])).toEqual(['ie;k=3;i=0;n=1;t=k']); // b waits for the paste
+    t.route(p.scope, 'ir;k=3;n=1;r=c');
+    expect(t.typed).toEqual(['PASTE']);
+    expect(t.wire().map((w) => w.split(':')[0])).toEqual(['ie;k=3;i=0;n=2;t=k']);
+  });
+
+  it('offers a skipped page again 10 s later, and skips it again after one more unanswered offer', () => {
+    const t = setup();
+    const p = page(scopeOf('3'), FIRST);
+    p.set({ key: true });
+    t.input.add(p);
+    for (let i = 0; i < 3; i++) {
+      t.input.typed('x', KEY);
+      t.clock.advance(200);
+    }
+    expect(t.input.mode(p, 'k')).toBe('terminal');
+    t.clock.advance(10_000);
+    expect(t.input.mode(p, 'k')).toBe('offer');
+    t.input.typed('y', KEY);
+    t.clock.advance(200);
+    expect(t.input.mode(p, 'k')).toBe('terminal');
+  });
+
+  it('offers Ctrl+C like any key: claimed, kept; left on the direct path, written; left on the routed path, the program\'s', () => {
+    const t = setup();
+    const direct = page(scopeOf('3'), FIRST);
+    direct.set({ key: true });
+    t.input.add(direct);
+    const ctrlC = { ...KEY, key: 'c', ctrl: true };
+    t.input.typed('\x03', ctrlC);
+    t.input.answer(direct, { n: 1, claimed: true });
+    t.input.typed('\x03', ctrlC);
+    t.input.answer(direct, { n: 2, claimed: false });
+    expect(t.typed).toEqual(['\x03']);
+    t.input.remove(direct);
+    const routed = page(scopeOf('4'), ROUTED);
+    routed.set({ key: true });
+    t.input.add(routed);
+    t.input.typed('\x03', ctrlC);
+    t.route(routed.scope, 'ir;k=4;n=1;r=c');
+    expect(t.typed).toEqual(['\x03']); // the program's library raises it, not the terminal
+  });
+});

@@ -72,3 +72,51 @@ def test_messages_arrive_at_a_pace_a_dropped_file_needs(tmp_path):
         assert [line for line in lines if line.startswith("F")] == ["F" + body + str(n) for n in range(3)]
     finally:
         pty.close()
+
+
+SIGNALS_CHILD = r"""
+import sys, time, atexit, ctypes
+sys.path.insert(0, sys.argv[1])
+from termpaper.stdin_reader import StdinReader
+log = sys.argv[2]
+def note(text):
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(text + "\n")
+def processed():
+    k = ctypes.windll.kernel32
+    mode = ctypes.c_ulong()
+    k.GetConsoleMode(k.GetStdHandle(ctypes.c_ulong(-10 & 0xFFFFFFFF)), ctypes.byref(mode))
+    return mode.value & 1
+r = StdinReader(lambda body: None, on_text=lambda ch: note("K%02x" % ord(ch)))
+r.set_signals_off(True)
+r.start()
+note("ready %d" % processed())
+try:
+    time.sleep(6)
+    note("slept")
+except KeyboardInterrupt:
+    note("interrupted")
+r.set_signals_off(False)
+note("on again %d" % processed())
+r.stop()
+note("stopped %d" % processed())
+"""
+
+
+def test_ctrl_c_is_a_key_while_signals_are_off_on_a_real_console(tmp_path):
+    """Termpaper writes Ctrl+C into the pseudo console as 0x03: with processed input off the program reads it
+    as a key, not a CTRL_C_EVENT; on again, and after stop(), processed input is back (RFC 7.4)."""
+    import subprocess
+    from conpty import ConPty
+    log = tmp_path / "events.txt"
+    pty = ConPty(subprocess.list2cmdline([sys.executable, "-c", SIGNALS_CHILD, SRC, str(log)]))
+    try:
+        assert wait_for(log, "ready 0", 15), (log.read_text(encoding="utf-8") if log.exists() else "", pty.output)
+        time.sleep(0.3)
+        pty.write(b"\x03")
+        assert wait_for(log, "K03", 3), log.read_text(encoding="utf-8")
+        assert wait_for(log, "slept", 10), log.read_text(encoding="utf-8")  # no CTRL_C_EVENT interrupted it
+        assert wait_for(log, "on again 1", 3), log.read_text(encoding="utf-8")
+        assert wait_for(log, "stopped 1", 3), log.read_text(encoding="utf-8")
+    finally:
+        pty.close()

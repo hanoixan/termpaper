@@ -92,5 +92,9 @@ export const INPUT_ANSWER_MS = 200;
 export const INPUT_ROUTE_MS = 1000;
 /** Events waiting for an `ir`, per scope: past it moves are dropped, keys and buttons wait (RFC 3.8). */
 export const INPUT_WAITING_PER_SCOPE = 256;
-/** Unanswered offers in a row after which a page is offered nothing until it answers or registers a handler again. */
+/**
+ * Unanswered offers in a row after which a page is offered nothing until it answers, registers a handler again, or
+ * INPUT_SKIP_MS has passed (then one more unanswered offer skips it again).
+ */
 export const INPUT_TIMEOUTS_IN_A_ROW = 3;
+export const INPUT_SKIP_MS = 10_000;

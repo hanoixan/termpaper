@@ -232,6 +232,22 @@ describe('first focus over canvas cells (the input router)', () => {
     expect(t.terminal.scrollLines).toHaveBeenCalledWith(2); // 40 px over 20 px rows
   });
 
+  it('keeps the keyboard with the canvas page that has it when the user presses on it again (re-review N2)', () => {
+    const modes: Partial<Record<InputKind, Mode>> = {};
+    const t = canvasSetup(modes);
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    t.host.focus.mockImplementation(() => frame);
+    t.fire('pointerdown', 15, 5, { buttons: 1 }); // no handler yet: modal focus, as before
+    t.fire('pointerup', 15, 5);
+    expect(t.router.focusedCanvas).toBe(t.record);
+    modes.b = 'offer'; // its handler is registered now
+    t.terminal.focus.mockClear();
+    t.fire('pointerdown', 15, 5, { buttons: 1 });
+    expect(t.terminal.focus).not.toHaveBeenCalled();
+    expect(t.router.focusedCanvas).toBe(t.record);
+  });
+
   it('finds the canvas under a point, for the key page', () => {
     const t = canvasSetup({});
     expect(t.router.recordAt(15, 5)).toBe(t.record);

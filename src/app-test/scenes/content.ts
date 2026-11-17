@@ -197,8 +197,14 @@ export async function firstFocus(ctx: Ctx): Promise<SceneResult> {
   await w.input.type('v');
   await c.step('the next key reaches this pane\'s program', () => shown(/^typed 'v'/m));
   c.ok(!/>v\s*$/m.test(await w.text(other)), 'the key went to the other pane');
+  // Ctrl+C is offered like any key (RFC 7.4): the page keeps the first, and the program runs on; it leaves the
+  // second, which the client raises as the system would have, and the program ends.
   await w.input.key('Ctrl+C');
-  await c.step('Ctrl+C is left by the pages, and ends the program', () => shown(/^focus-pages done/m));
+  await c.step('the page keeps the first Ctrl+C', () => shown(/^heard ctrl\+c kept/m));
+  await w.input.type('r');
+  await c.step('and the program runs on', () => shown(/^typed 'r'/m));
+  await w.input.key('Ctrl+C');
+  await c.step('the next is left by the pages, and ends the program', () => shown(/^focus-pages done/m));
   return c.result();
 }
 

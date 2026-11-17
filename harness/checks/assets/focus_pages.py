@@ -1,10 +1,11 @@
 """The focus check's program (harness/checks/focus.json; RFC 7.4): three pages and what reaches it.
 
-Content 0 has first focus: it keeps the key x and leaves every other key, claims presses on its button
+Content 0 has first focus: it keeps the key x, and the first Ctrl+C (the next it leaves, which interrupts the
+program as usual), and leaves every other key; it claims presses on its button
 (which then hears its click), and keeps wheel turns down while it leaves turns up. Content 1 has modal
 focus: a click gives it the keyboard. Canvas 3 has first focus over two rows of interactive cells and
 claims presses on them. The program prints each thing a page tells it ("heard ...") and each key that
-reaches it as typed ("typed ..."); Ctrl+C ends it.
+reaches it as typed ("typed ..."); a Ctrl+C no page keeps ends it.
 """
 import os
 import sys
@@ -17,7 +18,13 @@ BUTTON = "position:fixed;inset:0;width:100%;height:100%;font:16px system-ui;"
 FIRST = f"""<button style="{BUTTON}background:#203040;color:#cde">first focus: x is kept, the rest typed</button>
 <script>
   const button = document.querySelector('button');
+  let keptCtrlC = false;
   termpaper.onKey((k) => {{
+    if (k.ctrl && k.key.toLowerCase() === 'c' && !keptCtrlC) {{
+      keptCtrlC = true;  // the first Ctrl+C is the page's; the next interrupts the program, as usual
+      termpaper.send('heard', 'ctrl+c kept');
+      return true;
+    }}
     if (k.key !== 'x') return false;
     termpaper.send('heard', 'key x');
     return true;
@@ -71,8 +78,7 @@ seen = []  # every key the program read as typed, for the check to see none went
 
 
 def typed(ch: str) -> None:
-    if ch == "\x03":
-        tp.stop()
+    # A Ctrl+C no page keeps never comes here: the client raises it (SIGINT), and tp.run() ends.
     seen.append(ch)
     say(f"typed {ch!r} (so far {''.join(seen)!r})")
 

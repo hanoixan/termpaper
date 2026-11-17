@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import enum
+import math
 import threading
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -39,11 +40,18 @@ _KIND = {"k": "key", "m": "move", "b": "button", "w": "wheel"}
 
 def _number(value: Any, default: float = 0.0) -> float:
     """A JSON number as a float; anything else (a string, a list, null) is `default`."""
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return float(value) if ok else default
 
 
 def _whole(value: Any, default: int = 0) -> int:
-    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return int(value) if ok else default
+
+
+# Ctrl+C, Ctrl+Z and Ctrl+\ as a terminal types them. Offered like any key; one the page leaves, or routed to the
+# console, the client raises what the system would have (Termpaper.._raise_key), rather than type it (RFC 7.4).
+SIGNAL_KEYS = frozenset({"\x03", "\x1a", "\x1c"})
 
 
 def _text(value: Any) -> str:

@@ -192,6 +192,9 @@ class StdinReader:
         self._stop = threading.Event()
         self._old_console_mode: int | None = None
         self._old_termios = None
+        # The terminal's own signal keys off (Ctrl+C, and on POSIX Ctrl+Z and Ctrl+\): they arrive as bytes, and the
+        # client decides what they do (RFC 7.4: a page offered them may keep them). set_signals_off().
+        self._signals_off = False
         self._lock = threading.Lock()  # start() and the thread's own check of _stop
         self._running = False  # a thread is in _loop: it may be waiting for input while stopped
         self._decoder = None  # POSIX: bytes from the descriptor to characters
@@ -225,6 +228,17 @@ class StdinReader:
         if thread is not None and thread is not threading.current_thread() and thread.is_alive():
             thread.join(STOP_JOIN_S)
 
+    def set_signals_off(self, off: bool) -> None:
+        """While `off`, the terminal's signal keys arrive as bytes: POSIX's ISIG is cleared (Ctrl+C, Ctrl+Z,
+        Ctrl+\\), and Windows' ENABLE_PROCESSED_INPUT (Ctrl+C). Otherwise they are the system's, as before raw
+        mode. Applied now if the reader runs; stop() gives back the modes from before raw mode, signals included."""
+        with self._lock:
+            if off == self._signals_off:
+                return
+            self._signals_off = off
+            if self._running and not self._stop.is_set():
+                self.reapply_raw_mode()
+
     def reapply_raw_mode(self) -> None:
         """Enter raw mode (again: a shell resets the terminal while a job is stopped)."""
         if self._stdin is not None:
@@ -237,11 +251,16 @@ class StdinReader:
                 return
             if self._old_console_mode is None:
                 self._old_console_mode = mode.value
-            enable_line_input, enable_echo_input = 0x0002, 0x0004
+            enable_processed_input, enable_line_input, enable_echo_input = 0x0001, 0x0002, 0x0004
             # Without VT input the console turns mouse reports (SGR, ESC [ < ...) into
             # MOUSE_EVENT records, which a raw read never sees.
             enable_virtual_terminal_input = 0x0200
             raw = (mode.value & ~enable_line_input & ~enable_echo_input) | enable_virtual_terminal_input
+            # Processed input off: Ctrl+C is a key (0x03), not a CTRL_C_EVENT; back as it was otherwise.
+            if self._signals_off:
+                raw &= ~enable_processed_input
+            else:
+                raw = (raw & ~enable_processed_input) | (self._old_console_mode & enable_processed_input)
             if not kernel32.SetConsoleMode(handle, ctypes.c_ulong(raw)):
                 # A legacy console refuses VT input: line input and echo still go off.
                 kernel32.SetConsoleMode(handle, ctypes.c_ulong(raw & ~enable_virtual_terminal_input))
@@ -256,6 +275,12 @@ class StdinReader:
             if self._old_termios is None:
                 self._old_termios = termios.tcgetattr(fd)
             tty.setcbreak(fd)  # canonical mode and echo off; signals kept
+            attrs = termios.tcgetattr(fd)
+            # ISIG off: Ctrl+C, Ctrl+Z and Ctrl+\ are bytes, not signals; back as it was otherwise.
+            isig = termios.ISIG & (0 if self._signals_off else self._old_termios[3])
+            if (attrs[3] & termios.ISIG) != isig:
+                attrs[3] = (attrs[3] & ~termios.ISIG) | isig
+                termios.tcsetattr(fd, termios.TCSANOW, attrs)
         except (termios.error, OSError, ValueError):
             pass
 

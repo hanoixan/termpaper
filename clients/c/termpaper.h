@@ -730,6 +730,8 @@ static int tp__json_member(const char *json, const char *name, const char **star
 /* ---- the client ---------------------------------------------------------- */
 
 typedef struct { unsigned item; char kind; char name[64]; termpaper_event_cb cb; void *ctx; } tp__listener;
+/* A first-focus page that takes keys (RFC 7.4), by its kind and id. */
+typedef struct { char kind; unsigned id; } tp__key_page;
 /* A page's input filter (RFC 7.4), by its kind ('i' content, 'v' canvas) and id. */
 typedef struct { char kind; unsigned id; termpaper_input_filter_cb cb; void *ctx; } tp__filter;
 typedef struct { char id[32]; char cmd[3]; char *keys; char *routing; char *b64; int rows; } tp__entry;
@@ -804,6 +806,12 @@ struct termpaper {
     size_t n_inputs, cap_inputs, n_tickets, cap_tickets;
     struct termpaper_ticket *in_filter;
     int in_callback;               /* inside the filter or an on_claimed callback: no waiting there */
+    /* First-focus pages that take keys, by kind and id: while there are any (and a scope), the terminal's signal
+       keys are bytes here (signals_off: POSIX ISIG, Windows processed input off), raised by the client when no
+       page keeps them (RFC 7.4). */
+    tp__key_page *key_pages;
+    size_t n_key_pages, cap_key_pages;
+    int signals_off;
 #if TP_WINDOWS
     HANDLE in;
     DWORD old_mode;
@@ -1130,6 +1138,9 @@ static void tp__enter_raw(termpaper_t *tp) {
     /* VT input on: without it the console turns mouse reports (ESC [ < ...) into MOUSE_EVENT
        records, which a raw read never sees. */
     mode &= ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
+    /* Processed input off while a first-focus page takes keys: Ctrl+C is a key (0x03), not a CTRL_C_EVENT. As it
+       was otherwise. */
+    mode = (mode & ~(DWORD)ENABLE_PROCESSED_INPUT) | (tp->signals_off ? 0 : (tp->old_mode & ENABLE_PROCESSED_INPUT));
     /* A legacy console refuses VT input: line input and echo still go off. */
     if (!tp__SetConsoleMode(tp->in, mode | TP__ENABLE_VIRTUAL_TERMINAL_INPUT)) tp__SetConsoleMode(tp->in, mode);
     tp__note_raw(tp, 1);
@@ -1137,7 +1148,9 @@ static void tp__enter_raw(termpaper_t *tp) {
     struct termios t;
     if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &t) != 0) return;
     if (!tp->raw) tp->old_termios = t;
-    t.c_lflag &= ~(tcflag_t)(ICANON | ECHO);  /* signals kept */
+    t.c_lflag &= ~(tcflag_t)(ICANON | ECHO);  /* signals kept, unless a first-focus page takes keys: */
+    /* ISIG off then, so Ctrl+C, Ctrl+Z and Ctrl+\ are bytes; as it was otherwise. */
+    t.c_lflag = (t.c_lflag & ~(tcflag_t)ISIG) | (tp->signals_off ? 0 : (tp->old_termios.c_lflag & (tcflag_t)ISIG));
     t.c_cc[VMIN] = 1;
     t.c_cc[VTIME] = 0;
     tcsetattr(STDIN_FILENO, TCSANOW, &t);
@@ -1730,6 +1743,62 @@ static int tp__input_bool(const char *json, const char *name) {
 
 static void tp__input_flush(termpaper_t *tp);
 
+static int tp__signal_char(char c) { return c == '\x03' || c == '\x1a' || c == '\x1c'; }
+
+/* Ctrl+C, Ctrl+Z or Ctrl+\ as a terminal types them: offered like any key; one no page keeps the client raises
+   (tp__raise_key) rather than type it (RFC 7.4). */
+static int tp__signal_key(const termpaper_input_t *ev) {
+    return ev->typed_len == 1 && tp__signal_char(ev->typed[0]);
+}
+
+/* What the system would have done with a signal key no page kept, done here. POSIX: SIGINT (Ctrl+C), SIGTSTP
+   (Ctrl+Z) or SIGQUIT (Ctrl+\) to the process group, as the tty sends it. Windows: a CTRL_C_EVENT to the
+   console's processes for Ctrl+C (the client's own handler ends termpaper_run); Ctrl+Z and Ctrl+\ are no signals
+   there, and are typed. 1 if raised. */
+#ifdef TERMPAPER_TEST_RAISE
+#  define tp__raise_key(tp, c) TERMPAPER_TEST_RAISE(tp, c)
+#else
+static int tp__raise_key(termpaper_t *tp, char c) {
+    (void)tp;
+#if TP_WINDOWS
+    if (c != '\x03') return 0;
+    return GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) ? 1 : 0;
+#else
+    int sig = c == '\x03' ? SIGINT : c == '\x1a' ? SIGTSTP : c == '\x1c' ? SIGQUIT : 0;
+    if (!sig) return 0;
+    kill(0, sig);
+    return 1;
+#endif
+}
+#endif
+
+/* The signals are the client's while a first-focus page takes keys and a scope is open; the system's otherwise. */
+static void tp__update_signals(termpaper_t *tp) {
+    int off = tp->n_key_pages > 0 && tp->interactive && tp->available && !tp->closed;
+    if (off == tp->signals_off) return;
+    tp->signals_off = off;
+    if (tp->raw) tp__enter_raw(tp);
+}
+
+static void tp__key_page_set(termpaper_t *tp, char kind, unsigned id, int on) {
+    for (size_t i = 0; i < tp->n_key_pages; i++) {
+        if (tp->key_pages[i].kind != kind || tp->key_pages[i].id != id) continue;
+        if (!on) tp->key_pages[i] = tp->key_pages[--tp->n_key_pages];
+        return;
+    }
+    if (!on) return;
+    if (tp->n_key_pages == tp->cap_key_pages) {
+        size_t cap = tp->cap_key_pages ? tp->cap_key_pages * 2 : 8;
+        tp__key_page *grown = (tp__key_page *)realloc(tp->key_pages, cap * sizeof *grown);
+        if (!grown) return;
+        tp->key_pages = grown;
+        tp->cap_key_pages = cap;
+    }
+    tp->key_pages[tp->n_key_pages].kind = kind;
+    tp->key_pages[tp->n_key_pages].id = id;
+    tp->n_key_pages++;
+}
+
 /* The page's answer, or the route that kept the event from it: callbacks first, then keys typed in order. */
 static void tp__input_settle(termpaper_t *tp, struct termpaper_ticket *r, int claimed, int typed) {
     if (r->answered) return;
@@ -1758,7 +1827,10 @@ static void tp__input_flush(termpaper_t *tp) {
         memmove(tp->inputs + i, tp->inputs + i + 1, (tp->n_inputs - i - 1) * sizeof *tp->inputs);
         tp->n_inputs--;
         r->in_inputs = 0;
-        if (r->ev.kind == TERMPAPER_INPUT_KEY && !r->taken && r->typed_default) termpaper_input_type(tp, &r->ev);
+        /* A signal key (Ctrl+C, Ctrl+Z, Ctrl+\) left by the page or routed to the console does what the system would
+           have done (RFC 7.4): raised, not typed. */
+        if (r->ev.kind == TERMPAPER_INPUT_KEY && !r->taken && r->typed_default
+            && !(tp__signal_key(&r->ev) && tp__raise_key(tp, r->ev.typed[0]))) termpaper_input_type(tp, &r->ev);
         tp__input_free(r);
     }
 }
@@ -1822,6 +1894,9 @@ static int tp__input_keys(termpaper_t *tp, char kind, unsigned id, const termpap
     }
     if (routed) snprintf(out + len, cap - len, ";rf");
     tp__filter_set(tp, kind, id, routed ? filter : NULL, ctx);
+    tp__key_page_set(tp, kind, id, focus == TERMPAPER_FOCUS_FIRST && tp->interactive
+                     && (accepts == 0 || (accepts != TERMPAPER_INPUT_NONE && (accepts & TERMPAPER_INPUT_KEY))));
+    tp__update_signals(tp);
     return 0;
 }
 
@@ -2060,6 +2135,8 @@ static void tp__handle(termpaper_t *tp, char *body) {
             snprintf(id, sizeof id, kind == 'i' ? "c:%u" : "cv:%u", index);
             tp__cache_drop(tp, id);
             if (kind == 'v') tp__blob_forget_canvas(tp, (int)index);
+            tp__key_page_set(tp, kind, index, 0);
+            tp__update_signals(tp);
             tp__dispatch(tp, kind, index, "closed", "null");
         }
     }
@@ -2135,6 +2212,9 @@ static void tp__scan_idle(tp__scanner *s, double now, void (*key)(char, void *),
 
 static void tp__feed_key(char c, void *ctx) {
     termpaper_t *tp = (termpaper_t *)ctx;
+    /* A signal key read as a byte (signals off for a page that takes keys): the page left it, and it does what the
+       system would have done (RFC 7.4). */
+    if (tp->signals_off && tp__signal_char(c) && tp__raise_key(tp, c)) return;
     if (tp->input_cb) tp->input_cb(c, tp->input_ctx);
 }
 
@@ -2400,6 +2480,7 @@ static void tp__open_scope(termpaper_t *tp) {
         tp__set_scoped(tp, 0);  /* no Termpaper, or refused: a Ctrl+Z only stops the job */
     }
     tp__unhold(tp);
+    tp__update_signals(tp);
 }
 
 static void tp__beat(termpaper_t *tp) {
@@ -2453,7 +2534,9 @@ static void tp__rebuild(termpaper_t *tp) {
     tp->k[0] = '\0';
     tp__set_end_frame(tp, NULL);
     tp__unhold(tp);
+    tp->in_callback++;  /* settling types keys to on_input: a callback of the client's, no waiting in it */
     tp__input_settle_all(tp);  /* the old scope's events get no answer now */
+    tp->in_callback--;
     tp__fresh_key(tp->key);
     tp__open_scope(tp);
     tp__hold(tp);
@@ -2708,7 +2791,13 @@ void termpaper_texture(termpaper_t *tp, int t, int v, const char *keys) {
 void termpaper_release_canvas(termpaper_t *tp, int v, int n) {
     char keys[48] = "", id[32];
     if (!tp || v < 0 || n < 1) return;
-    for (int i = v; i < v + n; i++) { snprintf(id, sizeof id, "cv:%d", i); tp__cache_drop(tp, id); tp__blob_forget_canvas(tp, i); }
+    for (int i = v; i < v + n; i++) {
+        snprintf(id, sizeof id, "cv:%d", i);
+        tp__cache_drop(tp, id);
+        tp__blob_forget_canvas(tp, i);
+        tp__key_page_set(tp, 'v', (unsigned)i, 0);
+    }
+    tp__update_signals(tp);
     tp__append(keys, sizeof keys, ";v=%d", v);
     if (n != 1) tp__append(keys, sizeof keys, ";n=%d", n);
     tp__message(tp, "cx", keys, "", NULL, 0, NULL, 0);
@@ -2882,7 +2971,9 @@ void termpaper_close(termpaper_t *tp) {
     tp__set_end_frame(tp, NULL);
     tp__set_scoped(tp, 0);
     tp__unhold(tp);
+    tp->in_callback++;  /* on_input, from the settling: no waiting in it */
     tp__input_settle_all(tp);
+    tp->in_callback--;
     if (tp == tp__owner) {
 #if TP_WINDOWS
         SetConsoleCtrlHandler(tp__on_console_ctrl, FALSE);
@@ -2914,6 +3005,7 @@ void termpaper_close(termpaper_t *tp) {
     free(tp->inputs);
     free(tp->tickets);
     free(tp->filters);
+    free(tp->key_pages);
     tp__parts_clear(&tp->parts);
     free(tp->reply);
     free(tp);

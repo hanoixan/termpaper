@@ -347,9 +347,12 @@ export class InputRouter {
     const { record, point } = target;
     const pressed = this.capture;
     // The user's act on this pane: its terminal takes the keyboard (from another pane, or a page with modal
-    // focus), as a press on text does; the page gets none unless it answers 'focus'.
-    this.endFocus();
-    this.terminal.focus();
+    // focus), as a press on text does; the page gets none unless it answers 'focus'. A press on the page that
+    // has the keyboard is no move elsewhere: it keeps it.
+    if (this.focused?.record !== record) {
+      this.endFocus();
+      this.terminal.focus();
+    }
     this.offerEvent(record, 'pointerdown', point, e, def.id, (verdict) => {
       if (verdict.focus) {
         this.post(record, 'pointerdown', point, e);

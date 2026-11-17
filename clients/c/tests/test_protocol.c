@@ -42,6 +42,15 @@ static void test_stop(void) {
 }
 #define TERMPAPER_TEST_STOP test_stop
 #endif
+/* Signal keys no page kept (RFC 7.4): recorded instead of raised, so the tests go on running. */
+static char raised[16];
+static int n_raised = 0;
+static int test_raise(void *tp, char c) {
+    (void)tp;
+    if (n_raised + 1 < (int)sizeof raised) { raised[n_raised++] = c; raised[n_raised] = '\0'; }
+    return 1;
+}
+#define TERMPAPER_TEST_RAISE(tp, c) test_raise(tp, c)
 #define TERMPAPER_IMPLEMENTATION
 #include "../termpaper.h"
 #include "vectors.inc"
@@ -722,6 +731,22 @@ static void test_raw_mode_console(void) {
     CHECK(console_mode == original, "restore on a legacy console gives back %#lx", (unsigned long)console_mode);
     console_refuses_vt = 0;
     termpaper_close(tp);
+
+    /* A first-focus page that takes keys (RFC 7.4): processed input off, so Ctrl+C is a key; back with the page
+       gone, and as it was at close. */
+    tp = termpaper_open(0);
+    console_mode = original;
+    tp->interactive = 1;
+    tp->available = 1;
+    tp__enter_raw(tp);
+    termpaper_content_with(tp, 1, "<p>", 1, NULL);
+    CHECK(!(console_mode & ENABLE_PROCESSED_INPUT), "processed input on with a page that takes keys: %#lx", (unsigned long)console_mode);
+    tp__key_page_set(tp, 'i', 1, 0);
+    tp__update_signals(tp);
+    CHECK(console_mode & ENABLE_PROCESSED_INPUT, "processed input off with no page: %#lx", (unsigned long)console_mode);
+    termpaper_content_with(tp, 2, "<p>", 1, NULL);
+    termpaper_close(tp);
+    CHECK(console_mode == original, "close gives back %#lx, not %#lx", (unsigned long)original, (unsigned long)console_mode);
 }
 #endif
 
@@ -1190,11 +1215,14 @@ static void test_input_routes(void) {
     capture(tp, deliver_ie, &e3, out, sizeof out);
     CHECK(!strcmp(out, "ir;k=1;n=3;r=d"), "dropped: %s", out);
     CHECK(n_typed == 0, "Ctrl+C typed before the key the page still has (%lu)", (unsigned long)n_typed);
+    n_raised = 0;
+    raised[0] = '\0';
     deliver_ia(tp, 1, "n");
-    CHECK(!strcmp(typed, "a\x03"), "typed after the answer: \"%s\"", typed);
+    /* Ctrl+C routed to the console does what the system would: raised, not typed (RFC 7.4). */
+    CHECK(!strcmp(typed, "a") && !strcmp(raised, "\x03"), "after the answer: typed \"%s\", raised %d", typed, n_raised);
     capture(tp, deliver_ie, &e4, out, sizeof out);
     deliver_ia(tp, 4, "y");
-    CHECK(!strcmp(typed, "a\x03"), "a claimed key was typed: \"%s\"", typed);
+    CHECK(!strcmp(typed, "a"), "a claimed key was typed: \"%s\"", typed);
     termpaper_on_input(tp, NULL, NULL);
     termpaper_close(tp);
 }
@@ -1326,6 +1354,48 @@ static void test_input_claimed_refused_in_callbacks(void) {
     /* A negative timeout waits until the answer: here it is there already. */
     deliver_ia(tp, 1, "n");
     CHECK(termpaper_input_claimed(tp, waited_ticket, -1) == 0, "a wait until answered");
+    termpaper_on_input(tp, NULL, NULL);
+    termpaper_close(tp);
+}
+
+/* Ctrl+C (RFC 7.4, the owner's answer to the review's M8): offered like any key. While a first-focus page takes
+   keys the signals are the client's: a Ctrl+C read as a byte, or left by the page on the routed path, is raised;
+   one a page keeps is not. Without such a page the system has them, as before. */
+static void test_signal_keys(void) {
+    termpaper_t *tp = interactive_scope();
+    termpaper_page_options_t pointer_only, routed;
+    char out[512];
+    ie_arg kept = { 1, "k", "i=3", "{\"key\":\"c\",\"ctrl\":true,\"typed\":\"\\u0003\"}" };
+    ie_arg left = { 2, "k", "i=3", "{\"key\":\"c\",\"ctrl\":true,\"typed\":\"\\u0003\"}" };
+    tp->available = 1;
+    n_raised = 0;
+    raised[0] = '\0';
+    n_typed = 0;
+    typed[0] = '\0';
+    termpaper_on_input(tp, on_typed, NULL);
+    memset(&pointer_only, 0, sizeof pointer_only);
+    pointer_only.accepts = TERMPAPER_INPUT_MOVE | TERMPAPER_INPUT_BUTTON;
+    termpaper_content_with(tp, 1, "<p>", 1, &pointer_only);
+    CHECK(!tp->signals_off, "signals off for a page that takes no keys");
+    tp__feed(tp, '\x03');
+    CHECK(n_raised == 0 && !strcmp(typed, "\x03"), "signals on: a Ctrl+C byte is typed (raised %d)", n_raised);
+    termpaper_content_with(tp, 2, "<p>", 1, NULL);
+    CHECK(tp->signals_off, "signals still the system's with a first-focus page that takes keys");
+    tp__feed(tp, '\x03');
+    tp__feed(tp, 'x');
+    CHECK(!strcmp(raised, "\x03") && !strcmp(typed, "\x03x"), "a Ctrl+C byte the page left: raised \"%s\", typed \"%s\"", raised, typed);
+    memset(&routed, 0, sizeof routed);
+    routed.filter = route_page;
+    termpaper_content_with(tp, 3, "<p>", 1, &routed);
+    capture(tp, deliver_ie, &kept, out, sizeof out);
+    deliver_ia(tp, 1, "y");
+    CHECK(n_raised == 1, "a Ctrl+C the page kept was raised");
+    capture(tp, deliver_ie, &left, out, sizeof out);
+    deliver_ia(tp, 2, "n");
+    CHECK(n_raised == 2, "a Ctrl+C the page left was not raised");
+    tp__handle(tp, (char[]){ "e;k=1;i=2" });
+    tp__handle(tp, (char[]){ "e;k=1;i=3" });
+    CHECK(!tp->signals_off, "signals still the client's with no first-focus page that takes keys");
     termpaper_on_input(tp, NULL, NULL);
     termpaper_close(tp);
 }
@@ -1733,6 +1803,28 @@ static void test_input_keeps_raw_mode_pty(void) {
     termpaper_close(tp);
     CHECK(pty_cooked(slave), "close left the terminal raw");
     CHECK(!tp__raw_saved, "close left the exit restore armed");
+
+    /* A first-focus page that takes keys (RFC 7.4): ISIG off, so Ctrl+C is a byte; back with the page gone, and as
+       it was at close. */
+    {
+        struct termios now;
+        tp = termpaper_open(0);
+        if (blob_sink) termpaper_set_output(tp, blob_sink);
+        tp->interactive = 1;
+        tp->available = 1;
+        termpaper_on_input(tp, on_typed, NULL);
+        termpaper_content_with(tp, 1, "<p>", 1, NULL);
+        tcgetattr(slave, &now);
+        CHECK(!(now.c_lflag & ISIG), "ISIG on with a page that takes keys");
+        tp__key_page_set(tp, 'i', 1, 0);
+        tp__update_signals(tp);
+        tcgetattr(slave, &now);
+        CHECK(now.c_lflag & ISIG, "ISIG off with no page");
+        termpaper_content_with(tp, 2, "<p>", 1, NULL);
+        termpaper_close(tp);
+        tcgetattr(slave, &now);
+        CHECK((now.c_lflag & ISIG) && pty_cooked(slave), "close did not give the terminal back, ISIG included");
+    }
     dup2(saved, STDIN_FILENO);
     close(saved);
     close(slave);
@@ -1954,6 +2046,7 @@ int main(void) {
     test_input_settled_by_a_rebuild();
     test_page_input_vectors();
     test_input_claimed_refused_in_callbacks();
+    test_signal_keys();
 #ifdef _WIN32
     test_input_keeps_raw_mode();
     test_exit_gives_console_back();
