@@ -256,14 +256,16 @@ pub fn memory_pressure(value: Option<&str>) -> Result<Option<MemoryPressure>, St
         strict: strict.parse().map_err(|_| bad())?,
         poll_seconds: poll.parse().map_err(|_| bad())?,
     };
-    // WebKit's own bounds: thresholds in (0, 1), conservative under strict, a limit and a poll.
+    // WebKit's own bounds: thresholds in (0, 1), conservative under strict, a limit and a poll (a finite
+    // one, a day at most).
     let fraction = |f: f64| f > 0.0 && f < 1.0;
     if p.limit_mb == 0
         || !fraction(p.conservative)
         || !fraction(p.strict)
         || p.conservative >= p.strict
-        || p.poll_seconds.is_nan()
+        || !p.poll_seconds.is_finite()
         || p.poll_seconds <= 0.0
+        || p.poll_seconds > 86_400.0
     {
         return Err(bad());
     }
@@ -377,6 +379,8 @@ mod tests {
             "1024,0.5,0.4,10",
             "0,0.2,0.4,10",
             "1024,0.2,1,10",
+            "1024,0.2,0.4,inf",
+            "1024,0.2,0.4,1e300",
             "1024,0.2,0.4,0",
             "a,b,c,d",
             "1,0.1,0.2,NaN",

@@ -5,7 +5,10 @@
 //! `recycle_page`, which ends its page process as a crash would (`end_page`); crash.rs's reload brings the
 //! page back in a new process, and the page restores its panes (shells in their folders, history) from
 //! the files it just saved, as after a crash. A busy page says so (`recycle_deferred`) and is asked again at
-//! the next poll. Never more than once in GAP for a window. Each recycle is logged, with the footprint
+//! the next poll. Before the page is asked, and again before its process is ended, every pane of the
+//! window must be idle at its shell's prompt with nothing running (pane_idle.rs; the ruling of
+//! 2026-11-17: a recycle never ends a running program); a window past its threshold but busy is logged,
+//! at most once a gap, and tried again at the next poll. Never more than once in GAP for a window. Each recycle is logged, with the footprint
 //! before, and the footprint after at the next poll.
 //!
 //! Why: the soaks' pages grew past what any cache explains, in memory the engine holds outside the page's
@@ -40,20 +43,50 @@ pub struct Settings {
     pub poll: Duration,
 }
 
-/// The platform's settings, each overridden by its variable when it is a number.
-pub fn settings(var: impl Fn(&str) -> Option<String>) -> Settings {
-    let num = |k: &str| {
-        var(k)
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .filter(|v| *v >= 0.0)
+/// The overrides' variables, each with the most it takes (MB; minutes and seconds: a year at most).
+const LIMITS: [(&str, f64); 3] = [
+    ("TERMPAPER_RECYCLE_MB", 1_048_576.0),
+    ("TERMPAPER_RECYCLE_GAP_MIN", 525_600.0),
+    ("TERMPAPER_RECYCLE_POLL_S", 31_536_000.0),
+];
+
+/// Variable `k`'s number when it is one Termpaper takes (finite, not negative, within its limit), None
+/// when it is not set, Err with why it is ignored otherwise.
+fn number(var: &impl Fn(&str) -> Option<String>, k: &str) -> Result<Option<f64>, String> {
+    let Some(text) = var(k) else {
+        return Ok(None);
     };
+    let max = LIMITS
+        .iter()
+        .find(|(name, _)| *name == k)
+        .map_or(f64::MAX, |(_, m)| *m);
+    match text.trim().parse::<f64>() {
+        Ok(v) if v.is_finite() && (0.0..=max).contains(&v) => Ok(Some(v)),
+        _ => Err(format!("{k}={text} ignored (a number from 0 to {max})")),
+    }
+}
+
+/// The platform's settings, each overridden by its variable when it is a number in range.
+pub fn settings(var: impl Fn(&str) -> Option<String>) -> Settings {
+    let num = |k: &str| number(&var, k).ok().flatten();
     Settings {
         threshold_mb: num("TERMPAPER_RECYCLE_MB").map_or(THRESHOLD_MB, |v| v as u64),
-        gap: num("TERMPAPER_RECYCLE_GAP_MIN").map_or(GAP, |m| Duration::from_secs_f64(m * 60.0)),
+        gap: num("TERMPAPER_RECYCLE_GAP_MIN")
+            .and_then(|m| Duration::try_from_secs_f64(m * 60.0).ok())
+            .unwrap_or(GAP),
         poll: num("TERMPAPER_RECYCLE_POLL_S")
             .filter(|s| *s >= 1.0)
-            .map_or(POLL, Duration::from_secs_f64),
+            .and_then(|s| Duration::try_from_secs_f64(s).ok())
+            .unwrap_or(POLL),
     }
+}
+
+/// Why each override that is set is ignored (logged at the start).
+pub fn ignored(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    LIMITS
+        .iter()
+        .filter_map(|(k, _)| number(&var, k).err())
+        .collect()
 }
 
 /// Whether a page at `footprint_mb` is asked to recycle now: over a threshold that is on (not 0), and its
@@ -72,8 +105,16 @@ struct Window {
     before_mb: f64,
     after_logged: bool,
     deferred: Option<String>,
+    /// When its panes' being busy was last logged (once a gap).
+    busy_logged: Option<Instant>,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pid: Option<u32>,
+    /// Linux: its page has loaded and its web process is not matched yet: the order it loaded in.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    waiting: Option<u64>,
+    /// Linux: its waiting is logged.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    unmatched_logged: bool,
 }
 
 static WINDOWS: Mutex<Option<HashMap<String, Window>>> = Mutex::new(None);
@@ -91,11 +132,54 @@ pub fn forget(label: &str) {
     if let Some(all) = WINDOWS.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
         all.remove(label);
     }
+    #[cfg(target_os = "macos")]
+    LOADS_ITSELF
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|(l, _)| l != label);
 }
+
+/// Why window `label`'s panes are busy (pane_idle.rs), as one line, or None when every one is idle.
+fn panes_busy(app: &tauri::AppHandle, label: &str) -> Option<String> {
+    use tauri::Manager;
+    let busy = app.state::<crate::session::SessionManager>().busy_in(label);
+    (!busy.is_empty()).then(|| {
+        busy.iter()
+            .map(|(id, why)| format!("pane {id}: {why}"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
+}
+
+/// Logs that window `label`, past its threshold, is kept as its panes are busy: at most once a gap.
+fn log_busy(label: &str, why: &str, mb: f64, gap: Duration) {
+    let now = Instant::now();
+    let say = with_window(label, |w| {
+        let say = w
+            .busy_logged
+            .is_none_or(|at| now.saturating_duration_since(at) >= gap);
+        if say {
+            w.busy_logged = Some(now);
+        }
+        say
+    });
+    if say {
+        crate::applog::log(&format!(
+            "recycle: window {label}'s page at {mb:.0} MB is past its threshold but kept: {why} (tried again at each check)"
+        ));
+    }
+}
+
+/// The watch's gap, for `recycle_page`.
+static GAP_NOW: Mutex<Option<Duration>> = Mutex::new(None);
 
 /// Starts the watch (none when the threshold is 0).
 pub fn start(app: &tauri::AppHandle) {
+    for why in ignored(|k| std::env::var(k).ok()) {
+        crate::applog::log(&format!("recycle: {why}"));
+    }
     let s = settings(|k| std::env::var(k).ok());
+    *GAP_NOW.lock().unwrap_or_else(|p| p.into_inner()) = Some(s.gap);
     if s.threshold_mb == 0 {
         crate::applog::log("recycle: off (TERMPAPER_RECYCLE_MB=0)");
         return;
@@ -117,6 +201,8 @@ pub fn start(app: &tauri::AppHandle) {
 
 fn check(app: &tauri::AppHandle, s: &Settings) {
     use tauri::{Emitter, Manager};
+    #[cfg(target_os = "linux")]
+    match_pages();
     for (label, window) in app.webview_windows() {
         let Some(mb) = footprint_mb(&window) else {
             continue;
@@ -135,6 +221,10 @@ fn check(app: &tauri::AppHandle, s: &Settings) {
             due(mb, s, w.last, now)
         });
         if ask {
+            if let Some(why) = panes_busy(app, &label) {
+                log_busy(&label, &why, mb, s.gap);
+                continue;
+            }
             let _ = window.emit_to(
                 window.label(),
                 EVENT,
@@ -159,16 +249,32 @@ pub fn recycle_deferred(window: tauri::WebviewWindow, why: String) {
 }
 
 /// The page is idle and its session saved: its process is ended, and crash.rs's reload brings it back.
+/// False, and nothing ended, when a pane has become busy since the ask (pane_idle.rs): the page lets go,
+/// and is asked again at a later check.
 #[tauri::command]
-pub fn recycle_page(window: tauri::WebviewWindow, footprint_mb: f64) -> Result<(), String> {
+pub fn recycle_page(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    footprint_mb: f64,
+) -> Result<bool, String> {
     let label = window.label().to_string();
+    if let Some(why) = panes_busy(&app, &label) {
+        let gap = GAP_NOW
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or(GAP);
+        log_busy(&label, &why, footprint_mb, gap);
+        return Ok(false);
+    }
     with_window(&label, |w| {
         w.last = Some(Instant::now());
         w.before_mb = footprint_mb;
         w.after_logged = false;
         w.deferred = None;
+        w.busy_logged = None;
         #[cfg(target_os = "linux")]
         {
+            // Its new process is matched as its page loads again (`page_ready`).
             w.pid = None;
         }
     });
@@ -176,7 +282,7 @@ pub fn recycle_page(window: tauri::WebviewWindow, footprint_mb: f64) -> Result<(
         "recycle: window {label}'s page at {footprint_mb:.0} MB: its process ended, the page comes back from its saved session"
     ));
     crate::dev_harness::page_going(&label);
-    end_page(&window)
+    end_page(&window).map(|()| true)
 }
 
 /// Ends the window's page process as a crash would: WebView2's renderer crashed (CDP Page.crash),
@@ -195,7 +301,15 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
                 let core =
                     unsafe { webview.controller().CoreWebView2() }.map_err(|e| e.to_string())?;
                 let handler =
-                    CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|result, _| {
+                        // Answered with an error once the renderer has gone, as a rule (WebView2 says
+                        // the call's target went away): logged as it came. A page that lives on lets go
+                        // of its recycle after a while (recycle.ts), and says so.
+                        if let Err(e) = result {
+                            crate::applog::log(&format!("recycle: Page.crash answered {e}"));
+                        }
+                        Ok(())
+                    }));
                 unsafe { core.CallDevToolsProtocolMethod(w!("Page.crash"), w!("{}"), &handler) }
                     .map_err(|e| e.to_string())
             })();
@@ -256,23 +370,35 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
 
 /// macOS: windows whose page `end_page` loads again itself: their next process ending is not crash.rs's
 /// to reload.
+/// Each mark with when it was made: one older than `MARK_FOR` is stale (WebKit never said the process
+/// ended), and a real crash after it is crash.rs's to reload.
 #[cfg(target_os = "macos")]
-static LOADS_ITSELF: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static LOADS_ITSELF: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+
+/// How long after `end_page` WebKit's word that the page's process ended is taken for the recycle's.
+const MARK_FOR: Duration = Duration::from_secs(10);
 
 #[cfg(target_os = "macos")]
 fn mark_loads_itself(label: &str) {
     LOADS_ITSELF
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .push(label.to_string());
+        .push((label.to_string(), Instant::now()));
 }
 
 /// macOS: whether window `label`'s page process ended under `end_page`, which loads the page again itself
-/// (taken once).
+/// (taken once; stale marks dropped).
 #[cfg(target_os = "macos")]
 pub fn loads_itself(label: &str) -> bool {
     let mut all = LOADS_ITSELF.lock().unwrap_or_else(|p| p.into_inner());
-    match all.iter().position(|l| l == label) {
+    taken(&mut all, label, Instant::now())
+}
+
+/// Takes `label`'s fresh mark from `all`, dropping stale ones.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn taken(all: &mut Vec<(String, Instant)>, label: &str, now: Instant) -> bool {
+    all.retain(|(_, at)| now.saturating_duration_since(*at) < MARK_FOR);
+    match all.iter().position(|(l, _)| l == label) {
         Some(i) => {
             all.remove(i);
             true
@@ -287,47 +413,111 @@ fn footprint_mb(window: &tauri::WebviewWindow) -> Option<f64> {
     process_mb(pid)
 }
 
-/// Linux: the window's page has loaded (window_ready): its web process is the one of Termpaper's that no
-/// other window has. WebKitGTK says no view's process; each view has its own, started for its first load.
+/// The order pages loaded in (Linux's matching).
+#[cfg(target_os = "linux")]
+static LOADED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The window's page has loaded (window_ready). Linux: its web process is matched now, or at a later
+/// check (`match_pages`); WebKitGTK says no view's process, and each view has its own, started for its
+/// first load. macOS: a mark the recycle left is done with.
 #[cfg(target_os = "linux")]
 pub fn page_ready(label: &str) {
-    let mine = web_processes();
-    let mut all = WINDOWS.lock().unwrap_or_else(|p| p.into_inner());
-    let all = all.get_or_insert_with(Default::default);
-    let taken: Vec<u32> = all
-        .iter()
-        .filter(|(l, _)| l.as_str() != label)
-        .filter_map(|(_, w)| w.pid)
-        .collect();
-    let free: Vec<u32> = mine.into_iter().filter(|p| !taken.contains(p)).collect();
-    let w = all.entry(label.to_string()).or_default();
-    w.pid = match free.as_slice() {
-        [one] => Some(*one),
-        _ => None,
-    };
+    with_window(label, |w| {
+        w.pid = None;
+        w.waiting = Some(LOADED.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+        w.unmatched_logged = false;
+    });
+    match_pages();
 }
 #[cfg(not(target_os = "linux"))]
 pub fn page_ready(_label: &str) {}
 
-/// Linux: Termpaper's WebKitWebProcess children.
+/// Linux: matches the windows waiting for their web process with Termpaper's web processes no window
+/// has. When as many are free as wait, the process started first goes with the window made first
+/// (`made_order`), and so on; otherwise (a process not started yet, or one WebKit keeps spare) they wait
+/// for the next check, each logged once.
 #[cfg(target_os = "linux")]
-fn web_processes() -> Vec<u32> {
-    let me = std::process::id();
+fn match_pages() {
+    let procs = web_processes();
+    let mut all = WINDOWS.lock().unwrap_or_else(|p| p.into_inner());
+    let all = all.get_or_insert_with(Default::default);
+    let claimed: Vec<u32> = all.values().filter_map(|w| w.pid).collect();
+    let free: Vec<(u32, u64)> = procs
+        .into_iter()
+        .filter(|(p, _)| !claimed.contains(p))
+        .collect();
+    let waiting: Vec<(String, u64)> = all
+        .iter()
+        .filter_map(|(l, w)| w.waiting.map(|at| (l.clone(), at)))
+        .collect();
+    for (label, pid) in matched(waiting.clone(), free.clone()) {
+        if let Some(w) = all.get_mut(&label) {
+            w.pid = Some(pid);
+            w.waiting = None;
+        }
+    }
+    for (label, w) in all.iter_mut() {
+        if w.waiting.is_some() && !w.unmatched_logged {
+            w.unmatched_logged = true;
+            crate::applog::log(&format!(
+                "recycle: window {label}'s page process is not matched yet ({} windows waiting, {} web processes free); tried again at each check",
+                waiting.len(),
+                free.len()
+            ));
+        }
+    }
+}
+
+/// The order a window was made in: the main window first, then by the time in its label
+/// (`termpaper-<ms>`), then by when its page loaded.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn made_order(label: &str, loaded: u64) -> (u64, u64) {
+    let made = if label == "main" {
+        0
+    } else {
+        label
+            .rsplit('-')
+            .next()
+            .and_then(|t| t.parse::<u64>().ok())
+            .unwrap_or(u64::MAX)
+    };
+    (made, loaded)
+}
+
+/// The windows waiting (label, load order) matched with the free processes (pid, start time) when as
+/// many are free as wait: in the order the windows were made and the processes started. None otherwise.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn matched(mut waiting: Vec<(String, u64)>, mut free: Vec<(u32, u64)>) -> Vec<(String, u32)> {
+    if waiting.is_empty() || waiting.len() != free.len() {
+        return Vec::new();
+    }
+    waiting.sort_by_key(|(l, at)| made_order(l, *at));
+    free.sort_by_key(|(pid, started)| (*started, *pid));
+    waiting
+        .into_iter()
+        .zip(free)
+        .map(|((l, _), (pid, _))| (l, pid))
+        .collect()
+}
+
+/// Linux: Termpaper's WebKitWebProcess children, each with its start time (clock ticks after boot).
+#[cfg(target_os = "linux")]
+fn web_processes() -> Vec<(u32, u64)> {
+    let me = std::process::id().to_string();
     let Ok(dir) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
     dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| {
-            let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-                return false;
-            };
+        .filter_map(|pid| {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
             // pid (comm) state ppid ...: comm may hold spaces, so read after its last ')'.
-            let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else {
-                return false;
-            };
+            let (open, close) = (stat.find('(')?, stat.rfind(')')?);
             let comm = &stat[open + 1..close];
-            let ppid = stat[close + 1..].split_whitespace().nth(1);
-            comm.starts_with("WebKitWebProces") && ppid == Some(me.to_string().as_str())
+            let fields: Vec<&str> = stat[close + 1..].split_whitespace().collect();
+            // After comm: state (field 3), ppid (4), ... starttime (22).
+            let started: u64 = fields.get(19)?.parse().ok()?;
+            (comm.starts_with("WebKitWebProces") && *fields.get(1)? == me.as_str())
+                .then_some((pid, started))
         })
         .collect()
 }
@@ -557,5 +747,56 @@ mod tests {
         });
         assert_eq!(odd.threshold_mb, THRESHOLD_MB);
         assert_eq!(odd.poll, POLL);
+        // Not finite, or past any sense: ignored (never a panic), and said.
+        let wild = |k: &str| match k {
+            "TERMPAPER_RECYCLE_MB" => Some("inf".to_string()),
+            "TERMPAPER_RECYCLE_GAP_MIN" => Some("inf".to_string()),
+            "TERMPAPER_RECYCLE_POLL_S" => Some("1e300".to_string()),
+            _ => None,
+        };
+        let w = settings(wild);
+        assert_eq!((w.threshold_mb, w.gap, w.poll), (THRESHOLD_MB, GAP, POLL));
+        assert_eq!(ignored(wild).len(), 3);
+        let nan = settings(|k| (k == "TERMPAPER_RECYCLE_GAP_MIN").then(|| "NaN".to_string()));
+        assert_eq!(nan.gap, GAP);
+        assert!(ignored(|_| None).is_empty());
+    }
+
+    #[test]
+    fn windows_that_load_together_each_find_their_own_page_process() {
+        // Two windows of a restored session load together: the one made first gets the process started first.
+        let waiting = vec![
+            ("termpaper-1794868250899".to_string(), 3),
+            ("termpaper-1794868249035".to_string(), 2),
+        ];
+        assert_eq!(
+            matched(waiting.clone(), vec![(5002, 900), (5001, 800)]),
+            vec![
+                ("termpaper-1794868249035".to_string(), 5001),
+                ("termpaper-1794868250899".to_string(), 5002)
+            ]
+        );
+        // A process not started yet, or a spare one: nobody is matched now (tried at the next check).
+        assert!(matched(waiting.clone(), vec![(5001, 800)]).is_empty());
+        assert!(matched(waiting, vec![(5001, 800), (5002, 900), (5003, 950)]).is_empty());
+        // The main window comes first.
+        assert_eq!(
+            matched(
+                vec![("termpaper-5".to_string(), 1), ("main".to_string(), 2)],
+                vec![(7, 1), (8, 2)]
+            )[0],
+            ("main".to_string(), 7)
+        );
+    }
+
+    #[test]
+    fn a_stale_loads_itself_mark_does_not_hide_a_real_crash() {
+        let now = Instant::now();
+        let mut all = vec![("w".to_string(), now)];
+        assert!(taken(&mut all, "w", now + Duration::from_secs(1)));
+        assert!(!taken(&mut all, "w", now + Duration::from_secs(1)));
+        let mut stale = vec![("w".to_string(), now)];
+        assert!(!taken(&mut stale, "w", now + Duration::from_secs(60)));
+        assert!(stale.is_empty());
     }
 }

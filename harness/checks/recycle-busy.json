@@ -1,0 +1,44 @@
+{
+  "name": "recycle-busy",
+  "title": "Page recycling never ends a running program",
+  "description": "A window whose page is past a low threshold (40 MB, which every page is over) while its pane runs a long command (sleep) is not recycled: the app logs it kept, the command runs to its end in the same shell, and only then, back at the prompt, is the window recycled (src-tauri/src/pane_idle.rs; the ruling of 2026-11-17). Run with -AutoOnly (unfocused): a focused window is never recycled. Not under WSLg, whose windows take the focus whatever the harness asks.",
+  "env": {
+    "TERMPAPER_RECYCLE_MB": "40",
+    "TERMPAPER_RECYCLE_POLL_S": "30",
+    "TERMPAPER_RECYCLE_GAP_MIN": "60"
+  },
+  "steps": [
+    {
+      "id": "running",
+      "title": "A long command in the pane",
+      "text": "The pane runs sleep for 150 s, then prints a marker: printed only by the shell that ran the sleep, so only if the window was not recycled under it.",
+      "kind": "auto",
+      "platforms": ["windows", "linux", "macos", "-wsl"],
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "harness.wait", "params": { "ms": 3000 } },
+        { "method": "pane.run", "params": { "command": "sleep 150; echo survived-{{run}}" } }
+      ]
+    },
+    {
+      "id": "kept",
+      "title": "Kept while the command runs, recycled once it is done",
+      "platforms": ["windows", "linux", "macos", "-wsl"],
+      "text": "The app's checks (every 30 s here) find the page past 40 MB with its pane busy: the log says it is kept. The command ends in its own shell and prints its marker. Back at the prompt, the next check recycles the window.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.wait", "params": { "ms": 70000 } },
+        { "method": "log.read", "params": { "from": 0 }, "expect": "recycle: window main's page at \\d+ MB is past its threshold but kept: pane \\S+: " },
+        { "method": "pane.waitFor", "params": { "pattern": "^survived-{{run}}\\s*$", "timeoutMs": 120000 } },
+        { "method": "harness.wait", "params": { "ms": 75000 } },
+        { "method": "log.read", "params": { "from": 0 }, "expect": "recycle: window main's page at \\d+ MB: its process ended" },
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "pane.waitFor", "params": { "pattern": "survived-{{run}}", "timeoutMs": 40000 } }
+      ],
+      "verify": "The window was kept while sleep ran, the sleep's own shell printed its marker, and the window was recycled once the pane was back at its prompt."
+    }
+  ]
+}

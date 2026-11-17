@@ -226,6 +226,30 @@ mod sys {
         hosts
     }
 
+    /// Every process now: its pid, its parent's and its image's name.
+    pub fn processes() -> Vec<(u32, u32, String)> {
+        let mut all = Vec::new();
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return all;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+            while more {
+                all.push((
+                    entry.th32ProcessID,
+                    entry.th32ParentProcessID,
+                    wide_to_string(&entry.szExeFile),
+                ));
+                more = Process32NextW(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+        }
+        all
+    }
+
     /// Where the loaded `conpty.dll` came from, or None if none is loaded.
     pub fn loaded_conpty_dll() -> Option<PathBuf> {
         let name: Vec<u16> = std::ffi::OsStr::new("conpty.dll")
@@ -245,7 +269,7 @@ mod sys {
 }
 
 #[cfg(windows)]
-pub use sys::{child_hosts, harden_dll_search, loaded_conpty_dll};
+pub use sys::{child_hosts, harden_dll_search, loaded_conpty_dll, processes};
 
 /// The current directory could not be taken out of the DLL search order.
 #[derive(Debug, thiserror::Error)]

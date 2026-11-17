@@ -510,7 +510,6 @@ pub struct Killer(std::sync::Arc<std::sync::Mutex<KillState>>);
 struct KillState {
     #[cfg_attr(unix, allow(dead_code))]
     killer: Box<dyn ChildKiller + Send + Sync>,
-    #[cfg_attr(windows, allow(dead_code))]
     pid: Option<u32>,
     /// Set by the waiter as it reaps the child, under the lock signals are sent
     /// under, so a reaped (and possibly reused) pid is never signalled.
@@ -529,6 +528,12 @@ impl Killer {
             pid,
             reaped: false,
         })))
+    }
+
+    /// The child's pid, unless it was reaped (and the pid may be another's).
+    pub fn pid(&self) -> Option<u32> {
+        let state = crate::session::lock(&self.0);
+        state.pid.filter(|_| !state.reaped)
     }
 
     /// Ends the child, unless the waiter has already reaped it. On POSIX it

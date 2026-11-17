@@ -63,6 +63,7 @@ mod frontend_log;
 mod image;
 mod input;
 mod kwin;
+mod pane_idle;
 mod pty;
 mod pty_capture;
 pub(crate) mod recycle;
@@ -1674,6 +1675,11 @@ pub fn run() {
         #[allow(unused_mut)]
         let mut backend_set = backend::prepare();
         backend::set_memory_pressure();
+        // Kept from the panes too: a WebKitGTK program started in one would take the same port.
+        #[cfg(feature = "dev-harness")]
+        if std::env::var_os("TERMPAPER_DEV_HARNESS_WEBKIT_INSPECTOR").is_some() {
+            backend_set.push("WEBKIT_INSPECTOR_HTTP_SERVER".to_string());
+        }
         // Dev harness only: heaptrack in its launch mode (LD_PRELOAD, no ptrace) in the processes this
         // Termpaper starts from here on (its web and network processes), each writing its raw trace to
         // <dir>/heaptrack.<pid>; kept from the panes. A leak hunt's (scripts/repro/heaptrack-hunt.sh).

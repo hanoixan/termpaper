@@ -3,6 +3,8 @@
  * platform's threshold): only when the window is idle, its session is saved in full, history included, and
  * the app ends the page's process; the page that comes back restores its panes from those files, as after
  * a crash. A busy window says why, and is asked again later; one whose session is not saved never goes.
+ * The app asks only when every pane's shell is idle at its prompt with nothing running, and checks again
+ * before it ends the process (src-tauri/src/pane_idle.rs): a recycle never ends a running program.
  */
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { invoke } from './invoke';
@@ -14,6 +16,9 @@ import { windowLivePages } from './protocol/live-pages';
  * @internal Exported for its tests.
  */
 export const QUIET_MS = 60_000;
+
+/** How long a recycled page may live on before it takes its process for not ended. */
+const ENDED_WITHIN_MS = 30_000;
 
 /** What the check reads of the window. */
 interface RecycleView {
@@ -70,8 +75,19 @@ export function watchRecycle(tabs: RecycleTabs, save: () => Promise<boolean>): v
         invoke('recycle_deferred', { why: 'its session is not saved (a termpaper -w window, or closing)' }).catch(warnWith('recycle', 'Could not say the window is busy:'));
         return;
       }
+      // The app ends the page's process only when every pane is idle at its prompt (pane_idle.rs);
+      // false when one is busy now: asked again later.
+      const ended = await invoke<boolean>('recycle_page', { footprintMb });
+      if (!ended) {
+        busy = false;
+        return;
+      }
       log.info('recycle', `the page at ${footprintMb} MB is recycled; it comes back from its saved session`);
-      await invoke('recycle_page', { footprintMb });
+      // Still here a while after: its process was not ended (a WebView2 that refused Page.crash, say).
+      setTimeout(() => {
+        log.warn('recycle', 'The page lived on after its recycle; it may be asked again');
+        busy = false;
+      }, ENDED_WITHIN_MS);
     } catch (e) {
       log.warn('recycle', 'Could not recycle the page:', e);
       busy = false;
