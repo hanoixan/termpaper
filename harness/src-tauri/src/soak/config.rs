@@ -46,7 +46,18 @@ pub struct SoakConfig {
     /// The protocol programs the loops' soak.program steps run, in turn (programs.rs).
     #[serde(default)]
     pub programs: Vec<ProgramPlan>,
+    /// Examples the soak does not run, each with the reason (every other example must be a program).
+    #[serde(default)]
+    pub excluded: Vec<Excluded>,
     pub loops: Vec<LoopPlan>,
+}
+
+/// An example left out of the soak's programs, and why.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Excluded {
+    pub script: String,
+    pub why: String,
 }
 
 /// A choice kept to some platforms: a regular expression for a shell's path, or a program.
@@ -312,7 +323,21 @@ mod tests {
             );
         }
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let scripts: HashSet<&str> = config.programs.iter().map(|p| p.script.as_str()).collect();
+        let mut scripts: HashSet<&str> =
+            config.programs.iter().map(|p| p.script.as_str()).collect();
+        for e in &config.excluded {
+            assert!(repo.join(&e.script).is_file(), "no {} (excluded)", e.script);
+            assert!(
+                !e.why.trim().is_empty(),
+                "{} is excluded without a reason",
+                e.script
+            );
+            assert!(
+                scripts.insert(e.script.as_str()),
+                "{} is both a program and excluded",
+                e.script
+            );
+        }
         for p in &config.programs {
             assert!(repo.join(&p.script).is_file(), "no {}", p.script);
         }
@@ -323,7 +348,7 @@ mod tests {
                     let script = format!("{dir}/{name}");
                     assert!(
                         scripts.contains(script.as_str()),
-                        "{script} is not one of the soak's programs"
+                        "{script} is not one of the soak's programs, nor excluded with a reason"
                     );
                 }
             }

@@ -47,6 +47,9 @@
     {"id": "video", "script": "examples/canvas/video.py", "args": ["{{clip}}"], "runMs": 5000, "expect": "^EXPECT: clip\\.webm playing", "page": true},
     {"id": "die-mid-run", "script": "examples/canvas/die_mid_run.py", "runMs": 3000, "expect": "^EXPECT: lines below", "page": true, "exit": 130}
   ],
+  "excluded": [
+    { "script": "examples/glamify.py", "why": "It hosts a shell of its own (WSL's bash on Windows) for as long as the user types into it, rewriting that shell's output: it never ends by itself, so a soak cycle cannot run and check it as it does the programs. harness/checks/glamify.json drives it instead." }
+  ],
   "loops": [
     {
       "id": "selftest",
