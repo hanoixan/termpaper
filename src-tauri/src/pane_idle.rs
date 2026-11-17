@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(idle(&p), None);
         // A mark split across two reads still counts.
         p.input(b"\r");
-        let (a, b) = PROMPT.split_at(4);
+        let (a, b) = PROMPT.split_at(2);
         p.output(a);
         assert!(idle(&p).is_some());
         p.output(b);
