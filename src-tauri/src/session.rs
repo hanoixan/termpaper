@@ -355,6 +355,8 @@ struct Entry {
     input: Input,
     /// The input-direction frames recently written, whose echo the output drops (see `echo_strip`).
     echo: crate::echo_strip::SharedEchoLog,
+    /// Its last Enter and prompt, for page recycling (pane_idle.rs).
+    prompts: Arc<crate::pane_idle::Prompts>,
     pty: Mutex<PtySession>,
 }
 
@@ -529,6 +531,7 @@ impl SessionManager {
             owner: session.owner.clone(),
             input,
             echo,
+            prompts: Arc::default(),
             pty: Mutex::new(session),
         };
         lock(&self.sessions).insert(id, Arc::new(entry));
@@ -547,7 +550,16 @@ impl SessionManager {
     /// Queues `data` for the session's child, after what is queued already
     /// (see `Input::write`); returns at once.
     pub fn write(&self, id: &str, data: &[u8]) -> Result<Progress, SessionError> {
-        Ok(self.entry(id)?.input.write(data)?)
+        crate::pty_capture::input(id, data);
+        let entry = self.entry(id)?;
+        entry.prompts.input(data);
+        Ok(entry.input.write(data)?)
+    }
+
+    /// The session's input, to write to from its reader (`conpty_hello`'s answers).
+    #[cfg(windows)]
+    pub fn input_of(&self, id: &str) -> Result<crate::input::Input, SessionError> {
+        Ok(self.entry(id)?.input.clone())
     }
 
     /// The frames recently written to the session, for its output's echo stripper.
@@ -580,6 +592,7 @@ impl SessionManager {
             }
             s.resized = seq;
             let probe = s.owner.flow().probe().clone();
+            crate::pty_capture::resize(id, size.rows, size.cols);
             probe
                 .resize(|| s.master.resize(size))
                 .map_err(|e| SessionError::Pty(e.to_string()))
@@ -657,7 +670,13 @@ impl SessionManager {
             state: state.clone(),
             owner: owner.clone(),
         };
-        let on_data = move |data: &[u8]| reads.read(data);
+        let capture_id = id.to_string();
+        let prompts = self.entry(id)?.prompts.clone();
+        let on_data = move |data: &[u8]| {
+            crate::pty_capture::output(&capture_id, data);
+            prompts.output(data);
+            reads.read(data)
+        };
         // Its exit may be held: the owner stays reachable (`ended`) until the exit is sent.
         let (sessions, ended) = (self.sessions.clone(), self.ended.clone());
         let teardown_id = id.to_string();
@@ -666,6 +685,7 @@ impl SessionManager {
             // The rest of the output is read whatever the window's pace: a
             // pseudo console can wait, closing, for its output to be read.
             flow.end();
+            crate::pty_capture::end(&teardown_id);
             let entry = {
                 let mut sessions = lock(&sessions);
                 let entry = sessions.remove(&teardown_id);
@@ -811,6 +831,44 @@ impl SessionManager {
         // Ended ones whose exit was held for the same window go too.
         lock(&self.ended).retain(|_, owner| !ends(owner));
         ids
+    }
+
+    /// Why each of window `label`'s panes is busy (pane_idle.rs), by session id: empty when every one is
+    /// idle at its shell's prompt with nothing running, and its window may be recycled.
+    pub fn busy_in(&self, label: &str) -> Vec<(String, String)> {
+        let entries: Vec<(String, Arc<Entry>)> = lock(&self.sessions)
+            .iter()
+            .filter(|(_, e)| {
+                let (owner, moving) = e.owner.describe();
+                owner.as_deref() == Some(label) && !moving
+            })
+            .map(|(id, e)| (id.clone(), e.clone()))
+            .collect();
+        entries
+            .into_iter()
+            .filter_map(|(id, e)| {
+                let (pid, _leader) = {
+                    let pty = lock(&e.pty);
+                    #[cfg(unix)]
+                    let leader = pty.master.process_group_leader();
+                    #[cfg(not(unix))]
+                    let leader: Option<i32> = None;
+                    (pty.killer.pid(), leader)
+                };
+                let Some(pid) = pid else {
+                    return Some((id, "its shell's process is not known".into()));
+                };
+                let seen = crate::pane_idle::Seen {
+                    at_prompt: e.prompts.at_prompt(),
+                    children: crate::pane_idle::children(pid),
+                    #[cfg(unix)]
+                    foreground_not_the_shell: _leader.is_some_and(|l| l as u32 != pid),
+                    #[cfg(not(unix))]
+                    foreground_not_the_shell: false,
+                };
+                crate::pane_idle::busy_because(&seen).map(|why| (id, why))
+            })
+            .collect()
     }
 
     /// Each live session's id, its window and whether it is moving (the self-test reads it).

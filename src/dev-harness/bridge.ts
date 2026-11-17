@@ -8,7 +8,10 @@
  * windows, the settings, what the page shows (its elements by selector, and a click on one), a pane's
  * edge handles (pane.edgeHandles), its background image to its bottom (pane.backgroundFill), its mini
  * split's drag (pane.miniSplitDrag), the title bar's buttons (titlebar.metrics), and a tab's activity
- * glyph and a pane's change time (pane.glyph). The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
+ * glyph and a pane's change time (pane.glyph), a pane split or closed as the user does (pane.split,
+ * pane.close), the shells a tab or window may start (app.shells, as the shell picker lists them), and the
+ * window's renderer counted (renderer.health: renderer-health.ts, for the soak test).
+ * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
  */
@@ -19,11 +22,16 @@ import type { ViewLeaf } from '../split-view';
 import { bufferText, until } from '../harness/wait';
 import { sendInput } from '../input-progress';
 import { listShells } from '../shell-picker';
-import { getSettings, updateSetting, type Settings } from '../settings';
+import { getSettings, updateSettingSaved, type Settings } from '../settings';
 import { log } from '../log';
 import { DWELL_MS, edgeBox } from '../edge-split';
 import { frameNow } from '../frame';
 import { chromeGlyphColours } from '../chrome';
+import { rendererHealth, type HealthPane } from '../renderer-health';
+import { windowContexts } from '../terminal';
+import { windowLivePages } from '../protocol/live-pages';
+import { windowBlobBytes } from '../canvas/blob-cache';
+import { windowFrozen } from '../canvas/frozen-budget';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -43,14 +51,17 @@ export interface Outside {
   send(sessionId: string, data: Uint8Array): Promise<unknown>;
   shells(): Promise<{ name: string; path: string }[]>;
   settings(): Settings;
-  setSetting(key: keyof Settings, value: unknown): void;
+  setSetting(key: keyof Settings, value: unknown): Promise<void>;
+  /** The window-wide renderer counts (renderer-health.ts). */
+  renderer(): { webglContexts: number; livePages: number; blobBytes: number; frozenBytes: number };
 }
 
 const outside: Outside = {
   send: sendInput,
   shells: listShells,
   settings: getSettings,
-  setSetting: (key, value) => updateSetting(key, value as never),
+  setSetting: (key, value) => updateSettingSaved(key, value as never),
+  renderer: () => ({ webglContexts: windowContexts.live, livePages: windowLivePages.pages, blobBytes: windowBlobBytes(), frozenBytes: windowFrozen.bytes }),
 };
 
 type Params = Record<string, unknown>;
@@ -451,7 +462,7 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
   const kinds = ['mousemove', 'mouseover', 'mouseleave', 'mouseout', 'mouseenter'] as const;
   for (const type of kinds) window.addEventListener(type, count, true);
   try {
-    if (before <= 0) out.setSetting('miniSplitRows', 6);
+    if (before <= 0) await out.setSetting('miniSplitRows', 6);
     const setting = out.settings().miniSplitRows;
     t.scrollToBottom();
     t.scrollLines(-Math.max(5, t.rows));
@@ -476,7 +487,7 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
     look('draggedOpen');
     result.draggedOpen = out.settings().miniSplitRows;
     result.draggedOpenOk = out.settings().miniSplitRows === 4 && mini.rowsShown === 4;
-    out.setSetting('miniSplitRows', 0);
+    await out.setSetting('miniSplitRows', 0);
     await pause(50);
     const middle = { x: last.x, y: screen().top + screen().height / 2 };
     fire(document.elementFromPoint(middle.x, middle.y) ?? pane, 'mousemove', middle.x, middle.y, 0);
@@ -485,7 +496,7 @@ async function miniSplitDrag(leaf: ViewLeaf, out: Outside) {
     result.hoverGoneOk = !mini.isOpen;
   } finally {
     for (const type of kinds) window.removeEventListener(type, count, true);
-    out.setSetting('miniSplitRows', before);
+    await out.setSetting('miniSplitRows', before);
     t.scrollToBottom();
   }
   result.seen = seen;
@@ -561,6 +572,13 @@ function textOffset(bar: HTMLElement, title: HTMLElement) {
   const capTop = baseline - cap.actualBoundingBoxAscent;
   const capBottom = baseline + cap.actualBoundingBoxDescent;
   const capOffset = r1((capTop + capBottom) / 2 - centre);
+  const inkTop = baseline - ink.actualBoundingBoxAscent;
+  const inkBottom = baseline + ink.actualBoundingBoxDescent;
+  const probe = g.measureText(PROBE_TEXT);
+  const probeTop = baseline - probe.actualBoundingBoxAscent;
+  const probeBottom = baseline + probe.actualBoundingBoxDescent;
+  // The bar's box (its moved box, where the bar is the text), cut by every box that clips the text.
+  const clip = clipBox(title, bar === title ? { top: -Infinity, bottom: Infinity } : inner);
   return {
     bar: { top: r1(inner.top), bottom: r1(inner.bottom), centre: r1(centre) },
     font: `${ts.fontSize} ${ts.fontFamily}`,
@@ -568,10 +586,31 @@ function textOffset(bar: HTMLElement, title: HTMLElement) {
     baseline: r1(baseline),
     fontAscent: r1(cap.fontBoundingBoxAscent), fontDescent: r1(cap.fontBoundingBoxDescent),
     cap: { top: r1(capTop), bottom: r1(capBottom) },
-    ink: { text: text.slice(0, 40), top: r1(baseline - ink.actualBoundingBoxAscent), bottom: r1(baseline + ink.actualBoundingBoxDescent) },
+    ink: { text: text.slice(0, 40), top: r1(inkTop), bottom: r1(inkBottom) },
     capOffset,
     centred: Math.abs(capOffset) <= 1,
+    // Where the ink may be drawn: the bar's box, and every box that clips the text.
+    clip: { top: r1(clip.top), bottom: r1(clip.bottom) },
+    probe: { text: PROBE_TEXT, top: r1(probeTop), bottom: r1(probeBottom) },
+    // No glyph cut: the text's ink, and accented capitals' and descenders' (PROBE_TEXT), within it.
+    inside: [inkTop, probeTop].every((t) => t >= clip.top - 0.5) && [inkBottom, probeBottom].every((b) => b <= clip.bottom + 0.5),
   };
+}
+
+/** Text whose ink reaches about as high and as low as a title's can: accented capitals and descenders. */
+const PROBE_TEXT = 'ÀÉÎ gjpqy';
+
+/** The box `title`'s ink is drawn within: `start`, cut by every box from `title` up to the page's that clips. */
+function clipBox(title: HTMLElement, start: { top: number; bottom: number }) {
+  let { top, bottom } = start;
+  for (let el: HTMLElement | null = title; el; el = el.parentElement) {
+    const cs = getComputedStyle(el);
+    if (cs.overflowY === 'visible') continue;
+    const r = el.getBoundingClientRect();
+    top = Math.max(top, r.top + parseFloat(cs.borderTopWidth));
+    bottom = Math.min(bottom, r.bottom - parseFloat(cs.borderBottomWidth));
+  }
+  return { top, bottom };
 }
 
 const encoder = new TextEncoder();
@@ -581,6 +620,18 @@ async function send(tabs: Tabs, params: Params, text: string, out: Outside) {
   const data = encoder.encode(text);
   await out.send(leaf.sessionId, data);
   return { sessionId: leaf.sessionId, bytes: data.length };
+}
+
+/** Every pane of the window, in every tab, as renderer-health.ts counts them. */
+function healthPanes(tabs: Tabs): HealthPane[] {
+  const panes: HealthPane[] = [];
+  for (const id of tabs.tabIds()) {
+    for (const leaf of tabs.treeOf(id)?.getAllLeaves() ?? []) {
+      const handler = (leaf as Partial<ViewLeaf>).canvas?.handler;
+      panes.push({ terminal: leaf.terminal, textures: handler?.registry.size, canvases: handler?.host.canvases });
+    }
+  }
+  return panes;
 }
 
 /**
@@ -652,8 +703,30 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'tab.new': {
       const shell = typeof params.shell === 'string' ? params.shell : null;
       await tabs.createTab(shell, shell ?? 'Terminal');
+      // The new tab is the active one: its index, for the commands that name it after.
+      return { tabs: tabs.tabIds().length, index: tabs.tabIds().indexOf(tabs.activeTab ?? '') };
+    }
+    case 'pane.split': {
+      // The pane split as the menu's split does once a shell is chosen: the pane's own shell, or `shell`.
+      const tab = tabOf(tabs, params);
+      const tree = tabs.treeOf(tab);
+      const leaf = leafOf(tabs, params);
+      const direction = params.direction === 'horizontal' ? 'horizontal' : params.direction === 'vertical' || params.direction === undefined ? 'vertical' : null;
+      if (!tree || !direction) throw new Error(direction ? 'the tab has no panes' : 'direction is horizontal or vertical');
+      const made = await tree.split(leaf, direction, typeof params.shell === 'string' ? params.shell : leaf.shellPath);
+      return { panes: tree.getAllLeaves().length, index: tree.getAllLeaves().indexOf(made) };
+    }
+    case 'pane.close': {
+      // As Shift+Alt+Delete: the pane goes, or its tab with its last pane.
+      const tree = tabs.treeOf(tabOf(tabs, params));
+      if (!tree) throw new Error('the tab has no panes');
+      tree.closePane(leafOf(tabs, params));
       return { tabs: tabs.tabIds().length };
     }
+    case 'app.shells':
+      return out.shells();
+    case 'renderer.health':
+      return rendererHealth(healthPanes(tabs), out.renderer());
     case 'tab.close':
       await tabs.closeTab(tabOf(tabs, params));
       return { tabs: tabs.tabIds().length };
@@ -672,7 +745,10 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
     case 'settings.set': {
       const key = textOf(params, 'key');
       if (!(key in out.settings())) throw new Error(`no setting ${key}`);
-      out.setSetting(key as keyof Settings, params.value);
+      // Answered once settings.json is written: a Termpaper stopped right after (the soak's setup, which
+      // starts it again to take them) must find them there. Run 6 on WSL lost alwaysAllowContent so, and
+      // every program waited on its consent prompt.
+      await out.setSetting(key as keyof Settings, params.value);
       return out.settings()[key as keyof Settings];
     }
     default:

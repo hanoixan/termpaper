@@ -7,13 +7,18 @@ const bitmap = (width = 8, height = 4) => ({ width, height, close: vi.fn() }) as
 function frame(reply: (id: number) => unknown) {
   const f = document.body.appendChild(document.createElement('iframe'));
   const asked: unknown[] = [];
+  const done: number[] = [];
   f.contentWindow!.addEventListener('message', (event) => {
+    if (event.data?.name === '_render_done') {
+      done.push(event.data.data.id);
+      return;
+    }
     asked.push(event.data);
     const answer = reply(event.data.data.id);
     if (answer === undefined) return;
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'termpaper', name: '_render_result', data: answer }, source: f.contentWindow }));
   });
-  return { f, asked };
+  return { f, asked, done };
 }
 
 describe('pageRender (spec 2.3)', () => {
@@ -26,6 +31,28 @@ describe('pageRender (spec 2.3)', () => {
     const still = await pageRender(f, { width: 8, height: 4 });
     expect(still).toEqual({ bitmap: b, width: 16, height: 8 });
     expect(asked).toEqual([{ name: '_render', data: { id: expect.any(Number), width: 8, height: 4, scale: 2 } }]);
+  });
+
+  it('tells the page a still was kept, and only then: a late or refused one keeps the drawing for the screen capture', async () => {
+    const kept = frame((id) => ({ id, bitmap: bitmap() }));
+    await pageRender(kept.f, { width: 8, height: 4 });
+    await vi.waitFor(() => expect(kept.done).toHaveLength(1));
+    const big = frame((id) => ({ id, bitmap: bitmap(4000, 4000) }));
+    expect(await pageRender(big.f, { width: 8, height: 4 })).toBeNull();
+    vi.useFakeTimers();
+    const late = frame((id) => {
+      setTimeout(() => window.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'termpaper', name: '_render_result', data: { id, bitmap: bitmap() } }, source: late.f.contentWindow,
+      })), 2500);
+      return undefined;
+    });
+    const pending = pageRender(late.f, { width: 8, height: 4 });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await pending).toBeNull();
+    vi.useRealTimers();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(big.done).toEqual([]);
+    expect(late.done).toEqual([]);
   });
 
   it('refuses a bitmap larger than it asked for (beyond a pixel of rounding): it is closed and the policy falls back', async () => {

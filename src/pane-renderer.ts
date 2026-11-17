@@ -28,6 +28,7 @@
  * new one when shown (`restore`).
  */
 import { contextLost } from './frame-trace';
+import { noteContextLoss } from './renderer-health';
 
 /** What the controller needs of a WebGL addon (the vendored WebglAddon). */
 export interface RendererAddon<P = unknown> {
@@ -351,6 +352,7 @@ export class PaneRenderer<P = unknown> implements BudgetMember {
 
   private lost(): void {
     contextLost();
+    noteContextLoss();
     const now = Date.now();
     // The context went LOSS_WAIT_MS ago: a new one made by another pane then took it.
     const evicted = this.budget.otherCreatedBetween(this, now - LOSS_WAIT_MS - EVICTION_SLACK_MS, now - LOSS_WAIT_MS + EVICTION_SLACK_MS);

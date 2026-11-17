@@ -11,6 +11,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { play, type FakeUser } from './fake-user';
 import { decide } from './finish';
+import { runSoak, type SoakStatus } from './soak';
 
 interface Command {
   method: string;
@@ -293,6 +294,9 @@ class Row {
 }
 
 async function start(): Promise<void> {
+  // A soak run (--soak) has a window of its own.
+  const soak = await invoke<SoakStatus | null>('soak_init');
+  if (soak) return runSoak(soak);
   // Heard from before the first question, so no change of Termpaper's between is missed.
   let heard = false;
   await listen<HarnessEvent>('harness-event', ({ payload }) => {

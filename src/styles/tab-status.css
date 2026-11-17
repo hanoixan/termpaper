@@ -14,6 +14,10 @@
 }
 
 /* Drawn in the tab's text colour, as tall as a line of it. */
+.tab-bell-quiet svg {
+  visibility: hidden;
+}
+
 .tab-bell svg {
   width: 1em;
   height: 1em;

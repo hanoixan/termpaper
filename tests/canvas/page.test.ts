@@ -149,11 +149,22 @@ describe('canvas pages', () => {
     expect([surface.width, surface.height]).toEqual([8, 8]);
     expect(drawn.get(surface)).toEqual([['clearRect', 0, 0, 8, 8], ['drawImage', first, 0, 0]]);
     expect(first.close).toHaveBeenCalled();
-    // A page that resizes its canvas resizes what is sampled (texel clamping past it).
+    // A page that resizes its canvas resizes what is sampled (texel clamping past it). After the first,
+    // frames are copied at the next animation frame, the last of them only.
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    const skipped = new BitmapStub(6, 6);
+    page.frame(skipped);
     const second = new BitmapStub(4, 2);
     page.frame(second);
+    expect(skipped.close).toHaveBeenCalled();
+    expect([surface.width, surface.height]).toEqual([8, 8]);
+    expect(frames).toHaveLength(1);
+    frames[0]!(0);
     expect(page.source).toBe(surface);
     expect([surface.width, surface.height]).toEqual([4, 2]);
+    expect(second.close).toHaveBeenCalled();
+    expect(drawn.get(surface)!.filter((c) => c[0] === 'drawImage').map((c) => c[1])).toEqual([first, second]);
     page.frame(undefined);
     expect(page.source).toBe(surface);
     page.destroy();
@@ -250,8 +261,16 @@ describe('canvas pages', () => {
   });
 });
 
-/** The runtime in this window, as a canvas page: OffscreenCanvas and createImageBitmap are stubs. */
+/** jsdom's own requestAnimationFrame, as the file found it. */
+const nativeRaf = window.requestAnimationFrame;
+
+/**
+ * The runtime in this window, as a canvas page: OffscreenCanvas and createImageBitmap are stubs, and so
+ * is requestAnimationFrame unless the test stubbed it: on jsdom's own, a report the runtime scheduled
+ * ran after the test, its createImageBitmap stub gone (an unhandled ReferenceError, seen on the Mac).
+ */
 function canvasRuntime() {
+  if (window.requestAnimationFrame === nativeRaf) vi.stubGlobal('requestAnimationFrame', () => 0);
   class OffscreenCanvasStub { constructor(public width: number, public height: number) {} }
   vi.stubGlobal('OffscreenCanvas', OffscreenCanvasStub);
   const bitmaps: { from: unknown }[] = [];
@@ -266,6 +285,12 @@ function canvasRuntime() {
 
 describe('CANVAS_RUNTIME', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('leaves jsdom its own animation frames once the stubs go: no report of the runtime runs after a test', () => {
+    canvasRuntime();
+    vi.unstubAllGlobals();
+    expect(window.requestAnimationFrame).toBe(nativeRaf);
+  });
 
   it('makes the page its own OffscreenCanvas of the size the terminal sends, as termpaper.canvas', async () => {
     const { api, OffscreenCanvasStub } = canvasRuntime();

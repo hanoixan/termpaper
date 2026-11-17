@@ -131,7 +131,7 @@
     {
       "id": "last-state",
       "title": "Restore Last State: folders, scrollback, the last command typed",
-      "text": "The Default shell in the temp folder with an echo; Command Prompt (Windows) with one; symbols every font lacks (Claude Code's ⏵⏵, Braille, a check mark); then a restart and Restore Last State. Each tab is back with its scrollback and folder; the Default shell's last command is typed at its prompt and not run (none under macOS's Bash 3.2, none in Command Prompt).",
+      "text": "The Default shell in the temp folder with an echo; Command Prompt (Windows) with one; symbols every font lacks (Claude Code's ⏵⏵, Braille, a check mark); then a restart and Restore Last State. Each tab is back with its scrollback and folder; the Default shell's last command is typed at its prompt and not run (none under macOS's Bash 3.2, none in Command Prompt), and that prompt comes under the history and its restored divider, overwriting neither (on Windows ConPTY is told the cursor once xterm has parsed the history).",
       "kind": "auto",
       "run": [
         { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
@@ -159,6 +159,7 @@
         { "method": "pane.waitFor", "params": { "match": "^last-first-{{run}}$", "pattern": "(\\$|echo last-first-{{run}})\\s*$", "flags": "", "timeoutMs": 15000 }, "platforms": ["macos"] },
         { "method": "harness.wait", "params": { "ms": 2000 } },
         { "method": "pane.text", "params": { "match": "^last-first-{{run}}$" }, "expect": "echo last-first-\\S+\\s*$", "platforms": ["windows", "linux"] },
+        { "method": "pane.text", "params": { "match": "^last-first-{{run}}$" }, "expect": "(?ms)^last-first-{{run}}\\s*$.*^── restored ──\\s*$.*\\S.*echo last-first-\\S+\\s*$", "platforms": ["windows", "linux"] },
         { "method": "harness.wait", "params": { "ms": 2000 }, "platforms": ["windows"] },
         { "method": "pane.text", "params": { "match": "^last-cmd-{{run}}$" }, "expect": ">\\s*$", "platforms": ["windows"] }
       ],
@@ -552,11 +553,11 @@
         { "method": "ui.key", "params": { "key": "Escape" } },
         { "method": "ui.waitFor", "params": { "selector": ".launch-overlay", "gone": true } },
         { "method": "titlebar.metrics", "expect": "\"buttonsOk\":true.*\"gearGapOk\":true" },
-        { "method": "pane.headerText", "expect": "\"centred\":true" },
-        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-title" }, "expect": "\"centred\":true" },
-        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-shell" }, "expect": "\"centred\":true" }
+        { "method": "pane.headerText", "expect": "\"centred\":true.*\"inside\":true" },
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-title" }, "expect": "\"centred\":true.*\"inside\":true" },
+        { "method": "ui.textOffset", "params": { "selector": ".titlebar-tab.active .tab-shell" }, "expect": "\"centred\":true.*\"inside\":true" }
       ],
-      "verify": "Termpaper's window buttons: each 28 px wide, their edges touching, the close icon 23 px from the window's right (as with 46 px buttons) and 9 px of title bar past the close button. The gear one 46 px button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title and the active tab's title and shell: their capitals' ink centred in their lines within 1 px (they sat 2 to 4 px high on WSL).",
+      "verify": "Termpaper's window buttons: each 28 px wide, their edges touching, the close icon 23 px from the window's right (as with 46 px buttons) and 9 px of title bar past the close button. The gear one 46 px button's width from Termpaper's or DWM's buttons; on macOS and Linux in the system's frame, at most 4 px from the strip's right end. The pane bar's title and the active tab's title and shell: their capitals' ink centred in their lines within 1 px (they sat 2 to 4 px high on WSL), and no glyph cut: the text's ink, and accented capitals' and descenders', inside every box that clips it (WSL's capitals lost 1 px, accents 3).",
       "shots": { "windows": "main" }
     },
     {

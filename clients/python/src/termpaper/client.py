@@ -74,6 +74,12 @@ def _values(keys: dict) -> dict:
     return out
 
 
+# How long close() waits for the answer to a heartbeat still on its way.
+BEAT_ANSWER_WAIT_S = 2.0
+# close() reads on until the terminal has been quiet this long after sc;x, and at most this long.
+CLOSE_QUIET_S = 0.15
+CLOSE_DRAIN_S = 0.6
+
 class Termpaper:
     """A program's connection to the terminal.
 
@@ -101,6 +107,14 @@ class Termpaper:
         # Lock order: _rebuild_lock, _blob_lock, _send_lock, _lock.
         self._send_lock = threading.RLock()
         self._last_beat = _now()
+        # Set while no heartbeat is waiting for its hr: close() waits for one that is, so the terminal's
+        # answer is read here and never reaches the shell as typed input (the soak of 2026-11-12:
+        # nine_canvases ended with "1338;hr;...;cs=y" on PowerShell's command line).
+        self._beat_answered = threading.Event()
+        self._beat_answered.set()
+        # When the terminal last sent a message (monotonic s): close() reads on until it has been quiet a
+        # moment, so a page's message sent before the terminal saw sc;x is read here too.
+        self._last_heard = 0.0
         self._beat_every = heartbeat or HEARTBEAT_S  # a long blob stream beats itself this often
         self._input_cb: Callable[[str], None] | None = None  # on_input
         self._foreign_cb: Callable[[str], None] | None = None  # on_foreign
@@ -374,13 +388,19 @@ class Termpaper:
     def run(self) -> None:
         """Block until stop() or Ctrl+C."""
         main = threading.current_thread() is threading.main_thread()
-        previous = signal.signal(signal.SIGINT, lambda *_: self.stop()) if main else None
+        # Ctrl+C only notes itself: the handler runs on this thread, maybe inside the wait below, which
+        # holds the event's lock, so setting the event there (stop()) waited on that lock for good and
+        # the program never ended (the soak's pacman, nine-canvases and calc, 2026-11-13: their stacks).
+        interrupted: list[bool] = []
+        previous = signal.signal(signal.SIGINT, lambda *_: interrupted.append(True)) if main else None
         try:
-            while not self._stopped.wait(0.05):
+            while not interrupted and not self._stopped.wait(0.05):
                 pass
         finally:
             if main:
                 signal.signal(signal.SIGINT, previous)
+        if interrupted:
+            self.stop()
 
     def stop(self) -> None:
         self._stopped.set()
@@ -392,11 +412,27 @@ class Termpaper:
         self._closed = True
         self._stopped.set()
         self._wake.set()  # wake the heartbeat thread so it exits
+        # A heartbeat still waiting for its answer: read the answer first (at most BEAT_ANSWER_WAIT_S; a
+        # terminal that never answers costs that once). Before the sc;x: behind it, the terminal sends no
+        # answer at all (pane-protocol.ts drops a reply to an ended scope), and the wait would be in vain.
+        if self._reader is not None and not self._beat_answered.is_set():
+            self._beat_answered.wait(BEAT_ANSWER_WAIT_S)
         if self._k is not None:
             try:
                 self._write([f"sc;k={self._k};x"], hashed=False)
             except (ValueError, OSError):
                 pass
+        # Messages on their way when the terminal took the sc;x (a page's events, the soak's player: an x
+        # left on the shell's command line): read until the terminal has been quiet for CLOSE_QUIET_S, at
+        # most CLOSE_DRAIN_S, so none reaches the shell as typed input.
+        if self._reader is not None and self.interactive:
+            sent = time.monotonic()
+            tick = threading.Event()  # never set: a wait that is not the program's time.sleep
+            while True:
+                now = time.monotonic()
+                if now - max(sent, self._last_heard) >= CLOSE_QUIET_S or now - sent >= CLOSE_DRAIN_S:
+                    break
+                tick.wait(0.01)
         if self._modes is not None:
             try:
                 with self._send_lock, self._lock, self._framed():
@@ -415,8 +451,12 @@ class Termpaper:
         # Under the lock: a heartbeat reapplying raw mode must not land after
         # stop() has restored the terminal.
         with self._lock:
-            if self._reader is not None:
-                self._reader.stop()
+            reader = self._reader
+            if reader is not None:
+                reader.stop()
+        join = getattr(reader, "join", None)  # a test's reader may have none
+        if join is not None:
+            join()  # out of its read before the program exits
         self._give_back_exit_signals()  # after the stop: until then a kill still gives the terminal back
 
     @staticmethod
@@ -590,6 +630,7 @@ class Termpaper:
             # sit in the line buffer, echoed.
             if self._reader is not None and self._reader.raw_mode_lost():
                 self._reader.reapply_raw_mode()
+            self._beat_answered.clear()
             self._emit([f"hb;k={self._k}"], hashed=False)
             self._last_beat = _now()
 
@@ -980,10 +1021,13 @@ class Termpaper:
             fn(ch)
 
     def _frame(self, body: str) -> None:
+        self._last_heard = time.monotonic()
         parsed = parse(body)
         if parsed is None:
             return
         cmd, keys, payload = parsed
+        if cmd == "hr":
+            self._beat_answered.set()  # read, whatever scope it is for
         if cmd == "sr":
             if keys.get("k") == self._key and "sr" in self._pending:
                 self._resolve("sr", keys)

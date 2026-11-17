@@ -29,6 +29,31 @@ pub fn unfocused() -> bool {
     false
 }
 
+/// Whether the harness's variables ask for windows that never take the focus, read before setup decides
+/// whether the run may connect: only for what must be settled before the app starts (macOS's activation
+/// policy, which grants nothing).
+#[cfg(target_os = "macos")]
+pub fn asks_unfocused() -> bool {
+    #[cfg(feature = "dev-harness")]
+    return live::asks_unfocused();
+    #[cfg(not(feature = "dev-harness"))]
+    false
+}
+
+/// The windows' browser arguments with WebView2's DevTools port added, when the harness asked for one
+/// (`ENV_DEVTOOLS_PORT`, its heap checks on Windows); None otherwise, and in every other build.
+pub fn browser_args() -> Option<String> {
+    #[cfg(all(feature = "dev-harness", windows))]
+    return live::devtools_port().map(|port| {
+        format!(
+            "{} --remote-debugging-port={port}",
+            crate::audio::BROWSER_ARGS
+        )
+    });
+    #[cfg(not(all(feature = "dev-harness", windows)))]
+    None
+}
+
 /// Where the harness asked the main window to open (ENV_BOUNDS): logical x, y, width, height.
 pub fn main_bounds() -> Option<(f64, f64, f64, f64)> {
     #[cfg(feature = "dev-harness")]
@@ -111,6 +136,15 @@ pub fn window_destroyed(label: &str) {
     let _ = label;
 }
 
+/// Window `label`'s page is about to be ended (a recycle): the harness's page requests wait for the page
+/// that comes back, as after `window.crashPage`.
+pub fn page_going(label: &str) {
+    #[cfg(feature = "dev-harness")]
+    live::page_going(label);
+    #[cfg(not(feature = "dev-harness"))]
+    let _ = label;
+}
+
 /// The file the harness chose for the next file dialog (`dialog.answer`), taken once: the dialog is not
 /// shown, and the code gets the file as if the user had picked it. None in every other build.
 pub fn take_dialog_answer() -> Option<std::path::PathBuf> {
@@ -143,7 +177,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 25] = [
+    const PAGE_METHODS: [&str; 29] = [
         "ui.state",
         "ui.query",
         "ui.waitFor",
@@ -169,6 +203,10 @@ mod live {
         "window.new",
         "settings.get",
         "settings.set",
+        "pane.split",
+        "pane.close",
+        "app.shells",
+        "renderer.health",
     ];
 
     /// How long a page has to answer, beyond the wait a request asks for (timeoutMs).
@@ -200,6 +238,8 @@ mod live {
         token: String,
         pub unfocused: bool,
         pub bounds: Option<wire::Bounds>,
+        #[cfg_attr(not(windows), allow(dead_code))]
+        devtools_port: Option<u16>,
     }
 
     static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
@@ -228,6 +268,7 @@ mod live {
                 token,
                 unfocused: read(wire::ENV_UNFOCUSED).as_deref() == Some("1"),
                 bounds: read(wire::ENV_BOUNDS).and_then(|b| wire::Bounds::parse(&b)),
+                devtools_port: read(wire::ENV_DEVTOOLS_PORT).and_then(|p| p.parse().ok()),
             }),
             _ => None,
         };
@@ -236,6 +277,23 @@ mod live {
             std::env::remove_var(name);
         }
         let _ = CONFIG.set(config);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn asks_unfocused() -> bool {
+        CONFIG
+            .get()
+            .and_then(Option::as_ref)
+            .is_some_and(|c| c.unfocused)
+    }
+
+    /// The DevTools port the harness asked for: a number only, from a run given a scratch profile.
+    #[cfg(windows)]
+    pub fn devtools_port() -> Option<u16> {
+        CONFIG
+            .get()
+            .and_then(Option::as_ref)
+            .and_then(|c| c.devtools_port)
     }
 
     /// The harness's settings, once the run is allowed to connect.
@@ -249,6 +307,12 @@ mod live {
     pub fn notify(method: &str, params: Value) {
         if let Some(peer) = lock(&PEER).as_ref() {
             peer.notify(method, params);
+        }
+    }
+
+    pub fn page_going(label: &str) {
+        if let Some(ready) = lock(&READY).as_mut() {
+            ready.remove(label);
         }
     }
 
@@ -392,6 +456,10 @@ mod live {
                         .map_err(|e| RpcError::failed(e.to_string()))?;
                     Ok(Value::Null)
                 }
+                "window.crashPage" => crash_page(app, &params),
+                "window.trimMemory" => trim_memory(app, &params),
+                "window.jsHeap" => js_heap(app, &params),
+                "app.heap" => Ok(json!({ "heapMb": malloc_heap_mb() })),
                 "window.move" => move_window(app, &params),
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),
@@ -403,13 +471,15 @@ mod live {
             }
         }
 
-        fn closed(&self) {
+        fn closed(&self, why: &str) {
             *lock(&PEER) = None;
             if QUIT_ASKED.load(Ordering::SeqCst) {
-                crate::applog::log("dev harness: the connection closed");
+                crate::applog::log(&format!("dev harness: the connection closed ({why})"));
             } else if let Some(app) = APP.get() {
                 // The harness went away (it crashed, or was stopped): its Termpaper goes with it.
-                crate::applog::log("dev harness: the harness went away: quitting");
+                crate::applog::log(&format!(
+                    "dev harness: the harness went away ({why}): quitting"
+                ));
                 let _ = quit(app);
             }
         }
@@ -493,6 +563,347 @@ mod live {
         }
         std::thread::sleep(Duration::from_millis(300));
         Ok(windows(app))
+    }
+
+    /// Ends the page process of `window` as a crash would (crash.rs then reloads its page): WebView2's
+    /// renderer by DevTools' Page.crash, WebKitGTK's web process by terminate_web_process, WebKit's
+    /// web content process by its private _killWebContentProcess.
+    fn crash_page(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        // Its page's requests wait for the page that comes back (its ready event).
+        if let Some(ready) = lock(&READY).as_mut() {
+            ready.remove(window.label());
+        }
+        crate::recycle::end_page(&window).map_err(RpcError::failed)?;
+        Ok(Value::Null)
+    }
+
+    /// The window's engine lets go of what it keeps only to be quick (the soak reads memory after this,
+    /// so a cache is not taken for a leak): WebView2 is told of critical memory pressure (Chromium purges
+    /// its caches; a soak renderer went from 223 to 122 MB) and collects its JS heap; WebKit drops its
+    /// memory cache (WebKitGTK, WKWebView: neither has a public pressure call) and the Mac's collects its
+    /// JS heap. `{"done": what}`; it does not wait for the engine to finish.
+    fn trim_memory(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        let window = window_of(app, params)?;
+        let (tx, rx) = mpsc::channel::<Result<&'static str, String>>();
+        window
+            .with_webview(move |webview| {
+                #[cfg(windows)]
+                let done = (|| -> Result<&'static str, String> {
+                    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+                    use windows::core::w;
+                    let core = unsafe { webview.controller().CoreWebView2() }
+                        .map_err(|e| e.to_string())?;
+                    let pressure =
+                        CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    unsafe {
+                        core.CallDevToolsProtocolMethod(
+                            w!("Memory.simulatePressureNotification"),
+                            w!("{\"level\":\"critical\"}"),
+                            &pressure,
+                        )
+                    }
+                    .map_err(|e| e.to_string())?;
+                    let gc =
+                        CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    unsafe {
+                        core.CallDevToolsProtocolMethod(w!("HeapProfiler.collectGarbage"), w!("{}"), &gc)
+                    }
+                    .map_err(|e| e.to_string())?;
+                    Ok("memory pressure, garbage collected")
+                })();
+                #[cfg(target_os = "linux")]
+                let done = {
+                    use webkit2gtk::{WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes};
+                    match webview.inner().website_data_manager() {
+                        Some(data) => {
+                            data.clear(
+                                WebsiteDataTypes::MEMORY_CACHE,
+                                gtk::glib::TimeSpan(0),
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                            Ok("memory cache cleared")
+                        }
+                        None => Err("no website data manager".to_string()),
+                    }
+                };
+                #[cfg(target_os = "macos")]
+                let done = {
+                    use objc2::runtime::AnyObject;
+                    use objc2::{msg_send, sel};
+                    let wk = unsafe { &*(webview.inner() as *const AnyObject) };
+                    unsafe {
+                        let config: *mut AnyObject = msg_send![wk, configuration];
+                        let store: *mut AnyObject = msg_send![config, websiteDataStore];
+                        let types: *mut AnyObject = msg_send![objc2::class!(NSSet), setWithObject: &*objc2_foundation::NSString::from_str("WKWebsiteDataTypeMemoryCache")];
+                        let since: *mut AnyObject = msg_send![objc2::class!(NSDate), distantPast];
+                        let block = block2::RcBlock::new(|| {});
+                        let _: () = msg_send![store, removeDataOfTypes: types, modifiedSince: since, completionHandler: &*block];
+                        let pool: *mut AnyObject = msg_send![config, processPool];
+                        let gc: bool = msg_send![pool, respondsToSelector: sel!(_garbageCollectJavaScriptObjectsForTesting)];
+                        if gc {
+                            let _: () = msg_send![pool, _garbageCollectJavaScriptObjectsForTesting];
+                        }
+                    }
+                    Ok("memory cache cleared")
+                };
+                #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+                let done = {
+                    let _ = webview;
+                    Err("nothing to trim on this platform".to_string())
+                };
+                let _ = tx.send(done);
+            })
+            .map_err(|e| RpcError::failed(e.to_string()))?;
+        let done = rx
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| RpcError::failed("the engine did not answer"))?
+            .map_err(RpcError::failed)?;
+        Ok(json!({ "done": done }))
+    }
+
+    /// What this process's malloc holds in use, in MB: glibc's (mallinfo2: its arenas' and its mmap'd
+    /// chunks' bytes in use) on Linux, every malloc zone's on macOS; None elsewhere. The soak judges it
+    /// apart from the process's private memory, which on Linux also holds the GL driver's mappings.
+    fn malloc_heap_mb() -> Option<f64> {
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        {
+            let info = unsafe { libc::mallinfo2() };
+            Some((info.uordblks + info.hblkhd) as f64 / 1048576.0)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut stats: libc::malloc_statistics_t = unsafe { std::mem::zeroed() };
+            unsafe { libc::malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
+            Some(stats.size_in_use as f64 / 1048576.0)
+        }
+        #[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
+        {
+            None
+        }
+    }
+
+    /// The window's JS heap, collected, counted by class (`{"nodes", "classes": {class: [count, bytes]},
+    /// "holders": {class: [[holder class.edge, count]...]}}` for the classes with the most objects).
+    /// macOS: through the WKWebView's own Web Inspector, connected without a window (developer extras on,
+    /// `_inspector`'s `connect`), its Heap domain's snapshot taken in the frontend (js_heap.js), and the
+    /// inspector closed again. Elsewhere an error: WebView2's and WebKitGTK's heaps are read through their
+    /// own protocols (CDP, scripts/repro/webkit-heap.mjs).
+    fn js_heap(app: &tauri::AppHandle, params: &Value) -> Result<Value, RpcError> {
+        #[cfg(target_os = "macos")]
+        {
+            mac_heap::snapshot(&window_of(app, params)?)
+        }
+        #[cfg(windows)]
+        {
+            win_heap::read(&window_of(app, params)?)
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            let _ = (app, params);
+            Err(RpcError::failed(
+                "window.jsHeap is the Mac's and Windows' (WebKitGTK: its inspector server)",
+            ))
+        }
+    }
+
+    /// Windows: the page's JS heap after a collection, and its DOM's counts (CDP's HeapProfiler.collectGarbage,
+    /// Runtime.getHeapUsage and Memory.getDOMCounters): `{"usedMb", "totalMb", "documents", "nodes",
+    /// "listeners"}`.
+    #[cfg(windows)]
+    mod win_heap {
+        use super::RpcError;
+        use serde_json::{json, Value};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        fn cdp(window: &tauri::WebviewWindow, method: &'static str) -> Result<Value, RpcError> {
+            let (tx, rx) = mpsc::channel::<Result<String, String>>();
+            window
+                .with_webview(move |webview| {
+                    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+                    let sent = (|| -> Result<(), String> {
+                        let core = unsafe { webview.controller().CoreWebView2() }
+                            .map_err(|e| e.to_string())?;
+                        let tx2 = tx.clone();
+                        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                            move |result, json| {
+                                let _ = tx2.send(result.map(|_| json).map_err(|e| e.to_string()));
+                                Ok(())
+                            },
+                        ));
+                        let name = windows::core::HSTRING::from(method);
+                        unsafe {
+                            core.CallDevToolsProtocolMethod(
+                                &name,
+                                windows::core::w!("{}"),
+                                &handler,
+                            )
+                        }
+                        .map_err(|e| e.to_string())
+                    })();
+                    if let Err(e) = sent {
+                        let _ = tx.send(Err(e));
+                    }
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            let text = rx
+                .recv_timeout(Duration::from_secs(30))
+                .map_err(|_| RpcError::failed(format!("{method}: no answer")))?
+                .map_err(RpcError::failed)?;
+            serde_json::from_str(&text).map_err(|e| RpcError::failed(e.to_string()))
+        }
+
+        pub fn read(window: &tauri::WebviewWindow) -> Result<Value, RpcError> {
+            cdp(window, "HeapProfiler.collectGarbage")?;
+            let heap = cdp(window, "Runtime.getHeapUsage")?;
+            let dom = cdp(window, "Memory.getDOMCounters")?;
+            let mb = |k: &str| {
+                heap[k]
+                    .as_f64()
+                    .map(|b| (b / 1048576.0 * 10.0).round() / 10.0)
+            };
+            Ok(json!({
+                "usedMb": mb("usedSize"),
+                "totalMb": mb("totalSize"),
+                "documents": dom["documents"],
+                "nodes": dom["nodes"],
+                "listeners": dom["jsEventListeners"],
+            }))
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    mod mac_heap {
+        use super::RpcError;
+        use objc2::runtime::{AnyObject, Bool};
+        use objc2::{msg_send, sel};
+        use objc2_foundation::NSString;
+        use serde_json::Value;
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        const ANALYZE: &str = include_str!("js_heap.js");
+
+        /// Runs `f` on the window's WKWebView, on the main thread, and gives back its answer.
+        fn on_view<T: Send + 'static>(
+            window: &tauri::WebviewWindow,
+            f: impl FnOnce(&AnyObject) -> T + Send + 'static,
+        ) -> Result<T, RpcError> {
+            let (tx, rx) = mpsc::channel();
+            window
+                .with_webview(move |webview| {
+                    let view = unsafe { &*(webview.inner() as *const AnyObject) };
+                    let _ = tx.send(f(view));
+                })
+                .map_err(|e| RpcError::failed(e.to_string()))?;
+            rx.recv_timeout(Duration::from_secs(10))
+                .map_err(|_| RpcError::failed("the window did not answer"))
+        }
+
+        /// The inspector's frontend view evaluates `script`: its string answer, or None while there is no
+        /// frontend yet.
+        fn in_frontend(
+            window: &tauri::WebviewWindow,
+            script: String,
+        ) -> Result<Option<String>, RpcError> {
+            let (tx, rx) = mpsc::channel::<Option<String>>();
+            let started = on_view(window, move |view| unsafe {
+                let inspector: *mut AnyObject = msg_send![view, _inspector];
+                if inspector.is_null() {
+                    return false;
+                }
+                let has: Bool = msg_send![inspector, respondsToSelector: sel!(inspectorWebView)];
+                if !has.as_bool() {
+                    return false;
+                }
+                let front: *mut AnyObject = msg_send![inspector, inspectorWebView];
+                if front.is_null() {
+                    return false;
+                }
+                let tx = std::sync::Mutex::new(Some(tx));
+                let block =
+                    block2::RcBlock::new(move |result: *mut AnyObject, _error: *mut AnyObject| {
+                        let text = if result.is_null() {
+                            None
+                        } else {
+                            let is_string: Bool =
+                                msg_send![result, isKindOfClass: objc2::class!(NSString)];
+                            is_string
+                                .as_bool()
+                                .then(|| (*(result as *const NSString)).to_string())
+                        };
+                        if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+                            let _ = tx.send(text);
+                        }
+                    });
+                let js = NSString::from_str(&script);
+                let _: () = msg_send![front, evaluateJavaScript: &*js, completionHandler: &*block];
+                true
+            })?;
+            if !started {
+                return Ok(None);
+            }
+            rx.recv_timeout(Duration::from_secs(10))
+                .map_err(|_| RpcError::failed("the inspector did not answer"))
+        }
+
+        pub fn snapshot(window: &tauri::WebviewWindow) -> Result<Value, RpcError> {
+            on_view(window, |view| unsafe {
+                let config: *mut AnyObject = msg_send![view, configuration];
+                let prefs: *mut AnyObject = msg_send![config, preferences];
+                let yes: *mut AnyObject = msg_send![objc2::class!(NSNumber), numberWithBool: true];
+                let key = NSString::from_str("developerExtrasEnabled");
+                let _: () = msg_send![prefs, setValue: yes, forKey: &*key];
+                let inspector: *mut AnyObject = msg_send![view, _inspector];
+                if !inspector.is_null() {
+                    let _: () = msg_send![inspector, connect];
+                }
+            })?;
+            let id = format!(
+                "h{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0)
+            );
+            let start = format!("({ANALYZE})({id:?})");
+            let result = (|| {
+                let until = Instant::now() + Duration::from_secs(20);
+                loop {
+                    if in_frontend(window, start.clone())?.as_deref() == Some("started") {
+                        break;
+                    }
+                    if Instant::now() > until {
+                        return Err(RpcError::failed(
+                            "the Web Inspector's frontend did not come up (developer extras off?)",
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                let until = Instant::now() + Duration::from_secs(180);
+                let poll = format!("(window.__tpHeap && window.__tpHeap[{id:?}]) || ''");
+                loop {
+                    if let Some(text) = in_frontend(window, poll.clone())?.filter(|t| !t.is_empty())
+                    {
+                        return serde_json::from_str::<Value>(&text)
+                            .map_err(|e| RpcError::failed(e.to_string()));
+                    }
+                    if Instant::now() > until {
+                        return Err(RpcError::failed("the heap snapshot took over 3 minutes"));
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            })();
+            let _ = on_view(window, |view| unsafe {
+                let inspector: *mut AnyObject = msg_send![view, _inspector];
+                if !inspector.is_null() {
+                    let _: () = msg_send![inspector, close];
+                }
+            });
+            result
+        }
     }
 
     /// The window at `x`, `y` with `width` x `height` (logical px, each within `tolerance`, 24 by

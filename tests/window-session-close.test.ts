@@ -18,7 +18,7 @@ vi.mock('@tauri-apps/api/event', () => ({ emit: async () => {}, emitTo: async ()
 const logical = (a: number, b: number) => ({ toLogical: () => ({ x: a, y: b, width: a, height: b }) });
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
-    onCloseRequested: async (h: () => Promise<void>) => { closeHandlers.push(h); return () => {}; },
+    onCloseRequested: async (h: (event: { preventDefault(): void }) => Promise<void>) => { closeHandlers.push(() => h({ preventDefault: () => {} })); return () => {}; },
     scaleFactor: async () => 1,
     outerPosition: async () => logical(0, 0),
     innerSize: async () => logical(800, 600),

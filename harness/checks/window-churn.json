@@ -1,0 +1,897 @@
+{
+  "name": "window-churn",
+  "title": "Windows opened and closed quickly",
+  "description": "Windows opened and closed one after another, some used and some closed as soon as their page is ready: on the Mac a window closed with its page still open crashed WebKit's display-link refresh (the soak's proof run 2, 2026-11-12; src-tauri/src/teardown.rs). The harness runs all of it by itself; Termpaper must still run at the end, and the run must leave no crash report.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "Termpaper starts",
+      "text": "Termpaper starts from a scratch profile and opens the Default shell from its launch window.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "window": "main"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 2000
+          }
+        },
+        {
+          "method": "ui.click",
+          "params": {
+            "selector": ".launch-shells .launch-default"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        }
+      ],
+      "verify": "A prompt in the main window."
+    },
+    {
+      "id": "used",
+      "title": "Windows used, then closed, one after another",
+      "text": "Twelve times: a window opens, runs a command, and closes 0.3 s before the next opens, as the soak's window 1 does, faster.",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-0"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-0\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-1"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-1\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-2"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-2\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-3"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-3\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-4"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-4\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-5"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-5\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-6"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-6\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-7"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-7\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-8"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-8\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-9"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-9\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-10"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-10\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "\\S",
+            "timeoutMs": 20000
+          }
+        },
+        {
+          "method": "pane.run",
+          "params": {
+            "window": "{{newestWindow}}",
+            "command": "echo churn-11"
+          }
+        },
+        {
+          "method": "pane.waitFor",
+          "params": {
+            "window": "{{newestWindow}}",
+            "pattern": "^churn-11\\s*$",
+            "timeoutMs": 15000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "app.info",
+          "expect": "\"profile\":\"[^\"]+\""
+        },
+        {
+          "method": "window.list",
+          "expect": "^\\[\\{[^\\[\\]]*\"label\":\"main\"[^\\[\\]]*\\}\\]$"
+        }
+      ],
+      "verify": "Termpaper still runs, with its main window alone.",
+      "shots": {
+        "windows": "main"
+      }
+    },
+    {
+      "id": "quick",
+      "title": "Windows closed as soon as their page is ready",
+      "text": "Twelve times: a window opens and closes the moment its page says it is ready, its shell still starting and its first frames still drawing; 0.3 s later the next opens (the harness's newest ready window is then the new one, not the one just closed).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "window.new"
+        },
+        {
+          "method": "harness.waitReady",
+          "params": {
+            "newWindow": true,
+            "timeoutMs": 30000
+          }
+        },
+        {
+          "method": "window.close",
+          "params": {
+            "window": "{{newestWindow}}"
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 300
+          }
+        },
+        {
+          "method": "harness.wait",
+          "params": {
+            "ms": 3000
+          }
+        },
+        {
+          "method": "app.info",
+          "expect": "\"profile\":\"[^\"]+\""
+        },
+        {
+          "method": "window.list",
+          "expect": "^\\[\\{[^\\[\\]]*\"label\":\"main\"[^\\[\\]]*\\}\\]$"
+        }
+      ],
+      "verify": "Termpaper still runs, with its main window alone.",
+      "shots": {
+        "windows": "main"
+      }
+    }
+  ]
+}

@@ -1196,8 +1196,11 @@ mod mac {
 mod linux {
     use gtk::prelude::{GtkWindowExt, WidgetExt};
 
-    /// tao gives every Wayland window a header bar of its own as its title bar, which makes GTK draw the
-    /// window's decorations itself, in tao's button layout. Taken off before the window is first shown,
+    /// A decorated window with a title bar of GTK's set on it draws its decorations itself; tao 0.34 gave
+    /// every Wayland window a header bar of its own, in tao's button layout. tao 0.37 sets none on a
+    /// decorated window, and on an undecorated one (Termpaper's own frame) an empty one, which keeps the
+    /// compositor from drawing its own decorations (KWin's title bar) above the window: that one is left.
+    /// A decorated window's, should there be one, is taken off before the window is first shown, so that
     /// GTK decides as for any of its windows: the compositor's decorations where it offers them (KWin),
     /// else GTK's own title bar. Then the window is shown (as tao shows one, `show_all`), and presented
     /// where it is to have the focus (`focus`: a window the user opened; never a self-test's), as its
@@ -1209,10 +1212,10 @@ mod linux {
             let _ = window.show();
             return;
         };
-        if gtk_window.titlebar().is_some() {
+        if gtk_window.is_decorated() && gtk_window.titlebar().is_some() {
             if gtk_window.is_realized() {
                 crate::applog::log(
-                    "window frame: the window was realized before tao's header bar could go",
+                    "window frame: the window was realized before its title bar could go",
                 );
             } else {
                 gtk_window.set_titlebar(None::<&gtk::Widget>);

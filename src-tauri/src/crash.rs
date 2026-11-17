@@ -1,24 +1,39 @@
-//! A window whose page process dies. WebView2 leaves the window up with a
-//! dead page, which cannot close the window (it has no title bar of its own,
-//! and closing runs through the page), so its shells would run, unseen, until
-//! the app quits. When the renderer exits, the page is reloaded: its first
-//! call, `window_ready`, ends the shells of the page that died. A page that
-//! keeps dying (more than MAX_RELOADS within RELOAD_WINDOW) closes its window
-//! instead, which ends its shells as any window closing does.
+//! A window whose page process dies. The engine leaves the window up with a dead page, which cannot
+//! close the window (it has no title bar of its own, and closing runs through the page), so its
+//! shells would run, unseen, until the app quits, and the window answers nothing. When the page's
+//! process exits, the page is reloaded: its first call, `window_ready`, ends the shells of the page
+//! that died, and the window's saved session brings its panes back. A page that keeps dying (more than
+//! MAX_RELOADS within RELOAD_WINDOW) closes its window instead, which ends its shells as any window
+//! closing does. Windows: WebView2's ProcessFailed; Linux: WebKitGTK's web-process-terminated (the 1-hour
+//! soak of 2026-11-12: under WSLg two windows' web processes died with the GPU device, and their windows
+//! never answered again); macOS: WebKit's webViewWebContentProcessDidTerminate, through Tauri's
+//! `on_web_content_process_terminate` (`terminated`). Each is logged.
 
 #[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
 };
 
 /// Reloads allowed within RELOAD_WINDOW before the window closes instead.
-#[cfg(windows)]
 const MAX_RELOADS: usize = 3;
-#[cfg(windows)]
 const RELOAD_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// What failed, as each engine tells it. (WebKitGTK and WebKit tell only of the page's process
+/// exiting.)
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Failure {
+    /// The page's own process exited (crashed, killed, out of memory).
+    PageExited,
+    /// The page's process stopped answering: it may come back.
+    Unresponsive,
+    /// Another process (an iframe's, the GPU's, the browser's): the page lives on, or is gone with the
+    /// webview.
+    Other,
+}
+
 /// What a process failure does to the window.
-#[cfg(windows)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     Reload,
@@ -27,23 +42,28 @@ pub enum Action {
 }
 
 /// A window's recent reloads.
-#[cfg(windows)]
 #[derive(Default)]
 pub struct Recovery(std::collections::VecDeque<std::time::Instant>);
 
+/// WebView2's failure kinds, as `Failure`.
 #[cfg(windows)]
+pub fn failure_of(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> Failure {
+    if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+        Failure::PageExited
+    } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
+        Failure::Unresponsive
+    } else {
+        Failure::Other
+    }
+}
+
 impl Recovery {
-    /// What a process failure of `kind` at `now` does. The page's own renderer
-    /// exiting reloads it, or closes the window after MAX_RELOADS within
-    /// RELOAD_WINDOW. A hung renderer may recover: nothing (it is logged). Not
-    /// an iframe's renderer (the page lives on), the GPU process (WebView2
-    /// restarts it), nor the browser process (the webview is gone).
-    pub fn after(
-        &mut self,
-        kind: COREWEBVIEW2_PROCESS_FAILED_KIND,
-        now: std::time::Instant,
-    ) -> Action {
-        if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+    /// What a `failure` at `now` does. The page's own process exiting reloads it, or closes the window
+    /// after MAX_RELOADS within RELOAD_WINDOW. A hung page may recover: nothing (it is logged). Not an
+    /// iframe's process (the page lives on), the GPU process (the engine restarts it), nor the browser
+    /// process (the webview is gone).
+    pub fn after(&mut self, failure: Failure, now: std::time::Instant) -> Action {
+        if failure != Failure::PageExited {
             return Action::Nothing;
         }
         while self
@@ -62,7 +82,7 @@ impl Recovery {
 }
 
 /// Watched webviews, by label: the handler is added once, at the first page load.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 static WATCHED: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
     std::sync::Mutex::new(None);
 
@@ -96,7 +116,7 @@ pub fn watch(webview: &tauri::Webview) {
                     let action = recovery
                         .lock()
                         .unwrap()
-                        .after(kind, std::time::Instant::now());
+                        .after(failure_of(kind), std::time::Instant::now());
                     crate::applog::log(&format!(
                         "window {label}: WebView2 process failed (kind {}): {action:?}",
                         kind.0
@@ -122,7 +142,7 @@ pub fn watch(webview: &tauri::Webview) {
                             let (app2, label) = (app.clone(), label.clone());
                             let _ = app.run_on_main_thread(move || {
                                 if let Some(window) = app2.get_webview_window(&label) {
-                                    let _ = window.destroy();
+                                    let _ = crate::teardown::destroy(&window);
                                 }
                             });
                         }
@@ -139,34 +159,139 @@ pub fn watch(webview: &tauri::Webview) {
             }
         });
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::Manager;
+        let label = webview.label().to_string();
+        let first = WATCHED
+            .lock()
+            .unwrap()
+            .get_or_insert_with(Default::default)
+            .insert(label.clone());
+        if !first {
+            return;
+        }
+        let app = webview.app_handle().clone();
+        let _ = webview.with_webview(move |platform| {
+            use webkit2gtk::WebViewExt;
+            let recovery = std::sync::Mutex::new(Recovery::default());
+            platform
+                .inner()
+                .connect_web_process_terminated(move |view, reason| {
+                    // Termpaper never ends a page's process itself: whatever the reason (crashed, over its
+                    // memory limit), the page is dead.
+                    let failure = Failure::PageExited;
+                    let action = recovery
+                        .lock()
+                        .unwrap()
+                        .after(failure, std::time::Instant::now());
+                    crate::applog::log(&format!(
+                        "window {label}: WebKitGTK's web process ended ({reason:?}): {action:?}"
+                    ));
+                    act(&app, &label, action, || view.reload());
+                });
+        });
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = webview;
+}
+
+/// macOS: window `webview`'s web content process ended (Tauri's `on_web_content_process_terminate`).
+#[cfg(target_os = "macos")]
+pub fn terminated(webview: &tauri::Webview) {
+    use tauri::Manager;
+    static RECOVERIES: std::sync::Mutex<Option<std::collections::HashMap<String, Recovery>>> =
+        std::sync::Mutex::new(None);
+    let label = webview.label().to_string();
+    // Ended for a recycle, which loads the page again itself (recycle.rs).
+    if crate::recycle::loads_itself(&label) {
+        crate::applog::log(&format!(
+            "window {label}: WebKit's web content process ended for a recycle: loaded again"
+        ));
+        return;
+    }
+    let action = RECOVERIES
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .entry(label.clone())
+        .or_default()
+        .after(Failure::PageExited, std::time::Instant::now());
+    crate::applog::log(&format!(
+        "window {label}: WebKit's web content process ended: {action:?}"
+    ));
+    let target = webview.clone();
+    act(webview.app_handle(), &label, action, move || {
+        let _ = target.reload();
+    });
+}
+
+/// Carries out `action` for window `label`: `reload` its page, or close the window (its saved files
+/// dropped first: its page cannot save it as closed, and left with no closedAt they would make a later
+/// quit look like a crash).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn act(app: &tauri::AppHandle, label: &str, action: Action, reload: impl FnOnce()) {
+    use tauri::Manager;
+    match action {
+        Action::Reload => reload(),
+        Action::Close => {
+            if let Some(id) = app.state::<crate::window_files::WindowFiles>().take(label) {
+                if let Ok(dir) = crate::config::data_dir(app) {
+                    crate::window_files::delete_session_files(&dir, &id);
+                }
+            }
+            let (app2, label) = (app.clone(), label.to_string());
+            let _ = app.run_on_main_thread(move || {
+                if let Some(window) = app2.get_webview_window(&label) {
+                    let _ = crate::teardown::destroy(&window);
+                }
+            });
+        }
+        Action::Nothing => {}
+    }
 }
 
 /// Window `label` is gone.
 pub fn forget(label: &str) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     if let Some(watched) = WATCHED.lock().unwrap().as_mut() {
         watched.remove(label);
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = label;
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
-        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
-    };
-
     use std::time::{Duration, Instant};
 
-    const EXITED: COREWEBVIEW2_PROCESS_FAILED_KIND =
-        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
+    const EXITED: Failure = Failure::PageExited;
+
+    #[cfg(windows)]
+    #[test]
+    fn webview2s_kinds_are_failures() {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+        };
+        assert_eq!(
+            failure_of(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED),
+            Failure::PageExited
+        );
+        assert_eq!(
+            failure_of(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE),
+            Failure::Unresponsive
+        );
+        for kind in [
+            COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        ] {
+            assert_eq!(failure_of(kind), Failure::Other);
+        }
+    }
 
     #[test]
     fn the_page_reloads_when_its_renderer_exits() {
@@ -179,9 +304,8 @@ mod tests {
     #[test]
     fn a_hung_renderer_is_only_logged() {
         // It may come back; reloading would throw away a page that is only slow.
-        let kind = COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE;
         assert_eq!(
-            Recovery::default().after(kind, Instant::now()),
+            Recovery::default().after(Failure::Unresponsive, Instant::now()),
             Action::Nothing
         );
     }
@@ -189,13 +313,7 @@ mod tests {
     #[test]
     fn other_process_failures_do_nothing() {
         let mut r = Recovery::default();
-        for kind in [
-            COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
-            COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
-            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-        ] {
-            assert_eq!(r.after(kind, Instant::now()), Action::Nothing);
-        }
+        assert_eq!(r.after(Failure::Other, Instant::now()), Action::Nothing);
     }
 
     #[test]

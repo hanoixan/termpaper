@@ -7,6 +7,19 @@ export const MAX_DROP_BYTES = 7.5 * 1024 * 1024 - 4096;
 
 const BASE_RUNTIME = `
 window.termpaper = (() => {
+  // The page going (its frame removed): every animation stopped first. WebKit keeps a removed frame's
+  // document alive when a running CSS animation's style was read by script (getComputedStyle,
+  // getAnimations: the page render does, a page's own script may): its window, render tree and WebGL
+  // contexts, a frame. Stopped before the frame goes, nothing is kept (scripts/repro/iframe-churn.html,
+  // ?anim=1&render=3 against &stop=hide; reference/designs/webkit-iframe-leaks.md).
+  window.addEventListener('pagehide', () => {
+    try {
+      if (document.getAnimations) for (const a of document.getAnimations()) a.cancel();
+      const still = document.createElement('style');
+      still.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}';
+      (document.head || document.documentElement).appendChild(still);
+    } catch (e) {}
+  });
   // Messages from the terminal (the program's x, and internal ones), by name.
   const listeners = {};
   // The runtime's own events (blob, send-error): kept apart, so a program's x of the same name never reaches them.
@@ -331,10 +344,30 @@ export const RENDER_RUNTIME = `
 (() => {
   const WEBGL = ['webgl', 'webgl2', 'experimental-webgl'];
   const getContext = HTMLCanvasElement.prototype.getContext;
+  const glContexts = new Set();
   HTMLCanvasElement.prototype.getContext = function (type, options) {
     if (WEBGL.includes(type)) options = Object.assign({}, options, { preserveDrawingBuffer: true });
-    return getContext.call(this, type, options);
+    const context = getContext.call(this, type, options);
+    if (context && WEBGL.includes(type)) glContexts.add(context);
+    return context;
   };
+  // Once its still is made the frame is done: its WebGL contexts lost and its canvases emptied then, not
+  // when the engine collects the document. Not at pagehide: done as the frame is removed, WebKit kept the
+  // frame's document for good (scripts/repro/iframe-churn.html?tp=hidelose and hidezero: 60 of 60 kept).
+  function letGoOfDrawing() {
+    for (const gl of glContexts) {
+      try {
+        const lose = gl.getExtension('WEBGL_lose_context');
+        if (lose) lose.loseContext();
+      } catch (e) {}
+    }
+    glContexts.clear();
+    for (const canvas of document.querySelectorAll('canvas')) {
+      try {
+        canvas.width = canvas.height = 0;
+      } catch (e) {}
+    }
+  }
   const MOVING = ['opacity', 'transform', 'translate', 'rotate', 'scale', 'color', 'background-color', 'background-position',
     'border-color', 'box-shadow', 'filter', 'clip-path', 'left', 'top', 'right', 'bottom', 'width', 'height', 'visibility',
     'fill', 'stroke'];
@@ -460,17 +493,37 @@ export const RENDER_RUNTIME = `
       '<foreignObject x="0" y="0" width="100%" height="100%">' + html + '</foreignObject></svg>';
     const image = new Image();
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    // Let go of the image once drawn, or failed: held, WebKit keeps the SVG's document and its layout
+    // (each render's data: URL differs, so nothing reuses them), a document a render (letGo).
     return image.decode().then(() => {
       const w = Math.max(1, Math.round(width * scale));
       const h = Math.max(1, Math.round(height * scale));
       const canvas = new OffscreenCanvas(w, h);
       canvas.getContext('2d').drawImage(image, 0, 0, w, h);
-      return canvas.transferToImageBitmap();
+      letGo(image);
+      const bitmap = canvas.transferToImageBitmap();
+      // Emptied once its bitmap is out: WebKit kept an OffscreenCanvas a render alive (the Mac's census).
+      canvas.width = canvas.height = 0;
+      return bitmap;
+    }, (e) => {
+      letGo(image);
+      throw e;
     });
   }
+  function letGo(image) {
+    image.removeAttribute?.('src');
+  }
+  // Renders answered with a bitmap, until the terminal says it kept it (_render_done) or not.
+  const answered = new Set();
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent) return;
     const m = event.data || {};
+    // The terminal kept the still: it replaces the frame, whose drawing goes now. Not kept (too late, or
+    // refused), the terminal captures the screen instead, which needs the drawing: no word comes.
+    if (m.name === '_render_done' && m.data && answered.delete(m.data.id)) {
+      setTimeout(letGoOfDrawing, 0);
+      return;
+    }
     if (m.name !== '_render' || !m.data) return;
     const id = m.data.id;
     const answer = (bitmap) => {
@@ -487,7 +540,10 @@ export const RENDER_RUNTIME = `
       answer(null);
       return;
     }
-    pending.then(answer, () => answer(null));
+    pending.then((bitmap) => {
+      if (bitmap) answered.add(id);
+      answer(bitmap);
+    }, () => answer(null));
   });
 })();
 `;
@@ -705,12 +761,17 @@ const CANVAS_DRAW_HTML = `
       return;
     }
     const image = new Image();
+    // Let go of the image once drawn, or failed: held, WebKit keeps the SVG's document and its layout.
     image.onload = () => {
       g.drawImage(image, x, y, width, height);
+      image.removeAttribute?.('src');
       api._afterFrame(resolve);
       api.invalidate();
     };
-    image.onerror = () => reject(new Error('termpaper.drawHTML: the HTML could not be drawn'));
+    image.onerror = () => {
+      image.removeAttribute?.('src');
+      reject(new Error('termpaper.drawHTML: the HTML could not be drawn'));
+    };
     image.src = svgUrl(String(html), o.css, width, height);
   }));
 })();

@@ -49,6 +49,26 @@ export function paneFontSize(base: number, offset: number): { size: number; offs
   return { size, offset: size - base };
 }
 
+/** The ConPTY the panes run in (Windows), as xterm's windowsPty takes it; null elsewhere. */
+let conptyBuild: number | null = null;
+
+/**
+ * Windows: the build of the ConPTY the panes run in (lib.rs `conpty_build`). xterm then grows a screen
+ * taller as ConPTY does, blank rows added at its bottom. Without it xterm pulled rows back out of its
+ * scrollback, moving the screen's lines down under ConPTY, whose screen keeps its top: the line editor's
+ * next redraw, by ConPTY's absolute cursor moves, landed on a row xterm had filled with an older line and
+ * left that line's tail beside it (the soak's stale characters, 2026-11-13: a pty capture replayed through
+ * xterm drew 10 of 55 cycles wrong, as the soak saw them, scripts/repro/pty-capture.mjs).
+ */
+export function setConptyBuild(build: number | null): void {
+  conptyBuild = build;
+}
+
+/** @internal Exported for its tests. */
+export function terminalOptions(build: number | null): { windowsPty?: { backend: 'conpty'; buildNumber: number } } {
+  return build ? { windowsPty: { backend: 'conpty', buildNumber: build } } : {};
+}
+
 export function createTerminal(
   container: HTMLElement,
   onAccelerator?: (event: KeyboardEvent) => boolean,
@@ -69,6 +89,7 @@ export function createTerminal(
     fontSize: font.size,
     theme: theme ?? { background: '#1e1e2e' },
     allowTransparency: true,
+    ...terminalOptions(conptyBuild),
   });
 
   const fitAddon = new FitAddon();

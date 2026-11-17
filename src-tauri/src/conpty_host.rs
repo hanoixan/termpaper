@@ -56,6 +56,24 @@ pub fn with_new_host<T>(open: impl FnOnce() -> T) -> (T, Option<HostProcess>) {
     (out, after.into_iter().find(|h| !before.contains(&h.pid)))
 }
 
+/// A program run to its end, its output read (as `Command::output`), started while no pseudo console is
+/// being made: Windows' ConPTY makes its host's pipe handles inheritable while it starts the host, and a
+/// process std starts then (std always inherits) took them. A `wsl.exe` run by a test so kept a test pane's
+/// host alive, with no parent and no children, for days after the tests (an `OpenConsole.exe` from
+/// target\debug, found 2026-11-15). The wait for its end is outside the lock.
+#[cfg(test)]
+pub fn output_apart(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = {
+        let _known = KNOWN_HOSTS.lock().unwrap_or_else(crate::applog::recovered);
+        cmd.spawn()?
+    };
+    child.wait_with_output()
+}
+
 /// Startup line: whether the bundled ConPTY files sit beside the exe (logged on Windows only).
 #[cfg(any(windows, test))]
 pub fn startup_report(exe_dir: &Path) -> String {
@@ -208,6 +226,30 @@ mod sys {
         hosts
     }
 
+    /// Every process now: its pid, its parent's and its image's name.
+    pub fn processes() -> Vec<(u32, u32, String)> {
+        let mut all = Vec::new();
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return all;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+            while more {
+                all.push((
+                    entry.th32ProcessID,
+                    entry.th32ParentProcessID,
+                    wide_to_string(&entry.szExeFile),
+                ));
+                more = Process32NextW(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+        }
+        all
+    }
+
     /// Where the loaded `conpty.dll` came from, or None if none is loaded.
     pub fn loaded_conpty_dll() -> Option<PathBuf> {
         let name: Vec<u16> = std::ffi::OsStr::new("conpty.dll")
@@ -227,7 +269,7 @@ mod sys {
 }
 
 #[cfg(windows)]
-pub use sys::{child_hosts, harden_dll_search, loaded_conpty_dll};
+pub use sys::{child_hosts, harden_dll_search, loaded_conpty_dll, processes};
 
 /// The current directory could not be taken out of the DLL search order.
 #[derive(Debug, thiserror::Error)]

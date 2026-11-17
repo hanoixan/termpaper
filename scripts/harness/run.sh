@@ -5,12 +5,16 @@
 # them itself. Both take the focus, as any app the user starts. Builds both first unless --no-build.
 #
 #   bash scripts/harness/run.sh [--check smoke] [--platform NAME] [--results DIR] [--no-build] [--detach] [--release] [--auto-only]
+#   bash scripts/harness/run.sh --soak [--platform NAME] [--results DIR] [--no-build] [--detach] [-- <the harness's soak options>]
 #
 # --release runs the steps kept for the release tests too (a step's "release": the file dialog's, for
 # now), which are skipped otherwise.
 #
 # --auto-only runs the automatic steps alone (the harness's --auto-only): the manual ones are not run, the
 # harness finishes by itself after the last, and neither window takes the focus.
+#
+# --soak runs the load and soak test (harness/soak/soak.json) instead of a check list, unfocused;
+# scripts/soak.sh starts it with its options (what follows --: --soak-minutes, --sample-minutes, ...).
 #
 # --platform names the results' folder (wsl, linux or macos by default). --detach returns once the harness
 # is started, leaving it to the user (for a start over ssh); otherwise this waits until the harness quits.
@@ -36,6 +40,8 @@ build=1
 detach=0
 release=()
 auto_only=()
+soak=0
+extra=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check="${2:?--check needs a name}"; shift 2 ;;
@@ -45,6 +51,8 @@ while [ $# -gt 0 ]; do
     --detach) detach=1; shift ;;
     --release) release=(--release); shift ;;
     --auto-only) auto_only=(--auto-only); shift ;;
+    --soak) soak=1; check=soak; shift ;;
+    --) shift; extra=("$@"); break ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -61,6 +69,15 @@ fi
 [ "$build" -eq 0 ] || bash "$repo/scripts/harness/build.sh"
 
 check_file="$repo/harness/checks/$check.json"
+# TERMPAPER_SOAK_PLAN: another plan for a probe (scripts/repro/webkit-probe.sh), under the repository's harness/.
+if [ "$soak" -eq 1 ]; then
+  check_file="$repo/harness/soak/soak.json"
+  case "${TERMPAPER_SOAK_PLAN:-}" in
+    "") ;;
+    "$repo"/harness/*/soak.json) check_file="$TERMPAPER_SOAK_PLAN" ;;
+    *) echo "TERMPAPER_SOAK_PLAN: a soak.json under $repo/harness/" >&2; exit 2 ;;
+  esac
+fi
 termpaper="$target/termpaper/release/termpaper"
 harness="$target/harness/release/termpaper-harness"
 for f in "$check_file" "$termpaper" "$harness"; do
@@ -69,7 +86,9 @@ done
 mkdir -p "$results/$platform"
 results="$(cd "$results" && pwd)"
 output="$results/$platform/harness-output.txt"
-args=(--check "$check_file" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${auto_only[@]+"${auto_only[@]}"})
+plan=(--check "$check_file")
+[ "$soak" -eq 0 ] || plan=(--soak "$check_file")
+args=("${plan[@]}" --termpaper "$termpaper" --results "$results" --platform "$platform" ${release[@]+"${release[@]}"} ${auto_only[@]+"${auto_only[@]}"} ${extra[@]+"${extra[@]}"})
 echo "starting the harness on $platform with $check_file"
 echo "results: $results/$platform/$check/<stamp>/"
 
@@ -77,10 +96,13 @@ if [ "$os" = Darwin ]; then
   app="$target/harness/release/bundle/macos/Termpaper Harness.app"
   [ -d "$app" ] || { echo "missing: $app (build with scripts/harness/build.sh)" >&2; exit 2; }
   # -n: a new instance even if one runs; --stdout/--stderr: its output, should it fail to start.
+  # -g: a run no one is at (--soak, --auto-only) opens in the background, never brought to the front.
+  background=()
+  if [ "$soak" -eq 1 ] || [ ${#auto_only[@]} -gt 0 ]; then background=(-g); fi
   if [ "$detach" -eq 1 ]; then
-    open -n --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
+    open ${background[@]+"${background[@]}"} -n --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
   else
-    open -n -W --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
+    open ${background[@]+"${background[@]}"} -n -W --stdout "$output" --stderr "$output" "$app" --args "${args[@]}"
   fi
 else
   if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
@@ -111,5 +133,6 @@ else
     "${keep_on[@]}" "$harness" "${args[@]}" > "$output" 2>&1 < /dev/null
   fi
 fi
-if [ "$detach" -eq 1 ] && [ ${#auto_only[@]} -gt 0 ]; then echo "started: it finishes by itself after the last automatic step"
+if [ "$detach" -eq 1 ] && [ "$soak" -eq 1 ]; then echo "started: it ends by itself at its time, or early with scripts/soak.sh --stop"
+elif [ "$detach" -eq 1 ] && [ ${#auto_only[@]} -gt 0 ]; then echo "started: it finishes by itself after the last automatic step"
 elif [ "$detach" -eq 1 ]; then echo "started: it runs until the user finishes it"; else echo "the harness quit"; fi

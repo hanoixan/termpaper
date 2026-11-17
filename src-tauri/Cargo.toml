@@ -21,7 +21,7 @@ serde_json = "1"
 dev-harness = ["dep:termpaper-harness-protocol"]
 
 [dependencies]
-tauri = { version = "2", features = ["macos-private-api"] }
+tauri = { version = "2.12.5", features = ["macos-private-api"] }
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -38,8 +38,8 @@ time = "0.3"
 termpaper-harness-protocol = { path = "../harness/protocol", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-webview2-com = "0.38"
-windows = { version = "0.61", features = ["Win32_Foundation"] }
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -52,7 +52,7 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSResponder", "
 objc2-web-kit = { version = "0.3", features = ["objc2-app-kit", "block2", "WKWebView", "WKSnapshotConfiguration"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Pinned as wry 0.54 (under tauri 2.10) pins it: capture.rs's Linux snapshot is given wry's
+# Pinned as wry 0.57 (under tauri 2.12) pins it: capture.rs's Linux snapshot is given wry's
 # webkit2gtk::WebView, which is only this crate's type while both resolve to the one webkit2gtk.
 # Move it when wry's pin moves (cargo tree -i webkit2gtk shows a second copy otherwise).
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
@@ -60,6 +60,9 @@ gio = "0.18"
 # engine.rs: WebKitGTK's key bindings are GTK's (as wry's, through tauri).
 gtk = "0.18"
 cairo-rs = { version = "0.18", features = ["png"] }
+# backend.rs: WebKit's memory-pressure settings for the web processes, through the vendored wry's patch
+# (vendor/wry/PATCHES.md; the same wry tauri uses).
+wry = { version = "0.57", default-features = false }
 # backend.rs: XInitThreads before GTK (libX11 opened, as tao opens it; the version tao already has).
 x11-dl = "2.21"
 
@@ -67,8 +70,8 @@ x11-dl = "2.21"
 tokio = { version = "1", features = ["time"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
-wry = "0.54"
-tao = "0.34"
+wry = "0.57"
+tao = "0.37"
 png = "0.17"
 
 # GTK used from the thread that started it: the test has its own main.
@@ -89,5 +92,16 @@ name = "gtk_file_dialog"
 harness = false
 
 [[test]]
+name = "webkitgtk_close"
+harness = false
+
+[[test]]
 name = "gtk_chrome"
 harness = false
+
+# The vendored wry and tao (vendor/wry/PATCHES.md, vendor/tao/PATCHES.md): wry 0.57.2 with WebKit's
+# memory-pressure settings for the web processes; tao 0.37.2 draining its draw queue on Linux. Release items:
+# upstreamed, or dropped.
+[patch.crates-io]
+wry = { path = "../vendor/wry" }
+tao = { path = "../vendor/tao" }

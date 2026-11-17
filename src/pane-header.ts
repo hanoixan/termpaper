@@ -6,6 +6,7 @@
  */
 
 import { paneHeaderMetrics } from './layout';
+import { setText } from './set-text';
 import { shiftFor } from './text-centre';
 import type { Settings } from './settings';
 
@@ -38,6 +39,26 @@ export function createPaneHeader(changedAt = Date.now()): PaneHeader {
   return header;
 }
 
+/**
+ * The bar's pane is gone: its time is drawn no more, and the bar let go. Kept, the minute timer's set held
+ * every closed pane's bar, and through its listeners the pane's terminal and session (the soak's 1-hour run
+ * of 2026-11-12: about 0.8 MB a tab of three panes): a closed pane's bar is still in its pane's detached
+ * box, so the timer's own check for a bar taken off the page never let it go.
+ */
+export function releasePaneHeader(header: PaneHeader): void {
+  bars.delete(header);
+  if (bars.size === 0 && minutes !== null) {
+    clearInterval(minutes);
+    minutes = null;
+  }
+}
+
+/** How many bars the minute timer draws.
+ * @internal Exported for its tests. */
+export function paneHeadersDrawn(): number {
+  return bars.size;
+}
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /**
@@ -54,7 +75,7 @@ export function formatChangeTime(then: Date, now: Date): string {
 
 function drawTime(header: PaneHeader): void {
   const text = formatChangeTime(new Date(header.changedAt), new Date());
-  if (header.time.textContent !== text) header.time.textContent = text;
+  setText(header.time, text);
 }
 
 /** Each bar's time drawn again; bars gone with their panes are let go. */
@@ -90,6 +111,6 @@ export function applyPaneHeaderSettings(header: PaneHeader, settings: Settings):
 }
 
 export function setPaneHeaderTitle(header: PaneHeader, title: string): void {
-  header.title.textContent = title;
+  setText(header.title, title);
   header.el.title = title;
 }

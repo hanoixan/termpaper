@@ -21,7 +21,7 @@ import { LastCommand } from './last-command';
 import { StartupInput } from './startup-input';
 import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
-import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange } from './pane-header';
+import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
 import type { PaneHeader } from './pane-header';
 import { openPaneConfig } from './pane-config';
 import { MiniSplit, miniSplitPageKey } from './mini-split';
@@ -488,6 +488,8 @@ export class SplitViewTree {
       whenParsed: (fn) => protocol.afterFeed(fn),
       describe: () => `${protocol.describeHold()}; xterm ${describeWriteBuffer(terminal)}`,
       deliberateHold: () => protocol.awaitingAnswer(),
+      // Answered by Rust as the session starts (conpty_hello.rs): a restored pane's is not at the top.
+      cursor: () => ({ row: terminal.buffer.active.cursorY + 1, col: terminal.buffer.active.cursorX + 1 }),
       foreground: (pgid) => protocol.foregroundChanged(pgid),
       held: () => withLeaf((leaf) => this.callbacks.onLeafHeld(leaf), undefined),
       exit: (code) => withLeaf((leaf) => this.callbacks.onLeafExit(leaf, code), undefined),
@@ -570,6 +572,7 @@ export class SplitViewTree {
       output,
       segmentManager,
       terminal,
+      { dispose: () => releasePaneHeader(header) },
     );
 
     // Bell handler
@@ -649,7 +652,12 @@ export class SplitViewTree {
     // (ESC[c) and holds the shell's output until xterm answers through onData
     // (wired above), giving up after about a second. Answered here, the reply
     // goes back within ~35 ms of the first output.
-    leaf.startOutput();
+    // With history written first (a restored or carried pane), only once xterm has parsed it: the start
+    // sends the cursor ConPTY's question is answered with (conpty_hello.rs), and before the parse it is the
+    // empty terminal's top row, where ConPTY would then paint its prompt over the history. A saved history
+    // parses well within ConPTY's second.
+    if (startup.write.length || opts.carriedHeld) terminal.write('', () => { if (!listening.signal.aborted) leaf.startOutput(); });
+    else leaf.startOutput();
 
     return leaf;
   }

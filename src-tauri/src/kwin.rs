@@ -183,6 +183,16 @@ async fn with_token<T: Send + 'static>(
     done
 }
 
+/// Window `label` is gone: its turn goes with it (one a window, kept for every window ever opened).
+pub fn forget(label: &str) {
+    #[cfg(target_os = "linux")]
+    if let Some(turns) = crate::session::lock(&TURNS).as_mut() {
+        turns.remove(label);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = label;
+}
+
 /// Whether KWin can place and read this process's windows (`wanted`, from the environment).
 #[cfg(target_os = "linux")]
 pub fn here() -> bool {
@@ -310,7 +320,33 @@ mod linux {
     /// The object KWin reports to, served once on the session bus connection.
     static SERVED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
 
+    #[cfg(test)]
+    pub(super) const GEOMETRY_XML_FOR_TESTS: &str = GEOMETRY_XML;
     const GEOMETRY_XML: &str = r#"<node><interface name="org.termpaper.Geometry"><method name="Report"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/></method></interface></node>"#;
+
+    /// One Report: kept under its token while a run waits on it.
+    fn heard(params: &Variant) {
+        let Some((token, x, y, w, h)) = params.get::<(String, String, String, String, String)>()
+        else {
+            return;
+        };
+        let n = |s: &str| s.parse::<f64>().ok();
+        if let (Some(x), Some(y), Some(width), Some(height)) = (n(&x), n(&y), n(&w), n(&h)) {
+            let mut reports = crate::session::lock(&REPORTS);
+            if reports.waiting.contains(&token) {
+                reports.heard.push((
+                    token,
+                    super::Place {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                ));
+                HEARD.notify_all();
+            }
+        }
+    }
 
     /// Serves `GEOMETRY_PATH` on `bus`: each Report kept under its token. Its calls are answered on
     /// the main loop's thread (GTK's), not the waiting one.
@@ -322,43 +358,72 @@ mod linux {
                 let interface = info
                     .lookup_interface(super::GEOMETRY_INTERFACE)
                     .ok_or("no interface in the XML")?;
-                bus.register_object(
-                    super::GEOMETRY_PATH,
-                    &interface,
-                    |_, _, _, _, method, params, invocation| {
-                        if method == "Report" {
-                            if let Some((token, x, y, w, h)) =
-                                params.get::<(String, String, String, String, String)>()
-                            {
-                                let n = |s: &str| s.parse::<f64>().ok();
-                                if let (Some(x), Some(y), Some(width), Some(height)) =
-                                    (n(&x), n(&y), n(&w), n(&h))
-                                {
-                                    let mut reports = crate::session::lock(&REPORTS);
-                                    if reports.waiting.contains(&token) {
-                                        reports.heard.push((
-                                            token,
-                                            super::Place {
-                                                x,
-                                                y,
-                                                width,
-                                                height,
-                                            },
-                                        ));
-                                        HEARD.notify_all();
-                                    }
-                                }
-                            }
-                        }
-                        invocation.return_value(None);
-                    },
-                    |_, _, _, _, _| ().to_variant(),
-                    |_, _, _, _, _, _| false,
-                )
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+                register(bus, super::GEOMETRY_PATH, &interface, heard).map(|_| ())
             })
             .clone()
+    }
+
+    /// `object` served on `bus` with GLib's own table of calls, each method call given to `on_call` and
+    /// answered with nothing. Not gio's `register_object`: that is GLib's `..._with_closures`, which
+    /// kept every call's GDBusMethodInvocation, and the message in it (GLib before 2.84; fixed only in
+    /// its `..._with_closures2`): Termpaper's main process kept each KWin report, about 1 KB, 28 a
+    /// minute in the soak (heaptrack: GDBusMessages parsed and never freed). Here the invocation the
+    /// call is given (GLib's: transfer full) is answered, which takes it.
+    pub(super) fn register(
+        bus: &gtk::gio::DBusConnection,
+        object: &str,
+        interface: &gtk::gio::DBusInterfaceInfo,
+        on_call: fn(&Variant),
+    ) -> Result<u32, String> {
+        use gtk::gio::ffi;
+        use gtk::glib::translate::{from_glib_full, from_glib_none, ToGlibPtr};
+        use std::ffi::{c_char, c_void};
+
+        unsafe extern "C" fn method_call(
+            _bus: *mut ffi::GDBusConnection,
+            _sender: *const c_char,
+            _object: *const c_char,
+            _interface: *const c_char,
+            _method: *const c_char,
+            params: *mut gtk::glib::ffi::GVariant,
+            invocation: *mut ffi::GDBusMethodInvocation,
+            on_call: *mut c_void,
+        ) {
+            let on_call: fn(&Variant) = std::mem::transmute(on_call);
+            let params: Variant = from_glib_none(params);
+            // A panic must not cross into C; the call is answered whatever happened.
+            let _ = std::panic::catch_unwind(|| on_call(&params));
+            #[cfg(test)]
+            finished::watch(invocation.cast());
+            ffi::g_dbus_method_invocation_return_value(invocation, std::ptr::null_mut());
+        }
+        struct Table(ffi::GDBusInterfaceVTable);
+        // Only function pointers and nulls: the same from every thread.
+        unsafe impl Sync for Table {}
+        static TABLE: Table = Table(ffi::GDBusInterfaceVTable {
+            method_call: Some(method_call),
+            get_property: None,
+            set_property: None,
+            padding: [std::ptr::null_mut(); 8],
+        });
+        let path = std::ffi::CString::new(object).map_err(|e| e.to_string())?;
+        let mut error = std::ptr::null_mut();
+        let id = unsafe {
+            ffi::g_dbus_connection_register_object(
+                bus.to_glib_none().0,
+                path.as_ptr(),
+                interface.to_glib_none().0,
+                &TABLE.0,
+                on_call as *mut c_void,
+                None,
+                &mut error,
+            )
+        };
+        if error.is_null() {
+            Ok(id)
+        } else {
+            Err(unsafe { from_glib_full::<_, gtk::glib::Error>(error) }.to_string())
+        }
     }
 
     /// How long one run of a script has for KWin's report, and how many runs there are: the window's
@@ -454,6 +519,24 @@ mod linux {
             Some(&(plugin.to_string(),).to_variant()),
         );
         ran.map(|_| ())
+    }
+
+    /// Tests': how many method invocations watched have been finalized.
+    #[cfg(test)]
+    pub(super) mod finished {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        pub static COUNT: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "C" fn gone(
+            _: *mut std::ffi::c_void,
+            _: *mut gtk::glib::gobject_ffi::GObject,
+        ) {
+            COUNT.fetch_add(1, Ordering::SeqCst);
+        }
+        pub fn watch(object: *mut gtk::glib::gobject_ffi::GObject) {
+            unsafe {
+                gtk::glib::gobject_ffi::g_object_weak_ref(object, Some(gone), std::ptr::null_mut())
+            };
+        }
     }
 }
 
@@ -564,6 +647,99 @@ pub async fn window_place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The object KWin reports to answers each call and keeps nothing: every call's method invocation
+    /// is finalized (gio's `register_object`, GLib's `..._with_closures`, kept them all). Over a
+    /// peer-to-peer connection, so no session bus is needed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_report_served_keeps_no_call() {
+        use gtk::gio;
+        use gtk::gio::prelude::*;
+        use gtk::glib;
+        use std::sync::atomic::Ordering;
+        const CALLS: usize = 200;
+        let context = glib::MainContext::new();
+        let main_loop = glib::MainLoop::new(Some(&context), false);
+        let (ready, address) = std::sync::mpsc::channel();
+        let looping = main_loop.clone();
+        let serving = std::thread::spawn(move || {
+            let context = looping.context();
+            context
+                .with_thread_default(|| {
+                    let dir = std::env::temp_dir();
+                    let server = gio::DBusServer::new_sync(
+                        &format!("unix:tmpdir={}", dir.display()),
+                        gio::DBusServerFlags::NONE,
+                        &gio::dbus_generate_guid(),
+                        None,
+                        None::<&gio::Cancellable>,
+                    )
+                    .expect("a server");
+                    // The server's side of each connection, kept: GLib leaves holding it to the handler.
+                    let kept = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                    let keep = kept.clone();
+                    server.connect_new_connection(move |_, conn| {
+                        keep.borrow_mut().push(conn.clone());
+                        let info =
+                            gio::DBusNodeInfo::for_xml(linux::GEOMETRY_XML_FOR_TESTS).unwrap();
+                        let interface = info.lookup_interface(GEOMETRY_INTERFACE).unwrap();
+                        linux::register(conn, GEOMETRY_PATH, &interface, |_| {}).unwrap();
+                        true
+                    });
+                    server.start();
+                    ready.send(server.client_address().to_string()).unwrap();
+                    looping.run();
+                    server.stop();
+                })
+                .unwrap();
+        });
+        let address = address.recv().unwrap();
+        let client = gio::DBusConnection::for_address_sync(
+            &address,
+            gio::DBusConnectionFlags::AUTHENTICATION_CLIENT,
+            None,
+            None::<&gio::Cancellable>,
+        )
+        .expect("a connection");
+        let before = linux::finished::COUNT.load(Ordering::SeqCst);
+        for i in 0..CALLS {
+            let args = (
+                format!("t{i}"),
+                "1".to_string(),
+                "2".to_string(),
+                "3".to_string(),
+                "4".to_string(),
+            );
+            client
+                .call_sync(
+                    None,
+                    GEOMETRY_PATH,
+                    GEOMETRY_INTERFACE,
+                    "Report",
+                    Some(&args.to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    3000,
+                    None::<&gio::Cancellable>,
+                )
+                .expect("an answer");
+        }
+        // The last answer may still be on its way out of the server's loop.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while linux::finished::COUNT.load(Ordering::SeqCst) - before < CALLS
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = client.close_sync(None::<&gio::Cancellable>);
+        main_loop.quit();
+        serving.join().unwrap();
+        assert_eq!(
+            linux::finished::COUNT.load(Ordering::SeqCst) - before,
+            CALLS
+        );
+    }
 
     #[test]
     fn kwin_is_asked_only_on_kde_wayland_with_a_session_bus() {

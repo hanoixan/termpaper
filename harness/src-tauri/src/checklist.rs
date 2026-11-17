@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// The methods Termpaper answers.
-pub const TERMPAPER_METHODS: [&str; 35] = [
+pub const TERMPAPER_METHODS: [&str; 43] = [
     "app.info",
     "app.which",
     "dialog.answer",
@@ -18,6 +18,10 @@ pub const TERMPAPER_METHODS: [&str; 35] = [
     "window.capture",
     "window.close",
     "window.move",
+    "window.crashPage",
+    "window.trimMemory",
+    "window.jsHeap",
+    "app.heap",
     "window.near",
     "log.read",
     "app.quit",
@@ -46,6 +50,10 @@ pub const TERMPAPER_METHODS: [&str; 35] = [
     "window.new",
     "settings.get",
     "settings.set",
+    "pane.split",
+    "pane.close",
+    "app.shells",
+    "renderer.health",
 ];
 
 /// The harness's own: restart Termpaper (its profile kept), remember the windows' places and find them
@@ -59,7 +67,8 @@ pub const HARNESS_METHODS: [&str; 6] = [
     "harness.shot",
 ];
 
-/// The platforms a step may be kept to: an OS, or WSL (Linux under WSLg).
+/// The platforms a step may be kept to: an OS, or WSL (Linux under WSLg). "-wsl" in a list keeps it off WSL
+/// (where "linux" would take it).
 pub const PLATFORMS: [&str; 4] = ["windows", "linux", "macos", "wsl"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,6 +78,10 @@ pub struct CheckList {
     pub title: String,
     #[serde(default)]
     pub description: String,
+    /// Termpaper's environment in this list's run, added to the harness's own (a scene's overrides, as
+    /// a low page-recycling threshold).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
     pub steps: Vec<Step>,
 }
 
@@ -223,8 +236,10 @@ impl Platform {
 
     fn is_in(&self, only: Option<&[String]>) -> bool {
         only.is_none_or(|list| {
-            list.iter()
-                .any(|p| *p == self.os || (self.wsl && p == "wsl"))
+            !(self.wsl && list.iter().any(|p| p == "-wsl"))
+                && list
+                    .iter()
+                    .any(|p| *p == self.os || (self.wsl && p == "wsl"))
         })
     }
 }
@@ -241,7 +256,10 @@ fn valid_id(id: &str) -> bool {
 fn check_platforms(what: &str, list: &Option<Vec<String>>) -> Result<(), String> {
     match list {
         Some(list) if list.is_empty() => Err(format!("{what}: platforms is empty")),
-        Some(list) => match list.iter().find(|p| !PLATFORMS.contains(&p.as_str())) {
+        Some(list) => match list
+            .iter()
+            .find(|p| !PLATFORMS.contains(&p.as_str()) && p.as_str() != "-wsl")
+        {
             Some(p) => Err(format!("{what}: no platform {p} (one of {PLATFORMS:?})")),
             None => Ok(()),
         },
@@ -510,6 +528,9 @@ mod tests {
         let only_linux = Some(vec!["linux".to_string()]);
         assert!(wsl.is_in(only_linux.as_deref()));
         assert!(!windows.is_in(only_linux.as_deref()));
+        let not_wsl = Some(vec!["linux".to_string(), "-wsl".to_string()]);
+        assert!(linux.is_in(not_wsl.as_deref()));
+        assert!(!wsl.is_in(not_wsl.as_deref()));
     }
 
     #[test]

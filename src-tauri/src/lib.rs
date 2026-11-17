@@ -11,6 +11,35 @@ mod applog;
 mod audio;
 #[cfg(any(target_os = "linux", test))]
 mod backend;
+
+/// TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF=<dir>: Termpaper's own process traced into <dir>/heaptrack.<pid>.
+#[cfg(all(feature = "dev-harness", target_os = "linux"))]
+fn heaptrack_self() {
+    use std::os::unix::process::CommandExt;
+    const DONE: &str = "TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF_ON";
+    let Some(dir) = std::env::var_os("TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF") else {
+        return;
+    };
+    if std::env::var_os(DONE).is_some() {
+        std::env::remove_var(DONE);
+        std::env::remove_var("TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF");
+        return;
+    }
+    let lib = std::env::var("TERMPAPER_DEV_HARNESS_HEAPTRACK_LIB")
+        .unwrap_or_else(|_| "/usr/lib/heaptrack/libheaptrack_preload.so".into());
+    let mut out = std::path::PathBuf::from(dir);
+    out.push("heaptrack.$$");
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let err = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env("LD_PRELOAD", lib)
+        .env("DUMP_HEAPTRACK_OUTPUT", out)
+        .env(DONE, "1")
+        .exec();
+    eprintln!("heaptrack: Termpaper not started again ({err})");
+}
 #[cfg(test)]
 mod bench;
 pub mod capture;
@@ -18,6 +47,8 @@ mod channel_post;
 pub mod chrome;
 mod cli;
 mod config;
+#[cfg(any(windows, test))]
+mod conpty_hello;
 mod conpty_host;
 mod crash;
 #[cfg(target_os = "linux")]
@@ -32,7 +63,10 @@ mod frontend_log;
 mod image;
 mod input;
 mod kwin;
+mod pane_idle;
 mod pty;
+mod pty_capture;
+pub(crate) mod recycle;
 pub mod scrollbar;
 mod self_test;
 mod session;
@@ -42,6 +76,7 @@ mod shell;
 pub mod spawn;
 mod stall;
 mod tear_off;
+mod teardown;
 mod window_files;
 #[cfg(target_os = "linux")]
 pub mod window_opacity;
@@ -370,6 +405,42 @@ struct WindowPlatform {
 /// Windows 11 22H2 (build 22621) and later, which have DWM's system backdrops (Mica).
 #[cfg(windows)]
 fn has_backdrops() -> bool {
+    os_build() >= 22621
+}
+
+/// The ConPTY the panes get, as xterm's `windowsPty.buildNumber` takes it: the bundled one (beside the
+/// exe, conpty_host.rs) is newer than any Windows' own, so at least BUNDLED_CONPTY_BUILD; else the
+/// system's build (its inbox ConPTY). None off Windows.
+fn conpty_build() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        let bundled = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|d| d.to_path_buf()))
+            .is_some_and(|dir| {
+                dir.join("conpty.dll").is_file() && dir.join("OpenConsole.exe").is_file()
+            });
+        Some(conpty_build_for(os_build(), bundled))
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// What xterm is told of a ConPTY: build 21376 and later rewrap their lines as xterm does; the bundled
+/// one does, whatever the system.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn conpty_build_for(os_build: u32, bundled: bool) -> u32 {
+    const BUNDLED_CONPTY_BUILD: u32 = 21376;
+    if bundled {
+        os_build.max(BUNDLED_CONPTY_BUILD)
+    } else {
+        os_build
+    }
+}
+
+/// The system's build number (RtlGetVersion: not lied to by compatibility shims); 0 if unknown.
+#[cfg(windows)]
+fn os_build() -> u32 {
     #[repr(C)]
     struct OsVersion {
         size: u32,
@@ -391,7 +462,11 @@ fn has_backdrops() -> bool {
         platform: 0,
         service_pack: [0; 128],
     };
-    unsafe { RtlGetVersion(&mut info) == 0 && info.build >= 22621 }
+    if unsafe { RtlGetVersion(&mut info) } == 0 {
+        info.build
+    } else {
+        0
+    }
 }
 
 /// The panes' scroll bar metrics, with no resize band in the system's frame: the window's border is
@@ -638,6 +713,14 @@ async fn create_session(
     }))
 }
 
+/// Where the pane's terminal has its cursor as its output starts (row and column from 1): ConPTY asks,
+/// and is answered at once (conpty_hello.rs).
+#[derive(serde::Deserialize)]
+struct OutputCursor {
+    row: u16,
+    col: u16,
+}
+
 /// Starts sending a session's output through `output`, a channel of the
 /// pane's own: output as raw bytes, then `{"exit": code}`; also
 /// `{"foreground": pgid}` and `{"held": true}` (see `pty::channel_message`).
@@ -652,6 +735,7 @@ fn start_session_output(
     state: tauri::State<SessionManager>,
     session_id: String,
     output: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+    cursor: Option<OutputCursor>,
 ) -> Result<(), String> {
     let epoch = output.id() as u64;
     let emit = pty::channel_emitter(output);
@@ -661,6 +745,7 @@ fn start_session_output(
         session_id.clone(),
         emit.clone(),
         epoch,
+        cursor.map(|c| (c.row, c.col)),
     ) == Ok(true)
     {
         return Ok(());
@@ -872,6 +957,7 @@ fn window_ready(
     ready: tauri::State<session::ReadyWindows>,
     offers: tauri::State<tear_off::TearOffs>,
 ) {
+    recycle::page_ready(window.label());
     let mut ended = state.close_owned_by(window.label());
     if ready.reloaded(window.label()) {
         ended.extend(state.close_moving_to(window.label()));
@@ -964,7 +1050,7 @@ fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
     let webview =
         self_test::profile().map(|p| self_test::webview_dir(p).to_string_lossy().into_owned());
     // `unfocused`: the windows the frontend opens take no focus either (`window_takes_focus`).
-    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "webviewDataDir": webview, "unfocused": !window_takes_focus(&state.0) })
+    serde_json::json!({ "shell": state.0.shell, "selfTest": state.0.self_test, "report": state.0.report, "webviewDataDir": webview, "unfocused": !window_takes_focus(&state.0), "browserArgs": dev_harness::browser_args(), "conptyBuild": conpty_build() })
 }
 
 /// Whether the main window is shown activated, with the focus: always, except in a --self-test run,
@@ -1242,6 +1328,11 @@ fn open_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Er
     if let tauri::WebviewUrl::App(page) = &config.url {
         config.url = tauri::WebviewUrl::App(frame::page_url(&page.to_string_lossy()).into());
     }
+    // The dev harness's DevTools port, where it asks for one (its heap checks): every window's arguments
+    // must match, as WebView2 shares one browser among them.
+    if let Some(args) = dev_harness::browser_args() {
+        config.additional_browser_args = Some(args);
+    }
     let mut main =
         frame::configure(tauri::WebviewWindowBuilder::from_config(app, &config)?.focused(focus));
     if let Some(profile) = self_test::profile() {
@@ -1297,7 +1388,9 @@ pub(crate) fn open_window(
         .transparent(true)
         .shadow(false)
         .disable_drag_drop_handler()
-        .additional_browser_args(audio::BROWSER_ARGS)
+        .additional_browser_args(
+            &dev_harness::browser_args().unwrap_or_else(|| audio::BROWSER_ARGS.to_string()),
+        )
         .focused(focus),
     );
     // Shown by frame.rs on Linux: without the focus, as asked.
@@ -1385,6 +1478,9 @@ fn app_commands() -> (
         run_id,
         set_window_session,
         window_ready,
+        recycle::recycle_page,
+        recycle::recycle_deferred,
+        teardown::window_destroy,
         list_shells,
         list_monospace_fonts,
         config::read_settings,
@@ -1493,6 +1589,11 @@ fn desktop_entry_at_start() {
 }
 
 pub fn run() {
+    // Dev harness only: heaptrack in Termpaper's own process (a leak hunt's; scripts/repro/heaptrack-hunt.sh
+    // traces its web processes), started again here, at once, with it preloaded: heaptrack takes itself out
+    // of LD_PRELOAD for the processes this one starts.
+    #[cfg(all(feature = "dev-harness", target_os = "linux"))]
+    heaptrack_self();
     // Before anything loads conpty.dll (portable-pty, by bare name).
     let dll_search = harden_dll_search();
     let launch_args = match Args::parse_line(std::env::args_os()) {
@@ -1563,8 +1664,41 @@ pub fn run() {
     // Linux: no session bus, none needed (before GTK starts, and before any other thread).
     #[cfg(target_os = "linux")]
     {
+        // Dev harness only: WebKit's inspector server for this Termpaper alone (the harness's own
+        // window, which shares its environment, would take WEBKIT_INSPECTOR_HTTP_SERVER first), for a
+        // leak hunt's heap snapshots (scripts/repro/webkit-heap.mjs).
+        #[cfg(feature = "dev-harness")]
+        if let Some(at) = std::env::var_os("TERMPAPER_DEV_HARNESS_WEBKIT_INSPECTOR") {
+            std::env::set_var("WEBKIT_INSPECTOR_HTTP_SERVER", at);
+        }
         // Its display backend first (X11 under WSLg: `backend`), then its bus.
-        let backend_set = backend::prepare();
+        #[allow(unused_mut)]
+        let mut backend_set = backend::prepare();
+        backend::set_memory_pressure();
+        // Kept from the panes too: a WebKitGTK program started in one would take the same port.
+        #[cfg(feature = "dev-harness")]
+        if std::env::var_os("TERMPAPER_DEV_HARNESS_WEBKIT_INSPECTOR").is_some() {
+            backend_set.push("WEBKIT_INSPECTOR_HTTP_SERVER".to_string());
+        }
+        // Dev harness only: heaptrack in its launch mode (LD_PRELOAD, no ptrace) in the processes this
+        // Termpaper starts from here on (its web and network processes), each writing its raw trace to
+        // <dir>/heaptrack.<pid>; kept from the panes. A leak hunt's (scripts/repro/heaptrack-hunt.sh).
+        #[cfg(feature = "dev-harness")]
+        if let Some(dir) = std::env::var_os("TERMPAPER_DEV_HARNESS_HEAPTRACK") {
+            let lib = std::env::var("TERMPAPER_DEV_HARNESS_HEAPTRACK_LIB")
+                .unwrap_or_else(|_| "/usr/lib/heaptrack/libheaptrack_preload.so".into());
+            let preload = match std::env::var("LD_PRELOAD") {
+                Ok(p) if !p.is_empty() => format!("{lib}:{p}"),
+                _ => lib,
+            };
+            std::env::set_var("LD_PRELOAD", &preload);
+            let mut out = std::path::PathBuf::from(dir);
+            out.push("heaptrack.$$");
+            std::env::set_var("DUMP_HEAPTRACK_OUTPUT", &out);
+            applog::log(&format!("heaptrack: {preload} into {}", out.display()));
+            backend_set.push("LD_PRELOAD".to_string());
+            backend_set.push("DUMP_HEAPTRACK_OUTPUT".to_string());
+        }
         let no_bus = sessionbus::prepare(backend_set);
         if !no_bus.is_empty() {
             let set: Vec<String> = no_bus.iter().map(|(k, v)| format!("{k}={v}")).collect();
@@ -1621,7 +1755,19 @@ pub fn run() {
         cannot_start(&why, log_path.as_deref());
     }
 
-    let app = tauri::Builder::default()
+    // macOS: a run that takes no focus (a self-test, the split pane wheel-up repro, the dev harness's soak
+    // and automatic steps) does not activate itself as it finishes launching, which tao does by default
+    // (activateIgnoringOtherApps): the user's app keeps the front. A normal start activates as ever.
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(
+        !(launch_args.self_test.is_some() || repro_split_wheel() || dev_harness::asks_unfocused()),
+    );
+    // macOS: a window's web content process ending reloads its page (crash.rs), as WebView2's and
+    // WebKitGTK's do.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(crash::terminated);
+    let app = builder
         .channel_interceptor(channel_post::intercept)
         .plugin(engine::guard())
         .plugin(frame::plugin())
@@ -1684,6 +1830,8 @@ pub fn run() {
                     .state::<session::ReadyWindows>()
                     .forget(window.label());
                 crash::forget(window.label());
+                recycle::forget(window.label());
+                kwin::forget(window.label());
                 launch_window_gone(window);
                 window
                     .state::<window_files::WindowFiles>()
@@ -1704,6 +1852,7 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            recycle::start(app.handle());
             // Opened before GTK (`open_log_early`); else Tauri's own path, now.
             if let Err(early) = &early_log {
                 let log_dir = match self_test::profile() {
@@ -1824,6 +1973,18 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
+    // macOS: a run of the dev harness that takes no focus (its soak, its automatic steps) is an accessory
+    // app, which the system does not bring to the front as it starts (tao activates an app as it finishes
+    // launching); its windows still show, unfocused. Set before the app runs, where the start reads it.
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        if dev_harness::asks_unfocused() {
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        }
+        app
+    };
+
     // Intercept Ctrl+C: kill child processes, then hard-exit to avoid
     // WebView2's window class unregistration race on Windows.
     let handle = app.handle().clone();
@@ -1866,6 +2027,15 @@ pub fn run() {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn xterm_is_told_the_bundled_conpty_rewraps_whatever_the_system() {
+        // Windows 10's own ConPTY (19045) does not rewrap; the bundled one does, on any Windows.
+        assert_eq!(conpty_build_for(19045, false), 19045);
+        assert!(conpty_build_for(19045, true) >= 21376);
+        assert_eq!(conpty_build_for(22631, true), 22631);
+        assert_eq!(conpty_build_for(22631, false), 22631);
+    }
 
     #[test]
     fn the_launch_window_ends_with_its_window_and_with_no_other() {

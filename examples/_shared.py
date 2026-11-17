@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import queue
 import re
+import signal
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -198,8 +200,26 @@ class Inbox:
     def wait(self, kinds, timeout: float | None = None) -> tuple[str | None, Any]:
         """The next item whose kind is in `kinds`, as (kind, value); items of other kinds are dropped.
         (None, None) after `timeout` seconds. Keys come as names: the character, or up, down, left, right."""
+        # Ctrl+C is taken as a flag while the queue waits, and raised once it has: a KeyboardInterrupt raised
+        # inside the queue's condition (while it takes its lock back) left that lock released, and the
+        # program ended on "release unlocked lock" instead of its Ctrl+C (CPython; 1 run in 40 on WSL).
+        interrupted: list[bool] = []
+        main = threading.current_thread() is threading.main_thread()
+        previous = signal.signal(signal.SIGINT, lambda *_: interrupted.append(True)) if main else None
+        try:
+            return self._wait(kinds, timeout, interrupted)
+        finally:
+            if main:
+                signal.signal(signal.SIGINT, previous)
+                if interrupted:
+                    if callable(previous):
+                        previous(signal.SIGINT, None)
+                    elif previous == signal.SIG_DFL:
+                        raise KeyboardInterrupt
+
+    def _wait(self, kinds, timeout: float | None, interrupted: list[bool]) -> tuple[str | None, Any]:
         deadline = None if timeout is None else time.monotonic() + timeout
-        while True:
+        while not interrupted:
             left = 0.1 if deadline is None else min(0.1, deadline - time.monotonic())
             if left <= 0:
                 return None, None
@@ -213,6 +233,7 @@ class Inbox:
                     continue
             if kind in kinds:
                 return kind, value
+        return None, None
 
     def _name(self, ch: str) -> str | None:
         """A key's name, or None inside an escape sequence: ESC [ A is up; ESC then another character is

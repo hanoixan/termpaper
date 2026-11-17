@@ -52,6 +52,13 @@ HTML = """
 """
 
 
+def _mach():
+    """macOS: libSystem, for the host's statistics."""
+    import ctypes.util
+
+    return ctypes.CDLL(ctypes.util.find_library("System") or "/usr/lib/libSystem.B.dylib")
+
+
 def cpu_sampler():
     if sys.platform == "win32":
         class FILETIME(ctypes.Structure):
@@ -64,6 +71,13 @@ def cpu_sampler():
             idle, kernel, user = FILETIME(), FILETIME(), FILETIME()
             ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user))
             return value(idle), value(kernel) + value(user)  # kernel time includes idle time
+    elif sys.platform == "darwin":
+        def times():
+            # host_statistics(HOST_CPU_LOAD_INFO): ticks in user, system, idle and nice (macOS has no /proc).
+            ticks = (ctypes.c_uint32 * 4)()
+            count = ctypes.c_uint32(4)
+            _mach().host_statistics(_mach().mach_host_self(), 3, ticks, ctypes.byref(count))
+            return ticks[2], sum(ticks)
     else:
         def times():
             with open("/proc/stat", encoding="ascii") as f:
@@ -92,6 +106,19 @@ def memory_percent() -> float:
         status.length = ctypes.sizeof(status)
         ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
         return float(status.load)
+    if sys.platform == "darwin":
+        # The pages free or inactive (host_statistics64 HOST_VM_INFO64) of all memory (hw.memsize).
+        libc = _mach()
+        total = ctypes.c_uint64()
+        size = ctypes.c_size_t(ctypes.sizeof(total))
+        libc.sysctlbyname(b"hw.memsize", ctypes.byref(total), ctypes.byref(size), None, 0)
+        stats = (ctypes.c_uint32 * 64)()  # vm_statistics64: free_count, active_count, inactive_count, ... (in pages)
+        count = ctypes.c_uint32(38)
+        libc.host_statistics64(libc.mach_host_self(), 4, stats, ctypes.byref(count))
+        page = ctypes.c_size_t()
+        libc.host_page_size(libc.mach_host_self(), ctypes.byref(page))
+        available = (stats[0] + stats[2]) * page.value
+        return 0.0 if total.value == 0 else 100.0 * (1 - available / total.value)
     info = {}
     with open("/proc/meminfo", encoding="ascii") as f:
         for line in f:

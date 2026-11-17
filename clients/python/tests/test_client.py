@@ -727,7 +727,9 @@ def mode():
     return "COOKED" if lflag & termios.ICANON and lflag & termios.ECHO else "RAW"
 if sys.argv[2] != "-":  # the program's own handler for that signal, set before the client opens
     def program(signum, frame):
-        print("PROGRAM HANDLER", mode(), flush=True)
+        # os.write, not print: a signal handler that prints can land inside another print to stdout
+        # (RuntimeError: reentrant call inside BufferedWriter; this test failed so on the Mac).
+        os.write(1, ("PROGRAM HANDLER " + mode() + "\n").encode())
     signal.signal(getattr(signal, sys.argv[2]), program)
 atexit.register(lambda: print("AT EXIT", mode(), flush=True))  # registered first: runs after the client's
 from termpaper import Termpaper
@@ -852,8 +854,15 @@ def test_a_program_handler_set_before_open_still_runs_with_the_terminal_given_ba
     try:
         child.ready()
         os.kill(child.pid, signal.SIGTERM)
-        assert child.read_until(r"PROGRAM HANDLER (\w+)").group(1) == "COOKED", child.seen
-        os.write(child.fd, b"m")  # the handler returned: the program goes on, raw again
+        handled = child.read_until(r"PROGRAM HANDLER (\w+)")
+        assert handled and handled.group(1) == "COOKED", child.seen
+        # The handler returned: the program goes on, raw again. The key waits for the raw mode: typed
+        # while the terminal is still cooked, the line discipline holds it for a newline (1 run in 25 on
+        # the Mac).
+        deadline = time.monotonic() + 5
+        while child.mode() != "RAW" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        os.write(child.fd, b"m")
         assert child.read_until(r"KEY (\w+)").group(1) == "RAW", child.seen
         os.write(child.fd, b"q")
         assert child.read_until(r"AT EXIT (\w+)").group(1) == "COOKED", child.seen
@@ -972,3 +981,109 @@ def test_on_foreign_gets_the_messages_for_other_scopes():
     tp._frame("hr;k=9;y;f=00")
     assert len(got) == 4
     tp.close()
+
+
+class _StopReader:
+    def __init__(self):
+        self.stopped_at = None
+
+    def stop(self):
+        self.stopped_at = time.monotonic()
+
+    def raw_mode_lost(self):
+        return False
+
+
+def test_close_reads_the_answer_to_a_heartbeat_on_its_way_before_it_stops_the_reader():
+    # Read after the reader stopped, the terminal's hr would reach the shell as typed input.
+    term, tp = connect()
+    reader = _StopReader()
+    tp._reader = reader
+    tp._beat_answered.clear()  # a heartbeat sent, its answer not read yet
+    answered = []
+
+    def answer():
+        time.sleep(0.2)
+        answered.append(time.monotonic())
+        tp._frame(f"hr;k={tp._k};y;f=x")
+
+    threading.Thread(target=answer).start()
+    tp.close()
+    assert answered and reader.stopped_at is not None and reader.stopped_at >= answered[0]
+
+
+def test_close_waits_for_no_answer_when_none_is_on_its_way_nor_long_for_one_that_never_comes():
+    term, tp = connect()
+    tp._reader = _StopReader()
+    start = time.monotonic()
+    tp.close()
+    assert time.monotonic() - start < 0.4
+    term, tp = connect()
+    tp._reader = _StopReader()
+    tp._beat_answered.clear()
+    start = time.monotonic()
+    tp.close()
+    assert 1.9 <= time.monotonic() - start < 3.5
+
+
+def test_close_reads_on_while_the_terminal_still_sends_then_stops():
+    # A page's events sent before the terminal took sc;x: read here, not left for the shell.
+    term, tp = connect()
+    reader = _StopReader()
+    tp._reader = reader
+    heard = []
+
+    def page_events():
+        for _ in range(4):
+            time.sleep(0.08)
+            heard.append(time.monotonic())
+            tp._frame(f"x;k={tp._k};v=1:e30=")
+
+    threading.Thread(target=page_events).start()
+    tp.close()
+    assert len(heard) == 4 and reader.stopped_at >= heard[-1]
+
+
+def test_ctrl_c_during_runs_wait_ends_it_without_taking_the_events_lock(monkeypatch):
+    # The SIGINT handler runs on the main thread, maybe inside run()'s wait, which holds the event's lock:
+    # a handler that set the event there waited on that lock for good (the soak's stuck programs).
+    if threading.current_thread() is not threading.main_thread():
+        pytest.skip("run() installs its handler only on the main thread")
+    out = io.StringIO()
+    tp = Termpaper(interactive=False, out=out)
+    handlers = []
+    real_signal = __import__("signal").signal
+
+    def capture(sig, handler):
+        if sig == __import__("signal").SIGINT:
+            handlers.append(handler)
+            return None
+        return real_signal(sig, handler)
+
+    monkeypatch.setattr("termpaper.client.signal.signal", capture)
+    stopped = tp._stopped
+    calls = []
+
+    def wait(timeout=None):
+        calls.append(timeout)
+        if len(calls) == 1:
+            with stopped._cond:  # as inside Event.wait: the event's lock held while Ctrl+C lands
+                handlers[0](2, None)
+            return False
+        return stopped.is_set()
+
+    monkeypatch.setattr(stopped, "wait", wait)
+    done = threading.Event()
+    result = []
+
+    def guard():
+        if not done.wait(5):
+            result.append("deadlocked")
+            import _thread
+            _thread.interrupt_main()
+
+    threading.Thread(target=guard, daemon=True).start()
+    tp.run()
+    done.set()
+    assert result == []
+    assert stopped.is_set()

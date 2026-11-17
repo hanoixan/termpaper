@@ -1,4 +1,5 @@
 import { FRAME_ALLOW } from '../audio/policy';
+import { notePageMade } from '../renderer-health';
 import { CANVAS_RUNTIME, TERMPAPER_RUNTIME } from '../protocol/page-runtime';
 import type { PageHandle } from './host';
 import { expectFrameFocus } from '../frame-focus';
@@ -44,6 +45,7 @@ const isBitmap = (data: unknown): data is ImageBitmap => typeof ImageBitmap !== 
  */
 export function createIframePage(html: string, width: number, height: number, layer: HTMLElement): PageHandle {
   const iframe = document.createElement('iframe');
+  notePageMade();
   iframe.setAttribute('sandbox', 'allow-scripts');
   // Enforced on every document the frame ever loads: the page cannot navigate
   // itself to one without the policy and reach the network (RFC 11).
@@ -61,6 +63,12 @@ export function createIframePage(html: string, width: number, height: number, la
   surface.width = width;
   surface.height = height;
   let drawn = false;
+  // After the first, frames are copied once an animation frame, the last one only: a page sends one each of
+  // its own animation frames, and while the app's page is busy they pile up in its message queue, each a
+  // copy into the surface. Coalesced, a backlog costs a close each (nine_canvases in three windows at
+  // once kept the windows' pages seconds behind, 2026-11-12: replies late, the bridge unanswered).
+  let pending: ImageBitmap | null = null;
+  let copyScheduled = false;
 
   // A frame still on its initial about:blank drops messages: hold them until
   // the page's document has loaded, then send them after _canvas, in order
@@ -97,6 +105,27 @@ export function createIframePage(html: string, width: number, height: number, la
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (layer.style.opacity === WAKE_OPACITY) layer.style.opacity = before;
     }));
+  };
+  /** A frame into the surface the compositor samples, the bitmap closed. */
+  const copy = (data: ImageBitmap) => {
+    // A page that resizes its canvas resizes what is sampled.
+    if (surface.width !== data.width || surface.height !== data.height) {
+      surface.width = data.width;
+      surface.height = data.height;
+    }
+    const g = surface.getContext('2d');
+    if (g) {
+      g.clearRect(0, 0, surface.width, surface.height);
+      g.drawImage(data, 0, 0);
+      drawn = true;
+    }
+    data.close();
+  };
+  const copyPending = () => {
+    copyScheduled = false;
+    const data = pending;
+    pending = null;
+    if (data) copy(data);
   };
   iframe.addEventListener('load', () => {
     loaded = true;
@@ -151,20 +180,19 @@ export function createIframePage(html: string, width: number, height: number, la
     },
     frame: (data) => {
       if (!isBitmap(data)) return;
-      // A page that resizes its canvas resizes what is sampled.
-      if (surface.width !== data.width || surface.height !== data.height) {
-        surface.width = data.width;
-        surface.height = data.height;
+      // The first at once: the canvas has something to show (a freeze waits for it, CanvasHost).
+      if (!drawn) {
+        copy(data);
+        return;
       }
-      const g = surface.getContext('2d');
-      if (g) {
-        g.clearRect(0, 0, surface.width, surface.height);
-        g.drawImage(data, 0, 0);
-        drawn = true;
-      }
-      data.close();
+      pending?.close();
+      pending = data;
+      if (copyScheduled) return;
+      copyScheduled = true;
+      requestAnimationFrame(copyPending);
     },
     snapshot: async () => {
+      copyPending();
       if (!drawn) return null;
       const still = document.createElement('canvas');
       still.width = surface.width;
@@ -175,6 +203,8 @@ export function createIframePage(html: string, width: number, height: number, la
       return still;
     },
     destroy: () => {
+      pending?.close();
+      pending = null;
       queued.length = 0;
       backlog.messages = backlog.bytes = 0;
       iframe.remove();

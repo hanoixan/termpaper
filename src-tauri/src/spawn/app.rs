@@ -297,7 +297,7 @@ fn on_interrupt(app: &tauri::AppHandle, token: &str, label: &str, phase: &Shared
                 "spawn: window {label} cancelled before its pane ran"
             ));
             if let Some(w) = app.get_webview_window(label) {
-                let _ = w.destroy();
+                let _ = crate::teardown::destroy(&w);
             }
         }
         _ => {}
@@ -310,7 +310,7 @@ pub fn close_cancelled(app: &tauri::AppHandle, label: &str) {
         "spawn: window {label} cancelled while its pane started"
     ));
     if let Some(w) = app.get_webview_window(label) {
-        let _ = w.destroy();
+        let _ = crate::teardown::destroy(&w);
     }
 }
 

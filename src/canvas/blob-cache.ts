@@ -90,6 +90,11 @@ export class WindowBlobs {
 /** This window's (each window has its own webview, and so its own module instance). */
 const windowBlobs = new WindowBlobs();
 
+/** This window's blob storage, stored and reserved (renderer-health.ts). */
+export function windowBlobBytes(): number {
+  return windowBlobs.bytes;
+}
+
 export class BlobCache {
   /** In order of last use, oldest first. */
   private readonly entries = new Map<string, CachedBlob>();

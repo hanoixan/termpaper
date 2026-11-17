@@ -1,0 +1,5 @@
+# A webview window is destroyed through teardown.rs, which ends its page first as its engine expects
+# (macOS: a window destroyed with its page open crashed the main process).
+disallowed-methods = [
+    { path = "tauri::webview::WebviewWindow::destroy", reason = "use crate::teardown::destroy, which ends the page first" },
+]

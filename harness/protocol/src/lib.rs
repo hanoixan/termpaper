@@ -31,8 +31,17 @@ pub const ENV_UNFOCUSED: &str = "TERMPAPER_DEV_HARNESS_UNFOCUSED";
 /// Where Termpaper's main window opens: `x,y,width,height`, in logical pixels.
 pub const ENV_BOUNDS: &str = "TERMPAPER_DEV_HARNESS_BOUNDS";
 
+/// The WebView2 DevTools port Termpaper's windows open (Windows), for the harness's heap checks.
+pub const ENV_DEVTOOLS_PORT: &str = "TERMPAPER_DEV_HARNESS_DEVTOOLS_PORT";
+
 /// Every variable above: a pane's shell gets none of them.
-pub const ENV_ALL: [&str; 4] = [ENV_URL, ENV_TOKEN, ENV_UNFOCUSED, ENV_BOUNDS];
+pub const ENV_ALL: [&str; 5] = [
+    ENV_URL,
+    ENV_TOKEN,
+    ENV_UNFOCUSED,
+    ENV_BOUNDS,
+    ENV_DEVTOOLS_PORT,
+];
 
 /// The token's length in bytes (64 hex digits).
 pub const TOKEN_BYTES: usize = 32;
@@ -40,8 +49,9 @@ pub const TOKEN_BYTES: usize = 32;
 /// The largest message either end takes: a capture of a large window, as Base64 PNG, fits.
 pub const MAX_MESSAGE: usize = 64 << 20;
 
-/// How long a pump waits on a read before it sends what is queued: the latency of a send.
-const READ_SLICE: Duration = Duration::from_millis(50);
+/// How long an idle pump sleeps between its looks at the socket and at what is queued, at most: the
+/// latency of a send. A busy one does not sleep.
+const IDLE_SLICE: Duration = Duration::from_millis(5);
 
 /// JSON-RPC 2.0's error codes, and the harness's own (-32000 and below).
 pub mod code {
@@ -405,8 +415,10 @@ pub trait Handler: Send + Sync + 'static {
     fn notification(&self, method: &str, params: Value) {
         let _ = (method, params);
     }
-    /// The connection ended (either end closed it, or it broke).
-    fn closed(&self) {}
+    /// The connection ended (either end closed it, or it broke), and why, as this end saw it.
+    fn closed(&self, why: &str) {
+        let _ = why;
+    }
 }
 
 type Pending = Arc<Mutex<HashMap<u64, Sender<Result<Value, RpcError>>>>>;
@@ -436,9 +448,13 @@ enum Outgoing {
 impl Peer {
     /// Starts the pump for `socket`, which `handler` answers.
     pub fn start(socket: WebSocket<TcpStream>, handler: Arc<dyn Handler>) -> Result<Peer, String> {
+        // Non-blocking, not a read timeout: on Windows a blocking read that times out leaves the socket in
+        // an indeterminate state (Winsock's SO_RCVTIMEO), and minutes later a read failed with
+        // WSA_IO_PENDING (os error 997), which ended the connection and so Termpaper (the soak's 1-hour
+        // run of 2026-11-12, 4 minutes in, every time).
         socket
             .get_ref()
-            .set_read_timeout(Some(READ_SLICE))
+            .set_nonblocking(true)
             .map_err(|e| e.to_string())?;
         let _ = socket.get_ref().set_nodelay(true);
         let (out, queued) = mpsc::channel();
@@ -513,12 +529,23 @@ impl Peer {
         handler: Arc<dyn Handler>,
     ) {
         let mut closing = false;
+        let why;
+        let pending = |e: &tungstenite::Error| matches!(e, tungstenite::Error::Io(e) if e.kind() == ErrorKind::WouldBlock);
         'pump: loop {
+            let mut busy = false;
             loop {
                 match queued.try_recv() {
                     Ok(Outgoing::Text(text)) => {
-                        if socket.send(Message::text(text)).is_err() {
-                            break 'pump;
+                        busy = true;
+                        let len = text.len();
+                        // Queued in the socket's buffer, the rest written as the socket takes it.
+                        match socket.send(Message::text(text)) {
+                            Ok(()) => {}
+                            Err(e) if pending(&e) => {}
+                            Err(e) => {
+                                why = format!("sending a message of {len} bytes: {e}");
+                                break 'pump;
+                            }
                         }
                     }
                     Ok(Outgoing::Close) => {
@@ -540,25 +567,35 @@ impl Peer {
             match socket.read() {
                 Ok(Message::Text(text)) => self.dispatch(text.as_str(), &handler),
                 Ok(_) => {}
-                Err(tungstenite::Error::Io(e))
-                    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-                {
+                Err(e) if pending(&e) => {
                     // A pong queued by a ping, or the rest of a write, goes out now.
                     match socket.flush() {
                         Ok(()) => {}
-                        Err(tungstenite::Error::Io(e))
-                            if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                        Err(_) => break,
+                        Err(e) if pending(&e) => busy = true,
+                        Err(e) => {
+                            why = format!("flushing: {e}");
+                            break;
+                        }
+                    }
+                    if !busy {
+                        std::thread::sleep(IDLE_SLICE);
                     }
                 }
-                Err(_) => break,
+                Err(e) => {
+                    why = if closing {
+                        format!("closed as asked ({e})")
+                    } else {
+                        format!("reading: {e}")
+                    };
+                    break;
+                }
             }
         }
         self.open.store(false, Ordering::SeqCst);
         for (_, waiting) in lock(&self.pending).drain() {
             let _ = waiting.send(Err(RpcError::new(code::CLOSED, "the connection closed")));
         }
-        handler.closed();
+        handler.closed(&why);
     }
 
     fn dispatch(&self, text: &str, handler: &Arc<dyn Handler>) {
@@ -778,7 +815,7 @@ mod tests {
         fn notification(&self, method: &str, _: Value) {
             lock(&self.heard).push(method.to_string());
         }
-        fn closed(&self) {
+        fn closed(&self, _: &str) {
             self.closed.store(true, Ordering::SeqCst);
         }
     }
@@ -871,6 +908,32 @@ mod tests {
                 .code,
             code::CLOSED
         );
+    }
+
+    /// Both ends sending large messages at once, faster than either reads, and a quiet spell after: every
+    /// answer arrives whole, and the connection is still up (the pump's socket is non-blocking).
+    #[test]
+    fn large_messages_both_ways_at_once_and_a_quiet_spell_keep_the_connection() {
+        let token = new_token().unwrap();
+        let (harness, _, termpaper, _) = pair(&token, &token).unwrap();
+        let wait = Duration::from_secs(30);
+        let big = "y".repeat(3 << 20);
+        let calls: Vec<_> = (0..6)
+            .flat_map(|i| {
+                let (h, t, b1, b2) = (harness.clone(), termpaper.clone(), big.clone(), big.clone());
+                [
+                    std::thread::spawn(move || h.request("echo", json!({ "i": i, "b": b1 }), wait)),
+                    std::thread::spawn(move || t.request("echo", json!({ "i": i, "b": b2 }), wait)),
+                ]
+            })
+            .collect();
+        for c in calls {
+            let got = c.join().unwrap().unwrap();
+            assert_eq!(got["b"].as_str().map(str::len), Some(3 << 20));
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(harness.is_open() && termpaper.is_open());
+        assert_eq!(harness.request("echo", json!([1]), wait), Ok(json!([1])));
     }
 
     /// A listener that is not the harness: it answers the upgrade with `proof`, and gives back the request

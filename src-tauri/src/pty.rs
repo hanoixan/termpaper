@@ -510,7 +510,6 @@ pub struct Killer(std::sync::Arc<std::sync::Mutex<KillState>>);
 struct KillState {
     #[cfg_attr(unix, allow(dead_code))]
     killer: Box<dyn ChildKiller + Send + Sync>,
-    #[cfg_attr(windows, allow(dead_code))]
     pid: Option<u32>,
     /// Set by the waiter as it reaps the child, under the lock signals are sent
     /// under, so a reaped (and possibly reused) pid is never signalled.
@@ -529,6 +528,12 @@ impl Killer {
             pid,
             reaped: false,
         })))
+    }
+
+    /// The child's pid, unless it was reaped (and the pid may be another's).
+    pub fn pid(&self) -> Option<u32> {
+        let state = crate::session::lock(&self.0);
+        state.pid.filter(|_| !state.reaped)
     }
 
     /// Ends the child, unless the waiter has already reaped it. On POSIX it
@@ -727,9 +732,22 @@ pub fn start_session(
     session_id: String,
     emit: crate::session::Emit,
     epoch: u64,
+    cursor: Option<(u16, u16)>,
 ) -> Result<bool, crate::session::SessionError> {
     #[cfg(unix)]
     let (sid, ah) = (session_id.clone(), app_handle.clone());
+    // ConPTY's questions at the start, answered at once with the pane's cursor (conpty_hello.rs).
+    #[cfg(windows)]
+    let mut hello = {
+        let (row, col) = cursor.unwrap_or((1, 1));
+        (
+            crate::conpty_hello::Hello::new(row, col),
+            manager.input_of(&session_id)?,
+            session_id.clone(),
+        )
+    };
+    #[cfg(not(windows))]
+    let _ = cursor;
     #[cfg(not(unix))]
     let _ = app_handle;
     // ConPTY echoes what is written to stdin, input messages included: strip the
@@ -769,6 +787,18 @@ pub fn start_session(
             };
             #[cfg(not(unix))]
             let pgid = None;
+            #[cfg(windows)]
+            let answered = {
+                let (hello, input, id) = &mut hello;
+                let (pass, answers) = hello.read(data);
+                if !answers.is_empty() {
+                    crate::pty_capture::input(id, &answers);
+                    let _ = input.write(&answers);
+                }
+                pass
+            };
+            #[cfg(windows)]
+            let data: &[u8] = &answered;
             let outs = read_outputs(pgid, &mut last_pgid, stripper.process(data));
             holding.store(stripper.holding(), std::sync::atomic::Ordering::SeqCst);
             outs
@@ -1074,12 +1104,13 @@ mod tests {
             "cygpath() {{ return 1; }}; wslpath() {{ echo call >&2; echo \"C:\\\\at$2\"; }}; \
              cd /; {BASH_CWD_REPORT}; {BASH_CWD_REPORT}; {BASH_CWD_REPORT}; cd /tmp; {BASH_CWD_REPORT}; {BASH_CWD_REPORT}"
         );
-        let out = std::process::Command::new("bash")
-            .arg("--norc")
-            .arg("-c")
-            .arg(script)
-            .output()
-            .expect("bash");
+        let out = crate::conpty_host::output_apart(
+            std::process::Command::new("bash")
+                .arg("--norc")
+                .arg("-c")
+                .arg(script),
+        )
+        .expect("bash");
         let text = String::from_utf8_lossy(&out.stdout);
         let calls = String::from_utf8_lossy(&out.stderr).matches("call").count();
         assert_eq!(calls, 2, "wslpath ran {calls} times: {text:?}");
@@ -1105,13 +1136,14 @@ mod tests {
             "cygpath() {{ return 1; }}; wslpath() {{ echo call >&2; [ -e \"$F\" ] || {{ : > \"$F\"; return 1; }}; echo \"C:\\\\at$2\"; }}; \
              cd /; {BASH_CWD_REPORT}; {BASH_CWD_REPORT}; {BASH_CWD_REPORT}"
         );
-        let out = std::process::Command::new("bash")
-            .arg("--norc")
-            .arg("-c")
-            .arg(script)
-            .env("F", &flag)
-            .output()
-            .expect("bash");
+        let out = crate::conpty_host::output_apart(
+            std::process::Command::new("bash")
+                .arg("--norc")
+                .arg("-c")
+                .arg(script)
+                .env("F", &flag),
+        )
+        .expect("bash");
         let _ = std::fs::remove_file(&flag);
         let text = String::from_utf8_lossy(&out.stdout);
         let calls = String::from_utf8_lossy(&out.stderr).matches("call").count();
@@ -1317,11 +1349,11 @@ mod cwd_report_tests {
             return;
         };
         // No distro installed means the launcher exits at once; skip then.
-        let has_distro = std::process::Command::new("wsl.exe")
-            .args(["-e", "true"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
+        let has_distro = crate::conpty_host::output_apart(
+            std::process::Command::new("wsl.exe").args(["-e", "true"]),
+        )
+        .map(|o| o.status.success())
+        .unwrap_or(false);
         if !has_distro {
             eprintln!("skipped: no WSL distribution");
             return;
@@ -1370,7 +1402,13 @@ mod cwd_report_tests {
                 session.writer.flush().unwrap();
                 asked = true;
             }
-            if let Some(rest) = text.split("TP_AT=").nth(2) {
+            // The answer, not the line as typed: under load the line can be echoed twice (by the
+            // terminal driver before the line editor takes the terminal, then by the line editor).
+            if let Some(rest) = text
+                .split("TP_AT=")
+                .skip(1)
+                .find(|rest| !rest.starts_with('$') && rest.contains('='))
+            {
                 found = rest.split('=').next().map(str::to_string);
                 break;
             }
@@ -1390,11 +1428,14 @@ mod cwd_report_tests {
             eprintln!("skipped: WSL is not installed");
             return;
         };
-        let home = std::process::Command::new("wsl.exe")
-            .args(["-e", "sh", "-c", "cd ~ && pwd"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
+        let home = crate::conpty_host::output_apart(std::process::Command::new("wsl.exe").args([
+            "-e",
+            "sh",
+            "-c",
+            "cd ~ && pwd",
+        ]))
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
         if home.is_empty() {
             eprintln!("skipped: no WSL distribution");
             return;
@@ -1576,11 +1617,13 @@ mod zsh_cwd_report_tests {
     /// The OSC 7 zsh sends for `dir`: for its `$PWD`, the folder with its links resolved (on macOS
     /// the temp folder is under /var, a link to /private/var), or as given.
     fn reports(zsh: &str, dir: &Path) -> [String; 2] {
-        let host = std::process::Command::new(zsh)
-            .args(["-f", "-c", "print -r -- $HOST"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
+        let host = crate::conpty_host::output_apart(std::process::Command::new(zsh).args([
+            "-f",
+            "-c",
+            "print -r -- $HOST",
+        ]))
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
         let osc = |p: &Path| {
             let path = p.to_string_lossy().replace('%', "%25").replace(' ', "%20");
             format!("\x1b]7;file://{host}{path}\x1b\\")
@@ -1923,10 +1966,10 @@ mod last_command_tests {
     #[cfg(unix)]
     /// Whether `program` runs from the shell's PATH (`which` in a POSIX shell).
     fn has(program: &str) -> bool {
-        std::process::Command::new("sh")
-            .args(["-c", &format!("command -v {program}")])
-            .output()
-            .is_ok_and(|o| o.status.success())
+        crate::conpty_host::output_apart(
+            std::process::Command::new("sh").args(["-c", &format!("command -v {program}")]),
+        )
+        .is_ok_and(|o| o.status.success())
     }
 
     #[cfg(unix)]
@@ -1994,16 +2037,16 @@ mod last_command_tests {
             ),
         ];
         // bash before 4 (macOS's /bin/bash) adds a line to its history only as it reads the next: no hook.
-        let major = std::process::Command::new("bash")
-            .args(["-c", "echo ${BASH_VERSINFO[0]}"])
-            .output()
-            .map(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .trim()
-                    .parse::<u32>()
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0);
+        let major = crate::conpty_host::output_apart(
+            std::process::Command::new("bash").args(["-c", "echo ${BASH_VERSINFO[0]}"]),
+        )
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<u32>()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
         // A dead shell's scratch file (no process 999999), and the test's own (alive): only the first goes.
         let stale = home.join("termpaper-history.999999.abcdef");
         let alive = home.join(format!("termpaper-history.{}.keep", std::process::id()));
@@ -2193,9 +2236,7 @@ mod last_command_tests {
     /// Whether `program` is on Windows' PATH (`where`).
     #[cfg(windows)]
     fn has_windows(program: &str) -> bool {
-        std::process::Command::new("where")
-            .arg(program)
-            .output()
+        crate::conpty_host::output_apart(std::process::Command::new("where").arg(program))
             .is_ok_and(|o| o.status.success())
     }
 }

@@ -10,7 +10,7 @@ import { Consent, EndReason, Scope, ScopeRegistry, SHORT_ID, ShortIdSource } fro
 import { OscParser, ParsedSegment } from './stream';
 import { decimal, decodeBase64, encodeInput, gunzip, KeyValue, Message, parseBody, text } from './wire';
 import { TokenBucket } from './x-rate';
-import { errorKind, LogThrottle } from '../log';
+import { errorKind, log, LogThrottle } from '../log';
 
 export interface Clock {
   now(): number;
@@ -131,6 +131,11 @@ export class PaneProtocol implements HandlerContext {
    * output is not kept. A pane carried to another window takes it along (heldOutput).
    */
   private unhandled: Unhandled[] = [];
+  /**
+   * The read being fed, while its segments are handled at once: the replies they make wait for the read's
+   * end, so a reply whose program ended behind it in the same read is dropped (`goneAfter`).
+   */
+  private feeding: { segments: ParsedSegment[]; index: number; replies: { ids: string[]; at: number; frames: Uint8Array[] }[] } | null = null;
   private unhandledHead = 0;
   /** The sc at the head of `unhandled` was handled, and raised the consent bar (consentHold). */
   private raisedBy: { segment: ParsedSegment; handshake: boolean } | null = null;
@@ -174,13 +179,37 @@ export class PaneProtocol implements HandlerContext {
       this.parser.reset();
       segments = [{ kind: 'data', data: bytes.slice() }];
     }
-    for (const segment of segments) {
-      // While the consent bar waits, mq, hb and a handshake sc are answered as they arrive (RFC 6.7): the
-      // program is there to read the reply now, and may be gone, its reader the shell's, by the answer.
-      if (segment.kind === 'osc' && this.awaitingAnswer() && this.answerAtOnce(segment.content, false)) continue;
-      this.inOrder(segment, () => this.segment(segment));
+    const feeding = { segments, index: 0, replies: [] as { ids: string[]; at: number; frames: Uint8Array[] }[] };
+    this.feeding = feeding;
+    try {
+      for (const [i, segment] of segments.entries()) {
+        feeding.index = i;
+        // While the consent bar waits, mq, hb and a handshake sc are answered as they arrive (RFC 6.7): the
+        // program is there to read the reply now, and may be gone, its reader the shell's, by the answer.
+        if (segment.kind === 'osc' && this.awaitingAnswer() && this.answerAtOnce(segment.content, false)) continue;
+        this.inOrder(segment, () => this.segment(segment));
+      }
+    } finally {
+      this.feeding = null;
+    }
+    for (const reply of feeding.replies) {
+      if (goneAfter(segments.slice(reply.at + 1), reply.ids)) this.droppedReply();
+      else for (const frame of reply.frames) this.io.writePty(frame);
     }
   }
+
+  /** A reply dropped: its program had ended. Logged once a minute at most. */
+  private droppedReply(): void {
+    this.repliesDropped++;
+    const now = this.clock.now();
+    if (now - this.droppedLoggedAt < FAILURE_LOG_MS) return;
+    this.droppedLoggedAt = now;
+    log.info('1338', `${this.repliesDropped} reply(s) to a program that had ended not sent (they would have reached the shell)`);
+    this.repliesDropped = 0;
+  }
+
+  private repliesDropped = 0;
+  private droppedLoggedAt = -Infinity;
 
   /** Runs `step` in stream order, keeping `entry` in `unhandled` until it has settled. */
   private inOrder(entry: Unhandled, step: () => Promise<void> | void): void {
@@ -491,7 +520,25 @@ export class PaneProtocol implements HandlerContext {
     // Over 64 KiB, in parts (RFC 3.5, 3.6): no frame the terminal writes is longer.
     const parts = inputParts(cmd, keys, payload);
     if (!parts) return false;
-    for (const part of parts) this.io.writePty(encodeInput(cmd, part.keys, part.payload));
+    const frames = parts.map((part) => encodeInput(cmd, part.keys, part.payload));
+    if (route === 'reply') {
+      // A reply for a program that has already ended (its sc;x, or the shell's next prompt, is behind the
+      // message answered) would reach the shell as typed input: not sent. Held to the read's end while one
+      // is fed; when the stream is backed up (the page busy, replies late), the segments queued behind tell.
+      // Its scope as the program's sc;x names it: by k, or by the short id an sr gives it (s).
+      const ids = keys.filter(([name, value]) => (name === 'k' || name === 's') && typeof value === 'string').map(([, value]) => value as string);
+      const feeding = this.feeding;
+      if (feeding) {
+        feeding.replies.push({ ids, at: feeding.index, frames });
+        return true;
+      }
+      const behind = this.unhandled.slice(this.unhandledHead + 1).filter((u): u is ParsedSegment => u.kind === 'data' || u.kind === 'osc');
+      if (goneAfter(behind, ids)) {
+        this.droppedReply();
+        return true;
+      }
+    }
+    for (const frame of frames) this.io.writePty(frame);
     return true;
   }
 
@@ -760,6 +807,35 @@ export class PaneProtocol implements HandlerContext {
  * scs answered ahead of it (openAtOnce).
  */
 type Unhandled = ParsedSegment | { kind: 'foreground'; pgid: number } | { kind: 'opened'; scope: Scope };
+
+/** The prompt marks a shell prints at its prompt (OSC 133;A, OSC 7, OSC 9;9): the program before it has ended. */
+const PROMPT_MARKS = ['\x1b]133;A', '\x1b]7;', '\x1b]9;9;'].map((m) => new TextEncoder().encode(m));
+
+function holds(data: Uint8Array, mark: Uint8Array): boolean {
+  outer: for (let i = 0; i + mark.length <= data.length; i++) {
+    for (let j = 0; j < mark.length; j++) if (data[i + j] !== mark[j]) continue outer;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Whether the program a reply is for has ended in `behind`, the stream after the message it answers: its
+ * scope's sc;x (by one of the reply's `ids`: its k, or the short id an sr gives), or the shell's next prompt
+ * mark.
+ */
+function goneAfter(behind: readonly ParsedSegment[], ids: readonly string[]): boolean {
+  for (const segment of behind) {
+    if (segment.kind === 'data') {
+      if (PROMPT_MARKS.some((mark) => holds(segment.data, mark))) return true;
+      continue;
+    }
+    const msg = parseBody(segment.content);
+    const k = msg?.keys.get('k');
+    if (msg?.cmd === 'sc' && typeof k === 'string' && ids.includes(k) && msg.keys.has('x')) return true;
+  }
+  return false;
+}
 
 /** x and e are dispatched by their item key: exactly one of i or v. */
 function dispatchKey(msg: Message): string {

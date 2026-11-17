@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { CanvasHandler } from '../../src/protocol/handlers/canvas';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CanvasHandler, COLLECT_EVERY_MS } from '../../src/protocol/handlers/canvas';
 import { PAGE_QUEUE_BYTES } from '../../src/protocol/limits';
 import { fakeContext, fakeFactory, fakeTerminal, fromPage, liveScope, message, outputScope } from './fakes';
 
@@ -188,6 +188,45 @@ describe('CanvasHandler', () => {
     await new Promise((r) => setTimeout(r, 0));
     t.handler.collect();
     expect(record.state).toBe('discarded');
+  });
+
+  it('drops a frozen still no cell shows a while after it freezes, without waiting for the budget', async () => {
+    const t = setup();
+    const record = t.handler.canvas(liveScope, 1)!;
+    vi.useFakeTimers();
+    try {
+      void t.handler.handle(message('cx;k=1;v=1'), liveScope);
+      void t.handler.handle(message('tx;k=1;t=1'), liveScope);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(record.state).toBe('frozen');
+      await vi.advanceTimersByTimeAsync(COLLECT_EVERY_MS);
+      expect(record.state).toBe('discarded');
+    } finally {
+      vi.useRealTimers();
+      t.handler.dispose();
+    }
+  });
+
+  it('keeps a frozen still a cell shows, and looks again while it is held', async () => {
+    const t = setup();
+    void t.handler.handle(message('td;k=1;t=1;v=1;r=1;c=1'), liveScope);
+    const handle = t.handler.registry.lookup(t.handler.scopeId(liveScope), 1)!.handle;
+    const record = t.handler.canvas(liveScope, 1)!;
+    t.terminal.bound.add(handle);
+    vi.useFakeTimers();
+    try {
+      void t.handler.handle(message('tx;k=1;t=1'), liveScope);
+      void t.handler.handle(message('cx;k=1;v=1'), liveScope);
+      await vi.advanceTimersByTimeAsync(COLLECT_EVERY_MS);
+      expect(record.state).toBe('frozen');
+      // Its row gone from the buffer: the next look drops it.
+      t.terminal.bound.delete(handle);
+      await vi.advanceTimersByTimeAsync(COLLECT_EVERY_MS);
+      expect(record.state).toBe('discarded');
+    } finally {
+      vi.useRealTimers();
+      t.handler.dispose();
+    }
   });
 
   it('collects: keeps an orphan a cell still uses, sweeps one no cell uses', () => {

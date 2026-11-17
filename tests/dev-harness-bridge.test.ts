@@ -48,12 +48,20 @@ function fixture() {
     send: async (id, data) => out.sent.push([id, new TextDecoder().decode(data)]),
     shells: async () => [{ name: 'bash', path: '/bin/bash' }, { name: 'zsh', path: '/bin/zsh' }],
     settings: () => settings,
-    setSetting: (key, value) => { (settings as unknown as Record<string, unknown>)[key] = value; },
+    setSetting: async (key, value) => { (settings as unknown as Record<string, unknown>)[key] = value; },
+    renderer: () => ({ webglContexts: 3, livePages: 2, blobBytes: 4096, frozenBytes: 1024 }),
   };
   return { tabs, out };
 }
 
 describe('the dev harness bridge', () => {
+  it("counts the window's renderer: its panes' textures and canvases, with the window's own counts", async () => {
+    const { tabs, out } = fixture();
+    const health = (await answer(tabs, 'main', 'renderer.health', {}, out)) as Record<string, number>;
+    // The fixture's panes have no canvas mode and no WebGL renderer: the window's counts alone.
+    expect(health).toMatchObject({ webglContexts: 3, livePages: 2, blobBytes: 4096, frozenBytes: 1024, textures: 0, textureBytes: 0, canvasPages: 0, atlasPages: 0 });
+  });
+
   it("tells the window's tabs and panes, the focused and active ones marked", async () => {
     const { tabs, out } = fixture();
     const s = (await answer(tabs, 'main', 'ui.state', {}, out)) as { label: string; tabs: { active: boolean; panes: { sessionId: string; focused: boolean }[] }[] };
@@ -89,7 +97,7 @@ describe('the dev harness bridge', () => {
 
   it('opens, selects and closes tabs, and opens a window with the shell named or the first', async () => {
     const { tabs, out } = fixture();
-    expect(await answer(tabs, 'main', 'tab.new', {}, out)).toEqual({ tabs: 3 });
+    expect(await answer(tabs, 'main', 'tab.new', {}, out)).toEqual({ tabs: 3, index: 1 });
     expect(tabs.createTab).toHaveBeenCalledWith(null, 'Terminal');
     await answer(tabs, 'main', 'tab.select', { tab: 0 }, out);
     expect(tabs.switchTab).toHaveBeenCalledWith('t1');
@@ -98,6 +106,24 @@ describe('the dev harness bridge', () => {
     expect(await answer(tabs, 'main', 'window.new', { shell: 'zsh' }, out)).toEqual({ shell: 'zsh' });
     expect(tabs.createWindow).toHaveBeenLastCalledWith('/bin/zsh', 'zsh');
     await expect(answer(tabs, 'main', 'window.new', { shell: 'fish' }, out)).rejects.toThrow('no shell fish');
+  });
+
+  it('splits a pane in its own shell or the one named, closes a pane, and lists the shells', async () => {
+    const { tabs, out } = fixture();
+    const tree = tabs.treeOf('t1') as unknown as { getAllLeaves(): unknown[]; split: ReturnType<typeof vi.fn>; closePane: ReturnType<typeof vi.fn> };
+    const leaves = tree.getAllLeaves() as { shellPath?: string }[];
+    leaves[0]!.shellPath = '/bin/bash';
+    tree.split = vi.fn(async () => { const made = { shellPath: '/bin/zsh' }; leaves.push(made); return made; });
+    tree.closePane = vi.fn();
+    (tree as unknown as { getAllLeaves(): unknown[] }).getAllLeaves = () => leaves;
+    expect(await answer(tabs, 'main', 'pane.split', { tab: 0, pane: 0 }, out)).toEqual({ panes: 3, index: 2 });
+    expect(tree.split).toHaveBeenLastCalledWith(leaves[0], 'vertical', '/bin/bash');
+    await answer(tabs, 'main', 'pane.split', { tab: 0, pane: 1, direction: 'horizontal', shell: '/bin/zsh' }, out);
+    expect(tree.split).toHaveBeenLastCalledWith(leaves[1], 'horizontal', '/bin/zsh');
+    await expect(answer(tabs, 'main', 'pane.split', { tab: 0, direction: 'up' }, out)).rejects.toThrow('direction is horizontal or vertical');
+    await answer(tabs, 'main', 'pane.close', { tab: 0, pane: 1 }, out);
+    expect(tree.closePane).toHaveBeenCalledWith(leaves[1]);
+    expect(await answer(tabs, 'main', 'app.shells', {}, out)).toEqual([{ name: 'bash', path: '/bin/bash' }, { name: 'zsh', path: '/bin/zsh' }]);
   });
 
   it('tells what the page shows, and clicks the element named', async () => {

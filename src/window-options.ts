@@ -10,7 +10,7 @@
  */
 import { withBrowserArgs } from './audio/policy';
 import { invoke } from './invoke';
-import type { PhysicalSize, Window } from '@tauri-apps/api/window';
+import { getCurrentWindow, type PhysicalSize, type Window } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { frameQuery, systemFrame, systemFrameOn } from './frame';
 
@@ -21,13 +21,16 @@ interface WindowLaunch {
   webviewDataDir: string | null;
   /** The run's windows take no focus (lib.rs `window_takes_focus`). */
   unfocused?: boolean;
+  /** The windows' WebView2 arguments where the run changes them (the dev harness's DevTools port): every
+   * window's must match. Null: BROWSER_ARGS. */
+  browserArgs?: string | null;
 }
 
-let launch: WindowLaunch = { selfTest: null, webviewDataDir: null, unfocused: false };
+let launch: WindowLaunch = { selfTest: null, webviewDataDir: null, unfocused: false, browserArgs: null };
 
 /** Called once at start, with what get_launch_args said. */
 export function configureWindows(next: WindowLaunch): void {
-  launch = { selfTest: next.selfTest ?? null, webviewDataDir: next.webviewDataDir ?? null, unfocused: !!next.unfocused };
+  launch = { selfTest: next.selfTest ?? null, webviewDataDir: next.webviewDataDir ?? null, unfocused: !!next.unfocused, browserArgs: next.browserArgs ?? null };
 }
 
 /**
@@ -49,6 +52,19 @@ export function setWindowSize(width: number, height: number): Promise<void> {
 }
 
 /**
+ * Ends this window: the app destroys it (teardown.rs), on macOS after closing its page as WebKit expects (a
+ * page left open in a window torn down crashed WebKit's display-link refresh). Should the app not answer
+ * (the page is going), the window's own destroy is the fallback.
+ */
+export async function destroyWindow(): Promise<void> {
+  try {
+    await invoke('window_destroy');
+  } catch {
+    await getCurrentWindow().destroy();
+  }
+}
+
+/**
  * Brings window `label` of the app to the front (a window set loaded again: its window still open).
  * Never in a run whose windows take no focus (a self-test's, the dev harness's unfocused one).
  */
@@ -62,6 +78,7 @@ export function newWindowOptions<T extends object>(options: T): T {
   // Tauri's drop handler takes every drop from the desktop for an event the app does not use, and keeps
   // it from the page: off, the drop reaches the content it is dropped on (drop_demo, imgdrop).
   const out = { ...withBrowserArgs(options), dragDropEnabled: false } as Record<string, unknown>;
+  if (launch.browserArgs) out.additionalBrowserArgs = launch.browserArgs;
   if (launch.webviewDataDir) out.dataDirectory = launch.webviewDataDir;
   if (launch.selfTest !== null || launch.unfocused) out.focus = false;
   // Transparent and shadowless, as the app's own windows are (open_window, tauri.conf.json): the corners

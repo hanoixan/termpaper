@@ -1,4 +1,5 @@
 import type { AudioPage, AudioPages } from '../../audio/pages';
+import { notePageMade } from '../../renderer-health';
 import { FRAME_ALLOW } from '../../audio/policy';
 import type { RowCollapse } from '../../collapse';
 import { FrozenBudget, type FrozenHolder, frozenSeq, windowFrozen } from '../../canvas/frozen-budget';
@@ -205,6 +206,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
   private place(srcdoc: string, rows: number, scope: Scope | null, index: number, lifetime: Lifetime): ContentItem {
     const id = String(this.nextId++);
     const element = document.createElement('iframe');
+    notePageMade();
     element.setAttribute('sandbox', 'allow-scripts');
     // Enforced on every document the frame ever loads: the page cannot navigate
     // itself to one without the policy and reach the network (RFC 11).

@@ -29,6 +29,12 @@ interface CanvasTerminal {
   readonly parser: { registerOscHandler(ident: number, callback: (data: string) => boolean): { dispose(): void } };
 }
 
+/**
+ * How often frozen stills no cell shows are looked for, while a pane holds any (`collectLater`).
+ * @internal Exported for its tests.
+ */
+export const COLLECT_EVERY_MS = 60_000;
+
 /** Tells the renderer to redraw (TextureProvider), and the pane's input router what changed. */
 export interface CanvasNotify {
   frame(): void;
@@ -73,6 +79,8 @@ export class CanvasHandler implements Handler {
   /** Distinct frame errors already reported, per canvas (spec 4.3). */
   private readonly frameErrors = new WeakMap<CanvasRecord, Set<string>>();
   private readonly owned: { dispose(): void }[] = [];
+  /** The next look for frozen stills no cell shows (COLLECT_EVERY_MS), while there are any. */
+  private collecting: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly terminal: CanvasTerminal,
@@ -169,6 +177,22 @@ export class CanvasHandler implements Handler {
     this.setPen(null, null);
   }
 
+  /**
+   * Frozen stills no cell shows any more (their rows scrolled out of the scrollback, or cleared) are dropped
+   * a while after a canvas freezes, and again every COLLECT_EVERY_MS while any is held, not only when the
+   * frozen budget is reached: held until then, a day of programs kept up to the budget of stills a pane and a
+   * window (256 and 512 MB), in the GPU process too (the soak of 2026-11-12: window 3's canvases 30 to 77 MB
+   * in 12 minutes, the GPU process +340 MB/h, with no page running).
+   */
+  private collectLater(): void {
+    if (this.collecting !== null) return;
+    this.collecting = setTimeout(() => {
+      this.collecting = null;
+      this.collect();
+      if ([...this.host.canvases].some((r) => r.state === 'frozen')) this.collectLater();
+    }, COLLECT_EVERY_MS);
+  }
+
   /** The frozen-image budget: drop what no cell shows (spec 2.5, 4.4). */
   collect(): void {
     // Both buffers, scrollback included, so the alternate screen cannot hide a cell's texture.
@@ -183,6 +207,8 @@ export class CanvasHandler implements Handler {
   }
 
   dispose(): void {
+    if (this.collecting !== null) clearTimeout(this.collecting);
+    this.collecting = null;
     for (const d of this.owned.splice(0)) d.dispose();
     for (const mark of this.promptMarks) mark.dispose();
     this.host.dispose();
@@ -440,6 +466,7 @@ export class CanvasHandler implements Handler {
 
   private frozen(record: CanvasRecord, reason: FreezeReason): void {
     this.ctx.blobs.release(record); // the canvas's blobs may be evicted now (spec 1.5)
+    this.collectLater();
     const owner = this.owners.get(record);
     if (!owner || !TERMINAL_FREEZES.has(reason) || !owner.scope.handshake) return;
     this.ctx.send('e', [['k', scopeK(owner.scope)], ['v', String(owner.v)]], null, owner.scope);

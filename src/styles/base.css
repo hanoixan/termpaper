@@ -21,3 +21,8 @@ html.tp-rounded body { clip-path: inset(0 round var(--tp-window-radius)); }
 
 /* During a drag (a divider, an edge pull: drag-cursor.ts) its cursor shows everywhere, over the terminal's too. */
 body.termpaper-dragging * { cursor: inherit !important; }
+
+/* A window not shown (document hidden, src/still-when-hidden.ts): nothing moves. WebKit keeps every CSS
+   transition and animation begun while its page is hidden, with its element after it is removed, until the
+   page is shown again (reference/designs/webkit-iframe-leaks.md). */
+html.tp-still *, html.tp-still *::before, html.tp-still *::after { animation: none !important; transition: none !important; }
