@@ -130,6 +130,74 @@ void termpaper_sha256(const void *data, size_t len, unsigned char out[32]);
 /** A blob's h: the first 16 bytes of its SHA-256, Base64url without padding; 22 characters. */
 void termpaper_blob_hash(const void *data, size_t len, char out[23]);
 
+/* Input to pages (RFC 7.4). A page has first focus (the default: it is offered the keys, pointer events and
+ * wheel turns over it, no click needed) or modal focus (a click gives it the keyboard, Escape takes it
+ * back), and accepts some kinds of input (all by default). A page made with an input filter has every event
+ * the terminal offers it come here first, from termpaper_poll: the filter routes it (page, console or drop)
+ * and may take it, to hear the page's answer (termpaper_on_claimed) or wait for it (termpaper_input_take,
+ * termpaper_input_claimed). An event the filter did not take is the library's: a key the page leaves, or
+ * routed to the console, reaches the termpaper_on_input callback as typed, in order with every other key.
+ * Without a filter the terminal asks the page itself, and the keys it leaves arrive as typed bytes. */
+enum { TERMPAPER_FOCUS_FIRST = 0, TERMPAPER_FOCUS_MODAL = 1 };
+enum {
+    TERMPAPER_INPUT_KEY = 1, TERMPAPER_INPUT_MOVE = 2, TERMPAPER_INPUT_BUTTON = 4, TERMPAPER_INPUT_WHEEL = 8,
+    TERMPAPER_INPUT_ALL = 15,
+    TERMPAPER_INPUT_NONE = 16    /* accepts nothing; 0 means the default, all */
+};
+typedef enum { TERMPAPER_ROUTE_PAGE = 0, TERMPAPER_ROUTE_CONSOLE, TERMPAPER_ROUTE_DROP } termpaper_route_t;
+
+/** An event offered to a page (ie). Borrowed: it and its strings are valid during the callback it is given to. */
+typedef struct {
+    unsigned seq, item;
+    int canvas;                  /* 1 for a canvas page */
+    int kind;                    /* one TERMPAPER_INPUT_ bit */
+    const char *type;            /* "key", "move", "enter", "leave", "down", "up", "cancel", "wheel" */
+    const char *key, *code;      /* keys; "" otherwise */
+    const char *typed;           /* a key's bytes, as the terminal would have typed them (may hold NUL) */
+    size_t typed_len;
+    int alt, ctrl, shift, meta, repeat;
+    double x, y;                 /* CSS pixels in content, canvas pixels on a canvas */
+    int button, buttons;
+    int texture;                 /* the canvas texture under the pointer; -1 when none */
+    double dx, dy;
+    int mode;                    /* the wheel's: 0 pixels, 1 lines, 2 pages */
+} termpaper_input_t;
+
+typedef termpaper_route_t (*termpaper_input_filter_cb)(termpaper_t *tp, const termpaper_input_t *ev, void *ctx);
+typedef void (*termpaper_claimed_cb)(termpaper_t *tp, const termpaper_input_t *ev, int claimed, void *ctx);
+
+/** A page's options; a zeroed struct is the default (freeze, first focus, all kinds, the scope's filter). */
+typedef struct {
+    const char *lifetime;                /* "f" or NULL, "r" */
+    int focus;                           /* TERMPAPER_FOCUS_FIRST (0) or TERMPAPER_FOCUS_MODAL */
+    unsigned accepts;                    /* TERMPAPER_INPUT_ bits; 0: all */
+    termpaper_input_filter_cb filter;    /* NULL: the scope's (termpaper_set_input_filter), if any */
+    void *filter_ctx;
+} termpaper_page_options_t;
+
+/** termpaper_content with options (`o` NULL: the defaults). -1 for a bad lifetime, focus or accepts. */
+int  termpaper_content_with(termpaper_t *tp, unsigned i, const char *html, int rows, const termpaper_page_options_t *o);
+/** termpaper_canvas with options (`o` NULL: the defaults). -1 for a bad lifetime, focus or accepts. */
+int  termpaper_canvas_with(termpaper_t *tp, int v, const char *html, int w, int h, const termpaper_page_options_t *o);
+/** The filter for pages made from now on that name none of their own; NULL removes it. A filter set after a
+ *  page was sent applies from that page's next content or canvas call. */
+void termpaper_set_input_filter(termpaper_t *tp, termpaper_input_filter_cb cb, void *ctx);
+/** Inside the filter only (else -1): `cb` hears the page's answer, from termpaper_poll; the event is the
+ *  program's (nothing is typed for it unless the program calls termpaper_input_type). The library keeps its
+ *  own copy of `ev` until `cb` returns. */
+int  termpaper_on_claimed(termpaper_t *tp, const termpaper_input_t *ev, termpaper_claimed_cb cb, void *ctx);
+/** Inside the filter only (else NULL): the program will wait for the answer itself. The ticket holds a copy of
+ *  the event, owned by the program until termpaper_ticket_free (termpaper_close frees what is left). */
+typedef struct termpaper_ticket termpaper_ticket_t;
+termpaper_ticket_t *termpaper_input_take(termpaper_t *tp, const termpaper_input_t *ev);
+/** Wait for the page's answer, running termpaper_poll meanwhile (as termpaper_metadata does): 1 claimed,
+ *  0 left (or never offered), -1 no answer yet (the ticket stays valid), -2 called inside a callback. */
+int  termpaper_input_claimed(termpaper_t *tp, termpaper_ticket_t *t, int timeout_ms);
+const termpaper_input_t *termpaper_ticket_event(const termpaper_ticket_t *t);
+void termpaper_ticket_free(termpaper_t *tp, termpaper_ticket_t *t);
+/** A key's bytes to the termpaper_on_input callback now, as if typed. */
+void termpaper_input_type(termpaper_t *tp, const termpaper_input_t *ev);
+
 /* Lower level, used by the tests. */
 void termpaper_set_output(termpaper_t *tp, FILE *out);                            /* where messages go */
 uint64_t termpaper_fnv(uint64_t h, const char *text, size_t len);
@@ -660,6 +728,8 @@ static int tp__json_member(const char *json, const char *name, const char **star
 /* ---- the client ---------------------------------------------------------- */
 
 typedef struct { unsigned item; char kind; char name[64]; termpaper_event_cb cb; void *ctx; } tp__listener;
+/* A page's input filter (RFC 7.4), by its kind ('i' content, 'v' canvas) and id. */
+typedef struct { char kind; unsigned id; termpaper_input_filter_cb cb; void *ctx; } tp__filter;
 typedef struct { char id[32]; char cmd[3]; char *keys; char *routing; char *b64; int rows; } tp__entry;
 typedef struct { char h[16]; termpaper_metadata_cb cb; void *ctx; } tp__sub;
 /* The input-direction scanner (RFC 2.7): state 0 keys, 1 header (hdr bytes of "1338;" after a SOH),
@@ -722,6 +792,16 @@ struct termpaper {
     char (*held)[23];              /* hashes the terminal holds under our token (bh, and what we sent since) */
     size_t n_held, cap_held;
     unsigned long file_reads;      /* files read to send their data */
+    /* Input to pages (RFC 7.4): the scope's filter for pages made from now on, each page's own, the events
+       offered in order until settled, those the program holds as tickets, and the event in the filter. */
+    termpaper_input_filter_cb scope_filter;
+    void *scope_filter_ctx;
+    tp__filter *filters;
+    size_t n_filters, cap_filters;
+    struct termpaper_ticket **inputs, **tickets;
+    size_t n_inputs, cap_inputs, n_tickets, cap_tickets;
+    struct termpaper_ticket *in_filter;
+    int in_callback;               /* inside the filter or an on_claimed callback: no waiting there */
 #if TP_WINDOWS
     HANDLE in;
     DWORD old_mode;
@@ -1551,6 +1631,343 @@ static void tp__dispatch(termpaper_t *tp, char kind, unsigned item, const char *
     }
 }
 
+/* ---- input to pages (RFC 7.4) ---------------------------------------------------- */
+
+/* An event offered to a page with a filter, from its ie until it is settled: in tp->inputs (in order) until
+   then, and in tp->tickets while the program holds it as a ticket. Freed when in neither. */
+struct termpaper_ticket {
+    termpaper_input_t ev;
+    char *strings;                 /* ev's strings, in one buffer */
+    int answered, claimed;
+    int typed_default;             /* a key the page left, or routed to the console: typed if not taken */
+    int taken;                     /* 0 the library's, 1 an on_claimed callback's, 2 a ticket's */
+    int in_inputs, in_tickets;
+    termpaper_claimed_cb cb;
+    void *ctx;
+};
+
+static void tp__input_free(struct termpaper_ticket *r) {
+    if (!r || r->in_inputs || r->in_tickets) return;
+    free(r->strings);
+    free(r);
+}
+
+/* A JSON string's text (the quotes at `s` and `s + len - 1`), decoded into `out` as UTF-8; its length. A
+   decoded string is never longer than its JSON. */
+static size_t tp__json_unquote(const char *s, size_t len, char *out) {
+    size_t o = 0;
+    if (len < 2 || s[0] != '"') { out[0] = '\0'; return 0; }
+    for (size_t i = 1; i + 1 < len; i++) {
+        char c = s[i];
+        if (c != '\\' || i + 2 >= len) { out[o++] = c; continue; }
+        c = s[++i];
+        switch (c) {
+        case 'b': out[o++] = '\b'; break;
+        case 'f': out[o++] = '\f'; break;
+        case 'n': out[o++] = '\n'; break;
+        case 'r': out[o++] = '\r'; break;
+        case 't': out[o++] = '\t'; break;
+        case 'u': {
+            unsigned long cp = 0;
+            int ok = i + 4 < len;
+            for (int k = 1; ok && k <= 4; k++) {
+                char h = s[i + k];
+                cp = cp * 16 + (unsigned long)(h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : (ok = 0));
+            }
+            if (!ok) { out[o++] = '?'; break; }
+            i += 4;
+            /* a surrogate pair: 😀 */
+            if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 < len && s[i + 1] == '\\' && s[i + 2] == 'u') {
+                char hex[5];
+                unsigned long lo;
+                memcpy(hex, s + i + 3, 4);
+                hex[4] = '\0';
+                lo = strtoul(hex, NULL, 16);
+                if (lo >= 0xDC00 && lo <= 0xDFFF) { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); i += 6; }
+            }
+            if (cp < 0x80) out[o++] = (char)cp;
+            else if (cp < 0x800) { out[o++] = (char)(0xC0 | (cp >> 6)); out[o++] = (char)(0x80 | (cp & 0x3F)); }
+            else if (cp < 0x10000) {
+                out[o++] = (char)(0xE0 | (cp >> 12)); out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[o++] = (char)(0x80 | (cp & 0x3F));
+            } else {
+                out[o++] = (char)(0xF0 | (cp >> 18)); out[o++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                out[o++] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[o++] = (char)(0x80 | (cp & 0x3F));
+            }
+            break;
+        }
+        default: out[o++] = c; break;  /* \" \\ \/ */
+        }
+    }
+    out[o] = '\0';
+    return o;
+}
+
+/* A member of the event's JSON: a string into `buf` (moved past it), a number, a boolean. */
+static const char *tp__input_string(const char *json, const char *name, char **buf, size_t *len_out) {
+    const char *s;
+    size_t len;
+    char *at = *buf;
+    size_t n = 0;
+    if (tp__json_member(json, name, &s, &len) && len >= 2 && s[0] == '"') n = tp__json_unquote(s, len, at);
+    else at[0] = '\0';
+    *buf += n + 1;
+    if (len_out) *len_out = n;
+    return at;
+}
+static double tp__input_number(const char *json, const char *name, double otherwise) {
+    const char *s;
+    size_t len;
+    if (!tp__json_member(json, name, &s, &len) || len == 0 || !(*s == '-' || (*s >= '0' && *s <= '9'))) return otherwise;
+    return strtod(s, NULL);
+}
+static int tp__input_bool(const char *json, const char *name) {
+    const char *s;
+    size_t len;
+    return tp__json_member(json, name, &s, &len) && len == 4 && strncmp(s, "true", 4) == 0;
+}
+
+static void tp__input_flush(termpaper_t *tp);
+
+/* The page's answer, or the route that kept the event from it: callbacks first, then keys typed in order. */
+static void tp__input_settle(termpaper_t *tp, struct termpaper_ticket *r, int claimed, int typed) {
+    if (r->answered) return;
+    r->answered = 1;
+    r->claimed = claimed;
+    r->typed_default = typed;
+    if (r->taken == 1 && r->cb) {
+        tp->in_callback++;
+        r->cb(tp, &r->ev, claimed, r->ctx);
+        tp->in_callback--;
+    }
+    tp__input_flush(tp);
+}
+
+/* Settled events leave the queue; a key waiting for its page holds back the keys after it, which are typed
+   once it is settled. */
+static void tp__input_flush(termpaper_t *tp) {
+    size_t i = 0;
+    while (i < tp->n_inputs) {
+        struct termpaper_ticket *r = tp->inputs[i];
+        if (!r->answered) {
+            if (r->ev.kind == TERMPAPER_INPUT_KEY) break;
+            i++;
+            continue;
+        }
+        memmove(tp->inputs + i, tp->inputs + i + 1, (tp->n_inputs - i - 1) * sizeof *tp->inputs);
+        tp->n_inputs--;
+        r->in_inputs = 0;
+        if (r->ev.kind == TERMPAPER_INPUT_KEY && !r->taken && r->typed_default) termpaper_input_type(tp, &r->ev);
+        tp__input_free(r);
+    }
+}
+
+/* The scope ended (a rebuild, close): what waits for a page's answer gets none. Keys are typed. */
+static void tp__input_settle_all(termpaper_t *tp) {
+    for (size_t i = 0; i < tp->n_inputs; i++) {
+        struct termpaper_ticket *r = tp->inputs[i];
+        if (!r->answered) {
+            tp__input_settle(tp, r, 0, 1);
+            i = (size_t)-1;  /* settling flushed the queue: look again from its start */
+        }
+    }
+}
+
+static tp__filter *tp__filter_of(termpaper_t *tp, char kind, unsigned id) {
+    for (size_t i = 0; i < tp->n_filters; i++) if (tp->filters[i].kind == kind && tp->filters[i].id == id) return &tp->filters[i];
+    return NULL;
+}
+
+/* A page's filter, kept for the events to come; cb NULL forgets it. */
+static void tp__filter_set(termpaper_t *tp, char kind, unsigned id, termpaper_input_filter_cb cb, void *ctx) {
+    tp__filter *f = tp__filter_of(tp, kind, id);
+    if (!cb) {
+        if (f) *f = tp->filters[--tp->n_filters];
+        return;
+    }
+    if (!f) {
+        if (tp->n_filters == tp->cap_filters) {
+            size_t cap = tp->cap_filters ? tp->cap_filters * 2 : 8;
+            tp__filter *grown = (tp__filter *)realloc(tp->filters, cap * sizeof *grown);
+            if (!grown) return;
+            tp->filters = grown;
+            tp->cap_filters = cap;
+        }
+        f = &tp->filters[tp->n_filters++];
+        f->kind = kind;
+        f->id = id;
+    }
+    f->cb = cb;
+    f->ctx = ctx;
+}
+
+/* fo, ac and rf (RFC 7.4), only where they differ from the defaults; -1 for a bad focus or accepts. */
+static int tp__input_keys(termpaper_t *tp, char kind, unsigned id, const termpaper_page_options_t *o, char *out, size_t cap) {
+    static const char letters[] = "kmbw";
+    termpaper_input_filter_cb filter = o && o->filter ? o->filter : tp->scope_filter;
+    void *ctx = o && o->filter ? o->filter_ctx : tp->scope_filter_ctx;
+    unsigned accepts = o ? o->accepts : 0;
+    int focus = o ? o->focus : TERMPAPER_FOCUS_FIRST;
+    int routed = filter && tp->interactive;
+    size_t len = 0;
+    out[0] = '\0';
+    if ((focus != TERMPAPER_FOCUS_FIRST && focus != TERMPAPER_FOCUS_MODAL) || (accepts > TERMPAPER_INPUT_ALL && accepts != TERMPAPER_INPUT_NONE)) return -1;
+    if (focus == TERMPAPER_FOCUS_MODAL) len += (size_t)snprintf(out + len, cap - len, ";fo=m");
+    if (accepts == TERMPAPER_INPUT_NONE) {
+        len += (size_t)snprintf(out + len, cap - len, ";ac=0");
+    } else if (accepts && accepts != TERMPAPER_INPUT_ALL) {
+        len += (size_t)snprintf(out + len, cap - len, ";ac=");
+        for (int b = 0; b < 4; b++) if (accepts & (1u << b)) len += (size_t)snprintf(out + len, cap - len, "%c", letters[b]);
+    }
+    if (routed) snprintf(out + len, cap - len, ";rf");
+    tp__filter_set(tp, kind, id, routed ? filter : NULL, ctx);
+    return 0;
+}
+
+/* ie: an event offered to a page with a filter. The filter routes it (ir); the page's answer comes as ia. */
+static void tp__input_event(termpaper_t *tp, const termpaper_kv_t *kv, int n, const char *payload, char kind, unsigned item) {
+    const char *seq = tp__kv(kv, n, "n"), *t = tp__kv(kv, n, "t");
+    static const char kinds[] = "kmbw";
+    const char *at;
+    struct termpaper_ticket *r;
+    char *json, *buf, keys[48];
+    tp__filter *f;
+    termpaper_route_t route = TERMPAPER_ROUTE_PAGE;
+    if (!seq || !tp__is_decimal(seq) || !t || strlen(t) != 1 || !(at = strchr(kinds, t[0])) || !payload) return;
+    json = (char *)malloc(strlen(payload) / 4 * 3 + 4);
+    if (!json) return;
+    json[tp__b64_decode(payload, (unsigned char *)json)] = '\0';
+    r = (struct termpaper_ticket *)calloc(1, sizeof *r);
+    if (r) r->strings = (char *)malloc(strlen(json) + 48);
+    if (!r || !r->strings || tp__ws(json)[0] != '{') { free(json); if (r) free(r->strings); free(r); return; }
+    buf = r->strings;
+    r->ev.seq = (unsigned)strtoul(seq, NULL, 10);
+    r->ev.item = item;
+    r->ev.canvas = kind == 'v';
+    r->ev.kind = 1 << (int)(at - kinds);
+    r->ev.key = tp__input_string(json, "key", &buf, NULL);
+    r->ev.code = tp__input_string(json, "code", &buf, NULL);
+    r->ev.typed = tp__input_string(json, "typed", &buf, &r->ev.typed_len);
+    r->ev.type = tp__input_string(json, "type", &buf, NULL);
+    if (t[0] == 'k') r->ev.type = "key";
+    if (t[0] == 'w') r->ev.type = "wheel";
+    r->ev.alt = tp__input_bool(json, "alt");
+    r->ev.ctrl = tp__input_bool(json, "ctrl");
+    r->ev.shift = tp__input_bool(json, "shift");
+    r->ev.meta = tp__input_bool(json, "meta");
+    r->ev.repeat = tp__input_bool(json, "repeat");
+    r->ev.x = tp__input_number(json, "x", 0);
+    r->ev.y = tp__input_number(json, "y", 0);
+    r->ev.button = (int)tp__input_number(json, "button", 0);
+    r->ev.buttons = (int)tp__input_number(json, "buttons", 0);
+    r->ev.texture = (int)tp__input_number(json, "t", -1);
+    r->ev.dx = tp__input_number(json, "dx", 0);
+    r->ev.dy = tp__input_number(json, "dy", 0);
+    r->ev.mode = (int)tp__input_number(json, "mode", 0);
+    free(json);
+    if (tp->n_inputs == tp->cap_inputs) {
+        size_t cap = tp->cap_inputs ? tp->cap_inputs * 2 : 16;
+        struct termpaper_ticket **grown = (struct termpaper_ticket **)realloc(tp->inputs, cap * sizeof *grown);
+        if (!grown) { free(r->strings); free(r); return; }
+        tp->inputs = grown;
+        tp->cap_inputs = cap;
+    }
+    tp->inputs[tp->n_inputs++] = r;
+    r->in_inputs = 1;
+    if ((f = tp__filter_of(tp, kind, item))) {
+        tp->in_filter = r;
+        tp->in_callback++;
+        route = f->cb(tp, &r->ev, f->ctx);
+        tp->in_callback--;
+        tp->in_filter = NULL;
+        if (route != TERMPAPER_ROUTE_CONSOLE && route != TERMPAPER_ROUTE_DROP) route = TERMPAPER_ROUTE_PAGE;
+    }
+    snprintf(keys, sizeof keys, ";n=%u;r=%c", r->ev.seq, "pcd"[route]);
+    tp__message(tp, "ir", keys, "", NULL, 0, NULL, 0);
+    if (route != TERMPAPER_ROUTE_PAGE) tp__input_settle(tp, r, 0, route == TERMPAPER_ROUTE_CONSOLE);
+}
+
+/* ia: the page claimed the event (y), left it (n), or did not answer in time or had gone (t). */
+static void tp__input_answer(termpaper_t *tp, const termpaper_kv_t *kv, int n) {
+    const char *seq = tp__kv(kv, n, "n"), *c = tp__kv(kv, n, "c");
+    unsigned s;
+    if (!seq || !tp__is_decimal(seq) || !c) return;
+    s = (unsigned)strtoul(seq, NULL, 10);
+    for (size_t i = 0; i < tp->n_inputs; i++) {
+        struct termpaper_ticket *r = tp->inputs[i];
+        if (r->ev.seq == s && !r->answered) {
+            int claimed = strcmp(c, "y") == 0;
+            tp__input_settle(tp, r, claimed, !claimed);
+            return;
+        }
+    }
+}
+
+void termpaper_set_input_filter(termpaper_t *tp, termpaper_input_filter_cb cb, void *ctx) {
+    if (!tp) return;
+    tp->scope_filter = cb;
+    tp->scope_filter_ctx = ctx;
+}
+
+int termpaper_on_claimed(termpaper_t *tp, const termpaper_input_t *ev, termpaper_claimed_cb cb, void *ctx) {
+    struct termpaper_ticket *r = tp ? tp->in_filter : NULL;
+    if (!r || !ev || ev != &r->ev || !cb) return -1;
+    r->taken = 1;
+    r->cb = cb;
+    r->ctx = ctx;
+    return 0;
+}
+
+termpaper_ticket_t *termpaper_input_take(termpaper_t *tp, const termpaper_input_t *ev) {
+    struct termpaper_ticket *r = tp ? tp->in_filter : NULL;
+    if (!r || !ev || ev != &r->ev || r->in_tickets) return NULL;
+    if (tp->n_tickets == tp->cap_tickets) {
+        size_t cap = tp->cap_tickets ? tp->cap_tickets * 2 : 8;
+        struct termpaper_ticket **grown = (struct termpaper_ticket **)realloc(tp->tickets, cap * sizeof *grown);
+        if (!grown) return NULL;
+        tp->tickets = grown;
+        tp->cap_tickets = cap;
+    }
+    tp->tickets[tp->n_tickets++] = r;
+    r->in_tickets = 1;
+    r->taken = 2;
+    return r;
+}
+
+int termpaper_input_claimed(termpaper_t *tp, termpaper_ticket_t *t, int timeout_ms) {
+    double deadline;
+    if (!tp || !t) return -1;
+    if (tp->in_callback) return -2;  /* it would wait on the poll that called it */
+    deadline = tp__now_ms() + (timeout_ms > 0 ? timeout_ms : 0);
+    for (;;) {
+        if (t->answered) return t->claimed ? 1 : 0;
+        if (tp->closed) return -1;
+        termpaper_poll(tp);
+        if (t->answered) return t->claimed ? 1 : 0;
+        if (tp__now_ms() >= deadline) return -1;
+        tp__sleep_ms(1);
+    }
+}
+
+const termpaper_input_t *termpaper_ticket_event(const termpaper_ticket_t *t) {
+    return t ? &t->ev : NULL;
+}
+
+void termpaper_ticket_free(termpaper_t *tp, termpaper_ticket_t *t) {
+    if (!tp || !t || !t->in_tickets) return;
+    for (size_t i = 0; i < tp->n_tickets; i++) {
+        if (tp->tickets[i] != t) continue;
+        tp->tickets[i] = tp->tickets[--tp->n_tickets];
+        break;
+    }
+    t->in_tickets = 0;
+    tp__input_free(t);  /* still queued: freed once settled */
+}
+
+void termpaper_input_type(termpaper_t *tp, const termpaper_input_t *ev) {
+    if (!tp || !ev || ev->kind != TERMPAPER_INPUT_KEY || !tp->input_cb) return;
+    for (size_t i = 0; i < ev->typed_len; i++) tp->input_cb(ev->typed[i], tp->input_ctx);
+}
+
 static void tp__heartbeat_reply(termpaper_t *tp, const termpaper_kv_t *kv, int n) {
     const char *f, *cs;
     int in_step = 0, allowed;
@@ -1614,9 +2031,12 @@ static void tp__handle(termpaper_t *tp, char *body) {
         char kind = 'i';
         item = tp__kv(kv, n, "i");
         if (!item) { item = tp__kv(kv, n, "v"); kind = 'v'; }
+        if (strcmp(cmd, "ia") == 0) { tp__input_answer(tp, kv, n); return; }
         if (!item || !tp__is_decimal(item)) return;
         index = (unsigned)strtoul(item, NULL, 10);
-        if (strcmp(cmd, "x") == 0 && payload) {
+        if (strcmp(cmd, "ie") == 0) {
+            tp__input_event(tp, kv, n, payload, kind, index);
+        } else if (strcmp(cmd, "x") == 0 && payload) {
             char *json = (char *)malloc(strlen(payload) / 4 * 3 + 4);
             const char *ns, *ds;
             size_t nl, dl;
@@ -2027,6 +2447,7 @@ static void tp__rebuild(termpaper_t *tp) {
     tp->k[0] = '\0';
     tp__set_end_frame(tp, NULL);
     tp__unhold(tp);
+    tp__input_settle_all(tp);  /* the old scope's events get no answer now */
     tp__fresh_key(tp->key);
     tp__open_scope(tp);
     tp__hold(tp);
@@ -2120,10 +2541,17 @@ static const char *tp__lifetime_key(const char *lifetime) {
 }
 
 int termpaper_content(termpaper_t *tp, unsigned i, const char *html, int rows, const char *lifetime) {
-    char keys[64], routing[24], id[32];
-    const char *l = tp__lifetime_key(lifetime);
-    if (!tp || !html || rows < 1 || rows > 65535 || !l) return -1;
-    snprintf(keys, sizeof keys, ";i=%u;h=%d%s", i, rows, l);
+    termpaper_page_options_t o;
+    memset(&o, 0, sizeof o);
+    o.lifetime = lifetime;
+    return termpaper_content_with(tp, i, html, rows, &o);
+}
+
+int termpaper_content_with(termpaper_t *tp, unsigned i, const char *html, int rows, const termpaper_page_options_t *o) {
+    char keys[96], input[32], routing[24], id[32];
+    const char *l = tp__lifetime_key(o ? o->lifetime : NULL);
+    if (!tp || !html || rows < 1 || rows > 65535 || !l || tp__input_keys(tp, 'i', i, o, input, sizeof input) < 0) return -1;
+    snprintf(keys, sizeof keys, ";i=%u;h=%d%s%s", i, rows, l, input);
     snprintf(routing, sizeof routing, ";i=%u", i);
     snprintf(id, sizeof id, "c:%u", i);
     tp__message(tp, "c", keys, routing, (const unsigned char *)html, strlen(html), id, rows);  /* and its rows */
@@ -2226,18 +2654,26 @@ static void tp__append_keys(char *buf, size_t cap, const char *keys) {
 }
 
 void termpaper_canvas_lifetime(termpaper_t *tp, int v, const char *html, int w, int h, const char *lifetime) {
-    char keys[64] = "", routing[24] = "", id[32];
-    const char *l = tp__lifetime_key(lifetime);
+    termpaper_page_options_t o;
+    memset(&o, 0, sizeof o);
+    o.lifetime = lifetime;
+    termpaper_canvas_with(tp, v, html, w, h, &o);
+}
+
+int termpaper_canvas_with(termpaper_t *tp, int v, const char *html, int w, int h, const termpaper_page_options_t *o) {
+    char keys[96] = "", input[32], routing[24] = "", id[32];
+    const char *l = tp__lifetime_key(o ? o->lifetime : NULL);
     size_t len;
-    if (!tp || !html || v < 0 || v > 65535 || !l) return;
+    if (!tp || !html || v < 0 || v > 65535 || !l || tp__input_keys(tp, 'v', (unsigned)v, o, input, sizeof input) < 0) return -1;
     tp__append(keys, sizeof keys, ";v=%d", v);
     if (w > 0) tp__append(keys, sizeof keys, ";w=%d", w);
     if (h > 0) tp__append(keys, sizeof keys, ";h=%d", h);
     len = strlen(keys);
-    snprintf(keys + len, sizeof keys - len, "%s", l);
+    snprintf(keys + len, sizeof keys - len, "%s%s", l, input);
     tp__append(routing, sizeof routing, ";v=%d", v);
     snprintf(id, sizeof id, "cv:%d", v);
     tp__message(tp, "cv", keys, routing, (const unsigned char *)html, strlen(html), id, 0);
+    return tp->available ? 0 : -1;
 }
 
 void termpaper_canvas(termpaper_t *tp, int v, const char *html, int w, int h) {
@@ -2438,6 +2874,7 @@ void termpaper_close(termpaper_t *tp) {
     tp__set_end_frame(tp, NULL);
     tp__set_scoped(tp, 0);
     tp__unhold(tp);
+    tp__input_settle_all(tp);
     if (tp == tp__owner) {
 #if TP_WINDOWS
         SetConsoleCtrlHandler(tp__on_console_ctrl, FALSE);
@@ -2464,6 +2901,11 @@ void termpaper_close(termpaper_t *tp) {
     free(tp->cache);
     free(tp->sent);
     free(tp->scanner.frame);
+    while (tp->n_inputs) { tp->inputs[--tp->n_inputs]->in_inputs = 0; tp__input_free(tp->inputs[tp->n_inputs]); }
+    while (tp->n_tickets) { tp->tickets[--tp->n_tickets]->in_tickets = 0; tp__input_free(tp->tickets[tp->n_tickets]); }
+    free(tp->inputs);
+    free(tp->tickets);
+    free(tp->filters);
     tp__parts_clear(&tp->parts);
     free(tp->reply);
     free(tp);

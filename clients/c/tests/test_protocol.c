@@ -1089,6 +1089,208 @@ static void on_typed(char c, void *ctx) {
     if (n_typed + 1 < sizeof typed) { typed[n_typed++] = c; typed[n_typed] = '\0'; }
 }
 
+/* ---- input to pages (RFC 7.4) ------------------------------------------------------- */
+
+typedef struct { unsigned n; const char *kind, *item, *json; } ie_arg;
+/* The terminal offers an event (ie) to item `item` of scope 1. */
+static void deliver_ie(termpaper_t *tp, const void *arg) {
+    const ie_arg *a = (const ie_arg *)arg;
+    char *b64 = tp__b64_encode((const unsigned char *)a->json, strlen(a->json));
+    char body[600];
+    snprintf(body, sizeof body, "ie;k=1;%s;n=%u;t=%s:%s", a->item, a->n, a->kind, b64 ? b64 : "");
+    free(b64);
+    tp__handle(tp, body);
+}
+static void deliver_ia(termpaper_t *tp, unsigned n, const char *c) {
+    char body[64];
+    snprintf(body, sizeof body, "ia;k=1;n=%u;c=%s", n, c);
+    tp__handle(tp, body);
+}
+
+typedef struct { int i; const termpaper_page_options_t *o; } page_arg;
+static void make_content(termpaper_t *tp, const void *arg) {
+    const page_arg *a = (const page_arg *)arg;
+    termpaper_content_with(tp, (unsigned)a->i, "<p>", 1, a->o);
+}
+static void make_canvas(termpaper_t *tp, const void *arg) {
+    const page_arg *a = (const page_arg *)arg;
+    termpaper_canvas_with(tp, a->i, "<p>", 8, 8, a->o);
+}
+
+static termpaper_route_t route_page(termpaper_t *tp, const termpaper_input_t *ev, void *ctx) {
+    (void)tp; (void)ev; (void)ctx;
+    return TERMPAPER_ROUTE_PAGE;
+}
+static termpaper_route_t route_ctrl_to_console(termpaper_t *tp, const termpaper_input_t *ev, void *ctx) {
+    (void)tp; (void)ctx;
+    if (ev->kind == TERMPAPER_INPUT_KEY && ev->ctrl) return TERMPAPER_ROUTE_CONSOLE;
+    if (ev->kind == TERMPAPER_INPUT_KEY && !strcmp(ev->key, "x")) return TERMPAPER_ROUTE_DROP;
+    return TERMPAPER_ROUTE_PAGE;
+}
+
+/* The page keys: only what differs from the defaults; a bad focus or accepts sends nothing. */
+static void test_page_input_keys(void) {
+    termpaper_t *tp = interactive_scope();
+    char out[512];
+    termpaper_page_options_t modal, some, none, bad;
+    page_arg a;
+    memset(&modal, 0, sizeof modal);
+    modal.focus = TERMPAPER_FOCUS_MODAL;
+    memset(&some, 0, sizeof some);
+    some.accepts = TERMPAPER_INPUT_KEY | TERMPAPER_INPUT_BUTTON;
+    some.filter = route_page;
+    memset(&none, 0, sizeof none);
+    none.accepts = TERMPAPER_INPUT_NONE;
+    none.lifetime = "r";
+    memset(&bad, 0, sizeof bad);
+    bad.accepts = 99;
+    a.i = 1; a.o = NULL;
+    capture(tp, make_content, &a, out, sizeof out);
+    CHECK(!strcmp(out, "c;k=1;i=1;h=1:PHA+"), "default page keys: %s", out);
+    a.o = &modal;
+    capture(tp, make_content, &a, out, sizeof out);
+    CHECK(!strcmp(out, "c;k=1;i=1;h=1;fo=m:PHA+"), "modal: %s", out);
+    a.i = 2; a.o = &some;
+    capture(tp, make_content, &a, out, sizeof out);
+    CHECK(!strcmp(out, "c;k=1;i=2;h=1;ac=kb;rf:PHA+"), "kinds and a filter: %s", out);
+    a.i = 3; a.o = &none;
+    capture(tp, make_canvas, &a, out, sizeof out);
+    CHECK(!strcmp(out, "cv;k=1;v=3;w=8;h=8;l=r;ac=0:PHA+"), "a canvas accepting nothing: %s", out);
+    a.o = &bad;
+    capture(tp, make_canvas, &a, out, sizeof out);
+    CHECK(out[0] == '\0', "a bad accepts sent \"%s\"", out);
+    CHECK(termpaper_content_with(tp, 4, "<p>", 1, &bad) == -1, "a bad accepts is refused");
+    /* The scope's filter, for pages made from now on. */
+    termpaper_set_input_filter(tp, route_page, NULL);
+    a.i = 5; a.o = NULL;
+    capture(tp, make_content, &a, out, sizeof out);
+    CHECK(!strcmp(out, "c;k=1;i=5;h=1;rf:PHA+"), "the scope's filter: %s", out);
+    termpaper_close(tp);
+}
+
+/* The filter routes each event (ir); a key the page leaves, or routed to the console, is typed in order. */
+static void test_input_routes(void) {
+    termpaper_t *tp = interactive_scope();
+    termpaper_page_options_t o;
+    char out[512];
+    ie_arg e1 = { 1, "k", "i=1", "{\"key\":\"a\",\"typed\":\"a\"}" };
+    ie_arg e2 = { 2, "k", "i=1", "{\"key\":\"c\",\"ctrl\":true,\"typed\":\"\\u0003\"}" };
+    ie_arg e3 = { 3, "k", "i=1", "{\"key\":\"x\",\"typed\":\"x\"}" };
+    ie_arg e4 = { 4, "k", "i=1", "{\"key\":\"b\",\"typed\":\"b\"}" };
+    memset(&o, 0, sizeof o);
+    o.filter = route_ctrl_to_console;
+    termpaper_content_with(tp, 1, "<p>", 1, &o);
+    n_typed = 0;
+    typed[0] = '\0';
+    termpaper_on_input(tp, on_typed, NULL);
+    capture(tp, deliver_ie, &e1, out, sizeof out);
+    CHECK(!strcmp(out, "ir;k=1;n=1;r=p"), "routed to the page: %s", out);
+    capture(tp, deliver_ie, &e2, out, sizeof out);
+    CHECK(!strcmp(out, "ir;k=1;n=2;r=c"), "routed to the console: %s", out);
+    capture(tp, deliver_ie, &e3, out, sizeof out);
+    CHECK(!strcmp(out, "ir;k=1;n=3;r=d"), "dropped: %s", out);
+    CHECK(n_typed == 0, "Ctrl+C typed before the key the page still has (%lu)", (unsigned long)n_typed);
+    deliver_ia(tp, 1, "n");
+    CHECK(!strcmp(typed, "a\x03"), "typed after the answer: \"%s\"", typed);
+    capture(tp, deliver_ie, &e4, out, sizeof out);
+    deliver_ia(tp, 4, "y");
+    CHECK(!strcmp(typed, "a\x03"), "a claimed key was typed: \"%s\"", typed);
+    termpaper_on_input(tp, NULL, NULL);
+    termpaper_close(tp);
+}
+
+static int claimed_seen[4], n_claimed_seen = 0;
+static void on_claimed_cb(termpaper_t *tp, const termpaper_input_t *ev, int claimed, void *ctx) {
+    (void)ctx;
+    if (n_claimed_seen < 4) claimed_seen[n_claimed_seen++] = claimed;
+    if (!claimed) termpaper_input_type(tp, ev);  /* taken, so typing is ours */
+}
+static termpaper_route_t route_with_callback(termpaper_t *tp, const termpaper_input_t *ev, void *ctx) {
+    (void)ctx;
+    CHECK(termpaper_on_claimed(tp, ev, on_claimed_cb, NULL) == 0, "on_claimed in the filter");
+    return TERMPAPER_ROUTE_PAGE;
+}
+
+static void test_input_on_claimed(void) {
+    termpaper_t *tp = interactive_scope();
+    termpaper_page_options_t o;
+    char out[512];
+    ie_arg up = { 1, "k", "i=1", "{\"key\":\"ArrowUp\",\"typed\":\"\\u001b[A\"}" };
+    ie_arg a = { 2, "k", "i=1", "{\"key\":\"a\",\"typed\":\"a\"}" };
+    memset(&o, 0, sizeof o);
+    o.filter = route_with_callback;
+    termpaper_content_with(tp, 1, "<p>", 1, &o);
+    n_typed = 0;
+    typed[0] = '\0';
+    n_claimed_seen = 0;
+    termpaper_on_input(tp, on_typed, NULL);
+    capture(tp, deliver_ie, &up, out, sizeof out);
+    capture(tp, deliver_ie, &a, out, sizeof out);
+    deliver_ia(tp, 1, "n");
+    deliver_ia(tp, 2, "y");
+    CHECK(n_claimed_seen == 2 && claimed_seen[0] == 0 && claimed_seen[1] == 1, "callbacks %d", n_claimed_seen);
+    CHECK(!strcmp(typed, "\x1b[A"), "typed by the callback: \"%s\"", typed);
+    CHECK(termpaper_on_claimed(tp, NULL, on_claimed_cb, NULL) == -1, "on_claimed outside the filter");
+    termpaper_on_input(tp, NULL, NULL);
+    termpaper_close(tp);
+}
+
+static termpaper_ticket_t *taken_ticket = NULL;
+static int claimed_in_filter = 99;
+static termpaper_route_t route_take(termpaper_t *tp, const termpaper_input_t *ev, void *ctx) {
+    (void)ctx;
+    taken_ticket = termpaper_input_take(tp, ev);
+    claimed_in_filter = termpaper_input_claimed(tp, taken_ticket, 0);
+    return TERMPAPER_ROUTE_PAGE;
+}
+
+static void test_input_tickets(void) {
+    termpaper_t *tp = interactive_scope();
+    termpaper_page_options_t o;
+    char out[512];
+    ie_arg press = { 1, "b", "v=2", "{\"type\":\"down\",\"x\":13.5,\"y\":25,\"button\":0,\"buttons\":1,\"t\":7,\"shift\":false}" };
+    ie_arg key = { 2, "k", "v=2", "{\"key\":\"\\u00e9\",\"code\":\"KeyE\",\"typed\":\"\\u00e9\"}" };
+    const termpaper_input_t *ev;
+    memset(&o, 0, sizeof o);
+    o.filter = route_take;
+    termpaper_canvas_with(tp, 2, "<p>", 8, 8, &o);
+    capture(tp, deliver_ie, &press, out, sizeof out);
+    CHECK(taken_ticket != NULL, "no ticket");
+    CHECK(claimed_in_filter == -2, "a wait inside the filter: %d", claimed_in_filter);
+    ev = termpaper_ticket_event(taken_ticket);
+    CHECK(ev && ev->canvas && ev->item == 2 && ev->kind == TERMPAPER_INPUT_BUTTON && !strcmp(ev->type, "down")
+          && ev->x == 13.5 && ev->y == 25 && ev->buttons == 1 && ev->texture == 7, "the press as taken");
+    CHECK(termpaper_input_claimed(tp, taken_ticket, 0) == -1, "answered too soon");
+    deliver_ia(tp, 1, "y");
+    CHECK(termpaper_input_claimed(tp, taken_ticket, 0) == 1, "the answer");
+    termpaper_ticket_free(tp, taken_ticket);
+    /* A key's text decoded from JSON, as UTF-8. */
+    capture(tp, deliver_ie, &key, out, sizeof out);
+    ev = termpaper_ticket_event(taken_ticket);
+    CHECK(ev && !strcmp(ev->key, "\xc3\xa9") && ev->typed_len == 2 && ev->texture == -1, "the key as taken: \"%s\"", ev ? ev->key : "");
+    /* Unanswered at close: settled, and freed with the client. */
+    termpaper_close(tp);
+}
+
+static void test_input_settled_by_a_rebuild(void) {
+    termpaper_t *tp = interactive_scope();
+    termpaper_page_options_t o;
+    char out[512];
+    ie_arg a = { 1, "k", "i=1", "{\"key\":\"a\",\"typed\":\"a\"}" };
+    memset(&o, 0, sizeof o);
+    o.filter = route_page;
+    termpaper_content_with(tp, 1, "<p>", 1, &o);
+    n_typed = 0;
+    typed[0] = '\0';
+    termpaper_on_input(tp, on_typed, NULL);
+    capture(tp, deliver_ie, &a, out, sizeof out);
+    CHECK(n_typed == 0, "typed before an answer");
+    tp__input_settle_all(tp);
+    CHECK(!strcmp(typed, "a"), "a key still waiting is typed when its scope ends: \"%s\"", typed);
+    termpaper_on_input(tp, NULL, NULL);
+    termpaper_close(tp);
+}
+
 /* A message's keys are never cut, however long (they were copied into a char[192], and ";z" strcat'd
    after them). */
 static void send_long_keys(termpaper_t *tp, const void *arg) {
@@ -1633,6 +1835,11 @@ int main(void) {
     test_multipart_vectors();
     test_x_in_parts();
     test_input_fuzz();
+    test_page_input_keys();
+    test_input_routes();
+    test_input_on_claimed();
+    test_input_tickets();
+    test_input_settled_by_a_rebuild();
 #ifdef _WIN32
     test_input_keeps_raw_mode();
     test_exit_gives_console_back();
