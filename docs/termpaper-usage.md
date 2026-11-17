@@ -146,7 +146,7 @@ Programs can show HTML content inline using the Termpaper protocol (OSC 1338; se
 
 Programs can also draw pictures into the text itself (canvas address mode): characters they print show pieces of an image, a video or a custom font, and keep them as the text scrolls. A background image no longer switches Termpaper away from its GPU renderer.
 
-**Interactive pictures.** Some program pictures take the mouse and keyboard: click one to use it, and press **Escape** to give the keyboard back to the shell. Hold **Shift** and drag to select the text under a picture instead.
+**Interactive pictures.** Some program pictures take the mouse and keyboard. Most need no click (first focus, the default): a picture is offered the mouse and the wheel over it, and what you type while it is the picture under the mouse (or, with the mouse elsewhere, the newest one on screen that wants keys). It keeps only what it uses; every other key goes to the program as typed, and the wheel scrolls the pane where the picture does not use it. A faint dotted outline shows which picture is offered your keys. Others work as pictures always did (modal focus): click one to use it, and press **Escape** to give the keyboard back to the shell (a picture may keep Escape for itself, as an editor does: then **Alt+Down**, or a click outside it). Clicking a first-focus picture with nothing to use the click on gives it the keyboard the same way. Hold **Shift** and drag to select the text under a picture instead. Pictures shown by output alone (a file shown with `cat`) are always modal: they never see what you type without a click.
 
 **Sound.** Pages from programs are silent until you allow them, one by one: a page that tries to play sound shows a 🔊 icon at its right edge; click the icon to let that page play. **Mute Window Audio** in the pane menu silences the whole window, and new windows start muted while **Mute at window start** is on in Settings (the default). A muted window shows no 🔊 icons: unmute it to see them and allow a page.
 
@@ -414,7 +414,7 @@ When the new-tab dropdown is open, arrow keys work **without** Alt:
 
 ### Iframe Focused
 
-When an iframe has focus, navigation keys are forwarded to the parent window.
+When an iframe has the keyboard (a picture with modal focus, clicked or reached with Alt+Up), navigation keys are forwarded to the parent window. A first-focus picture never has the keyboard: these keys are always the terminal's own while you type over it.
 
 | Shortcut | Action |
 |----------|--------|

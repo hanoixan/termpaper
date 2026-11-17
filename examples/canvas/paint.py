@@ -12,7 +12,7 @@ ROWS, COLS = 10, 60
 PAGE = page("""
   g.fillStyle = '#101820'; g.fillRect(0, 0, c.width, c.height);
   g.fillStyle = '#89b4fa'; g.font = '18px sans-serif';
-  g.fillText('Draw here. Click, then type. Escape gives the keyboard back.', 12, 26);
+  g.fillText('Draw here, and type: no click needed. Ctrl+C ends it.', 12, 26);
   termpaper.invalidate();
   let down = false, last = null, typed = '';
   const line = (e) => {
@@ -29,19 +29,25 @@ PAGE = page("""
     g.fillRect(c.width - 30, 40, 20, 20);
     termpaper.invalidate();
   });
-  addEventListener('keydown', (e) => {
-    if (e.key.length !== 1) return;
-    typed = (typed + e.key).slice(-50);
+  // First focus (RFC 7.4): the page is offered the pointer, the wheel and the keys, no click needed. It
+  // claims every pointer event and wheel turn (its listeners above then hear them), and printable keys;
+  // other keys (Ctrl+C among them) go to the program as typed.
+  termpaper.onPointer(() => true);
+  termpaper.onWheel(() => true);
+  termpaper.onKey((k) => {
+    if (k.key.length !== 1 || k.ctrl || k.alt || k.meta) return false;
+    typed = (typed + k.key).slice(-50);
     g.fillStyle = '#101820'; g.fillRect(0, c.height - 40, c.width, 40);
     g.fillStyle = '#cdd6f4'; g.fillText('Typed: ' + typed, 12, c.height - 14);
     termpaper.invalidate();
+    return true;
   });
 """)
 
 tp = start()
 print("EXPECT: a dark area with a line of blue instructions. Drag in it: a yellow line follows the mouse.")
-print("Click it, then type (with an IME too, if you have one): the letters appear at its bottom, and a thin outline shows the page has the keyboard.")
-print("Escape gives the keyboard back to the shell. Shift-drag over the area selects the dots under it (text), not the picture.")
+print("Type, with no click: the letters appear at its bottom, and a faint dotted outline shows the page is offered the keys.")
+print("Ctrl+C ends the script (the page leaves it). Shift-drag over the area selects the dots under it (text), not the picture.")
 print("Wheel over it: a green (up) or red (down) square at its right.")
 print("With --mouse, mouse reporting is on: presses on the picture still draw (they go to the page, no report printed),")
 print("while presses on the plain cells around it print 'program got mouse press at row,col' (they go to this program). Shift-drag still selects.")

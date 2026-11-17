@@ -15,11 +15,13 @@ html = """
         out.textContent = 'echo #' + count + ': ' + JSON.stringify(data);
     });
 
-    document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') return;
-        e.preventDefault();
-        out.textContent = 'sent key: ' + e.key;
-        termpaper.send('key', { key: e.key });
+    // First focus (RFC 7.4): keys come without a click. Every key is claimed but Ctrl+C, which goes to
+    // the program as typed, and ends it.
+    termpaper.onKey(function(k) {
+        if (k.ctrl && k.key === 'c') return false;
+        out.textContent = 'sent key: ' + k.key;
+        termpaper.send('key', { key: k.key });
+        return true;
     });
 
     termpaper.send('ready', {});

@@ -72,6 +72,9 @@
     else start = d;
   });
   window.addEventListener('pointerdown', (e) => { if (e.button === 0 && !CONFIG.probe) toggle(); });
+  // First focus (RFC 7.4): presses on the picture are claimed (the listener above hears them), so a click plays
+  // or pauses at once and the keyboard stays the terminal's: keys go to the program, which reads them itself.
+  termpaper.onPointer(() => true);
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') return;  // the runtime gives the keyboard back to the terminal
     e.preventDefault();

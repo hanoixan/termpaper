@@ -58,6 +58,7 @@ function load(config: { probe: boolean; loop: boolean }) {
     on: (name: string, fn: (data?: any) => void) => { handlers[name] = fn; },
     send: (name: string, data: any) => sent.push([name, JSON.parse(JSON.stringify(data))]),
     blob: () => new Promise<Blob>((resolve) => { giveBlob = resolve; }),
+    onPointer: () => () => {},  // first focus (RFC 7.4): the page claims presses, which its listener hears
     canvas: Promise.resolve(canvas),
   };
   const win = Object.assign(new EventTarget(), { CONFIG: config });

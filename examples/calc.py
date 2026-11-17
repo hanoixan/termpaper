@@ -6,8 +6,9 @@ Usage:
     python calc.py [-l <lines>]
 
 Displays a stylized scientific calculator inline in the terminal.
-Click buttons or type on the keyboard. When = is pressed, the
-expression and answer are printed to stdout.
+Click buttons or type on the keyboard, with no click first: the page has
+first focus (RFC 7.4) and keeps the calculator's keys; Ctrl+C ends it.
+When = is pressed, the expression and answer are printed to stdout.
 
 Options:
     -l, --lines <count>   Number of terminal lines to occupy (default: 10)
@@ -322,24 +323,28 @@ def main():
             updateDisplay();
         }
 
-        document.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape') return; /* let termpaper handle it */
+        /* The calculator's own keys, or null: every other key is left to the terminal. */
+        function token(k) {
+            if (/^[0-9]$/.test(k)) return k;
+            var keys = { '.': '.', '+': '+', '-': '-', '*': '×', '/': '÷', '^': '^', '(': '(', ')': ')',
+                         'Enter': '=', '=': '=', 'Backspace': '⌫', 'Delete': 'AC' };
+            return keys.hasOwnProperty(k) ? keys[k] : null;
+        }
 
-            e.preventDefault();
-            var k = e.key;
+        /* First focus (RFC 7.4): the keys are offered without a click. The calculator claims its own
+           keys; the rest (Ctrl+C among them) go to the program as typed. */
+        termpaper.onKey(function(k) {
+            var t = k.ctrl || k.alt || k.meta ? null : token(k.key);
+            if (t === null) return false;
+            press(t);
+            return true;
+        });
 
-            if (/^[0-9]$/.test(k))                   press(k);
-            else if (k === '.')                        press('.');
-            else if (k === '+')                        press('+');
-            else if (k === '-')                        press('-');
-            else if (k === '*')                        press('×');
-            else if (k === '/')                        press('÷');
-            else if (k === '^')                        press('^');
-            else if (k === '(')                        press('(');
-            else if (k === ')')                        press(')');
-            else if (k === 'Enter' || k === '=')       press('=');
-            else if (k === 'Backspace')                press('⌫');
-            else if (k === 'Delete')                   press('AC');
+        /* Presses over a button are claimed, so its onclick runs on the first click, and the terminal
+           keeps the keyboard; elsewhere they are left. */
+        termpaper.onPointer(function(p) {
+            var el = document.elementFromPoint(p.x, p.y);
+            return !!(el && el.closest('button'));
         });
     </script>
     """

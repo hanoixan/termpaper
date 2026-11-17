@@ -1855,7 +1855,9 @@ HTML = """
     var fileDialogEl = document.getElementById('filedialog');
     var confirmBarEl = document.getElementById('confirmbar');
 
-    termpaper.trapEscape(false);
+    // Modal focus (RFC 7.4): click to type into the editor; Escape is the editor's own key, so it does
+    // not give the keyboard back (Alt+Down, or a click elsewhere, does).
+    termpaper.releaseOnEscape(false);
 
     function escapeHtml(s) {
         return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -2503,7 +2505,7 @@ def main():
     tp = Termpaper()
     editor = Editor(filename=args.filename, visible_rows=args.lines)
 
-    tp.content(0, HTML, rows=args.lines, lifetime="r")
+    tp.content(0, HTML, rows=args.lines, lifetime="r", focus="modal")
 
     def send_view():
         try:

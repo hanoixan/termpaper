@@ -662,12 +662,18 @@ def main():
         }
 
         /* ── Input ── */
-        document.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape') return;
-            e.preventDefault();
+        var DIRS = { w: 'w', a: 'a', s: 's', d: 'd', arrowup: 'w', arrowleft: 'a', arrowdown: 's', arrowright: 'd' };
 
-            var k = e.key.toLowerCase();
+        /* First focus (RFC 7.4): the game's keys come without a click, and are claimed; the rest (Ctrl+C
+           among them) go to the program as typed. */
+        termpaper.onKey(function(e) {
+            var k = e.ctrl || e.alt || e.meta ? null : DIRS[e.key.toLowerCase()];
+            if (!k) return false;
+            steer(k);
+            return true;
+        });
 
+        function steer(k) {
             if (gameState === 'ready' || gameState === 'gameover') {
                 if (k === 'w' || k === 'a' || k === 's' || k === 'd') {
                     if (gameState === 'gameover') {
@@ -682,7 +688,7 @@ def main():
             else if (k === 's') { pacman.nextDx = 0; pacman.nextDy = 1; }
             else if (k === 'a') { pacman.nextDx = -1; pacman.nextDy = 0; }
             else if (k === 'd') { pacman.nextDx = 1; pacman.nextDy = 0; }
-        });
+        }
 
         /* ── Start ── */
         initGame();

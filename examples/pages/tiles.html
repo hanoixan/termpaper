@@ -75,6 +75,9 @@
     if (col < 0 || col > 15 || row < 0 || row > 11 || k > 94) return;
     termpaper.send('look', { ch: String.fromCharCode(32 + k), dim: row >= 6 });
   });
+  // First focus (RFC 7.4): presses on a tile are claimed (the listener above hears them), so a click looks at
+  // once and the keyboard stays the terminal's: keys go to the program, which reads them itself.
+  termpaper.onPointer(() => true);
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') return;  // the runtime gives the keyboard back to the terminal
     e.preventDefault();
