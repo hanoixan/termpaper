@@ -24,7 +24,7 @@ import { windowGuard } from './scenes/window-guard';
 import { noBrowserSurface } from './scenes/surface';
 import { bigPaste, vimAfterPaste } from './scenes/paste';
 import { catUnterminated, dividerDuringOutput, manyTabs, minimizedBuild, paneLifecycleHeap, shorterThenType, typingDuringFlood, windowShrinkThenType } from './scenes/output';
-import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop } from './scenes/content';
+import { canvasDrop, clickCalc, clickEdit, clickPaint, fileDrop, firstFocus } from './scenes/content';
 import { closeNonLastWindow, rendererCrash, restoreMissingShell } from './scenes/windows';
 import { consentCarried, consentHeldCarried, tabOntoOverlap, tabOntoWindow, tearOff3Pane, tearOffDuringOutput } from './scenes/tabs';
 import { uiSnapshots } from './scenes/snapshots';
@@ -86,6 +86,7 @@ const APP_SCENES: AppScene[] = [
   { name: 'clickCalc', run: clickCalc, timeoutMs: 60000 },
   { name: 'clickEdit', run: clickEdit, timeoutMs: 60000 },
   { name: 'clickPaint', run: clickPaint, timeoutMs: 60000 },
+  { name: 'firstFocus', run: firstFocus, timeoutMs: 90000 },
   { name: 'fileDrop', run: fileDrop, timeoutMs: 300000 },
   { name: 'canvasDrop', run: canvasDrop, timeoutMs: 60000 },
   { name: 'manyTabs', run: manyTabs, timeoutMs: 180000 },

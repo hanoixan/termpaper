@@ -165,6 +165,14 @@ export class Input {
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1 }, this.label);
   }
 
+  /** A wheel turn of `deltaY` pixels (positive: down) at `target`, with the mouse moved there first. */
+  async wheel(target: Target, deltaY: number): Promise<void> {
+    const p = await this.point(target);
+    await this.mouseReady();
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, button: 'none', buttons: 0, clickCount: 0 }, this.label);
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, button: 'none', buttons: 0, deltaX: 0, deltaY }, this.label);
+  }
+
   /** Files dragged from outside and dropped at `target`, at the renderer (Input.dispatchDragEvent). */
   async dropFiles(target: Target, paths: string[]): Promise<void> {
     const p = await this.point(target);

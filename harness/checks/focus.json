@@ -1,0 +1,122 @@
+{
+  "name": "focus",
+  "title": "Pages' focus: first focus and modal",
+  "description": "Input to pages (RFC 7.4; reference/designs/focus-model.md). harness/checks/assets/focus_pages.py shows a first-focus page (it keeps the key x, claims presses on its button and wheel turns down), a modal page, and a first-focus canvas page, and prints what reaches it. The automatic steps type, click and turn the wheel over them through the pane's own input, with no window focused (run with -AutoOnly); the manual step does the same with the real mouse and keyboard.",
+  "steps": [
+    {
+      "id": "start",
+      "title": "The pages are shown",
+      "text": "Content is allowed without asking; the default shell runs the program, which shows its three pages.",
+      "kind": "auto",
+      "run": [
+        { "method": "harness.waitReady", "params": { "window": "main" } },
+        { "method": "settings.set", "params": { "key": "alwaysAllowContent", "value": true }, "expect": "true" },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "ui.click", "params": { "selector": ".launch-shells .launch-default" } },
+        { "method": "pane.waitFor", "params": { "pattern": "\\S", "timeoutMs": 20000 } },
+        { "method": "app.which", "params": { "program": "py" }, "platforms": ["windows"], "require": true },
+        { "method": "app.which", "params": { "program": "python3" }, "platforms": ["linux", "wsl", "macos"], "require": true },
+        { "method": "harness.wait", "params": { "ms": 1500 } },
+        { "method": "pane.run", "params": { "command": "py \"{{checks}}\\assets\\focus_pages.py\"" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "python3 \"{{checks}}/assets/focus_pages.py\"" }, "platforms": ["linux", "wsl", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^focus-pages ready", "timeoutMs": 30000 } },
+        { "method": "harness.wait", "params": { "ms": 2000 } },
+        { "method": "pane.input", "expect": "\"contents\":\\[\\{\"keyPage\":true,\"live\":true,\"shield\":true\\},\\{\"keyPage\":false,\"live\":true,\"shield\":true\\}\\]" }
+      ],
+      "shots": ["main"],
+      "verify": "Three pages under the filler lines: a dark blue button (first focus) with a faint dotted outline, a dark red button (modal), and a green canvas strip."
+    },
+    {
+      "id": "keys",
+      "title": "Typing over a first-focus page",
+      "text": "x goes to the first page, which keeps it; y is left, and reaches the program as typed. No click first.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.key", "params": { "key": "x", "code": "KeyX" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^heard key x", "timeoutMs": 10000 } },
+        { "method": "pane.key", "params": { "key": "y", "code": "KeyY" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^typed 'y'", "timeoutMs": 10000 } },
+        { "method": "pane.text", "expect": "^(?![\\s\\S]*typed 'x')" }
+      ]
+    },
+    {
+      "id": "first-click",
+      "title": "Clicking a first-focus page",
+      "text": "A press on the first page's button is claimed: the button hears its click, and the page does not take the keyboard, so the next key still reaches the program.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.pointer", "params": { "page": "content", "index": 0, "action": "click" }, "expect": "\"taken\":true" },
+        { "method": "pane.waitFor", "params": { "pattern": "^heard press", "timeoutMs": 10000 } },
+        { "method": "pane.waitFor", "params": { "pattern": "^heard click", "timeoutMs": 10000 } },
+        { "method": "pane.input", "expect": "\"contents\":\\[\\{\"keyPage\":true,\"live\":true,\"shield\":true\\}[\\s\\S]*\"keyboard\":\"(?!content)" },
+        { "method": "pane.key", "params": { "key": "z", "code": "KeyZ" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^typed 'z'", "timeoutMs": 10000 } }
+      ]
+    },
+    {
+      "id": "first-wheel",
+      "title": "The wheel over a first-focus page",
+      "text": "A turn down is claimed: the pane does not scroll. A turn up is left: the pane scrolls back. A key brings it to the bottom again.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.pointer", "params": { "page": "content", "index": 0, "action": "wheel", "deltaY": 120 }, "expect": "\"taken\":true" },
+        { "method": "pane.waitFor", "params": { "pattern": "^heard wheel down", "timeoutMs": 10000 } },
+        { "method": "harness.wait", "params": { "ms": 300 } },
+        { "method": "pane.input", "expect": "\"scrolledBack\":false" },
+        { "method": "pane.pointer", "params": { "page": "content", "index": 0, "action": "wheel", "deltaY": -120 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "pane.input", "expect": "\"scrolledBack\":true" },
+        { "method": "pane.key", "params": { "key": "q", "code": "KeyQ" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^typed 'q'", "timeoutMs": 10000 } },
+        { "method": "harness.wait", "params": { "ms": 300 } },
+        { "method": "pane.input", "expect": "\"scrolledBack\":false" }
+      ]
+    },
+    {
+      "id": "modal",
+      "title": "A modal page: the wheel, then a click",
+      "text": "The wheel over the modal page scrolls the pane, as before. A click gives the page the keyboard and reaches its button.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.pointer", "params": { "page": "content", "index": 1, "action": "wheel", "deltaY": -120 } },
+        { "method": "harness.wait", "params": { "ms": 500 } },
+        { "method": "pane.input", "expect": "\"scrolledBack\":true" },
+        { "method": "pane.key", "params": { "key": "w", "code": "KeyW" } },
+        { "method": "pane.waitFor", "params": { "pattern": "^typed 'w'", "timeoutMs": 10000 } },
+        { "method": "harness.wait", "params": { "ms": 300 } },
+        { "method": "pane.pointer", "params": { "page": "content", "index": 1, "action": "click" }, "expect": "\"taken\":true" },
+        { "method": "pane.waitFor", "params": { "pattern": "^heard modal click", "timeoutMs": 10000 } },
+        { "method": "pane.input", "expect": "\"keyboard\":\"content 1\"" }
+      ],
+      "shots": ["main"],
+      "verify": "The modal page has the keyboard: its outline is the strong one, and the first page's faint one stays."
+    },
+    {
+      "id": "canvas",
+      "title": "Clicking a first-focus canvas page",
+      "text": "A press on the canvas page's interactive cells is offered to it and claimed, at a canvas pixel.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.pointer", "params": { "page": "canvas", "index": 0, "action": "click" }, "expect": "\"taken\":true" },
+        { "method": "pane.waitFor", "params": { "pattern": "^heard canvas press at \\d+,\\d+", "timeoutMs": 10000 } }
+      ]
+    },
+    {
+      "id": "end",
+      "title": "Ctrl+C ends the program",
+      "text": "Ctrl+C is left by the first page and reaches the program as typed; it ends.",
+      "kind": "auto",
+      "run": [
+        { "method": "pane.key", "params": { "key": "c", "code": "KeyC", "ctrl": true } },
+        { "method": "pane.waitFor", "params": { "pattern": "^focus-pages done", "timeoutMs": 15000 } }
+      ]
+    },
+    {
+      "id": "by-hand",
+      "title": "By hand: the same with the real mouse and keyboard",
+      "text": "In the pane run the program again (Windows: py \"<the repository>\\harness\\checks\\assets\\focus_pages.py\"; elsewhere python3 \".../harness/checks/assets/focus_pages.py\"), then, without clicking first: (1) type x and a few other letters: x prints 'heard key x', the others 'typed ...', and the blue page has a faint dotted outline; (2) click the blue button: 'heard press' and 'heard click', and typing still prints 'typed ...' (no Escape needed); (3) turn the wheel down over the blue page: 'heard wheel down', the pane does not scroll; up: the pane scrolls; (4) turn the wheel over the red page: the pane scrolls; click it: it gets the strong outline, and typing prints 'heard modal key ...'; Escape gives the keyboard back, and typing prints 'typed ...' again; (5) click the green strip: 'heard canvas press at ...', and typing still prints 'typed ...'; (6) Ctrl+C ends it. Answer Fail with the number of any step that did not do this.",
+      "kind": "manual",
+      "shots": ["main"]
+    }
+  ]
+}

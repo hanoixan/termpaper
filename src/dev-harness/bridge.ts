@@ -9,8 +9,10 @@
  * edge handles (pane.edgeHandles), its background image to its bottom (pane.backgroundFill), its mini
  * split's drag (pane.miniSplitDrag), the title bar's buttons (titlebar.metrics), and a tab's activity
  * glyph and a pane's change time (pane.glyph), a pane split or closed as the user does (pane.split,
- * pane.close), the shells a tab or window may start (app.shells, as the shell picker lists them), and the
- * window's renderer counted (renderer.health: renderer-health.ts, for the soak test).
+ * pane.close), the shells a tab or window may start (app.shells, as the shell picker lists them), the
+ * window's renderer counted (renderer.health: renderer-health.ts, for the soak test), and input to a pane's
+ * pages (RFC 7.4): a key in its terminal (pane.key), the pointer over a page (pane.pointer: a click is
+ * the user's own press, src/trusted.ts actAsUser), and what came of it (pane.input).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -32,6 +34,7 @@ import { windowContexts } from '../terminal';
 import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
+import { actAsUser } from '../trusted';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -227,6 +230,101 @@ function click(root: ParentNode, selector: string, text: string | undefined) {
   if (!target) throw new Error(`nothing matches ${selector}${text === undefined ? '' : ` with "${text}"`}`);
   target.click();
   return { clicked: (target.textContent ?? '').trim().slice(0, TEXT_LIMIT) };
+}
+
+/**
+ * A key pressed in pane `leaf`'s terminal, as xterm hears one (its keydown on its own textarea), though no
+ * window gets the focus for it: `key` (Enter, a, ArrowUp ...), `code`, and the modifiers. Its keyCode is
+ * given as the browser would, since xterm reads it.
+ */
+function paneKey(leaf: ViewLeaf, params: Params) {
+  const keyName = textOf(params, 'key');
+  const textarea = leaf.container.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea');
+  if (!textarea) throw new Error('the pane has no terminal input');
+  const named: Record<string, number> = { Enter: 13, Escape: 27, Backspace: 8, Tab: 9, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+  const keyCode = typeof params.keyCode === 'number' ? params.keyCode : named[keyName] ?? keyName.toUpperCase().charCodeAt(0);
+  const init: KeyboardEventInit = {
+    key: keyName, code: typeof params.code === 'string' ? params.code : '', shiftKey: params.shift === true,
+    ctrlKey: params.ctrl === true, altKey: params.alt === true, bubbles: true, cancelable: true,
+  };
+  const down = new KeyboardEvent('keydown', init);
+  Object.defineProperty(down, 'keyCode', { get: () => keyCode });
+  Object.defineProperty(down, 'which', { get: () => keyCode });
+  textarea.dispatchEvent(down);
+  textarea.dispatchEvent(new KeyboardEvent('keyup', init));
+  return { key: keyName };
+}
+
+/** Pane `leaf`'s live pages under the harness's pointer: content (its shield) and canvas pages (their cells). */
+function pageBox(leaf: ViewLeaf, params: Params): { target: HTMLElement; box: { left: number; top: number; width: number; height: number } } {
+  const index = numberOf(params, 'index') ?? 0;
+  if (params.page === 'canvas') {
+    const router = leaf.canvas.router;
+    const record = leaf.canvas.handler.host.liveRecords()[index];
+    const area = record && router?.areaOf(record);
+    const screen = leaf.container.querySelector<HTMLElement>('.xterm-screen');
+    if (!area || !screen) throw new Error(`no canvas page ${index} on screen`);
+    return { target: screen, box: { left: area.left, top: area.top, width: area.right - area.left, height: area.bottom - area.top } };
+  }
+  const shields = [...leaf.container.querySelectorAll<HTMLElement>('[data-termpaper-shield]')];
+  const shield = shields[index];
+  if (!shield) throw new Error(`no content ${index}`);
+  const r = shield.getBoundingClientRect();
+  return { target: shield, box: { left: r.left, top: r.top, width: r.width, height: r.height } };
+}
+
+/**
+ * The pointer over one of pane `leaf`'s pages (`page`: content or canvas, `index` among them), at `at`
+ * (fractions of its box; the middle by default): a click (as the user's own press, `button` 0 by default),
+ * a move, or a wheel turn (`deltaY` pixels). With no window focused and no system input.
+ */
+function panePointer(leaf: ViewLeaf, params: Params) {
+  const { target, box } = pageBox(leaf, params);
+  const at = Array.isArray(params.at) ? params.at.map(Number) : [0.5, 0.5];
+  const x = box.left + box.width * (at[0] ?? 0.5);
+  const y = box.top + box.height * (at[1] ?? 0.5);
+  const base = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: typeof params.button === 'number' ? params.button : 0, shiftKey: params.shift === true };
+  const Pointer = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+  const fire = (type: string, init: object = {}) => {
+    const e = type.startsWith('pointer') ? new Pointer(type, { ...base, pointerId: 1, pointerType: 'mouse', isPrimary: true, ...init })
+      : type === 'wheel' ? new WheelEvent(type, { ...base, ...init }) : new MouseEvent(type, { ...base, ...init });
+    target.dispatchEvent(actAsUser(e));
+    return e.defaultPrevented;
+  };
+  const action = textOf(params, 'action');
+  if (action === 'move') return { x, y, taken: fire('pointermove', { buttons: 0 }) };
+  if (action === 'wheel') return { x, y, taken: fire('wheel', { deltaY: typeof params.deltaY === 'number' ? params.deltaY : 100, deltaMode: 0 }) };
+  if (action !== 'click') throw new Error('action is click, move or wheel');
+  const taken = fire('pointerdown', { buttons: 1 });
+  fire('mousedown', { buttons: 1 });
+  fire('pointerup', { buttons: 0 });
+  fire('mouseup', { buttons: 0 });
+  fire('click', { buttons: 0 });
+  return { x, y, taken };
+}
+
+/**
+ * Pane `leaf`'s input to its pages (RFC 7.4): its scroll position (and whether it is scrolled back), what has the keyboard (its terminal, or
+ * content `n`'s frame), and each content item's state: the key page's outline, its shield shown, its frame
+ * focused. A canvas page that is the key page outlines the pane's screen (`canvasKeyPage`).
+ */
+function inputState(leaf: ViewLeaf) {
+  const b = leaf.terminal.buffer.active;
+  const frames = [...leaf.container.querySelectorAll<HTMLElement>('.termpaper-content-item')];
+  const active = document.activeElement;
+  const has = frames.findIndex((w) => !!active && w.contains(active));
+  return {
+    viewportY: b.viewportY,
+    baseY: b.baseY,
+    scrolledBack: b.viewportY < b.baseY,
+    keyboard: has >= 0 ? `content ${has}` : leaf.container.contains(active) ? 'terminal' : 'elsewhere',
+    contents: frames.map((w) => ({
+      keyPage: w.classList.contains('termpaper-key-page'),
+      shield: (w.querySelector<HTMLElement>('[data-termpaper-shield]')?.style.display ?? 'none') !== 'none',
+      live: !!w.querySelector('iframe'),
+    })),
+    canvasKeyPage: !!leaf.container.querySelector('.xterm-screen.termpaper-key-page'),
+  };
 }
 
 /** A pane's screen as shown: each viewport row, and the cursor. */
@@ -686,6 +784,12 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       const found = await until(() => text().match(re), `/${re.source}/ in the pane`, ms);
       return { match: found[0], groups: found.slice(1) };
     }
+    case 'pane.key':
+      return paneKey(leafOf(tabs, params), params);
+    case 'pane.pointer':
+      return panePointer(leafOf(tabs, params), params);
+    case 'pane.input':
+      return inputState(leafOf(tabs, params));
     case 'pane.edgeHandles':
       return edgeHandles(leafOf(tabs, params));
     case 'pane.backgroundFill':

@@ -187,3 +187,49 @@ describe('the dev harness bridge', () => {
     await expect(answer(tabs, 'main', 'nope', {}, out)).rejects.toThrow('no method nope');
   });
 });
+
+describe('the dev harness bridge: input to pages (RFC 7.4)', () => {
+  /** A pane with xterm's textarea, one content item with its shield, and its scroll position. */
+  function pane() {
+    const container = document.createElement('div');
+    container.innerHTML = '<div class="xterm-screen"><div class="termpaper-content-item termpaper-key-page"><iframe></iframe>' +
+      '<div data-termpaper-shield></div></div></div><textarea class="xterm-helper-textarea"></textarea>';
+    document.body.appendChild(container);
+    const p = {
+      paneId: 'p', sessionId: 's', container,
+      terminal: { buffer: { active: { viewportY: 3, baseY: 7 } } },
+      canvas: { router: null, handler: { host: { liveRecords: () => [] } } },
+    };
+    const tabs = { tabIds: () => ['t'], activeTab: 't', treeOf: () => ({ getAllLeaves: () => [p], focusedLeaf: p }) } as unknown as Tabs;
+    return { tabs, container };
+  }
+
+  it('presses a key in the pane\'s terminal as xterm hears it, with its keyCode', async () => {
+    const { tabs, container } = pane();
+    const heard: [string, number][] = [];
+    container.querySelector('textarea')!.addEventListener('keydown', (e) => heard.push([e.key, e.keyCode]));
+    expect(await answer(tabs, 'main', 'pane.key', { key: 'x' })).toEqual({ key: 'x' });
+    await answer(tabs, 'main', 'pane.key', { key: 'ArrowUp' });
+    expect(heard).toEqual([['x', 88], ['ArrowUp', 38]]);
+    container.remove();
+  });
+
+  it('clicks, moves and turns the wheel over a page\'s shield, and tells the pane\'s input', async () => {
+    const { tabs, container } = pane();
+    const shield = container.querySelector('[data-termpaper-shield]')!;
+    const heard: string[] = [];
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'pointermove', 'wheel']) {
+      shield.addEventListener(type, (e) => heard.push(type + (type === 'wheel' ? ` ${(e as WheelEvent).deltaY}` : '')));
+    }
+    await answer(tabs, 'main', 'pane.pointer', { page: 'content', action: 'click' });
+    await answer(tabs, 'main', 'pane.pointer', { page: 'content', action: 'move' });
+    await answer(tabs, 'main', 'pane.pointer', { page: 'content', action: 'wheel', deltaY: -40 });
+    expect(heard).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'pointermove', 'wheel -40']);
+    await expect(answer(tabs, 'main', 'pane.pointer', { page: 'content', index: 3, action: 'click' })).rejects.toThrow('no content 3');
+    await expect(answer(tabs, 'main', 'pane.pointer', { page: 'canvas', action: 'click' })).rejects.toThrow('no canvas page 0');
+    expect(await answer(tabs, 'main', 'pane.input', {})).toEqual({
+      viewportY: 3, baseY: 7, scrolledBack: true, keyboard: 'elsewhere', contents: [{ keyPage: true, shield: true, live: true }], canvasKeyPage: false,
+    });
+    container.remove();
+  });
+});

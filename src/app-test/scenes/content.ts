@@ -1,6 +1,7 @@
 /**
  * Pages (sub-project D backlog): clicks into line feed content (calc, edit)
- * and into a canvas page (paint), and files dropped on content (drop_demo).
+ * and into a canvas page (paint), files dropped on content (drop_demo), and
+ * pages under first focus and modal focus (RFC 7.4: firstFocus).
  */
 import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
@@ -24,7 +25,10 @@ async function contentFrame(leaf: ViewLeaf, selector: string): Promise<HTMLIFram
   return frame;
 }
 
-/** calc.py: a click gives the content the keyboard, clicks on its buttons work out 7+8, and the program prints it. */
+/**
+ * calc.py, under first focus (RFC 7.4): clicks on its buttons work out 7+8 with no click first, and keys typed
+ * at the terminal work out 2*3; the page never takes the keyboard. The program prints each.
+ */
 export async function clickCalc(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('clickCalc');
   await newTab(ctx);
@@ -38,13 +42,14 @@ export async function clickCalc(ctx: Ctx): Promise<SceneResult> {
     if (!p) throw new Error(`no ${key} button`);
     return p;
   };
-  const display = await elementInFrame(null, frame.getBoundingClientRect(), '.display');
-  await w.input.click(display!);
-  await c.step('the click gives the content the keyboard', () => until(() => document.activeElement === frame, 'the frame focused', 3000, 20));
+  // Its key handler is registered once the page has run: the pane's key page is outlined then.
+  await c.step('it is offered the keys', () => until(() => frame.closest('.termpaper-key-page') ?? null, 'the key page outline', 10000, 50));
   for (const key of ['7', '+', '8', '=']) await w.input.click(await button(key));
   await c.step('clicks on its buttons reach the program: it prints 7+8 = 15', () => w.waitForBuffer(0, /7\s*\+\s*8\s*=\s*15/, 10000));
-  await w.input.key('Escape');
-  await c.step('Escape gives the keyboard back', () => until(() => document.activeElement === leaf.terminal.textarea, 'the terminal focused', 3000, 20));
+  c.ok(document.activeElement !== frame, 'a click on a button gave the page the keyboard');
+  leaf.terminal.focus();
+  await w.input.type('2*3=');
+  await c.step('keys typed at the terminal reach it: it prints 2×3 = 6', () => w.waitForBuffer(0, /2\s*×\s*3\s*=\s*6/, 10000));
   await w.input.key('Ctrl+C');
   return c.result();
 }
@@ -74,7 +79,10 @@ export async function clickEdit(ctx: Ctx): Promise<SceneResult> {
   return c.result();
 }
 
-/** paint.py: a press on the picture goes to the page (and gives it the keyboard), one beside it to the program. */
+/**
+ * paint.py, under first focus (RFC 7.4): a press on the picture goes to the page and gives it no keyboard,
+ * keys typed at the terminal are offered to it, and a press beside it goes to the program.
+ */
 export async function clickPaint(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('clickPaint');
   await newTab(ctx);
@@ -92,25 +100,85 @@ export async function clickPaint(ctx: Ctx): Promise<SceneResult> {
   const at = (row: number, col: number) => ({ x: screen.left + (col + 0.5) * cell.width, y: screen.top + (row - b.viewportY + 0.5) * cell.height });
   const reports = async () => ((await w.text(0)).match(/program got mouse press at/g) ?? []).length;
   const before = await reports();
+  // The page has a key handler once it has run (and announced it): the pane's screen is outlined then.
+  await c.step('it is offered the keys', () => until(() => t.element!.querySelector('.xterm-screen.termpaper-key-page'), 'the key page outline', 10000, 50));
+  // A hook of the test's, beside the page's own: it hears every key offered, and leaves each to the page's.
+  await frameEvalAll(null, '(window.__keys = [], termpaper.onKey((k) => { window.__keys.push(k.key); return false; }), true)');
+  t.focus();
   await w.input.click(at(first + 5, 30));
-  // Termpaper gave the page the keyboard: its frame is the focused element, and the router holds the page.
-  const pageFocused = () => until(() => document.activeElement instanceof HTMLIFrameElement && !!leaf.canvas.router?.focusedCanvas,
-    'the page to have the keyboard', 3000, 20);
-  await c.step('a press on the picture gives its page the keyboard', pageFocused);
   c.ok((await reports()) === before, 'the press on the picture was reported to the program');
-  // Keys go to the page's own frame (see frameKeys): typed letters reach the page, not the terminal.
-  await frameEvalAll(null, "(window.__keys = [], addEventListener('keydown', (e) => window.__keys.push(e.key)), true)");
-  await frameKeys(null, textEvents('xyz'));
+  c.ok(document.activeElement === t.textarea && !leaf.canvas.router?.focusedCanvas, 'a press on the picture gave its page the keyboard');
+  // Keys typed at the terminal are offered to the page: no click, no Escape.
+  await w.input.type('xyz');
   const heard = await until(() => frameEval<string[]>(null, 'window.__keys && window.__keys.length >= 3 ? window.__keys : null'), 'the page to hear xyz', 3000, 50).catch(() => null);
   c.ok(JSON.stringify(heard) === '["x","y","z"]', `the page heard ${JSON.stringify(heard)}`);
-  c.ok(!/xyz/.test(await w.text(0)), 'keys typed into the page reached the terminal');
-  // Escape, pressed in the page, gives the keyboard back (the page's runtime traps it).
-  await frameKeys(null, chordEvents('Escape'));
-  await c.step('Escape gives the keyboard back', () => until(() => document.activeElement === t.textarea, 'the terminal focused', 3000, 20));
-  t.focus();
   await w.input.click(at(first + 11, 5));
   await c.step('a press beside it goes to the program', () => until(async () => (await reports()) > before, 'a reported press', 5000, 50));
   await w.input.key('Ctrl+C');
+  return c.result();
+}
+
+/**
+ * First focus and modal focus (RFC 7.4), with harness/checks/assets/focus_pages.py and trusted input: a
+ * first-focus page keeps the key x and leaves the rest, takes the click on its button without the keyboard,
+ * keeps wheel turns down and leaves those up (the pane scrolls); a modal page lets the wheel scroll the pane,
+ * takes the keyboard with a click and gives it back on Escape; a first-focus canvas page takes a press on its
+ * cells without the keyboard.
+ */
+export async function firstFocus(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('firstFocus');
+  await newTab(ctx);
+  const w = ctx.main;
+  const leaf = leafOf(ctx);
+  const t = leaf.terminal;
+  const b = t.buffer.active;
+  await w.run(0, `python ${examples()}\\..\\harness\\checks\\assets\\focus_pages.py`);
+  await c.step('the pages show', () => w.waitForBuffer(0, /^focus-pages ready/m, 30000));
+  const frames = await c.step('two content frames', () => until(() => {
+    const found = [...leaf.container.querySelectorAll<HTMLIFrameElement>('.termpaper-content-item iframe')];
+    return found.length >= 2 ? found : null;
+  }, 'two content frames', 10000, 50));
+  if (!frames) return c.result();
+  const [first, modal] = [frames[0]!, frames[1]!];
+  await c.step('the first page is the key page, outlined', () => until(() => first.closest('.termpaper-key-page'), 'the key page outline', 10000, 50));
+  const shown = (re: RegExp) => w.waitForBuffer(0, re, 10000);
+  t.focus();
+  await w.input.type('x');
+  await c.step('x is kept by the page', () => shown(/^heard key x/m));
+  await w.input.type('y');
+  await c.step('y is left: the program reads it as typed', () => shown(/^typed 'y'/m));
+  c.ok(!/typed 'x'/.test(await w.text(0)), 'the page kept x, but the program read it too');
+  await w.input.click(first);
+  await c.step('a click on its button reaches the page', () => shown(/^heard click/m));
+  c.ok(document.activeElement === t.textarea, 'the click gave the page the keyboard');
+  await w.input.type('z');
+  await c.step('keys still reach the program after the click', () => shown(/^typed 'z'/m));
+  await w.input.wheel(first, 120);
+  await c.step('a wheel turn down is the page\'s', () => shown(/^heard wheel down/m));
+  c.ok(b.viewportY === b.baseY, 'a turn the page kept scrolled the pane');
+  await w.input.wheel(first, -240);
+  await c.step('a turn up is left: the pane scrolls back', () => until(() => b.viewportY < b.baseY || null, 'the pane scrolled back', 5000, 20));
+  await w.input.type('q');
+  await c.step('typing brings the pane back to its end', () => until(() => b.viewportY === b.baseY || null, 'the pane at its end', 5000, 20));
+  await w.input.wheel(modal, -240);
+  await c.step('the wheel over a modal page scrolls the pane', () => until(() => b.viewportY < b.baseY || null, 'the pane scrolled back', 5000, 20));
+  await w.input.type('w');
+  await c.step('typing brings it back', () => until(() => b.viewportY === b.baseY || null, 'the pane at its end', 5000, 20));
+  await w.input.click(modal);
+  await c.step('a click on a modal page reaches it', () => shown(/^heard modal click/m));
+  await c.step('and gives it the keyboard', () => until(() => document.activeElement === modal || null, 'the modal frame focused', 3000, 20));
+  await frameKeys(null, chordEvents('Escape'));
+  await c.step('Escape gives the keyboard back', () => until(() => document.activeElement === t.textarea || null, 'the terminal focused', 3000, 20));
+  let row = -1;
+  for (let i = 0; i < b.length; i++) if (/^\.{20}$/.test(b.getLine(i)?.translateToString(true) ?? '')) { row = i; break; }
+  const cell = cellMetrics(t)!;
+  const screen = t.element!.querySelector('.xterm-screen')!.getBoundingClientRect();
+  c.ok(row >= 0, 'the canvas page\'s cells are not in the buffer');
+  await w.input.click({ x: screen.left + 10.5 * cell.width, y: screen.top + (row - b.viewportY + 0.5) * cell.height });
+  await c.step('a press on the canvas page\'s cells reaches it', () => shown(/^heard canvas press at \d+,\d+/m));
+  c.ok(document.activeElement === t.textarea && !leaf.canvas.router?.focusedCanvas, 'the press gave the canvas page the keyboard');
+  await w.input.key('Ctrl+C');
+  await c.step('Ctrl+C is left by the pages, and ends the program', () => shown(/^focus-pages done/m));
   return c.result();
 }
 
