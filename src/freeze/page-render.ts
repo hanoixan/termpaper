@@ -3,7 +3,8 @@
  * (RENDER_RUNTIME) and takes the ImageBitmap it posts. A runtime that does not
  * answer within 2 s (a wedged script) fails, and the policy falls back to a
  * screen capture; a bitmap it sends later, or one larger than asked for, is
- * closed.
+ * closed. A still kept is acknowledged (_render_done), and only then does the
+ * page let go of its drawing, which a screen capture would need.
  */
 import { RENDER_TIMEOUT_MS, withTimeout } from './policy';
 import type { Size, Still } from './still';
@@ -45,5 +46,14 @@ export function pageRender(frame: HTMLIFrameElement, size: Size, timeoutMs = REN
     window.addEventListener('message', onMessage);
   });
   target.postMessage({ name: '_render', data: { id, width: size.width, height: size.height, scale } }, '*');
-  return withTimeout(answered, timeoutMs, (late) => late?.bitmap.close());
+  return withTimeout(answered, timeoutMs, (late) => late?.bitmap.close()).then((still) => {
+    // Kept: the page may let go of its drawing now (RENDER_RUNTIME). A late or refused answer gets no word,
+    // and the page keeps its drawing for the screen capture the policy falls back to.
+    if (still) {
+      try {
+        target.postMessage({ name: '_render_done', data: { id } }, '*');
+      } catch { /* the frame is gone */ }
+    }
+    return still;
+  });
 }

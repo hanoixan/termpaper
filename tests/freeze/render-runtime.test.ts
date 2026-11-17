@@ -38,6 +38,35 @@ describe('RENDER_RUNTIME (spec 2.3)', () => {
     window.removeEventListener('message', listen);
   });
 
+  it('lets go of its drawing only once the terminal says it kept the still (_render_done)', async () => {
+    const RealImage = window.Image;
+    window.Image = class { src = ''; removeAttribute() {} decode() { return Promise.resolve(); } } as never;
+    vi.stubGlobal('OffscreenCanvas', class {
+      constructor(public width: number, public height: number) {}
+      getContext() { return { drawImage: () => {} }; }
+      transferToImageBitmap() { return { width: this.width, height: this.height, close: () => {} }; }
+    });
+    const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AAAA');
+    const drawn = document.body.appendChild(document.createElement('canvas'));
+    drawn.width = 50;
+    new Function(RENDER_RUNTIME)();
+    const answers: unknown[] = [];
+    const listen = (event: MessageEvent) => { if (event.data?.name === '_render_result') answers.push(event.data.data); };
+    window.addEventListener('message', listen);
+    window.dispatchEvent(new MessageEvent('message', { data: { name: '_render', data: { id: 7, width: 10, height: 10, scale: 1 } }, source: window.parent }));
+    await vi.waitFor(() => expect(answers.length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 20));
+    // Answered, not yet kept: the drawing stays, for a screen capture should the terminal fall back to one.
+    expect(drawn.width).toBe(50);
+    window.dispatchEvent(new MessageEvent('message', { data: { name: '_render_done', data: { id: 7 } }, source: window.parent }));
+    await vi.waitFor(() => expect(drawn.width).toBe(0));
+    window.removeEventListener('message', listen);
+    window.Image = RealImage;
+    toDataURL.mockRestore();
+    vi.unstubAllGlobals();
+    drawn.remove();
+  });
+
   it('draws a canvas as an image that keeps the box the page\'s styles gave the canvas', async () => {
     const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AAAA');
     const sources: string[] = [];

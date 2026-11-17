@@ -513,9 +513,17 @@ export const RENDER_RUNTIME = `
   function letGo(image) {
     image.removeAttribute?.('src');
   }
+  // Renders answered with a bitmap, until the terminal says it kept it (_render_done) or not.
+  const answered = new Set();
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent) return;
     const m = event.data || {};
+    // The terminal kept the still: it replaces the frame, whose drawing goes now. Not kept (too late, or
+    // refused), the terminal captures the screen instead, which needs the drawing: no word comes.
+    if (m.name === '_render_done' && m.data && answered.delete(m.data.id)) {
+      setTimeout(letGoOfDrawing, 0);
+      return;
+    }
     if (m.name !== '_render' || !m.data) return;
     const id = m.data.id;
     const answer = (bitmap) => {
@@ -532,11 +540,9 @@ export const RENDER_RUNTIME = `
       answer(null);
       return;
     }
-    // Made, the still replaces the frame: its drawing goes now. Failed, the terminal captures the screen
-    // instead, which needs it.
     pending.then((bitmap) => {
+      if (bitmap) answered.add(id);
       answer(bitmap);
-      if (bitmap) setTimeout(letGoOfDrawing, 0);
     }, () => answer(null));
   });
 })();
