@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import threading
+from pathlib import Path
 
 import pytest
 from fake_terminal import FakeTerminal
@@ -31,6 +32,44 @@ def ia(tp, n, c):
 
 def routes(term):
     return [b for b in term.bodies if b.startswith("ir;")]
+
+
+VECTORS = json.loads((Path(__file__).resolve().parents[3] / "fixtures" / "1338" / "page-input.json").read_text(encoding="utf-8"))
+_FLAGS = {"k": Input.KEY, "m": Input.MOVE, "b": Input.BUTTON, "w": Input.WHEEL}
+
+
+@pytest.mark.parametrize("v", VECTORS["pageKeys"], ids=lambda v: v["body"])
+def test_page_keys_vectors(v):
+    term, tp, _ = connect()
+    o = v["options"]
+    kwargs = {"focus": o.get("focus", "first"), "lifetime": o.get("lifetime", "f")}
+    if "accepts" in o:
+        accepts = Input.NONE
+        for letter in o["accepts"]:
+            accepts |= _FLAGS[letter]
+        kwargs["accepts"] = accepts
+    if o.get("filter"):
+        kwargs["input_filter"] = lambda ev: Route.PAGE
+    if v["cmd"] == "c":
+        tp.content(v["id"], "<p>", rows=1, **kwargs)
+    else:
+        tp.canvas(v["id"], "<p>", 8, 8, **kwargs)
+    assert term.bodies[-1] == v["body"]
+
+
+@pytest.mark.parametrize("v", VECTORS["events"], ids=lambda v: v["name"])
+def test_event_vectors(v):
+    term, tp, _ = connect()
+    got = []
+    want = v["event"]
+    if want["canvas"]:
+        tp.canvas(want["item"], "<p>", 8, 8, input_filter=got.append)
+    else:
+        tp.content(want["item"], "<p>", rows=1, input_filter=got.append)
+    tp._frame(v["body"])
+    ev = got[0]
+    for key, value in want.items():
+        assert getattr(ev, key) == value, key
 
 
 def test_pages_declare_their_input_only_where_it_differs_from_the_defaults():

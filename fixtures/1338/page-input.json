@@ -1,0 +1,155 @@
+{
+  "comment": "Input to pages (RFC 7.4). pageKeys: the bodies both clients send for a page's options (only what differs from the defaults), and the config Termpaper reads from each (in a handshake scope). events: ie bodies and the event each client makes of it.",
+  "pageKeys": [
+    {
+      "cmd": "c",
+      "id": 1,
+      "options": {},
+      "body": "c;k=1;i=1;h=1:PHA+",
+      "config": {
+        "focus": "f",
+        "accepts": "kmbw",
+        "routed": false
+      }
+    },
+    {
+      "cmd": "c",
+      "id": 2,
+      "options": {
+        "focus": "modal"
+      },
+      "body": "c;k=1;i=2;h=1;fo=m:PHA+",
+      "config": {
+        "focus": "m",
+        "accepts": "kmbw",
+        "routed": false
+      }
+    },
+    {
+      "cmd": "c",
+      "id": 3,
+      "options": {
+        "accepts": "kb",
+        "filter": true
+      },
+      "body": "c;k=1;i=3;h=1;ac=kb;rf:PHA+",
+      "config": {
+        "focus": "f",
+        "accepts": "kb",
+        "routed": true
+      }
+    },
+    {
+      "cmd": "c",
+      "id": 4,
+      "options": {
+        "accepts": "wmbk",
+        "lifetime": "r"
+      },
+      "body": "c;k=1;i=4;h=1;l=r:PHA+",
+      "config": {
+        "focus": "f",
+        "accepts": "kmbw",
+        "routed": false
+      }
+    },
+    {
+      "cmd": "cv",
+      "id": 5,
+      "options": {
+        "accepts": ""
+      },
+      "body": "cv;k=1;v=5;w=8;h=8;ac=0:PHA+",
+      "config": {
+        "focus": "f",
+        "accepts": "",
+        "routed": false
+      }
+    },
+    {
+      "cmd": "cv",
+      "id": 6,
+      "options": {
+        "focus": "modal",
+        "accepts": "mb",
+        "filter": true,
+        "lifetime": "r"
+      },
+      "body": "cv;k=1;v=6;w=8;h=8;l=r;fo=m;ac=mb;rf:PHA+",
+      "config": {
+        "focus": "m",
+        "accepts": "mb",
+        "routed": true
+      }
+    }
+  ],
+  "events": [
+    {
+      "name": "a key, with its typed text",
+      "body": "ie;k=1;i=3;n=7;t=k:eyJrZXkiOiJBcnJvd1VwIiwiY29kZSI6IkFycm93VXAiLCJhbHQiOmZhbHNlLCJjdHJsIjpmYWxzZSwic2hpZnQiOnRydWUsIm1ldGEiOmZhbHNlLCJyZXBlYXQiOnRydWUsInR5cGVkIjoiXHUwMDFiWzE7MkEifQ==",
+      "event": {
+        "seq": 7,
+        "item": 3,
+        "canvas": false,
+        "kind": "key",
+        "type": "key",
+        "key": "ArrowUp",
+        "code": "ArrowUp",
+        "typed": "\u001b[1;2A",
+        "shift": true,
+        "repeat": true,
+        "ctrl": false,
+        "texture": null
+      }
+    },
+    {
+      "name": "a press on a canvas texture",
+      "body": "ie;k=1;v=6;n=8;t=b:eyJ0eXBlIjoiZG93biIsIngiOjEzLjUsInkiOjI1LCJidXR0b24iOjAsImJ1dHRvbnMiOjEsInBvaW50ZXJUeXBlIjoibW91c2UiLCJhbHQiOmZhbHNlLCJjdHJsIjp0cnVlLCJzaGlmdCI6ZmFsc2UsIm1ldGEiOmZhbHNlLCJ0Ijo0fQ==",
+      "event": {
+        "seq": 8,
+        "item": 6,
+        "canvas": true,
+        "kind": "button",
+        "type": "down",
+        "x": 13.5,
+        "y": 25,
+        "button": 0,
+        "buttons": 1,
+        "ctrl": true,
+        "texture": 4
+      }
+    },
+    {
+      "name": "a wheel turn",
+      "body": "ie;k=1;i=3;n=9;t=w:eyJ4IjoxLCJ5IjoyLCJkeCI6MCwiZHkiOi0xMjAsIm1vZGUiOjEsImFsdCI6ZmFsc2UsImN0cmwiOmZhbHNlLCJzaGlmdCI6ZmFsc2UsIm1ldGEiOmZhbHNlLCJ0IjpudWxsfQ==",
+      "event": {
+        "seq": 9,
+        "item": 3,
+        "canvas": false,
+        "kind": "wheel",
+        "type": "wheel",
+        "x": 1,
+        "y": 2,
+        "dx": 0,
+        "dy": -120,
+        "mode": 1,
+        "texture": null
+      }
+    },
+    {
+      "name": "a key typed as UTF-8",
+      "body": "ie;k=1;i=3;n=10;t=k:eyJrZXkiOiLDqSIsImNvZGUiOiJLZXlFIiwidHlwZWQiOiJcdTAwZTkifQ==",
+      "event": {
+        "seq": 10,
+        "item": 3,
+        "canvas": false,
+        "kind": "key",
+        "type": "key",
+        "key": "é",
+        "code": "KeyE",
+        "typed": "é",
+        "texture": null
+      }
+    }
+  ]
+}

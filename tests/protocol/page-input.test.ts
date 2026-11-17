@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   type Handlers, type InputConfig, type InputPage, MODAL, NO_HANDLERS, PageInput, inputConfigScript, parseHandlers, parseInputConfig,
@@ -103,6 +105,17 @@ describe('the input keys on c and cv (RFC 7.4)', () => {
   it('take a page\'s _handlers as booleans, anything else as none', () => {
     expect(parseHandlers({ key: true, pointer: 1, wheel: true })).toEqual({ key: true, pointer: false, wheel: true });
     expect(parseHandlers('x')).toEqual(NO_HANDLERS);
+  });
+});
+
+describe('the shared page-input vectors (fixtures/1338/page-input.json)', () => {
+  const vectors = JSON.parse(readFileSync(resolve(__dirname, '..', '..', 'fixtures', '1338', 'page-input.json'), 'utf8'));
+  it('read as the clients mean them', () => {
+    for (const v of vectors.pageKeys) {
+      const config = parseInputConfig(parseBody(v.body)!.keys, true);
+      expect({ focus: config.focus, accepts: [...config.accepts].sort().join(''), routed: config.routed }, v.body)
+        .toEqual({ ...v.config, accepts: [...v.config.accepts].sort().join('') });
+    }
   });
 });
 

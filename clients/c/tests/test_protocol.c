@@ -1272,6 +1272,60 @@ static void test_input_tickets(void) {
     termpaper_close(tp);
 }
 
+/* page-input.json: the bodies a page's options send, and the events ie bodies make. */
+static termpaper_input_t vector_event;
+static int vector_events = 0;
+static termpaper_route_t route_keep(termpaper_t *tp, const termpaper_input_t *ev, void *ctx) {
+    termpaper_ticket_t *t = termpaper_input_take(tp, ev);
+    (void)ctx;
+    vector_events++;
+    vector_event = *termpaper_ticket_event(t);  /* its strings live with the ticket, until close */
+    return TERMPAPER_ROUTE_PAGE;
+}
+static void test_page_input_vectors(void) {
+    for (size_t i = 0; i < COUNT(PAGE_KEYS); i++) {
+        termpaper_t *tp = interactive_scope();
+        termpaper_page_options_t o;
+        page_arg a;
+        char out[512];
+        memset(&o, 0, sizeof o);
+        o.focus = PAGE_KEYS[i].modal ? TERMPAPER_FOCUS_MODAL : TERMPAPER_FOCUS_FIRST;
+        o.accepts = PAGE_KEYS[i].accepts;
+        o.lifetime = PAGE_KEYS[i].lifetime;
+        if (PAGE_KEYS[i].filter) o.filter = route_page;
+        a.i = PAGE_KEYS[i].id;
+        a.o = &o;
+        capture(tp, strcmp(PAGE_KEYS[i].cmd, "c") == 0 ? make_content : make_canvas, &a, out, sizeof out);
+        CHECK(!strcmp(out, PAGE_KEYS[i].body), "page keys \"%s\", want \"%s\"", out, PAGE_KEYS[i].body);
+        termpaper_close(tp);
+    }
+    for (size_t i = 0; i < COUNT(PAGE_EVENTS); i++) {
+        termpaper_t *tp = interactive_scope();
+        termpaper_page_options_t o;
+        char body[600];
+        const termpaper_input_t *e = &vector_event;
+        memset(&o, 0, sizeof o);
+        o.filter = route_keep;
+        if (PAGE_EVENTS[i].canvas) termpaper_canvas_with(tp, (int)PAGE_EVENTS[i].item, "<p>", 8, 8, &o);
+        else termpaper_content_with(tp, PAGE_EVENTS[i].item, "<p>", 1, &o);
+        vector_events = 0;
+        snprintf(body, sizeof body, "%s", PAGE_EVENTS[i].body);
+        tp__handle(tp, body);
+        CHECK(vector_events == 1, "event %lu not offered", (unsigned long)i);
+        if (vector_events == 1) {
+            CHECK(e->seq == PAGE_EVENTS[i].seq && e->item == PAGE_EVENTS[i].item && e->canvas == PAGE_EVENTS[i].canvas
+                  && e->kind == PAGE_EVENTS[i].kind, "event %lu: seq, item, canvas, kind", (unsigned long)i);
+            CHECK(!strcmp(e->type, PAGE_EVENTS[i].type) && !strcmp(e->key, PAGE_EVENTS[i].key) && !strcmp(e->code, PAGE_EVENTS[i].code)
+                  && e->typed_len == strlen(PAGE_EVENTS[i].typed) && !memcmp(e->typed, PAGE_EVENTS[i].typed, e->typed_len),
+                  "event %lu: type \"%s\", key \"%s\"", (unsigned long)i, e->type, e->key);
+            CHECK(e->x == PAGE_EVENTS[i].x && e->y == PAGE_EVENTS[i].y && e->dy == PAGE_EVENTS[i].dy && e->buttons == PAGE_EVENTS[i].buttons
+                  && e->texture == PAGE_EVENTS[i].texture && e->mode == PAGE_EVENTS[i].mode && e->shift == PAGE_EVENTS[i].shift
+                  && e->ctrl == PAGE_EVENTS[i].ctrl && e->repeat == PAGE_EVENTS[i].repeat, "event %lu: numbers and flags", (unsigned long)i);
+        }
+        termpaper_close(tp);
+    }
+}
+
 static void test_input_settled_by_a_rebuild(void) {
     termpaper_t *tp = interactive_scope();
     termpaper_page_options_t o;
@@ -1840,6 +1894,7 @@ int main(void) {
     test_input_on_claimed();
     test_input_tickets();
     test_input_settled_by_a_rebuild();
+    test_page_input_vectors();
 #ifdef _WIN32
     test_input_keeps_raw_mode();
     test_exit_gives_console_back();

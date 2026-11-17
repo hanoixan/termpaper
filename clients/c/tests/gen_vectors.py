@@ -174,5 +174,26 @@ for case in load("multipart"):
     lines.append(f"    {{ {c(case['name'])}, {len(steps)}, {{ {at} }}, {{ {bodies} }}, {c(complete)} }},")
 lines.append("};")
 
+# page-input.json: a page's options and the body the client sends; ie bodies and the events they make.
+page_input = load("page-input")
+BITS = {"k": 1, "m": 2, "b": 4, "w": 8}
+lines.append("static const struct { const char *cmd; int id; int modal; unsigned accepts; int filter; const char *lifetime; const char *body; } PAGE_KEYS[] = {")
+for v in page_input["pageKeys"]:
+    o = v["options"]
+    accepts = 0 if "accepts" not in o else (sum(BITS[ch] for ch in o["accepts"]) or 16)
+    lines.append(f"    {{ {c(v['cmd'])}, {v['id']}, {1 if o.get('focus') == 'modal' else 0}, {accepts}, {1 if o.get('filter') else 0}, {c(o.get('lifetime'))}, {c(v['body'])} }},")
+lines.append("};")
+KINDS = {"key": 1, "move": 2, "button": 4, "wheel": 8}
+lines.append("static const struct { const char *body; unsigned seq, item; int canvas, kind; const char *type, *key, *code, *typed; "
+             "double x, y, dy; int buttons, texture, mode, shift, ctrl, repeat; } PAGE_EVENTS[] = {")
+for v in page_input["events"]:
+    e = v["event"]
+    t = e.get("texture")
+    lines.append(f"    {{ {c(v['body'])}, {e['seq']}, {e['item']}, {1 if e['canvas'] else 0}, {KINDS[e['kind']]}, {c(e['type'])}, "
+                 f"{c(e.get('key', ''))}, {c(e.get('code', ''))}, {c(e.get('typed', ''))}, {e.get('x', 0)}, {e.get('y', 0)}, {e.get('dy', 0)}, "
+                 f"{e.get('buttons', 0)}, {-1 if t is None else t}, {e.get('mode', 0)}, {1 if e.get('shift') else 0}, {1 if e.get('ctrl') else 0}, "
+                 f"{1 if e.get('repeat') else 0} }},")
+lines.append("};")
+
 (HERE / "vectors.inc").write_text("\n".join(lines) + "\n", encoding="ascii")
 print("wrote", HERE / "vectors.inc")
