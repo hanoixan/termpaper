@@ -1,4 +1,5 @@
 import { trustedInput } from '../trusted';
+import { releaseFrameHold } from '../frame-focus';
 import { placement, sourcePoint, wrapAxis } from 'xterm-webgl/canvas/Geometry';
 import type { Rect } from '../audio/speaker';
 import type { CanvasRecord, PageHandle } from './host';
@@ -21,8 +22,8 @@ interface InputTerminal {
 /** What the router needs of the canvas host. */
 interface InputHost {
   post(record: CanvasRecord, message: unknown): void;
-  /** Give the page keyboard focus; its frame, or null. */
-  focus(record: CanvasRecord): HTMLElement | null;
+  /** Give the page keyboard focus; its frame, or null. `regrant`: the user's press holds it (frame-focus.ts). */
+  focus(record: CanvasRecord, regrant?: () => void): HTMLElement | null;
   /** What happens to an event of `kind` over the page (RFC 7.4); absent, `today` (modal focus). */
   inputMode?(record: CanvasRecord, kind: InputKind): Mode;
   /** Offer the page an event (RFC 7.4); `settle` hears whether it claimed it. */
@@ -99,8 +100,8 @@ const ROUTED = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'poi
 
 /** The pane's outline while one of its pages has the keyboard (spec 3.3; src/styles/panes.css). */
 const PAGE_FOCUSED = 'termpaper-page-focused';
-/** The pane's faint outline while one of its canvas pages is the key page under first focus (RFC 7.4). */
-const KEY_PAGE = 'termpaper-key-page';
+/** The faint outline around a canvas page's cells while it is the key page under first focus (RFC 7.4). */
+const KEY_PAGE_BOX = 'termpaper-key-page-box';
 
 /** An `_input` type as an offered event's (RFC 7.4): its kind and its type. */
 const OFFERED: Record<InputType, [InputKind, string]> = {
@@ -123,6 +124,9 @@ const pointerIdOf = (e: RoutedEvent) => (typeof e.pointerId === 'number' ? e.poi
  */
 export class InputRouter {
   private capture: Capture | null = null;
+  /** The canvas page that is the key page, and its outline (RFC 7.4). */
+  private keyRecord: CanvasRecord | null = null;
+  private keyBox: HTMLElement | null = null;
   private hover: { record: CanvasRecord; point: [number, number] } | null = null;
   /** The page with the keyboard, its frame, and what ends it: the frame's blur, the pane hidden. */
   private focused: {
@@ -178,9 +182,30 @@ export class InputRouter {
     return this.target({ clientX: x, clientY: y })?.record ?? null;
   }
 
-  /** Mark the pane as holding the key page, a canvas page's (RFC 7.4), or not. */
-  outline(on: boolean): void {
-    this.screen.classList.toggle(KEY_PAGE, on);
+  /** The canvas page that is the pane's key page (RFC 7.4), outlined around its cells; null for none. */
+  outline(record: CanvasRecord | null): void {
+    this.keyRecord = record;
+    this.placeOutline();
+  }
+
+  /** Lay the key page's outline around its cells again (the pane rendered, scrolled or resized). */
+  placeOutline(): void {
+    const area = this.keyRecord ? this.areaOf(this.keyRecord) : null;
+    if (!area) {
+      this.keyBox?.remove();
+      this.keyBox = null;
+      return;
+    }
+    if (!this.keyBox) {
+      this.keyBox = document.createElement('div');
+      this.keyBox.className = KEY_PAGE_BOX;
+      this.screen.appendChild(this.keyBox);
+    }
+    const s = this.screen.getBoundingClientRect();
+    Object.assign(this.keyBox.style, {
+      left: `${area.left - s.left}px`, top: `${area.top - s.top}px`,
+      width: `${area.right - area.left}px`, height: `${area.bottom - area.top}px`,
+    });
   }
 
   /** The canvas whose page has the keyboard, if any. */
@@ -191,6 +216,7 @@ export class InputRouter {
   /** The page gave the keyboard back (Escape: `_focus_release`). */
   focusReleased(record: CanvasRecord): void {
     if (this.focused?.record !== record) return;
+    releaseFrameHold();
     this.endFocus();
     this.terminal.focus();
   }
@@ -242,12 +268,14 @@ export class InputRouter {
     if (this.hover?.record === record) this.hover = null;
     if (this.focused?.record === record) {
       this.endFocus();
+      releaseFrameHold();
       this.terminal.focus();
     }
   }
 
   dispose(): void {
     this.endFocus();
+    this.outline(null);
     for (const type of ROUTED) this.screen.removeEventListener(type, this.onEvent, { capture: true });
     for (const type of COMPAT) this.screen.removeEventListener(type, this.onMouse, { capture: true });
     for (const type of ['dragover', 'drop']) this.screen.removeEventListener(type, this.onDrag, { capture: true });
@@ -339,7 +367,7 @@ export class InputRouter {
     }
     if (this.mode(target.record, 'b') !== 'offer') {
       this.send(target.record, 'pointerdown', target.point, e);
-      this.focusPage(target.record);
+      this.focusPage(target.record, true);
       return;
     }
     // First focus (RFC 7.4): the press is offered, and gives no keyboard. Left, it captures nothing; answered
@@ -356,7 +384,7 @@ export class InputRouter {
     this.offerEvent(record, 'pointerdown', point, e, def.id, (verdict) => {
       if (verdict.focus) {
         this.post(record, 'pointerdown', point, e);
-        this.focusPage(record);
+        this.focusPage(record, true);
       } else if (!verdict.claimed && this.capture === pressed) {
         this.endCapture();
       }
@@ -483,11 +511,12 @@ export class InputRouter {
     }
   }
 
-  private focusPage(record: CanvasRecord): void {
+  private focusPage(record: CanvasRecord, press = false): void {
     // The same page: a replaced one is a new frame to focus.
     if (this.focused?.record === record && this.focused.page === record.page) return;
     this.endFocus();
-    const element = this.host.focus(record);
+    // The user's press holds the keyboard against a move back by no act of theirs (a press that activates the window).
+    const element = this.host.focus(record, press ? () => this.focusPage(record) : undefined);
     if (!element) return;
     // Focus leaving the frame (another pane, the tab bar) ends it, keyboard and all.
     const onBlur = () => {

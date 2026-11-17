@@ -31,7 +31,8 @@ export interface PageHandle {
   /** The page's frame, for focus and arming; null for a page without one. */
   readonly element: HTMLElement | null;
   /** Give the page keyboard focus (RFC 9.11). */
-  focus(): void;
+  /** `regrant`: the user's press holds the keyboard (frame-focus.ts). */
+  focus(regrant?: () => void): void;
   /** Sound (spec 4.4): put the page's frame, and its unlock DIV, exactly under its 🔊 icon. */
   arm(icon: Rect): void;
   disarm(): void;
@@ -264,9 +265,9 @@ export class CanvasHost implements FrozenHolder {
   }
 
   /** Give a live page keyboard focus; its frame, or null when there is none. */
-  focus(record: CanvasRecord): HTMLElement | null {
+  focus(record: CanvasRecord, regrant?: () => void): HTMLElement | null {
     if (record.state !== 'live' || !record.page) return null;
-    record.page.focus();
+    record.page.focus(regrant);
     return record.page.element;
   }
 

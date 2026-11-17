@@ -82,7 +82,7 @@ export function attachCanvasMode(
         live: () => record.state === 'live',
         onScreen: () => router?.areaOf(record) != null,
         under: (x, y) => router?.recordAt(x, y) === record,
-        outline: (on) => router?.outline(on),
+        outline: (on) => router?.outline(on ? record : null),
         hasKeyboard: () => router?.focusedCanvas === record,
       };
       inputPages.set(record, page);
@@ -103,7 +103,7 @@ export function attachCanvasMode(
     const host = handler.host;
     const routed = new InputRouter(terminal, screen, handler.registry, {
       post: (record, message) => host.post(record, message),
-      focus: (record) => host.focus(record),
+      focus: (record, regrant) => host.focus(record, regrant),
       inputMode: (record, kind) => {
         const page = inputPages.get(record);
         return page && input ? input.mode(page, kind) : 'today';
@@ -137,9 +137,11 @@ export function attachCanvasMode(
   // Where pages are is kept between buffer changes, so ranking past a limit does not scan the buffer each time.
   const seen = () => protocol.pages.seen();
   const moved = protocol.pages.cachePlaces();
-  handler.own(terminal.onRender(seen));
-  handler.own(terminal.onScroll(() => { moved(); seen(); }));
-  handler.own(terminal.onResize(() => { moved(); seen(); }));
+  // The key page's outline follows its cells.
+  const outline = () => router?.placeOutline();
+  handler.own(terminal.onRender(() => { seen(); outline(); }));
+  handler.own(terminal.onScroll(() => { moved(); seen(); outline(); }));
+  handler.own(terminal.onResize(() => { moved(); seen(); outline(); }));
   handler.own(terminal.onWriteParsed(moved));
   handler.own(terminal.buffer.onBufferChange(moved));
   // The window hidden or shown (minimized, restored): its pages leave or reach the screen now, not at the next render.

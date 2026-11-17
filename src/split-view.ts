@@ -29,7 +29,7 @@ import { MiniSplit, miniSplitPageKey } from './mini-split';
 import { PaneScrollBar, scrollBarLook } from './scroll-bar';
 import { appendAudioSection } from './audio/menu';
 import { getWindowAudio } from './audio/window-audio';
-import { focusedFrameOf } from './frame-focus';
+import { focusedFrameOf, releaseFrameHold } from './frame-focus';
 import { forgetExited, hasExited, markExited } from './process-exit';
 import { failedPaneNotice, isEnter } from './failed-pane';
 import { PaneInput, sessionInput } from './input-progress';
@@ -375,6 +375,7 @@ export class SplitViewTree {
       // Only from the page the user is typing into: any page can post this, at load or from a timer,
       // to move the keyboard to another item (its own fake prompt), resize panes or go full screen (RFC 11.3).
       if (type === 'termpaper' && name === '_nav_key' && focusedFrameOf(event.source)) {
+        releaseFrameHold(); // the user's key moves the keyboard: no hold brings it back
         this.handleIframeNavKey(event.source as Window, data?.key, data?.shiftKey);
       }
     }, { signal: this.listening.signal });

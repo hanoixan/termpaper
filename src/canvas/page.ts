@@ -149,8 +149,8 @@ export function createIframePage(html: string, width: number, height: number, la
     backlog,
     // The layer is transparent, not hidden, so the frame can take focus; keys
     // then arrive as the browser's own KeyboardEvents, with IME (spec 3.3).
-    focus: () => {
-      expectFrameFocus(iframe);
+    focus: (regrant?: () => void) => {
+      expectFrameFocus(iframe, regrant);
       iframe.focus();
       iframe.contentWindow?.focus();
     },

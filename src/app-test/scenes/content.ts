@@ -8,8 +8,9 @@ import type { SceneResult } from '../../harness/runner';
 import type { ViewLeaf } from '../../split-view';
 import { cellMetrics } from '../../cell-metrics';
 import { chordEvents, textEvents } from '../../harness/events';
+import { cdp } from '../../harness/input';
 import { until } from '../../harness/wait';
-import { Checks, Ctx, examples, newTab, split, writeFile } from '../app';
+import { Checks, Ctx, examples, newTab, sleep, split, writeFile } from '../app';
 import { elementInFrame, frameEval, frameEvalAll, frameKeys } from '../frames';
 import { nth } from '../../bounds';
 
@@ -101,7 +102,7 @@ export async function clickPaint(ctx: Ctx): Promise<SceneResult> {
   const reports = async () => ((await w.text(0)).match(/program got mouse press at/g) ?? []).length;
   const before = await reports();
   // The page has a key handler once it has run (and announced it): the pane's screen is outlined then.
-  await c.step('it is offered the keys', () => until(() => t.element!.querySelector('.xterm-screen.termpaper-key-page'), 'the key page outline', 10000, 50));
+  await c.step('it is offered the keys', () => until(() => t.element!.querySelector('.termpaper-key-page-box'), 'the key page outline', 10000, 50));
   // A hook of the test's, beside the page's own: it hears every key offered, and leaves each to the page's.
   await frameEvalAll(null, '(window.__keys = [], termpaper.onKey((k) => { window.__keys.push(k.key); return false; }), true)');
   t.focus();
@@ -293,4 +294,129 @@ export async function canvasDrop(ctx: Ctx): Promise<SceneResult> {
   await c.step('the program hears the drop', () => w.waitForBuffer(0, /^CANVAS-DROP drop-canvas\.txt 24$/m, 15000));
   await w.input.key('Ctrl+C');
   return c.result();
+}
+
+/**
+ * The focus check's by-hand step, as a user's hand does it (trusted mouse moves, wheel turns and presses
+ * through DevTools, which never take the OS focus; the owner's Windows retest): the key page's outline is a dotted
+ * border over the page's box, seen on screen; the canvas page's cells show no glyph over it; wheel turns outside a
+ * page are never the page's, right after turns over it or once the pointer comes over it; and a modal page's first
+ * click gives it the keyboard and the solid outline, and keeps it when the terminal is focused right after (as a
+ * window's activation does in WebView2), so Escape reaches the page, not the program.
+ */
+export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
+  const c = new Checks('focusByHand');
+  await newTab(ctx);
+  const w = ctx.main;
+  const leaf = leafOf(ctx);
+  const t = leaf.terminal;
+  const b = t.buffer.active;
+  await w.run(0, `python ${examples()}\\..\\harness\\checks\\assets\\focus_pages.py`);
+  await c.step('the pages show', () => w.waitForBuffer(0, /^focus-pages ready/m, 30000));
+  const frames = await c.step('two content frames', () => until(() => {
+    const found = [...leaf.container.querySelectorAll<HTMLIFrameElement>('.termpaper-content-item iframe')];
+    return found.length >= 2 ? found : null;
+  }, 'two content frames', 10000, 50));
+  if (!frames) return c.result();
+  const [first, modal] = [frames[0]!, frames[1]!];
+  const screenEl = t.element!.querySelector<HTMLElement>('.xterm-screen')!;
+  const screen = () => screenEl.getBoundingClientRect();
+  const centre = (r: DOMRect) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  const count = async (re: RegExp) => ((await w.text(0)).match(re) ?? []).length;
+  const shown = (re: RegExp) => w.waitForBuffer(0, re, 10000);
+  t.focus();
+  // A point on the terminal's text, outside every page: the screen's first row (filler).
+  const outside = () => ({ x: screen().left + 40, y: screen().top + 8 });
+  await w.input.moveTo(outside(), false);
+
+  // 1. The key page's outline is drawn around its box, over the page (the owner saw none on the blue page, and the
+  //    canvas page's was the pane's whole screen). Its edge's pixels change with it: it is seen.
+  const wrapper = first.closest<HTMLElement>('.termpaper-content-item')!;
+  await c.step('the blue page is the key page', () => until(() => wrapper.classList.contains('termpaper-key-page') || null, 'the key page', 10000, 50));
+  const after = getComputedStyle(wrapper, '::after');
+  c.ok(after.borderTopStyle === 'dotted' && after.position === 'absolute' && Number(after.zIndex) > 0,
+    `the key page's outline is not a dotted border over the page: ${after.borderTopStyle} ${after.position} z ${after.zIndex}`);
+  const edge = (r: DOMRect) => ({ x: Math.round(r.left) + 2, y: Math.round(r.top), width: Math.round(r.width) - 4, height: 1 });
+  const seen = async (el: HTMLElement, toggle: (on: boolean) => void) => {
+    const with_ = await pixels(edge(el.getBoundingClientRect()));
+    toggle(false);
+    await sleep(100);
+    const without = await pixels(edge(el.getBoundingClientRect()));
+    toggle(true);
+    await sleep(100);
+    return with_ !== without;
+  };
+  c.ok(await seen(wrapper, (on) => wrapper.classList.toggle('termpaper-key-page', on)), 'the blue page\'s key page outline cannot be seen on screen');
+  // The canvas page (which has no key handler, so is never the key page here; its outline's place is
+  // tests/canvas/input-router.test.ts's): its cells show the page only, no glyph of the program's over it (the
+  // dotted rows the owner saw). Its right end, past its text, is its background alone.
+  const record = leaf.canvas.handler.host.liveRecords()[0];
+  const area = record ? leaf.canvas.router?.areaOf(record) : null;
+  c.ok(!!area, 'the canvas page is not on screen');
+  if (area) {
+    const colours = await colourCount({ x: Math.round(area.right) - 28, y: Math.round(area.top) + 3, width: 24, height: Math.round(area.bottom - area.top) - 6 });
+    c.ok(colours <= 2, `the canvas page's background shows ${colours} colours: glyphs are drawn over it`);
+  }
+  await w.input.moveTo(outside(), false);
+
+  // 2. Wheel turns outside the blue page never reach it: right after turns over it (the engine keeps a turn's
+  //    target for a moment), and once the pointer comes over it after turns outside.
+  let before = await count(/^heard wheel down/gm);
+  await w.input.wheel(first, 120);
+  await c.step('a turn over the blue page reaches it', () => until(async () => (await count(/^heard wheel down/gm)) > before || null, 'heard wheel down', 5000, 50));
+  before = await count(/^heard wheel down/gm);
+  for (let i = 0; i < 4; i++) await w.input.wheel(outside(), 120);
+  await sleep(700);
+  c.ok(await count(/^heard wheel down/gm) === before, `turns outside the blue page, just after one over it, reached it: ${(await count(/^heard wheel down/gm)) - before}`);
+  before = await count(/^heard wheel down/gm);
+  await w.input.moveTo(centre(first.getBoundingClientRect()), false);
+  await sleep(1000);
+  c.ok(await count(/^heard wheel down/gm) === before, `the pointer coming over the blue page after turns outside brought it turns: ${(await count(/^heard wheel down/gm)) - before}`);
+
+  // 3. A modal page's first click gives it the keyboard and the strong outline at once, and keeps it when the window's
+  //    activation then puts the keyboard back on the terminal (WebView2 restores the element focused before).
+  await w.input.wheel(modal, 4000);
+  await until(() => b.viewportY === b.baseY || null, 'the pane at its end', 5000, 20);
+  await sleep(700);
+  const restore = () => setTimeout(() => t.focus(), 0);
+  modal.closest('.termpaper-content-item')!.addEventListener('pointerdown', restore, { once: true, capture: true });
+  await w.input.click(modal);
+  await c.step('the click reaches the modal page', () => shown(/^heard modal click/m));
+  await sleep(500);
+  c.ok(document.activeElement === modal, `the first click left the keyboard with ${document.activeElement?.tagName}.${document.activeElement?.className}`);
+  const modalWrapper = modal.closest<HTMLElement>('.termpaper-content-item')!;
+  const strong = getComputedStyle(modalWrapper, '::after');
+  c.ok(modalWrapper.classList.contains('termpaper-iframe-focused') && strong.borderTopStyle === 'solid',
+    `the modal page with the keyboard has no strong outline: ${strong.borderTopStyle}`);
+  await w.input.key('Escape');
+  await c.step('Escape after the first click reaches the modal page', () => shown(/^heard modal key Escape/m));
+  c.ok(!/typed '\\x1b'/.test(await w.text(0)), 'Escape after the first click reached the program');
+  await c.step('Escape gives the keyboard back', () => until(() => document.activeElement === t.textarea || null, 'the terminal focused', 3000, 20));
+  await w.input.key('Ctrl+C');
+  await c.step('the page keeps the first Ctrl+C', () => shown(/^heard ctrl\+c kept/m));
+  await w.input.key('Ctrl+C');
+  await c.step('the program ends', () => shown(/^focus-pages done/m));
+  return c.result();
+}
+
+/** How many colours the screen shows in `clip` (client pixels). */
+async function colourCount(clip: { x: number; y: number; width: number; height: number }): Promise<number> {
+  const png = await pixels(clip);
+  const bytes = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
+  const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+  const canvas = document.createElement('canvas');
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const g = canvas.getContext('2d')!;
+  g.drawImage(bitmap, 0, 0);
+  const d = g.getImageData(0, 0, bitmap.width, bitmap.height).data;
+  const seen = new Set<number>();
+  for (let i = 0; i < d.length; i += 4) seen.add((d[i]! << 16) | (d[i + 1]! << 8) | d[i + 2]!);
+  return seen.size;
+}
+
+/** The screen's pixels in `clip` (client pixels), as a string to compare. */
+async function pixels(clip: { x: number; y: number; width: number; height: number }): Promise<string> {
+  const { data } = await cdp<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 } });
+  return data;
 }

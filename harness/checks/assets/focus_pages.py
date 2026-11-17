@@ -87,7 +87,7 @@ tp.on_input(typed)
 tp.content(0, FIRST, rows=4)
 tp.content(1, MODAL, rows=4, focus="modal")
 tp.canvas(3, CANVAS, 200, 40)
-tp.texture(3, 3, rows=2, cols=20, interactive=True, scale="stretch")
+tp.texture(3, 3, rows=2, cols=20, interactive=True, scale="stretch", no_fg=True)  # the page alone: no glyph over it
 with tp.drawing(3):
     sys.stdout.write("." * 20 + "\r\n" + "." * 20 + "\r\n")
     sys.stdout.flush()

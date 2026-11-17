@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The presses here are made by the test, standing in for the user's own (src/trusted.ts).
 vi.mock('../src/trusted', () => ({ trustedInput: () => true }));
-import { blockedFrameFocus, EXPECT_MS, POLL_MS, expectFrameFocus, guardFrame, setFrameFocusClock } from '../src/frame-focus';
+import { blockedFrameFocus, EXPECT_MS, HOLD_MS, POLL_MS, expectFrameFocus, guardFrame, releaseFrameHold, setFrameFocusClock } from '../src/frame-focus';
 
 let now = 0;
 
@@ -216,5 +216,64 @@ describe('frame focus guard in the panes (RFC 11.3)', () => {
     page.focus();
     expect(heard).toHaveBeenCalledTimes(1);
     page.destroy();
+  });
+});
+
+describe('frame focus guard: the user\'s press holds the keyboard (owner\'s Windows retest, bug 2)', () => {
+  beforeEach(() => {
+    now = 1000;
+    setFrameFocusClock(() => now);
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  function granted() {
+    const terminal = document.createElement('textarea');
+    const frame = document.createElement('iframe');
+    document.body.append(terminal, frame);
+    guardFrame(frame);
+    terminal.focus();
+    const regrant = vi.fn(() => {
+      expectFrameFocus(frame);
+      frame.focus();
+    });
+    expectFrameFocus(frame, regrant);
+    frame.focus();
+    return { terminal, frame, regrant };
+  }
+
+  it('gives the frame the keyboard again when the window\'s activation restores the terminal after the press', () => {
+    const t = granted();
+    expect(document.activeElement).toBe(t.frame);
+    t.terminal.focus(); // WebView2 restoring the element focused before, by no act of the user's
+    vi.runAllTimers();
+    expect(t.regrant).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(t.frame);
+    t.terminal.focus(); // once only
+    vi.runAllTimers();
+    expect(t.regrant).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the keyboard go after the hold, at the user\'s next act, and at Termpaper\'s own release', () => {
+    let t = granted();
+    now += HOLD_MS + 1;
+    t.terminal.focus();
+    vi.runAllTimers();
+    expect(t.regrant).not.toHaveBeenCalled();
+    document.body.innerHTML = '';
+    t = granted();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })); // the user's (trustedInput is mocked)
+    t.terminal.focus();
+    vi.runAllTimers();
+    expect(t.regrant).not.toHaveBeenCalled();
+    document.body.innerHTML = '';
+    t = granted();
+    releaseFrameHold();
+    t.terminal.focus();
+    vi.runAllTimers();
+    expect(t.regrant).not.toHaveBeenCalled();
   });
 });

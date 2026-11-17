@@ -2,7 +2,7 @@ import { trustedInput } from './trusted';
 import { Terminal, IMarker, IDisposable } from '@xterm/xterm';
 import { cellMetrics } from './cell-metrics';
 import type { Size } from './freeze/still';
-import { expectFrameFocus, guardFrame } from './frame-focus';
+import { expectFrameFocus, guardFrame, releaseFrameHold } from './frame-focus';
 import type { InputKind, Mode, Settle } from './protocol/page-input';
 
 type RemovalReason = 'closed' | 'erased' | 'trimmed' | 'buffer';
@@ -98,6 +98,7 @@ export class SegmentManager {
       if (type !== 'termpaper' || name !== '_focus_release') return;
       // Only this pane's own content: every pane hears every frame's messages (review focus 3).
       if (!event.source || this.findIframeIdByWindow(event.source as Window) === null) return;
+      releaseFrameHold();
       this.terminal.focus();
     };
     window.addEventListener('message', onMessage);
@@ -433,6 +434,7 @@ export class SegmentManager {
    */
   private releaseFocus(entry: TrackedIframe): void {
     const active = document.activeElement;
+    if (entry.element) releaseFrameHold();
     if (active && entry.wrapper.contains(active)) this.terminal.focus();
   }
 
@@ -468,12 +470,15 @@ export class SegmentManager {
     return this.giveKeyboard(id);
   }
 
-  /** Termpaper gives live content the keyboard (a press on it, Alt+Up, the maximize toggle): the only grant (RFC 11.3). */
-  private giveKeyboard(id: string): boolean {
+  /**
+   * Termpaper gives live content the keyboard (a press on it, Alt+Up, the maximize toggle): the only grant (RFC 11.3).
+   * The user's press (`press`) holds it against the keyboard moving back by no act of the user's (frame-focus.ts).
+   */
+  private giveKeyboard(id: string, press = false): boolean {
     const entry = this.iframes.get(id);
     const element = entry?.element;
     if (!entry || !element) return false;
-    expectFrameFocus(element);
+    expectFrameFocus(element, press ? () => { this.giveKeyboard(id); } : undefined);
     if (entry.shield) entry.shield.style.display = 'none';
     element.focus();
     element.contentWindow?.focus();
@@ -503,7 +508,7 @@ export class SegmentManager {
     /** The pointer of a press offered to the page (RFC 7.4): its release is the page's too. */
     let pressing: number | null = null;
     const grant = (point: { x: number; y: number }) => {
-      if (!this.giveKeyboard(id)) return;
+      if (!this.giveKeyboard(id, true)) return;
       frame.contentWindow?.postMessage({ name: '_click', data: point }, '*');
     };
     const press = (e: MouseEvent) => {
@@ -577,6 +582,11 @@ export class SegmentManager {
     // on to xterm, which scrolls, as before.
     shield.addEventListener('wheel', (e) => {
       if (mode('w', e) !== 'offer') return;
+      // Only a turn with the pointer over the page is the page's. The engine keeps a wheel's target for the rest of
+      // its scroll sequence: turns made after the pointer has left the page still come here, and are the terminal's.
+      const box = shield.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0
+        && !(e.clientX >= box.left && e.clientX < box.right && e.clientY >= box.top && e.clientY < box.bottom)) return;
       e.preventDefault();
       e.stopPropagation();
       const event = { ...at(e), dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, ...modifiers(e) };

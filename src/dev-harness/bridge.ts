@@ -323,7 +323,7 @@ function inputState(leaf: ViewLeaf) {
       shield: (w.querySelector<HTMLElement>('[data-termpaper-shield]')?.style.display ?? 'none') !== 'none',
       live: !!w.querySelector('iframe'),
     })),
-    canvasKeyPage: !!leaf.container.querySelector('.xterm-screen.termpaper-key-page'),
+    canvasKeyPage: !!leaf.container.querySelector('.termpaper-key-page-box'),
   };
 }
 

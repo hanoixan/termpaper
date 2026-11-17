@@ -94,10 +94,15 @@
 .pane-scroll-bar-shown .pane-scroll-bar-thumb { opacity: 1; }
 .pane-scroll-bar-wide .pane-scroll-bar-thumb { width: calc(100% - var(--pane-scroll-bar-edge, 0px)); border-radius: 4px; }
 
-/* Focused iframe highlight */
-.termpaper-iframe-focused {
-  outline: 2px dotted var(--tp-faint);
-  outline-offset: -2px;
+/* Content with the keyboard (modal focus): the strong outline, as a canvas page's (spec 3.3; below). Drawn over the
+   frame and its shield, which would hide an outline of the item's own. */
+.termpaper-iframe-focused::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--tp-page-focus);
+  pointer-events: none;
+  z-index: 2;
 }
 
 /* Focused pane highlight */
@@ -223,9 +228,23 @@
 .termpaper-kill-toggle { right: 2px; }
 
 /* The pane's key page under first focus (RFC 7.4, protocol/page-input.ts): the page offered the keys typed, faintly
-   dotted; content by its own box, a canvas page by its pane's screen. Modal focus's outlines, below and above, win. */
-.termpaper-content-item.termpaper-key-page:not(.termpaper-iframe-focused) { outline: 1px dotted var(--tp-faint); outline-offset: -1px; }
-.xterm-screen.termpaper-key-page { outline: 1px dotted var(--tp-faint); outline-offset: -1px; }
+   dotted around its own box, drawn over its frame and shield; a canvas page's around its cells (canvas/input.ts).
+   Modal focus's outline wins. */
+.termpaper-content-item.termpaper-key-page:not(.termpaper-iframe-focused)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px dotted var(--tp-faint);
+  pointer-events: none;
+  z-index: 2;
+}
+.termpaper-key-page-box {
+  position: absolute;
+  border: 1px dotted var(--tp-faint);
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 11;
+}
 
 /* The pane's outline while one of its canvas pages has the keyboard (canvas/input.ts, spec 3.3). */
 .xterm-screen.termpaper-page-focused { outline: 1px solid var(--tp-page-focus); outline-offset: -1px; }

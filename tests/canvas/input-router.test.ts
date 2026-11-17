@@ -304,6 +304,23 @@ describe('InputRouter (RFC 9.11, spec 3)', () => {
     expect(t.router.areaOf(other)).toBeNull();
   });
 
+  it('outlines the key page around its own cells, follows them, and takes the outline off (retest bug 1)', () => {
+    const t = setup();
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    t.screen.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 480, width: 800, height: 480 }) as DOMRect;
+    t.router.outline(a);
+    const box = t.screen.querySelector<HTMLElement>('.termpaper-key-page-box')!;
+    expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual(['20px', '20px', '40px', '40px']);
+    expect(t.screen.classList.contains('termpaper-key-page')).toBe(false); // not the pane's whole screen
+    t.screen.getBoundingClientRect = () => ({ left: 0, top: -10, right: 800, bottom: 470, width: 800, height: 480 }) as DOMRect;
+    t.router.placeOutline(); // the cells stay where they are in the screen
+    expect(box.style.top).toBe('20px');
+    t.router.outline(null);
+    expect(t.screen.querySelector('.termpaper-key-page-box')).toBeNull();
+  });
+
   it('delivers a browser pointercancel during a capture to the pressed page, and ends the capture', () => {
     const t = setup();
     const a = t.canvas(1, 40, 40);
@@ -413,7 +430,7 @@ describe('keyboard focus (RFC 9.11, spec 3.3)', () => {
     const t = focusSetup();
     t.fire('pointerdown', 33, 45, { buttons: 1 });
     t.fire('pointerup', 33, 45);
-    expect(t.host.focus).toHaveBeenCalledWith(t.a);
+    expect(t.host.focus).toHaveBeenCalledWith(t.a, expect.any(Function));
     expect(t.router.focusedCanvas).toBe(t.a);
     expect(t.screen.classList.contains('termpaper-page-focused')).toBe(true);
     t.fire('pointerdown', 5, 5);

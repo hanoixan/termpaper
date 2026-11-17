@@ -129,6 +129,16 @@ describe('first focus over line feed content (the shield)', () => {
     expect(t.term.scrollLines).toHaveBeenCalledWith(3);
   });
 
+  it('never offers a turn made with the pointer outside the page, though the engine still sends it here (retest bug 3)', () => {
+    const t = content({ w: 'offer' });
+    t.shield.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40, x: 0, y: 0 }) as DOMRect;
+    const outside = t.fire('wheel', { clientX: 5, clientY: 60, deltaY: 3 } as WheelEventInit);
+    expect(t.offers).toEqual([]);
+    expect(outside.defaultPrevented).toBe(false); // xterm scrolls by it, as by any turn over text
+    t.fire('wheel', { clientX: 5, clientY: 20, deltaY: 3 } as WheelEventInit);
+    expect(t.offers.map((o) => o.kind)).toEqual(['w']);
+  });
+
   it('lets the wheel through to xterm, as before, for a page with no wheel handler', () => {
     const t = content({ w: 'today' });
     const e = t.fire('wheel', { deltaY: 3 } as WheelEventInit);
@@ -204,7 +214,7 @@ describe('first focus over canvas cells (the input router)', () => {
     t.fire('pointerdown', 15, 5, { buttons: 1 });
     const press = t.offers.find((o) => o.kind === 'b')!;
     press.settle(FOCUS, press.event);
-    expect(t.host.focus).toHaveBeenCalledWith(t.record);
+    expect(t.host.focus).toHaveBeenCalledWith(t.record, expect.any(Function));
     expect(t.posted.map((m) => m.data.type)).toContain('pointerdown');
   });
 
