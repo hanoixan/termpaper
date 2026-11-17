@@ -6,7 +6,7 @@ import {
   ASSEMBLED_BYTES, BLOB_BYTES, BLOB_PART_TIMEOUT_MS, DRAW_RECT_ROWS, LIVE_PAGES_PER_PANE, LIVE_PAGES_PER_SCOPE,
   MAX_CANVAS_SIZE, MAX_MESSAGE, MAX_TEXTURES, PAGE_LOAD_MS, PAGE_QUEUE_BYTES, PAGE_QUEUE_MESSAGES, PART_TIMEOUT_MS,
   SCOPES_PER_PANE, SUBSCRIPTIONS_PER_SCOPE, TRANSFERS_PER_PANE, TRANSFERS_PER_SCOPE,
-  X_BURST_SECONDS, X_BYTES_PER_SECOND, X_MESSAGES_PER_SECOND,
+  X_BURST_SECONDS, X_BYTES_PER_SECOND, X_MESSAGES_PER_SECOND, INPUT_WAITING_PER_SCOPE,
 } from '../../src/protocol/limits';
 import { WindowLivePages } from '../../src/protocol/live-pages';
 import { MultipartAssembler } from '../../src/protocol/multipart';
@@ -270,6 +270,7 @@ describe('the RFC states the same limits (3.8)', () => {
     expect(row('Canvas size')).toContain(`${MAX_CANVAS_SIZE} × ${MAX_CANVAS_SIZE} pixels`);
     expect(row('`dr` size')).toContain(`${DRAW_RECT_ROWS} rows`);
     expect(row('`x` from programs')).toContain(`${X_MESSAGES_PER_SECOND} messages and ${X_BYTES_PER_SECOND / MiB} MiB a second`);
+    expect(row('Events waiting for `ir`')).toContain(`${INPUT_WAITING_PER_SCOPE} per scope`);
   });
 
   it('and no longer states them three ways', () => {

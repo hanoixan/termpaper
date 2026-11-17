@@ -2,7 +2,10 @@
 
 ## Status of this document
 
-Pre-RFC draft, 2026-10-22. Not yet released.
+Pre-RFC draft, 2026-11-17. Not yet released.
+
+**Changes since 2026-10-22.**
+- **Input to pages (7.4, new):** a page has first focus (the default: it is offered the keys, pointer events and wheel turns over it, no click needed, and claims or leaves each) or modal focus (as before: a click gives it the keyboard). Its program states the mode, the kinds it accepts (`fo`, `ac` on `c` and `cv`), and whether it routes each event itself (`rf`, with the new `ie`, `ir` and `ia`). A page is offered only kinds it has a handler for, so a page that knows nothing of this behaves as before. Output-only scopes have modal focus only. 11 and 11.3 say what first focus does to keystrokes.
 
 **Changes since 2026-10-15.**
 - **Limits (3.8, new):** one table of every limit, with what a terminal must support, what a program may rely on, and what happens past each; it replaces the wordings of 3.5, 9.8 and 11. Live canvases and line feed content now share one limit of live pages, 8 per scope and 32 per pane. A program past its own limit ends only its own pages, and a page ends by how far back it is and how long it has been off screen, no longer by age alone.
@@ -77,6 +80,9 @@ In examples, `E]` is ESC `]` (0x1B 0x5D), `\a` is BEL (0x07), `E[` is ESC `[`, a
 | Binding | A texture and an offset, stamped into a cell when a character is printed during a run |
 | Live / frozen | A live canvas updates every cell drawn from it; a frozen one shows its last frame |
 | Lapse | The terminal's decision that a handshake scope's program is gone (6.6) |
+| Focus mode | How a page gets input (7.4): **first focus**, offered the input over it without a click, or **modal focus**, input only once the user gives it the keyboard |
+| Offer, claim | Under first focus the terminal offers a page each event of a kind it accepts; the page claims it, and keeps it, or leaves it to the terminal (7.4) |
+| Key page | The page a pane's keys are offered to under first focus (7.4) |
 
 ### 1.3 Overview
 
@@ -85,6 +91,7 @@ In examples, `E]` is ESC `]` (0x1B 0x5D), `\a` is BEL (0x07), `E[` is ESC `[`, a
 | Metadata | `mq`, `mr`, `ms` | 5 |
 | Scopes and liveness | `sc`, `sr`, `hb`, `hr` | 6 |
 | Channels | `x`, `e` | 7 |
+| Input to pages | `ie`, `ir`, `ia` | 7.4 |
 | Line feed mode | `c` | 8 |
 | Canvas address mode | `cv`, `cx`, `td`, `tx`, `d`, `dr`, `bl` | 9 |
 
@@ -165,7 +172,7 @@ These three are safe for whatever process reads them:
 - **No line end.** No reply contains CR, LF or ESC (2.2), so none submits a line or starts a sequence. SOH and BEL are line-editing keys at worst (readline: Ctrl+A, beginning of line; Ctrl+G, abort).
 - **One for one.** Each answers one message, so output that sends none gets none.
 
-**To a live handshake scope** the terminal also writes `x`, `e`, `be`, `le`, `hr` with `y`, and `mr` for `ms` subscriptions (5.4). These go only to a short id that output cannot guess (6.3), and what they carry that a program chose is either Base64 (the payload of `x`), a number, or a value of an equally narrow grammar: a subscription's handle (5.4), a blob's name (9.9).
+**To a live handshake scope** the terminal also writes `x`, `e`, `be`, `le`, `hr` with `y`, `mr` for `ms` subscriptions (5.4), and `ie` and `ia` (7.4). These go only to a short id that output cannot guess (6.3), and what they carry that a program chose is either Base64 (the payload of `x`), a number, or a value of an equally narrow grammar: a subscription's handle (5.4), a blob's name (9.9). `ie` carries the user's own input, as Base64, and `ia` only numbers and a letter.
 
 The terminal MUST NOT write anything else to stdin: nothing for an output-only scope, and nothing for a lapsed scope or no scope beyond the three replies above.
 
@@ -300,6 +307,8 @@ Any command with a payload MAY be sent in parts, in either direction; one whose 
 | `x` | `i` or `v`, whichever the message carries |
 | `bl` | `v`, `n` |
 
+`ie`, `ir` and `ia` (7.4) are never sent in parts: each is far under 65,536 bytes.
+
 **Interleaving.** Multipart messages with different routing may interleave freely, with each other and with single-part messages. Two multipart messages with the same command, `k` and routing keys MUST NOT interleave.
 
 **Timeouts.** An incomplete message is discarded if its next part does not arrive within 10 seconds; an incomplete blob (9.9), within 60 seconds. A blob has no overall timeout: it may take as long as it needs, while its parts keep coming.
@@ -334,6 +343,7 @@ Output can make a terminal hold pages, images, blobs and messages. Every resourc
 | Canvas size | 4096 × 4096 pixels | 4096 × 4096 | Malformed, and ignored (9.2) |
 | `dr` size | The screen's width; the screen's height or 1000 rows, whichever is more | The same | The `dr` MAY be ignored as a whole (9.5) |
 | `x` from programs | 1000 messages and 8 MiB a second, per pane | The same | The terminal reads the PTY more slowly until the rate falls back; nothing is dropped |
+| Events waiting for `ir` (7.4) | 256 per scope | 256 | Further pointer moves are dropped; keys and buttons wait their turn, so nothing typed is lost |
 | Frozen images: canvas stills and line feed content stills | A memory budget of the terminal's choosing | None | Images no cell, texture or id uses are discarded first, then the oldest. A content still discarded goes as removed content does, leaving its rows (8) |
 | Blob cache | None: a terminal MAY keep no cache (9.9) | None: any blob may be evicted before the program refers to it | Blobs no live page holds are evicted, least recently used first. A blob still arriving takes room too: with none left, it is refused with `le` |
 
@@ -377,6 +387,9 @@ The terminal sends `le` when it refuses a message for a limit of this table, oth
 | `hr` | in | short id | Heartbeat reply | 6.5 |
 | `x` | both | short id | Transmit | 7.2 |
 | `e` | both | short id | End an item's channel | 7.3 |
+| `ie` | in | short id | An input event offered to a page that routes first | 7.4 |
+| `ir` | out | short id | The program's route for input events | 7.4 |
+| `ia` | in | short id | The page's answer to an input event | 7.4 |
 | `c` | out | yes | Content (line feed mode) | 8 |
 | `cv` | out | yes | Canvas define | 9.2 |
 | `td` | out | yes | Texture define | 9.3 |
@@ -651,6 +664,56 @@ SOH 1338;e;k=<short id>;i=<content>|v=<canvas> BEL    terminal ends it
 - **After `e`.** No further `x` is sent for that item, and the item ends and follows its lifetime, `l`: line feed content by 8, canvases by 9.8.
 - **Terminal-side end.** The terminal sends `e` when it ends an item itself: when the user closes it, or when it is removed from the buffer. It does so only while the scope is live (2.5).
 
+### 7.4 Input to pages
+
+**Focus modes.** Every page, line feed content and canvas page alike, has a focus mode, which its program states on the `c` or `cv` that makes it, before the page's own script runs:
+- **First focus** (the default). The terminal keeps the keyboard and the pointer. It offers the page each event of a kind the page accepts that comes over it, and the page **claims** it (keeps it) or **leaves** it. What it leaves goes where it would have gone without the page: a key to the program as typed input, a wheel turn scrolls the terminal, a press does nothing.
+- **Modal focus.** The page sees no input until the user gives it the keyboard (11.3: a press on it, or a key the terminal defines). It then has the keyboard, and the pointer over it, natively, until the user takes them back by the terminal's own means (Termpaper: Escape, unless the page turns that off; a press elsewhere; another pane; B.3).
+
+Pages of output-only scopes always have modal focus: they have no program to route through, and output (a `cat`'d file) should not see what the user types next (11.3).
+
+**Keys on `c` and `cv`.**
+
+| Key | Value | Default | Meaning |
+|---|---|---|---|
+| `fo` | `f` or `m` | `f` | Focus mode: `f` first focus, `m` modal. Any other value is `f` |
+| `ac` | letters from `k`, `m`, `b`, `w` | `kmbw` | Kinds accepted: `k` keys, `m` pointer moves (with enter and leave), `b` pointer buttons (press, release, cancel), `w` the wheel. Unknown letters are ignored, so `ac=0` accepts nothing (an empty value is malformed, 3.1). A bare `ac` is the default |
+| `rf` | flag | not set | Route first: each event offered to the page goes to its program first (below) |
+
+`ac` and `rf` apply to first focus only. Each `c` or `cv` states them, as it does `l`: a `cv` that replaces a page may change them.
+
+**What a page is offered.** Under first focus a page is offered only the kinds it accepts and has a handler for: a page says which kinds it handles (Termpaper's runtime: B.3), so a page that knows nothing of offers behaves as it would under modal focus. For each kind:
+- **accepted, with a handler:** offered;
+- **accepted, without a handler:** as under modal focus (a press gives it the keyboard; keys go to the program until then);
+- **not accepted:** the terminal's own, as if the page were not there (a press starts a text selection, the wheel scrolls).
+
+**Over the page.**
+- **Pointer and wheel.** Over line feed content's rows, or over a canvas page's interactive cells (9.11, which also gives the canvas position). A press the page claims makes it the target of the following moves and the release, as 9.11 says; a press it leaves captures nothing. Anything with the terminal's selection modifier held (Termpaper: Shift) is never offered.
+- **Keys.** The terminal keeps the keyboard, so keys go to the pane's **key page**: a page with modal focus, if there is one (it has the keys natively); otherwise, among the first-focus pages of the pane's live handshake scopes that accept keys and have a key handler, the one under the pointer, or else the newest with a row or cell on screen. Keys bound to a terminal command, keys that type nothing on their own (a modifier alone), key releases, pastes and text from an input method are never offered.
+
+**The page's answer.** A page answers each offer at once: it claims the event, leaves it, or, for a press only, takes modal focus with it (the user's own press, which the terminal received first, 11.3). A page that does not answer within 200 ms leaves the event; one that has not answered three offers in a row is offered nothing more (as if it had no handlers) until it answers or registers a handler again. Keys are settled in order: the terminal writes nothing typed to the PTY, a paste included, while an earlier key of the pane still waits for its answer.
+
+**Routing through the program.** A page made with `rf` has every offered event go to its program first, which routes it, and hears the page's answer:
+
+```
+SOH 1338;ie;k=<short id>;i=<content>|v=<canvas>;n=<seq>;t=<k|m|b|w>:<base64 JSON> BEL      terminal to program
+E]1338;ir;k=<short id>;n=<seq>[-<seq>];r=<p|c|d> ST                                      program to terminal
+SOH 1338;ia;k=<short id>;n=<seq>;c=<y|n|t> BEL                                           terminal to program
+```
+
+- **`ie`** is the event. `n` numbers the scope's events, 1 for the first after the scope opens, one more for each, across all its pages. `t` is its kind. The payload is a JSON object:
+  - keys: `key` and `code` (as the browser names them), `typed` (exactly what the terminal would have written to the PTY for the key, in its current modes: `"\u001b[A"` for Up, `"\u001bOA"` in application cursor mode), `alt`, `ctrl`, `shift`, `meta`, `repeat`;
+  - pointer moves and buttons: `type` (`move`, `enter`, `leave`; `down`, `up`, `cancel`), `x`, `y`, `button`, `buttons`, `pointerType`, the modifiers, and `t`;
+  - the wheel: `x`, `y`, `dx`, `dy`, `mode` (0 pixels, 1 lines, 2 pages), the modifiers, and `t`.
+  - `x` and `y` are CSS pixels from line feed content's top-left corner, or canvas pixels (9.11), fractions allowed. `t` is the canvas texture under the pointer (`null` in line feed content, and for a captured pointer off the texture).
+- **`ir`** routes it, or a run of them (`n=40-45`): `p` to the page, which answers with `ia`; `c` to the console, as if the page were not there (the wheel scrolls; a key is the program's already, in `ie`, and it types it itself); `d` nowhere. `ir` is hashed like any other output message (6.5).
+- **`ia`** is the page's answer to an event routed `p`: `y` claimed (or a press that took modal focus), `n` left, `t` no answer in 200 ms, or the page ended first. `t` counts as left.
+- **Unclaimed keys.** On this path the terminal writes no key to the PTY: the program has it, and treats a key the page left, or routed to the console, as typed input, in `n` order.
+- **Waits.** The terminal waits 1 s for an `ir`; then the event is not offered, and `ia` with `c=t` is sent so the program settles it. Past 256 events waiting for an `ir` (3.8), further moves are dropped and keys and buttons wait their turn. A scope that ends or lapses ends its waits.
+- **Coalescing.** At most one pointer move per page waits at a time: newer moves replace one not yet sent (enter and leave never are). Wheel turns that arrive while one waits are added together. Keys and buttons are never coalesced.
+
+Without `rf`, the terminal asks the page itself and the program hears nothing new: a key the page leaves reaches it as typed bytes on stdin. A program on an older library, which ignores `ie` (3.1), is so never asked to route, and loses nothing.
+
 ---
 
 ## 8. Line feed mode: `c`
@@ -665,6 +728,7 @@ E]1338;c;k=<scope>;i=<content>;h=<rows>[;l=<f|r>][;z][;p]:<base64 html> ST
 | `i` | yes | 0–65535 | Content id |
 | `h` | yes | 1–65535 | Rows the content occupies |
 | `l` | no | `f` or `r` | Lifetime: what happens when the item ends (below). `f`: it freezes to a still. `r`: it is removed. Default `f`; any other value is `f` |
+| `fo`, `ac`, `rf` | no | | Input: focus mode, kinds accepted, route first (7.4). Default first focus, every kind, not routed |
 | `z`, `p`, `q` | no | flags | Compression and multipart (3.6) |
 
 **Placing content.**
@@ -728,6 +792,7 @@ E]1338;cv;k=<scope>;v=<id>[;w=<px>;h=<px>][;l=<f|r>][;z][;p]:<base64 html> ST
 | `v` | yes | 0–65535 | Canvas id |
 | `w`, `h` | for a new id | 1–4096 | Canvas size in pixels |
 | `l` | no | `f` or `r` | Lifetime (9.8): `f` freezes the canvas when it ends, `r` removes it. Default `f`; any other value is `f`. Each `cv` for the id states it, so a `cv` that replaces the page may change it |
+| `fo`, `ac`, `rf` | no | | Input over its interactive cells: focus mode, kinds accepted, route first (7.4). Default first focus, every kind, not routed |
 | `z`, `p`, `q` | no | flags | Compression and multipart (3.6) |
 
 - **The page.** The payload is the body of an HTML document, shown in a sandboxed frame that is never displayed (11). The terminal gives the page a canvas of `w × h` pixels to draw into, by 2D or WebGL rendering, including video frames. The page's pixels reach the screen only through textures.
@@ -755,7 +820,7 @@ E]1338;td;k=<scope>;t=<id>;v=<canvas>[;x=<px>;y=<px>;w=<px>;h=<px>][;r=<rows>;c=
 | `g` | none | Grid: `<cols>x<rows>` (9.3.2) |
 | `m` | `*` | Mask: `*` any background; `d` the default background; `0`–`255` a palette index; `#rrggbb` a true colour (9.7.1) |
 | `nf` | not set | Flag: the cell's foreground is not drawn |
-| `in` | not set | Flag: interactive. Pointer and keyboard input on cells drawn from this texture goes to the canvas page (9.11) |
+| `in` | not set | Flag: interactive. Pointer input on cells drawn from this texture goes to the canvas page, as 7.4 and 9.11 say |
 | `tn` | not set | Flag: tint. The texture's alpha is coverage, painted in the cell's foreground colour. Implies `nf` (9.7.4) |
 | `a` | `fit` | Scaling: `fit`, `fill` or `stretch` |
 | `j` | `cc` | Justification: horizontal `l`/`c`/`r`, then vertical `t`/`c`/`b` |
@@ -998,7 +1063,7 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
   - A point in a gap left by `fit` is not delivered.
   - Presses, releases, moves, wheel turns and enter and leave are delivered as the page's own pointer events, with that position.
   - A press makes the page the target of the following moves and the release, even when the pointer leaves interactive cells.
-- **Keyboard.** A press on an interactive cell gives the page keyboard focus, as clicking line feed content does. Keys then go to the page instead of the PTY. Focus returns to the terminal by the terminal's own means (Termpaper: Escape, B.3), or when the page's canvas ends.
+- **Focus and keys.** As 7.4 says. Under first focus the page is offered the pointer events and wheel turns over its interactive cells, and the keys while it is the key page. Under modal focus, and under first focus for a page with no handler of the kind, a press on an interactive cell gives the page keyboard focus, as clicking line feed content does; keys then go to the page instead of the PTY, until focus returns to the terminal by the terminal's own means (Termpaper: Escape, B.3), or the page's canvas ends.
 - **Selection.** On interactive cells, pointer presses go to the page, so the terminal's text selection starts elsewhere (Termpaper: with a modifier held). Cells of textures without `in` select text as usual.
 - **Several pages.** Each interactive cell sends input to the page of its own canvas. Cells drawn from one canvas through several textures share one page.
 - **Frozen canvases** take no input. Their cells behave as cells without `in`.
@@ -1016,6 +1081,7 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
 | Selection and copy | Copy the text, never images |
 | Session save and restore | A terminal MAY save and restore content and bindings. One that does not restores the text and colours, which show the fallback. Restored items belong to no live scope |
 | Several programs in one pane | Each has its own scope, and names it on every message (3.7) |
+| Keys, the pointer and the wheel over pages | Under first focus, offered to the page first; what it leaves is the terminal's or the program's, as without the page (7.4) |
 | Suspend and resume | The scope lapses (6.6); on resume, the heartbeat reports the lapse and the program rebuilds |
 
 ---
@@ -1033,6 +1099,7 @@ Cells drawn from a texture with `in` are **interactive**. Input on them goes to 
   - Connections to any host MUST be refused.
 - **What pages can see.** Pages MUST NOT be able to read the terminal's buffer, its other content, or other canvases.
 - **Consent.** Consent is required (6.7). A terminal SHOULD NOT grant it always by default: by default it SHOULD ask, as Termpaper does (11.2). A terminal that can grant it always SHOULD make the setting easy to find, and SHOULD say what turning it on lets output do.
+- **Keystrokes.** Under first focus (7.4) a page is shown the keys the user types while it is the pane's key page, without a click, so it can record them more easily than a page with modal focus. It gains no way out with them: a page reaches no network (the sandbox and content policy above), and everything it sends leaves through its program, by `x` (7.2). A page sees only keys its own program could read from the PTY at that moment, since keys are offered only to pages of a live handshake scope. Pages of output-only scopes, which have no program, get modal focus only.
 - **Sound.** A terminal SHOULD keep every page silent until the user interacts with it (9.10), so output cannot make noise on its own.
 - **Imitated text.** Output can show other text than it printed: see 11.3.
 - **Limits.** Output can make a terminal hold pages, images, blobs and messages. A terminal MUST bound each of them as 3.8 lists, decompression included (3.3), and MUST NOT end one program's items for another program's own limit.
@@ -1049,7 +1116,7 @@ Then the shell reads the reply as typed input. Readline takes SOH as Ctrl+A and 
 - **Grammars, not echoes.** The only values chosen by output that a terminal ever writes back are the `mq` and `ms` handle (1–16 Base62 characters, 5.1, 5.4), the scope key (6 Base62 characters, 6.1) and blob names (1–64 of `0-9 A-Z a-z . _ -`, 9.9), plus the `k` of an `hb` (1–5 Base62 characters, 6.5). A message whose value fails its grammar gets no reply. A Base62 handle, key or short id after `=` cannot run anything on a command line.
 - **Short ids only.** `hb` is answered only when its `k` has the short id grammar (6.5): an `hb` with an arbitrary `k` would otherwise be an echo with no grammar at all.
 - **No line ends.** No reply contains CR, LF or ESC (2.2), so none submits a command or starts a terminal sequence. At worst a stray reply leaves inert words such as `1338;mr;h=q1;cs=y` on the command line, in plain view before the user presses Enter, and the command words in it are fixed by the terminal.
-- **Unguessable addresses.** Everything else the terminal writes (`x`, `e`, `be`, `le`, `hr` with `y`, `mr` for subscriptions) goes only to a live short id, which output cannot guess (6.3), and carries program-chosen text only as Base64 or in the grammars above. What closes the echo-back class is the grammars and the missing line ends; random short ids add little to it, since a reply to a short id still goes to stdin, which the output cannot read. Their main value is keeping replayed output out of live scopes (6.3).
+- **Unguessable addresses.** Everything else the terminal writes (`x`, `e`, `be`, `le`, `hr` with `y`, `mr` for subscriptions, `ie`, `ia`) goes only to a live short id, which output cannot guess (6.3), and carries program-chosen text only as Base64 or in the grammars above. What closes the echo-back class is the grammars and the missing line ends; random short ids add little to it, since a reply to a short id still goes to stdin, which the output cannot read. Their main value is keeping replayed output out of live scopes (6.3).
 
 **Guessing by volume.** The short id is unguessable per try, not per gigabyte. A guess is a message of about 20 bytes (`E]1338;sc;k=Xk2Q9;x\a`), so output of 1 GB (a large file shown with `cat`, a hostile download) can try about 50 million ids. With Termpaper's 5 characters (62^5 = 916,132,832 ids), that finds a given live short id with probability about 5% per GB, and proportionally more when several handshake scopes are live in the pane. What a hit allows is what the id grants (6.3), and no more:
 - it can end the scope (`sc;…;x`), or release its canvases and textures (`cx`, `tx`) and end its channels (`e`): denial of service;
@@ -1073,7 +1140,7 @@ When consent is granted always, or for a pane, it is granted to the output, not 
 
 A page draws whatever it likes inside the rows or cells it is given, and output can put those rows and cells over text the user trusts:
 - **Painting over text.** A canvas drawn in a run, for instance a fake prompt in a custom font, or line feed content placed after a cursor move, can cover a URL, a file name, a command's real output or the shell's prompt with a picture of other text. Copying from the screen always yields the real text (10). Terminals SHOULD let the user reveal the plain text under bound cells and content.
-- **Posing as a prompt.** Line feed content can look like a `sudo` password prompt, a login form or the shell's own line. If it took the keyboard when it loaded, the user's next keys, a password among them, would go to the page and from it, by `x`, to whatever program holds the scope. A terminal MUST NOT give a page keyboard focus when it loads, or because a program or page asks: only when the user clicks it, presses on one of its interactive cells (9.11), or moves to it with a key the terminal defines. A terminal SHOULD also turn back focus a page takes by its own script (an `input.focus()` in the page), and SHOULD act on a page's keyboard shortcuts only from the page that has the keyboard. The pointer resting over a page is no grant: the page sees its own pointer, and could focus itself whenever a parked mouse or scrolling output puts the pointer there. The grant SHOULD be an act of the user on the terminal's own controls, such as a press the terminal receives before the page does. Termpaper does all of this (B.3). Terminals SHOULD also show which input target has the keyboard, and SHOULD let the user see what is a page and what is text. Termpaper outlines line feed content that has the keyboard, but shows nothing for a canvas page that has it, and does not yet mark pages apart from text (sub-project D backlog).
+- **Posing as a prompt.** Line feed content can look like a `sudo` password prompt, a login form or the shell's own line. If it took the keyboard when it loaded, the user's next keys, a password among them, would go to the page and from it, by `x`, to whatever program holds the scope. A terminal MUST NOT give a page keyboard focus when it loads, or because a program or page asks: only when the user clicks it, presses on one of its interactive cells (9.11), or moves to it with a key the terminal defines. **First focus (7.4) is not keyboard focus:** the terminal keeps the keyboard and offers each key to the page's handler, which may keep the key from the program but cannot take the keyboard (it cannot put a caret in a field of its own), and a terminal MUST offer keys only to pages of a live handshake scope, whose program could read the same keys from the PTY. A page that takes modal focus with a press (7.4) does so with the user's own press, received by the terminal first. A terminal SHOULD also turn back focus a page takes by its own script (an `input.focus()` in the page), and SHOULD act on a page's keyboard shortcuts only from the page that has the keyboard. The pointer resting over a page is no grant: the page sees its own pointer, and could focus itself whenever a parked mouse or scrolling output puts the pointer there. The grant SHOULD be an act of the user on the terminal's own controls, such as a press the terminal receives before the page does. Termpaper does all of this (B.3). Terminals SHOULD also show which input target has the keyboard, and SHOULD let the user see what is a page and what is text. Termpaper outlines line feed content that has the keyboard, but shows nothing for a canvas page that has it, and does not yet mark pages apart from text (sub-project D backlog). Under first focus it outlines the key page faintly, dotted (line feed content by its own box, a canvas page by its pane), so the user sees which page is offered the keys.
 - **No attribution.** Nothing on screen says which program, or which output, a page came from: a page from a `cat`'d file and one from the program the user started look alike. Terminals SHOULD attribute each page to its scope and the process that opened it (for instance in a tooltip, a frame, or the pane's bar), and SHOULD reveal it on demand. Termpaper does not yet.
 
 ### 11.4 The blob cache token
@@ -1195,6 +1262,19 @@ A program without a SIGTSTP handler (on Windows, say) finds its scope lapsed whe
 
 ---
 
+### A.7 Input routed through the program
+
+A page made with `rf` (7.4). The user types `a` over it, then turns the wheel; the program's filter sends the key to the page, which leaves it, and the wheel to the console.
+
+```
+app:  E]1338;c;k=3;i=0;h=4;ac=kw;rf:<page>\a   then 4 line feeds
+term: SOH 1338;ie;k=3;i=0;n=1;t=k:<{"key":"a","code":"KeyA","typed":"a",…}>\a
+app:  E]1338;ir;k=3;n=1;r=p\a
+term: SOH 1338;ia;k=3;n=1;c=n\a                 the program types "a" itself
+term: SOH 1338;ie;k=3;i=0;n=2;t=w:<{"x":40,"y":12,"dx":0,"dy":120,"mode":0,…}>\a
+app:  E]1338;ir;k=3;n=2;r=c\a                   the terminal scrolls; no ia
+```
+
 ## Appendix B: The current Termpaper implementation (informative)
 
 This appendix records how Termpaper, as of sub-project B3 (page lifetime: freeze or disappear), differs from this document. It also records the transport handling, page interface and client behaviour the implementation has. It is a list of work to do, not part of the protocol.
@@ -1232,7 +1312,12 @@ Content runs in an `<iframe sandbox="allow-scripts">` whose `srcdoc` is:
 
 The frame's `csp` attribute carries the same policy, so the webview enforces it on every document the frame loads: a page cannot navigate itself to a document without the policy. The runtime takes messages only from the terminal (the parent window), never from another page.
 
-Termpaper never gives content the keyboard when it loads. Line feed content works as canvas pages do (9.11): while it does not have the keyboard, a transparent shield in the terminal's document covers it, so the page sees no pointer at all and the wheel scrolls the terminal under it. A press on the shield gives the page the keyboard, removes the shield, and sends the press on as `_click` at the frame's own pixel, so the first click acts (the runtime dispatches it to the element there, which takes the focus if it can; the events are not trusted, so they unlock no sound). The shield comes back when the keyboard goes elsewhere. Alt+Up and the maximize toggle also give the keyboard. A canvas page gets it when the user presses on one of its interactive cells. Until then keys go to the PTY.
+Termpaper never gives content the keyboard when it loads. Line feed content works as canvas pages do (9.11): while it does not have the keyboard, a transparent shield in the terminal's document covers it, so the page sees no pointer itself, and the terminal decides what each event over it does (7.4, `src/protocol/page-input.ts`, one broker per pane):
+- **Offered** (first focus, a kind the page accepts and has a handler for): the shield sends the event to the page's runtime as `_offer`, in the frame's own pixels, and the page answers `_answer`; a claimed pointer event is then dispatched to the page's document by its runtime, at the element under it (`pointerdown`, `mousedown` for a press; `pointerup`, `mouseup` and `click` for a release; the events are not trusted, so they unlock no sound, and CSS `:hover` does not follow the pointer). A wheel turn the page leaves scrolls the terminal. A right click is never offered: it opens the pane's menu, as before.
+- **As before** (modal focus, or no handler of the kind): a press on the shield gives the page the keyboard, removes the shield, and sends the press on as `_click` at the frame's own pixel, so the first click acts (the runtime dispatches it to the element there, which takes the focus if it can). The shield comes back when the keyboard goes elsewhere. The wheel scrolls the terminal under it.
+- **Not accepted:** the press reaches xterm, as over text.
+
+Alt+Up and the maximize toggle also give the keyboard. A canvas page gets it when the user presses on one of its interactive cells and it has no pointer handler (or answers `'focus'`). Until then keys go to the pane's key page, if any (7.4: Termpaper reads each key's `typed` from xterm, which writes it to the PTY when the page leaves it), else to the PTY. The key page has a faint dotted outline (`termpaper-key-page`).
 
 A page's script can still focus an element of its own (`input.focus()`), and WebView2 lets that make the frame the focused element, so Termpaper turns it back (`src/frame-focus.ts`): a frame keeps focus only when Termpaper itself just gave it (one of the acts above), or when it had focus already and nothing else took it since; otherwise whatever had the keyboard before gets it back (another page included), or the pane's terminal. The pointer being over a frame grants nothing. The active element is also checked every 250 ms, since no focus events fire while the window is in the background. While a page's 🔊 icon is armed, the shield lets clicks through at the icon only, to the unlock DIV: that click unlocks sound and never gives the keyboard. `_nav_key` (Alt+arrows, Alt+F11) is acted on only from the frame that has the keyboard.
 
@@ -1244,14 +1329,18 @@ The runtime (`src/protocol/page-runtime.ts`) defines `window.termpaper`:
 |---|---|
 | `send(name, data)` | Posts `{name, data}` to the terminal, which relays it as `x` while the item's scope is live (`src/protocol/handlers/line-feed.ts`) |
 | `on(name, cb)` / `off(name, cb)` | Listens for `x` messages from the program, by name. `blob` and `send-error` are reserved for the runtime's own events, kept in a separate listener list: a program's `x` of either name reaches no listener, in any page. `send-error` hears `{name, error}` when a message the page sent could not go to its program: too large for an `x` (over 10 MiB decoded), or its scope has ended (the terminal posts `_send_error`, and logs it once per name). Messages the terminal relays on the page's behalf, such as `frame-error`, raise none |
-| `trapEscape(enabled)` | When on (the default), Escape returns keyboard focus to the terminal |
+| `onKey(fn)`, `onPointer(fn)`, `onWheel(fn)` | Input under first focus (7.4). `fn` gets the event (`{key, code, alt, ctrl, shift, meta, repeat}`; `{type, x, y, button, buttons, alt, ctrl, shift, meta, pointerType, t}` with `type` one of `down`, `up`, `cancel`, `move`, `enter`, `leave`; `{x, y, dx, dy, mode, …}`) and returns `true` to claim it; `false`, nothing, a throw or a Promise leave it. A press may return `'focus'` to take modal focus with it. Every handler of the kind runs; any `true` claims. Each returns a function that removes the handler. A page's first handler of a kind, and its last going, are told to the terminal (`_handlers`): only kinds with a handler are offered. Under modal focus the key handlers hear the page's own keys too, and their answer changes nothing |
+| `focusMode`, `accepts` | What the program declared (`'first'` or `'modal'`; `{key, move, button, wheel}`), set before the page's own scripts run |
+| `releaseOnEscape(enabled)` | Modal focus: when on (the default), Escape returns keyboard focus to the terminal |
+| `trapEscape(enabled)` | The old name of `releaseOnEscape`, kept until the public release |
 
 Events the terminal itself sends to the program:
 - `loaded`, when the frame has loaded (`src/protocol/handlers/line-feed.ts`);
 - `drop`, with `{name, size, type, data}` (Base64), when a file is dropped on the content. A file is sent if it is at most 7.5 MiB less 4 KiB (`MAX_DROP_BYTES`): Base64 inside JSON inside an `x`, it then decodes to under the 10 MiB an `x` may carry (3.5). A larger file is not sent, and the page hears `send-error` with `{name: 'drop', error}`.
 
 Internal messages, all with names beginning with `_`, are never relayed:
-- `_focus_release`;
+- `_focus_release` (Escape, modal focus only);
+- `_offer`, `_answer` and `_handlers`: an event offered to the page, its answer, and the kinds it handles (7.4);
 - `_nav_key` (Alt+arrows, Alt+F11);
 - `_render` and `_render_result` (line feed content, below);
 - `_click`, the press that gave line feed content the keyboard (above);
@@ -1269,7 +1358,7 @@ Canvas pages (`src/canvas/`) differ as follows:
 - `termpaper.canvas` is a Promise of the page's own `OffscreenCanvas`, of the canvas's size; the runtime sends the terminal each frame as an `ImageBitmap`. `termpaper.invalidate()` asks for a frame drawn outside `requestAnimationFrame`.
 - `termpaper.blob(name)` is a Promise of the current `Blob` for `name`, waiting for its first delivery; it rejects if the canvas ends first. `termpaper.on('blob', ({name, blob}) => …)` hears every delivery, replacements included. Images go through `createImageBitmap(blob)`, video through `URL.createObjectURL(blob)`. A page must not draw an SVG image from a `blob:` URL: that taints the canvas, and its frames are lost (reported as `frame-error`).
 - `termpaper.drawHTML(html, {x, y, width, height, css})` draws a static snapshot of HTML through an SVG `<foreignObject>` image from a `data:` URL, and resolves once the next frame is sent. Scripts in the HTML do not run; fonts, images and stylesheets must be inline `data:` URLs. `x` and `y` default to 0 and the size to the canvas's; a position that is not a finite number, or a size that is not a finite number above 0, rejects. Calls made together draw in the order their images load, not the order of the calls: a page that layers snapshots awaits each before the next.
-- **Input** to interactive textures arrives as real `PointerEvent`s (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`, `pointerenter`, `pointerleave`) and `WheelEvent`s dispatched on the page's `window`, with `clientX`, `clientY`, `offsetX` and `offsetY` set to the canvas pixel. A press gives the page keyboard focus; keys then arrive as the browser's own events. **Escape** gives the keyboard back to the terminal (`trapEscape`), as do the canvas freezing and a press on other cells or another pane. **Shift** with a press starts a text selection over interactive cells.
+- **Input** to interactive textures arrives as real `PointerEvent`s (`pointerdown`, `pointermove`, `pointerup`, `pointercancel`, `pointerenter`, `pointerleave`) and `WheelEvent`s dispatched on the page's `window`, with `clientX`, `clientY`, `offsetX` and `offsetY` set to the canvas pixel. Under first focus, an event of a kind the page accepts and has a handler for is offered instead (7.4); the runtime dispatches it as one of these events when the page claims it. A press on a page with no pointer handler, or under modal focus, gives it keyboard focus; keys then arrive as the browser's own events. **Escape** gives the keyboard back to the terminal (`releaseOnEscape`), as do the canvas freezing and a press on other cells or another pane. **Shift** with a press starts a text selection over interactive cells. While a canvas page is the key page, its pane's screen has the faint dotted outline.
 - While its 🔊 icon is shown, a canvas page's frame is restyled to the icon's size and back, so the page sees `resize` events: a canvas page should size itself from its canvas, not from `innerWidth`.
 - The terminal sends the program `frame-error`, with `{name, message}` (the error's name and message), when the page cannot send a frame, once per distinct error per canvas.
 - Internal messages: `_canvas`, `_frame`, `_frame_error`, `_blob`, `_frozen`, `_input`, and the sound messages every page has (below).
@@ -1287,6 +1376,7 @@ Two client libraries implement the program side: Python (`clients/python/src/ter
 - **Give items a lifetime** (Python `content(…, lifetime="f"|"r")`, `canvas(…, lifetime=…)`; C `termpaper_content(…, lifetime)`, `termpaper_canvas_lifetime`), sent as `l=r` only; any other value is refused.
 - **End the scope on Ctrl+Z** (POSIX): the SIGTSTP handler writes `sc;…;x`, never inside another message, before the job stops; after SIGCONT a new scope opens and everything is replayed, with `resuming` (Python) or `termpaper_resuming()` (C) true while the program's `on_rebuild` runs, so it draws at the cursor.
 - **Reserve rows** by printing the `h` line feeds after `c` themselves.
+- **Input to pages** (7.4): a page's focus mode and kinds (Python `content(…, focus=, accepts=Input.KEY | …)`, `canvas(…)`; C `termpaper_content_with`, `termpaper_canvas_with` and `termpaper_page_options_t`, a zeroed struct being the default), sent only where they differ from the defaults. An input filter (Python `input_filter=` or `Termpaper.input_filter`; C `.filter` or `termpaper_set_input_filter`) makes the page `rf`: each `ie` runs it (Python on the reader thread, C inside `termpaper_poll`), it returns a route (`Route.PAGE`, `CONSOLE`, `DROP`; `TERMPAPER_ROUTE_…`), sent as `ir`, and `ia` settles the event. A filter may take the event: an answer callback (Python `ev.on_claimed(cb)`, C `termpaper_on_claimed`), or a wait from elsewhere (Python `ev.take()`, then `ev.claimed(timeout)` or `ev.future`; C `termpaper_input_take`, a ticket the program frees, and `termpaper_input_claimed`, which polls while it waits). A wait is refused where it would hang: on Python's reader thread, inside a C callback. An event not taken is the library's: a key the page leaves, or routed to the console, reaches the program's input callback as typed, in order with every other key; a taken one is typed only by `ev.as_typed()` or `termpaper_input_type`. A rebuild or close types the keys still waiting. `fixtures/1338/page-input.json` holds the vectors.
 - **Read input** in raw mode, with the input scanner of 2.7 (Python `InputScanner`, C `tp__scan`): a lone SOH and the keys after it reach the program's input callback, a control character cancels a message, and a message over 65,536 bytes is dropped. Python decodes stdin with `errors="replace"`. Python reads on a thread; C is driven by `termpaper_poll`. `fixtures/1338/input.json` holds the scanner's vectors.
 
 `fixtures/1338/` holds the shared test vectors, which the TypeScript, Python and C tests all load.

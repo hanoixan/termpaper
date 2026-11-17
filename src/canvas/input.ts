@@ -373,7 +373,7 @@ export class InputRouter {
     }
     this.consume(e);
     this.enter(target.record, target.point, e);
-    this.send(target.record, 'pointermove', target.point, e);
+    this.send(target.record, 'pointermove', target.point, e, target.def.id);
   }
 
   private up(e: RoutedEvent): void {
@@ -543,10 +543,11 @@ export class InputRouter {
    * An event to the page: offered under first focus to a page with a handler for its kind (RFC 7.4), else
    * delivered as `_input`, as before; nothing for a kind the page does not accept.
    */
-  private send(record: CanvasRecord, type: InputType, point: [number, number], e: RoutedEvent): void {
+  private send(record: CanvasRecord, type: InputType, point: [number, number], e: RoutedEvent, t?: number | null): void {
     const how = this.mode(record, OFFERED[type][0]);
     if (how === 'today') this.post(record, type, point, e);
-    else if (how === 'offer') this.offerEvent(record, type, point, e, this.capture?.record === record ? this.capture.def.id : null, () => {});
+    // The texture under the pointer, or a captured press's.
+    else if (how === 'offer') this.offerEvent(record, type, point, e, t ?? (this.capture?.record === record ? this.capture.def.id : null), () => {});
   }
 
   private offerEvent(record: CanvasRecord, type: InputType, point: [number, number], e: RoutedEvent, t: number | null, settle: Settle): void {
