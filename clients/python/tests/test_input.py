@@ -246,3 +246,57 @@ def test_ignores_events_for_another_scope_and_malformed_ones():
     tp._frame(f"ie;k={tp._k};i=1;n=1;t=q:" + base64.b64encode(b'{"key":"a"}').decode())
     tp._frame(f"ie;k={tp._k};i=1;n=1;t=k:bm90IGpzb24=")
     assert routes(term) == []
+
+
+def test_a_rebuild_on_another_thread_leaves_the_typing_to_the_reader_thread():
+    """Review I3: on_input is only ever called by the thread reading the terminal (here, this test's)."""
+    term, tp, _ = connect()
+    callers = []
+    tp._input_cb = lambda ch: callers.append((ch, threading.get_ident()))
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    ie(tp, 1, key="a", typed="a")
+    other = threading.Thread(target=tp._settle_inputs)
+    other.start()
+    other.join()
+    assert callers == []  # moved aside, not typed from the other thread
+    tp._frame(f"hr;k={tp._k};y;f=0;cs=y")  # the reader's next message
+    assert callers == [("a", threading.get_ident())]
+
+
+def test_close_types_the_keys_still_waiting_once_the_reader_is_gone():
+    term, tp, typed = connect()
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    ie(tp, 1, key="a", typed="a")
+    tp.close()
+    assert typed == ["a"]
+
+
+def test_a_failing_on_input_loses_no_other_key(capsys):
+    """Review I4: a callback that raises on one character, and the keys after it are still typed."""
+    term, tp, _ = connect()
+    got = []
+
+    def on_input(ch):
+        if ch == "[":
+            raise ValueError("boom")
+        got.append(ch)
+
+    tp._input_cb = on_input
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    ie(tp, 1, key="ArrowUp", typed="\u001b[A")
+    ie(tp, 2, key="b", typed="b")
+    ia(tp, 2, "n")
+    ia(tp, 1, "n")
+    assert got == ["\u001b", "A", "b"]
+    assert "callback failed" in capsys.readouterr().err
+
+
+def test_fields_of_the_wrong_type_take_their_defaults():
+    """Review M9: an event with a field of the wrong type is still routed, never lost."""
+    term, tp, _ = connect()
+    got = []
+    tp.content(1, "<p>", rows=1, input_filter=got.append)
+    ie(tp, 1, kind="b", type=5, x="abc", y=[1], button="1.5", buttons=None, t=True, alt="yes", dy={"a": 1})
+    assert routes(term) == ["ir;k=1;n=1;r=p"]
+    ev = got[0]
+    assert (ev.type, ev.x, ev.y, ev.button, ev.buttons, ev.texture, ev.alt, ev.dy) == ("", 0.0, 0.0, 0, 0, None, False, 0.0)

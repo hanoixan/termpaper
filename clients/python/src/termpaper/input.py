@@ -35,6 +35,19 @@ class Route(enum.Enum):
 
 
 _KIND = {"k": "key", "m": "move", "b": "button", "w": "wheel"}
+
+
+def _number(value: Any, default: float = 0.0) -> float:
+    """A JSON number as a float; anything else (a string, a list, null) is `default`."""
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+
+def _whole(value: Any, default: int = 0) -> int:
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
 _LETTERS = ((Input.KEY, "k"), (Input.MOVE, "m"), (Input.BUTTON, "b"), (Input.WHEEL, "w"))
 FOCUS_MODES = ("first", "modal")
 
@@ -71,24 +84,25 @@ class InputEvent:
         self.item = item
         self.canvas = canvas
         self.kind = _KIND.get(kind, kind)
-        self.type = "key" if kind == "k" else "wheel" if kind == "w" else str(data.get("type", ""))
-        self.key = str(data.get("key", ""))
-        self.code = str(data.get("code", ""))
-        self.typed = str(data.get("typed", ""))
-        self.repeat = bool(data.get("repeat", False))
-        self.x = float(data.get("x", 0) or 0)
-        self.y = float(data.get("y", 0) or 0)
-        self.button = int(data.get("button", 0) or 0)
-        self.buttons = int(data.get("buttons", 0) or 0)
+        # Each field as the RFC gives it, or its default when it is missing or of another type (as C reads them).
+        self.type = "key" if kind == "k" else "wheel" if kind == "w" else _text(data.get("type"))
+        self.key = _text(data.get("key"))
+        self.code = _text(data.get("code"))
+        self.typed = _text(data.get("typed"))
+        self.repeat = data.get("repeat") is True
+        self.x = _number(data.get("x"))
+        self.y = _number(data.get("y"))
+        self.button = _whole(data.get("button"))
+        self.buttons = _whole(data.get("buttons"))
         t = data.get("t")
-        self.texture: int | None = t if isinstance(t, int) else None
-        self.dx = float(data.get("dx", 0) or 0)
-        self.dy = float(data.get("dy", 0) or 0)
-        self.mode = int(data.get("mode", 0) or 0)
-        self.alt = bool(data.get("alt", False))
-        self.ctrl = bool(data.get("ctrl", False))
-        self.shift = bool(data.get("shift", False))
-        self.meta = bool(data.get("meta", False))
+        self.texture: int | None = t if isinstance(t, int) and not isinstance(t, bool) else None
+        self.dx = _number(data.get("dx"))
+        self.dy = _number(data.get("dy"))
+        self.mode = _whole(data.get("mode"))
+        self.alt = data.get("alt") is True
+        self.ctrl = data.get("ctrl") is True
+        self.shift = data.get("shift") is True
+        self.meta = data.get("meta") is True
         self.future: concurrent.futures.Future[bool] = concurrent.futures.Future()
         self._answered = threading.Event()
         self._claimed: bool | None = None

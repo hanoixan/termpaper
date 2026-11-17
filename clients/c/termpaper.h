@@ -190,8 +190,10 @@ int  termpaper_on_claimed(termpaper_t *tp, const termpaper_input_t *ev, termpape
  *  the event, owned by the program until termpaper_ticket_free (termpaper_close frees what is left). */
 typedef struct termpaper_ticket termpaper_ticket_t;
 termpaper_ticket_t *termpaper_input_take(termpaper_t *tp, const termpaper_input_t *ev);
-/** Wait for the page's answer, running termpaper_poll meanwhile (as termpaper_metadata does): 1 claimed,
- *  0 left (or never offered), -1 no answer yet (the ticket stays valid), -2 called inside a callback. */
+/** Wait for the page's answer, running termpaper_poll meanwhile (as termpaper_metadata does), for `timeout_ms`:
+ *  0 polls once, a negative value waits until the answer comes or the client is closed. 1 claimed, 0 left (or
+ *  never offered), -1 no answer yet (the ticket stays valid), -2 called inside any of the client's callbacks
+ *  (on_input, termpaper_on, a subscription, the filter, on_claimed, on_rebuild), where it would poll in the poll. */
 int  termpaper_input_claimed(termpaper_t *tp, termpaper_ticket_t *t, int timeout_ms);
 const termpaper_input_t *termpaper_ticket_event(const termpaper_ticket_t *t);
 void termpaper_ticket_free(termpaper_t *tp, termpaper_ticket_t *t);
@@ -1943,7 +1945,7 @@ int termpaper_input_claimed(termpaper_t *tp, termpaper_ticket_t *t, int timeout_
         if (tp->closed) return -1;
         termpaper_poll(tp);
         if (t->answered) return t->claimed ? 1 : 0;
-        if (tp__now_ms() >= deadline) return -1;
+        if (timeout_ms >= 0 && tp__now_ms() >= deadline) return -1;
         tp__sleep_ms(1);
     }
 }
@@ -2267,10 +2269,14 @@ static void tp__feed(termpaper_t *tp, char c) {
 static void tp__read_available(termpaper_t *tp);
 
 /* What stdin has now, through the scanner; then a SOH held 100 ms with nothing after it is passed on. */
+/* Every callback of the program's it runs (on_input, termpaper_on listeners, subscriptions, the filter) runs
+   inside it: termpaper_input_claimed refuses to wait there, where it would poll inside the poll. */
 static void tp__read_input(termpaper_t *tp) {
+    tp->in_callback++;
     tp->scanner.clock = tp__now_ms();
     tp__read_available(tp);
     tp__scan_idle(&tp->scanner, tp__now_ms(), tp__feed_key, tp);
+    tp->in_callback--;
 }
 
 static void tp__read_available(termpaper_t *tp) {
@@ -2463,7 +2469,9 @@ static void tp__rebuild(termpaper_t *tp) {
     if (!opened[0]) {
         if (!tp->resumed) tp__restore(tp);  /* no scope: give the terminal back to the fallback */
     } else if (tp__replay(tp, opened) && tp->rebuild_cb) {
+        tp->in_callback++;  /* a callback of the client's: no waiting in it (termpaper_input_claimed) */
         tp->rebuild_cb(tp, tp->rebuild_ctx);
+        tp->in_callback--;
     }
     tp->resuming = 0;
     tp->rebuilding = 0;

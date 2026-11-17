@@ -125,6 +125,11 @@ class Termpaper:
         self._offered: dict[int, InputEvent] = {}
         self._keys_in_order: collections.deque[InputEvent] = collections.deque()
         self._reader_ident: int | None = None  # the thread that reads the terminal's messages
+        # _offered, _keys_in_order and _orphaned are the reader thread's; a rebuild or close on another thread
+        # moves the events still waiting to _orphaned under this lock, and the reader settles them (types
+        # their keys) at its next message, so on_input is only ever called by one thread at a time.
+        self._input_lock = threading.RLock()
+        self._orphaned: list[InputEvent] = []
         self._foreign_cb: Callable[[str], None] | None = None  # on_foreign
         self._parts = PartAssembler()  # input messages in parts (RFC 3.6); read on the reader thread
         self._rebuild_lock = threading.Lock()
@@ -461,7 +466,6 @@ class Termpaper:
                 self._write([f"sc;k={self._k};x"], hashed=False)
             except (ValueError, OSError):
                 pass
-        self._settle_inputs()
         # Messages on their way when the terminal took the sc;x (a page's events, the soak's player: an x
         # left on the shell's command line): read until the terminal has been quiet for CLOSE_QUIET_S, at
         # most CLOSE_DRAIN_S, so none reaches the shell as typed input.
@@ -497,6 +501,9 @@ class Termpaper:
         join = getattr(reader, "join", None)  # a test's reader may have none
         if join is not None:
             join()  # out of its read before the program exits
+        # The reader is gone: the events still waiting are settled here (their keys typed), on this thread alone.
+        self._settle_inputs()
+        self._settle_orphans()
         self._give_back_exit_signals()  # after the stop: until then a kill still gives the terminal back
 
     @staticmethod
@@ -1064,6 +1071,8 @@ class Termpaper:
     def _frame(self, body: str) -> None:
         self._last_heard = time.monotonic()
         self._reader_ident = threading.get_ident()
+        if self._orphaned:
+            self._settle_orphans()
         parsed = parse(body)
         if parsed is None:
             return
@@ -1140,44 +1149,56 @@ class Termpaper:
         if not isinstance(data, dict):
             return
         ev = InputEvent(self, int(n), int(item), kind == "v", t, data)
-        if ev.kind == "key":
-            self._keys_in_order.append(ev)
-        fn = self._filters.get((kind, ev.item))
-        report = lambda err: print(f"termpaper: input filter failed: {err!r}", file=sys.stderr)  # noqa: E731
-        route = call_filter(fn, ev, report) if fn is not None else Route.PAGE
-        if route is Route.PAGE:
-            self._offered[ev.seq] = ev
-        self._message("ir", [("n", n), ("r", route.value)])
-        if route is not Route.PAGE:
-            self._settle_input(ev, False, typed=route is Route.CONSOLE)
+        with self._input_lock:
+            if ev.kind == "key":
+                self._keys_in_order.append(ev)
+            fn = self._filters.get((kind, ev.item))
+            report = lambda err: print(f"termpaper: input filter failed: {err!r}", file=sys.stderr)  # noqa: E731
+            route = call_filter(fn, ev, report) if fn is not None else Route.PAGE
+            if route is Route.PAGE:
+                self._offered[ev.seq] = ev
+            self._message("ir", [("n", n), ("r", route.value)])
+            if route is not Route.PAGE:
+                self._settle_input(ev, False, typed=route is Route.CONSOLE)
 
     def _input_answer(self, keys: dict) -> None:
         """ia: the page claimed the event (y), left it (n), or did not answer in time or had gone (t)."""
         n = keys.get("n")
-        ev = self._offered.pop(int(n), None) if isinstance(n, str) and n.isdigit() else None
-        if ev is not None:
-            claimed = keys.get("c") == "y"
-            self._settle_input(ev, claimed, typed=not claimed)
+        with self._input_lock:
+            ev = self._offered.pop(int(n), None) if isinstance(n, str) and n.isdigit() else None
+            if ev is not None:
+                claimed = keys.get("c") == "y"
+                self._settle_input(ev, claimed, typed=not claimed)
 
     def _settle_input(self, ev: InputEvent, claimed: bool, typed: bool) -> None:
-        ev._typed = typed
-        for cb in ev._settle(claimed):
-            self._call(cb, claimed)
-        # Keys are typed in the order they came: one waiting for its page holds back the keys after it.
-        while self._keys_in_order and self._keys_in_order[0]._answered.is_set():
-            key = self._keys_in_order.popleft()
-            if not key._taken and getattr(key, "_typed", False):
-                self._type_text(key.typed)
+        with self._input_lock:
+            ev._typed = typed
+            for cb in ev._settle(claimed):
+                self._call(cb, claimed)
+            # Keys are typed in the order they came: one waiting for its page holds back the keys after it.
+            while self._keys_in_order and self._keys_in_order[0]._answered.is_set():
+                key = self._keys_in_order.popleft()
+                if not key._taken and getattr(key, "_typed", False):
+                    self._type_text(key.typed)
 
     def _settle_inputs(self) -> None:
-        """The scope ended (a rebuild, close): events waiting for an answer never get one. Keys are typed."""
-        for ev in sorted(self._offered.values(), key=lambda e: e.seq):
-            self._settle_input(ev, False, typed=True)
-        self._offered.clear()
+        """The scope ended (a rebuild, close): events waiting for an answer never get one. They are moved
+        aside, to be settled (their keys typed) by the reader thread at its next message, or by close() once the
+        reader has stopped: on_input is never called from here, a thread of its own."""
+        with self._input_lock:
+            self._orphaned.extend(sorted(self._offered.values(), key=lambda e: e.seq))
+            self._offered.clear()
+
+    def _settle_orphans(self) -> None:
+        with self._input_lock:
+            orphans, self._orphaned = self._orphaned, []
+            for ev in orphans:
+                self._settle_input(ev, False, typed=True)
 
     def _type_text(self, text: str) -> None:
+        # Each character through _call: a callback that raises loses nothing else, and the keys after it are typed.
         for ch in text:
-            self._text(ch)
+            self._call(self._text, ch)
 
     def _on_reader(self) -> bool:
         return self._reader_ident is not None and threading.get_ident() == self._reader_ident

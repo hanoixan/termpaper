@@ -1272,6 +1272,64 @@ static void test_input_tickets(void) {
     termpaper_close(tp);
 }
 
+/* `bytes` read through tp__read_input, as termpaper_poll reads stdin: from a pipe standing in for it. */
+static void read_typed(termpaper_t *tp, const char *bytes) {
+    int n = (int)strlen(bytes);
+#ifdef _WIN32
+    HANDLE r, w, before = tp->in;
+    DWORD wrote = 0;
+    if (!CreatePipe(&r, &w, NULL, 0)) { CHECK(0, "cannot create a pipe"); return; }
+    WriteFile(w, bytes, (DWORD)n, &wrote, NULL);
+    tp->in = r;
+    tp__read_input(tp);
+    tp->in = before;
+    CloseHandle(r);
+    CloseHandle(w);
+#else
+    int fds[2], saved = dup(STDIN_FILENO);
+    if (pipe(fds) != 0) { CHECK(0, "cannot create a pipe"); return; }
+    if (write(fds[1], bytes, (size_t)n) != n) CHECK(0, "cannot write the bytes");
+    dup2(fds[0], STDIN_FILENO);
+    tp__read_input(tp);
+    dup2(saved, STDIN_FILENO);
+    close(saved);
+    close(fds[0]);
+    close(fds[1]);
+#endif
+}
+
+/* Review I5: a wait from any of the client's callbacks (here on_input) is refused: it would poll in the poll. */
+static termpaper_ticket_t *waited_ticket = NULL;
+static int claimed_from_input = 99;
+static void input_waits(char c, void *ctx) {
+    termpaper_t *tp = (termpaper_t *)ctx;
+    (void)c;
+    claimed_from_input = termpaper_input_claimed(tp, waited_ticket, 50);
+}
+static termpaper_route_t route_take_for_wait(termpaper_t *tp, const termpaper_input_t *ev, void *ctx) {
+    (void)ctx;
+    waited_ticket = termpaper_input_take(tp, ev);
+    return TERMPAPER_ROUTE_PAGE;
+}
+static void test_input_claimed_refused_in_callbacks(void) {
+    termpaper_t *tp = interactive_scope();
+    termpaper_page_options_t o;
+    char out[512];
+    ie_arg press = { 1, "b", "i=1", "{\"type\":\"down\",\"x\":1,\"y\":1}" };
+    memset(&o, 0, sizeof o);
+    o.filter = route_take_for_wait;
+    termpaper_content_with(tp, 1, "<p>", 1, &o);
+    capture(tp, deliver_ie, &press, out, sizeof out);
+    termpaper_on_input(tp, input_waits, tp);
+    read_typed(tp, "k");  /* a key read from stdin, as termpaper_poll reads it */
+    CHECK(claimed_from_input == -2, "a wait inside on_input: %d", claimed_from_input);
+    /* A negative timeout waits until the answer: here it is there already. */
+    deliver_ia(tp, 1, "n");
+    CHECK(termpaper_input_claimed(tp, waited_ticket, -1) == 0, "a wait until answered");
+    termpaper_on_input(tp, NULL, NULL);
+    termpaper_close(tp);
+}
+
 /* page-input.json: the bodies a page's options send, and the events ie bodies make. */
 static termpaper_input_t vector_event;
 static int vector_events = 0;
@@ -1895,6 +1953,7 @@ int main(void) {
     test_input_tickets();
     test_input_settled_by_a_rebuild();
     test_page_input_vectors();
+    test_input_claimed_refused_in_callbacks();
 #ifdef _WIN32
     test_input_keeps_raw_mode();
     test_exit_gives_console_back();
