@@ -28,7 +28,7 @@ class FakeClock implements Clock {
   }
 }
 
-const scopeOf = (short: string | null, handshake = true) => ({ key: 'abcdef', short, handshake, hash: 0n, deadline: 0 }) as unknown as Scope;
+const scopeOf = (short: string | null, handshake = true) => ({ key: 'abcdef', short, handshake, hash: 0n, deadline: 1e9 }) as unknown as Scope;
 const keys = (s: string) => parseBody(s)!.keys;
 const KEY = { key: 'a', code: 'KeyA', alt: false, ctrl: false, shift: false, meta: false, repeat: false };
 
@@ -39,12 +39,13 @@ interface Page extends InputPage {
   at: boolean;
   outlined: boolean;
   alive: boolean;
+  keyboard: boolean;
 }
 
 function page(scope: Scope, config: InputConfig, index = 0, item: 'i' | 'v' = 'i'): Page {
   let handlers: Handlers = NO_HANDLERS;
   const p: Page = {
-    scope, item, index, posted: [], shown: true, at: false, outlined: false, alive: true,
+    scope, item, index, posted: [], shown: true, at: false, outlined: false, alive: true, keyboard: false,
     config: () => config,
     handlers: () => handlers,
     set: (h) => { handlers = { ...handlers, ...h }; },
@@ -53,6 +54,7 @@ function page(scope: Scope, config: InputConfig, index = 0, item: 'i' | 'v' = 'i
     onScreen: () => p.shown,
     under: () => p.at,
     outline: (on) => { p.outlined = on; },
+    hasKeyboard: () => p.keyboard,
   };
   return p;
 }
@@ -212,7 +214,9 @@ describe('PageInput: keys on the direct path', () => {
       t.clock.advance(INPUT_ANSWER_MS);
     }
     expect(t.typed).toEqual(['x', 'x', 'x']);
-    expect(t.input.mode(t.p, 'k')).toBe('today');
+    // Offered nothing, and given nothing: not the keyboard either (a press is the terminal's).
+    expect(t.input.mode(t.p, 'k')).toBe('terminal');
+    expect(t.input.mode(t.p, 'b')).toBe('terminal');
     expect(t.input.keyPage()).toBeNull();
     t.input.typed('y', KEY);
     expect(t.typed).toEqual(['x', 'x', 'x', 'y']);
@@ -318,7 +322,7 @@ describe('PageInput: the routed path (ie, ir, ia)', () => {
     expect(verdicts.length).toBe(1);
     t.die();
     t.input.offer(t.p, 'b', { type: 'down' }, (v) => verdicts.push(v));
-    expect(verdicts[1]).toEqual({ claimed: false, focus: false, route: 'c' });
+    expect(verdicts[1]).toEqual({ claimed: false, focus: false, route: 'c', unsent: true });
   });
 });
 
@@ -332,14 +336,99 @@ describe('PageInput: moves and wheel turns are coalesced', () => {
     t.input.offer(p, 'm', { type: 'leave', x: 9 }, () => {}); // never dropped
     expect(p.posted.map((m) => [m.data.event.type, m.data.event.x])).toEqual([['move', 1], ['leave', 9]]);
     t.input.answer(p, { n: 1, claimed: true });
-    expect(p.posted.map((m) => m.data.event.x)).toEqual([1, 9, 3]);
+    // The move that waited is dropped: the page never sees a move older than the leave after it.
+    expect(p.posted.map((m) => m.data.event.x)).toEqual([1, 9]);
+    t.input.offer(p, 'm', { type: 'move', x: 4 }, () => {});
+    t.input.offer(p, 'm', { type: 'move', x: 5 }, () => {});
+    t.input.answer(p, { n: 3, claimed: true });
+    expect(p.posted.map((m) => m.data.event.x)).toEqual([1, 9, 4, 5]);
     const scrolled: number[] = [];
-    for (let i = 0; i < 3; i++) t.input.offer(p, 'w', { dx: 0, dy: 10 }, (v, e) => { if (!v.claimed) scrolled.push(Number(e.dy)); });
+    for (const dy of [10, 20, 30]) t.input.offer(p, 'w', { dx: 0, dy, mode: 0 }, (v) => { if (!v.claimed) scrolled.push(dy); });
     const wheel = p.posted.filter((m) => m.data.kind === 'w');
     t.input.answer(p, { n: wheel[0]!.data.n, claimed: false });
     const next = p.posted.filter((m) => m.data.kind === 'w');
-    expect(next.map((m) => m.data.event.dy)).toEqual([10, 20]);
+    expect(next.map((m) => m.data.event.dy)).toEqual([10, 50]);
     t.input.answer(p, { n: next[1]!.data.n, claimed: false });
-    expect(scrolled).toEqual([10, 20]);
+    // Each turn left scrolls by its own amount: nothing lost to the merge.
+    expect(scrolled).toEqual([10, 20, 30]);
+  });
+
+  it('merges wheel turns of one deltaMode only', () => {
+    const t = setup();
+    const p = page(scopeOf('3'), FIRST);
+    p.set({ wheel: true });
+    t.input.add(p);
+    for (const [dy, mode] of [[1, 0], [3, 1], [40, 0]]) t.input.offer(p, 'w', { dx: 0, dy, mode }, () => {});
+    t.input.answer(p, { n: 1, claimed: true });
+    expect(p.posted.map((m) => [m.data.event.dy, m.data.event.mode])).toEqual([[1, 0], [3, 1]]);
+  });
+});
+
+describe('PageInput: order across pages and paths (review I6, M1)', () => {
+  it('sends a routed key only once a key held for another page before it is settled', () => {
+    const t = setup();
+    const direct = page(scopeOf('3'), FIRST, 0);
+    const routed = page(scopeOf('3'), ROUTED, 1);
+    for (const p of [direct, routed]) { p.set({ key: true }); t.input.add(p); }
+    routed.shown = false; // the direct page is the key page
+    t.input.typed('l', KEY);
+    routed.shown = true;
+    direct.shown = false; // now the routed one is
+    t.input.typed('s', { ...KEY, key: 's' });
+    expect(t.wire()).toEqual([]); // s waits: l is still with its page
+    t.input.answer(direct, { n: 1, claimed: false });
+    expect(t.typed).toEqual(['l']);
+    expect(t.wire().map((w) => w.split(':')[0])).toEqual(['ie;k=3;i=1;n=1;t=k']);
+  });
+
+  it('lets routed keys of one program go on together', () => {
+    const t = setup();
+    const p = page(scopeOf('3'), ROUTED);
+    p.set({ key: true });
+    t.input.add(p);
+    t.input.typed('a', KEY);
+    t.input.typed('b', { ...KEY, key: 'b' });
+    expect(t.wire().length).toBe(2);
+  });
+
+  it('types a routed key the program was never sent when its page ends', () => {
+    const t = setup();
+    const p = page(scopeOf('3'), ROUTED);
+    p.set({ key: true, pointer: true });
+    t.input.add(p);
+    for (let i = 0; i < INPUT_WAITING_PER_SCOPE; i++) t.input.offer(p, 'b', { type: 'down' }, () => {});
+    t.input.typed('k', KEY); // held: past the waiting limit
+    t.input.remove(p);
+    expect(t.typed).toEqual(['k']);
+  });
+});
+
+describe('PageInput: no key page while a page has the keyboard, or after a prompt (review M4, M5)', () => {
+  it('offers no first-focus page the keys while a page of the pane has modal focus', () => {
+    const t = setup();
+    const first = page(scopeOf('3'), FIRST, 0);
+    const modal = page(scopeOf('3'), parseInputConfig(keys('c;fo=m'), true), 1);
+    first.set({ key: true });
+    t.input.add(first);
+    t.input.add(modal);
+    expect(t.input.keyPage()).toBe(first);
+    modal.keyboard = true;
+    t.input.refresh();
+    expect(t.input.keyPage()).toBeNull();
+    expect(first.outlined).toBe(false);
+  });
+
+  it('offers no keys to a page whose program has not been heard from since the shell\'s prompt', () => {
+    const t = setup();
+    const scope = { key: 'abcdef', short: '3', handshake: true, hash: 0n, deadline: 6000 } as unknown as Scope;
+    const p = page(scope, FIRST);
+    p.set({ key: true });
+    t.input.add(p);
+    expect(t.input.keyPage()).toBe(p);
+    t.clock.advance(100);
+    t.input.promptMark();
+    expect(t.input.keyPage()).toBeNull();
+    (scope as { deadline: number }).deadline = 100 + 6000; // its next heartbeat
+    expect(t.input.keyPage()).toBe(p);
   });
 });

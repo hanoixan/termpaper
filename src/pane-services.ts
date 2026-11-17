@@ -105,11 +105,16 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
   const offPointer = () => pageInput.pointerAt(null);
   container.addEventListener('pointermove', onPointer, true);
   container.addEventListener('pointerleave', offPointer);
+  // A page taking or giving back the keyboard (modal focus) changes the key page: none while one has it.
+  document.addEventListener('focusin', lookAgain);
+  document.addEventListener('focusout', lookAgain);
   const screenMoves = [terminal.onScroll(lookAgain), terminal.onResize(lookAgain), terminal.buffer.onBufferChange(lookAgain)];
   const pointerWatch: Disposable = {
     dispose: () => {
       container.removeEventListener('pointermove', onPointer, true);
       container.removeEventListener('pointerleave', offPointer);
+      document.removeEventListener('focusin', lookAgain);
+      document.removeEventListener('focusout', lookAgain);
       for (const d of screenMoves) d.dispose();
     },
   };
@@ -131,6 +136,7 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
   // If a draw run is open by then (one opened after the mark), RowCollapse deletes nothing and drops the marks.
   const promptMarks = onPromptMark(terminal.parser, () => {
     protocol.promptMark();
+    pageInput.promptMark();
     terminal.write('', () => collapse.promptMark());
   });
 

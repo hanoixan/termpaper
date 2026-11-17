@@ -124,6 +124,12 @@ describe('the page runtime: Escape in modal focus (RFC 7.4)', () => {
     rf.api.trapEscape(true);
     escape(rf);
     expect(rf.named('_focus_release').length).toBe(2);
+    // The old name keeps its old meaning: no value, 0 or null keep Escape for the page (review M6).
+    for (const off of [undefined, 0, null]) {
+      rf.api.trapEscape(off);
+      escape(rf);
+    }
+    expect(rf.named('_focus_release').length).toBe(2);
   });
 
   it('lets the page\'s key handlers hear the keys it has natively', () => {

@@ -506,7 +506,8 @@ export class SplitViewTree {
 
     const selectionCursor = new SelectionCursor(terminal, container);
     const miniSplit = new MiniSplit(terminal, container, serializer, {
-      input: (data) => send(data),
+      // Typed in the strip while the pane is scrolled back: the same input as the pane's own (RFC 7.4).
+      input: (data, key) => services.pageInput.typed(data, key ? keyInfo(key) : null),
       onKey: (e) => withLeaf((leaf) => this.handleMiniSplitKey(e, leaf), false),
       onFocus: () => {
         this._focusedIframeId = null;

@@ -158,7 +158,12 @@ export async function firstFocus(ctx: Ctx): Promise<SceneResult> {
   c.ok(b.viewportY === b.baseY, 'a turn the page kept scrolled the pane');
   await w.input.wheel(first, -40);
   await c.step('a turn up is left: the pane scrolls back', () => until(() => b.viewportY < b.baseY || null, 'the pane scrolled back', 5000, 20));
-  // Typing reaches the program while scrolled back (the mini split has the keyboard); the view stays.
+  // Typing while scrolled back (the mini split has the keyboard) is offered to the key page as ever: x is
+  // kept by the page, and q reaches the program (review I2).
+  const heardX = async () => ((await w.text(0)).match(/^heard key x/gm) ?? []).length;
+  const before = await heardX();
+  await w.input.type('x');
+  await c.step('x typed while scrolled back is kept by the page', () => until(async () => (await heardX()) > before || null, 'heard key x again', 10000, 50));
   await w.input.type('q');
   await c.step('typing still reaches the program', () => shown(/^typed 'q'/m));
   // The modal page leaves the wheel to the terminal: a turn down over it brings the pane to its end.
@@ -181,6 +186,17 @@ export async function firstFocus(ctx: Ctx): Promise<SceneResult> {
   await w.input.click({ x: screen.left + 10.5 * cell.width, y: screen.top + (row - b.viewportY + 0.5) * cell.height });
   await c.step('a press on the canvas page\'s cells reaches it', () => shown(/^heard canvas press at \d+,\d+/m));
   c.ok(document.activeElement === t.textarea && !leaf.canvas.router?.focusedCanvas, 'the press gave the canvas page the keyboard');
+  // Two panes: with the other pane focused, a click on the page's button gives its pane the keyboard (the
+  // pane's terminal, never the page), so the next key reaches this program, not the other pane's shell (review I1).
+  const other = await split(ctx, 0, 'vertical');
+  const otherLeaf = leafOf(ctx, other);
+  await w.focus(other);
+  c.ok(document.activeElement === otherLeaf.terminal.textarea, 'the other pane does not have the keyboard');
+  await w.input.click(first);
+  await c.step('the click activates the page\'s pane', () => until(() => document.activeElement === t.textarea || null, 'the first pane focused', 3000, 20));
+  await w.input.type('v');
+  await c.step('the next key reaches this pane\'s program', () => shown(/^typed 'v'/m));
+  c.ok(!/>v\s*$/m.test(await w.text(other)), 'the key went to the other pane');
   await w.input.key('Ctrl+C');
   await c.step('Ctrl+C is left by the pages, and ends the program', () => shown(/^focus-pages done/m));
   return c.result();

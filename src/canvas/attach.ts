@@ -83,6 +83,7 @@ export function attachCanvasMode(
         onScreen: () => router?.areaOf(record) != null,
         under: (x, y) => router?.recordAt(x, y) === record,
         outline: (on) => router?.outline(on),
+        hasKeyboard: () => router?.focusedCanvas === record,
       };
       inputPages.set(record, page);
       input.add(page);

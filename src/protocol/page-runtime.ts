@@ -211,9 +211,10 @@ window.termpaper = (() => {
     releaseOnEscape(enabled) {
       releaseOnEscape = enabled !== false;
     },
-    // The old name of releaseOnEscape, kept until the public release.
+    // The old name of releaseOnEscape, kept until the public release, with its old meaning: a falsy value
+    // (none, 0, null) keeps Escape for the page.
     trapEscape(enabled) {
-      releaseOnEscape = enabled !== false;
+      releaseOnEscape = !!enabled;
     },
     // Input (RFC 7.4): each returns a function that removes the handler.
     onKey(fn) { return addInputHandler('key', fn); },

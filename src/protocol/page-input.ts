@@ -96,6 +96,8 @@ export interface InputPage {
   under(x: number, y: number): boolean;
   /** Mark it as the pane's key page, or not (a faint dotted outline). */
   outline(on: boolean): void;
+  /** The page has the keyboard (modal focus, its frame focused): keys are its own, natively. */
+  hasKeyboard(): boolean;
 }
 
 /**
@@ -106,6 +108,8 @@ export interface Verdict {
   readonly claimed: boolean;
   readonly focus: boolean;
   readonly route: 'p' | 'c' | 'd';
+  /** The program was never sent the event (`ie`): a routed key so settled is the terminal's to type. */
+  readonly unsent?: boolean;
 }
 
 export type Settle = (verdict: Verdict, event: Record<string, unknown>) => void;
@@ -157,6 +161,19 @@ interface PageState {
   nextWheel: { event: Record<string, unknown>; settle: Settle } | null;
 }
 
+interface TypedEntry {
+  data: string;
+  settled: boolean;
+  write: boolean;
+  /** A key for a routed page: its offer, made once the keys before it allow (startTyped). */
+  start?: () => void;
+  scope?: Scope;
+  started?: boolean;
+}
+
+/** How long a handshake scope lapses after its last heartbeat (scopes.ts LAPSE_MS): its deadline less this is when it was last heard. */
+const LAPSE_MS = 6000;
+
 /** One pane's input to its pages. A handler of the pane's protocol for `ir`. */
 export class PageInput implements Handler {
   readonly commands = ['ir'] as const;
@@ -165,8 +182,14 @@ export class PageInput implements Handler {
   /** Offers not settled, by scope and number. */
   private readonly offers = new Map<Scope, Map<number, Offer>>();
   private readonly counters = new WeakMap<Scope, number>();
-  /** Keys and other typed input, in order: each written (or not) once it and all before it are settled. */
-  private readonly typedQueue: { data: string; settled: boolean; write: boolean }[] = [];
+  /**
+   * Keys and other typed input, in order: each written (or not) once it and all before it are settled. A key
+   * for a page that routes first is offered (its `ie` sent) only once every key before it is settled or is
+   * already with the same program, so the program never types a key ahead of one the terminal still holds.
+   */
+  private readonly typedQueue: TypedEntry[] = [];
+  /** When the pane's shell last marked a prompt (clock ms): a scope not heard from since is offered no keys. */
+  private promptAt = -Infinity;
   private pointer: { x: number; y: number } | null = null;
   private outlined: InputPage | null = null;
   private disposed = false;
@@ -190,7 +213,8 @@ export class PageInput implements Handler {
     this.states.delete(page);
     for (const offer of this.offersOf(page)) {
       if (offer.routed && offer.stage !== 'held') this.answerProgram(offer, 't');
-      this.finish(offer, { claimed: false, focus: false, route: 'p' });
+      // A routed offer still held never reached the program: nothing typed is lost, the terminal types it.
+      this.finish(offer, { claimed: false, focus: false, route: 'p', unsent: offer.stage === 'held' });
     }
     this.refresh();
   }
@@ -210,9 +234,11 @@ export class PageInput implements Handler {
     const config = page.config();
     if (config.focus === 'm' || !page.live() || !this.states.has(page)) return 'today';
     if (!config.accepts.has(kind)) return 'terminal';
+    // A page that stopped answering is offered nothing, and given nothing either: never the keyboard.
+    if (this.states.get(page)!.skip) return 'terminal';
     const handlers = page.handlers();
     const has = kind === 'k' ? handlers.key : kind === 'w' ? handlers.wheel : handlers.pointer;
-    return has && !this.states.get(page)!.skip ? 'offer' : 'today';
+    return has ? 'offer' : 'today';
   }
 
   /**
@@ -229,7 +255,10 @@ export class PageInput implements Handler {
    * under the pointer, else the newest on screen.
    */
   keyPage(): InputPage | null {
-    const takes = this.pages.filter((p) => p.scope.handshake && this.mode(p, 'k') === 'offer');
+    // A page with the keyboard (modal focus) has the keys natively: no first-focus page is offered them.
+    if (this.pages.some((p) => p.live() && p.hasKeyboard())) return null;
+    const heard = (scope: Scope) => scope.deadline - LAPSE_MS >= this.promptAt;
+    const takes = this.pages.filter((p) => p.scope.handshake && heard(p.scope) && this.mode(p, 'k') === 'offer');
     if (this.pointer) {
       const { x, y } = this.pointer;
       const under = takes.filter((p) => p.under(x, y));
@@ -237,6 +266,15 @@ export class PageInput implements Handler {
     }
     const shown = takes.filter((p) => p.onScreen());
     return shown.length ? shown[shown.length - 1]! : null;
+  }
+
+  /**
+   * The pane's shell marked a prompt: a program whose page is still live may have ended without a word (a crash,
+   * a kill), so its pages are offered no keys until its scope is heard from again (its next heartbeat).
+   */
+  promptMark(): void {
+    this.promptAt = this.clock.now();
+    this.refresh();
   }
 
   /** Look again for the key page, and move its outline (pages, handlers, the pointer or the screen changed). */
@@ -262,21 +300,52 @@ export class PageInput implements Handler {
       this.flushTyped();
       return;
     }
-    const entry = { data, settled: false, write: false };
+    const entry: TypedEntry = { data, settled: false, write: false };
     this.typedQueue.push(entry);
     const routed = page.config().routed;
-    this.offer(page, 'k', { ...key, typed: data }, (verdict) => {
+    const offer = () => this.offer(page, 'k', { ...key, typed: data }, (verdict) => {
       entry.settled = true;
-      // On the routed path the program has the key's bytes (ie), and its library types it.
-      entry.write = !routed && !verdict.claimed && !verdict.focus;
+      // On the routed path the program has the key's bytes (ie), and its library types it; one the program
+      // was never sent is the terminal's to type.
+      entry.write = (!routed || !!verdict.unsent) && !verdict.claimed && !verdict.focus;
       this.flushTyped();
     });
+    if (!routed) {
+      offer();
+      return;
+    }
+    entry.start = offer;
+    entry.scope = page.scope;
+    this.startTyped();
   }
 
   private flushTyped(): void {
     while (this.typedQueue.length && this.typedQueue[0]!.settled) {
       const { data, write } = this.typedQueue.shift()!;
       if (write && !this.disposed) this.io.writePty(data);
+    }
+    this.startTyped();
+  }
+
+  /** Routed keys whose turn has come: every key before each is settled, or already with the same program. */
+  private startTyped(): void {
+    let blocking: Scope | null | undefined;  // undefined: nothing waits before; null: something the terminal holds
+    for (const entry of this.typedQueue) {
+      if (entry.start && !entry.started) {
+        if (blocking === undefined || blocking === entry.scope) {
+          entry.started = true;
+          entry.start();
+        } else {
+          return;
+        }
+      }
+      if (entry.settled) continue;
+      if (entry.scope && entry.started) {
+        if (blocking === undefined) blocking = entry.scope;
+        else if (blocking !== entry.scope) blocking = null;
+      } else {
+        blocking = null;
+      }
     }
   }
 
@@ -289,9 +358,12 @@ export class PageInput implements Handler {
   offer(page: InputPage, kind: InputKind, event: Record<string, unknown>, settle: Settle): void {
     const state = this.states.get(page);
     if (!state || this.disposed) {
-      settle({ claimed: false, focus: false, route: 'p' }, event);
+      settle({ claimed: false, focus: false, route: 'p', unsent: true }, event);
       return;
     }
+    // Pointer events reach the page in order: a move still waiting is dropped when a later pointer event comes
+    // (enter, leave, a press or release), so the page never sees an older move after it.
+    if ((kind === 'm' || kind === 'b') && event.type !== 'move') state.nextMove = null;
     if (kind === 'm' && event.type === 'move') {
       if (state.moving) {
         state.nextMove = { event, settle };
@@ -309,11 +381,19 @@ export class PageInput implements Handler {
     }
     if (kind === 'w') {
       if (state.wheeling) {
-        const prev = state.nextWheel?.event;
-        const merged = prev
+        const waiting = state.nextWheel;
+        if (!waiting) {
+          state.nextWheel = { event, settle };
+          return;
+        }
+        // The page sees one turn of the total (of turns of one deltaMode); each turn's caller hears the verdict
+        // and scrolls by its own amount if the page leaves it.
+        const prev = waiting.event;
+        const merged = prev.mode === event.mode
           ? { ...event, dx: Number(prev.dx ?? 0) + Number(event.dx ?? 0), dy: Number(prev.dy ?? 0) + Number(event.dy ?? 0) }
-          : event;
-        state.nextWheel = { event: merged, settle };
+          : prev;
+        const before = waiting.settle;
+        state.nextWheel = { event: merged, settle: (v, e) => { before(v, e); settle(v, e); } };
         return;
       }
       state.wheeling = true;
@@ -362,7 +442,7 @@ export class PageInput implements Handler {
     const keys: [string, KeyValue][] = [['k', page.scope.short ?? page.scope.key], [page.item, String(page.index)], ['n', String(offer.n)], ['t', offer.kind]];
     if (!this.io.send('ie', keys, encodeBase64Utf8(JSON.stringify(offer.event)), page.scope)) {
       // The scope is not live: nobody to route it. The console has it, as if the page were not there.
-      this.finish(offer, { claimed: false, focus: false, route: 'c' });
+      this.finish(offer, { claimed: false, focus: false, route: 'c', unsent: true });
       return;
     }
     offer.timer = this.clock.setTimer(() => {
@@ -440,7 +520,8 @@ export class PageInput implements Handler {
     const map = this.offers.get(scope);
     if (!map) return;
     for (const offer of [...map.values()].sort((a, b) => a.n - b.n)) {
-      if (offer.stage !== 'held' || !offer.routed) continue;
+      // An offer whose page has gone stays held: remove() settles it, unsent.
+      if (offer.stage !== 'held' || !offer.routed || !this.states.has(offer.page)) continue;
       if (this.waiting(scope) >= INPUT_WAITING_PER_SCOPE) return;
       this.toProgram(offer);
     }
@@ -476,7 +557,9 @@ export class PageInput implements Handler {
   scopeEnded(scope: Scope): void {
     const map = this.offers.get(scope);
     if (!map) return;
-    for (const offer of [...map.values()].sort((a, b) => a.n - b.n)) this.finish(offer, { claimed: false, focus: false, route: 'p' });
+    for (const offer of [...map.values()].sort((a, b) => a.n - b.n)) {
+      this.finish(offer, { claimed: false, focus: false, route: 'p', unsent: offer.stage === 'held' });
+    }
     this.offers.delete(scope);
   }
 

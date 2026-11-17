@@ -64,6 +64,20 @@ describe('first focus over line feed content (the shield)', () => {
     expect(t.offers.map((o) => o.event.type)).toEqual(['down', 'up']);
   });
 
+  it('gives the pane\'s terminal the keyboard on an offered press, taking it from a page with modal focus (review I1)', () => {
+    const t = content({ b: 'offer' });
+    t.fire('pointerdown');
+    expect(t.term.focus).toHaveBeenCalled();
+  });
+
+  it('captures nothing with a press the page leaves: its release is not offered (review M3)', () => {
+    const t = content({ b: 'offer' });
+    t.fire('pointerdown');
+    t.offers[0]!.settle(LEFT, t.offers[0]!.event);
+    t.fire('pointerup');
+    expect(t.offers.map((o) => o.event.type)).toEqual(['down']);
+  });
+
   it('gives the keyboard, and the press as _click, when the page answers focus', () => {
     const t = content({ b: 'offer' });
     t.fire('pointerdown');
@@ -128,6 +142,9 @@ describe('first focus over line feed content (the shield)', () => {
     t.segments.outline('1', true);
     expect(wrapper.classList.contains('termpaper-key-page')).toBe(true);
     expect(t.segments.onScreen('1')).toBe(true);
+    t.frame.parentElement!.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40, x: 0, y: 0 }) as DOMRect;
+    expect(t.segments.under('1', 50, 20)).toBe(true);
+    expect(t.segments.under('1', 150, 20)).toBe(false);
     t.segments.outline('1', false);
     expect(wrapper.classList.contains('termpaper-key-page')).toBe(false);
   });
@@ -175,6 +192,7 @@ describe('first focus over canvas cells (the input router)', () => {
     const press = t.offers.find((o) => o.kind === 'b')!;
     expect(press.event).toMatchObject({ type: 'down', x: 15, y: 5, t: 7 });
     expect(t.host.focus).not.toHaveBeenCalled();
+    expect(t.terminal.focus).toHaveBeenCalled(); // the pane's terminal takes the keyboard (review I1)
     expect(t.router.pageAt(500, 400)).toBe(true); // captured meanwhile
     press.settle(LEFT, press.event);
     expect(t.router.pageAt(500, 400)).toBe(false);

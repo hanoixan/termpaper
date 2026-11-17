@@ -180,7 +180,7 @@
         },
         {
           "method": "pane.input",
-          "expect": "\"contents\":\\[\\{\"keyPage\":true,\"live\":true,\"shield\":true\\}[\\s\\S]*\"keyboard\":\"(terminal|elsewhere)\""
+          "expect": "\"contents\":\\[\\{\"keyPage\":true,\"live\":true,\"shield\":true\\}[\\s\\S]*\"keyboard\":\"terminal\""
         },
         {
           "method": "pane.key",
@@ -354,17 +354,21 @@
         {
           "method": "pane.input",
           "expect": "\"keyboard\":\"content 1\""
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"contents\":\\[\\{\"keyPage\":false"
         }
       ],
       "shots": [
         "main"
       ],
-      "verify": "The modal page has the keyboard: its outline is the strong one, and the first page's faint one stays."
+      "verify": "The modal page has the keyboard: its outline is the strong one, and the first page's faint one is gone (no page is offered keys while one has the keyboard)."
     },
     {
       "id": "canvas",
       "title": "Clicking a first-focus canvas page",
-      "text": "A press on the canvas page's interactive cells is offered to it and claimed, at a canvas pixel.",
+      "text": "A press on the canvas page's interactive cells is offered to it and claimed, at a canvas pixel; the press is the user's on this pane, so its terminal takes the keyboard back from the modal page.",
       "kind": "auto",
       "run": [
         {
@@ -382,6 +386,10 @@
             "pattern": "^heard canvas press at \\d+,\\d+",
             "timeoutMs": 10000
           }
+        },
+        {
+          "method": "pane.input",
+          "expect": "\"keyboard\":\"terminal\""
         }
       ]
     },

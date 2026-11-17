@@ -410,6 +410,7 @@ export class LineFeedHandler implements Handler, FrozenHolder {
       onScreen: () => segments.onScreen(item.id),
       under: (x, y) => segments.under(item.id, x, y),
       outline: (on) => segments.outline(item.id, on),
+      hasKeyboard: () => !!item.element && document.activeElement === item.element,
     };
     item.inputPage = page;
     broker.add(page);

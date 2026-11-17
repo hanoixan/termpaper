@@ -346,6 +346,10 @@ export class InputRouter {
     // 'focus', it is delivered and gives the page the keyboard, as a press did before.
     const { record, point } = target;
     const pressed = this.capture;
+    // The user's act on this pane: its terminal takes the keyboard (from another pane, or a page with modal
+    // focus), as a press on text does; the page gets none unless it answers 'focus'.
+    this.endFocus();
+    this.terminal.focus();
     this.offerEvent(record, 'pointerdown', point, e, def.id, (verdict) => {
       if (verdict.focus) {
         this.post(record, 'pointerdown', point, e);
@@ -406,12 +410,10 @@ export class InputRouter {
     }
     // First focus (RFC 7.4): a turn the page leaves scrolls the terminal, as if the page were not there.
     const lines = e.deltaMode === 1 ? e.deltaY ?? 0 : e.deltaMode === 2 ? (e.deltaY ?? 0) * this.terminal.rows : (e.deltaY ?? 0) / target.hit.height;
-    this.offerEvent(target.record, 'wheel', target.point, e, target.def.id, (verdict, event) => {
+    // Left, this turn scrolls the terminal by its own lines (turns coalesced for the page each hear the verdict).
+    this.offerEvent(target.record, 'wheel', target.point, e, target.def.id, (verdict) => {
       if (verdict.claimed || verdict.focus || verdict.route === 'd') return;
-      // A merged turn carries the total: scale the lines by it.
-      const dy = Number(event.dy) || 0;
-      const scale = e.deltaY ? dy / e.deltaY : 0;
-      this.scroll(lines * scale);
+      this.scroll(lines);
     });
   }
 

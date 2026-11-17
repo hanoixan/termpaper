@@ -103,7 +103,8 @@ interface MiniSplitRenderer {
 
 interface MiniSplitHooks {
   /** Keys typed into the mini split, to send to the pane's shell. */
-  input: (data: string) => void;
+  /** Input for the pane's process; `key`: the key xterm typed it for, if a key did (RFC 7.4: offered to the key page). */
+  input: (data: string, key?: KeyboardEvent | null) => void;
   /** A key in the mini split: return true when it was handled and must not reach the shell. */
   onKey: (event: KeyboardEvent) => boolean;
   /** The mini split took the keyboard focus. */
@@ -441,7 +442,14 @@ export class MiniSplit {
     // shell. A full-screen program run from the strip gets it as xterm gives it (keys, or mouse reports),
     // and so does a program on the normal buffer that reads the mouse (its wheel reports).
     term.attachCustomWheelEventHandler(() => term.buffer.active.type === 'alternate' || term.modes.mouseTrackingMode !== 'none');
-    term.onData((data) => this.hooks.input(data));
+    // A key xterm types (its onKey comes just before its onData) goes with its event, as the pane's own do.
+    let keyTyped: { key: string; event: KeyboardEvent } | null = null;
+    term.onKey(({ key, domEvent }) => { keyTyped = { key, event: domEvent }; });
+    term.onData((data) => {
+      const typed = keyTyped;
+      keyTyped = null;
+      this.hooks.input(data, typed && typed.key === data ? typed.event : null);
+    });
     term.textarea?.addEventListener('focus', () => this.hooks.onFocus());
     this.term = term;
     this.box = box;

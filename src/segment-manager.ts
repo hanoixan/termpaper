@@ -521,16 +521,29 @@ export class SegmentManager {
         grant(point);
         return;
       }
-      // Offered (first focus, a pointer handler): claimed or left, it gives no keyboard, unless the page
-      // answers 'focus' for this press of the user's.
-      pressing = (e as Partial<PointerEvent>).pointerId ?? 1;
+      // Offered (first focus, a pointer handler): claimed or left, it gives the page no keyboard, unless the page
+      // answers 'focus' for this press of the user's. The press is the user's act on this pane: the pane's
+      // terminal takes the keyboard, from another pane or from a page with modal focus, as a press on text does.
+      this.terminal.focus();
+      const pointerId = (e as Partial<PointerEvent>).pointerId ?? 1;
+      pressing = pointerId;
       try {
-        shield.setPointerCapture?.(pressing);
+        shield.setPointerCapture?.(pointerId);
       } catch {
         // A made-up event has no pointer to capture.
       }
       input!.offer('b', pointer(e, 'down'), (verdict) => {
-        if (verdict.focus) grant(point);
+        if (verdict.focus) {
+          grant(point);
+        } else if (!verdict.claimed && pressing === pointerId) {
+          // A press the page leaves captures nothing: its release is not the page's either.
+          pressing = null;
+          try {
+            shield.releasePointerCapture?.(pointerId);
+          } catch {
+            // Not captured.
+          }
+        }
       });
     };
     shield.addEventListener('pointerdown', press);
@@ -567,8 +580,11 @@ export class SegmentManager {
       e.preventDefault();
       e.stopPropagation();
       const event = { ...at(e), dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, ...modifiers(e) };
-      input!.offer('w', event, (verdict, ev) => {
-        if (!verdict.claimed && !verdict.focus && verdict.route !== 'd') this.scrollWheel(Number(ev.dy) || 0, Number(ev.mode) || 0);
+      // Left, this turn scrolls the terminal by its own amount (turns coalesced for the page each hear the verdict).
+      const dy = e.deltaY;
+      const deltaMode = e.deltaMode;
+      input!.offer('w', event, (verdict) => {
+        if (!verdict.claimed && !verdict.focus && verdict.route !== 'd') this.scrollWheel(dy, deltaMode);
       });
     }, { passive: false });
     // A file dropped on the content still reaches its page (appendix B.3, drop), without the keyboard.

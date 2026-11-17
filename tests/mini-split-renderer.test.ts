@@ -186,6 +186,23 @@ describe('MiniSplit and a program reading focus (ESC[?1004h)', () => {
   });
 });
 
+describe('MiniSplit input (RFC 7.4)', () => {
+  it('passes a key it types with its event, so the pane can offer it to its key page (review I2)', async () => {
+    const heard: [string, string | null][] = [];
+    const { main, mini, done } = await pane({ input: (d, key) => heard.push([d, key ? key.key : null]) });
+    main.focus();
+    main.scrollLines(-5);
+    mini.update();
+    const textarea = mini.terminal!.textarea!;
+    const down = new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', bubbles: true, cancelable: true });
+    Object.defineProperty(down, 'keyCode', { get: () => 65 });
+    textarea.dispatchEvent(down);
+    mini.terminal!.paste('pasted');
+    expect(heard.filter(([d]) => d !== '\x1b[I' && d !== '\x1b[O')).toEqual([['a', 'a'], ['pasted', null]]);
+    done();
+  });
+});
+
 describe('MiniSplit copy', () => {
   it('Ctrl+C\'s copy takes a selection made in the strip\'s own rows', async () => {
     const writeText = vi.fn(() => Promise.resolve());
