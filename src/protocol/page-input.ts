@@ -215,10 +215,13 @@ export class PageInput implements Handler {
     return has && !this.states.get(page)!.skip ? 'offer' : 'today';
   }
 
-  /** Where the pointer is over the pane (client pixels), or null once it has left: it picks the key page. */
-  pointerAt(point: { x: number; y: number } | null): void {
+  /**
+   * Where the pointer is over the pane (client pixels), or null once it has left: it picks the key page. The
+   * outline moves at the next refresh unless `now` (a pane calls refresh at most once a frame for moves).
+   */
+  pointerAt(point: { x: number; y: number } | null, now = true): void {
     this.pointer = point;
-    this.refresh();
+    if (now) this.refresh();
   }
 
   /**

@@ -98,7 +98,10 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
       pageInput.refresh();
     });
   };
-  const onPointer = (e: PointerEvent) => pageInput.pointerAt({ x: e.clientX, y: e.clientY });
+  const onPointer = (e: PointerEvent) => {
+    pageInput.pointerAt({ x: e.clientX, y: e.clientY }, false);
+    lookAgain();
+  };
   const offPointer = () => pageInput.pointerAt(null);
   container.addEventListener('pointermove', onPointer, true);
   container.addEventListener('pointerleave', offPointer);

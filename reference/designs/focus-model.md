@@ -61,6 +61,7 @@ E]1338;c;k=3;i=4;h=8;ac=k;rf:<html>\a                first focus, keys only, rou
 Never offered, always the terminal's:
 - anything with **Shift** held (text selection; Shift+right click opens the pane's menu);
 - a press that begins a selection or drag elsewhere, and moves with a button held that began elsewhere (as today).
+- a right click on line feed content: it opens the pane's menu, as today (built so; a canvas page's cells are offered every button, as `_input` delivered them).
 
 ### 2.2 Keys: the key page
 
