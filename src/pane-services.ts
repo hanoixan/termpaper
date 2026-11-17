@@ -86,6 +86,7 @@ export function createPaneServices(pane: ServicedPane): PaneServices {
   const pageInput = new PageInput({
     send: (cmd, keys, payload, scope) => protocol.send(cmd, keys, payload, scope),
     writePty: (data) => pane.writePty(data),
+    atStream: (fn) => terminal.write('', fn),
   }, realClock);
   protocol.addHandler(pageInput);
   // Where the pointer is picks the key page; what is on screen too, looked at again at most once a frame.

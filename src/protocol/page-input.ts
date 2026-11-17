@@ -120,6 +120,11 @@ interface PageInputIO {
   send(cmd: string, keys: ReadonlyArray<readonly [string, KeyValue]>, payload: string | null, scope: Scope): boolean;
   /** Typed input for the pane's process. */
   writePty(data: string): void;
+  /**
+   * Runs `fn` once the terminal has parsed everything written to it so far (xterm: write('', fn)); absent, at
+   * once. A page's place in the stream: a prompt mark parsed before it does not concern it.
+   */
+  atStream?(fn: () => void): void;
 }
 
 /** A key as the page and the program are told of it (`ie`, `_offer`). */
@@ -159,6 +164,10 @@ interface PageState {
   /** The same for the wheel: turns while one waits are added together. */
   wheeling: boolean;
   nextWheel: { event: Record<string, unknown>; settle: Settle } | null;
+  /** The stream has reached the page: a prompt mark from now on comes after it. */
+  placed: boolean;
+  /** At a prompt mark after it, its scope's deadline then: offered no keys until the scope is heard from (a later deadline). */
+  quietUntil: number | null;
 }
 
 interface TypedEntry {
@@ -170,9 +179,6 @@ interface TypedEntry {
   scope?: Scope;
   started?: boolean;
 }
-
-/** How long a handshake scope lapses after its last heartbeat (scopes.ts LAPSE_MS): its deadline less this is when it was last heard. */
-const LAPSE_MS = 6000;
 
 /** One pane's input to its pages. A handler of the pane's protocol for `ir`. */
 export class PageInput implements Handler {
@@ -188,8 +194,7 @@ export class PageInput implements Handler {
    * already with the same program, so the program never types a key ahead of one the terminal still holds.
    */
   private readonly typedQueue: TypedEntry[] = [];
-  /** When the pane's shell last marked a prompt (clock ms): a scope not heard from since is offered no keys. */
-  private promptAt = -Infinity;
+
   private pointer: { x: number; y: number } | null = null;
   private outlined: InputPage | null = null;
   private disposed = false;
@@ -201,7 +206,12 @@ export class PageInput implements Handler {
   add(page: InputPage): void {
     if (this.disposed) return;
     this.pages.push(page);
-    this.states.set(page, { timeouts: 0, skip: false, moving: false, nextMove: null, wheeling: false, nextWheel: null });
+    const state: PageState = {
+      timeouts: 0, skip: false, moving: false, nextMove: null, wheeling: false, nextWheel: null, placed: false, quietUntil: null,
+    };
+    this.states.set(page, state);
+    if (this.io.atStream) this.io.atStream(() => { state.placed = true; });
+    else state.placed = true;
     this.refresh();
   }
 
@@ -257,8 +267,11 @@ export class PageInput implements Handler {
   keyPage(): InputPage | null {
     // A page with the keyboard (modal focus) has the keys natively: no first-focus page is offered them.
     if (this.pages.some((p) => p.live() && p.hasKeyboard())) return null;
-    const heard = (scope: Scope) => scope.deadline - LAPSE_MS >= this.promptAt;
-    const takes = this.pages.filter((p) => p.scope.handshake && heard(p.scope) && this.mode(p, 'k') === 'offer');
+    const heard = (p: InputPage) => {
+      const quiet = this.states.get(p)?.quietUntil;
+      return quiet === null || quiet === undefined || p.scope.deadline > quiet;
+    };
+    const takes = this.pages.filter((p) => p.scope.handshake && heard(p) && this.mode(p, 'k') === 'offer');
     if (this.pointer) {
       const { x, y } = this.pointer;
       const under = takes.filter((p) => p.under(x, y));
@@ -273,7 +286,9 @@ export class PageInput implements Handler {
    * a kill), so its pages are offered no keys until its scope is heard from again (its next heartbeat).
    */
   promptMark(): void {
-    this.promptAt = this.clock.now();
+    // Only pages the stream had reached before the mark: a page made after it (its program started at that
+    // prompt) is not concerned, whenever xterm parses the mark.
+    for (const [page, state] of this.states) if (state.placed) state.quietUntil = page.scope.deadline;
     this.refresh();
   }
 

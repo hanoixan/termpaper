@@ -425,10 +425,24 @@ describe('PageInput: no key page while a page has the keyboard, or after a promp
     p.set({ key: true });
     t.input.add(p);
     expect(t.input.keyPage()).toBe(p);
-    t.clock.advance(100);
     t.input.promptMark();
     expect(t.input.keyPage()).toBeNull();
     (scope as { deadline: number }).deadline = 100 + 6000; // its next heartbeat
     expect(t.input.keyPage()).toBe(p);
+  });
+
+  it('leaves a page made after the prompt mark alone, however late xterm parses the mark', () => {
+    const later: (() => void)[] = [];
+    const clock = { now: () => 0, setTimer: () => 0, clearTimer: () => {} };
+    const input = new PageInput({ send: () => true, writePty: () => {}, atStream: (fn) => later.push(fn) }, clock);
+    const scope = { key: 'abcdef', short: '3', handshake: true, hash: 0n, deadline: 6000 } as unknown as Scope;
+    const p = page(scope, FIRST);
+    p.set({ key: true });
+    input.add(p);
+    input.promptMark(); // the mark before the program's page, parsed only now
+    expect(input.keyPage()).toBe(p);
+    for (const fn of later) fn(); // the stream reaches the page
+    input.promptMark(); // a mark after it: the program may have ended
+    expect(input.keyPage()).toBeNull();
   });
 });
