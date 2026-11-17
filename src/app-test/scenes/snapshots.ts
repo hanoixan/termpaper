@@ -649,7 +649,8 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await quiet([calc.terminal], 1000);
     await shot('content-item-still');
 
-    // A canvas page (paint.py) with the keyboard: the pane's outline says so.
+    // A canvas page (paint.py) under first focus (RFC 7.4): a press on it is the page's and gives no keyboard;
+    // the page is offered the keys, and the pane's faint dotted outline says so.
     await newTab(ctx);
     const paint = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
     await atFixedPrompt(w, `${examples()}\\canvas`);
@@ -663,11 +664,9 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     const cell = cellMetrics(t)!;
     const screen = t.element!.querySelector('.xterm-screen')!.getBoundingClientRect();
     await w.input.click({ x: Math.round(screen.left + 30.5 * cell.width), y: Math.round(screen.top + (top - b.viewportY + 5.5) * cell.height) });
-    await until(() => document.activeElement instanceof HTMLIFrameElement && !!paint.canvas.router?.focusedCanvas, 'the page to have the keyboard', 3000, 20);
+    await until(() => t.element!.querySelector('.xterm-screen.termpaper-key-page'), 'the key page outline', 3000, 20);
     await hover(neutral);
-    await shot('canvas-focus');
-    await frameKeys(null, chordEvents('Escape'));
-    await until(() => document.activeElement === t.textarea, 'the terminal focused', 3000, 20);
+    await shot('canvas-key-page');
     await w.input.key('Ctrl+C');
   } finally {
     await hover(neutral).catch(() => {});

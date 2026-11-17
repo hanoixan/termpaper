@@ -81,8 +81,11 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     await frameEvalAll(null, "(window.__menus = [], window.addEventListener('contextmenu', (e) => window.__menus.push(e.defaultPrevented)), true)");
     // Line feed content: a right click on it opens the pane's menu, as on the rest of the pane.
     await rightClick('line feed content', frame, 'pane');
-    // Give the content the keyboard (a left click), then right-click inside the page itself.
-    await w.input.click(frame);
+    // Give the content the keyboard, then right-click inside the page itself. calc has first focus (RFC 7.4): a
+    // click gives it no keyboard, so Alt+Up does, the key that moves to a pane's content.
+    await w.focus(0);
+    await w.input.key('Alt+ArrowUp');
+    await until(() => document.activeElement === frame || null, 'the calculator to have the keyboard', 3000, 20);
     await w.input.click(frame, { button: 'right' });
     await w.input.key('Escape');
     // The canvas page: a right click on its picture goes to the page.
