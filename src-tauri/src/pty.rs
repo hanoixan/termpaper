@@ -1402,7 +1402,13 @@ mod cwd_report_tests {
                 session.writer.flush().unwrap();
                 asked = true;
             }
-            if let Some(rest) = text.split("TP_AT=").nth(2) {
+            // The answer, not the line as typed: under load the line can be echoed twice (by the
+            // terminal driver before the line editor takes the terminal, then by the line editor).
+            if let Some(rest) = text
+                .split("TP_AT=")
+                .skip(1)
+                .find(|rest| !rest.starts_with('$') && rest.contains('='))
+            {
                 found = rest.split('=').next().map(str::to_string);
                 break;
             }
