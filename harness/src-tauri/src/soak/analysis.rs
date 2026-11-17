@@ -313,38 +313,51 @@ pub fn known_residual(p: &Proc, os: &str) -> Option<&'static str> {
     }
 }
 
-/// Where the pages' growth is judged by the recycle bound (a warning, `mac_pages`'s failures) rather than as
+/// Where the pages' growth is judged by the recycle bound (a warning, `bounded_pages`'s failures) rather than as
 /// a trend: the Mac (the ruling of 2026-11-16) and Windows (after run 6: WebView2's renderers grew 10 to 20 MB
 /// in half an hour and gave some back, while each page's JS heap after collection stayed at 7 to 10 MB and
 /// its DOM at one document, 600 to 750 nodes and 260 to 350 listeners: Chromium's caches, not a leak).
-/// Both recycle a page past 1024 MB. Linux judges its pages as a trend still (WebKit's memory pressure
-/// bounds them there).
+/// Both recycle a page past 1024 MB. And WSL (the ruling after run 7: its WebKitGTK pages grew about
+/// 110 MB/h net of the stills with every cycle passing, while perfbox's, native Linux, stayed flat), whose
+/// pages are recycled past 768 MB. Native Linux judges its pages as a trend still.
 pub fn pages_bounded(os: &str) -> bool {
-    os == "macos" || os == "windows"
+    recycle_mb(os).is_some()
 }
 
-/// The Mac's page recycling threshold and its hard ceiling (src-tauri/src/recycle.rs), and the most a
-/// page may stay past the threshold: a check (1 minute) and the gap between recycles (30 minutes).
-const MAC_RECYCLE_MB: f64 = 1024.0;
-const MAC_CEILING_MB: f64 = 2.0 * MAC_RECYCLE_MB;
-const MAC_RECYCLE_WITHIN_MIN: f64 = 31.0;
+/// The page recycling threshold where the pages are judged by it (src-tauri/src/recycle.rs): the Mac and
+/// Windows 1024 MB, WSL 768 MB (Linux's). Its hard ceiling is twice that.
+fn recycle_mb(os: &str) -> Option<f64> {
+    if os == "macos" || os == "windows" {
+        Some(1024.0)
+    } else if os.ends_with(", WSL") {
+        Some(768.0)
+    } else {
+        None
+    }
+}
 
-/// The Mac's page failures (the ruling of 2026-11-16): a page process past the recycle threshold for
+/// The most a page may stay past the threshold: a check (1 minute) and the gap between recycles
+/// (30 minutes).
+const RECYCLE_WITHIN_MIN: f64 = 31.0;
+
+/// The page failures where the pages are judged by their recycle bound (the ruling of 2026-11-16, the
+/// Mac's, since Windows' and WSL's too): a page process past the recycle threshold for
 /// longer than a check and the gap (it was not recycled; a recycled page comes back in a new process), or
 /// past the hard ceiling at all. None elsewhere. (A recycle that does not bring its window's panes back
 /// fails that window's loop; a page deferred for a full-screen program or a live page is not told apart
 /// here: the soak runs neither for half an hour.)
-fn mac_pages(samples: &[Sample], mac: bool) -> Vec<Finding> {
+fn bounded_pages(samples: &[Sample], recycle_mb: Option<f64>) -> Vec<Finding> {
     let mut out = Vec::new();
-    if !mac {
+    let Some(threshold) = recycle_mb else {
         return out;
-    }
+    };
+    let ceiling = 2.0 * threshold;
     let mut over_since: BTreeMap<u32, f64> = BTreeMap::new();
     let mut said: std::collections::BTreeSet<(u32, &str)> = Default::default();
     for s in samples {
         for p in s.procs.iter().filter(|p| web_content(p)) {
             let mb = p.private_mb.or(p.rss_mb).unwrap_or(0.0);
-            if mb > MAC_CEILING_MB && said.insert((p.pid, "ceiling")) {
+            if mb > ceiling && said.insert((p.pid, "ceiling")) {
                 out.push(Finding {
                     severity: Severity::Fail,
                     what: format!(
@@ -352,15 +365,15 @@ fn mac_pages(samples: &[Sample], mac: bool) -> Vec<Finding> {
                         p.name, p.pid
                     ),
                     evidence: format!(
-                        "{} MB at {} (ceiling {MAC_CEILING_MB} MB)",
+                        "{} MB at {} (ceiling {ceiling} MB)",
                         r1(mb),
                         hm(s.elapsed_min)
                     ),
                 });
             }
-            if mb > MAC_RECYCLE_MB {
+            if mb > threshold {
                 let since = *over_since.entry(p.pid).or_insert(s.elapsed_min);
-                if s.elapsed_min - since > MAC_RECYCLE_WITHIN_MIN && said.insert((p.pid, "kept")) {
+                if s.elapsed_min - since > RECYCLE_WITHIN_MIN && said.insert((p.pid, "kept")) {
                     out.push(Finding {
                         severity: Severity::Fail,
                         what: format!(
@@ -368,7 +381,7 @@ fn mac_pages(samples: &[Sample], mac: bool) -> Vec<Finding> {
                             p.name, p.pid
                         ),
                         evidence: format!(
-                            "over {MAC_RECYCLE_MB} MB from {} to {} ({} MB)",
+                            "over {threshold} MB from {} to {} ({} MB)",
                             hm(since),
                             hm(s.elapsed_min),
                             r1(mb)
@@ -686,7 +699,7 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
     // is left must level off. Stills counted once (their bytes as the page holds them).
     // On the Mac that growth warns (the ruling of 2026-11-16: WebKit's memory there, bounded by page
     // recycling); what fails there is a page past its recycle threshold and not recycled, or past the
-    // hard ceiling (`mac_pages`, below).
+    // hard ceiling (`bounded_pages`, below).
     let mac = bounded;
     if used.iter().all(|s| s.procs.iter().any(web_content)) {
         let net = trend(
@@ -722,7 +735,7 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
             t.over = false;
             add(Some(t), "", &mut findings);
         }
-        findings.extend(mac_pages(samples, mac));
+        findings.extend(bounded_pages(samples, recycle_mb(&info.os)));
     }
     if !mac && used.iter().all(|s| s.procs.iter().any(web_content)) {
         add(
@@ -1923,6 +1936,42 @@ mod tests {
                 .any(|f| f.contains("pages' processes") || *f == "Steady memory growth"),
             "{:?}",
             w.findings
+        );
+        // WSL's the same way, its threshold Linux's 768 MB; native Linux (perfbox) still fails on the trend.
+        let linux = |os: &str, mb: &dyn Fn(f64) -> f64| {
+            let samples = run(4.0, |m, procs, _| {
+                procs.push(Proc {
+                    name: "WebKitWebProcess".into(),
+                    ..proc(700, "WebKitWebProcess", "webview", mb(m), 30)
+                });
+            });
+            let mut i = info("finished", 4.0);
+            i.os = os.into();
+            analyse(&i, &samples)
+        };
+        let wsl = linux("linux, WSL", &|m| 300.0 + m);
+        let f = fails(&wsl);
+        assert!(
+            !f.iter()
+                .any(|w| w.contains("pages' processes") || *w == "Steady memory growth"),
+            "{:?}",
+            wsl.findings
+        );
+        let wsl_kept = linux("linux, WSL", &|m| if m >= 60.0 { 800.0 } else { 300.0 });
+        assert!(
+            fails(&wsl_kept)
+                .iter()
+                .any(|w| w.starts_with("A page's process past its recycle threshold")),
+            "{:?}",
+            wsl_kept.findings
+        );
+        let native = linux("linux", &|m| 300.0 + m);
+        assert!(
+            fails(&native)
+                .iter()
+                .any(|w| w.contains("pages' processes")),
+            "{:?}",
+            native.findings
         );
         // Past the threshold for over half an hour: not recycled.
         let kept = mac(&|m| if m >= 60.0 { 1100.0 } else { 300.0 });
