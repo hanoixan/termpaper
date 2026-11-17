@@ -67,10 +67,14 @@ tp.on("heard", lambda data: say(f"heard {data}"))
 tp.on("heard", lambda data: say(f"heard {data}"), canvas=True)
 
 
+seen = []  # every key the program read as typed, for the check to see none went astray
+
+
 def typed(ch: str) -> None:
     if ch == "\x03":
         tp.stop()
-    say(f"typed {ch!r}")
+    seen.append(ch)
+    say(f"typed {ch!r} (so far {''.join(seen)!r})")
 
 
 tp.on_input(typed)

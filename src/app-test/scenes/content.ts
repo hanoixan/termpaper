@@ -156,14 +156,18 @@ export async function firstFocus(ctx: Ctx): Promise<SceneResult> {
   await w.input.wheel(first, 120);
   await c.step('a wheel turn down is the page\'s', () => shown(/^heard wheel down/m));
   c.ok(b.viewportY === b.baseY, 'a turn the page kept scrolled the pane');
-  await w.input.wheel(first, -240);
+  await w.input.wheel(first, -40);
   await c.step('a turn up is left: the pane scrolls back', () => until(() => b.viewportY < b.baseY || null, 'the pane scrolled back', 5000, 20));
+  // Typing reaches the program while scrolled back (the mini split has the keyboard); the view stays.
   await w.input.type('q');
-  await c.step('typing brings the pane back to its end', () => until(() => b.viewportY === b.baseY || null, 'the pane at its end', 5000, 20));
-  await w.input.wheel(modal, -240);
+  await c.step('typing still reaches the program', () => shown(/^typed 'q'/m));
+  // The modal page leaves the wheel to the terminal: a turn down over it brings the pane to its end.
+  await w.input.wheel(modal, 4000);
+  await c.step('the pane back at its end', () => until(() => b.viewportY === b.baseY || null, 'the pane at its end', 5000, 20));
+  await w.input.wheel(modal, -40);
   await c.step('the wheel over a modal page scrolls the pane', () => until(() => b.viewportY < b.baseY || null, 'the pane scrolled back', 5000, 20));
-  await w.input.type('w');
-  await c.step('typing brings it back', () => until(() => b.viewportY === b.baseY || null, 'the pane at its end', 5000, 20));
+  await w.input.wheel(modal, 4000);
+  await c.step('and back to its end', () => until(() => b.viewportY === b.baseY || null, 'the pane at its end', 5000, 20));
   await w.input.click(modal);
   await c.step('a click on a modal page reaches it', () => shown(/^heard modal click/m));
   await c.step('and gives it the keyboard', () => until(() => document.activeElement === modal || null, 'the modal frame focused', 3000, 20));
