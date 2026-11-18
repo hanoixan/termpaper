@@ -595,3 +595,43 @@ describe('SegmentManager anchoring when the cursor is not in column 1', () => {
     expect(wrapper()).toBeNull();
   });
 });
+
+describe('SegmentManager: a screen clear takes content partly on the screen too (owner, bug 1)', () => {
+  const write = (term: HeadlessTerminal, data: string) => new Promise<void>((resolve) => term.write(data, resolve));
+
+  it("bash's Ctrl+L (ESC[H ESC[2J) removes content whose first row has scrolled above the screen", async () => {
+    document.body.innerHTML = '';
+    const term = new HeadlessTerminal({ cols: 40, rows: 10, allowProposedApi: true });
+    (term as any).onRender = () => ({ dispose() {} }); // headless has no renderer
+    (term as any).cellSize = () => undefined;
+    const segments = new SegmentManager(createRoot());
+    segments.init(term as any);
+    const removed = vi.fn();
+    segments.onRemoved = removed;
+    for (let i = 0; i < 12; i++) await write(term, `filler ${i}\r\n`);
+    segments.insertIframe('a', document.createElement('iframe'), 4);
+    await write(term, '\r\n\r\n\r\n\r\n'); // the program's rows for it
+    for (let i = 0; i < 7; i++) await write(term, `output ${i}\r\n`); // its first row goes above the screen
+    const b = term.buffer.active;
+    expect(b.baseY).toBeGreaterThan(12); // the content's first row is in the scrollback, its others on screen
+    expect(b.baseY).toBeLessThan(12 + 4);
+    await write(term, '\x1b[H\x1b[2J');
+    expect(removed).toHaveBeenCalledWith('a', 'erased');
+  });
+
+  it('keeps content wholly above the screen, in the scrollback (ED 2 erases the screen only)', async () => {
+    document.body.innerHTML = '';
+    const term = new HeadlessTerminal({ cols: 40, rows: 10, allowProposedApi: true });
+    (term as any).onRender = () => ({ dispose() {} });
+    (term as any).cellSize = () => undefined;
+    const segments = new SegmentManager(createRoot());
+    segments.init(term as any);
+    const removed = vi.fn();
+    segments.onRemoved = removed;
+    segments.insertIframe('a', document.createElement('iframe'), 2);
+    await write(term, '\r\n\r\n');
+    for (let i = 0; i < 20; i++) await write(term, `output ${i}\r\n`);
+    await write(term, '\x1b[H\x1b[2J');
+    expect(removed).not.toHaveBeenCalled();
+  });
+});

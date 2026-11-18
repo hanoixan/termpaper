@@ -87,8 +87,10 @@ export class SegmentManager {
       const bottom = top + this.terminal.rows - 1;
       if (mode === 0) this.removeIframesInRange(cursorLine, bottom);
       else if (mode === 1) this.removeIframesInRange(top, cursorLine);
-      else if (mode === 2) this.removeIframesInRange(top, bottom);
-      else if (mode === 3) this.removeIframesInRange(0, bottom);
+      // A clear of the whole screen takes content any row of which is on it: one whose first row has scrolled
+      // into the scrollback still shows its others at the top (bash's Ctrl+L, clear).
+      else if (mode === 2) this.removeIframesInRange(top, bottom, true);
+      else if (mode === 3) this.removeIframesInRange(0, bottom, true);
       return false; // let xterm.js process it as usual
     }));
 
@@ -265,9 +267,12 @@ export class SegmentManager {
     }
   }
 
-  private removeIframesInRange(startLine: number, endLine: number): void {
+  /** Content whose first line is in the range, or with `overlap`, any line of which is. */
+  private removeIframesInRange(startLine: number, endLine: number, overlap = false): void {
     for (const [id, entry] of [...this.iframes]) {
-      if (entry.buffer === this.terminal.buffer.active.type && entry.marker.line >= startLine && entry.marker.line <= endLine) {
+      const first = entry.marker.line;
+      const from = overlap ? first + Math.max(entry.rows, 1) - 1 : first;
+      if (entry.buffer === this.terminal.buffer.active.type && from >= startLine && first <= endLine) {
         this.dropped(id, 'erased');
       }
     }
