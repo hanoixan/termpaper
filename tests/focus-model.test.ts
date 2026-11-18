@@ -2,6 +2,7 @@
  * First focus over line feed content (the shield) and canvas cells (the input router), RFC 7.4: what each
  * mode does with a press, a move and the wheel, and what the page's verdict does after.
  */
+import { resetWheelGestures, watchWheelGestures } from '../src/wheel-gesture';
 import { describe, expect, it, vi } from 'vitest';
 
 // The presses here are made by the test, standing in for the user's own (src/trusted.ts).
@@ -29,6 +30,7 @@ function stubInput(modes: Partial<Record<InputKind, Mode>>) {
 
 function content(modes: Partial<Record<InputKind, Mode>>) {
   document.body.innerHTML = '';
+  resetWheelGestures();
   const term = createMockTerminal();
   term.scrollLines = vi.fn();
   const root = createRoot();
@@ -120,6 +122,7 @@ describe('first focus over line feed content (the shield)', () => {
 
   it('scrolls the terminal by a wheel turn the page leaves, and not by one it claims', () => {
     const t = content({ w: 'offer' });
+    t.term.buffer.active.baseY = 10; // scrolled back: there is room to scroll
     const e = t.fire('wheel', { deltaY: 3, deltaMode: 1 } as WheelEventInit);
     expect(e.defaultPrevented).toBe(true);
     t.offers[0]!.settle(CLAIMED, t.offers[0]!.event);
@@ -136,6 +139,31 @@ describe('first focus over line feed content (the shield)', () => {
     expect(t.offers).toEqual([]);
     expect(outside.defaultPrevented).toBe(false); // xterm scrolls by it, as by any turn over text
     t.fire('wheel', { clientX: 5, clientY: 20, deltaY: 3 } as WheelEventInit);
+    expect(t.offers.map((o) => o.kind)).toEqual(['w']);
+  });
+
+  it('drops a left turn that cannot scroll, at the bottom, rather than keep it (retest bug 3)', () => {
+    const t = content({ w: 'offer' });
+    t.fire('wheel', { deltaY: 3, deltaMode: 1 } as WheelEventInit);
+    t.offers[0]!.settle(LEFT, t.offers[0]!.event);
+    expect(t.term.scrollLines).not.toHaveBeenCalled();
+    t.term.buffer.active.baseY = 10;
+    t.fire('wheel', { deltaY: 0.5, deltaMode: 1 } as WheelEventInit);
+    t.offers[1]!.settle(LEFT, t.offers[1]!.event);
+    expect(t.term.scrollLines).not.toHaveBeenCalled(); // half a line: nothing kept from the turn at the bottom
+  });
+
+  it('offers no turn of a wheel gesture that began off the page: the last turns of a spun wheel (retest bug 3)', () => {
+    const t = content({ w: 'offer' });
+    const text = document.createElement('div');
+    document.body.appendChild(text);
+    watchWheelGestures();
+    text.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 })); // over text, at the bottom
+    const late = t.fire('wheel', { deltaY: 120 } as WheelEventInit); // the spin goes on, the pointer now on the page
+    expect(t.offers).toEqual([]);
+    expect(late.defaultPrevented).toBe(false);
+    resetWheelGestures(); // a pause: a new gesture, begun on the page
+    t.fire('wheel', { deltaY: 120 } as WheelEventInit);
     expect(t.offers.map((o) => o.kind)).toEqual(['w']);
   });
 
@@ -162,6 +190,7 @@ describe('first focus over line feed content (the shield)', () => {
 
 function canvasSetup(modes: Partial<Record<InputKind, Mode>>) {
   document.body.innerHTML = '';
+  resetWheelGestures();
   const screen = document.createElement('div');
   document.body.appendChild(screen);
   const terminal = {
@@ -216,6 +245,16 @@ describe('first focus over canvas cells (the input router)', () => {
     press.settle(FOCUS, press.event);
     expect(t.host.focus).toHaveBeenCalledWith(t.record, expect.any(Function));
     expect(t.posted.map((m) => m.data.type)).toContain('pointerdown');
+  });
+
+  it('offers no turn of a wheel gesture that began over text, though the pointer is now on the page (retest bug 3)', () => {
+    const t = canvasSetup({ w: 'offer' });
+    const late = [t.fire('wheel', 500, 400, { deltaY: 120 } as WheelEventInit), t.fire('wheel', 15, 5, { deltaY: 120 } as WheelEventInit)];
+    expect(t.offers).toEqual([]);
+    expect(late.map((e) => e.defaultPrevented)).toEqual([false, false]); // xterm's, as over text
+    resetWheelGestures(); // a pause: a new gesture, begun on the page
+    t.fire('wheel', 15, 5, { deltaY: 120 } as WheelEventInit);
+    expect(t.offers.map((o) => o.kind)).toEqual(['w']);
   });
 
   it('works as before for a page with no handlers: _input, and the keyboard on a press', () => {

@@ -31,6 +31,7 @@ import type { Terminal } from '@xterm/xterm';
 import { spawnTokenToRun } from './spawn-token';
 import { bandFollowsMaximized, scrollBarLook, setPlatformScrollBar, setWindowMaximized, watchScale } from './scroll-bar';
 import type { PlatformScrollBar } from './scroll-bar';
+import { watchWheelGestures } from './wheel-gesture';
 import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
 import { onTopBandPress, pageFrame, setFrame, systemFrame } from './frame';
 
@@ -97,6 +98,8 @@ async function main() {
     };
   });
   // Load settings before creating tabs
+  // Every wheel turn is heard first, so a wheel gesture belongs to where it began (wheel-gesture.ts).
+  watchWheelGestures();
   await loadSettings();
   const platform = await platformAsked;
   // The run's window frame (frame.ts), before the row is coloured: the system's has the system's colour.

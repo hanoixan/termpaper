@@ -3,6 +3,7 @@ import { Terminal, IMarker, IDisposable } from '@xterm/xterm';
 import { cellMetrics } from './cell-metrics';
 import type { Size } from './freeze/still';
 import { expectFrameFocus, guardFrame, releaseFrameHold } from './frame-focus';
+import { wheelGesture } from './wheel-gesture';
 import type { InputKind, Mode, Settle } from './protocol/page-input';
 
 type RemovalReason = 'closed' | 'erased' | 'trimmed' | 'buffer';
@@ -460,6 +461,12 @@ export class SegmentManager {
   /** A wheel turn a page left (RFC 7.4): the terminal scrolls by it, as if the page were not there. */
   scrollWheel(dy: number, mode: number): void {
     const lines = mode === 1 ? dy : mode === 2 ? dy * this.terminal.rows : dy / this.getRowHeight();
+    // Past the bottom or the top nothing scrolls: the turn is dropped, not kept for later.
+    const view = this.terminal.buffer?.active;
+    if (view && ((lines > 0 && view.viewportY >= view.baseY) || (lines < 0 && view.viewportY <= 0))) {
+      this.wheelRest = 0;
+      return;
+    }
     this.wheelRest += lines;
     const whole = Math.trunc(this.wheelRest);
     this.wheelRest -= whole;
@@ -587,6 +594,9 @@ export class SegmentManager {
       const box = shield.getBoundingClientRect();
       if (box.width > 0 && box.height > 0
         && !(e.clientX >= box.left && e.clientX < box.right && e.clientY >= box.top && e.clientY < box.bottom)) return;
+      // A wheel gesture is the page's only if it began here: the last turns of a wheel spun over text (a
+      // free-spinning wheel goes on turning) are not offered to a page the pointer is then put on.
+      if (wheelGesture(e).origin !== shield) return;
       e.preventDefault();
       e.stopPropagation();
       const event = { ...at(e), dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, ...modifiers(e) };

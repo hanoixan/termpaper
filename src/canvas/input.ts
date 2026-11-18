@@ -1,5 +1,6 @@
 import { trustedInput } from '../trusted';
 import { releaseFrameHold } from '../frame-focus';
+import { wheelGesture } from '../wheel-gesture';
 import { placement, sourcePoint, wrapAxis } from 'xterm-webgl/canvas/Geometry';
 import type { Rect } from '../audio/speaker';
 import type { CanvasRecord, PageHandle } from './host';
@@ -16,7 +17,7 @@ interface InputTerminal {
   scrollLines?(amount: number): void;
   readonly rows: number;
   readonly cols: number;
-  readonly buffer: { readonly active: { readonly viewportY: number } };
+  readonly buffer: { readonly active: { readonly viewportY: number; readonly baseY?: number } };
 }
 
 /** What the router needs of the canvas host. */
@@ -425,6 +426,9 @@ export class InputRouter {
   }
 
   private wheel(e: RoutedEvent): void {
+    // The gesture this turn belongs to, and the canvas its first turn was over (none: text, another pane's).
+    const gesture = wheelGesture(e as unknown as Event);
+    if (gesture.first) this.wheelOrigin = { id: gesture.id, record: e.shiftKey ? null : this.target(e, 'w')?.record ?? null };
     if (this.capture) {
       this.consume(e);
       this.send(this.capture.record, 'wheel', this.capturedPoint(e), e);
@@ -433,6 +437,8 @@ export class InputRouter {
     if (e.shiftKey) return;
     const target = this.target(e, 'w');
     if (!target) return;
+    // A wheel gesture is the page's only if it began over it: the last turns of a wheel spun over text are not.
+    if (this.wheelOrigin?.id !== gesture.id || this.wheelOrigin.record !== target.record) return;
     this.consume(e);
     if (!target.point) return;
     if (this.mode(target.record, 'w') !== 'offer') {
@@ -450,8 +456,16 @@ export class InputRouter {
 
   /** Lines of wheel turns pages left, not yet scrolled: their fractions add up. */
   private wheelRest = 0;
+  /** The wheel gesture under way, and the canvas its first turn was over. */
+  private wheelOrigin: { id: number; record: CanvasRecord | null } | null = null;
 
   private scroll(lines: number): void {
+    // Past the bottom or the top nothing scrolls: the turn is dropped, not kept for later.
+    const view = this.terminal.buffer.active;
+    if (view.baseY !== undefined && ((lines > 0 && view.viewportY >= view.baseY) || (lines < 0 && view.viewportY <= 0))) {
+      this.wheelRest = 0;
+      return;
+    }
     this.wheelRest += lines;
     const whole = Math.trunc(this.wheelRest);
     this.wheelRest -= whole;

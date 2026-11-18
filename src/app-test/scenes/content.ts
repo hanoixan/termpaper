@@ -9,6 +9,7 @@ import type { ViewLeaf } from '../../split-view';
 import { cellMetrics } from '../../cell-metrics';
 import { chordEvents, textEvents } from '../../harness/events';
 import { cdp } from '../../harness/input';
+import { wheelGesture } from '../../wheel-gesture';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, examples, newTab, sleep, split, writeFile } from '../app';
 import { elementInFrame, frameEval, frameEvalAll, frameKeys } from '../frames';
@@ -372,6 +373,49 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
   await w.input.moveTo(centre(first.getBoundingClientRect()), false);
   await sleep(1000);
   c.ok(await count(/^heard wheel down/gm) === before, `the pointer coming over the blue page after turns outside brought it turns: ${(await count(/^heard wheel down/gm)) - before}`);
+
+  // 2b. The owner's own: the wheel spun over the text below the pages, with the pane at its bottom (nothing can
+  //     scroll), then the pointer put on the blue page while the spun wheel still turns (a free-spinning wheel
+  //     goes on sending turns after the finger leaves it). Those turns are the spin's, which began off the page:
+  //     none is offered to it, and the pane does not scroll. A new turn there, after a pause, is the page's.
+  await until(() => b.viewportY === b.baseY || null, 'the pane at its bottom', 5000, 20);
+  const cellH = cellMetrics(t)!.height;
+  const blueBottom = Math.max(...frames.map((f) => f.getBoundingClientRect().bottom), area ? area.bottom : 0);
+  const spun = { x: screen().left + 60, y: Math.min(blueBottom + cellH * 1.5, screen().bottom - cellH * 0.5) };
+  before = await count(/^heard wheel down/gm);
+  for (let i = 0; i < 6; i++) await w.input.wheel(spun, 120);
+  for (let i = 0; i < 4; i++) await w.input.wheel(first, 120); // the spin's last turns, with the pointer over the page
+  await sleep(1500);
+  const replayed = (await count(/^heard wheel down/gm)) - before;
+  c.ok(replayed === 0, `turns of a spin begun below the pages reached the blue page: ${replayed}`);
+  c.ok(b.viewportY === b.baseY, 'the pane scrolled at its bottom');
+  before = await count(/^heard wheel down/gm);
+  await w.input.wheel(first, 120);
+  await c.step('a new turn over the blue page, after the spin, is its', () => until(async () => (await count(/^heard wheel down/gm)) > before || null, 'heard wheel down', 5000, 50));
+  // The same from the mini split, with the pane scrolled back: a spin begun over the strip reaches no page above it.
+  await w.input.wheel(first, -40);
+  await until(() => b.viewportY < b.baseY || null, 'scrolled back', 5000, 20);
+  const strip = leaf.container.querySelector<HTMLElement>('.mini-split');
+  if (strip && first.getBoundingClientRect().height > 0) {
+    before = await count(/^heard wheel down/gm);
+    const heard: string[] = [];
+    const hear = (e: Event) => {
+      const g = wheelGesture(e);
+      const o = g.origin as Element | null;
+      heard.push(`${(e.target as Element).className.toString().split(' ')[0]} t${Math.round(e.timeStamp)} g${g.id}${g.first ? '*' : ''} from ${o?.className?.toString().split(' ')[0]}`);
+    };
+    window.addEventListener('wheel', hear, { capture: true, passive: true });
+    await sleep(500); // the turn that scrolled back is a gesture of its own
+    const sr = strip.getBoundingClientRect();
+    await w.input.wheel({ x: sr.left + 60, y: sr.top + sr.height / 2 }, 1);
+    for (let i = 0; i < 3; i++) await w.input.wheel(first, 120);
+    await sleep(1000);
+    window.removeEventListener('wheel', hear, { capture: true });
+    c.ok((await count(/^heard wheel down/gm)) === before, `turns of a spin begun over the mini split reached the blue page: ${heard.join('; ')}`);
+  } else c.note('scrolled back: no strip with the blue page above it to try');
+  await sleep(500);
+  await w.input.wheel(outside(), 4000); // back to the bottom, over text
+  await until(() => b.viewportY === b.baseY || null, 'the pane at its bottom again', 5000, 20);
 
   // 3. A modal page's first click gives it the keyboard and the strong outline at once, and keeps it when the window's
   //    activation then puts the keyboard back on the terminal (WebView2 restores the element focused before).
