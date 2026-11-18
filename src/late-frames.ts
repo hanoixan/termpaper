@@ -1,0 +1,53 @@
+/**
+ * Under WSLg Termpaper turns WebKit's DMA-BUF renderer off (src-tauri/src/backend.rs: it hung the GPU), and on
+ * the shared-memory path a terminal's WebGL drawing reaches the screen only when its canvas draws again: the
+ * last drawing waits until something else draws (the owner's: keys, Delete and a selection each one behind in a
+ * quiet shell; harness/checks/frame-shown.json). So there, each drawing of a terminal is followed by one more,
+ * of a single row, in the next frame, which brings the one before to the screen. That one is followed by
+ * nothing: one more drawing for each, never a loop, and nothing drawn while nothing changes.
+ */
+
+/** What a follow-up needs of a terminal: xterm's own. */
+interface Drawn {
+  refresh(start: number, end: number): void;
+  readonly rows: number;
+}
+
+let on = false;
+
+/** Turn the follow-up drawing on (the platform says frames show late) or off. */
+export function setLateFrames(value: boolean): void {
+  on = value;
+}
+
+const following = new WeakMap<Drawn, 'asked' | 'drawing'>();
+/** Terminals written to since their follow-up was asked for: a drawing then is a change too, not only the follow-up. */
+const written = new WeakSet<Drawn>();
+
+/** `terminal` parsed output (its onWriteParsed). */
+export function noteWritten(terminal: Drawn): void {
+  if (on) written.add(terminal);
+}
+
+/** `terminal` drew (its onRender): unless that was a follow-up alone, one more drawing follows in the next frame. */
+export function followDrawing(terminal: Drawn): void {
+  if (!on) return;
+  const state = following.get(terminal);
+  if (state === 'drawing') {
+    following.delete(terminal);
+    // The follow-up itself is followed by nothing; one that drew new output with it is a change like any.
+    if (!written.delete(terminal)) return;
+  }
+  if (state === 'asked') return;
+  written.delete(terminal);
+  following.set(terminal, 'asked');
+  requestAnimationFrame(() => {
+    if (following.get(terminal) !== 'asked') return;
+    following.set(terminal, 'drawing');
+    try {
+      terminal.refresh(0, 0);
+    } catch {
+      following.delete(terminal); // a terminal gone meanwhile
+    }
+  });
+}

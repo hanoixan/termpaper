@@ -1,3 +1,4 @@
+import { followDrawing, noteWritten } from './late-frames';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
@@ -146,7 +147,10 @@ export function attachRenderer(
     budget: options.budget ?? windowContexts,
   }, { transparent: options.transparent });
   terminal.textarea?.addEventListener('focus', () => renderer.touch());
-  terminal.loadAddon({ activate: () => {}, dispose: () => renderer.dispose() });
+  // Under WSLg a drawing shows only once the next frame is drawn: one more follows it (late-frames.ts).
+  const drawn = terminal.onRender(() => followDrawing(terminal));
+  const parsed = terminal.onWriteParsed(() => noteWritten(terminal));
+  terminal.loadAddon({ activate: () => {}, dispose: () => { drawn.dispose(); parsed.dispose(); renderer.dispose(); } });
   return renderer;
 }
 

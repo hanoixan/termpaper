@@ -199,6 +199,14 @@ fn wsl() -> bool {
         || std::path::Path::new("/mnt/wslg").is_dir()
 }
 
+/// Whether WebKit shows a frame only once the next is drawn: under WSLg with its DMA-BUF renderer off (as
+/// `prepare` turns it, or the user did), on the shared-memory path. The page then follows each terminal's
+/// drawing with one more frame (src/late-frames.ts).
+#[cfg(target_os = "linux")]
+pub fn late_frames() -> bool {
+    wsl() && std::env::var(NO_DMABUF).is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
 /// glibc's limit on its malloc arenas.
 #[cfg(target_os = "linux")]
 const ARENAS: &str = "MALLOC_ARENA_MAX";

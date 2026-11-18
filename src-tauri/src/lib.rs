@@ -400,6 +400,9 @@ struct WindowPlatform {
     mica: bool,
     /// KDE on Wayland: KWin places a window and tells its place (`kwin`); the app does neither.
     kwin: bool,
+    /// WebKit shows a frame only once the next is drawn (WSLg with the DMA-BUF renderer off,
+    /// `backend::late_frames`): the page follows each drawing with one more frame (src/late-frames.ts).
+    late_frames: bool,
 }
 
 /// Windows 11 22H2 (build 22621) and later, which have DWM's system backdrops (Mica).
@@ -559,6 +562,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             frame: frame::metrics(&window),
             mica: false,
             kwin: kwin::here(),
+            late_frames: backend::late_frames(),
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -578,6 +582,7 @@ fn window_platform(window: tauri::WebviewWindow) -> WindowPlatform {
             #[cfg(not(windows))]
             mica: false,
             kwin: false,
+            late_frames: false,
         }
     }
 }

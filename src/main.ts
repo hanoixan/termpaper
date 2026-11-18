@@ -32,6 +32,7 @@ import { spawnTokenToRun } from './spawn-token';
 import { bandFollowsMaximized, scrollBarLook, setPlatformScrollBar, setWindowMaximized, watchScale } from './scroll-bar';
 import type { PlatformScrollBar } from './scroll-bar';
 import { watchWheelGestures } from './wheel-gesture';
+import { setLateFrames } from './late-frames';
 import { applyChrome, roundsCorners, setPlatformChrome, setWindowActive, setWindowRadius, setWindowSquare } from './chrome';
 import { onTopBandPress, pageFrame, setFrame, systemFrame } from './frame';
 
@@ -88,13 +89,13 @@ async function main() {
   // needs both, and the window shows the row from the start.
   const platformAsked = invoke<{
     windowOpacity: boolean; primarySelection: boolean; scrollbar?: PlatformScrollBar; traceFrames?: boolean; noMiniSplit?: boolean; reproSplitWheel?: boolean;
-    chrome?: unknown; windowRadius?: number; frame?: unknown; mica?: boolean; kwin?: boolean;
+    chrome?: unknown; windowRadius?: number; frame?: unknown; mica?: boolean; kwin?: boolean; lateFrames?: boolean;
   }>('window_platform').catch((e) => {
     log.warn('startup', 'window_platform failed:', e);
     return {
       windowOpacity: true, primarySelection: false, scrollbar: undefined, traceFrames: false, noMiniSplit: false, reproSplitWheel: false, chrome: undefined, windowRadius: 0,
       // The frame the page was opened in (its first paint's), not Termpaper's: the window's is the run's.
-      frame: pageFrame(), mica: false, kwin: false,
+      frame: pageFrame(), mica: false, kwin: false, lateFrames: false,
     };
   });
   // Load settings before creating tabs
@@ -106,6 +107,9 @@ async function main() {
   setFrame(platform.frame);
   // KDE on Wayland: KWin places and tells this window's place (window-session.ts).
   setKwinPlaces(!!platform.kwin);
+  // WSLg without WebKit's DMA-BUF renderer: each terminal drawing is followed by one more (late-frames.ts).
+  setLateFrames(!!platform.lateFrames);
+  if (platform.lateFrames) log.info('render', 'WSLg with the DMA-BUF renderer off: each terminal drawing is followed by one more');
   // The platform's chrome colours, for the title bar row while Settings has none of its own: at once, so
   // the row never shows Termpaper's own colour first (chrome.ts). An inactive window's row is in the
   // platform's colour for one (Windows' accent, KDE's Inactive group): the OS window's focus, heard from
