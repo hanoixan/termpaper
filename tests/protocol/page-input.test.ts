@@ -499,3 +499,17 @@ describe('PageInput: re-review (N1, N5) and Ctrl+C', () => {
     expect(t.typed).toEqual(['\x03']); // the program's library raises it, not the terminal
   });
 });
+
+describe('PageInput: Ctrl+C with the key page scrolled off the screen (owner retest, WSL and the Mac)', () => {
+  it('offers it to no page: it is typed, and the program\'s client raises it (the first Ctrl+C ends the program)', () => {
+    const t = setup();
+    const blue = page(scopeOf('3'), FIRST);
+    blue.set({ key: true });
+    t.input.add(blue);
+    blue.shown = false; // the program's lines pushed it above the screen
+    t.input.typed('\x03', { ...KEY, key: 'c', ctrl: true });
+    expect(t.wire()).toEqual([]);
+    expect(blue.posted).toEqual([]);
+    expect(t.typed).toEqual(['\x03']);
+  });
+});
