@@ -3,8 +3,9 @@
 //!
 //! An installer asks a running app to save and quit (installer.rs `close`: the app's named event,
 //! `listen`). The app then (`quit_for_update`) writes how it was started (installer.rs `Record`, for the
-//! installer's `relaunch`) and its data folder's `MARKER`, has each window save (a window of a set writes
-//! itself to its set, as Update does; every window then saves in full and closes), and exits. The next
+//! installer's `relaunch`) and its data folder's `MARKER`, has each window save (a window of a set whose
+//! Auto-update is on writes itself to its set; a set with it off stays as saved; every window then saves
+//! in full and closes), and exits. The next
 //! start of the app, within `MARKER_FRESH`, finds the marker (`update_restore`) and restores the last
 //! state at once, as Restore Last State would, with no launch window.
 //!
