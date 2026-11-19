@@ -334,7 +334,7 @@ mod windows {
                 }
             }
             if keys.is_empty() {
-                crate::applog::log("chrome colour: its registry keys cannot be watched");
+                crate::applog::warn("chrome colour: its registry keys cannot be watched");
                 return;
             }
             let events: Vec<isize> = keys
@@ -631,7 +631,7 @@ pub mod linux {
         static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
         let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
         if last.as_deref() != Some(line) {
-            crate::applog::log(line);
+            crate::applog::info(line);
             *last = Some(line.to_string());
         }
     }

@@ -148,7 +148,7 @@ pub fn prepare() -> Vec<String> {
         wayland.as_deref(),
         x11,
     );
-    crate::applog::log(&format!(
+    crate::applog::info(&format!(
         "display backend: {} ({})",
         choice.set.unwrap_or("GTK's choice"),
         choice.why
@@ -168,7 +168,7 @@ pub fn prepare() -> Vec<String> {
     // own setting stands.
     if wsl() && var(NO_DMABUF).is_none() {
         std::env::set_var(NO_DMABUF, "1");
-        crate::applog::log("WebKit: the DMA-BUF renderer off under WSLg");
+        crate::applog::info("WebKit: the DMA-BUF renderer off under WSLg");
         set.push(NO_DMABUF.to_string());
     }
     // Two glibc malloc arenas for Termpaper and the processes it starts (WebKit's web and network
@@ -287,11 +287,11 @@ pub fn set_memory_pressure() {
     let chosen = match memory_pressure(value.as_deref()) {
         Ok(p) => p,
         Err(why) => {
-            crate::applog::log(&format!("TERMPAPER_WEBKIT_MEMORY_PRESSURE ignored: {why}"));
+            crate::applog::warn(&format!("TERMPAPER_WEBKIT_MEMORY_PRESSURE ignored: {why}"));
             Some(MEMORY_PRESSURE)
         }
     };
-    crate::applog::log(&match chosen {
+    crate::applog::info(&match chosen {
         Some(p) => format!(
             "WebKit memory pressure: {} MB, caches let go over {:.0} MB, all over {:.0} MB, every {} s",
             p.limit_mb,
@@ -327,7 +327,7 @@ pub fn start_gtk() -> Result<(), String> {
     std::env::set_var("GDK_BACKEND", "wayland");
     match gtk::init() {
         Ok(()) => {
-            crate::applog::log(&format!(
+            crate::applog::warn(&format!(
                 "display backend: wayland (GTK did not start on X11: {e})"
             ));
             Ok(())
@@ -349,16 +349,23 @@ fn xlib_threads() {
     match x11_dl::xlib::Xlib::open() {
         Ok(xlib) => {
             let on = unsafe { (xlib.XInitThreads)() } != 0;
-            crate::applog::log(&format!(
-                "Xlib: {}",
+            crate::applog::log(
                 if on {
-                    "safe for threads (XInitThreads)"
+                    crate::applog::Level::Info
                 } else {
-                    "XInitThreads failed"
-                }
-            ));
+                    crate::applog::Level::Warn
+                },
+                &format!(
+                    "Xlib: {}",
+                    if on {
+                        "safe for threads (XInitThreads)"
+                    } else {
+                        "XInitThreads failed"
+                    }
+                ),
+            );
         }
-        Err(e) => crate::applog::log(&format!(
+        Err(e) => crate::applog::info(&format!(
             "Xlib: not here ({e}); no X11 to make safe for threads"
         )),
     }

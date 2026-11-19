@@ -30,7 +30,7 @@ mod on {
             .get_or_init(|| {
                 let dir = PathBuf::from(std::env::var_os("TERMPAPER_PTY_CAPTURE")?);
                 std::fs::create_dir_all(&dir).ok()?;
-                crate::applog::log(&format!("pty capture: into {}", dir.display()));
+                crate::applog::info(&format!("pty capture: into {}", dir.display()));
                 Some(Capture {
                     dir,
                     start: Instant::now(),

@@ -407,11 +407,18 @@ pub fn refuse_activation() {
         CallNextHookEx(0, code, wparam, lparam)
     }
     let installed = unsafe { SetWindowsHookExW(WH_CBT, hook, 0, GetCurrentThreadId()) };
-    crate::applog::log(if installed != 0 {
-        "self-test: window activation refused on the UI thread"
-    } else {
-        "self-test: could not install the hook that refuses window activation"
-    });
+    crate::applog::log(
+        if installed != 0 {
+            crate::applog::Level::Info
+        } else {
+            crate::applog::Level::Warn
+        },
+        if installed != 0 {
+            "self-test: window activation refused on the UI thread"
+        } else {
+            "self-test: could not install the hook that refuses window activation"
+        },
+    );
 }
 
 /// How many window activations the run has refused (`refuse_activation`).
@@ -482,9 +489,8 @@ pub fn selftest_process_alive(app: tauri::AppHandle, pid: u32) -> Result<bool, S
 pub fn selftest_log(app: tauri::AppHandle, from: u64) -> Result<Value, String> {
     require(&launch(&app))?;
     let path = log_dir(profile().ok_or("no profile")?).join("termpaper.log");
-    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let start = (from as usize).min(bytes.len());
-    Ok(json!({ "text": String::from_utf8_lossy(&bytes[start..]), "next": bytes.len() }))
+    let (text, next) = crate::applog::read_from(&path, from)?;
+    Ok(json!({ "text": text, "next": next }))
 }
 
 /// Whether `name` is a plain file name a scene may write in the profile's `files` folder.

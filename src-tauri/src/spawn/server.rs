@@ -79,12 +79,12 @@ pub fn serve(listener: Listener, spawner: Arc<dyn Spawner>) -> std::thread::Join
                 let spawner = spawner.clone();
                 std::thread::spawn(move || {
                     if let Err(e) = handle(conn, spawner.as_ref()) {
-                        crate::applog::log(&format!("spawn: a request failed: {e}"));
+                        crate::applog::warn(&format!("spawn: a request failed: {e}"));
                     }
                 });
             }
             Err(e) => {
-                crate::applog::log(&format!("spawn: a connection was refused: {e}"));
+                crate::applog::warn(&format!("spawn: a connection was refused: {e}"));
                 // A failing listener must not spin.
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }

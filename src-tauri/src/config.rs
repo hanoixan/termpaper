@@ -92,6 +92,18 @@ fn read_settings_in(dir: &Path) -> Result<String, ConfigError> {
     Ok(read_retrying(read, READ_BACKOFF)?.unwrap_or_else(|| "{}".to_string()))
 }
 
+/// Settings' detailed log (applog.rs), as settings.json in `dir` has it: read at start and whenever the
+/// file changes (`start_watcher`), so a change applies at once. A file that cannot be read or parsed
+/// leaves it as it was.
+pub fn apply_log_setting(dir: &Path) {
+    if let Some(on) = read_settings_in(dir)
+        .ok()
+        .and_then(|text| crate::applog::detailed_in_settings(&text))
+    {
+        crate::applog::set_detailed(on);
+    }
+}
+
 /// How many times a read refused for a moment is tried, and the wait before the next try grows by this.
 const READ_ATTEMPTS: u32 = 3;
 const READ_BACKOFF: Duration = Duration::from_millis(50);
@@ -414,6 +426,9 @@ pub fn start_watcher(app: tauri::AppHandle) {
                 let now = signature(path);
                 if now != last[i] {
                     last[i] = now;
+                    if *kind == "settings" {
+                        apply_log_setting(&dir);
+                    }
                     let _ = app.emit("config-changed", serde_json::json!({ "kind": kind }));
                 }
             }

@@ -72,6 +72,11 @@ export interface Settings {
   windowFrame: WindowFrame;
   /** Windows, in the system's frame: Mica under the tab strip, else the frame's colour. */
   windowMica: boolean;
+  /**
+   * Detailed log (for bug reports): termpaper.log gets info lines too, not only warnings and errors
+   * (src-tauri/src/applog.rs). The app follows settings.json, so it applies at once.
+   */
+  detailedLog: boolean;
 }
 
 /** The windows' frame: Termpaper's (today's look) or the system's. */
@@ -105,6 +110,7 @@ const DEFAULTS: Readonly<Settings> = {
   alwaysAllowContent: false,
   windowFrame: 'system',
   windowMica: false,
+  detailedLog: false,
   frozenContentCapture: 'page',
 };
 

@@ -164,7 +164,7 @@ fn log_busy(label: &str, why: &str, mb: f64, gap: Duration) {
         say
     });
     if say {
-        crate::applog::log(&format!(
+        crate::applog::info(&format!(
             "recycle: window {label}'s page at {mb:.0} MB is past its threshold but kept: {why} (tried again at each check)"
         ));
     }
@@ -176,15 +176,15 @@ static GAP_NOW: Mutex<Option<Duration>> = Mutex::new(None);
 /// Starts the watch (none when the threshold is 0).
 pub fn start(app: &tauri::AppHandle) {
     for why in ignored(|k| std::env::var(k).ok()) {
-        crate::applog::log(&format!("recycle: {why}"));
+        crate::applog::warn(&format!("recycle: {why}"));
     }
     let s = settings(|k| std::env::var(k).ok());
     *GAP_NOW.lock().unwrap_or_else(|p| p.into_inner()) = Some(s.gap);
     if s.threshold_mb == 0 {
-        crate::applog::log("recycle: off (TERMPAPER_RECYCLE_MB=0)");
+        crate::applog::info("recycle: off (TERMPAPER_RECYCLE_MB=0)");
         return;
     }
-    crate::applog::log(&format!(
+    crate::applog::info(&format!(
         "recycle: a window's page past {} MB, idle, at most once in {} min (checked every {} s)",
         s.threshold_mb,
         s.gap.as_secs() / 60,
@@ -212,7 +212,7 @@ fn check(app: &tauri::AppHandle, s: &Settings) {
             if let Some(at) = w.last {
                 if !w.after_logged && now.saturating_duration_since(at) >= s.poll {
                     w.after_logged = true;
-                    crate::applog::log(&format!(
+                    crate::applog::info(&format!(
                         "recycle: window {label}'s page now {mb:.0} MB (was {:.0} MB)",
                         w.before_mb
                     ));
@@ -244,7 +244,7 @@ pub fn recycle_deferred(window: tauri::WebviewWindow, why: String) {
         new
     });
     if new {
-        crate::applog::log(&format!("recycle: window {label} deferred ({why})"));
+        crate::applog::info(&format!("recycle: window {label} deferred ({why})"));
     }
 }
 
@@ -278,7 +278,7 @@ pub fn recycle_page(
             w.pid = None;
         }
     });
-    crate::applog::log(&format!(
+    crate::applog::info(&format!(
         "recycle: window {label}'s page at {footprint_mb:.0} MB: its process ended, the page comes back from its saved session"
     ));
     crate::dev_harness::page_going(&label);
@@ -306,7 +306,7 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
                         // the call's target went away): logged as it came. A page that lives on lets go
                         // of its recycle after a while (recycle.ts), and says so.
                         if let Err(e) = result {
-                            crate::applog::log(&format!("recycle: Page.crash answered {e}"));
+                            crate::applog::warn(&format!("recycle: Page.crash answered {e}"));
                         }
                         Ok(())
                     }));
@@ -459,7 +459,7 @@ fn match_pages() {
     for (label, w) in all.iter_mut() {
         if w.waiting.is_some() && !w.unmatched_logged {
             w.unmatched_logged = true;
-            crate::applog::log(&format!(
+            crate::applog::info(&format!(
                 "recycle: window {label}'s page process is not matched yet ({} windows waiting, {} web processes free); tried again at each check",
                 waiting.len(),
                 free.len()

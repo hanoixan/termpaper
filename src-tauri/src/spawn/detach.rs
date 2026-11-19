@@ -164,7 +164,11 @@ pub fn reason_in_log(text: &str, pid: Option<u32>) -> Option<String> {
                 return None;
             }
         }
-        let said = &line[start..];
+        // After the level's word (applog.rs); a log written before levels has none.
+        let said = ["error ", "warn ", "info "]
+            .iter()
+            .find_map(|level| line[start..].strip_prefix(level))
+            .unwrap_or(&line[start..]);
         if let Some(reason) = said.strip_prefix(COULD_NOT_START) {
             Some(reason.to_string())
         } else {
@@ -532,6 +536,21 @@ mod tests {
             reason_in_log(text, None).as_deref(),
             Some("no display (neither DISPLAY nor WAYLAND_DISPLAY is set)"),
             "any process's, where the pid is not known (LaunchServices)"
+        );
+        // A log with levels (applog.rs): the level's word comes first.
+        let levelled = "2026-11-19 10:00:00.000Z [4] info Termpaper 0.1.0 started; log x
+                        2026-11-19 10:00:00.001Z [4] error could not start: no display
+                        2026-11-19 10:00:00.002Z [4] info spawn: listening on /run/x
+";
+        assert_eq!(
+            reason_in_log(levelled, Some(4)).as_deref(),
+            Some("no display")
+        );
+        let panicked = "2026-11-19 10:00:00.000Z [6] error panicked: at tao: no gtk
+";
+        assert_eq!(
+            reason_in_log(panicked, Some(6)).as_deref(),
+            Some("panicked: at tao: no gtk")
         );
     }
 

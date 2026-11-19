@@ -98,6 +98,9 @@ if (Test-Path $settingsFile) {
   }
 }
 $settings['windowFrame'] = $WindowFrame
+# Scenes wait on info lines (a page reloaded after its crash), which a release build writes only when asked:
+# Settings' detailed log, read from the profile's settings.json at the start (applog.rs).
+$settings['detailedLog'] = $true
 New-Item -ItemType Directory -Force $dataDir | Out-Null
 [IO.File]::WriteAllText($settingsFile, ($settings | ConvertTo-Json -Depth 20))
 $env:TERMPAPER_SELFTEST_WINDOW_FRAME = $WindowFrame

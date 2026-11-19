@@ -192,6 +192,12 @@ export class SettingsPanel {
 
     this.addSeparator(body);
 
+    // What termpaper.log keeps (applog.rs): warnings and errors, and with this on, what each step did.
+    this.addCheckbox(body, 'detailedLog', 'Detailed log (for bug reports)', false);
+    this.addHint(body, 'Off: the log keeps warnings and errors. On: what each step did too. Applies at once.');
+
+    this.addSeparator(body);
+
     // Last (spec 2.6): how ended line feed content becomes a still.
     this.addSelect(body, 'frozenContentCapture', 'Frozen Content Capture', [
       { value: 'page', label: 'Page render' },
@@ -599,7 +605,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {

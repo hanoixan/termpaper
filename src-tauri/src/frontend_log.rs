@@ -1,5 +1,7 @@
-//! The frontend's warnings and errors, in the app's log (`termpaper.log`, applog.rs): the `log` command,
-//! which src/log.ts calls. A release build has no console to see them in.
+//! The frontend's warnings and errors, and its info lines, in the app's log (`termpaper.log`, applog.rs):
+//! the `log` command, which src/log.ts calls. A release build has no console to see them in. Info lines
+//! are written by the same rule as the Rust side's (`applog::info_enabled`: dev and dev-harness builds, and
+//! a release build with `TERMPAPER_LOG=info` or Settings' detailed log); otherwise they are not written.
 //!
 //! Who can call it. A program's page is a sandboxed frame. On Windows wry gives every frame Tauri's IPC
 //! script and invoke key, but the frame's policy (`connect-src 'none'`) refuses the IPC protocol, and
@@ -45,7 +47,8 @@ pub const REFILL_PER_SECOND: f64 = 1.0;
 /// While the same line keeps coming, how often its count is written.
 pub const REPEAT_REPORT: Duration = Duration::from_secs(60);
 /// Bytes of frontend lines a rolling hour may hold (a bucket refilled at this an hour). About 12 MB a day
-/// at worst; applog moves a log over 1 MiB aside at the next start.
+/// at worst; applog moves a log over 1 MiB aside as it is written (one old file kept). The Rust side's
+/// lines have a budget of the same size of their own (applog.rs).
 pub const BYTES_PER_HOUR: u64 = 512 * 1024;
 /// Bytes of info lines a rolling hour may hold: a budget of their own, apart from the warnings' and errors'
 /// (`BYTES_PER_HOUR`), so a busy info line never cuts what fails down to a trickle. Past it info lines
@@ -448,7 +451,7 @@ fn origin_of(headers: &tauri::http::HeaderMap) -> Option<&str> {
 }
 
 /// What the command does once the window is known: refuses a caller `caller_allowed` refuses, else writes
-/// what the limiter admits through `write`.
+/// what the limiter admits through `write` (an info line only if `info_on`).
 #[allow(clippy::too_many_arguments)]
 fn handle(
     limiter: &Mutex<Limiter>,
@@ -460,10 +463,15 @@ fn handle(
     level: Level,
     source: &str,
     message: &str,
+    info_on: bool,
     mut write: impl FnMut(&str),
 ) -> Result<(), String> {
     if !caller_allowed(origin_of(headers), window_url, dev) {
         return Err("not the app's window".into());
+    }
+    // Not written, and not counted against the limiter either.
+    if level == Level::Info && !info_on {
+        return Ok(());
     }
     let lines = limiter
         .lock()
@@ -475,7 +483,7 @@ fn handle(
     Ok(())
 }
 
-/// A warning or error of the frontend's (src/log.ts), into the app's log.
+/// An info line, warning or error of the frontend's (src/log.ts), into the app's log.
 #[tauri::command]
 pub fn log(
     window: tauri::WebviewWindow,
@@ -501,7 +509,8 @@ pub fn log(
         level,
         &source,
         &message,
-        crate::applog::log,
+        crate::applog::info_enabled(),
+        crate::applog::frontend_line,
     )
 }
 
@@ -828,7 +837,11 @@ mod tests {
         let limiter = Mutex::new(Limiter::default());
         let app = url("http://tauri.localhost/index.html");
         let written = std::cell::RefCell::new(Vec::new());
-        let call = |headers: &HeaderMap, window: &tauri::Url, message: &str| {
+        let call_at = |level: Level,
+                       info_on: bool,
+                       headers: &HeaderMap,
+                       window: &tauri::Url,
+                       message: &str| {
             handle(
                 &limiter,
                 Instant::now(),
@@ -836,11 +849,15 @@ mod tests {
                 window,
                 None,
                 "main",
-                Level::Warn,
+                level,
                 "tab",
                 message,
+                info_on,
                 |l| written.borrow_mut().push(l.to_string()),
             )
+        };
+        let call = |headers: &HeaderMap, window: &tauri::Url, message: &str| {
+            call_at(Level::Warn, false, headers, window, message)
         };
         let mut headers = HeaderMap::new();
         headers.insert(ORIGIN, HeaderValue::from_static("http://tauri.localhost"));
@@ -855,9 +872,18 @@ mod tests {
         headers.insert(ORIGIN, HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap());
         assert!(call(&headers, &app, "4").is_err());
         assert!(call(&HeaderMap::new(), &url("https://example.com/"), "5").is_err());
+        // Info lines only where they are written (applog::info_enabled); warnings whatever it says.
+        assert!(call_at(Level::Info, false, &HeaderMap::new(), &app, "6").is_ok());
+        assert!(call_at(Level::Info, true, &HeaderMap::new(), &app, "7").is_ok());
+        assert!(call_at(Level::Warn, true, &HeaderMap::new(), &app, "8").is_ok());
         assert_eq!(
             *written.borrow(),
-            ["frontend warn [main] tab: 1", "frontend warn [main] tab: 2"]
+            [
+                "frontend warn [main] tab: 1",
+                "frontend warn [main] tab: 2",
+                "frontend info [main] tab: 7",
+                "frontend warn [main] tab: 8"
+            ]
         );
     }
 }

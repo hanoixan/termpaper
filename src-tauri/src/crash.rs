@@ -117,7 +117,7 @@ pub fn watch(webview: &tauri::Webview) {
                         .lock()
                         .unwrap()
                         .after(failure_of(kind), std::time::Instant::now());
-                    crate::applog::log(&format!(
+                    crate::applog::error(&format!(
                         "window {label}: WebView2 process failed (kind {}): {action:?}",
                         kind.0
                     ));
@@ -155,7 +155,7 @@ pub fn watch(webview: &tauri::Webview) {
                 unsafe { core.add_ProcessFailed(&handler, &mut token) }
             });
             if let Err(e) = added {
-                crate::applog::log(&format!("crash: ProcessFailed not watched: {e}"));
+                crate::applog::warn(&format!("crash: ProcessFailed not watched: {e}"));
             }
         });
     }
@@ -185,7 +185,7 @@ pub fn watch(webview: &tauri::Webview) {
                         .lock()
                         .unwrap()
                         .after(failure, std::time::Instant::now());
-                    crate::applog::log(&format!(
+                    crate::applog::error(&format!(
                         "window {label}: WebKitGTK's web process ended ({reason:?}): {action:?}"
                     ));
                     act(&app, &label, action, || view.reload());
@@ -205,7 +205,7 @@ pub fn terminated(webview: &tauri::Webview) {
     let label = webview.label().to_string();
     // Ended for a recycle, which loads the page again itself (recycle.rs).
     if crate::recycle::loads_itself(&label) {
-        crate::applog::log(&format!(
+        crate::applog::info(&format!(
             "window {label}: WebKit's web content process ended for a recycle: loaded again"
         ));
         return;
@@ -217,7 +217,7 @@ pub fn terminated(webview: &tauri::Webview) {
         .entry(label.clone())
         .or_default()
         .after(Failure::PageExited, std::time::Instant::now());
-    crate::applog::log(&format!(
+    crate::applog::error(&format!(
         "window {label}: WebKit's web content process ended: {action:?}"
     ));
     let target = webview.clone();

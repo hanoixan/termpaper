@@ -173,7 +173,7 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             };
             let allowed = window_url_allowed(url, dev.as_ref());
             if !allowed {
-                crate::applog::log(&format!(
+                crate::applog::warn(&format!(
                     "window {}: a navigation away from the app was refused",
                     webview.label()
                 ));
@@ -205,7 +205,7 @@ fn refuse_new_windows(webview: &tauri::Webview) {
                     let Some(args) = args else { return Ok(()) };
                     unsafe { args.SetHandled(true)? };
                     REFUSED_NEW_WINDOWS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    crate::applog::log(&format!(
+                    crate::applog::warn(&format!(
                         "window {label}: a new window the engine would open was refused"
                     ));
                     Ok(())
@@ -214,7 +214,7 @@ fn refuse_new_windows(webview: &tauri::Webview) {
                 unsafe { core.add_NewWindowRequested(&handler, &mut token) }
             });
             if let Err(e) = result {
-                crate::applog::log(&format!("new windows are not refused: {e}"));
+                crate::applog::error(&format!("new windows are not refused: {e}"));
             }
         });
     }
@@ -237,7 +237,7 @@ fn keep_frames(webview: &tauri::Webview) {
                     let uri = webview2_com::take_pwstr(uri);
                     if !frame_url_allowed(&uri) {
                         unsafe { args.SetCancel(true)? };
-                        crate::applog::log(&format!(
+                        crate::applog::warn(&format!(
                             "window {label}: a frame's navigation away from its page was refused"
                         ));
                     }
@@ -247,7 +247,7 @@ fn keep_frames(webview: &tauri::Webview) {
                 unsafe { core.add_FrameNavigationStarting(&handler, &mut token) }
             });
             if let Err(e) = result {
-                crate::applog::log(&format!("frames are not kept to their pages: {e}"));
+                crate::applog::error(&format!("frames are not kept to their pages: {e}"));
             }
         });
     }
@@ -272,11 +272,11 @@ pub fn apply(webview: &tauri::Webview) {
             });
             match result {
                 Ok(missing) if missing.is_empty() => {}
-                Ok(missing) => crate::applog::log(&format!(
+                Ok(missing) => crate::applog::warn(&format!(
                     "window {label}: this WebView2 has no setting {}",
                     missing.join(", ")
                 )),
-                Err(e) => crate::applog::log(&format!(
+                Err(e) => crate::applog::error(&format!(
                     "window {label}: the engine's settings were not set: {e}"
                 )),
             }
@@ -292,7 +292,7 @@ pub fn apply(webview: &tauri::Webview) {
                 crate::scrollbar::hold_band_presses(&platform.inner());
             }
         }) {
-            crate::applog::log(&format!(
+            crate::applog::warn(&format!(
                 "window {label}: the engine's keys and menu were not turned off: {e}"
             ));
         }
@@ -368,7 +368,7 @@ pub mod linux {
             _: *mut gtk::glib::gobject_ffi::GObject,
         ) {
             let freed = FREED.fetch_add(1, Ordering::SeqCst) + 1;
-            crate::applog::log(&format!(
+            crate::applog::info(&format!(
                 "dev harness: a view finalized ({freed} of {} made)",
                 MADE.load(Ordering::SeqCst)
             ));
