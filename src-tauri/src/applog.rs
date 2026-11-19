@@ -59,6 +59,17 @@ impl Level {
 /// Builds that write info lines whatever they are told: dev builds, and dev-harness builds (the harness
 /// and the soak read them).
 const INFO_BY_BUILD: bool = cfg!(debug_assertions) || cfg!(feature = "dev-harness");
+/// Bytes of info lines an hour where the build writes them (`INFO_BY_BUILD`): far above what the harness and
+/// a soak write (65 to 68 KB an hour on the Mac, the busiest), so they never lose a line they wait on or
+/// count, and still a ceiling against a runaway loop. Elsewhere (a release build asked for info lines),
+/// `frontend_log::INFO_BYTES_PER_HOUR`.
+pub const DEV_INFO_BYTES_PER_HOUR: u64 = 4 * 1024 * 1024;
+/// The info lines' hourly bytes in this build, of the Rust side's lines and of the frontend's.
+pub const INFO_BUDGET: u64 = if INFO_BY_BUILD {
+    DEV_INFO_BYTES_PER_HOUR
+} else {
+    INFO_BYTES_PER_HOUR
+};
 /// Settings' "Detailed log (for bug reports)".
 static INFO_BY_SETTING: AtomicBool = AtomicBool::new(false);
 /// `TERMPAPER_LOG=info`, read once.
@@ -88,16 +99,31 @@ pub fn detailed_in_settings(json: &str) -> Option<bool> {
 /// Turns the setting's info lines on or off (at once: the next line follows it). A change is said, as an
 /// info line, while info lines are written.
 pub fn set_detailed(on: bool) {
-    if INFO_BY_SETTING.load(Ordering::Relaxed) == on {
+    // One swap: two callers at once (setup, the settings watch) say a change once.
+    if INFO_BY_SETTING.swap(on, Ordering::SeqCst) == on {
         return;
     }
-    if !on {
-        info("log: the detailed log is off (Settings); info lines stop, unless TERMPAPER_LOG=info or the build writes them");
-    }
-    INFO_BY_SETTING.store(on, Ordering::Relaxed);
     if on {
         info("log: the detailed log is on (Settings): info lines are written");
+    } else if info_enabled() {
+        info("log: the detailed log is off (Settings), but TERMPAPER_LOG=info or the build writes info lines");
+    } else {
+        // Its last info line, said as the setting goes.
+        let mut log = lock_log();
+        let lines = log.lines(
+            Instant::now(),
+            Level::Info,
+            "log: the detailed log is off (Settings): info lines stop",
+            true,
+        );
+        log.put_all(&lines);
     }
+}
+
+/// Whether Settings' detailed log is on (for tests).
+#[cfg(test)]
+pub fn detailed() -> bool {
+    INFO_BY_SETTING.load(Ordering::SeqCst)
 }
 
 /// An hour's bytes of lines: a bucket of `per_hour`, refilled as the hour goes. Of warnings and errors
@@ -216,11 +242,14 @@ impl Budget {
 }
 
 /// The log: its file, where it is (for moving it aside; none for a process that joined the app's), its
-/// size as written, the budgets of its Rust lines, and the start line not yet written.
+/// size as written, the bytes of the files moved aside before it and of the last one (`read_from`'s
+/// places run on across the moves), the budgets of its Rust lines, and the start line not yet written.
 struct Log {
     file: Option<File>,
     path: Option<PathBuf>,
     size: u64,
+    moved: u64,
+    old_len: u64,
     budget: Budget,
     info: Budget,
     start: Option<String>,
@@ -228,12 +257,18 @@ struct Log {
 
 impl Log {
     const fn new() -> Self {
+        Self::with_info_budget(INFO_BUDGET)
+    }
+
+    const fn with_info_budget(info_per_hour: u64) -> Self {
         Self {
             file: None,
             path: None,
             size: 0,
+            moved: 0,
+            old_len: 0,
             budget: Budget::new(BYTES_PER_HOUR),
-            info: Budget::new(INFO_BYTES_PER_HOUR),
+            info: Budget::new(info_per_hour),
             start: None,
         }
     }
@@ -291,32 +326,78 @@ impl Log {
         }
     }
 
-    /// Moves the full log aside to `termpaper.log.old` (the one before it goes) and opens a new one. If
-    /// the move fails, the log goes on in the same file and is tried again a quarter of the limit later.
+    /// Moves the full log aside to `termpaper.log.old` (the one before it goes) and opens a new one.
+    /// - The path no longer the file written (another launch moved it aside at its start, or a move here
+    ///   could not open the new file): the path is opened again, nothing moved.
+    /// - The move fails: the log goes on in the same file, tried again a quarter of the limit later.
+    /// - The new file cannot be opened: the log goes on in the moved one (Rust's files may be moved while
+    ///   open), and the new one is tried again a quarter of the limit later.
     fn rotate(&mut self) {
         let Some(path) = self.path.clone() else {
             // A process that joined the app's log never moves it.
             self.size = 0;
             return;
         };
-        let old = path.with_file_name("termpaper.log.old");
-        // Closed first: Windows moves an open file only when it was opened to allow it.
-        self.file = None;
-        let moved = fs::rename(&path, &old).is_ok();
+        let retry = MAX_LOG_BYTES - MAX_LOG_BYTES / 4;
+        let ours = self
+            .file
+            .as_ref()
+            .and_then(|f| f.metadata().ok())
+            .map(|m| m.len());
+        let at_path = fs::metadata(&path).ok().map(|m| m.len());
+        if ours.is_none() || at_path != ours {
+            match OpenOptions::new().create(true).append(true).open(&path) {
+                Ok(file) => {
+                    if let Some(ours) = ours {
+                        // What was written is in termpaper.log.old now.
+                        self.moved += ours;
+                        self.old_len = ours;
+                    }
+                    self.size = file.metadata().map(|m| m.len()).unwrap_or(0);
+                    self.file = Some(file);
+                }
+                Err(_) => self.size = retry,
+            }
+            return;
+        }
+        let ours = ours.unwrap_or(0);
+        if fs::rename(&path, path.with_file_name("termpaper.log.old")).is_err() {
+            self.size = retry;
+            return;
+        }
         match OpenOptions::new().create(true).append(true).open(&path) {
             Ok(file) => {
-                self.size = if moved {
-                    0
-                } else {
-                    file.metadata()
-                        .map(|m| m.len())
-                        .unwrap_or(0)
-                        .saturating_sub(MAX_LOG_BYTES / 4)
-                };
+                self.moved += ours;
+                self.old_len = ours;
+                self.size = 0;
                 self.file = Some(file);
             }
-            Err(_) => self.size = 0,
+            // The handle kept writes on in termpaper.log.old; the path, empty or missing, is not it (above).
+            Err(_) => self.size = retry,
         }
+    }
+
+    /// The log from place `from` on (places run on across moves aside: `moved` before the file's own
+    /// bytes), and where it ends now. A place in the file moved aside last reads its rest first; one in an
+    /// older file, gone, reads from the moved file's start.
+    fn read_from(&self, path: &Path, from: u64) -> Result<(String, u64), String> {
+        let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut text = Vec::new();
+        let start = if from < self.moved {
+            if let Ok(old) = fs::read(path.with_file_name("termpaper.log.old")) {
+                let old_start = self.moved - self.old_len;
+                let off = usize::try_from(from.saturating_sub(old_start)).unwrap_or(usize::MAX);
+                text.extend_from_slice(&old[off.min(old.len())..]);
+            }
+            0
+        } else {
+            usize::try_from(from - self.moved).unwrap_or(usize::MAX)
+        };
+        text.extend_from_slice(&bytes[start.min(bytes.len())..]);
+        Ok((
+            String::from_utf8_lossy(&text).into_owned(),
+            self.moved + bytes.len() as u64,
+        ))
     }
 }
 
@@ -443,25 +524,16 @@ fn lock_log() -> std::sync::MutexGuard<'static, Log> {
     log
 }
 
-/// The log at `path` from byte `from` on, and where it ends now (the next call's `from`). A log moved
-/// aside since (shorter than `from` now) gives the rest of `termpaper.log.old` first, then the new file.
+/// The log at `path` from place `from` on, and where it ends now (the next call's `from`). The places
+/// run on across this run's moves aside (`Log::read_from`), so a place taken before a move still reads
+/// the old file's rest and then the new file. Read under the log's lock: no move between.
 pub fn read_from(path: &Path, from: u64) -> Result<(String, u64), String> {
-    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let from = usize::try_from(from).unwrap_or(usize::MAX);
-    let mut text = Vec::new();
-    let start = if from > bytes.len() {
-        if let Ok(old) = fs::read(path.with_file_name("termpaper.log.old")) {
-            text.extend_from_slice(&old[from.min(old.len())..]);
-        }
-        0
+    let log = lock_log();
+    if log.path.as_deref() == Some(path) {
+        log.read_from(path, from)
     } else {
-        from
-    };
-    text.extend_from_slice(&bytes[start..]);
-    Ok((
-        String::from_utf8_lossy(&text).into_owned(),
-        bytes.len() as u64,
-    ))
+        Log::new().read_from(path, from)
+    }
 }
 
 /// `YYYY-MM-DD HH:MM:SS.mmmZ` in UTC; a clock before 1970 counts as 1970, and one past the year 9999
@@ -627,7 +699,6 @@ mod tests {
         for no in [None, Some(""), Some("warn"), Some("1"), Some("debug")] {
             assert!(!info_asked(no), "{no:?}");
         }
-        const { assert!(INFO_BY_BUILD, "tests are a dev build: info lines on") };
     }
 
     #[test]
@@ -728,7 +799,8 @@ mod tests {
 
     #[test]
     fn info_lines_have_a_budget_of_their_own() {
-        let mut log = Log::new();
+        // A release build's (asked for info lines by TERMPAPER_LOG or the setting).
+        let mut log = Log::with_info_budget(INFO_BYTES_PER_HOUR);
         let mut t = Instant::now();
         let big = "i".repeat(2000);
         let mut written = 0u64;
@@ -758,60 +830,125 @@ mod tests {
     }
 
     #[test]
-    fn a_read_from_a_place_past_the_end_reads_on_across_the_move() {
+    // A release build (`cargo test --release`) has the release budget, tested above.
+    #[cfg(any(debug_assertions, feature = "dev-harness"))]
+    fn a_dev_build_keeps_a_soaks_info_lines_under_a_ceiling() {
+        // Dev and dev-harness builds (tests are one): the harness's budget.
+        assert_eq!(INFO_BUDGET, DEV_INFO_BYTES_PER_HOUR);
+        let mut log = Log::new();
+        let mut t = Instant::now();
+        let line = "x".repeat(200);
+        // Twice the busiest soak (about 136 KB an hour) for a day: every line written.
+        let per_hour = 2 * 68 * 1024 / (200 + 5 + LOG_PREFIX_BYTES as usize);
+        let mut dropped = 0;
+        for _ in 0..(24 * per_hour) {
+            t += Duration::from_secs(3600) / per_hour as u32;
+            if log.lines(t, Level::Info, &line, true).is_empty() {
+                dropped += 1;
+            }
+        }
+        assert_eq!(dropped, 0, "a soak's info lines are all written");
+        // A runaway loop still meets the ceiling.
+        let mut written = 0u64;
+        for _ in 0..200_000 {
+            t += Duration::from_millis(1);
+            for l in log.lines(t, Level::Info, &line, true) {
+                written += cost(&l) as u64;
+            }
+        }
+        assert!(written < 2 * DEV_INFO_BYTES_PER_HOUR, "{written}");
+    }
+
+    #[test]
+    fn a_place_taken_before_a_move_reads_on_across_it() {
         let dir = temp_dir("read");
-        let path = dir.join("termpaper.log");
-        fs::write(
-            &path, "one
-two
-",
-        )
-        .unwrap();
+        let mut log = Log::new();
+        let path = log.open_in(&dir, true).unwrap();
+        let body = format!("warn {}", "m".repeat(1000));
+        log.put("info first");
+        let (text, mark) = log.read_from(&path, 0).unwrap();
+        assert!(text.ends_with("info first\n"));
+        // Lines until a move, then the new file grows past the mark before the next read.
+        loop {
+            let size = log.size;
+            log.put(&body);
+            if log.size < size {
+                break;
+            }
+        }
+        log.put("info in the new file");
+        for _ in 0..(mark as usize / 1000 + 2) {
+            log.put(&body);
+        }
+        log.put("info last");
+        let (text, next) = log.read_from(&path, mark).unwrap();
+        assert!(!text.contains("info first"), "nothing from before the mark");
+        assert!(text.starts_with("20"), "from a line's start");
+        assert!(text.contains("info in the new file") && text.ends_with("info last\n"));
+        let old_len = fs::metadata(dir.join("termpaper.log.old")).unwrap().len();
+        let new_len = fs::metadata(&path).unwrap().len();
         assert_eq!(
-            read_from(&path, 0).unwrap(),
-            (
-                "one
-two
-"
-                .into(),
-                8
-            )
+            text.len() as u64,
+            old_len - mark + new_len,
+            "the old file's rest, then the new"
         );
-        assert_eq!(
-            read_from(&path, 4).unwrap(),
-            (
-                "two
-"
-                .into(),
-                8
-            )
+        assert_eq!(next, old_len + new_len);
+        // The next read, from there: only what came after.
+        log.put("info after");
+        let (text, _) = log.read_from(&path, next).unwrap();
+        assert!(
+            text.ends_with("info after\n") && text.lines().count() == 1,
+            "{text}"
         );
-        // Moved aside after the read that ended at 8, then a line in the new file.
-        fs::write(
-            dir.join("termpaper.log.old"),
-            "one
-two
-three
-",
-        )
-        .unwrap();
-        fs::write(
-            &path, "four
-",
-        )
-        .unwrap();
-        assert_eq!(
-            read_from(&path, 8).unwrap(),
-            (
-                "three
-four
-"
-                .into(),
-                5
-            )
+        // A logMark-style place, far past any end: nothing, and where the log ends.
+        let (text, end) = log.read_from(&path, 1_000_000_000_000_000).unwrap();
+        assert!(text.is_empty());
+        assert_eq!(end, next + fs::metadata(&path).unwrap().len() - new_len);
+        drop(log);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_log_moved_aside_by_another_launch_is_followed_not_moved_again() {
+        let dir = temp_dir("moved");
+        let mut log = Log::new();
+        let path = log.open_in(&dir, true).unwrap();
+        let old = dir.join("termpaper.log.old");
+        log.put("info ours, before");
+        // Another launch's start moves the log aside (its open, rotating) and writes its line.
+        fs::rename(&path, &old).unwrap();
+        fs::write(&path, "the other launch's line\n").unwrap();
+        // Past the limit: the path is not the file written, so it is opened again, nothing moved.
+        log.size = MAX_LOG_BYTES + 1;
+        log.put("info ours, after");
+        let old_text = fs::read_to_string(&old).unwrap();
+        assert!(old_text.contains("info ours, before") && old_text.contains("info ours, after"));
+        log.put("info in the path again");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with("the other launch's line\n")
+                && text.contains("info in the path again")
         );
-        // A logMark-style read (far past any end) gives where it ends now, and no old lines.
-        assert_eq!(read_from(&path, 1_000_000_000_000_000).unwrap().1, 5);
+        drop(log);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_log_whose_new_file_cannot_be_opened_goes_on_in_the_old_one() {
+        let dir = temp_dir("reopen");
+        let mut log = Log::new();
+        let path = log.open_in(&dir, true).unwrap();
+        // A file where the new file's folder would be: the open fails.
+        let blocker = dir.join("blocked");
+        fs::write(&blocker, "").unwrap();
+        log.path = Some(blocker.join("termpaper.log"));
+        log.size = MAX_LOG_BYTES + 1;
+        log.put("info before");
+        log.put("info still written");
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("info still written"));
+        drop(log);
         fs::remove_dir_all(&dir).unwrap();
     }
 

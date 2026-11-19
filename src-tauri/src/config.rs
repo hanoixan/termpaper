@@ -420,6 +420,8 @@ pub fn start_watcher(app: tauri::AppHandle) {
             ("window-sets", dir.join(crate::window_sets::DIR)),
         ];
         let mut last: Vec<_> = watched.iter().map(|(_, p)| signature(p)).collect();
+        // A change saved between setup's read and the signatures just taken is applied too.
+        apply_log_setting(&dir);
         loop {
             std::thread::sleep(Duration::from_secs(1));
             for (i, (kind, path)) in watched.iter().enumerate() {
@@ -439,6 +441,26 @@ pub fn start_watcher(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_detailed_log_follows_settings_json_and_keeps_its_state_over_a_bad_file() {
+        let dir = std::env::temp_dir().join(format!("termpaper-detailed-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let was = crate::applog::detailed();
+        write_in(&dir, SETTINGS_FILE, r#"{"detailedLog":true}"#).unwrap();
+        apply_log_setting(&dir);
+        assert!(crate::applog::detailed());
+        assert!(crate::applog::info_enabled());
+        // A file that does not parse leaves it as it was.
+        write_in(&dir, SETTINGS_FILE, "{ half").unwrap();
+        apply_log_setting(&dir);
+        assert!(crate::applog::detailed());
+        write_in(&dir, SETTINGS_FILE, r#"{"fontSize":14}"#).unwrap();
+        apply_log_setting(&dir);
+        assert!(!crate::applog::detailed());
+        crate::applog::set_detailed(was);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn accepts_plain_relative_paths() {

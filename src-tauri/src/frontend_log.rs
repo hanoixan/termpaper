@@ -52,7 +52,8 @@ pub const REPEAT_REPORT: Duration = Duration::from_secs(60);
 pub const BYTES_PER_HOUR: u64 = 512 * 1024;
 /// Bytes of info lines a rolling hour may hold: a budget of their own, apart from the warnings' and errors'
 /// (`BYTES_PER_HOUR`), so a busy info line never cuts what fails down to a trickle. Past it info lines
-/// are dropped, and the next one written says how many.
+/// are dropped, and the next one written says how many. A release build's (asked for info lines); dev and
+/// dev-harness builds, whose info lines the harness and the soak read, have `applog::INFO_BUDGET`'s.
 pub const INFO_BYTES_PER_HOUR: u64 = 64 * 1024;
 /// What applog adds before each line (time and process id), counted against the bytes.
 pub const LOG_PREFIX_BYTES: u64 = 36;
@@ -203,21 +204,30 @@ impl Budget {
     }
 }
 
-/// The info lines' bytes: `INFO_BYTES_PER_HOUR`, refilled over the hour, and the lines dropped past it.
+/// The info lines' bytes: `per_hour` (the build's, `applog::INFO_BUDGET`), refilled over the hour, and the
+/// lines dropped past it.
 #[derive(Debug)]
 struct InfoBudget {
+    per_hour: f64,
     bytes: f64,
     at: Option<Instant>,
     dropped: u64,
 }
 
-impl Default for InfoBudget {
-    fn default() -> Self {
+impl InfoBudget {
+    fn new(per_hour: u64) -> Self {
         Self {
-            bytes: INFO_BYTES_PER_HOUR as f64,
+            per_hour: per_hour as f64,
+            bytes: per_hour as f64,
             at: None,
             dropped: 0,
         }
+    }
+}
+
+impl Default for InfoBudget {
+    fn default() -> Self {
+        Self::new(crate::applog::INFO_BUDGET)
     }
 }
 
@@ -356,8 +366,7 @@ impl Limiter {
         let info = &mut self.info;
         if let Some(at) = info.at {
             let hours = now.saturating_duration_since(at).as_secs_f64() / 3600.0;
-            info.bytes =
-                (info.bytes + hours * INFO_BYTES_PER_HOUR as f64).min(INFO_BYTES_PER_HOUR as f64);
+            info.bytes = (info.bytes + hours * info.per_hour).min(info.per_hour);
         }
         info.at = Some(now);
         let mut out = Vec::new();
@@ -725,8 +734,36 @@ mod tests {
     }
 
     #[test]
-    fn info_lines_have_a_budget_of_their_own_and_leave_the_warnings_theirs() {
+    // A release build (`cargo test --release`) has the release budget, tested above.
+    #[cfg(any(debug_assertions, feature = "dev-harness"))]
+    fn a_dev_builds_info_lines_have_the_harnesss_budget() {
+        // Tests are a dev build: a soak's frontend info lines (a few KB an hour) are far under it.
+        assert_eq!(
+            Limiter::default().info.per_hour,
+            crate::applog::INFO_BUDGET as f64
+        );
+        const { assert!(crate::applog::INFO_BUDGET >= 32 * INFO_BYTES_PER_HOUR) };
         let mut r = Run::new();
+        let mut written = 0;
+        for i in 0..2000 {
+            r.at(1);
+            written += r
+                .say(
+                    Level::Info,
+                    "main",
+                    &format!("s{}", i % 50),
+                    &format!("{i} {}", "x".repeat(200)),
+                )
+                .len();
+        }
+        assert_eq!(written, 2000, "past 64 KB, still written");
+    }
+
+    #[test]
+    fn info_lines_have_a_budget_of_their_own_and_leave_the_warnings_theirs() {
+        // A release build's budget (asked for info lines).
+        let mut r = Run::new();
+        r.l.info = InfoBudget::new(INFO_BYTES_PER_HOUR);
         let big = "i".repeat(MAX_MESSAGE_CHARS);
         let mut written = 0u64;
         // An info line every 125 ms for two hours, as a busy frame's log line would.

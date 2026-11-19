@@ -282,6 +282,7 @@ pub fn recycle_page(
         "recycle: window {label}'s page at {footprint_mb:.0} MB: its process ended, the page comes back from its saved session"
     ));
     crate::dev_harness::page_going(&label);
+    mark_recycling(&label);
     end_page(&window).map(|()| true)
 }
 
@@ -306,7 +307,7 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
                         // the call's target went away): logged as it came. A page that lives on lets go
                         // of its recycle after a while (recycle.ts), and says so.
                         if let Err(e) = result {
-                            crate::applog::warn(&format!("recycle: Page.crash answered {e}"));
+                            crate::applog::info(&format!("recycle: Page.crash answered {e}"));
                         }
                         Ok(())
                     }));
@@ -374,6 +375,30 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
 /// ended), and a real crash after it is crash.rs's to reload.
 #[cfg(target_os = "macos")]
 static LOADS_ITSELF: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+
+/// Windows whose page a recycle ended (`recycle_page`), with when: the engine's word that the page's
+/// process ended is then logged as the recycle's, at info, not as a crash (crash.rs).
+static RECYCLING: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+
+fn mark_recycling(label: &str) {
+    RECYCLING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push((label.to_string(), Instant::now()));
+}
+
+/// Whether window `label`'s page process ended for a recycle: a mark from `recycle_page` within
+/// `MARK_FOR`. Not taken, as an engine may say it more than once for one end; stale marks are dropped.
+pub fn recycling(label: &str) -> bool {
+    let mut all = RECYCLING.lock().unwrap_or_else(|p| p.into_inner());
+    marked(&mut all, label, Instant::now())
+}
+
+/// Whether `all` has a fresh mark for `label`, dropping stale ones.
+fn marked(all: &mut Vec<(String, Instant)>, label: &str, now: Instant) -> bool {
+    all.retain(|(_, at)| now.saturating_duration_since(*at) < MARK_FOR);
+    all.iter().any(|(l, _)| l == label)
+}
 
 /// How long after `end_page` WebKit's word that the page's process ended is taken for the recycle's.
 const MARK_FOR: Duration = Duration::from_secs(10);
@@ -787,6 +812,18 @@ mod tests {
             )[0],
             ("main".to_string(), 7)
         );
+    }
+
+    #[test]
+    fn a_recycles_mark_is_fresh_for_its_window_alone_and_goes_stale() {
+        let t = Instant::now();
+        let mut all = vec![("main".to_string(), t)];
+        assert!(marked(&mut all, "main", t + Duration::from_secs(1)));
+        // Not taken: the engine may say the end twice.
+        assert!(marked(&mut all, "main", t + Duration::from_secs(2)));
+        assert!(!marked(&mut all, "w2", t + Duration::from_secs(2)));
+        assert!(!marked(&mut all, "main", t + MARK_FOR));
+        assert!(all.is_empty(), "the stale mark is dropped");
     }
 
     #[test]

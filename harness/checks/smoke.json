@@ -48,7 +48,7 @@
     {
       "id": "crash",
       "title": "A window whose page dies comes back",
-      "text": "The harness opens a second window, splits its pane, and ends the window's page process as a crash would (WebView2's renderer, WebKitGTK's web process, WebKit's web content process). The window reloads its page, with its two panes, and its old shells end; then it closes.",
+      "text": "The harness opens a second window, splits its pane, and ends the window's page process as a crash would (WebView2's renderer, WebKitGTK's web process, WebKit's web content process). The window reloads its page, with its two panes, and its old shells end; then it closes. On the Mac the harness's end of the page loads it again itself, and the log says so (ended for a recycle: loaded again).",
       "kind": "auto",
       "run": [
         { "method": "window.new" },
@@ -59,7 +59,7 @@
         { "method": "harness.wait", "params": { "ms": 3000 } },
         { "method": "window.crashPage", "params": { "window": "{{newestWindow}}" } },
         { "method": "pane.waitFor", "params": { "window": "{{newestWindow}}", "pane": 1, "pattern": "\\S", "timeoutMs": 40000 } },
-        { "method": "log.read", "params": { "from": 0 }, "expect": "window termpaper-\\d+: (WebView2 process failed \\(kind 1\\)|WebKitGTK's web process ended|WebKit's web content process ended)[^\\n]*: Reload" },
+        { "method": "log.read", "params": { "from": 0 }, "expect": "window termpaper-\\d+: (WebView2 process failed \\(kind 1\\)[^\\n]*: Reload|WebKitGTK's web process ended[^\\n]*: Reload|WebKit's web content process ended(: Reload| for a recycle: loaded again))" },
         { "method": "log.read", "params": { "from": 0 }, "expect": "window termpaper-\\d+ reloaded: ended 2 session" },
         { "method": "ui.state", "params": { "window": "{{newestWindow}}" }, "expect": "\"panes\":\\[\\{[^\\[\\]]*\\},\\{[^\\[\\]]*\\}\\]" },
         { "method": "pane.run", "params": { "window": "{{newestWindow}}", "pane": 1, "command": "echo after-crash-{{run}}" } },
