@@ -19,6 +19,9 @@ pub struct Args {
     /// and the WebView2 data. Such a run never forwards to (or hears from) another running Termpaper
     #[arg(long)]
     pub profile: Option<String>,
+    /// The run's windows never take the focus (an install test's: the installer starts it again so)
+    #[arg(long, hide = true)]
+    pub unfocused: bool,
     /// Open a new Termpaper window, the size of this one, running COMMAND in this shell's kind of
     /// shell, folder and environment (or just that shell, with no COMMAND), and wait for it: exits
     /// with its status. Ctrl+C here reaches the command; Ctrl+Z and bg let it go on in the background.

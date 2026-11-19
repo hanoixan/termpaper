@@ -11,6 +11,11 @@ src-tauri/target-b2/
 src-tauri/target-b3/
 src-tauri/target-c/
 src-tauri/gen/
+# Release builds' installers and updater files (scripts/release/build-windows.ps1)
+/release/
+# The updater's private key is kept outside the repository (INSTALL.md); never one in it
+*.key
+*.password
 # The dev harness's builds (Termpaper's dev-harness frontend, the harness app) and its results
 dist-dev-harness/
 harness/target/

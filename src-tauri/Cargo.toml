@@ -36,6 +36,7 @@ fontdb = "0.24.0"
 thiserror = "2"
 time = "0.3"
 termpaper-harness-protocol = { path = "../harness/protocol", optional = true }
+tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

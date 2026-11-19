@@ -221,3 +221,8 @@
   background: var(--tp-surface0);
 }
 .settings-unreadable-text { flex: 1; color: var(--tp-text); line-height: 1.35; }
+
+/* Updates (settings-panel.ts addUpdates): where this copy stands, and Check now or Install and restart. */
+.settings-update-text { line-height: 1.35; }
+.settings-update-button { flex: none; padding: 2px 8px; font-size: 11px; }
+.settings-update-button:disabled { opacity: 0.4; cursor: default; }

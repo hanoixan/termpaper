@@ -18,7 +18,8 @@ import {
   openTemplateWindow, presetExists, restorePreset, savePreset, saveTemplate, setKwinPlaces, templateExists,
 } from './window-session';
 import { promptPresetName, renderSavedItems } from './preset-ui';
-import { runLaunchWindow } from './launch-popup';
+import { restoreAfterUpdate, runLaunchWindow } from './launch-popup';
+import { checksAtStart, START_CHECK_DELAY_MS, Updates } from './updates';
 import { WindowSetManager } from './window-set-manager';
 import { createWindowSet, deleteWindowSet, listWindowSets, openWindows, setAutoUpdate, setFileNames } from './window-sets';
 import { dropOldCarries } from './old-carries';
@@ -176,7 +177,11 @@ async function main() {
 
   // Settings panel
   const settingsButton = document.getElementById('titlebar-settings');
+  // Updates (updates.ts): Settings' Updates, and a dot on the gear while one is available.
+  const updates = new Updates();
+  updates.onChange((_, state) => settingsButton?.classList.toggle('tp-has-update', state.kind === 'available'));
   const settingsPanel = new SettingsPanel(updateSetting, {
+    updates,
     windowOpacity: platform.windowOpacity,
     systemFrame: systemFrame(),
     mica: !!platform.mica,
@@ -642,7 +647,11 @@ async function main() {
       // the app suite it opens with a tab (its scenes open the launch window themselves). With no launch
       // window, the saved files that are not the last state go now (they would after its choice).
       const launchArgs = await invoke<{ shell: string | null }>('get_launch_args');
-      if (!launchArgs.shell && getSettings().showLaunchWindow && !appSuite) {
+      // After an install over Termpaper (src-tauri/src/updates.rs): its windows back at once.
+      const updated = !launchArgs.shell && !appSuite && await invoke<boolean>('update_restore').catch(() => false);
+      if (updated) {
+        opened = await restoreAfterUpdate(session);
+      } else if (!launchArgs.shell && getSettings().showLaunchWindow && !appSuite) {
         opened = await showLaunchWindow();
       } else {
         await WindowSession.pruneAtStart().catch(warnWith('session', 'Could not discard old windows:'));
@@ -687,6 +696,17 @@ async function main() {
     const { installProbe, runAppSuite } = await import('./app-test/index');
     await installProbe(tabManager);
     if (win.label === 'main') runAppSuite(tabManager).catch((e) => log.error('self-test', 'the app suite failed:', e));
+  }
+  // The check for updates at start: the first window's, a while after it opened.
+  if (win.label === 'main') {
+    setTimeout(() => {
+      updates.loadStatus()
+        .then((status) => {
+          const on = checksAtStart({ setting: getSettings().checkForUpdates, installed: status.installed, firstWindow: true, selfTest: !!launch.selfTest });
+          return on ? updates.check(true) : undefined;
+        })
+        .catch(warnWith('update', 'The check for updates failed:'));
+    }, START_CHECK_DELAY_MS);
   }
   // TERMPAPER_REPRO_SPLIT_WHEEL=1: the split pane wheel-up, run by the app (repro-split-wheel.ts).
   if (platform.reproSplitWheel && win.label === 'main' && !appSuite) {

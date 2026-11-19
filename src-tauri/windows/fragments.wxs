@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Termpaper's steps in the MSI (tauri.windows.conf.json bundle.windows.wix: this fragment, linked through its
+  ComponentGroup). Before InstallValidate, the Termpaper running from the install folder (and no other: only
+  processes whose program is inside it, never one by its name) is asked to save its window sets and quit, by
+  the installed termpaper.exe (src-tauri/src/installer.rs). Whatever still runs after that is left to Windows
+  Installer's own files-in-use handling, which goes by the files too. After InstallFinalize, in a quiet or
+  basic-UI install, it is started again as it was; with the full UI, the exit dialog's Launch starts it, and
+  either way its windows come back (updates.rs, the restore mark). INSTALLDIR ends in a backslash: "\." keeps
+  it from escaping the closing quote.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <ComponentGroup Id="TermpaperInstallerActions" />
+
+    <CustomAction Id="TermpaperClose" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
+                  ExeCommand='"[INSTALLDIR]termpaper.exe" --installer close "[INSTALLDIR]."' />
+    <CustomAction Id="TermpaperRelaunch" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
+                  ExeCommand='"[INSTALLDIR]termpaper.exe" --installer relaunch "[INSTALLDIR]."' />
+    <CustomAction Id="TermpaperForget" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
+                  ExeCommand='"[INSTALLDIR]termpaper.exe" --installer forget "[INSTALLDIR]."' />
+
+    <InstallExecuteSequence>
+      <Custom Action="TermpaperClose" Before="InstallValidate">Installed OR WIX_UPGRADE_DETECTED</Custom>
+      <Custom Action="TermpaperRelaunch" After="InstallFinalize"><![CDATA[NOT (REMOVE~="ALL") AND UILevel < 5 AND NOT AUTOLAUNCHAPP]]></Custom>
+      <Custom Action="TermpaperForget" After="TermpaperRelaunch"><![CDATA[NOT (REMOVE~="ALL") AND (UILevel >= 5 OR AUTOLAUNCHAPP)]]></Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

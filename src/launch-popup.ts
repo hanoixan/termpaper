@@ -345,3 +345,15 @@ export async function runLaunchWindow(session: WindowSession, tabs: TabManager, 
   if (choice.kind === 'last') return session.restoreLastState(saved.windows);
   return session.loadSet(choice.name, true);
 }
+
+/**
+ * After an install over Termpaper (src-tauri/src/updates.rs): the last state restored at once, as Restore
+ * Last State would, with no launch window. False when nothing came back (a new tab in the Default shell
+ * instead). The files that are not the last state go, as after a choice.
+ */
+export async function restoreAfterUpdate(session: WindowSession): Promise<boolean> {
+  const saved = await WindowSession.lastState();
+  WindowSession.discardFiles(saved.drop).catch((e) => log.warn('session', 'Could not discard old windows:', e));
+  if (saved.windows.length === 0) return false;
+  return session.restoreLastState(saved.windows);
+}

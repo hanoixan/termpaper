@@ -77,6 +77,8 @@ export interface Settings {
    * (src-tauri/src/applog.rs). The app follows settings.json, so it applies at once.
    */
   detailedLog: boolean;
+  /** The first window asks GitHub's releases for a later Termpaper a while after the start (updates.ts). */
+  checkForUpdates: boolean;
 }
 
 /** The windows' frame: Termpaper's (today's look) or the system's. */
@@ -111,6 +113,7 @@ const DEFAULTS: Readonly<Settings> = {
   windowFrame: 'system',
   windowMica: false,
   detailedLog: false,
+  checkForUpdates: true,
   frozenContentCapture: 'page',
 };
 

@@ -62,6 +62,7 @@ pub mod frame;
 mod frontend_log;
 mod image;
 mod input;
+mod installer;
 mod kwin;
 mod pane_idle;
 mod pty;
@@ -77,6 +78,7 @@ pub mod spawn;
 mod stall;
 mod tear_off;
 mod teardown;
+mod updates;
 mod window_files;
 #[cfg(target_os = "linux")]
 pub mod window_opacity;
@@ -1063,7 +1065,7 @@ fn get_launch_args(state: tauri::State<LaunchArgs>) -> serde_json::Value {
 /// a run of the split pane wheel-up (`TERMPAPER_REPRO_SPLIT_WHEEL=1`), whose input is the page's own,
 /// and in a run of the dev harness's own test (`dev_harness::unfocused`).
 pub(crate) fn window_takes_focus(args: &Args) -> bool {
-    args.self_test.is_none() && !repro_split_wheel() && !dev_harness::unfocused()
+    args.self_test.is_none() && !args.unfocused && !repro_split_wheel() && !dev_harness::unfocused()
 }
 
 /// Ends a --self-test run: writes the report and exits, with status 0 when it passed.
@@ -1164,8 +1166,9 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
     }
 }
 
-/// The app's identifier (tauri.conf.json), which names its folders.
-const IDENTIFIER: &str = "com.termpaper.app";
+/// The app's identifier (tauri.conf.json, or the build's `--config` over it: build.rs), which names its
+/// folders.
+const IDENTIFIER: &str = env!("TERMPAPER_IDENTIFIER");
 
 /// The app's log folder as Tauri names it (`app_log_dir`), for a process that builds no Tauri app
 /// (a launch handing itself over).
@@ -1548,6 +1551,11 @@ fn app_commands() -> (
         kwin::window_kwin_geometry,
         session_history_token,
         frontend_log::log,
+        updates::update_saved,
+        updates::update_restore,
+        updates::update_status,
+        updates::update_check,
+        updates::update_install,
     ]
 }
 
@@ -1627,6 +1635,10 @@ pub fn run() {
     heaptrack_self();
     // Before anything loads conpty.dll (portable-pty, by bare name).
     let dll_search = harden_dll_search();
+    // An installer's call (installer.rs): the processes run from the install folder, and nothing else.
+    if let Some(status) = installer::run(&std::env::args_os().collect::<Vec<_>>()) {
+        std::process::exit(status);
+    }
     let launch_args = match Args::parse_line(std::env::args_os()) {
         Ok(args) => args,
         // A caller's mistake (`termpaper --nope -w top`) is said, not taken for a plain launch.
@@ -1813,6 +1825,9 @@ pub fn run() {
         .manage(self_test::Store::default())
         .manage(frontend_log::FrontendLog::default())
         .manage(spawn::app::Spawns::default())
+        .manage(updates::Found::default())
+        // Updates from GitHub releases (tauri.conf.json plugins.updater), through updates.rs's commands.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
@@ -1938,9 +1953,14 @@ pub fn run() {
             // A self-test run, or the dev harness's own test, never activates a window of its own (setup runs
             // on the UI thread).
             #[cfg(windows)]
-            if app.state::<LaunchArgs>().0.self_test.is_some() || dev_harness::unfocused() {
+            if app.state::<LaunchArgs>().0.self_test.is_some()
+                || app.state::<LaunchArgs>().0.unfocused
+                || dev_harness::unfocused()
+            {
                 self_test::refuse_activation();
             }
+            // An installer's ask to save and quit for an update (installer.rs `close`).
+            updates::listen(app.handle());
             // termpaper -w / -W reach this run here (the profile's channel, else the user's).
             let claimed = match claimed {
                 Some(Ok(listener)) => Some(listener),
@@ -2166,6 +2186,15 @@ mod tests {
             self_test: Some("app".into()),
             ..Args::default()
         }));
+    }
+
+    #[test]
+    fn an_unfocused_run_never_takes_the_focus() {
+        // An install test's run, started again so by the installer (installer.rs `relaunch_args`).
+        let args = Args::parse_line(["termpaper", "--unfocused"]).unwrap();
+        assert!(args.unfocused);
+        assert!(!window_takes_focus(&args));
+        assert!(!Args::parse_line(["termpaper"]).unwrap().unfocused);
     }
 
     #[test]
