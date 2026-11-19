@@ -417,7 +417,7 @@ pub(crate) mod devtools {
                 )
             });
             if let Err(e) = started {
-                crate::applog::log(&format!(
+                crate::applog::warn(&format!(
                     "capture: DevTools frame events not started for {label}: {e}"
                 ));
             }
@@ -626,11 +626,11 @@ pub(crate) mod devtools {
                 )
             });
             if let Err(e) = sent {
-                crate::applog::log(&format!("capture: {label} not shown again: {e}"));
+                crate::applog::warn(&format!("capture: {label} not shown again: {e}"));
             }
         });
         if let Err(e) = queued {
-            crate::applog::log(&format!("capture: {} not shown again: {e}", window.label()));
+            crate::applog::warn(&format!("capture: {} not shown again: {e}", window.label()));
         }
     }
 

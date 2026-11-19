@@ -164,7 +164,7 @@ fn log_busy(label: &str, why: &str, mb: f64, gap: Duration) {
         say
     });
     if say {
-        crate::applog::log(&format!(
+        crate::applog::info(&format!(
             "recycle: window {label}'s page at {mb:.0} MB is past its threshold but kept: {why} (tried again at each check)"
         ));
     }
@@ -176,15 +176,15 @@ static GAP_NOW: Mutex<Option<Duration>> = Mutex::new(None);
 /// Starts the watch (none when the threshold is 0).
 pub fn start(app: &tauri::AppHandle) {
     for why in ignored(|k| std::env::var(k).ok()) {
-        crate::applog::log(&format!("recycle: {why}"));
+        crate::applog::warn(&format!("recycle: {why}"));
     }
     let s = settings(|k| std::env::var(k).ok());
     *GAP_NOW.lock().unwrap_or_else(|p| p.into_inner()) = Some(s.gap);
     if s.threshold_mb == 0 {
-        crate::applog::log("recycle: off (TERMPAPER_RECYCLE_MB=0)");
+        crate::applog::info("recycle: off (TERMPAPER_RECYCLE_MB=0)");
         return;
     }
-    crate::applog::log(&format!(
+    crate::applog::info(&format!(
         "recycle: a window's page past {} MB, idle, at most once in {} min (checked every {} s)",
         s.threshold_mb,
         s.gap.as_secs() / 60,
@@ -212,7 +212,7 @@ fn check(app: &tauri::AppHandle, s: &Settings) {
             if let Some(at) = w.last {
                 if !w.after_logged && now.saturating_duration_since(at) >= s.poll {
                     w.after_logged = true;
-                    crate::applog::log(&format!(
+                    crate::applog::info(&format!(
                         "recycle: window {label}'s page now {mb:.0} MB (was {:.0} MB)",
                         w.before_mb
                     ));
@@ -244,7 +244,7 @@ pub fn recycle_deferred(window: tauri::WebviewWindow, why: String) {
         new
     });
     if new {
-        crate::applog::log(&format!("recycle: window {label} deferred ({why})"));
+        crate::applog::info(&format!("recycle: window {label} deferred ({why})"));
     }
 }
 
@@ -278,11 +278,21 @@ pub fn recycle_page(
             w.pid = None;
         }
     });
-    crate::applog::log(&format!(
+    crate::applog::info(&format!(
         "recycle: window {label}'s page at {footprint_mb:.0} MB: its process ended, the page comes back from its saved session"
     ));
     crate::dev_harness::page_going(&label);
-    end_page(&window).map(|()| true)
+    mark_recycling(&label);
+    after_end(&label, end_page(&window)).map(|()| true)
+}
+
+/// What `end_page` answered for a recycle: when it failed, no end of the page comes, so its mark is
+/// taken back (a crash after it is a crash).
+fn after_end(label: &str, ended: Result<(), String>) -> Result<(), String> {
+    if ended.is_err() {
+        clear_recycling(label);
+    }
+    ended
 }
 
 /// Ends the window's page process as a crash would: WebView2's renderer crashed (CDP Page.crash),
@@ -306,7 +316,7 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
                         // the call's target went away): logged as it came. A page that lives on lets go
                         // of its recycle after a while (recycle.ts), and says so.
                         if let Err(e) = result {
-                            crate::applog::log(&format!("recycle: Page.crash answered {e}"));
+                            crate::applog::info(&format!("recycle: Page.crash answered {e}"));
                         }
                         Ok(())
                     }));
@@ -375,6 +385,38 @@ pub fn end_page(window: &tauri::WebviewWindow) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 static LOADS_ITSELF: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
+/// Windows whose page a recycle ended (`recycle_page`), with when: the engine's word that the page's
+/// process ended is then logged as the recycle's, at info, not as a crash (crash.rs).
+static RECYCLING: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+
+fn mark_recycling(label: &str) {
+    RECYCLING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push((label.to_string(), Instant::now()));
+}
+
+/// Whether window `label`'s page process ended for a recycle: a mark from `recycle_page` within
+/// `MARK_FOR`. Not taken, as an engine may say it more than once for one end; stale marks are dropped.
+pub fn recycling(label: &str) -> bool {
+    let mut all = RECYCLING.lock().unwrap_or_else(|p| p.into_inner());
+    marked(&mut all, label, Instant::now())
+}
+
+/// Takes back window `label`'s recycle mark: its page is back, or its end did not happen.
+fn clear_recycling(label: &str) {
+    RECYCLING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|(l, _)| l != label);
+}
+
+/// Whether `all` has a fresh mark for `label`, dropping stale ones.
+fn marked(all: &mut Vec<(String, Instant)>, label: &str, now: Instant) -> bool {
+    all.retain(|(_, at)| now.saturating_duration_since(*at) < MARK_FOR);
+    all.iter().any(|(l, _)| l == label)
+}
+
 /// How long after `end_page` WebKit's word that the page's process ended is taken for the recycle's.
 const MARK_FOR: Duration = Duration::from_secs(10);
 
@@ -417,11 +459,18 @@ fn footprint_mb(window: &tauri::WebviewWindow) -> Option<f64> {
 #[cfg(target_os = "linux")]
 static LOADED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// The window's page has loaded (window_ready). Linux: its web process is matched now, or at a later
-/// check (`match_pages`); WebKitGTK says no view's process, and each view has its own, started for its
-/// first load. macOS: a mark the recycle left is done with.
-#[cfg(target_os = "linux")]
+/// The window's page has loaded (window_ready): a recycle's mark is done with, so the reloaded page's
+/// own crash is logged as one. Linux: its web process is matched now, or at a later check
+/// (`match_pages`); WebKitGTK says no view's process, and each view has its own, started for its first
+/// load.
 pub fn page_ready(label: &str) {
+    clear_recycling(label);
+    #[cfg(target_os = "linux")]
+    match_ready(label);
+}
+
+#[cfg(target_os = "linux")]
+fn match_ready(label: &str) {
     with_window(label, |w| {
         w.pid = None;
         w.waiting = Some(LOADED.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
@@ -429,8 +478,6 @@ pub fn page_ready(label: &str) {
     });
     match_pages();
 }
-#[cfg(not(target_os = "linux"))]
-pub fn page_ready(_label: &str) {}
 
 /// Linux: matches the windows waiting for their web process with Termpaper's web processes no window
 /// has. When as many are free as wait, the process started first goes with the window made first
@@ -459,7 +506,7 @@ fn match_pages() {
     for (label, w) in all.iter_mut() {
         if w.waiting.is_some() && !w.unmatched_logged {
             w.unmatched_logged = true;
-            crate::applog::log(&format!(
+            crate::applog::info(&format!(
                 "recycle: window {label}'s page process is not matched yet ({} windows waiting, {} web processes free); tried again at each check",
                 waiting.len(),
                 free.len()
@@ -787,6 +834,46 @@ mod tests {
             )[0],
             ("main".to_string(), 7)
         );
+    }
+
+    #[test]
+    fn a_recycles_mark_goes_when_the_page_is_back_so_its_next_crash_is_one() {
+        let label = format!("mark-ready-{}", uuid::Uuid::new_v4());
+        mark_recycling(&label);
+        assert!(recycling(&label), "the recycle's end is the recycle's");
+        page_ready(&label);
+        assert!(!recycling(&label), "the reloaded page's crash is a crash");
+    }
+
+    #[test]
+    fn a_recycles_mark_goes_when_its_end_of_the_page_failed() {
+        let failed = format!("mark-failed-{}", uuid::Uuid::new_v4());
+        mark_recycling(&failed);
+        assert_eq!(
+            after_end(&failed, Err("no webview".into())),
+            Err("no webview".into())
+        );
+        assert!(
+            !recycling(&failed),
+            "no end came: a crash after it is a crash"
+        );
+        let ended = format!("mark-ended-{}", uuid::Uuid::new_v4());
+        mark_recycling(&ended);
+        assert_eq!(after_end(&ended, Ok(())), Ok(()));
+        assert!(recycling(&ended), "the end that comes is the recycle's");
+        page_ready(&ended);
+    }
+
+    #[test]
+    fn a_recycles_mark_is_fresh_for_its_window_alone_and_goes_stale() {
+        let t = Instant::now();
+        let mut all = vec![("main".to_string(), t)];
+        assert!(marked(&mut all, "main", t + Duration::from_secs(1)));
+        // Not taken: the engine may say the end twice.
+        assert!(marked(&mut all, "main", t + Duration::from_secs(2)));
+        assert!(!marked(&mut all, "w2", t + Duration::from_secs(2)));
+        assert!(!marked(&mut all, "main", t + MARK_FOR));
+        assert!(all.is_empty(), "the stale mark is dropped");
     }
 
     #[test]

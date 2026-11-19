@@ -195,7 +195,7 @@ fn look() {
         let stalled = !owner.holding() && flow.probe().stalled(unacked, now);
         if stalled && !w.logged {
             let state = flow.probe().describe(unacked, messages, now);
-            crate::applog::log(&format!(
+            crate::applog::warn(&format!(
                 "output stalled: session {} (channel {channel}): {state}",
                 w.id
             ));

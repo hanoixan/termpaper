@@ -452,6 +452,11 @@ impl Session {
             self.stop_termpaper();
             let log = termpaper::log_of(&self.launch.profile);
             let copied = lock(&self.results).copy(&log, "termpaper.log");
+            // The lines before Termpaper last moved its log aside (at 1 MB), when it did.
+            let old = log.with_file_name("termpaper.log.old");
+            if old.exists() {
+                let _ = lock(&self.results).copy(&old, "termpaper.log.old");
+            }
             let profile = self.remove_profile();
             self.event(
                 "run.end",

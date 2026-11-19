@@ -1,7 +1,9 @@
 /**
- * The frontend's warnings and errors, for the app log (termpaper.log, through the `log` command:
- * src-tauri/src/frontend_log.rs), which a release build has, unlike a console. A dev build also says
- * them on the console, as `[source] message`.
+ * The frontend's warnings and errors, and its info lines, for the app log (termpaper.log, through the
+ * `log` command: src-tauri/src/frontend_log.rs), which a release build has, unlike a console. A dev build
+ * also says warnings and errors on the console, as `[source] message`. Info lines reach the file by the
+ * Rust side's rule (src-tauri/src/applog.rs): in dev and dev-harness builds, and in a release build with
+ * TERMPAPER_LOG=info or Settings' "Detailed log (for bug reports)"; otherwise they are dropped there.
  *
  * Use it for every warning and error: `log.warn('tab', 'Could not restore a tab:', e)`. The source is a
  * short name of the part of the app (tab, startup, session, 1338...). Never pass terminal contents or

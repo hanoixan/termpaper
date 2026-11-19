@@ -344,7 +344,7 @@ mod live {
         let given = app.state::<crate::LaunchArgs>().0.profile.clone();
         let profile = given.as_ref().and(crate::self_test::profile());
         if let Some(why) = super::refusal(profile, &defaults) {
-            crate::applog::log(&format!(
+            crate::applog::info(&format!(
                 "dev harness: not connecting: {why}; this is a normal dev build"
             ));
             return;
@@ -375,7 +375,7 @@ mod live {
                             || e.contains(wire::NOT_THE_HARNESS) =>
                     {
                         ALLOWED.store(false, Ordering::SeqCst);
-                        crate::applog::log(&format!(
+                        crate::applog::info(&format!(
                             "dev harness: not connected to {url}: {e}; this is a normal dev build"
                         ));
                         return;
@@ -386,14 +386,14 @@ mod live {
             let peer = match Peer::start(socket, Arc::new(Answers)) {
                 Ok(peer) => peer,
                 Err(e) => {
-                    crate::applog::log(&format!("dev harness: the connection did not start: {e}"));
+                    crate::applog::warn(&format!("dev harness: the connection did not start: {e}"));
                     return;
                 }
             };
             *lock(&PEER) = Some(peer.clone());
-            crate::applog::log(&format!("dev harness: connected to {url}"));
+            crate::applog::info(&format!("dev harness: connected to {url}"));
             if let Err(e) = peer.request("hello", info(), Duration::from_secs(10)) {
-                crate::applog::log(&format!(
+                crate::applog::warn(&format!(
                     "dev harness: the harness did not answer hello: {e}"
                 ));
             }
@@ -477,10 +477,10 @@ mod live {
         fn closed(&self, why: &str) {
             *lock(&PEER) = None;
             if QUIT_ASKED.load(Ordering::SeqCst) {
-                crate::applog::log(&format!("dev harness: the connection closed ({why})"));
+                crate::applog::info(&format!("dev harness: the connection closed ({why})"));
             } else if let Some(app) = APP.get() {
                 // The harness went away (it crashed, or was stopped): its Termpaper goes with it.
-                crate::applog::log(&format!(
+                crate::applog::warn(&format!(
                     "dev harness: the harness went away ({why}): quitting"
                 ));
                 let _ = quit(app);
@@ -987,16 +987,15 @@ mod live {
         Ok(json!({ "path": file.to_string_lossy() }))
     }
 
-    /// The log from byte `from` on, and where it ends now (the next call's `from`).
+    /// The log from byte `from` on, and where it ends now (the next call's `from`), across a move aside
+    /// (`applog::read_from`).
     fn log_read(params: &Value) -> Result<Value, RpcError> {
         let profile = crate::self_test::profile().ok_or("the run has no profile")?;
         let path = crate::self_test::log_dir(profile).join("termpaper.log");
-        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let from = params["from"].as_u64().unwrap_or(0) as usize;
-        let start = from.min(bytes.len());
+        let (text, next) = crate::applog::read_from(&path, params["from"].as_u64().unwrap_or(0))?;
         Ok(json!({
-            "text": String::from_utf8_lossy(&bytes[start..]),
-            "next": bytes.len(),
+            "text": text,
+            "next": next,
             "path": path.to_string_lossy(),
         }))
     }
@@ -1005,7 +1004,7 @@ mod live {
     /// the app goes whatever its windows did. Answered first, so the harness hears it.
     fn quit(app: &tauri::AppHandle) -> Result<Value, RpcError> {
         if !QUIT_ASKED.swap(true, Ordering::SeqCst) {
-            crate::applog::log("dev harness: asked to quit");
+            crate::applog::info("dev harness: asked to quit");
         }
         let app = app.clone();
         std::thread::spawn(move || {

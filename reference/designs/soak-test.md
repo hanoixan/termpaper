@@ -22,7 +22,7 @@ The results are in `harness-results/<platform>/soak/<stamp>/`:
 - `samples.jsonl`: every sample, a line each;
 - `soak-run.json` and `analysis.json`: the run and the analysis the report was made from;
 - `log.jsonl`: the harness's events (setup, samples, reports, the first of each kind of error, the end);
-- `termpaper.log` (copied at the end) and `termpaper-output.txt` (Termpaper's standard output and errors: a panic's backtrace);
+- `termpaper.log` (copied at the end, with `termpaper.log.old` when it was moved aside) and `termpaper-output.txt` (Termpaper's standard output and errors: a panic's backtrace);
 - `STOP`, when `--stop` asked the run to end.
 
 `termpaper-harness --soak-report <run folder>` (`scripts\soak.ps1 -Report`, `scripts/soak.sh --report`) writes the report again from a folder, with no window, and exits 1 if it fails: for a run copied from another machine, or after a change to the analysis.
@@ -60,7 +60,7 @@ What fails the run (exit 1):
 | A program failing | a loop's cycles fail with it, and so count under "a loop failing": a program that does not exit with its code, does not show its expected text, or makes no page of its own where it should |
 | The focus taken (macOS) | Termpaper or the harness coming to the front with no input of the user's in the 3 s before (watched once a second, from before Termpaper starts); after the user's input, a warning |
 
-Warnings, which never fail it: a trend over its limits while it is provisional; a WebGL context lost (up to 3); a single spike of idle CPU; a loop's few failed cycles; a loop's pace halved since the warm-up; termpaper.log growing over 20 MB a day; the system's free memory under 10%.
+Warnings, which never fail it: a trend over its limits while it is provisional; a WebGL context lost (up to 3); a single spike of idle CPU; a loop's few failed cycles; a loop's pace halved since the warm-up; termpaper.log growing over 20 MB a day (counted over its moves aside); the system's free memory under 10%.
 
 ## What runs
 
@@ -166,6 +166,6 @@ The pages themselves are bounded by the recycling, and on Linux by WebKit's memo
 
 **Window 3's scrollback is the terminal's 1000 rows.** Termpaper has no scrollback setting: xterm.js's default, 1000 rows, is the only and so the largest value (the saved history, 5000 rows, is apart). The report says so.
 
-**Logs.** Termpaper logs only to its termpaper.log, in the scratch profile. The harness hears each line but keeps only the count in log.jsonl over a day (the log itself is copied at the end), and of a loop's errors the first of each kind and the 10th, 100th and 1000th. termpaper.log is moved aside only at a start (applog.rs, over 1 MiB), so over a day it only grows; its frontend lines are bounded by frontend_log.rs (512 KB an hour of warnings and errors, 64 KB of info), the Rust side's are not: the report warns past 20 MB a day.
+**Logs.** Termpaper logs only to its termpaper.log, in the scratch profile. The harness hears each line but keeps only the count in log.jsonl over a day (the log itself is copied at the end), and of a loop's errors the first of each kind and the 10th, 100th and 1000th. The soak runs a dev-harness build, which writes info lines whatever the setting (applog.rs), so the harness hears them all. termpaper.log is moved aside to termpaper.log.old once past 1 MiB, at a start and as it runs (applog.rs, one old file kept); both are copied at the end, and the log's growth is counted over the moves (a sample smaller than the one before is a new file). Its lines are bounded per rolling hour, the frontend's by frontend_log.rs and the Rust side's by applog.rs (each 512 KB of warnings and errors, 64 KB of info): the report warns past 20 MB a day written.
 
 **Focus and processes.** Nothing of the run takes the focus: Termpaper starts unfocused (the harness's mode), the harness's window too, and on Windows activation is refused. `scripts\soak.ps1 -Wait` adds the self-test's foreground watch. On macOS the harness starts through `open -g` (in the background), and both it and Termpaper are accessory apps in a run that takes no focus (`ActivationPolicy::Accessory`), so neither is brought to the front; the harness watches the frontmost app once a second, from before Termpaper's first start, and fails the run when Termpaper or the harness comes to the front with no input of the user's in the 3 s before: the run's own activation. One that follows the user's click or key (CoreGraphics' seconds since the last input event) is the user's look, and only a warning in the report; Finish asks for the end as it is pressed, before its click's activation is judged. Neither activates itself as it finishes launching, which tao does by default: tauri 2.12's `Builder::activate_ignoring_other_apps(false)`, in Termpaper for any run that takes no focus (a self-test, the soak and the harness's automatic steps), in the harness when unfocused. The run's log.jsonl says so at its start (`soak.activation`). The harness stops only the Termpaper it started, through its own job object or process group, after asking it to quit; the samplers stop nothing; the scripts stop only the harness they started, by its id.

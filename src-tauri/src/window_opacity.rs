@@ -20,7 +20,7 @@ pub fn supported(window: &gtk::Widget) -> bool {
     let offered = shows(x11, composited, rgba);
     static SAID: std::sync::Once = std::sync::Once::new();
     SAID.call_once(|| {
-        crate::applog::log(&format!(
+        crate::applog::info(&format!(
             "window opacity: {} ({}, {}, {})",
             if offered { "offered" } else { "not offered" },
             if x11 { "X11" } else { "Wayland" },

@@ -117,10 +117,18 @@ pub fn watch(webview: &tauri::Webview) {
                         .lock()
                         .unwrap()
                         .after(failure_of(kind), std::time::Instant::now());
-                    crate::applog::log(&format!(
-                        "window {label}: WebView2 process failed (kind {}): {action:?}",
-                        kind.0
-                    ));
+                    // A recycle's end of the page is expected (recycle.rs): said at info, not as a crash.
+                    if crate::recycle::recycling(&label) {
+                        crate::applog::info(&format!(
+                            "window {label}: WebView2 process ended for a recycle (kind {}): {action:?}",
+                            kind.0
+                        ));
+                    } else {
+                        crate::applog::error(&format!(
+                            "window {label}: WebView2 process failed (kind {}): {action:?}",
+                            kind.0
+                        ));
+                    }
                     match action {
                         Action::Reload => {
                             if let Some(sender) = sender {
@@ -155,7 +163,7 @@ pub fn watch(webview: &tauri::Webview) {
                 unsafe { core.add_ProcessFailed(&handler, &mut token) }
             });
             if let Err(e) = added {
-                crate::applog::log(&format!("crash: ProcessFailed not watched: {e}"));
+                crate::applog::warn(&format!("crash: ProcessFailed not watched: {e}"));
             }
         });
     }
@@ -178,16 +186,23 @@ pub fn watch(webview: &tauri::Webview) {
             platform
                 .inner()
                 .connect_web_process_terminated(move |view, reason| {
-                    // Termpaper never ends a page's process itself: whatever the reason (crashed, over its
-                    // memory limit), the page is dead.
+                    // Whatever the reason (crashed, over its memory limit, ended for a recycle), the page is
+                    // dead.
                     let failure = Failure::PageExited;
                     let action = recovery
                         .lock()
                         .unwrap()
                         .after(failure, std::time::Instant::now());
-                    crate::applog::log(&format!(
-                        "window {label}: WebKitGTK's web process ended ({reason:?}): {action:?}"
-                    ));
+                    // A recycle's end of the page is expected (recycle.rs): said at info, not as a crash.
+                    if crate::recycle::recycling(&label) {
+                        crate::applog::info(&format!(
+                            "window {label}: WebKitGTK's web process ended for a recycle ({reason:?}): {action:?}"
+                        ));
+                    } else {
+                        crate::applog::error(&format!(
+                            "window {label}: WebKitGTK's web process ended ({reason:?}): {action:?}"
+                        ));
+                    }
                     act(&app, &label, action, || view.reload());
                 });
         });
@@ -205,7 +220,7 @@ pub fn terminated(webview: &tauri::Webview) {
     let label = webview.label().to_string();
     // Ended for a recycle, which loads the page again itself (recycle.rs).
     if crate::recycle::loads_itself(&label) {
-        crate::applog::log(&format!(
+        crate::applog::info(&format!(
             "window {label}: WebKit's web content process ended for a recycle: loaded again"
         ));
         return;
@@ -217,7 +232,7 @@ pub fn terminated(webview: &tauri::Webview) {
         .entry(label.clone())
         .or_default()
         .after(Failure::PageExited, std::time::Instant::now());
-    crate::applog::log(&format!(
+    crate::applog::error(&format!(
         "window {label}: WebKit's web content process ended: {action:?}"
     ));
     let target = webview.clone();

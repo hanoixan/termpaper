@@ -50,7 +50,7 @@ pub async fn pick_file(
         .await
         .unwrap_or(false);
         if !portal {
-            crate::applog::log("file dialog: no desktop portal's file chooser; GTK's own");
+            crate::applog::info("file dialog: no desktop portal's file chooser; GTK's own");
             return linux::pick(&window, dir, filter).await;
         }
     }
@@ -160,7 +160,7 @@ pub mod linux {
             dialog.show();
         });
         if let Err(e) = shown {
-            crate::applog::log(&format!("file dialog: could not show GTK's: {e}"));
+            crate::applog::warn(&format!("file dialog: could not show GTK's: {e}"));
             return None;
         }
         tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())

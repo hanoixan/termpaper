@@ -227,7 +227,7 @@ pub async fn geometry(window: &tauri::WebviewWindow) -> Option<Place> {
     match read {
         Ok(place) => Some(place),
         Err(e) => {
-            crate::applog::log(&format!("kwin: window {label}'s place not read ({e})"));
+            crate::applog::warn(&format!("kwin: window {label}'s place not read ({e})"));
             None
         }
     }
@@ -268,10 +268,18 @@ pub fn keep_above_unfocused(window: tauri::WebviewWindow) {
             place
         })
         .await;
-        crate::applog::log(&match kept {
-            Ok(_) => format!("kwin: window {label} kept above the others (an unfocused run)"),
-            Err(e) => format!("kwin: window {label} not kept above the others ({e})"),
-        });
+        let level = if kept.is_ok() {
+            crate::applog::Level::Info
+        } else {
+            crate::applog::Level::Warn
+        };
+        crate::applog::log(
+            level,
+            &match kept {
+                Ok(_) => format!("kwin: window {label} kept above the others (an unfocused run)"),
+                Err(e) => format!("kwin: window {label} not kept above the others ({e})"),
+            },
+        );
     });
 }
 
@@ -622,15 +630,22 @@ pub async fn window_place(
         .await;
         match done {
             Ok((at, seen)) => {
-                crate::applog::log(&format!(
+                let there = arrived(&at, &place);
+                crate::applog::log(
+                    if there {
+                        crate::applog::Level::Info
+                    } else {
+                        crate::applog::Level::Warn
+                    },
+                    &format!(
                     "kwin: placed window {label} at {x:.0},{y:.0} {width:.0}x{height:.0}: {} (read back after each move: {})",
-                    if arrived(&at, &place) { "there" } else { "NOT there" },
+                    if there { "there" } else { "NOT there" },
                     seen.join("; ")
                 ));
                 true
             }
             Err(e) => {
-                crate::applog::log(&format!(
+                crate::applog::warn(&format!(
                     "kwin: window {label} not placed (KWin's scripting: {e})"
                 ));
                 false

@@ -222,7 +222,7 @@ pub fn scripts(app: &tauri::AppHandle) -> Option<launch::Scripts> {
         }) {
             Ok(s) => Some(s),
             Err(e) => {
-                crate::applog::log(&format!("spawn: no startup files for bash and zsh: {e}"));
+                crate::applog::warn(&format!("spawn: no startup files for bash and zsh: {e}"));
                 None
             }
         }
@@ -237,7 +237,7 @@ pub fn listen(app: &tauri::AppHandle, claimed: Option<crate::spawn::channel::Lis
     use crate::spawn::channel;
     let channel = match channel::channel(crate::self_test::profile()) {
         Ok(c) => c,
-        Err(e) => return crate::applog::log(&format!("spawn: no channel: {e}")),
+        Err(e) => return crate::applog::error(&format!("spawn: no channel: {e}")),
     };
     let spawner: Arc<AppSpawner> = Arc::new(AppSpawner { app: app.clone() });
     let mut claimed = claimed;
@@ -246,7 +246,7 @@ pub fn listen(app: &tauri::AppHandle, claimed: Option<crate::spawn::channel::Lis
         .filter(|c| c.address != channel.address)
     {
         if let Some(listener) = claimed.take() {
-            crate::applog::log(&format!(
+            crate::applog::info(&format!(
                 "spawn: listening for launches on {}",
                 launches.address.display()
             ));
@@ -255,7 +255,7 @@ pub fn listen(app: &tauri::AppHandle, claimed: Option<crate::spawn::channel::Lis
     }
     match claimed.map_or_else(|| channel::Listener::bind(&channel), Ok) {
         Ok(listener) => {
-            crate::applog::log(&format!(
+            crate::applog::info(&format!(
                 "spawn: listening on {}",
                 channel.address.display()
             ));
@@ -266,7 +266,7 @@ pub fn listen(app: &tauri::AppHandle, claimed: Option<crate::spawn::channel::Lis
             });
             crate::spawn::server::serve(listener, spawner);
         }
-        Err(e) => crate::applog::log(&format!(
+        Err(e) => crate::applog::error(&format!(
             "spawn: not listening on {}: {e}",
             channel.address.display()
         )),
@@ -293,7 +293,7 @@ fn on_interrupt(app: &tauri::AppHandle, token: &str, label: &str, phase: &Shared
                 // As a command stopped by Ctrl+C.
                 pending.exit.send(Some(130));
             }
-            crate::applog::log(&format!(
+            crate::applog::info(&format!(
                 "spawn: window {label} cancelled before its pane ran"
             ));
             if let Some(w) = app.get_webview_window(label) {
@@ -306,7 +306,7 @@ fn on_interrupt(app: &tauri::AppHandle, token: &str, label: &str, phase: &Shared
 
 /// The window of a request cancelled while its pane started: closed.
 pub fn close_cancelled(app: &tauri::AppHandle, label: &str) {
-    crate::applog::log(&format!(
+    crate::applog::info(&format!(
         "spawn: window {label} cancelled while its pane started"
     ));
     if let Some(w) = app.get_webview_window(label) {
@@ -332,7 +332,7 @@ impl Spawner for AppSpawner {
     }
 
     fn launch(&self, args: Vec<String>, cwd: String) {
-        crate::applog::log(&format!(
+        crate::applog::info(&format!(
             "a launch handed over: {} argument(s)",
             args.len().saturating_sub(1)
         ));
@@ -346,7 +346,7 @@ impl Spawner for AppSpawner {
         let title = tab_title(&request.command, &shell);
         let place = self.place(&request);
         let phase: SharedPhase = Arc::new(Mutex::new(Phase::Waiting));
-        crate::applog::log(&format!(
+        crate::applog::info(&format!(
             "spawn: window {label}, {} word(s) in {}, {}",
             request.command.len(),
             shell,

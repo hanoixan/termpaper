@@ -787,7 +787,7 @@ impl SessionManager {
                 state.moving && state.releases == release
             };
             if unclaimed {
-                crate::applog::log(&format!(
+                crate::applog::warn(&format!(
                     "session {id}: torn off and not adopted within {claim_within:?}; ended"
                 ));
                 close_in(&sessions, &id);

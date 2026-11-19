@@ -142,7 +142,7 @@ fn retry_loop() {
         let Some(front) = state.waiting.front() else {
             let since = logged.map_or(LOG_EVERY, |t| t.elapsed());
             if state.retried > 0 && since >= LOG_EVERY {
-                crate::applog::log(&format!(
+                crate::applog::warn(&format!(
                     "channel messages: {} posted again after the main thread's queue was full (the longest waited {} ms)",
                     state.retried,
                     state.longest.as_millis()
@@ -180,7 +180,7 @@ fn retry_loop() {
         if waited >= GIVE_UP {
             let channel = front.channel;
             state.waiting.pop_front();
-            crate::applog::log(&format!(
+            crate::applog::error(&format!(
                 "channel {channel}: a message given up after {} s, the main thread taking no posts (its pane's output stops)",
                 waited.as_secs()
             ));

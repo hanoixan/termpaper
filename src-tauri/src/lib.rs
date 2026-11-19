@@ -131,7 +131,7 @@ fn launch_pending(window: tauri::Window, pending: Option<bool>) -> bool {
 /// (`launch-chosen`) are told, as the choice would have told them, and save from now on.
 fn launch_window_gone(window: &tauri::Window) {
     if session::lock(&LAUNCH_PENDING).gone(window.label()) {
-        applog::log(&format!(
+        applog::info(&format!(
             "launch window: window {} closed with it up; the windows waiting on it save from now on",
             window.label()
         ));
@@ -534,7 +534,7 @@ fn repro_split_wheel() -> bool {
     if !profile {
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
-            applog::log("TERMPAPER_REPRO_SPLIT_WHEEL=1 refused: the run has no --profile")
+            applog::warn("TERMPAPER_REPRO_SPLIT_WHEEL=1 refused: the run has no --profile")
         });
     }
     profile
@@ -701,7 +701,7 @@ async fn create_session(
     // A missing OpenConsole.exe or conpty.dll falls back to the inbox conhost
     // without an error; say which host this pane got (Windows: elsewhere there is none).
     #[cfg(windows)]
-    applog::log(&conpty_host::pane_report(
+    applog::info(&conpty_host::pane_report(
         &session_id,
         session.host.as_ref(),
         conpty_host::loaded_conpty_dll().as_deref(),
@@ -969,7 +969,7 @@ fn window_ready(
         offers.forget_target(window.label());
     }
     if !ended.is_empty() {
-        applog::log(&format!(
+        applog::info(&format!(
             "window {} reloaded: ended {} session(s)",
             window.label(),
             ended.len()
@@ -1158,7 +1158,7 @@ fn handle_new_instance(app: &tauri::AppHandle, args: Vec<String>, _cwd: String) 
             // "newWindow" (default)
             let url = launch_url(parsed.shell.as_deref());
             if let Err(e) = open_window(app, &launch_label(), url, None, true) {
-                applog::log(&format!("a launch handed over opened no window: {e}"));
+                applog::error(&format!("a launch handed over opened no window: {e}"));
             }
         }
     }
@@ -1185,6 +1185,27 @@ fn log_dir_early() -> Option<std::path::PathBuf> {
     Some(data.join(IDENTIFIER).join("logs"))
 }
 
+/// Where settings.json is, before Tauri runs: the profile's, else where Tauri's `app_data_dir` puts it
+/// (`%APPDATA%`, `~/Library/Application Support`, `$XDG_DATA_HOME` or `~/.local/share`, then the app's
+/// identifier). For the detailed log's setting at the first line; setup reads it again from Tauri's.
+fn data_dir_early() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    if let Some(profile) = self_test::profile() {
+        return Some(self_test::data_dir(profile));
+    }
+    let absolute = |v: Option<std::ffi::OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
+    let home = || absolute(std::env::var_os("HOME"));
+    let base = if cfg!(target_os = "macos") {
+        home()?.join("Library/Application Support")
+    } else if cfg!(windows) {
+        absolute(std::env::var_os("APPDATA"))?
+    } else {
+        absolute(std::env::var_os("XDG_DATA_HOME"))
+            .or_else(|| Some(home()?.join(".local/share")))?
+    };
+    Some(base.join(IDENTIFIER))
+}
+
 /// Says `message` where the launch's caller sees it, and in the app's log (a launch from a desktop
 /// launcher has no one to read stderr).
 fn say_and_log(message: &str) {
@@ -1193,7 +1214,7 @@ fn say_and_log(message: &str) {
         // Never moved aside: the running app is writing to it.
         if applog::join(&dir).is_ok() {
             // On purpose: a terminal's launch that started this one says it (`detach`).
-            applog::log(&format!(
+            applog::fatal(&format!(
                 "{}a launch could not hand itself over: {message}",
                 spawn::detach::COULD_NOT_START
             ));
@@ -1285,16 +1306,21 @@ fn open_log_early() -> Result<std::path::PathBuf, String> {
         None => log_dir_early().ok_or("no log folder (no HOME?)")?,
     };
     let path = applog::init(&dir).map_err(|e| e.to_string())?;
-    applog::log(&format!(
+    applog::started(&format!(
         "Termpaper {} started; log {}",
         env!("CARGO_PKG_VERSION"),
         path.display()
     ));
+    // Settings' detailed log, at once: info lines from the start (its line writes the start line first,
+    // if that was held).
+    if let Some(data) = data_dir_early() {
+        config::apply_log_setting(&data);
+    }
     #[cfg(target_os = "macos")]
     frame::log_sdk();
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        applog::log(&format!("{}{info}", spawn::detach::PANICKED));
+        applog::fatal(&format!("{}{info}", spawn::detach::PANICKED));
         default(info);
     }));
     Ok(path)
@@ -1304,7 +1330,7 @@ fn open_log_early() -> Result<std::path::PathBuf, String> {
 /// when that is a terminal (a run in place: `tauri dev`), and exits 1.
 #[cfg(any(debug_assertions, target_os = "linux"))]
 fn cannot_start(reason: &str, log: Option<&std::path::Path>) -> ! {
-    applog::log(&format!("{}{reason}", spawn::detach::COULD_NOT_START));
+    applog::fatal(&format!("{}{reason}", spawn::detach::COULD_NOT_START));
     #[cfg(unix)]
     if unsafe { libc::isatty(2) } == 1 {
         eprintln!("{}", spawn::detach::could_not_start(reason, log));
@@ -1364,9 +1390,9 @@ fn becomes_ordinary(app: &tauri::AppHandle) -> bool {
     if !app.state::<LaunchArgs>().0.spawn_server || app.get_webview_window("main").is_some() {
         return false;
     }
-    applog::log("spawn: an ordinary launch: the main window opens, with the saved session");
+    applog::info("spawn: an ordinary launch: the main window opens, with the saved session");
     if let Err(e) = open_main_window(app) {
-        applog::log(&format!("spawn: the main window did not open: {e}"));
+        applog::error(&format!("spawn: the main window did not open: {e}"));
     }
     true
 }
@@ -1555,7 +1581,7 @@ fn dock_icon() {
         Some(image) => unsafe {
             NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image))
         },
-        None => applog::log("the Dock icon could not be read"),
+        None => applog::warn("the Dock icon could not be read"),
     }
 }
 
@@ -1574,22 +1600,22 @@ fn desktop_entry_at_start() {
         return;
     };
     match desktop_entry::ensure(&exe, &places) {
-        Ok(desktop_entry::Outcome::Written) => applog::log(&format!(
+        Ok(desktop_entry::Outcome::Written) => applog::info(&format!(
             "desktop entry and icons written in {} for {}",
             places.data_home.display(),
             exe.display()
         )),
-        Ok(desktop_entry::Outcome::Installed(at)) => applog::log(&format!(
+        Ok(desktop_entry::Outcome::Installed(at)) => applog::info(&format!(
             "desktop entry: an installed one at {}",
             at.display()
         )),
-        Ok(desktop_entry::Outcome::Removed(at)) => applog::log(&format!(
+        Ok(desktop_entry::Outcome::Removed(at)) => applog::info(&format!(
             "desktop entry: an installed one at {}; the one made at start and its icons removed from {}",
             at.display(),
             places.data_home.display()
         )),
         Ok(desktop_entry::Outcome::Current) => {}
-        Err(e) => applog::log(&format!("desktop entry not written: {e}")),
+        Err(e) => applog::warn(&format!("desktop entry not written: {e}")),
     }
 }
 
@@ -1700,7 +1726,7 @@ pub fn run() {
             let mut out = std::path::PathBuf::from(dir);
             out.push("heaptrack.$$");
             std::env::set_var("DUMP_HEAPTRACK_OUTPUT", &out);
-            applog::log(&format!("heaptrack: {preload} into {}", out.display()));
+            applog::info(&format!("heaptrack: {preload} into {}", out.display()));
             backend_set.push("LD_PRELOAD".to_string());
             backend_set.push("DUMP_HEAPTRACK_OUTPUT".to_string());
         }
@@ -1708,7 +1734,7 @@ pub fn run() {
         if !no_bus.is_empty() {
             let set: Vec<String> = no_bus.iter().map(|(k, v)| format!("{k}={v}")).collect();
             let dead = no_bus.iter().any(|(_, v)| v == sessionbus::NO_BUS_ADDRESS);
-            applog::log(&if dead {
+            applog::info(&if dead {
                 format!(
                     "no D-Bus session bus: none used ({}; panes get neither)",
                     set.join(", ")
@@ -1868,7 +1894,7 @@ pub fn run() {
                     .map_err(|e| e.to_string())
                     .and_then(|dir| applog::init(&dir).map_err(|e| e.to_string()))
                 {
-                    Ok(path) => applog::log(&format!(
+                    Ok(path) => applog::started(&format!(
                         "Termpaper {} started; log {} (not at first: {early})",
                         env!("CARGO_PKG_VERSION"),
                         path.display()
@@ -1877,7 +1903,7 @@ pub fn run() {
                 }
             }
             if let Some(profile) = self_test::profile() {
-                applog::log(&format!(
+                applog::info(&format!(
                     "profile {}: settings and sessions in {}, WebView2 data in {}",
                     profile.display(),
                     self_test::data_dir(profile).display(),
@@ -1891,12 +1917,12 @@ pub fn run() {
                     .ok()
                     .and_then(|exe| exe.parent().map(|d| d.to_path_buf()))
                 {
-                    applog::log(&conpty_host::startup_report(&exe_dir));
+                    applog::info(&conpty_host::startup_report(&exe_dir));
                 }
                 match &dll_search {
-                    Ok(()) => applog::log("DLL search: current directory excluded"),
+                    Ok(()) => applog::info("DLL search: current directory excluded"),
                     Err(e) => {
-                        applog::log(&format!("DLL search: current directory not excluded: {e}"))
+                        applog::warn(&format!("DLL search: current directory not excluded: {e}"))
                     }
                 }
             }
@@ -1919,7 +1945,7 @@ pub fn run() {
             let claimed = match claimed {
                 Some(Ok(listener)) => Some(listener),
                 Some(Err(why)) => {
-                    applog::log(&format!("spawn: this run hears no later launch: {why}"));
+                    applog::warn(&format!("spawn: this run hears no later launch: {why}"));
                     None
                 }
                 None => None,
@@ -1932,7 +1958,7 @@ pub fn run() {
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(60));
                     if handle.webview_windows().is_empty() {
-                        applog::log("spawn: started for a request, but no window opened: exiting");
+                        applog::warn("spawn: started for a request, but no window opened: exiting");
                         handle.exit(0);
                     }
                 });
@@ -1941,6 +1967,11 @@ pub fn run() {
             // without activating it (SW_SHOWNOACTIVATE) and never moves the focus.
             // The window frame (Settings > Window frame) for every window of this run.
             frame::init(app.handle());
+            // Settings' detailed log, from Tauri's own settings folder (open_log_early read it already
+            // from where it is expected to be); then followed as settings.json changes (start_watcher).
+            if let Ok(dir) = config::data_dir(app.handle()) {
+                config::apply_log_setting(&dir);
+            }
             if !app.state::<LaunchArgs>().0.spawn_server {
                 open_main_window(app.handle())?;
             }
@@ -1949,7 +1980,7 @@ pub fn run() {
                 std::thread::spawn(move || {
                     let swept = config::sweep_temporary_files(&dir);
                     if swept > 0 {
-                        applog::log(&format!(
+                        applog::info(&format!(
                             "removed {swept} temporary file(s) left by unfinished writes"
                         ));
                     }

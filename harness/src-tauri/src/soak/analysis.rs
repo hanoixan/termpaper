@@ -39,7 +39,7 @@ pub struct Thresholds {
     /// A window's loop fails when more than this share of its cycles failed (with `loop_min_cycles` run).
     pub loop_failure_rate: f64,
     pub loop_min_cycles: u64,
-    /// termpaper.log's growth that is warned of (MB a day): it is moved aside only at a start.
+    /// termpaper.log's growth that is warned of (MB a day), over the moves aside (at 1 MB, as it runs).
     pub log_mb_per_day: f64,
     /// Each window's renderer (renderer.health): its counts must level off. WebGL contexts held (a window
     /// holds 12 at most), pages running (canvas pages, and every live page), texture definitions, and the
@@ -223,6 +223,24 @@ pub fn theil_sen(points: &[(f64, f64)]) -> f64 {
         }
     }
     median(&mut slopes)
+}
+
+/// termpaper.log's bytes written by each sample's time (MB), from its sizes: a size smaller than the one
+/// before is a log moved aside, the new file's bytes all written since.
+fn log_written(sizes: impl Iterator<Item = (f64, u64)>) -> Vec<(f64, f64)> {
+    let mut total = 0u64;
+    let mut last: Option<u64> = None;
+    sizes
+        .map(|(h, b)| {
+            total += match last {
+                Some(l) if b >= l => b - l,
+                Some(_) => b,
+                None => 0,
+            };
+            last = Some(b);
+            (h, total as f64 / 1048576.0)
+        })
+        .collect()
 }
 
 /// A series' trend, `points` in (hours, value); `relative` adds a share of the median to the limit.
@@ -1053,18 +1071,19 @@ pub fn analyse(info: &RunInfo, samples: &[Sample]) -> Analysis {
         }
     }
 
-    // termpaper.log's growth, which nothing moves aside until Termpaper starts again.
-    let logs: Vec<(f64, f64)> = all
-        .iter()
-        .filter_map(|s| s.log_bytes.map(|b| (hours(s), b as f64 / 1048576.0)))
-        .collect();
+    // termpaper.log's growth: what was written, counted over its moves aside (at 1 MB while it runs: a
+    // sample smaller than the one before is a new file, all of it written since).
+    let logs = log_written(
+        all.iter()
+            .filter_map(|s| s.log_bytes.map(|b| (hours(s), b))),
+    );
     if logs.len() >= 3 {
         let per_day = theil_sen(&logs) * 24.0;
         if per_day > th.log_mb_per_day {
             findings.push(warn(
                 "termpaper.log grows fast".into(),
                 format!(
-                    "{} MB a day at this rate (warned past {}): it is moved aside only at a start",
+                    "{} MB a day at this rate (warned past {}): Termpaper keeps 1 MB and one old file of it, but writes this much",
                     r1(per_day),
                     th.log_mb_per_day
                 ),
@@ -2217,5 +2236,15 @@ mod tests {
         assert_eq!(theil_sen(&points), 0.0);
         let rising: Vec<(f64, f64)> = (0..10).map(|i| (i as f64, 2.0 * i as f64)).collect();
         assert!((theil_sen(&rising) - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_logs_growth_counts_over_its_moves_aside() {
+        let mb = 1048576u64;
+        let sizes = [(0.0, mb / 2), (1.0, mb), (2.0, mb / 4), (3.0, mb * 3 / 4)];
+        let written = log_written(sizes.into_iter());
+        let got: Vec<f64> = written.iter().map(|(_, w)| *w).collect();
+        assert_eq!(got, [0.0, 0.5, 0.75, 1.25]);
+        assert_eq!(written[3].0, 3.0);
     }
 }

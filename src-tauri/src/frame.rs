@@ -59,7 +59,7 @@ pub fn init(app: &tauri::AppHandle) {
         .unwrap_or_default();
     // Said either way: a run's frame is its start's, which the log tells a hand check.
     if MODE.set(frame).is_ok() {
-        crate::applog::log(&format!(
+        crate::applog::info(&format!(
             "window frame: {} (settings.json's windowFrame at this start; a change applies at the next)",
             match frame {
                 Frame::System => "the system's",
@@ -372,10 +372,10 @@ pub fn log_sdk() {
         .and_then(std::fs::File::open)
         .and_then(|mut f| image_head(&mut f));
     match read.ok().as_deref().and_then(build_version) {
-        Some((sdk, min)) => crate::applog::log(&format!(
+        Some((sdk, min)) => crate::applog::info(&format!(
             "macOS SDK: built with {sdk} (runs on {min} and later); macOS 26's window controls need the 26 SDK"
         )),
-        None => crate::applog::log("macOS SDK: not read from this program"),
+        None => crate::applog::warn("macOS SDK: not read from this program"),
     }
 }
 
@@ -857,7 +857,7 @@ mod windows {
         unsafe {
             if SetWindowSubclass(hwnd, subclass, SUBCLASS_ID, state as usize) == 0 {
                 drop(Box::from_raw(state));
-                crate::applog::log("window frame: the system's frame could not be set up");
+                crate::applog::warn("window frame: the system's frame could not be set up");
                 return;
             }
             extend_frame(hwnd);
@@ -1121,7 +1121,7 @@ mod mac {
         let label = window.label();
         match window.ns_window() {
             Ok(w) => log_title_bar(label, "before it is shown", w as *mut AnyObject),
-            Err(_) => crate::applog::log(&format!("window {label}: macOS title bar: no NSWindow")),
+            Err(_) => crate::applog::warn(&format!("window {label}: macOS title bar: no NSWindow")),
         }
         let done = std::sync::atomic::AtomicBool::new(false);
         let shown = window.clone();
@@ -1180,7 +1180,7 @@ mod mac {
             let style: isize = msg_send![w, toolbarStyle];
             let visible: objc2::runtime::Bool = msg_send![w, isVisible];
             let visible = visible.as_bool();
-            crate::applog::log(&format!(
+            crate::applog::info(&format!(
                 "window {label}: macOS title bar ({when}): visible {visible}, titled {}, full-size content {}, toolbar {} (style {style}), {} pt high; traffic lights at {}",
                 mask & TITLED != 0,
                 mask & FULL_SIZE_CONTENT_VIEW != 0,
@@ -1214,7 +1214,7 @@ mod linux {
         };
         if gtk_window.is_decorated() && gtk_window.titlebar().is_some() {
             if gtk_window.is_realized() {
-                crate::applog::log(
+                crate::applog::warn(
                     "window frame: the window was realized before its title bar could go",
                 );
             } else {

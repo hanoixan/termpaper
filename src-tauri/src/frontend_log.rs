@@ -1,5 +1,7 @@
-//! The frontend's warnings and errors, in the app's log (`termpaper.log`, applog.rs): the `log` command,
-//! which src/log.ts calls. A release build has no console to see them in.
+//! The frontend's warnings and errors, and its info lines, in the app's log (`termpaper.log`, applog.rs):
+//! the `log` command, which src/log.ts calls. A release build has no console to see them in. Info lines
+//! are written by the same rule as the Rust side's (`applog::info_enabled`: dev and dev-harness builds, and
+//! a release build with `TERMPAPER_LOG=info` or Settings' detailed log); otherwise they are not written.
 //!
 //! Who can call it. A program's page is a sandboxed frame. On Windows wry gives every frame Tauri's IPC
 //! script and invoke key, but the frame's policy (`connect-src 'none'`) refuses the IPC protocol, and
@@ -45,11 +47,13 @@ pub const REFILL_PER_SECOND: f64 = 1.0;
 /// While the same line keeps coming, how often its count is written.
 pub const REPEAT_REPORT: Duration = Duration::from_secs(60);
 /// Bytes of frontend lines a rolling hour may hold (a bucket refilled at this an hour). About 12 MB a day
-/// at worst; applog moves a log over 1 MiB aside at the next start.
+/// at worst; applog moves a log over 1 MiB aside as it is written (one old file kept). The Rust side's
+/// lines have a budget of the same size of their own (applog.rs).
 pub const BYTES_PER_HOUR: u64 = 512 * 1024;
 /// Bytes of info lines a rolling hour may hold: a budget of their own, apart from the warnings' and errors'
 /// (`BYTES_PER_HOUR`), so a busy info line never cuts what fails down to a trickle. Past it info lines
-/// are dropped, and the next one written says how many.
+/// are dropped, and the next one written says how many. A release build's (asked for info lines); dev and
+/// dev-harness builds, whose info lines the harness and the soak read, have `applog::INFO_BUDGET`'s.
 pub const INFO_BYTES_PER_HOUR: u64 = 64 * 1024;
 /// What applog adds before each line (time and process id), counted against the bytes.
 pub const LOG_PREFIX_BYTES: u64 = 36;
@@ -200,21 +204,30 @@ impl Budget {
     }
 }
 
-/// The info lines' bytes: `INFO_BYTES_PER_HOUR`, refilled over the hour, and the lines dropped past it.
+/// The info lines' bytes: `per_hour` (the build's, `applog::INFO_BUDGET`), refilled over the hour, and the
+/// lines dropped past it.
 #[derive(Debug)]
 struct InfoBudget {
+    per_hour: f64,
     bytes: f64,
     at: Option<Instant>,
     dropped: u64,
 }
 
-impl Default for InfoBudget {
-    fn default() -> Self {
+impl InfoBudget {
+    fn new(per_hour: u64) -> Self {
         Self {
-            bytes: INFO_BYTES_PER_HOUR as f64,
+            per_hour: per_hour as f64,
+            bytes: per_hour as f64,
             at: None,
             dropped: 0,
         }
+    }
+}
+
+impl Default for InfoBudget {
+    fn default() -> Self {
+        Self::new(crate::applog::INFO_BUDGET)
     }
 }
 
@@ -353,8 +366,7 @@ impl Limiter {
         let info = &mut self.info;
         if let Some(at) = info.at {
             let hours = now.saturating_duration_since(at).as_secs_f64() / 3600.0;
-            info.bytes =
-                (info.bytes + hours * INFO_BYTES_PER_HOUR as f64).min(INFO_BYTES_PER_HOUR as f64);
+            info.bytes = (info.bytes + hours * info.per_hour).min(info.per_hour);
         }
         info.at = Some(now);
         let mut out = Vec::new();
@@ -448,7 +460,7 @@ fn origin_of(headers: &tauri::http::HeaderMap) -> Option<&str> {
 }
 
 /// What the command does once the window is known: refuses a caller `caller_allowed` refuses, else writes
-/// what the limiter admits through `write`.
+/// what the limiter admits through `write` (an info line only if `info_on`).
 #[allow(clippy::too_many_arguments)]
 fn handle(
     limiter: &Mutex<Limiter>,
@@ -460,10 +472,15 @@ fn handle(
     level: Level,
     source: &str,
     message: &str,
+    info_on: bool,
     mut write: impl FnMut(&str),
 ) -> Result<(), String> {
     if !caller_allowed(origin_of(headers), window_url, dev) {
         return Err("not the app's window".into());
+    }
+    // Not written, and not counted against the limiter either.
+    if level == Level::Info && !info_on {
+        return Ok(());
     }
     let lines = limiter
         .lock()
@@ -475,7 +492,7 @@ fn handle(
     Ok(())
 }
 
-/// A warning or error of the frontend's (src/log.ts), into the app's log.
+/// An info line, warning or error of the frontend's (src/log.ts), into the app's log.
 #[tauri::command]
 pub fn log(
     window: tauri::WebviewWindow,
@@ -501,7 +518,8 @@ pub fn log(
         level,
         &source,
         &message,
-        crate::applog::log,
+        crate::applog::info_enabled(),
+        crate::applog::frontend_line,
     )
 }
 
@@ -716,8 +734,36 @@ mod tests {
     }
 
     #[test]
-    fn info_lines_have_a_budget_of_their_own_and_leave_the_warnings_theirs() {
+    // A release build (`cargo test --release`) has the release budget, tested above.
+    #[cfg(any(debug_assertions, feature = "dev-harness"))]
+    fn a_dev_builds_info_lines_have_the_harnesss_budget() {
+        // Tests are a dev build: a soak's frontend info lines (a few KB an hour) are far under it.
+        assert_eq!(
+            Limiter::default().info.per_hour,
+            crate::applog::INFO_BUDGET as f64
+        );
+        const { assert!(crate::applog::INFO_BUDGET >= 32 * INFO_BYTES_PER_HOUR) };
         let mut r = Run::new();
+        let mut written = 0;
+        for i in 0..2000 {
+            r.at(1);
+            written += r
+                .say(
+                    Level::Info,
+                    "main",
+                    &format!("s{}", i % 50),
+                    &format!("{i} {}", "x".repeat(200)),
+                )
+                .len();
+        }
+        assert_eq!(written, 2000, "past 64 KB, still written");
+    }
+
+    #[test]
+    fn info_lines_have_a_budget_of_their_own_and_leave_the_warnings_theirs() {
+        // A release build's budget (asked for info lines).
+        let mut r = Run::new();
+        r.l.info = InfoBudget::new(INFO_BYTES_PER_HOUR);
         let big = "i".repeat(MAX_MESSAGE_CHARS);
         let mut written = 0u64;
         // An info line every 125 ms for two hours, as a busy frame's log line would.
@@ -828,7 +874,11 @@ mod tests {
         let limiter = Mutex::new(Limiter::default());
         let app = url("http://tauri.localhost/index.html");
         let written = std::cell::RefCell::new(Vec::new());
-        let call = |headers: &HeaderMap, window: &tauri::Url, message: &str| {
+        let call_at = |level: Level,
+                       info_on: bool,
+                       headers: &HeaderMap,
+                       window: &tauri::Url,
+                       message: &str| {
             handle(
                 &limiter,
                 Instant::now(),
@@ -836,11 +886,15 @@ mod tests {
                 window,
                 None,
                 "main",
-                Level::Warn,
+                level,
                 "tab",
                 message,
+                info_on,
                 |l| written.borrow_mut().push(l.to_string()),
             )
+        };
+        let call = |headers: &HeaderMap, window: &tauri::Url, message: &str| {
+            call_at(Level::Warn, false, headers, window, message)
         };
         let mut headers = HeaderMap::new();
         headers.insert(ORIGIN, HeaderValue::from_static("http://tauri.localhost"));
@@ -855,9 +909,18 @@ mod tests {
         headers.insert(ORIGIN, HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap());
         assert!(call(&headers, &app, "4").is_err());
         assert!(call(&HeaderMap::new(), &url("https://example.com/"), "5").is_err());
+        // Info lines only where they are written (applog::info_enabled); warnings whatever it says.
+        assert!(call_at(Level::Info, false, &HeaderMap::new(), &app, "6").is_ok());
+        assert!(call_at(Level::Info, true, &HeaderMap::new(), &app, "7").is_ok());
+        assert!(call_at(Level::Warn, true, &HeaderMap::new(), &app, "8").is_ok());
         assert_eq!(
             *written.borrow(),
-            ["frontend warn [main] tab: 1", "frontend warn [main] tab: 2"]
+            [
+                "frontend warn [main] tab: 1",
+                "frontend warn [main] tab: 2",
+                "frontend info [main] tab: 7",
+                "frontend warn [main] tab: 8"
+            ]
         );
     }
 }
