@@ -3,8 +3,9 @@
 ;
 ; Closing Termpaper: Tauri's CheckIfAppIsRunning (utils.nsh) ends the app through the Restart Manager,
 ; forcibly, without its saving anything. It is replaced here, for the installer and the uninstaller alike,
-; by Termpaper's own (src-tauri/src/installer.rs): only the processes whose program is inside $INSTDIR are
-; touched, never a termpaper.exe by its name, so copies run from other folders (dev and release builds) go on
+; by Termpaper's own (src-tauri/src/installer.rs): only the processes whose program is exactly
+; $INSTDIR\termpaper.exe are touched: not the uninstaller, which runs from there, and never a termpaper.exe
+; by its name, so copies run from other folders (dev and release builds) go on
 ; running. The app is asked to save its window sets and quit; what is left after a while is ended once the
 ; user agrees (at once in silent and passive mode). After an install in silent or passive mode Termpaper is
 ; started again as it was (`relaunch`); in the installer's own window its finish page's Run starts it, and

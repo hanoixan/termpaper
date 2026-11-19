@@ -2,14 +2,15 @@
 //! run by the NSIS installer and uninstaller (src-tauri/windows/hooks.nsh) and the MSI
 //! (src-tauri/windows/fragments.wxs). It never builds a Tauri app.
 //!
-//! Only the processes whose image is inside DIR, the install folder, and that run in this session are
-//! touched: never a Termpaper by its name, so the owner's other copies (a dev build, a release build from
-//! another folder, all named termpaper.exe) go on running.
+//! Only the processes of this session whose program is exactly DIR\termpaper.exe, Termpaper in the install
+//! folder (`is_app`), are touched: never a Termpaper by its name, so the owner's other copies (a dev build,
+//! a release build from another folder, all named termpaper.exe) go on running; and nothing else in the
+//! folder, such as its uninstaller, which runs from there (`_?=`) while an upgrade closes the app.
 //!
 //! - `list DIR`: exit 0 if none runs, 1 if some do.
-//! - `close DIR`: asks each Termpaper app among them to save and quit (`updates::listen`: a named event per
-//!   process, `event_name`), then waits for every one of them to end (its panes' OpenConsole.exe, a `-W`
-//!   waiter, go with it); exit 0 once all are gone, 1 if some still run after `CLOSE_WAIT`.
+//! - `close DIR`: asks each of them to save and quit (`updates::listen`: a named event per process,
+//!   `event_name`), then waits for them to end (their panes' OpenConsole.exe go with them); exit 0 once
+//!   all are gone, 1 if some still run after `CLOSE_WAIT`.
 //! - `kill DIR`: ends them outright (after a `close` that left some, once the user agreed or in silent mode).
 //! - `relaunch DIR`: starts again each app a `close` ended, as it was started (its profile, unfocused), from
 //!   the record it left (`Record`), and removes the records.
@@ -128,6 +129,16 @@ pub fn inside(dir: &Path, image: &Path) -> bool {
     }
 }
 
+/// Termpaper's own program in the install folder (tauri.conf.json `mainBinaryName`).
+pub const BINARY: &str = "termpaper.exe";
+
+/// Whether `image`, a process's program, is Termpaper's own program in folder `dir`: exactly
+/// `dir\termpaper.exe`, in any case. Nothing else in the folder is: its uninstaller (which runs from there
+/// while an upgrade closes the app), an installer downloaded into it, OpenConsole.exe (it ends with the app).
+pub fn is_app(dir: &Path, image: &Path) -> bool {
+    inside(dir, image) && comparable(image) == comparable(&dir.join(BINARY))
+}
+
 /// The named event an app listens on to save and quit for an update (`updates::listen`), by process id:
 /// the session's own namespace.
 pub fn event_name(pid: u32) -> String {
@@ -204,7 +215,7 @@ pub fn judge(text: &str, dir: &Path, now: u64) -> Found {
     let Ok(record) = serde_json::from_str::<Record>(text) else {
         return Found::Remove;
     };
-    if !inside(dir, &record.exe) {
+    if !is_app(dir, &record.exe) {
         return Found::Other;
     }
     let age = now.saturating_sub(record.at);
@@ -324,7 +335,7 @@ fn act(_action: Action, _dir: &Path) -> i32 {
 
 #[cfg(windows)]
 mod win {
-    use super::inside;
+    use super::is_app;
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
@@ -433,7 +444,7 @@ mod win {
                 }
                 if handle != 0 {
                     let handle = Owned(handle);
-                    if let Some(image) = image_of(handle.0).filter(|image| inside(dir, image)) {
+                    if let Some(image) = image_of(handle.0).filter(|image| is_app(dir, image)) {
                         found.push(Process { pid, image, handle });
                     }
                 }
@@ -592,6 +603,38 @@ mod tests {
             Path::new(r"Termpaper\termpaper.exe")
         ));
         assert!(!inside(dir, Path::new(r"termpaper.exe")));
+    }
+
+    #[test]
+    fn only_termpapers_own_program_in_the_folder_is_the_app() {
+        let dir = Path::new(r"C:\Users\Sean\AppData\Local\Termpaper Install Test");
+        let app = |p: &str| is_app(dir, Path::new(p));
+        assert!(app(
+            r"C:\Users\Sean\AppData\Local\Termpaper Install Test\termpaper.exe"
+        ));
+        assert!(app(
+            r"\\?\c:\users\sean\appdata\local\termpaper install test\TERMPAPER.EXE"
+        ));
+        // The uninstaller runs from the folder (`_?=`) while it closes the app: never the app.
+        assert!(!app(
+            r"C:\Users\Sean\AppData\Local\Termpaper Install Test\uninstall.exe"
+        ));
+        // Nor an installer downloaded into it (the updater's), the panes' ConPTY, a termpaper.exe below it.
+        assert!(!app(
+            r"C:\Users\Sean\AppData\Local\Termpaper Install Test\Termpaper_0.2.0_x64-setup.exe"
+        ));
+        assert!(!app(
+            r"C:\Users\Sean\AppData\Local\Termpaper Install Test\termpaper-setup.exe"
+        ));
+        assert!(!app(
+            r"C:\Users\Sean\AppData\Local\Termpaper Install Test\OpenConsole.exe"
+        ));
+        assert!(!app(
+            r"C:\Users\Sean\AppData\Local\Termpaper Install Test\sub\termpaper.exe"
+        ));
+        assert!(!app(
+            r"D:\Projects\GitHub\Termpaper\src-tauri\target\release\termpaper.exe"
+        ));
     }
 
     #[test]
