@@ -283,7 +283,16 @@ pub fn recycle_page(
     ));
     crate::dev_harness::page_going(&label);
     mark_recycling(&label);
-    end_page(&window).map(|()| true)
+    after_end(&label, end_page(&window)).map(|()| true)
+}
+
+/// What `end_page` answered for a recycle: when it failed, no end of the page comes, so its mark is
+/// taken back (a crash after it is a crash).
+fn after_end(label: &str, ended: Result<(), String>) -> Result<(), String> {
+    if ended.is_err() {
+        clear_recycling(label);
+    }
+    ended
 }
 
 /// Ends the window's page process as a crash would: WebView2's renderer crashed (CDP Page.crash),
@@ -394,6 +403,14 @@ pub fn recycling(label: &str) -> bool {
     marked(&mut all, label, Instant::now())
 }
 
+/// Takes back window `label`'s recycle mark: its page is back, or its end did not happen.
+fn clear_recycling(label: &str) {
+    RECYCLING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|(l, _)| l != label);
+}
+
 /// Whether `all` has a fresh mark for `label`, dropping stale ones.
 fn marked(all: &mut Vec<(String, Instant)>, label: &str, now: Instant) -> bool {
     all.retain(|(_, at)| now.saturating_duration_since(*at) < MARK_FOR);
@@ -442,11 +459,18 @@ fn footprint_mb(window: &tauri::WebviewWindow) -> Option<f64> {
 #[cfg(target_os = "linux")]
 static LOADED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// The window's page has loaded (window_ready). Linux: its web process is matched now, or at a later
-/// check (`match_pages`); WebKitGTK says no view's process, and each view has its own, started for its
-/// first load. macOS: a mark the recycle left is done with.
-#[cfg(target_os = "linux")]
+/// The window's page has loaded (window_ready): a recycle's mark is done with, so the reloaded page's
+/// own crash is logged as one. Linux: its web process is matched now, or at a later check
+/// (`match_pages`); WebKitGTK says no view's process, and each view has its own, started for its first
+/// load.
 pub fn page_ready(label: &str) {
+    clear_recycling(label);
+    #[cfg(target_os = "linux")]
+    match_ready(label);
+}
+
+#[cfg(target_os = "linux")]
+fn match_ready(label: &str) {
     with_window(label, |w| {
         w.pid = None;
         w.waiting = Some(LOADED.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
@@ -454,8 +478,6 @@ pub fn page_ready(label: &str) {
     });
     match_pages();
 }
-#[cfg(not(target_os = "linux"))]
-pub fn page_ready(_label: &str) {}
 
 /// Linux: matches the windows waiting for their web process with Termpaper's web processes no window
 /// has. When as many are free as wait, the process started first goes with the window made first
@@ -812,6 +834,34 @@ mod tests {
             )[0],
             ("main".to_string(), 7)
         );
+    }
+
+    #[test]
+    fn a_recycles_mark_goes_when_the_page_is_back_so_its_next_crash_is_one() {
+        let label = format!("mark-ready-{}", uuid::Uuid::new_v4());
+        mark_recycling(&label);
+        assert!(recycling(&label), "the recycle's end is the recycle's");
+        page_ready(&label);
+        assert!(!recycling(&label), "the reloaded page's crash is a crash");
+    }
+
+    #[test]
+    fn a_recycles_mark_goes_when_its_end_of_the_page_failed() {
+        let failed = format!("mark-failed-{}", uuid::Uuid::new_v4());
+        mark_recycling(&failed);
+        assert_eq!(
+            after_end(&failed, Err("no webview".into())),
+            Err("no webview".into())
+        );
+        assert!(
+            !recycling(&failed),
+            "no end came: a crash after it is a crash"
+        );
+        let ended = format!("mark-ended-{}", uuid::Uuid::new_v4());
+        mark_recycling(&ended);
+        assert_eq!(after_end(&ended, Ok(())), Ok(()));
+        assert!(recycling(&ended), "the end that comes is the recycle's");
+        page_ready(&ended);
     }
 
     #[test]
