@@ -123,6 +123,8 @@ describe('updates', () => {
     expect(hooks).toContain('!macroundef CheckIfAppIsRunning');
     expect(hooks).toContain('--installer close "$INSTDIR"');
     expect(hooks).not.toMatch(/KillProcess|taskkill|RmShutdown/);
+    // An uninstall leaves nothing for a later silent install to start again.
+    expect(hooks).toMatch(/!ifdef __UNINSTALL__\s+ExecWait '[^']*--installer forget "\$INSTDIR"'/);
     const english = readFileSync(resolve(__dirname, '../src-tauri/windows/English.nsh'), 'utf8');
     expect(english).toContain('LangString deleteAppData ${LANG_ENGLISH} "Also delete settings and window sets"');
     const cargo = readFileSync(resolve(__dirname, '../src-tauri/Cargo.toml'), 'utf8');

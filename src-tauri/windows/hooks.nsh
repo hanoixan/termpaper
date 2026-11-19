@@ -65,6 +65,12 @@
         ${EndIf}
       ${EndIf}
     ${EndIf}
+    ; An uninstall starts nothing again: what a close left for a start again goes (a silent install
+    ; within the hour would otherwise start the app it finds there). An upgrade's uninstall loses nothing
+    ; by it: the installer's finish page starts the app then.
+    !ifdef __UNINSTALL__
+      ExecWait '"$PLUGINSDIR\termpaper-installer.exe" --installer forget "$INSTDIR"'
+    !endif
     Delete "$PLUGINSDIR\termpaper-installer.exe"
   ${EndIf}
   !undef TPID
