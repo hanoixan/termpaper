@@ -428,27 +428,35 @@ export class InputRouter {
   private wheel(e: RoutedEvent): void {
     // The gesture this turn belongs to, and the canvas its first turn was over (none: text, another pane's).
     const gesture = wheelGesture(e as unknown as Event);
-    if (gesture.first) this.wheelOrigin = { id: gesture.id, record: e.shiftKey ? null : this.target(e, 'w')?.record ?? null };
+    if (gesture.first) {
+      const first = e.shiftKey ? null : this.target(e, 'w');
+      this.wheelOrigin = { id: gesture.id, record: first?.point ? first.record : null, last: first?.point ? { point: first.point, t: first.def.id, height: first.hit.height } : null };
+    }
     if (this.capture) {
       this.consume(e);
       this.send(this.capture.record, 'wheel', this.capturedPoint(e), e);
       return;
     }
     if (e.shiftKey) return;
-    const target = this.target(e, 'w');
+    const origin = this.wheelOrigin?.id === gesture.id ? this.wheelOrigin : null;
+    const over = this.target(e, 'w');
+    // A wheel gesture belongs to where it began (RFC 7.4), both ways: the last turns of a wheel spun over text go
+    // to no page the pointer comes over, and a page's own go on to it when the pointer drifts off it.
+    if (!origin?.record) return; // over a page or not, not a page's gesture: the terminal's, as text's
+    const target = over?.record === origin.record && over.point
+      ? { record: over.record, point: over.point, t: over.def.id, height: over.hit.height }
+      : origin.last ? { record: origin.record, ...origin.last } : null;
     if (!target) return;
-    // A wheel gesture is the page's only if it began over it: the last turns of a wheel spun over text are not.
-    if (this.wheelOrigin?.id !== gesture.id || this.wheelOrigin.record !== target.record) return;
+    if (over?.record === origin.record && over.point) origin.last = { point: over.point, t: over.def.id, height: over.hit.height };
     this.consume(e);
-    if (!target.point) return;
     if (this.mode(target.record, 'w') !== 'offer') {
-      this.send(target.record, 'wheel', target.point, e);
+      this.send(target.record, 'wheel', target.point, e, target.t);
       return;
     }
     // First focus (RFC 7.4): a turn the page leaves scrolls the terminal, as if the page were not there.
-    const lines = e.deltaMode === 1 ? e.deltaY ?? 0 : e.deltaMode === 2 ? (e.deltaY ?? 0) * this.terminal.rows : (e.deltaY ?? 0) / target.hit.height;
+    const lines = e.deltaMode === 1 ? e.deltaY ?? 0 : e.deltaMode === 2 ? (e.deltaY ?? 0) * this.terminal.rows : (e.deltaY ?? 0) / target.height;
     // Left, this turn scrolls the terminal by its own lines (turns coalesced for the page each hear the verdict).
-    this.offerEvent(target.record, 'wheel', target.point, e, target.def.id, (verdict) => {
+    this.offerEvent(target.record, 'wheel', target.point, e, target.t, (verdict) => {
       if (verdict.claimed || verdict.focus || verdict.route === 'd') return;
       this.scroll(lines);
     });
@@ -457,7 +465,12 @@ export class InputRouter {
   /** Lines of wheel turns pages left, not yet scrolled: their fractions add up. */
   private wheelRest = 0;
   /** The wheel gesture under way, and the canvas its first turn was over. */
-  private wheelOrigin: { id: number; record: CanvasRecord | null } | null = null;
+  private wheelOrigin: {
+    id: number;
+    record: CanvasRecord | null;
+    /** Where the gesture last was over its page: its turns made off the page reach it there. */
+    last: { point: [number, number]; t: number; height: number } | null;
+  } | null = null;
 
   private scroll(lines: number): void {
     // Past the bottom or the top nothing scrolls: the turn is dropped, not kept for later.

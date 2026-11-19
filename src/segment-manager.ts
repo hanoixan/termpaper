@@ -57,6 +57,8 @@ export class SegmentManager {
   private disposables: IDisposable[] = [];
   /** Lines of a wheel turned over content that left it (RFC 7.4) not yet scrolled: their fractions add up. */
   private wheelRest = 0;
+  /** Each live frame's shield's wheel handler: a gesture begun on it is forwarded to it from anywhere in the pane. */
+  private shieldWheels = new WeakMap<EventTarget, (e: WheelEvent) => void>();
   /** Content removed by the user or the terminal, not by removeIframe. */
   onRemoved?: (id: string, reason: RemovalReason) => void;
   onIframeFocused?: (id: string) => void;
@@ -95,6 +97,16 @@ export class SegmentManager {
     }));
 
     this.disposables.push(this.terminal.buffer.onBufferChange((buffer) => this.bufferChanged(buffer.type)));
+
+    // A wheel gesture begun on a page goes on to it when the pointer leaves it (RFC 7.4): its turns that land
+    // elsewhere in the pane are given to its shield. Before xterm's own, which would scroll by them.
+    const forward = (e: Event) => {
+      const origin = wheelGesture(e).origin;
+      const handler = origin && e.target !== origin ? this.shieldWheels.get(origin) : undefined;
+      if (handler && (origin as HTMLElement).isConnected) handler(e as WheelEvent);
+    };
+    this.root.addEventListener('wheel', forward, { capture: true, passive: false });
+    this.disposables.push({ dispose: () => this.root.removeEventListener('wheel', forward, { capture: true }) });
 
     const onMessage = (event: MessageEvent) => {
       const { type, name } = event.data ?? {};
@@ -592,15 +604,11 @@ export class SegmentManager {
     shield.addEventListener('pointerleave', moved('leave'));
     // The wheel: offered to a page with a wheel handler; one it leaves scrolls the terminal. Otherwise it goes
     // on to xterm, which scrolls, as before.
-    shield.addEventListener('wheel', (e) => {
+    const onWheel = (e: WheelEvent) => {
       if (mode('w', e) !== 'offer') return;
-      // Only a turn with the pointer over the page is the page's. The engine keeps a wheel's target for the rest of
-      // its scroll sequence: turns made after the pointer has left the page still come here, and are the terminal's.
-      const box = shield.getBoundingClientRect();
-      if (box.width > 0 && box.height > 0
-        && !(e.clientX >= box.left && e.clientX < box.right && e.clientY >= box.top && e.clientY < box.bottom)) return;
-      // A wheel gesture is the page's only if it began here: the last turns of a wheel spun over text (a
-      // free-spinning wheel goes on turning) are not offered to a page the pointer is then put on.
+      // A wheel gesture belongs to where it began (RFC 7.4), both ways: the last turns of a wheel spun over text
+      // (a free-spinning wheel goes on turning) are not offered to a page the pointer is then put on, and a
+      // gesture begun here is offered here to its end, wherever the pointer drifts (the pane forwards its turns).
       if (wheelGesture(e).origin !== shield) return;
       e.preventDefault();
       e.stopPropagation();
@@ -611,7 +619,9 @@ export class SegmentManager {
       input!.offer('w', event, (verdict) => {
         if (!verdict.claimed && !verdict.focus && verdict.route !== 'd') this.scrollWheel(dy, deltaMode);
       });
-    }, { passive: false });
+    };
+    shield.addEventListener('wheel', onWheel, { passive: false });
+    this.shieldWheels.set(shield, onWheel);
     // A file dropped on the content still reaches its page (appendix B.3, drop), without the keyboard.
     shield.addEventListener('dragover', (e) => e.preventDefault());
     shield.addEventListener('drop', (e) => {

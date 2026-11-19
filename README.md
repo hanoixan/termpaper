@@ -224,7 +224,7 @@ tp.run()
 | `available` | True once the terminal has answered the handshake (always true for output-only) |
 | `consent` | The pane's consent as last reported: `'y'` (allowed), `'p'` (the user hasn't chosen; content is held back) or `'n'` (denied). Read-only |
 | `wait_for_consent(timeout=None)` | Blocks while consent is `'p'`. Returns `'y'` once the scope has been reopened under it (replayed, `on_rebuild` functions run), `'n'` if denied, or the current value after `timeout` seconds. If the scope could not be reopened (the terminal stopped answering), `available` turns False and it returns `'p'` |
-| `content(i, html, rows=10, lifetime="f", *, focus="first", accepts=Input.ALL, input_filter=None)` | Shows content item `i` at the cursor and prints `rows` line feeds. When it ends (the program exits or is suspended, or `i` is shown again), `lifetime="f"` freezes it to a still and `"r"` removes it. `focus`, `accepts` and `input_filter`: its input (below) |
+| `content(i, html, rows=10, lifetime="f", *, focus="first", accepts=Input.ALL, input_filter=None, signal_keys=True)` | Shows content item `i` at the cursor and prints `rows` line feeds. When it ends (the program exits or is suspended, or `i` is shown again), `lifetime="f"` freezes it to a still and `"r"` removes it. `focus`, `accepts`, `input_filter` and `signal_keys`: its input (below) |
 | `input_filter(fn)` | The input filter for pages made from now on that name none (usable as a decorator). A page with a filter sends every event offered to it here first (RFC 7.4): `fn(ev)` runs on the reader thread and returns `Route.PAGE` (the default), `Route.CONSOLE` (a key typed to `on_input`, the wheel scrolls the pane) or `Route.DROP` |
 | `Input` | The kinds a page accepts: `Input.KEY`, `MOVE`, `BUTTON`, `WHEEL`, combined with `\|`; `Input.ALL` (the default) and `Input.NONE` |
 | `InputEvent` | An event a filter gets: `kind` (`key`, `move`, `button`, `wheel`), `type`, `key`, `code`, `typed`, `x`, `y`, `button`, `buttons`, `texture`, `dx`, `dy`, `mode` and the modifiers. In the filter, `ev.on_claimed(cb)` hears the page's answer on the reader thread, and `ev.take()` keeps it for `ev.claimed(timeout)` (from another thread) or `await asyncio.wrap_future(ev.future)`; a taken key is typed only by `ev.as_typed()`. An event not taken is the library's: a key the page leaves, or routed to the console, reaches `on_input` as typed, in order |
@@ -234,7 +234,7 @@ tp.run()
 | `resuming` | True while `on_rebuild` functions run after Ctrl+Z and `fg`: the old pages are gone, so draw at the cursor |
 | `metadata(*flags)` | Asks for sizes and consent (`wh`, `ww`, `r`, `c`, `cw`, `ch`, `dpr`, `cs`); None if the terminal doesn't answer |
 | `subscribe(callback, *flags)` / `unsubscribe(handle)` | The same values now and whenever they change |
-| `canvas(v, html, w=None, h=None, lifetime="f", *, focus="first", accepts=Input.ALL, input_filter=None)` | Defines canvas `v`: a hidden page drawing into a `w` by `h` pixel canvas; when it ends, `"f"` freezes it to its last frame and `"r"` removes it, erasing its cells. Its input, over its interactive cells, as `content`'s |
+| `canvas(v, html, w=None, h=None, lifetime="f", *, focus="first", accepts=Input.ALL, input_filter=None, signal_keys=True)` | Defines canvas `v`: a hidden page drawing into a `w` by `h` pixel canvas; when it ends, `"f"` freezes it to its last frame and `"r"` removes it, erasing its cells. Its input, over its interactive cells, as `content`'s |
 | `texture(t, v=None, *, x, y, w, h, rows, cols, ...)` | Defines or updates texture `t`, cut from canvas `v`; keys left out keep their values |
 | `release_canvas(v)` / `release_texture(t)` | Frees a canvas or texture id |
 | `pen(t, offset=None)` / `glyphs(t, first, count=None)` / `pen_end()` / `drawing(t, offset=None)` | Starts a draw run so printed characters show pieces of texture `t` (`glyphs`: code point `first + k` draws texture `t + k`); `pen_end` ends it, and `with tp.drawing(t):` does both |
@@ -248,6 +248,8 @@ tp.run()
 | `close()` | Ends the scope and restores the terminal (also run at exit; on POSIX, SIGTERM, SIGHUP and SIGQUIT give the terminal back too, then run the program's own handler or end it) |
 | `status()` | The scope key, short id, and hash-check progress, for diagnostics |
 | `Termpaper.decode_drop(data)` | The name and bytes of a dropped file |
+
+**Ctrl+C, Ctrl+Z and Ctrl+\\ (RFC 7.4).** A first-focus page that accepts keys is offered them like any key when its program asks (`sk`). While such a page is up, its client turns the system's handling of them off (POSIX: the tty's ISIG; Windows: the console's processed input) and raises one that no page keeps itself, so it still interrupts, stops or quits the program; the modes come back when no such page is left, at close and at exit. In Python this is the default (`signal_keys=True`): its reader thread reads keys all the time, so Ctrl+C still interrupts a busy program. In C (`clients/c/termpaper.h`) it is off by default and asked for with `.signal_keys = 1` in a page's options: the C client has no thread and reads keys only in `termpaper_poll` (`termpaper_run`), so a program that computes, blocks or sleeps would not see Ctrl+C until it next polls. By default a C program's Ctrl+C is its tty's, as in any terminal, and is never offered to its pages.
 
 ### Page Runtime
 

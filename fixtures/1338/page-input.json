@@ -1,28 +1,33 @@
 {
-  "comment": "Input to pages (RFC 7.4). pageKeys: the bodies both clients send for a page's options (only what differs from the defaults), and the config Termpaper reads from each (in a handshake scope). events: ie bodies and the event each client makes of it.",
+  "comment": "Input to pages (RFC 7.4). pageKeys: the bodies both clients send for a page's options (only what differs from the defaults), and the config Termpaper reads from each (in a handshake scope). signalKeys: whether the page is offered Ctrl+C, Ctrl+Z and Ctrl+\\ (false: sk=0, the system keeps them; Python's default is true, C's false: the tests name it). events: ie bodies and the event each client makes of it.",
   "pageKeys": [
     {
       "cmd": "c",
       "id": 1,
-      "options": {},
+      "options": {
+        "signalKeys": true
+      },
       "body": "c;k=1;i=1;h=1:PHA+",
       "config": {
         "focus": "f",
         "accepts": "kmbw",
-        "routed": false
+        "routed": false,
+        "signalKeys": true
       }
     },
     {
       "cmd": "c",
       "id": 2,
       "options": {
-        "focus": "modal"
+        "focus": "modal",
+        "signalKeys": true
       },
       "body": "c;k=1;i=2;h=1;fo=m:PHA+",
       "config": {
         "focus": "m",
         "accepts": "kmbw",
-        "routed": false
+        "routed": false,
+        "signalKeys": true
       }
     },
     {
@@ -30,13 +35,15 @@
       "id": 3,
       "options": {
         "accepts": "kb",
-        "filter": true
+        "filter": true,
+        "signalKeys": true
       },
       "body": "c;k=1;i=3;h=1;ac=kb;rf:PHA+",
       "config": {
         "focus": "f",
         "accepts": "kb",
-        "routed": true
+        "routed": true,
+        "signalKeys": true
       }
     },
     {
@@ -44,26 +51,30 @@
       "id": 4,
       "options": {
         "accepts": "wmbk",
-        "lifetime": "r"
+        "lifetime": "r",
+        "signalKeys": true
       },
       "body": "c;k=1;i=4;h=1;l=r:PHA+",
       "config": {
         "focus": "f",
         "accepts": "kmbw",
-        "routed": false
+        "routed": false,
+        "signalKeys": true
       }
     },
     {
       "cmd": "cv",
       "id": 5,
       "options": {
-        "accepts": ""
+        "accepts": "",
+        "signalKeys": true
       },
       "body": "cv;k=1;v=5;w=8;h=8;ac=0:PHA+",
       "config": {
         "focus": "f",
         "accepts": "",
-        "routed": false
+        "routed": false,
+        "signalKeys": true
       }
     },
     {
@@ -73,13 +84,60 @@
         "focus": "modal",
         "accepts": "mb",
         "filter": true,
-        "lifetime": "r"
+        "lifetime": "r",
+        "signalKeys": true
       },
       "body": "cv;k=1;v=6;w=8;h=8;l=r;fo=m;ac=mb;rf:PHA+",
       "config": {
         "focus": "m",
         "accepts": "mb",
-        "routed": true
+        "routed": true,
+        "signalKeys": true
+      }
+    },
+    {
+      "cmd": "c",
+      "id": 7,
+      "options": {
+        "signalKeys": false
+      },
+      "body": "c;k=1;i=7;h=1;sk=0:PHA+",
+      "config": {
+        "focus": "f",
+        "accepts": "kmbw",
+        "routed": false,
+        "signalKeys": false
+      }
+    },
+    {
+      "cmd": "cv",
+      "id": 8,
+      "options": {
+        "signalKeys": false,
+        "accepts": "kb",
+        "filter": true
+      },
+      "body": "cv;k=1;v=8;w=8;h=8;ac=kb;rf;sk=0:PHA+",
+      "config": {
+        "focus": "f",
+        "accepts": "kb",
+        "routed": true,
+        "signalKeys": false
+      }
+    },
+    {
+      "cmd": "c",
+      "id": 9,
+      "options": {
+        "signalKeys": false,
+        "focus": "modal"
+      },
+      "body": "c;k=1;i=9;h=1;fo=m:PHA+",
+      "config": {
+        "focus": "m",
+        "accepts": "kmbw",
+        "routed": false,
+        "signalKeys": true
       }
     }
   ],

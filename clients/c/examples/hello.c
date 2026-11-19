@@ -32,8 +32,11 @@ int main(void) {
     }
     termpaper_on(tp, 0, "click", on_click, NULL);
     {
-        /* The pointer and keys: the page is never offered the wheel. Unnamed options keep their defaults. */
-        termpaper_page_options_t o = { .lifetime = "r", .accepts = TERMPAPER_INPUT_KEY | TERMPAPER_INPUT_MOVE | TERMPAPER_INPUT_BUTTON };
+        /* The pointer and keys: the page is never offered the wheel. It is offered Ctrl+C too (.signal_keys):
+           this program only waits in termpaper_run, which reads keys, so the one the page leaves still ends
+           it at once. Unnamed options keep their defaults. */
+        termpaper_page_options_t o = { .lifetime = "r", .accepts = TERMPAPER_INPUT_KEY | TERMPAPER_INPUT_MOVE | TERMPAPER_INPUT_BUTTON,
+                                       .signal_keys = 1 };
         termpaper_content_with(tp, 0, HTML, 4, &o);
     }
     termpaper_run(tp);   /* Ctrl+C to quit */

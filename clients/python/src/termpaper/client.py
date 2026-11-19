@@ -81,6 +81,14 @@ BEAT_ANSWER_WAIT_S = 2.0
 CLOSE_QUIET_S = 0.15
 CLOSE_DRAIN_S = 0.6
 
+
+def _console_ctrl_c() -> bool:
+    """Windows: a CTRL_C_EVENT to every process on this console, as a Ctrl+C typed there sends (a generated event
+    reaches them whatever the console's input mode). True if sent."""
+    import ctypes
+    return bool(ctypes.WinDLL("kernel32").GenerateConsoleCtrlEvent(0, 0))
+
+
 class Termpaper:
     """A program's connection to the terminal.
 
@@ -134,6 +142,7 @@ class Termpaper:
         # here (_update_signals), so a page may keep Ctrl+C; one it leaves the client raises itself (_raise_key).
         self._key_pages: set[tuple[str, int]] = set()
         self._signals_off = False
+        self._held_signals: list[str] | None = None  # close() holds the signal keys it settles (F3)
         self._foreign_cb: Callable[[str], None] | None = None  # on_foreign
         self._parts = PartAssembler()  # input messages in parts (RFC 3.6); read on the reader thread
         self._rebuild_lock = threading.Lock()
@@ -193,15 +202,20 @@ class Termpaper:
     # ---- public API ---------------------------------------------------------
 
     def content(self, i: int, html: str, rows: int = 10, lifetime: str = "f", *, focus: str = "first",
-                accepts: Input = Input.ALL, input_filter: Callable[[InputEvent], Route | None] | None = None) -> None:
+                accepts: Input = Input.ALL, input_filter: Callable[[InputEvent], Route | None] | None = None,
+                signal_keys: bool = True) -> None:
         """Show `html` in `rows` rows at the cursor (line feed mode). Send it at column 1.
         lifetime: what happens when it ends (the program exits, is suspended, or replaces it):
         "f" freezes it to a still; "r" removes it, and its blank rows go at the next prompt.
         focus: "first" (the page is offered the input over it, no click needed) or "modal" (a click gives it
         the keyboard, Escape takes it back). accepts: the kinds of input it is offered (RFC 7.4).
-        input_filter: routes each event offered to the page (see input_filter()); default the scope's."""
+        input_filter: routes each event offered to the page (see input_filter()); default the scope's.
+        signal_keys: a first-focus page that accepts keys is offered Ctrl+C, Ctrl+Z and Ctrl+\\ like any key, and
+        while it is up the system's handling of them is off; the client's reader raises one no page keeps, so
+        they still interrupt a busy program (RFC 7.4). False (sk=0): they are never offered to the page, and the
+        system keeps them."""
         keys: Keys = [("i", str(i)), ("h", str(rows)), *_lifetime_keys(lifetime),
-                      *self._page_input(("i", i), focus, accepts, input_filter)]
+                      *self._page_input(("i", i), focus, accepts, input_filter, signal_keys)]
         self._message("c", keys, html.encode("utf-8"), cache=f"c:{i}", rows=rows)
 
     def input_filter(self, fn: Callable[[InputEvent], Route | None] | None):
@@ -215,16 +229,18 @@ class Termpaper:
         return fn
 
     def _page_input(self, page: tuple[str, int], focus: str, accepts: Input,
-                    fn: Callable[[InputEvent], Route | None] | None) -> Keys:
-        """A page's fo, ac and rf, and its filter kept for the events to come."""
+                    fn: Callable[[InputEvent], Route | None] | None, signal_keys: bool = True) -> Keys:
+        """A page's fo, ac, rf and sk, and its filter kept for the events to come."""
         fn = fn if fn is not None else self._scope_filter
         routed = fn is not None and self.interactive
-        keys = input_keys(focus, accepts, routed)
+        takes_keys = focus == "first" and isinstance(accepts, Input) and Input.KEY in accepts and self.interactive
+        signals = bool(signal_keys) and takes_keys
+        keys = input_keys(focus, accepts, routed, takes_keys and not signal_keys)
         if routed:
             self._filters[page] = fn
         else:
             self._filters.pop(page, None)
-        if focus == "first" and Input.KEY in accepts and self.interactive:
+        if signals:
             self._key_pages.add(page)
         else:
             self._key_pages.discard(page)
@@ -242,12 +258,21 @@ class Termpaper:
 
     def _raise_key(self, ch: str) -> bool:
         """A signal key no page kept: what the system would have done with it, done here. POSIX: SIGINT (Ctrl+C),
-        SIGTSTP (Ctrl+Z) or SIGQUIT (Ctrl+\\) to the process group, as the tty sends it. Windows: SIGINT for Ctrl+C
-        (Python's KeyboardInterrupt and the program's own handler work as ever); Ctrl+Z and Ctrl+\\ are no
+        SIGTSTP (Ctrl+Z) or SIGQUIT (Ctrl+\\) to the process group, as the tty sends it. Windows: a CTRL_C_EVENT to the
+        console's processes for Ctrl+C (Python's KeyboardInterrupt and the program's own handler work as ever,
+        and its console children are interrupted with it, as by a Ctrl+C there); Ctrl+Z and Ctrl+\\ are no
         signals there, and are typed. True if raised."""
         if sys.platform == "win32":
             if ch != "\x03":
                 return False
+            # A CTRL_C_EVENT to every process on the console, as a Ctrl+C there would send (the C client's too):
+            # a child the program waits on (os.system's) is interrupted with it, and Python's own handler makes
+            # it SIGINT here. Only if the console will not, SIGINT in this process.
+            try:
+                if _console_ctrl_c():
+                    return True
+            except (AttributeError, OSError):
+                pass
             signal.raise_signal(signal.SIGINT)
             return True
         sig = {"\x03": signal.SIGINT, "\x1a": getattr(signal, "SIGTSTP", None), "\x1c": getattr(signal, "SIGQUIT", None)}.get(ch)
@@ -323,11 +348,11 @@ class Termpaper:
 
     def canvas(self, v: int, html: str, w: int | None = None, h: int | None = None, lifetime: str = "f", *,
                focus: str = "first", accepts: Input = Input.ALL,
-               input_filter: Callable[[InputEvent], Route | None] | None = None) -> None:
+               input_filter: Callable[[InputEvent], Route | None] | None = None, signal_keys: bool = True) -> None:
         """Define canvas v: an HTML page drawing into a w × h canvas (both needed for a new id),
         or give an existing canvas a new page. Replayed on a rebuild. lifetime: "f" freezes it to
-        its last frame when it ends; "r" removes it, erasing its cells. focus, accepts and input_filter:
-        as for content(), over the canvas's interactive cells (RFC 7.4)."""
+        its last frame when it ends; "r" removes it, erasing its cells. focus, accepts, input_filter and
+        signal_keys: as for content(), over the canvas's interactive cells (RFC 7.4)."""
         end = _lifetime_keys(lifetime)
         keys: Keys = [("v", str(v))]
         if w is not None:
@@ -335,7 +360,7 @@ class Termpaper:
         if h is not None:
             keys.append(("h", str(h)))
         keys += end
-        keys += self._page_input(("v", v), focus, accepts, input_filter)
+        keys += self._page_input(("v", v), focus, accepts, input_filter, signal_keys)
         self._message("cv", keys, html.encode("utf-8"), cache=f"cv:{v}")
 
     def texture(self, t: int, v: int | None = None, *, x=None, y=None, w=None, h=None, rows=None, cols=None,
@@ -543,9 +568,18 @@ class Termpaper:
         if join is not None:
             join()  # out of its read before the program exits
         # The reader is gone: the events still waiting are settled here (their keys typed), on this thread alone.
-        self._settle_inputs()
-        self._settle_orphans()
+        # A signal key among them is held, not raised here: raised on this thread, its KeyboardInterrupt would
+        # cut close() short, losing the keys after it and the exit handlers' give-back (final review F3).
+        self._held_signals = []
+        try:
+            self._settle_inputs()
+            self._settle_orphans()
+        finally:
+            held, self._held_signals = self._held_signals, None
         self._give_back_exit_signals()  # after the stop: until then a kill still gives the terminal back
+        # Then the first one held does what it would have done: everything is given back by now.
+        if held:
+            self._raise_key(held[0])
 
     @staticmethod
     def decode_drop(data: dict) -> tuple[str, bytes]:
@@ -1234,8 +1268,12 @@ class Termpaper:
                 if not key._taken and getattr(key, "_typed", False):
                     # A signal key left by the page, or routed to the console, does what the system would have
                     # done (RFC 7.4): raised here, not typed.
-                    if key.typed in SIGNAL_KEYS and self._raise_key(key.typed):
-                        continue
+                    if key.typed in SIGNAL_KEYS:
+                        if self._held_signals is not None:
+                            self._held_signals.append(key.typed)
+                            continue
+                        if self._raise_key(key.typed):
+                            continue
                     self._type_text(key.typed)
 
     def _settle_inputs(self) -> None:

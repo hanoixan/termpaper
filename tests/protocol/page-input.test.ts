@@ -82,7 +82,7 @@ const ROUTED = parseInputConfig(keys('c;rf'), true);
 
 describe('the input keys on c and cv (RFC 7.4)', () => {
   it('are first focus and every kind by default, for a page made without them too', () => {
-    expect(FIRST).toEqual({ focus: 'f', accepts: new Set(['k', 'm', 'b', 'w']), routed: false });
+    expect(FIRST).toEqual({ focus: 'f', accepts: new Set(['k', 'm', 'b', 'w']), routed: false, signalKeys: true });
   });
 
   it('read fo, ac (unknown letters ignored, so ac=0 is none) and rf', () => {
@@ -115,7 +115,7 @@ describe('the shared page-input vectors (fixtures/1338/page-input.json)', () => 
   it('read as the clients mean them', () => {
     for (const v of vectors.pageKeys) {
       const config = parseInputConfig(parseBody(v.body)!.keys, true);
-      expect({ focus: config.focus, accepts: [...config.accepts].sort().join(''), routed: config.routed }, v.body)
+      expect({ focus: config.focus, accepts: [...config.accepts].sort().join(''), routed: config.routed, signalKeys: config.signalKeys }, v.body)
         .toEqual({ ...v.config, accepts: [...v.config.accepts].sort().join('') });
     }
   });
@@ -479,9 +479,9 @@ describe('PageInput: re-review (N1, N5) and Ctrl+C', () => {
     expect(t.input.mode(p, 'k')).toBe('terminal');
   });
 
-  it('offers Ctrl+C like any key: claimed, kept; left on the direct path, written; left on the routed path, the program\'s', () => {
+  it('offers Ctrl+C like any key to a page that asked for the signal keys (sk): claimed, kept; left on the direct path, written; left on the routed path, the program\'s', () => {
     const t = setup();
-    const direct = page(scopeOf('3'), FIRST);
+    const direct = page(scopeOf('3'), parseInputConfig(keys('c;sk'), true));
     direct.set({ key: true });
     t.input.add(direct);
     const ctrlC = { ...KEY, key: 'c', ctrl: true };
@@ -491,7 +491,7 @@ describe('PageInput: re-review (N1, N5) and Ctrl+C', () => {
     t.input.answer(direct, { n: 2, claimed: false });
     expect(t.typed).toEqual(['\x03']);
     t.input.remove(direct);
-    const routed = page(scopeOf('4'), ROUTED);
+    const routed = page(scopeOf('4'), parseInputConfig(keys('c;rf;sk'), true));
     routed.set({ key: true });
     t.input.add(routed);
     t.input.typed('\x03', ctrlC);
@@ -511,5 +511,25 @@ describe('PageInput: Ctrl+C with the key page scrolled off the screen (owner ret
     expect(t.wire()).toEqual([]);
     expect(blue.posted).toEqual([]);
     expect(t.typed).toEqual(['\x03']);
+  });
+});
+
+describe('PageInput: the signal keys with sk=0 (final review F1: the C client\'s default)', () => {
+  it('offers Ctrl+C, Ctrl+Z and Ctrl+\\ to no page whose program keeps them for the system: typed, for the tty', () => {
+    const t = setup();
+    const direct = page(scopeOf('3'), parseInputConfig(keys('c;sk=0'), true));
+    direct.set({ key: true });
+    t.input.add(direct);
+    for (const [data, key] of [['\x03', 'c'], ['\x1a', 'z'], ['\x1c', '\\']] as const) t.input.typed(data, { ...KEY, key, ctrl: true });
+    t.input.typed('x', KEY);
+    expect(direct.posted.map((m) => (m as { name: string }).name)).toEqual(['_offer']); // x alone
+    expect(t.typed).toEqual(['\x03', '\x1a', '\x1c']);
+    t.input.remove(direct);
+    const routed = page(scopeOf('4'), parseInputConfig(keys('c;rf;sk=0'), true));
+    routed.set({ key: true });
+    t.input.add(routed);
+    t.input.typed('\x03', { ...KEY, key: 'c', ctrl: true });
+    expect(t.wire()).toEqual([]); // not sent to the program to route: the tty's
+    expect(t.typed[t.typed.length - 1]).toBe('\x03');
   });
 });

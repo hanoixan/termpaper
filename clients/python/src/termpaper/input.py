@@ -60,8 +60,9 @@ _LETTERS = ((Input.KEY, "k"), (Input.MOVE, "m"), (Input.BUTTON, "b"), (Input.WHE
 FOCUS_MODES = ("first", "modal")
 
 
-def input_keys(focus: str, accepts: Input, routed: bool) -> list[tuple[str, "str | bool"]]:
-    """fo, ac and rf for a c or cv: only what differs from the defaults (first focus, every kind, no filter)."""
+def input_keys(focus: str, accepts: Input, routed: bool, keep_signals: bool = False) -> list[tuple[str, "str | bool"]]:
+    """fo, ac, rf and sk for a c or cv: only what differs from the defaults (first focus, every kind, no filter,
+    the signal keys offered). keep_signals: sk=0, the system keeps Ctrl+C, Ctrl+Z and Ctrl+\\."""
     if focus not in FOCUS_MODES:
         raise ValueError(f"focus must be 'first' or 'modal', not {focus!r}")
     if not isinstance(accepts, Input):
@@ -73,6 +74,8 @@ def input_keys(focus: str, accepts: Input, routed: bool) -> list[tuple[str, "str
         keys.append(("ac", "".join(letter for flag, letter in _LETTERS if flag in accepts) or "0"))
     if routed:
         keys.append(("rf", True))
+    if keep_signals:
+        keys.append(("sk", "0"))
     return keys
 
 

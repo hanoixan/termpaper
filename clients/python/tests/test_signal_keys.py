@@ -34,6 +34,11 @@ def signals():
     import termios
     return "on" if termios.tcgetattr(0)[3] & termios.ISIG else "off"
 
+if sys.platform == "win32":
+    # Ctrl+C heard, as in a console started by hand: a test runner may have left it ignored, which children inherit.
+    import ctypes
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
+
 # Registered first, so it runs last: after the client's own close() at exit.
 atexit.register(lambda: note("at exit " + signals()))
 from termpaper import Termpaper

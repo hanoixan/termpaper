@@ -177,11 +177,11 @@ lines.append("};")
 # page-input.json: a page's options and the body the client sends; ie bodies and the events they make.
 page_input = load("page-input")
 BITS = {"k": 1, "m": 2, "b": 4, "w": 8}
-lines.append("static const struct { const char *cmd; int id; int modal; unsigned accepts; int filter; const char *lifetime; const char *body; } PAGE_KEYS[] = {")
+lines.append("static const struct { const char *cmd; int id; int modal; unsigned accepts; int filter; const char *lifetime; int signal_keys; const char *body; } PAGE_KEYS[] = {")
 for v in page_input["pageKeys"]:
     o = v["options"]
     accepts = 0 if "accepts" not in o else (sum(BITS[ch] for ch in o["accepts"]) or 16)
-    lines.append(f"    {{ {c(v['cmd'])}, {v['id']}, {1 if o.get('focus') == 'modal' else 0}, {accepts}, {1 if o.get('filter') else 0}, {c(o.get('lifetime'))}, {c(v['body'])} }},")
+    lines.append(f"    {{ {c(v['cmd'])}, {v['id']}, {1 if o.get('focus') == 'modal' else 0}, {accepts}, {1 if o.get('filter') else 0}, {c(o.get('lifetime'))}, {1 if o.get('signalKeys') else 0}, {c(v['body'])} }},")
 lines.append("};")
 KINDS = {"key": 1, "move": 2, "button": 4, "wheel": 8}
 lines.append("static const struct { const char *body; unsigned seq, item; int canvas, kind; const char *type, *key, *code, *typed; "

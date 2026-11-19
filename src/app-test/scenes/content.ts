@@ -365,10 +365,16 @@ export async function focusByHand(ctx: Ctx): Promise<SceneResult> {
   let before = await count(/^heard wheel down/gm);
   await w.input.wheel(first, 120);
   await c.step('a turn over the blue page reaches it', () => until(async () => (await count(/^heard wheel down/gm)) > before || null, 'heard wheel down', 5000, 50));
+  // The same gesture going on with the pointer off the page is still the page's (final review F4) ...
+  before = await count(/^heard wheel down/gm);
+  await w.input.wheel(outside(), 120);
+  await c.step('the gesture begun on the blue page stays its own off it', () => until(async () => (await count(/^heard wheel down/gm)) > before || null, 'heard wheel down', 5000, 50));
+  // ... and a new one, after a pause, begun off it, is not.
+  await sleep(700);
   before = await count(/^heard wheel down/gm);
   for (let i = 0; i < 4; i++) await w.input.wheel(outside(), 120);
   await sleep(700);
-  c.ok(await count(/^heard wheel down/gm) === before, `turns outside the blue page, just after one over it, reached it: ${(await count(/^heard wheel down/gm)) - before}`);
+  c.ok(await count(/^heard wheel down/gm) === before, `turns begun outside the blue page reached it: ${(await count(/^heard wheel down/gm)) - before}`);
   before = await count(/^heard wheel down/gm);
   await w.input.moveTo(centre(first.getBoundingClientRect()), false);
   await sleep(1000);

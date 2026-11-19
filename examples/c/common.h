@@ -618,6 +618,11 @@ static inline int ex_kind_in(const char *kind, const char *kinds) {
     return 0;
 }
 
+/* The examples' pages are offered Ctrl+C, Ctrl+Z and Ctrl+\ like any key, as the Python examples' are (RFC 7.4,
+   .signal_keys): every example waits in ex_wait, which polls every 10 ms, so one no page keeps still ends it at
+   once. */
+static const termpaper_page_options_t EX_SIGNAL_KEYS = { .signal_keys = 1 };
+
 /* The next item whose kind is in `kinds` (items of other kinds are dropped): 1; 0 after `timeout` seconds
    (< 0: no timeout); -1 on Ctrl+C. termpaper_poll is what reads keys and events, and rebuilds. */
 static inline int ex_wait(termpaper_t *tp, const char *kinds, double timeout, ex_item *out) {

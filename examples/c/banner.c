@@ -402,7 +402,7 @@ int main(int argc, char **argv) {
             if (!(html = ex_page(PAGE_BANNER, config))) {
                 code = 1;  /* nothing drawn yet: the scope ends, and "out of memory" follows it */
             } else {
-                termpaper_canvas(tp, 1, html, 64 * u, 6 * height * v);
+                termpaper_canvas_with(tp, 1, html, 64 * u, 6 * height * v, &EX_SIGNAL_KEYS);
                 free(html);
                 ex_write("\r");
                 for (; done < n_lines && !ex_interrupted(); done++) {

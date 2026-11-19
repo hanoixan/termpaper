@@ -20,16 +20,25 @@ const KINDS: readonly InputKind[] = ['k', 'm', 'b', 'w'];
 
 const isKind = (c: string): c is InputKind => (KINDS as readonly string[]).includes(c);
 
+/** The terminal's signal keys as typed: Ctrl+C, Ctrl+Z, Ctrl+\. */
+const SIGNAL_KEYS: ReadonlySet<string> = new Set(['\x03', '\x1a', '\x1c']);
+
 /** What the program declared for a page (`fo`, `ac`, `rf` on `c` and `cv`). */
 export interface InputConfig {
   readonly focus: 'f' | 'm';
   readonly accepts: ReadonlySet<InputKind>;
   /** `rf`: offered events go to the program first, which routes each one. */
   readonly routed: boolean;
+  /**
+   * Whether the page is offered Ctrl+C, Ctrl+Z and Ctrl+\\ like any key (its program then has the system's
+   * handling of them off and raises one no page keeps). `sk=0`: never; they go to the program as typed, and its
+   * tty makes them signals, as in any terminal (the C client's default: it reads keys only when it polls).
+   */
+  readonly signalKeys: boolean;
 }
 
 /** A page of an output-only scope: modal focus, as every page had before first focus. */
-export const MODAL: InputConfig = Object.freeze({ focus: 'm', accepts: new Set(KINDS), routed: false });
+export const MODAL: InputConfig = Object.freeze({ focus: 'm', accepts: new Set(KINDS), routed: false, signalKeys: true });
 
 /**
  * A page's input keys. `fo=m` is modal and anything else first focus; `ac` lists the kinds it accepts (unknown
@@ -43,6 +52,7 @@ export function parseInputConfig(keys: ReadonlyMap<string, KeyValue>, handshake:
     focus: keys.get('fo') === 'm' ? 'm' : 'f',
     accepts: new Set(typeof ac === 'string' ? [...ac].filter(isKind) : KINDS),
     routed: keys.get('rf') === true,
+    signalKeys: keys.get('sk') !== '0',
   };
 }
 
@@ -319,7 +329,9 @@ export class PageInput implements Handler {
    * else is typed, in order behind any key still offered (RFC 7.4: keys are settled in order, per pane).
    */
   typed(data: string, key: KeyInfo | null): void {
-    const page = key && !this.disposed ? this.keyPage() : null;
+    const found = key && !this.disposed ? this.keyPage() : null;
+    // The signal keys go to no page whose program keeps them for the system (sk=0): they are its tty's.
+    const page = found && (found.config().signalKeys || !SIGNAL_KEYS.has(data)) ? found : null;
     if (!page || !key) {
       this.typedQueue.push({ data, settled: true, write: true });
       this.flushTyped();

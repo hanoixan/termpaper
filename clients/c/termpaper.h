@@ -34,6 +34,13 @@
  * termpaper_poll(), and keeps stdin in raw mode even when no scope opens, so a program's plain text fallback
  * still reads keys. Escape sequences (arrow keys: ESC [ A) arrive byte by byte.
  *
+ * Ctrl+C, Ctrl+Z and Ctrl+\ (RFC 7.4): by default the system keeps them, and they interrupt, stop or quit the
+ * program as in any terminal, even while it computes or blocks; the terminal does not offer them to its pages.
+ * A page made with .signal_keys = 1 is offered them like any key, and while one is up the client turns the
+ * system's handling off (POSIX: ISIG; Windows: processed input) and raises a signal key no page keeps
+ * itself. The client has no thread: it reads keys only in termpaper_poll (termpaper_run), so only a program
+ * that polls often should ask for them, or Ctrl+C waits until it next polls.
+ *
  * Raw mode (an interactive scope, or termpaper_on_input) ends at termpaper_close. A program that ends
  * without it still gets its terminal back as it was: at exit() (atexit); on POSIX, on SIGINT, SIGTERM,
  * SIGQUIT and SIGHUP, which the first client opened takes over while open and chains to the program's
@@ -166,13 +173,22 @@ typedef struct {
 typedef termpaper_route_t (*termpaper_input_filter_cb)(termpaper_t *tp, const termpaper_input_t *ev, void *ctx);
 typedef void (*termpaper_claimed_cb)(termpaper_t *tp, const termpaper_input_t *ev, int claimed, void *ctx);
 
-/** A page's options; a zeroed struct is the default (freeze, first focus, all kinds, the scope's filter). */
+/** A page's options; a zeroed struct is the default (freeze, first focus, all kinds, the scope's filter, and
+ *  Ctrl+C, Ctrl+Z and Ctrl+\ left to the system). */
 typedef struct {
     const char *lifetime;                /* "f" or NULL, "r" */
     int focus;                           /* TERMPAPER_FOCUS_FIRST (0) or TERMPAPER_FOCUS_MODAL */
     unsigned accepts;                    /* TERMPAPER_INPUT_ bits; 0: all */
     termpaper_input_filter_cb filter;    /* NULL: the scope's (termpaper_set_input_filter), if any */
     void *filter_ctx;
+    /* 1: the page is offered Ctrl+C, Ctrl+Z and Ctrl+\ like any key (RFC 7.4), and while it is up the
+       system's handling of them is off (POSIX: ISIG; Windows: processed input): one no page keeps the client
+       raises, when termpaper_poll reads it. Only for a program that polls often: it has no thread reading
+       keys, so while it computes, blocks or sleeps Ctrl+C would wait, and a hung program could not be
+       interrupted. 0 (the default; sk=0 on the wire): the terminal never offers them to the page, and the
+       system keeps them: they interrupt the program as before. Ignored for a modal page or one that does not
+       accept keys. */
+    int signal_keys;
 } termpaper_page_options_t;
 
 /** termpaper_content with options (`o` NULL: the defaults). -1 for a bad lifetime, focus or accepts. */
@@ -730,7 +746,7 @@ static int tp__json_member(const char *json, const char *name, const char **star
 /* ---- the client ---------------------------------------------------------- */
 
 typedef struct { unsigned item; char kind; char name[64]; termpaper_event_cb cb; void *ctx; } tp__listener;
-/* A first-focus page that takes keys (RFC 7.4), by its kind and id. */
+/* A first-focus page that takes the signal keys (RFC 7.4, signal_keys), by its kind and id. */
 typedef struct { char kind; unsigned id; } tp__key_page;
 /* A page's input filter (RFC 7.4), by its kind ('i' content, 'v' canvas) and id. */
 typedef struct { char kind; unsigned id; termpaper_input_filter_cb cb; void *ctx; } tp__filter;
@@ -806,9 +822,9 @@ struct termpaper {
     size_t n_inputs, cap_inputs, n_tickets, cap_tickets;
     struct termpaper_ticket *in_filter;
     int in_callback;               /* inside the filter or an on_claimed callback: no waiting there */
-    /* First-focus pages that take keys, by kind and id: while there are any (and a scope), the terminal's signal
-       keys are bytes here (signals_off: POSIX ISIG, Windows processed input off), raised by the client when no
-       page keeps them (RFC 7.4). */
+    /* First-focus pages that take the signal keys (signal_keys), by kind and id: while there are any (and a
+       scope), the terminal's signal keys are bytes here (signals_off: POSIX ISIG, Windows processed input off),
+       raised by the client when no page keeps them (RFC 7.4). */
     tp__key_page *key_pages;
     size_t n_key_pages, cap_key_pages;
     int signals_off;
@@ -1874,7 +1890,7 @@ static void tp__filter_set(termpaper_t *tp, char kind, unsigned id, termpaper_in
     f->ctx = ctx;
 }
 
-/* fo, ac and rf (RFC 7.4), only where they differ from the defaults; -1 for a bad focus or accepts. */
+/* fo, ac, rf and sk (RFC 7.4), only where they differ from the defaults; -1 for a bad focus or accepts. */
 static int tp__input_keys(termpaper_t *tp, char kind, unsigned id, const termpaper_page_options_t *o, char *out, size_t cap) {
     static const char letters[] = "kmbw";
     termpaper_input_filter_cb filter = o && o->filter ? o->filter : tp->scope_filter;
@@ -1882,6 +1898,7 @@ static int tp__input_keys(termpaper_t *tp, char kind, unsigned id, const termpap
     unsigned accepts = o ? o->accepts : 0;
     int focus = o ? o->focus : TERMPAPER_FOCUS_FIRST;
     int routed = filter && tp->interactive;
+    int takes_keys, signals;
     size_t len = 0;
     out[0] = '\0';
     if ((focus != TERMPAPER_FOCUS_FIRST && focus != TERMPAPER_FOCUS_MODAL) || (accepts > TERMPAPER_INPUT_ALL && accepts != TERMPAPER_INPUT_NONE)) return -1;
@@ -1892,10 +1909,14 @@ static int tp__input_keys(termpaper_t *tp, char kind, unsigned id, const termpap
         len += (size_t)snprintf(out + len, cap - len, ";ac=");
         for (int b = 0; b < 4; b++) if (accepts & (1u << b)) len += (size_t)snprintf(out + len, cap - len, "%c", letters[b]);
     }
-    if (routed) snprintf(out + len, cap - len, ";rf");
+    takes_keys = focus == TERMPAPER_FOCUS_FIRST && tp->interactive
+                 && (accepts == 0 || (accepts != TERMPAPER_INPUT_NONE && (accepts & TERMPAPER_INPUT_KEY)));
+    signals = takes_keys && o && o->signal_keys;
+    if (routed) len += (size_t)snprintf(out + len, cap - len, ";rf");
+    if (takes_keys && !signals) snprintf(out + len, cap - len, ";sk=0");  /* the system keeps them */
     tp__filter_set(tp, kind, id, routed ? filter : NULL, ctx);
-    tp__key_page_set(tp, kind, id, focus == TERMPAPER_FOCUS_FIRST && tp->interactive
-                     && (accepts == 0 || (accepts != TERMPAPER_INPUT_NONE && (accepts & TERMPAPER_INPUT_KEY))));
+    /* The system's Ctrl+C is off only for a page that asked for the signal keys (signal_keys). */
+    tp__key_page_set(tp, kind, id, signals);
     tp__update_signals(tp);
     return 0;
 }

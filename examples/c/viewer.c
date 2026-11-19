@@ -162,7 +162,7 @@ static char *show_text(termpaper_t *tp, const ex_meta *m, const char *name, cons
     free(image);
     if (!html) return ex_out_of_memory();
     ex_write("\r");
-    termpaper_content(tp, 0, html, rows, NULL);
+    termpaper_content_with(tp, 0, html, rows, &EX_SIGNAL_KEYS);
     info(name, known, w, h, "text");
     free(html);
     return NULL;
@@ -187,7 +187,7 @@ static char *show_canvas(termpaper_t *tp, const ex_meta *m, const char *name, co
     /* The picture's size first, from a 1 x 1 canvas whose page only decodes it. Released, it leaves the blob
        held by the terminal, so the real canvas gets it by reference. */
     if (!(html = ex_page(PAGE_VIEWER, "{\"probe\":true}"))) return ex_out_of_memory();
-    termpaper_canvas(tp, 2, html, 1, 1);
+    termpaper_canvas_with(tp, 2, html, 1, 1, &EX_SIGNAL_KEYS);
     free(html);
     termpaper_blob_bytes(tp, 2, "image", data, len, mime);
     got = ex_wait(tp, "size,error", WAIT_S, &item);
@@ -205,7 +205,7 @@ static char *show_canvas(termpaper_t *tp, const ex_meta *m, const char *name, co
     ex_fit(w, h, m, rows_wanted, MOST_ROWS, &rows, &cols);
     ex_canvas_size(cols, rows, m, &cw, &ch);
     if (!(html = ex_page(PAGE_VIEWER, "{\"probe\":false}"))) return ex_out_of_memory();
-    termpaper_canvas(tp, 1, html, cw, ch);
+    termpaper_canvas_with(tp, 1, html, cw, ch, &EX_SIGNAL_KEYS);
     free(html);
     termpaper_blob_bytes(tp, 1, "image", data, len, mime);
     snprintf(keys, sizeof keys, "r=%d;c=%d%s", rows, cols, masked ? ";m=4" : "");

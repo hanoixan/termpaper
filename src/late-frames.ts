@@ -48,6 +48,12 @@ export function followDrawing(terminal: Drawn): void {
       terminal.refresh(0, 0);
     } catch {
       following.delete(terminal); // a terminal gone meanwhile
+      return;
     }
+    // A terminal whose drawing is paused (a hidden tab) or held draws nothing for the follow-up: the next frame
+    // forgets it, so the drawing when it is shown again is followed as any (final review F5).
+    requestAnimationFrame(() => {
+      if (following.get(terminal) === 'drawing') following.delete(terminal);
+    });
   });
 }

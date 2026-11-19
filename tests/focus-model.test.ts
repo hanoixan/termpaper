@@ -2,7 +2,7 @@
  * First focus over line feed content (the shield) and canvas cells (the input router), RFC 7.4: what each
  * mode does with a press, a move and the wheel, and what the page's verdict does after.
  */
-import { resetWheelGestures, watchWheelGestures } from '../src/wheel-gesture';
+import { resetWheelGestures, watchWheelGestures, wheelGesture } from '../src/wheel-gesture';
 import { describe, expect, it, vi } from 'vitest';
 
 // The presses here are made by the test, standing in for the user's own (src/trusted.ts).
@@ -132,14 +132,15 @@ describe('first focus over line feed content (the shield)', () => {
     expect(t.term.scrollLines).toHaveBeenCalledWith(3);
   });
 
-  it('never offers a turn made with the pointer outside the page, though the engine still sends it here (retest bug 3)', () => {
+  it('offers the page its own gesture to its end, wherever the pointer drifts in the pane (final review F4)', () => {
     const t = content({ w: 'offer' });
-    t.shield.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40, x: 0, y: 0 }) as DOMRect;
-    const outside = t.fire('wheel', { clientX: 5, clientY: 60, deltaY: 3 } as WheelEventInit);
-    expect(t.offers).toEqual([]);
-    expect(outside.defaultPrevented).toBe(false); // xterm scrolls by it, as by any turn over text
-    t.fire('wheel', { clientX: 5, clientY: 20, deltaY: 3 } as WheelEventInit);
-    expect(t.offers.map((o) => o.kind)).toEqual(['w']);
+    watchWheelGestures();
+    t.fire('wheel', { clientX: 5, clientY: 20, deltaY: 30 } as WheelEventInit); // begun on the page
+    const text = t.shield.closest('.xterm-screen')!.parentElement!; // the pane's text, off the page
+    const off = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 5, clientY: 200, deltaY: 20 });
+    text.dispatchEvent(off);
+    expect(t.offers.map((o) => o.kind)).toEqual(['w', 'w']);
+    expect(off.defaultPrevented).toBe(true); // not xterm's to scroll by
   });
 
   it('drops a left turn that cannot scroll, at the bottom, rather than keep it (retest bug 3)', () => {
@@ -257,6 +258,14 @@ describe('first focus over canvas cells (the input router)', () => {
     expect(t.offers.map((o) => o.kind)).toEqual(['w']);
   });
 
+  it('offers a canvas page its own gesture to its end, at its last point, when the pointer drifts off it (final review F4)', () => {
+    const t = canvasSetup({ w: 'offer' });
+    t.fire('wheel', 15, 5, { deltaY: 30 } as WheelEventInit);
+    const off = t.fire('wheel', 500, 400, { deltaY: 20 } as WheelEventInit);
+    expect(t.offers.map((o) => [o.kind, o.event.x, o.event.y])).toEqual([['w', 15, 5], ['w', 15, 5]]);
+    expect(off.defaultPrevented).toBe(true);
+  });
+
   it('works as before for a page with no handlers: _input, and the keyboard on a press', () => {
     const t = canvasSetup({});
     t.fire('pointerdown', 15, 5, { buttons: 1 });
@@ -301,5 +310,26 @@ describe('first focus over canvas cells (the input router)', () => {
     const t = canvasSetup({});
     expect(t.router.recordAt(15, 5)).toBe(t.record);
     expect(t.router.recordAt(500, 400)).toBeNull();
+  });
+});
+
+describe('wheel gestures: a new swipe during the last one\'s momentum (final review F4)', () => {
+  const turn = (target: EventTarget, deltaY: number) => {
+    const e = new WheelEvent('wheel', { deltaY });
+    Object.defineProperty(e, 'target', { value: target });
+    return wheelGesture(e);
+  };
+  it('starts a new gesture on a turn the other way, or one that rises after dying away; not on steady turns', () => {
+    resetWheelGestures();
+    const a = document.createElement('div');
+    const b = document.createElement('div');
+    expect(turn(a, 120).first).toBe(true);
+    expect(turn(b, 120).first).toBe(false); // a wheel's steady notches: one gesture
+    expect(turn(b, 60).first).toBe(false); // momentum dying away
+    expect(turn(b, 20).first).toBe(false);
+    const swipe = turn(b, 90); // a new swipe: rises again
+    expect(swipe.first).toBe(true);
+    expect(swipe.origin).toBe(b);
+    expect(turn(a, -40).first).toBe(true); // the other way
   });
 });

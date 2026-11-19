@@ -60,6 +60,7 @@ static int test_raise(void *tp, char c) {
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/wait.h>
+#include <sys/ioctl.h>
 #endif
 
 static int failures = 0;
@@ -388,7 +389,7 @@ static void blob_tests(void) {
         termpaper_texture(tp, 1, 1, "r=2");
         tp__held_parse(tp, abc);
         capture(tp, replay_all, NULL, got, sizeof got);
-        snprintf(want, sizeof want, "cv;k=1;v=1;w=8;h=8:PHA+\nbl;k=1;v=1;n=a;h=%s;t=image/png\nbl;k=1;v=1;n=b;h=%s:aGVsbG8sIGJsb2I=\ntd;k=1;t=1;v=1;r=2", abc, hello);
+        snprintf(want, sizeof want, "cv;k=1;v=1;w=8;h=8;sk=0:PHA+\nbl;k=1;v=1;n=a;h=%s;t=image/png\nbl;k=1;v=1;n=b;h=%s:aGVsbG8sIGJsb2I=\ntd;k=1;t=1;v=1;r=2", abc, hello);
         CHECK(!strcmp(got, want), "replay: got \"%s\"", got);
         termpaper_close(tp);
     }
@@ -739,12 +740,14 @@ static void test_raw_mode_console(void) {
     tp->interactive = 1;
     tp->available = 1;
     tp__enter_raw(tp);
-    termpaper_content_with(tp, 1, "<p>", 1, NULL);
+    termpaper_content_with(tp, 3, "<p>", 1, NULL);
+    CHECK(console_mode & ENABLE_PROCESSED_INPUT, "processed input off for a page with the default options: %#lx", (unsigned long)console_mode);
+    termpaper_content_with(tp, 1, "<p>", 1, &(termpaper_page_options_t){ .signal_keys = 1 });
     CHECK(!(console_mode & ENABLE_PROCESSED_INPUT), "processed input on with a page that takes keys: %#lx", (unsigned long)console_mode);
     tp__key_page_set(tp, 'i', 1, 0);
     tp__update_signals(tp);
     CHECK(console_mode & ENABLE_PROCESSED_INPUT, "processed input off with no page: %#lx", (unsigned long)console_mode);
-    termpaper_content_with(tp, 2, "<p>", 1, NULL);
+    termpaper_content_with(tp, 2, "<p>", 1, &(termpaper_page_options_t){ .signal_keys = 1 });
     termpaper_close(tp);
     CHECK(console_mode == original, "close gives back %#lx, not %#lx", (unsigned long)original, (unsigned long)console_mode);
 }
@@ -883,7 +886,7 @@ static void test_job_control_handshake(void) {
     CHECK(!strcmp(tp->k, "Xk2Q9"), "the handshake gave short id \"%s\"", tp->k);
     capture(tp, suspend_and_resume_handshake, next_key, got, sizeof got);
     random_repeats = -1;
-    snprintf(want, sizeof want, "c;k=Xk2Q9;i=0;h=1;l=r:PGI+aGk8L2I+\nsc;k=Xk2Q9;x\nsc;k=%s;h;bc=%s\nc;k=b7RwM;i=0;h=1;l=r:PGI+aGk8L2I+",
+    snprintf(want, sizeof want, "c;k=Xk2Q9;i=0;h=1;l=r;sk=0:PGI+aGk8L2I+\nsc;k=Xk2Q9;x\nsc;k=%s;h;bc=%s\nc;k=b7RwM;i=0;h=1;l=r;sk=0:PGI+aGk8L2I+",
              next_key, tp__blob_token());
     CHECK(strcmp(got, want) == 0, "suspend and resume, handshake: got \"%s\", want \"%s\"", got, want);
     CHECK(!strcmp(tp->k, "b7RwM"), "the resumed scope's short id is \"%s\"", tp->k);
@@ -1171,13 +1174,13 @@ static void test_page_input_keys(void) {
     bad.accepts = 99;
     a.i = 1; a.o = NULL;
     capture(tp, make_content, &a, out, sizeof out);
-    CHECK(!strcmp(out, "c;k=1;i=1;h=1:PHA+"), "default page keys: %s", out);
+    CHECK(!strcmp(out, "c;k=1;i=1;h=1;sk=0:PHA+"), "default page keys (the system keeps the signal keys): %s", out);
     a.o = &modal;
     capture(tp, make_content, &a, out, sizeof out);
     CHECK(!strcmp(out, "c;k=1;i=1;h=1;fo=m:PHA+"), "modal: %s", out);
     a.i = 2; a.o = &some;
     capture(tp, make_content, &a, out, sizeof out);
-    CHECK(!strcmp(out, "c;k=1;i=2;h=1;ac=kb;rf:PHA+"), "kinds and a filter: %s", out);
+    CHECK(!strcmp(out, "c;k=1;i=2;h=1;ac=kb;rf;sk=0:PHA+"), "kinds and a filter: %s", out);
     a.i = 3; a.o = &none;
     capture(tp, make_canvas, &a, out, sizeof out);
     CHECK(!strcmp(out, "cv;k=1;v=3;w=8;h=8;l=r;ac=0:PHA+"), "a canvas accepting nothing: %s", out);
@@ -1189,7 +1192,7 @@ static void test_page_input_keys(void) {
     termpaper_set_input_filter(tp, route_page, NULL);
     a.i = 5; a.o = NULL;
     capture(tp, make_content, &a, out, sizeof out);
-    CHECK(!strcmp(out, "c;k=1;i=5;h=1;rf:PHA+"), "the scope's filter: %s", out);
+    CHECK(!strcmp(out, "c;k=1;i=5;h=1;rf;sk=0:PHA+"), "the scope's filter: %s", out);
     termpaper_close(tp);
 }
 
@@ -1379,13 +1382,16 @@ static void test_signal_keys(void) {
     CHECK(!tp->signals_off, "signals off for a page that takes no keys");
     tp__feed(tp, '\x03');
     CHECK(n_raised == 0 && !strcmp(typed, "\x03"), "signals on: a Ctrl+C byte is typed (raised %d)", n_raised);
-    termpaper_content_with(tp, 2, "<p>", 1, NULL);
-    CHECK(tp->signals_off, "signals still the system's with a first-focus page that takes keys");
+    termpaper_content_with(tp, 4, "<p>", 1, NULL);
+    CHECK(!tp->signals_off, "signals off for a page with the default options (the system keeps Ctrl+C)");
+    termpaper_content_with(tp, 2, "<p>", 1, &(termpaper_page_options_t){ .signal_keys = 1 });
+    CHECK(tp->signals_off, "signals still the system's with a first-focus page that asked for the signal keys");
     tp__feed(tp, '\x03');
     tp__feed(tp, 'x');
     CHECK(!strcmp(raised, "\x03") && !strcmp(typed, "\x03x"), "a Ctrl+C byte the page left: raised \"%s\", typed \"%s\"", raised, typed);
     memset(&routed, 0, sizeof routed);
     routed.filter = route_page;
+    routed.signal_keys = 1;
     termpaper_content_with(tp, 3, "<p>", 1, &routed);
     capture(tp, deliver_ie, &kept, out, sizeof out);
     deliver_ia(tp, 1, "y");
@@ -1421,6 +1427,7 @@ static void test_page_input_vectors(void) {
         o.accepts = PAGE_KEYS[i].accepts;
         o.lifetime = PAGE_KEYS[i].lifetime;
         if (PAGE_KEYS[i].filter) o.filter = route_page;
+        o.signal_keys = PAGE_KEYS[i].signal_keys;
         a.i = PAGE_KEYS[i].id;
         a.o = &o;
         capture(tp, strcmp(PAGE_KEYS[i].cmd, "c") == 0 ? make_content : make_canvas, &a, out, sizeof out);
@@ -1813,14 +1820,17 @@ static void test_input_keeps_raw_mode_pty(void) {
         tp->interactive = 1;
         tp->available = 1;
         termpaper_on_input(tp, on_typed, NULL);
-        termpaper_content_with(tp, 1, "<p>", 1, NULL);
+        termpaper_content_with(tp, 3, "<p>", 1, NULL);
+        tcgetattr(slave, &now);
+        CHECK(now.c_lflag & ISIG, "ISIG off for a page with the default options");
+        termpaper_content_with(tp, 1, "<p>", 1, &(termpaper_page_options_t){ .signal_keys = 1 });
         tcgetattr(slave, &now);
         CHECK(!(now.c_lflag & ISIG), "ISIG on with a page that takes keys");
         tp__key_page_set(tp, 'i', 1, 0);
         tp__update_signals(tp);
         tcgetattr(slave, &now);
         CHECK(now.c_lflag & ISIG, "ISIG off with no page");
-        termpaper_content_with(tp, 2, "<p>", 1, NULL);
+        termpaper_content_with(tp, 2, "<p>", 1, &(termpaper_page_options_t){ .signal_keys = 1 });
         termpaper_close(tp);
         tcgetattr(slave, &now);
         CHECK((now.c_lflag & ISIG) && pty_cooked(slave), "close did not give the terminal back, ISIG included");
@@ -1860,6 +1870,45 @@ static void end_child(int how) {
     }
     if (how == END_SIGINT || how == END_SIGTERM || how == END_HANDLER_AFTER_OPEN) _exit(7);  /* survived */
     exit(0);  /* without termpaper_close */
+}
+
+/* Review F1: a C program with a page made with the default options, busy (not polling), is interrupted by
+   Ctrl+C from its terminal, as before: the system keeps the signal keys unless a page asks for them. */
+static void test_busy_program_interrupted(void) {
+    int master, slave, status = 0, waited;
+    struct termios t;
+    pid_t pid;
+    if (open_cooked_pty(&master, &slave, &t) != 0) return;
+    fflush(NULL);
+    pid = fork();
+    if (pid < 0) { CHECK(0, "cannot fork"); close(slave); close(master); return; }
+    if (pid == 0) {
+        termpaper_t *tp;
+        FILE *sink = fopen("/dev/null", "wb");
+        setsid();
+        ioctl(slave, TIOCSCTTY, 0);  /* the pty is its terminal: Ctrl+C there is its SIGINT */
+        dup2(slave, STDIN_FILENO);
+        signal(SIGINT, SIG_DFL);
+        tp__owner = NULL;
+        tp__raw_saved = 0;
+        tp = termpaper_open(0);
+        if (sink) termpaper_set_output(tp, sink);
+        tp->interactive = 1;
+        tp->available = 1;
+        termpaper_on_input(tp, on_typed, NULL);
+        termpaper_content(tp, 1, "<p>", 1, NULL);  /* the default options */
+        for (;;) tp__sleep_ms(50);  /* busy: never polls */
+    }
+    tp__sleep_ms(500);
+    if (write(master, "\x03", 1) != 1) CHECK(0, "cannot type Ctrl+C");
+    for (waited = 0; waited < 300; waited++) {  /* 3 s at most */
+        if (waitpid(pid, &status, WNOHANG) == pid) break;
+        tp__sleep_ms(10);
+    }
+    if (waited == 300) { kill(pid, SIGKILL); waitpid(pid, &status, 0); }
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGINT, "a busy program with a default page was not interrupted by Ctrl+C (status %#x)", status);
+    close(slave);
+    close(master);
 }
 
 static void test_exit_gives_terminal_back(void) {
@@ -2054,6 +2103,7 @@ int main(void) {
     test_input_keeps_raw_mode_pty();
     test_close_restores_fatal_handlers();
     test_exit_gives_terminal_back();
+    test_busy_program_interrupted();
 #endif
 #ifndef _WIN32
     test_job_control();

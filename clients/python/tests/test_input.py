@@ -52,6 +52,7 @@ def test_page_keys_vectors(v):
         kwargs["accepts"] = accepts
     if o.get("filter"):
         kwargs["input_filter"] = lambda ev: Route.PAGE
+    kwargs["signal_keys"] = o["signalKeys"]
     if v["cmd"] == "c":
         tp.content(v["id"], "<p>", rows=1, **kwargs)
     else:
@@ -370,3 +371,36 @@ def test_infinite_and_nan_numbers_take_their_defaults():
     ie(tp, 1, kind="w", x=float("inf"), y=float("nan"), dx=float("-inf"), dy=1.0, mode=float("inf"))
     ev = got[0]
     assert (ev.x, ev.y, ev.dx, ev.dy, ev.mode) == (0.0, 0.0, 0.0, 1.0, 0)
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows' console")
+def test_ctrl_c_is_raised_to_the_whole_console_on_windows(monkeypatch):
+    """Final review F2: a Ctrl+C no page keeps goes to every process on the console (a child the program waits on
+    too), as a Ctrl+C there would, not only to this process."""
+    import signal
+    import termpaper.client as client
+    sent, raised = [], []
+    monkeypatch.setattr(client, "_console_ctrl_c", lambda: sent.append(1) or True)
+    monkeypatch.setattr(signal, "raise_signal", raised.append)
+    tp = Termpaper.__new__(Termpaper)
+    assert Termpaper._raise_key(tp, "\x03") is True
+    assert sent == [1] and raised == []
+    monkeypatch.setattr(client, "_console_ctrl_c", lambda: False)  # a console that will not: this process, then
+    assert Termpaper._raise_key(tp, "\x03") is True
+    assert raised == [signal.SIGINT]
+
+
+def test_a_ctrl_c_waiting_at_close_is_raised_after_close_has_given_everything_back():
+    """Final review F3: a Ctrl+C still waiting for its page when close() settles it is held, and raised once close()
+    has typed the keys after it and given the exit handlers back; never inside the settlement."""
+    term, tp, typed = connect()
+    order = []
+    tp._raise_key = lambda ch: order.append(("raised", ch)) or True
+    given_back = tp._give_back_exit_signals
+    tp._give_back_exit_signals = lambda: (order.append(("given back",)), given_back())[1]
+    tp._input_cb = lambda ch: order.append(("typed", ch))
+    tp.content(1, "<p>", rows=1, input_filter=lambda ev: Route.PAGE)
+    ie(tp, 1, key="c", ctrl=True, typed="\x03")
+    ie(tp, 2, key="a", typed="a")
+    tp.close()
+    assert order == [("typed", "a"), ("given back",), ("raised", "\x03")]

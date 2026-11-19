@@ -47,9 +47,20 @@ describe('late frames (WSLg without DMA-BUF: a drawing shows once the canvas dra
     followDrawing(t);
     expect(frames).toHaveLength(1);
     nextFrame();
+    nextFrame();
     setLateFrames(false);
     const u = term();
     followDrawing(u);
     expect(frames).toEqual([]);
+  });
+
+  it('forgets a follow-up that drew nothing (a hidden tab), so the drawing when it is shown again is followed (F5)', () => {
+    const t = { rows: 24, refresh: vi.fn() }; // paused: refresh draws nothing, no onRender
+    followDrawing(t);
+    nextFrame(); // the follow-up asked for, and not drawn
+    nextFrame(); // forgotten
+    followDrawing(t); // shown again: xterm draws it all
+    nextFrame();
+    expect(t.refresh).toHaveBeenCalledTimes(2);
   });
 });

@@ -504,7 +504,8 @@ int main(int argc, char **argv) {
             termpaper_close(tp);
             return ex_fail(PROGRAM, "out of memory");
         }
-        termpaper_canvas_lifetime(tp, 1, html, ATLAS_W * TILE * scale, ATLAS_H * TILE * scale, "r");
+        termpaper_canvas_with(tp, 1, html, ATLAS_W * TILE * scale, ATLAS_H * TILE * scale,
+                              &(termpaper_page_options_t){ .lifetime = "r", .signal_keys = 1 });
         free(html);
         termpaper_texture(tp, LIT, 1, "g=16x12;nf;in;a=stretch");
         termpaper_on_canvas(tp, TERMPAPER_ANY, "look", ex_on_event, NULL);
