@@ -20,8 +20,14 @@
     <CustomAction Id="TermpaperForget" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
                   ExeCommand='"[INSTALLDIR]termpaper.exe" --installer forget "[INSTALLDIR]."' />
 
+    <!-- An uninstall (not the old product's removal in an upgrade) starts nothing again: what the close left
+         for a start again goes, or a quiet install within the hour would start the app it finds there. -->
+    <CustomAction Id="TermpaperForgetOnRemove" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
+                  ExeCommand='"[INSTALLDIR]termpaper.exe" --installer forget "[INSTALLDIR]."' />
+
     <InstallExecuteSequence>
       <Custom Action="TermpaperClose" Before="InstallValidate">Installed OR WIX_UPGRADE_DETECTED</Custom>
+      <Custom Action="TermpaperForgetOnRemove" After="TermpaperClose"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>
       <Custom Action="TermpaperRelaunch" After="InstallFinalize"><![CDATA[NOT (REMOVE~="ALL") AND UILevel < 5 AND NOT AUTOLAUNCHAPP]]></Custom>
       <Custom Action="TermpaperForget" After="TermpaperRelaunch"><![CDATA[NOT (REMOVE~="ALL") AND (UILevel >= 5 OR AUTOLAUNCHAPP)]]></Custom>
     </InstallExecuteSequence>

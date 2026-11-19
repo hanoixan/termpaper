@@ -125,6 +125,11 @@ describe('updates', () => {
     expect(hooks).not.toMatch(/KillProcess|taskkill|RmShutdown/);
     // An uninstall leaves nothing for a later silent install to start again.
     expect(hooks).toMatch(/!ifdef __UNINSTALL__\s+ExecWait '[^']*--installer forget "\$INSTDIR"'/);
+    // The MSI: the same steps, and an uninstall forgets what its close left (not the old product's removal in an upgrade).
+    const wxs = readFileSync(resolve(__dirname, '../src-tauri/windows/fragments.wxs'), 'utf8');
+    expect(wxs).toMatch(/<Custom Action="TermpaperClose" Before="InstallValidate">/);
+    expect(wxs).toMatch(/<Custom Action="TermpaperForgetOnRemove" After="TermpaperClose"><!\[CDATA\[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE\]\]><\/Custom>/);
+    expect(wxs).toMatch(/Id="TermpaperForgetOnRemove"[^>]*--installer forget/);
     const english = readFileSync(resolve(__dirname, '../src-tauri/windows/English.nsh'), 'utf8');
     expect(english).toContain('LangString deleteAppData ${LANG_ENGLISH} "Also delete settings and window sets"');
     const cargo = readFileSync(resolve(__dirname, '../src-tauri/Cargo.toml'), 'utf8');

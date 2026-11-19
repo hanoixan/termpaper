@@ -10,6 +10,8 @@ src-tauri/target/
 src-tauri/target-b2/
 src-tauri/target-b3/
 src-tauri/target-c/
+# The install tests' builds, made while a test app holds target/release (INSTALL.md, Install tests)
+src-tauri/target-itest/
 src-tauri/gen/
 # Release builds' installers and updater files (scripts/release/build-windows.ps1)
 /release/
