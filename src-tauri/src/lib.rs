@@ -1306,15 +1306,16 @@ fn open_log_early() -> Result<std::path::PathBuf, String> {
         None => log_dir_early().ok_or("no log folder (no HOME?)")?,
     };
     let path = applog::init(&dir).map_err(|e| e.to_string())?;
-    // Settings' detailed log, before the first line: info lines from the start.
-    if let Some(data) = data_dir_early() {
-        config::apply_log_setting(&data);
-    }
     applog::started(&format!(
         "Termpaper {} started; log {}",
         env!("CARGO_PKG_VERSION"),
         path.display()
     ));
+    // Settings' detailed log, at once: info lines from the start (its line writes the start line first,
+    // if that was held).
+    if let Some(data) = data_dir_early() {
+        config::apply_log_setting(&data);
+    }
     #[cfg(target_os = "macos")]
     frame::log_sdk();
     let default = std::panic::take_hook();
