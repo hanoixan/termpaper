@@ -16,7 +16,9 @@ From a script, the same installer runs without a window:
 | `Termpaper_<version>_x64-setup.exe /P` | passive: a progress bar, no questions |
 | `Termpaper_<version>_x64-setup.exe /S /D=C:\Tools\Termpaper` | silent, into another folder (`/D=` last, unquoted) |
 
-An MSI is published too, `Termpaper_<version>_x64_en-US.msi`, for machine-wide installs and software deployment (`msiexec /i Termpaper_<version>_x64_en-US.msi /qn`). It installs in `C:\Program Files\Termpaper` and needs administrator rights. Its upgrade code is fixed, so each newer MSI is a major upgrade that replaces the one installed. Install one or the other, not both: Termpaper's own updates (below) come only to the per-user installer's copy; the MSI's is updated with the next MSI.
+A silent or passive install also puts a shortcut on the desktop (the installer's window asks on its last page instead).
+
+An MSI is published too, `Termpaper_<version>_x64_en-US.msi`, for machine-wide installs and software deployment (`msiexec /i Termpaper_<version>_x64_en-US.msi /qn`). It installs in `C:\Program Files\Termpaper` and needs administrator rights. Its upgrade code is fixed, so each newer MSI is a major upgrade that replaces the one installed. Install one or the other, not both: an MSI installed after the per-user installer goes into the per-user installer's folder (`%LOCALAPPDATA%\Termpaper`, which it finds recorded), over that copy, and Termpaper's own updates (below) come only to the per-user installer's copy; the MSI's is updated with the next MSI.
 
 ### Upgrade
 
@@ -24,11 +26,11 @@ Run the newer installer over the installed one, in its window or with `/S`. Your
 
 If Termpaper is running from the install folder, the installer asks it to save its window sets and close (in its window it asks you first; with `/S` or `/P` it does so at once), upgrades, and starts it again: a silent or passive upgrade starts it itself, and in the installer's window the last page's "Run Termpaper" does. It comes back with its windows: each window of a window set with Auto-update on is written to its set as it is (a set with Auto-update off stays as you saved it, and its windows come back as the set has them), and the last state is restored at once, without the launch window. A Termpaper that does not close within 30 seconds is ended, after you agree in the installer's window, at once in silent mode.
 
-Only the Termpaper that runs from the install folder is closed. A copy run from anywhere else (a build of your own, another install) is never touched, whatever its name. The MSI does the same before it upgrades; whatever is still running then is left to Windows Installer, which asks about files in use.
+Only the Termpaper that runs from the install folder is closed: the folder's own `termpaper.exe`, and nothing else in it. A copy run from anywhere else (a build of your own, another install) is never touched, whatever its name. An install that stops after closing it (a file it cannot replace, a step you cancel) starts it again. Starting it again is never done elevated: an installer run as administrator starts it as the desktop's user. The MSI closes it the same way before it upgrades, but without asking first, as an MSI is mostly installed unattended; whatever is still running then is left to Windows Installer, which asks about files in use.
 
 ### Updates
 
-Termpaper checks for a newer release a few seconds after it starts (Settings > Updates > "Check for updates at start", on by default) and puts a dot on the gear when there is one. Settings > Updates shows the version, with "Check now", or "Install and restart" when an update is there: it downloads the release's installer, checks its signature, saves every window, and runs the installer passive; Termpaper starts again with its windows. Only a copy the per-user installer installed updates itself: a build of your own, or the MSI's copy, shows where its updates come from instead.
+Termpaper checks for a newer release 15 seconds after it starts (Settings > Updates > "Check for updates at start", on by default) and puts a dot on the gear when there is one. Settings > Updates shows the version, with "Check now", or "Install and restart" when an update is there: it downloads the release's installer, checks its signature, saves every window, and runs the installer passive; Termpaper starts again with its windows. Only a copy the per-user installer installed updates itself: a build of your own, or the MSI's copy, shows where its updates come from instead.
 
 The updates are the releases' installers, signed with Termpaper's updater key (minisign, through [Tauri's updater](https://v2.tauri.app/plugin/updater/)); the app has the public key and installs nothing whose signature does not match it. The app reads `latest.json` from the latest published release, so it finds updates only once the repository is public.
 
@@ -36,7 +38,7 @@ The updates are the releases' installers, signed with Termpaper's updater key (m
 
 Uninstall Termpaper from Settings > Apps (or run `uninstall.exe` in the install folder). It closes the Termpaper that runs from the install folder, as an upgrade does, and keeps your settings and window sets unless you tick "Also delete settings and window sets" (unticked by default). A silent uninstall (`uninstall.exe /S`) keeps them. Ticked, it deletes `%APPDATA%\com.termpaper.app` (settings, window sets, saved windows, presets and templates) and `%LOCALAPPDATA%\com.termpaper.app` (the log and WebView2's data). A Termpaper you build and run yourself uses the same two folders.
 
-The MSI's uninstall keeps them always.
+The MSI's uninstall keeps them always. An uninstall that fails after closing Termpaper starts it again (the MSI's leaves it closed).
 
 ## Building the installers
 
@@ -68,3 +70,7 @@ Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`, `src-tauri/Ca
 ## Install tests
 
 The installers are tested on a real Windows desktop, as a separate app, so the tests never touch a Termpaper you use: `build-windows.ps1 -TestIdentity` builds them as "Termpaper Install Test" (identifier `com.termpaper.installtest`, its own upgrade code), which installs in `%LOCALAPPDATA%\Termpaper Install Test` and keeps its settings in `%APPDATA%\com.termpaper.installtest`, still as `termpaper.exe`, so the tests also show that a Termpaper elsewhere is not closed. Started with `--unfocused`, its windows never take the focus, and the installer starts it again so. A Termpaper running from `src-tauri\target\release` (the tests' decoy) locks that folder, so meanwhile the test installers are built with `CARGO_TARGET_DIR` set to `src-tauri\target-itest` (ignored, like `target`). The tests: install the earlier build; run it with a window set; upgrade over it in the installer's window and with `/S` while it runs; check the settings and window sets are kept and it comes back with its windows; uninstall with and without "Also delete settings and window sets"; install the MSI and upgrade it with the next one.
+
+### Updater test
+
+The updater is tested end to end before a release, on one machine and with nothing published: `scripts/release/updater-e2e.ps1 -Prepare` makes a signing key of the test's own (never the real one) and builds the test identity's installers at 0.1.1 and 0.1.2, with an updater that trusts that key and reads `latest.json` from `http://127.0.0.1:17633/` (plain HTTP is allowed for these builds alone); `-Serve` serves 0.1.2 there (`scripts/release/serve-updates.mjs`, this machine only). Install 0.1.1 with its per-user installer, start it, and it finds 0.1.2: Settings > Updates > "Install and restart" downloads it, checks its signature, saves the windows and runs the installer, and Termpaper 0.1.2 comes back with its windows. Everything is in `release\updater-e2e\`, which git ignores.

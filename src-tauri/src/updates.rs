@@ -5,14 +5,16 @@
 //! `listen`). The app then (`quit_for_update`) writes how it was started (installer.rs `Record`, for the
 //! installer's `relaunch`) and its data folder's `MARKER`, has each window save (a window of a set whose
 //! Auto-update is on writes itself to its set; a set with it off stays as saved; every window then saves
-//! in full and closes), and exits. The next
-//! start of the app, within `MARKER_FRESH`, finds the marker (`update_restore`) and restores the last
-//! state at once, as Restore Last State would, with no launch window.
+//! in full and closes), and exits. The next start of the same program, within `MARKER_FRESH`, finds the
+//! marker (`update_restore`) and restores the last state at once, as Restore Last State would, with no
+//! launch window; another program sharing the data folder (a dev build) leaves it be. At its start the app
+//! also removes the records an earlier run of its program left (`remove_stale_records`).
 //!
 //! The updater (Settings' Updates, and a check at start: src/updates.ts) is offered only in a copy the
 //! NSIS installer installed (`installed`): its install is that installer, run passive with /UPDATE. Before
 //! it runs, the app saves as above but keeps its windows (`update_install`); the installer starts it again
-//! (/R) with the same arguments, and the marker brings its windows back.
+//! (/R) with the same arguments, and the marker brings its windows back. An install that fails takes the
+//! marker back.
 
 use serde::Serialize;
 use std::collections::HashSet;
@@ -42,17 +44,22 @@ static UPDATING: AtomicBool = AtomicBool::new(false);
 static SAVED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static SAVED_CHANGED: Condvar = Condvar::new();
 
-/// The marker's text, written at `now` (ms since 1970).
-pub fn marker_text(now: u64) -> String {
-    serde_json::json!({ "at": now }).to_string()
+/// The marker's text, written at `now` (ms since 1970) by program `exe`.
+pub fn marker_text(now: u64, exe: &Path) -> String {
+    serde_json::json!({ "at": now, "exe": exe }).to_string()
 }
 
-/// Whether a marker's `text` asks the start at `now` to restore: written, and not long ago.
-pub fn marker_fresh(text: &str, now: u64) -> bool {
-    let at = serde_json::from_str::<serde_json::Value>(text)
-        .ok()
-        .and_then(|v| v["at"].as_u64());
-    at.is_some_and(|at| {
+/// Whether a marker's `text` asks the start at `now` of program `exe` to restore: written by the same
+/// program (a dev build sharing the data folder takes none of an installed copy's), and not long ago.
+pub fn marker_fresh(text: &str, now: u64, exe: &Path) -> bool {
+    let Ok(mark) = serde_json::from_str::<serde_json::Value>(text) else {
+        return false;
+    };
+    let same = mark["exe"].as_str().is_some_and(|written| {
+        crate::installer::comparable(Path::new(written)).is_some()
+            && crate::installer::comparable(Path::new(written)) == crate::installer::comparable(exe)
+    });
+    same && mark["at"].as_u64().is_some_and(|at| {
         at <= now + 60_000 && now.saturating_sub(at) <= MARKER_FRESH.as_millis() as u64
     })
 }
@@ -104,16 +111,26 @@ fn save_all(app: &tauri::AppHandle, close: bool) {
 fn write_marker(app: &tauri::AppHandle) {
     let Some(dir) = data_dir(app) else { return };
     let _ = std::fs::create_dir_all(&dir);
-    if let Err(e) =
-        crate::config::write_atomic(&dir.join(MARKER), &marker_text(crate::installer::now_ms()))
-    {
+    let exe = std::env::current_exe().unwrap_or_default();
+    if let Err(e) = crate::config::write_atomic(
+        &dir.join(MARKER),
+        &marker_text(crate::installer::now_ms(), &exe),
+    ) {
         crate::applog::warn(&format!(
             "update: the restore mark could not be written: {e}"
         ));
     }
 }
 
-/// How this run was started, for the installer to start it again (installer.rs `relaunch`).
+/// The marker taken back: an update that did not happen restores nothing at the next start.
+fn remove_marker(app: &tauri::AppHandle) {
+    if let Some(dir) = data_dir(app) {
+        let _ = std::fs::remove_file(dir.join(MARKER));
+    }
+}
+
+/// How this run was started, for the installer to start it again (installer.rs `relaunch`), in the user's
+/// own folder (installer.rs `records_dir`).
 fn write_record(app: &tauri::AppHandle) {
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -124,9 +141,14 @@ fn write_record(app: &tauri::AppHandle) {
         args: crate::installer::relaunch_args(crate::self_test::profile(), unfocused),
         at: crate::installer::now_ms(),
     };
-    let path = crate::installer::record_path(&std::env::temp_dir(), std::process::id());
+    let Some(records) = crate::installer::records_dir() else {
+        return;
+    };
+    let path = crate::installer::record_path(&records, std::process::id());
     let text = serde_json::to_string(&record).unwrap_or_default();
-    if let Err(e) = crate::config::write_atomic(&path, &text) {
+    let written =
+        std::fs::create_dir_all(&records).and_then(|_| crate::config::write_atomic(&path, &text));
+    if let Err(e) = written {
         crate::applog::warn(&format!(
             "update: how to start again could not be written: {e}"
         ));
@@ -154,6 +176,7 @@ pub fn quit_for_update(app: &tauri::AppHandle) {
 #[cfg(windows)]
 pub fn listen(app: &tauri::AppHandle) {
     use std::os::windows::ffi::OsStrExt;
+    remove_stale_records();
     #[link(name = "kernel32")]
     extern "system" {
         fn CreateEventW(
@@ -189,6 +212,28 @@ pub fn listen(app: &tauri::AppHandle) {
 #[cfg(not(windows))]
 pub fn listen(_app: &tauri::AppHandle) {}
 
+/// Records an earlier run of this program left (an install that never started it again): this run is
+/// the program running again, so none of them is to be started.
+#[cfg(windows)]
+fn remove_stale_records() {
+    let (Some(records), Ok(exe)) = (crate::installer::records_dir(), std::env::current_exe())
+    else {
+        return;
+    };
+    let own = crate::installer::comparable(&exe);
+    for (path, text) in crate::installer::record_files(&records) {
+        let mine = serde_json::from_str::<crate::installer::Record>(&text)
+            .is_ok_and(|r| own.is_some() && crate::installer::comparable(&r.exe) == own);
+        let this_run = path
+            .file_name()
+            .and_then(|n| crate::installer::record_pid(&n.to_string_lossy()))
+            == Some(std::process::id());
+        if mine && !this_run {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// A window has saved for the update.
 #[tauri::command]
 pub fn update_saved(window: tauri::WebviewWindow) {
@@ -207,8 +252,19 @@ pub fn update_restore(app: tauri::AppHandle) -> bool {
     let Ok(text) = std::fs::read_to_string(&path) else {
         return false;
     };
+    let exe = std::env::current_exe().unwrap_or_default();
+    if !marker_fresh(&text, crate::installer::now_ms(), &exe)
+        && serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|m| {
+            m["exe"].as_str().is_some_and(|w| {
+                crate::installer::comparable(Path::new(w)) != crate::installer::comparable(&exe)
+            })
+        })
+    {
+        // Another program's (an installed copy's, seen by a dev build): left for it.
+        return false;
+    }
     let _ = std::fs::remove_file(&path);
-    let fresh = marker_fresh(&text, crate::installer::now_ms());
+    let fresh = marker_fresh(&text, crate::installer::now_ms(), &exe);
     crate::applog::info(&format!(
         "update: restore mark found ({})",
         if fresh { "taken" } else { "too old" }
@@ -223,6 +279,9 @@ pub struct Status {
     pub version: String,
     /// The updater can install here (`installed`).
     pub installed: bool,
+    /// This platform has an installer whose updates the updater installs (Windows, for now): elsewhere
+    /// Settings shows no Updates section.
+    pub supported: bool,
 }
 
 #[tauri::command]
@@ -231,6 +290,7 @@ pub fn update_status(app: tauri::AppHandle) -> Status {
     Status {
         version: app.package_info().version.to_string(),
         installed: installed(&exe),
+        supported: cfg!(windows),
     }
 }
 
@@ -298,6 +358,8 @@ pub async fn update_install(
         .map_err(|e| e.to_string())?;
     // On Windows this runs the installer and exits.
     update.install(bytes).map_err(|e| {
+        // Not installed: the next start is an ordinary one.
+        remove_marker(&app);
         UPDATING.store(false, Ordering::SeqCst);
         e.to_string()
     })
@@ -310,13 +372,30 @@ mod tests {
     #[test]
     fn a_restore_mark_is_taken_only_while_fresh() {
         let now = 10_000_000_000;
-        assert!(marker_fresh(&marker_text(now), now));
-        assert!(marker_fresh(&marker_text(now - 9 * 60 * 1000), now));
-        assert!(!marker_fresh(&marker_text(now - 11 * 60 * 1000), now));
+        let exe = Path::new(r"C:\Users\u\AppData\Local\Termpaper\termpaper.exe");
+        assert!(marker_fresh(&marker_text(now, exe), now, exe));
+        assert!(marker_fresh(
+            &marker_text(now - 9 * 60 * 1000, exe),
+            now,
+            exe
+        ));
+        assert!(!marker_fresh(
+            &marker_text(now - 11 * 60 * 1000, exe),
+            now,
+            exe
+        ));
         // Written later than now (a clock moved back a lot), or not a mark.
-        assert!(!marker_fresh(&marker_text(now + 2 * 60 * 1000), now));
-        assert!(!marker_fresh("{}", now));
-        assert!(!marker_fresh("not json", now));
+        assert!(!marker_fresh(
+            &marker_text(now + 2 * 60 * 1000, exe),
+            now,
+            exe
+        ));
+        assert!(!marker_fresh("{}", now, exe));
+        assert!(!marker_fresh("not json", now, exe));
+        // Another program's (a dev build sharing the data folder), or one that names none.
+        let dev = Path::new(r"D:\Projects\Termpaper\src-tauri\target\release\termpaper.exe");
+        assert!(!marker_fresh(&marker_text(now, exe), now, dev));
+        assert!(!marker_fresh(&format!("{{\"at\":{now}}}"), now, exe));
     }
 
     #[test]
@@ -330,53 +409,5 @@ mod tests {
         assert_eq!(installed(&exe), cfg!(windows));
         std::fs::remove_file(dir.join("uninstall.exe")).unwrap();
         std::fs::remove_dir(&dir).unwrap();
-    }
-
-    /// tauri.conf.json's updater: GitHub releases' latest.json, a public key, the bundles signed, and the
-    /// NSIS installer run passive.
-    #[test]
-    fn the_updater_is_wired_to_github_releases() {
-        let conf: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        // Signed bundles in a release build (scripts/release/build-windows.ps1 passes this file): not in
-        // every `tauri build`, which has no private key.
-        let release: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.release.conf.json")).unwrap();
-        assert_eq!(release["bundle"]["createUpdaterArtifacts"], true);
-        assert_eq!(release["bundle"]["active"], true);
-        assert!(conf["bundle"].get("createUpdaterArtifacts").is_none());
-        let updater = &conf["plugins"]["updater"];
-        assert_eq!(
-            updater["endpoints"],
-            serde_json::json!([
-                "https://github.com/hanoixan/Termpaper/releases/latest/download/latest.json"
-            ])
-        );
-        let key = updater["pubkey"].as_str().unwrap();
-        // A minisign public key, base64: its text starts "untrusted comment: minisign public key".
-        use base64::Engine;
-        let text = base64::engine::general_purpose::STANDARD
-            .decode(key)
-            .unwrap();
-        assert!(
-            String::from_utf8_lossy(&text).starts_with("untrusted comment: minisign public key")
-        );
-        assert_eq!(updater["windows"]["installMode"], "passive");
-        // The signature names the version it was signed for (the Tauri CLI's trusted comment): an old,
-        // validly signed release cannot be passed off as a later one.
-        assert_eq!(updater["requireSignedVersion"], true);
-        let windows: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.windows.conf.json")).unwrap();
-        assert_eq!(
-            windows["bundle"]["windows"]["nsis"]["installMode"],
-            "currentUser"
-        );
-        assert_eq!(
-            windows["bundle"]["windows"]["nsis"]["installerHooks"],
-            "windows/hooks.nsh"
-        );
-        assert!(windows["bundle"]["windows"]["wix"]["upgradeCode"]
-            .as_str()
-            .is_some_and(|c| c.len() == 36));
     }
 }

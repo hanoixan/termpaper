@@ -201,10 +201,7 @@ export class SettingsPanel {
 
     this.addSeparator(body);
 
-    if (platform.updates) {
-      this.addUpdates(body, platform.updates);
-      this.addSeparator(body);
-    }
+    if (platform.updates) this.addUpdates(body, platform.updates);
 
     // Last (spec 2.6): how ended line feed content becomes a still.
     this.addSelect(body, 'frozenContentCapture', 'Frozen Content Capture', [
@@ -297,9 +294,13 @@ export class SettingsPanel {
 
   /**
    * Updates (updates.ts): the check at start, and a row saying where this copy stands, with Check now or
-   * Install and restart.
+   * Install and restart. Shown only where the updater installs updates (Windows, for now).
    */
-  private addUpdates(parent: HTMLElement, updates: Updates): void {
+  private addUpdates(body: HTMLElement, updates: Updates): void {
+    const parent = document.createElement('div');
+    parent.className = 'settings-updates-section';
+    parent.hidden = true;
+    body.appendChild(parent);
     this.addCheckbox(parent, 'checkForUpdates', 'Check for updates at start', false);
     const row = document.createElement('div');
     row.className = 'settings-row settings-updates';
@@ -319,9 +320,11 @@ export class SettingsPanel {
       button.hidden = view.button === null;
       button.textContent = view.button === 'install' ? 'Install and restart' : 'Check now';
       button.disabled = view.busy;
+      parent.hidden = !view.shown;
     });
     row.append(text, button);
     parent.appendChild(row);
+    this.addSeparator(parent);
     updates.loadStatus().catch(warnWith('update', 'update_status failed:'));
   }
 

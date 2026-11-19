@@ -14,6 +14,8 @@ import { log } from './log';
 export interface UpdateStatus {
   version: string;
   installed: boolean;
+  /** This platform has an installer whose updates the updater installs (Windows, for now). */
+  supported: boolean;
 }
 
 /** A later version (update_check). */
@@ -38,6 +40,8 @@ interface UpdateView {
   text: string;
   button: 'check' | 'install' | null;
   busy: boolean;
+  /** Settings shows its Updates section: on a platform the updater supports. */
+  shown: boolean;
 }
 
 /**
@@ -45,7 +49,11 @@ interface UpdateView {
  * @internal Exported for its tests.
  */
 export function describeUpdate(state: UpdateState, status: UpdateStatus | null): UpdateView {
-  if (!status) return { text: '', button: null, busy: false };
+  if (!status || !status.supported) return { text: '', button: null, busy: false, shown: false };
+  return { ...rowFor(state, status), shown: true };
+}
+
+function rowFor(state: UpdateState, status: UpdateStatus): Omit<UpdateView, 'shown'> {
   if (!status.installed) {
     return { text: `Version ${status.version}. Updates come with the installer: this copy was not installed by it.`, button: null, busy: false };
   }

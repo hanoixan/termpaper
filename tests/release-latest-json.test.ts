@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { resolve } from 'node:path';
 // @ts-expect-error A plain script of the release's, with no types.
 import { releaseUrl, withPlatform } from '../scripts/release/latest-json.mjs';
 
@@ -26,5 +27,18 @@ describe('scripts/release/latest-json.mjs, the updater\'s latest.json', () => {
     expect(both.pub_date).toBe('2026-11-19T00:00:00Z');
     const next = withPlatform(both, { ...windows, version: '0.3.0' });
     expect(Object.keys(next.platforms)).toEqual(['windows-x86_64']);
+  });
+});
+
+describe('scripts/release/serve-updates.mjs, the updater test\'s server', () => {
+  it('serves only plain files of its folder', async () => {
+    // @ts-expect-error A plain script of the release's, with no types.
+    const { fileFor } = await import('../scripts/release/serve-updates.mjs');
+    const dir = resolve(__dirname, '../scripts/release');
+    expect(fileFor(dir, '/latest-json.mjs')).toBe(resolve(dir, 'latest-json.mjs'));
+    expect(fileFor(dir, '/latest-json.mjs?x=1')).toBe(resolve(dir, 'latest-json.mjs'));
+    for (const bad of ['/', '/missing.json', '/../release/latest-json.mjs', '/..%2Fpackage.json', '/%2e%2e%5cpackage.json', '/.hidden', '/C:%5CWindows%5Cwin.ini', '/%E0%A4%A']) {
+      expect(fileFor(dir, bad), bad).toBeNull();
+    }
   });
 });

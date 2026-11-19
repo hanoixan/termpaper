@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Termpaper's steps in the MSI (tauri.windows.conf.json bundle.windows.wix: this fragment, linked through its
-  ComponentGroup). Before InstallValidate, the Termpaper running from the install folder (and no other: only
-  processes whose program is exactly its termpaper.exe, never one by its name) is asked to save its window sets and quit, by
-  the installed termpaper.exe (src-tauri/src/installer.rs). Whatever still runs after that is left to Windows
-  Installer's own files-in-use handling, which goes by the files too. After InstallFinalize, in a quiet or
-  basic-UI install, it is started again as it was; with the full UI, the exit dialog's Launch starts it, and
-  either way its windows come back (updates.rs, the restore mark). INSTALLDIR ends in a backslash: "\." keeps
-  it from escaping the closing quote.
+  ComponentGroup), run by the installed termpaper.exe (src-tauri/src/installer.rs).
+
+  Before InstallValidate, the Termpaper running from the install folder (and no other: only processes whose
+  program is its termpaper.exe, never one by its name) is asked to save its window sets and quit, without
+  asking first, as an MSI is mostly installed unattended. Whatever still runs after that is left to Windows
+  Installer's own files-in-use handling, which goes by the files too.
+
+  After InstallFinalize, in a quiet or basic-UI install, it is started again as it was; with the full UI, the
+  exit dialog's Launch starts it, and either way its windows come back (updates.rs, the restore mark). An
+  install or upgrade that fails or is cancelled after the close (rolled back, or ended on an error or a
+  cancel) starts it again too. `relaunch` starts only what the last close ended, once, and never elevated.
+
+  An uninstall forgets what its close left for a start again, at once: its files are gone by its end. An
+  uninstall that then fails leaves the app closed.
+
+  INSTALLDIR ends in a backslash: "\." keeps it from escaping the closing quote.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
@@ -25,11 +34,23 @@
     <CustomAction Id="TermpaperForgetOnRemove" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
                   ExeCommand='"[INSTALLDIR]termpaper.exe" --installer forget "[INSTALLDIR]."' />
 
+    <!-- An install or upgrade that does not finish after the close: the app it closed starts again (the files
+         rolled back first: a rollback action runs after the actions sequenced after it are undone). -->
+    <CustomAction Id="TermpaperRelaunchOnRollback" Directory="INSTALLDIR" Execute="rollback" Impersonate="yes" Return="ignore"
+                  ExeCommand='"[INSTALLDIR]termpaper.exe" --installer relaunch "[INSTALLDIR]."' />
+    <CustomAction Id="TermpaperRelaunchOnCancel" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
+                  ExeCommand='"[INSTALLDIR]termpaper.exe" --installer relaunch "[INSTALLDIR]."' />
+    <CustomAction Id="TermpaperRelaunchOnError" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="ignore"
+                  ExeCommand='"[INSTALLDIR]termpaper.exe" --installer relaunch "[INSTALLDIR]."' />
+
     <InstallExecuteSequence>
       <Custom Action="TermpaperClose" Before="InstallValidate">Installed OR WIX_UPGRADE_DETECTED</Custom>
       <Custom Action="TermpaperForgetOnRemove" After="TermpaperClose"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>
+      <Custom Action="TermpaperRelaunchOnRollback" Before="RemoveExistingProducts"><![CDATA[(Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE~="ALL")]]></Custom>
       <Custom Action="TermpaperRelaunch" After="InstallFinalize"><![CDATA[NOT (REMOVE~="ALL") AND UILevel < 5 AND NOT AUTOLAUNCHAPP]]></Custom>
       <Custom Action="TermpaperForget" After="TermpaperRelaunch"><![CDATA[NOT (REMOVE~="ALL") AND (UILevel >= 5 OR AUTOLAUNCHAPP)]]></Custom>
+      <Custom Action="TermpaperRelaunchOnCancel" OnExit="cancel"><![CDATA[(Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE~="ALL")]]></Custom>
+      <Custom Action="TermpaperRelaunchOnError" OnExit="error"><![CDATA[(Installed OR WIX_UPGRADE_DETECTED) AND NOT (REMOVE~="ALL")]]></Custom>
     </InstallExecuteSequence>
   </Fragment>
 </Wix>
