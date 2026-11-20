@@ -133,6 +133,10 @@ describe('updates', () => {
     expect(windows.windows.wix.upgradeCode).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     const cargo = readFileSync(resolve(__dirname, '../src-tauri/Cargo.toml'), 'utf8');
     expect(cargo).toMatch(/^tauri-plugin-updater = "2"$/m);
+    // Plain HTTP is for the updater test's own builds (scripts/release/updater-e2e.ps1), never a shipped one.
+    for (const file of ['src-tauri/tauri.conf.json', 'src-tauri/tauri.windows.conf.json', 'src-tauri/tauri.release.conf.json']) {
+      expect(readFileSync(resolve(__dirname, '..', file), 'utf8'), file).not.toMatch(/dangerousInsecureTransportProtocol|dangerous-insecure-transport-protocol/);
+    }
   });
 
   it('the NSIS hooks close only the folder\'s Termpaper, and start it again on every way out after a close', () => {

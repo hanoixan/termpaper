@@ -26,7 +26,7 @@ Run the newer installer over the installed one, in its window or with `/S`. Your
 
 If Termpaper is running from the install folder, the installer asks it to save its window sets and close (in its window it asks you first; with `/S` or `/P` it does so at once), upgrades, and starts it again: a silent or passive upgrade starts it itself, and in the installer's window the last page's "Run Termpaper" does. It comes back with its windows: each window of a window set with Auto-update on is written to its set as it is (a set with Auto-update off stays as you saved it, and its windows come back as the set has them), and the last state is restored at once, without the launch window. A Termpaper that does not close within 30 seconds is ended, after you agree in the installer's window, at once in silent mode.
 
-Only the Termpaper that runs from the install folder is closed: the folder's own `termpaper.exe`, and nothing else in it. A copy run from anywhere else (a build of your own, another install) is never touched, whatever its name. An install that stops after closing it (a file it cannot replace, a step you cancel) starts it again. Starting it again is never done elevated: an installer run as administrator starts it as the desktop's user. The MSI closes it the same way before it upgrades, but without asking first, as an MSI is mostly installed unattended; whatever is still running then is left to Windows Installer, which asks about files in use.
+Only the Termpaper that runs from the install folder is closed: the folder's own `termpaper.exe`, and nothing else in it. A copy run from anywhere else (a build of your own, another install) is never touched, whatever its name. An install that stops after closing it (a file it cannot replace, a step you cancel) starts it again. Starting it again is never done elevated: an installer run as administrator starts it as the desktop's user. When that cannot be done, it is not started, and you start it yourself: with UAC turned off (the desktop itself runs elevated), or with the installer elevated with another administrator's credentials (the desktop is another user's). The MSI closes it the same way before it upgrades, but without asking first, as an MSI is mostly installed unattended; whatever is still running then is left to Windows Installer, which asks about files in use.
 
 ### Updates
 
@@ -66,6 +66,17 @@ The installers are not code signed yet, so Windows SmartScreen warns on the firs
 `.github/workflows/release.yml` builds the installers on GitHub's runners and makes a draft release `v<version>` with them, their signatures and `latest.json`. It runs only when started by hand: Actions > Release > Run workflow, with the version (empty for `tauri.conf.json`'s). Publish the draft to make it the latest release, which the updater reads. It needs the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets (the key file's text, and its password) and, to sign the code, the certificate's. The Linux and macOS jobs come with their installers.
 
 Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`, `src-tauri/Cargo.toml`) for each release; the updater offers only a later version.
+
+### Before the first public release
+
+1. Run the updater test (below, "Updater test") on the release candidate.
+2. Run one MSI pass on a test machine with the test identity (`build-windows.ps1 -TestIdentity`, two versions), the app running each time, through the MSI paths the install tests have not run:
+   - an upgrade that ends in `TermpaperRelaunch` (quiet `/qn`);
+   - an upgrade rolled back after `TermpaperClose` (a failing file, or `msiexec ... /qn` killed after InstallInitialize): `TermpaperRelaunchOnRollback` must start the app;
+   - an upgrade cancelled from its progress window (`TermpaperRelaunchOnCancel`), and one that fails before InstallInitialize (`TermpaperRelaunchOnError`);
+   - a quiet uninstall (`/x ... /qn`) with the app running: `TermpaperForgetOnRemove` leaves no record.
+
+   In each, check where `records_dir()` looks: the rollback action runs in the installer's service, so check (in `termpaper.log`) that it reads the user's `%LOCALAPPDATA%\<identifier>\update-quit`, not the system's, and starts the app as the user.
 
 ## Install tests
 

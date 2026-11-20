@@ -458,13 +458,15 @@ fn act(action: Action, dir: &Path) -> i32 {
                 return 0;
             };
             let how = win::start_as_now();
+            // Every record read and taken first: an app started removes the records of its own program as
+            // it starts, so none may start before the others are read.
+            let mut starts = Vec::new();
             for pid in closed.pids {
                 let path = record_path(&records, pid);
                 let Ok(text) = std::fs::read_to_string(&path) else {
                     continue;
                 };
                 let owned = win::owned_by_user(&path);
-                // Taken before the start: the app removes records of its own program as it starts.
                 let _ = std::fs::remove_file(&path);
                 if !owned {
                     applog::warn(&format!(
@@ -477,8 +479,11 @@ fn act(action: Action, dir: &Path) -> i32 {
                     continue;
                 }
                 if let Found::Start(exe, args) = judge(&text, dir, now) {
-                    win::start(&exe, &args, how);
+                    starts.push((exe, args));
                 }
+            }
+            for (exe, args) in starts {
+                win::start(&exe, &args, how);
             }
             0
         }
@@ -543,21 +548,6 @@ pub(crate) mod win {
     }
 
     #[repr(C)]
-    #[derive(Default)]
-    struct FileInfo {
-        attributes: u32,
-        created: u64,
-        accessed: u64,
-        written: u64,
-        volume: u32,
-        size_high: u32,
-        size_low: u32,
-        links: u32,
-        index_high: u32,
-        index_low: u32,
-    }
-
-    #[repr(C)]
     struct StartupInfo {
         cb: u32,
         reserved: *mut u16,
@@ -608,7 +598,7 @@ pub(crate) mod win {
         fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
         fn TerminateProcess(process: Handle, code: u32) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
-        fn GetFileInformationByHandle(file: Handle, info: *mut FileInfo) -> i32;
+        fn GetFinalPathNameByHandleW(file: Handle, path: *mut u16, len: u32, flags: u32) -> u32;
     }
 
     #[link(name = "advapi32")]
@@ -730,9 +720,10 @@ pub(crate) mod win {
         text.encode_wide().chain(Some(0)).collect()
     }
 
-    /// A file's identity: its volume and index, the same however its path is spelt (a junction, a
-    /// `subst` drive, a short name).
-    fn file_id(path: &Path) -> Option<(u32, u32, u32)> {
+    /// The path a file opened at `path` really has, as `comparable` spells it: the same for a junction, a
+    /// `subst` drive or a short name on the way, but each hard link's own (a link to termpaper.exe from
+    /// outside the folder is outside the folder).
+    pub fn final_path(path: &Path) -> Option<String> {
         use std::os::windows::fs::OpenOptionsExt;
         use std::os::windows::io::AsRawHandle;
         let file = std::fs::OpenOptions::new()
@@ -741,14 +732,25 @@ pub(crate) mod win {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
             .open(path)
             .ok()?;
-        let mut info = FileInfo::default();
-        (unsafe { GetFileInformationByHandle(file.as_raw_handle() as Handle, &mut info) } != 0)
-            .then_some((info.volume, info.index_high, info.index_low))
+        let mut name = vec![0u16; 32768];
+        let len = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle() as Handle,
+                name.as_mut_ptr(),
+                name.len() as u32,
+                0,
+            )
+        } as usize;
+        if len == 0 || len >= name.len() {
+            return None;
+        }
+        super::comparable(&PathBuf::from(std::ffi::OsString::from_wide(&name[..len])))
     }
 
-    /// Whether `image` is the folder's termpaper.exe: by its path, or as the same file reached another way.
-    pub fn is_the_app(dir: &Path, image: &Path, app_id: Option<(u32, u32, u32)>) -> bool {
-        is_app(dir, image) || (app_id.is_some() && file_id(image) == app_id)
+    /// Whether `image` is the folder's termpaper.exe: by its path, or by the final path of the folder's
+    /// termpaper.exe (`app_final`), reached another way.
+    pub fn is_the_app(dir: &Path, image: &Path, app_final: Option<&str>) -> bool {
+        is_app(dir, image) || app_final.is_some_and(|app| final_path(image).as_deref() == Some(app))
     }
 
     /// The processes of this session, other than this one, run from `dir`: its termpaper.exe, and the
@@ -768,7 +770,7 @@ pub(crate) mod win {
             return found;
         }
         let snapshot = Owned(snapshot);
-        let app_id = file_id(&dir.join(BINARY));
+        let app_final = final_path(&dir.join(BINARY));
         let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
         entry.size = std::mem::size_of::<ProcessEntry>() as u32;
         // Every other process of the folder, with its parent: the apps' own are kept below.
@@ -788,7 +790,7 @@ pub(crate) mod win {
                 if handle != 0 {
                     let handle = Owned(handle);
                     if let Some(image) = image_of(handle.0) {
-                        if is_the_app(dir, &image, app_id) {
+                        if is_the_app(dir, &image, app_final.as_deref()) {
                             found.apps.push(Process { pid, image, handle });
                         } else if inside(dir, &image) {
                             others.push((parent, Process { pid, image, handle }));
@@ -1449,6 +1451,46 @@ mod tests {
             let _ = child.kill();
             let _ = child.wait();
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The folder's termpaper.exe reached through a junction is it; a hard link to it from outside the folder
+    /// is not (a hard link is the same file, but another path).
+    #[cfg(windows)]
+    #[test]
+    fn a_hard_link_from_outside_the_folder_is_never_the_app() {
+        let root =
+            std::env::temp_dir().join(format!("termpaper-installer-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("Termpaper");
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = dir.join(BINARY);
+        std::fs::write(&app, b"not a program").unwrap();
+        let app_final = win::final_path(&app);
+        assert!(app_final.is_some());
+        let outside = root.join("elsewhere");
+        std::fs::create_dir_all(&outside).unwrap();
+        let link = outside.join(BINARY);
+        std::fs::hard_link(&app, &link).unwrap();
+        assert!(!win::is_the_app(&dir, &link, app_final.as_deref()));
+        // A junction to the folder: the same folder by another path.
+        let junction = root.join("Junction");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&dir)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if made {
+            assert!(win::is_the_app(
+                &dir,
+                &junction.join(BINARY),
+                app_final.as_deref()
+            ));
+            std::fs::remove_dir(&junction).unwrap();
+        }
+        assert!(win::is_the_app(&dir, &app, app_final.as_deref()));
         let _ = std::fs::remove_dir_all(&root);
     }
 }
