@@ -84,7 +84,8 @@ if [ "$install_deps" = 1 ]; then
 fi
 gpg=()
 if [ -n "${LINUX_GPG_KEY_ID:-}" ]; then gpg=(--gpg-sign="$LINUX_GPG_KEY_ID"); fi
-flatpak-builder --user --force-clean --disable-rofiles-fuse "${deps[@]}" "${gpg[@]}" \
+# Its cache in the work folder too, never the checkout's .flatpak-builder.
+flatpak-builder --user --force-clean --disable-rofiles-fuse --state-dir="$work/state" "${deps[@]}" "${gpg[@]}" \
   --repo="$work/repo" "$work/build" "$work/src/$id.yml"
 bundle="$out_dir/${file}_${version}_x86_64.flatpak"
 mkdir -p "$out_dir"
