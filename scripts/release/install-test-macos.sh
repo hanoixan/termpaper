@@ -58,6 +58,22 @@ wait_for() { # wait_for <seconds> <what> <command...>
   done
   fail "$what (not within ${seconds}s)"
 }
+# wait_click <seconds> <what> <alive> <command...>: wait_for, for a step that waits on your click, failing at
+# once when the app is gone (<alive>, a command run as `eval`, fails for 15 s on end: its window closed, or it
+# ended) rather than waiting for a click that cannot come.
+wait_click() {
+  local seconds="$1" what="$2" alive="$3"; shift 3
+  local tries=$((seconds * 2)) gone=0
+  while [ "$tries" -gt 0 ]; do
+    if "$@" > /dev/null 2>&1; then pass "$what"; return 0; fi
+    if eval "$alive"; then gone=0; else gone=$((gone + 1)); fi
+    [ "$gone" -lt 30 ] || fail "the app is not running any more (its window closed, or it ended): $what cannot come; its log: $log"
+    sleep 0.5
+    tries=$((tries - 1))
+  done
+  fail "$what (not within ${seconds}s)"
+}
+
 log_has() { [ -f "$log" ] && tail -n "+$(( $1 + 1 ))" "$log" | grep -qE "$2"; }
 lines() { if [ -f "$log" ]; then wc -l < "$log" | tr -d ' '; else echo 0; fi; }
 pids() { pgrep -u "$(id -u)" -f "[/]Applications/$product.app/Contents/MacOS/termpaper" || true; }
@@ -112,8 +128,9 @@ case "$stage" in
     wait_for 60 "it runs from Applications ($from)" log_has 0 "install: App $from"
     wait_for 90 "it found $to at its start" log_has 0 "update: $to is available"
     at="$(lines)"
-    say "CLICK: in the Termpaper Install Test window, the gear (it has a dot) > Updates > Install and restart"
-    wait_for "$click_wait" "it restarted as $to" log_has "$at" "install: App $to"
+    [ -n "$(pids)" ] || fail "the app is not running at the click (its window closed, or it ended): see $log"
+    say "CLICK: in the Termpaper Install Test window, the gear (it has a dot) > Updates > Install and restart (it opened without the focus, so it may be behind other windows: its Dock icon is Termpaper Install Test)"
+    wait_click "$click_wait" "it restarted as $to" '[ -n "$(pids)" ]' log_has "$at" "install: App $to"
     wait_for 30 'with its windows (the restore mark taken)' log_has "$at" 'restore mark found \(taken\)'
     [ "$(version_in_applications)" = "$to" ] || fail "the app in Applications is not $to"
     pass "the app in Applications replaced by $to's"
@@ -134,8 +151,9 @@ case "$stage" in
     put_app "$to"
     kill -0 "$pid" || fail 'the running app ended'
     at="$(lines)"
-    say "CLICK: in the Termpaper Install Test window, the gear > Updates > Restart"
-    wait_for "$click_wait" "it restarted as $to" log_has "$at" "install: App $to"
+    [ -n "$(pids)" ] || fail "the app is not running at the click (its window closed, or it ended): see $log"
+    say "CLICK: in the Termpaper Install Test window, the gear > Updates > Restart (it opened without the focus, so it may be behind other windows: its Dock icon is Termpaper Install Test)"
+    wait_click "$click_wait" "it restarted as $to" '[ -n "$(pids)" ]' log_has "$at" "install: App $to"
     wait_for 30 'with its windows (the restore mark taken)' log_has "$at" 'restore mark found \(taken\)'
     kept
     stop

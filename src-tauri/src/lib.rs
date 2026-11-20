@@ -1609,6 +1609,9 @@ fn desktop_entry_at_start() {
     ) else {
         return;
     };
+    if !desktop_entry::own_identity(IDENTIFIER) {
+        return;
+    }
     match desktop_entry::ensure(&exe, &places) {
         Ok(desktop_entry::Outcome::Written) => applog::info(&format!(
             "desktop entry and icons written in {} for {}",
@@ -2079,6 +2082,8 @@ pub fn run() {
             becomes_ordinary(app_handle);
         }
         if let tauri::RunEvent::Exit = event {
+            // Said, so a log that ends shows how: a quit, not a crash (which says nothing).
+            applog::info("exit: Termpaper quits (its last window closed, or asked to)");
             channel_post::exiting();
             // Normal exit (window close, etc.): clean up child processes
             let manager = app_handle.state::<SessionManager>();

@@ -63,6 +63,22 @@ wait_for() {
 
 # The graphical session's environment, from its shell, for a start over ssh; the screen on (KWin draws
 # nothing with it off).
+# wait_click <seconds> <what> <alive> <command...>: wait_for, for a step that waits on your click, failing at
+# once when the app is gone (<alive>, a command run as `eval`, fails for 15 s on end: its window closed, or it
+# ended) rather than waiting for a click that cannot come.
+wait_click() {
+  local seconds="$1" what="$2" alive="$3"; shift 3
+  local tries=$((seconds * 2)) gone=0
+  while [ "$tries" -gt 0 ]; do
+    if "$@" > /dev/null 2>&1; then pass "$what"; return 0; fi
+    if eval "$alive"; then gone=0; else gone=$((gone + 1)); fi
+    [ "$gone" -lt 30 ] || fail "the app is not running any more (its window closed, or it ended): $what cannot come; its log: $log"
+    sleep 0.5
+    tries=$((tries - 1))
+  done
+  fail "$what (not within ${seconds}s)"
+}
+
 gui_env() {
   if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     local pid
@@ -90,6 +106,15 @@ pids_of() {
     link="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
     case "$link" in "$exe" | "$exe (deleted)") echo "$pid" ;; esac
   done
+}
+
+# appimage_runs <file>: whether an app of that AppImage runs (its program is in the AppImage's mount).
+appimage_runs() {
+  local pid
+  for pid in $(pgrep -u "$(id -u)" -f "[t]ermpaper-installtest" || true); do
+    if tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | grep -qx "APPIMAGE=$1"; then return 0; fi
+  done
+  return 1
 }
 
 # stop <program>: ends the test app's processes of that program (TERM, then KILL after 15 s).
@@ -156,8 +181,10 @@ case "$stage" in
     readlink "/proc/$pid/exe" | grep -q ' (deleted)$' || fail 'its program was not replaced'
     pass "upgraded in place to $to; the running app ($pid) runs on"
     at="$(lines_of "$log")"
-    say "CLICK: in the Termpaper Install Test window, the gear > Updates > Restart"
-    wait_for "$click_wait" "it restarted as $to" log_has "$log" "$at" "install: Deb $to"
+    alive='[ -n "$(pids_of "$exe")" ]'
+    eval "$alive" || fail "the app is not running at the click (its window closed, or it ended): see $log"
+    say "CLICK: in the Termpaper Install Test window, the gear > Updates > Restart (it opened without the focus, so it may be behind other windows: its taskbar entry is Termpaper)"
+    wait_click "$click_wait" "it restarted as $to" "$alive" log_has "$log" "$at" "install: Deb $to"
     wait_for 30 'with its windows (the restore mark taken)' log_has "$log" "$at" 'restore mark found \(taken\)'
     ! kill -0 "$pid" 2> /dev/null || fail "the old run ($pid) still runs"
     kept "$data"
@@ -190,8 +217,10 @@ case "$stage" in
     wait_for 60 "it runs as an AppImage ($from)" log_has "$log" 0 "install: AppImage $from"
     wait_for 90 "it found $to at its start" log_has "$log" 0 "update: $to is available"
     at="$(lines_of "$log")"
-    say "CLICK: in the Termpaper Install Test window, the gear (it has a dot) > Updates > Install and restart"
-    wait_for "$click_wait" "it restarted as $to" log_has "$log" "$at" "install: AppImage $to"
+    alive='appimage_runs "$image"'
+    eval "$alive" || fail "the app is not running at the click (its window closed, or it ended): see $log"
+    say "CLICK: in the Termpaper Install Test window, the gear (it has a dot) > Updates > Install and restart (it opened without the focus, so it may be behind other windows: its taskbar entry is Termpaper)"
+    wait_click "$click_wait" "it restarted as $to" "$alive" log_has "$log" "$at" "install: AppImage $to"
     wait_for 30 'with its windows (the restore mark taken)' log_has "$log" "$at" 'restore mark found \(taken\)'
     [ -x "$image" ] || fail "$image is gone"
     cmp -s "$image" "$(file_in "$builds/$to" '*.AppImage')" || fail "$image is not $to's AppImage"
