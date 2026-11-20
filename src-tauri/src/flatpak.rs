@@ -259,6 +259,10 @@ pub fn host_command(
         &pane.env_file(),
     );
     let mut out = portable_pty::CommandBuilder::from_argv(argv);
+    // The terminal is the host shell's to have as its controlling terminal (flatpak-session-helper
+    // makes it so): never flatpak-spawn's, here. A terminal can be one session's alone, so a sandbox
+    // that took it left the host shell with none: no job control, no foreground group, no Ctrl+C.
+    out.set_controlling_tty(false);
     if let Some(dir) = cmd.get_cwd() {
         // flatpak-spawn itself starts where the pane would (a folder both sides see).
         if Path::new(dir).is_dir() {
