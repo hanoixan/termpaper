@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=@NAME@
+Comment=A terminal whose panes can show pages, images and canvases
+Exec=@BINARY@
+Icon=@ID@
+Categories=Development;System;TerminalEmulator;
+Keywords=terminal;shell;console;prompt;command line;
+Terminal=false
+StartupNotify=true
+StartupWMClass=@BINARY@

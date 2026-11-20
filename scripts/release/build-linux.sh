@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# build-linux.sh - Builds Termpaper's Linux packages and the updater's files (INSTALL.md).
+#
+#   bash scripts/release/build-linux.sh [--version 0.2.0] [--out-dir release/linux/<version>]
+#        [--key-file <updater private key>] [--test-identity] [--extra-config <json>]
+#        [--asset-base-url <url>] [--no-frontend]
+#
+# Makes, in --out-dir: the .deb (Termpaper_<v>_amd64.deb), the .rpm (Termpaper-<v>-1.x86_64.rpm), the
+# AppImage (Termpaper_<v>_amd64.AppImage, which the updater installs) and its updater signature (.sig),
+# and, where Node is, latest.json for the release (scripts/release/latest-json.mjs; else run that on
+# another machine). The release's tag is v<version>. Build on the oldest Linux the packages are for
+# (Ubuntu 22.04: GitHub's runner, or WSL): a program built on a newer glibc does not start on an older one.
+#
+# The Tauri CLI: `npx tauri` where Node is; else $TAURI_CLI, or cargo-tauri on PATH (`cargo install
+# tauri-cli --locked --root <folder>`, the version in package.json). Without Node the frontend (dist/)
+# must be built already (npm run build, on another machine) and --no-frontend given.
+#
+# The updater's private key: --key-file (over the variables), else TAURI_SIGNING_PRIVATE_KEY (the key itself,
+# as CI has it), else Termpaper-keys/termpaper-updater.key beside the repository's folder. Its password:
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD, else termpaper-updater.password beside the key file.
+#
+# GPG signing (off unless set): LINUX_GPG_KEY_ID names a secret key in the user's GPG keyring (CI imports
+# it from its secrets first), LINUX_GPG_PASSPHRASE its passphrase. Signed then: the .rpm (its own
+# signature, which rpm and dnf check: Tauri's TAURI_SIGNING_RPM_KEY), and every file gets a detached
+# ASCII signature (<file>.asc), with SHA256SUMS and SHA256SUMS.asc for the folder.
+#
+# --test-identity builds the packages as "Termpaper Install Test" (identifier com.termpaper.installtest,
+# program termpaper-installtest, package termpaper-install-test): installed, it keeps its settings, window
+# sets and log apart from Termpaper's, and its program is not `termpaper`, for the install tests (INSTALL.md).
+#
+# --extra-config adds a configuration file of its own over the others (the updater test's endpoint and key:
+# scripts/release/updater-e2e.sh); --asset-base-url is where latest.json says the AppImage is, instead of
+# the GitHub release v<version>.
+set -euo pipefail
+
+version=''
+out_dir=''
+key_file=''
+test_identity=0
+extra_config=''
+asset_base_url=''
+frontend=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version) version="$2"; shift 2 ;;
+    --out-dir) out_dir="$2"; shift 2 ;;
+    --key-file) key_file="$2"; shift 2 ;;
+    --test-identity) test_identity=1; shift ;;
+    --extra-config) extra_config="$2"; shift 2 ;;
+    --asset-base-url) asset_base_url="$2"; shift 2 ;;
+    --no-frontend) frontend=0; shift ;;
+    *) echo "build-linux: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+repo='hanoixan/Termpaper'
+cd "$root"
+# Over ssh or `wsl bash` there is no login shell: rustup's PATH.
+if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+
+# Node of this system's own: under WSL, PATH also reaches Windows' (/mnt/c/...), which cannot run here.
+native() { case "$(command -v "$1" 2>/dev/null)" in "" | /mnt/*) return 1 ;; esac; }
+json_field() { # json_field <file> <field>: a top-level string field
+  if native node; then node -p "require('$1')['$2']"; else python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])" "$1" "$2"; fi
+}
+
+[ -n "$version" ] || version="$(json_field "$root/src-tauri/tauri.conf.json" version)"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a version: $version" >&2; exit 2; }
+[ -n "$out_dir" ] || out_dir="$root/release/linux/$version"
+
+if native node; then
+  tauri=(npx tauri)
+elif [ -n "${TAURI_CLI:-}" ]; then
+  tauri=("$TAURI_CLI")
+elif command -v cargo-tauri >/dev/null; then
+  tauri=(cargo-tauri)
+else
+  echo "No Tauri CLI: npx (Node), \$TAURI_CLI or cargo-tauri on PATH" >&2; exit 2
+fi
+if [ "$frontend" = 0 ] || ! native node; then
+  [ -f "$root/dist/index.html" ] || { echo "No frontend in dist/: build it first (npm run build)" >&2; exit 2; }
+  frontend=0
+fi
+
+# The updater's private key: --key-file, given, over the variables (the updater test's own key). The
+# key and its password are this process's only, never written anywhere.
+if [ -n "$key_file" ] || [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  given="$key_file"
+  if [ -z "$key_file" ]; then
+    common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ||
+      { echo 'Not in a git checkout: give the updater key with --key-file or TAURI_SIGNING_PRIVATE_KEY' >&2; exit 2; }
+    key_file="$(dirname "$(dirname "$common")")/Termpaper-keys/termpaper-updater.key"
+  fi
+  [ -f "$key_file" ] || { echo "No updater private key: $key_file (INSTALL.md, Updater key)" >&2; exit 2; }
+  TAURI_SIGNING_PRIVATE_KEY="$(tr -d '\r' < "$key_file")"
+  export TAURI_SIGNING_PRIVATE_KEY
+  if [ -n "$given" ] || [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ]; then
+    password_file="${key_file%.key}.password"
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''
+    if [ -f "$password_file" ]; then TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(tr -d '\r\n' < "$password_file")"; fi
+    export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+  fi
+fi
+
+# GPG: the .rpm's own signature (Tauri's), and detached signatures below.
+gpg_key="${LINUX_GPG_KEY_ID:-}"
+if [ -n "$gpg_key" ]; then
+  TAURI_SIGNING_RPM_KEY="$(gpg --batch --pinentry-mode loopback --passphrase "${LINUX_GPG_PASSPHRASE:-}" --armor --export-secret-keys "$gpg_key")"
+  [ -n "$TAURI_SIGNING_RPM_KEY" ] || { echo "No GPG secret key $gpg_key" >&2; exit 2; }
+  export TAURI_SIGNING_RPM_KEY
+  if [ -n "${LINUX_GPG_PASSPHRASE:-}" ]; then export TAURI_SIGNING_RPM_KEY_PASSPHRASE="$LINUX_GPG_PASSPHRASE"; fi
+  echo "GPG signing with key $gpg_key"
+else
+  echo 'Not GPG signed (no LINUX_GPG_KEY_ID)'
+fi
+
+if [ "$test_identity" = 1 ]; then
+  product='Termpaper Install Test'
+  identity=',"productName":"Termpaper Install Test","identifier":"com.termpaper.installtest","mainBinaryName":"termpaper-installtest"'
+  binary='termpaper-installtest'
+else
+  product='Termpaper'
+  identity=''
+  binary='termpaper'
+fi
+# Without Node the frontend is the one already built: the build runs no command for it.
+before=''
+if [ "$frontend" = 0 ]; then before=',"build":{"beforeBuildCommand":""}'; fi
+
+target="${CARGO_TARGET_DIR:-$root/src-tauri/target}"
+mkdir -p "$target"
+config="$target/release-linux.conf.json"
+printf '{"version":"%s","bundle":{"active":true,"createUpdaterArtifacts":true}%s%s}\n' \
+  "$version" "$identity" "$before" > "$config"
+
+bundle="$target/release/bundle"
+# This build's packages only: an earlier build's would be taken for them.
+for dir in deb rpm appimage; do
+  if [ -d "$bundle/$dir" ]; then rm -r -- "${bundle:?}/$dir"; fi
+done
+
+configs=(--config "$config")
+if [ -n "$extra_config" ]; then
+  [ -f "$extra_config" ] || { echo "No such configuration: $extra_config" >&2; exit 2; }
+  configs+=(--config "$(cd "$(dirname "$extra_config")" && pwd)/$(basename "$extra_config")")
+fi
+# linuxdeploy (the AppImage's tool, which Tauri fetches) runs extracted: no FUSE needed to build.
+export APPIMAGE_EXTRACT_AND_RUN=1
+(cd "$root/src-tauri" && "${tauri[@]}" build "${configs[@]}")
+
+# A release has none of the dev harness (harness/): neither its feature nor its page side.
+program="$target/release/$binary"
+if native node; then
+  node scripts/check-no-harness.mjs --exe "$program" --dist dist
+elif grep -q 'devharness-request' "$program"; then
+  echo "$program has the dev harness in it" >&2; exit 1
+fi
+
+shopt -s nullglob
+debs=("$bundle"/deb/*.deb)
+rpms=("$bundle"/rpm/*.rpm)
+images=("$bundle"/appimage/*.AppImage)
+shopt -u nullglob
+for found in "${#debs[@]}:deb" "${#rpms[@]}:rpm" "${#images[@]}:AppImage"; do
+  [ "${found%%:*}" = 1 ] || { echo "The build made ${found%%:*} ${found#*:} files, not one" >&2; exit 1; }
+done
+image="${images[0]}"
+[ -f "$image.sig" ] || { echo "The build made no $image.sig" >&2; exit 1; }
+mkdir -p "$out_dir"
+cp -f "${debs[0]}" "${rpms[0]}" "$image" "$image.sig" "$out_dir/"
+
+if [ -n "$gpg_key" ]; then
+  (
+    cd "$out_dir"
+    for file in "$(basename "${debs[0]}")" "$(basename "${rpms[0]}")" "$(basename "$image")"; do
+      gpg --batch --yes --pinentry-mode loopback --passphrase "${LINUX_GPG_PASSPHRASE:-}" \
+        --local-user "$gpg_key" --armor --detach-sign --output "$file.asc" "$file"
+    done
+    sha256sum ./*.deb ./*.rpm ./*.AppImage > SHA256SUMS
+    gpg --batch --yes --pinentry-mode loopback --passphrase "${LINUX_GPG_PASSPHRASE:-}" \
+      --local-user "$gpg_key" --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS
+  )
+fi
+
+# latest.json: the AppImage is what the updater installs on Linux.
+name="$(basename "$image")"
+latest="$out_dir/latest.json"
+rm -f -- "$latest"
+if native node; then
+  if [ -n "$asset_base_url" ]; then
+    where=(--url "${asset_base_url%/}/$(node -p 'encodeURIComponent(process.argv[1])' "$name")")
+  else
+    where=(--repo "$repo" --file "$name")
+  fi
+  node scripts/release/latest-json.mjs --out "$latest" --version "$version" --platform linux-x86_64 \
+    --signature "$image.sig" "${where[@]}"
+else
+  echo "No Node here: latest.json not written (node scripts/release/latest-json.mjs --platform linux-x86_64 elsewhere)"
+fi
+
+echo
+echo "Built $product $version for Linux in $out_dir"
+ls -l "$out_dir"

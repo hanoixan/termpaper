@@ -112,9 +112,39 @@ impl Capped {
 
 /// The channel's file name (Unix) or the end of its pipe name (Windows).
 fn leaf(profile: Option<&Path>) -> String {
+    leaf_of(crate::IDENTIFIER, profile)
+}
+
+/// The identifier whose channels have the plain names: Termpaper's own (tauri.conf.json).
+const OWN_IDENTIFIER: &str = "com.termpaper.app";
+
+/// What an app of `identifier` adds to its channels' names: nothing for Termpaper's own, else the
+/// identifier, so a build of another identity (the install tests' "Termpaper Install Test") is an
+/// app of its own, never handing its launches to the user's Termpaper nor taking theirs.
+fn identity_suffix(identifier: &str) -> String {
+    if identifier == OWN_IDENTIFIER {
+        return String::new();
+    }
+    // An identifier is letters, digits, `.` and `-` (Tauri's rule): kept to those all the same.
+    let safe: String = identifier
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("-{safe}")
+}
+
+/// `leaf` for an app of `identifier`.
+fn leaf_of(identifier: &str, profile: Option<&Path>) -> String {
+    let id = identity_suffix(identifier);
     match profile {
-        None => "spawn".to_string(),
-        Some(p) => format!("spawn-{}", profile_key(p)),
+        None => format!("spawn{id}"),
+        Some(p) => format!("spawn{id}-{}", profile_key(p)),
     }
 }
 
@@ -141,6 +171,20 @@ mod unix {
         {
             private_dir(&dir)?;
             return Ok(dir);
+        }
+        // In the Flatpak: the folder its instances share, which the host's shells see too.
+        if crate::flatpak::sandboxed() {
+            if let Some(shared) = crate::flatpak::shared_runtime_dir(
+                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+                std::env::var_os("FLATPAK_ID").as_deref(),
+            )
+            .filter(|d| is_private(d).is_ok())
+            {
+                let dir = shared.join("termpaper");
+                if private_dir(&dir).is_ok() {
+                    return Ok(dir);
+                }
+            }
         }
         let candidates = runtime_candidates(
             std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
@@ -794,9 +838,10 @@ mod windows {
     pub fn launch_channel() -> io::Result<Channel> {
         Ok(Channel {
             address: PathBuf::from(format!(
-                r"\\.\pipe\termpaper-{}-{}-launch",
+                r"\\.\pipe\termpaper-{}-{}-launch{}",
                 current_user()?,
-                current_session()?
+                current_session()?,
+                identity_suffix(crate::IDENTIFIER)
             )),
         })
     }
@@ -1164,6 +1209,20 @@ pub(crate) mod tests {
         assert_ne!(a, leaf(Some(Path::new("/profiles/b"))));
         assert_eq!(a, leaf(Some(Path::new("/profiles/a/"))));
         assert_eq!(profile_key(Path::new("/profiles/a")).len(), 16);
+    }
+
+    #[test]
+    fn another_identity_gets_channels_of_its_own() {
+        // Termpaper's own keeps the plain names; the install tests' identity never shares them.
+        assert_eq!(leaf_of(OWN_IDENTIFIER, None), "spawn");
+        assert_eq!(identity_suffix(OWN_IDENTIFIER), "");
+        let test = "com.termpaper.installtest";
+        assert_eq!(leaf_of(test, None), "spawn-com.termpaper.installtest");
+        assert_ne!(
+            leaf_of(test, Some(Path::new("/profiles/a"))),
+            leaf_of(OWN_IDENTIFIER, Some(Path::new("/profiles/a")))
+        );
+        assert_eq!(identity_suffix("a/b c"), "-a_b_c");
     }
 
     #[test]

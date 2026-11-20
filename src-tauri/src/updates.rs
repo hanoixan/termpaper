@@ -1,24 +1,39 @@
 //! Updates: Termpaper saving and quitting for an install over it, and coming back with its windows; and
 //! the updater (tauri-plugin-updater: signed bundles, GitHub releases' latest.json).
 //!
-//! An installer asks a running app to save and quit (installer.rs `close`: the app's named event,
-//! `listen`). The app then (`quit_for_update`) writes how it was started (installer.rs `Record`, for the
-//! installer's `relaunch`) and its data folder's `MARKER`, has each window save (a window of a set whose
-//! Auto-update is on writes itself to its set; a set with it off stays as saved; every window then saves
-//! in full and closes), and exits. The next start of the same program, within `MARKER_FRESH`, finds the
-//! marker (`update_restore`) and restores the last state at once, as Restore Last State would, with no
-//! launch window; another program sharing the data folder (a dev build) leaves it be. At its start the app
-//! also removes the records an earlier run of its program left (`remove_stale_records`).
+//! How a copy updates depends on how it was installed (`Kind`, `kind_of`):
 //!
-//! The updater (Settings' Updates, and a check at start: src/updates.ts) is offered only in a copy the
-//! NSIS installer installed (`installed`): its install is that installer, run passive with /UPDATE. Before
-//! it runs, the app saves as above but keeps its windows (`update_install`); the installer starts it again
-//! (/R) with the same arguments, and the marker brings its windows back. An install that fails takes the
-//! marker back.
+//! - Windows' per-user installer (NSIS), a Linux AppImage, and a macOS app in Applications update
+//!   themselves (`Kind::updates_itself`): Settings' Updates, and a check at start (src/updates.ts).
+//! - A .deb or .rpm, and a Flatpak, update through their package manager; the in-app updater is never
+//!   offered for them. A package upgraded while Termpaper runs replaces its program under it; so does a
+//!   newer app dragged into Applications: Settings then offers a restart (`replaced`, `update_restart`).
+//! - Anything else (a dev build, a copied program, the MSI's copy, an app run from its disk image) shows
+//!   where its updates come from instead.
+//!
+//! Windows: an installer asks a running app to save and quit (installer.rs `close`: the app's named
+//! event, `listen`). The app then (`quit_for_update`) writes how it was started (installer.rs `Record`,
+//! for the installer's `relaunch`) and its data folder's `MARKER`, has each window save (a window of a set
+//! whose Auto-update is on writes itself to its set; a set with it off stays as saved; every window then
+//! saves in full and closes), and exits. The next start of the same program (`program`), within
+//! `MARKER_FRESH`, finds the marker (`update_restore`) and restores the last state at once, as Restore
+//! Last State would, with no launch window; another program sharing the data folder (a dev build) leaves
+//! it be. At its start the app also removes the records an earlier run of its program left
+//! (`remove_stale_records`). The updater's install there is the NSIS installer, run passive with /UPDATE:
+//! before it runs, the app saves as above but keeps its windows (`update_install`); the installer starts it
+//! again (/R) with the same arguments, and the marker brings its windows back. An install that fails takes
+//! the marker back.
+//!
+//! Linux and macOS: no installer closes Termpaper (a package replaces a running program's files; the
+//! updater replaces the AppImage or the app bundle in place). The app starts itself again (`restart`):
+//! it writes the marker, has each window save and close as above, leaves a small shell waiting for this
+//! process to end that then starts the same program with the same profile and focus rule (installer.rs
+//! `relaunch_args`; through LaunchServices on macOS), and exits. The new run cannot hand itself to this
+//! one (spawn::instance), as it starts only once this one is gone.
 
 use serde::Serialize;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -37,6 +52,14 @@ pub const MARKER_FRESH: Duration = Duration::from_secs(10 * 60);
 const SAVE_WAIT: Duration = Duration::from_secs(10);
 const CLOSE_WAIT: Duration = Duration::from_secs(10);
 
+/// How long the shell `restart` leaves waits for this process to end before it starts the program
+/// anyway (in tenths of a second): longer than the saving and closing take.
+#[cfg_attr(not(unix), allow(dead_code))]
+const RESTART_WAIT_TENTHS: u32 = 600;
+
+/// What Linux adds to /proc/self/exe once the program's file has been replaced (a package upgrade).
+const DELETED: &str = " (deleted)";
+
 /// A quit for an update has begun: a second ask is not heard.
 static UPDATING: AtomicBool = AtomicBool::new(false);
 
@@ -49,28 +72,226 @@ pub fn marker_text(now: u64, exe: &Path) -> String {
     serde_json::json!({ "at": now, "exe": exe }).to_string()
 }
 
+/// Whether two programs are the same one: on Windows as installer.rs compares paths (case, separators,
+/// the long-path form); elsewhere the same absolute path.
+pub fn same_program(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) {
+        crate::installer::comparable(a).is_some()
+            && crate::installer::comparable(a) == crate::installer::comparable(b)
+    } else {
+        a.is_absolute() && a == b
+    }
+}
+
 /// Whether a marker's `text` asks the start at `now` of program `exe` to restore: written by the same
 /// program (a dev build sharing the data folder takes none of an installed copy's), and not long ago.
 pub fn marker_fresh(text: &str, now: u64, exe: &Path) -> bool {
     let Ok(mark) = serde_json::from_str::<serde_json::Value>(text) else {
         return false;
     };
-    let same = mark["exe"].as_str().is_some_and(|written| {
-        crate::installer::comparable(Path::new(written)).is_some()
-            && crate::installer::comparable(Path::new(written)) == crate::installer::comparable(exe)
-    });
+    let same = mark["exe"]
+        .as_str()
+        .is_some_and(|written| same_program(Path::new(written), exe));
     same && mark["at"].as_u64().is_some_and(|at| {
         at <= now + 60_000 && now.saturating_sub(at) <= MARKER_FRESH.as_millis() as u64
     })
 }
 
-/// Whether this copy was installed by the NSIS installer, whose update the updater runs: its uninstaller
-/// beside the program. Not a dev build, nor the MSI's (it updates with the next MSI).
-pub fn installed(exe: &Path) -> bool {
-    cfg!(windows)
-        && exe
+/// This run's program as an install knows it, from its executable `exe`: an AppImage's run is the
+/// AppImage file (`appimage`, its `APPIMAGE`; the executable is in a mount made for this run alone), and
+/// a program a package has replaced since it started is its path without Linux's " (deleted)".
+pub fn program_of(exe: &Path, appimage: Option<&Path>) -> PathBuf {
+    if let Some(file) = appimage.filter(|a| a.is_absolute()) {
+        return file.to_path_buf();
+    }
+    match exe.to_str().and_then(|text| text.strip_suffix(DELETED)) {
+        Some(path) => PathBuf::from(path),
+        None => exe.to_path_buf(),
+    }
+}
+
+/// The AppImage this run is from (Linux): `APPIMAGE`, a file.
+fn appimage() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_file())
+}
+
+/// This run's program (`program_of`).
+pub fn program() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    program_of(&exe, appimage().as_deref())
+}
+
+/// How this copy was installed, which says how it updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Windows' per-user installer: the updater runs the next one.
+    Nsis,
+    /// A Linux AppImage: the updater replaces the file.
+    AppImage,
+    /// A Debian package: apt (or dpkg) installs the next one over it.
+    Deb,
+    /// An RPM package: dnf, zypper or rpm installs the next one over it.
+    Rpm,
+    /// A Flatpak: flatpak installs the next one over it.
+    Flatpak,
+    /// A macOS app in Applications: the updater replaces the bundle.
+    App,
+    /// Not installed by any of those: a build run in place, a copied program, the MSI's copy (updated with
+    /// the next MSI), an app run from its disk image or from anywhere but Applications.
+    None,
+}
+
+impl Kind {
+    /// The updater installs this copy's updates.
+    pub fn updates_itself(self) -> bool {
+        matches!(self, Kind::Nsis | Kind::AppImage | Kind::App)
+    }
+}
+
+/// What a copy's surroundings say of how it was installed (`kind_of`).
+#[derive(Debug, Clone)]
+pub struct Seen<'a> {
+    /// The running executable.
+    pub exe: &'a Path,
+    /// Windows: the NSIS installer's uninstall.exe beside it.
+    pub uninstaller: bool,
+    /// Linux: in a Flatpak sandbox (/.flatpak-info).
+    pub flatpak: bool,
+    /// Linux: the AppImage it runs from (`APPIMAGE`, a file).
+    pub appimage: Option<&'a Path>,
+    /// What Tauri's bundler marked the program as (tauri::utils::platform::bundle_type: deb, rpm,
+    /// appimage; none for a build run in place).
+    pub bundle: Option<tauri::utils::config::BundleType>,
+    /// The user's home folder (macOS: ~/Applications counts as Applications).
+    pub home: Option<&'a Path>,
+}
+
+impl<'a> Seen<'a> {
+    /// Only the executable seen: nothing around it.
+    pub fn exe(exe: &'a Path) -> Seen<'a> {
+        Seen {
+            exe,
+            uninstaller: false,
+            flatpak: false,
+            appimage: None,
+            bundle: None,
+            home: None,
+        }
+    }
+}
+
+/// How a copy on `os` (std::env::consts::OS) was installed, from what is `seen` of it.
+pub fn kind_of(os: &str, seen: &Seen) -> Kind {
+    use tauri::utils::config::BundleType;
+    match os {
+        "windows" if seen.uninstaller => Kind::Nsis,
+        // The Flatpak's program is the .deb's: the sandbox says it first.
+        "linux" if seen.flatpak => Kind::Flatpak,
+        "linux" => match seen.bundle {
+            Some(BundleType::AppImage) if seen.appimage.is_some() => Kind::AppImage,
+            // A package's program is in /usr (the bundler's /usr/bin/<name>).
+            Some(BundleType::Deb) if seen.exe.starts_with("/usr/") => Kind::Deb,
+            Some(BundleType::Rpm) if seen.exe.starts_with("/usr/") => Kind::Rpm,
+            _ => Kind::None,
+        },
+        "macos" => match app_bundle(seen.exe) {
+            Some(bundle) if in_applications(&bundle, seen.home) => Kind::App,
+            _ => Kind::None,
+        },
+        _ => Kind::None,
+    }
+}
+
+/// The app bundle (`<Name>.app`) whose program `exe` is: `<Name>.app/Contents/MacOS/<program>`.
+pub fn app_bundle(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    let named = |p: &Path, name: &str| p.file_name().is_some_and(|n| n == name);
+    let is_app = bundle
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("app"));
+    (named(macos, "MacOS") && named(contents, "Contents") && is_app).then(|| bundle.to_path_buf())
+}
+
+/// Whether `bundle` is directly in /Applications or ~/Applications: where a user puts an app from its
+/// disk image, and never a disk image's volume, a translocated copy or a build's own bundle.
+fn in_applications(bundle: &Path, home: Option<&Path>) -> bool {
+    let Some(parent) = bundle.parent() else {
+        return false;
+    };
+    parent == Path::new("/Applications")
+        || home.is_some_and(|h| h.is_absolute() && parent == h.join("Applications"))
+}
+
+/// The version in an app bundle's Info.plist `text` (`CFBundleShortVersionString`, as Tauri writes it).
+pub fn plist_version(text: &str) -> Option<&str> {
+    let key = "<key>CFBundleShortVersionString</key>";
+    let rest = text[text.find(key)? + key.len()..].trim_start();
+    let rest = rest.strip_prefix("<string>")?;
+    let end = rest.find("</string>")?;
+    Some(rest[..end].trim())
+}
+
+/// Whether a newer program has been installed over this run's since it started, so a restart runs it:
+/// a package's (Linux's /proc/self/exe then ends in " (deleted)", `exe_link`), or an app in Applications
+/// whose bundle now says another version (`bundle_version`) than this run's (`running`).
+pub fn replaced(
+    kind: Kind,
+    exe_link: Option<&str>,
+    bundle_version: Option<&str>,
+    running: &str,
+) -> bool {
+    match kind {
+        Kind::Deb | Kind::Rpm => exe_link.is_some_and(|l| l.ends_with(DELETED)),
+        Kind::App => bundle_version.is_some_and(|v| v != running),
+        _ => false,
+    }
+}
+
+/// How this copy was installed (`kind_of`), as seen now.
+pub fn this_kind() -> Kind {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let image = appimage();
+    let seen = Seen {
+        uninstaller: exe
             .parent()
-            .is_some_and(|dir| dir.join("uninstall.exe").is_file())
+            .is_some_and(|dir| dir.join("uninstall.exe").is_file()),
+        flatpak: cfg!(target_os = "linux") && crate::flatpak::sandboxed(),
+        appimage: image.as_deref(),
+        bundle: tauri::utils::platform::bundle_type(),
+        home: home.as_deref(),
+        ..Seen::exe(&exe)
+    };
+    kind_of(std::env::consts::OS, &seen)
+}
+
+/// Whether a newer program is installed over this run's (`replaced`), as seen now.
+fn replaced_now(kind: Kind, running: &str) -> bool {
+    let link = if cfg!(target_os = "linux") {
+        std::fs::read_link("/proc/self/exe")
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    let version = if kind == Kind::App {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| app_bundle(&exe))
+            .and_then(|b| std::fs::read_to_string(b.join("Contents/Info.plist")).ok())
+            .and_then(|text| plist_version(&text).map(str::to_string))
+    } else {
+        None
+    };
+    replaced(kind, link.as_deref(), version.as_deref(), running)
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -107,14 +328,21 @@ fn save_all(app: &tauri::AppHandle, close: bool) {
     }
 }
 
+/// Waits up to CLOSE_WAIT for every window to have closed.
+fn wait_closed(app: &tauri::AppHandle) {
+    let deadline = Instant::now() + CLOSE_WAIT;
+    while !app.webview_windows().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// The marker, for the next start.
 fn write_marker(app: &tauri::AppHandle) {
     let Some(dir) = data_dir(app) else { return };
     let _ = std::fs::create_dir_all(&dir);
-    let exe = std::env::current_exe().unwrap_or_default();
     if let Err(e) = crate::config::write_atomic(
         &dir.join(MARKER),
-        &marker_text(crate::installer::now_ms(), &exe),
+        &marker_text(crate::installer::now_ms(), &program()),
     ) {
         crate::applog::warn(&format!(
             "update: the restore mark could not be written: {e}"
@@ -131,6 +359,7 @@ fn remove_marker(app: &tauri::AppHandle) {
 
 /// How this run was started, for the installer to start it again (installer.rs `relaunch`), in the user's
 /// own folder (installer.rs `records_dir`).
+#[cfg(windows)]
 fn write_record(app: &tauri::AppHandle) {
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -156,6 +385,7 @@ fn write_record(app: &tauri::AppHandle) {
 }
 
 /// An installer asked: save, close every window, and exit, to be started again.
+#[cfg(windows)]
 pub fn quit_for_update(app: &tauri::AppHandle) {
     if UPDATING.swap(true, Ordering::SeqCst) {
         return;
@@ -164,11 +394,101 @@ pub fn quit_for_update(app: &tauri::AppHandle) {
     write_record(app);
     write_marker(app);
     save_all(app, true);
-    let deadline = Instant::now() + CLOSE_WAIT;
-    while !app.webview_windows().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_closed(app);
     app.exit(0);
+}
+
+/// The shell `restart` leaves: it waits, up to `tenths` tenths of a second, for process `$1` to end, then
+/// runs the rest of its arguments.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn again_script(tenths: u32) -> String {
+    format!(
+        "pid=$1; shift; n=0; while kill -0 \"$pid\" 2>/dev/null; do [ \"$n\" -ge {tenths} ] && break; \
+         n=$((n+1)); sleep 0.1; done; exec \"$@\""
+    )
+}
+
+/// The command (program first) that starts `program` on `os` again with `args` once process `pid` has
+/// ended (waiting up to `tenths` tenths of a second): through LaunchServices on macOS (`open -n`, `-g`
+/// for a run whose windows never take the focus), its app bundle; the program itself elsewhere. None for
+/// a macOS program outside an app bundle.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn again_command(
+    os: &str,
+    program: &Path,
+    args: &[String],
+    unfocused: bool,
+    pid: u32,
+    tenths: u32,
+) -> Option<Vec<String>> {
+    let mut line = vec![
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        again_script(tenths),
+        "termpaper-restart".to_string(),
+        pid.to_string(),
+    ];
+    if os == "macos" {
+        let bundle = app_bundle(program)?;
+        line.extend(["/usr/bin/open".to_string(), "-n".to_string()]);
+        if unfocused {
+            line.push("-g".to_string());
+        }
+        line.push(bundle.to_string_lossy().into_owned());
+        if !args.is_empty() {
+            line.push("--args".to_string());
+        }
+    } else {
+        line.push(program.to_string_lossy().into_owned());
+    }
+    line.extend(args.iter().cloned());
+    Some(line)
+}
+
+/// Starts this program again once this run has ended (`again_command`), and has the windows save and
+/// close, and exits: Linux and macOS, once a newer program is in place. Run off the main thread.
+#[cfg(unix)]
+fn restart(app: &tauri::AppHandle) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let unfocused = app.state::<crate::LaunchArgs>().0.unfocused;
+    let args = crate::installer::relaunch_args(crate::self_test::profile(), unfocused);
+    let line = again_command(
+        std::env::consts::OS,
+        &program(),
+        &args,
+        unfocused,
+        std::process::id(),
+        RESTART_WAIT_TENTHS,
+    )
+    .ok_or("this program is not in an app bundle: start it again yourself")?;
+    // The waiting shell first: if it cannot start, nothing has been closed. In the home folder, as a
+    // launcher starts the app.
+    let mut command = std::process::Command::new(&line[0]);
+    if let Some(home) = std::env::var_os("HOME").filter(|h| Path::new(h).is_dir()) {
+        command.current_dir(home);
+    }
+    command
+        .args(&line[1..])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("Termpaper could not be set to start again: {e}"))?;
+    crate::applog::info(&format!(
+        "update: restarting {} to run the program now installed",
+        program().display()
+    ));
+    write_marker(app);
+    save_all(app, true);
+    wait_closed(app);
+    app.exit(0);
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn restart(_app: &tauri::AppHandle) -> Result<(), String> {
+    Err("Termpaper restarts through its installer here".into())
 }
 
 /// Listens, all the run, for an installer's ask to save and quit (installer.rs `close`): the named event
@@ -209,6 +529,7 @@ pub fn listen(app: &tauri::AppHandle) {
     });
 }
 
+/// No installer asks a running app to quit here (`restart`).
 #[cfg(not(windows))]
 pub fn listen(_app: &tauri::AppHandle) {}
 
@@ -252,12 +573,12 @@ pub fn update_restore(app: tauri::AppHandle) -> bool {
     let Ok(text) = std::fs::read_to_string(&path) else {
         return false;
     };
-    let exe = std::env::current_exe().unwrap_or_default();
+    let exe = program();
     if !marker_fresh(&text, crate::installer::now_ms(), &exe)
         && serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|m| {
-            m["exe"].as_str().is_some_and(|w| {
-                crate::installer::comparable(Path::new(w)) != crate::installer::comparable(&exe)
-            })
+            m["exe"]
+                .as_str()
+                .is_some_and(|w| !same_program(Path::new(w), &exe))
         })
     {
         // Another program's (an installed copy's, seen by a dev build): left for it.
@@ -277,20 +598,29 @@ pub fn update_restore(app: tauri::AppHandle) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub version: String,
-    /// The updater can install here (`installed`).
+    /// The updater can install here (`Kind::updates_itself`).
     pub installed: bool,
-    /// This platform has an installer whose updates the updater installs (Windows, for now): elsewhere
-    /// Settings shows no Updates section.
+    /// This platform has installers (Windows, Linux, macOS): elsewhere Settings shows no Updates section.
     pub supported: bool,
+    /// How this copy was installed.
+    pub kind: Kind,
+    /// std::env::consts::OS.
+    pub os: &'static str,
+    /// A newer program has been installed over this run's: a restart runs it (`update_restart`).
+    pub restart: bool,
 }
 
 #[tauri::command]
 pub fn update_status(app: tauri::AppHandle) -> Status {
-    let exe = std::env::current_exe().unwrap_or_default();
+    let kind = this_kind();
+    let version = app.package_info().version.to_string();
     Status {
-        version: app.package_info().version.to_string(),
-        installed: installed(&exe),
-        supported: cfg!(windows),
+        restart: replaced_now(kind, &version),
+        version,
+        installed: kind.updates_itself(),
+        supported: cfg!(any(windows, target_os = "linux", target_os = "macos")),
+        kind,
+        os: std::env::consts::OS,
     }
 }
 
@@ -312,8 +642,8 @@ pub async fn update_check(
     found: tauri::State<'_, Found>,
 ) -> Result<Option<Available>, String> {
     use tauri_plugin_updater::UpdaterExt;
-    if !installed(&std::env::current_exe().map_err(|e| e.to_string())?) {
-        return Err("this copy was not installed by the installer".into());
+    if !this_kind().updates_itself() {
+        return Err("this copy was not installed by an installer the updater updates".into());
     }
     let update = app
         .updater()
@@ -333,8 +663,10 @@ pub async fn update_check(
     Ok(available)
 }
 
-/// Downloads the update found and checks its signature, has the windows save, then runs its installer,
-/// which starts Termpaper again; this run ends there (the updater exits it).
+/// Downloads the update found and checks its signature, then installs it: on Windows the windows save
+/// and its installer runs, which starts Termpaper again (this run ends there: the updater exits it); on
+/// Linux and macOS the AppImage or the app bundle is replaced in place, and Termpaper starts itself again
+/// (`restart`).
 #[tauri::command]
 pub async fn update_install(
     app: tauri::AppHandle,
@@ -351,28 +683,76 @@ pub async fn update_install(
         return Err("an update is already under way".into());
     }
     crate::applog::info(&format!("update: installing {}", update.version));
-    write_marker(&app);
-    let saver = app.clone();
-    tauri::async_runtime::spawn_blocking(move || save_all(&saver, false))
-        .await
-        .map_err(|e| e.to_string())?;
-    // On Windows this runs the installer and exits.
-    update.install(bytes).map_err(|e| {
-        // Not installed: the next start is an ordinary one.
-        remove_marker(&app);
+    if cfg!(windows) {
+        write_marker(&app);
+        let saver = app.clone();
+        tauri::async_runtime::spawn_blocking(move || save_all(&saver, false))
+            .await
+            .map_err(|e| e.to_string())?;
+        // This runs the installer and exits.
+        return update.install(bytes).map_err(|e| {
+            // Not installed: the next start is an ordinary one.
+            remove_marker(&app);
+            UPDATING.store(false, Ordering::SeqCst);
+            e.to_string()
+        });
+    }
+    // In place: this run goes on until it starts the new one.
+    if let Err(e) = update.install(bytes) {
         UPDATING.store(false, Ordering::SeqCst);
-        e.to_string()
-    })
+        return Err(e.to_string());
+    }
+    crate::applog::info(&format!("update: {} installed", update.version));
+    let restarter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || restart(&restarter))
+        .await
+        .map_err(|e| e.to_string())?
+        .inspect_err(|_| UPDATING.store(false, Ordering::SeqCst))
+}
+
+/// Starts Termpaper again with its windows, to run the newer program installed over this one (a
+/// package's upgrade, an app replaced in Applications: `replaced`).
+#[tauri::command]
+pub async fn update_restart(app: tauri::AppHandle) -> Result<(), String> {
+    let version = app.package_info().version.to_string();
+    if !replaced_now(this_kind(), &version) {
+        return Err("no newer Termpaper is installed".into());
+    }
+    if UPDATING.swap(true, Ordering::SeqCst) {
+        return Err("an update is already under way".into());
+    }
+    let restarter = app.clone();
+    tauri::async_runtime::spawn_blocking(move || restart(&restarter))
+        .await
+        .map_err(|e| e.to_string())?
+        .inspect_err(|_| UPDATING.store(false, Ordering::SeqCst))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// An installed program's path, in this platform's own form.
+    fn installed_exe() -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(r"C:\Users\u\AppData\Local\Termpaper\termpaper.exe")
+        } else {
+            PathBuf::from("/usr/bin/termpaper")
+        }
+    }
+
+    fn dev_exe() -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(r"D:\Projects\Termpaper\src-tauri\target\release\termpaper.exe")
+        } else {
+            PathBuf::from("/home/u/Termpaper/src-tauri/target/release/termpaper")
+        }
+    }
+
     #[test]
     fn a_restore_mark_is_taken_only_while_fresh() {
         let now = 10_000_000_000;
-        let exe = Path::new(r"C:\Users\u\AppData\Local\Termpaper\termpaper.exe");
+        let exe = &installed_exe();
         assert!(marker_fresh(&marker_text(now, exe), now, exe));
         assert!(marker_fresh(
             &marker_text(now - 9 * 60 * 1000, exe),
@@ -393,21 +773,292 @@ mod tests {
         assert!(!marker_fresh("{}", now, exe));
         assert!(!marker_fresh("not json", now, exe));
         // Another program's (a dev build sharing the data folder), or one that names none.
-        let dev = Path::new(r"D:\Projects\Termpaper\src-tauri\target\release\termpaper.exe");
-        assert!(!marker_fresh(&marker_text(now, exe), now, dev));
+        assert!(!marker_fresh(&marker_text(now, exe), now, &dev_exe()));
         assert!(!marker_fresh(&format!("{{\"at\":{now}}}"), now, exe));
     }
 
     #[test]
-    fn only_a_copy_the_installer_installed_updates_itself() {
+    fn the_same_program_is_the_same_path() {
+        assert!(same_program(&installed_exe(), &installed_exe()));
+        assert!(!same_program(&installed_exe(), &dev_exe()));
+        assert!(!same_program(
+            Path::new("termpaper"),
+            Path::new("termpaper")
+        ));
+        if cfg!(windows) {
+            assert!(same_program(
+                Path::new(r"C:\Apps\Termpaper\termpaper.exe"),
+                Path::new(r"c:\apps\termpaper\TERMPAPER.EXE")
+            ));
+        } else {
+            // Case counts off Windows.
+            assert!(!same_program(
+                Path::new("/usr/bin/termpaper"),
+                Path::new("/usr/bin/Termpaper")
+            ));
+        }
+    }
+
+    // Unix paths: absolute only off Windows (the Windows install is tested on every host).
+    #[cfg(unix)]
+    #[test]
+    fn an_appimages_program_is_its_file_and_a_replaced_one_its_path() {
+        let mounted = Path::new("/tmp/.mount_TermpaABC/usr/bin/termpaper");
+        let file = Path::new("/home/u/Applications/Termpaper.AppImage");
+        assert_eq!(program_of(mounted, Some(file)), file);
+        assert_eq!(program_of(mounted, None), mounted);
+        assert_eq!(program_of(mounted, Some(Path::new("relative"))), mounted);
+        assert_eq!(
+            program_of(Path::new("/usr/bin/termpaper (deleted)"), None),
+            Path::new("/usr/bin/termpaper")
+        );
+    }
+
+    #[test]
+    fn the_per_user_installers_copy_is_known_by_its_uninstaller() {
+        let exe = Path::new(r"C:\Users\u\AppData\Local\Termpaper\termpaper.exe");
+        assert_eq!(kind_of("windows", &Seen::exe(exe)), Kind::None);
+        let nsis = Seen {
+            uninstaller: true,
+            ..Seen::exe(exe)
+        };
+        assert_eq!(kind_of("windows", &nsis), Kind::Nsis);
+        // Not elsewhere: an uninstall.exe means nothing to Linux or macOS.
+        assert_eq!(kind_of("linux", &nsis), Kind::None);
+    }
+
+    // Unix paths: absolute only off Windows.
+    #[cfg(unix)]
+    #[test]
+    fn each_install_is_known_by_its_surroundings() {
+        use tauri::utils::config::BundleType;
+        let usr = Path::new("/usr/bin/termpaper");
+        let seen = Seen::exe;
+        // Linux: the bundler's mark, where a package puts the program.
+        let deb = Seen {
+            bundle: Some(BundleType::Deb),
+            ..seen(usr)
+        };
+        assert_eq!(kind_of("linux", &deb), Kind::Deb);
+        let rpm = Seen {
+            bundle: Some(BundleType::Rpm),
+            ..seen(usr)
+        };
+        assert_eq!(kind_of("linux", &rpm), Kind::Rpm);
+        // The .deb's program copied elsewhere is no package's.
+        let copied = Seen {
+            bundle: Some(BundleType::Deb),
+            ..seen(Path::new("/home/u/bin/termpaper"))
+        };
+        assert_eq!(kind_of("linux", &copied), Kind::None);
+        // The Flatpak's program is the .deb's: the sandbox comes first.
+        let flatpak = Seen {
+            flatpak: true,
+            bundle: Some(BundleType::Deb),
+            ..seen(Path::new("/app/bin/termpaper"))
+        };
+        assert_eq!(kind_of("linux", &flatpak), Kind::Flatpak);
+        let file = Path::new("/home/u/Termpaper.AppImage");
+        let appimage = Seen {
+            bundle: Some(BundleType::AppImage),
+            appimage: Some(file),
+            ..seen(Path::new("/tmp/.mount_x/usr/bin/termpaper"))
+        };
+        assert_eq!(kind_of("linux", &appimage), Kind::AppImage);
+        // APPIMAGE set around a program not from one (a dev build started from an AppImage's shell).
+        let dev = Seen {
+            appimage: Some(file),
+            ..seen(Path::new("/home/u/Termpaper/target/release/termpaper"))
+        };
+        assert_eq!(kind_of("linux", &dev), Kind::None);
+        assert_eq!(kind_of("linux", &seen(usr)), Kind::None);
+        // macOS: an app in Applications.
+        let home = Path::new("/Users/u");
+        let mac = |exe: &'static str| Seen {
+            home: Some(home),
+            ..Seen::exe(Path::new(exe))
+        };
+        assert_eq!(
+            kind_of(
+                "macos",
+                &mac("/Applications/Termpaper.app/Contents/MacOS/termpaper")
+            ),
+            Kind::App
+        );
+        assert_eq!(
+            kind_of(
+                "macos",
+                &mac("/Users/u/Applications/Termpaper.app/Contents/MacOS/termpaper")
+            ),
+            Kind::App
+        );
+        for elsewhere in [
+            // Its disk image, a translocated copy, a build's bundle, a program outside a bundle.
+            "/Volumes/Termpaper/Termpaper.app/Contents/MacOS/termpaper",
+            "/private/var/folders/x/AppTranslocation/1/d/Termpaper.app/Contents/MacOS/termpaper",
+            "/Users/u/src/target/release/bundle/macos/Termpaper.app/Contents/MacOS/termpaper",
+            "/Applications/Termpaper.app/Contents/Resources/termpaper",
+            "/Users/u/src/target/release/termpaper",
+        ] {
+            assert_eq!(kind_of("macos", &mac(elsewhere)), Kind::None, "{elsewhere}");
+        }
+        assert!(Kind::Nsis.updates_itself());
+        assert!(Kind::AppImage.updates_itself());
+        assert!(Kind::App.updates_itself());
+        for kind in [Kind::Deb, Kind::Rpm, Kind::Flatpak, Kind::None] {
+            assert!(!kind.updates_itself(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_newer_program_installed_over_this_run_asks_for_a_restart() {
+        assert!(replaced(
+            Kind::Deb,
+            Some("/usr/bin/termpaper (deleted)"),
+            None,
+            "0.1.0"
+        ));
+        assert!(replaced(
+            Kind::Rpm,
+            Some("/usr/bin/termpaper (deleted)"),
+            None,
+            "0.1.0"
+        ));
+        assert!(!replaced(
+            Kind::Deb,
+            Some("/usr/bin/termpaper"),
+            None,
+            "0.1.0"
+        ));
+        // A dev build rebuilt under its run is no installed copy's.
+        assert!(!replaced(
+            Kind::None,
+            Some("/src/target/release/termpaper (deleted)"),
+            None,
+            "0.1.0"
+        ));
+        assert!(replaced(Kind::App, None, Some("0.2.0"), "0.1.0"));
+        assert!(!replaced(Kind::App, None, Some("0.1.0"), "0.1.0"));
+        assert!(!replaced(Kind::App, None, None, "0.1.0"));
+        let plist = "<plist><dict>\n  <key>CFBundleName</key>\n  <string>Termpaper</string>\n  \
+                     <key>CFBundleShortVersionString</key>\n  <string>0.2.0</string>\n</dict></plist>";
+        assert_eq!(plist_version(plist), Some("0.2.0"));
+        assert_eq!(plist_version("<plist></plist>"), None);
+    }
+
+    #[test]
+    fn a_restart_waits_for_this_run_then_starts_the_same_program() {
+        let args = vec![
+            "--profile".to_string(),
+            "/p".to_string(),
+            "--unfocused".to_string(),
+        ];
+        let line = again_command(
+            "linux",
+            Path::new("/usr/bin/termpaper"),
+            &args,
+            true,
+            42,
+            600,
+        )
+        .unwrap();
+        assert_eq!(&line[..2], ["/bin/sh", "-c"]);
+        assert!(line[2].contains("-ge 600"), "{}", line[2]);
+        assert_eq!(
+            &line[3..],
+            [
+                "termpaper-restart",
+                "42",
+                "/usr/bin/termpaper",
+                "--profile",
+                "/p",
+                "--unfocused"
+            ]
+        );
+        let app = Path::new("/Applications/Termpaper.app/Contents/MacOS/termpaper");
+        let line = again_command("macos", app, &args, true, 7, 600).unwrap();
+        assert_eq!(
+            &line[4..],
+            [
+                "7",
+                "/usr/bin/open",
+                "-n",
+                "-g",
+                "/Applications/Termpaper.app",
+                "--args",
+                "--profile",
+                "/p",
+                "--unfocused"
+            ]
+        );
+        let line = again_command("macos", app, &[], false, 7, 600).unwrap();
+        assert_eq!(
+            &line[5..],
+            ["/usr/bin/open", "-n", "/Applications/Termpaper.app"]
+        );
+        assert_eq!(
+            again_command(
+                "macos",
+                Path::new("/usr/local/bin/termpaper"),
+                &[],
+                false,
+                7,
+                600
+            ),
+            None
+        );
+    }
+
+    /// The waiting shell itself: it starts the command only once the process it waits for has ended,
+    /// and gives up waiting after its bound.
+    #[cfg(unix)]
+    #[test]
+    fn the_restart_shell_waits_for_the_process_then_runs_the_command() {
         let dir =
-            std::env::temp_dir().join(format!("termpaper-updates-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("termpaper-restart-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("termpaper.exe");
-        assert!(!installed(&exe));
-        std::fs::write(dir.join("uninstall.exe"), b"").unwrap();
-        assert_eq!(installed(&exe), cfg!(windows));
-        std::fs::remove_file(dir.join("uninstall.exe")).unwrap();
-        std::fs::remove_dir(&dir).unwrap();
+        let mark = dir.join("started");
+        let touch = [
+            "/usr/bin/env".to_string(),
+            "touch".to_string(),
+            mark.to_string_lossy().into_owned(),
+        ];
+        let line = |pid: u32, tenths: u32| {
+            let mut line =
+                again_command("linux", Path::new("/unused"), &[], false, pid, tenths).unwrap();
+            line.truncate(5);
+            line.extend(touch.iter().cloned());
+            line
+        };
+        let run = |line: Vec<String>| {
+            std::process::Command::new(&line[0])
+                .args(&line[1..])
+                .spawn()
+                .unwrap()
+        };
+        let mut sleeper = std::process::Command::new("sleep")
+            .arg("1")
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let mut shell = run(line(sleeper.id(), 100));
+        // Reaped here as it ends, so `kill -0` sees it gone.
+        sleeper.wait().unwrap();
+        shell.wait().unwrap();
+        assert!(mark.exists());
+        assert!(started.elapsed() >= Duration::from_millis(900), "it waited");
+        std::fs::remove_file(&mark).unwrap();
+        // A process that never ends: started after the bound all the same.
+        let mut forever = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let begun = Instant::now();
+        run(line(forever.id(), 5)).wait().unwrap();
+        assert!(mark.exists());
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        let _ = forever.kill();
+        let _ = forever.wait();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1,21 +1,34 @@
 /**
  * Updates (src-tauri/src/updates.rs): whether a later Termpaper is out on GitHub's releases, and installing
- * it. Only a copy the installer installed updates itself (`installed`); a dev build or the MSI's shows that
- * the installer brings its updates instead.
+ * it. A copy updates itself where the updater installs its updates (`installed`): Windows' per-user
+ * installer, a Linux AppImage, a macOS app in Applications. A .deb, an .rpm or a Flatpak is updated by its
+ * package manager, and Settings says so; a dev build, the MSI's copy or an app outside Applications says
+ * where its updates come from.
  *
  * The first window checks once, a while after the start, when Settings' "Check for updates at start" is
  * on; an update found marks the gear and shows in Settings' Updates, where "Check now" asks again and
  * "Install and restart" installs it. Installing saves every window first: Termpaper comes back with them.
+ * A newer program installed over the running one (a package's upgrade, an app replaced in Applications)
+ * marks the gear too, and Settings offers "Restart", which comes back with the windows the same way.
  */
 import { invoke } from './invoke';
 import { log } from './log';
 
+/** How a copy was installed (updates.rs `Kind`). */
+export type InstallKind = 'nsis' | 'appimage' | 'deb' | 'rpm' | 'flatpak' | 'app' | 'none';
+
 /** What this copy is (update_status). */
 export interface UpdateStatus {
   version: string;
+  /** The updater installs this copy's updates. */
   installed: boolean;
-  /** This platform has an installer whose updates the updater installs (Windows, for now). */
+  /** This platform has installers (Windows, Linux, macOS). */
   supported: boolean;
+  kind: InstallKind;
+  /** 'windows', 'linux' or 'macos'. */
+  os: string;
+  /** A newer program has been installed over this run's: a restart runs it. */
+  restart: boolean;
 }
 
 /** A later version (update_check). */
@@ -30,18 +43,24 @@ type UpdateState =
   | { kind: 'current' }
   | { kind: 'available'; update: AvailableUpdate }
   | { kind: 'installing'; update: AvailableUpdate }
+  | { kind: 'restarting' }
   | { kind: 'failed'; why: string };
 
 /** How long after the start the first window checks: the start's own work first. */
 export const START_CHECK_DELAY_MS = 15000;
 
-/** What Settings' Updates says, and its button: none, Check now, or Install and restart. */
+/** How often the first window looks again for a newer program installed over this one (a package's upgrade). */
+export const RESTART_LOOK_MS = 10 * 60 * 1000;
+
+/** What Settings' Updates says, and its button: none, Check now, Install and restart, or Restart. */
 interface UpdateView {
   text: string;
-  button: 'check' | 'install' | null;
+  button: 'check' | 'install' | 'restart' | null;
   busy: boolean;
-  /** Settings shows its Updates section: on a platform the updater supports. */
+  /** Settings shows its Updates section: on a platform with installers. */
   shown: boolean;
+  /** The gear has its dot: an update to install, or a newer program to restart into. */
+  marked: boolean;
 }
 
 /**
@@ -49,13 +68,34 @@ interface UpdateView {
  * @internal Exported for its tests.
  */
 export function describeUpdate(state: UpdateState, status: UpdateStatus | null): UpdateView {
-  if (!status || !status.supported) return { text: '', button: null, busy: false, shown: false };
-  return { ...rowFor(state, status), shown: true };
+  if (!status || !status.supported) return { text: '', button: null, busy: false, shown: false, marked: false };
+  const row = rowFor(state, status);
+  return { ...row, shown: true, marked: row.button === 'restart' || (row.button === 'install' && !row.busy) };
 }
 
-function rowFor(state: UpdateState, status: UpdateStatus): Omit<UpdateView, 'shown'> {
+/** Where a copy the updater does not update gets its updates, by how it was installed. */
+function updatesComeFrom(status: UpdateStatus): string {
+  switch (status.kind) {
+    case 'deb':
+      return 'This copy is a .deb package: install a later release\'s .deb (apt or dpkg) to update it.';
+    case 'rpm':
+      return 'This copy is an RPM package: install a later release\'s .rpm (dnf, zypper or rpm -U) to update it.';
+    case 'flatpak':
+      return 'This copy is a Flatpak: install a later release\'s .flatpak (flatpak install) to update it.';
+    default:
+      if (status.os === 'macos') return 'This copy updates itself once it is in Applications.';
+      return 'Updates come with the installer: this copy was not installed by it.';
+  }
+}
+
+function rowFor(state: UpdateState, status: UpdateStatus): Omit<UpdateView, 'shown' | 'marked'> {
+  if (state.kind === 'restarting') return { text: 'Restarting: Termpaper comes back with its windows.', button: 'restart', busy: true };
+  if (status.restart) {
+    if (state.kind === 'failed') return { text: `Could not restart: ${state.why}`, button: 'restart', busy: false };
+    return { text: 'A newer Termpaper is installed: restart to use it (your windows come back).', button: 'restart', busy: false };
+  }
   if (!status.installed) {
-    return { text: `Version ${status.version}. Updates come with the installer: this copy was not installed by it.`, button: null, busy: false };
+    return { text: `Version ${status.version}. ${updatesComeFrom(status)}`, button: null, busy: false };
   }
   switch (state.kind) {
     case 'idle':
@@ -76,6 +116,11 @@ function rowFor(state: UpdateState, status: UpdateStatus): Omit<UpdateView, 'sho
 /** Whether the first window checks at the start: Settings has it on, in a copy that updates itself, outside a self-test. */
 export function checksAtStart(o: { setting: boolean; installed: boolean; firstWindow: boolean; selfTest: boolean }): boolean {
   return o.setting && o.installed && o.firstWindow && !o.selfTest;
+}
+
+/** Whether the first window looks, now and then, for a newer program installed over this one: a package's copy or a macOS app, outside a self-test. */
+export function looksForRestart(o: { kind: InstallKind; firstWindow: boolean; selfTest: boolean }): boolean {
+  return (o.kind === 'deb' || o.kind === 'rpm' || o.kind === 'app') && o.firstWindow && !o.selfTest;
 }
 
 const why = (e: unknown) => (typeof e === 'string' ? e : e instanceof Error ? e.message : String(e));
@@ -100,9 +145,9 @@ export class Updates {
     for (const fn of this.listeners) fn(view, state);
   }
 
-  /** What this copy is; asked once. */
-  async loadStatus(): Promise<UpdateStatus> {
-    if (!this.status) {
+  /** What this copy is; asked once (`again`: asked again, for a newer program installed meanwhile). */
+  async loadStatus(again = false): Promise<UpdateStatus> {
+    if (!this.status || again) {
       this.status = await this.call<UpdateStatus>('update_status');
       this.set(this.state);
     }
@@ -111,7 +156,7 @@ export class Updates {
 
   /** Asks whether a later version is out. `quiet`: a failure only logged (the check at start). */
   async check(quiet = false): Promise<void> {
-    if (this.state.kind === 'checking' || this.state.kind === 'installing') return;
+    if (this.state.kind === 'checking' || this.state.kind === 'installing' || this.state.kind === 'restarting') return;
     const status = await this.loadStatus();
     if (!status.installed) return;
     this.set({ kind: 'checking' });
@@ -134,6 +179,18 @@ export class Updates {
       await this.call('update_install');
     } catch (e) {
       log.warn('update', 'The update could not be installed:', why(e));
+      this.set({ kind: 'failed', why: why(e) });
+    }
+  }
+
+  /** Starts the newer program installed over this one: the app ends here when it works. */
+  async restart(): Promise<void> {
+    if (!this.status?.restart || this.state.kind === 'restarting') return;
+    this.set({ kind: 'restarting' });
+    try {
+      await this.call('update_restart');
+    } catch (e) {
+      log.warn('update', 'Termpaper could not restart:', why(e));
       this.set({ kind: 'failed', why: why(e) });
     }
   }

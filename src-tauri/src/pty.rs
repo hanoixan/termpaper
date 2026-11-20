@@ -417,6 +417,13 @@ pub fn spawn(
         }
     }
 
+    // In the Flatpak, the user's shells and commands are the host's (flatpak.rs).
+    #[cfg(target_os = "linux")]
+    let cmd = if crate::flatpak::sandboxed() {
+        crate::flatpak::host_command(&cmd)
+    } else {
+        cmd
+    };
     let child = pair.slave.spawn_command(cmd)?;
     drop(pair.slave);
 

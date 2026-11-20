@@ -27,6 +27,9 @@
 //! `%LOCALAPPDATA%\<identifier>\update-quit`), never a shared one, and a record is taken only when the
 //! user owns its file.
 
+// Its steps are Windows' alone; the paths and records it shares with updates.rs are used everywhere.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf, Prefix};

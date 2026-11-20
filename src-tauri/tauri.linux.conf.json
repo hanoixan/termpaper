@@ -1,0 +1,25 @@
+{
+  "bundle": {
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage"
+    ],
+    "category": "DeveloperTool",
+    "shortDescription": "A terminal whose panes can show pages, images and canvases",
+    "longDescription": "Termpaper is a terminal whose panes run your shells and can show web pages, images and canvases that programs in them draw.",
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "desktopTemplate": "linux/termpaper.desktop"
+      },
+      "rpm": {
+        "release": "1",
+        "desktopTemplate": "linux/termpaper.desktop"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

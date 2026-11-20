@@ -57,6 +57,7 @@ mod dev_harness;
 mod echo_strip;
 pub mod engine;
 pub mod file_dialog;
+mod flatpak;
 mod flow;
 pub mod frame;
 mod frontend_log;
@@ -1556,6 +1557,7 @@ fn app_commands() -> (
         updates::update_status,
         updates::update_check,
         updates::update_install,
+        updates::update_restart,
     ]
 }
 
