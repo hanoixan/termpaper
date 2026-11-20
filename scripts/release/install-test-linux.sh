@@ -152,6 +152,8 @@ file_in() { # file_in <folder> <glob>: the one file matching
 }
 
 [ -n "$builds" ] || [ "$stage" = cleanup ] || fail 'give --builds <folder with 0.1.1/ and 0.1.2/>'
+# Every stage's own folder (the app's and the server's output), which cleanup removes: made here, for each.
+if [ "$stage" != cleanup ]; then mkdir -p "$work"; fi
 
 case "$stage" in
   deb)
@@ -244,7 +246,7 @@ case "$stage" in
     say "Install $from (flatpak install --user)"
     flatpak install --user --noninteractive "$old"
     settings "$flatpak_data/data/$id" false
-    setsid -f flatpak run "$id" --unfocused > "$work/app.out" 2>&1 < /dev/null
+    start flatpak run "$id"
     wait_for 90 "it runs as a Flatpak ($from)" log_has "$log" 0 "install: Flatpak $from"
     # Its pane's shell is the host's: a child of the host's flatpak-session-helper, outside the sandbox.
     helper="$(pgrep -u "$(id -u)" -x flatpak-session-helper | head -1 || true)"
@@ -255,7 +257,7 @@ case "$stage" in
     flatpak kill "$id" 2> /dev/null || true
     wait_for 20 'the old run ended' bash -c "! flatpak ps --columns=application | grep -qx '$id'"
     at="$(lines_of "$log")"
-    setsid -f flatpak run "$id" --unfocused > "$work/app.out" 2>&1 < /dev/null
+    start flatpak run "$id"
     wait_for 90 "it runs as $to" log_has "$log" "$at" "install: Flatpak $to"
     kept "$flatpak_data/data/$id"
     flatpak kill "$id" 2> /dev/null || true
