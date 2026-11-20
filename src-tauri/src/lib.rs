@@ -675,7 +675,10 @@ async fn create_session(
                     session.history_token = token;
                     (session, reader)
                 })
-                .map_err(|e| e.to_string())
+                .map_err(|e| {
+                    applog::warn(&format!("pane: {shell_path} could not be started: {e}"));
+                    e.to_string()
+                })
         }
     })
     .await

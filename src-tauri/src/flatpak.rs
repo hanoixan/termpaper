@@ -33,8 +33,15 @@ const INFO: &str = "/.flatpak-info";
 const HOST: &str = "/run/host";
 
 /// What the host's `sh` runs for a pane: `$1` the pid file, `$2` the variables file, then the command.
-pub const PANE_SCRIPT: &str = "echo \"$$\" > \"$1.part\" && mv -f \"$1.part\" \"$1\"; \
+/// (`sh -c` makes its first argument after the script `$0`: `host_argv` gives it `PANE_ARG0` there.)
+/// It goes no further unless both files are the panes' own (`<panes>/<key>.pid`, `.env`).
+pub const PANE_SCRIPT: &str = "case \"$1:$2\" in */panes/*.pid:*/panes/*.env) ;; \
+     *) echo \"termpaper-pane: not a pane's files: $1 $2\" >&2; exit 125 ;; esac; \
+     echo \"$$\" > \"$1.part\" && mv -f \"$1.part\" \"$1\"; \
      . \"$2\"; rm -f \"$2\"; shift 2; exec \"$@\"";
+
+/// `$0` of the host's `sh` running `PANE_SCRIPT` (its name in the host's process list until it execs).
+pub const PANE_ARG0: &str = "termpaper-pane";
 
 /// The host's watcher (`$1` the panes' folder): for each `<pane>.pid`, the shell's foreground group and
 /// child programs into `<pane>.state` ("<pid> <foreground group>", then one program per line; "gone"),
@@ -99,6 +106,7 @@ pub fn host_argv(
         "/bin/sh".into(),
         "-c".into(),
         PANE_SCRIPT.into(),
+        PANE_ARG0.into(),
         pid_file.as_os_str().to_owned(),
         env_file.as_os_str().to_owned(),
     ]);
@@ -362,6 +370,7 @@ mod tests {
                 "/bin/sh",
                 "-c",
                 PANE_SCRIPT,
+                PANE_ARG0,
                 "/r/panes/p1_0.pid",
                 "/r/panes/p1_0.env",
                 "/bin/bash",
@@ -390,17 +399,20 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_host_side_notes_the_pane_and_the_watcher_sees_its_programs() {
-        let dir =
+        let root =
             std::env::temp_dir().join(format!("termpaper-flatpak-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("panes");
         std::fs::create_dir_all(&dir).unwrap();
         let (pid_file, env_file) = (dir.join("p1_0.pid"), dir.join("p1_0.env"));
         std::fs::write(&env_file, env_file_text(&[("TP_TEST", "it's here")])).unwrap();
-        let out = std::process::Command::new("/bin/sh")
-            .args(["-c", PANE_SCRIPT, "sh"])
-            .arg(&pid_file)
-            .arg(&env_file)
-            .args(["/bin/sh", "-c", "echo \"$$:$TP_TEST\""])
+        // The very arguments flatpak-spawn is given, run as the host runs them: from the program on.
+        let argv: Vec<OsString> =
+            vec!["/bin/sh".into(), "-c".into(), "echo \"$$:$TP_TEST\"".into()];
+        let line = host_argv(&argv, None, None, &pid_file, &env_file);
+        let from = line.iter().position(|a| a == "/bin/sh").unwrap();
+        let out = std::process::Command::new(&line[from])
+            .args(&line[from + 1..])
             .output()
             .unwrap();
         let said = String::from_utf8(out.stdout).unwrap();
@@ -462,7 +474,19 @@ mod tests {
         assert!(!pid_file.exists(), "its files go with it");
         let _ = watcher.kill();
         let _ = watcher.wait();
-        let _ = std::fs::remove_dir_all(&dir);
+        // Files that are not a pane's are never touched.
+        let stray = root.join("stray.env");
+        std::fs::write(&stray, "x").unwrap();
+        let refused = std::process::Command::new("/bin/sh")
+            .args(["-c", PANE_SCRIPT, PANE_ARG0])
+            .arg(root.join("stray.pid"))
+            .arg(&stray)
+            .args(["/bin/true"])
+            .status()
+            .unwrap();
+        assert_eq!(refused.code(), Some(125));
+        assert!(stray.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
