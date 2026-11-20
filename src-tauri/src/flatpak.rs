@@ -50,7 +50,9 @@ while [ -d "$dir" ]; do
     if read -r stat < "/proc/$pid/stat" 2> /dev/null; then
       set -- ${stat##*) }
       new="$pid $6"
-      if read -r kids < "/proc/$pid/task/$pid/children" 2> /dev/null; then
+      # The kernel ends this file with no newline: read says no, the line read all the same.
+      kids=
+      if { read -r kids || [ -n "$kids" ]; } < "/proc/$pid/task/$pid/children" 2> /dev/null; then
         for c in $kids; do
           if read -r name < "/proc/$c/comm" 2> /dev/null; then new="$new
 $name"; fi
@@ -440,8 +442,15 @@ mod tests {
         let seen = seen.expect("the watcher saw the pane");
         assert_eq!(seen.pid, shell.id());
         assert_eq!(seen.children, ["sleep"]);
-        // No terminal here: no foreground group.
-        assert!(seen.foreground <= 0, "{seen:?}");
+        // Its terminal's foreground group, as /proc has it (the test's own terminal's, or none).
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", shell.id())).unwrap();
+        let tpgid: i32 = stat[stat.rfind(')').unwrap() + 2..]
+            .split_whitespace()
+            .nth(5)
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(seen.foreground, tpgid);
         let _ = shell.kill();
         let _ = shell.wait();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
