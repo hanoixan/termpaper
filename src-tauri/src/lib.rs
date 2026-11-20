@@ -1963,6 +1963,11 @@ pub fn run() {
             }
             // An installer's ask to save and quit for an update (installer.rs `close`).
             updates::listen(app.handle());
+            applog::info(&format!(
+                "install: {:?} ({})",
+                updates::this_kind(),
+                updates::program().display()
+            ));
             // termpaper -w / -W reach this run here (the profile's channel, else the user's).
             let claimed = match claimed {
                 Some(Ok(listener)) => Some(listener),
