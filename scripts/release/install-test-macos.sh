@@ -20,6 +20,9 @@
 #
 # Every wait is bounded; every process stopped is one a stage started, found by its program's path.
 set -euo pipefail
+# How long a stage waits for your click (seconds): CLICK_WAIT, default 300.
+click_wait="${CLICK_WAIT:-300}"
+[[ "$click_wait" =~ ^[0-9]+$ ]] || { echo "CLICK_WAIT is not a number of seconds" >&2; exit 2; }
 
 stage="${1:-}"
 shift || true
@@ -110,7 +113,7 @@ case "$stage" in
     wait_for 90 "it found $to at its start" log_has 0 "update: $to is available"
     at="$(lines)"
     say "CLICK: in the Termpaper Install Test window, the gear (it has a dot) > Updates > Install and restart"
-    wait_for 300 "it restarted as $to" log_has "$at" "install: App $to"
+    wait_for "$click_wait" "it restarted as $to" log_has "$at" "install: App $to"
     wait_for 30 'with its windows (the restore mark taken)' log_has "$at" 'restore mark found \(taken\)'
     [ "$(version_in_applications)" = "$to" ] || fail "the app in Applications is not $to"
     pass "the app in Applications replaced by $to's"
@@ -132,7 +135,7 @@ case "$stage" in
     kill -0 "$pid" || fail 'the running app ended'
     at="$(lines)"
     say "CLICK: in the Termpaper Install Test window, the gear > Updates > Restart"
-    wait_for 300 "it restarted as $to" log_has "$at" "install: App $to"
+    wait_for "$click_wait" "it restarted as $to" log_has "$at" "install: App $to"
     wait_for 30 'with its windows (the restore mark taken)' log_has "$at" 'restore mark found \(taken\)'
     kept
     stop

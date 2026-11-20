@@ -21,6 +21,9 @@
 #
 # Every wait is bounded; every process stopped is one a stage started, found by its program's path.
 set -euo pipefail
+# How long a stage waits for your click (seconds): CLICK_WAIT, default 300.
+click_wait="${CLICK_WAIT:-300}"
+[[ "$click_wait" =~ ^[0-9]+$ ]] || { echo "CLICK_WAIT is not a number of seconds" >&2; exit 2; }
 
 stage="${1:-}"
 shift || true
@@ -154,7 +157,7 @@ case "$stage" in
     pass "upgraded in place to $to; the running app ($pid) runs on"
     at="$(lines_of "$log")"
     say "CLICK: in the Termpaper Install Test window, the gear > Updates > Restart"
-    wait_for 300 "it restarted as $to" log_has "$log" "$at" "install: Deb $to"
+    wait_for "$click_wait" "it restarted as $to" log_has "$log" "$at" "install: Deb $to"
     wait_for 30 'with its windows (the restore mark taken)' log_has "$log" "$at" 'restore mark found \(taken\)'
     ! kill -0 "$pid" 2> /dev/null || fail "the old run ($pid) still runs"
     kept "$data"
@@ -188,7 +191,7 @@ case "$stage" in
     wait_for 90 "it found $to at its start" log_has "$log" 0 "update: $to is available"
     at="$(lines_of "$log")"
     say "CLICK: in the Termpaper Install Test window, the gear (it has a dot) > Updates > Install and restart"
-    wait_for 300 "it restarted as $to" log_has "$log" "$at" "install: AppImage $to"
+    wait_for "$click_wait" "it restarted as $to" log_has "$log" "$at" "install: AppImage $to"
     wait_for 30 'with its windows (the restore mark taken)' log_has "$log" "$at" 'restore mark found \(taken\)'
     [ -x "$image" ] || fail "$image is gone"
     cmp -s "$image" "$(file_in "$builds/$to" '*.AppImage')" || fail "$image is not $to's AppImage"
