@@ -847,20 +847,14 @@ impl SessionManager {
         entries
             .into_iter()
             .filter_map(|(id, e)| {
-                let (pid, _leader) = {
-                    let pty = lock(&e.pty);
-                    #[cfg(unix)]
-                    let leader = pty.master.process_group_leader();
-                    #[cfg(not(unix))]
-                    let leader: Option<i32> = None;
-                    (pty.killer.pid(), leader)
-                };
+                let (pid, known_children, _leader) = lock(&e.pty).shell();
                 let Some(pid) = pid else {
                     return Some((id, "its shell's process is not known".into()));
                 };
                 let seen = crate::pane_idle::Seen {
                     at_prompt: e.prompts.at_prompt(),
-                    children: crate::pane_idle::children(pid),
+                    // The Flatpak's host shell's come from the host (flatpak.rs).
+                    children: known_children.unwrap_or_else(|| crate::pane_idle::children(pid)),
                     #[cfg(unix)]
                     foreground_not_the_shell: _leader.is_some_and(|l| l as u32 != pid),
                     #[cfg(not(unix))]

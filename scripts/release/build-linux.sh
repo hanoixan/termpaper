@@ -32,6 +32,8 @@
 # scripts/release/updater-e2e.sh); --asset-base-url is where latest.json says the AppImage is, instead of
 # the GitHub release v<version>.
 set -euo pipefail
+# gpg with the passphrase on its standard input (never on a command line, which others can read).
+gpg_pass() { gpg --batch --pinentry-mode loopback --passphrase-fd 0 "$@" <<< "${LINUX_GPG_PASSPHRASE:-}"; }
 
 version=''
 out_dir=''
@@ -106,7 +108,7 @@ fi
 # GPG: the .rpm's own signature (Tauri's), and detached signatures below.
 gpg_key="${LINUX_GPG_KEY_ID:-}"
 if [ -n "$gpg_key" ]; then
-  TAURI_SIGNING_RPM_KEY="$(gpg --batch --pinentry-mode loopback --passphrase "${LINUX_GPG_PASSPHRASE:-}" --armor --export-secret-keys "$gpg_key")"
+  TAURI_SIGNING_RPM_KEY="$(gpg_pass --armor --export-secret-keys "$gpg_key")"
   [ -n "$TAURI_SIGNING_RPM_KEY" ] || { echo "No GPG secret key $gpg_key" >&2; exit 2; }
   export TAURI_SIGNING_RPM_KEY
   if [ -n "${LINUX_GPG_PASSPHRASE:-}" ]; then export TAURI_SIGNING_RPM_KEY_PASSPHRASE="$LINUX_GPG_PASSPHRASE"; fi
@@ -174,11 +176,11 @@ if [ -n "$gpg_key" ]; then
   (
     cd "$out_dir"
     for file in "$(basename "${debs[0]}")" "$(basename "${rpms[0]}")" "$(basename "$image")"; do
-      gpg --batch --yes --pinentry-mode loopback --passphrase "${LINUX_GPG_PASSPHRASE:-}" \
+      gpg_pass --yes \
         --local-user "$gpg_key" --armor --detach-sign --output "$file.asc" "$file"
     done
     sha256sum ./*.deb ./*.rpm ./*.AppImage > SHA256SUMS
-    gpg --batch --yes --pinentry-mode loopback --passphrase "${LINUX_GPG_PASSPHRASE:-}" \
+    gpg_pass --yes \
       --local-user "$gpg_key" --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS
   )
 fi

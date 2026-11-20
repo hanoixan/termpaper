@@ -122,11 +122,51 @@ host_shell_runs() {
   return 1
 }
 
+# flatpak_pane_seen: whether the host's watcher (src-tauri/src/flatpak.rs) reports a pane whose shell is
+# the user's login shell, with that shell as its terminal's foreground (it sits at its prompt).
+flatpak_pane_seen() {
+  local want state pid fg
+  want="$(readlink -f "$(getent passwd "$(id -un)" | cut -d: -f7)")"
+  for state in "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/app/$id/termpaper/panes/"*.state; do
+    [ -f "$state" ] || continue
+    read -r pid fg < "$state" || continue
+    if [ "$(readlink -f "/proc/$pid/exe" 2> /dev/null)" = "$want" ] && [ "$fg" = "$pid" ]; then return 0; fi
+  done
+  return 1
+}
+
 # appimage_runs <file>: whether an app of that AppImage runs (its program is in the AppImage's mount).
 appimage_runs() {
   local pid
   for pid in $(pgrep -u "$(id -u)" -f "[t]ermpaper-installtest" || true); do
     if tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | grep -qx "APPIMAGE=$1"; then return 0; fi
+  done
+  return 1
+}
+appimage_gone() { ! appimage_runs "$1"; }
+
+# appimage_pids <file>: the apps of that AppImage.
+appimage_pids() {
+  local pid
+  for pid in $(pgrep -u "$(id -u)" -f "[t]ermpaper-installtest" || true); do
+    if tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | grep -qx "APPIMAGE=$1"; then echo "$pid"; fi
+  done
+}
+
+# appimage_pane_clean <file>: whether a pane's shell of that AppImage's app runs with the user's
+# environment: none of the AppImage's variables, nothing from its mount (src-tauri/src/appimage.rs).
+appimage_pane_clean() {
+  local app child env
+  for app in $(appimage_pids "$1"); do
+    for child in $(pgrep -P "$app" || true); do
+      case "$(readlink "/proc/$child/exe" 2> /dev/null)" in */bash | */zsh | */fish | */sh) ;; *) continue ;; esac
+      env="$(tr '\0' '\n' < "/proc/$child/environ" 2> /dev/null)" || continue
+      if printf '%s\n' "$env" | grep -qE '^(APPDIR|APPIMAGE|ARGV0|OWD|PYTHONHOME|GTK_PATH|GTK_EXE_PREFIX|GTK_DATA_PREFIX|GSETTINGS_SCHEMA_DIR|GIO_MODULE_DIR|GDK_PIXBUF_MODULE_FILE)=|/\.mount_'; then
+        printf 'the pane %s has the AppImage'"'"'s environment:\n%s\n' "$child" "$(printf '%s\n' "$env" | grep -E '^(APPDIR|APPIMAGE|PYTHONHOME|GTK_|GIO_|GDK_|GSETTINGS)|/\.mount_')" >&2
+        return 1
+      fi
+      return 0
+    done
   done
   return 1
 }
@@ -231,6 +271,7 @@ case "$stage" in
     settings "$data" true
     start "$image"
     wait_for 60 "it runs as an AppImage ($from)" log_has "$log" 0 "install: AppImage $from"
+    wait_for 30 "its pane has your environment, not the AppImage's ($from)" appimage_pane_clean "$image"
     wait_for 90 "it found $to at its start" log_has "$log" 0 "update: $to is available"
     at="$(lines_of "$log")"
     alive='appimage_runs "$image"'
@@ -242,10 +283,10 @@ case "$stage" in
     cmp -s "$image" "$(file_in "$builds/$to" '*.AppImage')" || fail "$image is not $to's AppImage"
     pass "$image replaced by $to's, under the same name"
     kept "$data"
-    # The AppImage's program runs from its mount: found by the AppImage's own name in its arguments.
-    for pid in $(pgrep -u "$(id -u)" -f "[t]ermpaper-installtest" || true); do
-      if tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | grep -qx "APPIMAGE=$image"; then kill -TERM "$pid" || true; fi
-    done
+    wait_for 30 "its pane has your environment, not the AppImage's (again, as $to)" appimage_pane_clean "$image"
+    # The AppImage's program runs from its mount: found by the AppImage's own name in its environment.
+    for pid in $(appimage_pids "$image"); do kill -TERM "$pid" 2> /dev/null || true; done
+    wait_for 15 'it ended' appimage_gone "$image"
     say 'PASS: appimage'
     ;;
 
@@ -264,6 +305,7 @@ case "$stage" in
     wait_for 90 "it runs as a Flatpak ($from)" log_has "$log" 0 "install: Flatpak $from"
     # Its pane's shell is the host's: a child of the host's flatpak-session-helper, outside the sandbox.
     wait_for 30 "its pane runs your login shell on the host ($(getent passwd "$(id -un)" | cut -d: -f7))" host_shell_runs
+    wait_for 15 "Termpaper sees the pane's host shell and its foreground (flatpak.rs's watcher)" flatpak_pane_seen
     say "Upgrade to $to"
     flatpak install --user --noninteractive --reinstall "$new"
     flatpak kill "$id" 2> /dev/null || true

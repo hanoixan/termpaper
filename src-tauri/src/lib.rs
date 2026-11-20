@@ -7,6 +7,7 @@ mod contract {
     include!(concat!(env!("OUT_DIR"), "/contract.rs"));
 }
 
+mod appimage;
 mod applog;
 mod audio;
 #[cfg(any(target_os = "linux", test))]

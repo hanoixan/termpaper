@@ -93,10 +93,16 @@ put_app() {
   [ -f "${dmg[0]}" ] || fail "no disk image in $builds/$1"
   mount="$(mktemp -d /tmp/termpaper-itest-dmg.XXXXXX)"
   hdiutil attach -nobrowse -readonly -mountpoint "$mount" "${dmg[0]}" > /dev/null
-  if [ -d "$app/Contents" ]; then rm -r -- "$app"; fi
-  ditto "$mount/$product.app" "$app"
-  hdiutil detach "$mount" > /dev/null
+  # Copied in a subshell, so a failed copy still detaches the image before the stage ends.
+  local copied=0
+  (
+    set -e
+    if [ -d "$app/Contents" ]; then rm -r -- "$app"; fi
+    ditto "$mount/$product.app" "$app"
+  ) || copied=$?
+  hdiutil detach "$mount" > /dev/null || hdiutil detach -force "$mount" > /dev/null
   rmdir "$mount"
+  [ "$copied" = 0 ] || fail "the app could not be copied into Applications"
   [ "$(version_in_applications)" = "$1" ] || fail "the app in Applications is not $1"
   pass "$product $1 in Applications"
 }

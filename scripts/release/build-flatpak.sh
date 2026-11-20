@@ -19,6 +19,8 @@
 # --test-identity: "Termpaper Install Test", com.termpaper.installtest, from a .deb built with
 # build-linux.sh --test-identity (program termpaper-installtest).
 set -euo pipefail
+# gpg with the passphrase on its standard input (never on a command line, which others can read).
+gpg_pass() { gpg --batch --pinentry-mode loopback --passphrase-fd 0 "$@" <<< "${LINUX_GPG_PASSPHRASE:-}"; }
 
 deb=''
 version=''
@@ -83,7 +85,15 @@ if [ "$install_deps" = 1 ]; then
   deps=(--install-deps-from=flathub)
 fi
 gpg=()
-if [ -n "${LINUX_GPG_KEY_ID:-}" ]; then gpg=(--gpg-sign="$LINUX_GPG_KEY_ID"); fi
+if [ -n "${LINUX_GPG_KEY_ID:-}" ]; then
+  gpg=(--gpg-sign="$LINUX_GPG_KEY_ID")
+  # flatpak-builder and build-bundle sign through gpg's agent, which cannot ask for the passphrase in a
+  # script: one signature made here with it (and thrown away) leaves it in the agent for theirs.
+  probe="$work/gpg-probe"
+  echo 'termpaper' > "$probe"
+  gpg_pass --yes --local-user "$LINUX_GPG_KEY_ID" --detach-sign --output "$probe.sig" "$probe"
+  rm -f -- "$probe" "$probe.sig"
+fi
 # Its cache in the work folder too, never the checkout's .flatpak-builder.
 flatpak-builder --user --force-clean --disable-rofiles-fuse --state-dir="$work/state" "${deps[@]}" "${gpg[@]}" \
   --repo="$work/repo" "$work/build" "$work/src/$id.yml"
@@ -92,7 +102,7 @@ mkdir -p "$out_dir"
 flatpak build-bundle "${gpg[@]}" --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
   "$work/repo" "$bundle" "$id"
 if [ -n "${LINUX_GPG_KEY_ID:-}" ]; then
-  gpg --batch --yes --pinentry-mode loopback --passphrase "${LINUX_GPG_PASSPHRASE:-}" \
+  gpg_pass --yes \
     --local-user "$LINUX_GPG_KEY_ID" --armor --detach-sign --output "$bundle.asc" "$bundle"
 fi
 echo

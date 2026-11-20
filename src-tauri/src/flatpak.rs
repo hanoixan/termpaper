@@ -1,14 +1,25 @@
-//! Linux: Termpaper as a Flatpak (packaging/flatpak). Its panes run the user's own shells on the host,
-//! outside the sandbox, through `flatpak-spawn --host` (the manifest's `--talk-name=org.freedesktop.Flatpak`):
-//! a pane's command becomes `flatpak-spawn --host --watch-bus --directory=<its folder> --env=<each
-//! variable Termpaper sets for it> <command>` (`host_argv`). The pane's terminal is flatpak-spawn's, which
-//! hands it on, so the host shell has it as its own controlling terminal: job control, resizing and
-//! hang-up work as in any pane. `--watch-bus` ends the host's processes when Termpaper ends.
+//! Linux: Termpaper as a Flatpak (src-tauri/linux/flatpak). Its panes run the user's own shells on the
+//! host, outside the sandbox, through `flatpak-spawn --host` (the manifest's
+//! `--talk-name=org.freedesktop.Flatpak`). A pane's command becomes `flatpak-spawn --host --watch-bus
+//! --directory=<its folder> /bin/sh -c PANE_SCRIPT <pid file> <variables file> <command>` (`host_argv`):
+//! the host's `sh` notes its process id (the shell's, which it becomes), reads the variables Termpaper sets
+//! for the pane from a file of the user's alone (`env_file_text`: never on a command line other users can
+//! read), and becomes the command. The pane's terminal is flatpak-spawn's, which hands it on, so the host
+//! shell has it as its controlling terminal: job control, resizing and hang-up work as in any pane.
+//! `--watch-bus` ends the host's processes when Termpaper ends.
+//!
+//! The host's processes are in another process namespace, which the sandbox cannot see: the terminal's
+//! foreground group reads as none, and the shell has no children here. So one host `sh` of Termpaper's
+//! (`WATCH_SCRIPT`, started with the first pane) reads, five times a second, each pane's shell's
+//! foreground group and child programs from the host's /proc into a state file beside its pid file
+//! (`HostPane::state`): what the busy check before a window closes and the handshake scopes' lapse on a
+//! new foreground program (RFC 6.6) read instead. A change is seen within that fifth of a second.
 //!
 //! The host's shells are found where the sandbox sees the host's system (`host_has`: `/run/host`, which
-//! the manifest's `--filesystem=host` gives), and the channel and the shells' startup files are kept in the
-//! folder the app's instances share with each other and with the host (`shared_runtime_dir`), so a second
-//! launch reaches the running app and the host's shells read the files at the same path.
+//! the manifest's `--filesystem=host` gives), and the channel, the shells' startup files and the panes'
+//! files are kept in the folder the app's instances share with each other and with the host
+//! (`shared_runtime_dir`), so a second launch reaches the running app and the host reads them at the same
+//! path.
 
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
@@ -21,20 +32,56 @@ const INFO: &str = "/.flatpak-info";
 /// Where `--filesystem=host` shows the host's own `/usr` and `/etc` (the sandbox's are the runtime's).
 const HOST: &str = "/run/host";
 
+/// What the host's `sh` runs for a pane: `$1` the pid file, `$2` the variables file, then the command.
+pub const PANE_SCRIPT: &str = "echo \"$$\" > \"$1.part\" && mv -f \"$1.part\" \"$1\"; \
+     . \"$2\"; rm -f \"$2\"; shift 2; exec \"$@\"";
+
+/// The host's watcher (`$1` the panes' folder): for each `<pane>.pid`, the shell's foreground group and
+/// child programs into `<pane>.state` ("<pid> <foreground group>", then one program per line; "gone"),
+/// written when they change. Shell builtins only, so it costs no process per look; ends with the folder.
+pub const WATCH_SCRIPT: &str = r#"dir=$1
+while [ -d "$dir" ]; do
+  for f in "$dir"/*.pid; do
+    [ -f "$f" ] || continue
+    read -r pid < "$f" || continue
+    key=${f##*/}; key=${key%.pid}
+    case $key in *[!A-Za-z0-9_]*) continue ;; esac
+    new=gone
+    if read -r stat < "/proc/$pid/stat" 2> /dev/null; then
+      set -- ${stat##*) }
+      new="$pid $6"
+      if read -r kids < "/proc/$pid/task/$pid/children" 2> /dev/null; then
+        for c in $kids; do
+          if read -r name < "/proc/$c/comm" 2> /dev/null; then new="$new
+$name"; fi
+        done
+      fi
+    fi
+    eval "old=\${seen_$key-}"
+    if [ "$new" != "$old" ]; then
+      printf '%s\n' "$new" > "$dir/$key.state.part" && mv -f "$dir/$key.state.part" "$dir/$key.state"
+      eval "seen_$key=\$new"
+    fi
+  done
+  sleep 0.2
+done
+"#;
+
 /// Whether this run is in a Flatpak sandbox (checked once).
 pub fn sandboxed() -> bool {
     static SANDBOXED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SANDBOXED.get_or_init(|| cfg!(target_os = "linux") && Path::new(INFO).is_file())
 }
 
-/// The arguments that run a pane's `argv` on the host: in `cwd` (else `home`), with the variables
-/// Termpaper sets for it (`env`); the host's session gives it the rest of its environment, as for any
-/// program the user starts.
+/// The arguments that run a pane's `argv` on the host (`PANE_SCRIPT`): in `cwd` (else `home`), its pid
+/// noted in `pid_file`, its variables read from `env_file`; the host's session gives it the rest of its
+/// environment, as for any program the user starts.
 pub fn host_argv(
     argv: &[OsString],
     cwd: Option<&OsStr>,
     home: Option<&OsStr>,
-    env: &[(&str, &str)],
+    pid_file: &Path,
+    env_file: &Path,
 ) -> Vec<OsString> {
     let mut out: Vec<OsString> = vec![
         "flatpak-spawn".into(),
@@ -46,26 +93,160 @@ pub fn host_argv(
         arg.push(dir);
         out.push(arg);
     }
-    for (key, value) in env {
-        // flatpak-spawn reads `--env=NAME=VALUE` up to the first `=`: a name with one cannot be passed.
-        if key.is_empty() || key.contains('=') {
-            continue;
-        }
-        out.push(format!("--env={key}={value}").into());
-    }
+    out.extend([
+        "/bin/sh".into(),
+        "-c".into(),
+        PANE_SCRIPT.into(),
+        pid_file.as_os_str().to_owned(),
+        env_file.as_os_str().to_owned(),
+    ]);
     out.extend(argv.iter().cloned());
     out
 }
 
-/// A pane's command as the sandbox runs it (`host_argv`).
-pub fn host_command(cmd: &portable_pty::CommandBuilder) -> portable_pty::CommandBuilder {
+/// The variables file `PANE_SCRIPT` reads: `export NAME='value'` for each one whose name a shell takes.
+pub fn env_file_text(env: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    for (key, value) in env {
+        let name_ok = key
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !name_ok {
+            continue;
+        }
+        out.push_str(&format!(
+            "export {key}='{}'\n",
+            value.replace('\'', r"'\''")
+        ));
+    }
+    out
+}
+
+/// A pane's host shell as the sandbox knows it: its files in the panes' folder, removed with it.
+#[derive(Debug)]
+pub struct HostPane {
+    dir: PathBuf,
+    key: String,
+}
+
+/// What the watcher last saw of a pane's host shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostState {
+    /// The shell's process id on the host.
+    pub pid: u32,
+    /// Its terminal's foreground process group on the host (0 or less: none).
+    pub foreground: i32,
+    /// Its child programs, by name.
+    pub children: Vec<String>,
+}
+
+/// A state file's text (`WATCH_SCRIPT`), if it describes a running shell.
+pub fn parse_state(text: &str) -> Option<HostState> {
+    let mut lines = text.lines();
+    let mut first = lines.next()?.split_whitespace();
+    let pid = first.next()?.parse().ok()?;
+    let foreground = first.next()?.parse().ok()?;
+    Some(HostState {
+        pid,
+        foreground,
+        children: lines
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+    })
+}
+
+impl HostPane {
+    pub fn pid_file(&self) -> PathBuf {
+        self.dir.join(format!("{}.pid", self.key))
+    }
+    pub fn env_file(&self) -> PathBuf {
+        self.dir.join(format!("{}.env", self.key))
+    }
+    fn state_file(&self) -> PathBuf {
+        self.dir.join(format!("{}.state", self.key))
+    }
+    /// What the watcher last saw; None before it has, or once the shell has gone.
+    pub fn state(&self) -> Option<HostState> {
+        parse_state(&std::fs::read_to_string(self.state_file()).ok()?)
+    }
+}
+
+impl Drop for HostPane {
+    fn drop(&mut self) {
+        for file in [self.pid_file(), self.env_file(), self.state_file()] {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// The panes' folder (private, in the shared runtime folder), with the host's watcher started on it once.
+#[cfg(unix)]
+fn panes_dir() -> std::io::Result<PathBuf> {
+    static WATCHER: std::sync::OnceLock<Option<std::process::Child>> = std::sync::OnceLock::new();
+    let dir = crate::spawn::channel::runtime_dir()?.join("panes");
+    crate::spawn::channel::private_dir(&dir)?;
+    WATCHER.get_or_init(|| {
+        let started = std::process::Command::new("flatpak-spawn")
+            .args([
+                "--host",
+                "--watch-bus",
+                "/bin/sh",
+                "-c",
+                WATCH_SCRIPT,
+                "termpaper-watch",
+            ])
+            .arg(&dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match started {
+            Ok(child) => Some(child),
+            Err(e) => {
+                crate::applog::warn(&format!(
+                    "flatpak: the host's watcher of the panes did not start: {e}"
+                ));
+                None
+            }
+        }
+    });
+    Ok(dir)
+}
+
+/// A pane's command as the sandbox runs it (`host_argv`), and its host shell's files.
+#[cfg(unix)]
+pub fn host_command(
+    cmd: &portable_pty::CommandBuilder,
+) -> std::io::Result<(portable_pty::CommandBuilder, HostPane)> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    static PANES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let pane = HostPane {
+        dir: panes_dir()?,
+        key: format!(
+            "p{}_{}",
+            std::process::id(),
+            PANES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ),
+    };
     let env: Vec<(&str, &str)> = cmd.iter_extra_env_as_str().collect();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(pane.env_file())?
+        .write_all(env_file_text(&env).as_bytes())?;
     let home = std::env::var_os("HOME");
     let argv = host_argv(
         cmd.get_argv(),
         cmd.get_cwd().map(|d| d.as_os_str()),
         home.as_deref(),
-        &env,
+        &pane.pid_file(),
+        &pane.env_file(),
     );
     let mut out = portable_pty::CommandBuilder::from_argv(argv);
     if let Some(dir) = cmd.get_cwd() {
@@ -74,7 +255,7 @@ pub fn host_command(cmd: &portable_pty::CommandBuilder) -> portable_pty::Command
             out.cwd(dir);
         }
     }
-    out
+    Ok((out, pane))
 }
 
 /// Where the sandbox sees the host's file `path` (an absolute path on the host): the host's `/usr`,
@@ -113,11 +294,23 @@ pub fn login_shell(text: &str, uid: u32) -> Option<String> {
     })
 }
 
-/// The user's login shell on the host, when the host has it (`host_has`).
+/// The user's login shell on the host, when the host has it (`host_has`): from its /etc/passwd, else (a
+/// user of LDAP, SSSD, systemd-homed) from its own `getent passwd`, asked on the host.
 #[cfg(unix)]
 pub fn host_login_shell() -> Option<String> {
-    let text = std::fs::read_to_string(Path::new(HOST).join("etc/passwd")).ok()?;
-    let shell = login_shell(&text, unsafe { libc::getuid() })?;
+    let uid = unsafe { libc::getuid() };
+    let from_file = std::fs::read_to_string(Path::new(HOST).join("etc/passwd"))
+        .ok()
+        .and_then(|text| login_shell(&text, uid));
+    let shell = from_file.or_else(|| {
+        let out = std::process::Command::new("flatpak-spawn")
+            .args(["--host", "getent", "passwd", &uid.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        login_shell(&String::from_utf8_lossy(&out.stdout), uid)
+    })?;
     host_has(Path::new(&shell)).then_some(shell)
 }
 
@@ -144,17 +337,18 @@ mod tests {
     // Unix paths: absolute only off Windows.
     #[cfg(unix)]
     #[test]
-    fn a_pane_runs_on_the_host_with_its_folder_and_variables() {
+    fn a_pane_runs_on_the_host_in_its_folder_its_variables_never_on_the_command_line() {
         let argv: Vec<OsString> = vec!["/bin/bash".into(), "-l".into()];
+        let (pid, env) = (
+            Path::new("/r/panes/p1_0.pid"),
+            Path::new("/r/panes/p1_0.env"),
+        );
         let got = host_argv(
             &argv,
             Some(OsStr::new("/home/u/src")),
             Some(OsStr::new("/home/u")),
-            &[
-                ("TERM", "xterm-256color"),
-                ("PROMPT_COMMAND", "a=b; echo"),
-                ("A=B", "x"),
-            ],
+            pid,
+            env,
         );
         assert_eq!(
             strings(&got),
@@ -163,17 +357,121 @@ mod tests {
                 "--host",
                 "--watch-bus",
                 "--directory=/home/u/src",
-                "--env=TERM=xterm-256color",
-                "--env=PROMPT_COMMAND=a=b; echo",
+                "/bin/sh",
+                "-c",
+                PANE_SCRIPT,
+                "/r/panes/p1_0.pid",
+                "/r/panes/p1_0.env",
                 "/bin/bash",
                 "-l"
             ]
         );
         // No folder of its own: the home folder.
-        let got = host_argv(&argv, None, Some(OsStr::new("/home/u")), &[]);
+        let got = host_argv(&argv, None, Some(OsStr::new("/home/u")), pid, env);
         assert_eq!(strings(&got)[3], "--directory=/home/u");
-        let got = host_argv(&argv, None, None, &[]);
-        assert_eq!(strings(&got)[3], "/bin/bash");
+        let got = host_argv(&argv, None, None, pid, env);
+        assert_eq!(strings(&got)[3], "/bin/sh");
+        let text = env_file_text(&[
+            ("TERM", "xterm-256color"),
+            ("PROMPT_COMMAND", "a='b'; echo $x"),
+            ("A=B", "x"),
+            ("1X", "y"),
+        ]);
+        assert_eq!(
+            text,
+            "export TERM='xterm-256color'\nexport PROMPT_COMMAND='a='\\''b'\\''; echo $x'\n"
+        );
+    }
+
+    /// The host's side, run here as the host would: the pane's sh notes its pid, takes its variables and
+    /// removes their file; the watcher reports its foreground group and children, and "gone" after.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_host_side_notes_the_pane_and_the_watcher_sees_its_programs() {
+        let dir =
+            std::env::temp_dir().join(format!("termpaper-flatpak-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pid_file, env_file) = (dir.join("p1_0.pid"), dir.join("p1_0.env"));
+        std::fs::write(&env_file, env_file_text(&[("TP_TEST", "it's here")])).unwrap();
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", PANE_SCRIPT, "sh"])
+            .arg(&pid_file)
+            .arg(&env_file)
+            .args(["/bin/sh", "-c", "echo \"$$:$TP_TEST\""])
+            .output()
+            .unwrap();
+        let said = String::from_utf8(out.stdout).unwrap();
+        let noted = std::fs::read_to_string(&pid_file).unwrap();
+        assert_eq!(
+            said.trim(),
+            format!("{}:it's here", noted.trim()),
+            "it became the command"
+        );
+        assert!(
+            !env_file.exists(),
+            "the variables' file is removed once read"
+        );
+        // A "pane" with a program running in it, watched.
+        let mut shell = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 5; :"])
+            .spawn()
+            .unwrap();
+        std::fs::write(&pid_file, format!("{}\n", shell.id())).unwrap();
+        let mut watcher = std::process::Command::new("/bin/sh")
+            .args(["-c", WATCH_SCRIPT, "watch"])
+            .arg(&dir)
+            .spawn()
+            .unwrap();
+        let pane = HostPane {
+            dir: dir.clone(),
+            key: "p1_0".into(),
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let seen = loop {
+            if let Some(s) = pane.state().filter(|s| !s.children.is_empty()) {
+                break Some(s);
+            }
+            if std::time::Instant::now() > deadline {
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let seen = seen.expect("the watcher saw the pane");
+        assert_eq!(seen.pid, shell.id());
+        assert_eq!(seen.children, ["sleep"]);
+        // No terminal here: no foreground group.
+        assert!(seen.foreground <= 0, "{seen:?}");
+        let _ = shell.kill();
+        let _ = shell.wait();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while pane.state().is_some() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(pane.state(), None, "gone, once the shell has ended");
+        drop(pane);
+        assert!(!pid_file.exists(), "its files go with it");
+        let _ = watcher.kill();
+        let _ = watcher.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_state_names_the_shell_its_foreground_and_its_programs() {
+        assert_eq!(
+            parse_state("4242 4300\nvim\nmake\n"),
+            Some(HostState {
+                pid: 4242,
+                foreground: 4300,
+                children: vec!["vim".into(), "make".into()]
+            })
+        );
+        assert_eq!(
+            parse_state("4242 4242\n").map(|s| s.children.len()),
+            Some(0)
+        );
+        assert_eq!(parse_state("gone\n"), None);
+        assert_eq!(parse_state(""), None);
     }
 
     #[test]

@@ -707,13 +707,13 @@ async function main() {
         })
         .catch(warnWith('update', 'The check for updates failed:'));
     }, START_CHECK_DELAY_MS);
-    // A package upgraded under this run (or an app replaced in Applications): the gear says so.
-    const lookAgain = setInterval(() => {
-      updates.loadStatus(true)
-        .then((status) => { if (!looksForRestart({ kind: status.kind, firstWindow: true, selfTest: !!launch.selfTest })) clearInterval(lookAgain); })
-        .catch(warnWith('update', 'update_status failed:'));
-    }, RESTART_LOOK_MS);
   }
+  // A package upgraded under this run (or an app replaced in Applications): every window's gear says so.
+  const lookAgain = setInterval(() => {
+    updates.loadStatus(true)
+      .then((status) => { if (!looksForRestart({ kind: status.kind, selfTest: !!launch.selfTest })) clearInterval(lookAgain); })
+      .catch(warnWith('update', 'update_status failed:'));
+  }, RESTART_LOOK_MS);
   // TERMPAPER_REPRO_SPLIT_WHEEL=1: the split pane wheel-up, run by the app (repro-split-wheel.ts).
   if (platform.reproSplitWheel && win.label === 'main' && !appSuite) {
     const { reproSplitWheel } = await import('./repro-split-wheel');

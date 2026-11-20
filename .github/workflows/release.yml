@@ -22,7 +22,8 @@
 #   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID                         notarization (optional: an Apple ID, an
 #                                                                   app-specific password, the team ID)
 #
-# Every action is pinned to a commit (its tag in a comment); only `publish` may write to the repository.
+# Every action is pinned to a commit (its tag in a comment), and the Flatpak job's container to its digest; only
+# `publish` may write to the repository.
 name: Release
 
 on:
@@ -137,11 +138,13 @@ jobs:
           if-no-files-found: error
 
   # The Flatpak, from the .deb above, in Flathub's own build image (flatpak-builder and the GNOME runtime).
+  # The image is pinned by its digest (gnome-50, 2026-11-20), and it runs privileged (flatpak-builder's
+  # sandbox), so it gets no secret: the bundle is built unsigned here and signed by `flatpak-sign`.
   flatpak:
     needs: [version, linux]
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50@sha256:1de59efef01a946d9f28f1ec3458bf6f61dcee3507d7fecdd473f8134da4ec77
       options: --privileged
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -149,15 +152,9 @@ jobs:
         with:
           name: linux
           path: linux
-      - name: Import the GPG key (when the secrets have one)
-        shell: bash
-        env:
-          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
-        run: bash scripts/release/import-gpg.sh
       - name: Build the Flatpak
         shell: bash
         env:
-          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
           VERSION: ${{ needs.version.outputs.version }}
         run: bash scripts/release/build-flatpak.sh --deb linux/Termpaper_${VERSION}_amd64.deb --version "$VERSION" --out-dir release/flatpak --install-deps
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -165,6 +162,38 @@ jobs:
           name: flatpak
           path: release/flatpak/
           if-no-files-found: error
+
+  # The Flatpak's detached signature (<bundle>.asc), on the runner itself, never in the container above.
+  flatpak-sign:
+    needs: flatpak
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: flatpak
+          path: flatpak
+      - name: Import the GPG key (when the secrets have one)
+        shell: bash
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+        run: bash scripts/release/import-gpg.sh
+      - name: Sign the Flatpak (when there is a key)
+        shell: bash
+        env:
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+        run: |
+          mkdir -p signed
+          if [ -z "${LINUX_GPG_KEY_ID:-}" ]; then echo 'No GPG key: the Flatpak is not signed'; exit 0; fi
+          for bundle in flatpak/*.flatpak; do
+            gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --local-user "$LINUX_GPG_KEY_ID" \
+              --armor --detach-sign --output "signed/$(basename "$bundle").asc" "$bundle" <<< "$LINUX_GPG_PASSPHRASE"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: flatpak-signature
+          path: signed/
+          if-no-files-found: ignore
 
   # The disk image and the updater's app for each architecture, with the macOS 26 SDK (Xcode 26), which
   # gives the controls their current look.
@@ -220,7 +249,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [version, windows, linux, flatpak, macos]
+    needs: [version, windows, linux, flatpak, flatpak-sign, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

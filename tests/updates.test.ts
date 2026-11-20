@@ -94,12 +94,11 @@ describe('updates', () => {
   });
 
   it("looks for a newer program now and then only in a package's copy or a macOS app", () => {
-    const on = { kind: 'deb' as const, firstWindow: true, selfTest: false };
+    const on = { kind: 'deb' as const, selfTest: false };
     expect(looksForRestart(on)).toBe(true);
     expect(looksForRestart({ ...on, kind: 'rpm' })).toBe(true);
     expect(looksForRestart({ ...on, kind: 'app' })).toBe(true);
     for (const kind of ['nsis', 'appimage', 'flatpak', 'none'] as const) expect(looksForRestart({ ...on, kind })).toBe(false);
-    expect(looksForRestart({ ...on, firstWindow: false })).toBe(false);
     expect(looksForRestart({ ...on, selfTest: true })).toBe(false);
   });
 
@@ -220,7 +219,11 @@ describe('updates', () => {
     // The workflow builds every format, each platform's latest.json merged by publish.
     const workflow = text('.github/workflows/release.yml');
     for (const job of ['windows:', 'linux:', 'flatpak:', 'macos:', 'publish:']) expect(workflow).toContain(`\n  ${job}`);
-    expect(workflow).toContain('needs: [version, windows, linux, flatpak, macos]');
+    expect(workflow).toContain('needs: [version, windows, linux, flatpak, flatpak-sign, macos]');
+    // The privileged container is pinned by its digest and gets no secret.
+    const flatpakJob = workflow.slice(workflow.indexOf('\n  flatpak:'), workflow.indexOf('\n  flatpak-sign:'));
+    expect(flatpakJob).toMatch(/image: \S+@sha256:[0-9a-f]{64}/);
+    expect(flatpakJob).not.toContain('secrets.');
     for (const script of ['build-linux.sh', 'build-flatpak.sh', 'build-macos.sh']) expect(workflow).toContain(`scripts/release/${script}`);
   });
 

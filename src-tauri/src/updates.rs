@@ -112,18 +112,26 @@ pub fn program_of(exe: &Path, appimage: Option<&Path>) -> PathBuf {
 
 /// The AppImage this run is from (Linux): `APPIMAGE`, a file.
 fn appimage() -> Option<PathBuf> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
+    // Only this run's own AppImage: APPIMAGE alone is passed on by an AppImage's panes (appimage.rs).
+    crate::appimage::this_run_dir()?;
     std::env::var_os("APPIMAGE")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_file())
 }
 
+/// The running executable, as installs know it: on macOS with links resolved (started through a link
+/// such as `/usr/local/bin/termpaper`, it is still the app in Applications).
+fn current_exe() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    if cfg!(target_os = "macos") {
+        return std::fs::canonicalize(&exe).unwrap_or(exe);
+    }
+    exe
+}
+
 /// This run's program (`program_of`).
 pub fn program() -> PathBuf {
-    let exe = std::env::current_exe().unwrap_or_default();
-    program_of(&exe, appimage().as_deref())
+    program_of(&current_exe(), appimage().as_deref())
 }
 
 /// How this copy was installed, which says how it updates.
@@ -257,7 +265,7 @@ pub fn replaced(
 
 /// How this copy was installed (`kind_of`), as seen now.
 pub fn this_kind() -> Kind {
-    let exe = std::env::current_exe().unwrap_or_default();
+    let exe = current_exe();
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let image = appimage();
     let seen = Seen {
@@ -283,15 +291,14 @@ fn replaced_now(kind: Kind, running: &str) -> bool {
         None
     };
     let version = if kind == Kind::App {
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| app_bundle(&exe))
+        app_bundle(&current_exe())
             .and_then(|b| std::fs::read_to_string(b.join("Contents/Info.plist")).ok())
             .and_then(|text| plist_version(&text).map(str::to_string))
     } else {
         None
     };
-    replaced(kind, link.as_deref(), version.as_deref(), running)
+    // A program gone (an uninstall under the running copy) is no newer one to restart into.
+    replaced(kind, link.as_deref(), version.as_deref(), running) && program().is_file()
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -403,7 +410,8 @@ pub fn quit_for_update(app: &tauri::AppHandle) {
 #[cfg_attr(not(unix), allow(dead_code))]
 fn again_script(tenths: u32) -> String {
     format!(
-        "pid=$1; shift; n=0; while kill -0 \"$pid\" 2>/dev/null; do [ \"$n\" -ge {tenths} ] && break; \
+        "pid=$1; shift; n=0; while kill -0 \"$pid\" 2>/dev/null; do if [ \"$n\" -ge {tenths} ]; then \
+         echo \"termpaper-restart: $pid still runs: starting $1 all the same\" >&2; break; fi; \
          n=$((n+1)); sleep 0.1; done; exec \"$@\""
     )
 }
@@ -463,15 +471,38 @@ fn restart(app: &tauri::AppHandle) -> Result<(), String> {
     .ok_or("this program is not in an app bundle: start it again yourself")?;
     // The waiting shell first: if it cannot start, nothing has been closed. In the home folder, as a
     // launcher starts the app.
+    if !program().is_file() {
+        return Err(format!(
+            "{} is not there any more: nothing to start",
+            program().display()
+        ));
+    }
     let mut command = std::process::Command::new(&line[0]);
     if let Some(home) = std::env::var_os("HOME").filter(|h| Path::new(h).is_dir()) {
         command.current_dir(home);
     }
+    // Started as a launcher starts it: not with the AppImage's own environment (appimage.rs).
+    for (name, value) in crate::appimage::changes() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    // What the waiting shell says (a start that failed) goes to the log's folder.
+    let said = crate::log_dir_early()
+        .and_then(|dir| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("restart.log"))
+                .ok()
+        })
+        .map_or_else(std::process::Stdio::null, std::process::Stdio::from);
     command
         .args(&line[1..])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(said)
         .process_group(0)
         .spawn()
         .map_err(|e| format!("Termpaper could not be set to start again: {e}"))?;

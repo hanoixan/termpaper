@@ -49,7 +49,7 @@ type UpdateState =
 /** How long after the start the first window checks: the start's own work first. */
 export const START_CHECK_DELAY_MS = 15000;
 
-/** How often the first window looks again for a newer program installed over this one (a package's upgrade). */
+/** How often each window looks again for a newer program installed over this one (a package's upgrade). */
 export const RESTART_LOOK_MS = 10 * 60 * 1000;
 
 /** What Settings' Updates says, and its button: none, Check now, Install and restart, or Restart. */
@@ -81,7 +81,7 @@ function updatesComeFrom(status: UpdateStatus): string {
     case 'rpm':
       return 'This copy is an RPM package: install a later release\'s .rpm (dnf, zypper or rpm -U) to update it.';
     case 'flatpak':
-      return 'This copy is a Flatpak: install a later release\'s .flatpak (flatpak install) to update it.';
+      return 'This copy is a Flatpak: install a later release\'s .flatpak (flatpak install --reinstall) to update it.';
     default:
       if (status.os === 'macos') return 'This copy updates itself once it is in Applications.';
       return 'Updates come with the installer: this copy was not installed by it.';
@@ -118,9 +118,9 @@ export function checksAtStart(o: { setting: boolean; installed: boolean; firstWi
   return o.setting && o.installed && o.firstWindow && !o.selfTest;
 }
 
-/** Whether the first window looks, now and then, for a newer program installed over this one: a package's copy or a macOS app, outside a self-test. */
-export function looksForRestart(o: { kind: InstallKind; firstWindow: boolean; selfTest: boolean }): boolean {
-  return (o.kind === 'deb' || o.kind === 'rpm' || o.kind === 'app') && o.firstWindow && !o.selfTest;
+/** Whether a window looks, now and then, for a newer program installed over this one: in a package's copy or a macOS app, outside a self-test. */
+export function looksForRestart(o: { kind: InstallKind; selfTest: boolean }): boolean {
+  return (o.kind === 'deb' || o.kind === 'rpm' || o.kind === 'app') && !o.selfTest;
 }
 
 const why = (e: unknown) => (typeof e === 'string' ? e : e instanceof Error ? e.message : String(e));
