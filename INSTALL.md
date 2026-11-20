@@ -179,11 +179,30 @@ Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`, `src-tauri/Ca
    - a quiet uninstall (`/x ... /qn`) with the app running: `TermpaperForgetOnRemove` leaves no record.
 
    In each, check where `records_dir()` looks: the rollback action runs in the installer's service, so check (in `termpaper.log`) that it reads the user's `%LOCALAPPDATA%\<identifier>\update-quit`, not the system's, and starts the app as the user.
+3. Run the Linux and macOS install tests (below) on the release candidate, and the `.rpm`'s on Fedora.
+4. Check that GitHub has the `macos-26` runner image (the `macos` job's; Xcode 26 for the macOS 26 SDK) and Flathub the `flatpak-github-actions:gnome-50` image (the `flatpak` job's), or move them to the current ones; and that the GNOME runtime of `build-flatpak.sh --runtime` (50) is still supported.
+5. Decide on the release's GPG key and Apple Developer ID (Code signing, above), and add their secrets, or release unsigned (README's section on what users see).
 
 ## Install tests
 
 The installers are tested on a real Windows desktop, as a separate app, so the tests never touch a Termpaper you use: `build-windows.ps1 -TestIdentity` builds them as "Termpaper Install Test" (identifier `com.termpaper.installtest`, its own upgrade code), which installs in `%LOCALAPPDATA%\Termpaper Install Test` and keeps its settings in `%APPDATA%\com.termpaper.installtest`, still as `termpaper.exe`, so the tests also show that a Termpaper elsewhere is not closed. Started with `--unfocused`, its windows never take the focus, and the installer starts it again so. A Termpaper running from `src-tauri\target\release` (the tests' decoy) locks that folder, so meanwhile the test installers are built with `CARGO_TARGET_DIR` set to `src-tauri\target-itest` (ignored, like `target`). The tests: install the earlier build; run it with a window set; upgrade over it in the installer's window and with `/S` while it runs; check the settings and window sets are kept and it comes back with its windows; uninstall with and without "Also delete settings and window sets"; install the MSI and upgrade it with the next one.
 
+On Linux and macOS the same test identity is built by `build-linux.sh --test-identity` (program `termpaper-installtest`, package `termpaper-install-test`, so it is never the `termpaper` on your `PATH`; settings in `~/.local/share/com.termpaper.installtest`) and `build-macos.sh --test-identity` ("Termpaper Install Test.app"; settings in `~/Library/Application Support/com.termpaper.installtest`). Its launches never reach a Termpaper you run, nor yours it: a build of another identity has channels of its own. The tests are scripts, each stage a few steps run for you with one click asked of you at most, every wait bounded, every process it stops one it started (found by its program's path); they take the builds `updater-e2e.sh --prepare` makes (two versions, 0.1.1 and 0.1.2):
+
+| Script, stage | Where | What it does |
+|---|---|---|
+| `install-test-linux.sh deb` | a Debian or Ubuntu desktop (sudo) | installs 0.1.1, starts it, installs 0.1.2 over it as it runs (it runs on), Restart (your click) brings back 0.1.2 with its windows; removes it, the data kept |
+| `install-test-linux.sh appimage` | any Linux desktop | runs 0.1.1's AppImage from `~/termpaper-itest/apps`, which finds 0.1.2 (served on 127.0.0.1); Install and restart (your click) replaces the file and comes back with its windows |
+| `install-test-linux.sh flatpak` | a desktop with Flatpak and the GNOME runtime | installs 0.1.1's bundle for the user, checks its pane runs the host's shell, installs 0.1.2 over it, uninstalls it, the data kept |
+| `install-test-linux.sh cleanup` | | removes the test identity's data and `~/termpaper-itest` |
+| `install-test-macos.sh updater` | a Mac | puts 0.1.1 in Applications, which finds 0.1.2; Install and restart (your click) replaces the app and comes back with its windows |
+| `install-test-macos.sh replace` | a Mac | 0.1.1 in Applications, replaced by 0.1.2 as it runs (as a drag does); Restart (your click) comes back as 0.1.2 with its windows; removes it, the data kept |
+| `install-test-macos.sh cleanup` | | removes the app and the test identity's data |
+
+The `.rpm` is tested in a Fedora container (`dnf install`, `dnf upgrade` of the next one, `dnf remove`), which has no desktop: the program is checked to be in place and to answer `--version`.
+
 ### Updater test
 
 The updater is tested end to end before a release, on one machine and with nothing published: `scripts/release/updater-e2e.ps1 -Prepare` makes a signing key of the test's own (never the real one) and builds the test identity's installers at 0.1.1 and 0.1.2, with an updater that trusts that key and reads `latest.json` from `http://127.0.0.1:17633/` (plain HTTP is allowed for these builds alone); `-Serve` serves 0.1.2 there (`scripts/release/serve-updates.mjs`, this machine only). Install 0.1.1 with its per-user installer, start it, and it finds 0.1.2: Settings > Updates > "Install and restart" downloads it, checks its signature, saves the windows and runs the installer, and Termpaper 0.1.2 comes back with its windows. Everything is in `release\updater-e2e\`, which git ignores.
+
+On Linux and macOS, `scripts/release/updater-e2e.sh --prepare` does the same with `build-linux.sh` (the AppImage) or `build-macos.sh` (the app), in `release/updater-e2e-<os>/` (`--work` for another folder), and `--serve` serves the newer one (`serve-updates.mjs`, or Python's `http.server` where there is no Node, both on 127.0.0.1 alone). `install-test-linux.sh appimage` and `install-test-macos.sh updater` run the test itself.

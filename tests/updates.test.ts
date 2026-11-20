@@ -195,9 +195,33 @@ describe('updates', () => {
     const cargo = readFileSync(resolve(__dirname, '../src-tauri/Cargo.toml'), 'utf8');
     expect(cargo).toMatch(/^tauri-plugin-updater = "2"$/m);
     // Plain HTTP is for the updater test's own builds (scripts/release/updater-e2e.ps1), never a shipped one.
-    for (const file of ['src-tauri/tauri.conf.json', 'src-tauri/tauri.windows.conf.json', 'src-tauri/tauri.release.conf.json']) {
+    for (const file of ['src-tauri/tauri.conf.json', 'src-tauri/tauri.windows.conf.json', 'src-tauri/tauri.release.conf.json', 'src-tauri/tauri.linux.conf.json', 'src-tauri/tauri.macos.conf.json']) {
       expect(readFileSync(resolve(__dirname, '..', file), 'utf8'), file).not.toMatch(/dangerousInsecureTransportProtocol|dangerous-insecure-transport-protocol/);
     }
+  });
+
+  it('Linux has its packages, the AppImage and a Flatpak that runs the host\'s shells; macOS its disk image', () => {
+    const text = (path: string) => readFileSync(resolve(__dirname, '..', path), 'utf8');
+    const linux = read('src-tauri/tauri.linux.conf.json').bundle;
+    expect(linux.targets).toEqual(['deb', 'rpm', 'appimage']);
+    expect(linux.linux.deb.desktopTemplate).toBe('linux/termpaper.desktop');
+    expect(linux.linux.rpm.desktopTemplate).toBe('linux/termpaper.desktop');
+    // The menu entry runs the program and is the windows' own (their app id is the program's name).
+    const entry = text('src-tauri/linux/termpaper.desktop');
+    expect(entry).toMatch(/^Exec=\{\{exec\}\}$/m);
+    expect(entry).toMatch(/^StartupWMClass=\{\{exec\}\}$/m);
+    expect(entry).toMatch(/^Icon=\{\{icon\}\}$/m);
+    expect(read('src-tauri/tauri.macos.conf.json').bundle.targets).toEqual(['app', 'dmg']);
+    const manifest = text('src-tauri/linux/flatpak/manifest.yml');
+    // flatpak-spawn --host needs the Flatpak portal's own bus name; the user's files are the host's.
+    expect(manifest).toContain('--talk-name=org.freedesktop.Flatpak');
+    expect(manifest).toContain('--filesystem=host');
+    expect(manifest).toMatch(/^runtime: org\.gnome\.Platform$/m);
+    // The workflow builds every format, each platform's latest.json merged by publish.
+    const workflow = text('.github/workflows/release.yml');
+    for (const job of ['windows:', 'linux:', 'flatpak:', 'macos:', 'publish:']) expect(workflow).toContain(`\n  ${job}`);
+    expect(workflow).toContain('needs: [version, windows, linux, flatpak, macos]');
+    for (const script of ['build-linux.sh', 'build-flatpak.sh', 'build-macos.sh']) expect(workflow).toContain(`scripts/release/${script}`);
   });
 
   it('the NSIS hooks close only the folder\'s Termpaper, and start it again on every way out after a close', () => {

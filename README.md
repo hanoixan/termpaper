@@ -4,7 +4,7 @@ A terminal emulator that lets CLI programs render rich HTML inline. Built with [
 
 Programs write OSC 1338 messages to stdout; Termpaper intercepts them and displays the HTML payload in a sandboxed frame over rows the program reserved. The page and the program talk both ways: page messages come back to the program on stdin.
 
-To install Termpaper on Windows, download the installer from the [latest release](https://github.com/hanoixan/Termpaper/releases/latest); see [INSTALL.md](INSTALL.md) for silent installs, upgrades, updates and uninstalling.
+To install Termpaper, download the installer for your platform from the [latest release](https://github.com/hanoixan/Termpaper/releases/latest): the `-setup.exe` (or the `.msi`) on Windows; the `.deb`, the `.rpm`, the AppImage or the Flatpak on Linux; the `.dmg` on macOS. [INSTALL.md](INSTALL.md) has how to install each, upgrades, updates, uninstalling, and what an unsigned build shows the first time.
 
 ## Features
 
