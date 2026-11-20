@@ -102,6 +102,25 @@ pub fn host_has(path: &Path) -> bool {
     host_view(path).iter().any(|p| p.exists())
 }
 
+/// The login shell of user `uid` in a passwd file's `text` (the host's, `/run/host/etc/passwd`): its last
+/// field, an absolute path. The sandbox's own passwd and `SHELL` say `/bin/sh` for everyone.
+pub fn login_shell(text: &str, uid: u32) -> Option<String> {
+    text.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split(':').collect();
+        let shell = *fields.get(6)?;
+        (fields.len() == 7 && fields[2].parse::<u32>().ok()? == uid && shell.starts_with('/'))
+            .then(|| shell.to_string())
+    })
+}
+
+/// The user's login shell on the host, when the host has it (`host_has`).
+#[cfg(unix)]
+pub fn host_login_shell() -> Option<String> {
+    let text = std::fs::read_to_string(Path::new(HOST).join("etc/passwd")).ok()?;
+    let shell = login_shell(&text, unsafe { libc::getuid() })?;
+    host_has(Path::new(&shell)).then_some(shell)
+}
+
 /// The folder the app's instances share with each other and with the host, at the same path:
 /// `$XDG_RUNTIME_DIR/app/$FLATPAK_ID` (each instance's own `$XDG_RUNTIME_DIR` is apart).
 pub fn shared_runtime_dir(xdg: Option<&OsStr>, id: Option<&OsStr>) -> Option<PathBuf> {
@@ -155,6 +174,20 @@ mod tests {
         assert_eq!(strings(&got)[3], "--directory=/home/u");
         let got = host_argv(&argv, None, None, &[]);
         assert_eq!(strings(&got)[3], "/bin/bash");
+    }
+
+    #[test]
+    fn the_users_shell_is_the_hosts_login_shell() {
+        let passwd = "root:x:0:0:root:/root:/bin/bash\n\
+                      daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n\
+                      sean:x:1000:1000:Sean,,,:/home/sean:/usr/bin/zsh\n\
+                      odd:x:1001:1001::/home/odd:\n\
+                      broken line\n";
+        assert_eq!(login_shell(passwd, 1000).as_deref(), Some("/usr/bin/zsh"));
+        assert_eq!(login_shell(passwd, 0).as_deref(), Some("/bin/bash"));
+        // No shell, no such user.
+        assert_eq!(login_shell(passwd, 1001), None);
+        assert_eq!(login_shell(passwd, 4242), None);
     }
 
     // Unix paths: absolute only off Windows.

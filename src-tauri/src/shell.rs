@@ -68,6 +68,12 @@ pub fn resolve_on_path(
 pub fn detect_shell() -> String {
     #[cfg(unix)]
     {
+        // In the Flatpak, SHELL is the sandbox's /bin/sh: the user's own is the host's login shell.
+        if crate::flatpak::sandboxed() {
+            if let Some(shell) = crate::flatpak::host_login_shell() {
+                return shell;
+            }
+        }
         std::env::var("SHELL").unwrap_or_else(|_| {
             if cfg!(target_os = "macos") {
                 "/bin/zsh".to_string()

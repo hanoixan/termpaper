@@ -82,7 +82,7 @@ wait_click() {
 gui_env() {
   if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     local pid
-    pid="$(pgrep -u "$(id -u)" -x plasmashell | head -1 || pgrep -u "$(id -u)" -x gnome-shell | head -1 || true)"
+    pid="$({ pgrep -u "$(id -u)" -x plasmashell || pgrep -u "$(id -u)" -x gnome-shell || true; } | head -1)"
     [ -n "$pid" ] || fail 'no graphical session (plasmashell, gnome-shell) to start the app in'
     while IFS= read -r -d '' kv; do
       case "$kv" in
@@ -106,6 +106,20 @@ pids_of() {
     link="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
     case "$link" in "$exe" | "$exe (deleted)") echo "$pid" ;; esac
   done
+}
+
+# host_shell_runs: whether the user's login shell runs as a child of the host's flatpak-session-helper
+# (what flatpak-spawn --host starts its commands from), by the program each child runs. pgrep -x cannot
+# name the helper: its name is longer than the 15 characters pgrep matches.
+host_shell_runs() {
+  local want helper pid
+  want="$(readlink -f "$(getent passwd "$(id -un)" | cut -d: -f7)")"
+  for helper in $(pgrep -u "$(id -u)" -f '[f]latpak-session-helper' || true); do
+    for pid in $(pgrep -P "$helper" || true); do
+      if [ "$(readlink -f "/proc/$pid/exe" 2> /dev/null)" = "$want" ]; then return 0; fi
+    done
+  done
+  return 1
 }
 
 # appimage_runs <file>: whether an app of that AppImage runs (its program is in the AppImage's mount).
@@ -249,9 +263,7 @@ case "$stage" in
     start flatpak run "$id"
     wait_for 90 "it runs as a Flatpak ($from)" log_has "$log" 0 "install: Flatpak $from"
     # Its pane's shell is the host's: a child of the host's flatpak-session-helper, outside the sandbox.
-    helper="$(pgrep -u "$(id -u)" -x flatpak-session-helper | head -1 || true)"
-    [ -n "$helper" ] || fail 'no flatpak-session-helper: flatpak-spawn --host ran nothing'
-    wait_for 30 "its pane runs the host's shell ($(getent passwd "$(id -un)" | cut -d: -f7))" pgrep -P "$helper"
+    wait_for 30 "its pane runs your login shell on the host ($(getent passwd "$(id -un)" | cut -d: -f7))" host_shell_runs
     say "Upgrade to $to"
     flatpak install --user --noninteractive --reinstall "$new"
     flatpak kill "$id" 2> /dev/null || true
