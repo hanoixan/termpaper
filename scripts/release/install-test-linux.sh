@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# install-test-linux.sh - The Linux install tests, on a KDE or GNOME desktop (perfbox), with the test identity
+# ("Termpaper Install Test", com.termpaper.installtest, program termpaper-installtest), so a Termpaper you
+# use is never touched (INSTALL.md, "Install tests").
+#
+#   bash scripts/release/install-test-linux.sh <stage> --builds <folder>
+#
+# <folder> holds the test identity's builds at two versions, each in its own folder (<folder>/0.1.1,
+# <folder>/0.1.2, as updater-e2e.sh --prepare makes them, the Flatpaks beside the packages). Stages:
+#
+#   deb       sudo apt-get installs the older .deb, starts it, installs the newer over it while it runs
+#             (it runs on), asks you to click Settings > Updates > Restart, checks it came back as the newer
+#             version with its windows, stops it, sudo apt-get removes it, checks the data was kept.
+#   appimage  copies the older AppImage into ~/termpaper-itest/apps, serves the newer on 127.0.0.1:17633,
+#             starts it, waits for it to find the update, asks you to click Install and restart, checks the
+#             file was replaced and it came back with its windows, stops it and the server.
+#   flatpak   flatpak installs (--user) the older bundle, starts it, checks its pane's shell runs on the host,
+#             installs the newer over it, starts it again, checks the version and the data, uninstalls it.
+#   cleanup   removes what the stages left: the test identity's data folders and ~/termpaper-itest, each
+#             checked to be the test identity's first. Never a package or a runtime (the steps say how).
+#
+# Every wait is bounded; every process stopped is one a stage started, found by its program's path.
+set -euo pipefail
+
+stage="${1:-}"
+shift || true
+builds=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --builds) builds="$2"; shift 2 ;;
+    *) echo "install-test-linux: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+from='0.1.1'
+to='0.1.2'
+id='com.termpaper.installtest'
+binary='termpaper-installtest'
+package='termpaper-install-test'
+product='Termpaper Install Test'
+work="$HOME/termpaper-itest"
+data="${XDG_DATA_HOME:-$HOME/.local/share}/$id"
+flatpak_data="$HOME/.var/app/$id"
+port=17633
+
+say() { printf '\n== %s\n' "$*"; }
+fail() { printf '\nFAIL: %s\n' "$*" >&2; exit 1; }
+pass() { printf 'ok: %s\n' "$*"; }
+
+# wait_for <seconds> <what> <command...>: runs the command every half second until it succeeds.
+wait_for() {
+  local seconds="$1" what="$2"; shift 2
+  local tries=$((seconds * 2))
+  while [ "$tries" -gt 0 ]; do
+    if "$@" > /dev/null 2>&1; then pass "$what"; return 0; fi
+    sleep 0.5
+    tries=$((tries - 1))
+  done
+  fail "$what (not within ${seconds}s)"
+}
+
+# The graphical session's environment, from its shell, for a start over ssh; the screen on (KWin draws
+# nothing with it off).
+gui_env() {
+  if [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+    local pid
+    pid="$(pgrep -u "$(id -u)" -x plasmashell | head -1 || pgrep -u "$(id -u)" -x gnome-shell | head -1 || true)"
+    [ -n "$pid" ] || fail 'no graphical session (plasmashell, gnome-shell) to start the app in'
+    while IFS= read -r -d '' kv; do
+      case "$kv" in
+        WAYLAND_DISPLAY=*|DISPLAY=*|XAUTHORITY=*|XDG_RUNTIME_DIR=*|DBUS_SESSION_BUS_ADDRESS=*|XDG_CURRENT_DESKTOP=*|XDG_SESSION_TYPE=*|KDE_FULL_SESSION=*|XDG_SESSION_DESKTOP=*) export "$kv" ;;
+      esac
+    done < "/proc/$pid/environ"
+  fi
+  if command -v kscreen-doctor > /dev/null; then kscreen-doctor --dpms on > /dev/null 2>&1 || true; fi
+}
+
+# start <command...>: in a session of its own, unfocused, its output in $work/app.out.
+start() {
+  mkdir -p "$work"
+  setsid -f "$@" --unfocused > "$work/app.out" 2>&1 < /dev/null
+}
+
+# The test app's processes: those whose program is `$1` (a path), by /proc/<pid>/exe.
+pids_of() {
+  local exe="$1" pid link
+  for pid in $(pgrep -u "$(id -u)" -f "[t]ermpaper-installtest" || true); do
+    link="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
+    case "$link" in "$exe" | "$exe (deleted)") echo "$pid" ;; esac
+  done
+}
+
+# stop <program>: ends the test app's processes of that program (TERM, then KILL after 15 s).
+stop() {
+  local exe="$1" pid
+  for pid in $(pids_of "$exe"); do kill -TERM "$pid" 2>/dev/null || true; done
+  local tries=30
+  while [ -n "$(pids_of "$exe")" ] && [ "$tries" -gt 0 ]; do sleep 0.5; tries=$((tries - 1)); done
+  for pid in $(pids_of "$exe"); do kill -KILL "$pid" 2>/dev/null || true; done
+  [ -z "$(pids_of "$exe")" ] || fail "$exe still runs"
+}
+
+# log_after <file> <lines>: the log's lines after the first <lines>.
+log_has() { # log_has <file> <from line> <pattern>
+  [ -f "$1" ] && tail -n "+$(( $2 + 1 ))" "$1" | grep -qE "$3"
+}
+lines_of() { if [ -f "$1" ]; then wc -l < "$1"; else echo 0; fi; }
+
+# The settings the tests start with: no launch window (the windows come back by themselves), the log
+# detailed, the check at start as given; and a file of the tests' own, to see the data folder kept.
+settings() { # settings <data folder> <check at start: true|false>
+  mkdir -p "$1"
+  printf '{"showLaunchWindow":false,"detailedLog":true,"checkForUpdates":%s}\n' "$2" > "$1/settings.json"
+  echo "kept $(date +%s)" > "$1/itest-keep.txt"
+}
+kept() { # kept <data folder>
+  [ -f "$1/itest-keep.txt" ] && [ -f "$1/settings.json" ] || fail "the data in $1 was not kept"
+  pass "settings and data kept in $1"
+}
+
+file_in() { # file_in <folder> <glob>: the one file matching
+  local found=("$1"/$2)
+  [ "${#found[@]}" = 1 ] && [ -f "${found[0]}" ] || fail "no single $2 in $1"
+  echo "${found[0]}"
+}
+
+[ -n "$builds" ] || [ "$stage" = cleanup ] || fail 'give --builds <folder with 0.1.1/ and 0.1.2/>'
+
+case "$stage" in
+  deb)
+    old="$(file_in "$builds/$from" '*.deb')"
+    new="$(file_in "$builds/$to" '*.deb')"
+    exe="/usr/bin/$binary"
+    say "Precheck: no test package, nothing at $exe, no test data"
+    ! dpkg-query -W "$package" > /dev/null 2>&1 || fail "$package is installed already (sudo apt-get remove $package)"
+    [ ! -e "$exe" ] || fail "$exe exists"
+    [ ! -e "$data" ] || fail "$data exists (run the cleanup stage)"
+    gui_env
+    log="$data/logs/termpaper.log"
+    say "Install $from (sudo apt-get install)"
+    sudo apt-get install -y "$old"
+    [ "$(dpkg-query -W -f '${Version}' "$package")" = "$from" ] || fail "not $from"
+    [ -x "$exe" ] && [ -f "/usr/share/applications/$product.desktop" ] || fail 'the program or the menu entry is missing'
+    grep -qx "StartupWMClass=$binary" "/usr/share/applications/$product.desktop" || fail 'StartupWMClass'
+    pass "$package $from installed: $exe, its menu entry and icons"
+    settings "$data" false
+    start "$exe"
+    wait_for 60 "it runs as a .deb ($from)" log_has "$log" 0 "install: Deb $from"
+    pid="$(pids_of "$exe" | head -1)"
+    say "Upgrade to $to while it runs"
+    sudo apt-get install -y "$new"
+    [ "$(dpkg-query -W -f '${Version}' "$package")" = "$to" ] || fail "not $to"
+    kill -0 "$pid" || fail 'the running app ended with the upgrade'
+    readlink "/proc/$pid/exe" | grep -q ' (deleted)$' || fail 'its program was not replaced'
+    pass "upgraded in place to $to; the running app ($pid) runs on"
+    at="$(lines_of "$log")"
+    say "CLICK: in the Termpaper Install Test window, the gear > Updates > Restart"
+    wait_for 300 "it restarted as $to" log_has "$log" "$at" "install: Deb $to"
+    wait_for 30 'with its windows (the restore mark taken)' log_has "$log" "$at" 'restore mark found \(taken\)'
+    ! kill -0 "$pid" 2> /dev/null || fail "the old run ($pid) still runs"
+    kept "$data"
+    stop "$exe"
+    say 'Uninstall (sudo apt-get remove)'
+    sudo apt-get remove -y "$package"
+    [ ! -e "$exe" ] || fail "$exe is still there"
+    kept "$data"
+    say 'PASS: deb'
+    ;;
+
+  appimage)
+    old="$(file_in "$builds/$from" '*.AppImage')"
+    serve="$builds/$to"
+    [ -f "$serve/latest.json" ] || fail "no $serve/latest.json"
+    [ ! -e "$data" ] || fail "$data exists (run the cleanup stage)"
+    mkdir -p "$work/apps"
+    image="$work/apps/$(basename "$old")"
+    cp -f "$old" "$image"
+    chmod +x "$image"
+    gui_env
+    log="$data/logs/termpaper.log"
+    say "Serve $to on 127.0.0.1:$port"
+    python3 -m http.server --bind 127.0.0.1 --directory "$serve" "$port" > "$work/server.out" 2>&1 &
+    server=$!
+    trap 'kill "$server" 2> /dev/null || true' EXIT
+    wait_for 10 'the server answers' python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$port/latest.json')"
+    settings "$data" true
+    start "$image"
+    wait_for 60 "it runs as an AppImage ($from)" log_has "$log" 0 "install: AppImage $from"
+    wait_for 90 "it found $to at its start" log_has "$log" 0 "update: $to is available"
+    at="$(lines_of "$log")"
+    say "CLICK: in the Termpaper Install Test window, the gear (it has a dot) > Updates > Install and restart"
+    wait_for 300 "it restarted as $to" log_has "$log" "$at" "install: AppImage $to"
+    wait_for 30 'with its windows (the restore mark taken)' log_has "$log" "$at" 'restore mark found \(taken\)'
+    [ -x "$image" ] || fail "$image is gone"
+    cmp -s "$image" "$(file_in "$builds/$to" '*.AppImage')" || fail "$image is not $to's AppImage"
+    pass "$image replaced by $to's, under the same name"
+    kept "$data"
+    # The AppImage's program runs from its mount: found by the AppImage's own name in its arguments.
+    for pid in $(pgrep -u "$(id -u)" -f "[t]ermpaper-installtest" || true); do
+      if tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | grep -qx "APPIMAGE=$image"; then kill -TERM "$pid" || true; fi
+    done
+    say 'PASS: appimage'
+    ;;
+
+  flatpak)
+    old="$(file_in "$builds/$from" '*.flatpak')"
+    new="$(file_in "$builds/$to" '*.flatpak')"
+    command -v flatpak > /dev/null || fail 'no flatpak'
+    ! flatpak info --user "$id" > /dev/null 2>&1 || fail "$id is installed already (flatpak uninstall --user $id)"
+    [ ! -e "$flatpak_data" ] || fail "$flatpak_data exists (run the cleanup stage)"
+    gui_env
+    log="$flatpak_data/data/$id/logs/termpaper.log"
+    say "Install $from (flatpak install --user)"
+    flatpak install --user --noninteractive "$old"
+    settings "$flatpak_data/data/$id" false
+    setsid -f flatpak run "$id" --unfocused > "$work/app.out" 2>&1 < /dev/null
+    wait_for 90 "it runs as a Flatpak ($from)" log_has "$log" 0 "install: Flatpak $from"
+    # Its pane's shell is the host's: a child of the host's flatpak-session-helper, outside the sandbox.
+    helper="$(pgrep -u "$(id -u)" -x flatpak-session-helper | head -1 || true)"
+    [ -n "$helper" ] || fail 'no flatpak-session-helper: flatpak-spawn --host ran nothing'
+    wait_for 30 "its pane runs the host's shell ($(getent passwd "$(id -un)" | cut -d: -f7))" pgrep -P "$helper"
+    say "Upgrade to $to"
+    flatpak install --user --noninteractive --reinstall "$new"
+    flatpak kill "$id" 2> /dev/null || true
+    wait_for 20 'the old run ended' bash -c "! flatpak ps --columns=application | grep -qx '$id'"
+    at="$(lines_of "$log")"
+    setsid -f flatpak run "$id" --unfocused > "$work/app.out" 2>&1 < /dev/null
+    wait_for 90 "it runs as $to" log_has "$log" "$at" "install: Flatpak $to"
+    kept "$flatpak_data/data/$id"
+    flatpak kill "$id" 2> /dev/null || true
+    wait_for 20 'it ended' bash -c "! flatpak ps --columns=application | grep -qx '$id'"
+    say 'Uninstall (flatpak uninstall --user)'
+    flatpak uninstall --user --noninteractive "$id"
+    kept "$flatpak_data/data/$id"
+    say 'PASS: flatpak'
+    ;;
+
+  cleanup)
+    for dir in "$data" "$flatpak_data" "$HOME/.cache/$id" "$HOME/.cache/$binary" "$HOME/.local/share/$binary" "$work"; do
+      case "$dir" in *installtest* | "$HOME/termpaper-itest") ;; *) fail "not the test identity's: $dir" ;; esac
+      if [ -d "$dir" ]; then rm -r -- "$dir"; echo "removed $dir"; fi
+    done
+    say 'Clean (packages and runtimes, if any, are removed with apt-get and flatpak: see the steps)'
+    ;;
+
+  *)
+    sed -n '2,24p' "$0"
+    exit 2
+    ;;
+esac
