@@ -114,7 +114,12 @@
       "window_place",
       "window_kwin_geometry",
       "session_history_token",
-      "log"
+      "log",
+      "update_saved",
+      "update_restore",
+      "update_status",
+      "update_check",
+      "update_install"
     ],
     "selfTest": [
       "selftest_cdp",

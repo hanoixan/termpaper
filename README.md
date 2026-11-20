@@ -4,6 +4,8 @@ A terminal emulator that lets CLI programs render rich HTML inline. Built with [
 
 Programs write OSC 1338 messages to stdout; Termpaper intercepts them and displays the HTML payload in a sandboxed frame over rows the program reserved. The page and the program talk both ways: page messages come back to the program on stdin.
 
+To install Termpaper on Windows, download the installer from the [latest release](https://github.com/hanoixan/Termpaper/releases/latest); see [INSTALL.md](INSTALL.md) for silent installs, upgrades, updates and uninstalling.
+
 ## Features
 
 - **Inline content** over terminal text, positioned with xterm.js markers and scrollable with the buffer
@@ -108,7 +110,7 @@ This starts the Vite dev server on `http://localhost:5173` and launches the Taur
 npx tauri build
 ```
 
-The binary is written to `src-tauri/target/release/`.
+The binary is written to `src-tauri/target/release/`. For the installers with the updater's signed files, `scripts/release/build-windows.ps1` (see [INSTALL.md](INSTALL.md#building-the-installers)); releases are made by `.github/workflows/release.yml` ([INSTALL.md](INSTALL.md#releasing)).
 
 The app's icon is `art/termpaper_icon.png`. Every icon made from it (`src-tauri/icons`: the Windows `.ico` for the executable, its windows and the taskbar; the macOS `.icns` for the app bundle, up to 1024 px; the PNGs for the windows on Linux and macOS and for the Linux bundles) is made again with `npm run icons` (`scripts/icons.mjs`, Tauri's `icon` command). A larger art file put in its place, 1024 px square or more, and that run again sharpens them all. The `.icns` is the one icon Tauri does not write the same way twice, so it is replaced only when the art changed (`src-tauri/icons/.art-sha256` holds the art's hash). Run from outside an app bundle, macOS's Dock shows the same icon. On Linux, a window has its icon under X11; under Wayland (and WSLg, in the Windows taskbar) the desktop takes it from the app's `.desktop` entry. An installer puts that in place; a release build run in place writes its own at start, `~/.local/share/applications/termpaper.desktop` (`$XDG_DATA_HOME`) with the hicolor icons, again when the program has moved, marked as Termpaper's own; once an installer's entry is there, that one and its icons are removed (it would shadow the installer's) and none is written again. An entry not made by Termpaper is never touched, and nothing is written from an AppImage, Flatpak or Snap, from a debug build or from a run with a profile (every self-test) (`src-tauri/src/desktop_entry.rs`). A desktop may show it only from the next start.
 

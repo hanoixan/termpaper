@@ -309,6 +309,27 @@ export class WindowSession {
       await destroyWindow();
     }).catch(warnWith('session', 'Could not watch for the window closing:'));
     this.listenForSets().catch(warnWith('window-set', 'Could not listen for window sets:'));
+    // An install over Termpaper (src-tauri/src/updates.rs): saved as it is now, then closed if asked.
+    listen<{ close: boolean }>('update-quit', (event) => {
+      this.saveForUpdate(event.payload.close).catch(warnWith('update', 'Could not save the window for the update:'));
+    }).catch(warnWith('update', 'Could not listen for an update:'));
+  }
+
+  /**
+   * Before an install over Termpaper: this window written to its set as it is now if the set's Auto-update
+   * is on (a set with it off stays as it was saved, and its window comes back as the set has it), and
+   * saved in full; the app is told, and the window closes if `close` (it saves again as it closes). Its
+   * windows come back at the next start (src-tauri/src/updates.rs).
+   */
+  private async saveForUpdate(close: boolean): Promise<void> {
+    try {
+      if (this.set && this.autoUpdate) await this.writeToSet(true);
+      await this.saveInFull();
+    } catch (e) {
+      log.warn('update', 'Could not save the window for the update:', e);
+    }
+    await invoke('update_saved').catch(warnWith('update', 'update_saved failed:'));
+    if (close) await getCurrentWindow().close();
   }
 
   private closingDone: Promise<void> | null = null;

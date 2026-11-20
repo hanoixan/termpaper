@@ -7,6 +7,7 @@ import { fontStack } from './terminal';
 import { platformChrome } from './chrome';
 import { log, warnWith } from './log';
 import { listShells, shellsByName } from './shell-picker';
+import type { Updates } from './updates';
 
 /** The settings whose value is of type `T`. */
 type KeysOf<T> = { [K in keyof Settings]-?: Settings[K] extends T ? K : never }[keyof Settings];
@@ -34,6 +35,8 @@ interface PanelPlatform {
    * is no grant, RFC 11.3).
    */
   focusPaneOf?: (el: Element) => void;
+  /** This window's updates (updates.ts): Settings' Updates shows them. None: no Updates section. */
+  updates?: Updates;
 }
 
 /** How a slider shows its value, and what its setting is of it (`scale`: the setting times it is the slider's value). */
@@ -198,6 +201,8 @@ export class SettingsPanel {
 
     this.addSeparator(body);
 
+    if (platform.updates) this.addUpdates(body, platform.updates);
+
     // Last (spec 2.6): how ended line feed content becomes a still.
     this.addSelect(body, 'frozenContentCapture', 'Frozen Content Capture', [
       { value: 'page', label: 'Page render' },
@@ -285,6 +290,42 @@ export class SettingsPanel {
     option.textContent = family;
     option.style.fontFamily = `"${family}", monospace`;
     this.fontSelect.appendChild(option);
+  }
+
+  /**
+   * Updates (updates.ts): the check at start, and a row saying where this copy stands, with Check now or
+   * Install and restart. Shown only where the updater installs updates (Windows, for now).
+   */
+  private addUpdates(body: HTMLElement, updates: Updates): void {
+    const parent = document.createElement('div');
+    parent.className = 'settings-updates-section';
+    parent.hidden = true;
+    body.appendChild(parent);
+    this.addCheckbox(parent, 'checkForUpdates', 'Check for updates at start', false);
+    const row = document.createElement('div');
+    row.className = 'settings-row settings-updates';
+    const text = document.createElement('span');
+    text.className = 'settings-label settings-label-wide settings-update-text';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'settings-button settings-update-button';
+    let action: 'check' | 'install' | null = null;
+    button.addEventListener('click', () => {
+      if (action === 'install') updates.install().catch(warnWith('update', 'The update could not be installed:'));
+      else if (action === 'check') updates.check().catch(warnWith('update', 'The check for updates failed:'));
+    });
+    updates.onChange((view) => {
+      action = view.button;
+      text.textContent = view.text;
+      button.hidden = view.button === null;
+      button.textContent = view.button === 'install' ? 'Install and restart' : 'Check now';
+      button.disabled = view.busy;
+      parent.hidden = !view.shown;
+    });
+    row.append(text, button);
+    parent.appendChild(row);
+    this.addSeparator(parent);
+    updates.loadStatus().catch(warnWith('update', 'update_status failed:'));
   }
 
   private addFontPreview(parent: HTMLElement): void {
@@ -605,7 +646,7 @@ export class SettingsPanel {
 
   loadValues(settings: Settings): void {
     // Checkboxes
-    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog'] as const) {
+    for (const key of ['windowAudioStartsMuted', 'showLaunchWindow', 'paneHeaderHoverOnly', 'alwaysAllowContent', 'windowMica', 'paneShowsChangeTime', 'detailedLog', 'checkForUpdates'] as const) {
       if (this.controls[key]) this.controls[key].checked = settings[key];
     }
     if (this.controls.showTabActivity) {

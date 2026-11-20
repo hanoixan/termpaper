@@ -1,0 +1,122 @@
+# Builds Termpaper's installers and publishes them as a draft GitHub release (INSTALL.md, "Releasing").
+# Started by hand only (Actions > Release > Run workflow).
+#
+# Each platform's job builds its installers and its updater files (signed bundles and a latest.json naming
+# them) and uploads them; `publish` merges the platforms' latest.json into one and makes the draft release
+# v<version> with everything. The updater reads latest.json from the latest published release
+# (tauri.conf.json plugins.updater.endpoints), so a draft changes nothing until it is published.
+#
+# Secrets:
+#   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the updater's key (required)
+#   WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD               a code-signing certificate, a base64
+#                                                                   .pfx and its password (optional: without
+#                                                                   them the Windows installers are unsigned)
+#
+# Every action is pinned to a commit (its tag in a comment); only `publish` may write to the repository.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (x.y.z); empty for tauri.conf.json's"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: version
+        shell: bash
+        # The input reaches the script as a variable, never as script text.
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          version="$VERSION"
+          if [ -z "$version" ]; then version=$(node -p "require('./src-tauri/tauri.conf.json').version"); fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "Not a version"; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Import the code-signing certificate (when the secrets have one)
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERTIFICATE) { Write-Host 'No certificate: the installers are not code signed'; exit 0 }
+          if (-not $env:WINDOWS_CERTIFICATE_PASSWORD) { throw 'WINDOWS_CERTIFICATE is set but WINDOWS_CERTIFICATE_PASSWORD is not' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'certificate.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          "WINDOWS_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+      - name: Build the installers and the updater's files
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./scripts/release/build-windows.ps1 -Version ${{ needs.version.outputs.version }} -OutDir release/windows
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows
+          path: release/windows/
+          if-no-files-found: error
+
+  # linux: the next section (Multiplatform installers) adds its job here: its installers, their .sig, and
+  # a latest.json for its platforms, uploaded as the artifact `linux`, and `publish` needs it.
+  # macos: likewise, as the artifact `macos`.
+
+  publish:
+    needs: [version, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: artifacts
+      - name: Merge the platforms' latest.json
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const parts = process.argv.slice(1).map((f) => JSON.parse(fs.readFileSync(f, "utf8")));
+            const merged = { ...parts[0], platforms: Object.assign({}, ...parts.map((p) => p.platforms)) };
+            if (parts.some((p) => p.version !== merged.version)) throw new Error("the platforms built different versions");
+            fs.writeFileSync("latest.json", JSON.stringify(merged, null, 2) + "\n");
+          ' artifacts/*/latest.json
+          cat latest.json
+      - name: Make the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          files=$(find artifacts -type f ! -name latest.json)
+          gh release create "v$VERSION" --draft --title "Termpaper $VERSION" --notes "Termpaper $VERSION" \
+            --target "$GITHUB_SHA" $files latest.json

@@ -100,6 +100,11 @@ export const APP_COMMANDS = [
   'window_kwin_geometry',
   'session_history_token',
   'log',
+  'update_saved',
+  'update_restore',
+  'update_status',
+  'update_check',
+  'update_install',
 ] as const;
 export type AppCommand = (typeof APP_COMMANDS)[number];
 

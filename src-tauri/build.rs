@@ -7,6 +7,7 @@ fn main() {
     // watches the config files that existed on its last run, so name this one.
     println!("cargo:rerun-if-changed=tauri.windows.conf.json");
     contract();
+    identifier();
     tauri_build::build()
 }
 
@@ -139,4 +140,24 @@ fn write_if_changed(path: &Path, text: &str) {
         std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     }
     std::fs::write(path, text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+}
+
+/// The app's identifier for the code (lib.rs `IDENTIFIER`, which names the log's and settings' folders
+/// before Tauri runs): tauri.conf.json's, or the one a build's `--config` gives (the Tauri CLI hands it
+/// over as TAURI_CONFIG, JSON), as Tauri's own folders have it.
+fn identifier() {
+    println!("cargo:rerun-if-env-changed=TAURI_CONFIG");
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let conf = json(&Path::new(&manifest).join("tauri.conf.json"));
+    let given = std::env::var("TAURI_CONFIG")
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|v| v["identifier"].as_str().map(str::to_string));
+    let id = given.unwrap_or_else(|| {
+        conf["identifier"]
+            .as_str()
+            .expect("tauri.conf.json: identifier")
+            .to_string()
+    });
+    println!("cargo:rustc-env=TERMPAPER_IDENTIFIER={id}");
 }

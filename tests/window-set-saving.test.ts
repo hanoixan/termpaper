@@ -127,6 +127,30 @@ describe('saving a window of a window set, and a free one', () => {
     expect(puts()).toEqual([{ name: 'dev', window: expect.objectContaining({ member: 'm1', scrollback: { p1: 'history' } }), left: null }]);
   });
 
+  it('before an install over it, a window writes itself to its set only with Auto-update on', async () => {
+    listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
+    await tick();
+    calls.length = 0;
+    t.title = 'changed';
+    listeners.get('update-quit')!({ payload: { close: false } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts()).toEqual([{ name: 'dev', window: expect.objectContaining({ member: 'm1', layout: expect.objectContaining({ tabs: [expect.objectContaining({ title: 'changed' })] }), scrollback: { p1: 'history' } }), left: null }]);
+    expect(calls.some((c) => c.cmd === 'update_saved')).toBe(true);
+  });
+
+  it('before an install over it, a set with Auto-update off stays as saved; the window still saves its own', async () => {
+    listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
+    listeners.get('window-set-changed')!({ payload: { name: 'dev', autoUpdate: false } });
+    await tick();
+    calls.length = 0;
+    t.title = 'changed';
+    listeners.get('update-quit')!({ payload: { close: false } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts()).toEqual([]);
+    expect(sessionFiles()[sessionFiles().length - 1]).toMatchObject({ set: { name: 'dev', member: 'm1' }, tabs: [{ title: 'changed' }] });
+    expect(calls.some((c) => c.cmd === 'update_saved')).toBe(true);
+  });
+
   it("another set's update or change is not this window's", async () => {
     listeners.get('window-set-join')!({ payload: { name: 'dev', members: { w1: 'm1' } } });
     await tick();
