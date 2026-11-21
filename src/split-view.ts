@@ -12,6 +12,9 @@ import type { LineFeedHandler } from './protocol/handlers/line-feed';
 import type { CanvasMode } from './canvas/attach';
 import { SelectionCursor } from './selection-cursor';
 import { ON_WINDOWS } from './collapse';
+import { KeyModes, type KeyModesState } from './keys/modes';
+import { ON_MAC, PaneKeys } from './keys/pane-keys';
+import type { TypedExtra, TypedTicket } from './protocol/page-input';
 import { computeTerminalTheme, terminalColorTransform, shownBackgroundColor, getSettings, applyPaneBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { normalizeSizes, spawnCwd } from './layout';
@@ -24,7 +27,9 @@ import type { LayoutNode } from './layout';
 import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
 import type { PaneHeader } from './pane-header';
-import { openPaneConfig } from './pane-config';
+import { closePaneConfigIn, openPaneConfig } from './pane-config';
+import { isPaneMenuKey, wirePaneRightClick } from './pane-right-click';
+import { frameNow } from './frame';
 import { MiniSplit, miniSplitPageKey } from './mini-split';
 import { PaneScrollBar, scrollBarLook } from './scroll-bar';
 import { appendAudioSection } from './audio/menu';
@@ -45,6 +50,7 @@ import { wirePrimarySelection } from './primary-selection';
 import { arrowToDirection, PaneNavigator } from './pane-navigator';
 import type { NavigationDirection } from './pane-navigator';
 import { hidePaneMenu, showPaneMenu } from './pane-menu';
+import type { MenuPlace } from './pane-menu';
 import { nth } from './bounds';
 import { edgeDirection, newPaneFirst, wireEdgePull } from './edge-split';
 import type { Edge } from './edge-split';
@@ -64,6 +70,8 @@ const MIN_PANE_SHARE = 0.05;
 const SIZE_EPSILON = 1e-9;
 /** A pane's initial command is typed once its shell's output has been quiet this long. */
 const INITIAL_COMMAND_QUIET_MS = 300;
+/** Whether Ctrl+click is the right button: macOS, as its frame says, else as the engine says. */
+const macClicks = (): boolean => frameNow().platform === 'macos' || (!frameNow().platform && /Mac/.test(navigator.platform));
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -99,6 +107,10 @@ export interface ViewLeaf extends PaneMeta {
   cwd: string | null;
   /** Serializes the buffer, with colours, for the session file. */
   serializer: SerializeAddon;
+  /** The keyboard modes its program asked for (win32-input-mode, kitty, modifyOtherKeys: keys/modes.ts). */
+  keyModes: KeyModes;
+  /** Its keys, encoded in those modes (keys/pane-keys.ts). */
+  keys: PaneKeys;
   /** True when output arrived since the scrollback was last saved. */
   outputSinceSnapshot: boolean;
   /** The last command sent from the shell's prompt, saved with the pane (last-command.ts). */
@@ -156,11 +168,23 @@ export interface LeafOptions {
   carriedSize?: { cols: number; rows: number };
   /** The torn-off pane's output that waited for its consent bar's answer (Base64): handled after its buffer. */
   carriedHeld?: string;
+  /** The torn-off pane's keyboard modes, which its program (and ConPTY) asked for in its old window. */
+  carriedKeys?: KeyModesState;
   /** A pane torn off after its process exited: it has no session; `notice` shows if its buffer did not come. */
   exited?: { code: number | null; notice: string };
   /** The pane's shell failed to start: a placeholder saying so, where Enter starts the default shell. */
   failed?: SpawnFailure;
 }
+
+/** A key keys/pane-keys.ts is sending, while the terminal it was typed in hands its bytes on. */
+interface EncodedKey {
+  key: KeyboardEvent | null;
+  extra: TypedExtra;
+  ticket: TypedTicket | null;
+}
+
+/** What a key's bytes are when its terminal hands nothing on (disableStdin): not written. */
+const NOT_TYPED: TypedTicket = Object.freeze({ settled: true, write: false });
 
 /**
  * What a new leaf writes before anything else, and whether it then starts its
@@ -405,6 +429,15 @@ export class SplitViewTree {
     // events come later). Called before, one does nothing, as `otherwise`.
     let made = false;
     const withLeaf = <T>(fn: (leaf: ViewLeaf) => T, otherwise: T): T => (made ? fn(leaf) : otherwise);
+    // The pane's keys as its program asked for them, once its input is wired (below), and the one being sent.
+    let paneKeys: PaneKeys | null = null;
+    let encoded: EncodedKey | null = null;
+    /** Input typed in one of the pane's terminals: offered to its key page, and to the PTY (RFC 7.4). */
+    const typedInput = (data: string, key: KeyboardEvent | null): void => {
+      const sent = encoded;
+      if (sent) sent.ticket = services.pageInput.typed(data, sent.key ? keyInfo(sent.key) : null, sent.extra);
+      else services.pageInput.typed(data, key ? keyInfo(key) : null);
+    };
     const { terminal, renderer, fit, holdFit } = createTerminal(
       segmentManager.getActiveContainer(),
       (e) => withLeaf((leaf) => this.handleKeyAccelerator(e, leaf), false),
@@ -413,6 +446,7 @@ export class SplitViewTree {
       hasBackgroundImage,
       getSettings().terminalPadding,
       { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, 0).size },
+      (e, via) => paneKeys?.handle(e, via) ?? false,
     );
     terminal.setColorTransform(terminalColorTransform());
     segmentManager.init(terminal);
@@ -444,6 +478,34 @@ export class SplitViewTree {
     const { protocol, resizer } = services;
     renderer.setTextureProvider(services.canvas.provider);
 
+    // The keyboard modes its program asks for, read from its output before anything is written to the terminal:
+    // win32-input-mode from ConPTY on Windows, the kitty protocol and modifyOtherKeys elsewhere. A kitty query's
+    // answer goes as xterm's own answers go.
+    const keyModes = new KeyModes(terminal, { win32: ON_WINDOWS, kitty: !ON_WINDOWS, reply: (data) => { services.pageInput.typed(data, null); } });
+    if (opts.carriedKeys) keyModes.restore(opts.carriedKeys);
+    paneKeys = new PaneKeys({
+      modes: () => keyModes,
+      // Through the terminal the key was typed in, whose onData (below, and the mini split's input) hands the
+      // bytes to the pane's input with these.
+      typed: (data, key, extra, via) => {
+        const sent: EncodedKey = { key, extra, ticket: null };
+        encoded = sent;
+        try {
+          via(data, !!key);
+        } finally {
+          encoded = null;
+        }
+        return sent.ticket ?? NOT_TYPED;
+      },
+      applicationCursor: () => terminal.modes.applicationCursorKeysMode,
+      isMac: ON_MAC,
+      macOptionIsMeta: () => !!terminal.options.macOptionIsMeta,
+    });
+    const keys = paneKeys;
+    input.escapeKey = () => keys.escape();
+    // The pane lost the keyboard: the releases of keys pressed here will land elsewhere.
+    terminal.textarea?.addEventListener('blur', () => keys.releaseAll());
+
     // Its shell's last-command reports carry the session's token (pty.rs HISTORY_TOKEN), asked once.
     const historyToken = invoke<string | null>('session_history_token', { sessionId }).catch(() => null);
     const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null, historyToken);
@@ -457,6 +519,8 @@ export class SplitViewTree {
     });
     const promptMarks = terminal.parser.registerOscHandler(133, (data) => {
       startInput.mark(data.charAt(0));
+      // A prompt: the shell has the keyboard, whatever a program before it left on (keys/modes.ts).
+      if (data.charAt(0) === 'A') keyModes.shellHasKeyboard();
       return false;
     });
 
@@ -476,7 +540,7 @@ export class SplitViewTree {
         if (isEnter(data)) withLeaf((leaf) => { this.startDefaultShell(leaf).catch(warnWith('split', 'Could not start a shell:')); }, undefined);
         return;
       }
-      services.pageInput.typed(data, typed && typed.key === data ? keyInfo(typed.event) : null);
+      typedInput(data, typed && typed.key === data ? typed.event : null);
     });
 
     terminal.onResize(() => {
@@ -498,7 +562,11 @@ export class SplitViewTree {
       deliberateHold: () => protocol.awaitingAnswer(),
       // Answered by Rust as the session starts (conpty_hello.rs): a restored pane's is not at the top.
       cursor: () => ({ row: terminal.buffer.active.cursorY + 1, col: terminal.buffer.active.cursorX + 1 }),
-      foreground: (pgid) => protocol.foregroundChanged(pgid),
+      foreground: (pgid, shell) => {
+        protocol.foregroundChanged(pgid);
+        // Once xterm has parsed the output before it (the program's last words).
+        terminal.write('', () => keyModes.foreground(shell));
+      },
       held: () => withLeaf((leaf) => this.callbacks.onLeafHeld(leaf), undefined),
       exit: (code) => withLeaf((leaf) => this.callbacks.onLeafExit(leaf, code), undefined),
     }, () => {
@@ -509,8 +577,10 @@ export class SplitViewTree {
     const selectionCursor = new SelectionCursor(terminal, container);
     const miniSplit = new MiniSplit(terminal, container, serializer, {
       // Typed in the strip while the pane is scrolled back: the same input as the pane's own (RFC 7.4).
-      input: (data, key) => services.pageInput.typed(data, key ? keyInfo(key) : null),
+      input: (data, key) => typedInput(data, key ?? null),
       onKey: (e) => withLeaf((leaf) => this.handleMiniSplitKey(e, leaf), false),
+      encodeKey: (e, via) => paneKeys?.handle(e, via) ?? false,
+      keysLeft: () => paneKeys?.releaseAll(),
       onFocus: () => {
         this._focusedIframeId = null;
         withLeaf((leaf) => { this._focusedLeaf = leaf; }, undefined);
@@ -543,6 +613,8 @@ export class SplitViewTree {
       startCwd: opts.startCwd ?? null,
       initialCommand: opts.command ?? null,
       serializer,
+      keyModes,
+      keys,
       outputSinceSnapshot: false,
       lastCommand,
       ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
@@ -571,6 +643,7 @@ export class SplitViewTree {
       ...titleHandlers,
       startInput,
       promptMarks,
+      keyModes,
       lastCommand,
       protocol,
       services.dprWatch,
@@ -604,14 +677,26 @@ export class SplitViewTree {
 
     wireZoom(leaf);
 
-    // Context menu
-    container.addEventListener('contextmenu', (e) => {
+    // Right clicks and the menu key (pane-right-click.ts): a plain right click is the terminal's; Shift+right
+    // click opens the pane menu at the pointer (on macOS Ctrl+click is the right button), and the menu key
+    // centred in the pane, with the keyboard in it.
+    wirePaneRightClick(container, {
+      openMenu: (at) => this.showPaneMenuOf(leaf, at ? { at } : { centreIn: container.getBoundingClientRect() }, !at),
+      mac: macClicks,
+      signal: listening.signal,
+    });
+    // The pane's gear opens its Pane Settings, centred in the pane, or closes them. Its press takes no keyboard,
+    // as the title bar's gear's does not: the settings take it as they open, and give it back as they close.
+    header.gear.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.showContextMenu(e.clientX, e.clientY, leaf);
+    });
+    header.gear.addEventListener('click', () => {
+      hidePaneMenu();
+      if (!closePaneConfigIn(container)) this.openPaneSettings(leaf);
     });
 
-    wireRectSelection(container, terminal, selectionCursor, listening.signal);
+    wireRectSelection(container, terminal, selectionCursor, listening.signal, macClicks);
     wirePrimarySelection(terminal, container, listening.signal);
     wireEdgePull(container, {
       minShare: (edge) => this.edgeMinShare(leaf, edge),
@@ -1060,16 +1145,26 @@ export class SplitViewTree {
       // Else a selection made in the strip's own rows, as the pane at the bottom copies its own.
       if (leaf.miniSplit.copySelection()) return true;
     }
-    // The selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
-    if (!event.altKey && !leaf.selectionCursor.active) return false;
+    // The pane menu's keys, the selection cursor (Alt+` and its keys) and Alt's pane keys, as in the pane.
+    if (!event.altKey && !leaf.selectionCursor.active && !isPaneMenuKey(event, macClicks())) return false;
     return this.handleKeyAccelerator(event, leaf);
   }
 
   handleKeyAccelerator(event: KeyboardEvent, leaf: ViewLeaf): boolean {
+    // The menu key, and Shift+F10 on Windows and Linux: the pane menu, centred in the pane, taking the keys.
+    // Here, ahead of the keyboard modes' encoder (keys/pane-keys.ts), so neither its press nor its release
+    // reaches the program (win32-input-mode and kitty's report-all-keys would encode them).
+    if (isPaneMenuKey(event, macClicks())) {
+      if (event.type === 'keydown' && !event.repeat) this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
+      return true;
+    }
+
     // Alt+`: enter selection cursor mode
     if (event.type === 'keydown' && event.altKey && event.key === '`'
         && !event.ctrlKey && !event.shiftKey) {
       if (!leaf.selectionCursor.active) {
+        // Selection mode takes the keys from here on, their releases too: the program hears them let go now.
+        leaf.keys.releaseAll();
         leaf.selectionCursor.enter();
         return true;
       }
@@ -1255,8 +1350,20 @@ export class SplitViewTree {
   // Private helpers
   // -------------------------------------------------------------------------
 
-  private showContextMenu(x: number, y: number, leaf: ViewLeaf): void {
-    showPaneMenu(x, y, (menu) => {
+  /** `leaf`'s Pane Settings, centred in it (pane-config.ts). */
+  private openPaneSettings(leaf: ViewLeaf): void {
+    openPaneConfig(leaf, { restart: (shell, keepHistory) => this.restartPane(leaf, shell, keepHistory) })
+      .catch(warnWith('split', 'Could not open the pane settings:'));
+  }
+
+  /**
+   * The pane menu of `leaf`, at `place`: a Shift+right click's point, or centred in the pane (a key); with the
+   * keyboard in it when a key opened it.
+   */
+  private showPaneMenuOf(leaf: ViewLeaf, place: MenuPlace, keyboard = false): void {
+    // Where the menu showed: the name box of a template or a preset saved from it asks there (read once an
+    // item is chosen, after the menu has been placed).
+    const at = showPaneMenu(place, (menu) => {
       // Clipboard actions
       menu.item('Copy', () => {
         const rectText = leaf.selectionCursor.getRectText();
@@ -1289,19 +1396,16 @@ export class SplitViewTree {
       // Mute Window Audio: a section of its own, directly above "Pane Settings" (spec 4.4).
       appendAudioSection(menu.element, getWindowAudio(), hidePaneMenu);
 
-      menu.item('Pane Settings\u2026', () => {
-        openPaneConfig(leaf, { restart: (shell, keepHistory) => this.restartPane(leaf, shell, keepHistory) })
-          .catch(warnWith('split', 'Could not open the pane settings:'));
-      });
+      menu.item('Pane Settings\u2026', () => this.openPaneSettings(leaf));
       if (this.onSaveTemplate) {
         const save = this.onSaveTemplate;
-        menu.item('Save Tab as Template\u2026', () => save(x, y));
+        menu.item('Save Tab as Template\u2026', () => save(at.x, at.y));
       }
       if (this.onSavePreset) {
         const save = this.onSavePreset;
-        menu.item('Save Window as Preset\u2026', () => save(x, y));
+        menu.item('Save Window as Preset\u2026', () => save(at.x, at.y));
       }
-    });
+    }, keyboard);
   }
 
   /** Dragging `divider` resizes the two children of `node` beside it, wherever it is in `node` by then. */

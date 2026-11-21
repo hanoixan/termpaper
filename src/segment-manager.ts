@@ -536,7 +536,7 @@ export class SegmentManager {
       frame.contentWindow?.postMessage({ name: '_click', data: point }, '*');
     };
     const press = (e: MouseEvent) => {
-      if (e.button !== 0) return; // a right click opens the pane's menu as before
+      if (e.button !== 0) return; // a right click is never offered (RFC 7.4): the terminal's, as over text, and with Shift the pane menu's
       const how = mode('b', e);
       // Not accepted under first focus: the terminal's, as if the page were not there (a selection).
       if (how === 'terminal') return;

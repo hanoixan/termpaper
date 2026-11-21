@@ -736,7 +736,7 @@ describe('a pane\'s edge handle and its pull', () => {
       expect(pulls).toEqual([['right', 0.25]]);
     });
 
-    it('opens no pane menu over a press or a pull', () => {
+    it('lets no right click through to the pane over a press or a pull', () => {
       const menu = vi.fn();
       container.addEventListener('contextmenu', menu);
       const h = showAt(498, 200);

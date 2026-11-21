@@ -17,6 +17,7 @@ import { exitCode, exitNotice } from './process-exit';
 import { SCROLLBACK_LINES } from './scrollback';
 import { log, errorKind } from './log';
 import { encodeBase64 } from './protocol/wire';
+import { parseKeyModesState, type KeyModesState } from './keys/modes';
 
 /** A pane as it goes with its torn-off tab. */
 export interface CarriedPane {
@@ -36,6 +37,8 @@ export interface CarriedPane {
   exited?: { code: number | null; notice: string };
   /** Its shell failed to start: a placeholder, with no session. */
   failed?: SpawnFailure;
+  /** The keyboard modes its program and ConPTY asked for (keys/modes.ts): ConPTY asks only once, at its start. */
+  keys?: KeyModesState;
   /**
    * Its terminal's size, which its shell's pseudo console has too: the new
    * window parses the buffer at this size, then resizes the pane to its new
@@ -63,6 +66,7 @@ interface CarriableLeaf {
   terminal?: { cols: number; rows: number };
   lineFeed: { exportState(): SavedContent[] };
   protocol: { userConsent(): 'y' | 'n' | null; heldOutput(): Uint8Array | null };
+  keyModes?: { state(): KeyModesState };
 }
 
 /**
@@ -94,6 +98,7 @@ export function carryPane(leaf: CarriableLeaf): CarriedPane {
     content,
     consent: leaf.protocol.userConsent(),
     ...(leaf.terminal ? { size: { cols: leaf.terminal.cols, rows: leaf.terminal.rows } } : {}),
+    ...(leaf.keyModes && !leaf.failed ? { keys: leaf.keyModes.state() } : {}),
   };
   const held = leaf.failed ? null : leaf.protocol.heldOutput();
   if (held) pane.held = encodeBase64(held);
@@ -132,6 +137,8 @@ function parsePane(raw: unknown): CarriedPane | null {
   if (failed && typeof failed.error === 'string' && (typeof failed.shell === 'string' || failed.shell === null)) {
     pane.failed = { shell: failed.shell, error: failed.error };
   }
+  const keys = parseKeyModesState(r.keys);
+  if (keys) pane.keys = keys;
   return pane;
 }
 
@@ -167,6 +174,7 @@ export function carriedOptions(pane: CarriedPane): LeafOptions {
     carriedScrollback: pane.scrollback,
     ...(pane.held ? { carriedHeld: pane.held } : {}),
     ...(pane.size ? { carriedSize: pane.size } : {}),
+    ...(pane.keys ? { carriedKeys: pane.keys } : {}),
     ...(pane.exited ? { exited: pane.exited } : {}),
   };
 }

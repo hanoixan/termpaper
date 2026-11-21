@@ -183,18 +183,20 @@ describe('closing panes and tabs', () => {
   it('puts nothing on the document for a pane menu that is not showing', async () => {
     const { tree, leaves } = await threePanes();
     const idle = doc.count;
-    leaves[0].container.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    const screen = leaves[0].container.querySelector('.xterm-screen')!;
+    const open = () => screen.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5, shiftKey: true }));
+    open();
     const menu = document.querySelector<HTMLElement>('.split-context-menu')!;
     expect(menu.style.display).toBe('block');
     // Escape, a click or another right click elsewhere hides it, and what it listened with goes with it.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(menu.style.display).toBe('none');
     expect(doc.count, doc.types()).toBe(idle);
-    leaves[0].container.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    open();
     document.body.click();
     expect(menu.style.display).toBe('none');
     expect(doc.count, doc.types()).toBe(idle);
-    leaves[0].container.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    open();
     document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     expect(menu.style.display).toBe('none');
     expect(doc.count, doc.types()).toBe(idle);

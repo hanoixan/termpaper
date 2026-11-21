@@ -23,6 +23,16 @@ const isKind = (c: string): c is InputKind => (KINDS as readonly string[]).inclu
 /** The terminal's signal keys as typed: Ctrl+C, Ctrl+Z, Ctrl+\. */
 const SIGNAL_KEYS: ReadonlySet<string> = new Set(['\x03', '\x1a', '\x1c']);
 
+/** A signal key, whatever bytes its keyboard mode types it as (win32-input-mode, kitty: keys/pane-keys.ts). */
+const isSignalKey = (data: string, key: KeyInfo): boolean => {
+  if (SIGNAL_KEYS.has(data)) return true;
+  if (!key.ctrl || key.alt || key.meta) return false;
+  // By the layout's own character where it is Latin (Ctrl+Z on AZERTY is its Z key); by the physical key
+  // where it is not (Ctrl+C on a Cyrillic layout types ETX on the C key).
+  const k = key.key.toLowerCase();
+  return /^[\x20-\x7e]$/.test(k) ? ['c', 'z', '\\'].includes(k) : ['KeyC', 'KeyZ', 'Backslash'].includes(key.code);
+};
+
 /** What the program declared for a page (`fo`, `ac`, `rf` on `c` and `cv`). */
 export interface InputConfig {
   readonly focus: 'f' | 'm';
@@ -183,10 +193,30 @@ interface PageState {
   quietUntil: number | null;
 }
 
+/** Something typed, as `typed` queued it: whether it was written, once it is settled. */
+export interface TypedTicket {
+  readonly settled: boolean;
+  readonly write: boolean;
+}
+
+/**
+ * `typed`: what the key's program is told was typed, when that is not the data (made only when it is offered).
+ * `follows`: written only if that was. `textless`: bytes that type nothing (keys/pane-keys.ts).
+ */
+export interface TypedExtra {
+  typed?: string | (() => string);
+  follows?: TypedTicket;
+  textless?: boolean;
+}
+
 interface TypedEntry {
+  /** Types nothing (a key's release, a modifier key's record): holds back no routed key (startTyped). */
+  textless?: boolean;
   data: string;
   settled: boolean;
   write: boolean;
+  /** Written only if this was (a key's release, after its press: keys/pane-keys.ts). */
+  follows?: TypedTicket;
   /** A key for a routed page: its offer, made once the keys before it allow (startTyped). */
   start?: () => void;
   scope?: Scope;
@@ -327,20 +357,26 @@ export class PageInput implements Handler {
   /**
    * Input xterm would write to the PTY. A key (`key` given) goes to the key page first, if there is one; all
    * else is typed, in order behind any key still offered (RFC 7.4: keys are settled in order, per pane).
+   * `extra.typed` is what the key's program is told was typed when that is not `data`: a key ConPTY gets as
+   * win32-input-mode, which the program reads as ConPTY makes it, its legacy bytes. `extra.follows`: written
+   * only if that was (a release after its press).
    */
-  typed(data: string, key: KeyInfo | null): void {
+  typed(data: string, key: KeyInfo | null, extra: TypedExtra = {}): TypedTicket {
     const found = key && !this.disposed ? this.keyPage() : null;
     // The signal keys go to no page whose program keeps them for the system (sk=0): they are its tty's.
-    const page = found && (found.config().signalKeys || !SIGNAL_KEYS.has(data)) ? found : null;
+    const page = found && key && (found.config().signalKeys || !isSignalKey(data, key)) ? found : null;
     if (!page || !key) {
-      this.typedQueue.push({ data, settled: true, write: true });
+      const settled: TypedEntry = {
+        data, settled: true, write: true, ...(extra.follows ? { follows: extra.follows } : {}), ...(extra.textless ? { textless: true } : {}),
+      };
+      this.typedQueue.push(settled);
       this.flushTyped();
-      return;
+      return settled;
     }
     const entry: TypedEntry = { data, settled: false, write: false };
     this.typedQueue.push(entry);
     const routed = page.config().routed;
-    const offer = () => this.offer(page, 'k', { ...key, typed: data }, (verdict) => {
+    const offer = () => this.offer(page, 'k', { ...key, typed: (typeof extra.typed === 'function' ? extra.typed() : extra.typed) ?? data }, (verdict) => {
       entry.settled = true;
       // On the routed path the program has the key's bytes (ie), and its library types it; one the program
       // was never sent is the terminal's to type.
@@ -350,17 +386,18 @@ export class PageInput implements Handler {
     });
     if (!routed) {
       offer();
-      return;
+      return entry;
     }
     entry.start = offer;
     entry.scope = page.scope;
     this.startTyped();
+    return entry;
   }
 
   private flushTyped(): void {
     while (this.typedQueue.length && this.typedQueue[0]!.settled) {
-      const { data, write } = this.typedQueue.shift()!;
-      if (write && !this.disposed) this.io.writePty(data);
+      const { data, write, follows } = this.typedQueue.shift()!;
+      if (write && (!follows || follows.write) && !this.disposed) this.io.writePty(data);
     }
     this.startTyped();
   }
@@ -380,7 +417,9 @@ export class PageInput implements Handler {
       if (entry.settled) {
         // Bytes the terminal has still to write (a paste, IME text, a key a direct page left) hold back a later
         // routed key as an unsettled one does: the program must read them first.
-        if (entry.write) blocking = null;
+        // Bytes that type nothing (a release, a modifier key's record) hold back nothing: the program reads no
+        // text from them, so a routed key after them may go to its program first.
+        if (entry.write && !entry.textless) blocking = null;
         continue;
       }
       if (entry.scope && entry.started) {

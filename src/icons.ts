@@ -14,3 +14,6 @@ export const SPEAKER_ICON = `<svg ${SVG}><path d="M2.5 6.2h2.3L8.3 3.3v9.4L4.8 9
 
 /** An X: deletes the item it is on (the window set manager's sets). */
 export const DELETE_ICON = `<svg ${SVG}><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>`;
+
+/** A gear: a pane's settings (pane-header.ts), drawn as the title bar's Settings gear (index.html). */
+export const GEAR_ICON = `<svg ${SVG}><path d="M6.88 3.13L7.06 1.32A6.75 6.75 0 0 1 8.94 1.32L9.12 3.13A5 5 0 0 1 10.65 3.76L12.06 2.61A6.75 6.75 0 0 1 13.39 3.94L12.24 5.35A5 5 0 0 1 12.87 6.88L14.68 7.06A6.75 6.75 0 0 1 14.68 8.94L12.87 9.12A5 5 0 0 1 12.24 10.65L13.39 12.06A6.75 6.75 0 0 1 12.06 13.39L10.65 12.24A5 5 0 0 1 9.12 12.87L8.94 14.68A6.75 6.75 0 0 1 7.06 14.68L6.88 12.87A5 5 0 0 1 5.35 12.24L3.94 13.39A6.75 6.75 0 0 1 2.61 12.06L3.76 10.65A5 5 0 0 1 3.13 9.12L1.32 8.94A6.75 6.75 0 0 1 1.32 7.06L3.13 6.88A5 5 0 0 1 3.76 5.35L2.61 3.94A6.75 6.75 0 0 1 3.94 2.61L5.35 3.76A5 5 0 0 1 6.88 3.13Z"/><circle cx="8" cy="8" r="2.25"/></svg>`;

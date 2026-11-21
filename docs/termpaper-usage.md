@@ -68,7 +68,7 @@ Panes can be split horizontally (stacked top/bottom) or vertically (side-by-side
 
 ### Creating Splits
 
-- **Context menu**: Right-click a pane and choose **New H Split** or **New V Split**.
+- **Pane menu**: Shift+right-click a pane and choose **New H Split** or **New V Split**.
 - **Keyboard chord**: See [Split Pane Chords](#split-pane-chords) below.
 - **Mouse, from a pane's edge**: Hold the mouse still within 8 px inside any edge of a pane (not on a divider) for half a second, and a translucent handle fades in along that edge. On the right, the 8 px are measured from the inner edge of the pane's scroll bar, which keeps the mouse as always. Press the handle and pull into the pane, and let go: the shell list a split from the menu shows asks which shell the new pane runs (the pane's own is chosen at first; **Escape** there makes nothing), then a new pane opens on that side, like a drawer, as big as the pull, and the pane keeps the rest. A left or right edge makes panes side by side; the top or bottom edge stacks them, so pulling up from a pane's bottom edge, just above a divider, adds another divider above it. The new pane runs the shell chosen, in the pane's current folder (with **Focused pane min width** or **min height** set, it is then shown enlarged while it has focus, as any focused pane is). Press **Escape** during the pull, or let go before the new pane reaches 5% of its split, to cancel; switching away from the window cancels it too. Moving the mouse away hides the handle.
   - The handle is only a pull once the mouse has moved 4 px into the pane. A click on it, or a press that moves another way first (a text selection), goes to the terminal as if the handle were not there, and so does a press with **Shift**, **Ctrl** or **Alt** or another button; a program reading the mouse still gets its clicks, and its moves over the handle; a link under the handle opens at a click. Such a press reaches the terminal when it is released or has moved, so pressing and holding on the handle is not a held press for the program. Another button during a pull cancels it. With **Shift** held no handle shows at all.
@@ -83,7 +83,7 @@ If a pane is dragged below 5% of the container size, it collapses automatically.
 
 ### Removing Panes
 
-- **Context menu**: Right-click a pane and choose **Remove Pane**.
+- **Pane menu**: Shift+right-click a pane and choose **Remove Pane**.
 - **Keyboard**: See [Split Pane Management](#split-pane-management) below.
 
 Removing the last pane in a tab closes the tab.
@@ -94,7 +94,7 @@ The focused pane shows a dotted border outline. Clicking or navigating to a pane
 
 ### Pane Bar
 
-Each pane has a bar along its top showing its title (the title its shell set, else its current folder, else the shell name) and an activity glyph that flashes when output arrives and fades over 30 seconds. Its height is set in Settings (**Pane bar height**, 1-48px); the text scales with the height and is hidden when it can't fit, leaving a plain 1px line at the smallest. **Show pane bar only on hover** overlays it on the top of the pane while the mouse is over it, so the terminal keeps its full height.
+Each pane has a bar along its top showing its title (the title its shell set, else its current folder, else the shell name) and an activity glyph that flashes when output arrives and fades over 30 seconds. At the bar's right end, after the time, a gear opens the pane's [Pane Settings](#pane-settings) in the middle of the pane, and closes them pressed again. A bar under 14px has no gear (it would be too small to hit): Pane Settings… is in the pane menu too. Its height is set in Settings (**Pane bar height**, 1-48px); the text scales with the height and is hidden when it can't fit, leaving a plain 1px line at the smallest. **Show pane bar only on hover** overlays it on the top of the pane while the mouse is over it, so the terminal keeps its full height.
 
 ### Mini Split
 
@@ -102,13 +102,13 @@ While a pane is scrolled back, by the mouse wheel or by moving the cursor up in 
 
 ### Pane Settings
 
-Right-click a pane and choose **Pane Settings…** to set its shell, the folder it starts in, and a command typed into the shell once it starts. A shell chosen from the **Shell** list replaces the running one at once, after a warning that the programs running in the pane end and its history is cleared: the new shell starts in the pane's starting folder (else the folder it was last in; one that does not exist for that shell gives the default) and runs the initial command. Choosing the pane's own shell offers to restart it, keeping its history. The starting folder and initial command otherwise apply the next time the pane starts (when the session is restored, or when it opens from a preset). A pane with a starting folder starts there every time (a restored session, a preset, a shell switched or restarted); one without starts in the folder it was last in. A starting folder may be a Windows folder for any shell, or, for bash (WSL's or Git Bash), a path of its own (`/home/me/code`, `/c/work`, `~/code`, where `~` is bash's home); for the other shells `~` is your home folder. The pane bar's height is in Settings, for every pane.
+Press the gear at the right end of a pane's bar (or choose **Pane Settings…** from the pane menu) to set its shell, the folder it starts in, and a command typed into the shell once it starts. A shell chosen from the **Shell** list replaces the running one at once, after a warning that the programs running in the pane end and its history is cleared: the new shell starts in the pane's starting folder (else the folder it was last in; one that does not exist for that shell gives the default) and runs the initial command. Choosing the pane's own shell offers to restart it, keeping its history. The starting folder and initial command otherwise apply the next time the pane starts (when the session is restored, or when it opens from a preset). A pane with a starting folder starts there every time (a restored session, a preset, a shell switched or restarted); one without starts in the folder it was last in. A starting folder may be a Windows folder for any shell, or, for bash (WSL's or Git Bash), a path of its own (`/home/me/code`, `/c/work`, `~/code`, where `~` is bash's home); for the other shells `~` is your home folder. The pane bar's height is in Settings, for every pane.
 
 ---
 
-## Context Menu
+## Pane Menu
 
-Right-click anywhere in a terminal pane to open the context menu:
+Shift+right-click anywhere in a terminal pane to open the pane menu at the pointer. The keyboard's menu key, or **Shift+F10** on Windows and Linux, opens it in the middle of the pane with the keyboard in it (neither key is sent to the program): Up, Down, Home and End move along its items, Enter or Space chooses one, and Escape closes it. A plain right click belongs to the terminal: a program that reads the mouse (Claude Code, vim with `mouse=a`) gets it, and otherwise it does nothing. Shift+right click is never sent to the program, even if Shift is let go before the button; and a right click begun without Shift stays the program's, press and release, even if Shift is pressed before the button is let go. On macOS Ctrl+click is the right button, as elsewhere on the Mac: a program reading the mouse, or a page over its cells, gets it as a right click (a Ctrl+drag as a right drag), and Ctrl+Shift+click opens the pane menu. The Mac has no menu key, and Shift+F10 stays the program's there: the pane menu is Ctrl+Shift+click's.
 
 | Item | Action |
 |------|--------|
@@ -134,9 +134,20 @@ The menu closes when you click an item, click elsewhere, press Escape, or right-
 
 ## Rectangle Selection
 
-Hold **Ctrl** and drag with the mouse to select a rectangular region of text (column selection). This selects a block of characters independent of line wrapping.
+Hold **Ctrl** (on macOS **Option+Cmd**, since Ctrl+click is the right button there) and drag with the mouse to select a rectangular region of text (column selection). This selects a block of characters independent of line wrapping.
 
 When a rectangle selection is active, **Ctrl+C** copies the rectangle content rather than sending an interrupt signal.
+
+---
+
+## Keys with modifiers
+
+A terminal's plain keys say nothing of most modifiers: Ctrl+Enter and Shift+Enter are a carriage return, as Enter is. A program that wants to tell them apart asks the terminal, and Termpaper answers as Windows Terminal and kitty do:
+
+- **Windows:** the pseudo console (ConPTY) asks for win32-input-mode when a pane starts, and every key press and release goes to it with its modifiers, so a console program reading its key events sees Ctrl+Enter as Ctrl+Enter (Claude Code's new line, for one). Keys typed through an input method, and dead keys, go as the text they make.
+- **Linux and macOS:** a program can turn on the kitty keyboard protocol (`CSI > flags u`; Termpaper answers its query, `CSI ? u`, and has all five of its flags) or xterm's modifyOtherKeys (`CSI > 4 ; 2 m`). Ctrl+Enter then comes as `CSI 13;5u` (or `CSI 27;5;13~`). Text typed without Ctrl or Alt comes as text, as before. What a program turned on goes when the shell has the keyboard again (at its prompt, where the shell marks it, or when the shell is back in the foreground), so a program that crashed with it on does not leave Ctrl+C an escape code; `reset` turns it off too. One consequence: a program suspended with Ctrl+Z loses what it turned on when the shell takes the foreground, so after `fg` it gets plain keys (Ctrl+Enter as Enter again) until it asks again, which most programs do when they redraw or are restarted.
+
+Termpaper's own keys stay its own whatever the program asked: the pane and tab shortcuts, Ctrl+C with a selection (it copies), the clipboard's keys (Ctrl+Shift+V and Shift+Insert paste, Ctrl+Insert copies), Shift+PageUp and Shift+PageDown, the menu key and (on Windows and Linux) Shift+F10, which open the pane menu, and on macOS the Cmd keys. A page that takes keys is offered them first, as always ([Content from programs](#content-from-programs)).
 
 ---
 
@@ -251,11 +262,11 @@ A window set's file holds its windows' history (what their panes showed) and las
 
 ### Presets
 
-**Save Window as Preset…** in a pane's right-click menu asks for a name (letters, digits, spaces, `-` and `_`) and saves the window's tabs, splits, shells, starting folders, initial commands and size. Saving under an existing name asks you to press Enter again to replace it. Presets are listed under the shells in the **[+]** (new window) dropdown; choosing one opens a new window built from it, and the **×** beside it deletes it.
+**Save Window as Preset…** in a pane's menu (Shift+right click) asks for a name (letters, digits, spaces, `-` and `_`) and saves the window's tabs, splits, shells, starting folders, initial commands and size. Saving under an existing name asks you to press Enter again to replace it. Presets are listed under the shells in the **[+]** (new window) dropdown; choosing one opens a new window built from it, and the **×** beside it deletes it.
 
 ### Tab Templates
 
-**Save Tab as Template…** in a pane's right-click menu saves the tab that pane is in (its splits, split sizes, shells, starting folders, initial commands and which pane has focus) under a name, with the same naming rules as presets. Templates are listed under the shells in both dropdowns: from **+** a template adds a new tab to this window, and from **[+]** it opens a new window holding that tab. The **×** beside a template deletes it.
+**Save Tab as Template…** in a pane's menu (Shift+right click) saves the tab that pane is in (its splits, split sizes, shells, starting folders, initial commands and which pane has focus) under a name, with the same naming rules as presets. Templates are listed under the shells in both dropdowns: from **+** a template adds a new tab to this window, and from **[+]** it opens a new window holding that tab. The **×** beside a template deletes it.
 
 ### Pane Ids
 
@@ -345,6 +356,7 @@ Hold two opposing arrow keys simultaneously with **Alt + Shift** to create a spl
 | Shortcut | Action |
 |----------|--------|
 | `Alt+Shift+Delete` | Remove the focused pane (closes the tab if it is the last pane) |
+| Menu key, or `Shift+F10` (Windows and Linux) | Open the [pane menu](#pane-menu) of the focused pane, with the keyboard in it |
 
 ---
 

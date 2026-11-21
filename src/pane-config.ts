@@ -13,10 +13,20 @@ import type { PaneMeta } from './session';
 import { warnWith } from './log';
 
 let open: HTMLElement | null = null;
+/** The open panel's close, as Escape closes it (the pane's terminal takes the keyboard back). */
+let closeOpen: (() => void) | null = null;
 
 function closePaneConfig(): void {
   open?.remove();
   open = null;
+  closeOpen = null;
+}
+
+/** Closes the pane settings shown in `container`, as Escape does; whether they were shown there (the pane's gear toggles them). */
+export function closePaneConfigIn(container: HTMLElement): boolean {
+  if (!open || !closeOpen || !container.contains(open)) return false;
+  closeOpen();
+  return true;
 }
 
 /** A pane, as its settings see it: what it starts with, where the panel shows, and its terminal (back to it after). */
@@ -182,7 +192,10 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
     if (refocus) requestAnimationFrame(() => leaf.terminal.focus());
   }
   function onOutside(e: MouseEvent): void {
-    if (!panel.contains(e.target as Node)) finish();
+    if (panel.contains(e.target as Node)) return;
+    // The pane's own gear: its click closes the panel (closePaneConfigIn), rather than closing and opening it.
+    if (e.target instanceof Element && e.target.closest('.pane-header-gear') && leaf.container.contains(e.target)) return;
+    finish();
   }
 
   panel.addEventListener('keydown', (e) => {
@@ -195,6 +208,7 @@ export async function openPaneConfig(leaf: ConfiguredPane, actions: PaneConfigAc
   panel.addEventListener('keyup', (e) => e.stopPropagation());
 
   leaf.container.appendChild(panel);
+  closeOpen = () => finish();
   document.addEventListener('mousedown', onOutside, true);
   shell.focus();
 }

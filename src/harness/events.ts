@@ -52,6 +52,7 @@ const NAMED: Record<string, Omit<KeyInfo, 'key'>> = {
   Shift: { code: 'ShiftLeft', vk: 16 },
   Alt: { code: 'AltLeft', vk: 18 },
   Meta: { code: 'MetaLeft', vk: 91 },
+  ContextMenu: { code: 'ContextMenu', vk: 93 },
 };
 for (let i = 1; i <= 12; i++) NAMED[`F${i}`] = { code: `F${i}`, vk: 111 + i };
 

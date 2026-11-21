@@ -9,7 +9,7 @@
  * - It takes the keyboard as it opens; its X and Esc close it and give the keyboard back to the pane
  *   that had it, and that Esc never reaches the shell.
  * - A press of the left, middle or right button outside it closes it, and the
- *   press goes on: a right click on a pane opens the pane's menu.
+ *   press goes on: a right click on a pane reaches the pane (its terminal's: no menu shows).
  */
 import type { SceneResult } from '../../harness/runner';
 import { until } from '../../harness/wait';
@@ -132,12 +132,21 @@ export async function settingsPanel(ctx: Ctx): Promise<SceneResult> {
       for (const button of ['left', 'middle', 'right'] as const) {
         await open();
         await input.click(sliderOf('Font size'), { count: 2 });
-        await input.click(inPane, { button });
-        await until(() => !panelOpen(), `the panel closed by a ${button} press on the pane`, 3000, 50);
-        if (button === 'left') await until(() => terminalHasKeyboard(), 'the clicked pane with the keyboard', 3000, 50);
-        if (button === 'right') {
-          await until(() => document.querySelector('.split-context-menu'), 'the pane\'s menu at the right click', 3000, 50);
-          hidePaneMenu();
+        let reached = 0;
+        const count = (e: Event) => { if (e.target instanceof Node && leaf.container.contains(e.target)) reached++; };
+        window.addEventListener('contextmenu', count, true);
+        try {
+          await input.click(inPane, { button });
+          await until(() => !panelOpen(), `the panel closed by a ${button} press on the pane`, 3000, 50);
+          if (button === 'left') await until(() => terminalHasKeyboard(), 'the clicked pane with the keyboard', 3000, 50);
+          if (button === 'right') {
+            await until(() => reached > 0 || null, 'the right click to reach the pane', 3000, 50);
+            await sleep(SETTLE.menu);
+            const menu = document.querySelector<HTMLElement>('.split-context-menu:not(.termpaper-field-menu)');
+            c.ok(!menu || menu.style.display === 'none', 'a right click on the pane opened the pane menu');
+          }
+        } finally {
+          window.removeEventListener('contextmenu', count, true);
         }
       }
     });

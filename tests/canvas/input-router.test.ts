@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The presses here are made by the test, standing in for the user's own (src/trusted.ts).
-vi.mock('../../src/trusted', () => ({ trustedInput: () => true }));
+vi.mock('../../src/trusted', () => ({ trustedInput: () => true, relayFromUser: (_source: Event, made: Event) => made }));
 import { CanvasRecord } from '../../src/canvas/host';
 import { InputRouter } from '../../src/canvas/input';
+import { wirePaneRightClick } from '../../src/pane-right-click';
 import { TextureOptions, TextureRegistry } from '../../src/canvas/registry';
 import { FakePage } from './fakes';
 
@@ -747,5 +748,30 @@ describe('InputRouter: a file dropped on a canvas page (RFC appendix B.3, drop)'
       expect(drop.defaultPrevented).toBe(false);
     }
     expect(t.posted).toEqual([]);
+  });
+});
+
+describe('a Mac Ctrl+click over a canvas page (pane-right-click.ts)', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  it('is a right press, drag and release for the page: no left press, nothing held', () => {
+    const t = setup();
+    const pane = document.createElement('div');
+    t.screen.replaceWith(pane);
+    pane.appendChild(t.screen);
+    const ac = new AbortController();
+    wirePaneRightClick(pane, { openMenu: () => {}, mac: () => true, signal: ac.signal });
+    const a = t.canvas(1, 40, 40);
+    t.texture(1, a, { rows: 2, cols: 4, interactive: true });
+    t.draw(1, 1, 2);
+    t.fire('pointerdown', 33, 45, { button: 0, buttons: 1, ctrlKey: true });
+    t.fire('mousedown', 33, 45, { button: 0, buttons: 1, ctrlKey: true });
+    t.fire('pointermove', 35, 45, { buttons: 1, ctrlKey: true });
+    t.fire('pointerup', 35, 45, { button: 0, buttons: 0, ctrlKey: true });
+    t.fire('mouseup', 35, 45, { button: 0, buttons: 0, ctrlKey: true });
+    const presses = t.posted.filter((p) => ['pointerdown', 'pointermove', 'pointerup'].includes(p.data.type))
+      .map((p) => `${p.data.type} ${p.data.button} ${p.data.buttons} ${p.data.ctrlKey ? 'ctrl' : ''}`.trim());
+    expect(presses).toEqual(['pointerdown 2 2', 'pointermove -1 2', 'pointerup 2 0']);
+    ac.abort();
   });
 });

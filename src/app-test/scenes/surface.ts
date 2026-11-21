@@ -1,7 +1,8 @@
 /**
  * No browser surface (reference/designs/no-browser-surface.md): the web
  * engine's own settings are off in every window; a right click anywhere
- * shows only Termpaper's menus or none; the engine's shortcuts do nothing
+ * shows only Termpaper's menus or none (none at a plain one in a pane: the
+ * pane's menu is Shift+right click's); the engine's shortcuts do nothing
  * browser-like and still reach a pane's program as terminal keys.
  */
 import { invoke } from '../../invoke';
@@ -29,6 +30,41 @@ const visible = (sel: string) => {
   return !!el && el.style.display !== 'none' && el.isConnected;
 };
 
+/** A win32-input-mode record (`ESC [ Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`), its fields as numbers. */
+const WIN32_RECORD = /\x1b\[(\d*);(\d*);(\d*);(\d*);(\d*);(\d*)_/g;
+
+/**
+ * Whether `data`, what a pane's program was sent for one key, is that key exactly once: in win32-input-mode
+ * one press record of virtual key `vk` and then one release record, both with Ctrl held when `ctrl` and no
+ * other modifier (the record's control key state, lock and enhanced-key bits aside), the press carrying the
+ * character the legacy bytes `legacy` have when they are one (Ctrl+R's 0x12), and nothing else but modifier
+ * keys' records; else the legacy bytes, once, and nothing more. `done`: the key has come whole (its release,
+ * or its bytes).
+ */
+function keyReached(data: string, legacy: string, vk: number, ctrl: boolean): { done: boolean; once: boolean; why: string } {
+  const records = [...data.matchAll(WIN32_RECORD)].map((m) => m.slice(1).map((f) => Number(f || 0)));
+  if (records.length === 0) {
+    const times = data.split(legacy).length - 1;
+    return { done: times > 0, once: times === 1 && data === legacy, why: `legacy bytes ${times} times` };
+  }
+  const rest = data.replace(WIN32_RECORD, '');
+  const MODIFIERS = [16, 17, 18, 91, 92];
+  const mine = records.filter(([v]) => v === vk);
+  const presses = mine.filter((f) => f[3] === 1);
+  const releases = mine.filter((f) => f[3] === 0);
+  const others = records.filter(([v]) => v !== vk && !MODIFIERS.includes(v!));
+  const char = legacy.length === 1 ? legacy.charCodeAt(0) : 0;
+  // The control key state: right Alt 0x1, left Alt 0x2, right Ctrl 0x4, left Ctrl 0x8, Shift 0x10.
+  const held = (f: number[]) => {
+    const cs = f[4]!;
+    return ((cs & 0xc) !== 0) === ctrl && (cs & 0x13) === 0;
+  };
+  const once = presses.length === 1 && releases.length === 1 && mine[0] === presses[0] && presses[0]![5] === 1
+    && presses[0]![2] === char && held(presses[0]!) && held(releases[0]!) && others.length === 0 && rest === '';
+  const states = mine.map((f) => `${f[3] ? 'down' : 'up'} ${f[4]}`).join(', ');
+  return { done: releases.length > 0, once, why: `win32: ${presses.length} press, ${releases.length} release (${states}), others ${others.length}, char ${presses[0]?.[2]}, rest ${JSON.stringify(rest)}` };
+}
+
 export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   const c = new Checks('noBrowserSurface');
   const w = ctx.main;
@@ -38,17 +74,20 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   void other;
 
   // Every right click in the app's document: was the engine's menu prevented, and which Termpaper menu shows?
-  const prevented: boolean[] = [];
-  const record = (e: Event) => prevented.push(e.defaultPrevented);
-  window.addEventListener('contextmenu', record);
-  const rightClick = async (where: string, target: Element | { x: number; y: number }, expect: 'none' | 'pane' | 'field') => {
-    prevented.length = 0;
-    await w.input.click(target instanceof Element ? target : target, { button: 'right' });
+  // In capture, ahead of the pane (which stops its own): whether each was prevented is read once it is done.
+  const menus: Event[] = [];
+  /** Whether each right click's engine menu was kept off, read once it is done. */
+  const prevented = () => menus.map((e) => e.defaultPrevented);
+  const record = (e: Event) => menus.push(e);
+  window.addEventListener('contextmenu', record, true);
+  const rightClick = async (where: string, target: Element | { x: number; y: number }, expect: 'none' | 'pane' | 'field', shift = false) => {
+    menus.length = 0;
+    await w.input.click(target instanceof Element ? target : target, { button: 'right', modifiers: shift ? 8 : 0 });
     await sleep(SETTLE.menu);
     const pane = visible('.split-context-menu:not(.termpaper-field-menu)');
     const field = visible('.termpaper-field-menu');
     const shown = pane ? 'pane' : field ? 'field' : 'none';
-    c.ok(prevented.every(Boolean), `${where}: the engine's menu was not prevented`);
+    c.ok(prevented().every(Boolean), `${where}: the engine's menu was not prevented`);
     c.ok(shown === expect, `${where}: showed ${shown}'s menu, not ${expect}`);
     await w.input.key('Escape');
     document.body.click();
@@ -64,7 +103,10 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     // system's window menu, which a real right click shows there, is a hand check.
     if (systemFrameOn('windows')) c.note("empty chrome is the system's caption here: checked that the page shows no menu of its own; the system's window menu on a real right click is a hand check");
     const leaf = nth(ctx.tm.treeOf(ctx.tm.activeTab!)!.getAllLeaves(), 0);
-    await rightClick('a pane', leaf.container.querySelector('.xterm-screen')!, 'pane');
+    // A pane: a plain right click is the terminal's (a program reading the mouse gets it, paneRightClick); with
+    // Shift, the pane's menu.
+    await rightClick('a pane', leaf.container.querySelector('.xterm-screen')!, 'none');
+    await rightClick('a pane, with Shift', leaf.container.querySelector('.xterm-screen')!, 'pane', true);
     // A text field of the app's (the preset name box; the Settings panel has no text field).
     const asked = promptPresetName(200, 200, async () => false);
     const input = document.querySelector<HTMLInputElement>('.preset-name-box input');
@@ -79,8 +121,10 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     await w.waitForBuffer(1, /^\.{60}$/m, 20000);
     await until(() => paintLeaf.canvas.handler.host.liveRecords().length > 0, 'a live canvas page', 10000, 50);
     await frameEvalAll(null, "(window.__menus = [], window.addEventListener('contextmenu', (e) => window.__menus.push(e.defaultPrevented)), true)");
-    // Line feed content: a right click on it opens the pane's menu, as on the rest of the pane.
-    await rightClick('line feed content', frame, 'pane');
+    // Line feed content: a right click on it is the terminal's, as on the rest of the pane (never offered to
+    // the page: RFC 7.4), and with Shift the pane's menu.
+    await rightClick('line feed content', frame, 'none');
+    await rightClick('line feed content, with Shift', frame, 'pane', true);
     // Give the content the keyboard, then right-click inside the page itself. calc has first focus (RFC 7.4): a
     // click gives it no keyboard, so Alt+Up does, the key that moves to a pane's content.
     await w.focus(0);
@@ -102,7 +146,7 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
     c.ok(heard.length > 0 && heard.every(Boolean), `a page left the engine's menu on (${JSON.stringify(heard)})`);
     for (const p of [0, 1]) { await w.focus(p); await w.input.key('Ctrl+C'); }
   } finally {
-    window.removeEventListener('contextmenu', record);
+    window.removeEventListener('contextmenu', record, true);
   }
 
   // Keys: the engine's shortcuts reach a pane's program as terminal keys, and do nothing browser-like.
@@ -113,10 +157,12 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   const mark = await evalIn<number>('main', '(window.__loadMark = window.__loadMark || Math.random())');
   const zoom = () => evalIn<number>('main', 'window.devicePixelRatio * (window.visualViewport ? window.visualViewport.scale : 1)');
   const zoom0 = await zoom();
-  const expected: [string, string][] = [
-    ['F5', '\x1b[15~'], ['Ctrl+R', '\x12'],['Ctrl+F', '\x06'], ['F3', '\x1bOR'], ['Ctrl+P', '\x10'],
-    ['Ctrl+S', '\x13'], ['Ctrl+U', '\x15'], ['F12', '\x1b[24~'], ['F7', '\x1b[18~'], ['Ctrl+N', '\x0e'], ['Ctrl+T', '\x14'],
-    ['Ctrl+J', '\n'], ['Ctrl+H', '\x08'], ['Ctrl+D', '\x04'],
+  // Each key with its legacy bytes and its virtual key: a Windows pane is in win32-input-mode (ConPTY asks for
+  // it at the session's start), where a key goes as a record of its press and one of its release.
+  const expected: [string, string, number][] = [
+    ['F5', '\x1b[15~', 116], ['Ctrl+R', '\x12', 82], ['Ctrl+F', '\x06', 70], ['F3', '\x1bOR', 114], ['Ctrl+P', '\x10', 80],
+    ['Ctrl+S', '\x13', 83], ['Ctrl+U', '\x15', 85], ['F12', '\x1b[24~', 123], ['F7', '\x1b[18~', 118], ['Ctrl+N', '\x0e', 78],
+    ['Ctrl+T', '\x14', 84], ['Ctrl+J', '\n', 74], ['Ctrl+H', '\x08', 72], ['Ctrl+D', '\x04', 68],
   ];
   const others = ['Ctrl+Shift+R', 'Ctrl+Shift+I', 'Ctrl+Shift+J', 'Ctrl+Shift+C', 'Ctrl+=', 'Ctrl+-', 'Ctrl+0', 'Alt+ArrowLeft', 'Alt+ArrowRight'];
   const sent: string[] = [];
@@ -125,11 +171,15 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   const got: string[] = [];
   try {
     await w.focus(0);
-    for (const [chord, data] of expected) {
+    for (const [chord, data, vk] of expected) {
       sent.length = 0;
       await w.input.key(chord);
-      await until(() => sent.length > 0, chord, 1000, 10).catch(() => null);
-      if (!sent.includes(data)) missing.push(`${chord} sent ${JSON.stringify(sent)}`);
+      // Its release's record, or its legacy bytes; then a settle, for anything sent twice.
+      const ctrl = chord.startsWith('Ctrl+');
+      await until(() => keyReached(sent.join(''), data, vk, ctrl).done || null, chord, 1000, 10).catch(() => null);
+      await sleep(SETTLE.key);
+      const reached = keyReached(sent.join(''), data, vk, ctrl);
+      if (!reached.once) missing.push(`${chord} sent ${JSON.stringify(sent)} (${reached.why})`);
     }
     for (const chord of others) {
       sent.length = 0;

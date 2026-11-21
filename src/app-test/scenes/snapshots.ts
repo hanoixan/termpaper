@@ -232,8 +232,9 @@ function key(target: EventTarget, key: string, altKey = false): void {
   target.dispatchEvent(new KeyboardEvent('keydown', { key, altKey, bubbles: true, cancelable: true }));
 }
 
-function rightClick(target: Element, at: Point): void {
-  target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, button: 2 }));
+/** A right click's context menu event (with Shift, `shift`: a pane's menu). */
+function rightClick(target: Element, at: Point, shift = false): void {
+  target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, button: 2, shiftKey: shift }));
 }
 
 const frames = (n: number) => new Promise<void>((resolve) => {
@@ -439,9 +440,12 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     key(document, 'ArrowDown', true);
     await w.focus(0);
 
-    // The pane menu, an item hovered, then its Pane Settings.
+    // The pane's gear hovered. The pane menu (Shift+right click), an item hovered, then its Pane Settings.
+    await hover(nth(leaves, 0).header.gear);
+    await shot('pane-gear-hover');
+    await hover(neutral);
     const at = { x: Math.round(nth(leaves, 0).container.getBoundingClientRect().left + 60), y: Math.round(nth(leaves, 0).container.getBoundingClientRect().top + 80) };
-    rightClick(nth(leaves, 0).container, at);
+    rightClick(nth(leaves, 0).container, at, true);
     await frames(2);
     await shot('pane-menu');
     const items = document.querySelectorAll<HTMLElement>('.split-context-menu:not(.termpaper-field-menu) .split-menu-item');
@@ -450,7 +454,7 @@ export async function uiSnapshots(ctx: Ctx): Promise<SceneResult> {
     await hover(neutral);
     // Near the window's bottom right: kept inside it.
     const corner = nth(leaves, 2).container.getBoundingClientRect();
-    rightClick(nth(leaves, 2).container, { x: Math.round(corner.right - 10), y: Math.round(corner.bottom - 10) });
+    rightClick(nth(leaves, 2).container, { x: Math.round(corner.right - 10), y: Math.round(corner.bottom - 10) }, true);
     await frames(2);
     await shot('pane-menu-clamped');
     Array.from(document.querySelectorAll<HTMLElement>('.split-context-menu:not(.termpaper-field-menu) .split-menu-item'))

@@ -42,3 +42,27 @@
   transition: opacity 0.15s;
 }
 .split-view-leaf:hover > .pane-header-hover { opacity: 1; }
+
+/*
+ * The pane's gear (pane-header.ts): it opens the pane's settings. The title bar's gear's look (titlebar.css): a
+ * borderless square button, its icon dim until hovered; its size and its icon's follow the bar's height
+ * (gearMetrics), the title bar's at most. It sits at the bar's right end, after the change time.
+ */
+.pane-header-gear {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 -3px 0 0;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tp-overlay0);
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+}
+.pane-header-gear svg { width: var(--tp-pane-gear-icon, 13px); height: var(--tp-pane-gear-icon, 13px); }
+.pane-header-gear:hover { background: var(--tp-surface0); color: var(--tp-text); }
+.pane-header-gear[hidden] { display: none; }
+.pane-header-gear:focus { outline: none; }

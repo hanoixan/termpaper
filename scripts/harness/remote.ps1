@@ -21,6 +21,8 @@
 #   -MacHost  TERMPAPER_MAC_HOST  the Mac, as ssh takes it (user@host)
 #   -MacKey   TERMPAPER_MAC_KEY   the SSH key to use for it
 #   -PerfboxHost                  perfbox, as ssh takes it (perfbox: its entry in ~/.ssh/config)
+#   -Dir                          the clone there, in the home folder (termpaper-harness): another keeps a run
+#                                 from one branch clear of another's, as two agents' at once
 param(
   [Parameter(Mandatory = $true)][ValidateSet('perfbox', 'mac')][string]$Target,
   [Parameter(Mandatory = $true)][ValidateSet('push', 'build', 'start', 'stop', 'collect')][string]$Action,
@@ -28,6 +30,7 @@ param(
   [string]$MacHost = $env:TERMPAPER_MAC_HOST,
   [string]$MacKey = $env:TERMPAPER_MAC_KEY,
   [string]$PerfboxHost = 'perfbox',
+  [string]$Dir = 'termpaper-harness',
   [switch]$AutoOnly,
   [switch]$Soak,
   [double]$SoakMinutes = 1440,
@@ -40,7 +43,9 @@ $ErrorActionPreference = 'Stop'
 # It goes into a command line run on the other machine: a name, nothing else.
 if ($Check -notmatch '^[a-z0-9][a-z0-9-]*$') { throw "-Check '$Check': a check list's name is lower-case letters, digits and -" }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$dir = 'termpaper-harness'
+# It goes into command lines run on the other machine: a plain name in the home folder.
+if ($Dir -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "-Dir '$Dir': a folder name in the home folder (letters, digits, . _ -)" }
+$dir = $Dir
 # Git for Windows' ssh, as git push uses (scripts\ci.ps1 says why).
 $gitSsh = Join-Path (Split-Path (Split-Path (Split-Path (git --exec-path)))) 'usr\bin\ssh.exe'
 $sshExe = if (Test-Path $gitSsh) { $gitSsh } else { 'ssh' }
