@@ -131,6 +131,8 @@ export async function backgroundState(leaves: Leaves, params: Record<string, unk
     visible: document.visibilityState === 'visible',
     image: document.documentElement.classList.contains('tp-background-image'),
     hitsFrame: hits.some(Boolean),
+    // Each pane's renderer (webgl, dom ...), for a drawing that does not show the page.
+    renderers: leaves().map((l) => l.renderer.mode),
     focused: !!f && document.activeElement === f,
     page: report && { ...report, ageMs: Date.now() - report.at },
     serverSaw: saw,
