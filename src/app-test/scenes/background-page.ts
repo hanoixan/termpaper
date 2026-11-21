@@ -11,7 +11,7 @@ import { cdp, show, SW } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { BACKGROUND_FRAME_ID } from '../../background-page';
 import { getSettings, updateSetting } from '../../settings';
-import { Checks, Ctx, examples, SETTLE, sleep, split } from '../app';
+import { Checks, Ctx, examples, logMark, SETTLE, sleep, split, waitForLog } from '../app';
 
 /** Where the scene's server listens (the harness check's is 48123: both may run on one machine). */
 const PORT = 48124;
@@ -149,15 +149,18 @@ export async function backgroundPage(ctx: Ctx): Promise<SceneResult> {
     c.ok(requests.includes('/ping-suite-on'), `network access on: the server saw ${JSON.stringify(requests)}`);
     c.ok(!requests.some((p) => /^\/(ping|nav)-suite-off/.test(p)), `network access off: the server was reached: ${JSON.stringify(requests)}`);
 
-    // Network access off, the page sends its own frame to the server: the app's frame-src refuses it (the
-    // document reports the violation, which this scene expects) and the request never leaves.
+    // Network access off, the page sends its own frame to the server: refused, by the app's frame-src (the
+    // document reports the violation, which this scene expects) or by the frame guard first (engine.rs logs
+    // it), whichever WebView2 asks first; the request never leaves.
     const violations: string[] = [];
     const heard = (e: SecurityPolicyViolationEvent) => violations.push(`${e.effectiveDirective} ${e.blockedURI}`);
     document.addEventListener('securitypolicyviolation', heard);
+    const mark = await logMark();
     try {
       updateSetting('backgroundPageNetwork', false);
       updateSetting('backgroundPageUrl', `${url('suite-nav-off')}&nav=1`);
-      await c.step('the page trying to leave', () => until(() => violations.find((v) => v.includes(`127.0.0.1:${PORT}`)) ?? null, 'its navigation refused', 15000));
+      await c.step('the page trying to leave', () => until(async () => violations.find((v) => v.includes(`127.0.0.1:${PORT}`))
+        ?? (await waitForLog(/a frame's navigation away from its page was refused/, mark, 1).catch(() => null)), 'its navigation refused', 15000, 200));
       await sleep(1500);
     } finally {
       document.removeEventListener('securitypolicyviolation', heard);
