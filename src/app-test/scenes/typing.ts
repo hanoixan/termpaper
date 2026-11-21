@@ -22,7 +22,9 @@ export async function typingInShell(ctx: Ctx): Promise<SceneResult> {
     await c.step('typed keys reach the shell', () => w.waitForBuffer(0, /^typed-by-keys$/m, 5000));
     sent.length = 0;
     await w.input.key('Ctrl+A');
-    await c.step('Ctrl+A alone goes to the shell as 0x01', () => until(() => sent.includes('\x01'), 'the shell to be sent 0x01', 2000, 20));
+    // As 0x01, or, under win32-input-mode (ConPTY asks for it), as its key record with the character 0x01.
+    const ctrlA = (d: string) => d === '\x01' || /^\x1b\[65;\d+;1;1;\d+;1_$/.test(d);
+    await c.step('Ctrl+A alone goes to the shell as 0x01', () => until(() => sent.some(ctrlA), 'the shell to be sent 0x01', 2000, 20));
     // cmd.exe's line editor takes ^A as a character of the line: Escape clears the line, then it types on.
     await w.input.key('Escape');
     await w.input.type('echo after-ctrl-a');

@@ -78,6 +78,11 @@ export function createTerminal(
   transparentBackground = false,
   padding = 0,
   font: { family: string; size: number } = { family: DEFAULT_FONT_FAMILY, size: DEFAULT_FONT_SIZE },
+  /**
+   * A keydown or keyup for the program, encoded by the caller and given to `via` (the terminal's own input, so
+   * its onData hands it on): true when it was (xterm then leaves the key).
+   */
+  encodeKey?: (event: KeyboardEvent, via: (data: string, user: boolean) => void) => boolean,
 ): {
   terminal: Terminal;
   /** The pane's renderer: WebGL, recreated after a lost context, released while its tab is hidden. */
@@ -104,11 +109,12 @@ export function createTerminal(
   terminal.attachCustomKeyEventHandler((event: KeyboardEvent): boolean => {
     // Let accelerator see both keydown and keyup for chord tracking
     if (onAccelerator && onAccelerator(event)) return false;
-    if (event.type !== 'keydown') return true;
     // Ctrl+C copies a selection (a rectangle selection first); with none, it goes to the program.
-    if (event.ctrlKey && event.key === 'c' && !event.shiftKey && !event.altKey) {
+    if (event.type === 'keydown' && event.ctrlKey && event.key === 'c' && !event.shiftKey && !event.altKey) {
       if (copySelection(getRectText ? getRectText() : null, terminal)) return false;
     }
+    // A key left by Termpaper's own keys, encoded as the program asked (keys/pane-keys.ts), or xterm's.
+    if (encodeKey && encodeKey(event, (data, user) => terminal.input(data, user))) return false;
     return true;
   });
 

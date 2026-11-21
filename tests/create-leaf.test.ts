@@ -108,3 +108,59 @@ describe('a restored pane', () => {
     root.remove();
   });
 });
+
+describe("a pane's keyboard modes (keys/)", () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
+  });
+
+  /** What the pane wrote to its PTY, as text. */
+  const written = (calls: unknown[][]) => calls.filter(([cmd]) => cmd === 'write_to_pty').map(([, data]) => new TextDecoder().decode(data as Uint8Array)).join('');
+
+  it('answers the kitty query and sends Ctrl+Enter as its program asked, through the terminal; carried with a torn-off pane', async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const calls = vi.mocked(invoke).mock.calls;
+    calls.length = 0;
+    // The PTY takes what it is given.
+    let accepted = 0;
+    vi.mocked(invoke).mockImplementation(async (cmd: string, data?: unknown) => {
+      if (cmd === 'create_session') return { session_id: `s${++nextSession}` };
+      if (cmd === 'write_to_pty') {
+        accepted += (data as Uint8Array).length;
+        return { accepted, done: accepted };
+      }
+      return cmd === 'pty_input_progress' ? { accepted, done: accepted } : null;
+    });
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const tree = new SplitViewTree(root, callbacks());
+    const leaf = tree.createLeaf('s20', root, null);
+    await new Promise<void>((resolve) => leaf.terminal.write('\x1b[>1u\x1b[?u', resolve));
+    const textarea = leaf.container.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!;
+    const ctrlEnter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true, cancelable: true });
+    Object.defineProperty(ctrlEnter, 'keyCode', { get: () => 13 });
+    textarea.dispatchEvent(ctrlEnter);
+    await vi.waitFor(() => expect(written(calls)).toBe('\x1b[?1u\x1b[13;5u'));
+    expect(ctrlEnter.defaultPrevented).toBe(true);
+    // A pane made from the carried modes has them.
+    const carried = tree.createLeaf('s21', root, null, { carriedKeys: leaf.keyModes.state() });
+    expect(carried.keyModes.kitty).toBe(1);
+
+    // A release goes through the terminal's key handler too (flag 2), after its press.
+    calls.length = 0;
+    await new Promise<void>((resolve) => leaf.terminal.write('\x1b[=3u', resolve));
+    for (const type of ['keydown', 'keyup'] as const) {
+      const esc = new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+      Object.defineProperty(esc, 'keyCode', { get: () => 27 });
+      textarea.dispatchEvent(esc);
+    }
+    await vi.waitFor(() => expect(written(calls)).toBe('\x1b[27u\x1b[27;1:3u'));
+    // The shell's prompt mark: what the program left on goes.
+    await new Promise<void>((resolve) => leaf.terminal.write('\x1b]133;A\x07', resolve));
+    expect(leaf.keyModes.kitty).toBe(0);
+    tree.dispose();
+    root.remove();
+  });
+});
