@@ -178,8 +178,10 @@ mod imp {
 
 /// How the system lets Termpaper read another program's clipboard without asking: macOS 15.4 and later's
 /// `NSPasteboard.accessBehavior` for the general pasteboard (`default` and `ask` show the system's "Allow
-/// Paste" alert at a read that is not a native paste; `alwaysAllow`, `alwaysDeny`), else `none` (no such
-/// check). The dev harness reads it (app.clipboardAccess).
+/// Paste" alert at a read that is not a native paste; `alwaysAllow`, `alwaysDeny`). On Linux, the display's:
+/// `wayland`, where the compositor gives the clipboard to the focused window alone (a run that takes no
+/// focus can neither set it nor see another program's), or `x11`. Else `none` (no such check). The dev
+/// harness reads it (app.clipboardAccess), on the main thread.
 #[cfg_attr(not(feature = "dev-harness"), allow(dead_code))]
 pub fn access() -> &'static str {
     #[cfg(target_os = "macos")]
@@ -199,7 +201,16 @@ pub fn access() -> &'static str {
             _ => "unknown",
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::glib::prelude::ObjectExt;
+        match gtk::gdk::Display::default() {
+            Some(d) if d.type_().name().contains("Wayland") => "wayland",
+            Some(_) => "x11",
+            None => "none",
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     "none"
 }
 

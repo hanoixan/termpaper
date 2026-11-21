@@ -57,16 +57,13 @@
     {
       "id": "paste-outside",
       "title": "Paste from the pane menu pastes another program's copy, with no prompt",
-      "text": "The harness, a program apart from Termpaper, puts known text on the system clipboard; the pane menu's Paste types it into the shell without calling the engine's clipboard API, and Enter runs it. No permission was asked for and no window opened. On the Mac the step needs the system to let Termpaper read another program's pasteboard without its \"Allow Paste\" alert (NSPasteboard accessBehavior alwaysAllow); where it would ask, the step is not run here, so no alert shows, and the paste is the by-hand step's.",
+      "text": "The harness, a program apart from Termpaper, puts known text on the system clipboard; the pane menu's Paste types it into the shell without calling the engine's clipboard API, and Enter runs it. No permission was asked for and no window opened. The step needs Termpaper to read and write the clipboard while it is not focused: not on Wayland, where the compositor gives the clipboard to the focused window alone (perfbox: the by-hand step covers it). On the Mac it also needs the system to let Termpaper read another program's pasteboard without its \"Allow Paste\" alert (NSPasteboard accessBehavior alwaysAllow); where it would ask, the step is not run here, so no alert shows, and the paste is the by-hand step's.",
       "kind": "auto",
       "run": [
         {
           "method": "app.clipboardAccess",
-          "expect": "\"access\":\"(alwaysAllow|none)\"",
-          "require": true,
-          "platforms": [
-            "macos"
-          ]
+          "expect": "\"access\":\"(alwaysAllow|none|x11)\"",
+          "require": true
         },
         {
           "method": "harness.clipboardSet",
@@ -113,16 +110,13 @@
     {
       "id": "copy-outside",
       "title": "The pane menu's Copy reaches another program",
-      "text": "Select All, then the pane menu's Copy: the harness, a program apart from Termpaper, reads the system clipboard and finds the pane's text. Then the clipboard's text from before the run is put back.",
+      "text": "Select All, then the pane menu's Copy: the harness, a program apart from Termpaper, reads the system clipboard and finds the pane's text. Then the clipboard's text from before the run is put back. Not on Wayland, nor where the Mac would ask (as paste-outside).",
       "kind": "auto",
       "run": [
         {
           "method": "app.clipboardAccess",
-          "expect": "\"access\":\"(alwaysAllow|none)\"",
-          "require": true,
-          "platforms": [
-            "macos"
-          ]
+          "expect": "\"access\":\"(alwaysAllow|none|x11)\"",
+          "require": true
         },
         {
           "method": "pane.menuItem",

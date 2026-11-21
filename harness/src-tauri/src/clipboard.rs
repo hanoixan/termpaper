@@ -2,7 +2,7 @@
 //! Termpaper reads another program's text, as the user's does (harness.clipboardSet, harness.clipboardGet,
 //! harness.clipboardRestore). Windows: PowerShell's Set-Clipboard and Get-Clipboard, with no console window.
 //! macOS: pbcopy and pbpaste. Linux: the harness's own GTK clipboard, on its main thread (no clipboard tool
-//! need be installed; the harness is a client of the display of its own). The first set keeps the
+//! need be installed), the X11 display's where there is one beside Wayland (`board`). The first set keeps the
 //! clipboard's text, which harness.clipboardRestore puts back (text only; on Linux the harness owns it
 //! then, so it lasts until the harness quits).
 
@@ -171,17 +171,43 @@ fn on_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<
         .map_err(|_| "the harness's main thread did not answer".to_string())
 }
 
+/// The clipboard, on the main thread. Wayland gives it to the focused window alone, and the harness takes
+/// no focus: where the harness is a Wayland client and there is an X11 display (XWayland: WSLg, where
+/// Termpaper is an X11 client itself), the X11 display's clipboard.
+#[cfg(target_os = "linux")]
+fn board() -> gtk::Clipboard {
+    use gtk::glib::prelude::ObjectExt;
+    thread_local! {
+        static X11: std::cell::OnceCell<Option<gtk::gdk::Display>> = const { std::cell::OnceCell::new() };
+    }
+    let wayland =
+        gtk::gdk::Display::default().is_some_and(|d| d.type_().name().contains("Wayland"));
+    let x11 = if wayland {
+        X11.with(|x| {
+            x.get_or_init(|| {
+                std::env::var("DISPLAY")
+                    .ok()
+                    .filter(|d| !d.is_empty())
+                    .and_then(|d| gtk::gdk::Display::open(&d))
+            })
+            .clone()
+        })
+    } else {
+        None
+    };
+    match x11 {
+        Some(d) => gtk::Clipboard::for_display(&d, &gtk::gdk::SELECTION_CLIPBOARD),
+        None => gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD),
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn write(text: &str) -> Result<(), String> {
     let text = text.to_string();
-    on_main(move || gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(&text))
+    on_main(move || board().set_text(&text))
 }
 
 #[cfg(target_os = "linux")]
 fn read() -> Result<Option<String>, String> {
-    on_main(|| {
-        gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD)
-            .wait_for_text()
-            .map(String::from)
-    })
+    on_main(|| board().wait_for_text().map(String::from))
 }
