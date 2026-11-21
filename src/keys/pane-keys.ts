@@ -50,6 +50,7 @@ type TypedVia = (data: string, user: boolean) => void;
 interface Down {
   ticket: TypedTicket;
   press: KeyLike;
+  /** The terminal it came through: releaseAll's releases go back through it (a real release, through its own). */
   via: TypedVia;
 }
 
@@ -189,7 +190,7 @@ export class PaneKeys {
     const data = this.releaseBytes(e);
     if (!data) return false;
     e.preventDefault();
-    this.io.typed(data, null, { follows: down.ticket, textless: true }, down.via ?? via);
+    this.io.typed(data, null, { follows: down.ticket, textless: true }, via);
     return true;
   }
 

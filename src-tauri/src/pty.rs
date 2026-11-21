@@ -698,13 +698,13 @@ pub fn watch(
 
 /// What the window is sent for `out`, through its channel: output as raw
 /// bytes (one copy, no JSON), the rest as small JSON objects the window tells
-/// apart from them (`{"foreground": pgid}`, `{"held": true}`, `{"exit": code}`).
+/// apart from them (`{"foreground": pgid, "shell": bool}`, `{"held": true}`, `{"exit": code}`).
 pub fn channel_message(out: crate::session::Out) -> tauri::ipc::InvokeResponseBody {
     use crate::session::Out;
     use tauri::ipc::InvokeResponseBody::{Json, Raw};
     match out {
         Out::Data(data) => Raw(data),
-        Out::Foreground(pgid) => Json(serde_json::json!({ "foreground": pgid }).to_string()),
+        Out::Foreground(pgid, shell) => Json(serde_json::json!({ "foreground": pgid, "shell": shell }).to_string()),
         Out::Held => Json(serde_json::json!({ "held": true }).to_string()),
         Out::Exit(code) => Json(serde_json::json!({ "exit": code }).to_string()),
     }
@@ -780,8 +780,13 @@ pub fn start_session(
             #[cfg(unix)]
             let pgid = {
                 use tauri::Manager;
+                // With whether it is the pane's own process's group (the shell's), which the window's
+                // keyboard modes go back to the shell's with (src/keys/modes.ts).
                 ah.state::<crate::session::SessionManager>()
-                    .with_session(&sid, |s| s.master.process_group_leader())
+                    .with_session(&sid, |s| {
+                        let shell = s.killer.pid();
+                        s.master.process_group_leader().map(|g| (g, shell.is_some_and(|p| p as i32 == g)))
+                    })
                     .ok()
                     .flatten()
             };
@@ -813,17 +818,17 @@ pub fn start_session(
 }
 
 /// What one read sends the window: the foreground process group first, if it
-/// changed (`last` is the one sent before), then the output, if any.
+/// changed (`last` is the one sent before), with whether it is the shell's, then the output, if any.
 pub fn read_outputs(
-    pgid: Option<i32>,
+    pgid: Option<(i32, bool)>,
     last: &mut Option<i32>,
     clean: Vec<u8>,
 ) -> Vec<crate::session::Out> {
     use crate::session::Out;
     let mut outs = Vec::new();
-    if let Some(p) = pgid.filter(|&p| Some(p) != *last) {
+    if let Some((p, shell)) = pgid.filter(|&(p, _)| Some(p) != *last) {
         *last = Some(p);
-        outs.push(Out::Foreground(p));
+        outs.push(Out::Foreground(p, shell));
     }
     if !clean.is_empty() {
         outs.push(Out::Data(clean));
@@ -976,16 +981,16 @@ mod tests {
     fn a_new_foreground_group_goes_before_the_output_read_with_it() {
         let mut last = None;
         assert_eq!(
-            read_outputs(Some(7), &mut last, b"sc".to_vec()),
-            vec![Out::Foreground(7), Out::Data(b"sc".to_vec())]
+            read_outputs(Some((7, true)), &mut last, b"sc".to_vec()),
+            vec![Out::Foreground(7, true), Out::Data(b"sc".to_vec())]
         );
         assert_eq!(
-            read_outputs(Some(7), &mut last, b"more".to_vec()),
+            read_outputs(Some((7, true)), &mut last, b"more".to_vec()),
             vec![Out::Data(b"more".to_vec())]
         );
         assert_eq!(
-            read_outputs(Some(9), &mut last, Vec::new()),
-            vec![Out::Foreground(9)]
+            read_outputs(Some((9, false)), &mut last, Vec::new()),
+            vec![Out::Foreground(9, false)]
         );
         assert_eq!(
             read_outputs(None, &mut last, b"x".to_vec()),

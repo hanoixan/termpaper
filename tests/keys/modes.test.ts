@@ -102,16 +102,28 @@ describe('modes a program left on, when the shell has the keyboard again', () =>
     expect(t.modes.kitty).toBe(1);
   });
 
-  it("go when the pane's own process group is back in the foreground, not at the first report or another group", async () => {
+  it("go when the shell's own process group (as Rust tells it) is back in the foreground, whatever came first", async () => {
     const t = pane({ kitty: true });
-    t.modes.foreground(100); // the shell
+    // Output before the prompt: a startup file's program has the foreground first, and leaves the flags on.
+    t.modes.foreground(false);
     await t.write('\x1b[>1u');
-    t.modes.foreground(200); // a program
     expect(t.modes.kitty).toBe(1);
-    t.modes.foreground(200);
-    expect(t.modes.kitty).toBe(1);
-    t.modes.foreground(100);
+    t.modes.foreground(true);
     expect(t.modes.kitty).toBe(0);
+    // A program run from the prompt pushes; another group, the same; the shell's again: they go.
+    t.modes.foreground(false);
+    await t.write('\x1b[>1u');
+    t.modes.foreground(false);
+    expect(t.modes.kitty).toBe(1);
+    t.modes.foreground(true);
+    expect(t.modes.kitty).toBe(0);
+  });
+
+  it("are not touched at the first report when it is the shell's", async () => {
+    const t = pane({ kitty: true });
+    await t.write('\x1b[>1u');
+    t.modes.foreground(true);
+    expect(t.modes.kitty).toBe(1);
   });
 
   it('the alternate screen starts afresh each time it is entered; CSI > m resets modifyOtherKeys', async () => {
@@ -121,7 +133,8 @@ describe('modes a program left on, when the shell has the keyboard again', () =>
     expect(t.modes.kitty).toBe(0);
     await t.write('\x1b[?1049l\x1b[>4;2m\x1b[>m');
     expect(t.modes.modifyOtherKeys).toBe(0);
-    await t.write('\x1b[>4;1m\x1b[>0m');
-    expect(t.modes.modifyOtherKeys).toBe(0);
+    // Asked for again while the alternate screen is shown (a redraw): the flags stay.
+    await t.write('\x1b[?1049h\x1b[>5u\x1b[?1049h');
+    expect(t.modes.kitty).toBe(5);
   });
 });

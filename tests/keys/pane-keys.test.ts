@@ -252,3 +252,23 @@ describe('Ctrl+C, however it was typed', () => {
     }
   });
 });
+
+describe('a release that arrives in the other terminal (the strip closed under it)', () => {
+  it('goes through the terminal it arrived in; releaseAll through the one each press came through', () => {
+    const through: string[] = [];
+    const keys = new PaneKeys({
+      modes: () => ({ win32: true, kitty: 0, modifyOtherKeys: 0 }),
+      typed: (data, _e, _extra, via) => { via(data, false); return { settled: true, write: true }; },
+      applicationCursor: () => false,
+      isMac: false,
+      macOptionIsMeta: () => false,
+    });
+    const strip = (d: string) => { through.push(`strip ${d.split(';')[3]}`); };
+    const main = (d: string) => { through.push(`main ${d.split(';')[3]}`); };
+    keys.handle(key('keydown', 'Shift', 'ShiftLeft', { shift: true }), strip);
+    keys.handle(key('keyup', 'Shift', 'ShiftLeft'), main);
+    keys.handle(key('keydown', 'Control', 'ControlLeft', { ctrl: true }), strip);
+    keys.releaseAll();
+    expect(through).toEqual(['strip 1', 'main 0', 'strip 1', 'strip 0']);
+  });
+});

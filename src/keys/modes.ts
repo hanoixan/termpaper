@@ -66,9 +66,8 @@ export class KeyModes implements KeyModesView {
   private mok = 0;
   private stacks: { normal: number[]; alternate: number[] } = { normal: [0], alternate: [0] };
   private readonly handlers: IDisposable[] = [];
-  /** The pane's own process group (foreground), and the last one reported. */
-  private shellGroup: number | null = null;
-  private lastGroup: number | null = null;
+  /** Whether the last foreground group reported was the shell's (null: none reported yet). */
+  private lastShell: boolean | null = null;
 
   constructor(private readonly terminal: Pick<Terminal, 'parser' | 'buffer'>, private readonly options: KeyModesOptions) {
     const parser = terminal.parser;
@@ -111,7 +110,8 @@ export class KeyModes implements KeyModesView {
       }));
       this.handlers.push(parser.registerCsiHandler({ prefix: '>', final: 'm' }, (params) => {
         // XTMODKEYS: the resource first (4 is modifyOtherKeys), then its value (absent: off). With no resource
-        // (`CSI > m`, or 0 alone), every resource is reset, modifyOtherKeys too.
+        // (`CSI > m`) every resource is reset, modifyOtherKeys too. xterm.js hands a handler the same [0] for
+        // `CSI > m` and `CSI > 0 m` (which in xterm resets resource 0 alone), so both reset it here.
         if (params.length === 0 || (params.length === 1 && first(params, 0) === 0)) {
           this.mok = 0;
           return true;
@@ -126,8 +126,10 @@ export class KeyModes implements KeyModesView {
         return true;
       }));
       // Entering the alternate screen starts its stack afresh: flags a full-screen program left there (it quit
-      // without popping) are not the next one's, which may know nothing of the protocol (less).
+      // without popping) are not the next one's, which may know nothing of the protocol (less). A program that
+      // asks for it again while it is shown (on a redraw) keeps its flags.
       this.handlers.push(parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
+        if (terminal.buffer.active.type === 'alternate') return false;
         if (params.some((p) => p === 1049 || p === 1047 || p === 47)) this.stacks.alternate = [0];
         return false;
       }));
@@ -154,14 +156,13 @@ export class KeyModes implements KeyModesView {
   }
 
   /**
-   * The pane's foreground process group changed (POSIX), at its place in the output. The first one reported
-   * is the pane's own process's (the shell: it prints its prompt before it runs anything); back to it from
-   * another, the shell has the keyboard again.
+   * The pane's foreground process group changed (POSIX), at its place in the output: `shell`, it is the pane's
+   * own process's (Rust compares the group's leader with the child it started). Back to it from another, the
+   * shell has the keyboard again.
    */
-  foreground(pgid: number): void {
-    if (this.shellGroup === null) this.shellGroup = pgid;
-    else if (pgid === this.shellGroup && this.lastGroup !== pgid) this.shellHasKeyboard();
-    this.lastGroup = pgid;
+  foreground(shell: boolean): void {
+    if (shell && this.lastShell === false) this.shellHasKeyboard();
+    this.lastShell = shell;
   }
 
   get win32(): boolean {

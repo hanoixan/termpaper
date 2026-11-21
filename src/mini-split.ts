@@ -363,6 +363,8 @@ export class MiniSplit {
     const hadFocus = this.hasFocus();
     this.main.options.scrollOnUserInput = true;
     this.setHeld(false);
+    // Keys held in the strip are let go through it while it can still send (a removed element may get no blur).
+    this.hooks.keysLeft?.();
     this.term.dispose();
     this.box?.remove();
     this.grip?.remove();

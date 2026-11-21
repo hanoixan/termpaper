@@ -31,7 +31,7 @@ function sink() {
   const s: OutputSink = {
     output: (d) => log.push(`output ${d.length}`),
     whenParsed: (fn) => parsing.push(fn),
-    foreground: (p) => log.push(`foreground ${p}`),
+    foreground: (p, shell) => log.push(`foreground ${p}${shell ? ' shell' : ''}`),
     held: () => log.push('held'),
     exit: (c) => log.push(`exit ${c}`),
   };
@@ -75,11 +75,12 @@ describe('pane output', () => {
     const t = sink();
     const acks = new OutputAcks(() => {});
     receive({ foreground: 42 }, t.s, acks);
+    receive({ foreground: 7, shell: true }, t.s, acks);
     receive(new Uint8Array(2).buffer, t.s, acks);
     receive({ held: true }, t.s, acks);
     receive({ exit: null }, t.s, acks);
     receive({ exit: 3 }, t.s, acks);
-    expect(t.log).toEqual(['foreground 42', 'output 2', 'held', 'exit null', 'exit 3']);
+    expect(t.log).toEqual(['foreground 42', 'foreground 7 shell', 'output 2', 'held', 'exit null', 'exit 3']);
   });
 
   it('logs output left unacknowledged as a stall, once', () => {

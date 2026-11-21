@@ -556,10 +556,10 @@ export class SplitViewTree {
       deliberateHold: () => protocol.awaitingAnswer(),
       // Answered by Rust as the session starts (conpty_hello.rs): a restored pane's is not at the top.
       cursor: () => ({ row: terminal.buffer.active.cursorY + 1, col: terminal.buffer.active.cursorX + 1 }),
-      foreground: (pgid) => {
+      foreground: (pgid, shell) => {
         protocol.foregroundChanged(pgid);
         // Once xterm has parsed the output before it (the program's last words).
-        terminal.write('', () => keyModes.foreground(pgid));
+        terminal.write('', () => keyModes.foreground(shell));
       },
       held: () => withLeaf((leaf) => this.callbacks.onLeafHeld(leaf), undefined),
       exit: (code) => withLeaf((leaf) => this.callbacks.onLeafExit(leaf, code), undefined),
