@@ -148,8 +148,13 @@ export async function backgroundPage(ctx: Ctx): Promise<SceneResult> {
     c.ok(invoked !== 'invoked', `the page could call the app's commands: ${invoked}`);
     c.note(`the page's try at a command: ${invoked}`);
     const raw = await inPage<string>(`(async () => {
-      const t = window.__TAURI_INTERNALS__ || {};
-      const key = t.invokeKey || window.__TAURI_INVOKE_KEY__ || '';
+      // The key is the IPC script's own, but a page can catch it as the script sets its header.
+      let key = '';
+      const set = Headers.prototype.set;
+      Headers.prototype.set = function (n, v) { if (String(n).toLowerCase() === 'tauri-invoke-key') key = v; return set.call(this, n, v); };
+      try { await window.__TAURI_INTERNALS__?.invoke('list_shells'); } catch (e) {}
+      Headers.prototype.set = set;
+      if (!key) return 'no key caught';
       try {
         const r = await fetch('http://ipc.localhost/list_shells', { method: 'POST', body: '{}', headers: {
           'Content-Type': 'application/json', 'Tauri-Callback': '1', 'Tauri-Error': '2', 'Tauri-Invoke-Key': String(key) } });
@@ -157,7 +162,7 @@ export async function backgroundPage(ctx: Ctx): Promise<SceneResult> {
         return r.ok ? 'answered: ' + text.slice(0, 80) : 'refused ' + r.status + ': ' + text.slice(0, 80);
       } catch (e) { return 'refused: ' + String(e).slice(0, 80); }
     })()`);
-    c.ok(!!raw && !raw.startsWith('answered'), `the page's own request to the IPC endpoint was answered: ${raw}`);
+    c.ok(!!raw && raw !== 'no key caught' && !raw.startsWith('answered'), `the page's own request to the IPC endpoint, with the key it caught: ${raw}`);
     c.note(`its own request to the IPC endpoint: ${raw}`);
     await sleep(SETTLE.nothingHappens);
     const requests = await saw();

@@ -1670,4 +1670,3 @@ mod tests {
         assert!(s.contains("about:srcdoc") && s.contains("RTCPeerConnection"));
     }
 }
-
