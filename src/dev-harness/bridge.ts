@@ -14,7 +14,8 @@
  * pages (RFC 7.4): a key in its terminal (pane.key), the pointer over a page (pane.pointer: a click is
  * the user's own press, src/trusted.ts actAsUser), and what came of it (pane.input); a right click in a
  * pane and what it sent, the pane menu at a Shift+right click (pane.rightClick, pane.menuItem,
- * pane.menuMuted), and the pane's gear and the Pane Settings it opens (pane.gear).
+ * pane.menuMuted), and the pane's gear and the Pane Settings it opens (pane.gear); the window's background
+ * webpage and what its page said (background.state), and points where it must be drawn (background.points).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -37,6 +38,7 @@ import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
+import { backgroundPoints, backgroundState, listenToBackground } from './background';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -1010,6 +1012,10 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       await tabs.createWindow(shell.path, shell.name);
       return { shell: shell.name };
     }
+    case 'background.state':
+      return backgroundState(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
+    case 'background.points':
+      return backgroundPoints(() => tabs.treeOf(tabOf(tabs, params))?.getAllLeaves() ?? [], params);
     case 'settings.get':
       return out.settings();
     case 'settings.set': {
@@ -1035,6 +1041,7 @@ interface Request {
 /** Listens for the harness's requests to this window, then says so. */
 export async function startDevHarness(tabs: TabManager): Promise<void> {
   const win = getCurrentWebviewWindow();
+  listenToBackground();
   await win.listen<Request>(REQUEST_EVENT, ({ payload }) => {
     const { id, method } = payload;
     answer(tabs, win.label, method, payload.params ?? {})

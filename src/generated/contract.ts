@@ -71,6 +71,8 @@ export const APP_COMMANDS = [
   'set_aside_settings',
   'pick_image_file',
   'read_image_base64',
+  'background_page_open',
+  'background_page_close',
   'get_launch_args',
   'launch_pending',
   'finish_self_test',

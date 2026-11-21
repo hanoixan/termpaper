@@ -11,6 +11,7 @@ mod applog;
 mod audio;
 #[cfg(any(target_os = "linux", test))]
 mod backend;
+mod background_page;
 
 /// TERMPAPER_DEV_HARNESS_HEAPTRACK_SELF=<dir>: Termpaper's own process traced into <dir>/heaptrack.<pid>.
 #[cfg(all(feature = "dev-harness", target_os = "linux"))]
@@ -1522,6 +1523,8 @@ fn app_commands() -> (
         config::set_aside_settings,
         pick_image_file,
         read_image_base64,
+        background_page::background_page_open,
+        background_page::background_page_close,
         get_launch_args,
         launch_pending,
         finish_self_test,
@@ -1828,6 +1831,8 @@ pub fn run() {
         .manage(updates::Found::default())
         // Updates from GitHub releases (tauri.conf.json plugins.updater), through updates.rs's commands.
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // The windows' background pages (Settings' Background type: Webpage), each from its window's token.
+        .register_asynchronous_uri_scheme_protocol(background_page::SCHEME, background_page::handle)
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 capture::watch(webview);
@@ -1877,6 +1882,7 @@ pub fn run() {
                     .forget(window.label());
                 crash::forget(window.label());
                 recycle::forget(window.label());
+                background_page::forget(window.label());
                 kwin::forget(window.label());
                 launch_window_gone(window);
                 window

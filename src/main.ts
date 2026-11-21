@@ -7,7 +7,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { TabManager, setNewDropdownMode, NewButtonMode } from './tab-manager';
 import { defaultShellOf, listShells } from './shell-picker';
-import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial, setWindowOpacitySupported } from './settings';
+import { loadSettings, reloadSettings, setOnSettingsChanged, updateSetting, getSettings, computeTerminalTheme, applyInitial, setWindowOpacitySupported, transparentPanes } from './settings';
+import { BackgroundPage } from './background-page';
 import { setPrimarySelection } from './primary-selection';
 import { applyTerminalPadding, fontStack, loadSymbolFont, paneFontSize, setConptyBuild } from './terminal';
 import { SettingsPanel } from './settings-panel';
@@ -170,7 +171,7 @@ async function main() {
         });
         return shown;
       },
-      backgroundImage: () => !!getSettings().backgroundImagePath,
+      backgroundImage: () => transparentPanes(),
       miniSplitOff,
     });
   }
@@ -191,8 +192,18 @@ async function main() {
   document.body.appendChild(settingsPanel.element);
   settingsPanel.loadValues(getSettings());
 
+  // The background webpage (Settings' Background type: Webpage): one frame behind every pane of the window.
+  // A focus its page takes is turned back to the pane that has the window's focus.
+  const backgroundPage = new BackgroundPage(root, () => tabManager.forEachTerminal((terminal, leaf) => {
+    if (leaf.container.classList.contains('split-view-leaf-focused') && leaf.container.offsetParent !== null) terminal.focus();
+  }));
+  // A window minimised or shown again changes its size (WebView2 keeps a minimised window's page visible).
+  win.onResized(() => {
+    win.isMinimized().then((on) => backgroundPage.setMinimized(on)).catch(warnWith('window', 'isMinimized failed:'));
+  }).catch(warnWith('window', 'Could not watch the window size:'));
+
   // When settings change, update all terminal themes and toggle the transparent background
-  let prevHadImage = !!getSettings().backgroundImagePath;
+  let prevHadImage = transparentPanes();
   // Windows, in the system's frame: Mica under the strip as Settings has it. Off, nothing is set: the
   // backdrop is the system's choice until Mica is turned on.
   let micaOn = false;
@@ -211,7 +222,8 @@ async function main() {
   setOnSettingsChanged((settings) => {
     applyMica(settings.windowMica);
     const theme = computeTerminalTheme();
-    const hasImage = !!settings.backgroundImagePath;
+    const hasImage = transparentPanes(settings);
+    backgroundPage.apply(settings);
     const imageToggled = hasImage !== prevHadImage;
     prevHadImage = hasImage;
 

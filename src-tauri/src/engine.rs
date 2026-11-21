@@ -156,6 +156,7 @@ pub fn window_url_allowed(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
 
 /// Whether a frame in a window may load `url`: only the document it was given (a program's page is a
 /// srcdoc, frames start blank). A page navigating itself elsewhere, the app's own pages included, is refused.
+/// The window's background page has its own (`background_page::frame_allowed`).
 #[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub fn frame_url_allowed(url: &str) -> bool {
     url == "about:srcdoc" || url == "about:blank"
@@ -171,7 +172,9 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             } else {
                 None
             };
-            let allowed = window_url_allowed(url, dev.as_ref());
+            // A frame going to its window's background page (macOS and Linux ask this for frames too).
+            let allowed = window_url_allowed(url, dev.as_ref())
+                || crate::background_page::frame_allowed(webview.label(), url.as_str());
             if !allowed {
                 crate::applog::warn(&format!(
                     "window {}: a navigation away from the app was refused",
@@ -235,7 +238,9 @@ fn keep_frames(webview: &tauri::Webview) {
                     let mut uri = windows::core::PWSTR::null();
                     unsafe { args.Uri(&mut uri)? };
                     let uri = webview2_com::take_pwstr(uri);
-                    if !frame_url_allowed(&uri) {
+                    if !frame_url_allowed(&uri)
+                        && !crate::background_page::frame_allowed(&label, &uri)
+                    {
                         unsafe { args.SetCancel(true)? };
                         crate::applog::warn(&format!(
                             "window {label}: a frame's navigation away from its page was refused"

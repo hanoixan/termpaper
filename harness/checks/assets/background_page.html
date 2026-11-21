@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Background page check</title>
+<!-- The background-page check's page (harness/checks/background-page.json, the app suite's backgroundPage
+     scene): one colour over all of it, a fetch to the check's server on 127.0.0.1, and every input event it
+     ever gets, all told to the window that shows it (its top: Termpaper's page). With nav=1 it then tries
+     to leave for the network itself, which the window must refuse (with network access off). -->
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #cc0033; overflow: hidden; }
+  #mark { position: absolute; right: 8px; bottom: 8px; color: #cc0033; font: 12px sans-serif; }
+</style>
+</head>
+<body>
+<div id="mark">background page</div>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const tag = q.get('tag') || 'none';
+  const port = q.get('port') || '48123';
+  const state = { tag, loaded: true, fetch: 'pending', pointer: 0, keys: 0, focus: 0, navTried: false, visibility: document.visibilityState };
+  const tell = () => {
+    state.visibility = document.visibilityState;
+    try { window.top.postMessage({ termpaperBackgroundTest: state }, '*'); } catch (e) {}
+  };
+  for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'wheel', 'contextmenu', 'mousemove']) {
+    addEventListener(t, () => { state.pointer++; tell(); }, true);
+  }
+  for (const t of ['keydown', 'keyup', 'keypress']) addEventListener(t, () => { state.keys++; tell(); }, true);
+  addEventListener('focus', () => { state.focus++; tell(); });
+  window.__backgroundTest = state;
+  fetch(`http://127.0.0.1:${port}/ping-${tag}`, { mode: 'no-cors', cache: 'no-store' })
+    .then(() => { state.fetch = 'ok'; }, () => { state.fetch = 'blocked'; })
+    .finally(() => {
+      tell();
+      if (q.get('nav') === '1') {
+        // Leaving for the network by itself: refused by the window, the request never sent.
+        state.navTried = true;
+        tell();
+        setTimeout(() => { location.href = `http://127.0.0.1:${port}/nav-${tag}`; }, 50);
+      }
+    });
+  setInterval(tell, 500);
+  tell();
+})();
+</script>
+</body>
+</html>

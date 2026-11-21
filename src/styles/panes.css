@@ -271,3 +271,7 @@
 /* A background image is drawn by the pane and the mini split's strip, whole (settings.ts applyPaneBackgrounds):
    the terminals' viewports, which xterm gives the theme's colour, let it through. */
 html.tp-background-image .xterm-viewport { background-color: transparent !important; }
+/* The background webpage (background-page.ts) shows through the panes as the image does, and through a
+   mini split's clear strip: the pane's own text stops where the strip begins (mini-split.ts). */
+html.tp-background-page .xterm-viewport { background-color: transparent !important; }
+html.tp-background-page .xterm.tp-under-mini-split { clip-path: inset(0 0 var(--tp-mini-split-clip, 0px) 0); }

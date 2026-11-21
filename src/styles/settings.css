@@ -60,6 +60,8 @@
 }
 /* A control on one line with its label, and one under its label */
 .settings-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+/* A row hidden by the settings it belongs to (Background type's): its flex box hidden too. */
+.settings-row[hidden] { display: none; }
 .settings-block { padding: 6px 0; }
 .settings-block-disabled { opacity: 0.4; }
 .settings-separator { height: 1px; background: var(--tp-surface0); margin: 8px 0; }
@@ -183,6 +185,20 @@
   padding: 0;
 }
 
+/* A text field (the background webpage's address): the drop-down lists' box. */
+.settings-text {
+  width: 100%;
+  box-sizing: border-box;
+  background-color: var(--tp-surface0);
+  border: 1px solid var(--tp-surface1);
+  color: var(--tp-text);
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: var(--tp-font-mono);
+  padding: 3px 6px;
+}
+.settings-text:focus { outline: none; border-color: var(--tp-faint); }
+.settings-text::placeholder { color: var(--tp-overlay0); }
 /* The background image: its file's name, ... to choose one, x to clear it */
 .settings-file-row { display: flex; align-items: center; gap: 4px; }
 .settings-filename {
