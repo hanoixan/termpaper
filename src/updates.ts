@@ -90,9 +90,13 @@ function updatesComeFrom(status: UpdateStatus): string {
 
 function rowFor(state: UpdateState, status: UpdateStatus): Omit<UpdateView, 'shown' | 'marked'> {
   if (state.kind === 'restarting') return { text: 'Restarting: Termpaper comes back with its windows.', button: 'restart', busy: true };
+  // The updater's own install replaces the program too: it restarts by itself.
+  if (state.kind === 'installing') {
+    return { text: `Installing ${state.update.version}: Termpaper restarts with its windows.`, button: 'install', busy: true };
+  }
   if (status.restart) {
     if (state.kind === 'failed') return { text: `Could not restart: ${state.why}`, button: 'restart', busy: false };
-    return { text: 'A newer Termpaper is installed: restart to use it (your windows come back).', button: 'restart', busy: false };
+    return { text: 'Termpaper was updated or reinstalled: restart to use it (your windows come back).', button: 'restart', busy: false };
   }
   if (!status.installed) {
     return { text: `Version ${status.version}. ${updatesComeFrom(status)}`, button: null, busy: false };

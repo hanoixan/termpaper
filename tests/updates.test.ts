@@ -65,6 +65,11 @@ describe('updates', () => {
     const upgraded = { ...notUpdater('deb'), restart: true };
     expect(describeUpdate({ kind: 'idle' }, upgraded)).toMatchObject({ button: 'restart', busy: false, marked: true });
     expect(describeUpdate({ kind: 'idle' }, upgraded).text).toContain('restart to use it');
+    // Said the same for an upgrade, a reinstall or a downgrade: which one it is, is not known.
+    expect(describeUpdate({ kind: 'idle' }, upgraded).text).toContain('updated or reinstalled');
+    // The updater's own install replaces the program too, and restarts by itself: no Restart button then.
+    const update = { version: '0.2.0', notes: null };
+    expect(describeUpdate({ kind: 'installing', update }, { ...upgraded, installed: true, kind: 'app', os: 'macos' })).toMatchObject({ button: 'install', busy: true });
     const { call, calls } = fakeInvoke({ update_status: upgraded, update_restart: undefined });
     const updates = new Updates(call);
     const views: string[] = [];

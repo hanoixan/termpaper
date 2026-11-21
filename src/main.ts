@@ -710,9 +710,10 @@ async function main() {
   }
   // A package upgraded under this run (or an app replaced in Applications): every window's gear says so
   // as soon as the app sees it (updates.rs `watch_replaced`).
-  await listen(UPDATE_REPLACED_EVENT, () => {
-    updates.loadStatus(true).catch(warnWith('update', 'update_status failed:'));
-  });
+  const lookAgain = (): void => { updates.loadStatus(true).catch(warnWith('update', 'update_status failed:')); };
+  await listen(UPDATE_REPLACED_EVENT, lookAgain);
+  // A replacement seen before this window listened (it opened meanwhile) was told to the others only.
+  lookAgain();
   // TERMPAPER_REPRO_SPLIT_WHEEL=1: the split pane wheel-up, run by the app (repro-split-wheel.ts).
   if (platform.reproSplitWheel && win.label === 'main' && !appSuite) {
     const { reproSplitWheel } = await import('./repro-split-wheel');

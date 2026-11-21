@@ -572,8 +572,9 @@ pub const REPLACED_EVENT: &str = "update-replaced";
 /// readlink of /proc/self/exe, or a read of the bundle's Info.plist.
 const REPLACED_LOOK: Duration = Duration::from_secs(3);
 
-/// Watches, while this run lasts, for a newer program installed over it (a .deb's or .rpm's upgrade, an
-/// app replaced in Applications), and once it is: says so in the log and tells every window, and stops.
+/// Watches, while this run lasts, for another program installed over it (a .deb's or .rpm's upgrade or
+/// reinstall, an app replaced in Applications), and once it is: says so in the log and tells every
+/// window, and stops. Only then: an in-app update that fails leaves it watching for a later replacement.
 /// Copies of other kinds have nothing to watch.
 pub fn watch_replaced(app: &tauri::AppHandle) {
     let kind = this_kind();
@@ -584,11 +585,8 @@ pub fn watch_replaced(app: &tauri::AppHandle) {
     let version = app.package_info().version.to_string();
     std::thread::spawn(move || loop {
         std::thread::sleep(REPLACED_LOOK);
-        if UPDATING.load(Ordering::SeqCst) {
-            return;
-        }
         if replaced_now(kind, &version) {
-            crate::applog::info("update: the program was replaced (a newer one is installed)");
+            crate::applog::info("update: the program was replaced (updated or reinstalled)");
             if let Err(e) = app.emit(REPLACED_EVENT, ()) {
                 crate::applog::warn(&format!("update: the windows could not be told: {e}"));
             }
@@ -780,7 +778,7 @@ pub async fn update_install(
 pub async fn update_restart(app: tauri::AppHandle) -> Result<(), String> {
     let version = app.package_info().version.to_string();
     if !replaced_now(this_kind(), &version) {
-        return Err("no newer Termpaper is installed".into());
+        return Err("Termpaper's program has not been replaced".into());
     }
     if UPDATING.swap(true, Ordering::SeqCst) {
         return Err("an update is already under way".into());
