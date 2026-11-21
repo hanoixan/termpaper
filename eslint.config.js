@@ -44,6 +44,9 @@ export default tseslint.config(
       }, {
         selector: 'CallExpression[callee.property.name=/^(isMaximized|maximize|unmaximize|toggleMaximize)$/][callee.object.type!="ThisExpression"]',
         message: "Use the window_is_maximized and window_set_maximized commands: on macOS the window's own take the keyboard from the page until the next click (lib.rs, keeping_keyboard).",
+      }, {
+        selector: 'MemberExpression[object.name="navigator"][property.name="clipboard"], CallExpression[callee.property.name="execCommand"][arguments.0.value=/^(paste|copy|cut)$/]',
+        message: "Use src/clipboard.ts: the engine's clipboard API asks for a permission in the engine's own prompt (reference/designs/no-browser-surface.md).",
       }],
     },
   },

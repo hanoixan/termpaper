@@ -53,6 +53,8 @@
       "window_platform",
       "primary_selection_read",
       "primary_selection_write",
+      "clipboard_read_text",
+      "clipboard_write_text",
       "window_is_maximized",
       "window_set_maximized",
       "window_corners_square",

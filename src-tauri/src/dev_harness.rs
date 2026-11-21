@@ -177,7 +177,7 @@ mod live {
     const READY_EVENT: &str = "devharness-ready";
 
     /// The methods a window's page answers (bridge.ts `METHODS`).
-    const PAGE_METHODS: [&str; 36] = [
+    const PAGE_METHODS: [&str; 37] = [
         "ui.state",
         "ui.query",
         "ui.waitFor",
@@ -214,6 +214,7 @@ mod live {
         "pane.gear",
         "pane.menuItem",
         "pane.menuMuted",
+        "ui.askPermission",
     ];
 
     /// How long a page has to answer, beyond the wait a request asks for (timeoutMs).
@@ -467,6 +468,8 @@ mod live {
                 "window.trimMemory" => trim_memory(app, &params),
                 "window.jsHeap" => js_heap(app, &params),
                 "app.heap" => Ok(json!({ "heapMb": malloc_heap_mb() })),
+                // The permission requests the engine was refused, so no prompt showed (engine.rs).
+                "app.permissions" => Ok(json!({ "refused": crate::engine::refused_permissions() })),
                 "window.move" => move_window(app, &params),
                 "window.near" => window_near(app, &params),
                 "app.which" => which(&params),

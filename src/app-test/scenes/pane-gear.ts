@@ -24,6 +24,7 @@ import { until } from '../../harness/wait';
 import { cdp } from '../../harness/input';
 import { Checks, Ctx, examples, SETTLE, sleep, split } from '../app';
 import { nth } from '../../bounds';
+import { useClipboard } from '../../clipboard';
 import { getWindowAudio } from '../../audio/window-audio';
 import type { ViewLeaf } from '../../split-view';
 
@@ -181,17 +182,9 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
 
 /** The scene's own clipboard in place of the system's: what was copied, and what a paste reads. */
 function ownClipboard(pasted: string): { copied: string[]; restore: () => void } {
-  const clipboard = navigator.clipboard;
   const copied: string[] = [];
-  Object.defineProperty(clipboard, 'writeText', { value: async (t: string) => { copied.push(t); }, configurable: true, writable: true });
-  Object.defineProperty(clipboard, 'readText', { value: async () => pasted, configurable: true, writable: true });
-  return {
-    copied,
-    restore: () => {
-      delete (clipboard as unknown as Record<string, unknown>).writeText;
-      delete (clipboard as unknown as Record<string, unknown>).readText;
-    },
-  };
+  useClipboard({ read: async () => pasted, write: async (t: string) => { copied.push(t); } });
+  return { copied, restore: () => useClipboard(null) };
 }
 
 export async function paneGear(ctx: Ctx): Promise<SceneResult> {

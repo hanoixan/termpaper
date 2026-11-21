@@ -188,6 +188,54 @@ pub fn guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .build()
 }
 
+/// What the engine is told when a document asks it for a permission (`tauri::Builder::on_permission_request`,
+/// for every webview of the app, and so every frame in it, the programs' pages included). Termpaper's own
+/// code asks for none (the clipboard is read and written through `clipboard.rs`), so every request is refused
+/// and the engine shows no prompt: clipboard reads, notifications, geolocation, camera, microphone, screen
+/// capture, MIDI, sensors, local fonts, window management, pointer lock, file access, downloads. Autoplay
+/// alone is the engine's own policy (the window's `--autoplay-policy`), which asks no one.
+pub fn permission(kind: tauri::webview::PermissionKind) -> tauri::webview::PermissionResponse {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+    match kind {
+        PermissionKind::Autoplay => PermissionResponse::Default,
+        _ => PermissionResponse::Deny,
+    }
+}
+
+/// The permission requests refused so far, as `(window, kind)`, in order (the dev harness reads them).
+static REFUSED_PERMISSIONS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// The app's answer to a permission request from `webview` (`permission`), logged when it is a refusal.
+pub fn on_permission_request(
+    webview: tauri::Webview,
+    kind: tauri::webview::PermissionKind,
+) -> tauri::webview::PermissionResponse {
+    let response = permission(kind);
+    if response == tauri::webview::PermissionResponse::Deny {
+        crate::applog::warn(&format!(
+            "window {}: a {kind} permission request was refused",
+            webview.label()
+        ));
+        REFUSED_PERMISSIONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((webview.label().to_string(), kind.to_string()));
+    }
+    response
+}
+
+/// The permission requests refused so far, as `[{ window, kind }]`.
+#[cfg_attr(not(any(windows, feature = "dev-harness")), allow(dead_code))] // read's (Windows), the dev harness's
+pub fn refused_permissions() -> serde_json::Value {
+    let refused = REFUSED_PERMISSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    serde_json::Value::Array(
+        refused
+            .iter()
+            .map(|(window, kind)| serde_json::json!({ "kind": kind, "window": window }))
+            .collect(),
+    )
+}
+
 /// New windows the engine itself would open (window.open, a link with a target), refused so far.
 #[cfg_attr(not(windows), allow(dead_code))] // the Windows code's; tested everywhere
 pub static REFUSED_NEW_WINDOWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -459,6 +507,7 @@ pub async fn read(window: &tauri::WebviewWindow) -> Result<serde_json::Value, We
             "refusedNewWindows".into(),
             serde_json::json!(REFUSED_NEW_WINDOWS.load(std::sync::atomic::Ordering::SeqCst)),
         );
+        map.insert("refusedPermissions".into(), refused_permissions());
         Ok(serde_json::Value::Object(map))
     }
     #[cfg(not(windows))]
@@ -538,6 +587,34 @@ mod tests {
             &url("http://localhost:5174/"),
             Some(&url("http://localhost:5173"))
         ));
+    }
+
+    #[test]
+    fn every_permission_is_refused_but_autoplay_which_asks_no_one() {
+        use tauri::webview::{PermissionKind, PermissionResponse};
+        for kind in [
+            PermissionKind::ClipboardRead,
+            PermissionKind::Notifications,
+            PermissionKind::Geolocation,
+            PermissionKind::Microphone,
+            PermissionKind::Camera,
+            PermissionKind::DisplayCapture,
+            PermissionKind::Midi,
+            PermissionKind::Sensors,
+            PermissionKind::MediaKeySystemAccess,
+            PermissionKind::LocalFonts,
+            PermissionKind::WindowManagement,
+            PermissionKind::PointerLock,
+            PermissionKind::AutomaticDownloads,
+            PermissionKind::FileSystemAccess,
+            PermissionKind::Other,
+        ] {
+            assert_eq!(permission(kind), PermissionResponse::Deny, "{kind}");
+        }
+        assert_eq!(
+            permission(PermissionKind::Autoplay),
+            PermissionResponse::Default
+        );
     }
 
     #[test]

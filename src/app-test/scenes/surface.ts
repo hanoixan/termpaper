@@ -8,7 +8,7 @@
 import { invoke } from '../../invoke';
 import type { SceneResult } from '../../harness/runner';
 import { cellMetrics } from '../../cell-metrics';
-import { cdp, evalIn } from '../../harness/input';
+import { cdp, emulateFocus, evalIn } from '../../harness/input';
 import { until } from '../../harness/wait';
 import { Checks, Ctx, examples, newTab, openWindow, SETTLE, sleep, split } from '../app';
 import { frameEvalAll } from '../frames';
@@ -200,6 +200,20 @@ export async function noBrowserSurface(ctx: Ctx): Promise<SceneResult> {
   await sleep(SETTLE.nothingHappens);
   c.ok((await evalIn<number>('main', 'window.__loadMark')) === mark, 'a key reloaded the window');
   c.ok(Math.abs((await zoom()) - zoom0) < 1e-6, `the window zoomed (${zoom0} → ${await zoom()})`);
+  // A document's clipboard read through the engine's API, in a focused page (what the pane menu's Paste once
+  // did): the engine asks for a clipboard-read permission, which the app refuses (engine.rs), so no prompt
+  // shows. The menus read the clipboard through Termpaper itself (clipboard.ts). The OS clipboard is not read.
+  await emulateFocus(null);
+  const read = await Promise.race([
+    // eslint-disable-next-line no-restricted-syntax -- the engine's own read, to see it refused
+    navigator.clipboard.readText().then(() => 'read', (e: unknown) => `refused (${String(e)})`),
+    sleep(5000).then(() => 'no answer in 5 s (a prompt waiting?)'),
+  ]);
+  const engine = await invoke<{ refusedPermissions?: { kind: string; window: string }[] }>('selftest_engine', { label: null });
+  const refused = engine.refusedPermissions ?? [];
+  c.ok(read.startsWith('refused'), `the engine's clipboard read: ${read}`);
+  c.ok(refused.some((r) => r.kind === 'clipboard-read'), `the engine asked no clipboard-read permission: ${JSON.stringify(refused)}`);
+  c.note(`the engine's clipboard read: ${read}; permissions refused: ${JSON.stringify(refused)}`);
   await w.focus(0);
   await w.input.key('Ctrl+C');
   return c.result();

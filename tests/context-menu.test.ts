@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isBrowserKey, suppressBrowserMenus } from '../src/context-menu';
+import { useClipboard } from '../src/clipboard';
 
 const fire = (target: Element, type: string, init: MouseEventInit = {}) => {
   const e = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
@@ -43,6 +44,36 @@ describe('suppressBrowserMenus', () => {
     [...menu()!.querySelectorAll<HTMLElement>('.split-menu-item')].find((i) => i.textContent === 'Select All')!.click();
     expect([field.selectionStart, field.selectionEnd]).toEqual([0, 5]);
     expect(menu()!.style.display).toBe('none');
+  });
+
+  it("cuts, copies and pastes through Termpaper's clipboard, never the engine's API (its read asks in its own prompt)", async () => {
+    const field = document.createElement('input');
+    field.value = 'hello world';
+    document.body.appendChild(field);
+    let held = 'pasted';
+    const clipboard = { read: vi.fn(async () => held), write: vi.fn(async (t: string) => { held = t; }) };
+    const webApi = { readText: vi.fn(), writeText: vi.fn() };
+    Object.defineProperty(navigator, 'clipboard', { value: webApi, configurable: true });
+    useClipboard(clipboard);
+    try {
+      const choose = (label: string) => {
+        fire(field, 'contextmenu', { button: 2, clientX: 10, clientY: 20 });
+        [...menu()!.querySelectorAll<HTMLElement>('.split-menu-item')].find((i) => i.textContent === label)!.click();
+      };
+      field.setSelectionRange(0, 5);
+      choose('Copy');
+      expect(clipboard.write).toHaveBeenLastCalledWith('hello');
+      choose('Cut');
+      expect(clipboard.write).toHaveBeenLastCalledWith('hello');
+      expect(field.value).toBe(' world');
+      field.setSelectionRange(0, 0);
+      choose('Paste');
+      await vi.waitFor(() => expect(field.value).toBe('hello world'));
+      expect(webApi.readText).not.toHaveBeenCalled();
+      expect(webApi.writeText).not.toHaveBeenCalled();
+    } finally {
+      useClipboard(null);
+    }
   });
 
   it('leaves a menu the app shows itself to the app (it prevents the default already)', () => {

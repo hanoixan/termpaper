@@ -14,7 +14,8 @@
  * pages (RFC 7.4): a key in its terminal (pane.key), the pointer over a page (pane.pointer: a click is
  * the user's own press, src/trusted.ts actAsUser), and what came of it (pane.input); a right click in a
  * pane and what it sent, the pane menu at a Shift+right click (pane.rightClick, pane.menuItem,
- * pane.menuMuted), and the pane's gear and the Pane Settings it opens (pane.gear).
+ * pane.menuMuted; Copy and Paste with a clipboard of the check's own or the system's), the pane's gear and the
+ * Pane Settings it opens (pane.gear), and a permission asked of the engine as a page would (ui.askPermission).
  * The page answers each on REPLY_EVENT, and says it listens on READY_EVENT.
  * A pane is named by its tab's index (the active tab by default) and its index in that tab (the focused
  * pane by default).
@@ -37,6 +38,8 @@ import { windowLivePages } from '../protocol/live-pages';
 import { windowBlobBytes } from '../canvas/blob-cache';
 import { windowFrozen } from '../canvas/frozen-budget';
 import { actAsUser } from '../trusted';
+import { readClipboard, useClipboard } from '../clipboard';
+import { invoke } from '../invoke';
 
 /** dev_harness.rs REQUEST_EVENT. */
 const REQUEST_EVENT = 'devharness-request';
@@ -419,23 +422,42 @@ function openPaneMenu(leaf: ViewLeaf): HTMLElement {
 }
 
 /**
- * Item `label` of pane `leaf`'s menu chosen, the menu opened by a Shift+right click first. Copy and Paste use a clipboard
- * of the check's own, never the system's: Copy copies the whole screen (Select All first) and says what it
- * copied; Paste pastes `text` (as typed into the pane) and says so. Select All says whether text is selected.
- * Any other item is chosen, and the check looks for what it opens.
+ * The engine's clipboard API watched while `act` runs: each call of it (Termpaper never makes one, its read asking
+ * for a permission in the engine's own prompt) is counted, and refused.
+ */
+async function watchingWebClipboard<T>(act: () => Promise<T>): Promise<{ value: T; webApi: number }> {
+  // eslint-disable-next-line no-restricted-syntax -- watched, to see it is never called
+  const clipboard = navigator.clipboard as Clipboard | undefined;
+  const names = ['readText', 'writeText', 'read', 'write'] as const;
+  let webApi = 0;
+  for (const name of names) {
+    if (clipboard) Object.defineProperty(clipboard, name, { value: async () => { webApi++; throw new Error(`navigator.clipboard.${name} was called`); }, configurable: true, writable: true });
+  }
+  try {
+    return { value: await act(), webApi };
+  } finally {
+    for (const name of names) if (clipboard) delete (clipboard as unknown as Record<string, unknown>)[name];
+  }
+}
+
+/**
+ * Item `label` of pane `leaf`'s menu chosen, the menu opened by a Shift+right click first. Copy copies the whole
+ * screen (Select All first) and says how much it copied; Paste pastes `text` (as typed into the pane) and says so.
+ * Select All says whether text is selected. Any other item is chosen, and the check looks for what it opens.
+ * Copy and Paste use a clipboard of the check's own; with `clipboard: "system"`, the system's, through Termpaper's
+ * own commands as the menu uses it: `text` is put there first, and the text it held is put back after (text only).
+ * Paste then waits for `text` to show in the pane (`pasted`); Copy says whether the clipboard got the selection
+ * (`same`); and each says how often the engine's clipboard API was called (`webApi`, never).
  */
 async function paneMenuItem(leaf: ViewLeaf, params: Params) {
   const label = textOf(params, 'label');
   const menu = openPaneMenu(leaf);
   const item = [...menu.querySelectorAll<HTMLElement>('.split-menu-item')].find((i) => (i.textContent ?? '').replace(/^[\s✓]+/, '') === label);
   if (!item) throw new Error(`the pane menu has no ${label}`);
-  const clipboard = navigator.clipboard as Clipboard | undefined;
-  if (!clipboard) throw new Error('no clipboard');
-  const copied: string[] = [];
-  const own = (name: 'readText' | 'writeText', fn: (...a: never[]) => unknown) => Object.defineProperty(clipboard, name, { value: fn, configurable: true, writable: true });
   const text = typeof params.text === 'string' ? params.text : '';
-  own('writeText', (async (t: string) => { copied.push(t); }) as never);
-  own('readText', (async () => text) as never);
+  if (params.clipboard === 'system') return paneMenuItemSystem(leaf, item, label, text);
+  const copied: string[] = [];
+  useClipboard({ read: async () => text, write: async (t: string) => { copied.push(t); } });
   try {
     if (label === 'Copy') leaf.terminal.selectAll();
     item.click();
@@ -444,10 +466,65 @@ async function paneMenuItem(leaf: ViewLeaf, params: Params) {
     if (label === 'Select All') return { label, selected: leaf.terminal.hasSelection(), menu: !!paneMenu() };
     return { label, menu: !!paneMenu() };
   } finally {
-    delete (clipboard as unknown as Record<string, unknown>).writeText;
-    delete (clipboard as unknown as Record<string, unknown>).readText;
+    useClipboard(null);
     leaf.terminal.clearSelection();
   }
+}
+
+/** `paneMenuItem`'s Copy or Paste with the system's clipboard. */
+async function paneMenuItemSystem(leaf: ViewLeaf, item: HTMLElement, label: string, text: string) {
+  if (label !== 'Copy' && label !== 'Paste') throw new Error(`clipboard "system" is for Copy and Paste, not ${label}`);
+  if (!text) throw new Error('clipboard "system" needs a text');
+  const before = await readClipboard();
+  await invoke('clipboard_write_text', { text });
+  try {
+    const { value, webApi } = await watchingWebClipboard(async () => {
+      if (label === 'Copy') {
+        leaf.terminal.selectAll();
+        const selection = leaf.terminal.getSelection();
+        item.click();
+        const copied = await until(async () => { const now = await readClipboard(); return now !== null && now !== text ? now : null; }, 'Copy to reach the clipboard', 5000, 50).catch(() => null);
+        return { copied: copied?.length ?? 0, same: copied === selection };
+      }
+      item.click();
+      const pasted = await until(() => bufferText(leaf.terminal).includes(text), `${JSON.stringify(text)} in the pane`, 5000, 50).catch(() => false);
+      return { pasted };
+    });
+    return { label, ...value, webApi, menu: !!paneMenu() };
+  } finally {
+    leaf.terminal.clearSelection();
+    if (before !== null) await invoke('clipboard_write_text', { text: before });
+  }
+}
+
+/** How long a permission request may take to be answered: the engine's own answer comes at once. */
+const PERMISSION_WAIT_MS = 5000;
+
+/**
+ * Asks the engine, from this window's page, for permission `kind` (`notifications` or `geolocation`), as a page
+ * would: what came of it (`denied`, `granted`, `default`, `unsupported` where the engine has no such API, or `no
+ * answer` within PERMISSION_WAIT_MS, which a prompt waiting on the user would give). The app refuses every
+ * permission (src-tauri/src/engine.rs), so the engine shows no prompt.
+ */
+async function askPermission(params: Params) {
+  const kind = textOf(params, 'kind');
+  const late = new Promise<string>((done) => setTimeout(() => done('no answer'), PERMISSION_WAIT_MS));
+  let asked: Promise<string>;
+  if (kind === 'notifications') {
+    asked = typeof Notification === 'undefined' ? Promise.resolve('unsupported') : Notification.requestPermission().then(String, (e: unknown) => `error ${String(e)}`);
+  } else if (kind === 'geolocation') {
+    const geo = navigator.geolocation as Geolocation | undefined;
+    asked = !geo
+      ? Promise.resolve('unsupported')
+      : new Promise<string>((done) => geo.getCurrentPosition(
+        () => done('granted'),
+        (e) => done(e.code === e.PERMISSION_DENIED ? 'denied' : `error ${e.code}`),
+        { timeout: PERMISSION_WAIT_MS - 1000 },
+      ));
+  } else {
+    throw new Error(`no permission ${kind} to ask for`);
+  }
+  return { kind, outcome: await Promise.race([asked, late]) };
 }
 
 /** The audio item's state in pane `leaf`'s menu (opened by a Shift+right click, then closed): ticked or not. */
@@ -954,6 +1031,8 @@ export async function answer(tabs: Tabs, label: string, method: string, params: 
       return paneGear(leafOf(tabs, params));
     case 'pane.menuItem':
       return paneMenuItem(leafOf(tabs, params), params);
+    case 'ui.askPermission':
+      return askPermission(params);
     case 'pane.menuMuted':
       return paneMenuMuted(leafOf(tabs, params));
     case 'pane.edgeHandles':
