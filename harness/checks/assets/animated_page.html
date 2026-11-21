@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Background page: animated</title>
+<!-- The background-page check's hand steps (harness/checks/background-page.json): a page that keeps moving,
+     local and offline. A square turns (a CSS animation), a ball crosses a canvas (drawn each animation
+     frame), and a count goes up each animation frame: while the window is minimised they all stop, and go
+     on where they were when it is shown again. -->
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1d3557; color: #f1faee; font: 16px sans-serif; }
+  #square { position: absolute; left: 10%; top: 20%; width: 120px; height: 120px; background: #e63946; animation: turn 4s linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  canvas { position: absolute; left: 0; bottom: 0; width: 100%; height: 40%; }
+  #count { position: absolute; right: 24px; top: 24px; font-size: 28px; }
+</style>
+</head>
+<body>
+<div id="square"></div>
+<div id="count">frames: 0</div>
+<canvas id="c" width="800" height="200"></canvas>
+<script>
+  const c = document.getElementById('c');
+  const g = c.getContext('2d');
+  const count = document.getElementById('count').firstChild;
+  let frames = 0;
+  let x = 0;
+  const draw = () => {
+    frames++;
+    count.data = `frames: ${frames}`;
+    x = (x + 4) % c.width;
+    g.fillStyle = '#1d3557';
+    g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#a8dadc';
+    g.beginPath();
+    g.arc(x, c.height / 2, 30, 0, Math.PI * 2);
+    g.fill();
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+</script>
+</body>
+</html>
