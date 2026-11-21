@@ -360,7 +360,19 @@
             "pane": 1
           },
           "expect": "\"off\":\\[\\]"
-        },
+        }
+      ],
+      "verify": "The right pane's lines keep redrawing (the frame count goes up) and their colours are those of saturation 40.",
+      "shots": {
+        "windows": "all"
+      }
+    },
+    {
+      "id": "redraw-again",
+      "title": "It keeps following, round after round",
+      "text": "Two more rounds of the other window's slider while the program keeps redrawing: after each, its cells must follow. (A step of its own: a step's outcome is kept small.)",
+      "kind": "auto",
+      "run": [
         {
           "method": "ui.set",
           "params": {
