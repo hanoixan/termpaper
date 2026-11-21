@@ -25,6 +25,9 @@ import { setBackgroundPageShown, type Settings } from './settings';
  */
 export const BACKGROUND_SANDBOX = 'allow-scripts';
 
+/** How long after the page shows or goes its terminals are drawn once more (`redrawSoon`). */
+const REDRAW_AGAIN_MS = 250;
+
 /** The frame's id, by which the dev harness and the app suite find it. */
 export const BACKGROUND_FRAME_ID = 'tp-background-page';
 
@@ -68,8 +71,8 @@ export class BackgroundPage {
   /**
    * `area`: the panes' root, which the page lies under. `focusPane`: gives the keyboard to the window's
    * pane when the frame took it with nothing to give it back to. `redraw`: draws the panes' terminals again
-   * once the page shows or goes (WebKitGTK on perfbox kept showing a terminal's last drawing, in its old
-   * colour, over the page until the terminal drew again).
+   * once the page shows or goes (WebKitGTK on perfbox at times kept showing a terminal's last drawing, in its
+   * old colour, over the page until the terminal drew again).
    */
   constructor(
     private readonly area: HTMLElement,
@@ -125,7 +128,7 @@ export class BackgroundPage {
     frame.addEventListener('load', () => {
       if (this.frame !== frame) return;
       setBackgroundPageShown(true);
-      this.redraw();
+      this.redrawSoon();
       // Hidden as it loaded: the page pauses now.
       if (frame.style.display === 'none') this.showWhileVisible();
     });
@@ -142,7 +145,16 @@ export class BackgroundPage {
     this.frame.remove();
     this.frame = null;
     setBackgroundPageShown(false);
+    this.redrawSoon();
+  }
+
+  /**
+   * The terminals drawn again now, and once more a moment later: on perfbox WebKitGTK at times kept showing
+   * a canvas's drawing from before the change after the first, as WSLg does every drawing (late-frames.ts).
+   */
+  private redrawSoon(): void {
     this.redraw();
+    setTimeout(() => this.redraw(), REDRAW_AGAIN_MS);
   }
 
   /** The frame laid where `backgroundRect` says. */

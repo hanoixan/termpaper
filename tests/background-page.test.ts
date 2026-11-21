@@ -91,8 +91,10 @@ describe('the background page\'s frame', () => {
     expect(redrawn).not.toHaveBeenCalled();
     f.dispatchEvent(new Event('load'));
     expect(document.documentElement.classList.contains('tp-background-page')).toBe(true);
-    // The terminals draw again over it (their last drawing was over the opaque colour).
+    // The terminals draw again over it (their last drawing was over the opaque colour), and once more soon.
     expect(redrawn).toHaveBeenCalledOnce();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(redrawn).toHaveBeenCalledTimes(2);
     expect(pane.style.backgroundColor).toBe('rgba(30, 30, 46, 0)');
     expect(strip.style.backgroundColor).toBe('transparent');
     expect(root.style.backgroundColor).toBe('transparent');
