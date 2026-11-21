@@ -78,7 +78,10 @@ fn add(
                 on_data(data);
                 #[cfg(unix)]
                 let pgid = mm
-                    .with_session(&sid, |s| s.master.process_group_leader())
+                    .with_session(&sid, |s| {
+                        let shell = s.killer.pid();
+                        s.foreground().map(|g| (g, shell.is_some_and(|p| p as i32 == g)))
+                    })
                     .ok()
                     .flatten();
                 #[cfg(not(unix))]

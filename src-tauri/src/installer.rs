@@ -27,6 +27,9 @@
 //! `%LOCALAPPDATA%\<identifier>\update-quit`), never a shared one, and a record is taken only when the
 //! user owns its file.
 
+// Its steps are Windows' alone; the paths and records it shares with updates.rs are used everywhere.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -83,7 +86,10 @@ pub fn parse(args: &[OsString]) -> Option<Result<(Action, PathBuf), String>> {
 /// `path` as compared: its plain components, lower case, `\`-joined, with `.` and `..` resolved, a drive
 /// letter or UNC share first; the `\\?\` and `\\?\UNC\` forms are the same paths. None for a relative path.
 pub fn comparable(path: &Path) -> Option<String> {
-    // Forward slashes are separators on Windows; elsewhere (the tests' hosts) they are made so too.
+    if !cfg!(windows) {
+        return comparable_text(&path.to_string_lossy());
+    }
+    // Forward slashes are separators on Windows.
     let text = path.to_string_lossy().replace('/', "\\");
     let path = PathBuf::from(text);
     let mut root: Option<String> = None;
@@ -118,6 +124,48 @@ pub fn comparable(path: &Path) -> Option<String> {
         None => return None,
     };
     let mut out = root;
+    for part in parts {
+        out.push('\\');
+        out.push_str(&part);
+    }
+    Some(out)
+}
+
+/// `comparable` off Windows (the tests' hosts, where `\` separates nothing and a drive is no prefix): the
+/// same rules, read from the text.
+fn comparable_text(text: &str) -> Option<String> {
+    let text = text.replace('/', "\\");
+    let text = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        text
+    };
+    let (mut out, rest) = if let Some(unc) = text.strip_prefix(r"\\") {
+        let mut parts = unc.splitn(3, '\\');
+        let (server, share) = (parts.next()?, parts.next()?);
+        if server.is_empty() || share.is_empty() {
+            return None;
+        }
+        (
+            format!(r"\\{}\{}", server.to_lowercase(), share.to_lowercase()),
+            parts.next().unwrap_or("").to_string(),
+        )
+    } else {
+        let drive = text.get(..2).filter(|d| is_drive(d))?;
+        (drive.to_ascii_lowercase(), text[2..].to_string())
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for part in rest.split('\\') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part.to_lowercase()),
+        }
+    }
     for part in parts {
         out.push('\\');
         out.push_str(&part);
@@ -1083,6 +1131,19 @@ pub(crate) mod win {
 mod tests {
     use super::*;
 
+    /// Absolute folders in this host's own form (a Windows path is relative elsewhere).
+    const APPS: &str = if cfg!(windows) {
+        r"C:\Apps\Termpaper"
+    } else {
+        "/opt/Termpaper"
+    };
+    const A_DIR: &str = if cfg!(windows) { r"C:\A" } else { "/a" };
+    const SCRATCH: &str = if cfg!(windows) {
+        r"C:\scratch\p"
+    } else {
+        "/tmp/scratch/p"
+    };
+
     fn os(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
     }
@@ -1199,13 +1260,8 @@ mod tests {
         assert_eq!(parse(&os(&["termpaper"])), None);
         assert_eq!(parse(&os(&["termpaper", "--profile", "x"])), None);
         assert_eq!(
-            parse(&os(&[
-                "termpaper",
-                "--installer",
-                "close",
-                r"C:\Apps\Termpaper"
-            ])),
-            Some(Ok((Action::Close, PathBuf::from(r"C:\Apps\Termpaper"))))
+            parse(&os(&["termpaper", "--installer", "close", APPS])),
+            Some(Ok((Action::Close, PathBuf::from(APPS))))
         );
         for (word, action) in [
             ("list", Action::List),
@@ -1214,12 +1270,12 @@ mod tests {
             ("forget", Action::Forget),
         ] {
             assert_eq!(
-                parse(&os(&["t", "--installer", word, r"C:\A"])),
-                Some(Ok((action, PathBuf::from(r"C:\A"))))
+                parse(&os(&["t", "--installer", word, A_DIR])),
+                Some(Ok((action, PathBuf::from(A_DIR))))
             );
         }
         assert!(matches!(
-            parse(&os(&["t", "--installer", "stop", r"C:\A"])),
+            parse(&os(&["t", "--installer", "stop", A_DIR])),
             Some(Err(_))
         ));
         assert!(matches!(
@@ -1235,7 +1291,7 @@ mod tests {
             Some(Err(_))
         ));
         assert!(matches!(
-            parse(&os(&["t", "--installer", "close", r"C:\A", "more"])),
+            parse(&os(&["t", "--installer", "close", A_DIR, "more"])),
             Some(Err(_))
         ));
     }
@@ -1243,8 +1299,8 @@ mod tests {
     #[test]
     fn a_start_again_keeps_the_profile_and_the_focus_rule_and_nothing_else() {
         assert!(relaunch_args(None, false).is_empty());
-        let args = relaunch_args(Some(Path::new(r"C:\scratch\p")), true);
-        assert_eq!(args, ["--profile", r"C:\scratch\p", "--unfocused"]);
+        let args = relaunch_args(Some(Path::new(SCRATCH)), true);
+        assert_eq!(args, ["--profile", SCRATCH, "--unfocused"]);
         assert_eq!(checked_args(&args), Some(args.clone()));
         let bad = |a: &[&str]| checked_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(bad(&["--shell", "cmd.exe"]), None);

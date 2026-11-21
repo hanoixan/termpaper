@@ -107,6 +107,7 @@ export const APP_COMMANDS = [
   'update_status',
   'update_check',
   'update_install',
+  'update_restart',
 ] as const;
 export type AppCommand = (typeof APP_COMMANDS)[number];
 

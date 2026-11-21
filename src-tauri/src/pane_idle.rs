@@ -199,6 +199,23 @@ pub fn children(_pid: u32) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// A pane whose terminal's foreground group is not known (the Flatpak's host shell before its
+    /// watcher has seen it, or a group the sandbox cannot read): judged by its programs and its prompt.
+    #[test]
+    fn a_pane_of_unknown_foreground_is_judged_by_its_programs_and_its_prompt() {
+        let seen = |at_prompt: bool, children: &[&str]| Seen {
+            at_prompt,
+            children: children.iter().map(|c| c.to_string()).collect(),
+            foreground_not_the_shell: false,
+        };
+        assert_eq!(busy_because(&seen(true, &[])), None);
+        assert_eq!(
+            busy_because(&seen(true, &["vim"])).as_deref(),
+            Some("vim running")
+        );
+        assert!(busy_because(&seen(false, &[])).is_some());
+    }
+
     #[cfg(windows)]
     const PROMPT: &[u8] = b"\x1b]9;9;C:\\x\x1b\\PS C:\\x> ";
     #[cfg(not(windows))]
