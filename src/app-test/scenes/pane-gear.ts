@@ -36,20 +36,20 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
   const prevented: boolean[] = [];
   const record = (e: Event) => prevented.push(e.defaultPrevented);
   window.addEventListener('contextmenu', record);
-  /** The program's reports read since `from` (an offset in the pane's text). */
-  const reads = async (from: number) => [...(await w.text(0)).slice(from).matchAll(READ)].map((m) => `${m[1]} ${m[2]}`);
+  /** The program's reports read after the first `from` it printed. */
+  const reads = async (from: number) => [...(await w.text(0)).matchAll(READ)].map((m) => `${m[1]} ${m[2]}`).slice(from);
   try {
     await w.prompt(0);
     await c.step('a program reading the mouse reads one press and one release of a right click, and no menu shows', async () => {
       await w.run(0, `python "${examples()}\\..\\harness\\checks\\assets\\mouse_reader.py"`);
       await w.waitForBuffer(0, /^mouse-reader ready$/m, 20000);
-      const from = (await w.text(0)).length;
+      const from = (await reads(0)).length;
       sent.length = 0;
       prevented.length = 0;
       await w.input.click(middle(), { button: 'right' });
       await until(async () => (await reads(from)).includes('release 2') || null, 'the program to read the right button\'s release', 5000, 20)
         .catch(async (e: unknown) => {
-          const tail = (await w.text(0)).slice(from).trim().split('\n').slice(-6).join(' | ');
+          const tail = (await w.text(0)).trim().split('\n').slice(-6).join(' | ');
           throw new Error(`${e instanceof Error ? e.message : String(e)}; xterm sent ${JSON.stringify(sent)}; the program printed ${JSON.stringify(tail)}`);
         });
       // Nothing more is to come: a settle, then what came is counted.
@@ -63,7 +63,7 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
       c.ok(prevented.length === 1 && prevented.every(Boolean), `the engine's menu was not kept off (${JSON.stringify(prevented)})`);
     });
     await c.step('Shift+right click over it is xterm\'s own: no report, no menu', async () => {
-      const from = (await w.text(0)).length;
+      const from = (await reads(0)).length;
       sent.length = 0;
       await w.input.click(middle(), { button: 'right', modifiers: 8 });
       await sleep(SETTLE.menu);
