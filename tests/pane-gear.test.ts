@@ -192,14 +192,20 @@ describe('the pane menu', () => {
     expect(config.openIn).toBeNull();
   });
 
-  it('Shift+Alt+M opens the menu with the keyboard in it: the arrows move, Enter chooses, Escape gives the keyboard back', async () => {
+  it('Shift+Alt+M opens the menu taking the keys: the arrows move, Enter chooses, Escape closes, no key reaches the program', async () => {
     const leaf = leaves[0];
     const textarea = leaf.container.querySelector('textarea')!;
     textarea.focus();
     const key = (k: string, o: KeyboardEventInit = {}) => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
     key('M', { code: 'KeyM', altKey: true, shiftKey: true });
     expect(shown()).toBe(true);
-    expect(menu()!.contains(document.activeElement)).toBe(true);
+    // The focus stays in the terminal (no focus report to the program), but its keys are the menu's.
+    expect(document.activeElement).toBe(textarea);
+    const typed = vi.fn();
+    textarea.addEventListener('keydown', typed);
+    key('x');
+    expect(typed).not.toHaveBeenCalled();
+    textarea.removeEventListener('keydown', typed);
     const focused = () => menu()!.querySelector('.split-menu-item-focused')?.textContent;
     expect(focused()).toBe('Copy');
     key('ArrowDown');

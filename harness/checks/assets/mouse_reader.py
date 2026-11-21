@@ -2,7 +2,7 @@
 (?1006h), reads its input raw, and prints each mouse report it reads, one a line:
 
     mouse press 2 at 10,5      (button 0 left, 1 middle, 2 right)
-    mouse release 2 at 10,5
+    mouse release 2 at 10,5 shift   (with the modifiers held, as the report has them)
 
 and any other input as `read <bytes>`. q, or 120 s, ends it: the reports are turned off again, and it says how
 many it read: `mouse-reader done: right presses 1, right releases 1, other reports 0`.
@@ -88,8 +88,11 @@ try:
             if m and m.start() == 0:
                 code, x, y, kind = int(m.group(1)), m.group(2).decode(), m.group(3).decode(), m.group(4)
                 what = "press" if kind == b"M" else "release"
-                counts[what if code == 2 else "other"] += 1
-                say(f"mouse {what} {code} at {x},{y}")
+                # SGR's code: the button in its low bits and 64 and up, Shift 4, Alt 8, Ctrl 16, motion 32.
+                button = code & ~(4 | 8 | 16)
+                held = [name for bit, name in ((4, "shift"), (8, "alt"), (16, "ctrl")) if code & bit]
+                counts[what if button == 2 else "other"] += 1
+                say(" ".join([f"mouse {what} {button} at {x},{y}", *held]))
                 pending = pending[m.end():]
             elif PARTIAL.match(pending):
                 break  # a report still arriving

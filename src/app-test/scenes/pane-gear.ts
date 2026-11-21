@@ -27,7 +27,7 @@ import { getWindowAudio } from '../../audio/window-audio';
 import type { ViewLeaf } from '../../split-view';
 
 /** Each mouse report the reader prints: press or release, its button. */
-const READ = /^mouse (press|release) (\d+) at \d+,\d+$/gm;
+const READ = /^mouse (press|release) (\d+) at \d+,\d+(?: \w+)*$/gm;
 /** A right button's press and release as xterm sends them (SGR). */
 const SGR_RIGHT = /\x1b\[<2;\d+;\d+([Mm])/g;
 
@@ -139,6 +139,9 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
       const menu = await until(() => paneMenu(), 'the pane menu at the menu key', 3000, 20);
       c.ok(centred(menu.getBoundingClientRect(), leaf.container.getBoundingClientRect()), 'the menu key\'s menu is not centred in the pane');
       c.ok(sent.length === 0, `the menu key sent ${JSON.stringify(sent)}`);
+      // Its keys are the menu's: a letter typed reaches no program.
+      await w.input.key('x');
+      c.ok(sent.length === 0, `a key typed with the menu open was sent: ${JSON.stringify(sent)}`);
       await w.input.key('Escape');
       await until(() => !paneMenuShown() || null, 'the menu to close at Escape', 3000, 20);
     });

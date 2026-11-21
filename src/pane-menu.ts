@@ -5,9 +5,10 @@
  * another right click or Escape anywhere hides it; the document is listened to
  * only while it shows. A plain right click in a pane never opens it: that is
  * the terminal's (its program's, when it reads the mouse). Opened from the
- * keyboard, it takes the keyboard: Up, Down, Home and End move along its
- * items, Enter or Space chooses one, Escape closes it, and what had the
- * keyboard gets it back.
+ * keyboard, it takes the keys while it shows: Up, Down, Home and End move
+ * along its items, Enter or Space chooses one, Escape closes it, and no other
+ * key reaches the program. The focus stays where it was (the terminal), so a
+ * program that asked for focus reports hears no change.
  */
 
 /** The menu keeps this far inside the window. */
@@ -16,8 +17,8 @@ const MENU_MARGIN_PX = 4;
 let menuEl: HTMLElement | null = null;
 /** While the menu shows: what hides it. */
 let dismissal: AbortController | null = null;
-/** While the menu has the keyboard: what had it before, which gets it back. */
-let returnTo: HTMLElement | null = null;
+/** Whether the menu takes the keys (opened from the keyboard). */
+let takesKeys = false;
 /** The item the keyboard is on. */
 const FOCUSED = 'split-menu-item-focused';
 
@@ -30,13 +31,10 @@ function menuElement(): HTMLElement {
 }
 
 export function hidePaneMenu(): void {
-  const hadKeyboard = !!menuEl && menuEl.contains(document.activeElement);
   if (menuEl) menuEl.style.display = 'none';
   dismissal?.abort();
   dismissal = null;
-  const back = returnTo;
-  returnTo = null;
-  if (hadKeyboard) back?.focus();
+  takesKeys = false;
 }
 
 /** The items the keyboard moves along: the ones that can be chosen. */
@@ -44,8 +42,8 @@ function choosable(menu: HTMLElement): HTMLElement[] {
   return [...menu.querySelectorAll<HTMLElement>('.split-menu-item')].filter((i) => i.getAttribute('aria-disabled') !== 'true');
 }
 
-/** A key while the menu has the keyboard: whether it was the menu's. */
-function menuKey(menu: HTMLElement, e: KeyboardEvent): boolean {
+/** A key while the menu takes the keys. */
+function menuKey(menu: HTMLElement, e: KeyboardEvent): void {
   const items = choosable(menu);
   const at = items.findIndex((i) => i.classList.contains(FOCUSED));
   const go = (i: number) => {
@@ -53,16 +51,15 @@ function menuKey(menu: HTMLElement, e: KeyboardEvent): boolean {
     items[i]?.scrollIntoView?.({ block: 'nearest' });
   };
   switch (e.key) {
-    case 'ArrowDown': go((at + 1) % items.length); return true;
-    case 'ArrowUp': go((at - 1 + items.length) % items.length); return true;
-    case 'Home': go(0); return true;
-    case 'End': go(items.length - 1); return true;
+    case 'ArrowDown': go((at + 1) % items.length); break;
+    case 'ArrowUp': go((at - 1 + items.length) % items.length); break;
+    case 'Home': go(0); break;
+    case 'End': go(items.length - 1); break;
     case 'Enter':
     case ' ':
       items[at]?.click();
-      return true;
-    case 'Tab': return true;
-    default: return false;
+      break;
+    default:
   }
 }
 
@@ -81,9 +78,11 @@ function hideOnInput(): void {
       hidePaneMenu();
       return;
     }
-    if (menuEl && menuEl.contains(document.activeElement) && menuKey(menuEl, e)) {
+    // Opened from the keyboard: every key is the menu's while it shows (none reaches the program).
+    if (takesKeys && menuEl) {
       e.preventDefault();
       e.stopPropagation();
+      menuKey(menuEl, e);
     }
   }, { signal, capture: true });
 }
@@ -115,8 +114,8 @@ export function placeMenu(place: MenuPlace, size: Size, view: Size): { x: number
 }
 
 /**
- * Shows the menu, with the items `fill` adds, at `place`, kept inside the window; with the keyboard in it,
- * on its first item, when `keyboard` (opened by a key). Its top left.
+ * Shows the menu, with the items `fill` adds, at `place`, kept inside the window; taking the keys, on its
+ * first item, when `keyboard` (opened by a key). Its top left.
  */
 export function showPaneMenu(place: MenuPlace, fill: (menu: PaneMenu) => void, keyboard = false): { x: number; y: number } {
   hidePaneMenu();
@@ -156,10 +155,8 @@ export function showPaneMenu(place: MenuPlace, fill: (menu: PaneMenu) => void, k
   menu.setAttribute('role', 'menu');
   hideOnInput();
   if (keyboard) {
-    returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    menu.tabIndex = -1;
+    takesKeys = true;
     choosable(menu)[0]?.classList.add(FOCUSED);
-    menu.focus();
   }
   return at;
 }

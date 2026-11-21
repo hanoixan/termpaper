@@ -33,4 +33,3 @@
 }
 /* The item the keyboard is on (a menu opened by a key), as a hovered one. */
 .split-menu-item-focused { background: var(--tp-surface0); }
-.split-context-menu:focus { outline: none; }
