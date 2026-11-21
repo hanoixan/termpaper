@@ -702,7 +702,7 @@ SOH 1338;ia;k=<short id>;n=<seq>;c=<y|n|t> BEL                                  
 ```
 
 - **`ie`** is the event. `n` numbers the scope's events, 1 for the first after the scope opens, one more for each, across all its pages. `t` is its kind. The payload is a JSON object:
-  - keys: `key` and `code` (as the browser names them), `typed` (exactly what the terminal would have written to the PTY for the key, in its current modes: `"\u001b[A"` for Up, `"\u001bOA"` in application cursor mode), `alt`, `ctrl`, `shift`, `meta`, `repeat`;
+  - keys: `key` and `code` (as the browser names them), `typed` (exactly what the terminal would have written to the PTY for the key, in its current modes: `"\u001b[A"` for Up, `"\u001bOA"` in application cursor mode, `"\u001b[13;5u"` for Ctrl+Enter under the kitty keyboard protocol; under win32-input-mode, which only ConPTY asks for and reads, the key's bytes without it, which is what the program reads of the key), `alt`, `ctrl`, `shift`, `meta`, `repeat`;
   - pointer moves and buttons: `type` (`move`, `enter`, `leave`; `down`, `up`, `cancel`), `x`, `y`, `button`, `buttons`, `pointerType`, the modifiers, and `t`;
   - the wheel: `x`, `y`, `dx`, `dy`, `mode` (0 pixels, 1 lines, 2 pages), the modifiers, and `t`.
   - `x` and `y` are CSS pixels from line feed content's top-left corner, or canvas pixels (9.11), fractions allowed. `t` is the canvas texture under the pointer (`null` in line feed content, and for a captured pointer off the texture).

@@ -12,6 +12,9 @@ import type { LineFeedHandler } from './protocol/handlers/line-feed';
 import type { CanvasMode } from './canvas/attach';
 import { SelectionCursor } from './selection-cursor';
 import { ON_WINDOWS } from './collapse';
+import { KeyModes, type KeyModesState } from './keys/modes';
+import { ON_MAC, PaneKeys } from './keys/pane-keys';
+import type { TypedExtra, TypedTicket } from './protocol/page-input';
 import { computeTerminalTheme, getSettings, applyPaneBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { normalizeSizes, spawnCwd } from './layout';
@@ -104,6 +107,10 @@ export interface ViewLeaf extends PaneMeta {
   cwd: string | null;
   /** Serializes the buffer, with colours, for the session file. */
   serializer: SerializeAddon;
+  /** The keyboard modes its program asked for (win32-input-mode, kitty, modifyOtherKeys: keys/modes.ts). */
+  keyModes: KeyModes;
+  /** Its keys, encoded in those modes (keys/pane-keys.ts). */
+  keys: PaneKeys;
   /** True when output arrived since the scrollback was last saved. */
   outputSinceSnapshot: boolean;
   /** The last command sent from the shell's prompt, saved with the pane (last-command.ts). */
@@ -161,11 +168,23 @@ export interface LeafOptions {
   carriedSize?: { cols: number; rows: number };
   /** The torn-off pane's output that waited for its consent bar's answer (Base64): handled after its buffer. */
   carriedHeld?: string;
+  /** The torn-off pane's keyboard modes, which its program (and ConPTY) asked for in its old window. */
+  carriedKeys?: KeyModesState;
   /** A pane torn off after its process exited: it has no session; `notice` shows if its buffer did not come. */
   exited?: { code: number | null; notice: string };
   /** The pane's shell failed to start: a placeholder saying so, where Enter starts the default shell. */
   failed?: SpawnFailure;
 }
+
+/** A key keys/pane-keys.ts is sending, while the terminal it was typed in hands its bytes on. */
+interface EncodedKey {
+  key: KeyboardEvent | null;
+  extra: TypedExtra;
+  ticket: TypedTicket | null;
+}
+
+/** What a key's bytes are when its terminal hands nothing on (disableStdin): not written. */
+const NOT_TYPED: TypedTicket = Object.freeze({ settled: true, write: false });
 
 /**
  * What a new leaf writes before anything else, and whether it then starts its
@@ -410,6 +429,15 @@ export class SplitViewTree {
     // events come later). Called before, one does nothing, as `otherwise`.
     let made = false;
     const withLeaf = <T>(fn: (leaf: ViewLeaf) => T, otherwise: T): T => (made ? fn(leaf) : otherwise);
+    // The pane's keys as its program asked for them, once its input is wired (below), and the one being sent.
+    let paneKeys: PaneKeys | null = null;
+    let encoded: EncodedKey | null = null;
+    /** Input typed in one of the pane's terminals: offered to its key page, and to the PTY (RFC 7.4). */
+    const typedInput = (data: string, key: KeyboardEvent | null): void => {
+      const sent = encoded;
+      if (sent) sent.ticket = services.pageInput.typed(data, sent.key ? keyInfo(sent.key) : null, sent.extra);
+      else services.pageInput.typed(data, key ? keyInfo(key) : null);
+    };
     const { terminal, renderer, fit, holdFit } = createTerminal(
       segmentManager.getActiveContainer(),
       (e) => withLeaf((leaf) => this.handleKeyAccelerator(e, leaf), false),
@@ -418,6 +446,7 @@ export class SplitViewTree {
       hasBackgroundImage,
       getSettings().terminalPadding,
       { family: getSettings().fontFamily, size: paneFontSize(getSettings().fontSize, 0).size },
+      (e, via) => paneKeys?.handle(e, via) ?? false,
     );
     segmentManager.init(terminal);
     const scrollBar = new PaneScrollBar(terminal, scrollBarLook(getSettings()));
@@ -448,6 +477,34 @@ export class SplitViewTree {
     const { protocol, resizer } = services;
     renderer.setTextureProvider(services.canvas.provider);
 
+    // The keyboard modes its program asks for, read from its output before anything is written to the terminal:
+    // win32-input-mode from ConPTY on Windows, the kitty protocol and modifyOtherKeys elsewhere. A kitty query's
+    // answer goes as xterm's own answers go.
+    const keyModes = new KeyModes(terminal, { win32: ON_WINDOWS, kitty: !ON_WINDOWS, reply: (data) => { services.pageInput.typed(data, null); } });
+    if (opts.carriedKeys) keyModes.restore(opts.carriedKeys);
+    paneKeys = new PaneKeys({
+      modes: () => keyModes,
+      // Through the terminal the key was typed in, whose onData (below, and the mini split's input) hands the
+      // bytes to the pane's input with these.
+      typed: (data, key, extra, via) => {
+        const sent: EncodedKey = { key, extra, ticket: null };
+        encoded = sent;
+        try {
+          via(data, !!key);
+        } finally {
+          encoded = null;
+        }
+        return sent.ticket ?? NOT_TYPED;
+      },
+      applicationCursor: () => terminal.modes.applicationCursorKeysMode,
+      isMac: ON_MAC,
+      macOptionIsMeta: () => !!terminal.options.macOptionIsMeta,
+    });
+    const keys = paneKeys;
+    input.escapeKey = () => keys.escape();
+    // The pane lost the keyboard: the releases of keys pressed here will land elsewhere.
+    terminal.textarea?.addEventListener('blur', () => keys.releaseAll());
+
     // Its shell's last-command reports carry the session's token (pty.rs HISTORY_TOKEN), asked once.
     const historyToken = invoke<string | null>('session_history_token', { sessionId }).catch(() => null);
     const lastCommand = new LastCommand(terminal, opts.lastCommand ?? null, historyToken);
@@ -461,6 +518,8 @@ export class SplitViewTree {
     });
     const promptMarks = terminal.parser.registerOscHandler(133, (data) => {
       startInput.mark(data.charAt(0));
+      // A prompt: the shell has the keyboard, whatever a program before it left on (keys/modes.ts).
+      if (data.charAt(0) === 'A') keyModes.shellHasKeyboard();
       return false;
     });
 
@@ -480,7 +539,7 @@ export class SplitViewTree {
         if (isEnter(data)) withLeaf((leaf) => { this.startDefaultShell(leaf).catch(warnWith('split', 'Could not start a shell:')); }, undefined);
         return;
       }
-      services.pageInput.typed(data, typed && typed.key === data ? keyInfo(typed.event) : null);
+      typedInput(data, typed && typed.key === data ? typed.event : null);
     });
 
     terminal.onResize(() => {
@@ -502,7 +561,11 @@ export class SplitViewTree {
       deliberateHold: () => protocol.awaitingAnswer(),
       // Answered by Rust as the session starts (conpty_hello.rs): a restored pane's is not at the top.
       cursor: () => ({ row: terminal.buffer.active.cursorY + 1, col: terminal.buffer.active.cursorX + 1 }),
-      foreground: (pgid) => protocol.foregroundChanged(pgid),
+      foreground: (pgid, shell) => {
+        protocol.foregroundChanged(pgid);
+        // Once xterm has parsed the output before it (the program's last words).
+        terminal.write('', () => keyModes.foreground(shell));
+      },
       held: () => withLeaf((leaf) => this.callbacks.onLeafHeld(leaf), undefined),
       exit: (code) => withLeaf((leaf) => this.callbacks.onLeafExit(leaf, code), undefined),
     }, () => {
@@ -513,8 +576,10 @@ export class SplitViewTree {
     const selectionCursor = new SelectionCursor(terminal, container);
     const miniSplit = new MiniSplit(terminal, container, serializer, {
       // Typed in the strip while the pane is scrolled back: the same input as the pane's own (RFC 7.4).
-      input: (data, key) => services.pageInput.typed(data, key ? keyInfo(key) : null),
+      input: (data, key) => typedInput(data, key ?? null),
       onKey: (e) => withLeaf((leaf) => this.handleMiniSplitKey(e, leaf), false),
+      encodeKey: (e, via) => paneKeys?.handle(e, via) ?? false,
+      keysLeft: () => paneKeys?.releaseAll(),
       onFocus: () => {
         this._focusedIframeId = null;
         withLeaf((leaf) => { this._focusedLeaf = leaf; }, undefined);
@@ -547,6 +612,8 @@ export class SplitViewTree {
       startCwd: opts.startCwd ?? null,
       initialCommand: opts.command ?? null,
       serializer,
+      keyModes,
+      keys,
       outputSinceSnapshot: false,
       lastCommand,
       ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
@@ -575,6 +642,7 @@ export class SplitViewTree {
       ...titleHandlers,
       startInput,
       promptMarks,
+      keyModes,
       lastCommand,
       protocol,
       services.dprWatch,
@@ -1086,6 +1154,8 @@ export class SplitViewTree {
     if (event.type === 'keydown' && event.altKey && event.key === '`'
         && !event.ctrlKey && !event.shiftKey) {
       if (!leaf.selectionCursor.active) {
+        // Selection mode takes the keys from here on, their releases too: the program hears them let go now.
+        leaf.keys.releaseAll();
         leaf.selectionCursor.enter();
         return true;
       }

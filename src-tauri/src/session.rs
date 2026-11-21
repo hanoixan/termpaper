@@ -10,8 +10,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 pub enum Out {
     /// Output, echo stripped.
     Data(Vec<u8>),
-    /// A new foreground process group (POSIX), sent before the output read with it (RFC 6.6).
-    Foreground(i32),
+    /// A new foreground process group (POSIX), sent before the output read with it (RFC 6.6), and whether it
+    /// is the pane's own process's (the shell's: its group leader is the child Termpaper started).
+    Foreground(i32, bool),
     /// The child exited, with its code (None if it could not be read); last.
     Exit(Option<u32>),
     /// To the window releasing the session: what came before this is all it
@@ -1903,7 +1904,7 @@ mod hold_tests {
         let (owner, got) = collect("w1");
         owner.hold();
         owner.send(data(b"$ "));
-        owner.send(Out::Foreground(42));
+        owner.send(Out::Foreground(42, false));
         owner.send(data(b"\x1b]1338;sc\x07"));
         assert!(
             outs(&got).is_empty(),
@@ -1913,7 +1914,7 @@ mod hold_tests {
         owner.flush();
         assert_eq!(
             outs(&got),
-            vec![data(b"$ "), Out::Foreground(42), data(b"\x1b]1338;sc\x07")]
+            vec![data(b"$ "), Out::Foreground(42, false), data(b"\x1b]1338;sc\x07")]
         );
     }
 
@@ -2087,8 +2088,8 @@ mod flow_tests {
         assert_eq!(json(Out::Exit(Some(3))), serde_json::json!({ "exit": 3 }));
         assert_eq!(json(Out::Exit(None)), serde_json::json!({ "exit": null }));
         assert_eq!(
-            json(Out::Foreground(7)),
-            serde_json::json!({ "foreground": 7 })
+            json(Out::Foreground(7, true)),
+            serde_json::json!({ "foreground": 7, "shell": true })
         );
     }
 }

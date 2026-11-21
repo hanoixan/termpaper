@@ -143,7 +143,7 @@ SOH 1338;ie;k=<short id>;i=<content>|v=<canvas>;n=<seq>;t=<k|m|b|w>:<base64 JSON
 
 | Kind | JSON |
 |---|---|
-| `k` | `{"key", "code", "typed", "alt", "ctrl", "shift", "meta", "repeat"}`. `key` and `code` as the browser names them (`"a"`, `"ArrowUp"`; `"KeyA"`). `typed` is exactly what the terminal would have written to the PTY for this key (`"\u001b[A"` for Up, `"\u001bOA"` in application cursor mode) |
+| `k` | `{"key", "code", "typed", "alt", "ctrl", "shift", "meta", "repeat"}`. `key` and `code` as the browser names them (`"a"`, `"ArrowUp"`; `"KeyA"`). `typed` is exactly what the terminal would have written to the PTY for this key (`"\u001b[A"` for Up, `"\u001bOA"` in application cursor mode, `"\u001b[13;5u"` for Ctrl+Enter under the kitty keyboard protocol); under win32-input-mode, which only ConPTY asks for and reads, the key's bytes without it, which is what the program reads of the key (`src/keys/`) |
 | `m` | `{"type": "move"\|"enter"\|"leave", "x", "y", "buttons", "alt", "ctrl", "shift", "meta", "pointerType", "t"}` |
 | `b` | `{"type": "down"\|"up"\|"cancel", "x", "y", "button", "buttons", modifiers, "pointerType", "t"}` |
 | `w` | `{"x", "y", "dx", "dy", "mode", modifiers, "t"}`. `mode` 0 pixels, 1 lines, 2 pages, as the browser's `deltaMode` |

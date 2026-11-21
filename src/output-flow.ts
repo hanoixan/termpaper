@@ -34,15 +34,15 @@ export const ACK_DELAY_MS = 16;
 export const HIDDEN_ACK_LIMIT = 8 * 1024 * 1024;
 
 /** What a session's channel carries (Rust `pty::channel_message`). */
-type SessionMessage = ArrayBuffer | Uint8Array | { foreground: number } | { held: true } | { exit: number | null };
+type SessionMessage = ArrayBuffer | Uint8Array | { foreground: number; shell?: boolean } | { held: true } | { exit: number | null };
 
 /** Where a pane's session messages go. */
 export interface OutputSink {
   output(data: Uint8Array): void;
   /** Runs `fn` once the terminal has parsed all the output given so far. */
   whenParsed(fn: () => void): void;
-  /** A new foreground process group (POSIX). */
-  foreground(pgid: number): void;
+  /** A new foreground process group (POSIX), and whether it is the pane's own process's (the shell's). */
+  foreground(pgid: number, shell: boolean): void;
   /** The session was released to another window: no more output comes here. */
   held(): void;
   /** The session's process exited, with its code (null if unknown); nothing follows. */
@@ -197,7 +197,7 @@ export function receive(message: SessionMessage, sink: OutputSink, acks: OutputA
       sink.whenParsed(() => acks.parsed(n));
     }
   } else if ('foreground' in message) {
-    sink.foreground(message.foreground);
+    sink.foreground(message.foreground, message.shell === true);
   } else if ('held' in message) {
     acks.flush();
     sink.held();

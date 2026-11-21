@@ -533,3 +533,72 @@ describe('PageInput: the signal keys with sk=0 (final review F1: the C client\'s
     expect(t.typed[t.typed.length - 1]).toBe('\x03');
   });
 });
+
+describe('PageInput: keys in a keyboard mode (keys/pane-keys.ts)', () => {
+  const WIN32_CTRL_ENTER = '\x1b[13;28;10;1;8;1_';
+  const WIN32_CTRL_ENTER_UP = '\x1b[13;28;10;0;8;1_';
+
+  it('writes a release only after its press, and only if the press was written', () => {
+    const t = setup();
+    const p = page(scopeOf('3'), FIRST);
+    p.set({ key: true });
+    t.input.add(p);
+    const press = t.input.typed(WIN32_CTRL_ENTER, { ...KEY, key: 'Enter', code: 'Enter', ctrl: true });
+    t.input.typed(WIN32_CTRL_ENTER_UP, null, { follows: press });
+    expect(t.typed).toEqual([]); // the release waits behind its press
+    t.input.answer(p, { n: 1, claimed: false });
+    expect(t.typed).toEqual([WIN32_CTRL_ENTER, WIN32_CTRL_ENTER_UP]);
+    const kept = t.input.typed(WIN32_CTRL_ENTER, { ...KEY, key: 'Enter', code: 'Enter', ctrl: true });
+    t.input.typed(WIN32_CTRL_ENTER_UP, null, { follows: kept });
+    t.input.answer(p, { n: 2, claimed: true });
+    expect(t.typed).toEqual([WIN32_CTRL_ENTER, WIN32_CTRL_ENTER_UP]); // the page kept it: no release either
+  });
+
+  it("tells a routed page's program the key's legacy bytes, which its library types as ConPTY would give them", () => {
+    const t = setup();
+    const scope = scopeOf('3');
+    const p = page(scope, ROUTED, 0);
+    p.set({ key: true });
+    t.input.add(p);
+    t.input.typed('\x1b[65;30;97;1;0;1_', KEY, { typed: 'a' });
+    expect(t.wire()[0]).toContain('"typed":"a"');
+  });
+
+  it('keeps Ctrl+C from a page whose program leaves the signal keys to the tty (sk=0), however the mode types it', () => {
+    const t = setup();
+    const p = page(scopeOf('3'), parseInputConfig(keys('c;sk=0'), true));
+    p.set({ key: true });
+    t.input.add(p);
+    t.input.typed('\x1b[67;46;3;1;8;1_', { ...KEY, key: 'c', code: 'KeyC', ctrl: true });
+    t.input.typed('\x1b[99;5u', { ...KEY, key: 'c', code: 'KeyC', ctrl: true });
+    expect(p.posted).toEqual([]);
+    expect(t.typed).toEqual(['\x1b[67;46;3;1;8;1_', '\x1b[99;5u']);
+  });
+});
+
+describe('PageInput: bytes that type nothing hold back no routed key', () => {
+  it("starts a routed key at once behind a release or a modifier's record (win32-input-mode), as behind nothing", () => {
+    const t = setup();
+    const scope = scopeOf('3');
+    const p = page(scope, ROUTED, 0);
+    p.set({ key: true });
+    t.input.add(p);
+    const a = t.input.typed('\x1b[65;30;97;1;0;1_', KEY, { typed: 'a' });
+    t.input.typed('\x1b[65;30;97;0;0;1_', null, { follows: a, textless: true });
+    t.input.typed('\x1b[16;42;0;1;16;1_', null, { textless: true });
+    t.input.typed('\x1b[66;48;66;1;16;1_', { ...KEY, key: 'B', code: 'KeyB', shift: true }, { typed: () => 'B' });
+    // Both keys went to the program to route, the second without waiting for the first's answer.
+    expect(t.wire().map((w) => w.split(':')[0])).toEqual(['ie;k=3;i=0;n=1;t=k', 'ie;k=3;i=0;n=2;t=k']);
+  });
+
+  it("offers Ctrl+C on a layout whose letters are not Latin as Ctrl+C (sk=0 keeps it for the tty), and Ctrl+Z on AZERTY's Z", () => {
+    const t = setup();
+    const p = page(scopeOf('3'), parseInputConfig(keys('c;sk=0'), true));
+    p.set({ key: true });
+    t.input.add(p);
+    t.input.typed('\x1b[1089;5u', { ...KEY, key: 'с', code: 'KeyC', ctrl: true });
+    t.input.typed('\x1a', { ...KEY, key: 'z', code: 'KeyW', ctrl: true });
+    expect(p.posted).toEqual([]);
+    expect(t.typed).toEqual(['\x1b[1089;5u', '\x1a']);
+  });
+});
