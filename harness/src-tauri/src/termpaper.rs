@@ -37,50 +37,9 @@ pub struct Launch {
     pub disclaim: bool,
     /// More of Termpaper's environment (a check list's `env`).
     pub env: Vec<(String, String)>,
-}
-
-/// What an agent's shell adds to the environment, which Termpaper and the programs in its panes would
-/// otherwise inherit from a harness started there: `NO_COLOR` (Claude Code's PowerShell tool sets it,
-/// and every program honouring it, Claude Code among them, then draws without colour), and the Claude
-/// Code session's own markers (a child session's, a messaging socket and its token).
-const AGENT_VARIABLES: [&str; 15] = [
-    "NO_COLOR",
-    "CLAUDECODE",
-    "AI_AGENT",
-    "CLAUDE_PID",
-    "CLAUDE_JOB_DIR",
-    "CLAUDE_EFFORT",
-    "CLAUDE_CODE_CHILD_SESSION",
-    "CLAUDE_CODE_SESSION_ID",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_MESSAGING_SOCKET",
-    "CLAUDE_CODE_MESSAGING_TOKEN",
-    "CLAUDE_CODE_BRIDGE_SESSION_ID",
-    "CLAUDE_CODE_EXECPATH",
-    "CLAUDE_CODE_SESSION_ATTENDED",
-    "CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT",
-];
-
-/// The variables of `environment` that an agent's shell added (AGENT_VARIABLES), when the harness was
-/// started from one (`CLAUDECODE` set); none otherwise, so a user's own `NO_COLOR` is kept.
-pub fn agent_variables<'a>(environment: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let names: Vec<&str> = environment.into_iter().collect();
-    if !names.contains(&"CLAUDECODE") {
-        return Vec::new();
-    }
-    AGENT_VARIABLES
-        .iter()
-        .filter(|name| names.contains(name))
-        .map(|name| name.to_string())
-        .collect()
-}
-
-/// This process's agent variables (`agent_variables`).
-fn own_agent_variables() -> Vec<String> {
-    let names: Vec<String> = std::env::vars_os()
-        .map(|(k, _)| k.to_string_lossy().into_owned())
-        .collect();
-    agent_variables(names.iter().map(String::as_str))
+    /// What an agent's shell added to the harness's environment, left out of Termpaper's
+    /// (`agent_env::own`): names only, logged at each start.
+    pub remove_env: Vec<String>,
 }
 
 impl Launch {
@@ -88,8 +47,8 @@ impl Launch {
     pub fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         // Termpaper starts as from the user's desktop, not from an agent's shell: what the agent's shell
-        // added goes (a check list's `env`, below, may set any of it again).
-        for name in own_agent_variables() {
+        // added goes (agent_env.rs; a check list's `env`, below, may set any of it again).
+        for name in &self.remove_env {
             command.env_remove(name);
         }
         command
@@ -136,7 +95,7 @@ impl Launch {
             "bounds": self.bounds,
             "unfocused": self.unfocused,
             "disclaim": self.disclaim && cfg!(target_os = "macos"),
-            "agentVariablesRemoved": own_agent_variables(),
+            "agentVariablesRemoved": self.remove_env,
         })
     }
 }
@@ -563,6 +522,7 @@ mod tests {
             output: None,
             disclaim: false,
             env: Vec::new(),
+            remove_env: Vec::new(),
         }
     }
 
@@ -574,29 +534,23 @@ mod tests {
     }
 
     #[test]
-    fn an_agents_shell_variables_go_and_a_users_no_color_stays() {
-        // Started from Claude Code's PowerShell tool (the owner's report of 2026-11-21: Claude Code's
-        // mascot drawn in the text colour, every colour gone, in panes that inherited its NO_COLOR=1).
-        let agent = [
-            "PATH",
-            "CLAUDECODE",
-            "NO_COLOR",
-            "AI_AGENT",
-            "CLAUDE_CODE_MESSAGING_TOKEN",
-            "CLAUDE_CODE_USE_BEDROCK",
-            "COLORTERM",
-        ];
+    fn what_an_agents_shell_added_is_left_out_and_a_check_list_may_set_it_again() {
+        // The owner's report of 2026-11-21: panes that inherited the agent's NO_COLOR=1 drew no colour.
+        let mut agent = launch(false);
+        agent.remove_env = vec!["NO_COLOR".into(), "CLAUDECODE".into()];
+        let command = agent.command();
+        assert_eq!(env_of(&command, "NO_COLOR"), Some(None));
+        assert_eq!(env_of(&command, "CLAUDECODE"), Some(None));
+        // A check list's env sets it again.
+        agent.env = vec![("NO_COLOR".into(), "1".into())];
+        let command = agent.command();
+        assert_eq!(env_of(&command, "NO_COLOR"), Some(Some("1".into())));
+        // Nothing removed: nothing said of it.
+        assert_eq!(env_of(&launch(false).command(), "NO_COLOR"), None);
         assert_eq!(
-            agent_variables(agent),
-            [
-                "NO_COLOR",
-                "CLAUDECODE",
-                "AI_AGENT",
-                "CLAUDE_CODE_MESSAGING_TOKEN"
-            ]
+            agent.describe()["agentVariablesRemoved"],
+            json!(["NO_COLOR", "CLAUDECODE"])
         );
-        // From the user's own shell: their NO_COLOR is theirs.
-        assert!(agent_variables(["PATH", "NO_COLOR", "CLAUDE_CODE_USE_BEDROCK"]).is_empty());
     }
 
     #[test]
@@ -648,6 +602,7 @@ mod tests {
             output: Some(out.clone()),
             disclaim: true,
             env: Vec::new(),
+            remove_env: Vec::new(),
             ..launch(true)
         };
         let process = Process::start(&launch, move |code, _| *lock(&into) = Some(code)).unwrap();

@@ -5,6 +5,7 @@
 //! `--soak` it runs the load and soak test instead of a check list (soak/). A development tool only:
 //! no release script builds it.
 
+mod agent_env;
 mod checklist;
 mod layout;
 mod results;
@@ -174,6 +175,7 @@ impl Session {
             output: Some(dir.join("termpaper-output.txt")),
             disclaim: false,
             env: check.env.clone().into_iter().collect(),
+            remove_env: agent_env::own(),
         };
         let lines = check
             .steps
@@ -310,6 +312,8 @@ impl Session {
                 ("run", self.stamp.clone()),
                 ("platform", self.label.clone()),
                 ("os", self.platform.os.clone()),
+                // What an agent's shell added that Termpaper starts without (agent_env.rs), comma-separated.
+                ("agentVariables", self.launch.remove_env.join(",")),
                 // The check list's folder (its files beside it: harness/checks/assets/).
                 (
                     "checks",
