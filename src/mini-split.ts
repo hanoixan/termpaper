@@ -9,6 +9,8 @@ import { cellMetrics } from './cell-metrics';
 
 /** The pane's terminal while its strip is open: over the background webpage, cut off where the strip begins. */
 const UNDER_STRIP = 'tp-under-mini-split';
+/** How long after the strip opens over the background webpage both terminals are drawn once more. */
+const STRIP_REDRAW_MS = 250;
 
 /** TERMPAPER_NO_MINI_SPLIT=1 (window_platform): no mini split, whatever the setting, to tell its part in a stall. */
 let off = false;
@@ -481,6 +483,15 @@ export class MiniSplit {
       // The pane's terminal told a program reading focus (ESC[?1004h) it lost it as the strip took the
       // keyboard; the strip's own report could not, its modes coming with this fill. It has it now.
       if (this.hasFocus() && term.modes.sendFocusMode) this.hooks.input('\x1b[I');
+      // Over the background webpage, both terminals drawn once more a moment later: WebKitGTK on perfbox at
+      // times kept the strip black (its new canvas, or the pane's cut off under it) until either drew again.
+      if (document.documentElement.classList.contains('tp-background-page')) {
+        setTimeout(() => {
+          if (this.term !== term) return;
+          term.refresh(0, term.rows - 1);
+          this.main.refresh(0, this.main.rows - 1);
+        }, STRIP_REDRAW_MS);
+      }
     }));
   }
 
