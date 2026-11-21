@@ -1371,7 +1371,7 @@ export class SplitViewTree {
         else leaf.miniSplit.copySelection();
       });
       menu.item('Paste', () => {
-        pasteClipboard(leaf.terminal).catch(warnWith('clipboard', 'Could not paste:'));
+        pasteClipboard(leaf.terminal, (text) => leaf.input.notice(text)).catch(warnWith('clipboard', 'Could not paste:'));
       });
       menu.item('Select All', () => {
         leaf.terminal.selectAll();

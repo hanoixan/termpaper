@@ -40,6 +40,7 @@ export const APP_COMMANDS = [
   'primary_selection_write',
   'clipboard_read_text',
   'clipboard_write_text',
+  'native_paste',
   'window_is_maximized',
   'window_set_maximized',
   'window_corners_square',

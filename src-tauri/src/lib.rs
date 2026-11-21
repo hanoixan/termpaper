@@ -1497,6 +1497,7 @@ fn app_commands() -> (
         primary_selection_write,
         clipboard::clipboard_read_text,
         clipboard::clipboard_write_text,
+        clipboard::native_paste,
         window_is_maximized,
         window_set_maximized,
         window_corners_square,

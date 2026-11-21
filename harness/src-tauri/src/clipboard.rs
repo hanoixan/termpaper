@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 use std::sync::Mutex;
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(not(target_os = "linux"), test))]
 use std::time::{Duration, Instant};
 
 /// The clipboard's text before the first set: None before one, then its text (or None, none).
@@ -53,13 +53,24 @@ pub fn restore() -> Result<Value, String> {
     }
 }
 
+/// Puts back the text the clipboard had before the first set, if a set saved one: the harness's finish,
+/// however the run ended. None when nothing was saved.
+pub fn restore_saved() -> Option<Result<Value, String>> {
+    if saved().is_none() {
+        return None;
+    }
+    Some(restore())
+}
+
 /// How long a clipboard tool may take.
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(not(target_os = "linux"), test))]
 const TOOL_WAIT: Duration = Duration::from_secs(10);
 
 /// Runs `command` with `input` on its standard input, and gives its standard output; stopped (it is the
-/// harness's own) if it takes longer than TOOL_WAIT.
-#[cfg(not(target_os = "linux"))]
+/// harness's own) if it takes longer than TOOL_WAIT. Its input is written, and its output and errors read,
+/// on threads of their own while it runs: a pipe holds a few KB on Windows, so a big clipboard would stop
+/// the tool writing until it was read.
+#[cfg(any(not(target_os = "linux"), test))]
 fn run(mut command: std::process::Command, input: Option<&str>) -> Result<String, String> {
     use std::io::{Read, Write};
     use std::process::Stdio;
@@ -79,18 +90,32 @@ fn run(mut command: std::process::Command, input: Option<&str>) -> Result<String
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    if let Some(input) = input {
-        let mut stdin = child.stdin.take().ok_or("no stdin")?;
-        stdin
-            .write_all(input.as_bytes())
-            .map_err(|e| e.to_string())?;
+    let writer = match (input, child.stdin.take()) {
+        (Some(input), Some(mut stdin)) => {
+            let input = input.as_bytes().to_vec();
+            // Its end closes the pipe, so the tool sees the end of its input.
+            Some(std::thread::spawn(move || stdin.write_all(&input)))
+        }
+        _ => None,
+    };
+    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut bytes);
+            }
+            bytes
+        })
     }
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
     let until = Instant::now() + TOOL_WAIT;
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
         }
         if Instant::now() >= until {
+            // Killed, its pipes close, and the threads end.
             let _ = child.kill();
             let _ = child.wait();
             return Err(format!(
@@ -100,15 +125,14 @@ fn run(mut command: std::process::Command, input: Option<&str>) -> Result<String
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    let mut out = String::new();
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut out);
-    }
-    if !status.success() {
-        let mut err = String::new();
-        if let Some(mut e) = child.stderr.take() {
-            let _ = e.read_to_string(&mut err);
+    if let Some(w) = writer {
+        if let Ok(Err(e)) = w.join() {
+            return Err(format!("the clipboard tool's input: {e}"));
         }
+    }
+    let out = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
+    let err = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
+    if !status.success() {
         return Err(format!(
             "the clipboard tool failed ({status}): {}",
             err.trim()
@@ -144,14 +168,23 @@ fn read() -> Result<Option<String>, String> {
 #[cfg(target_os = "macos")]
 const BY: &str = "pbcopy";
 
+/// pbcopy or pbpaste, in UTF-8: they use the locale's encoding, and a harness started over SSH or by
+/// launchd has none (é would come back as Ã©).
+#[cfg(target_os = "macos")]
+fn pb(name: &str) -> std::process::Command {
+    let mut c = std::process::Command::new(name);
+    c.env("LANG", "en_US.UTF-8").env("LC_ALL", "en_US.UTF-8");
+    c
+}
+
 #[cfg(target_os = "macos")]
 fn write(text: &str) -> Result<(), String> {
-    run(std::process::Command::new("pbcopy"), Some(text)).map(|_| ())
+    run(pb("pbcopy"), Some(text)).map(|_| ())
 }
 
 #[cfg(target_os = "macos")]
 fn read() -> Result<Option<String>, String> {
-    let out = run(std::process::Command::new("pbpaste"), None)?;
+    let out = run(pb("pbpaste"), None)?;
     Ok((!out.is_empty()).then_some(out))
 }
 
@@ -161,6 +194,10 @@ const BY: &str = "the harness's GTK clipboard";
 /// `f` on the harness's main thread, where GTK is; its answer within 10 s.
 #[cfg(target_os = "linux")]
 fn on_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    // Already there (the harness's exit, on the main thread): at once, or it would wait on itself.
+    if gtk::glib::MainContext::default().is_owner() {
+        return Ok(f());
+    }
     let app = crate::APP.get().ok_or("the harness is not up")?;
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
@@ -210,4 +247,83 @@ fn write(text: &str) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn read() -> Result<Option<String>, String> {
     on_main(|| board().wait_for_text().map(String::from))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A command that writes `bytes` bytes to its standard output.
+    fn writes(bytes: usize) -> std::process::Command {
+        #[cfg(windows)]
+        {
+            let mut c = std::process::Command::new("powershell.exe");
+            c.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("[Console]::Out.Write('x' * {bytes})"),
+            ]);
+            c
+        }
+        #[cfg(not(windows))]
+        {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", &format!("head -c {bytes} /dev/zero | tr '\\0' x")]);
+            c
+        }
+    }
+
+    /// A tool's output far past a pipe's buffer (a big clipboard) is read while it runs, not after: the
+    /// tool never stops writing, and all of it comes back.
+    #[test]
+    fn a_big_output_is_read_whole_and_in_time() {
+        let bytes = 8 << 20;
+        let started = Instant::now();
+        let out = run(writes(bytes), None).unwrap();
+        assert_eq!(out.len(), bytes);
+        assert!(out.bytes().all(|b| b == b'x'));
+        assert!(started.elapsed() < TOOL_WAIT);
+    }
+
+    /// A big input reaches the tool whole while its output is read.
+    #[test]
+    fn a_big_input_goes_through() {
+        let text = "y".repeat(8 << 20);
+        #[cfg(windows)]
+        let echo = {
+            let mut c = std::process::Command::new("powershell.exe");
+            c.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::Out.Write([Console]::In.ReadToEnd().Length)",
+            ]);
+            c
+        };
+        #[cfg(not(windows))]
+        let echo = {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", "wc -c | tr -d ' '"]);
+            c
+        };
+        let out = run(echo, Some(&text)).unwrap();
+        assert_eq!(out.trim(), (8 << 20).to_string());
+    }
+
+    /// The system clipboard set to a big text and read back (the owner's clipboard: only when asked,
+    /// TERMPAPER_TEST_CLIPBOARD=1; its text is put back). Not on Linux, where it is the harness's GTK one.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_big_clipboard_round_trips() {
+        if std::env::var_os("TERMPAPER_TEST_CLIPBOARD").is_none_or(|v| v != "1") {
+            eprintln!("SKIPPED: TERMPAPER_TEST_CLIPBOARD=1 runs it (it uses the system clipboard)");
+            return;
+        }
+        let text = format!("{}\u{e9}\u{4e2d}", "z".repeat(4 << 20));
+        set(&text).unwrap();
+        let back = get().unwrap();
+        restore_saved();
+        assert_eq!(back["text"].as_str(), Some(text.as_str()));
+    }
 }

@@ -214,6 +214,38 @@ pub fn access() -> &'static str {
     "none"
 }
 
+/// macOS: a native paste into `window`'s page, where the page has put the keyboard (a pane's xterm textarea,
+/// a text field): AppKit's `paste:` sent to its WKWebView (`NSApp.sendAction(paste:, to:, from:)`), which
+/// pastes as Cmd+V does. The page then gets a paste event, which xterm turns into its paste (bracketed when
+/// asked, then the pane's input), and a field takes as typed. A read by `clipboard_read_text` is no native
+/// paste: where the system asks before an app reads another app's pasteboard (`access`), it would show its
+/// "Allow Paste" alert; a native paste never asks. Elsewhere an error: the pane reads the clipboard itself.
+#[tauri::command]
+pub fn native_paste(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        window
+            .with_webview(|webview| {
+                use objc2::runtime::AnyObject;
+                let Some(mtm) = objc2::MainThreadMarker::new() else {
+                    return;
+                };
+                let view = unsafe { &*(webview.inner() as *const AnyObject) };
+                let app = objc2_app_kit::NSApp(mtm);
+                let sent = unsafe { app.sendAction_to_from(objc2::sel!(paste:), Some(view), None) };
+                if !sent {
+                    crate::applog::warn("native paste: the page's view took no paste:");
+                }
+            })
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Err("a native paste is the Mac's".into())
+    }
+}
+
 /// The clipboard's text (None when it holds none). On the main thread (not async): GTK waits for the
 /// clipboard's owner there, and AppKit's pasteboard is the main thread's.
 #[tauri::command]

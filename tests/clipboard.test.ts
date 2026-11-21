@@ -49,6 +49,17 @@ describe('the system clipboard, through Termpaper', () => {
     expect(warn).toHaveBeenCalledWith('clipboard', 'Could not paste:', expect.any(Error));
     warn.mockRestore();
   });
+
+  it('tells the pane when the clipboard could not be read (held, too big), for its strip', async () => {
+    const terminal = { paste: vi.fn() };
+    const notice = vi.fn();
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    invoke.mockRejectedValueOnce(new Error('the clipboard is held by another program'));
+    await pasteClipboard(terminal, notice);
+    expect(notice).toHaveBeenCalledWith('Not pasted: the clipboard is held by another program');
+    expect(terminal.paste).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
 });
 
 describe('copySelection', () => {

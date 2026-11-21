@@ -1,7 +1,8 @@
 {
   "name": "paste",
   "title": "Paste and copy go through Termpaper, and the engine asks no permission",
-  "description": "The pane menu's Paste reads the system clipboard through Termpaper's own command (src-tauri/src/clipboard.rs), never the engine's clipboard API, whose read asks the user for a permission in the engine's own prompt (the owner's report: WebView2's permission dialog at the pane menu's Paste). The pasted text goes through the pane's paste and input, as typed, and the shell runs it. Copy writes the system clipboard the same way. Every permission a document asks the engine for is refused by the app (src-tauri/src/engine.rs), so no prompt shows: a notification or location request from the page is denied at once. The automatic steps put known text on the system clipboard, first from a program apart from Termpaper (the harness: PowerShell's Set-Clipboard on Windows, pbcopy on the Mac, its own GTK clipboard on Linux) as the user's copy in another program does, then through Termpaper, and put its text back after (text only); they act through the page's own events, with no window focused (run with -AutoOnly).",
+  "description": "The pane menu's Paste reads the system clipboard through Termpaper's own command (src-tauri/src/clipboard.rs), never the engine's clipboard API, whose read asks the user for a permission in the engine's own prompt (the owner's report: WebView2's permission dialog at the pane menu's Paste). The pasted text goes through the pane's paste and input, as typed, and the shell runs it. Copy writes the system clipboard the same way. Every permission a document asks the engine for is refused by the app (src-tauri/src/engine.rs), so no prompt shows: a notification or location request from the page is denied at once. The automatic steps put known text on the system clipboard, first from a program apart from Termpaper (the harness: PowerShell's Set-Clipboard on Windows, pbcopy on the Mac, its own GTK clipboard on Linux) as the user's copy in another program does, then through Termpaper, and put its text back after (text only); they act through the page's own events, with no window focused (run with -AutoOnly). The list uses the system clipboard (systemClipboard), which the harness allows only under --auto-only: in a run with someone at the desktop the clipboard steps are not run. However the run ends, the harness puts the clipboard's text back at its finish.",
+  "systemClipboard": true,
   "steps": [
     {
       "id": "start",
@@ -61,6 +62,10 @@
       "kind": "auto",
       "run": [
         {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
           "method": "app.clipboardAccess",
           "expect": "\"access\":\"(alwaysAllow|none|x11)\"",
           "require": true
@@ -114,6 +119,10 @@
       "kind": "auto",
       "run": [
         {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
           "method": "app.clipboardAccess",
           "expect": "\"access\":\"(alwaysAllow|none|x11)\"",
           "require": true
@@ -146,6 +155,10 @@
       "text": "Known text on the system clipboard; the pane menu's Paste (a Shift+right click, then Paste) types it into the shell, through the pane's paste, without calling the engine's clipboard API; Enter runs it. No permission was asked for and no window opened.",
       "kind": "auto",
       "run": [
+        {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
         {
           "method": "pane.menuItem",
           "params": {
@@ -189,6 +202,10 @@
       "kind": "auto",
       "run": [
         {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
           "method": "pane.menuItem",
           "params": {
             "label": "Copy",
@@ -203,6 +220,21 @@
         }
       ],
       "verify": "Nothing over the window."
+    },
+    {
+      "id": "clipboard-back",
+      "title": "The clipboard's text from before the run is put back",
+      "text": "The text the system clipboard held before the first clipboard step, put back however those steps went (the harness's finish does it again if a step left it out).",
+      "kind": "auto",
+      "run": [
+        {
+          "method": "harness.systemClipboard",
+          "require": true
+        },
+        {
+          "method": "harness.clipboardRestore"
+        }
+      ]
     },
     {
       "id": "permissions",

@@ -15,6 +15,9 @@ interface ClipboardText {
   write(text: string): Promise<void>;
 }
 
+/** A Mac (as keys/pane-keys.ts's ON_MAC; not imported, to keep this module free of xterm's). */
+const ON_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
+
 const system: ClipboardText = {
   read: () => invoke<string | null>('clipboard_read_text'),
   write: (text) => invoke<void>('clipboard_write_text', { text }),
@@ -25,6 +28,27 @@ let current: ClipboardText = system;
 /** A clipboard of a check's own in place of the system's (the self-test, the dev harness); null: the system's again. */
 export function useClipboardForChecks(clipboard: ClipboardText | null): void {
   current = clipboard ?? system;
+}
+
+/**
+ * The Mac pastes natively (src-tauri/src/clipboard.rs `native_paste`): macOS may ask the user before an app reads
+ * another app's pasteboard ("Allow Paste"), but never at a native paste, as Cmd+V's. A check's own clipboard
+ * (`useClipboardForChecks`) is read as everywhere.
+ */
+function nativePaste(): boolean {
+  return ON_MAC && current === system;
+}
+
+/**
+ * Pastes the clipboard into `target`, an element of the page that takes text (a pane's xterm textarea, a text
+ * field), as the Mac's Cmd+V does: `target` gets the keyboard, then AppKit's paste. Whether it was sent so (on
+ * the Mac); elsewhere false, and the caller reads the clipboard itself.
+ */
+export function pasteNatively(target: HTMLElement | null | undefined): boolean {
+  if (!nativePaste() || !target) return false;
+  target.focus();
+  invoke('native_paste').catch(warnWith('clipboard', 'Could not paste:'));
+  return true;
 }
 
 /** The clipboard's text; null when it holds none. */
@@ -39,13 +63,18 @@ export function copyText(text: string, what = 'copy'): void {
 
 /**
  * The clipboard's text pasted into a pane, as typed (xterm's paste: bracketed when the program asks, then
- * the pane's input with its flow control, progress and key order). An empty clipboard pastes nothing; a
- * failure to read it is logged.
+ * the pane's input with its flow control, progress and key order). An empty clipboard pastes nothing. A
+ * failure to read it (another program holds the clipboard, its text is too big) is logged, and `notice`
+ * tells the pane, which shows it in its strip.
  */
-export function pasteClipboard(terminal: Pick<Terminal, 'paste'>): Promise<void> {
+export function pasteClipboard(terminal: Pick<Terminal, 'paste'> & { textarea?: HTMLElement }, notice: (text: string) => void = () => {}): Promise<void> {
+  if (pasteNatively(terminal.textarea)) return Promise.resolve();
   return readClipboard().then((text) => {
     if (text) terminal.paste(text);
-  }, warnWith('clipboard', 'Could not paste:'));
+  }, (e: unknown) => {
+    warnWith('clipboard', 'Could not paste:')(e);
+    notice(`Not pasted: ${e instanceof Error ? e.message : String(e)}`);
+  });
 }
 
 /**

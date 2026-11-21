@@ -12,7 +12,7 @@
  * (src-tauri/src/engine.rs).
  */
 
-import { copyText, readClipboard } from './clipboard';
+import { copyText, pasteNatively, readClipboard } from './clipboard';
 import { warnWith } from './log';
 
 function editable(target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement | HTMLElement {
@@ -80,7 +80,7 @@ function showFieldMenu(doc: Document, field: HTMLElement, x: number, y: number):
     // The clipboard through Termpaper (clipboard.ts), never the engine's API, whose read asks in its own prompt.
     ['Cut', () => { const t = selected(); if (t) { copyText(t, 'cut'); insert(''); } }],
     ['Copy', () => { const t = selected(); if (t) copyText(t); }],
-    ['Paste', () => { readClipboard().then((t) => { if (t) insert(t); }).catch(warnWith('clipboard', 'Could not paste:')); }],
+    ['Paste', () => { if (!pasteNatively(field)) readClipboard().then((t) => { if (t) insert(t); }).catch(warnWith('clipboard', 'Could not paste:')); }],
     ['Select All', () => { field.focus(); if (input) input.select(); else doc.execCommand('selectAll'); }],
   ];
   for (const [label, act] of actions) {
