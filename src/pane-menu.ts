@@ -1,5 +1,5 @@
 /**
- * The pane menu (Shift+right click in a pane, the menu key, or Shift+Alt+M):
+ * The pane menu (Shift+right click in a pane, the menu key, or Shift+F10):
  * one element for the window, filled with the items of the pane, shown at the
  * click (a key's centred in the pane) and kept inside the window. A click,
  * another right click or Escape anywhere hides it; the document is listened to
@@ -28,6 +28,11 @@ function menuElement(): HTMLElement {
   menuEl.className = 'split-context-menu';
   document.body.appendChild(menuEl);
   return menuEl;
+}
+
+/** Whether the pane menu shows. */
+export function paneMenuShown(): boolean {
+  return !!menuEl && menuEl.style.display !== 'none';
 }
 
 export function hidePaneMenu(): void {

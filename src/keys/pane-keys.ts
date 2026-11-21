@@ -20,6 +20,7 @@ import { encodeKitty, LEGACY, type KittyOptions } from './kitty';
 import type { KeyModesView } from './modes';
 import { encodeModifyOtherKeys } from './modify-other-keys';
 import { encodeWin32, isModifierKey, type KeyLike, ModifierSides } from './win32-input';
+import { isPaneMenuKey } from '../pane-right-click';
 
 /**
  * Ctrl+C's press as typed, in whichever mode typed it: ETX, win32-input-mode's record (VK 'C' down with the
@@ -226,9 +227,13 @@ function copyOf(e: KeyLike): KeyLike {
   };
 }
 
-/** Keys that keep their meaning whatever the program asked: the clipboard's, the pane's scrolling, Cmd's. */
+/**
+ * Keys that keep their meaning whatever the program asked: the clipboard's, the pane's scrolling, Cmd's, and
+ * the pane menu's (the menu key, Shift+F10 off the Mac: split-view.ts opens the menu ahead of this).
+ */
 function leftAlone(e: KeyLike, isMac: boolean): boolean {
   if (isMac && e.metaKey) return true;
+  if (isPaneMenuKey(e, isMac)) return true;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (e.ctrlKey && e.shiftKey && !e.altKey && (k === 'c' || k === 'v')) return true;
   if (k === 'Insert' && (e.shiftKey !== e.ctrlKey) && !e.altKey) return true;

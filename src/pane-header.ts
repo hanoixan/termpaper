@@ -42,7 +42,7 @@ export function createPaneHeader(changedAt = Date.now()): PaneHeader {
   gear.setAttribute('aria-label', 'Pane settings');
   gear.setAttribute('aria-haspopup', 'dialog');
   // Not in the Tab order: Tab is the terminal's, and the keyboard reaches Pane Settings through the pane
-  // menu (the menu key, Shift+Alt+M).
+  // menu (the menu key, Shift+F10).
   gear.tabIndex = -1;
   gear.innerHTML = GEAR_ICON;
   el.append(title, time, gear);

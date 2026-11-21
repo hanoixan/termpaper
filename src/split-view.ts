@@ -28,7 +28,7 @@ import { tabLabel } from './titles';
 import { createPaneHeader, applyPaneHeaderSettings, setPaneHeaderTitle, notePaneChange, releasePaneHeader } from './pane-header';
 import type { PaneHeader } from './pane-header';
 import { closePaneConfigIn, openPaneConfig } from './pane-config';
-import { wirePaneRightClick } from './pane-right-click';
+import { isPaneMenuKey, wirePaneRightClick } from './pane-right-click';
 import { frameNow } from './frame';
 import { MiniSplit, miniSplitPageKey } from './mini-split';
 import { PaneScrollBar, scrollBarLook } from './scroll-bar';
@@ -695,7 +695,7 @@ export class SplitViewTree {
       if (!closePaneConfigIn(container)) this.openPaneSettings(leaf);
     });
 
-    wireRectSelection(container, terminal, selectionCursor, listening.signal);
+    wireRectSelection(container, terminal, selectionCursor, listening.signal, macClicks);
     wirePrimarySelection(terminal, container, listening.signal);
     wireEdgePull(container, {
       minShare: (edge) => this.edgeMinShare(leaf, edge),
@@ -1150,6 +1150,14 @@ export class SplitViewTree {
   }
 
   handleKeyAccelerator(event: KeyboardEvent, leaf: ViewLeaf): boolean {
+    // The menu key, and Shift+F10 on Windows and Linux: the pane menu, centred in the pane, taking the keys.
+    // Here, ahead of the keyboard modes' encoder (keys/pane-keys.ts), so neither its press nor its release
+    // reaches the program (win32-input-mode and kitty's report-all-keys would encode them).
+    if (isPaneMenuKey(event, macClicks())) {
+      if (event.type === 'keydown' && !event.repeat) this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
+      return true;
+    }
+
     // Alt+`: enter selection cursor mode
     if (event.type === 'keydown' && event.altKey && event.key === '`'
         && !event.ctrlKey && !event.shiftKey) {
@@ -1171,13 +1179,6 @@ export class SplitViewTree {
     }
 
     if (!event.altKey) return false;
-
-    // Shift+Alt+M: the pane menu, centred in the pane, with the keyboard in it (every platform: the Mac has no
-    // menu key). By its code: on macOS Option+Shift+M types a letter of its own.
-    if (event.type === 'keydown' && event.shiftKey && !event.ctrlKey && !event.metaKey && event.code === 'KeyM') {
-      this.showPaneMenuOf(leaf, { centreIn: leaf.container.getBoundingClientRect() }, true);
-      return true;
-    }
 
     // Alt+F11: suppress xterm processing, let it bubble to document for fullscreen toggle
     if (event.key === 'F11') return true;

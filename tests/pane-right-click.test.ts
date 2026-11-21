@@ -3,7 +3,7 @@
  * program together or not at all; Shift+right click opens the menu; on macOS Ctrl+click is the right button.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { wirePaneRightClick } from '../src/pane-right-click';
+import { isPaneMenuKey, wirePaneRightClick } from '../src/pane-right-click';
 
 let pane: HTMLElement;
 let screen: HTMLElement;
@@ -107,8 +107,21 @@ describe('a pane\'s right clicks', () => {
       fire(screen, 'mousedown', { button: 0, ctrlKey: true, buttons: 1 });
       fire(screen, 'contextmenu', { button: 0, ctrlKey: true });
       fire(screen, 'mouseup', { button: 0, ctrlKey: true });
-      expect(heard).toEqual(['pointerdown 0 ctrl', 'mousedown 2', 'mouseup 2']);
+      // The pages too (a content shield, a canvas cell) get the right button's press: never a left one.
+      expect(heard).toEqual(['pointerdown 2', 'mousedown 2', 'mouseup 2']);
       expect(opened).toEqual([]);
+    });
+
+    it('a Ctrl+drag is a right drag: its moves hold the right button', () => {
+      const moves: number[] = [];
+      screen.addEventListener('mousemove', (e) => moves.push((e as MouseEvent).buttons));
+      fire(screen, 'pointerdown', { button: 0, ctrlKey: true, buttons: 1 });
+      fire(screen, 'mousedown', { button: 0, ctrlKey: true, buttons: 1 });
+      fire(screen, 'mousemove', { buttons: 1, ctrlKey: true, clientX: 40 });
+      fire(document.body, 'mousemove', { buttons: 1, ctrlKey: true, clientX: 50 });
+      fire(screen, 'mouseup', { button: 0, ctrlKey: true });
+      fire(screen, 'mousemove', { buttons: 0, clientX: 60 });
+      expect(moves).toEqual([2, 0]);
     });
 
     it('a Ctrl+Shift+click opens the menu, and nothing reaches the terminal', () => {
@@ -136,6 +149,17 @@ describe('a pane\'s right clicks', () => {
     expect(opened).toEqual([null]);
     click({ button: 2 });
     expect(opened).toEqual([null]);
+  });
+
+  it('the menu keys: the menu key and Shift+F10, except on the Mac; not with Ctrl, Alt or Cmd', () => {
+    const k = (key: string, o: Partial<KeyboardEvent> = {}) => ({ key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...o });
+    expect(isPaneMenuKey(k('ContextMenu'), false)).toBe(true);
+    expect(isPaneMenuKey(k('ContextMenu'), true)).toBe(true);
+    expect(isPaneMenuKey(k('F10', { shiftKey: true }), false)).toBe(true);
+    expect(isPaneMenuKey(k('F10', { shiftKey: true }), true)).toBe(false);
+    expect(isPaneMenuKey(k('F10'), false)).toBe(false);
+    expect(isPaneMenuKey(k('ContextMenu', { ctrlKey: true }), false)).toBe(false);
+    expect(isPaneMenuKey(k('M', { shiftKey: true, altKey: true }), false)).toBe(false);
   });
 
   it('the menu key, its menu event at the release (Windows)', () => {
@@ -166,5 +190,18 @@ describe('a pane\'s right clicks', () => {
     fire(screen, 'contextmenu', { button: 2 });
     fire(screen, 'contextmenu', { button: 2, shiftKey: true, clientX: 5, clientY: 6 });
     expect(opened).toEqual([{ x: 5, y: 6 }]);
+  });
+});
+
+describe('rectangle selection\'s press', () => {
+  it('is Ctrl+drag, and on macOS Option+Cmd+drag (Ctrl+click is the right button there)', async () => {
+    const { startsRectSelection } = await import('../src/pane-wiring');
+    const p = (o: Partial<MouseEvent>) => ({ button: 0, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...o });
+    expect(startsRectSelection(p({ ctrlKey: true }), false)).toBe(true);
+    expect(startsRectSelection(p({ ctrlKey: true }), true)).toBe(false);
+    expect(startsRectSelection(p({ altKey: true, metaKey: true }), true)).toBe(true);
+    expect(startsRectSelection(p({ altKey: true, metaKey: true }), false)).toBe(false);
+    expect(startsRectSelection(p({ ctrlKey: true, shiftKey: true }), false)).toBe(false);
+    expect(startsRectSelection(p({ ctrlKey: true, button: 2 }), false)).toBe(false);
   });
 });

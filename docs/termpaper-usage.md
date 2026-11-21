@@ -108,7 +108,7 @@ Press the gear at the right end of a pane's bar (or choose **Pane Settings…** 
 
 ## Pane Menu
 
-Shift+right-click anywhere in a terminal pane to open the pane menu at the pointer. **Alt+Shift+M**, or the keyboard's menu key, opens it in the middle of the pane with the keyboard in it: Up, Down, Home and End move along its items, Enter or Space chooses one, and Escape closes it. A plain right click belongs to the terminal: a program that reads the mouse (Claude Code, vim with `mouse=a`) gets it, and otherwise it does nothing. Shift+right click is never sent to the program, even if Shift is let go before the button; and a right click begun without Shift stays the program's, press and release, even if Shift is pressed before the button is let go. On macOS Ctrl+click is the right button, as elsewhere on the Mac: a program reading the mouse gets it as a right click, and Ctrl+Shift+click opens the pane menu.
+Shift+right-click anywhere in a terminal pane to open the pane menu at the pointer. The keyboard's menu key, or **Shift+F10** on Windows and Linux, opens it in the middle of the pane with the keyboard in it (neither key is sent to the program): Up, Down, Home and End move along its items, Enter or Space chooses one, and Escape closes it. A plain right click belongs to the terminal: a program that reads the mouse (Claude Code, vim with `mouse=a`) gets it, and otherwise it does nothing. Shift+right click is never sent to the program, even if Shift is let go before the button; and a right click begun without Shift stays the program's, press and release, even if Shift is pressed before the button is let go. On macOS Ctrl+click is the right button, as elsewhere on the Mac: a program reading the mouse, or a page over its cells, gets it as a right click (a Ctrl+drag as a right drag), and Ctrl+Shift+click opens the pane menu. The Mac has no menu key, and Shift+F10 stays the program's there: the pane menu is Ctrl+Shift+click's.
 
 | Item | Action |
 |------|--------|
@@ -134,7 +134,7 @@ The menu closes when you click an item, click elsewhere, press Escape, or right-
 
 ## Rectangle Selection
 
-Hold **Ctrl** and drag with the mouse to select a rectangular region of text (column selection). This selects a block of characters independent of line wrapping.
+Hold **Ctrl** (on macOS **Option+Cmd**, since Ctrl+click is the right button there) and drag with the mouse to select a rectangular region of text (column selection). This selects a block of characters independent of line wrapping.
 
 When a rectangle selection is active, **Ctrl+C** copies the rectangle content rather than sending an interrupt signal.
 
@@ -147,7 +147,7 @@ A terminal's plain keys say nothing of most modifiers: Ctrl+Enter and Shift+Ente
 - **Windows:** the pseudo console (ConPTY) asks for win32-input-mode when a pane starts, and every key press and release goes to it with its modifiers, so a console program reading its key events sees Ctrl+Enter as Ctrl+Enter (Claude Code's new line, for one). Keys typed through an input method, and dead keys, go as the text they make.
 - **Linux and macOS:** a program can turn on the kitty keyboard protocol (`CSI > flags u`; Termpaper answers its query, `CSI ? u`, and has all five of its flags) or xterm's modifyOtherKeys (`CSI > 4 ; 2 m`). Ctrl+Enter then comes as `CSI 13;5u` (or `CSI 27;5;13~`). Text typed without Ctrl or Alt comes as text, as before. What a program turned on goes when the shell has the keyboard again (at its prompt, where the shell marks it, or when the shell is back in the foreground), so a program that crashed with it on does not leave Ctrl+C an escape code; `reset` turns it off too. One consequence: a program suspended with Ctrl+Z loses what it turned on when the shell takes the foreground, so after `fg` it gets plain keys (Ctrl+Enter as Enter again) until it asks again, which most programs do when they redraw or are restarted.
 
-Termpaper's own keys stay its own whatever the program asked: the pane and tab shortcuts, Ctrl+C with a selection (it copies), the clipboard's keys (Ctrl+Shift+V and Shift+Insert paste, Ctrl+Insert copies), Shift+PageUp and Shift+PageDown, and on macOS the Cmd keys. A page that takes keys is offered them first, as always ([Content from programs](#content-from-programs)).
+Termpaper's own keys stay its own whatever the program asked: the pane and tab shortcuts, Ctrl+C with a selection (it copies), the clipboard's keys (Ctrl+Shift+V and Shift+Insert paste, Ctrl+Insert copies), Shift+PageUp and Shift+PageDown, the menu key and (on Windows and Linux) Shift+F10, which open the pane menu, and on macOS the Cmd keys. A page that takes keys is offered them first, as always ([Content from programs](#content-from-programs)).
 
 ---
 
@@ -356,7 +356,7 @@ Hold two opposing arrow keys simultaneously with **Alt + Shift** to create a spl
 | Shortcut | Action |
 |----------|--------|
 | `Alt+Shift+Delete` | Remove the focused pane (closes the tab if it is the last pane) |
-| `Alt+Shift+M` (or the menu key) | Open the [pane menu](#pane-menu) of the focused pane, with the keyboard in it |
+| Menu key, or `Shift+F10` (Windows and Linux) | Open the [pane menu](#pane-menu) of the focused pane, with the keyboard in it |
 
 ---
 

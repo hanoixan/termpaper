@@ -9,7 +9,8 @@
  * - Shift pressed between the press and the release changes nothing: the program reads both, no menu.
  * - At a shell prompt a right click sends nothing, selects nothing and shows no menu.
  * - In none of these does the engine's menu show (no browser surface).
- * - The menu key still opens the pane menu, centred in the pane, as it did before.
+ * - The menu key, and Shift+F10, open the pane menu centred in the pane, and send the program nothing (under
+ *   win32-input-mode, which ConPTY asks for); Alt+Shift+M is the program's.
  *
  * paneGear:
  * - Each pane's bar has the gear at its right end, after the change time.
@@ -144,6 +145,28 @@ export async function paneRightClick(ctx: Ctx): Promise<SceneResult> {
       c.ok(sent.length === 0, `a key typed with the menu open was sent: ${JSON.stringify(sent)}`);
       await w.input.key('Escape');
       await until(() => !paneMenuShown() || null, 'the menu to close at Escape', 3000, 20);
+      await sleep(SETTLE.menu);
+      c.ok(sent.length === 0, `the menu key's release or its menu event sent ${JSON.stringify(sent)}`);
+    });
+    await c.step('Shift+F10 opens it too, and sends nothing (win32-input-mode is on: ConPTY asks for it)', async () => {
+      sent.length = 0;
+      await w.focus(0);
+      await w.input.key('Shift+F10');
+      const menu = await until(() => paneMenu(), 'the pane menu at Shift+F10', 3000, 20);
+      c.ok(centred(menu.getBoundingClientRect(), leaf.container.getBoundingClientRect()), 'Shift+F10\'s menu is not centred in the pane');
+      await w.input.key('Escape');
+      await until(() => !paneMenuShown() || null, 'the menu to close at Escape', 3000, 20);
+      await sleep(SETTLE.menu);
+      c.ok(sent.length === 0, `Shift+F10 sent ${JSON.stringify(sent)}`);
+    });
+    await c.step('Alt+Shift+M is the program\'s: no menu', async () => {
+      sent.length = 0;
+      await w.focus(0);
+      await w.input.key('Alt+Shift+M');
+      await sleep(SETTLE.menu);
+      c.ok(!paneMenuShown(), 'Alt+Shift+M opened the pane menu');
+      c.ok(sent.length > 0, 'Alt+Shift+M did not reach the program');
+      await w.input.key('Escape');
     });
   } finally {
     listening.dispose();
@@ -202,7 +225,15 @@ export async function paneGear(ctx: Ctx): Promise<SceneResult> {
       }
     });
     await c.step('the gear opens the pane\'s settings centred in its pane, and no menu', async () => {
-      await w.input.click(pane(1).header.gear);
+      // Its press leaves the keyboard where it was (the settings take it as they open, at the release's click).
+      await w.focus(0);
+      const had = document.activeElement;
+      const g = pane(1).header.gear.getBoundingClientRect();
+      const at = { x: Math.round(g.left + g.width / 2), y: Math.round(g.top + g.height / 2) };
+      await w.input.moveTo(at, false);
+      await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 });
+      c.ok(document.activeElement === had, 'the gear\'s press took the keyboard');
+      await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', buttons: 0, clickCount: 1, modifiers: 0 });
       const config = await until(() => pane(1).container.querySelector<HTMLElement>('.pane-config'), 'the pane settings from the gear', 3000, 20);
       c.ok(centred(config.getBoundingClientRect(), pane(1).container.getBoundingClientRect()),
         `the pane settings ${JSON.stringify(config.getBoundingClientRect())} are not centred in the pane ${JSON.stringify(pane(1).container.getBoundingClientRect())}`);

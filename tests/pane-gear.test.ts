@@ -34,6 +34,7 @@ import type { SplitViewCallbacks, ViewLeaf } from '../src/split-view';
 import { hidePaneMenu, placeMenu } from '../src/pane-menu';
 import { applyPaneHeaderSettings, createPaneHeader, gearMetrics, releasePaneHeader } from '../src/pane-header';
 import { getSettings } from '../src/settings';
+import { PaneKeys } from '../src/keys/pane-keys';
 
 class FakeResizeObserver {
   observe(): void {}
@@ -192,13 +193,16 @@ describe('the pane menu', () => {
     expect(config.openIn).toBeNull();
   });
 
-  it('Shift+Alt+M opens the menu taking the keys: the arrows move, Enter chooses, Escape closes, no key reaches the program', async () => {
+  it('Shift+F10 opens the menu taking the keys: the arrows move, Enter chooses, Escape closes, no key reaches the program', async () => {
     const leaf = leaves[0];
     const textarea = leaf.container.querySelector('textarea')!;
     textarea.focus();
     const key = (k: string, o: KeyboardEventInit = {}) => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
-    key('M', { code: 'KeyM', altKey: true, shiftKey: true });
+    const encoder = vi.spyOn(PaneKeys.prototype, 'handle');
+    key('F10', { code: 'F10', shiftKey: true });
     expect(shown()).toBe(true);
+    // Ahead of the keyboard modes' encoder: the key is never encoded for the program.
+    expect(encoder).not.toHaveBeenCalled();
     // The focus stays in the terminal (no focus report to the program), but its keys are the menu's.
     expect(document.activeElement).toBe(textarea);
     const typed = vi.fn();
@@ -218,7 +222,7 @@ describe('the pane menu', () => {
     key('Escape');
     expect(shown()).toBe(false);
     expect(document.activeElement).toBe(textarea);
-    key('M', { code: 'KeyM', altKey: true, shiftKey: true });
+    key('F10', { code: 'F10', shiftKey: true });
     key('ArrowDown');
     key('ArrowDown');
     const selectAll = vi.spyOn(leaf.terminal, 'selectAll');
@@ -226,6 +230,24 @@ describe('the pane menu', () => {
     expect(selectAll).toHaveBeenCalledTimes(1);
     expect(shown()).toBe(false);
     expect(document.activeElement).toBe(textarea);
+  });
+
+  it('the menu key opens it at its press, ahead of the encoder; its release and its menu event are the menu\'s', () => {
+    const textarea = leaves[0].container.querySelector('textarea')!;
+    textarea.focus();
+    const encoder = vi.spyOn(PaneKeys.prototype, 'handle');
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', code: 'ContextMenu', bubbles: true, cancelable: true }));
+    expect(shown()).toBe(true);
+    textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'ContextMenu', code: 'ContextMenu', bubbles: true, cancelable: true }));
+    const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 0 });
+    textarea.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(shown()).toBe(true);
+    expect(encoder).not.toHaveBeenCalled();
+    // Alt+Shift+M is the program's (no Termpaper key).
+    hidePaneMenu();
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'M', code: 'KeyM', altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    expect(shown()).toBe(false);
   });
 
   it('a Shift+right click on Pane Settings\' field keeps the field\'s own menu', () => {
@@ -242,8 +264,6 @@ describe('the pane menu', () => {
 
   it('opens at the menu key, as before: the context menu event that follows it in the pane', () => {
     const textarea = leaves[0].container.querySelector('textarea')!;
-    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true }));
-    textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'ContextMenu', bubbles: true, cancelable: true }));
     const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 0 });
     const pane = leaves[0].container;
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -252,6 +272,8 @@ describe('the pane menu', () => {
     });
     vi.stubGlobal('innerWidth', 1000);
     vi.stubGlobal('innerHeight', 600);
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true }));
+    textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'ContextMenu', bubbles: true, cancelable: true }));
     textarea.dispatchEvent(e);
     expect(shown()).toBe(true);
     expect(e.defaultPrevented).toBe(true);
