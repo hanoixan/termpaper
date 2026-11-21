@@ -112,6 +112,8 @@ interface MiniSplitHooks {
    * `via`, the strip's own input (its onData hands it on, to `input`): true when it was (xterm then leaves it).
    */
   encodeKey?: (event: KeyboardEvent, via: (data: string, user: boolean) => void) => boolean;
+  /** The strip lost the keyboard: keys pressed in it are let go (keys/pane-keys.ts releaseAll). */
+  keysLeft?: () => void;
   /** The mini split took the keyboard focus. */
   onFocus: () => void;
   /** The text selected in the pane behind it (a rectangle's, else xterm's), for a copy made in the strip; null for none. */
@@ -456,6 +458,7 @@ export class MiniSplit {
       this.hooks.input(data, typed && typed.key === data ? typed.event : null);
     });
     term.textarea?.addEventListener('focus', () => this.hooks.onFocus());
+    term.textarea?.addEventListener('blur', () => this.hooks.keysLeft?.());
     this.term = term;
     this.box = box;
     this.inner = inner;

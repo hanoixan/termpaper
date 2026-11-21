@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { KeyModesView } from '../../src/keys/modes';
-import { PaneKeys } from '../../src/keys/pane-keys';
-import type { TypedTicket } from '../../src/protocol/page-input';
+import { isCtrlC, PaneKeys } from '../../src/keys/pane-keys';
+import { type InputPage, keyInfo, PageInput, parseInputConfig } from '../../src/protocol/page-input';
+import type { Clock } from '../../src/protocol/pane-protocol';
+import type { Scope } from '../../src/protocol/scopes';
 import type { Mods } from './key-event';
 import { ev } from './key-event';
 
@@ -16,21 +18,38 @@ function key(type: 'keydown' | 'keyup', k: string, code: string, mods: Mods & { 
   return e;
 }
 
-function pane(modes: Partial<KeyModesView>, options: { isMac?: boolean; claim?: (data: string) => boolean } = {}) {
+/** A scope and page that take keys, for the claim tests (tests/protocol/page-input.test.ts has the rest). */
+const scope = { key: 'abcdef', short: '3', handshake: true, hash: 0n, deadline: 1e9 } as unknown as Scope;
+const clock: Clock = { now: () => 0, setTimer: () => 0, clearTimer: () => {} };
+
+/**
+ * A pane's keys, typed through a real PageInput: what is written to the PTY is what PageInput writes, releases
+ * after their presses included. `claim`: a page takes keys, and keeps the ones it returns true for.
+ */
+function pane(modes: Partial<KeyModesView>, options: { isMac?: boolean; claim?: (key: string) => boolean } = {}) {
   const written: string[] = [];
-  const offered: { data: string; typed: string | undefined; key: string }[] = [];
+  const offered: { typed: string; key: string }[] = [];
   const user: boolean[] = [];
   const via = (_data: string, typing: boolean) => { user.push(typing); };
+  const input = new PageInput({ send: () => true, writePty: (d) => written.push(d) }, clock);
+  if (options.claim) {
+    const claim = options.claim;
+    const page: InputPage = {
+      scope, item: 'i', index: 0, config: () => parseInputConfig(new Map(), true), handlers: () => ({ key: true, pointer: false, wheel: false }),
+      post: (m) => {
+        const { n, event } = m.data as { n: number; event: { key: string; typed: string } };
+        offered.push({ typed: event.typed, key: event.key });
+        input.answer(page, { n, claimed: claim(event.key) });
+      },
+      live: () => true, onScreen: () => true, under: () => false, outline: () => {}, hasKeyboard: () => false,
+    };
+    input.add(page);
+  }
   const keys = new PaneKeys({
     modes: () => ({ win32: false, kitty: 0, modifyOtherKeys: 0, ...modes }),
     typed: (data, e, extra, through) => {
       through(data, !!e);
-      if (e) offered.push({ data, typed: extra.typed, key: e.key });
-      const claimed = !!e && !!options.claim?.(data);
-      const write = !claimed && (!extra.follows || extra.follows.write);
-      if (write) written.push(data);
-      const ticket: TypedTicket = { settled: true, write: !claimed };
-      return ticket;
+      return input.typed(data, e ? keyInfo(e) : null, extra);
     },
     applicationCursor: () => false,
     isMac: !!options.isMac,
@@ -42,21 +61,21 @@ function pane(modes: Partial<KeyModesView>, options: { isMac?: boolean; claim?: 
     const u = key('keyup', k, code, mods);
     return { handled, released: keys.handle(u, via), prevented: d.defaultPrevented };
   };
-  return { handle: (e: KeyboardEvent) => keys.handle(e, via), written, offered, press, user };
+  return { keys, handle: (e: KeyboardEvent) => keys.handle(e, via), written, offered, press, user };
 }
 
 describe("a pane's keys in win32-input-mode", () => {
   it('sends every press and release, offering the press as a key with its legacy bytes for a routed program', () => {
-    const t = pane({ win32: true });
+    const t = pane({ win32: true }, { claim: () => false });
     expect(t.press('Enter', 'Enter', { ctrl: true })).toEqual({ handled: true, released: true, prevented: true });
     expect(t.written).toEqual(['\x1b[13;28;10;1;8;1_', '\x1b[13;28;10;0;8;1_']);
-    expect(t.offered).toEqual([{ data: '\x1b[13;28;10;1;8;1_', typed: '\r', key: 'Enter' }]);
+    expect(t.offered).toEqual([{ typed: '\r', key: 'Enter' }]);
     // Through the terminal's input: the press as a key typed (the pane goes to its end), the release not.
     expect(t.user).toEqual([true, false]);
   });
 
   it('sends the modifier keys themselves, never offered to a page', () => {
-    const t = pane({ win32: true });
+    const t = pane({ win32: true }, { claim: () => false });
     t.handle(key('keydown', 'Control', 'ControlLeft', { ctrl: true }));
     t.handle(key('keyup', 'Control', 'ControlLeft'));
     expect(t.written).toEqual(['\x1b[17;29;0;1;8;1_', '\x1b[17;29;0;0;0;1_']);
@@ -65,7 +84,7 @@ describe("a pane's keys in win32-input-mode", () => {
   });
 
   it("sends no release for a press a page kept, or one that went elsewhere (a shortcut)", () => {
-    const t = pane({ win32: true }, { claim: (d) => d.startsWith('\x1b[88;') });
+    const t = pane({ win32: true }, { claim: (k) => k === 'x' });
     t.press('x', 'KeyX');
     expect(t.written).toEqual([]);
     expect(t.handle(key('keyup', 'q', 'KeyQ'))).toBe(false);
@@ -88,12 +107,12 @@ describe("a pane's keys in win32-input-mode", () => {
   });
 
   it("types AltGr's character with Windows' LEFT_CTRL and RIGHT_ALT, and tells a routed program the character", () => {
-    const t = pane({ win32: true });
+    const t = pane({ win32: true }, { claim: () => false });
     t.handle(key('keydown', 'Control', 'ControlLeft', { ctrl: true }));
     t.handle(key('keydown', 'AltGraph', 'AltRight', { ctrl: true, alt: true }));
     t.handle(key('keydown', '@', 'KeyQ', { ctrl: true, alt: true }));
     expect(t.written[t.written.length - 1]).toBe('\x1b[81;16;64;1;9;1_');
-    expect(t.offered[t.offered.length - 1]).toEqual({ data: '\x1b[81;16;64;1;9;1_', typed: '@', key: '@' });
+    expect(t.offered[t.offered.length - 1]).toEqual({ typed: '@', key: '@' });
   });
 
   it('is xterm\'s again once the mode is off', () => {
@@ -129,9 +148,9 @@ describe('an Escape Termpaper types itself (after a paste)', () => {
 
 describe("a pane's keys under the kitty protocol and modifyOtherKeys", () => {
   it('kitty 1: Ctrl+Enter as CSI 13;5u, offered with those bytes; plain text and Enter left to xterm', () => {
-    const t = pane({ kitty: 1 });
+    const t = pane({ kitty: 1 }, { claim: () => false });
     expect(t.press('Enter', 'Enter', { ctrl: true }).handled).toBe(true);
-    expect(t.offered).toEqual([{ data: '\x1b[13;5u', typed: '\x1b[13;5u', key: 'Enter' }]);
+    expect(t.offered).toEqual([{ typed: '\x1b[13;5u', key: 'Enter' }]);
     expect(t.press('a', 'KeyA').handled).toBe(false);
     expect(t.press('Enter', 'Enter').handled).toBe(false);
     expect(t.written).toEqual(['\x1b[13;5u']);
@@ -139,9 +158,11 @@ describe("a pane's keys under the kitty protocol and modifyOtherKeys", () => {
 
   it('kitty 3: a release follows its press; an arrow is sent from here so its release can follow it', () => {
     const t = pane({ kitty: 3 });
-    t.press('Enter', 'Enter', { ctrl: true });
+    t.press('Escape', 'Escape', { ctrl: true });
     t.press('ArrowUp', 'ArrowUp');
-    expect(t.written).toEqual(['\x1b[13;5u', '\x1b[13;5:3u', '\x1b[A', '\x1b[1;1:3A']);
+    // Ctrl+Enter has no release without flag 8 (kitty's rule for Enter, Tab and Backspace).
+    t.press('Enter', 'Enter', { ctrl: true });
+    expect(t.written).toEqual(['\x1b[27;5u', '\x1b[27;5:3u', '\x1b[A', '\x1b[1;1:3A', '\x1b[13;5u']);
   });
 
   it("kitty on macOS: Cmd's keys stay the app's", () => {
@@ -156,5 +177,78 @@ describe("a pane's keys under the kitty protocol and modifyOtherKeys", () => {
     const both = pane({ kitty: 1, modifyOtherKeys: 2 });
     both.press('Enter', 'Enter', { ctrl: true });
     expect(both.written).toEqual(['\x1b[13;5u']);
+  });
+});
+
+describe('dead keys with Shift between (a capital accented letter)', () => {
+  // The layouts' dead keys, their physical keys, and the capital each makes with Shift and E or A.
+  const layouts = [
+    { name: 'French AZERTY', dead: 'BracketLeft', letter: 'Ê', code: 'KeyE' },
+    { name: 'German', dead: 'Equal', letter: 'É', code: 'KeyE' },
+    { name: 'Spanish', dead: 'Quote', letter: 'Á', code: 'KeyA' },
+    { name: 'US-International', dead: 'Quote', letter: 'Á', code: 'KeyA' },
+  ];
+  for (const layout of layouts) {
+    it(`leaves ${layout.letter} to the browser's composition on ${layout.name}: the Shift between does not end the dead key`, () => {
+      const t = pane({ win32: true });
+      expect(t.handle(key('keydown', 'Dead', layout.dead))).toBe(false);
+      t.handle(key('keydown', 'Shift', 'ShiftLeft', { shift: true }));
+      expect(t.handle(key('keydown', layout.letter, layout.code, { shift: true }))).toBe(false);
+      expect(t.handle(key('keyup', layout.letter, layout.code, { shift: true }))).toBe(false);
+      // The dead key is done with: the next key is a key again.
+      expect(t.press('a', 'KeyA').handled).toBe(true);
+    });
+  }
+
+  it('leaves a pair that does not combine (^ then Shift+X) to the browser too, under kitty as well', () => {
+    const t = pane({ kitty: 1 });
+    t.handle(key('keydown', 'Dead', 'BracketLeft'));
+    t.handle(key('keydown', 'Shift', 'ShiftLeft', { shift: true }));
+    expect(t.handle(key('keydown', 'X', 'KeyX', { shift: true, ctrl: true }))).toBe(false);
+  });
+});
+
+describe('keys whose text the browser gives in no single character', () => {
+  it('leaves a ligature key, and a key it cannot name, to xterm as text under win32-input-mode', () => {
+    const t = pane({ win32: true });
+    expect(t.handle(key('keydown', 'क्ष', 'KeyX'))).toBe(false);
+    expect(t.handle(key('keydown', 'Unidentified', 'IntlRo', { keyCode: 0xc1 }))).toBe(false);
+    // With Ctrl it is a chord, which xterm has no text for: its record goes.
+    expect(t.handle(key('keydown', 'Unidentified', 'IntlRo', { ctrl: true, keyCode: 0xc1 }))).toBe(true);
+    expect(t.written).toEqual(['\x1b[193;115;0;1;8;1_']);
+  });
+});
+
+describe('keys let go when the pane loses the keyboard', () => {
+  it("sends each held key's release, as if no modifier were held, after its press; none for a press a page kept", () => {
+    const t = pane({ win32: true }, { claim: (k) => k === 'x' });
+    t.handle(key('keydown', 'Alt', 'AltLeft', { alt: true }));
+    t.handle(key('keydown', 'x', 'KeyX', { alt: true }));
+    t.keys.releaseAll();
+    expect(t.written).toEqual(['\x1b[18;56;0;1;2;1_', '\x1b[18;56;0;0;0;1_']);
+    // The real releases, landing here later, have nothing to follow.
+    expect(t.handle(key('keyup', 'Alt', 'AltLeft'))).toBe(false);
+  });
+
+  it('sends kitty releases only when the flags report them', () => {
+    const t = pane({ kitty: 3 });
+    t.handle(key('keydown', 'Escape', 'Escape', { ctrl: true }));
+    t.keys.releaseAll();
+    expect(t.written).toEqual(['\x1b[27;5u', '\x1b[27;1:3u']);
+    const quiet = pane({ kitty: 1 });
+    quiet.handle(key('keydown', 'Enter', 'Enter', { ctrl: true }));
+    quiet.keys.releaseAll();
+    expect(quiet.written).toEqual(['\x1b[13;5u']);
+  });
+});
+
+describe('Ctrl+C, however it was typed', () => {
+  it('is recognised in every mode, with the lock bits and on another layout (flag 4)', () => {
+    for (const d of ['\x03', '\x1b[67;46;3;1;8;1_', '\x1b[67;46;3;1;40;1_', '\x1b[99;5u', '\x1b[99;5:2u', '\x1b[99;133u', '\x1b[99;69u', '\x1b[1089::99;5u', '\x1b[27;5;99~']) {
+      expect(isCtrlC(d), JSON.stringify(d)).toBe(true);
+    }
+    for (const d of ['c', '\x1b[99;6u', '\x1b[99;5:3u', '\x1b[1089;5u', '\x1b[67;46;3;0;8;1_', '\x1b[99;7u']) {
+      expect(isCtrlC(d), JSON.stringify(d)).toBe(false);
+    }
   });
 });

@@ -5,15 +5,20 @@
  * | Flag | Name | What changes |
  * |---|---|---|
  * | 1 | disambiguate | Escape, and any key with Ctrl, Alt or Super, as `CSI code ; mods u` (keys with a legacy `CSI 1 ; mods X` or `CSI n ; mods ~` form keep it); Enter, Tab and Backspace with a modifier too, unmodified they stay CR, HT and DEL; the keypad's keys that type no text (NumLock off) |
- * | 2 | report event types | repeats (`:2`) and releases (`:3`) after the modifiers, for keys sent as escape codes |
- * | 4 | report alternate keys | the shifted key after the code (`code:shifted`) |
+ * | 2 | report event types | repeats (`:2`) and releases (`:3`) after the modifiers, for keys sent as escape codes (not Enter, Tab and Backspace: theirs need flag 8, so `reset` can still be typed) |
+ * | 4 | report alternate keys | the shifted key and the base layout's (the US layout's, by physical key) after the code (`code:shifted:base`), each where it differs |
  * | 8 | report all keys as escape codes | every key, text and Enter, Tab and Backspace too, and the modifier keys themselves; the lock modifiers |
  * | 16 | report associated text | (with 8) the text a key types, as code points after the modifiers |
  *
- * Any flag at all turns disambiguation on. Two choices of the terminal's own: the keypad's Enter keeps CR
- * unless flag 8 (it types a line, as the main Enter does, for a shell left in the mode by a program that
- * crashed); and Caps Lock and Num Lock show in the modifiers only with flag 8, so a program that knows only
- * Shift, Alt, Ctrl and Super still reads Ctrl+Enter as such with Num Lock on.
+ * Any flag at all turns disambiguation on. The terminal's own choices, where the spec says otherwise:
+ * - the keypad's keys that type text (digits, operators, with NumLock on) stay text under flag 1 without a
+ *   modifier, and the keypad's Enter stays CR, unless flag 8: they type what the main keys do, for a shell
+ *   left in the mode by a program that crashed;
+ * - Caps Lock and Num Lock show in the modifiers only with flag 8 (the spec leaves them out only for keys that
+ *   type text), so a program that knows only Shift, Alt, Ctrl and Super still reads Ctrl+Enter as such with
+ *   Num Lock on;
+ * - the flags a program left on go when the shell has the keyboard again, and the alternate screen's stack
+ *   starts afresh when it is entered (modes.ts).
  *
  * The result is the bytes to send, `''` for nothing (a release the flags do not report), or `legacy` for the
  * key's legacy encoding, as xterm makes it (text is typed as it always was, through xterm, which keeps input
@@ -73,6 +78,12 @@ const UNSHIFTED: Readonly<Record<string, string>> = {
   Digit0: '0', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'",
   Backquote: '`', Comma: ',', Period: '.', Slash: '/',
 };
+
+/** The US layout's unshifted key for a physical key: letters, digits and punctuation. */
+function baseLayoutKey(code: string): string | undefined {
+  if (/^Key[A-Z]$/.test(code)) return code.charAt(3).toLowerCase();
+  return UNSHIFTED[code];
+}
 
 const single = (key: string) => [...key].length === 1;
 const cp = (s: string) => s.codePointAt(0)!;
@@ -146,6 +157,8 @@ export function encodeKitty(e: KeyLike, kind: 'press' | 'repeat' | 'release', fl
     const [number, final] = fn;
     if (e.key === 'Escape') return csi(number, final, mods, event, '');
     if (e.key === 'Enter' || e.key === 'Tab' || e.key === 'Backspace') {
+      // No release without flag 8, modified or not (the spec: so `reset` can still be typed at a shell).
+      if (release && !all) return '';
       if (!all && !mods) return legacy();
       return csi(number, final, mods, event, '');
     }
@@ -162,7 +175,15 @@ export function encodeKitty(e: KeyLike, kind: 'press' | 'repeat' | 'release', fl
   const typed = e.key;
   const base = e.shiftKey ? UNSHIFTED[e.code] ?? typed.toLowerCase() : typed.toLowerCase();
   let number: string = String(cp(base));
-  if (alternates && e.shiftKey && typed !== base) number += `:${cp(typed)}`;
+  if (alternates) {
+    const shifted = e.shiftKey && typed !== base ? String(cp(typed)) : '';
+    // The base layout's key (the US layout's, by physical key) where the layout's own differs: Ctrl+C on a
+    // Cyrillic layout is 1089::99, which a program can match as Ctrl+C.
+    const us = baseLayoutKey(e.code);
+    const layout = us !== undefined && us !== base ? String(cp(us)) : '';
+    if (layout) number += `:${shifted}:${layout}`;
+    else if (shifted) number += `:${shifted}`;
+  }
   const text = withText && !chord && !release ? [...typed].map((c) => cp(c)).join(':') : '';
   return csi(number, 'u', mods, event, text);
 }

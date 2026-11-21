@@ -14,7 +14,7 @@ import { SelectionCursor } from './selection-cursor';
 import { ON_WINDOWS } from './collapse';
 import { KeyModes, type KeyModesState } from './keys/modes';
 import { ON_MAC, PaneKeys } from './keys/pane-keys';
-import type { TypedTicket } from './protocol/page-input';
+import type { TypedExtra, TypedTicket } from './protocol/page-input';
 import { computeTerminalTheme, getSettings, applyPaneBackgrounds } from './settings';
 import { listShells, pickShell } from './shell-picker';
 import { normalizeSizes, spawnCwd } from './layout';
@@ -104,6 +104,8 @@ export interface ViewLeaf extends PaneMeta {
   serializer: SerializeAddon;
   /** The keyboard modes its program asked for (win32-input-mode, kitty, modifyOtherKeys: keys/modes.ts). */
   keyModes: KeyModes;
+  /** Its keys, encoded in those modes (keys/pane-keys.ts). */
+  keys: PaneKeys;
   /** True when output arrived since the scrollback was last saved. */
   outputSinceSnapshot: boolean;
   /** The last command sent from the shell's prompt, saved with the pane (last-command.ts). */
@@ -172,7 +174,7 @@ export interface LeafOptions {
 /** A key keys/pane-keys.ts is sending, while the terminal it was typed in hands its bytes on. */
 interface EncodedKey {
   key: KeyboardEvent | null;
-  extra: { typed?: string; follows?: TypedTicket };
+  extra: TypedExtra;
   ticket: TypedTicket | null;
 }
 
@@ -495,6 +497,8 @@ export class SplitViewTree {
     });
     const keys = paneKeys;
     input.escapeKey = () => keys.escape();
+    // The pane lost the keyboard: the releases of keys pressed here will land elsewhere.
+    terminal.textarea?.addEventListener('blur', () => keys.releaseAll());
 
     // Its shell's last-command reports carry the session's token (pty.rs HISTORY_TOKEN), asked once.
     const historyToken = invoke<string | null>('session_history_token', { sessionId }).catch(() => null);
@@ -509,6 +513,8 @@ export class SplitViewTree {
     });
     const promptMarks = terminal.parser.registerOscHandler(133, (data) => {
       startInput.mark(data.charAt(0));
+      // A prompt: the shell has the keyboard, whatever a program before it left on (keys/modes.ts).
+      if (data.charAt(0) === 'A') keyModes.shellHasKeyboard();
       return false;
     });
 
@@ -550,7 +556,11 @@ export class SplitViewTree {
       deliberateHold: () => protocol.awaitingAnswer(),
       // Answered by Rust as the session starts (conpty_hello.rs): a restored pane's is not at the top.
       cursor: () => ({ row: terminal.buffer.active.cursorY + 1, col: terminal.buffer.active.cursorX + 1 }),
-      foreground: (pgid) => protocol.foregroundChanged(pgid),
+      foreground: (pgid) => {
+        protocol.foregroundChanged(pgid);
+        // Once xterm has parsed the output before it (the program's last words).
+        terminal.write('', () => keyModes.foreground(pgid));
+      },
       held: () => withLeaf((leaf) => this.callbacks.onLeafHeld(leaf), undefined),
       exit: (code) => withLeaf((leaf) => this.callbacks.onLeafExit(leaf, code), undefined),
     }, () => {
@@ -564,6 +574,7 @@ export class SplitViewTree {
       input: (data, key) => typedInput(data, key ?? null),
       onKey: (e) => withLeaf((leaf) => this.handleMiniSplitKey(e, leaf), false),
       encodeKey: (e, via) => paneKeys?.handle(e, via) ?? false,
+      keysLeft: () => paneKeys?.releaseAll(),
       onFocus: () => {
         this._focusedIframeId = null;
         withLeaf((leaf) => { this._focusedLeaf = leaf; }, undefined);
@@ -597,6 +608,7 @@ export class SplitViewTree {
       initialCommand: opts.command ?? null,
       serializer,
       keyModes,
+      keys,
       outputSinceSnapshot: false,
       lastCommand,
       ...(opts.failed ? { keptScrollback: opts.scrollback ?? null, failed: opts.failed } : {}),
@@ -1125,6 +1137,8 @@ export class SplitViewTree {
     if (event.type === 'keydown' && event.altKey && event.key === '`'
         && !event.ctrlKey && !event.shiftKey) {
       if (!leaf.selectionCursor.active) {
+        // Selection mode takes the keys from here on, their releases too: the program hears them let go now.
+        leaf.keys.releaseAll();
         leaf.selectionCursor.enter();
         return true;
       }

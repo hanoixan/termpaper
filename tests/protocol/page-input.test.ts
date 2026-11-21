@@ -575,3 +575,30 @@ describe('PageInput: keys in a keyboard mode (keys/pane-keys.ts)', () => {
     expect(t.typed).toEqual(['\x1b[67;46;3;1;8;1_', '\x1b[99;5u']);
   });
 });
+
+describe('PageInput: bytes that type nothing hold back no routed key', () => {
+  it("starts a routed key at once behind a release or a modifier's record (win32-input-mode), as behind nothing", () => {
+    const t = setup();
+    const scope = scopeOf('3');
+    const p = page(scope, ROUTED, 0);
+    p.set({ key: true });
+    t.input.add(p);
+    const a = t.input.typed('\x1b[65;30;97;1;0;1_', KEY, { typed: 'a' });
+    t.input.typed('\x1b[65;30;97;0;0;1_', null, { follows: a, textless: true });
+    t.input.typed('\x1b[16;42;0;1;16;1_', null, { textless: true });
+    t.input.typed('\x1b[66;48;66;1;16;1_', { ...KEY, key: 'B', code: 'KeyB', shift: true }, { typed: () => 'B' });
+    // Both keys went to the program to route, the second without waiting for the first's answer.
+    expect(t.wire().map((w) => w.split(':')[0])).toEqual(['ie;k=3;i=0;n=1;t=k', 'ie;k=3;i=0;n=2;t=k']);
+  });
+
+  it("offers Ctrl+C on a layout whose letters are not Latin as Ctrl+C (sk=0 keeps it for the tty), and Ctrl+Z on AZERTY's Z", () => {
+    const t = setup();
+    const p = page(scopeOf('3'), parseInputConfig(keys('c;sk=0'), true));
+    p.set({ key: true });
+    t.input.add(p);
+    t.input.typed('\x1b[1089;5u', { ...KEY, key: 'с', code: 'KeyC', ctrl: true });
+    t.input.typed('\x1a', { ...KEY, key: 'z', code: 'KeyW', ctrl: true });
+    expect(p.posted).toEqual([]);
+    expect(t.typed).toEqual(['\x1b[1089;5u', '\x1a']);
+  });
+});

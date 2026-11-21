@@ -89,3 +89,39 @@ describe("a pane's keyboard modes, read from its output", () => {
     expect(parseKeyModesState({ win32: true, modifyOtherKeys: 0, kitty: { normal: [64], alternate: [0] } })).toBeUndefined();
   });
 });
+
+describe('modes a program left on, when the shell has the keyboard again', () => {
+  it("go at the shell's prompt (the main screen's kitty flags and modifyOtherKeys); win32-input-mode, ConPTY's, stays", async () => {
+    const t = pane({ win32: true, kitty: true });
+    await t.write('\x1b[?9001h\x1b[>1u\x1b[>5u\x1b[>4;2m');
+    t.modes.shellHasKeyboard();
+    expect([t.modes.win32, t.modes.kitty, t.modes.modifyOtherKeys]).toEqual([true, 0, 0]);
+    // A full-screen program's own, on the alternate screen, are not the shell's to clear.
+    await t.write('\x1b[?1049h\x1b[>1u');
+    t.modes.shellHasKeyboard();
+    expect(t.modes.kitty).toBe(1);
+  });
+
+  it("go when the pane's own process group is back in the foreground, not at the first report or another group", async () => {
+    const t = pane({ kitty: true });
+    t.modes.foreground(100); // the shell
+    await t.write('\x1b[>1u');
+    t.modes.foreground(200); // a program
+    expect(t.modes.kitty).toBe(1);
+    t.modes.foreground(200);
+    expect(t.modes.kitty).toBe(1);
+    t.modes.foreground(100);
+    expect(t.modes.kitty).toBe(0);
+  });
+
+  it('the alternate screen starts afresh each time it is entered; CSI > m resets modifyOtherKeys', async () => {
+    const t = pane({ kitty: true });
+    await t.write('\x1b[?1049h\x1b[>3u\x1b[?1049l');
+    await t.write('\x1b[?1049h');
+    expect(t.modes.kitty).toBe(0);
+    await t.write('\x1b[?1049l\x1b[>4;2m\x1b[>m');
+    expect(t.modes.modifyOtherKeys).toBe(0);
+    await t.write('\x1b[>4;1m\x1b[>0m');
+    expect(t.modes.modifyOtherKeys).toBe(0);
+  });
+});

@@ -9,7 +9,11 @@
  *   for the alternate screen, as the protocol says. `CSI = flags ; mode u` sets (1), adds (2) or removes (3)
  *   the current flags; `CSI > flags u` pushes; `CSI < n u` pops n (an empty stack is flags 0); `CSI ? u` is
  *   answered `CSI ? flags u`. A full reset clears both stacks.
- * - **modifyOtherKeys**, `CSI > 4 ; n m` (`CSI > 4 m` and `CSI > 4 n` turn it off), Linux and macOS panes.
+ * - **modifyOtherKeys**, `CSI > 4 ; n m` (`CSI > 4 m`, `CSI > m` and `CSI > 4 n` turn it off), Linux and macOS panes.
+ *
+ * The kitty flags of the main screen and modifyOtherKeys go when the shell has the keyboard again (its prompt
+ * mark, its group back in the foreground: shellHasKeyboard), so a program that crashed with them on does not
+ * leave Ctrl+C an escape code in the shell. The alternate screen's stack starts afresh each time it is entered.
  *
  * Windows panes answer no kitty query: ConPTY reads the keys, and it reads win32-input-mode.
  */
@@ -62,6 +66,9 @@ export class KeyModes implements KeyModesView {
   private mok = 0;
   private stacks: { normal: number[]; alternate: number[] } = { normal: [0], alternate: [0] };
   private readonly handlers: IDisposable[] = [];
+  /** The pane's own process group (foreground), and the last one reported. */
+  private shellGroup: number | null = null;
+  private lastGroup: number | null = null;
 
   constructor(private readonly terminal: Pick<Terminal, 'parser' | 'buffer'>, private readonly options: KeyModesOptions) {
     const parser = terminal.parser;
@@ -103,7 +110,12 @@ export class KeyModes implements KeyModesView {
         return true;
       }));
       this.handlers.push(parser.registerCsiHandler({ prefix: '>', final: 'm' }, (params) => {
-        // XTMODKEYS: the resource first (4 is modifyOtherKeys), then its value (absent: off).
+        // XTMODKEYS: the resource first (4 is modifyOtherKeys), then its value (absent: off). With no resource
+        // (`CSI > m`, or 0 alone), every resource is reset, modifyOtherKeys too.
+        if (params.length === 0 || (params.length === 1 && first(params, 0) === 0)) {
+          this.mok = 0;
+          return true;
+        }
         if (first(params, 0) !== 4) return true;
         const value = params.length > 1 ? (Array.isArray(params[1]) ? params[1][0] ?? 0 : params[1] ?? 0) : 0;
         this.mok = Math.max(0, Math.min(2, value));
@@ -113,6 +125,12 @@ export class KeyModes implements KeyModesView {
         if (first(params, 0) === 4) this.mok = 0;
         return true;
       }));
+      // Entering the alternate screen starts its stack afresh: flags a full-screen program left there (it quit
+      // without popping) are not the next one's, which may know nothing of the protocol (less).
+      this.handlers.push(parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
+        if (params.some((p) => p === 1049 || p === 1047 || p === 47)) this.stacks.alternate = [0];
+        return false;
+      }));
     }
     // RIS: the program's modes go (win32-input-mode is ConPTY's: kept). xterm resets the rest.
     this.handlers.push(parser.registerEscHandler({ final: 'c' }, () => {
@@ -120,6 +138,30 @@ export class KeyModes implements KeyModesView {
       this.mok = 0;
       return false;
     }));
+  }
+
+  /**
+   * The shell has the keyboard again: its prompt is marked (OSC 133;A), or its process group is back in the
+   * foreground. A program that left the kitty protocol or modifyOtherKeys on (it crashed, it was killed) does
+   * not leave the shell with Ctrl+C as `CSI 99;5u`: the main screen's flags and modifyOtherKeys go. A shell
+   * that wants the protocol itself (fish 4) asks for it after its mark. win32-input-mode stays: it is
+   * ConPTY's, asked for once, and the shell's input runs through ConPTY too.
+   */
+  shellHasKeyboard(): void {
+    if (this.terminal.buffer.active.type === 'alternate') return;
+    this.stacks.normal = [0];
+    this.mok = 0;
+  }
+
+  /**
+   * The pane's foreground process group changed (POSIX), at its place in the output. The first one reported
+   * is the pane's own process's (the shell: it prints its prompt before it runs anything); back to it from
+   * another, the shell has the keyboard again.
+   */
+  foreground(pgid: number): void {
+    if (this.shellGroup === null) this.shellGroup = pgid;
+    else if (pgid === this.shellGroup && this.lastGroup !== pgid) this.shellHasKeyboard();
+    this.lastGroup = pgid;
   }
 
   get win32(): boolean {

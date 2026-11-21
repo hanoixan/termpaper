@@ -72,9 +72,18 @@ const MODIFIER_CODES: ReadonlySet<string> = new Set([
   'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight',
 ]);
 
+/** The modifier and lock keys by the DOM's key name. */
+const MODIFIER_KEYS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'OS', 'CapsLock', 'NumLock', 'ScrollLock']);
+
+/** The characters of the named keys that have one, without Ctrl and with it (the US layout's). */
+const NAMED_CHARS: Readonly<Record<string, number>> = { Enter: 0x0d, Tab: 0x09, Backspace: 0x08, Escape: 0x1b };
+const CTRL_CHARS: Readonly<Record<string, number>> = {
+  Enter: 0x0a, Backspace: 0x7f, Escape: 0x1b, ' ': 0x20, '[': 0x1b, '\\': 0x1c, ']': 0x1d, '^': 0x1e, '_': 0x1f,
+};
+
 /** A key that types nothing by itself: Shift, Ctrl, Alt, the logo keys, the locks. */
 export function isModifierKey(e: Pick<KeyLike, 'key' | 'code'>): boolean {
-  return MODIFIER_CODES.has(e.code) || ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'OS', 'CapsLock', 'NumLock', 'ScrollLock'].includes(e.key);
+  return MODIFIER_CODES.has(e.code) || MODIFIER_KEYS.has(e.key);
 }
 
 /**
@@ -144,17 +153,15 @@ function textOf(key: string): string {
  * @internal Exported for its tests.
  */
 export function recordChars(e: KeyLike): number[] {
-  const named: Record<string, number> = { Enter: 0x0d, Tab: 0x09, Backspace: 0x08, Escape: 0x1b };
   const text = textOf(e.key);
   const units = (s: string) => [...s].flatMap((c) => (c.length === 2 ? [c.charCodeAt(0), c.charCodeAt(1)] : [c.charCodeAt(0)]));
   if (!e.ctrlKey || (e.altKey && text && !/^[a-z]$/i.test(text))) {
     if (text) return units(text);
-    return [named[e.key] ?? 0];
+    return [NAMED_CHARS[e.key] ?? 0];
   }
   // Ctrl, without AltGr.
   if (e.keyCode >= 0x41 && e.keyCode <= 0x5a && (/^[a-z]$/i.test(text) || !text)) return [e.keyCode - 0x40];
-  const ctrl: Record<string, number> = { Enter: 0x0a, Backspace: 0x7f, Escape: 0x1b, ' ': 0x20, '[': 0x1b, '\\': 0x1c, ']': 0x1d, '^': 0x1e, '_': 0x1f };
-  if (e.key in ctrl) return [ctrl[e.key]!];
+  if (e.key in CTRL_CHARS) return [CTRL_CHARS[e.key]!];
   // Ctrl+letter on a layout whose letters are not Latin (keyCode still names the letter's key).
   if (text && /^\p{L}$/u.test(text) && e.keyCode >= 0x41 && e.keyCode <= 0x5a) return [e.keyCode - 0x40];
   return [0];

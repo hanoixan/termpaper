@@ -15,7 +15,7 @@
  * modifyOtherKeys, text typed without Ctrl or Alt is xterm's too: the protocols send it as text.
  */
 import { evaluateKeyboardEvent } from 'common/input/Keyboard';
-import type { TypedTicket } from '../protocol/page-input';
+import type { TypedExtra, TypedTicket } from '../protocol/page-input';
 import { encodeKitty, LEGACY, type KittyOptions } from './kitty';
 import type { KeyModesView } from './modes';
 import { encodeModifyOtherKeys } from './modify-other-keys';
@@ -27,7 +27,13 @@ import { encodeWin32, isModifierKey, type KeyLike, ModifierSides } from './win32
  * still draining stops at it (input-progress.ts).
  */
 export function isCtrlC(data: string): boolean {
-  return data === '\x03' || /^\x1b\[67;\d+;3;1;\d+;\d+_$/.test(data) || /^\x1b\[99;5(:[12])?u$/.test(data) || data === '\x1b[27;5;99~';
+  if (data === '\x03' || data === '\x1b[27;5;99~' || /^\x1b\[67;\d+;3;1;\d+;\d+_$/.test(data)) return true;
+  // kitty: c by its code or, on another layout, its base layout key (flag 4); Ctrl alone with the lock bits
+  // (64, 128) masked off (flag 8 reports them); a press or a repeat.
+  const m = /^\x1b\[(\d+)(?::(\d*)(?::(\d+))?)?;(\d+)(?::([12]))?(?:;[\d:]*)?u$/.exec(data);
+  if (!m) return false;
+  const isC = m[1] === '99' || m[3] === '99';
+  return isC && ((Number(m[4]) - 1) & ~0xc0) === 4;
 }
 
 /** macOS, as xterm tells it (its isMac): Cmd is the app's, Option may type text. */
@@ -40,6 +46,13 @@ export const ON_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.p
  */
 type TypedVia = (data: string, user: boolean) => void;
 
+/** A press that went out from here: what its release follows, and how to make that release. */
+interface Down {
+  ticket: TypedTicket;
+  press: KeyLike;
+  via: TypedVia;
+}
+
 interface PaneKeysIO {
   /** The pane's modes (its own terminal's, whichever terminal has the key). */
   modes(): KeyModesView;
@@ -49,7 +62,7 @@ interface PaneKeysIO {
    * (`ie`, for the routed path), the data itself if absent. `follows`: written only if that was (a release,
    * after its press).
    */
-  typed(data: string, key: KeyboardEvent | null, extra: { typed?: string; follows?: TypedTicket }, via: TypedVia): TypedTicket;
+  typed(data: string, key: KeyboardEvent | null, extra: TypedExtra, via: TypedVia): TypedTicket;
   /** DECCKM, for the legacy cursor keys. */
   applicationCursor(): boolean;
   readonly isMac: boolean;
@@ -59,7 +72,7 @@ interface PaneKeysIO {
 export class PaneKeys {
   private readonly sides = new ModifierSides();
   /** The keys whose press went out from here, by physical key: what each one's release follows. */
-  private readonly down = new Map<string, TypedTicket>();
+  private readonly down = new Map<string, Down>();
   /** A dead key was pressed: the key after it completes its character, which comes as text. */
   private dead = false;
 
@@ -113,22 +126,27 @@ export class PaneKeys {
       this.dead = false;
       return false;
     }
-    if (e.type === 'keyup') return this.release(e, mode, modes.kitty, via);
+    if (e.type === 'keyup') return this.release(e, via);
     if (e.isComposing || e.keyCode === 229) return false;
     if (e.key === 'Dead') {
       this.dead = true;
       return false;
     }
-    if (this.dead) {
+    // The key that completes a dead key comes as text; a modifier pressed between (Shift, for a capital: dead
+    // ^, Shift, E is Ê) completes nothing and keeps the dead key waiting.
+    if (this.dead && !isModifierKey(e)) {
       this.dead = false;
-      if (!isModifierKey(e)) return false;
+      return false;
     }
     if (leftAlone(e, this.io.isMac)) return false;
 
     if (mode === 'win32') {
+      // A key the browser gives no single character or name for (a ligature key, an OEM key it cannot name)
+      // types its text through xterm, as before: its record would carry no character.
+      if (!e.ctrlKey && !e.altKey && !isNamedOrText(e.key)) return false;
       const data = encodeWin32(e, this.sides);
       if (!data) return false;
-      return this.press(e, data, this.legacy(e), via);
+      return this.press(e, data, () => this.legacy(e), via);
     }
     if (mode === 'kitty') {
       const data = encodeKitty(e, e.repeat ? 'repeat' : 'press', modes.kitty, this.options());
@@ -143,27 +161,68 @@ export class PaneKeys {
     return data === LEGACY ? false : this.press(e, data, data, via);
   }
 
-  private press(e: KeyboardEvent, data: string, typed: string, via: TypedVia): boolean {
+  private press(e: KeyboardEvent, data: string, typed: string | (() => string), via: TypedVia): boolean {
     e.preventDefault();
     e.stopPropagation();
     if (!data) return true;
     const types = !isModifierKey(e);
-    const ticket = this.io.typed(data, types ? e : null, { typed }, via);
+    const ticket = this.io.typed(data, types ? e : null, types ? { typed } : { textless: true }, via);
     // A repeat keeps its first press: the release follows the press the program saw first.
-    if (!e.repeat || !this.down.has(e.code)) this.down.set(e.code, ticket);
+    if (!e.repeat || !this.down.has(e.code)) this.down.set(e.code, { ticket, press: copyOf(e), via });
     return true;
   }
 
-  private release(e: KeyboardEvent, mode: 'win32' | 'kitty' | 'mok', flags: number, via: TypedVia): boolean {
-    const press = this.down.get(e.code);
-    if (!press) return false;
+  private releaseBytes(e: KeyLike): string {
+    const modes = this.io.modes();
+    if (modes.win32) return encodeWin32(e, this.sides) ?? '';
+    if (modes.kitty) {
+      const data = encodeKitty(e, 'release', modes.kitty, this.options());
+      return data === LEGACY ? '' : data;
+    }
+    return '';
+  }
+
+  private release(e: KeyboardEvent, via: TypedVia): boolean {
+    const down = this.down.get(e.code);
+    if (!down) return false;
     this.down.delete(e.code);
-    const data = mode === 'win32' ? encodeWin32(e, this.sides) : mode === 'kitty' ? encodeKitty(e, 'release', flags, this.options()) : '';
-    if (!data || data === LEGACY) return false;
+    const data = this.releaseBytes(e);
+    if (!data) return false;
     e.preventDefault();
-    this.io.typed(data, null, { follows: press }, via);
+    this.io.typed(data, null, { follows: down.ticket, textless: true }, down.via ?? via);
     return true;
   }
+
+  /**
+   * The keys pressed here are let go, as far as the program knows: their releases will land elsewhere (the
+   * pane lost the keyboard: Alt+Arrow to another pane, Alt+Tab out of the window) or nowhere (selection mode
+   * takes them). Each release is sent as if every modifier were up, after its press, if that was written.
+   */
+  releaseAll(): void {
+    const held = [...this.down.values()];
+    this.down.clear();
+    this.sides.clear();
+    this.dead = false;
+    for (const { ticket, press, via } of held) {
+      const up: KeyLike = { ...press, type: 'keyup', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, repeat: false };
+      const data = this.releaseBytes(up);
+      if (data) this.io.typed(data, null, { follows: ticket, textless: true }, via);
+    }
+  }
+}
+
+/** A single character, or one of the DOM's key names (Enter, F1, ArrowUp): not a ligature, not Unidentified. */
+function isNamedOrText(key: string): boolean {
+  return [...key].length === 1 || (key !== 'Unidentified' && /^[A-Z][A-Za-z0-9]*$/.test(key));
+}
+
+/** A key event's fields, kept past the event. */
+function copyOf(e: KeyLike): KeyLike {
+  const locks = ['NumLock', 'CapsLock', 'ScrollLock'].filter((k) => !!e.getModifierState?.(k));
+  return {
+    type: e.type, key: e.key, code: e.code, keyCode: e.keyCode, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey,
+    metaKey: e.metaKey, repeat: e.repeat, getModifierState: (k: string) => locks.includes(k),
+  };
 }
 
 /** Keys that keep their meaning whatever the program asked: the clipboard's, the pane's scrolling, Cmd's. */

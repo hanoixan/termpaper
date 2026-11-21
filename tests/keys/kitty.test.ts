@@ -82,7 +82,10 @@ describe('the kitty keyboard protocol: disambiguate (flag 1)', () => {
 describe('the kitty keyboard protocol: the other flags', () => {
   it('report event types (2): repeats and releases of keys sent as escape codes', () => {
     expect(press(3, 'Enter', 'Enter', { ctrl: true, repeat: true })).toBe('\x1b[13;5:2u');
-    expect(release(3, 'Enter', 'Enter', { ctrl: true })).toBe('\x1b[13;5:3u');
+    expect(release(3, 'Escape', 'Escape', { ctrl: true })).toBe('\x1b[27;5:3u');
+    // Enter, Tab and Backspace have none without flag 8, modified too (the spec: `reset` can still be typed).
+    expect(release(3, 'Enter', 'Enter', { ctrl: true })).toBe('');
+    expect(release(11, 'Enter', 'Enter', { ctrl: true })).toBe('\x1b[13;5:3u');
     expect(release(3, 'ArrowUp', 'ArrowUp')).toBe('\x1b[1;1:3A');
     expect(press(3, 'ArrowUp', 'ArrowUp', { repeat: true })).toBe('\x1b[1;1:2A');
     expect(release(3, 'Escape', 'Escape')).toBe('\x1b[27;1:3u');
@@ -116,5 +119,14 @@ describe('the kitty keyboard protocol: the other flags', () => {
     expect(press(24, 'A', 'KeyA', { shift: true })).toBe('\x1b[97;2;65u');
     expect(press(24, 'a', 'KeyA', { ctrl: true })).toBe('\x1b[97;5u');
     expect(release(26, 'a', 'KeyA')).toBe('\x1b[97;1:3u');
+  });
+});
+
+describe('the kitty keyboard protocol: the base layout key (flag 4)', () => {
+  it("adds the US layout's key where the layout's own differs, so Ctrl+C is Ctrl+C on any layout", () => {
+    expect(press(5, 'с', 'KeyC', { ctrl: true })).toBe('\x1b[1089::99;5u');
+    expect(press(5, 'С', 'KeyC', { ctrl: true, shift: true })).toBe('\x1b[1089:1057:99;6u');
+    expect(press(1, 'с', 'KeyC', { ctrl: true })).toBe('\x1b[1089;5u');
+    expect(press(5, 'c', 'KeyC', { ctrl: true })).toBe('\x1b[99;5u');
   });
 });

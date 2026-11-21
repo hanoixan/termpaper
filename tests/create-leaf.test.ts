@@ -147,6 +147,19 @@ describe("a pane's keyboard modes (keys/)", () => {
     // A pane made from the carried modes has them.
     const carried = tree.createLeaf('s21', root, null, { carriedKeys: leaf.keyModes.state() });
     expect(carried.keyModes.kitty).toBe(1);
+
+    // A release goes through the terminal's key handler too (flag 2), after its press.
+    calls.length = 0;
+    await new Promise<void>((resolve) => leaf.terminal.write('\x1b[=3u', resolve));
+    for (const type of ['keydown', 'keyup'] as const) {
+      const esc = new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+      Object.defineProperty(esc, 'keyCode', { get: () => 27 });
+      textarea.dispatchEvent(esc);
+    }
+    await vi.waitFor(() => expect(written(calls)).toBe('\x1b[27u\x1b[27;1:3u'));
+    // The shell's prompt mark: what the program left on goes.
+    await new Promise<void>((resolve) => leaf.terminal.write('\x1b]133;A\x07', resolve));
+    expect(leaf.keyModes.kitty).toBe(0);
     tree.dispose();
     root.remove();
   });

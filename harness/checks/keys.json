@@ -1,7 +1,7 @@
 {
   "name": "keys",
   "title": "Keys with modifiers: win32-input-mode, kitty, modifyOtherKeys",
-  "description": "Keys xterm used to collapse (Ctrl+Enter sent as Enter, and the rest of the class) reach a program with their modifiers when it asks for them: on Windows through ConPTY's win32-input-mode (DECSET 9001), elsewhere through the kitty keyboard protocol or modifyOtherKeys. harness/checks/assets/keys_probe.py prints every key event it reads; the automatic steps press keys in the pane through the pane's own input (pane.key), with no window focused (run with -AutoOnly). The manual step is Claude Code itself.",
+  "description": "Keys xterm used to collapse (Ctrl+Enter sent as Enter, and the rest of the class) reach a program with their modifiers when it asks for them: on Windows through ConPTY's win32-input-mode (DECSET 9001), elsewhere through the kitty keyboard protocol or modifyOtherKeys. harness/checks/assets/keys_probe.py prints every key event it reads; the automatic steps press keys in the pane through the pane's own input (pane.key), with no window focused (run with -AutoOnly). The manual steps are Claude Code itself, and AltGr and dead keys on Windows (synthetic keys never go through the system's dead-key state).",
   "steps": [
     {
       "id": "start",
@@ -1629,6 +1629,18 @@
           "require": true
         }
       ],
+      "shots": [
+        "main"
+      ]
+    },
+    {
+      "id": "win-layouts",
+      "title": "Windows: AltGr and dead keys on a German or French layout",
+      "kind": "manual",
+      "platforms": [
+        "windows"
+      ],
+      "text": "Switch Windows to the German (or French AZERTY) keyboard layout. Click the pane and, at the PowerShell prompt, type: AltGr+Q (@) and AltGr+E (\u20ac); the dead key \u00b4 then e (\u00e9), \u00b4 then Shift+E (\u00c9); on French, ^ then e (\u00ea) and ^ then Shift+E (\u00ca); and ^ then Shift+X, which types ^X. Each should show exactly that, once, as in Windows Terminal. Clear the line with Escape and switch the layout back.",
       "shots": [
         "main"
       ]

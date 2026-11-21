@@ -24,8 +24,14 @@ const isKind = (c: string): c is InputKind => (KINDS as readonly string[]).inclu
 const SIGNAL_KEYS: ReadonlySet<string> = new Set(['\x03', '\x1a', '\x1c']);
 
 /** A signal key, whatever bytes its keyboard mode types it as (win32-input-mode, kitty: keys/pane-keys.ts). */
-const isSignalKey = (data: string, key: KeyInfo): boolean =>
-  SIGNAL_KEYS.has(data) || (key.ctrl && !key.alt && !key.meta && ['c', 'z', '\\'].includes(key.key.toLowerCase()));
+const isSignalKey = (data: string, key: KeyInfo): boolean => {
+  if (SIGNAL_KEYS.has(data)) return true;
+  if (!key.ctrl || key.alt || key.meta) return false;
+  // By the layout's own character where it is Latin (Ctrl+Z on AZERTY is its Z key); by the physical key
+  // where it is not (Ctrl+C on a Cyrillic layout types ETX on the C key).
+  const k = key.key.toLowerCase();
+  return /^[\x20-\x7e]$/.test(k) ? ['c', 'z', '\\'].includes(k) : ['KeyC', 'KeyZ', 'Backslash'].includes(key.code);
+};
 
 /** What the program declared for a page (`fo`, `ac`, `rf` on `c` and `cv`). */
 export interface InputConfig {
@@ -193,7 +199,19 @@ export interface TypedTicket {
   readonly write: boolean;
 }
 
+/**
+ * `typed`: what the key's program is told was typed, when that is not the data (made only when it is offered).
+ * `follows`: written only if that was. `textless`: bytes that type nothing (keys/pane-keys.ts).
+ */
+export interface TypedExtra {
+  typed?: string | (() => string);
+  follows?: TypedTicket;
+  textless?: boolean;
+}
+
 interface TypedEntry {
+  /** Types nothing (a key's release, a modifier key's record): holds back no routed key (startTyped). */
+  textless?: boolean;
   data: string;
   settled: boolean;
   write: boolean;
@@ -343,12 +361,14 @@ export class PageInput implements Handler {
    * win32-input-mode, which the program reads as ConPTY makes it, its legacy bytes. `extra.follows`: written
    * only if that was (a release after its press).
    */
-  typed(data: string, key: KeyInfo | null, extra: { typed?: string; follows?: TypedTicket } = {}): TypedTicket {
+  typed(data: string, key: KeyInfo | null, extra: TypedExtra = {}): TypedTicket {
     const found = key && !this.disposed ? this.keyPage() : null;
     // The signal keys go to no page whose program keeps them for the system (sk=0): they are its tty's.
     const page = found && key && (found.config().signalKeys || !isSignalKey(data, key)) ? found : null;
     if (!page || !key) {
-      const settled: TypedEntry = { data, settled: true, write: true, ...(extra.follows ? { follows: extra.follows } : {}) };
+      const settled: TypedEntry = {
+        data, settled: true, write: true, ...(extra.follows ? { follows: extra.follows } : {}), ...(extra.textless ? { textless: true } : {}),
+      };
       this.typedQueue.push(settled);
       this.flushTyped();
       return settled;
@@ -356,7 +376,7 @@ export class PageInput implements Handler {
     const entry: TypedEntry = { data, settled: false, write: false };
     this.typedQueue.push(entry);
     const routed = page.config().routed;
-    const offer = () => this.offer(page, 'k', { ...key, typed: extra.typed ?? data }, (verdict) => {
+    const offer = () => this.offer(page, 'k', { ...key, typed: (typeof extra.typed === 'function' ? extra.typed() : extra.typed) ?? data }, (verdict) => {
       entry.settled = true;
       // On the routed path the program has the key's bytes (ie), and its library types it; one the program
       // was never sent is the terminal's to type.
@@ -397,7 +417,9 @@ export class PageInput implements Handler {
       if (entry.settled) {
         // Bytes the terminal has still to write (a paste, IME text, a key a direct page left) hold back a later
         // routed key as an unsettled one does: the program must read them first.
-        if (entry.write) blocking = null;
+        // Bytes that type nothing (a release, a modifier key's record) hold back nothing: the program reads no
+        // text from them, so a routed key after them may go to its program first.
+        if (entry.write && !entry.textless) blocking = null;
         continue;
       }
       if (entry.scope && entry.started) {
