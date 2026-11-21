@@ -6,7 +6,7 @@
     {
       "id": "connected",
       "title": "Termpaper connects and runs commands",
-      "text": "Termpaper started from a scratch profile and opens the Default shell from its launch window. The harness asks it what it is and which windows it has, runs an echo, checks that the pane's shell never sees the harness's token, and opens a second tab.",
+      "text": "Termpaper started from a scratch profile and opens the Default shell from its launch window. The harness asks it what it is and which windows it has, runs an echo, checks that the pane's shell never sees the harness's token, nor the markers of an agent's shell the harness was started from (its NO_COLOR goes too), and opens a second tab.",
       "kind": "auto",
       "run": [
         { "method": "harness.waitReady", "params": { "window": "main" } },
@@ -21,11 +21,14 @@
         { "method": "pane.run", "params": { "command": "echo \"token:[$env:TERMPAPER_DEV_HARNESS_TOKEN]\"" }, "platforms": ["windows"] },
         { "method": "pane.run", "params": { "command": "echo \"token:[$TERMPAPER_DEV_HARNESS_TOKEN]\"" }, "platforms": ["linux", "macos"] },
         { "method": "pane.waitFor", "params": { "pattern": "^token:\\[\\]\\s*$", "timeoutMs": 15000 } },
+        { "method": "pane.run", "params": { "command": "$n = @('{{agentVariables}}'.Split(',') | Where-Object { $_ }); $left = @($n | Where-Object { Test-Path \"Env:$_\" }); echo \"agent:[$($left -join ',')] of $($n.Count)\"" }, "platforms": ["windows"] },
+        { "method": "pane.run", "params": { "command": "n='{{agentVariables}}'; left=; c=0; for v in ${n//,/ }; do c=$((c+1)); printenv \"$v\" >/dev/null && left=\"$left$v,\"; done; echo \"agent:[$left] of $c\"" }, "platforms": ["linux", "macos"] },
+        { "method": "pane.waitFor", "params": { "pattern": "^agent:\\[\\] of \\d+\\s*$", "timeoutMs": 15000 } },
         { "method": "tab.new", "expect": "\"tabs\":2" },
         { "method": "harness.wait", "params": { "ms": 1500 } },
         { "method": "ui.state", "expect": "\"active\":true,\"id\":\"[^\"]+\",\"index\":1" }
       ],
-      "verify": "A prompt, the echo and its output, token:[] with nothing in the brackets, and a second tab.",
+      "verify": "A prompt, the echo and its output, token:[] and agent:[] with nothing in the brackets, and a second tab.",
       "shots": { "windows": "main" },
       "record": ["state"]
     },
