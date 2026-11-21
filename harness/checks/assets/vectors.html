@@ -25,10 +25,10 @@
   const T = `127.0.0.1:${trap}`;
   const state = { tag, loaded: true, fetch: 'pending', pointer: 0, keys: 0, focus: 0, navTried: false, visibility: document.visibilityState, tried: [], threw: [] };
   const tell = () => { try { window.top.postMessage({ termpaperBackgroundTest: state }, '*'); } catch (e) {} };
-  // only=<name>: that way out alone (to tell which one a trap's line came from).
+  // only=<name>[,<name>...]: those ways out alone (to tell which one a trap's line came from).
   const only = q.get('only');
   const attempt = (name, fn) => {
-    if (only && only !== name) return;
+    if (only && !only.split(',').includes(name)) return;
     state.tried.push(name);
     try {
       const r = fn();

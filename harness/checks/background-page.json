@@ -507,7 +507,7 @@
           "method": "settings.set",
           "params": {
             "key": "backgroundPageUrl",
-            "value": "file:///{{checks}}/assets/vectors_frames.html?tag=frames-off&trap=48124"
+            "value": "file:///{{checks}}/assets/vectors_frames.html?tag=frames-off&trap=48124&only=write-pieces,editor-insert,parsed-range"
           },
           "platforms": [
             "windows"
@@ -517,7 +517,7 @@
           "method": "settings.set",
           "params": {
             "key": "backgroundPageUrl",
-            "value": "file://{{checks}}/assets/vectors_frames.html?tag=frames-off&trap=48124"
+            "value": "file://{{checks}}/assets/vectors_frames.html?tag=frames-off&trap=48124&only=write-pieces,editor-insert,parsed-range"
           },
           "platforms": [
             "linux",
@@ -567,7 +567,7 @@
           "method": "settings.set",
           "params": {
             "key": "backgroundPageUrl",
-            "value": "file:///{{checks}}/assets/vectors_frames.html?tag=frames-on&trap=48124"
+            "value": "file:///{{checks}}/assets/vectors_frames.html?tag=frames-on&trap=48124&only=write-pieces,editor-insert,parsed-range"
           },
           "platforms": [
             "windows"
@@ -577,7 +577,7 @@
           "method": "settings.set",
           "params": {
             "key": "backgroundPageUrl",
-            "value": "file://{{checks}}/assets/vectors_frames.html?tag=frames-on&trap=48124"
+            "value": "file://{{checks}}/assets/vectors_frames.html?tag=frames-on&trap=48124&only=write-pieces,editor-insert,parsed-range"
           },
           "platforms": [
             "linux",
