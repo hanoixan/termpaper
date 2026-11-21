@@ -252,7 +252,11 @@ fn write(text: &str) -> Result<(), String> {
 fn keep() -> Result<(), String> {
     on_main(|| {
         let board = board();
-        board.set_can_store(&[]);
+        // Every target the text has (gtk-rs has no binding for it).
+        unsafe {
+            use gtk::glib::translate::ToGlibPtr;
+            gtk::ffi::gtk_clipboard_set_can_store(board.to_glib_none().0, std::ptr::null(), 0);
+        }
         board.store();
     })
 }
